@@ -122,3 +122,44 @@ test("changing the active account discards an in-flight invite response", async 
   await expect(page.getByRole("region", { name: summary.title })).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "Invitation code" })).toHaveCount(0);
 });
+
+for (const kind of ["create", "accept", "comment"]) {
+  test(`a confirmed ${kind} stays acknowledged when refresh fails`, async ({ page }) => {
+    const posted = [];
+    let failReadback = false;
+    await mount(page, (route) => {
+      const request = route.request();
+      if (request.method() === "POST") {
+        posted.push(request.postDataJSON().kind);
+        failReadback = true;
+        return route.fulfill({ json: kind === "comment" ? { ok: true } : { id: summary.id } });
+      }
+      if (failReadback) {
+        failReadback = false;
+        return route.fulfill({ status: 503, json: {} });
+      }
+      const payload = new URL(request.url()).searchParams.has("trip") ? trip : index;
+      return route.fulfill({ json: payload });
+    });
+    if (kind === "create") {
+      await page.getByLabel("Trip name").fill("A new fixture trip");
+      await page.getByLabel("Choose up to 12 editions").selectOption(edition.id);
+      await page.getByRole("button", { name: "Create trip" }).click();
+    } else if (kind === "accept") {
+      await page.locator("input[name=code]").fill(syntheticCode);
+      await page.getByRole("button", { name: "Join trip" }).click();
+    } else {
+      await page.getByText("Comments (0)", { exact: true }).click();
+      await page.getByLabel("Write a comment").fill("Fixture comment");
+      await page.getByRole("button", { name: "Post comment" }).click();
+      await expect(page.getByLabel("Write a comment")).toHaveValue("");
+    }
+    await expect(
+      page.getByText("The change was saved, but the trip could not be refreshed."),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Retry refresh" }).click();
+    await expect(page.getByRole("button", { name: "Retry refresh" })).toHaveCount(0);
+    await expect(page.getByRole("region", { name: summary.title })).toBeVisible();
+    expect(posted).toEqual([kind]);
+  });
+}
