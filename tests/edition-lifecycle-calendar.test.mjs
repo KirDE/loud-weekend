@@ -277,6 +277,35 @@ for (const locale of ["en", "de", "ru"])
     );
   });
 
+for (const locale of ["en", "de", "ru"]) {
+  test(`planner export keeps distinct IDs and labels for homonyms in ${locale}`, () => {
+    const homonyms = [
+      { slug: "echo-a", name: "Echo" },
+      { slug: "echo-b", name: "Echo" },
+    ];
+    const catalog = {
+      catalogueArtists: homonyms,
+      lineups: {
+        artistSlugsByFestival: { [active.slug]: homonyms.map(({ slug }) => slug) },
+        legacyFavoriteSlugs: {},
+      },
+    };
+    for (const excluded of [[], ["echo-a"]]) {
+      const html = readyPlanner([active], locale, { playlistExcludedArtists: excluded }, catalog);
+      assert.match(html, /Echo \(echo-a\)/);
+      assert.match(html, /Echo \(echo-b\)/);
+      const json = html.match(/href="data:application\/json;charset=utf-8,([^"]+)"/)[1];
+      assert.deepEqual(JSON.parse(decodeURIComponent(json)), {
+        version: 1,
+        editions: [{ festivalSlug: active.slug, editionYear: active.editionYear }],
+        artists: homonyms
+          .filter(({ slug }) => !excluded.includes(slug))
+          .map((artist) => ({ ...artist, label: `Echo (${artist.slug})` })),
+      });
+    }
+  });
+}
+
 test("an approved hiatus cannot create a personal-calendar conflict or erase attendance", () => {
   const current = { ...active, startDate: paused.startDate, endDate: paused.endDate };
   const saved = Object.freeze({ [paused.slug]: "going", [current.slug]: "maybe" });
@@ -323,34 +352,5 @@ for (const locale of ["en", "de", "ru"]) {
     assert.match(future, /<option value="maybe" selected=""/);
     assert.match(payload(future), /UID:other-event-2028@festival-radar/);
     assert.match(readyPlanner([active], locale, bothSeasons), /<option value="going" selected=""/);
-  });
-}
-
-for (const locale of ["en", "de", "ru"]) {
-  test(`planner export keeps distinct IDs and labels for homonyms in ${locale}`, () => {
-    const homonyms = [
-      { slug: "echo-a", name: "Echo" },
-      { slug: "echo-b", name: "Echo" },
-    ];
-    const catalog = {
-      catalogueArtists: homonyms,
-      lineups: {
-        artistSlugsByFestival: { [active.slug]: homonyms.map(({ slug }) => slug) },
-        legacyFavoriteSlugs: {},
-      },
-    };
-    for (const excluded of [[], ["echo-a"]]) {
-      const html = readyPlanner([active], locale, { playlistExcludedArtists: excluded }, catalog);
-      assert.match(html, /Echo \(echo-a\)/);
-      assert.match(html, /Echo \(echo-b\)/);
-      const json = html.match(/href="data:application\/json;charset=utf-8,([^"]+)"/)[1];
-      assert.deepEqual(JSON.parse(decodeURIComponent(json)), {
-        version: 1,
-        editions: [{ festivalSlug: active.slug, editionYear: active.editionYear }],
-        artists: homonyms
-          .filter(({ slug }) => !excluded.includes(slug))
-          .map((artist) => ({ ...artist, label: `Echo (${artist.slug})` })),
-      });
-    }
   });
 }
