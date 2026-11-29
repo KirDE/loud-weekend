@@ -342,3 +342,61 @@ test("activation, not row age, gates delayed fan-out and queued artist dispatch"
     "SKIPPED",
   );
 });
+
+test("initial inserts use insertion time even inside a transaction older than publication", async () => {
+  const added = await db.artist.create({
+    data: artist(`${prefix}-initial-clock`, `Initial Clock Artist ${prefix}`),
+  });
+  const cutoff = await db.$transaction(async (tx) => {
+    // Establish transaction time before a separate connection stages publication.
+    await tx.$queryRaw`SELECT CURRENT_TIMESTAMP`;
+    const staged = await db.notificationEvent.create({
+      data: {
+        dedupeKey: `${prefix}-clock-cutoff`,
+        festivalId: `${slug}:2027`,
+        type: "ARTIST_ADDED",
+        title: "Fixture",
+        message: "Fixture",
+        occurredAt: new Date(),
+      },
+    });
+    const watchId = randomUUID();
+    const preferenceId = randomUUID();
+    // Raw inserts exercise the persisted database defaults rather than Prisma's client clock.
+    await tx.$executeRaw`INSERT INTO "ArtistWatch"
+      (id, "userId", "artistId", channel, "updatedAt")
+      VALUES (${watchId}, ${userId}, ${added.id}, 'EMAIL', clock_timestamp())`;
+    await tx.$executeRaw`INSERT INTO "NotificationPreference"
+      (id, "userId", "festivalId", "eventType", channel, "updatedAt")
+      VALUES (${preferenceId}, ${userId}, ${slug + ":2027"}, 'ARTIST_ADDED', 'EMAIL', clock_timestamp())`;
+    const watch = await tx.artistWatch.findUniqueOrThrow({ where: { id: watchId } });
+    const preference = await tx.notificationPreference.findUniqueOrThrow({
+      where: { id: preferenceId },
+    });
+    assert.ok(watch.createdAt <= staged.createdAt, "transaction predates publication");
+    assert.ok(
+      watch.activatedAt > staged.createdAt,
+      "initial artist activation must follow publication",
+    );
+    assert.ok(
+      preference.activatedAt > staged.createdAt,
+      "initial festival activation must follow publication",
+    );
+    return staged.createdAt;
+  });
+  const change = {
+    festivalId: `${slug}:2027`,
+    type: "ARTIST_ADDED" as const,
+    title: "Fixture",
+    message: "Fixture",
+    occurredAt: cutoff,
+  };
+  for (const artistId of [added.id, undefined]) {
+    const event = await recordChange(
+      { ...change, artistId, dedupeKey: `${prefix}-clock-delayed-${artistId ?? "festival"}` },
+      db,
+      cutoff,
+    );
+    assert.equal(await db.notificationDelivery.count({ where: { eventId: event.id, userId } }), 0);
+  }
+});

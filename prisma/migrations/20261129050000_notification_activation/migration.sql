@@ -1,7 +1,8 @@
+-- Initial activation uses insertion time, never an older transaction-start time.
 -- Preserve the latest known effective state for pre-existing subscriptions.
-ALTER TABLE "NotificationPreference" ADD COLUMN "activatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP;
+ALTER TABLE "NotificationPreference" ADD COLUMN "activatedAt" TIMESTAMP(3) NOT NULL DEFAULT clock_timestamp();
 UPDATE "NotificationPreference" SET "activatedAt" = "updatedAt";
-ALTER TABLE "ArtistWatch" ADD COLUMN "activatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP;
+ALTER TABLE "ArtistWatch" ADD COLUMN "activatedAt" TIMESTAMP(3) NOT NULL DEFAULT clock_timestamp();
 UPDATE "ArtistWatch" SET "activatedAt" = "updatedAt";
 
 -- Enforce activation transitions for every writer, including concurrent API upserts.

@@ -21,7 +21,7 @@ Artist watches use the same authenticated preferences API with `artistId`,
 limited to 20 linked identities and 2–100 search characters. Search failure keeps
 saving disabled. Email verification and provider readiness are unchanged. The
 account export includes `artistWatches` (canonical ID, channel, cadence, state and
-timestamps); watches cascade with account/artist deletion, without exporting endpoints.
+timestamps, including effective activation); watches cascade with account/artist deletion, without exporting endpoints.
 
 Publication compares the actual before/after lineup IDs in the existing transaction.
 Only newly added, announced **linked** artists in current, non-TBA, non-hiatus editions
@@ -36,7 +36,8 @@ An edition/artist key permits one artist-watch event per edition, including afte
 removal/re-addition. Replays never fan out to later subscribers. Fan-out uses the latest activation time,
 not the original row creation time: disabling and re-enabling after publication
 cannot turn an older queued event into a retrospective alert. A database trigger
-maintains activation time on false-to-true transitions for both scopes; cadence-only
+maintains activation time on false-to-true transitions for both scopes. Initial inserts
+use the database insertion clock, including inside older transactions; cadence-only
 edits preserve it. Artist dispatch also rejects watches re-enabled after the event.
 Existing rows conservatively start from their last update time on migration. Existing festival
 subscriptions retain their separate display-change events; choosing both scopes

@@ -740,7 +740,7 @@ model AdminAuditEntry {
 }
 
 model NotificationPreference {
-  activatedAt DateTime @default(now())
+  activatedAt DateTime @default(dbgenerated("clock_timestamp()"))
   id         String                @id @default(cuid())
   userId     String
   festivalId String?
@@ -757,7 +757,7 @@ model NotificationPreference {
 }
 
 model ArtistWatch {
-  activatedAt DateTime @default(now())
+  activatedAt DateTime @default(dbgenerated("clock_timestamp()"))
   id        String @id @default(cuid())
   userId    String
   artistId  String

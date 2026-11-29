@@ -489,7 +489,17 @@ test("canonical artist scope API validates identity, ownership, opt-in, concurre
   assert.equal(saved.artist.slug, artist.slug);
   const exported = await client.json("/api/auth/export", "POST", {});
   assert.match(exported.headers.get("cache-control"), /private, no-store/);
-  assert.equal((await exported.json()).account.artistWatches[0].artistId, artist.id);
+  const exportData = (await exported.json()).account;
+  assert.equal(exportData.artistWatches[0].artistId, artist.id);
+  assert.equal(exportData.artistWatches[0].activatedAt, saved.activatedAt);
+  const festivalPreference = await db.notificationPreference.create({
+    data: { userId: user.id, eventType: "FESTIVAL_DATE_MOVED", channel: "EMAIL" },
+  });
+  const nextExport = (await (await client.json("/api/auth/export", "POST", {})).json()).account;
+  assert.equal(
+    nextExport.notificationPreferences[0].activatedAt,
+    festivalPreference.activatedAt.toISOString(),
+  );
   const other = new Client();
   await other.json("/api/auth/register", "POST", {
     email: "canonical453-other@example.test",
