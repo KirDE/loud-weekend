@@ -4,7 +4,7 @@ import type { Festival } from "@/lib/domain/festival";
 import type { FestivalEdition } from "./domain/edition";
 
 import { editionOnHiatus } from "./edition-lifecycle.ts";
-import { supportedLanguages } from "./catalog/public";
+import { supportedLanguages } from "./catalog/public.ts";
 
 type SeoFestival = Festival | FestivalEdition;
 

@@ -1,3 +1,4 @@
+import { recordArtistLineupAdditions } from "./artist-notifications.ts";
 import { stockProofSources } from "../ingestion/adapters/stock-proof-sources.ts";
 import { publishCampingObservation, type CampingObservation } from "./camping-import.ts";
 import {
@@ -350,6 +351,16 @@ async function applyFestivalChanges(
       `Candidate edition ${input.expectedYear} does not match catalogue edition ${edition.year}`,
     );
 
+  const previousArtistIds = input.changes.some(({ field }) =>
+    ["lineup", "headliners"].includes(field),
+  )
+    ? (
+        await db.lineupEntry.findMany({
+          where: { editionId: edition.id },
+          select: { artistId: true },
+        })
+      ).map(({ artistId }) => artistId)
+    : undefined;
   const dateChanges = input.changes.filter(
     ({ field }) => field === "startDate" || field === "endDate",
   );
@@ -522,6 +533,7 @@ async function applyFestivalChanges(
     },
     changedFields: [...new Set(changedFields)],
     affectedArtistIds,
+    previousArtistIds,
   };
 }
 
@@ -535,6 +547,7 @@ export async function createPublication(
     actorLabel: string;
     fields: string[];
     affectedArtistIds?: string[];
+    previousArtistIds?: string[];
     evidence: unknown;
     playlistRefreshDeferral?: { policy: string; reason: string };
   },
@@ -554,6 +567,13 @@ export async function createPublication(
       evidence: json(input.evidence),
     },
   });
+  if (lineupChanged && input.previousArtistIds) {
+    const edition = await db.festivalEdition.findFirstOrThrow({
+      where: { festival: { slug: input.festivalSlug }, year: input.editionYear },
+      select: { id: true },
+    });
+    await recordArtistLineupAdditions(db, edition.id, input.previousArtistIds, publication.id);
+  }
   const playlistRefreshRequested =
     lineupChanged && !input.playlistRefreshDeferral && input.festivalSlug !== "full-rewind";
   if (playlistRefreshRequested)
@@ -1230,6 +1250,7 @@ export async function publishIngestionResult(
         actorLabel: "automatic-ingestion",
         fields: applied.changedFields,
         affectedArtistIds: applied.affectedArtistIds,
+        previousArtistIds: applied.previousArtistIds,
         evidence: {
           candidateId: candidate.id,
           sourceCommit: input.sourceCommit,
@@ -1348,6 +1369,7 @@ export async function publishAdminFestivalChange(
     actorLabel: input.actorLabel,
     fields: applied.changedFields,
     affectedArtistIds: applied.affectedArtistIds,
+    previousArtistIds: applied.previousArtistIds,
     evidence: { adminChangeId: input.change.id, sourceEvidence: input.change.sourceEvidence },
   });
 }
@@ -1576,6 +1598,7 @@ export async function publishAgentFestivalResolution(
     festivalSlug: input.festivalSlug,
     editionYear: edition.year,
     actorLabel: "openclaw-import-agent",
+    previousArtistIds: edition.lineup.map(({ artistId }) => artistId),
     fields: [...new Set(changedFields)],
     affectedArtistIds,
     evidence: {

@@ -51,6 +51,18 @@ export async function POST(request: Request) {
       spotify: {
         select: { spotifyUserId: true, lastSyncedAt: true, createdAt: true, updatedAt: true },
       },
+      artistWatches: {
+        orderBy: { createdAt: "asc" },
+        select: {
+          artistId: true,
+          channel: true,
+          frequency: true,
+          enabled: true,
+          activatedAt: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      },
       notificationPreferences: {
         orderBy: { createdAt: "asc" },
         select: {
@@ -59,6 +71,7 @@ export async function POST(request: Request) {
           channel: true,
           frequency: true,
           enabled: true,
+          activatedAt: true,
           createdAt: true,
           updatedAt: true,
         },
