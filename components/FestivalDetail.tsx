@@ -19,7 +19,7 @@ import { FestivalCamping } from "./FestivalCamping";
 import { useLanguage } from "./LanguageProvider";
 import type { PublicArrivalFact } from "@/lib/domain/festival";
 import { FestivalArrival } from "./FestivalArrival";
-import { PlanningTools } from "./PlanningTools";
+import { PlanningTools, useSavedDirectionsOrigin } from "./PlanningTools";
 import { FestivalPlaylistActions } from "./FestivalPlaylistActions";
 import type { PlaylistStatus } from "@/lib/domain/festival";
 import { editionOnHiatus } from "@/lib/edition-lifecycle";
@@ -72,6 +72,7 @@ export function FestivalDetail({
   const [lineupSort, setLineupSort] = useState<LineupSort>("official");
   const sortedLineup = sortFestivalLineup(item, lineupSort, locale, artistPopularity);
   const planner = useLocalPlanner();
+  const directionsOrigin = useSavedDirectionsOrigin();
   const displayNames = new Intl.DisplayNames([locale], { type: "region" });
   const prettyDate = (value: string) =>
     new Intl.DateTimeFormat(locale, {
@@ -286,6 +287,7 @@ export function FestivalDetail({
         festivals={festivals}
         discoveryLineups={discoveryLineups}
         favorites={planner.favoriteArtists}
+        origin={directionsOrigin}
       />
       <FestivalArrival facts={arrivalFacts} />
       <FestivalCamping facts={campingFacts} />

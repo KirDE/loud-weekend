@@ -14,6 +14,7 @@ import type { Festival, PlaylistStatus } from "@/lib/domain/festival";
 import type { DiscoveryLineups } from "@/lib/discovery-sort";
 import type { FestivalEdition } from "@/lib/domain/edition";
 import type { PublicArrivalFact, PublicCampingFact } from "@/lib/domain/festival";
+import { FestivalDirectionLink, useSavedDirectionsOrigin } from "./PlanningTools";
 import { FestivalArrival } from "./FestivalArrival";
 import { FestivalOverview } from "./FestivalOverview";
 import type { PublicFestivalOverview } from "@/lib/catalog/festival-overviews";
@@ -364,6 +365,7 @@ export function FestivalEditionContent({
 }) {
   const { t, date, dateTime, range, translateLabel } = usePublicCopy();
   const { language } = useLanguage();
+  const directionsOrigin = useSavedDirectionsOrigin();
   const paused = currentEditionOnHiatus(item);
   const downloadable = !paused && hasSeasonCalendarDates(item) && calendarEligible(item);
   const tickets =
@@ -435,6 +437,13 @@ export function FestivalEditionContent({
             </div>
           )}
         </div>
+      )}
+      {item.recordState === "current" && (
+        <FestivalDirectionLink
+          item={item}
+          origin={directionsOrigin}
+          venueAddress={arrivalFacts.find((fact) => fact.kind === "venue")?.description.en}
+        />
       )}
       <FestivalOverview overview={overview} />
       {paused ? (

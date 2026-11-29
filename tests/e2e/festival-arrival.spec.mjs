@@ -115,6 +115,7 @@ test("arrival details come from reviewed rows for the exact edition and organize
           "https://www.openstreetmap.org/search?query=Fixture%20City%2C%20Germany",
         );
         await expect(page.getByRole("link", { name: mapLabels[locale].venue })).toHaveCount(0);
+        await expect(page.locator('a[href*="google.com/maps/dir/"]')).toHaveCount(0);
         await expect(panel.getByText(fact.description[locale], { exact: false })).toBeVisible();
         await expect(panel.locator(`time[datetime="${fact.checkedOn}"]`)).toBeVisible();
         await expect(panel.locator(`a[href="${fact.sourceUrl}"]`)).toHaveAttribute(
@@ -181,6 +182,44 @@ test("arrival details come from reviewed rows for the exact edition and organize
         "https://www.openstreetmap.org/?mlat=50.123&mlon=8.456#map=17/50.123/8.456",
       );
 
+      for (const locale of ["en", "de", "ru"])
+        for (const width of [320, 1280]) {
+          const device = await browser.newContext({ viewport: { width, height: 900 } });
+          try {
+            await device.addInitScript(() =>
+              localStorage.setItem(
+                "festival-radar-planner-v1",
+                JSON.stringify({
+                  savedFilters: {
+                    customOrigin: {
+                      name: "Chosen origin",
+                      countryCode: "DE",
+                      latitude: 52.1,
+                      longitude: 13.2,
+                    },
+                  },
+                }),
+              ),
+            );
+            const routePage = await device.newPage();
+            await routePage.goto(`/${locale}/festivals/${slug}/2030/`);
+            const link = routePage.locator('a[href*="google.com/maps/dir/"]');
+            await expect(link).toContainText("Chosen origin");
+            const destination = new URL(await link.getAttribute("href"));
+            expect(destination.searchParams.get("origin")).toBe("52.1,13.2");
+            expect(destination.searchParams.get("destination")).toBe("50.123,8.456");
+            await expect(link).toHaveAttribute("rel", "noreferrer");
+            await link.focus();
+            await expect(link).toBeFocused();
+            expect(
+              await routePage.evaluate(() => document.documentElement.scrollWidth),
+            ).toBeLessThanOrEqual(width);
+            await routePage.reload();
+            await expect(link).toContainText("Chosen origin");
+          } finally {
+            await device.close();
+          }
+        }
       await db.festival.update({
         where: { id: festivalId },
         data: { officialUrl: "https://new.example.test/" },
@@ -191,6 +230,7 @@ test("arrival details come from reviewed rows for the exact edition and organize
       ).toBeVisible();
       await expect(page.getByRole("region", { name: headings.en })).toHaveCount(0);
       await expect(venueMap).toHaveCount(0);
+      await expect(page.locator('a[href*="google.com/maps/dir/"]')).toHaveCount(0);
       await expect(page.getByRole("link", { name: mapLabels.en.city })).toBeVisible();
 
       await db.festival.update({ where: { id: festivalId }, data: { officialUrl } });
@@ -201,6 +241,7 @@ test("arrival details come from reviewed rows for the exact edition and organize
       await page.reload();
       await expect(page.getByRole("region", { name: headings.en })).toHaveCount(0);
       await expect(venueMap).toHaveCount(0);
+      await expect(page.locator('a[href*="google.com/maps/dir/"]')).toHaveCount(0);
       await expect(page.getByRole("link", { name: mapLabels.en.city })).toBeVisible();
     } finally {
       await page.close();

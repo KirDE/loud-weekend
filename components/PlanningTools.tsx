@@ -4,7 +4,9 @@ import Link from "./CatalogLink";
 import type { Festival } from "@/lib/domain/festival";
 import { editionOnHiatus } from "@/lib/edition-lifecycle";
 import type { DiscoveryLineups } from "@/lib/discovery-sort";
-import { calendarUrls, similarFestivals } from "@/lib/planning";
+import { calendarUrls, similarFestivals, festivalDirections } from "@/lib/planning";
+import { discoveryOrigins } from "@/lib/discovery-preferences";
+import { useLocalPlanner } from "./LocalPlanner";
 import { StageTimetable } from "./StageTimetable";
 import { useLanguage, translate, type Language } from "./LanguageProvider";
 
@@ -18,6 +20,7 @@ const copy: Record<
     pending: string;
     venueMap: string;
     cityMap: string;
+    directions: string;
     shared: (count: number) => string;
   }
 > = {
@@ -29,6 +32,7 @@ const copy: Record<
     pending: "Calendar export unlocks when dates are announced.",
     venueMap: "Find the venue on OpenStreetMap ↗",
     cityMap: "Find the city on OpenStreetMap ↗",
+    directions: "Directions from",
     shared: (count) => `${count} shared act${count === 1 ? "" : "s"}`,
   },
   de: {
@@ -39,6 +43,7 @@ const copy: Record<
     pending: "Der Kalenderexport ist verfügbar, sobald die Termine bekannt sind.",
     venueMap: "Festivalgelände auf OpenStreetMap suchen ↗",
     cityMap: "Stadt auf OpenStreetMap suchen ↗",
+    directions: "Route ab",
     shared: (count) => `${count} gemeinsame Künstler`,
   },
   ru: {
@@ -49,6 +54,7 @@ const copy: Record<
     pending: "Экспорт в календарь появится после объявления дат.",
     venueMap: "Найти площадку на OpenStreetMap ↗",
     cityMap: "Найти город на OpenStreetMap ↗",
+    directions: "Маршрут из",
     shared: (count) => `Общих артистов: ${count}`,
   },
 };
@@ -80,15 +86,48 @@ const relatedCopy = {
   },
 };
 
+export function useSavedDirectionsOrigin() {
+  const planner = useLocalPlanner();
+  return planner.ready
+    ? {
+        ...(planner.savedFilters.customOrigin ??
+          discoveryOrigins[planner.savedFilters.origin].coordinates),
+        label:
+          planner.savedFilters.customOrigin?.name ??
+          discoveryOrigins[planner.savedFilters.origin].label,
+      }
+    : undefined;
+}
+
+export function FestivalDirectionLink({
+  item,
+  origin,
+  venueAddress,
+}: {
+  item: Parameters<typeof festivalDirections>[0];
+  origin?: { latitude: number; longitude: number; label: string };
+  venueAddress?: string;
+}) {
+  const { language } = useLanguage();
+  const href = festivalDirections(item, origin, venueAddress);
+  return href ? (
+    <a href={href} target="_blank" rel="noreferrer">
+      {copy[language].directions} {origin!.label} (Google Maps) ↗
+    </a>
+  ) : null;
+}
+
 export function PlanningTools({
   item,
   venueAddress,
+  origin,
   festivals,
   discoveryLineups,
   favorites,
 }: {
   item: Festival;
   venueAddress?: string;
+  origin?: { latitude: number; longitude: number; label: string };
   festivals: Festival[];
   discoveryLineups?: DiscoveryLineups;
   favorites?: readonly string[];
@@ -143,6 +182,7 @@ export function PlanningTools({
         ) : (
           <span>{hiatus ? translate(language, "editionHiatus") : t.pending}</span>
         )}
+        <FestivalDirectionLink item={item} origin={origin} venueAddress={venueAddress} />
         {map && (
           <a href={map} target="_blank" rel="noreferrer">
             {venue || address ? t.venueMap : t.cityMap}
