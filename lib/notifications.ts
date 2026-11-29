@@ -27,7 +27,7 @@ export type DetectedChange = {
 export async function recordChange(
   change: DetectedChange,
   client: typeof db | Prisma.TransactionClient = db,
-  subscriptionCutoff?: Date,
+  subscriptionCutoff?: { outboxId: string },
 ): Promise<NotificationEvent> {
   if (client === db) return db.$transaction((tx) => recordChange(change, tx, subscriptionCutoff));
   const created = await client.notificationEvent.createMany({
@@ -39,30 +39,31 @@ export async function recordChange(
   });
   // No retrospective fan-out to people who followed after the publication.
   if (!created.count) return event;
-  const preferences = event.artistId
-    ? (
-        await client.artistWatch.findMany({
-          where: {
-            artistId: event.artistId,
-            enabled: true,
-            activatedAt: { lte: subscriptionCutoff ?? event.createdAt },
-          },
-          include: { user: { select: { emailVerifiedAt: true } } },
-        })
-      ).map((watch) => ({ ...watch, festivalId: null }))
-    : await client.notificationPreference.findMany({
-        where: {
-          enabled: true,
-          eventType: event.type,
-          OR: [{ festivalId: event.festivalId }, { festivalId: null }],
-          activatedAt: { lte: subscriptionCutoff ?? event.createdAt },
-        },
-        include: { user: { select: { emailVerifiedAt: true } } },
-      });
+  // Compare full PostgreSQL precision in one snapshot; JS Date would truncate microseconds.
+  const cutoff = subscriptionCutoff
+    ? Prisma.sql`(SELECT "createdAt" FROM "IngestionNotificationOutbox" WHERE id = ${subscriptionCutoff.outboxId})`
+    : Prisma.sql`(SELECT "createdAt" FROM "NotificationEvent" WHERE id = ${event.id})`;
+  type EligiblePreference = {
+    userId: string;
+    festivalId: string | null;
+    channel: NotificationChannel;
+    frequency: NotificationFrequency;
+    emailVerifiedAt: Date | null;
+  };
+  const scope = event.artistId
+    ? Prisma.sql`p."artistId" = ${event.artistId}`
+    : Prisma.sql`p."eventType" = ${event.type}::"NotificationEventType"
+        AND (p."festivalId" = ${event.festivalId} OR p."festivalId" IS NULL)`;
+  const table = event.artistId ? Prisma.sql`"ArtistWatch"` : Prisma.sql`"NotificationPreference"`;
+  const festivalScope = event.artistId ? Prisma.sql`NULL::text` : Prisma.sql`p."festivalId"`;
+  const preferences = await client.$queryRaw<EligiblePreference[]>(Prisma.sql`
+    SELECT p."userId", p.channel, p.frequency, ${festivalScope} AS "festivalId", u."emailVerifiedAt"
+    FROM ${table} p JOIN "User" u ON u.id = p."userId"
+    WHERE p.enabled AND ${scope} AND p."activatedAt" <= ${cutoff}
+  `);
   const effectivePreferences = new Map<string, (typeof preferences)[number]>();
   for (const preference of preferences) {
-    if (preference.channel === NotificationChannel.EMAIL && !preference.user.emailVerifiedAt)
-      continue;
+    if (preference.channel === NotificationChannel.EMAIL && !preference.emailVerifiedAt) continue;
     const key = `${preference.userId}:${preference.channel}`;
     const current = effectivePreferences.get(key);
     if (!current || (current.festivalId === null && preference.festivalId !== null))
@@ -168,16 +169,14 @@ export async function dispatchDue(frequency?: NotificationFrequency, limit = 100
       continue;
     }
     if (delivery.event.artistId) {
-      const stillFollowing = await db.artistWatch.findFirst({
-        where: {
-          userId: delivery.userId,
-          channel: delivery.channel,
-          artistId: delivery.event.artistId,
-          enabled: true,
-          activatedAt: { lte: delivery.event.createdAt },
-        },
-      });
-      if (!stillFollowing) {
+      const [watch] = await db.$queryRaw<Array<{ present: boolean }>>`
+        SELECT EXISTS (
+          SELECT 1 FROM "ArtistWatch" p JOIN "NotificationEvent" e ON e.id = ${delivery.eventId}
+          WHERE p."userId" = ${delivery.userId} AND p.channel = ${delivery.channel}::"NotificationChannel"
+            AND p."artistId" = e."artistId" AND p.enabled AND p."activatedAt" <= e."createdAt"
+        ) AS present
+      `;
+      if (!watch?.present) {
         await db.notificationDelivery.updateMany({
           where: { id: delivery.id, claimToken },
           data: {

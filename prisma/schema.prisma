@@ -740,7 +740,7 @@ model AdminAuditEntry {
 }
 
 model NotificationPreference {
-  activatedAt DateTime @default(dbgenerated("timezone('UTC', clock_timestamp())"))
+  activatedAt DateTime @default(dbgenerated("timezone('UTC', clock_timestamp())")) @db.Timestamp(6)
   id         String                @id @default(cuid())
   userId     String
   festivalId String?
@@ -757,7 +757,7 @@ model NotificationPreference {
 }
 
 model ArtistWatch {
-  activatedAt DateTime @default(dbgenerated("timezone('UTC', clock_timestamp())"))
+  activatedAt DateTime @default(dbgenerated("timezone('UTC', clock_timestamp())")) @db.Timestamp(6)
   id        String @id @default(cuid())
   userId    String
   artistId  String
@@ -799,7 +799,7 @@ model NotificationEvent {
   url        String?
   occurredAt DateTime
   payload    Json?
-  createdAt  DateTime               @default(dbgenerated("timezone('UTC', clock_timestamp())"))
+  createdAt  DateTime               @default(dbgenerated("timezone('UTC', clock_timestamp())")) @db.Timestamp(6)
   deliveries NotificationDelivery[]
 
   @@index([festivalId, type, occurredAt])
@@ -1006,7 +1006,7 @@ model IngestionNotificationOutbox {
   publicationId String
   dedupeKey     String
   event         Json
-  createdAt     DateTime           @default(dbgenerated("timezone('UTC', clock_timestamp())"))
+  createdAt     DateTime           @default(dbgenerated("timezone('UTC', clock_timestamp())")) @db.Timestamp(6)
   deliveredAt   DateTime?
   publication   CatalogPublication @relation(fields: [publicationId], references: [id], onDelete: Restrict)
 

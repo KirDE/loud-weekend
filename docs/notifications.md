@@ -41,6 +41,8 @@ use the database insertion clock, including inside older transactions; cadence-o
 edits preserve it. Artist dispatch also rejects watches re-enabled after the event.
 Event and outbox creation cutoffs use the same database insertion clock. All these
 naive timestamp columns explicitly use UTC, independent of the database session zone.
+They retain PostgreSQL microseconds; fan-out and unsubscribe eligibility compare persisted
+activation and event/outbox timestamps directly in SQL, without a JavaScript Date round trip.
 Existing rows conservatively start from their last update time on migration. Existing festival
 subscriptions retain their separate display-change events; choosing both scopes
 can intentionally yield a festival-change alert as well as an artist-watch alert.

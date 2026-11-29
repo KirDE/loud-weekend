@@ -1,10 +1,10 @@
 -- Initial activation uses insertion time, never an older transaction-start time.
 -- Preserve the latest known effective state for pre-existing subscriptions.
 ALTER TABLE "NotificationPreference"
-  ADD COLUMN "activatedAt" TIMESTAMP(3) NOT NULL DEFAULT timezone('UTC', clock_timestamp());
+  ADD COLUMN "activatedAt" TIMESTAMP(6) NOT NULL DEFAULT timezone('UTC', clock_timestamp());
 UPDATE "NotificationPreference" SET "activatedAt" = "updatedAt";
 ALTER TABLE "ArtistWatch"
-  ADD COLUMN "activatedAt" TIMESTAMP(3) NOT NULL DEFAULT timezone('UTC', clock_timestamp());
+  ADD COLUMN "activatedAt" TIMESTAMP(6) NOT NULL DEFAULT timezone('UTC', clock_timestamp());
 UPDATE "ArtistWatch" SET "activatedAt" = "updatedAt";
 
 -- Enforce activation transitions for every writer, including concurrent API upserts.
@@ -29,3 +29,7 @@ ALTER TABLE "NotificationEvent"
   ALTER COLUMN "createdAt" SET DEFAULT timezone('UTC', clock_timestamp());
 ALTER TABLE "IngestionNotificationOutbox"
   ALTER COLUMN "createdAt" SET DEFAULT timezone('UTC', clock_timestamp());
+
+-- Keep PostgreSQL microseconds for cutoff ordering; comparisons never round-trip through JS Date.
+ALTER TABLE "NotificationEvent" ALTER COLUMN "createdAt" TYPE TIMESTAMP(6);
+ALTER TABLE "IngestionNotificationOutbox" ALTER COLUMN "createdAt" TYPE TIMESTAMP(6);

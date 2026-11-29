@@ -39,7 +39,7 @@ export async function drainIngestionNotificationOutbox(
         await recordChange(
           { ...event, occurredAt: new Date(event.occurredAt) } as DetectedChange,
           tx,
-          row.createdAt,
+          { outboxId: row.id },
         );
         await options.afterRecord?.();
         await tx.ingestionNotificationOutbox.update({

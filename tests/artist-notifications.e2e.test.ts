@@ -59,6 +59,22 @@ async function publish(headliners: string[], lineup: string[], sourceId = random
   );
 }
 
+async function stagedCutoff(at: Date) {
+  const publication = await db.catalogPublication.findFirstOrThrow({
+    where: { festivalSlug: slug },
+  });
+  const row = await db.ingestionNotificationOutbox.create({
+    data: {
+      publicationId: publication.id,
+      dedupeKey: randomUUID(),
+      event: {},
+      createdAt: at,
+      deliveredAt: at,
+    },
+  });
+  return { outboxId: row.id };
+}
+
 test.before(async () => {
   const one = await db.artist.create({
     data: artist(`${prefix}-one`, `Watch Artist ${prefix}`, [`Verified Watch Alias ${prefix}`]),
@@ -320,7 +336,7 @@ test("activation, not row age, gates delayed fan-out and queued artist dispatch"
     message: "Fixture",
     occurredAt: cutoff,
   };
-  const delayed = await recordChange(change, db, cutoff);
+  const delayed = await recordChange(change, db, await stagedCutoff(cutoff));
   assert.equal(await db.notificationDelivery.count({ where: { eventId: delayed.id } }), 0);
   // Same active watch still receives future publications after a cadence edit.
   const future = await recordChange({ ...change, dedupeKey: `${prefix}-activation-new` });
@@ -396,7 +412,7 @@ test("initial inserts use insertion time even inside a transaction older than pu
     const event = await recordChange(
       { ...change, artistId, dedupeKey: `${prefix}-clock-delayed-${artistId ?? "festival"}` },
       db,
-      cutoff,
+      await stagedCutoff(cutoff),
     );
     assert.equal(await db.notificationDelivery.count({ where: { eventId: event.id, userId } }), 0);
   }
@@ -472,4 +488,84 @@ test("publication cutoffs use insertion time, not an older publication transacti
     1,
   );
   await db.user.delete({ where: { id: follower.id } });
+});
+
+test("database microsecond cutoffs exclude later opt-ins without a JavaScript Date round trip", async () => {
+  const added = await db.artist.create({
+    data: artist(`${prefix}-micro`, `Micro Artist ${prefix}`),
+  });
+  const early = await db.user.create({
+    data: { email: `${prefix}-micro-early@example.test`, emailVerifiedAt: now },
+  });
+  const late = await db.user.create({
+    data: { email: `${prefix}-micro-late@example.test`, emailVerifiedAt: now },
+  });
+  for (const [user, fraction] of [
+    [early, "123000"],
+    [late, "123200"],
+  ] as const) {
+    const stamp = `2020-01-01 00:00:00.${fraction}`;
+    await db.$executeRaw`INSERT INTO "ArtistWatch"
+      (id, "userId", "artistId", channel, "activatedAt", "updatedAt")
+      VALUES (${randomUUID()}, ${user.id}, ${added.id}, 'EMAIL', ${stamp}::timestamp, now())`;
+    await db.$executeRaw`INSERT INTO "NotificationPreference"
+      (id, "userId", "festivalId", "eventType", channel, "activatedAt", "updatedAt")
+      VALUES (${randomUUID()}, ${user.id}, ${slug + ":2027"}, 'ARTIST_ADDED', 'EMAIL', ${stamp}::timestamp, now())`;
+  }
+  await db.$executeRawUnsafe(`CREATE FUNCTION fixture_micro_event() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN NEW."createdAt" = timestamp '2020-01-01 00:00:00.123100'; RETURN NEW; END; $$`);
+  await db.$executeRawUnsafe(`CREATE TRIGGER fixture_micro_event BEFORE INSERT ON "NotificationEvent"
+    FOR EACH ROW EXECUTE FUNCTION fixture_micro_event()`);
+  try {
+    const payload = {
+      festivalId: `${slug}:2027`,
+      type: "ARTIST_ADDED" as const,
+      title: "Fixture",
+      message: "Fixture",
+      occurredAt: now,
+    };
+    const direct = await recordChange({
+      ...payload,
+      artistId: added.id,
+      dedupeKey: `${prefix}-micro-direct`,
+    });
+    assert.equal(
+      await db.notificationDelivery.count({ where: { eventId: direct.id, userId: late.id } }),
+      0,
+      "later same-millisecond artist opt-in is excluded",
+    );
+    assert.equal(
+      await db.notificationDelivery.count({ where: { eventId: direct.id, userId: early.id } }),
+      1,
+    );
+    const publication = await db.catalogPublication.findFirstOrThrow({
+      where: { festivalSlug: slug },
+    });
+    const outbox = await db.ingestionNotificationOutbox.create({
+      data: {
+        publicationId: publication.id,
+        dedupeKey: `${prefix}-micro-outbox`,
+        event: {},
+        deliveredAt: now,
+      },
+    });
+    await db.$executeRaw`UPDATE "IngestionNotificationOutbox"
+      SET "createdAt" = timestamp '2020-01-01 00:00:00.123100' WHERE id = ${outbox.id}`;
+    const delayed = await recordChange({ ...payload, dedupeKey: `${prefix}-micro-delayed` }, db, {
+      outboxId: outbox.id,
+    });
+    assert.equal(
+      await db.notificationDelivery.count({ where: { eventId: delayed.id, userId: late.id } }),
+      0,
+      "later same-millisecond festival opt-in is excluded",
+    );
+    assert.equal(
+      await db.notificationDelivery.count({ where: { eventId: delayed.id, userId: early.id } }),
+      1,
+    );
+  } finally {
+    await db.$executeRawUnsafe('DROP TRIGGER fixture_micro_event ON "NotificationEvent"');
+    await db.$executeRawUnsafe("DROP FUNCTION fixture_micro_event()");
+    await db.user.deleteMany({ where: { id: { in: [early.id, late.id] } } });
+  }
 });
