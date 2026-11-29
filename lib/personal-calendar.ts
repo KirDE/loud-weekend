@@ -1,6 +1,7 @@
 import type { Festival } from "./domain/festival.ts";
 import { editionOnHiatus } from "./edition-lifecycle.ts";
 import { festivalDateInterval } from "./festival-dates.ts";
+import { calendarEligible, isCalendarAttendance } from "./planning.ts";
 
 export function personalCalendar(
   festivals: Festival[],
@@ -10,10 +11,10 @@ export function personalCalendar(
   const undated: Festival[] = [];
   for (const festival of festivals) {
     const attendance = attendanceFor(festival.slug, festival.editionYear);
-    if (attendance !== "going" && attendance !== "maybe") continue;
+    if (!isCalendarAttendance(attendance)) continue;
     if (editionOnHiatus(festival)) continue;
     const interval = festivalDateInterval(festival);
-    if (interval) dated.push({ festival, ...interval });
+    if (interval && calendarEligible(festival)) dated.push({ festival, ...interval });
     else undated.push(festival);
   }
   dated.sort(

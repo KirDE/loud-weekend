@@ -112,6 +112,10 @@ export function escapeIcs(value: string) {
     .replaceAll(/\r\n|\r|\n/g, "\\n");
 }
 
+export function isCalendarAttendance(value: unknown): boolean {
+  return value === "going" || value === "maybe";
+}
+
 /** Scheduled calendar eligibility, not a mutation of canonical date facts. */
 export function calendarEligible(item: CalendarEvent): boolean {
   return calendarDates(item) !== null;

@@ -105,7 +105,7 @@ function readyPlanner(items, locale, overrides = {}) {
   const preferences = {
     ready: true,
     favoriteFestivals: [paused.slug, active.slug],
-    attendance: { [paused.slug]: "going" },
+    attendance: { [paused.slug]: "going", [active.slug]: "maybe" },
     playlistFestivals: items.map((f) => f.slug),
     favoriteArtists: [],
     ...overrides,
@@ -211,18 +211,21 @@ for (const locale of ["en", "de", "ru"]) {
       startDate: "2028-08-27",
       endDate: "2028-08-28",
     };
-    const single = readyPlanner([paused, otherYear], locale);
+    const seasonAttendance = { ["2028:" + otherYear.slug]: "maybe" };
+    const single = readyPlanner([paused, otherYear], locale, { seasonAttendance });
     assert.match(single, /<h1>[^<]+<\/h1>/);
     assert.doesNotMatch(single, /<h1>[^<]*2027/);
     assert.match(single, /download="loud-weekend-2028\.ics"/);
     assert.match(payload(single), /UID:other-event-2028@festival-radar/);
     assert.doesNotMatch(payload(single), /rock-en-seine/);
-    const mixed = readyPlanner([{ ...paused, editionLifecycle: undefined }, otherYear], locale);
+    const mixed = readyPlanner([{ ...paused, editionLifecycle: undefined }, otherYear], locale, {
+      seasonAttendance,
+    });
     assert.match(mixed, /download="loud-weekend\.ics"/);
     assert.match(payload(mixed), /UID:rock-en-seine-2027@festival-radar/);
     assert.match(payload(mixed), /UID:other-event-2028@festival-radar/);
     const unknown = readyPlanner([{ ...otherYear, editionYear: undefined }], locale);
-    assert.match(unknown, /download="loud-weekend\.ics"/);
+    assert.doesNotMatch(unknown, /data:text\/calendar/);
   });
   test(`actual planning tools suppress calendar/timetable and do not promise a pending date in ${locale}`, () => {
     const html = render(locale, h(PlanningTools, { item: paused, festivals: [paused, active] }));
@@ -322,5 +325,89 @@ for (const locale of ["en", "de", "ru"]) {
     assert.match(future, /<option value="maybe" selected=""/);
     assert.match(payload(future), /UID:other-event-2028@festival-radar/);
     assert.match(readyPlanner([active], locale, bothSeasons), /<option value="going" selected=""/);
+  });
+}
+
+for (const locale of ["en", "de", "ru"]) {
+  test(`planner ICS contains only explicit Going and Maybe choices (${locale})`, () => {
+    const maybe = { ...active, slug: "maybe-event", name: "Maybe Event" };
+    const declined = { ...active, slug: "declined-event", name: "Declined Event" };
+    const favorite = { ...active, slug: "favorite-only", name: "Favorite Only" };
+    const items = [active, maybe, declined, favorite, paused];
+    const html = readyPlanner(items, locale, {
+      favoriteFestivals: [declined.slug, favorite.slug],
+      attendance: { [active.slug]: "going", [maybe.slug]: "maybe", [declined.slug]: "not-going" },
+    });
+    const ics = payload(html);
+    assert.equal((ics.match(/BEGIN:VEVENT/g) || []).length, 2);
+    assert.match(ics, /UID:other-event-2027@festival-radar/);
+    assert.match(ics, /UID:maybe-event-2027@festival-radar/);
+    assert.match(ics, /DTSTART;VALUE=DATE:20270827\r\nDTEND;VALUE=DATE:20270829/);
+    assert.doesNotMatch(ics, /declined-event|favorite-only|rock-en-seine/);
+    assert.match(html, /<strong>Declined Event<\/strong>/);
+    assert.match(html, /<strong>Favorite Only<\/strong>/);
+    assert.doesNotMatch(
+      readyPlanner([declined, favorite], locale, {
+        favoriteFestivals: [declined.slug, favorite.slug],
+        attendance: { [declined.slug]: "not-going" },
+      }),
+      /data:text\/calendar/,
+    );
+  });
+}
+
+const { code: seasonCode } = await transform(
+  await readFile(new URL("../components/SeasonPlan.tsx", import.meta.url), "utf8"),
+  { loader: "tsx", jsx: "automatic", format: "cjs", target: "es2022" },
+);
+
+for (const locale of ["en", "de", "ru"]) {
+  test(`season ICS uses the same attendance policy and still requires verified dates (${locale})`, () => {
+    const seasonModule = { exports: {} };
+    const statuses = {
+      [active.slug]: "going",
+      "maybe-event": "maybe",
+      "declined-event": "not-going",
+      "unverified-dates": "going",
+      [paused.slug]: "going",
+    };
+    const deps = {
+      "react/jsx-runtime": require("react/jsx-runtime"),
+      "@/lib/planning": planning,
+      "@/lib/edition-lifecycle": lifecycle,
+      "@/lib/catalog/seasons": require("../lib/catalog/seasons.ts"),
+      "./LanguageProvider": language,
+      "./LocalPlanner": {
+        useLocalPlanner: () => ({
+          ready: true,
+          editionAttendance: (slug, year) => (year === 2027 ? statuses[slug] : undefined),
+        }),
+      },
+    };
+    new Function("require", "module", "exports", seasonCode)(
+      (id) => {
+        assert.ok(Object.hasOwn(deps, id), id);
+        return deps[id];
+      },
+      seasonModule,
+      seasonModule.exports,
+    );
+    const verified = { ...active, provenance: [{ field: "dates" }] };
+    const items = [
+      verified,
+      { ...verified, slug: "maybe-event" },
+      { ...verified, slug: "declined-event" },
+      { ...verified, slug: "favorite-only" },
+      { ...verified, slug: "unverified-dates", provenance: [] },
+      { ...paused, provenance: verified.provenance },
+    ];
+    const html = render(locale, h(seasonModule.exports.SeasonCalendar, { items, year: 2027 }));
+    assert.match(html, /download="loud-weekend-2027-plan\.ics"/);
+    const ics = payload(html);
+    assert.equal((ics.match(/BEGIN:VEVENT/g) || []).length, 2);
+    assert.match(ics, /UID:other-event-2027@festival-radar/);
+    assert.match(ics, /UID:maybe-event-2027@festival-radar/);
+    assert.match(ics, /DTSTART;VALUE=DATE:20270827\r\nDTEND;VALUE=DATE:20270829/);
+    assert.doesNotMatch(ics, /declined-event|favorite-only|unverified-dates|rock-en-seine/);
   });
 }

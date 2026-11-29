@@ -3,7 +3,7 @@
 import { editionOnHiatus } from "@/lib/edition-lifecycle";
 import type { FestivalEdition } from "@/lib/domain/edition";
 import { hasSeasonCalendarDates } from "@/lib/catalog/seasons";
-import { calendarEligible, calendarFile } from "@/lib/planning";
+import { calendarEligible, calendarFile, isCalendarAttendance } from "@/lib/planning";
 import { useLanguage } from "./LanguageProvider";
 import { useLocalPlanner, type Attendance } from "./LocalPlanner";
 
@@ -89,7 +89,7 @@ export function SeasonCalendar({
     const attendance = planner.editionAttendance(item.slug, year);
     return (
       planner.ready &&
-      (attendance === "going" || attendance === "maybe") &&
+      isCalendarAttendance(attendance) &&
       hasSeasonCalendarDates(item) &&
       calendarEligible(item)
     );
