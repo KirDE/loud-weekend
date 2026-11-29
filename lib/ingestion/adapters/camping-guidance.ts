@@ -211,6 +211,17 @@ export function parseCampingGuidance(html: string, slug: CampingSlug, year: numb
       ),
     );
     if (!sanitary || (sanitary.groups?.since && +sanitary.groups.since !== year)) return;
+    const sanitaryBlock = $("p")
+      .filter((_, el) => plain($(el).text()) === sanitary[0])
+      .parent();
+    // The organizer puts sanitary guidance in its own card body. Validate that
+    // entire visible scope, including separate paragraphs and bare text nodes.
+    if (
+      sanitaryBlock.length !== 1 ||
+      !sanitaryBlock.hasClass("card-body") ||
+      plain(sanitaryBlock.text()) !== sanitary[0]
+    )
+      return;
     const openingStatement = /\bthe (?:alcatraz )?campsite is open from\b/i;
     const openings = pass
       .flatMap((item) => item.split(/(?=\bthe (?:alcatraz )?campsite is open from\b)/i))

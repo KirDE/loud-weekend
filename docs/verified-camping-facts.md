@@ -44,7 +44,10 @@ number. The whole motorhome paragraph must match a recognized structure;
 additional sentences or paragraphs are withheld for review, not filtered through
 a keyword blocklist. Recognized pitch dimensions/prices and motorhome-only
 sold-out status are retained as localized caveats. Sanitary statements also use
-a whole-statement grammar; recognized distance and edition-specific extra-shower
+a whole-statement grammar and require the entire visible sanitary card body to
+contain only that statement. Separate restriction paragraphs or text nodes are
+withheld; hidden content is not treated as visible organizer evidence. Recognized
+distance and edition-specific extra-shower
 information is retained in caveats. Unrecognized rating formats
 are withheld for review.
 The Graspop adapter can propose accessible showers/toilets specifically in the

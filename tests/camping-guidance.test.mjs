@@ -211,3 +211,20 @@ test("sanitary qualifiers are recognized as whole statements, not a restriction 
     undefined,
   );
 });
+
+test("separate sanitary restrictions cannot contradict published round-the-clock access", () => {
+  const page = fixture("alcatraz");
+  const target = "(showers and toilets with running water).</p>";
+  assert.ok(page.includes(target));
+  for (const addition of [
+    "<p>Showers close overnight.</p>",
+    "<p>An additional access fee must be paid.</p>",
+    "<div>Entry requires a separate reservation.</div>",
+    "Access is suspended after midnight.",
+  ]) {
+    assert.equal(
+      parseCampingGuidance(page.replace(target, target + addition), "alcatraz", 2027),
+      undefined,
+    );
+  }
+});
