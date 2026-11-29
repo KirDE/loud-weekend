@@ -69,6 +69,15 @@ test("the public map shows only persisted venue evidence for the selected editio
         .last();
     };
 
+    const eventPlace = async (page, lang, path = "") => {
+      await page.goto(`/${lang}/festivals/${festivalSlug}/${path}`);
+      const event = JSON.parse(
+        await page.locator('script[type="application/ld+json"]').textContent(),
+      );
+      expect(event["@type"]).toBe("MusicEvent");
+      return event.location;
+    };
+
     const preview = await collectReviewedVenue(db, edition, { fetchImpl: response(html) });
     expect(preview).toMatchObject({
       name: "Josefov Fortress",
@@ -88,6 +97,7 @@ test("the public map shows only persisted venue evidence for the selected editio
     const before = await browser.newPage({ viewport: { width: 320, height: 844 } });
     try {
       await expect(await venueInMapList(before, "en")).toContainText("Approximate location");
+      expect((await eventPlace(before, "en", `${edition}/`)).geo).toBeUndefined();
     } finally {
       await before.close();
     }
@@ -174,6 +184,16 @@ test("the public map shows only persisted venue evidence for the selected editio
       try {
         const location = await venueInMapList(page, lang);
         await expect(location).toContainText(`${preview.name} · ${confirmed}`);
+        const place = {
+          name: refreshed.name,
+          geo: {
+            "@type": "GeoCoordinates",
+            latitude: refreshed.latitude,
+            longitude: refreshed.longitude,
+          },
+        };
+        expect(await eventPlace(page, lang)).toMatchObject(place);
+        expect(await eventPlace(page, lang, `${edition}/`)).toMatchObject(place);
       } finally {
         await page.close();
       }
@@ -184,6 +204,7 @@ test("the public map shows only persisted venue evidence for the selected editio
       const location = await venueInMapList(changed, "en");
       await expect(location).toContainText("Approximate location");
       await expect(location).not.toContainText(preview.name);
+      expect((await eventPlace(changed, "en", `${edition + 1}/`)).geo).toBeUndefined();
     } finally {
       await changed.close();
     }

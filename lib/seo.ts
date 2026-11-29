@@ -30,6 +30,7 @@ export function localizedAlternates(path: string): Record<string, string> {
 export function festivalMusicEvent(item: SeoFestival, language?: string, path?: string) {
   if (editionOnHiatus(item)) return null;
   const interval = festivalDateInterval(item);
+  const { venue } = item;
   const performers = [...new Set(announcedArtists(item))]
     .filter((name) => name.trim())
     .map((name) => ({ "@type": "MusicGroup", name }));
@@ -54,7 +55,16 @@ export function festivalMusicEvent(item: SeoFestival, language?: string, path?: 
       : {}),
     location: {
       "@type": "Place",
-      name: item.venue?.name || item.city || item.country,
+      name: venue?.name || item.city || item.country,
+      ...(venue
+        ? {
+            geo: {
+              "@type": "GeoCoordinates",
+              latitude: venue.latitude,
+              longitude: venue.longitude,
+            },
+          }
+        : {}),
       address: {
         "@type": "PostalAddress",
         addressCountry: item.countryCode,
