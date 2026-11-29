@@ -419,6 +419,41 @@ location = /api/analytics/page-view/ {
     proxy_set_header X-Real-IP "";
     proxy_set_header X-Forwarded-For "";
 }
+
+# A subscription key is a bearer secret. Keep both spellings out of request logs.
+location = /api/calendar/feed {
+    access_log off;
+    error_log /dev/null;
+    proxy_cache off;
+    proxy_pass http://127.0.0.1:$port;
+    proxy_http_version 1.1;
+    proxy_set_header Host \$host;
+    proxy_set_header X-Forwarded-Proto \$scheme;
+    proxy_set_header X-Real-IP "";
+    proxy_set_header X-Forwarded-For "";
+    proxy_hide_header Cache-Control;
+    add_header Cache-Control "private, no-store" always;
+    proxy_hide_header Referrer-Policy;
+    add_header Referrer-Policy "no-referrer" always;
+}
+
+
+# A subscription key is a bearer secret. Keep both spellings out of request logs.
+location = /api/calendar/feed/ {
+    access_log off;
+    error_log /dev/null;
+    proxy_cache off;
+    proxy_pass http://127.0.0.1:$port;
+    proxy_http_version 1.1;
+    proxy_set_header Host \$host;
+    proxy_set_header X-Forwarded-Proto \$scheme;
+    proxy_set_header X-Real-IP "";
+    proxy_set_header X-Forwarded-For "";
+    proxy_hide_header Cache-Control;
+    add_header Cache-Control "private, no-store" always;
+    proxy_hide_header Referrer-Policy;
+    add_header Referrer-Policy "no-referrer" always;
+}
 NGINX
 chmod 0644 "$nginx_vhost"
 

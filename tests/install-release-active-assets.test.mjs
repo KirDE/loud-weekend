@@ -284,3 +284,24 @@ test("failed cleanup retains recovery snapshots and the original failure status"
   await rm(backupPaths[1], { recursive: true, force: true });
   await rm(backupPaths[2], { recursive: true, force: true });
 });
+
+test("installed private calendar proxy excludes token queries from logs and caches", async (t) => {
+  const h = await fixture(t);
+  assert.equal(h.result.status, 0, h.result.stderr);
+  const nginx = await readFile(h.dir + "/vhosts/loudweekend.eu/conf/vhost_nginx.conf", "utf8");
+  for (const route of ["/api/calendar/feed", "/api/calendar/feed/"]) {
+    const start = nginx.indexOf(`location = ${route} {`);
+    assert.ok(start >= 0, `Missing private calendar location: ${route}`);
+    const block = nginx.slice(start, nginx.indexOf("\n}", start) + 2);
+    assert.match(block, /access_log off;/);
+    assert.match(block, /error_log \/dev\/null;/);
+    assert.match(block, /proxy_cache off;/);
+    assert.match(block, /proxy_pass http:\/\/127\.0\.0\.1:3100;/);
+    assert.match(block, /proxy_hide_header Cache-Control;/);
+    assert.match(block, /add_header Cache-Control "private, no-store" always;/);
+    assert.match(block, /add_header Referrer-Policy "no-referrer" always;/);
+    assert.match(block, /proxy_set_header X-Real-IP "";/);
+    assert.match(block, /proxy_set_header X-Forwarded-For "";/);
+  }
+  assert.ok(nginx.includes("/api/analytics/page-view/"), "Keep existing analytics protection");
+});
