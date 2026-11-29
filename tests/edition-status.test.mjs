@@ -14,7 +14,12 @@ import { readEditionHistory } from "../lib/catalog/public-history.ts";
 import { EditionHistory } from "../components/EditionHistory.tsx";
 import { FestivalEditionContent } from "../components/PublicCatalogPages.tsx";
 import { parseSeasonYear, publicSeasonEditions } from "../lib/catalog/seasons.ts";
-import { canonicalPath, localizedAlternates } from "../lib/seo.ts";
+import {
+  canonicalPath,
+  festivalDescription,
+  festivalMusicEvent,
+  localizedAlternates,
+} from "../lib/seo.ts";
 import { notificationEventsForChanges } from "../lib/ingestion/notification-events.ts";
 import { ticketPresentation } from "../lib/tickets.ts";
 import { LocalPlannerProvider } from "../components/LocalPlanner.tsx";
@@ -110,7 +115,7 @@ function loadPage(
     "@/lib/catalog/repository": {
       getCatalog: async () => ({ editions, artists, editionPlaylists }),
     },
-    "@/lib/seo": { canonicalPath, localizedAlternates },
+    "@/lib/seo": { canonicalPath, festivalDescription, festivalMusicEvent, localizedAlternates },
     "@/components/PublicCatalogPages": { FestivalEditionContent },
     "@/components/EditionHistory": { EditionHistory },
     "@/lib/catalog/seasons": { parseSeasonYear, publicSeasonEditions },
@@ -783,4 +788,21 @@ test("current edition with no matching public link or refresh failure renders no
   assert.match(failed, /Spotify playlist/);
   assert.match(failed, /Latest refresh failed/);
   assert.doesNotMatch(failed, /YouTube Music|open\.spotify\.com/);
+});
+
+test("exact-edition route emits its own metadata and factual schema, not the series URL", async () => {
+  const item = makeEdition({ recordState: "current", lineup: ["Sample Artist"] });
+  const page = loadPage([item]);
+  const meta = await page.generateMetadata({
+    params: Promise.resolve({ slug: item.slug, year: "2027" }),
+  });
+  assert.match(meta.description, /Synthetic Fest 2027.*Announced acts: Sample Artist/);
+  const html = await renderEdition(item);
+  const raw = html.match(/<script type="application\/ld\+json">(.*?)<\/script>/)?.[1];
+  assert.ok(raw, "Exact edition must expose MusicEvent, not just the series page");
+  const event = JSON.parse(raw);
+  assert.equal(event.url, "https://loudweekend.eu/festivals/synthetic-fest/2027/");
+  assert.deepEqual(event.performer, [{ "@type": "MusicGroup", name: "Sample Artist" }]);
+  assert.equal(event.startDate, undefined);
+  assert.equal(event.offers, undefined);
 });

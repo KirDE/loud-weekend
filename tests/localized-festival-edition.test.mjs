@@ -3,7 +3,8 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { transform } from "esbuild";
 import { parseSeasonYear, publicSeasonEditions } from "../lib/catalog/seasons.ts";
-import { canonicalPath, localizedAlternates } from "../lib/seo.ts";
+import { canonicalPath, festivalDescription, localizedAlternates } from "../lib/seo.ts";
+import { festival } from "./support/catalog.ts";
 import { socialPreviewMetadata } from "../lib/social-preview.ts";
 
 const source = await readFile(
@@ -30,7 +31,7 @@ function loadRoute(editions) {
     "@/lib/catalog/repository": { getCatalog: async () => ({ editions }) },
     "@/lib/catalog/public": { supportedLanguages: ["en", "de", "ru"] },
     "@/lib/catalog/seasons": { parseSeasonYear, publicSeasonEditions },
-    "@/lib/seo": { canonicalPath, localizedAlternates },
+    "@/lib/seo": { canonicalPath, festivalDescription, localizedAlternates },
     "@/lib/social-preview": { socialPreviewMetadata },
   };
   new Function("require", "module", "exports", code)(
@@ -47,6 +48,7 @@ function loadRoute(editions) {
 test("localized exact editions delegate to the shared body and preserve SEO language/year", async () => {
   for (const recordState of ["current", "archived", "tracking"]) {
     const item = {
+      ...festival,
       slug: "fixture",
       name: "Fixture Festival",
       editionYear: 2026,
@@ -59,9 +61,10 @@ test("localized exact editions delegate to the shared body and preserve SEO lang
     for (const lang of ["en", "de", "ru"]) {
       const props = { params: Promise.resolve({ lang, slug: item.slug, year: "2026" }) };
       assert.equal(await route.default(props), "shared edition body");
-      assert.deepEqual(route.calls.at(-1), { slug: item.slug, year: "2026" });
+      assert.deepEqual(route.calls.at(-1), { slug: item.slug, year: "2026", lang });
       const meta = await route.generateMetadata(props);
       assert.equal(meta.title, "Fixture Festival 2026");
+      assert.equal(meta.description, festivalDescription(item, lang));
       assert.equal(meta.alternates.canonical, `/${lang}/festivals/fixture/2026/`);
       assert.deepEqual(meta.alternates.languages, localizedAlternates("/festivals/fixture/2026/"));
       assert.ok(

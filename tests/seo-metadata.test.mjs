@@ -103,3 +103,11 @@ test("festival descriptions do not invent missing edition, dates, locality or ac
   );
   assert.equal(fallback, "Synthetic Fest · Информация о фестивале на Loud Weekend.");
 });
+
+test("exact-edition schema preserves its year URL and unknown offers", () => {
+  const path = `/festivals/${festival.slug}/2027`;
+  const event = festivalMusicEvent(festival, "ru", path);
+  assert.equal(event.url, "https://loudweekend.eu/ru/festivals/synthetic-fest/2027/");
+  assert.deepEqual(event.performer, festivalMusicEvent(festival).performer);
+  assert.equal(event.offers, undefined);
+});

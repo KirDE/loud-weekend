@@ -1,6 +1,9 @@
 import { festivalDateInterval, formatFestivalDateRange } from "./festival-dates.ts";
 import { announcedArtists } from "./festival-lineup.ts";
 import type { Festival } from "@/lib/domain/festival";
+import type { FestivalEdition } from "./domain/edition";
+
+type SeoFestival = Festival | FestivalEdition;
 
 import { editionOnHiatus } from "./edition-lifecycle.ts";
 import { supportedLanguages } from "./catalog/public";
@@ -20,7 +23,7 @@ export function localizedAlternates(path: string): Record<string, string> {
   ]);
 }
 
-export function festivalMusicEvent(item: Festival, language?: string) {
+export function festivalMusicEvent(item: SeoFestival, language?: string, path?: string) {
   if (editionOnHiatus(item)) return null;
   const interval = festivalDateInterval(item);
   const performers = [...new Set(announcedArtists(item))]
@@ -54,7 +57,7 @@ export function festivalMusicEvent(item: Festival, language?: string) {
       },
     },
     ...(performers.length ? { performer: performers } : {}),
-    url: `${SITE_ORIGIN}${language ? `/${language}` : ""}/festivals/${item.slug}/`,
+    url: `${SITE_ORIGIN}${language ? `/${language}` : ""}${canonicalPath(path ?? `/festivals/${item.slug}`)}`,
     sameAs: item.officialUrl,
     ...(item.ticketStatus === "free" ? { isAccessibleForFree: true } : {}),
     ...(!item.ticketOffers && item.ticketsUrl && availability
@@ -70,7 +73,7 @@ const festivalDescriptionCopy = {
 };
 
 /** Use only the public edition projection, never facts retained for a paused edition. */
-export function festivalDescription(item: Festival, language: "en" | "de" | "ru" = "en") {
+export function festivalDescription(item: SeoFestival, language: "en" | "de" | "ru" = "en") {
   if (editionOnHiatus(item)) {
     const descriptions = {
       en: `${item.name} ${item.editionYear}: edition on hiatus. Official announcement and source.`,

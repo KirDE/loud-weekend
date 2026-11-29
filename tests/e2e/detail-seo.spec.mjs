@@ -64,5 +64,43 @@ for (const [language, phrase] of Object.entries(expected)) {
         `${site}/${alternate}/festivals/synthetic-fest/`,
       );
     }
+
+    for (const width of [320, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`/${language}/festivals/synthetic-fest/2027/`);
+      const editionEvent = JSON.parse(
+        await page.locator('script[type="application/ld+json"]').textContent(),
+      );
+      expect(editionEvent.url).toBe(`${site}/${language}/festivals/synthetic-fest/2027/`);
+      expect(editionEvent.performer).toEqual(event.performer);
+      expect(editionEvent.location).toEqual(event.location);
+      expect(editionEvent.offers).toBeUndefined();
+      await expect(festivalDescription).toHaveAttribute("content", /Synthetic Fest 2027/);
+      await expect(festivalDescription).toHaveAttribute(
+        "content",
+        new RegExp(`${festivalActs[language]}: Sample Artist`),
+      );
+      await expect(canonical).toHaveCount(1);
+      await expect(canonical).toHaveAttribute(
+        "href",
+        `${site}/${language}/festivals/synthetic-fest/2027/`,
+      );
+      for (const alternate of Object.keys(expected)) {
+        await expect(
+          page.locator(`link[rel="alternate"][hreflang="${alternate}"]`),
+        ).toHaveAttribute("href", `${site}/${alternate}/festivals/synthetic-fest/2027/`);
+      }
+    }
   });
 }
+
+test("default exact edition has its own description and structured URL", async ({ page }) => {
+  await page.goto("/festivals/synthetic-fest/2027/");
+  await expect(page.locator('meta[name="description"]')).toHaveAttribute(
+    "content",
+    /Synthetic Fest 2027.*Announced acts: Sample Artist/,
+  );
+  const event = JSON.parse(await page.locator('script[type="application/ld+json"]').textContent());
+  expect(event.url).toBe(`${site}/festivals/synthetic-fest/2027/`);
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", event.url);
+});
