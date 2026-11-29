@@ -43,8 +43,10 @@ for (const language of ["en", "de", "ru"]) {
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       await page.mouse.move(0, 0);
 
-      const chip = page.locator(".festivalCard .artists span").filter({ hasText: "Second Artist" });
-      const card = page.locator(".festivalCard").filter({ has: chip });
+      const card = page.locator(".festivalCard").filter({
+        has: page.getByRole("heading", { name: "Synthetic Fest", exact: true }),
+      });
+      const chip = card.locator(".artists span").filter({ hasText: "Sample Artist" });
       const link = card.locator(":scope > a");
       await expect(chip).toBeVisible();
       await card.scrollIntoViewIfNeeded();
