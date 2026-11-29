@@ -444,7 +444,10 @@ export function FestivalExplorer({
       <p className="srOnly" role="status" aria-live="polite" aria-atomic="true">
         {comparisonStatus}
       </p>
-      <OriginSearch onPick={(customOrigin) => updateFilters({ customOrigin })} />
+      <OriginSearch
+        activeCustomOriginLabel={customOrigin ? originLabel : undefined}
+        onPick={(customOrigin) => updateFilters({ customOrigin })}
+      />
       {compared.length > 0 && (
         <div className="compareTray">
           <div className="compareHeading">

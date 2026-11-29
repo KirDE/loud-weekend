@@ -52,7 +52,13 @@ const labels = {
 
 type Place = CustomOrigin & { id: string; postalCode: string | null; region: string | null };
 
-export function OriginSearch({ onPick }: { onPick: (place: CustomOrigin) => void }) {
+export function OriginSearch({
+  activeCustomOriginLabel,
+  onPick,
+}: {
+  activeCustomOriginLabel?: string;
+  onPick: (place: CustomOrigin) => void;
+}) {
   const { language, locale } = useLanguage();
   const copy = labels[language];
   const inputRef = useRef<HTMLInputElement>(null);
@@ -70,7 +76,6 @@ export function OriginSearch({ onPick }: { onPick: (place: CustomOrigin) => void
     },
     [],
   );
-  const [selection, setSelection] = useState<CustomOrigin | null>(null);
   const [query, setQuery] = useState("");
   const [places, setPlaces] = useState<Place[]>([]);
   const [status, setStatus] = useState<"idle" | "searching" | "empty" | "error">("idle");
@@ -106,7 +111,6 @@ export function OriginSearch({ onPick }: { onPick: (place: CustomOrigin) => void
     if (pendingSearch.current) return;
     const controller = new AbortController();
     pendingSearch.current = controller;
-    setSelection(null);
     setStatus("searching");
     setPlaces([]);
     try {
@@ -210,9 +214,9 @@ export function OriginSearch({ onPick }: { onPick: (place: CustomOrigin) => void
       </form>
       <div role="status">
         {status !== "idle" && <p>{copy[status]}</p>}
-        {selection && (
+        {activeCustomOriginLabel && (
           <p>
-            {copy.selected} {selection.name}, {regions.of(selection.countryCode)}
+            {copy.selected} {activeCustomOriginLabel}
           </p>
         )}
       </div>
@@ -226,7 +230,6 @@ export function OriginSearch({ onPick }: { onPick: (place: CustomOrigin) => void
                 onClick={() => {
                   const origin = { countryCode, name, latitude, longitude };
                   onPick(origin);
-                  setSelection(origin);
                   inputRef.current?.focus();
                   setQuery("");
                   setPlaces([]);
