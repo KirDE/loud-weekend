@@ -91,6 +91,16 @@ test("native registration CLI preflights, atomically creates, replays and refuse
         db.$transaction(async (tx) => {
           const result = await operation(tx);
           assert.equal(result.applied, true);
+          await assert.rejects(
+            db.$transaction(async (concurrent) => {
+              await concurrent.$executeRawUnsafe("SET LOCAL lock_timeout = '150ms'");
+              await concurrent.festival.update({
+                where: { id: festival.id },
+                data: { city: "Concurrent identity change" },
+              });
+            }),
+            /lock timeout/,
+          );
           throw rollback;
         }, options),
     };
@@ -119,6 +129,7 @@ test("native registration CLI preflights, atomically creates, replays and refuse
     const auditWhere = {
       action: "ingestion.organizer_source.registered",
       resourceKey: festival.slug,
+      metadata: { path: ["input", "editionId"], equals: input.editionId },
     };
     assert.equal(await db.adminAuditEntry.count({ where: auditWhere }), 1);
     const again = cli(plan.fingerprint);

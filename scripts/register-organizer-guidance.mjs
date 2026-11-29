@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { registerOrganizerGuidance } from "../lib/sources/register-organizer-guidance.ts";
 
 const flags = process.argv.slice(2);
@@ -9,8 +10,19 @@ for (const name of names)
     throw new Error("Duplicate organizer registration flag");
 const argument = (name) =>
   flags.find((flag) => flag.startsWith(`--${name}=`))?.slice(name.length + 3);
-const { db } = await import("../lib/db.ts");
+let db;
+const failed = () => {
+  console.error(
+    "Organizer source registration failed; reconcile exact input/configuration before retrying.",
+  );
+  process.exitCode = 1;
+};
 try {
+  if (!process.env.DEPLOYED_COMMIT)
+    process.env.DEPLOYED_COMMIT = (
+      await readFile(new URL("../DEPLOYED_COMMIT", import.meta.url), "utf8")
+    ).trim();
+  ({ db } = await import("../lib/db.ts"));
   const result = await registerOrganizerGuidance(
     db,
     {
@@ -25,11 +37,12 @@ try {
   );
   console.log(JSON.stringify(result));
 } catch {
-  // Do not print DB URLs, environment values or provider exceptions.
-  console.error(
-    "Organizer source registration failed; reconcile exact input/configuration before retrying.",
-  );
-  process.exitCode = 1;
+  // Initialization and teardown can also include credential-bearing exceptions.
+  failed();
 } finally {
-  await db.$disconnect();
+  try {
+    await db?.$disconnect();
+  } catch {
+    failed();
+  }
 }

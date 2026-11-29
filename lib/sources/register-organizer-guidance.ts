@@ -117,7 +117,10 @@ export async function registerOrganizerGuidance(
   return db.$transaction(
     async (tx) => {
       if (expectedFingerprint !== undefined)
-        await tx.$queryRaw`SELECT id FROM "FestivalEdition" WHERE id=${input.editionId} FOR UPDATE`;
+        await tx.$queryRaw`
+          SELECT e.id FROM "FestivalEdition" e JOIN "Festival" f ON f.id=e."festivalId"
+          WHERE e.id=${input.editionId} FOR UPDATE OF e, f
+        `;
       const plan = await registrationPlan(tx, input);
       if (expectedFingerprint === undefined) return { ...plan, applied: false };
       if (expectedFingerprint !== plan.fingerprint) throw new Error("Registration plan changed");

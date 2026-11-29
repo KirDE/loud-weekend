@@ -29,9 +29,14 @@ official host and current edition must match; arbitrary URLs, archive editions a
 Run a read-only plan with the real slug, edition ID/year, adapter URL and deployed commit:
 
 ```sh
-node scripts/register-organizer-guidance.mjs --kind=camping --slug="$festival_slug" \
+cd /opt/festival-radar/current
+.runtime/node --env-file=/opt/festival-radar/shared/production.env \
+  scripts/register-organizer-guidance.mjs --kind=camping --slug="$festival_slug" \
   --edition="$edition_id" --year="$edition_year" --source="$adapter_url" --commit="$deployed_commit"
 ```
+
+The CLI reads the deployed commit marker when it is not already set in the environment.
+The environment file is loaded by the runtime without printing credentials.
 
 Review the returned configuration and fingerprint. Repeat the same command with
 `--apply="$plan_fingerprint"` to create only the missing source, its native due schedule and an audit receipt.

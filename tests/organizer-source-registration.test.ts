@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { spawnSync } from "node:child_process";
 import {
   organizerRegistrationInput,
   organizerRegistrationIdentity,
@@ -39,4 +40,17 @@ test("strict input rejects caller facts and invalid apply fingerprints before an
   assert.throws(() => organizerRegistrationInput.parse({ ...input, facts: [] }));
   assert.throws(() => organizerRegistrationInput.parse({ ...input, editionYear: 1900 }));
   await assert.rejects(registerOrganizerGuidance(null!, input, "not-a-fingerprint"), /fingerprint/);
+});
+
+test("CLI redacts credential-bearing client initialization errors", () => {
+  const secret = "synthetic-registration-secret";
+  const result = spawnSync(process.execPath, ["scripts/register-organizer-guidance.mjs"], {
+    encoding: "utf8",
+    env: { ...process.env, DEPLOYED_COMMIT: "a".repeat(40), DATABASE_URL: `invalid://${secret}` },
+  });
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /^Organizer source registration failed;/);
+  assert.ok(!result.stderr.includes(secret));
+  assert.ok(!result.stderr.includes("Prisma"));
 });
