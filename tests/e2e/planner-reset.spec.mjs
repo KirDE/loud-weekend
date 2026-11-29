@@ -247,6 +247,7 @@ test("backup, reset and undo include edition running orders without writing the 
     [archive]: ["archived-show"],
   });
   await reset.click();
+  await expect(dialog).not.toBeVisible();
   expect(
     await page.evaluate(
       (keys) => keys.map((key) => localStorage.getItem(key)),

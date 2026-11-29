@@ -242,14 +242,16 @@ test("a saved non-EUR currency remains selected through the next edit", async ({
   await expect(currency).toHaveValue("GBP");
   await budget.getByLabel("Travel for the group", { exact: true }).fill("10");
   await budget.getByRole("button", { name: "Save estimate" }).click();
-  const stored = await page.evaluate(
-    () =>
-      JSON.parse(localStorage.getItem("festival-radar-planner-v1")).tripBudgets[
-        "synthetic-fest:2027"
-      ],
-  );
-  expect(stored.currency).toBe("GBP");
-  expect(stored.ticket + stored.travel).toBe(3500);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          JSON.parse(localStorage.getItem("festival-radar-planner-v1")).tripBudgets[
+            "synthetic-fest:2027"
+          ],
+      ),
+    )
+    .toMatchObject({ currency: "GBP", ticket: 2500, travel: 1000 });
 });
 
 test("an estimate remains editable and removable after its edition leaves the current catalogue", async ({

@@ -113,3 +113,13 @@ test("an unsaved edit is rebased after storage recovers", async ({ context, page
   await expect.poll(async () => (await snapshot(page)).attendance["synthetic-fest"]).toBe("maybe");
   expect((await snapshot(page)).favoriteArtists).toEqual([]);
 });
+
+test("the last explicit change wins for the same attendance entry", async ({ context, page }) => {
+  const other = await openTabs(context, page);
+  await other.evaluate(() => (window.deferPlannerStorageEvent = true));
+  await attendance(page).selectOption("going");
+  await expect.poll(async () => (await snapshot(page)).attendance["synthetic-fest"]).toBe("going");
+  await attendance(other).selectOption("not-going");
+  await expect(attendance(page)).toHaveValue("not-going");
+  expect((await snapshot(other)).attendance["synthetic-fest"]).toBe("not-going");
+});
