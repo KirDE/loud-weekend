@@ -307,7 +307,7 @@ export function AccountSyncPanel({
     return document;
   }
 
-  async function readDocument(kind: Kind, accountId: string, signal?: AbortSignal) {
+  async function readDocument(kind: Kind, accountId: string, signal: AbortSignal) {
     const response = await fetch("/api/sync/" + kind, {
       cache: "no-store",
       headers: syncHeaders(accountId),
@@ -317,7 +317,7 @@ export function AccountSyncPanel({
     return parseDocument(kind, response, accountId);
   }
 
-  async function readDocuments(accountId: string, signal?: AbortSignal) {
+  async function readDocuments(accountId: string, signal: AbortSignal) {
     const entries = await Promise.all(
       kinds.map(async (kind) => [kind, await readDocument(kind, accountId, signal)] as const),
     );
@@ -331,11 +331,9 @@ export function AccountSyncPanel({
   useEffect(() => {
     let active: AbortController | undefined;
     async function load() {
-      if (active) {
-        active.abort();
-        setBusy(false);
-      }
+      active?.abort();
       const { signal } = (active = new AbortController());
+      setBusy(false);
       setBaseline("loading");
       setUser(null);
       setDocs({});
@@ -389,12 +387,12 @@ export function AccountSyncPanel({
   async function put(
     kind: Kind,
     payload: unknown,
-    base?: Document,
-    mode: ConflictMode = "replace",
-    signal?: AbortSignal,
+    base: Document | undefined,
+    mode: ConflictMode,
+    signal: AbortSignal,
   ) {
     if (!user) throw new Error(t.failed);
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
     const accountId = user.id;
     const revision = base?.revision ?? 0;
     const response = await fetch(`/api/sync/${kind}`, {
@@ -405,13 +403,13 @@ export function AccountSyncPanel({
     });
     if (response.status === 409) {
       const latest = await readDocument(kind, accountId, signal);
-      signal?.throwIfAborted();
+      signal.throwIfAborted();
       if (!latest) throw new Error(t.failed);
       setConflict({ kind, remote: latest, mode });
       throw new Error("conflict");
     }
     const document = await readWriteAcknowledgement(kind, response, accountId, base);
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
     setDocs((current) => ({ ...current, [kind]: document }));
     return document;
   }
@@ -536,7 +534,7 @@ export function AccountSyncPanel({
   }
 
   async function changeShare(method: "POST" | "DELETE") {
-    if (!user || (method === "POST" && !shareConsent)) return;
+    if (!user || user.signal.aborted || (method === "POST" && !shareConsent)) return;
     const { id, signal } = user;
     setBusy(true);
     setStatus("");
@@ -572,8 +570,8 @@ export function AccountSyncPanel({
     }
   }
   async function spotifySync() {
-    if (!user) return;
-    const accountId = user.id;
+    if (!user || user.signal.aborted) return;
+    const { id: accountId, signal } = user;
     setBusy(true);
     setStatus("");
     setConflict(null);
@@ -581,27 +579,33 @@ export function AccountSyncPanel({
       // Preserve unsynchronized device selection first, under the same revision
       // checks as normal sync. A conflict aborts before calling the provider.
       const selection = spotifySelection(docs.collections?.payload, planner);
-      const saved = await put("collections", selection, docs.collections, "spotify");
+      const saved = await put("collections", selection, docs.collections, "spotify", signal);
+      signal.throwIfAborted();
       planner.merge(playlistSelection(saved.payload), planner);
       const response = await fetch("/api/spotify/sync", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        signal,
+        headers: { "content-type": "application/json", ...syncHeaders(accountId) },
         body: JSON.stringify({ revision: saved.revision }),
       });
+      signal.throwIfAborted();
       if (response.status === 409) {
-        const document = await readDocument("collections", accountId);
+        const document = await readDocument("collections", accountId, signal);
+        signal.throwIfAborted();
         if (!document) throw new Error(t.failed);
         setConflict({ kind: "collections", remote: document, mode: "spotify" });
         setStatus(t.conflict);
         return;
       }
       const document = await readWriteAcknowledgement("collections", response, accountId, saved);
+      signal.throwIfAborted();
       setDocs((value) => ({ ...value, collections: document }));
       setStatus(t.current);
     } catch (reason) {
-      if (!(reason instanceof Error && reason.message === "conflict")) setStatus(t.failed);
+      if (!signal.aborted && !(reason instanceof Error && reason.message === "conflict"))
+        setStatus(t.failed);
     } finally {
-      setBusy(false);
+      if (!signal.aborted) setBusy(false);
     }
   }
   const imported = readCollections(docs.collections?.payload).spotify;

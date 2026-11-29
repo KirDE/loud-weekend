@@ -129,6 +129,7 @@ for (const [locale, t] of Object.entries(copy))
         return route.fulfill({ json: { document: docs[kind] } });
       });
       await context.route("**/api/spotify/sync**", async (route) => {
+        expect(route.request().headers()["x-sync-account"]).toBe(userId);
         const previous = docs.collections;
         if (failImport)
           return route.fulfill({ status: 502, json: { error: "Synthetic upstream failure" } });
@@ -655,3 +656,130 @@ test("session lookup errors are retryable and never start account sync", async (
     ["GET", "season-attendance"],
   ]);
 });
+
+const accountOperations = [
+  ["collection save", ["PUT", "/api/sync/collections", "Import playlists"]],
+  ["Spotify import", ["POST", "/api/spotify/sync", "Import playlists"]],
+  ["plan share", ["POST", "/api/share", "Create public plan link"]],
+];
+
+for (const [operation, [method, path, button]] of accountOperations) {
+  test(`changing accounts discards a delayed ${operation} acknowledgement`, async ({ page }) => {
+    let account = userId;
+    let providerCalls = 0;
+    const date = "2026-11-17T22:00:00.000Z";
+    const membership = (id) => ({
+      id: "plan-" + id,
+      userId: id,
+      kind: documentKinds.plans,
+      revision: 1,
+      payload: { attendance: {} },
+    });
+    const collection = (id, revision, payload = { playlistFestivals: [] }) => ({
+      id: "collection-" + id,
+      userId: id,
+      kind: documentKinds.collections,
+      revision,
+      payload,
+    });
+    await page.addInitScript(
+      ([targetMethod, targetPath]) => {
+        const fetchOriginal = window.fetch.bind(window);
+        window.fetch = async (url, options) => {
+          const response = await fetchOriginal(url, options);
+          if (url === targetPath && options?.method === targetMethod) {
+            const json = response.json.bind(response);
+            response.json = async () => {
+              const body = await json();
+              // Model data already decoded after transport finished and before the caller can apply it.
+              await new Promise((resolve) => {
+                window.releaseAccountResult = resolve;
+                window.delayedAccountSignal = options.signal;
+              });
+              return body;
+            };
+          }
+          return response;
+        };
+      },
+      [method, path],
+    );
+    await page.route("**/api/auth/me**", (route) =>
+      route.fulfill({ json: { user: { id: account, email: account + "@example.test" } } }),
+    );
+    await page.route("**/api/sync/**", (route) => {
+      const request = route.request();
+      if (request.method() === "PUT") {
+        const { accountId, payload } = request.postDataJSON();
+        return route.fulfill({ json: { document: collection(accountId, 1, payload) } });
+      }
+      const plan = new URL(request.url()).pathname.split("/").filter(Boolean).at(-1) === "plans";
+      return route.fulfill({ json: { document: plan ? membership(account) : null } });
+    });
+    await page.route("**/api/share**", (route) => {
+      if (route.request().method() === "GET") return route.fulfill({ json: { share: null } });
+      expect(route.request().headers()["x-sync-account"]).toBe(userId);
+      return route.fulfill({
+        json: { share: { slug: "plan1-abcdefghijklmnopqrstuvwx", expiresAt: date } },
+      });
+    });
+    await page.route("**/api/spotify/sync**", (route) => {
+      providerCalls++;
+      expect(route.request().headers()["x-sync-account"]).toBe(userId);
+      return route.fulfill({
+        json: {
+          document: collection(userId, 2, {
+            schemaVersion: 1,
+            playlistFestivals: [],
+            spotify: {
+              syncedAt: date,
+              playlists: [
+                {
+                  id: "fixture",
+                  name: "Synthetic old account playlist",
+                  url: "https://open.spotify.com/playlist/fixture",
+                  image: null,
+                  owner: "Synthetic provider",
+                  trackCount: 1,
+                },
+              ],
+            },
+          }),
+        },
+      });
+    });
+
+    await page.goto("/en/planner/");
+    const panel = page.locator(".accountSync");
+    const sync = panel.getByRole("button", { name: copy.en.sync, exact: true });
+    await expect(sync).toBeEnabled();
+    if (operation === "plan share")
+      await panel
+        .getByRole("checkbox", { name: "I agree to share my festival attendance." })
+        .check();
+    await panel.getByRole("button", { name: button, exact: true }).click();
+    await page.waitForFunction(() => typeof window.releaseAccountResult === "function");
+    await expect(sync).toBeDisabled();
+    account = "new-synthetic-account";
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("loud-weekend-signed-out"));
+      window.dispatchEvent(new Event("loud-weekend-authenticated"));
+    });
+    await expect(panel.getByText(account + "@example.test")).toBeVisible();
+    await expect(sync).toBeEnabled();
+    expect(await page.evaluate(() => window.delayedAccountSignal?.aborted)).toBe(true);
+    await page.evaluate(async () => {
+      window.releaseAccountResult();
+      // The next frame comes after the already decoded acknowledgement's continuations.
+      await new Promise(requestAnimationFrame);
+    });
+    await expect(panel.getByText("Everything is synchronized.")).toHaveCount(0);
+    await expect(panel.getByText("Sync failed. Reconnect and try again.")).toHaveCount(0);
+    await expect(panel.getByRole("alert")).toHaveCount(0);
+    await expect(panel.getByRole("link", { name: "Synthetic old account playlist" })).toHaveCount(
+      0,
+    );
+    await expect(panel.getByRole("link", { name: /\/share\/plan1-/ })).toHaveCount(0);
+    expect(providerCalls).toBe(operation === "Spotify import" ? 1 : 0);
+  });
+}

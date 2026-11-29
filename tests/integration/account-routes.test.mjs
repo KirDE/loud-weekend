@@ -26,6 +26,7 @@ const db = createPrismaClient();
 let app;
 let mock;
 let failPlaylists = false;
+let importProviderRequests = 0;
 let selectionIdentity = null;
 let selectionReads = 0;
 const selectionWrites = [];
@@ -160,6 +161,7 @@ test.before(async () => {
     .createServer(async (request, response) => {
       response.setHeader("content-type", "application/json");
       if (request.url === "/api/token") {
+        importProviderRequests++;
         response.end(
           JSON.stringify({
             access_token: "mock-access-token",
@@ -610,8 +612,25 @@ test("auth, sync, sharing, and Spotify OAuth work against PostgreSQL", async () 
   });
   assert.equal(selection.status, 201);
   const selected = (await selection.json()).document;
-  assert.equal((await anonymous.json("/api/spotify/sync", "POST")).status, 400);
-  const sync = await anonymous.json("/api/spotify/sync", "POST", { revision: selected.revision });
+  const importSpotify = (body, headers = ownerHeaders) =>
+    anonymous.request("/api/spotify/sync", {
+      method: "POST",
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  const baselineProviderRequests = importProviderRequests;
+  for (const headers of [{}, { "X-Sync-Account": "another-synthetic-account" }]) {
+    const outcome = await importSpotify({ revision: selected.revision }, headers);
+    assert.equal(outcome.status, 409);
+    assert.equal((await outcome.json()).error, "The signed-in account changed.");
+  }
+  assert.equal(importProviderRequests, baselineProviderRequests);
+  assert.deepEqual(
+    (await (await anonymous.json("/api/sync/collections")).json()).document,
+    selected,
+  );
+  assert.equal((await importSpotify()).status, 400);
+  const sync = await importSpotify({ revision: selected.revision });
   assert.equal(sync.status, 200);
   let document = (await sync.json()).document;
   assert.equal(document.payload.schemaVersion, 1);
@@ -628,10 +647,7 @@ test("auth, sync, sharing, and Spotify OAuth work against PostgreSQL", async () 
   assert.equal(normal.status, 200);
   document = (await normal.json()).document;
   assert.deepEqual(document.payload.spotify, imported);
-  assert.equal(
-    (await anonymous.json("/api/spotify/sync", "POST", { revision: selected.revision })).status,
-    409,
-  );
+  assert.equal((await importSpotify({ revision: selected.revision })).status, 409);
   const secondDevice = new Client();
   assert.equal(
     (
@@ -673,10 +689,7 @@ test("auth, sync, sharing, and Spotify OAuth work against PostgreSQL", async () 
     failPlaylists = failure === "upstream";
     malformedPlaylists = failure === "schema";
     foreignNext = failure === "pagination";
-    assert.equal(
-      (await anonymous.json("/api/spotify/sync", "POST", { revision: document.revision })).status,
-      502,
-    );
+    assert.equal((await importSpotify({ revision: document.revision })).status, 502);
     assert.deepEqual(
       (await (await anonymous.json("/api/sync/collections")).json()).document,
       document,
@@ -699,7 +712,7 @@ test("auth, sync, sharing, and Spotify OAuth work against PostgreSQL", async () 
     entered = resolve;
   });
   onPlaylistGate = entered;
-  const racingImport = anonymous.json("/api/spotify/sync", "POST", { revision: document.revision });
+  const racingImport = importSpotify({ revision: document.revision });
   try {
     let gateTimer;
     try {
@@ -746,7 +759,7 @@ test("auth, sync, sharing, and Spotify OAuth work against PostgreSQL", async () 
     enteredReconnect = resolve;
   });
   onPlaylistGate = enteredReconnect;
-  const oldIdentityImport = anonymous.json("/api/spotify/sync", "POST", {
+  const oldIdentityImport = importSpotify({
     revision: document.revision,
   });
   try {

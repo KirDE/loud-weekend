@@ -4,7 +4,10 @@ Collections document schemaVersion 1 has two independent namespaces: playlistFes
 
 Ordinary device PUT owns selection only; provider import metadata from a client is never authoritative. Server keeps the currently persisted provider namespace while applying the selection under the expected revision. Merge UI unions local/account selections and retains remote imports; choosing account data restores only planner fields, never serializes provider collections into local planner storage.
 
-Import POST requires the expected collections revision. UI first merges/persists unsynchronized selection with normal conflict controls, then imports against that returned revision. Import reads provider pages without writes, validates pagination identity/shape and the bounded full list, and commits only under compare-and-swap of the original document revision. Document publication and connection lastSyncedAt commit together. Concurrent writes return 409; provider/schema/pagination failures retain previous import/time. No background tasks or provider playlist writes are added.
+Import POST requires the initiating account ID in `X-Sync-Account` and the expected collections
+revision. A mismatch with the cookie-authenticated account is rejected before connecting to Spotify.
+The panel aborts old account operations on sign-out or a new login and ignores their late
+acknowledgements. This is a client state guard, not rollback of already accepted work. UI first merges/persists unsynchronized selection with normal conflict controls, then imports against that returned revision. Import reads provider pages without writes, validates pagination identity/shape and the bounded full list, and commits only under compare-and-swap of the original document revision. Document publication and connection lastSyncedAt commit together. Concurrent writes return 409; provider/schema/pagination failures retain previous import/time. No background tasks or provider playlist writes are added.
 
 Saved imported playlist names, safe provider links, counts and server-recorded last-successful-import time are rendered in EN/DE/RU. There is no client-side just-synced timestamp. Existing conflicts remain user-visible; import conflicts require reload/retry rather than silently overwriting another device.
 

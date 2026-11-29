@@ -28,6 +28,8 @@ export async function POST(request: Request) {
   if (originError) return originError;
   const user = await requireUser();
   if (!user) return error("Authentication required.", 401);
+  if (request.headers.get("X-Sync-Account") !== user.id)
+    return error("The signed-in account changed.", 409);
   const connection = await db.spotifyConnection.findUnique({ where: { userId: user.id } });
   if (!connection) return error("Connect Spotify first.", 409);
   const parsed = input.safeParse(await request.json().catch(() => null));
