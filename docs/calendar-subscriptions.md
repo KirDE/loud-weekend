@@ -18,10 +18,15 @@ so the unredacted link is shown once, when created or replaced. Keep the URL
 private. Replacing or revoking a link, or deleting its account, prevents future
 fetches; it cannot erase an event previously downloaded by a client.
 
-Apply the additive migration before starting the application. At the HTTPS
-edge, disable caching and redact query strings in access logs, error logs,
-request tracing and analytics for `/api/calendar/feed/`. Verify that a
-disposable test key does not appear in logs before enabling
+Apply the additive migration before starting the application. The release installer configures both `/api/calendar/feed` spellings to proxy
+straight to the loopback app, bypassing Apache. Their access log is disabled,
+request errors go to `/dev/null`, and proxy caching is off. The edge enforces
+`private, no-store` and `no-referrer` even for upstream failures and omits
+client-address forwarding. Other paths retain their existing logs. This is
+installed on every release; a local webserver tweak would be overwritten.
+Keep request tracing and analytics from recording these URLs as well. Verify
+with a disposable canary that successful and failed feed requests leave no
+key in the actual edge/backend logs before enabling
 `CALENDAR_SUBSCRIPTIONS_ENABLED=1` in the application runtime. Disabled
 installations cannot issue or fetch links, but logged-in owners can revoke
 existing links. The
