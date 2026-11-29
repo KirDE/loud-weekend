@@ -104,7 +104,7 @@ test("discovery and festival detail render when planner reads are denied", async
   await expect(festival).toBeVisible();
   await festival.click();
   await expect(
-    page.getByRole("heading", { level: 1, name: "Synthetic Fest 2027", exact: true }),
+    page.getByRole("heading", { level: 1, name: "Synthetic Fest", exact: true }),
   ).toBeVisible();
   expect(errors).toEqual([]);
 });
