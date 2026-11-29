@@ -1,9 +1,9 @@
 -- Initial activation uses insertion time, never an older transaction-start time.
 -- Preserve the latest known effective state for pre-existing subscriptions.
-ALTER TABLE "NotificationPreference" 
+ALTER TABLE "NotificationPreference"
   ADD COLUMN "activatedAt" TIMESTAMP(3) NOT NULL DEFAULT timezone('UTC', clock_timestamp());
 UPDATE "NotificationPreference" SET "activatedAt" = "updatedAt";
-ALTER TABLE "ArtistWatch" 
+ALTER TABLE "ArtistWatch"
   ADD COLUMN "activatedAt" TIMESTAMP(3) NOT NULL DEFAULT timezone('UTC', clock_timestamp());
 UPDATE "ArtistWatch" SET "activatedAt" = "updatedAt";
 
@@ -25,7 +25,7 @@ CREATE TRIGGER artist_watch_activation BEFORE UPDATE ON "ArtistWatch"
   FOR EACH ROW EXECUTE FUNCTION notification_activation_time();
 
 -- Fan-out and delayed outbox cutoffs share the same insertion clock as opt-ins.
-ALTER TABLE "NotificationEvent" 
+ALTER TABLE "NotificationEvent"
   ALTER COLUMN "createdAt" SET DEFAULT timezone('UTC', clock_timestamp());
-ALTER TABLE "IngestionNotificationOutbox" 
+ALTER TABLE "IngestionNotificationOutbox"
   ALTER COLUMN "createdAt" SET DEFAULT timezone('UTC', clock_timestamp());
