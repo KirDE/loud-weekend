@@ -102,3 +102,23 @@ test("unrecognized amenity restrictions are withheld, not lost from translated d
   assert.equal(parseCampingGuidance(motor, "alcatraz", 2027), undefined);
   assert.equal(parseCampingGuidance(showers, "alcatraz", 2027), undefined);
 });
+
+test("electricity facts retain the observed voltage/amperage in every locale", () => {
+  for (const rating of ["220V/16A", "230V/10A"]) {
+    const facts = parseCampingGuidance(
+      fixture("alcatraz").replace("220V/16A", rating),
+      "alcatraz",
+      2027,
+    );
+    const power = facts.find((f) => f.field === "electricity");
+    for (const lang of ["en", "de", "ru"]) assert.ok(power.description[lang].includes(rating));
+  }
+  assert.equal(
+    parseCampingGuidance(
+      fixture("alcatraz").replace("220V/16A", "rating to be confirmed"),
+      "alcatraz",
+      2027,
+    ),
+    undefined,
+  );
+});

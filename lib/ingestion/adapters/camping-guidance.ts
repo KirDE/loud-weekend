@@ -61,11 +61,13 @@ const copy = {
     de: "Auf dem Campingplatz sind Duschen und Toiletten mit fließendem Wasser rund um die Uhr zugänglich.",
     ru: "Душевые и туалеты с проточной водой доступны гостям кемпинга круглосуточно.",
   },
-  electricity: {
-    en: "The motorhome campsite provides one electrical hook-up per motorhome or caravan pitch.",
-    de: "Am Wohnmobilcamping gibt es einen Stromanschluss je Wohnmobil- oder Caravanstellplatz.",
-    ru: "В зоне автодомов на каждое место для автодома или каравана предусмотрено одно электроподключение.",
-  },
+  electricity: (rating: string) => ({
+    en: `The motorhome campsite provides one electrical hook-up (${rating}) per motorhome or caravan pitch.`,
+    de: `Am Wohnmobilcamping gibt es einen Stromanschluss (${rating}) je Wohnmobil- oder Caravanstellplatz.`,
+    ru:
+      `В зоне автодомов на каждое место для автодома или каравана ` +
+      `предусмотрено одно электроподключение (${rating}).`,
+  }),
   showersOnly: {
     en: "Free access to campsite showers is available around the clock.",
     de: "Die Duschen auf dem Campingplatz sind rund um die Uhr kostenlos zugänglich.",
@@ -228,6 +230,15 @@ export function parseCampingGuidance(html: string, slug: CampingSlug, year: numb
           hour24 === +openingTime
         );
       });
+    const electricalHookup = singleMatch(
+      motor,
+      new RegExp(
+        String.raw`^At the Motorhome Campsite[^]*?\. 1 electric hook-up ` +
+          String.raw`\(([1-9]\d{1,3})\s*V\s*\/\s*([1-9]\d{0,2})\s*A\) is provided per ` +
+          String.raw`motorhome\/caravan\.[^]*?\(camping ticket compulsory for every camper\)$`,
+        "i",
+      ),
+    );
     if (
       !corroborated ||
       !singleMatch(
@@ -238,13 +249,7 @@ export function parseCampingGuidance(html: string, slug: CampingSlug, year: numb
         paragraphs,
         /^24\/7 free access to clean, well-maintained sanitary facilities \(showers and toilets with running water\)/,
       ) ||
-      !singleMatch(
-        motor,
-        new RegExp(
-          String.raw`^At the Motorhome Campsite[^]*?\. 1 electric hook-up \([^)]*\) is provided per ` +
-            String.raw`motorhome\/caravan\.[^]*?\(camping ticket compulsory for every camper\)$`,
-        ),
-      )
+      !electricalHookup
     )
       return;
     return [
@@ -252,7 +257,10 @@ export function parseCampingGuidance(html: string, slug: CampingSlug, year: numb
       { field: "arrival", earliestDate },
       { field: "facilities", description: copy.showers },
       { field: "motorhomes", description: copy.motorhome },
-      { field: "electricity", description: copy.electricity },
+      {
+        field: "electricity",
+        description: copy.electricity(`${electricalHookup[1]}V/${electricalHookup[2]}A`),
+      },
       { field: "showers", description: copy.showersOnly },
       { field: "toilets", description: copy.toiletsOnly },
       {

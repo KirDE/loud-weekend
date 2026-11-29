@@ -39,6 +39,9 @@ A partial update does not erase other previously reviewed fields.
 The current Alcatraz adapter corroborates its edition-specific schedule and
 explicit motorhome/24-hour sanitary statements before proposing separate
 motorhome electricity, showers, toilets and published opening/closing schedule.
+The electricity description retains the observed voltage/amperage in every
+locale; a changed recognized rating is carried through, not replaced by a fixed
+number. Unrecognized rating formats are withheld for review.
 The Graspop adapter can propose accessible showers/toilets specifically in the
 Inter campsite, with its application/wristband conditions. Running water never
 establishes drinking-water availability. Electricity for motorhome pitches does
