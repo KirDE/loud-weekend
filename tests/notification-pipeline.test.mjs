@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import {
   notificationEventsForChanges,
   uniqueNotificationEvents,
@@ -237,4 +239,26 @@ test("free admission and ancillary URL changes never announce ticket sales", () 
     ).map((e) => e.type),
     ["ARTIST_ADDED"],
   );
+});
+
+test("publication and outbox load in native Node ingestion without a bundler", () => {
+  const output = execFileSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      [
+        "await import('./lib/catalog/publication.ts');",
+        "await import('./lib/ingestion/notification-outbox.ts');",
+        "console.log('native-publication-ready');",
+      ].join("\n"),
+    ],
+    {
+      cwd: fileURLToPath(new URL("../", import.meta.url)),
+      env: { ...process.env, DATABASE_URL: "", NODE_OPTIONS: "" },
+      encoding: "utf8",
+      timeout: 10_000,
+    },
+  );
+  assert.match(output, /native-publication-ready/);
 });

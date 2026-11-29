@@ -133,3 +133,131 @@ test("operation feedback follows the selected German and Russian language", asyn
   await page.locator(".notificationForm .primaryButton").click();
   await expect(page.getByRole("status")).toHaveText("Сохранено.");
 });
+
+test("canonical artist watches persist, disable and delete in EN/DE/RU on narrow and wide screens", async ({
+  page,
+}) => {
+  const email = "artist-watch453-browser@example.test";
+  await db.user.deleteMany({ where: { email } });
+  const artist = await db.artist.upsert({
+    where: { slug: "watch453-browser-one" },
+    update: {},
+    create: {
+      slug: "watch453-browser-one",
+      name: "Watch453 Artist",
+      origin: "Fixture A",
+      aliases: [],
+      genres: [],
+      identityState: "LINKED",
+      topTracks: [],
+      recentSetlists: [],
+      freshness: {},
+    },
+  });
+  await db.artist.upsert({
+    where: { slug: "watch453-browser-homonym" },
+    update: {},
+    create: {
+      slug: "watch453-browser-homonym",
+      name: "Watch453 Artist",
+      origin: "Fixture B",
+      aliases: [],
+      genres: [],
+      identityState: "LINKED",
+      topTracks: [],
+      recentSetlists: [],
+      freshness: {},
+    },
+  });
+  expect(
+    (await page.request.post("/api/auth/register", { data: { email, password } })).status(),
+  ).toBe(201);
+  await db.user.update({ where: { email }, data: { emailVerifiedAt: new Date() } });
+  const locales = [
+    {
+      lang: "en",
+      title: "Follow an artist across festivals",
+      save: "Follow artist",
+      disabled: "Disabled",
+      remove: "Delete",
+    },
+    {
+      lang: "de",
+      title: "Künstler bei allen Festivals verfolgen",
+      save: "Künstler folgen",
+      disabled: "Inaktiv",
+      remove: "Löschen",
+    },
+    {
+      lang: "ru",
+      title: "Следить за артистом на всех фестивалях",
+      save: "Следить за артистом",
+      disabled: "Отключено",
+      remove: "Удалить",
+    },
+  ];
+  for (const [index, locale] of locales.entries()) {
+    for (const width of [320, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`/${locale.lang}/notifications/`);
+      await page.locator(".languagePicker select").selectOption(locale.lang);
+      const form = page.getByRole("form", { name: locale.title });
+      await expect(form).toBeVisible();
+      const search = form.getByRole("textbox");
+      await search.fill("Watch453");
+      await expect(form.locator("select option")).toHaveCount(3);
+      await search.focus();
+      await page.keyboard.press("Tab");
+      await expect(form.getByRole("combobox")).toBeFocused();
+      await form.getByRole("combobox").selectOption(artist.id);
+      await page.locator(".notificationForm select").nth(2).selectOption("EMAIL");
+      const frequency = ["DAILY", "WEEKLY", "IMMEDIATE"][index];
+      await page.locator(".notificationForm select").nth(3).selectOption(frequency);
+      const response = page.waitForResponse(
+        (r) =>
+          r.url().includes("/api/notifications/preferences") &&
+          r.request().method() === "PUT" &&
+          r.status() !== 308,
+      );
+      await form.getByRole("button", { name: locale.save, exact: true }).click();
+      expect((await response).status()).toBe(200);
+      const preference = (await (await response).json()).preference;
+      expect(preference.artistId).toBe(artist.id);
+      expect(preference.festivalId).toBeNull();
+      expect(preference.frequency).toBe(frequency);
+      await page.reload();
+      const row = page.locator(".preferenceRow").filter({ hasText: artist.slug });
+      await expect(row).toHaveCount(1);
+      const disable = page.waitForResponse(
+        (r) =>
+          r.url().includes("/api/notifications/preferences") &&
+          r.request().method() === "PUT" &&
+          r.status() !== 308,
+      );
+      await row.getByRole("button", { name: locale.disabled, exact: true }).click();
+      expect((await (await disable).json()).preference.enabled).toBe(false);
+      await page.evaluate(() => document.fonts.ready);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width,
+      );
+      const deleted = page.waitForResponse(
+        (r) =>
+          r.url().includes("/api/notifications/preferences") &&
+          r.request().method() === "DELETE" &&
+          r.status() !== 308,
+      );
+      await row.getByRole("button", { name: locale.remove, exact: true }).click();
+      expect((await deleted).status()).toBe(200);
+      await expect(row).toHaveCount(0);
+    }
+  }
+  // Failed searches do not retain a stale selectable canonical ID.
+  await page.route("**/api/notifications/artists?**", (route) =>
+    route.fulfill({ status: 503, json: { error: "Fixture unavailable" } }),
+  );
+  await page.locator(".artistWatchForm input").fill("Unavailable");
+  await expect(page.locator(".artistWatchForm [role=alert]")).toBeVisible();
+  await expect(page.locator(".artistWatchForm .primaryButton")).toBeDisabled();
+  await page.locator(".artistWatchForm input").fill("");
+  await expect(page.locator(".artistWatchForm [role=status]")).toHaveCount(0);
+});

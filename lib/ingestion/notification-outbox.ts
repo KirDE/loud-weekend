@@ -15,8 +15,10 @@ export async function drainIngestionNotificationOutbox(
   for (let index = 0; index < limit; index++) {
     const processed = await client.$transaction(
       async (tx) => {
-        const [row] = await tx.$queryRaw<Array<{ id: string; dedupeKey: string; event: unknown }>>`
-        SELECT id, "dedupeKey", event FROM "IngestionNotificationOutbox"
+        const [row] = await tx.$queryRaw<
+          Array<{ id: string; dedupeKey: string; event: unknown; createdAt: Date }>
+        >`
+        SELECT id, "dedupeKey", event, "createdAt" FROM "IngestionNotificationOutbox"
         WHERE "deliveredAt" IS NULL
         ORDER BY "createdAt", id FOR UPDATE SKIP LOCKED LIMIT 1
       `;
@@ -37,6 +39,7 @@ export async function drainIngestionNotificationOutbox(
         await recordChange(
           { ...event, occurredAt: new Date(event.occurredAt) } as DetectedChange,
           tx,
+          { outboxId: row.id },
         );
         await options.afterRecord?.();
         await tx.ingestionNotificationOutbox.update({
