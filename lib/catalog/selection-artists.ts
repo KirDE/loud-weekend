@@ -30,11 +30,13 @@ export function matchSelectionArtists(rows: IdentityRow[], names: string[]) {
 /** No fuzzy provider search: ambiguity stays unresolved and binding validation is shared. */
 export async function selectionArtists(
   db: Pick<PrismaClient, "artist" | "operationalState">,
-  names: string[],
+  input: string[] | { slugs: string[] },
   edition?: RepertoireEdition,
 ): Promise<SelectionArtist[]> {
   await requireTrackPolicyMigration(db);
+  const slugs = Array.isArray(input) ? null : [...new Set(input.slugs)];
   const rows = await db.artist.findMany({
+    ...(slugs && { where: { slug: { in: slugs } } }),
     select: {
       id: true,
       slug: true,
@@ -45,7 +47,13 @@ export async function selectionArtists(
       links: { select: { source: true, url: true, verified: true } },
     },
   });
-  const matches = matchSelectionArtists(rows, deduplicateArtists(names));
+  const rowsBySlug = new Map(rows.map((row) => [row.slug, row]));
+  const matches = Array.isArray(input)
+    ? matchSelectionArtists(rows, deduplicateArtists(input))
+    : [...new Set(input.slugs)].map((slug) => ({
+        requestedName: slug,
+        artist: rowsBySlug.get(slug) ?? null,
+      }));
   const matched = [
     ...new Map(
       matches.flatMap((m) => (m.artist ? [[m.artist.id, m.artist] as const] : [])),
@@ -59,14 +67,19 @@ export async function selectionArtists(
     slug: artist?.slug ?? null,
     catalogueId: artist?.id ?? null,
     setlistMbid: artist ? verifiedSetlistMbid(artist) : null,
-    acceptedPrimaryNames: artist
-      ? matchSelectionArtists(rows, [artist.name, ...artist.aliases])
-          .filter((m) => m.artist?.id === artist.id)
-          .map((m) => m.requestedName)
-      : [],
+    acceptedPrimaryNames:
+      artist && Array.isArray(input)
+        ? matchSelectionArtists(rows, [artist.name, ...artist.aliases])
+            .filter((m) => m.artist?.id === artist.id)
+            .map((m) => m.requestedName)
+        : [],
     spotifyId: artist ? verifiedSpotifyArtistId(artist) : null,
-    ...(artist && policies[artist.name] ? { trackPolicy: policies[artist.name] } : {}),
-    ...(artist && profiles[artist.name] ? { repertoire: profiles[artist.name] } : {}),
+    ...(artist && Object.hasOwn(policies, artist.slug)
+      ? { trackPolicy: policies[artist.slug] }
+      : {}),
+    ...(artist && Object.hasOwn(profiles, artist.slug)
+      ? { repertoire: profiles[artist.slug] }
+      : {}),
   }));
 }
 

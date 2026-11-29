@@ -1,8 +1,11 @@
 # Verified user-selection playlists (#423)
 
-The request still supplies selected display labels for compatibility, but those
-labels are resolved against canonical Artist names/aliases. Multiple canonical
-matches stay unresolved. A LINKED flag alone is insufficient: the existing
+The planner sends canonical artist slugs and exact festival/edition identities.
+Before any provider activity, the server checks that every edition is current
+and not on hiatus, and every artist belongs to at least one selected published
+lineup. Artist selection and policy bindings are keyed by identity, not display
+name. The older display-label request remains supported for compatibility;
+labels with multiple canonical name/alias matches stay unresolved. A LINKED flag alone is insufficient: the existing
 verifiedSpotifyArtistId requires a unique provider identity and agreeing verified
 Spotify link. Explicit reviewed repertoire bindings are loaded through the same
 database validator used by the festival engine; invalid bindings fail closed.
@@ -29,7 +32,10 @@ tokens are sent to Python; Spotify reads and final playlist writes stay in the
 authenticated request using the user's token. Discovery/validation finishes
 before a playlist is created. Missing/ambiguous identities stay in unresolved;
 zero eligible tracks, provider/schema or policy failure creates no empty
-playlist. The saved local selection/export fallback is unchanged.
+playlist. The saved local selection is unchanged. Alongside the plain-text export,
+the versioned JSON export carries public artist slugs, disambiguating labels,
+and selected festival slugs/edition years. Neither export includes account or
+provider credentials.
 
 Verification uses synthetic provider responses plus real policy RPC, disposable
 PostgreSQL identity/link/binding tests, existing festival filter/repertoire tests

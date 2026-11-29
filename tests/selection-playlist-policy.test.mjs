@@ -6,7 +6,11 @@ import {
   SelectionPlaylistRateLimit,
   SelectionPlaylistWriteUnconfirmed,
 } from "../lib/selection-playlist.ts";
-import { festivalSpotifyArtists, matchSelectionArtists } from "../lib/catalog/selection-artists.ts";
+import {
+  festivalSpotifyArtists,
+  matchSelectionArtists,
+  selectionArtists,
+} from "../lib/catalog/selection-artists.ts";
 import { parsePlannerState, serializePlannerState } from "../lib/planner-storage.ts";
 
 const id = (letter) => letter.repeat(22);
@@ -565,4 +569,52 @@ test("recent evidence never broadens a composite act beyond its reviewed reperto
   const result = await run([composite], m, { depth: "recent" });
   assert.equal(result.trackCount, 1);
   assert.deepEqual(JSON.parse(writes(m).at(-1).init.body).uris, [reviewed.uri]);
+});
+
+test("same-name canonical slugs resolve and produce independent tracks", async () => {
+  const rows = ["A", "B"].map((letter) => ({
+    id: letter,
+    slug: "echo-" + letter.toLowerCase(),
+    name: "Echo",
+    aliases: [],
+    identityState: "LINKED",
+    identities: [{ provider: "spotify", externalId: id(letter) }],
+    links: [
+      { source: "spotify", verified: true, url: "https://open.spotify.com/artist/" + id(letter) },
+    ],
+  }));
+  const db = {
+    artist: { findMany: async () => rows },
+    operationalState: {
+      findMany: async ({ where }) =>
+        typeof where.key === "string"
+          ? [{ key: where.key, payload: { schemaVersion: 1, ready: true } }]
+          : [],
+    },
+  };
+
+  assert.equal((await selectionArtists(db, ["Echo"]))[0].spotifyId, null);
+  for (const selected of [[rows[0]], [rows[1]], rows]) {
+    const slugs = selected.map(({ slug }) => slug);
+    const resolved = await selectionArtists(db, { slugs });
+    assert.deepEqual(
+      resolved.map((row) => row.spotifyId),
+      selected.map((row) => id(row.id)),
+    );
+    const m = mock({
+      [id("A")]: [
+        track("b", "Wrong primary", [["B", "Echo"]]),
+        track("a", "First song", [["A", "Echo"]]),
+      ],
+      [id("B")]: [track("c", "Second song", [["B", "Echo"]])],
+    });
+    const result = await run(resolved, m);
+    assert.equal(result.trackCount, slugs.length);
+    assert.equal(result.artistCount, slugs.length);
+    assert.deepEqual(result.unresolved, []);
+    assert.deepEqual(
+      JSON.parse(writes(m).at(-1).init.body).uris,
+      selected.map(({ id: letter }) => "spotify:track:" + id(letter === "A" ? "a" : "c")),
+    );
+  }
 });
