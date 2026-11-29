@@ -443,6 +443,13 @@ test("canonical artist scope API validates identity, ownership, opt-in, concurre
   assert.equal((await new Client().json("/api/notifications/artists?q=Canonical453")).status, 401);
   const search = await client.json("/api/notifications/artists?q=Canonical453");
   assert.match(search.headers.get("cache-control"), /private, no-store/);
+  const literalSearch = await client.json("/api/notifications/artists?q=%25%25");
+  assert.deepEqual((await literalSearch.json()).artists, []);
+  const aliasSearch = await client.json("/api/notifications/artists?q=453%20al");
+  assert.deepEqual(
+    (await aliasSearch.json()).artists.map((a) => a.id),
+    [artist.id],
+  );
   assert.deepEqual(
     (await search.json()).artists.map((a) => a.id),
     [artist.id],

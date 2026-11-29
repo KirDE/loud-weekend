@@ -78,7 +78,10 @@ The `--db-due --publish` ingestion path stages each supported notification event
 `IngestionNotificationOutbox` in the **same database transaction** as its catalog
 publication. It does not POST to `/api/notifications/events/`; manual ingestion
 continues to use that endpoint unchanged. The dedupe key and event snapshot are
-persisted at publication time. If multiple changes in one publication share a
+persisted at publication time. Subscriber eligibility uses that outbox publication
+timestamp, not the later drain/event-insertion time, so delayed processing cannot
+notify users who subscribed after publication. Observation and event-insertion
+timestamps remain distinct and are not rewritten. If multiple changes in one publication share a
 dedupe key, the first change wins, as with sequential endpoint upserts. A worker
 crash or unavailable API after the catalog commit cannot erase the notification
 effect or trigger re-publication.

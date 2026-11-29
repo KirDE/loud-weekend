@@ -27,8 +27,9 @@ export type DetectedChange = {
 export async function recordChange(
   change: DetectedChange,
   client: typeof db | Prisma.TransactionClient = db,
+  subscriptionCutoff?: Date,
 ): Promise<NotificationEvent> {
-  if (client === db) return db.$transaction((tx) => recordChange(change, tx));
+  if (client === db) return db.$transaction((tx) => recordChange(change, tx, subscriptionCutoff));
   const created = await client.notificationEvent.createMany({
     data: [change],
     skipDuplicates: true,
@@ -41,7 +42,11 @@ export async function recordChange(
   const preferences = event.artistId
     ? (
         await client.artistWatch.findMany({
-          where: { artistId: event.artistId, enabled: true, createdAt: { lte: event.createdAt } },
+          where: {
+            artistId: event.artistId,
+            enabled: true,
+            createdAt: { lte: subscriptionCutoff ?? event.createdAt },
+          },
           include: { user: { select: { emailVerifiedAt: true } } },
         })
       ).map((watch) => ({ ...watch, festivalId: null }))
@@ -50,7 +55,7 @@ export async function recordChange(
           enabled: true,
           eventType: event.type,
           OR: [{ festivalId: event.festivalId }, { festivalId: null }],
-          createdAt: { lte: event.createdAt },
+          createdAt: { lte: subscriptionCutoff ?? event.createdAt },
         },
         include: { user: { select: { emailVerifiedAt: true } } },
       });
