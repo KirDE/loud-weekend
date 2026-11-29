@@ -7,7 +7,9 @@ share URL. Selecting a result saves the public location centroid with
 discovery preferences. Calculated distances are straight-line.
 
 Many countries share postal codes. The optional country picker narrows a search
-without raising the bounded 15-result limit. Its choices come from the database's
+without raising the bounded 15-result limit. A country-code index supports scoped
+availability checks even for small countries appended late in the import history;
+the structural migration creates it concurrently to avoid blocking gazetteer writers. Its choices come from the database's
 indexed country codes, localized by Intl, never from a hardcoded festival list.
 The server keeps the small code list for at most one minute per database client and
 coalesces concurrent cold reads, rather than grouping the full gazetteer on every

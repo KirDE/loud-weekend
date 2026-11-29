@@ -1292,6 +1292,7 @@ model GeographicOrigin {
 
   @@index([searchName(ops: raw("text_pattern_ops"))], map: "GeographicOrigin_searchName_prefix_idx")
   @@index([postalKey])
+  @@index([countryCode])
 }
 
 enum CorrectionKind {
