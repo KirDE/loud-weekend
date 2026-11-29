@@ -426,6 +426,33 @@ test("auth, sync, sharing, and Spotify OAuth work against PostgreSQL", async () 
     409,
   );
 
+  const festival = await db.festival.create({
+    data: {
+      slug: "synthetic-share-festival",
+      name: "Synthetic share festival",
+      country: "Germany",
+      countryCode: "DE",
+      officialUrl: "https://example.invalid/",
+    },
+  });
+  const plan = await db.syncDocument.create({
+    data: {
+      userId: firstUser.id,
+      kind: "FESTIVAL_PLANS",
+      payload: {
+        attendance: { [festival.slug]: "going", "unknown-slug": "maybe", malformed: ["going"] },
+        internal: "never public",
+      },
+    },
+  });
+  const ownerHeaders = { "X-Sync-Account": firstUser.id };
+  const manageShare = (client, headers, method = "GET", payload) =>
+    client.request("/api/share", {
+      method,
+      headers,
+      ...(payload ? { body: JSON.stringify(payload) } : {}),
+    });
+  const shareRequest = (documentId) => ({ documentId, consent: "festival-attendance-v1" });
   const second = new Client();
   assert.equal(
     (
@@ -438,7 +465,13 @@ test("auth, sync, sharing, and Spotify OAuth work against PostgreSQL", async () 
   );
   assert.equal((await (await second.json("/api/sync/favorites")).json()).document, null);
   assert.equal(
-    (await second.json("/api/share", "POST", { documentId: createdBody.document.id })).status,
+    (await manageShare(second, ownerHeaders, "POST", shareRequest(plan.id))).status,
+    409,
+  );
+  const secondUser = await db.user.findUniqueOrThrow({ where: { email: "second@example.com" } });
+  const secondHeaders = { "X-Sync-Account": secondUser.id };
+  assert.equal(
+    (await manageShare(second, secondHeaders, "POST", shareRequest(plan.id))).status,
     404,
   );
 
@@ -480,7 +513,7 @@ test("auth, sync, sharing, and Spotify OAuth work against PostgreSQL", async () 
     400,
   );
   assert.equal(
-    (await anonymous.json("/api/share", "POST", { documentId: budgetDoc.id })).status,
+    (await manageShare(anonymous, ownerHeaders, "POST", shareRequest(budgetDoc.id))).status,
     404,
   );
   await db.shareLink.create({
@@ -490,23 +523,62 @@ test("auth, sync, sharing, and Spotify OAuth work against PostgreSQL", async () 
   const privatePage = await new Client().request("/share/synthetic-budget-legacy-link/");
   assert.doesNotMatch(await privatePage.text(), /61000|25000|synthetic-fest:2027/);
 
-  const share = await anonymous.json("/api/share", "POST", {
-    documentId: createdBody.document.id,
-    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  const legacyToken = "synthetic-unconsented-plan-link";
+  await db.shareLink.create({
+    data: { userId: firstUser.id, documentId: plan.id, slug: legacyToken },
   });
+  const recipient = new Client();
+  assert.equal((await recipient.json(`/api/share/${legacyToken}`)).status, 404);
+  assert.equal((await recipient.request(`/share/${legacyToken}/`)).status, 404);
+  assert.equal(
+    (await manageShare(anonymous, ownerHeaders, "POST", { documentId: plan.id })).status,
+    400,
+  );
+  assert.equal(
+    (await manageShare(anonymous, ownerHeaders, "POST", shareRequest(createdBody.document.id)))
+      .status,
+    404,
+  );
+  const share = await manageShare(anonymous, ownerHeaders, "POST", shareRequest(plan.id));
   assert.equal(share.status, 201);
   const shareBody = await share.json();
-  const publicShare = await new Client().json(`/api/share/${shareBody.share.slug}`);
+  assert.notEqual(shareBody.share.slug, legacyToken);
+  assert.ok(Date.parse(shareBody.share.expiresAt) > Date.now());
+  const publicShare = await recipient.json(`/api/share/${shareBody.share.slug}`);
   assert.equal(publicShare.status, 200);
+  assert.equal(publicShare.headers.get("cache-control"), "private, no-store");
+  assert.match(publicShare.headers.get("x-robots-tag") ?? "", /noindex/);
   const publicBody = await publicShare.json();
   assert.deepEqual(Object.keys(publicBody).sort(), ["kind", "payload", "updatedAt"]);
-  assert.equal(publicBody.userId, undefined);
-  assert.equal((await new Client().json("/api/share/unknown-slug")).status, 404);
+  assert.deepEqual(publicBody.payload, { attendance: { [festival.slug]: "going" } });
+  const page = await recipient.request(`/share/${shareBody.share.slug}/`);
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get("cache-control") ?? "", /no-store/);
+  assert.match(page.headers.get("x-robots-tag") ?? "", /noindex/);
+  assert.match(await page.text(), /synthetic-share-festival/);
+  assert.deepEqual(await (await manageShare(anonymous, ownerHeaders)).json(), shareBody);
+  assert.deepEqual(await (await manageShare(second, secondHeaders)).json(), { share: null });
+  assert.equal((await manageShare(second, ownerHeaders, "DELETE")).status, 409);
+
+  const rotated = await manageShare(anonymous, ownerHeaders, "POST", shareRequest(plan.id));
+  assert.equal(rotated.status, 201);
+  const { share: replacement } = await rotated.json();
+  assert.notEqual(replacement.slug, shareBody.share.slug);
+  assert.equal((await recipient.json(`/api/share/${shareBody.share.slug}`)).status, 404);
+  assert.equal((await recipient.request(`/share/${shareBody.share.slug}/`)).status, 404);
+  assert.equal((await manageShare(anonymous, ownerHeaders, "DELETE")).status, 200);
+  assert.equal((await recipient.json(`/api/share/${replacement.slug}`)).status, 404);
+  assert.equal((await recipient.request(`/share/${replacement.slug}/`)).status, 404);
+  assert.equal(await db.syncDocument.count({ where: { id: plan.id } }), 1);
+  const expiring = await manageShare(anonymous, ownerHeaders, "POST", shareRequest(plan.id));
+  assert.equal(expiring.status, 201);
+  const { share: expiringLink } = await expiring.json();
   await db.shareLink.update({
-    where: { slug: shareBody.share.slug },
+    where: { slug: expiringLink.slug },
     data: { expiresAt: new Date(0) },
   });
-  assert.equal((await new Client().json(`/api/share/${shareBody.share.slug}`)).status, 404);
+  assert.equal((await recipient.json(`/api/share/${expiringLink.slug}`)).status, 404);
+  assert.equal((await recipient.request(`/share/${expiringLink.slug}/`)).status, 404);
 
   assert.equal((await anonymous.json("/api/spotify/connect")).status, 503);
   await stopApp();

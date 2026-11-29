@@ -1,22 +1,9 @@
-import { SyncKind } from "@prisma/client";
-import { db } from "@/lib/db";
-import { error } from "@/lib/api";
+import { readSharedPlan } from "@/lib/plan-share";
+import { planShareHeaders } from "@/lib/plan-share-policy";
 
 export async function GET(_: Request, context: { params: Promise<{ slug: string }> }) {
-  const link = await db.shareLink.findUnique({
-    where: { slug: (await context.params).slug },
-    include: { document: true },
-  });
-  if (
-    !link ||
-    link.document.kind === "SEASON_ATTENDANCE" ||
-    link.document.kind === SyncKind.TRIP_BUDGETS ||
-    (link.expiresAt && link.expiresAt <= new Date())
-  )
-    return error("Share link not found.", 404);
-  return Response.json({
-    kind: link.document.kind,
-    payload: link.document.payload,
-    updatedAt: link.document.updatedAt,
-  });
+  const plan = await readSharedPlan((await context.params).slug);
+  return plan
+    ? Response.json(plan, { headers: planShareHeaders })
+    : Response.json({ error: "Share link not found." }, { status: 404, headers: planShareHeaders });
 }
