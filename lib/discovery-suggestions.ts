@@ -1,4 +1,6 @@
 import type { Festival } from "./domain/festival.ts";
+import type { DiscoveryLineups } from "./discovery-sort.ts";
+import { announcedArtists } from "./festival-lineup.ts";
 
 export type SuggestionArtist = { slug: string; name: string; aliases: readonly string[] };
 export type SearchSuggestion = {
@@ -33,12 +35,59 @@ function oneEdit(left: string, right: string) {
   );
 }
 
-function score(needle: string, haystack: string) {
+function score(needle: string, haystack: string, allowTypo = true) {
+  if (!haystack) return Infinity;
   if (needle === haystack) return 0;
   if (haystack.startsWith(needle)) return 1;
   if (haystack.includes(needle)) return 2;
-  if (needle.length >= 4 && oneEdit(needle, haystack)) return 3;
+  if (allowTypo && needle.length >= 4 && oneEdit(needle, haystack)) return 3;
   return Infinity;
+}
+
+function artistTerms({ name, aliases }: SuggestionArtist) {
+  return [name, ...aliases].map(normalized);
+}
+
+export function discoveryFestivalSearchIndex(
+  festivals: readonly Festival[],
+  artists: readonly SuggestionArtist[],
+  lineups?: DiscoveryLineups,
+) {
+  const termsByArtist = new Map(artists.map((artist) => [artist.slug, artistTerms(artist)]));
+  return festivals.map((festival) => {
+    const roster = announcedArtists(festival);
+    // Alias lookup is identity-based. A matching display name never confers another artist's aliases.
+    const canonicalTerms = roster.length
+      ? (lineups?.artistSlugsByFestival[festival.slug] ?? []).flatMap(
+          (slug) => termsByArtist.get(slug) ?? [],
+        )
+      : [];
+    return {
+      slug: festival.slug,
+      terms: [
+        ...[festival.name, festival.city ?? "", festival.country, ...roster].map(normalized),
+        ...canonicalTerms,
+      ],
+    };
+  });
+}
+
+export function matchingDiscoveryFestivalSlugs(
+  query: string,
+  index: ReturnType<typeof discoveryFestivalSearchIndex>,
+) {
+  const needle = normalized(query);
+  const blank = !query.trim();
+  const allowTypo = needle.length <= 80;
+  const matching = new Set<string>();
+  for (const { slug, terms } of index) {
+    if (
+      blank ||
+      (needle.length > 0 && terms.some((term) => score(needle, term, allowTypo) < Infinity))
+    )
+      matching.add(slug);
+  }
+  return matching;
 }
 
 export function discoverySuggestionIndex(
@@ -57,9 +106,9 @@ export function discoverySuggestionIndex(
     });
   }
   const index = {
-    artists: artists.map(({ slug, name, aliases }) => ({
-      suggestion: { id: slug, label: name, href: `/artists/${slug}/` },
-      terms: [name, ...aliases].map(normalized),
+    artists: artists.map((artist) => ({
+      suggestion: { id: artist.slug, label: artist.name, href: `/artists/${artist.slug}/` },
+      terms: artistTerms(artist),
     })),
     festivals: festivals.map(({ slug, name, countryCode, editionYear }) => ({
       suggestion: {

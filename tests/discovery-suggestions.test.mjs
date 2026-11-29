@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { discoverySuggestionIndex, discoverySuggestions } from "../lib/discovery-suggestions.ts";
+import {
+  discoveryFestivalSearchIndex,
+  discoverySuggestionIndex,
+  discoverySuggestions,
+  matchingDiscoveryFestivalSlugs,
+} from "../lib/discovery-suggestions.ts";
 
 const festivals = [
   { slug: "synthetic", name: "Électrique-Festival", city: "Köln", countryCode: "DE" },
@@ -58,4 +63,64 @@ test("large catalogues return a bounded, deterministic set per category", () => 
     result.artists.map((row) => row.id),
     ["sample-artist-0", "sample-artist-1", "sample-artist-2", "sample-artist-3"],
   );
+});
+
+test("results share normalized search ranking and associate aliases only through roster IDs", () => {
+  const catalogue = [
+    {
+      ...festivals[0],
+      country: "Germany",
+      headliners: ["Motörhead"],
+      lineup: [],
+    },
+    {
+      slug: "different-fest",
+      name: "Different Fest",
+      country: "Austria",
+      countryCode: "AT",
+      headliners: ["The Noise"],
+      lineup: [],
+    },
+    {
+      slug: "unlinked-fest",
+      name: "Unlinked Fest",
+      country: "France",
+      countryCode: "FR",
+      headliners: ["Motörhead"],
+      lineup: [],
+    },
+  ];
+  const publicArtists = [
+    { slug: "motorhead", name: "Motörhead", aliases: ["Verified Alias"] },
+    { slug: "other-motorhead", name: "Motörhead", aliases: [] },
+    { slug: "the-noise", name: "The Noise", aliases: [] },
+  ];
+  const lineups = {
+    artistSlugsByFestival: {
+      synthetic: ["motorhead"],
+      "different-fest": ["the-noise"],
+      "unlinked-fest": ["other-motorhead"],
+    },
+    legacyFavoriteSlugs: {},
+  };
+  const rows = discoveryFestivalSearchIndex(catalogue, publicArtists, lineups);
+  const results = (query) => [...matchingDiscoveryFestivalSlugs(query, rows)];
+  assert.deepEqual(results("motorhead"), ["synthetic", "unlinked-fest"]);
+  assert.deepEqual(results("motrohead"), ["synthetic", "unlinked-fest"]);
+  assert.deepEqual(results("Verified—Alias"), ["synthetic"]);
+  assert.deepEqual(results("verified alais"), ["synthetic"]);
+  assert.deepEqual(results("motrohexz"), []);
+  assert.deepEqual(results("koLn"), ["synthetic"]);
+  assert.deepEqual(results("electrique—festival"), ["synthetic"]);
+  assert.deepEqual(results("germany"), ["synthetic"]);
+  assert.deepEqual(results("  "), ["synthetic", "different-fest", "unlinked-fest"]);
+
+  const suggestions = discoverySuggestionIndex(catalogue, publicArtists);
+  for (const locale of ["en-US", "de-DE", "ru-RU"]) {
+    assert.deepEqual(
+      discoverySuggestions("verified alais", suggestions, locale).artists.map(({ id }) => id),
+      ["motorhead"],
+    );
+    assert.deepEqual(results("verified alais"), ["synthetic"]);
+  }
 });

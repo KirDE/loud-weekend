@@ -54,7 +54,11 @@ import {
 } from "@/lib/discovery-artists";
 import { DiscoveryArtistPicker } from "./DiscoveryArtistPicker";
 import { DiscoverySearch } from "./DiscoverySearch";
-import type { SuggestionArtist } from "@/lib/discovery-suggestions";
+import {
+  discoveryFestivalSearchIndex,
+  matchingDiscoveryFestivalSlugs,
+  type SuggestionArtist,
+} from "@/lib/discovery-suggestions";
 import {
   defaultDiscoveryPreferences,
   discoveryDistances,
@@ -173,14 +177,19 @@ export function FestivalExplorer({
   const originLabel = customOrigin
     ? `${customOrigin.name}, ${displayNames.of(customOrigin.countryCode)}`
     : origins[origin].label;
+  const searchIndex = useMemo(
+    () => discoveryFestivalSearchIndex(festivals, suggestionArtists ?? [], discoveryLineups),
+    [festivals, suggestionArtists, discoveryLineups],
+  );
+  const textMatches = useMemo(
+    () => matchingDiscoveryFestivalSlugs(query, searchIndex),
+    [query, searchIndex],
+  );
   const filtered = useMemo(
     () =>
       festivals.filter((item) => {
-        const haystack = [item.name, item.country, item.city, ...announcedArtists(item)]
-          .join(" ")
-          .toLowerCase();
         return (
-          haystack.includes(query.toLowerCase()) &&
+          textMatches.has(item.slug) &&
           (country === "all" || item.countryCode === country) &&
           (!announcedOnly || (!editionOnHiatus(item) && hasAnnouncedLineup(item))) &&
           (month === "all" || festivalOverlapsMonth(item, Number(month))) &&
@@ -195,7 +204,7 @@ export function FestivalExplorer({
       }),
     [
       festivals,
-      query,
+      textMatches,
       country,
       announcedOnly,
       month,
