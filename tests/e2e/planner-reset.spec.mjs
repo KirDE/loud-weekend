@@ -188,11 +188,12 @@ test("undo merges the backup without removing selections made after reset", asyn
   await page.getByRole("button", { name: copy.en.clear, exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: copy.en.reset, exact: true }).click();
   await expect.poll(() => state(page)).toEqual(empty);
-  await page
+  const south = page
     .locator(".playlistFestivalGrid label")
     .filter({ hasText: "Synthetic South" })
-    .getByRole("checkbox")
-    .check();
+    .getByRole("checkbox");
+  await south.click();
+  await expect(south).toBeChecked();
   await page.getByRole("button", { name: copy.en.undo }).click();
   await expect
     .poll(async () => (await state(page)).playlistFestivals.slice().sort())
