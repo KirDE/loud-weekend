@@ -18,9 +18,9 @@ track_policy.py contains the existing pure festival name, primary/family,
 duration, version and canonical-song safeguards. festival_playlists imports the
 same functions rather than maintaining a copied Node policy. The selection RPC
 imports only pure modules, accepts hydrated public track metadata via stdin and
-returns one eligible URI per deduplicated canonical act. It performs no network,
-provider writes, cache/report files or live setlist.fm lookup. Ordinary selection
-uses eligible top tracks; it does not claim fresh setlist enrichment. Composite
+returns eligible URIs in deduplicated artist rounds according to the selected mode. It performs no network,
+provider writes, cache/report files or live setlist.fm lookup. Quick discovery selects one track, Preview up to four and Deep Dive up to eight.
+These modes use eligible top/reviewed album tracks without claiming setlist evidence. Composite
 release scoping and global URI/canonical-song dedup are shared safeguards, not an
 identity merge.
 
@@ -37,3 +37,41 @@ and the full Quality workflow. The new data test is .mjs to match repository
 conventions and is automatically picked up by test:data; the prior .ts test file
 is replaced, not run twice. The canonical DB suite is explicitly included in the
 existing test:catalog-db command. No new workflow/runtime service is introduced.
+
+
+## Verified recent-setlist mode (#455)
+
+The fourth mode selects up to eight eligible tracks per artist, ranked first by
+recent-show frequency. It intersects the existing bounded Spotify candidate pool
+with verified recent song names; it does not search for identities or promise a
+complete Spotify catalogue search. All existing primary-ID, reviewed repertoire,
+version/tribute/karaoke, duration and global URI/canonical-song filters still run.
+A song counts at most once per show. Missing matches stay unresolved; popular
+tracks never stand in for missing setlist evidence. Zero matches creates no
+playlist, with a localized message and the existing export fallback intact.
+
+Only a LINKED canonical artist with one reviewed MusicBrainz MBID can identify
+the provider endpoint (which uses MusicBrainz IDs). An optional setlistFm identity
+must agree; conflicting or duplicate provider identities stay unresolved. The authenticated request can collect its
+first setlist.fm page using the existing protected SETLIST_API_KEY. It verifies
+all returned artist IDs, bounds the response to 1MB, retains at most eight dated
+shows/100 songs each, and excludes future, invalid, over-one-year-old shows,
+taped music and covers. Public Artist.recentSetlists descriptors are not song
+proof and are not modified. No unreviewed identity or catalogue facts are published.
+
+Validated evidence is cached for 24 hours in OperationalState under
+recent-setlists:v1:<canonical-id>:<mbid>. Identity changes invalidate the binding;
+expired/future/malformed cache cannot drive selection. Fresh cache works without
+a provider key; a cold artist without a key remains unresolved. No filesystem
+cache, new worker, timer or migration is introduced. Neither provider keys nor
+user tokens enter cache payloads or the pure Python selection RPC.
+
+Each request starts at most eight cold reads within a 15-second start budget,
+with an eight-second fetch timeout. Reads are paced at least 1.05 seconds apart.
+An atomic leaseExpiresAt reservation on recent-setlists-api-v1 coordinates web
+processes; busy slots are not loop-polled. The same row retains provider
+Retry-After backoff across requests without shortening longer existing backoff.
+Cache hits need no provider reservation. This provider budget does not alter
+Spotify's existing 250-artist/50-festival limits. Quota and unavailable-evidence
+responses have distinct EN/DE/RU statuses; uncertain Spotify writes retain the
+existing check-before-retry behavior.

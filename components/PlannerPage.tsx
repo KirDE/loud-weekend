@@ -195,6 +195,12 @@ const depthCopy = {
     label: "Playlist depth",
     quick: "Quick discovery (1 per artist)",
     preview: "Preview (up to 4 per artist)",
+    recent: "Recent setlists (up to 8 per artist)",
+    recentHelp: "Only verified songs played in the last year; missing evidence stays unresolved.",
+    recentMissing:
+      "No verified recent-setlist matches. Your selection is saved; export the artist list or choose another mode.",
+    providerQuota:
+      "The setlist provider request limit was reached. Try again later or export the artist list.",
     deep: "Deep dive (up to 8 per artist)",
     help: "The number of tracks depends on verified Spotify matches.",
     quota:
@@ -206,6 +212,13 @@ const depthCopy = {
     label: "Playlist-Umfang",
     quick: "Schnell entdecken (1 pro Künstler)",
     preview: "Vorschau (bis zu 4 pro Künstler)",
+    recent: "Aktuelle Setlisten (bis zu 8 pro Künstler)",
+    recentHelp: "Nur bestätigte Songs aus dem letzten Jahr; fehlende Belege bleiben ungeklärt.",
+    recentMissing:
+      "Keine bestätigten aktuellen Setlisten-Treffer. Die Auswahl bleibt gespeichert; " +
+      "exportiere die Liste oder wähle einen anderen Modus.",
+    providerQuota:
+      "Setlisten-Anfragelimit erreicht. Versuche es später erneut oder exportiere die Künstlerliste.",
     deep: "Vertiefen (bis zu 8 pro Künstler)",
     help: "Die Anzahl der Titel hängt von den bestätigten Spotify-Treffern ab.",
     quota:
@@ -217,6 +230,14 @@ const depthCopy = {
     label: "Объём плейлиста",
     quick: "Знакомство (1 трек на артиста)",
     preview: "Подборка (до 4 треков на артиста)",
+    recent: "Недавние сетлисты (до 8 треков на артиста)",
+    recentHelp:
+      "Только подтверждённые песни за последний год; без данных артист остаётся неразрешённым.",
+    recentMissing:
+      "Нет подтверждённых совпадений по недавним сетлистам. Выбор сохранён: " +
+      "экспортируйте список или выберите другой режим.",
+    providerQuota:
+      "Лимит запросов сервиса сетлистов исчерпан. Попробуйте позже или экспортируйте список артистов.",
     deep: "Погружение (до 8 треков на артиста)",
     help: "Число треков зависит от подтверждённых совпадений в Spotify.",
     quota:
@@ -314,10 +335,19 @@ export function PlannerPage({
         trackCount?: number;
         unresolved?: string[];
       };
+      if (result.code === "recent_unavailable") {
+        setPlaylist({ status: "error", message: depthText.recentMissing });
+        return;
+      }
       if (response.status === 429 || result.code === "write_unconfirmed") {
         setPlaylist({
           status: "error",
-          message: response.status === 429 ? depthText.quota : depthText.unconfirmed,
+          message:
+            result.code === "setlist_rate_limited"
+              ? depthText.providerQuota
+              : response.status === 429
+                ? depthText.quota
+                : depthText.unconfirmed,
         });
         return;
       }
@@ -518,7 +548,12 @@ export function PlannerPage({
                 <p className={`playlistStatus ${playlist.status}`} role="status">
                   {exceedsProviderLimit
                     ? copy.limit
-                    : playlist.message || (depth === "quick" ? t.playlistIntro : depthText.help)}
+                    : playlist.message ||
+                      (depth === "quick"
+                        ? t.playlistIntro
+                        : depth === "recent"
+                          ? depthText.recentHelp
+                          : depthText.help)}
                   {playlist.url && (
                     <>
                       {" "}

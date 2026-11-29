@@ -1,4 +1,9 @@
 import { z } from "zod";
+import {
+  withRecentSetlists,
+  RecentSetlistRateLimit,
+  NoRecentSetlistTracks,
+} from "@/lib/catalog/recent-setlists";
 import { db } from "@/lib/db";
 import { error, requireUser } from "@/lib/api";
 import { spotifyAccessToken, spotifyEndpoints } from "@/lib/spotify";
@@ -27,7 +32,9 @@ export async function POST(request: Request) {
   const connection = await db.spotifyConnection.findUnique({ where: { userId: user.id } });
   if (!connection) return error("Connect Spotify before creating a playlist.", 409);
   try {
-    const canonicalArtists = await selectionArtists(db, parsed.data.artists);
+    const resolved = await selectionArtists(db, parsed.data.artists);
+    const canonicalArtists =
+      parsed.data.depth === "recent" ? await withRecentSetlists(db, resolved) : resolved;
     const token = await spotifyAccessToken(connection.encryptedRefreshToken);
     return Response.json(
       await createSelectionPlaylist({
@@ -44,6 +51,19 @@ export async function POST(request: Request) {
       }),
     );
   } catch (cause) {
+    if (cause instanceof NoRecentSetlistTracks)
+      return Response.json(
+        {
+          error: "No verified recent-setlist matches; export your artist list.",
+          code: "recent_unavailable",
+        },
+        { status: 409 },
+      );
+    if (cause instanceof RecentSetlistRateLimit)
+      return Response.json(
+        { error: "Setlist provider limit reached before creation.", code: "setlist_rate_limited" },
+        { status: 429 },
+      );
     if (cause instanceof SelectionPlaylistRateLimit)
       return error("Spotify request limit reached before creation.", 429);
     if (cause instanceof SelectionPlaylistWriteUnconfirmed)

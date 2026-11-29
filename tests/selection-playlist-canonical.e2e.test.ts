@@ -172,3 +172,60 @@ test(
     );
   },
 );
+
+test("reviewed canonical MBID drives cached recent evidence and global reservation is atomic", async () => {
+  const { withRecentSetlists, recentSongShows, reserveRecentSetlistRead } =
+    await import("../lib/catalog/recent-setlists.ts");
+  const row = await artist("Recent canonical " + suffix, true);
+  const mbid = randomUUID();
+  await db.artistIdentity.createMany({
+    data: [
+      { artistId: row.id, provider: "musicbrainz", externalId: mbid },
+      { artistId: row.id, provider: "setlistFm", externalId: mbid },
+    ],
+  });
+  const [resolved] = await selectionArtists(db, [row.name]);
+  assert.equal(resolved.catalogueId, row.id);
+  assert.equal(resolved.setlistMbid, mbid);
+  const globalKey = "recent-setlists-api-v1";
+  keys.push(globalKey, "recent-setlists:v1:" + row.id + ":" + mbid);
+  await db.operationalState.deleteMany({ where: { key: globalKey } });
+  const now = new Date();
+  const reservations = await Promise.all(
+    Array.from({ length: 20 }, () => reserveRecentSetlistRead(db, now)),
+  );
+  assert.equal(reservations.filter(Boolean).length, 1);
+  await db.operationalState.update({ where: { key: globalKey }, data: { leaseExpiresAt: null } });
+  const date = now.toISOString().slice(0, 10).split("-").reverse().join("-");
+  let reads = 0;
+  const [ready] = await withRecentSetlists(db, [resolved], {
+    apiKey: "synthetic",
+    now: () => now,
+    request: async () => {
+      reads++;
+      return Response.json({
+        setlist: [
+          {
+            id: "1234abcd",
+            url: "https://www.setlist.fm/setlist/synthetic/2026/example-1234abcd.html",
+            eventDate: date,
+            artist: { mbid },
+            sets: { set: [{ song: [{ name: "Verified song" }] }] },
+          },
+        ],
+      });
+    },
+  });
+  assert.deepEqual(recentSongShows(ready, now), [["Verified song"]]);
+  assert.equal(reads, 1);
+  const [cached] = await withRecentSetlists(db, [resolved], { apiKey: "", now: () => now });
+  assert.deepEqual(cached.recentEvidence, ready.recentEvidence);
+  await db.artistIdentity.update({
+    where: { artistId_provider: { artistId: row.id, provider: "setlistFm" } },
+    data: { externalId: randomUUID() },
+  });
+  const [mismatch] = await selectionArtists(db, [row.name]);
+  assert.equal(mismatch.setlistMbid, null);
+  const [unresolved] = await withRecentSetlists(db, [mismatch], { apiKey: "" });
+  assert.equal(unresolved.recentEvidence, undefined);
+});

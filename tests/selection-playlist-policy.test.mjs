@@ -415,3 +415,154 @@ test("festival accepted labels exclude names owned by another canonical or archi
   assert.deepEqual(exported.aliases, { "Ghost Alias": "Ghost Alias" });
   assert.deepEqual(exported.spotifyArtistIds, {});
 });
+
+test("recent-setlist mode selects only evidenced songs, never a popular non-setlist fallback", async () => {
+  const mbid = "11111111-2222-4333-8444-555555555555";
+  const day = new Date().toISOString().slice(0, 10);
+  const a = artist("Ghost", "G", {
+    catalogueId: "synthetic-canonical",
+    setlistMbid: mbid,
+    recentEvidence: {
+      artistId: "synthetic-canonical",
+      mbid,
+      checkedAt: new Date().toISOString(),
+      shows: [
+        {
+          id: "1234abcd",
+          date: day,
+          songs: ["Played song", "Other played song"],
+          url: "https://www.setlist.fm/setlist/synthetic/2026/example-1234abcd.html",
+        },
+      ],
+    },
+  });
+  const m = mock({
+    [id("G")]: [
+      track("p", "Popular unrelated song", [["G", "Ghost"]], { popularity: 100 }),
+      track("q", "Played song", [["G", "Ghost"]], { popularity: 40 }),
+      track("r", "Other played song", [["G", "Ghost"]], { popularity: 30 }),
+    ],
+  });
+  const result = await run([a], m, { depth: "recent" });
+  assert.equal(result.trackCount, 2);
+  assert.deepEqual(JSON.parse(writes(m).at(-1).init.body).uris, [
+    "spotify:track:" + id("q"),
+    "spotify:track:" + id("r"),
+  ]);
+});
+
+test("recent mode never falls back without fresh bound evidence and honors ordinary rejection policy", async () => {
+  const mbid = "11111111-2222-4333-8444-555555555555";
+  const base = artist("Ghost", "G", { catalogueId: "synthetic", setlistMbid: mbid });
+  for (const extra of [
+    {},
+    { recentEvidence: { artistId: "wrong", mbid, checkedAt: new Date().toISOString(), shows: [] } },
+  ]) {
+    const m = mock({ [id("G")]: [track("a", "Popular song", [["G", "Ghost"]])] });
+    await assert.rejects(
+      run([{ ...base, ...extra }], m, { depth: "recent" }),
+      /No verified recent/,
+    );
+    assert.equal(m.calls.length, 0);
+  }
+  const date = new Date().toISOString().slice(0, 10);
+  const show = {
+    id: "1234abcd",
+    date,
+    url: "https://www.setlist.fm/setlist/synthetic/2026/example-1234abcd.html",
+    songs: [
+      "Low popularity",
+      "Low popularity - Remastered",
+      "Featured",
+      "Karaoke",
+      "Wrong primary",
+    ],
+  };
+  const a = {
+    ...base,
+    recentEvidence: {
+      artistId: "synthetic",
+      mbid,
+      checkedAt: new Date().toISOString(),
+      shows: [
+        show,
+        {
+          ...show,
+          id: "abcd1234",
+          url: show.url.replace("1234abcd", "abcd1234"),
+          songs: ["Frequent song"],
+        },
+        {
+          ...show,
+          id: "12345678",
+          url: show.url.replace("1234abcd", "12345678"),
+          songs: ["Frequent song"],
+        },
+      ],
+    },
+  };
+  const m = mock({
+    [id("G")]: [
+      track("a", "Low popularity", [["G", "Ghost"]], { popularity: 100 }),
+      track("b", "Frequent song", [["G", "Ghost"]], { popularity: 1 }),
+      track("c", "Wrong primary", [["X", "Ghost"]]),
+      track("d", "Karaoke Version", [["G", "Ghost"]]),
+      track("e", "Frequent song - Remastered", [["G", "Ghost"]], { popularity: 0 }),
+    ],
+  });
+  const result = await run([a], m, { depth: "recent" });
+  assert.equal(result.trackCount, 2);
+  assert.deepEqual(JSON.parse(writes(m).at(-1).init.body).uris, [
+    "spotify:track:" + id("b"),
+    "spotify:track:" + id("a"),
+  ]);
+});
+
+test("actual selection child cannot inherit server/provider credentials", async () => {
+  const vars = ["PLAYLIST_PYTHON", "SETLIST_API_KEY", "DATABASE_URL", "AUTH_SECRET"];
+  const previous = vars.map((key) => process.env[key]);
+  try {
+    process.env.PLAYLIST_PYTHON = new URL(
+      "./fixtures/selection-env-guard.py",
+      import.meta.url,
+    ).pathname;
+    for (const key of vars.slice(1)) process.env[key] = "synthetic-private-value";
+    const m = mock({ [id("G")]: [track("a", "Studio song", [["G", "Ghost"]])] });
+    assert.equal((await run([artist("Ghost", "G")], m)).trackCount, 1);
+  } finally {
+    vars.forEach((key, index) => {
+      if (previous[index] === undefined) delete process.env[key];
+      else process.env[key] = previous[index];
+    });
+  }
+});
+
+test("recent evidence never broadens a composite act beyond its reviewed repertoire", async () => {
+  const mbid = "11111111-2222-4333-8444-555555555555";
+  const reviewed = track("r", "Reviewed album song", [["A", "Anchor"]]);
+  const unrelated = track("u", "Unrelated project", [["A", "Anchor"]], { album: { id: id("U") } });
+  const composite = artist("Composite", "A", {
+    slug: "composite",
+    spotifyId: null,
+    repertoire: profile,
+    catalogueId: "composite-id",
+    setlistMbid: mbid,
+    recentEvidence: {
+      artistId: "composite-id",
+      mbid,
+      checkedAt: new Date().toISOString(),
+      shows: [
+        {
+          id: "1234abcd",
+          date: new Date().toISOString().slice(0, 10),
+          url: "https://www.setlist.fm/setlist/synthetic/2026/example-1234abcd.html",
+          songs: ["Reviewed album song", "Unrelated project"],
+        },
+      ],
+    },
+  });
+  const m = mock({ [id("A")]: [unrelated] }, { albumTracks: [reviewed] });
+  const result = await run([composite], m, { depth: "recent" });
+  assert.equal(result.trackCount, 1);
+  assert.deepEqual(JSON.parse(writes(m).at(-1).init.body).uris, [reviewed.uri]);
+});
