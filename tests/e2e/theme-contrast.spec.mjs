@@ -30,6 +30,58 @@ async function textContrast(locator) {
 }
 
 for (const language of ["en", "de", "ru"]) {
+  test(`${language} artist chips stay readable on narrow interactive cards`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width: 320, height: 844 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    for (const theme of ["light", "dark"]) {
+      await page.goto(`/${language}/`);
+      await expect(page.locator(".filterBar .search")).toHaveAttribute("data-ready", "true");
+      const toggle = page.locator(".themeToggle");
+      if (theme === "dark") await toggle.click();
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      await page.mouse.move(0, 0);
+
+      const chip = page.locator(".festivalCard .artists span").filter({ hasText: "Second Artist" });
+      const card = page.locator(".festivalCard").filter({ has: chip });
+      const link = card.locator(":scope > a");
+      await expect(chip).toBeVisible();
+      await card.scrollIntoViewIfNeeded();
+      const inspectChip = async (state) => {
+        const colors = await chip.evaluate((element) => {
+          const { color, backgroundColor } = getComputedStyle(element);
+          return { color, backgroundColor };
+        });
+        const contrast = await textContrast(chip);
+        console.log(language, theme, state, colors, contrast.toFixed(2));
+        await card.screenshot({ path: testInfo.outputPath(`${theme}-${state}.png`) });
+        expect.soft(contrast, `${theme} ${state} chip contrast`).toBeGreaterThanOrEqual(4.5);
+      };
+      await inspectChip("default");
+      await card.hover();
+      await expect(card).toHaveCSS("background-color", "rgb(215, 255, 63)");
+      await inspectChip("hover");
+      await page.mouse.move(0, 0);
+      await expect(card).not.toHaveCSS("background-color", "rgb(215, 255, 63)");
+      await card.locator(".compareButton").focus();
+      await page.keyboard.press("Tab");
+      await expect(link).toBeFocused();
+      expect(await link.evaluate((element) => element.matches(":focus-visible"))).toBe(true);
+      await inspectChip("focus");
+
+      // Keep the actual component and layout; supply a deliberately unbroken test label.
+      await chip.evaluate((element) => {
+        element.textContent = "LongFixtureArtistName".repeat(4);
+      });
+      const [chipBox, cardBox] = await Promise.all([chip.boundingBox(), card.boundingBox()]);
+      expect.soft(chipBox.x + chipBox.width).toBeLessThanOrEqual(cardBox.x + cardBox.width);
+      expect
+        .soft(await chip.evaluate((element) => element.scrollWidth))
+        .toBeLessThanOrEqual(Math.ceil(chipBox.width));
+    }
+  });
+
   test(`${language} card labels and detail notes meet AA contrast in both themes`, async ({
     page,
   }) => {
