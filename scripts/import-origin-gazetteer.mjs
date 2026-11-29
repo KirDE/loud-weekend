@@ -14,7 +14,7 @@ if (
   !/^[A-Z]{2}$/.test(countryCode ?? "") ||
   !paths.city ||
   (!citiesOnly && !paths.postal) ||
-  (citiesOnly && argument("postal")) ||
+  (citiesOnly && flags.some((flag) => flag === "--postal" || flag.startsWith("--postal="))) ||
   (apply && !process.env.DATABASE_URL)
 ) {
   throw new Error(

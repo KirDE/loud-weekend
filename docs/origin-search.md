@@ -9,7 +9,12 @@ discovery preferences. Calculated distances are straight-line.
 Many countries share postal codes. The optional country picker narrows a search
 without raising the bounded 15-result limit. Its choices come from the database's
 indexed country codes, localized by Intl, never from a hardcoded festival list.
-Opening the picker loads same-origin GET metadata (country codes only); submitted
+The server keeps the small code list for at most one minute per database client and
+coalesces concurrent cold reads, rather than grouping the full gazetteer on every
+request. Failures are not cached; genuinely empty indexes are. Newly imported country
+choices can take up to one minute to appear. There is no timer or background refresh.
+The HTTP response remains private/no-store. Opening the picker loads same-origin
+GET metadata (country codes only); submitted
 searches remain same-origin POST with the query and optional country code. Changing
 country cancels obsolete searches and clears their results. If country metadata fails,
 the global search remains usable and a retry control reloads the choices. Picking a

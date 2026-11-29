@@ -76,3 +76,14 @@ test("city-only mode remains strict about malformed, empty and foreign-country c
     assert.notEqual(direct.status, 0, direct.stdout + direct.stderr);
   }
 });
+
+test("city-only mode rejects the presence of an empty postal argument", () => {
+  for (const flag of ["--postal=", "--postal"]) {
+    const result = run("--cities-only", flag);
+    assert.notEqual(
+      result.status,
+      0,
+      "an unset expanded postal variable is still an ambiguous command",
+    );
+  }
+});

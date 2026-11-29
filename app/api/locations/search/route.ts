@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { normalizeOriginName, searchOrigins } from "@/lib/origin-gazetteer";
+import { normalizeOriginName, readOriginCountries, searchOrigins } from "@/lib/origin-gazetteer";
 import { requestHasTrustedOrigin } from "@/lib/request-origin";
 
 const input = z.strictObject({
@@ -20,11 +20,8 @@ const headers = { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex
 // Public index metadata only: no query, coordinates, account data or provider request.
 export async function GET() {
   try {
-    const indexed = await db.geographicOrigin.groupBy({
-      by: ["countryCode"],
-      orderBy: { countryCode: "asc" },
-    });
-    return Response.json({ countries: indexed.map((row) => row.countryCode) }, { headers });
+    const countries = await readOriginCountries(db);
+    return Response.json({ countries }, { headers });
   } catch {
     return Response.json({ countries: [] }, { status: 503, headers });
   }
