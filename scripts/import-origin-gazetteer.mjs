@@ -7,16 +7,18 @@ const flags = process.argv.slice(2);
 const argument = (name) =>
   flags.find((value) => value.startsWith(`--${name}=`))?.slice(name.length + 3);
 const countryCode = argument("country");
-const paths = { city: argument("places"), postal: argument("postal") };
+const citiesOnly = flags.includes("--cities-only");
+const paths = { city: argument("places"), ...(citiesOnly ? {} : { postal: argument("postal") }) };
 const apply = flags.includes("--apply");
 if (
   !/^[A-Z]{2}$/.test(countryCode ?? "") ||
   !paths.city ||
-  !paths.postal ||
+  (!citiesOnly && !paths.postal) ||
+  (citiesOnly && flags.some((flag) => flag === "--postal" || flag.startsWith("--postal="))) ||
   (apply && !process.env.DATABASE_URL)
 ) {
   throw new Error(
-    "Specify --country=DE, --places=places.txt and --postal=postal.txt; --apply requires DATABASE_URL",
+    "Specify --country, --places and either --postal or --cities-only; --apply requires DATABASE_URL",
   );
 }
 
@@ -99,15 +101,17 @@ if (apply) {
       async (tx) => {
         // Serialize country refreshes, leaving the prior generation intact on failure.
         await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${"gazetteer:" + countryCode}))::text`;
-        await tx.geographicOrigin.deleteMany({ where: { countryCode } });
+        await tx.geographicOrigin.deleteMany({
+          where: { countryCode, ...(citiesOnly ? { postalCode: null } : {}) },
+        });
         return load(tx);
       },
       { timeout: 600_000 },
     );
-    console.log(JSON.stringify({ countryCode, applied: true, ...result }));
+    console.log(JSON.stringify({ countryCode, applied: true, citiesOnly, ...result }));
   } finally {
     await db.$disconnect();
   }
 } else {
-  console.log(JSON.stringify({ countryCode, applied: false, ...(await load(null)) }));
+  console.log(JSON.stringify({ countryCode, applied: false, citiesOnly, ...(await load(null)) }));
 }

@@ -6,6 +6,22 @@ A search is sent to the site only when submitted; it is not added to a
 share URL. Selecting a result saves the public location centroid with
 discovery preferences. Calculated distances are straight-line.
 
+Many countries share postal codes. The optional country picker narrows a search
+without raising the bounded 15-result limit. A country-code index supports scoped
+availability checks even for small countries appended late in the import history;
+the structural migration creates it concurrently to avoid blocking gazetteer writers. Its choices come from the database's
+indexed country codes, localized by Intl, never from a hardcoded festival list.
+The server keeps the small code list for at most one minute per database client and
+coalesces concurrent cold reads, rather than grouping the full gazetteer on every
+request. Failures are not cached; genuinely empty indexes are. Newly imported country
+choices can take up to one minute to appear. There is no timer or background refresh.
+The HTTP response remains private/no-store. Opening the picker loads same-origin
+GET metadata (country codes only); submitted
+searches remain same-origin POST with the query and optional country code. Changing
+country cancels obsolete searches and clears their results. If country metadata fails,
+the global search remains usable and a retry control reloads the choices. Picking a
+point, not merely changing the filter, persists its centroid in discovery preferences.
+
 Use country-level place and postal extracts from
 [GeoNames](https://www.geonames.org/export/), licensed CC BY 4.0. Download and
 extract official files separately; do not commit the archives. Use only
@@ -16,9 +32,16 @@ node scripts/import-origin-gazetteer.mjs --country=DE --places=DE.txt --postal=D
 ```
 
 On an approved catalogue deployment, apply the additive migration first,
-then append `--apply` with the intended DATABASE_URL. A country refresh
+then append `--apply` with the intended DATABASE_URL. A complete country refresh
 replaces its previous generation atomically; malformed or empty input
-rolls back. Repeat for supported countries and verify at least a city,
+rolls back. If an official postal extract is unavailable, explicitly use
+`--cities-only` instead of `--postal=...` to validate/import only populated places.
+These modes are mutually exclusive: a missing/broken postal file never silently
+falls back to city-only mode. A city-only refresh replaces only that country's
+city rows and preserves any previously loaded postal centroids. Its receipt reports
+`citiesOnly: true` and `postal: 0` imported, not invented or complete postal coverage.
+Document the actual upstream coverage limitation with the operational source hashes;
+no geocode match remains a normal outcome when no verified postal centroid exists. Repeat for supported countries and verify at least a city,
 a small town, a postal code, a non-match, and local request privacy for
 each deployment. Some postal codes are unavailable or approximate in
 the public GeoNames data. The five existing origins work without an import.

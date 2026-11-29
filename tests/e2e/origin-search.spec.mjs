@@ -34,11 +34,45 @@ const rows = [
     longitude: 9.5,
   },
 ];
+const collisions = [
+  {
+    id: "origin-long-country",
+    countryCode: "SJ",
+    name: "Long Country Fixture",
+    searchName: "long country fixture",
+    latitude: 60,
+    longitude: 10,
+  },
+  ...Array.from({ length: 16 }, (_, index) => ({
+    id: `origin-collision-${index}`,
+    countryCode: "PL",
+    name: `A Fixture ${index}`,
+    searchName: `a fixture ${index}`,
+    postalCode: "22100",
+    postalKey: "22100",
+    latitude: 50,
+    longitude: 10,
+  })),
+  {
+    id: "origin-hidden-country",
+    countryCode: "AX",
+    name: "ZZ Island Town",
+    searchName: "zz island town",
+    postalCode: "22100",
+    postalKey: "22100",
+    latitude: 60.1,
+    longitude: 20.2,
+  },
+];
 test.beforeAll(async () => {
-  await db.geographicOrigin.createMany({ data: rows.map((row) => ({ ...row, countryCode })) });
+  await db.geographicOrigin.createMany({
+    data: [...rows.map((row) => ({ ...row, countryCode })), ...collisions],
+  });
 });
 test.afterAll(async () => {
-  await db.geographicOrigin.deleteMany({ where: { id: { in: rows.map(({ id }) => id) } } });
+  await db.geographicOrigin.deleteMany({
+    where: { id: { in: [...rows, ...collisions].map(({ id }) => id) } },
+  });
   await db.$disconnect();
 });
 
@@ -127,6 +161,7 @@ test("editing a pending search keeps keyboard focus and ignores the superseded r
   });
   const requests = [];
   await page.route("**/api/locations/search/", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
     const { query } = route.request().postDataJSON();
     requests.push(query);
     if (query !== "Stuttgart") return route.continue();
@@ -163,4 +198,142 @@ test("editing a pending search keeps keyboard focus and ignores the superseded r
   expect(requests).toEqual(["Stuttgart", "72525"]);
   await expect(panel.getByRole("button", { name: /Stuttgart/ })).toHaveCount(0);
   await expect(panel.getByRole("button", { name: /Münsingen, 72525/ })).toBeVisible();
+});
+
+for (const [lang, countryLabel] of Object.entries({
+  en: "Country (optional)",
+  de: "Land (optional)",
+  ru: "Страна (необязательно)",
+})) {
+  test(`${lang} refines ambiguous postal codes by indexed country with keyboard and reload`, async ({
+    page,
+  }) => {
+    for (const width of [320, 1280]) {
+      await page.setViewportSize({ width, height: 850 });
+      await page.goto(`/${lang}/`);
+      await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
+      const panel = page.locator(".originSearch");
+      await panel.locator("summary").click();
+      const input = panel.getByRole("searchbox");
+      const seen = [];
+      page.on("request", (r) => {
+        if (r.method() === "POST" && new URL(r.url()).pathname === endpoint)
+          seen.push(r.postDataJSON());
+      });
+      await input.fill("22100");
+      await input.press("Enter");
+      await expect(panel.locator("li button")).toHaveCount(15);
+      await expect(panel.getByRole("button", { name: /ZZ Island Town/ })).toHaveCount(0);
+      const country = panel.getByRole("combobox", { name: countryLabel });
+      await expect(country).toBeEnabled({ timeout: 5000 });
+      await country.focus();
+      const optionIndex = await country
+        .locator("option")
+        .evaluateAll((options) => options.findIndex((option) => option.value === "AX"));
+      await country.press("Home");
+      for (let index = 0; index < optionIndex; index++) await country.press("ArrowDown");
+      await country.press("Enter");
+      await expect(country).toHaveValue("AX");
+      await expect(panel.locator("li button")).toHaveCount(0);
+      await input.focus();
+      await input.press("Enter");
+      const match = panel.getByRole("button", { name: /ZZ Island Town, 22100/ });
+      await expect(match).toBeVisible();
+      await match.focus();
+      await match.press("Enter");
+      await expect(input).toBeFocused();
+      const saved = await page.evaluate(
+        () =>
+          JSON.parse(localStorage.getItem("festival-radar-planner-v1")).savedFilters.customOrigin,
+      );
+      expect(saved).toMatchObject({ countryCode: "AX", latitude: 60.1, longitude: 20.2 });
+      expect(seen).toContainEqual({ query: "22100", countryCode: null });
+      expect(seen).toContainEqual({ query: "22100", countryCode: "AX" });
+      await page.reload();
+      await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
+      await expect(page.locator('.filterBar select option[value="custom"]')).toContainText(
+        "ZZ Island Town",
+      );
+      expect(new URL(page.url()).search).toBe("");
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width,
+      );
+      await page.evaluate(() => localStorage.clear());
+    }
+  });
+}
+
+test("country metadata is query-free, bounded and retryable without blocking global search", async ({
+  page,
+  request,
+}) => {
+  const metadata = await request.get(endpoint);
+  expect(metadata.status()).toBe(200);
+  expect(metadata.headers()["cache-control"]).toContain("private, no-store");
+  const data = await metadata.json();
+  expect(Object.keys(data)).toEqual(["countries"]);
+  expect(data.countries).toEqual(expect.arrayContaining(["AX", "DE", "PL"]));
+  expect(new Set(data.countries).size).toBe(data.countries.length);
+  expect(data.countries.every((code) => /^[A-Z]{2}$/.test(code))).toBe(true);
+  let attempts = 0;
+  await page.route("**/api/locations/search/", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    expect(new URL(route.request().url()).search).toBe("");
+    if (++attempts === 1) return route.fulfill({ status: 503, json: { countries: [] } });
+    return route.continue();
+  });
+  await page.goto("/en/");
+  await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
+  const panel = page.locator(".originSearch");
+  await panel.locator("summary").click();
+  await expect(panel.getByRole("alert")).toContainText("Country choices are unavailable");
+  const input = panel.getByRole("searchbox");
+  await input.fill("Stuttgart");
+  await input.press("Enter");
+  await expect(panel.getByRole("button", { name: /Stuttgart/ })).toBeVisible();
+  const retry = panel.getByRole("button", { name: "Retry countries" });
+  await retry.focus();
+  await retry.press("Enter");
+  const country = panel.getByRole("combobox", { name: "Country (optional)" });
+  await expect(country).toBeEnabled();
+  await expect(country.locator('option[value="AX"]')).toHaveCount(1);
+  expect(attempts).toBe(2);
+});
+
+test("changing country cancels pending results and preserves keyboard focus", async ({ page }) => {
+  let release;
+  const held = new Promise((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/locations/search/", async (route) => {
+    if (route.request().method() !== "POST" || route.request().postDataJSON().countryCode !== "AX")
+      return route.continue();
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  });
+  await page.goto("/en/");
+  await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
+  const panel = page.locator(".originSearch");
+  await panel.locator("summary").click();
+  const country = panel.getByRole("combobox", { name: "Country (optional)" });
+  await expect(country).toBeEnabled();
+  await country.selectOption("AX");
+  const input = panel.getByRole("searchbox");
+  await input.fill("22100");
+  try {
+    await input.press("Enter");
+    await expect(panel.getByRole("status")).toHaveText("Searching…");
+    await country.focus();
+    await country.selectOption("DE");
+    await expect(country).toBeFocused();
+    await expect(panel.getByRole("status")).toHaveText("");
+    await input.focus();
+    await input.press("Enter");
+    await expect(panel.getByRole("status")).toContainText("No matches");
+  } finally {
+    release();
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  }
+  await expect(panel.getByRole("button", { name: /ZZ Island Town/ })).toHaveCount(0);
 });

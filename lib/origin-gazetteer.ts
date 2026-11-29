@@ -52,3 +52,37 @@ export async function searchOrigins(
   );
   return { available: Boolean(available), places };
 }
+
+type CountrySnapshot = {
+  cached?: { countries: readonly string[]; expiresAt: number };
+  pending?: Promise<readonly string[]>;
+};
+const countrySnapshots = new WeakMap<Pick<PrismaClient, "geographicOrigin">, CountrySnapshot>();
+const countrySnapshotLifetimeMs = 60_000;
+
+// Lazy per-client snapshots: no timer/worker, no cross-database sharing, no per-request table scan.
+export async function readOriginCountries(
+  client: Pick<PrismaClient, "geographicOrigin">,
+  now: () => number = Date.now,
+): Promise<readonly string[]> {
+  let snapshot = countrySnapshots.get(client);
+  if (!snapshot) {
+    snapshot = {};
+    countrySnapshots.set(client, snapshot);
+  }
+  if (snapshot.cached && snapshot.cached.expiresAt > now()) return snapshot.cached.countries;
+  if (snapshot.pending) return snapshot.pending;
+  const current = snapshot;
+  const pending = client.geographicOrigin
+    .groupBy({ by: ["countryCode"], orderBy: { countryCode: "asc" } })
+    .then((rows) => {
+      const countries = Object.freeze(rows.map((row) => row.countryCode));
+      current.cached = { countries, expiresAt: now() + countrySnapshotLifetimeMs };
+      return countries;
+    })
+    .finally(() => {
+      current.pending = undefined;
+    });
+  current.pending = pending;
+  return pending;
+}
