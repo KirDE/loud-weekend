@@ -37,19 +37,27 @@ This measures JavaScript projection work only, not SQL/network latency, browser
 rendering, Lighthouse or field Web Vitals. Use the separate mobile procedure
 above for the rendered large-catalogue journey and its recorded baseline.
 
-## Current acceptance measurements
+## November 29 acceptance rerun
 
-The November 29 rerun compares baseline `8958015` with `71831389` using the same
-large disposable fixture and six alternating throttled browser runs. Median
-query-to-render improved from 10,837 ms to 2,377 ms and the longest lab interaction
-from 1,832 ms to 280 ms; CLS stayed zero. However median LCP regressed from 3,020 ms
-to 3,548 ms, compressed HTML grew from 48,801 B to 122,538 B, and requested
-JavaScript from 155,287 B to 222,086 B. These are local lab observations, not
-field INP or Lighthouse scores; they do not establish a universal device budget.
+Six alternating throttled runs of baseline `8958015` and `71831389` measured
+median query-to-render 10,837 -> 2,377 ms, longest lab interaction 1,832 -> 280 ms,
+and zero CLS. However LCP was 3,020 -> 3,548 ms, compressed HTML 48,801 ->
+122,538 B, and requested JavaScript 155,287 -> 222,086 B. These are current local
+lab observations, not field INP, Lighthouse scores or a universal device budget.
 
-The home reader now omits detail-only timetable and lineup-day arrays from the
-client festival projection. Full server-side edition records remain available
-to season/calendar consumers; discovery lineups, search aliases, comparison
-facts, venue and freshness fields are unchanged. A follow-up rendered benchmark
-is required before accepting this payload change; do not treat the earlier
-mobile table as evidence for the current build.
+A trial omitting home timetable/day payloads (`51b9e6ef`) did not improve the
+large fixture: HTML was 122,741 B, median LCP 3,652 ms and typing 2,601 ms in its
+follow-up run. The fixture has no timetable rows, so that optimization was
+withdrawn rather than presenting an unmeasured payload saving. Full home and
+season facts remain intact.
+
+Read-path profiling then exposed a lifecycle lookup per current edition.
+Against the same 551-current-edition disposable database, the original reader
+issued 2,780 SQL queries (551 lifecycle lookups) in 2,689 ms; batching PostgreSQL
+group maxima reduced that to 26 queries (one lifecycle lookup) in 972 ms. The
+complete public projection digest was identical before and after. These timings
+include connection/transport overhead and are not isolated CPU measurements.
+The batched reader retains RepeatableRead, validation of latest and approved
+proofs, immutable approval-audit checks and fail-closed corrupt evidence. It
+fetches only rows at per-edition timestamp maxima, not entire history tables.
+A new rendered comparison remains required before final performance acceptance.

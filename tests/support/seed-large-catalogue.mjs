@@ -81,14 +81,19 @@ try {
   if (existingFixtureCount === 0) {
     assert.equal(await db.festival.count(), 1, "Use a freshly migrated dedicated test database");
     assert.equal(await db.artist.count(), 0, "Use a freshly migrated dedicated test database");
-    await db.$transaction(async (tx) => {
-      await tx.artist.createMany({ data: artists });
-      await tx.festival.createMany({ data: festivals });
-      await tx.festivalEdition.createMany({ data: editions });
-      for (let start = 0; start < lineup.length; start += 1000) {
-        await tx.lineupEntry.createMany({ data: lineup.slice(start, start + 1000) });
-      }
-    });
+    // This is a large isolated fixture import, not an application transaction.
+    // Keep all rows atomic while allowing time for 13,200 synthetic billing rows.
+    await db.$transaction(
+      async (tx) => {
+        await tx.artist.createMany({ data: artists });
+        await tx.festival.createMany({ data: festivals });
+        await tx.festivalEdition.createMany({ data: editions });
+        for (let start = 0; start < lineup.length; start += 1000) {
+          await tx.lineupEntry.createMany({ data: lineup.slice(start, start + 1000) });
+        }
+      },
+      { timeout: 60_000 },
+    );
   }
   assert.equal(await db.festival.count(), 551);
   assert.equal(await db.festivalEdition.count(), 1651);

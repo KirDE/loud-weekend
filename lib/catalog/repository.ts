@@ -12,7 +12,7 @@ import { rosterFingerprint } from "./lineup-proof.ts";
 import { artistAliasIndex } from "./artist-aliases.ts";
 import { verifiedSpotifyArtistId } from "../artist-spotify-identity.ts";
 import { announcedArtists } from "../festival-lineup.ts";
-import { readApprovedEditionLifecycleInSnapshot } from "../ingestion/edition-lifecycle-proposal-store.ts";
+import { readApprovedEditionLifecyclesInSnapshot } from "../ingestion/edition-lifecycle-proposal-store.ts";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { ArtistProfile } from "../domain/artist.ts";
 import type { FestivalEdition } from "../domain/edition.ts";
@@ -113,16 +113,10 @@ export class DatabaseCatalogRepository implements CatalogRepository {
     if (!editionRows.length || !artistRows.length)
       throw new Error("database catalogue is empty or incomplete");
 
-    const lifecycles = new Map<string, NonNullable<Festival["editionLifecycle"]>>();
-    for (const row of editionRows) {
-      if (row.recordState === "CURRENT") {
-        const notice = await readApprovedEditionLifecycleInSnapshot(tx, row.id);
-        if (notice) lifecycles.set(row.id, notice);
-      }
-    }
     const currentIds = editionRows
       .filter((row) => row.recordState === "CURRENT")
       .map((row) => row.id);
+    const lifecycles = await readApprovedEditionLifecyclesInSnapshot(tx, currentIds);
     const approvedTiers = new Map<string, PublicTicketOffers>();
     for (const { editionId, proposal } of await readApprovedTicketOffers(tx, currentIds)) {
       const { editionYear, sourceUrl, observedAt, offers } = proposal;

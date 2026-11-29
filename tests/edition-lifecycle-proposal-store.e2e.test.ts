@@ -9,6 +9,8 @@ import {
   readPendingEditionLifecycle as read,
   decideEditionLifecycle as decide,
   readApprovedEditionLifecycle as publicRead,
+  readApprovedEditionLifecycleInSnapshot as singleSnapshot,
+  readApprovedEditionLifecyclesInSnapshot as batchSnapshot,
 } from "../lib/ingestion/edition-lifecycle-proposal-store.ts";
 import { readArrivalFacts } from "../lib/catalog/arrival-facts.ts";
 import { DatabaseCatalogRepository } from "../lib/catalog/repository.ts";
@@ -893,3 +895,15 @@ test(
     }
   },
 );
+
+test("batched public lifecycle agrees with the single-edition reader in one snapshot", async () => {
+  await db.$transaction(
+    async (tx) => {
+      const one = await singleSnapshot(tx, editionId);
+      const batch = await batchSnapshot(tx, [editionId, "missing-fixture-edition"]);
+      assert.deepEqual(batch.get(editionId) ?? null, one);
+      assert.equal(batch.has("missing-fixture-edition"), false);
+    },
+    { isolationLevel: "RepeatableRead" },
+  );
+});

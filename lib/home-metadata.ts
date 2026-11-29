@@ -17,13 +17,7 @@ export const getHomeCatalog = cache(async () => {
     name,
     aliases,
   }));
-  // Discovery never renders per-show/day detail. Keep the full edition records
-  // server-side for season consumers, but do not serialize their schedules into
-  // every home page. Lineups, aliases, comparison facts and freshness stay intact.
-  const festivals = catalogue.festivals.map(
-    ({ timetable: _timetable, lineupDays: _lineupDays, ...festival }) => festival,
-  );
-  return { ...catalogue, festivals, matchingArtists, suggestionArtists };
+  return { ...catalogue, matchingArtists, suggestionArtists };
 });
 
 export function homeMetadata(

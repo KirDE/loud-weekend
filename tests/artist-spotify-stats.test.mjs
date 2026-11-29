@@ -328,7 +328,7 @@ test("repository projects serializable Spotify stats and suppresses a stale or u
     $transaction: async (fn) =>
       fn({
         ticketOfferProposalSnapshot: { findMany: async () => [] },
-        editionLifecycleProposalSnapshot: { findFirst: async () => null },
+        editionLifecycleProposalSnapshot: { groupBy: async () => [] },
         artist: { findMany: async () => [f.artist] },
         festivalEdition: { findMany: async () => [row] },
       }),

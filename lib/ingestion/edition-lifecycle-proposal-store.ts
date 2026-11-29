@@ -294,8 +294,7 @@ export async function readApprovedEditionLifecycleInSnapshot(
     include: { edition: { include: { festival: true } }, decision: { include: { audit: true } } },
   });
   if (!latest) return null;
-  validateTarget(latest.edition, validateSnapshot(latest));
-  if (latest.decision) validateDecision(latest, latest.decision);
+  validateLatestLifecycle(latest);
   const approved = await tx.editionLifecycleProposalSnapshot.findFirst({
     // Include immutable approval audits as well: mutating a decision to
     // "reject" must not silently hide that approval and revive an older one.
@@ -309,6 +308,15 @@ export async function readApprovedEditionLifecycleInSnapshot(
     orderBy: { observedAt: "desc" },
     include: { decision: { include: { audit: true } } },
   });
+  return projectApprovedLifecycle(approved);
+}
+
+function validateLatestLifecycle(row: Snapshot & { edition: Target; decision: Decision | null }) {
+  validateTarget(row.edition, validateSnapshot(row));
+  if (row.decision) validateDecision(row, row.decision);
+}
+
+function projectApprovedLifecycle(approved: (Snapshot & { decision: Decision | null }) | null) {
   if (!approved) return null;
   const proposal = validateSnapshot(approved);
   if (!approved.decision) throw new Error("Missing approved lifecycle audit");
@@ -323,4 +331,65 @@ export async function readApprovedEditionLifecycleInSnapshot(
     observedAt: proposal.observedAt,
     approvedAt: approved.decision.audit.createdAt.toISOString(),
   });
+}
+
+/** Batch the same fail-closed reads in the caller's RepeatableRead snapshot.
+ * Group maxima are evaluated by PostgreSQL, so historical observations are not
+ * all materialized merely to choose one record per current edition. */
+export async function readApprovedEditionLifecyclesInSnapshot(
+  tx: Pick<Prisma.TransactionClient, "editionLifecycleProposalSnapshot">,
+  editionIds: string[],
+) {
+  const result = new Map<string, z.infer<typeof publicEditionLifecycleSchema>>();
+  if (!editionIds.length) return result;
+  const store = tx.editionLifecycleProposalSnapshot;
+  const latestGroups = await store.groupBy({
+    by: ["editionId"],
+    where: { editionId: { in: editionIds } },
+    _max: { observedAt: true },
+  });
+  if (!latestGroups.length) return result;
+  const latest = await store.findMany({
+    where: {
+      OR: latestGroups.map(({ editionId, _max }) => ({ editionId, observedAt: _max.observedAt! })),
+    },
+    orderBy: [{ observedAt: "desc" }, { id: "desc" }],
+    include: { edition: { include: { festival: true } }, decision: { include: { audit: true } } },
+  });
+  // Validate every tied latest proof rather than allowing a corrupt observation
+  // to disappear behind arbitrary ordering at the same observation timestamp.
+  for (const row of latest) validateLatestLifecycle(row);
+  const approvedGroups = await store.groupBy({
+    by: ["editionId"],
+    where: {
+      editionId: { in: latestGroups.map(({ editionId }) => editionId) },
+      OR: [
+        { decision: { decision: "approve" } },
+        { decision: { audit: { action: "EDITION_LIFECYCLE_APPROVED" } } },
+      ],
+    },
+    _max: { observedAt: true },
+  });
+  if (!approvedGroups.length) return result;
+  const approved = await store.findMany({
+    where: {
+      OR: approvedGroups.map(({ editionId, _max }) => ({
+        editionId,
+        observedAt: _max.observedAt!,
+      })),
+      AND: {
+        OR: [
+          { decision: { decision: "approve" } },
+          { decision: { audit: { action: "EDITION_LIFECYCLE_APPROVED" } } },
+        ],
+      },
+    },
+    orderBy: [{ observedAt: "desc" }, { id: "desc" }],
+    include: { decision: { include: { audit: true } } },
+  });
+  for (const row of approved) {
+    const notice = projectApprovedLifecycle(row);
+    if (notice && !result.has(row.editionId)) result.set(row.editionId, notice);
+  }
+  return result;
 }

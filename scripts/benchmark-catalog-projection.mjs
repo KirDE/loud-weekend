@@ -78,7 +78,7 @@ const editions = Array.from({ length: 550 }, (_, index) => {
 const snapshot = {
   festivalEdition: { findMany: async () => editions },
   artist: { findMany: async () => artists },
-  editionLifecycleProposalSnapshot: { findFirst: async () => null },
+  editionLifecycleProposalSnapshot: { groupBy: async () => [] },
   ticketOfferProposalSnapshot: { findMany: async () => [] },
 };
 const catalogue = new DatabaseCatalogRepository({
