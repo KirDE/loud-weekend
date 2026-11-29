@@ -1,21 +1,20 @@
 "use client";
 
 import { sendProductEvent } from "@/lib/product-events";
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useLanguage } from "./LanguageProvider";
 import {
   legacyPlannerYear,
   mergePlannerState,
-  parsePlannerState,
+  readBrowserPlanner,
   readEditionAttendance,
-  serializePlannerState,
+  saveBrowserPlanner,
   type Attendance,
 } from "@/lib/planner-storage";
 export type { Attendance };
 import { type TripBudget, type TripBudgets, maxTripBudgets } from "@/lib/trip-budget";
 import {
   defaultDiscoveryPreferences,
-  readDiscoveryPreferences,
   type DiscoveryPreferences,
 } from "@/lib/discovery-preferences";
 import { favoriteArtistSlug, toggleFavoriteArtist } from "@/lib/favorite-artists";
@@ -38,10 +37,12 @@ export const emptyPlannerState: PlannerState = {
   playlistFestivals: [],
   savedFilters: defaultDiscoveryPreferences,
 };
-const plannerStorageKey = "festival-radar-planner-v1";
+const browserStorage = () => window.localStorage;
+type Persistence = "loading" | "available" | "unreadable" | "unsaved";
 const Context = createContext<
   | (PlannerState & {
       ready: boolean;
+      persistence: Persistence;
       toggleFestival: (v: string) => void;
       toggleArtist: (slug: string, legacySlugs: Readonly<Record<string, string>>) => void;
       removeArtistKey: (key: string) => void;
@@ -65,34 +66,38 @@ const Context = createContext<
 >(null);
 export function LocalPlannerProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState(emptyPlannerState);
-  const [ready, setReady] = useState(false);
+  const [persistence, setPersistence] = useState<Persistence>("loading");
+  const readable = useRef(false);
+  const persisted = useRef<PlannerState>(emptyPlannerState);
+  const ready = persistence !== "loading";
   useEffect(() => {
-    try {
-      const value = localStorage.getItem(plannerStorageKey);
-      if (value) {
-        const restored = parsePlannerState(value);
-        setState({
-          ...emptyPlannerState,
-          ...restored,
-          savedFilters: readDiscoveryPreferences(restored.savedFilters),
-        });
-      }
-    } catch {
-      localStorage.removeItem(plannerStorageKey);
+    const restored = readBrowserPlanner(browserStorage);
+    // If hydration failed, don't overwrite a plan we haven't seen, even if storage later opens.
+    readable.current = restored.readable;
+    if (!restored.readable) {
+      setPersistence("unreadable");
+      return;
     }
-    setReady(true);
+    const initial = restored.state ?? emptyPlannerState;
+    persisted.current = initial;
+    setState(initial);
+    setPersistence("available");
   }, []);
   useEffect(() => {
-    if (!ready) return;
-    const serialized = serializePlannerState(state);
-    if (localStorage.getItem(plannerStorageKey) !== serialized)
-      localStorage.setItem(plannerStorageKey, serialized);
+    if (!ready || !readable.current || state === persisted.current) return;
+    if (saveBrowserPlanner(browserStorage, state)) {
+      persisted.current = state;
+      setPersistence("available");
+    } else {
+      setPersistence("unsaved");
+    }
   }, [ready, state]);
   const toggle = (a: string[], v: string) => (a.includes(v) ? a.filter((x) => x !== v) : [...a, v]);
   const value = useMemo(
     () => ({
       ...state,
       ready,
+      persistence,
       toggleFestival: (v: string) =>
         setState((s) => ({
           ...s,
@@ -164,19 +169,16 @@ export function LocalPlannerProvider({ children }: { children: React.ReactNode }
         setState((current) => mergePlannerState(current, next, expected)),
       clear: (clearRelatedData: () => void) => {
         const cleared: PlannerState = { ...emptyPlannerState, playlistExcludedArtists: [] };
-        const previous = localStorage.getItem(plannerStorageKey);
-        localStorage.setItem(plannerStorageKey, serializePlannerState(cleared));
-        try {
-          clearRelatedData();
-        } catch (error) {
-          if (previous === null) localStorage.removeItem(plannerStorageKey);
-          else localStorage.setItem(plannerStorageKey, previous);
-          throw error;
+        if (!readable.current || !saveBrowserPlanner(browserStorage, cleared, clearRelatedData)) {
+          if (readable.current) setPersistence("unsaved");
+          throw new Error("Could not reset browser planner");
         }
+        persisted.current = cleared;
+        setPersistence("available");
         setState(cleared);
       },
     }),
-    [ready, state],
+    [persistence, ready, state],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
