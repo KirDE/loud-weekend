@@ -22,3 +22,17 @@ The catalogue still searches and filters the entire result set. Rendering the fi
 | Longest recorded lab interaction |    920 ms |    152 ms |
 
 The candidate includes the catalogue projection change. These are local lab measurements, not Lighthouse scores or field INP. The typing measurement includes Playwright input and final DOM observation; the interaction measurement is the maximum observed Event Timing duration for this specific journey. The benchmark also checks `private, no-store`, full-catalogue search and document overflow. The browser suite separately verifies opening the next results, keyboard focus and comparison preservation.
+
+## Isolated projection benchmark
+
+Run `node --import tsx scripts/benchmark-catalog-projection.mjs` with the pinned
+Node runtime. It executes the real `DatabaseCatalogRepository.read()` projection
+against in-memory delegates inside its normal RepeatableRead callback. The
+fixture contains 550 current festivals, 1,650 edition rows and 3,500 artists;
+no database connection, provider access or production data is used. The script
+asserts those output counts, warms up eight reads, and reports p50/p90 for 35
+reads plus a complete projection digest.
+
+This measures JavaScript projection work only, not SQL/network latency, browser
+rendering, Lighthouse or field Web Vitals. Use the separate mobile procedure
+above for the rendered large-catalogue journey and its recorded baseline.
