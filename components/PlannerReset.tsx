@@ -140,24 +140,34 @@ export function PlannerReset({
     dialog.current?.showModal();
   }
 
-  function reset() {
+  async function reset() {
     const baseline = resetBaseline.current;
     if (!baseline || planner.persistence === "unreadable") return false;
     try {
-      const current = browserRunningOrderSnapshot(localStorage);
-      if (
-        Object.keys(current).length !== Object.keys(baseline).length ||
-        Object.entries(current).some(
-          ([key, picks]) => JSON.stringify(picks) !== JSON.stringify(baseline[key]),
-        )
-      ) {
+      const previous = snapshot(planner);
+      let runningOrders: Record<string, string[]> = {};
+      let runningOrdersChanged = false;
+      try {
+        await planner.clear(() => {
+          runningOrders = browserRunningOrderSnapshot(localStorage);
+          if (
+            Object.keys(runningOrders).length !== Object.keys(baseline).length ||
+            Object.entries(runningOrders).some(
+              ([key, picks]) => JSON.stringify(picks) !== JSON.stringify(baseline[key]),
+            )
+          ) {
+            runningOrdersChanged = true;
+            throw new Error("Running orders changed before reset");
+          }
+          clearBrowserRunningOrders(localStorage, runningOrders);
+        });
+      } catch (error) {
+        if (!runningOrdersChanged) throw error;
         setChanged(true);
         return false;
       }
-      const previous = { ...snapshot(planner), runningOrders: current };
-      planner.clear(() => clearBrowserRunningOrders(localStorage, current));
       setUndoError(false);
-      setBackup(previous);
+      setBackup({ ...previous, runningOrders });
       setFailed(false);
       window.dispatchEvent(new Event(timetablePlanChanged));
       return true;
@@ -261,12 +271,10 @@ export function PlannerReset({
             type="submit"
             value="reset"
             disabled={disabled || !planner.ready || !canReset}
-            onClick={(event) => {
-              if (disabled || !planner.ready || !canReset) {
-                event.preventDefault();
-                return;
-              }
-              if (!reset()) event.preventDefault();
+            onClick={async (event) => {
+              event.preventDefault();
+              if (disabled || !planner.ready || !canReset) return;
+              if (await reset()) dialog.current?.close();
             }}
           >
             {t.confirm}

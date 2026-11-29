@@ -64,3 +64,52 @@ test("another tab's attendance propagates without a replay", async ({ context, p
   await expect(attendance(other)).toHaveValue("");
   expect((await snapshot(other)).attendance).toEqual({});
 });
+
+test("rapid writes on different tabs preserve both attendance and favorite edits", async ({
+  context,
+  page,
+}) => {
+  const other = await openTabs(context, page);
+  await other.goto("/en/planner/artists/");
+  const remove = other.getByRole("button", { name: /remove/i }).first();
+  await expect(remove).toBeVisible();
+  await Promise.all([attendance(page).selectOption("not-going"), remove.click()]);
+  await expect
+    .poll(async () => (await snapshot(page)).attendance["synthetic-fest"])
+    .toBe("not-going");
+  await expect.poll(async () => (await snapshot(page)).favoriteArtists).toEqual([]);
+  for (const tab of [page, other]) {
+    await tab.goto("/en/planner/");
+    await expect(attendance(tab)).toHaveValue("not-going");
+    expect((await snapshot(tab)).favoriteArtists).toEqual([]);
+  }
+});
+
+test("an unsaved edit is rebased after storage recovers", async ({ context, page }) => {
+  const other = await openTabs(context, page);
+  await page.evaluate((key) => {
+    const setItem = Storage.prototype.setItem;
+    window.rejectPlanWrite = true;
+    Storage.prototype.setItem = function (name, value) {
+      if (window.rejectPlanWrite && name === key)
+        throw new DOMException("Test quota", "QuotaExceededError");
+      return setItem.call(this, name, value);
+    };
+  }, key);
+  await attendance(page).selectOption("going");
+  await expect(attendance(page)).toHaveValue("going");
+  await expect(page.getByText(/changes could not be saved/i).first()).toBeVisible();
+  expect((await snapshot(page)).attendance?.["synthetic-fest"]).toBeUndefined();
+
+  await other.goto("/en/planner/artists/");
+  await other
+    .getByRole("button", { name: /remove/i })
+    .first()
+    .click();
+  await expect.poll(async () => (await snapshot(other)).favoriteArtists).toEqual([]);
+
+  await page.evaluate(() => (window.rejectPlanWrite = false));
+  await attendance(page).selectOption("maybe");
+  await expect.poll(async () => (await snapshot(page)).attendance["synthetic-fest"]).toBe("maybe");
+  expect((await snapshot(page)).favoriteArtists).toEqual([]);
+});
