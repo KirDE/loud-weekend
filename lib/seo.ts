@@ -3,16 +3,20 @@ import { announcedArtists } from "./festival-lineup.ts";
 import type { Festival } from "@/lib/domain/festival";
 import type { FestivalEdition } from "./domain/edition";
 
-type SeoFestival = Festival | FestivalEdition;
-
 import { editionOnHiatus } from "./edition-lifecycle.ts";
 import { supportedLanguages } from "./catalog/public";
+
+type SeoFestival = Festival | FestivalEdition;
 
 export const SITE_ORIGIN = "https://loudweekend.eu";
 
 export function canonicalPath(path: string) {
   const normalized = path.startsWith("/") ? path : `/${path}`;
   return normalized.endsWith("/") ? normalized : `${normalized}/`;
+}
+
+export function absolutePublicUrl(path: string) {
+  return `${SITE_ORIGIN}${process.env.NEXT_PUBLIC_BASE_PATH || ""}${canonicalPath(path)}`;
 }
 
 export function localizedAlternates(path: string): Record<string, string> {
@@ -29,6 +33,7 @@ export function festivalMusicEvent(item: SeoFestival, language?: string, path?: 
   const performers = [...new Set(announcedArtists(item))]
     .filter((name) => name.trim())
     .map((name) => ({ "@type": "MusicGroup", name }));
+  const currentTickets = !("recordState" in item) || item.recordState === "current";
   const availability =
     item.ticketStatus === "available"
       ? "https://schema.org/InStock"
@@ -57,10 +62,10 @@ export function festivalMusicEvent(item: SeoFestival, language?: string, path?: 
       },
     },
     ...(performers.length ? { performer: performers } : {}),
-    url: `${SITE_ORIGIN}${language ? `/${language}` : ""}${canonicalPath(path ?? `/festivals/${item.slug}`)}`,
+    url: absolutePublicUrl(`${language ? `/${language}` : ""}${path ?? `/festivals/${item.slug}`}`),
     sameAs: item.officialUrl,
-    ...(item.ticketStatus === "free" ? { isAccessibleForFree: true } : {}),
-    ...(!item.ticketOffers && item.ticketsUrl && availability
+    ...(currentTickets && item.ticketStatus === "free" ? { isAccessibleForFree: true } : {}),
+    ...(currentTickets && !item.ticketOffers && item.ticketsUrl && availability
       ? { offers: { "@type": "Offer", url: item.ticketsUrl, availability } }
       : {}),
   };
