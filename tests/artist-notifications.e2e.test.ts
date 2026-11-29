@@ -1,0 +1,293 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { randomUUID } from "node:crypto";
+import { db } from "../lib/db.ts";
+import {
+  publishAgentFestivalResolution,
+  publishAdminFestivalChange,
+} from "../lib/catalog/publication.ts";
+import { recordArtistLineupAdditions } from "../lib/catalog/artist-notifications.ts";
+import { dispatchDue, recordChange } from "../lib/notifications.ts";
+import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+
+requireLocalDisposableDatabase(process.env.DATABASE_URL);
+const prefix = `artist-watch-${randomUUID()}`;
+const calls: unknown[] = [];
+const originalFetch = globalThis.fetch;
+let providerStatus = 202;
+let editionId: string;
+let artistId: string;
+let otherId: string;
+let userId: string;
+const slug = `${prefix}-festival`;
+const now = new Date();
+const prefs = (id: string, frequency: "IMMEDIATE" | "DAILY" | "WEEKLY" = "IMMEDIATE") => ({
+  userId,
+  artistId: id,
+
+  channel: "EMAIL" as const,
+  frequency,
+});
+const artist = (slug: string, name: string, aliases: string[] = []) => ({
+  slug,
+  name,
+  aliases,
+  genres: [],
+  identityState: "LINKED" as const,
+  topTracks: [],
+  recentSetlists: [],
+  freshness: {},
+});
+
+async function publish(headliners: string[], lineup: string[], sourceId = randomUUID()) {
+  return db.$transaction((tx) =>
+    publishAgentFestivalResolution(tx, {
+      editionId,
+      festivalSlug: slug,
+      sourceId,
+      reason: "Reviewed synthetic official announcement",
+      facts: { headliners, lineup },
+      reviewedAt: now,
+      evidence: ["headliners", "lineup"].map((field) => ({
+        field,
+        url: "https://official.example.test/lineup",
+        excerpt: "Verified synthetic roster",
+        checkedAt: now.toISOString(),
+        contentHash: "a".repeat(64),
+      })),
+    }),
+  );
+}
+
+test.before(async () => {
+  const one = await db.artist.create({
+    data: artist(`${prefix}-one`, `Watch Artist ${prefix}`, [`Verified Watch Alias ${prefix}`]),
+  });
+  const two = await db.artist.create({ data: artist(`${prefix}-two`, `Other Artist ${prefix}`) });
+  artistId = one.id;
+  otherId = two.id;
+  const user = await db.user.create({
+    data: { email: `${prefix}@example.test`, emailVerifiedAt: now },
+  });
+  userId = user.id;
+  const festival = await db.festival.create({
+    data: {
+      slug,
+      name: "Unsaved fixture festival",
+      officialUrl: "https://official.example.test/",
+      country: "Germany",
+      countryCode: "DE",
+      genres: [],
+      editions: {
+        create: {
+          year: 2027,
+          status: "CONFIRMED",
+          ticketStatus: "UNKNOWN",
+          recordState: "CURRENT",
+          completeness: "PARTIAL",
+          sourceUpdatedAt: now,
+        },
+      },
+    },
+    include: { editions: true },
+  });
+  editionId = festival.editions[0].id;
+  process.env.EMAIL_WEBHOOK_URL = "https://provider.example.test/email";
+  globalThis.fetch = async (input, init) => {
+    assert.equal(String(input), process.env.EMAIL_WEBHOOK_URL);
+    calls.push(JSON.parse(String(init?.body)));
+    return new Response("fixture receiver", { status: providerStatus });
+  };
+});
+
+test.after(async () => {
+  globalThis.fetch = originalFetch;
+  await db.user.deleteMany({ where: { id: userId } });
+  await db.notificationEvent.deleteMany({ where: { festivalId: `${slug}:2027` } });
+  // Publications are append-only; the whole disposable DB is removed by its owner.
+  await db.$disconnect();
+});
+
+test("canonical watch reaches an unsaved festival once; alias, promotion and replay are no-ops", async () => {
+  await db.artistWatch.create({ data: prefs(artistId) });
+  const sourceId = randomUUID();
+  const result = await publish([], [`Verified Watch Alias ${prefix}`], sourceId);
+  assert.ok(result);
+  const event = await db.notificationEvent.findFirstOrThrow({
+    where: { artistId, festivalId: `${slug}:2027` },
+  });
+  assert.equal((event.payload as { publicationId: string }).publicationId, result.id);
+  assert.equal(event.url, `https://loudweekend.eu/festivals/${slug}/2027/`);
+  assert.equal(await db.notificationDelivery.count({ where: { eventId: event.id, userId } }), 1);
+  assert.equal(await db.syncDocument.count({ where: { userId } }), 0);
+  await publish([], [`Verified Watch Alias ${prefix}`], sourceId);
+  await publish([`Watch Artist ${prefix}`], []);
+  await recordChange({
+    dedupeKey: event.dedupeKey,
+    festivalId: event.festivalId,
+    artistId,
+    type: event.type,
+    title: "Should not replace",
+    message: "Should not replay",
+    occurredAt: now,
+  });
+  await Promise.all([dispatchDue(), dispatchDue()]);
+  assert.equal(calls.length, 1);
+  assert.equal(
+    await db.notificationEvent.count({ where: { artistId, festivalId: event.festivalId } }),
+    1,
+  );
+  assert.equal(await db.notificationDelivery.count({ where: { eventId: event.id } }), 1);
+});
+
+test("removal, unchanged billing and unrelated IDs never alert; publication rollback is atomic", async () => {
+  await publish([`Watch Artist ${prefix}`], [`Other Artist ${prefix}`]);
+  assert.equal(await db.notificationDelivery.count({ where: { userId } }), 1);
+  await publish([], [`Other Artist ${prefix}`]);
+  assert.equal(await db.notificationDelivery.count({ where: { userId } }), 1);
+  const added = await db.artist.create({
+    data: artist(`${prefix}-rollback`, `Rollback Artist ${prefix}`),
+  });
+  await db.artistWatch.create({ data: prefs(added.id) });
+  await assert.rejects(
+    db.$transaction(async (tx) => {
+      await publishAgentFestivalResolution(tx, {
+        editionId,
+        festivalSlug: slug,
+        sourceId: randomUUID(),
+        reason: "Fixture rollback",
+        facts: { headliners: [], lineup: [`Other Artist ${prefix}`, `Rollback Artist ${prefix}`] },
+        reviewedAt: now,
+        evidence: ["lineup"].map((field) => ({
+          field,
+          url: "https://official.example.test/lineup",
+          excerpt: "Synthetic roster",
+          checkedAt: now.toISOString(),
+          contentHash: "a".repeat(64),
+        })),
+      });
+      throw new Error("injected-rollback");
+    }),
+    /injected-rollback/,
+  );
+  assert.equal(await db.notificationEvent.count({ where: { artistId: added.id } }), 0);
+  assert.equal(await db.lineupEntry.count({ where: { artistId: added.id, editionId } }), 0);
+});
+
+test("homonymous IDs are not guessed and unlinked, cancelled and archived entries stay quiet", async () => {
+  const homonym = await db.artist.create({
+    data: artist(`${prefix}-homonym`, `Watch Artist ${prefix}`),
+  });
+  await assert.rejects(publish([], [`Watch Artist ${prefix}`]), /Ambiguous artist identity/);
+  assert.equal(await db.notificationEvent.count({ where: { artistId: homonym.id } }), 0);
+  const unresolved = await db.artist.create({
+    data: {
+      ...artist(`${prefix}-unknown`, `Unknown Artist ${prefix}`),
+      identityState: "UNRESOLVED",
+    },
+  });
+  await publish([], [`Other Artist ${prefix}`, `Unknown Artist ${prefix}`]);
+  assert.equal(await db.notificationEvent.count({ where: { artistId: unresolved.id } }), 0);
+  await db.festivalEdition.update({ where: { id: editionId }, data: { recordState: "ARCHIVED" } });
+  await db.$transaction((tx) => recordArtistLineupAdditions(tx, editionId, [], randomUUID()));
+  assert.equal(await db.notificationEvent.count({ where: { artistId: otherId } }), 1);
+  await db.festivalEdition.update({ where: { id: editionId }, data: { recordState: "CURRENT" } });
+  await db.lineupEntry.update({
+    where: { editionId_artistId: { editionId, artistId: otherId } },
+    data: { status: "CANCELLED" },
+  });
+  const count = await db.notificationEvent.count({ where: { artistId: otherId } });
+  await db.$transaction((tx) => recordArtistLineupAdditions(tx, editionId, [], randomUUID()));
+  assert.equal(await db.notificationEvent.count({ where: { artistId: otherId } }), count);
+});
+
+test("daily and weekly cadence, provider failure, unsubscribe and replay do not leak deliveries", async () => {
+  const queued = await db.artist.create({
+    data: artist(`${prefix}-queued`, `Queued Artist ${prefix}`),
+  });
+  const weekly = await db.artist.create({
+    data: artist(`${prefix}-weekly`, `Weekly Artist ${prefix}`),
+  });
+  await db.artistWatch.create({ data: prefs(queued.id, "DAILY") });
+  await db.artistWatch.create({ data: prefs(weekly.id, "WEEKLY") });
+  await publish(
+    [],
+    [`Unknown Artist ${prefix}`, `Queued Artist ${prefix}`, `Weekly Artist ${prefix}`],
+  );
+  const daily = await db.notificationDelivery.findFirstOrThrow({
+    where: { userId, event: { artistId: queued.id } },
+  });
+  const week = await db.notificationDelivery.findFirstOrThrow({
+    where: { userId, event: { artistId: weekly.id } },
+  });
+  assert.equal(daily.frequency, "DAILY");
+  assert.equal(daily.nextAttemptAt?.getUTCHours(), 8);
+  assert.equal(week.frequency, "WEEKLY");
+  assert.equal(week.nextAttemptAt?.getUTCDay(), 1);
+  assert.ok(daily.nextAttemptAt! > now);
+  assert.ok(week.nextAttemptAt! > now);
+  await db.notificationDelivery.update({
+    where: { id: daily.id },
+    data: { nextAttemptAt: new Date(0) },
+  });
+  providerStatus = 503;
+  await dispatchDue("DAILY");
+  const retry = await db.notificationDelivery.findUniqueOrThrow({ where: { id: daily.id } });
+  assert.equal(retry.status, "PENDING");
+  assert.equal(retry.attempts, 1);
+  assert.ok(retry.nextAttemptAt! > new Date());
+  await db.artistWatch.updateMany({
+    where: { userId, artistId: queued.id },
+    data: { enabled: false },
+  });
+  await db.artistWatch.deleteMany({ where: { userId, artistId: weekly.id } });
+  await db.notificationDelivery.updateMany({
+    where: { id: { in: [daily.id, week.id] } },
+    data: { nextAttemptAt: new Date(0) },
+  });
+  const beforeCalls = calls.length;
+  providerStatus = 202;
+  await dispatchDue();
+  assert.equal(calls.length, beforeCalls);
+  assert.equal(
+    await db.notificationDelivery.count({
+      where: { id: { in: [daily.id, week.id] }, status: "SKIPPED" },
+    }),
+    2,
+  );
+  // An existing name event cannot be retroactively promoted to a canonical watch.
+  await db.artistWatch.create({ data: prefs(weekly.id) });
+  await publish(
+    [],
+    [`Unknown Artist ${prefix}`, `Queued Artist ${prefix}`, `Weekly Artist ${prefix}`],
+  );
+  assert.equal(
+    await db.notificationDelivery.count({ where: { userId, event: { artistId: weekly.id } } }),
+    1,
+  );
+});
+
+test("manual reviewed publication uses the same canonical added-ID boundary", async () => {
+  const added = await db.artist.create({
+    data: artist(`${prefix}-admin`, `Admin Artist ${prefix}`),
+  });
+  await db.artistWatch.create({ data: prefs(added.id) });
+  await db.$transaction((tx) =>
+    publishAdminFestivalChange(tx, {
+      change: {
+        id: randomUUID(),
+        resourceKey: slug,
+        field: "headliners",
+        beforeValue: [],
+        afterValue: [`Admin Artist ${prefix}`],
+        parserRunId: null,
+        sourceEvidence: { url: "https://official.example.test/" },
+      },
+      actorLabel: "fixture-editor",
+    }),
+  );
+  assert.equal(
+    await db.notificationDelivery.count({ where: { userId, event: { artistId: added.id } } }),
+    1,
+  );
+});

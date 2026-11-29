@@ -395,3 +395,115 @@ test("notification routes and PostgreSQL delivery invariants", async () => {
     false,
   );
 });
+
+test("canonical artist scope API validates identity, ownership, opt-in, concurrency and private export", async () => {
+  const client = new Client();
+  assert.equal(
+    (
+      await client.json("/api/auth/register", "POST", {
+        email: "canonical453@example.test",
+        password: "correct horse battery staple",
+      })
+    ).status,
+    201,
+  );
+  const user = await db.user.findUniqueOrThrow({ where: { email: "canonical453@example.test" } });
+  const artist = await db.artist.create({
+    data: {
+      slug: "canonical453-fixture",
+      name: "Canonical453 Artist",
+      aliases: ["Canonical453 Alias"],
+      genres: [],
+      identityState: "LINKED",
+      topTracks: [],
+      recentSetlists: [],
+      freshness: {},
+    },
+  });
+  const unresolved = await db.artist.create({
+    data: {
+      slug: "canonical453-unknown",
+      name: "Canonical453 Unknown",
+      aliases: [],
+      genres: [],
+      identityState: "UNRESOLVED",
+      topTracks: [],
+      recentSetlists: [],
+      freshness: {},
+    },
+  });
+  const preference = {
+    artistId: artist.id,
+    festivalId: null,
+    eventType: "ARTIST_ADDED",
+    channel: "EMAIL",
+    frequency: "DAILY",
+    enabled: true,
+  };
+  assert.equal((await new Client().json("/api/notifications/artists?q=Canonical453")).status, 401);
+  const search = await client.json("/api/notifications/artists?q=Canonical453");
+  assert.match(search.headers.get("cache-control"), /private, no-store/);
+  assert.deepEqual(
+    (await search.json()).artists.map((a) => a.id),
+    [artist.id],
+  );
+  assert.equal(
+    (await client.json("/api/notifications/preferences", "PUT", preference)).status,
+    409,
+  );
+  await db.user.update({ where: { id: user.id }, data: { emailVerifiedAt: new Date() } });
+  for (const invalid of [
+    { artistId: "not-a-canonical-id" },
+    { artistId: unresolved.id },
+    { festivalId: "restricted-festival" },
+    { eventType: "ARTIST_CANCELLED" },
+  ])
+    assert.equal(
+      (await client.json("/api/notifications/preferences", "PUT", { ...preference, ...invalid }))
+        .status,
+      400,
+    );
+  assert.equal(
+    (
+      await client.json("/api/notifications/preferences", "PUT", preference, {
+        origin: "https://foreign.example",
+      })
+    ).status,
+    403,
+  );
+  const writes = await Promise.all(
+    Array.from({ length: 5 }, () =>
+      client.json("/api/notifications/preferences", "PUT", preference),
+    ),
+  );
+  assert.ok(writes.every((r) => r.status === 200));
+  assert.equal(await db.artistWatch.count({ where: { userId: user.id, artistId: artist.id } }), 1);
+  const saved = (await (await client.json("/api/notifications/preferences")).json()).preferences[0];
+  assert.equal(saved.artist.slug, artist.slug);
+  const exported = await client.json("/api/auth/export", "POST", {});
+  assert.match(exported.headers.get("cache-control"), /private, no-store/);
+  assert.equal((await exported.json()).account.artistWatches[0].artistId, artist.id);
+  const other = new Client();
+  await other.json("/api/auth/register", "POST", {
+    email: "canonical453-other@example.test",
+    password: "correct horse battery staple",
+  });
+  assert.equal(
+    (await other.json("/api/notifications/preferences", "DELETE", { id: saved.id })).status,
+    404,
+  );
+  // Becoming ambiguous does not trap a user in an enabled subscription.
+  await db.artist.update({ where: { id: artist.id }, data: { identityState: "AMBIGUOUS" } });
+  assert.equal(
+    (await client.json("/api/notifications/preferences", "PUT", { ...preference, enabled: false }))
+      .status,
+    200,
+  );
+  assert.equal(
+    (await client.json("/api/notifications/preferences", "DELETE", { id: saved.id })).status,
+    200,
+  );
+  assert.equal(await db.artistWatch.count({ where: { userId: user.id } }), 0);
+  await db.user.delete({ where: { id: user.id } });
+  assert.equal(await db.notificationDelivery.count({ where: { userId: user.id } }), 0);
+});

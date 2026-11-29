@@ -19,6 +19,8 @@ type Channel = (typeof channels)[number];
 type Preference = {
   id: string;
   festivalId: string | null;
+  artistId: string | null;
+  artist?: { name: string; slug: string; origin: string | null } | null;
   eventType: string;
   channel: Channel;
   frequency: string;
@@ -46,6 +48,12 @@ type Copy = {
   signIn: string;
   loading: string;
   scope: string;
+  artistWatch: string;
+  watchSave: string;
+  artistHelp: string;
+  artistSearch: string;
+  artistChoice: string;
+  artistEmpty: string;
   global: string;
   event: string;
   channel: string;
@@ -87,6 +95,13 @@ const copy: Record<string, Copy> = {
     signIn: "Sign in to manage notifications.",
     loading: "Loading…",
     scope: "Festival scope",
+    artistWatch: "Follow an artist across festivals",
+    watchSave: "Follow artist",
+    artistHelp:
+      "Get lineup additions even for festivals you have not saved. Choose a verified artist, not just a name.",
+    artistSearch: "Search artists (at least 2 characters)",
+    artistChoice: "Choose an artist",
+    artistEmpty: "No verified matches. Refine your search.",
     global: "All festivals",
     event: "Event type",
     channel: "Channel",
@@ -135,6 +150,13 @@ const copy: Record<string, Copy> = {
     signIn: "Melde dich an, um Benachrichtigungen zu verwalten.",
     loading: "Wird geladen…",
     scope: "Festival-Auswahl",
+    artistWatch: "Künstler bei allen Festivals verfolgen",
+    watchSave: "Künstler folgen",
+    artistHelp:
+      "Lineup-Neuzugänge auch für nicht gespeicherte Festivals. Wähle einen verifizierten Künstler.",
+    artistSearch: "Künstler suchen (mindestens 2 Zeichen)",
+    artistChoice: "Künstler auswählen",
+    artistEmpty: "Keine verifizierten Treffer. Suche eingrenzen.",
     global: "Alle Festivals",
     event: "Ereignis",
     channel: "Kanal",
@@ -184,6 +206,13 @@ const copy: Record<string, Copy> = {
     signIn: "Войдите, чтобы управлять уведомлениями.",
     loading: "Загрузка…",
     scope: "Фестивали",
+    artistWatch: "Следить за артистом на всех фестивалях",
+    watchSave: "Следить за артистом",
+    artistHelp:
+      "Пополнения лайнапа даже на несохранённых фестивалях. Выберите проверенного артиста, а не просто имя.",
+    artistSearch: "Поиск артистов (не менее 2 символов)",
+    artistChoice: "Выберите артиста",
+    artistEmpty: "Проверенных совпадений нет. Уточните поиск.",
     global: "Все фестивали",
     event: "Событие",
     channel: "Канал",
@@ -248,6 +277,18 @@ export function NotificationSettings({ festivals }: { festivals: { id: string; n
   });
   const [vapid, setVapid] = useState<string | null>(null);
   const [scope, setScope] = useState("");
+  const [artistQuery, setArtistQuery] = useState("");
+  const [artistId, setArtistId] = useState("");
+  const [artistResults, setArtistResults] = useState<
+    {
+      id: string;
+      name: string;
+      slug: string;
+      origin: string | null;
+    }[]
+  >([]);
+  const [artistLoading, setArtistLoading] = useState(false);
+  const [artistError, setArtistError] = useState(false);
   const [eventType, setEventType] = useState(events[0]);
   const [channel, setChannel] = useState<Channel>("EMAIL");
   const [frequency, setFrequency] = useState("IMMEDIATE");
@@ -278,6 +319,30 @@ export function NotificationSettings({ festivals }: { festivals: { id: string; n
   useEffect(() => {
     void load();
   }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    setArtistId("");
+    setArtistResults([]);
+    setArtistError(false);
+    setArtistLoading(false);
+    if (!authenticated || artistQuery.trim().length < 2) return () => controller.abort();
+    setArtistLoading(true);
+    void fetch(`/api/notifications/artists?q=${encodeURIComponent(artistQuery.trim())}`, {
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Artist search failed");
+        const data = await response.json();
+        if (!controller.signal.aborted) setArtistResults(data.artists);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setArtistError(true);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setArtistLoading(false);
+      });
+    return () => controller.abort();
+  }, [authenticated, artistQuery]);
   async function call(
     url: string,
     method: string,
@@ -420,6 +485,72 @@ export function NotificationSettings({ festivals }: { festivals: { id: string; n
           {t.save}
         </button>
       </form>
+      <form
+        className="artistWatchForm"
+        aria-label={t.artistWatch}
+        onSubmit={(e) => {
+          e.preventDefault();
+          void call(
+            "/api/notifications/preferences",
+            "PUT",
+            {
+              artistId,
+              festivalId: null,
+              eventType: "ARTIST_ADDED",
+              channel,
+              frequency,
+              enabled: true,
+            },
+            undefined,
+            true,
+          );
+        }}
+      >
+        <h2>{t.artistWatch}</h2>
+        <p>{t.artistHelp}</p>
+        <label>
+          {t.artistSearch}
+          <input
+            value={artistQuery}
+            maxLength={100}
+            onChange={(e) => setArtistQuery(e.target.value)}
+          />
+        </label>
+        <label>
+          {t.artistChoice}
+          <select
+            value={artistId}
+            onChange={(e) => setArtistId(e.target.value)}
+            disabled={artistLoading || !artistResults.length}
+          >
+            <option value="">{t.artistChoice}</option>
+            {artistResults.map((artist) => (
+              <option key={artist.id} value={artist.id}>
+                {artist.name} · {artist.origin ? `${artist.origin} · ` : ""}
+                {artist.slug}
+              </option>
+            ))}
+          </select>
+        </label>
+        {artistLoading && <p role="status">{t.loading}</p>}
+        {artistError && <p role="alert">{t.failed}</p>}
+        {!artistLoading &&
+          !artistError &&
+          artistQuery.trim().length >= 2 &&
+          !artistResults.length && <p role="status">{t.artistEmpty}</p>}
+        <p>
+          {t.channel}: {t.channelNames[channel]} · {t.frequency}:{" "}
+          {t.frequencyNames[frequency as (typeof frequencies)[number]]}
+        </p>
+        <button
+          className="primaryButton"
+          disabled={
+            busy || !artistId || !providers[channel] || (channel === "EMAIL" && !emailVerified)
+          }
+        >
+          {t.watchSave}
+        </button>
+      </form>
       <div className="notificationGrid">
         <section>
           <h2>{t.channels}</h2>
@@ -540,9 +671,11 @@ export function NotificationSettings({ festivals }: { festivals: { id: string; n
                   {t.eventNames[p.eventType as (typeof events)[number]] || p.eventType}
                 </strong>
                 <small>
-                  {p.festivalId
-                    ? festivals.find((f) => f.id === p.festivalId)?.name || p.festivalId
-                    : t.global}{" "}
+                  {p.artistId
+                    ? `${p.artist?.name ?? p.artistId} · ${p.artist?.slug ?? ""}`
+                    : p.festivalId
+                      ? festivals.find((f) => f.id === p.festivalId)?.name || p.festivalId
+                      : t.global}{" "}
                   · {t.channelNames[p.channel]} ·{" "}
                   {t.frequencyNames[p.frequency as (typeof frequencies)[number]] || p.frequency}
                 </small>
@@ -551,6 +684,7 @@ export function NotificationSettings({ festivals }: { festivals: { id: string; n
                 onClick={() =>
                   void call("/api/notifications/preferences", "PUT", {
                     festivalId: p.festivalId,
+                    artistId: p.artistId,
                     eventType: p.eventType,
                     channel: p.channel,
                     frequency: p.frequency,

@@ -4,6 +4,7 @@ import {
   NotificationFrequency,
   NotificationStatus,
   Prisma,
+  type NotificationEvent,
 } from "@prisma/client";
 import { db } from "./db.ts";
 import { nextDigest } from "./notification-schedule.ts";
@@ -14,6 +15,7 @@ export const frequencies = Object.values(NotificationFrequency);
 export type DetectedChange = {
   dedupeKey: string;
   festivalId: string;
+  artistId?: string;
   type: NotificationEventType;
   title: string;
   message: string;
@@ -25,20 +27,33 @@ export type DetectedChange = {
 export async function recordChange(
   change: DetectedChange,
   client: typeof db | Prisma.TransactionClient = db,
-) {
-  const event = await client.notificationEvent.upsert({
+): Promise<NotificationEvent> {
+  if (client === db) return db.$transaction((tx) => recordChange(change, tx));
+  const created = await client.notificationEvent.createMany({
+    data: [change],
+    skipDuplicates: true,
+  });
+  const event = await client.notificationEvent.findUniqueOrThrow({
     where: { dedupeKey: change.dedupeKey },
-    update: {},
-    create: change,
   });
-  const preferences = await client.notificationPreference.findMany({
-    where: {
-      enabled: true,
-      eventType: change.type,
-      OR: [{ festivalId: change.festivalId }, { festivalId: null }],
-    },
-    include: { user: { select: { emailVerifiedAt: true } } },
-  });
+  // No retrospective fan-out to people who followed after the publication.
+  if (!created.count) return event;
+  const preferences = event.artistId
+    ? (
+        await client.artistWatch.findMany({
+          where: { artistId: event.artistId, enabled: true, createdAt: { lte: event.createdAt } },
+          include: { user: { select: { emailVerifiedAt: true } } },
+        })
+      ).map((watch) => ({ ...watch, festivalId: null }))
+    : await client.notificationPreference.findMany({
+        where: {
+          enabled: true,
+          eventType: event.type,
+          OR: [{ festivalId: event.festivalId }, { festivalId: null }],
+          createdAt: { lte: event.createdAt },
+        },
+        include: { user: { select: { emailVerifiedAt: true } } },
+      });
   const effectivePreferences = new Map<string, (typeof preferences)[number]>();
   for (const preference of preferences) {
     if (preference.channel === NotificationChannel.EMAIL && !preference.user.emailVerifiedAt)
@@ -146,6 +161,30 @@ export async function dispatchDue(frequency?: NotificationFrequency, limit = 100
       });
       results.push({ id: delivery.id, status: "skipped" });
       continue;
+    }
+    if (delivery.event.artistId) {
+      const stillFollowing = await db.artistWatch.findFirst({
+        where: {
+          userId: delivery.userId,
+          channel: delivery.channel,
+          artistId: delivery.event.artistId,
+          enabled: true,
+          createdAt: { lte: delivery.event.createdAt },
+        },
+      });
+      if (!stillFollowing) {
+        await db.notificationDelivery.updateMany({
+          where: { id: delivery.id, claimToken },
+          data: {
+            status: NotificationStatus.SKIPPED,
+            claimToken: null,
+            claimedAt: null,
+            lastError: "Artist watch is no longer enabled",
+          },
+        });
+        results.push({ id: delivery.id, status: "skipped" });
+        continue;
+      }
     }
     const subscription = delivery.user.notificationSubscriptions.find(
       (item) => item.channel === delivery.channel,

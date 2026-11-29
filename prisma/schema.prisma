@@ -193,6 +193,7 @@ model User {
   tripComments              GroupTripComment[]
   spotify                   SpotifyConnection?
   notificationPreferences   NotificationPreference[]
+  artistWatches             ArtistWatch[]
   notificationSubscriptions NotificationSubscription[]
   notificationDeliveries    NotificationDelivery[]
   adminDrafts               AdminDraft[]
@@ -468,6 +469,7 @@ model Artist {
   appearances    LineupEntry[]
   lineupDays     EditionLineupDayAllocation[]
   timetable      TimetablePerformance[]
+  artistWatches ArtistWatch[]
 }
 
 model ArtistIdentity {
@@ -753,6 +755,22 @@ model NotificationPreference {
   @@index([festivalId, eventType, enabled])
 }
 
+model ArtistWatch {
+  id        String @id @default(cuid())
+  userId    String
+  artistId  String
+  channel   NotificationChannel
+  frequency NotificationFrequency @default(IMMEDIATE)
+  enabled   Boolean @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  artist    Artist @relation(fields: [artistId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, artistId, channel])
+  @@index([artistId, enabled])
+}
+
 model NotificationSubscription {
   id        String              @id @default(cuid())
   userId    String
@@ -772,6 +790,7 @@ model NotificationEvent {
   id         String                 @id @default(cuid())
   dedupeKey  String                 @unique
   festivalId String
+  artistId   String?
   type       NotificationEventType
   title      String
   message    String

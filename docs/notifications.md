@@ -6,6 +6,49 @@ Existing event links and notification preferences are not rewritten.
 
 Authenticated users configure per-event, optionally per-festival preferences at `/api/notifications/preferences` and email, Telegram, or web-push endpoints at `/api/notifications/subscriptions`. Preferences support immediate, daily, and weekly delivery.
 
+## Follow an artist across festivals
+
+In notification settings, select a delivery channel and frequency, then search for
+an artist in **Follow an artist across festivals**. Choose the verified catalogue
+identity (the origin and unique artist slug distinguish equal names), and save.
+This is an explicit opt-in, independent of saved festivals and planner favourites.
+Disable or delete the artist row to unsubscribe; queued deliveries recheck that
+watch before contacting the provider. Disabling or deleting a watch cannot recall
+a provider request already in flight or a delivered message.
+
+Artist watches use the same authenticated preferences API with `artistId`,
+`eventType: ARTIST_ADDED`, and no festival restriction. Artist lookup is authenticated,
+limited to 20 linked identities and 2–100 search characters. Search failure keeps
+saving disabled. Email verification and provider readiness are unchanged. The
+account export includes `artistWatches` (canonical ID, channel, cadence, state and
+timestamps); watches cascade with account/artist deletion, without exporting endpoints.
+
+Publication compares the actual before/after lineup IDs in the existing transaction.
+Only newly added, announced **linked** artists in current, non-TBA, non-hiatus editions
+produce artist-watch events. An alias is resolved by the existing collision-checked
+identity boundary, never by notification text. Removal, promotion, ambiguous or
+unlinked identities, archived/tracking editions and unchanged publication do not
+produce new artist-watch events. The publication, canonical event and queued
+subscriber deliveries commit or roll back together. There is no new worker, timer,
+source scan, backfill, playlist request or provider call in this path.
+
+An edition/artist key permits one artist-watch event per edition, including after
+removal/re-addition. Replays never fan out to later subscribers. Existing festival
+subscriptions retain their separate display-change events; choosing both scopes
+can intentionally yield a festival-change alert as well as an artist-watch alert.
+Each artist-watch event has at most one delivery per user/channel. Daily and weekly
+scheduling, claim locking, retries and provider idempotency reuse the dispatcher.
+
+The structural migration adds `ArtistWatch` and a nullable canonical ID on events;
+existing festival preferences, keys and events are not rewritten. A separate watch
+table prevents old application binaries from treating artist watches as global
+festival subscriptions. Keep the additive schema on rollback. Before temporarily
+running an old dispatcher, pause pending artist-event deliveries: old versions
+cannot enforce artist-watch unsubscribe checks. Resume only with a watch-aware
+release; do not reset sent deliveries. Do not enable real delivery as a test.
+Production acceptance still requires an operator-configured protected provider
+and a consenting recipient; isolated tests use mocked or loopback transports.
+
 ## Schedule and configuration
 
 Production systemd owns dispatch scheduling. `festival-radar-notifications.timer` invokes the loopback-only dispatcher every ten minutes with a non-overlapping file lock. The GitHub notification workflow is a manual diagnostic and does not own the schedule. Immediate notifications are due at creation, daily digests at the next 08:00 UTC, and weekly digests at the next Monday 08:00 UTC.
