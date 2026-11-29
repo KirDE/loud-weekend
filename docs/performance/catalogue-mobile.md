@@ -36,3 +36,20 @@ reads plus a complete projection digest.
 This measures JavaScript projection work only, not SQL/network latency, browser
 rendering, Lighthouse or field Web Vitals. Use the separate mobile procedure
 above for the rendered large-catalogue journey and its recorded baseline.
+
+## Current acceptance measurements
+
+The November 29 rerun compares baseline `8958015` with `71831389` using the same
+large disposable fixture and six alternating throttled browser runs. Median
+query-to-render improved from 10,837 ms to 2,377 ms and the longest lab interaction
+from 1,832 ms to 280 ms; CLS stayed zero. However median LCP regressed from 3,020 ms
+to 3,548 ms, compressed HTML grew from 48,801 B to 122,538 B, and requested
+JavaScript from 155,287 B to 222,086 B. These are local lab observations, not
+field INP or Lighthouse scores; they do not establish a universal device budget.
+
+The home reader now omits detail-only timetable and lineup-day arrays from the
+client festival projection. Full server-side edition records remain available
+to season/calendar consumers; discovery lineups, search aliases, comparison
+facts, venue and freshness fields are unchanged. A follow-up rendered benchmark
+is required before accepting this payload change; do not treat the earlier
+mobile table as evidence for the current build.
