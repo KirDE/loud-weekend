@@ -98,7 +98,9 @@ test("quota failure preserves the last saved plan and makes in-memory changes ex
 test("discovery and festival detail render when planner reads are denied", async ({ page }) => {
   const errors = await mockStorage(page, "get");
   await page.goto("/en/");
-  const festival = page.getByRole("link", { name: "Synthetic Fest", exact: true }).first();
+  const festival = page.getByRole("link").filter({
+    has: page.getByRole("heading", { name: "Synthetic Fest", exact: true }),
+  });
   await expect(festival).toBeVisible();
   await festival.click();
   await expect(
