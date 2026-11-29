@@ -1961,6 +1961,12 @@ main {
   border-bottom: 3px solid var(--ink);
 }
 
+.artistHeroText {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+
 .artistHero h1 {
   font-size: clamp(45px, 7vw, 90px);
 }

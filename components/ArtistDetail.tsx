@@ -50,7 +50,7 @@ export function ArtistDetail({
             {artist.name[0]}
           </div>
         )}
-        <div>
+        <div className="artistHeroText">
           <div className="eyebrow">{t("artist")}</div>
           <h1>{artist.name}</h1>
           <p>{sentence}</p>
