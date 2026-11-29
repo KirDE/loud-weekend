@@ -4,7 +4,7 @@ import FestivalEditionPage from "@/app/festivals/[slug]/[year]/page";
 import { getCatalog } from "@/lib/catalog/repository";
 import { supportedLanguages } from "@/lib/catalog/public";
 import { parseSeasonYear, publicSeasonEditions } from "@/lib/catalog/seasons";
-import { canonicalPath, localizedAlternates } from "@/lib/seo";
+import { canonicalPath, festivalDescription, localizedAlternates } from "@/lib/seo";
 import { socialPreviewMetadata } from "@/lib/social-preview";
 
 type Props = { params: Promise<{ lang: string; slug: string; year: string }> };
@@ -28,12 +28,14 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       language,
     ),
     title: `${edition.name} ${edition.editionYear}`,
+    description: festivalDescription(edition, language),
     alternates: { canonical, languages: localizedAlternates(path) },
   };
 }
 
 export default async function LocalizedFestivalEditionPage({ params }: Props) {
   const { lang, slug, year } = await params;
-  if (!supportedLanguages.some((language) => language === lang)) notFound();
-  return FestivalEditionPage({ params: Promise.resolve({ slug, year }) });
+  const language = supportedLanguages.find((item) => item === lang);
+  if (!language) notFound();
+  return FestivalEditionPage({ params: Promise.resolve({ slug, year, lang: language }) });
 }

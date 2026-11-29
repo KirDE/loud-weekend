@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { formatFestivalDateRange } from "./festival-dates.ts";
 import type { Language } from "./language-preference.ts";
-import { SITE_ORIGIN } from "./seo.ts";
+import { absolutePublicUrl } from "./seo.ts";
 
 const copy = {
   en: {
@@ -38,15 +38,16 @@ export function socialPreviewMetadata(
 ): Pick<Metadata, "openGraph" | "twitter"> {
   const { kind, name, slug } = target;
   const yearPath = kind === "festivals" ? `/${target.year}` : "";
-  const base = `${SITE_ORIGIN}${process.env.NEXT_PUBLIC_BASE_PATH || ""}`;
   const image = {
-    url: `${base}/api/social/${language}/${kind}/${encodeURIComponent(slug)}${yearPath}/`,
+    url: absolutePublicUrl(
+      `/api/social/${language}/${kind}/${encodeURIComponent(slug)}${yearPath}`,
+    ),
     alt: `${copy[language][kind]}: ${name}${kind === "festivals" ? ` · ${target.year}` : ""}`,
     type: "image/png",
     ...previewSize,
   };
   return {
-    openGraph: { type: "website", title: name, url: base + canonical, images: [image] },
+    openGraph: { type: "website", title: name, url: absolutePublicUrl(canonical), images: [image] },
     twitter: { card: "summary_large_image", title: name, images: [image] },
   };
 }

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import type { Language } from "@/components/LanguageProvider";
 import { socialPreviewMetadata } from "@/lib/social-preview";
 import { EditionHistory } from "@/components/EditionHistory";
 import { db } from "@/lib/db";
@@ -12,11 +13,16 @@ import { getPlaylistRefreshFailures } from "@/lib/catalog/playlist-refresh-readb
 import { editionOnHiatus } from "@/lib/edition-lifecycle";
 import { getCatalog } from "@/lib/catalog/repository";
 import { parseSeasonYear, publicSeasonEditions } from "@/lib/catalog/seasons";
-import { canonicalPath, localizedAlternates } from "@/lib/seo";
+import {
+  canonicalPath,
+  festivalDescription,
+  festivalMusicEvent,
+  localizedAlternates,
+} from "@/lib/seo";
 import { readFestivalOverview } from "@/lib/catalog/festival-overviews";
 import { lineupDayProfileSlugs } from "@/lib/festival-lineup";
 
-type Params = Promise<{ slug: string; year: string }>;
+type Params = Promise<{ slug: string; year: string; lang?: Language }>;
 
 export const dynamic = "force-dynamic";
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
@@ -32,12 +38,13 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
       canonical,
     ),
     title: `${edition.name} ${edition.editionYear}`,
+    description: festivalDescription(edition),
     alternates: { canonical, languages: localizedAlternates(canonical) },
   };
 }
 
 export default async function FestivalEditionPage({ params }: { params: Params }) {
-  const { slug, year: rawYear } = await params;
+  const { slug, year: rawYear, lang: language } = await params;
   const { editions, artists, editionPlaylists } = await getCatalog();
   const item = editions.find(
     (edition) => edition.slug === slug && edition.editionYear === parseSeasonYear(rawYear),
@@ -54,9 +61,16 @@ export default async function FestivalEditionPage({ params }: { params: Params }
       publishable ? readFestivalOverview(db, item) : undefined,
       publishable ? getPlaylistRefreshFailures(item.slug, item.editionYear, db) : undefined,
     ]);
+  const event = festivalMusicEvent(item, language, `/festivals/${item.slug}/${item.editionYear}`);
   const artistSlugs = Object.fromEntries(artists.map(({ name, slug }) => [name, slug]));
   return (
     <>
+      {event && (
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(event).replace(/</g, "\\u003c") }}
+        />
+      )}
       <FestivalEditionContent
         item={item}
         arrivalFacts={arrivalFacts}

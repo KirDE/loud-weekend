@@ -23,6 +23,20 @@ those events are not reconstructed from observation times, imports, or generic
 database timestamps. Pages without supporting modification evidence omit
 `lastmod`. Source checks and the time a sitemap was generated are not updates.
 
+## Edition detail metadata
+
+Festival series and exact-year dossiers use the same public-fact description
+and MusicEvent projection. An exact-year dossier declares its own localized
+year URL in both canonical metadata and JSON-LD, not the series URL. Paused
+editions emit no MusicEvent; unknown dates, performers and ticket availability
+stay omitted. Ticket offers and free-entry claims are current-edition only;
+retained archive/tracking stock is not advertised. Structured and social URLs
+share the configured deployment base path. Never fill missing prices or stock
+to satisfy a validator.
+Validate representative live pages with Google's Rich Results Test after the
+release; local schema and canonical checks do not prove Google eligibility or
+indexing.
+
 ## Search engine checks (verified property owner)
 
 1. Run the HTTP check before using a webmaster console. If it fails after an

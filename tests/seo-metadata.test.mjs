@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 
 import { festivalDescription, festivalMusicEvent } from "../lib/seo.ts";
 import { festival } from "./support/catalog.ts";
+import { socialPreviewMetadata } from "../lib/social-preview.ts";
 const sitemapSource = await readFile(new URL("../app/sitemap.ts", import.meta.url), "utf8");
 
 test("all indexable route classes define self-canonical metadata", async () => {
@@ -102,4 +103,52 @@ test("festival descriptions do not invent missing edition, dates, locality or ac
     "ru",
   );
   assert.equal(fallback, "Synthetic Fest · Информация о фестивале на Loud Weekend.");
+});
+
+test("exact-edition schema preserves its year URL and unknown offers", () => {
+  const path = `/festivals/${festival.slug}/2027`;
+  const event = festivalMusicEvent(festival, "ru", path);
+  assert.equal(event.url, "https://loudweekend.eu/ru/festivals/synthetic-fest/2027/");
+  assert.deepEqual(event.performer, festivalMusicEvent(festival).performer);
+  assert.equal(event.offers, undefined);
+});
+
+test("event and social URLs share the configured deployment base path", () => {
+  const prior = process.env.NEXT_PUBLIC_BASE_PATH;
+  try {
+    process.env.NEXT_PUBLIC_BASE_PATH = "/preview";
+    for (const language of ["en", "de", "ru"]) {
+      const path = `/festivals/${festival.slug}/2027/`;
+      const event = festivalMusicEvent(festival, language, path);
+      const social = socialPreviewMetadata(
+        { kind: "festivals", slug: festival.slug, name: festival.name, year: 2027 },
+        `/${language}${path}`,
+        language,
+      );
+      assert.equal(event.url, `https://loudweekend.eu/preview/${language}${path}`);
+      assert.equal(event.url, social.openGraph.url);
+      assert.match(social.openGraph.images[0].url, /\/preview\/api\/social\//);
+    }
+  } finally {
+    if (prior === undefined) delete process.env.NEXT_PUBLIC_BASE_PATH;
+    else process.env.NEXT_PUBLIC_BASE_PATH = prior;
+  }
+});
+
+test("archived and tracking ticket claims are absent from schema, including free entry", () => {
+  for (const ticketStatus of ["available", "low", "sold_out", "free"]) {
+    const item = { ...festival, ticketStatus, ticketsUrl: "https://example.test/tickets" };
+    for (const recordState of ["archived", "tracking"]) {
+      const event = festivalMusicEvent({ ...item, recordState });
+      assert.equal(
+        event.offers,
+        undefined,
+        `${recordState}/${ticketStatus} must not advertise stock`,
+      );
+      assert.equal(event.isAccessibleForFree, undefined);
+    }
+    const current = festivalMusicEvent({ ...item, recordState: "current" });
+    if (ticketStatus === "free") assert.equal(current.isAccessibleForFree, true);
+    else assert.ok(current.offers);
+  }
 });
