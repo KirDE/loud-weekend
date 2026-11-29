@@ -2,7 +2,7 @@ import type { Festival } from "./domain/festival.ts";
 import { discoveryFavoriteSlugs, type DiscoveryLineups } from "./discovery-sort.ts";
 import { editionOnHiatus } from "./edition-lifecycle.ts";
 import { festivalDateInterval } from "./festival-dates.ts";
-import { distanceKm, festivalGenres } from "./festival-discovery.ts";
+import { distanceKm, festivalGenres, type Coordinates } from "./festival-discovery.ts";
 import { announcedArtists } from "./festival-lineup.ts";
 
 export function festivalArtists(item: Festival) {
@@ -210,4 +210,28 @@ export function calendarUrls(item: Festival) {
     ics: `data:text/calendar;charset=utf-8,${encodeURIComponent(calendarFile([item]))}`,
     apple: `data:text/calendar;charset=utf-8,${encodeURIComponent(calendarFile([item]))}`,
   };
+}
+
+/** External navigation only; never substitute discovery/city coordinates for a reviewed venue. */
+export function festivalDirections(
+  item: Pick<Festival, "slug" | "editionYear" | "officialUrl" | "editionLifecycle" | "venue">,
+  origin?: Coordinates,
+  venueAddress?: string,
+) {
+  const valid = (point: Coordinates) =>
+    Number.isFinite(point.latitude) &&
+    Math.abs(point.latitude) <= 90 &&
+    Number.isFinite(point.longitude) &&
+    Math.abs(point.longitude) <= 180;
+  if (!origin || !valid(origin) || editionOnHiatus(item)) return null;
+  const venue = item.venue;
+  const destination =
+    venue && valid(venue) ? `${venue.latitude},${venue.longitude}` : venueAddress?.trim();
+  if (!destination) return null;
+  const query = new URLSearchParams({
+    api: "1",
+    origin: `${origin.latitude},${origin.longitude}`,
+    destination,
+  });
+  return `https://www.google.com/maps/dir/?${query}`;
 }
