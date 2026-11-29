@@ -57,7 +57,19 @@ test("native registration CLI preflights, atomically creates, replays and refuse
         encoding: "utf8",
       }),
     );
+  const unrelatedSourceId = `registration-unrelated-${festival.id}`;
   try {
+    await db.catalogPublication.create({
+      data: {
+        source: "ADMIN",
+        sourceId: unrelatedSourceId,
+        festivalSlug: "synthetic-unrelated-registration",
+        editionYear: 2027,
+        actorLabel: "Owned registration test",
+        fields: [],
+      },
+    });
+    const publicationsBefore = await db.catalogPublication.count();
     const plan = cli();
     assert.equal(plan.applied, false);
     assert.equal(plan.alreadyConfigured, false);
@@ -114,7 +126,13 @@ test("native registration CLI preflights, atomically creates, replays and refuse
     assert.equal(again.applied, false);
     assert.deepEqual(await db.festivalSource.findUnique({ where: { id: row.id } }), row);
     assert.equal(await db.adminAuditEntry.count({ where: auditWhere }), 1);
-    assert.equal(await db.catalogPublication.count(), 0);
+    assert.equal(await db.catalogPublication.count(), publicationsBefore);
+    assert.equal(
+      await db.catalogPublication.count({
+        where: { festivalSlug: festival.slug, editionYear: input.editionYear },
+      }),
+      0,
+    );
     for (const data of [
       { enabled: false },
       { cadenceSeconds: 86400 },
@@ -149,6 +167,7 @@ test("native registration CLI preflights, atomically creates, replays and refuse
     await assert.rejects(registerOrganizerGuidance(db, input, plan.fingerprint), /exact edition/);
     assert.equal(await db.adminAuditEntry.count({ where: auditWhere }), 1);
   } finally {
+    // The owned append-only publication is removed with the disposable database.
     await db.festivalSource.deleteMany({ where: { festivalId: festival.id } });
     await db.festival.delete({ where: { id: festival.id } });
   }
