@@ -1157,7 +1157,7 @@ main {
   padding: 15px;
 }
 
-.search input:focus-visible {
+.search input:where(:focus-visible) {
   outline: 2px solid var(--ink, currentcolor);
   outline-offset: -2px;
 }
