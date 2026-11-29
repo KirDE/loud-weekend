@@ -18,6 +18,7 @@ const labels = {
     distance: "Distances are straight-line, not travel distances.",
     searching: "Searching…",
     selected: "Selected origin:",
+    regionCode: "Region code",
   },
   de: {
     country: "Land (optional)",
@@ -33,6 +34,7 @@ const labels = {
     distance: "Entfernungen werden als Luftlinie angegeben.",
     searching: "Suche läuft…",
     selected: "Ausgewählter Startort:",
+    regionCode: "Regionscode",
   },
   ru: {
     country: "Страна (необязательно)",
@@ -47,6 +49,7 @@ const labels = {
     distance: "Расстояние указывается по прямой, а не по маршруту.",
     searching: "Поиск…",
     selected: "Выбранный пункт отправления:",
+    regionCode: "Код региона",
   },
 };
 
@@ -148,13 +151,13 @@ export function OriginSearch({ onPick }: { onPick: (place: CustomOrigin) => void
         {copy.distance} <a href="https://www.geonames.org/">GeoNames</a>
       </p>
       <form
-        className="lineupSort"
+        className="originSearchForm"
         onSubmit={(event) => {
           event.preventDefault();
           void search();
         }}
       >
-        <label>
+        <label className="originSearchField">
           {copy.query}{" "}
           <input
             ref={inputRef}
@@ -172,7 +175,7 @@ export function OriginSearch({ onPick }: { onPick: (place: CustomOrigin) => void
             }}
           />
         </label>
-        <label>
+        <label className="originSearchField">
           {copy.country}{" "}
           <select
             value={countryCode}
@@ -197,7 +200,7 @@ export function OriginSearch({ onPick }: { onPick: (place: CustomOrigin) => void
           </select>
         </label>
         {countriesStatus === "error" && (
-          <div>
+          <div className="originSearchCountriesError">
             <p role="alert">{copy.countriesError}</p>
             <button type="button" className="outlineButton" onClick={() => void loadCountries()}>
               {copy.retryCountries}
@@ -217,7 +220,7 @@ export function OriginSearch({ onPick }: { onPick: (place: CustomOrigin) => void
         )}
       </div>
       {places.length > 0 && (
-        <ul>
+        <ul className="originSearchResults" role="list">
           {places.map(({ id, countryCode, name, latitude, longitude, region, postalCode }) => (
             <li key={id}>
               <button
@@ -232,7 +235,15 @@ export function OriginSearch({ onPick }: { onPick: (place: CustomOrigin) => void
                   setPlaces([]);
                 }}
               >
-                {[name, postalCode, region, regions.of(countryCode)].filter(Boolean).join(", ")}
+                <span>{[name, postalCode].filter(Boolean).join(", ")}</span>
+                <span className="originSearchPlaceMeta">
+                  {[
+                    regions.of(countryCode) ?? countryCode,
+                    region && (id.startsWith("gn:") ? `${copy.regionCode}: ${region}` : region),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
               </button>
             </li>
           ))}
