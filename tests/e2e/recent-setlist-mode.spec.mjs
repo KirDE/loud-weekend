@@ -46,6 +46,9 @@ for (const [
       );
       let attempt = 0;
       const payloads = [];
+      await page.route("**/api/spotify/status/", (route) =>
+        route.fulfill({ json: { connected: true } }),
+      );
       await page.route("**/api/spotify/selection-playlist", (route) => {
         payloads.push(route.request().postDataJSON());
         attempt++;

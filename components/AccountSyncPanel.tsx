@@ -215,7 +215,14 @@ function mergePayload(kind: Kind, remote: unknown, local: unknown) {
 export function AccountSyncPanel({
   disabled = false,
   onBusyChange,
-}: { disabled?: boolean; onBusyChange?: (busy: boolean) => void } = {}) {
+  spotifyConnectHref = "/api/spotify/connect",
+  onSpotifyConnect,
+}: {
+  disabled?: boolean;
+  onBusyChange?: (busy: boolean) => void;
+  spotifyConnectHref?: string;
+  onSpotifyConnect?: () => void;
+} = {}) {
   const planner = useLocalPlanner();
   const { language, locale } = useLanguage();
   const t = labels[language];
@@ -632,7 +639,7 @@ export function AccountSyncPanel({
         </div>
         <div>
           <h3>{t.spotify}</h3>
-          <a className="outlineButton" href="/api/spotify/connect">
+          <a className="outlineButton" href={spotifyConnectHref} onClick={onSpotifyConnect}>
             {t.connect}
           </a>
           <button disabled={actionsDisabled} onClick={spotifySync}>

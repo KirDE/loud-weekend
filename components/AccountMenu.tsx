@@ -155,7 +155,19 @@ export function AccountMenu() {
         window.clearTimeout(timeout);
         if (!signal.aborted) setReady(true);
       });
+    function openSignIn() {
+      // An explicit 401 from the initiating action may invalidate a cached menu session.
+      sessionCheck.abort();
+      setUser(null);
+      setReady(true);
+      setMode("login");
+      setError("");
+      setOpen(true);
+      trigger.current?.focus();
+    }
+    window.addEventListener("loud-weekend-open-sign-in", openSignIn);
     return () => {
+      window.removeEventListener("loud-weekend-open-sign-in", openSignIn);
       window.clearTimeout(timeout);
       sessionCheck.abort();
     };

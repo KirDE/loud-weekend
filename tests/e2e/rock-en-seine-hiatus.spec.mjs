@@ -207,6 +207,9 @@ test("actual reviewer approval→catalogue EN/DE/RU desktop and mobile, offline 
   await page.setViewportSize({ width: 390, height: 900 });
   // Retained saved selection must not export or submit the paused roster.
   let submitted;
+  await page.route("**/api/spotify/status/", (route) =>
+    route.fulfill({ json: { connected: true } }),
+  );
   await page.route("**/api/spotify/selection-playlist", async (route) => {
     submitted = route.request().postDataJSON();
     await route.fulfill({

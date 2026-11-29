@@ -13,19 +13,33 @@ const catalogue = {
   festivals: [{ slug: "synthetic", name: "Verified festival", editionYear: 2027 }],
   discoveryLineups: { artistSlugsByFestival: { synthetic: ["echo-a", "echo-b"] } },
 };
-async function handler({ error, signedIn = true } = {}) {
+class SpotifyReconnectRequired extends Error {}
+class SpotifyUnavailable extends Error {}
+async function handler({ error, signedIn = true, connected = true, tokenError } = {}) {
   const calls = [];
   const dependencies = {
     zod: require("zod"),
     "@/lib/db": {
-      db: { spotifyConnection: { findUnique: async () => ({ spotifyUserId: "synthetic" }) } },
+      db: {
+        spotifyConnection: {
+          findUnique: async () => (connected ? { spotifyUserId: "synthetic" } : null),
+        },
+      },
     },
     "@/lib/api": {
       requireUser: async () => (signedIn ? { id: "synthetic" } : null),
       error: (message, status) => Response.json({ error: message }, { status }),
     },
     "@/lib/request-origin": { rejectUntrustedOrigin: () => null },
-    "@/lib/spotify": { spotifyAccessToken: async () => "synthetic", spotifyEndpoints: () => ({}) },
+    "@/lib/spotify": {
+      SpotifyReconnectRequired,
+      SpotifyUnavailable,
+      spotifyAccessToken: async () => {
+        if (tokenError) throw tokenError;
+        return "synthetic";
+      },
+      spotifyEndpoints: () => ({}),
+    },
     "@/lib/playlist-depth": { playlistDepths: ["quick", "preview", "recent", "deep"] },
     "@/lib/catalog/repository": { getCatalog: async () => catalogue },
     "@/lib/catalog/spotify-repertoire": { repertoireEditionSchema },
@@ -144,6 +158,20 @@ test("canonical requests reject stale editions, off-roster slugs and oversized/m
   ]) {
     const h = await handler();
     assert.equal((await h.POST(submit(payload))).status, 400);
+    assert.deepEqual(h.calls, []);
+  }
+});
+
+test("Spotify prerequisite failures have distinct codes and do not start a provider write", async () => {
+  for (const [fixture, status, code] of [
+    [{ connected: false }, 409, "spotify_connection_required"],
+    [{ tokenError: new SpotifyReconnectRequired() }, 409, "spotify_connection_required"],
+    [{ tokenError: new SpotifyUnavailable() }, 503, "spotify_unavailable"],
+  ]) {
+    const h = await handler(fixture);
+    const response = await h.POST(request("quick"));
+    assert.equal(response.status, status);
+    assert.equal((await response.json()).code, code);
     assert.deepEqual(h.calls, []);
   }
 });

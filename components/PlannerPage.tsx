@@ -3,7 +3,7 @@
 import { sendProductEvent } from "@/lib/product-events";
 import { favoriteArtistLabels, type FavoriteArtistIdentity } from "@/lib/favorite-artist";
 import Link from "./CatalogLink";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { playlistDepths, type PlaylistDepth } from "@/lib/playlist-depth";
 import { maxPlaylistArtists, maxPlaylistFestivals, playlistLineup } from "@/lib/playlist-selection";
 import type { DiscoveryLineups } from "@/lib/discovery-sort";
@@ -257,6 +257,50 @@ const depthCopy = {
   },
 };
 
+const spotifyCopy = {
+  en: {
+    checking: "Checking Spotify access…",
+    signin: "Sign in to Loud Weekend before connecting Spotify or creating a playlist.",
+    signInAction: "Sign in to Loud Weekend",
+    disconnected: "Connect Spotify before creating a playlist. Your selection is saved.",
+    unavailable:
+      "Spotify connection is currently unavailable. You can still export the artist list.",
+    failed: "Spotify could not be connected. Try connecting again or export the artist list.",
+    unknown: "Could not check Spotify access. Try again or export the artist list.",
+    retry: "Check Spotify access again",
+  },
+  de: {
+    checking: "Spotify-Zugang wird geprüft…",
+    signin:
+      "Melde dich bei Loud Weekend an, bevor du Spotify verbindest oder eine Playlist erstellst.",
+    signInAction: "Bei Loud Weekend anmelden",
+    disconnected:
+      "Verbinde Spotify, bevor du eine Playlist erstellst. Deine Auswahl bleibt erhalten.",
+    unavailable:
+      "Die Spotify-Verbindung ist derzeit nicht verfügbar. Du kannst die Künstlerliste weiterhin exportieren.",
+    failed:
+      "Spotify konnte nicht verbunden werden. Versuche es erneut oder exportiere die Künstlerliste.",
+    unknown:
+      "Der Spotify-Zugang konnte nicht geprüft werden. Versuche es erneut oder exportiere die Künstlerliste.",
+    retry: "Spotify-Zugang erneut prüfen",
+  },
+  ru: {
+    checking: "Проверяем доступ к Spotify…",
+    signin: "Войдите в Loud Weekend, чтобы подключить Spotify или создать плейлист.",
+    signInAction: "Войти в Loud Weekend",
+    disconnected: "Подключите Spotify перед созданием плейлиста. Ваш выбор сохранён.",
+    unavailable:
+      "Подключение Spotify сейчас недоступно. Список артистов по-прежнему можно скачать.",
+    failed: "Не удалось подключить Spotify. Попробуйте снова или скачайте список артистов.",
+    unknown:
+      "Не удалось проверить доступ к Spotify. Попробуйте снова или скачайте список артистов.",
+    retry: "Повторить проверку Spotify",
+  },
+};
+
+const recoveryDepthKey = "loud-weekend-playlist-return-depth";
+type SpotifyAccess = "checking" | "signin" | "disconnected" | "unavailable" | "unknown" | "ready";
+
 export function PlannerPage({
   festivals,
   years,
@@ -274,6 +318,75 @@ export function PlannerPage({
   const copy = playlistCopy[language];
   const depthText = depthCopy[language];
   const [depth, setDepth] = useState<PlaylistDepth>("quick");
+  const accessCopy = spotifyCopy[language];
+  const [access, setAccess] = useState<SpotifyAccess>("checking");
+  const [accessAttempt, setAccessAttempt] = useState(0);
+  const [connectFailed, setConnectFailed] = useState(false);
+  const connectHref = `/api/spotify/connect/?planner=${language}`;
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const outcome = url.searchParams.get("spotify");
+    setConnectFailed(outcome === "failed");
+    if (outcome) {
+      url.searchParams.delete("spotify");
+      window.history.replaceState(window.history.state, "", url);
+    }
+    try {
+      const saved = sessionStorage.getItem(recoveryDepthKey);
+      sessionStorage.removeItem(recoveryDepthKey);
+      const recovered = playlistDepths.find((value) => value === saved);
+      if (recovered) setDepth(recovered);
+    } catch {
+      // The current in-tab selection still works when browser storage is unavailable.
+    }
+  }, []);
+
+  useEffect(() => {
+    let active: AbortController | undefined;
+    async function readAccess() {
+      active?.abort();
+      const { signal } = (active = new AbortController());
+      setAccess("checking");
+      try {
+        const response = await fetch("/api/spotify/status/", { cache: "no-store", signal });
+        let next: SpotifyAccess = "unknown";
+        if (response.status === 401) next = "signin";
+        else {
+          const body = await response.json();
+          if (response.status === 503 && body.code === "spotify_unavailable") next = "unavailable";
+          else if (response.ok && typeof body.connected === "boolean")
+            next = body.connected ? "ready" : "disconnected";
+        }
+        if (!signal.aborted) setAccess(next);
+      } catch {
+        if (!signal.aborted) setAccess("unknown");
+      }
+    }
+    void readAccess();
+    const changed = () => void readAccess();
+    window.addEventListener("loud-weekend-authenticated", changed);
+    window.addEventListener("loud-weekend-signed-out", changed);
+    return () => {
+      active?.abort();
+      window.removeEventListener("loud-weekend-authenticated", changed);
+      window.removeEventListener("loud-weekend-signed-out", changed);
+    };
+  }, [accessAttempt]);
+
+  function rememberRecoveryDepth() {
+    try {
+      sessionStorage.setItem(recoveryDepthKey, depth);
+    } catch {
+      // Recovery links remain usable without session storage.
+    }
+  }
+
+  function openSignIn() {
+    rememberRecoveryDepth();
+    window.dispatchEvent(new Event("loud-weekend-open-sign-in"));
+  }
+
   const [syncBusy, setSyncBusy] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   const creatingPlaylist = useRef(false);
@@ -351,8 +464,17 @@ export function PlannerPage({
       ? `loud-weekend-${calendarYear}.ics`
       : "loud-weekend.ics";
   async function createPlaylist() {
-    if (creatingPlaylist.current || syncBusy || !artistSlugs.length || exceedsProviderLimit) return;
+    if (
+      access !== "ready" ||
+      creatingPlaylist.current ||
+      syncBusy ||
+      !artistSlugs.length ||
+      exceedsProviderLimit
+    ) {
+      return;
+    }
     creatingPlaylist.current = true;
+    setConnectFailed(false);
     sendProductEvent("PLAYLIST_START", language);
     setPlaylist({ status: "creating", message: t.creating });
     try {
@@ -372,6 +494,21 @@ export function PlannerPage({
         trackCount?: number;
         unresolved?: string[];
       };
+      if (
+        response.status === 401 ||
+        (response.status === 409 && result.code === "spotify_connection_required") ||
+        (response.status === 503 && result.code === "spotify_unavailable")
+      ) {
+        setAccess(
+          response.status === 401
+            ? "signin"
+            : response.status === 409
+              ? "disconnected"
+              : "unavailable",
+        );
+        setPlaylist({ status: "idle" });
+        return;
+      }
       if (result.code === "recent_unavailable") {
         setPlaylist({ status: "error", selectionKey, message: depthText.recentMissing });
         return;
@@ -428,7 +565,12 @@ export function PlannerPage({
       </div>
       {p.ready && (
         <>
-          <AccountSyncPanel disabled={resetOpen || creating} onBusyChange={setSyncBusy} />
+          <AccountSyncPanel
+            disabled={resetOpen || creating}
+            onBusyChange={setSyncBusy}
+            spotifyConnectHref={connectHref}
+            onSpotifyConnect={rememberRecoveryDepth}
+          />
           <TripBudget festivals={festivals} />
           <section className="plannerSection">
             <div className="sectionHeading">
@@ -594,24 +736,50 @@ export function PlannerPage({
                   <button
                     className="primaryButton"
                     type="button"
-                    disabled={selectionLocked || exceedsProviderLimit}
+                    disabled={selectionLocked || exceedsProviderLimit || access !== "ready"}
                     onClick={createPlaylist}
                   >
                     {playlist.status === "creating" ? t.creating : t.createPlaylist}
                   </button>
-                  <a className="outlineButton" href="/api/spotify/connect">
-                    {t.connectSpotify}
-                  </a>
+                  {access === "signin" && (
+                    <button type="button" className="outlineButton" onClick={openSignIn}>
+                      {accessCopy.signInAction}
+                    </button>
+                  )}
+                  {(access === "disconnected" || connectFailed) &&
+                    access !== "signin" &&
+                    access !== "unavailable" && (
+                      <a
+                        className="outlineButton"
+                        href={connectHref}
+                        onClick={rememberRecoveryDepth}
+                      >
+                        {t.connectSpotify}
+                      </a>
+                    )}
+                  {(access === "unknown" || access === "unavailable") && (
+                    <button
+                      type="button"
+                      className="outlineButton"
+                      onClick={() => setAccessAttempt((value) => value + 1)}
+                    >
+                      {accessCopy.retry}
+                    </button>
+                  )}
                 </div>
                 <p className={`playlistStatus ${visiblePlaylist?.status ?? "idle"}`} role="status">
                   {visiblePlaylist?.message ||
-                    (exceedsProviderLimit
-                      ? copy.limit
-                      : depth === "quick"
-                        ? t.playlistIntro
-                        : depth === "recent"
-                          ? depthText.recentHelp
-                          : depthText.help)}
+                    (access === "ready" && !connectFailed
+                      ? exceedsProviderLimit
+                        ? copy.limit
+                        : depth === "quick"
+                          ? t.playlistIntro
+                          : depth === "recent"
+                            ? depthText.recentHelp
+                            : depthText.help
+                      : connectFailed && (access === "ready" || access === "disconnected")
+                        ? accessCopy.failed
+                        : accessCopy[access === "ready" ? "unknown" : access])}
                   {visiblePlaylist?.url && (
                     <>
                       {" "}

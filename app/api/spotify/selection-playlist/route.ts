@@ -6,7 +6,12 @@ import {
 } from "@/lib/catalog/recent-setlists";
 import { db } from "@/lib/db";
 import { error, requireUser } from "@/lib/api";
-import { spotifyAccessToken, spotifyEndpoints } from "@/lib/spotify";
+import {
+  spotifyAccessToken,
+  spotifyEndpoints,
+  SpotifyReconnectRequired,
+  SpotifyUnavailable,
+} from "@/lib/spotify";
 import {
   createSelectionPlaylist,
   SelectionPlaylistRateLimit,
@@ -69,7 +74,12 @@ export async function POST(request: Request) {
   const parsed = payload.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return error("Select at least one valid festival lineup.", 400);
   const connection = await db.spotifyConnection.findUnique({ where: { userId: user.id } });
-  if (!connection) return error("Connect Spotify before creating a playlist.", 409);
+  const needsSpotify = () =>
+    Response.json(
+      { error: "Connect Spotify before creating a playlist.", code: "spotify_connection_required" },
+      { status: 409 },
+    );
+  if (!connection) return needsSpotify();
   try {
     const input = parsed.data;
     const slugs = input.artistSlugs ? [...new Set(input.artistSlugs)] : null;
@@ -122,6 +132,9 @@ export async function POST(request: Request) {
         },
         { status: 502 },
       );
+    if (cause instanceof SpotifyReconnectRequired) return needsSpotify();
+    if (cause instanceof SpotifyUnavailable)
+      return Response.json({ code: "spotify_unavailable" }, { status: 503 });
     console.error("selection_playlist_failed", {
       userId: user.id,
       message: cause instanceof Error ? cause.message : "unknown",

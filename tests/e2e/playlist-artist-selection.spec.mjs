@@ -91,6 +91,9 @@ for (const [
           }),
         );
     });
+    await page.route("**/api/spotify/status/", (route) =>
+      route.fulfill({ json: { connected: true } }),
+    );
     await page.route("**/api/spotify/selection-playlist", (route) =>
       route.fulfill({ status: 429, json: { error: "Synthetic quota" } }),
     );
