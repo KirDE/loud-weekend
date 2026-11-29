@@ -33,7 +33,12 @@ subscriber deliveries commit or roll back together. There is no new worker, time
 source scan, backfill, playlist request or provider call in this path.
 
 An edition/artist key permits one artist-watch event per edition, including after
-removal/re-addition. Replays never fan out to later subscribers. Existing festival
+removal/re-addition. Replays never fan out to later subscribers. Fan-out uses the latest activation time,
+not the original row creation time: disabling and re-enabling after publication
+cannot turn an older queued event into a retrospective alert. A database trigger
+maintains activation time on false-to-true transitions for both scopes; cadence-only
+edits preserve it. Artist dispatch also rejects watches re-enabled after the event.
+Existing rows conservatively start from their last update time on migration. Existing festival
 subscriptions retain their separate display-change events; choosing both scopes
 can intentionally yield a festival-change alert as well as an artist-watch alert.
 Each artist-watch event has at most one delivery per user/channel. Daily and weekly

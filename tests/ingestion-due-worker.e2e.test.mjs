@@ -585,6 +585,18 @@ test("publication survives notification failure and independent drain recovers o
       frequency: "IMMEDIATE",
     },
   });
+  const reenabledUser = await db.user.create({
+    data: { email: slug + "-reenabled@example.test", emailVerifiedAt: new Date() },
+  });
+  const disabledPreference = await db.notificationPreference.create({
+    data: {
+      userId: reenabledUser.id,
+      festivalId: slug + ":2027",
+      eventType: "FESTIVAL_DATE_MOVED",
+      channel: "EMAIL",
+      enabled: false,
+    },
+  });
   let lateUser;
   try {
     await db.festivalSource.update({
@@ -623,6 +635,11 @@ test("publication survives notification failure and independent drain recovers o
     assert.equal(outbox.length, 1);
     assert.equal(outbox[0].event.payload.change.field, "startDate", "first change payload wins");
     assert.equal(outbox[0].deliveredAt, null);
+    assert.ok(disabledPreference.createdAt < outbox[0].createdAt);
+    await db.notificationPreference.update({
+      where: { id: disabledPreference.id },
+      data: { enabled: true },
+    });
     lateUser = await db.user.create({
       data: { email: slug + "-late@example.test", emailVerifiedAt: new Date() },
     });
@@ -683,12 +700,18 @@ test("publication survives notification failure and independent drain recovers o
       0,
       "a delayed outbox drain must not notify someone who followed after publication",
     );
+    assert.equal(
+      await db.notificationDelivery.count({ where: { userId: reenabledUser.id } }),
+      0,
+      "a delayed outbox drain must not notify a preference re-enabled after publication",
+    );
     assert.ok(
       (await db.ingestionNotificationOutbox.findUniqueOrThrow({ where: { id: outbox[0].id } }))
         .deliveredAt,
     );
     assert.deepEqual(JSON.parse(run().stdout), { status: "NO_DUE_SOURCES", attempted: 0 });
   } finally {
+    await db.user.delete({ where: { id: reenabledUser.id } });
     if (lateUser) await db.user.delete({ where: { id: lateUser.id } });
     await db.notificationDelivery.deleteMany({ where: { userId: user.id } });
     await db.notificationPreference.deleteMany({ where: { userId: user.id } });

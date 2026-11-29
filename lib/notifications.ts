@@ -45,7 +45,7 @@ export async function recordChange(
           where: {
             artistId: event.artistId,
             enabled: true,
-            createdAt: { lte: subscriptionCutoff ?? event.createdAt },
+            activatedAt: { lte: subscriptionCutoff ?? event.createdAt },
           },
           include: { user: { select: { emailVerifiedAt: true } } },
         })
@@ -55,7 +55,7 @@ export async function recordChange(
           enabled: true,
           eventType: event.type,
           OR: [{ festivalId: event.festivalId }, { festivalId: null }],
-          createdAt: { lte: subscriptionCutoff ?? event.createdAt },
+          activatedAt: { lte: subscriptionCutoff ?? event.createdAt },
         },
         include: { user: { select: { emailVerifiedAt: true } } },
       });
@@ -174,7 +174,7 @@ export async function dispatchDue(frequency?: NotificationFrequency, limit = 100
           channel: delivery.channel,
           artistId: delivery.event.artistId,
           enabled: true,
-          createdAt: { lte: delivery.event.createdAt },
+          activatedAt: { lte: delivery.event.createdAt },
         },
       });
       if (!stillFollowing) {

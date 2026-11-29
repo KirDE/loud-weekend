@@ -1,0 +1,22 @@
+-- Preserve the latest known effective state for pre-existing subscriptions.
+ALTER TABLE "NotificationPreference" ADD COLUMN "activatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP;
+UPDATE "NotificationPreference" SET "activatedAt" = "updatedAt";
+ALTER TABLE "ArtistWatch" ADD COLUMN "activatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP;
+UPDATE "ArtistWatch" SET "activatedAt" = "updatedAt";
+
+-- Enforce activation transitions for every writer, including concurrent API upserts.
+-- Use the statement's actual clock, not a transaction-start timestamp from before publication.
+CREATE FUNCTION notification_activation_time() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.enabled AND NOT OLD.enabled THEN
+    NEW."activatedAt" = clock_timestamp();
+  ELSE
+    NEW."activatedAt" = OLD."activatedAt";
+  END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER notification_preference_activation BEFORE UPDATE ON "NotificationPreference"
+  FOR EACH ROW EXECUTE FUNCTION notification_activation_time();
+CREATE TRIGGER artist_watch_activation BEFORE UPDATE ON "ArtistWatch"
+  FOR EACH ROW EXECUTE FUNCTION notification_activation_time();

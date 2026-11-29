@@ -291,3 +291,54 @@ test("manual reviewed publication uses the same canonical added-ID boundary", as
     1,
   );
 });
+
+test("activation, not row age, gates delayed fan-out and queued artist dispatch", async () => {
+  const added = await db.artist.create({
+    data: artist(`${prefix}-activation`, `Activation Artist ${prefix}`),
+  });
+  const cutoff = new Date("2020-01-02T00:00:00Z");
+  const old = new Date("2020-01-01T00:00:00Z");
+  const watch = await db.artistWatch.create({
+    data: { ...prefs(added.id), enabled: false, createdAt: old, activatedAt: old },
+  });
+  const enabled = await db.artistWatch.update({
+    where: { id: watch.id },
+    data: { enabled: true },
+  });
+  assert.ok(enabled.activatedAt > cutoff);
+  const edited = await db.artistWatch.update({
+    where: { id: watch.id },
+    data: { frequency: "DAILY" },
+  });
+  assert.deepEqual(edited.activatedAt, enabled.activatedAt, "cadence does not reset activation");
+  const change = {
+    dedupeKey: `${prefix}-activation-old`,
+    festivalId: `${slug}:2027`,
+    artistId: added.id,
+    type: "ARTIST_ADDED" as const,
+    title: "Fixture",
+    message: "Fixture",
+    occurredAt: cutoff,
+  };
+  const delayed = await recordChange(change, db, cutoff);
+  assert.equal(await db.notificationDelivery.count({ where: { eventId: delayed.id } }), 0);
+  // Same active watch still receives future publications after a cadence edit.
+  const future = await recordChange({ ...change, dedupeKey: `${prefix}-activation-new` });
+  const delivery = await db.notificationDelivery.findFirstOrThrow({
+    where: { eventId: future.id },
+  });
+  await db.notificationEvent.update({ where: { id: future.id }, data: { createdAt: cutoff } });
+  await db.artistWatch.update({ where: { id: watch.id }, data: { enabled: false } });
+  await db.artistWatch.update({ where: { id: watch.id }, data: { enabled: true } });
+  await db.notificationDelivery.update({
+    where: { id: delivery.id },
+    data: { nextAttemptAt: old },
+  });
+  const beforeCalls = calls.length;
+  await dispatchDue("DAILY");
+  assert.equal(calls.length, beforeCalls, "re-enabling cannot resurrect a queued old alert");
+  assert.equal(
+    (await db.notificationDelivery.findUniqueOrThrow({ where: { id: delivery.id } })).status,
+    "SKIPPED",
+  );
+});
