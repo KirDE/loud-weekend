@@ -23,7 +23,6 @@ only when the visitor follows it. No road distance or journey time is guessed.
 Unpublished venues and paused editions do not get a directions link. Existing
 OpenStreetMap city search remains explicitly labelled as a city fallback.
 
-
 ## Amenity kinds and qualified observations (#464)
 
 Reviewed descriptions can separately represent electricity, showers, toilets,
@@ -41,7 +40,13 @@ explicit motorhome/24-hour sanitary statements before proposing separate
 motorhome electricity, showers, toilets and published opening/closing schedule.
 The electricity description retains the observed voltage/amperage in every
 locale; a changed recognized rating is carried through, not replaced by a fixed
-number. Unrecognized rating formats are withheld for review.
+number. The whole motorhome paragraph must match a recognized structure;
+additional sentences or paragraphs are withheld for review, not filtered through
+a keyword blocklist. Recognized pitch dimensions/prices and motorhome-only
+sold-out status are retained as localized caveats. Sanitary statements also use
+a whole-statement grammar; recognized distance and edition-specific extra-shower
+information is retained in caveats. Unrecognized rating formats
+are withheld for review.
 The Graspop adapter can propose accessible showers/toilets specifically in the
 Inter campsite, with its application/wristband conditions. Running water never
 establishes drinking-water availability. Electricity for motorhome pitches does
@@ -56,7 +61,6 @@ the reviewed schema. Missing/changed source text remains review-only or
 unavailable; synthetic fixtures never enter production. Support for a field kind
 is not proof that an organizer supplies it or that a production observation has
 been approved.
-
 
 After new-kind facts have been approved, do not roll back to a generated client
 that cannot decode those enum values. Retain the additive enum and reviewed

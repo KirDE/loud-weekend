@@ -200,14 +200,17 @@ export function parseCampingGuidance(html: string, slug: CampingSlug, year: numb
       .siblings("p")
       .map((_, el) => plain($(el).text()))
       .get();
-    // Unknown restrictions cannot be dropped from fixed translated copy.
-    const restrictions =
-      /\b(?:only|unless|except|unavailable|subject to|not (?:provided|available|included))\b/i;
-    const sanitary = paragraphs.filter((p) =>
-      p.startsWith("24/7 free access to clean, well-maintained sanitary facilities"),
+    const sanitary = singleMatch(
+      paragraphs,
+      new RegExp(
+        String.raw`^24/7 free access to clean, well-maintained sanitary facilities ` +
+          String.raw`\(showers and toilets with running water\)` +
+          String.raw`(?:, located no more than (?<distance>[1-9]\d{0,3}) meters away\. ` +
+          String.raw`From (?<since>20\d{2}) onwards, extra showers will be provided ` +
+          String.raw`to help shorten the morning queues)?\.$`,
+      ),
     );
-    if (motor.some((p) => restrictions.test(p)) || sanitary.some((p) => restrictions.test(p)))
-      return;
+    if (!sanitary || (sanitary.groups?.since && +sanitary.groups.since !== year)) return;
     const openingStatement = /\bthe (?:alcatraz )?campsite is open from\b/i;
     const openings = pass
       .flatMap((item) => item.split(/(?=\bthe (?:alcatraz )?campsite is open from\b)/i))
@@ -230,24 +233,79 @@ export function parseCampingGuidance(html: string, slug: CampingSlug, year: numb
           hour24 === +openingTime
         );
       });
+    // Match the entire known paragraph, not a hook-up sentence surrounded by
+    // arbitrary text. New payment, booking or operating conditions need review.
     const electricalHookup = singleMatch(
       motor,
       new RegExp(
-        String.raw`^At the Motorhome Campsite[^]*?\. 1 electric hook-up ` +
-          String.raw`\(([1-9]\d{1,3})\s*V\s*\/\s*([1-9]\d{0,2})\s*A\) is provided per ` +
-          String.raw`motorhome\/caravan\.[^]*?\(camping ticket compulsory for every camper\)$`,
+        String.raw`^At the Motorhome Campsite(?: each motorhome is allocated a pitch|` +
+          String.raw` near the festival grounds, motorhome ticket holders are allocated a pitch ` +
+          String.raw`measuring up to (?<width>[1-9]\d?) x (?<depth>[1-9]\d?) m ` +
+          String.raw`for their motorhome or caravan with awning)\. 1 electric hook-up ` +
+          String.raw`\((?<volts>[1-9]\d{1,3})\s*V\s*\/\s*(?<amps>[1-9]\d{0,2})\s*A\) ` +
+          String.raw`is provided per motorhome\/caravan\. ` +
+          String.raw`(?:Check the camping info section for the earliest arrival and latest departure times\. ` +
+          String.raw`Cost: €(?<pitchPrice>[1-9]\d{0,3}(?:[.,]\d{1,2})?)\/pitch ` +
+          String.raw`\+ €(?<camperPrice>[1-9]\d{0,3}(?:[.,]\d{1,2})?) per camper )?` +
+          String.raw`\(camping ticket compulsory for every camper\)$`,
         "i",
       ),
     );
+    // Additional paragraphs can also qualify electricity; do not ignore them.
+    if (!electricalHookup || motor.some((p) => p !== electricalHookup[0] && p !== "Sold out"))
+      return;
+    const { volts, amps, width, depth, pitchPrice, camperPrice } = electricalHookup.groups!;
+    if (Boolean(width) !== Boolean(pitchPrice)) return;
+    const amenityConditions: Record<"en" | "de" | "ru", string[]> = {
+      en: [],
+      de: [],
+      ru: [],
+    };
+    if (width && depth && pitchPrice && camperPrice) {
+      amenityConditions.en.push(
+        `Motorhome pitches measure up to ${width} × ${depth} m. ` +
+          `Published cost: €${pitchPrice} per pitch plus €${camperPrice} per camper.`,
+      );
+      amenityConditions.de.push(
+        `Wohnmobilstellplätze sind bis zu ${width} × ${depth} m groß. ` +
+          `Veröffentlichter Preis: €${pitchPrice} pro Stellplatz plus €${camperPrice} pro Person.`,
+      );
+      amenityConditions.ru.push(
+        `Размер места для автодома — до ${width} × ${depth} м. ` +
+          `Опубликованная стоимость: €${pitchPrice} за место плюс €${camperPrice} за человека.`,
+      );
+    }
+    if (sanitary.groups?.distance) {
+      const { distance, since } = sanitary.groups;
+      amenityConditions.en.push(
+        `The sanitary facilities are no more than ${distance} meters away. ` +
+          `The organizer says extra showers will be provided from ${since} to shorten morning queues.`,
+      );
+      amenityConditions.de.push(
+        `Die Sanitäranlagen sind höchstens ${distance} Meter entfernt. ` +
+          `Laut Veranstalter sollen zusätzliche Duschen ab ${since} die morgendlichen Warteschlangen verkürzen.`,
+      );
+      amenityConditions.ru.push(
+        `Санитарные помещения находятся не дальше ${distance} метров. ` +
+          `Организатор сообщает о дополнительных душевых с ${since} года для сокращения утренних очередей.`,
+      );
+    }
+    if (motor.includes("Sold out")) {
+      amenityConditions.en.push(
+        "Motorhome pitches are marked sold out; this is not a festival admission status.",
+      );
+      amenityConditions.de.push(
+        "Wohnmobilstellplätze sind als ausverkauft markiert; dies ist keine Aussage zum Festivaleintritt.",
+      );
+      amenityConditions.ru.push(
+        "Места для автодомов отмечены как распроданные; это не статус входных билетов на фестиваль.",
+      );
+    }
     if (
       !corroborated ||
       !singleMatch(
         pass,
         /^Remember to purchase your camping tickets \([^)]*compulsory for every camper\) in advance/,
-      ) ||
-      !singleMatch(
-        paragraphs,
-        /^24\/7 free access to clean, well-maintained sanitary facilities \(showers and toilets with running water\)/,
       ) ||
       !electricalHookup
     )
@@ -259,8 +317,20 @@ export function parseCampingGuidance(html: string, slug: CampingSlug, year: numb
       { field: "motorhomes", description: copy.motorhome },
       {
         field: "electricity",
-        description: copy.electricity(`${electricalHookup[1]}V/${electricalHookup[2]}A`),
+        description: copy.electricity(`${volts}V/${amps}A`),
       },
+      ...(amenityConditions.en.length
+        ? [
+            {
+              field: "caveats" as const,
+              description: {
+                en: amenityConditions.en.join(" "),
+                de: amenityConditions.de.join(" "),
+                ru: amenityConditions.ru.join(" "),
+              },
+            },
+          ]
+        : []),
       { field: "showers", description: copy.showersOnly },
       { field: "toilets", description: copy.toiletsOnly },
       {

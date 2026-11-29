@@ -21,7 +21,13 @@ const inputs = await Promise.all(
   Object.keys(campingSources).map(async (slug) => ({
     slug,
     ...campingSources[slug],
-    html: await readFile(new URL(`../fixtures/camping/${slug}.html`, import.meta.url), "utf8"),
+    html: await readFile(
+      new URL(
+        `../fixtures/camping/${slug === "alcatraz" ? "alcatraz-qualified" : slug}.html`,
+        import.meta.url,
+      ),
+      "utf8",
+    ),
   })),
 );
 

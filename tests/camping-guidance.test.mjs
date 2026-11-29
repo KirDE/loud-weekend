@@ -122,3 +122,92 @@ test("electricity facts retain the observed voltage/amperage in every locale", (
     undefined,
   );
 });
+
+test("unrecognized motorhome additions are not turned into unconditional electrical facts", () => {
+  const page = fixture("alcatraz");
+  for (const condition of [
+    "An additional power fee must be paid.",
+    "An advance electricity reservation is required.",
+    "Power is supplied during daytime hours.",
+  ]) {
+    for (const point of ["1 electric hook-up", "(camping ticket compulsory for every camper)"]) {
+      assert.equal(
+        parseCampingGuidance(page.replace(point, `${condition} ${point}`), "alcatraz", 2027),
+        undefined,
+      );
+    }
+  }
+  assert.equal(
+    parseCampingGuidance(
+      page.replaceAll("</div>", "<p>An additional power fee must be paid.</p></div>"),
+      "alcatraz",
+      2027,
+    ),
+    undefined,
+  );
+});
+
+test("recognized motorhome pricing, dimensions and sold-out scope are retained", () => {
+  const context =
+    "At the Motorhome Campsite near the festival grounds, motorhome ticket holders are allocated " +
+    "a pitch measuring up to 6 x 7 m for their motorhome or caravan with awning. 1 electric hook-up " +
+    "(220V/16A) is provided per motorhome/caravan. Check the camping info section for the earliest arrival " +
+    "and latest departure times. Cost: €109/pitch + €25,5 per camper (camping ticket compulsory for every camper)";
+  const page = fixture("alcatraz").replace(
+    /At the Motorhome Campsite[^]*?\(camping ticket compulsory for every camper\)/,
+    context + "</p><p>Sold out",
+  );
+  for (const price of ["109", "119"]) {
+    const facts = parseCampingGuidance(
+      page.replace("€109/pitch", `€${price}/pitch`),
+      "alcatraz",
+      2027,
+    );
+    const caveats = facts.find((f) => f.field === "caveats");
+    for (const lang of ["en", "de", "ru"]) {
+      assert.ok(caveats.description[lang].includes(`€${price}`));
+      assert.ok(caveats.description[lang].includes("€25,5"));
+      assert.ok(caveats.description[lang].includes("6 × 7"));
+    }
+    assert.match(caveats.description.en, /Motorhome pitches.*sold out.*not a festival admission/);
+  }
+  assert.equal(
+    parseCampingGuidance(
+      page.replace(
+        "per motorhome/caravan.",
+        "per motorhome/caravan. An additional power fee must be paid.",
+      ),
+      "alcatraz",
+      2027,
+    ),
+    undefined,
+  );
+});
+
+test("sanitary qualifiers are recognized as whole statements, not a restriction blocklist", () => {
+  const page = fixture("alcatraz");
+  const simple = "(showers and toilets with running water).";
+  assert.equal(
+    parseCampingGuidance(
+      page.replace(simple, simple + " An additional access fee must be paid."),
+      "alcatraz",
+      2027,
+    ),
+    undefined,
+  );
+  const detailed = page.replace(
+    simple,
+    "(showers and toilets with running water), located no more than " +
+      "400 meters away. From 2027 onwards, extra showers will be provided to help shorten the morning queues.",
+  );
+  const facts = parseCampingGuidance(detailed, "alcatraz", 2027);
+  const caveats = facts.find((f) => f.field === "caveats");
+  for (const lang of ["en", "de", "ru"]) {
+    assert.ok(caveats.description[lang].includes("400"));
+    assert.ok(caveats.description[lang].includes("2027"));
+  }
+  assert.equal(
+    parseCampingGuidance(detailed.replace("From 2027", "From 2026"), "alcatraz", 2027),
+    undefined,
+  );
+});
