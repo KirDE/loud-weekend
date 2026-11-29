@@ -3,7 +3,7 @@
 import { sendProductEvent } from "@/lib/product-events";
 import { favoriteArtistLabels, type FavoriteArtistIdentity } from "@/lib/favorite-artist";
 import Link from "./CatalogLink";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { playlistDepths, type PlaylistDepth } from "@/lib/playlist-depth";
 import { maxPlaylistArtists, maxPlaylistFestivals, playlistLineup } from "@/lib/playlist-selection";
 import type { DiscoveryLineups } from "@/lib/discovery-sort";
@@ -174,6 +174,8 @@ const plannerLabels: Record<Language, PlannerLabels> = {
 const playlistCopy = {
   en: {
     choose: "Choose artists",
+    hiatus: "Edition on hiatus",
+    noEdition: "No current edition",
     all: "Include all artists",
     favorites: "Include only favorites",
     limit:
@@ -181,6 +183,8 @@ const playlistCopy = {
   },
   de: {
     choose: "Künstler auswählen",
+    hiatus: "Ausgabe pausiert",
+    noEdition: "Keine aktuelle Ausgabe",
     all: "Alle Künstler auswählen",
     favorites: "Nur Lieblingskünstler auswählen",
     limit:
@@ -188,6 +192,8 @@ const playlistCopy = {
   },
   ru: {
     choose: "Выбрать артистов",
+    hiatus: "Выпуск на паузе",
+    noEdition: "Нет текущего выпуска",
     all: "Включить всех артистов",
     favorites: "Оставить только любимых",
     limit: "Лимит Spotify: 250 артистов и 50 фестивалей. Сократите выбор или экспортируйте список.",
@@ -270,10 +276,13 @@ export function PlannerPage({
   const [depth, setDepth] = useState<PlaylistDepth>("quick");
   const [syncBusy, setSyncBusy] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
+  const creatingPlaylist = useRef(false);
   const [playlist, setPlaylist] = useState<{
     status: "idle" | "creating" | "created" | "error";
     message?: string;
     url?: string;
+    selectionKey?: string;
+    unconfirmed?: boolean;
   }>({ status: "idle" });
   const planned = festivals.filter(
     (f) => p.favoriteFestivals.includes(f.slug) || p.editionAttendance(f.slug, f.editionYear),
@@ -312,6 +321,19 @@ export function PlannerPage({
   const exceedsProviderLimit =
     artists.length > maxPlaylistArtists || selected.length > maxPlaylistFestivals;
 
+  const artistSlugs = artists.map(({ slug }) => slug);
+  const selectionKey = JSON.stringify([
+    depth,
+    selected.map(({ festivalSlug, editionYear }) => `${festivalSlug}:${editionYear}`).sort(),
+    artistSlugs.slice().sort(),
+  ]);
+  const creating = playlist.status === "creating";
+  const selectionLocked = syncBusy || creating;
+  const visiblePlaylist =
+    creating || playlist.unconfirmed || playlist.selectionKey === selectionKey
+      ? playlist
+      : undefined;
+
   function selectArtists(favoritesOnly: boolean) {
     const next = new Set(excluded);
     for (const { slug } of candidates) {
@@ -329,6 +351,8 @@ export function PlannerPage({
       ? `loud-weekend-${calendarYear}.ics`
       : "loud-weekend.ics";
   async function createPlaylist() {
+    if (creatingPlaylist.current || syncBusy || !artistSlugs.length || exceedsProviderLimit) return;
+    creatingPlaylist.current = true;
     sendProductEvent("PLAYLIST_START", language);
     setPlaylist({ status: "creating", message: t.creating });
     try {
@@ -336,7 +360,7 @@ export function PlannerPage({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          artistSlugs: artists.map(({ slug }) => slug),
+          artistSlugs,
           editions: selected,
           ...(depth === "quick" ? {} : { depth }),
         }),
@@ -349,18 +373,24 @@ export function PlannerPage({
         unresolved?: string[];
       };
       if (result.code === "recent_unavailable") {
-        setPlaylist({ status: "error", message: depthText.recentMissing });
+        setPlaylist({ status: "error", selectionKey, message: depthText.recentMissing });
         return;
       }
-      if (response.status === 429 || result.code === "write_unconfirmed") {
+      if (result.code === "write_unconfirmed") {
         setPlaylist({
           status: "error",
+          selectionKey,
+          unconfirmed: true,
+          message: depthText.unconfirmed,
+        });
+        return;
+      }
+      if (response.status === 429) {
+        setPlaylist({
+          status: "error",
+          selectionKey,
           message:
-            result.code === "setlist_rate_limited"
-              ? depthText.providerQuota
-              : response.status === 429
-                ? depthText.quota
-                : depthText.unconfirmed,
+            result.code === "setlist_rate_limited" ? depthText.providerQuota : depthText.quota,
         });
         return;
       }
@@ -368,11 +398,14 @@ export function PlannerPage({
       sendProductEvent("PLAYLIST_SUCCESS", language);
       setPlaylist({
         status: "created",
+        selectionKey,
         url: result.playlistUrl,
         message: t.playlistCreated(result.trackCount || 0, result.unresolved?.length || 0),
       });
     } catch {
-      setPlaylist({ status: "error", message: t.playlistFailed });
+      setPlaylist({ status: "error", selectionKey, message: t.playlistFailed });
+    } finally {
+      creatingPlaylist.current = false;
     }
   }
   return (
@@ -395,7 +428,7 @@ export function PlannerPage({
       </div>
       {p.ready && (
         <>
-          <AccountSyncPanel disabled={resetOpen} onBusyChange={setSyncBusy} />
+          <AccountSyncPanel disabled={resetOpen || creating} onBusyChange={setSyncBusy} />
           <TripBudget festivals={festivals} />
           <section className="plannerSection">
             <div className="sectionHeading">
@@ -478,17 +511,27 @@ export function PlannerPage({
               <span>{t.artists(artists.length)}</span>
             </div>
             <div className="playlistFestivalGrid">
-              {festivals.map((f) => (
-                <label key={f.slug}>
-                  <input
-                    type="checkbox"
-                    disabled={syncBusy}
-                    checked={p.playlistFestivals.includes(f.slug)}
-                    onChange={() => p.togglePlaylistFestival(f.slug)}
-                  />
-                  <span>{f.name}</span>
-                </label>
-              ))}
+              {[...currentBySlug.values()].map((f) => {
+                const unavailable = editionOnHiatus(f)
+                  ? copy.hiatus
+                  : f.editionYear === undefined
+                    ? copy.noEdition
+                    : null;
+                return (
+                  <label key={f.slug}>
+                    <input
+                      type="checkbox"
+                      disabled={selectionLocked || !!unavailable}
+                      checked={!unavailable && p.playlistFestivals.includes(f.slug)}
+                      onChange={() => p.togglePlaylistFestival(f.slug)}
+                    />
+                    <span>
+                      {f.name}
+                      {unavailable && ` — ${unavailable}`}
+                    </span>
+                  </label>
+                );
+              })}
             </div>
             {!!candidates.length && (
               <details className="playlistArtistPicker">
@@ -497,7 +540,7 @@ export function PlannerPage({
                   <button
                     type="button"
                     className="outlineButton"
-                    disabled={syncBusy}
+                    disabled={selectionLocked}
                     onClick={() => selectArtists(false)}
                   >
                     {copy.all}
@@ -505,7 +548,7 @@ export function PlannerPage({
                   <button
                     type="button"
                     className="outlineButton"
-                    disabled={syncBusy}
+                    disabled={selectionLocked}
                     onClick={() => selectArtists(true)}
                   >
                     {copy.favorites}
@@ -516,7 +559,7 @@ export function PlannerPage({
                     <label key={slug}>
                       <input
                         type="checkbox"
-                        disabled={syncBusy}
+                        disabled={selectionLocked}
                         checked={!excluded.has(slug)}
                         onChange={() => p.togglePlaylistArtist(slug)}
                       />
@@ -526,17 +569,19 @@ export function PlannerPage({
                 </div>
               </details>
             )}
+            {!artists.length && visiblePlaylist?.message && (creating || playlist.unconfirmed) && (
+              <p className={`playlistStatus ${visiblePlaylist.status}`} role="status">
+                {visiblePlaylist.message}
+              </p>
+            )}
             {!!artists.length && (
               <div>
                 <label className="lineupSort">
                   {depthText.label}
                   <select
                     value={depth}
-                    disabled={playlist.status === "creating"}
-                    onChange={(event) => {
-                      setDepth(event.target.value as PlaylistDepth);
-                      setPlaylist({ status: "idle" });
-                    }}
+                    disabled={selectionLocked}
+                    onChange={(event) => setDepth(event.target.value as PlaylistDepth)}
                   >
                     {playlistDepths.map((value) => (
                       <option key={value} value={value}>
@@ -549,7 +594,7 @@ export function PlannerPage({
                   <button
                     className="primaryButton"
                     type="button"
-                    disabled={playlist.status === "creating" || exceedsProviderLimit}
+                    disabled={selectionLocked || exceedsProviderLimit}
                     onClick={createPlaylist}
                   >
                     {playlist.status === "creating" ? t.creating : t.createPlaylist}
@@ -558,19 +603,19 @@ export function PlannerPage({
                     {t.connectSpotify}
                   </a>
                 </div>
-                <p className={`playlistStatus ${playlist.status}`} role="status">
-                  {exceedsProviderLimit
-                    ? copy.limit
-                    : playlist.message ||
-                      (depth === "quick"
+                <p className={`playlistStatus ${visiblePlaylist?.status ?? "idle"}`} role="status">
+                  {visiblePlaylist?.message ||
+                    (exceedsProviderLimit
+                      ? copy.limit
+                      : depth === "quick"
                         ? t.playlistIntro
                         : depth === "recent"
                           ? depthText.recentHelp
                           : depthText.help)}
-                  {playlist.url && (
+                  {visiblePlaylist?.url && (
                     <>
                       {" "}
-                      <a href={playlist.url} target="_blank" rel="noreferrer">
+                      <a href={visiblePlaylist.url} target="_blank" rel="noreferrer">
                         {t.openPlaylist}
                       </a>
                     </>
