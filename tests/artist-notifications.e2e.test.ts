@@ -349,7 +349,8 @@ test("initial inserts use insertion time even inside a transaction older than pu
   });
   const cutoff = await db.$transaction(async (tx) => {
     // Establish transaction time before a separate connection stages publication.
-    await tx.$queryRaw`SELECT CURRENT_TIMESTAMP`;
+    const [transaction] = await tx.$queryRaw<Array<{ startedAt: Date }>>`
+      SELECT timezone('UTC', CURRENT_TIMESTAMP) AS "startedAt"`;
     const staged = await db.notificationEvent.create({
       data: {
         dedupeKey: `${prefix}-clock-cutoff`,
@@ -373,7 +374,7 @@ test("initial inserts use insertion time even inside a transaction older than pu
     const preference = await tx.notificationPreference.findUniqueOrThrow({
       where: { id: preferenceId },
     });
-    assert.ok(watch.createdAt <= staged.createdAt, "transaction predates publication");
+    assert.ok(transaction.startedAt <= staged.createdAt, "transaction predates publication");
     assert.ok(
       watch.activatedAt > staged.createdAt,
       "initial artist activation must follow publication",
@@ -399,4 +400,76 @@ test("initial inserts use insertion time even inside a transaction older than pu
     );
     assert.equal(await db.notificationDelivery.count({ where: { eventId: event.id, userId } }), 0);
   }
+});
+
+test("publication cutoffs use insertion time, not an older publication transaction clock", async () => {
+  const added = await db.artist.create({
+    data: artist(`${prefix}-publication-clock`, `Publication Clock Artist ${prefix}`),
+  });
+  const follower = await db.user.create({
+    data: { email: `${prefix}-publication-clock@example.test`, emailVerifiedAt: new Date() },
+  });
+  const publication = await db.catalogPublication.findFirstOrThrow({
+    where: { festivalSlug: slug },
+  });
+  const payload = {
+    dedupeKey: `${prefix}-outbox-clock`,
+    festivalId: `${slug}:2027`,
+    type: "ARTIST_ADDED" as const,
+    title: "Fixture",
+    message: "Fixture",
+    occurredAt: new Date(),
+  };
+  await db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT CURRENT_TIMESTAMP`;
+    const watch = await db.artistWatch.create({
+      data: { ...prefs(added.id), userId: follower.id },
+    });
+    const preference = await db.notificationPreference.create({
+      data: {
+        userId: follower.id,
+        festivalId: `${slug}:2027`,
+        eventType: "ARTIST_ADDED",
+        channel: "EMAIL",
+      },
+    });
+    const rawEventId = randomUUID();
+    await tx.$executeRaw`INSERT INTO "NotificationEvent"
+      (id, "dedupeKey", "festivalId", type, title, message, "occurredAt")
+      VALUES (${rawEventId}, ${prefix + "-raw-event-clock"}, ${payload.festivalId},
+        'ARTIST_ADDED', 'Fixture', 'Fixture', clock_timestamp())`;
+    const rawEvent = await tx.notificationEvent.findUniqueOrThrow({ where: { id: rawEventId } });
+    assert.ok(rawEvent.createdAt >= watch.activatedAt, "event inserted after active artist opt-in");
+    const event = await recordChange(
+      { ...payload, dedupeKey: `${prefix}-event-clock`, artistId: added.id },
+      tx,
+    );
+    assert.ok(event.createdAt >= watch.activatedAt, "event inserted after active artist opt-in");
+    assert.equal(
+      await tx.notificationDelivery.count({ where: { eventId: event.id, userId: follower.id } }),
+      1,
+    );
+    const outbox = await tx.ingestionNotificationOutbox.create({
+      data: {
+        publicationId: publication.id,
+        dedupeKey: payload.dedupeKey,
+        event: { ...payload, occurredAt: payload.occurredAt.toISOString() },
+      },
+    });
+    assert.ok(
+      outbox.createdAt >= preference.activatedAt,
+      "outbox inserted after active festival opt-in",
+    );
+  });
+  const { drainIngestionNotificationOutbox } =
+    await import("../lib/ingestion/notification-outbox.ts");
+  await drainIngestionNotificationOutbox(db);
+  const event = await db.notificationEvent.findUniqueOrThrow({
+    where: { dedupeKey: payload.dedupeKey },
+  });
+  assert.equal(
+    await db.notificationDelivery.count({ where: { eventId: event.id, userId: follower.id } }),
+    1,
+  );
+  await db.user.delete({ where: { id: follower.id } });
 });

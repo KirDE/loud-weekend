@@ -39,6 +39,8 @@ cannot turn an older queued event into a retrospective alert. A database trigger
 maintains activation time on false-to-true transitions for both scopes. Initial inserts
 use the database insertion clock, including inside older transactions; cadence-only
 edits preserve it. Artist dispatch also rejects watches re-enabled after the event.
+Event and outbox creation cutoffs use the same database insertion clock. All these
+naive timestamp columns explicitly use UTC, independent of the database session zone.
 Existing rows conservatively start from their last update time on migration. Existing festival
 subscriptions retain their separate display-change events; choosing both scopes
 can intentionally yield a festival-change alert as well as an artist-watch alert.

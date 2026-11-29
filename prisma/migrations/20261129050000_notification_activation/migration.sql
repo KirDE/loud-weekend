@@ -1,8 +1,10 @@
 -- Initial activation uses insertion time, never an older transaction-start time.
 -- Preserve the latest known effective state for pre-existing subscriptions.
-ALTER TABLE "NotificationPreference" ADD COLUMN "activatedAt" TIMESTAMP(3) NOT NULL DEFAULT clock_timestamp();
+ALTER TABLE "NotificationPreference" 
+  ADD COLUMN "activatedAt" TIMESTAMP(3) NOT NULL DEFAULT timezone('UTC', clock_timestamp());
 UPDATE "NotificationPreference" SET "activatedAt" = "updatedAt";
-ALTER TABLE "ArtistWatch" ADD COLUMN "activatedAt" TIMESTAMP(3) NOT NULL DEFAULT clock_timestamp();
+ALTER TABLE "ArtistWatch" 
+  ADD COLUMN "activatedAt" TIMESTAMP(3) NOT NULL DEFAULT timezone('UTC', clock_timestamp());
 UPDATE "ArtistWatch" SET "activatedAt" = "updatedAt";
 
 -- Enforce activation transitions for every writer, including concurrent API upserts.
@@ -10,7 +12,7 @@ UPDATE "ArtistWatch" SET "activatedAt" = "updatedAt";
 CREATE FUNCTION notification_activation_time() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF NEW.enabled AND NOT OLD.enabled THEN
-    NEW."activatedAt" = clock_timestamp();
+    NEW."activatedAt" = timezone('UTC', clock_timestamp());
   ELSE
     NEW."activatedAt" = OLD."activatedAt";
   END IF;
@@ -21,3 +23,9 @@ CREATE TRIGGER notification_preference_activation BEFORE UPDATE ON "Notification
   FOR EACH ROW EXECUTE FUNCTION notification_activation_time();
 CREATE TRIGGER artist_watch_activation BEFORE UPDATE ON "ArtistWatch"
   FOR EACH ROW EXECUTE FUNCTION notification_activation_time();
+
+-- Fan-out and delayed outbox cutoffs share the same insertion clock as opt-ins.
+ALTER TABLE "NotificationEvent" 
+  ALTER COLUMN "createdAt" SET DEFAULT timezone('UTC', clock_timestamp());
+ALTER TABLE "IngestionNotificationOutbox" 
+  ALTER COLUMN "createdAt" SET DEFAULT timezone('UTC', clock_timestamp());
