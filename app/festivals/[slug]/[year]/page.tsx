@@ -46,7 +46,9 @@ export default async function FestivalEditionPage({ params }: { params: Params }
   const publishable = item.recordState === "current" && !editionOnHiatus(item);
   const [history, arrivalFacts, campingFacts, overview, playlistRefreshFailures] =
     await Promise.all([
-      item.editionYear === undefined ? [] : readEditionHistory(db, item.slug, item.editionYear),
+      item.editionYear === undefined
+        ? []
+        : readEditionHistory(db, item.slug, item.editionYear, item.officialUrl),
       readArrivalFacts(db, item),
       publishable ? readCampingFacts(db, item) : [],
       publishable ? readFestivalOverview(db, item) : undefined,
