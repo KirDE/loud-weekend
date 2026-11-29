@@ -1,11 +1,15 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { readCustomOrigin, type CustomOrigin } from "@/lib/discovery-preferences";
 import { useLanguage } from "./LanguageProvider";
 
 const labels = {
   en: {
+    country: "Country (optional)",
+    allCountries: "All countries",
+    countriesError: "Country choices are unavailable. Global search still works.",
+    retryCountries: "Retry countries",
     title: "Find another origin",
     query: "City or postal code",
     search: "Find places",
@@ -16,6 +20,11 @@ const labels = {
     selected: "Selected origin:",
   },
   de: {
+    country: "Land (optional)",
+    allCountries: "Alle Länder",
+    countriesError:
+      "Die Länderauswahl ist nicht verfügbar. Die globale Suche funktioniert weiterhin.",
+    retryCountries: "Länder erneut laden",
     title: "Anderen Startort finden",
     query: "Ort oder Postleitzahl",
     search: "Orte suchen",
@@ -26,6 +35,10 @@ const labels = {
     selected: "Ausgewählter Startort:",
   },
   ru: {
+    country: "Страна (необязательно)",
+    allCountries: "Все страны",
+    countriesError: "Список стран недоступен. Поиск по всем странам продолжает работать.",
+    retryCountries: "Повторить загрузку стран",
     title: "Найти другой пункт отправления",
     query: "Город или почтовый индекс",
     search: "Найти места",
@@ -44,11 +57,50 @@ export function OriginSearch({ onPick }: { onPick: (place: CustomOrigin) => void
   const copy = labels[language];
   const inputRef = useRef<HTMLInputElement>(null);
   const pendingSearch = useRef<AbortController | null>(null);
+  const pendingCountries = useRef<AbortController | null>(null);
+  const [countryCode, setCountryCode] = useState("");
+  const [countries, setCountries] = useState<string[]>([]);
+  const [countriesStatus, setCountriesStatus] = useState<"idle" | "loading" | "ready" | "error">(
+    "idle",
+  );
+  useEffect(
+    () => () => {
+      pendingSearch.current?.abort();
+      pendingCountries.current?.abort();
+    },
+    [],
+  );
   const [selection, setSelection] = useState<CustomOrigin | null>(null);
   const [query, setQuery] = useState("");
   const [places, setPlaces] = useState<Place[]>([]);
   const [status, setStatus] = useState<"idle" | "searching" | "empty" | "error">("idle");
   const regions = new Intl.DisplayNames([locale], { type: "region" });
+
+  async function loadCountries() {
+    if (pendingCountries.current) return;
+    const controller = new AbortController();
+    pendingCountries.current = controller;
+    setCountriesStatus("loading");
+    try {
+      const response = await fetch("/api/locations/search/", { signal: controller.signal });
+      if (!response.ok) throw new Error();
+      const result = await response.json();
+      if (controller.signal.aborted) return;
+      if (
+        !Array.isArray(result.countries) ||
+        !result.countries.every(
+          (code: unknown) => typeof code === "string" && /^[A-Z]{2}$/.test(code),
+        )
+      )
+        throw new Error();
+      setCountries([...new Set<string>(result.countries)]);
+      setCountriesStatus("ready");
+    } catch {
+      if (!controller.signal.aborted) setCountriesStatus("error");
+    } finally {
+      if (pendingCountries.current === controller) pendingCountries.current = null;
+    }
+  }
 
   async function search() {
     if (pendingSearch.current) return;
@@ -62,7 +114,7 @@ export function OriginSearch({ onPick }: { onPick: (place: CustomOrigin) => void
         method: "POST",
         signal: controller.signal,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query, countryCode: null }),
+        body: JSON.stringify({ query, countryCode: countryCode || null }),
       });
       if (!response.ok) throw new Error();
       const result = await response.json();
@@ -85,7 +137,12 @@ export function OriginSearch({ onPick }: { onPick: (place: CustomOrigin) => void
   }
 
   return (
-    <details className="originSearch">
+    <details
+      className="originSearch"
+      onToggle={(event) => {
+        if (event.currentTarget.open && countriesStatus === "idle") void loadCountries();
+      }}
+    >
       <summary>{copy.title}</summary>
       <p>
         {copy.distance} <a href="https://www.geonames.org/">GeoNames</a>
@@ -115,6 +172,38 @@ export function OriginSearch({ onPick }: { onPick: (place: CustomOrigin) => void
             }}
           />
         </label>
+        <label>
+          {copy.country}{" "}
+          <select
+            value={countryCode}
+            disabled={countriesStatus !== "ready"}
+            onChange={(event) => {
+              pendingSearch.current?.abort();
+              pendingSearch.current = null;
+              setCountryCode(event.target.value);
+              setPlaces([]);
+              setStatus("idle");
+            }}
+          >
+            <option value="">{copy.allCountries}</option>
+            {countries
+              .map((code) => ({ code, name: regions.of(code) ?? code }))
+              .sort((a, b) => a.name.localeCompare(b.name, locale))
+              .map(({ code, name }) => (
+                <option key={code} value={code}>
+                  {name}
+                </option>
+              ))}
+          </select>
+        </label>
+        {countriesStatus === "error" && (
+          <div>
+            <p role="alert">{copy.countriesError}</p>
+            <button type="button" className="outlineButton" onClick={() => void loadCountries()}>
+              {copy.retryCountries}
+            </button>
+          </div>
+        )}
         <button type="submit" className="outlineButton" disabled={status === "searching"}>
           {copy.search}
         </button>

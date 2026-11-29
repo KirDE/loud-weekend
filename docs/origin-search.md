@@ -6,6 +6,15 @@ A search is sent to the site only when submitted; it is not added to a
 share URL. Selecting a result saves the public location centroid with
 discovery preferences. Calculated distances are straight-line.
 
+Many countries share postal codes. The optional country picker narrows a search
+without raising the bounded 15-result limit. Its choices come from the database's
+indexed country codes, localized by Intl, never from a hardcoded festival list.
+Opening the picker loads same-origin GET metadata (country codes only); submitted
+searches remain same-origin POST with the query and optional country code. Changing
+country cancels obsolete searches and clears their results. If country metadata fails,
+the global search remains usable and a retry control reloads the choices. Picking a
+point, not merely changing the filter, persists its centroid in discovery preferences.
+
 Use country-level place and postal extracts from
 [GeoNames](https://www.geonames.org/export/), licensed CC BY 4.0. Download and
 extract official files separately; do not commit the archives. Use only

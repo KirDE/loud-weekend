@@ -17,6 +17,19 @@ const input = z.strictObject({
 });
 const headers = { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow" };
 
+// Public index metadata only: no query, coordinates, account data or provider request.
+export async function GET() {
+  try {
+    const indexed = await db.geographicOrigin.groupBy({
+      by: ["countryCode"],
+      orderBy: { countryCode: "asc" },
+    });
+    return Response.json({ countries: indexed.map((row) => row.countryCode) }, { headers });
+  } catch {
+    return Response.json({ countries: [] }, { status: 503, headers });
+  }
+}
+
 export async function POST(request: Request) {
   if (!requestHasTrustedOrigin(request))
     return Response.json({ error: "Untrusted origin" }, { status: 403, headers });
