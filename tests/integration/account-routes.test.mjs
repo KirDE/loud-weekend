@@ -73,9 +73,19 @@ class Client {
 
 async function waitForApp() {
   for (let attempt = 0; attempt < 120; attempt += 1) {
+    if (app.exitCode !== null || app.signalCode !== null)
+      throw new Error("Next.js integration server exited before readiness");
     try {
-      const response = await fetch(appUrl);
-      if (response.status < 500) return;
+      const response = await fetch(`${appUrl}/api/auth/me/`, {
+        redirect: "manual",
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (
+        response.status === 401 &&
+        response.headers.get("content-type")?.includes("application/json") &&
+        (await response.json()).error === "Authentication required."
+      )
+        return;
     } catch {}
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
@@ -83,7 +93,15 @@ async function waitForApp() {
 }
 
 async function startApp(configured) {
-  app = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "-p", String(appPort)], {
+  const args = [
+    "node_modules/next/dist/bin/next",
+    "dev",
+    "--hostname",
+    "127.0.0.1",
+    "-p",
+    String(appPort),
+  ];
+  app = spawn(process.execPath, args, {
     cwd: process.cwd(),
     env: {
       ...process.env,
@@ -120,14 +138,15 @@ async function startApp(configured) {
   app.stderr.on("data", (chunk) => {
     output = `${output}${chunk}`.slice(-8000);
   });
-  app.on("exit", (code) => {
-    if (code && code !== 143) process.stderr.write(`Next.js exited ${code}:\n${output}\n`);
+  app.on("exit", (code, signal) => {
+    if ((code && code !== 143) || (signal && signal !== "SIGTERM"))
+      process.stderr.write(`Next.js exited ${signal ?? code}:\n${output}\n`);
   });
   await waitForApp();
 }
 
 async function stopApp() {
-  if (!app || app.exitCode !== null) return;
+  if (!app || app.exitCode !== null || app.signalCode !== null) return;
   app.kill("SIGTERM");
   await once(app, "exit");
 }
@@ -522,6 +541,10 @@ test("auth, sync, sharing, and Spotify OAuth work against PostgreSQL", async () 
     data: { userId: firstUser.id, documentId: budgetDoc.id, slug: "synthetic-budget-legacy-link" },
   });
   assert.equal((await new Client().json("/api/share/synthetic-budget-legacy-link")).status, 404);
+  // Compile the public page in a fresh server, without the account API module graph.
+  // The database and the test clients retain their state across the restart.
+  await stopApp();
+  await startApp(false);
   const privatePage = await new Client().request("/share/synthetic-budget-legacy-link/");
   assert.doesNotMatch(await privatePage.text(), /61000|25000|synthetic-fest:2027/);
 
