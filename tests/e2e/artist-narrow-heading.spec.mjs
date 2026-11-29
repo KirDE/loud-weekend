@@ -40,7 +40,7 @@ test.beforeAll(async () => {
       },
     });
     await db.lineupEntry.create({
-      data: { editionId: edition.id, artistId: artist.id, billing: "LINEUP", position: 90 },
+      data: { editionId: edition.id, artistId: artist.id, billing: "LINEUP", position: portrait ? 91 : 90 },
     });
   }
 });
