@@ -124,3 +124,36 @@ test("results share normalized search ranking and associate aliases only through
     assert.deepEqual(results("verified alais"), ["synthetic"]);
   }
 });
+
+test("a literal festival match suppresses near-name typo alternatives in both surfaces", () => {
+  const entries = [
+    {
+      ...festivals[0],
+      slug: "synthetic-fest",
+      name: "Synthetic Fest",
+      country: "Germany",
+      headliners: [],
+      lineup: [],
+    },
+    {
+      ...festivals[0],
+      slug: "synthetic-west",
+      name: "Synthetic West",
+      country: "France",
+      headliners: [],
+      lineup: [],
+    },
+  ];
+  const results = discoveryFestivalSearchIndex(entries, []);
+  const suggestions = discoverySuggestionIndex(entries, []);
+  for (const [query, expected] of [
+    ["Synthetic Fest", ["synthetic-fest"]],
+    ["Synthetic Wset", ["synthetic-west"]],
+  ]) {
+    assert.deepEqual([...matchingDiscoveryFestivalSlugs(query, results)], expected);
+    assert.deepEqual(
+      discoverySuggestions(query, suggestions, "en").festivals.map(({ id }) => id),
+      expected,
+    );
+  }
+});

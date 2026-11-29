@@ -44,6 +44,18 @@ function score(needle: string, haystack: string, allowTypo = true) {
   return Infinity;
 }
 
+function rankedMatches<T extends { terms: readonly string[] }>(
+  needle: string,
+  entries: readonly T[],
+) {
+  const hits = entries.flatMap((entry) => {
+    const rank = Math.min(...entry.terms.map((term) => score(needle, term, needle.length <= 80)));
+    return Number.isFinite(rank) ? [{ entry, rank }] : [];
+  });
+  // A typo match is a fallback, not a near-name result alongside literal matches.
+  return hits.some(({ rank }) => rank < 3) ? hits.filter(({ rank }) => rank < 3) : hits;
+}
+
 function artistTerms({ name, aliases }: SuggestionArtist) {
   return [name, ...aliases].map(normalized);
 }
@@ -77,17 +89,9 @@ export function matchingDiscoveryFestivalSlugs(
   index: ReturnType<typeof discoveryFestivalSearchIndex>,
 ) {
   const needle = normalized(query);
-  const blank = !query.trim();
-  const allowTypo = needle.length <= 80;
-  const matching = new Set<string>();
-  for (const { slug, terms } of index) {
-    if (
-      blank ||
-      (needle.length > 0 && terms.some((term) => score(needle, term, allowTypo) < Infinity))
-    )
-      matching.add(slug);
-  }
-  return matching;
+  if (!query.trim()) return new Set(index.map(({ slug }) => slug));
+  if (!needle) return new Set<string>();
+  return new Set(rankedMatches(needle, index).map(({ entry }) => entry.slug));
 }
 
 export function discoverySuggestionIndex(
@@ -136,12 +140,8 @@ export function discoverySuggestions(
   const collator = new Intl.Collator(locale, { sensitivity: "base" });
   const top = (entries: readonly { suggestion: SearchSuggestion; terms: readonly string[] }[]) => {
     if (needle.length < 2 || needle.length > 80) return [];
-    return entries
-      .map(({ suggestion, terms }) => ({
-        suggestion,
-        rank: Math.min(...terms.map((term) => score(needle, term))),
-      }))
-      .filter(({ rank }) => Number.isFinite(rank))
+    return rankedMatches(needle, entries)
+      .map(({ entry, rank }) => ({ suggestion: entry.suggestion, rank }))
       .sort(
         (a, b) =>
           a.rank - b.rank ||
