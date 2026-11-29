@@ -321,6 +321,59 @@ test("validated edition camping facts are accessible in every locale", async ({ 
 
     expect(await freshness()).toBe(updatedPublication);
     expect(await readSitemapPublications(db, new Date())).toEqual(sitemapAfter);
+
+    // A complete later observation must replace stale qualifiers, not leave an
+    // omitted caveats row behind. Restore only this fixture's year first.
+    await db.festivalEdition.updateMany({
+      where: { festivalId: inserted[0], year: year + 1 },
+      data: { year },
+    });
+    const beforeReplacement = await db.editionCampingFact.findMany({
+      where: { edition: { festivalId: inserted[0] } },
+      orderBy: { field: "asc" },
+    });
+    expect(beforeReplacement.find((f) => f.field === "caveats").descriptionEn).toContain(
+      "sold out",
+    );
+    const simpleHtml = await readFile(
+      new URL("../fixtures/camping/alcatraz.html", import.meta.url),
+      "utf8",
+    );
+    const replacementIssue = await stage(db, inserted[0], inputs[0], simpleHtml);
+    const replacementRequest = approve(
+      await claimAgentIssue(db, replacementIssue.sourceId, replacementIssue.issueId),
+    );
+    const replacementResult = await resolveAgentIssue(db, replacementRequest);
+    expect(replacementResult.campingPublished).toBe(true);
+    expect(replacementResult.providerJobs).toBe(0);
+    expect(await resolveAgentIssue(db, replacementRequest)).toEqual(replacementResult);
+    const afterReplacement = await db.editionCampingFact.findMany({
+      where: { edition: { festivalId: inserted[0] } },
+      orderBy: { field: "asc" },
+    });
+    expect(afterReplacement.filter((f) => f.field !== "caveats")).toEqual(
+      beforeReplacement.filter((f) => f.field !== "caveats"),
+    );
+    const currentCaveat = afterReplacement.find((f) => f.field === "caveats");
+    expect(currentCaveat.sourceUrl).toBe(first.sourceUrl);
+    for (const [lang, label, column] of [
+      ["en", "Additional conditions", "descriptionEn"],
+      ["de", "Weitere Bedingungen", "descriptionDe"],
+      ["ru", "Дополнительные условия", "descriptionRu"],
+    ]) {
+      expect(currentCaveat[column]).not.toMatch(/sold out|109|400|available|no restrictions/i);
+      const page = await browser.newPage({ viewport: { width: 320, height: 760 } });
+      try {
+        await page.goto(`/${lang}/festivals/${first.festivalSlug}/`);
+        const row = page.getByText(label, { exact: true }).locator("..").locator("..");
+        await expect(row.locator("dd")).toHaveText(currentCaveat[column]);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+          320,
+        );
+      } finally {
+        await page.close();
+      }
+    }
   } finally {
     if (inserted.length) {
       await db.festivalSource.deleteMany({ where: { festivalId: { in: inserted } } });

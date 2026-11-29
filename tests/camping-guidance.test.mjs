@@ -228,3 +228,18 @@ test("separate sanitary restrictions cannot contradict published round-the-clock
     );
   }
 });
+
+test("a complete simple observation replaces previously qualified caveats without claiming availability", () => {
+  const qualified = parseCampingGuidance(fixture("alcatraz-qualified"), "alcatraz", 2027);
+  assert.match(qualified.find((f) => f.field === "caveats").description.en, /sold out/);
+  const simple = parseCampingGuidance(fixture("alcatraz"), "alcatraz", 2027);
+  const caveat = simple.find((f) => f.field === "caveats");
+  assert.ok(caveat, "A complete observation must replace this adapter's previous caveats");
+  for (const lang of ["en", "de", "ru"]) {
+    assert.ok(caveat.description[lang].length > 0);
+    assert.ok(!caveat.description[lang].includes("109"));
+    assert.ok(!caveat.description[lang].includes("400"));
+  }
+  assert.match(caveat.description.en, /separate campsite ticket/);
+  assert.doesNotMatch(caveat.description.en, /sold out|available|no restrictions/i);
+});

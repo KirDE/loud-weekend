@@ -268,9 +268,9 @@ export function parseCampingGuidance(html: string, slug: CampingSlug, year: numb
     const { volts, amps, width, depth, pitchPrice, camperPrice } = electricalHookup.groups!;
     if (Boolean(width) !== Boolean(pitchPrice)) return;
     const amenityConditions: Record<"en" | "de" | "ru", string[]> = {
-      en: [],
-      de: [],
-      ru: [],
+      en: [copy.separate.en],
+      de: [copy.separate.de],
+      ru: [copy.separate.ru],
     };
     if (width && depth && pitchPrice && camperPrice) {
       amenityConditions.en.push(
@@ -330,18 +330,17 @@ export function parseCampingGuidance(html: string, slug: CampingSlug, year: numb
         field: "electricity",
         description: copy.electricity(`${volts}V/${amps}A`),
       },
-      ...(amenityConditions.en.length
-        ? [
-            {
-              field: "caveats" as const,
-              description: {
-                en: amenityConditions.en.join(" "),
-                de: amenityConditions.de.join(" "),
-                ru: amenityConditions.ru.join(" "),
-              },
-            },
-          ]
-        : []),
+      // Every complete observation replaces the source's caveat field. Even
+      // the simple wording establishes the separate camper-ticket requirement;
+      // missing price/sold-out/distance text is not a claim of availability.
+      {
+        field: "caveats",
+        description: {
+          en: amenityConditions.en.join(" "),
+          de: amenityConditions.de.join(" "),
+          ru: amenityConditions.ru.join(" "),
+        },
+      },
       { field: "showers", description: copy.showersOnly },
       { field: "toilets", description: copy.toiletsOnly },
       {

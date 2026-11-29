@@ -33,7 +33,12 @@ publication/audit and no-op replay as existing camping fields. Descriptions are
 localized in EN/DE/RU and retain their location and conditions; a field is not an
 inferred yes/no flag. Unmentioned fields have no new row and stay unknown. The
 reader does not invent missing facts; comparisons use the same validated rows.
-A partial update does not erase other previously reviewed fields.
+A partial update does not erase other previously reviewed fields. A complete
+Alcatraz observation always replaces its caveats with the currently evidenced
+conditions, including the required separate camper ticket. If prices, distances
+or motorhome sold-out wording disappear from a recognized complete observation,
+they disappear from the reviewed caveats too. Their absence does not establish
+availability or an absence of restrictions; unrelated fields remain untouched.
 
 The current Alcatraz adapter corroborates its edition-specific schedule and
 explicit motorhome/24-hour sanitary statements before proposing separate
