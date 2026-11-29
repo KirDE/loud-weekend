@@ -12,6 +12,8 @@
   --orange: #ff5c35;
   --accent-text-on-light: #ad3519;
   --accent-text: var(--accent-text-on-light);
+  --status-success-text: #21623a;
+  --status-error-text: #992c32;
   --line: #ccc8bc;
   --soft: #e7e3d8;
 }
@@ -26,6 +28,8 @@
   --line: #53574b;
   --muted: #babbb1;
   --accent-text: #ff947a;
+  --status-success-text: #8ee6ae;
+  --status-error-text: #ff9e9e;
 }
 
 .artistWatchForm {
@@ -419,11 +423,11 @@
 }
 
 .playlistStatus.created {
-  color: #8ee6ae;
+  color: var(--status-success-text);
 }
 
 .playlistStatus.error {
-  color: #ff9e9e;
+  color: var(--status-error-text);
 }
 
 .plannerSection details {
@@ -1352,6 +1356,8 @@ main {
 
 .festivalCard:is(:hover, :focus-within) {
   --accent-text: var(--accent-text-on-light);
+  --status-success-text: #21623a;
+  --status-error-text: #992c32;
 
   background: var(--acid);
   transform: translateY(-4px);

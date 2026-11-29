@@ -64,3 +64,60 @@ for (const language of ["en", "de", "ru"]) {
     }
   });
 }
+
+const playlistCopy = {
+  en: "Create private Spotify playlist",
+  de: "Private Spotify-Playlist erstellen",
+  ru: "Создать приватный плейлист Spotify",
+};
+
+for (const [language, create] of Object.entries(playlistCopy)) {
+  for (const theme of ["light", "dark"]) {
+    test(`${language} playlist feedback contrast in ${theme}`, async ({ page }, testInfo) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.addInitScript(() => {
+        localStorage.setItem(
+          "festival-radar-planner-v1",
+          JSON.stringify({ playlistFestivals: ["synthetic-fest"] }),
+        );
+      });
+      await page.goto(`/${language}/planner/`);
+      if (theme === "dark") await page.locator(".themeToggle").click();
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      const button = page.getByRole("button", { name: create });
+      const status = page.locator(".playlistStatus");
+      await expect(status).toHaveAttribute("role", "status");
+      const endpoint = /\/api\/spotify\/selection-playlist\/?$/;
+      const signedOut = page.waitForResponse(
+        (response) =>
+          endpoint.test(new URL(response.url()).pathname) &&
+          response.request().method() === "POST" &&
+          ![307, 308].includes(response.status()),
+      );
+      await button.click();
+      expect((await signedOut).status()).toBe(401);
+      await expect(status).toHaveClass(/\berror\b/);
+      await status.screenshot({ path: testInfo.outputPath("signed-out.png") });
+      expect.soft(await textContrast(status), "signed-out feedback").toBeGreaterThanOrEqual(4.5);
+
+      await page.route(endpoint, (route) =>
+        route.fulfill({ status: 502, json: { error: "Fixture provider failure" } }),
+      );
+      await button.click();
+      await expect(status).toHaveClass(/\berror\b/);
+      expect.soft(await textContrast(status), "provider failure").toBeGreaterThanOrEqual(4.5);
+      await page.unroute(endpoint);
+      const playlistUrl = "https://open.spotify.com/playlist/synthetic";
+      await page.route(endpoint, (route) =>
+        route.fulfill({ status: 200, json: { playlistUrl, trackCount: 2, unresolved: [] } }),
+      );
+      await button.click();
+      await expect(status).toHaveClass(/\bcreated\b/);
+      const link = status.getByRole("link");
+      await expect(link).toHaveAttribute("href", playlistUrl);
+      await status.screenshot({ path: testInfo.outputPath("created.png") });
+      expect.soft(await textContrast(status), "success feedback").toBeGreaterThanOrEqual(4.5);
+      expect.soft(await textContrast(link), "success link").toBeGreaterThanOrEqual(4.5);
+    });
+  }
+}
