@@ -16,9 +16,16 @@ node scripts/import-origin-gazetteer.mjs --country=DE --places=DE.txt --postal=D
 ```
 
 On an approved catalogue deployment, apply the additive migration first,
-then append `--apply` with the intended DATABASE_URL. A country refresh
+then append `--apply` with the intended DATABASE_URL. A complete country refresh
 replaces its previous generation atomically; malformed or empty input
-rolls back. Repeat for supported countries and verify at least a city,
+rolls back. If an official postal extract is unavailable, explicitly use
+`--cities-only` instead of `--postal=...` to validate/import only populated places.
+These modes are mutually exclusive: a missing/broken postal file never silently
+falls back to city-only mode. A city-only refresh replaces only that country's
+city rows and preserves any previously loaded postal centroids. Its receipt reports
+`citiesOnly: true` and `postal: 0` imported, not invented or complete postal coverage.
+Document the actual upstream coverage limitation with the operational source hashes;
+no geocode match remains a normal outcome when no verified postal centroid exists. Repeat for supported countries and verify at least a city,
 a small town, a postal code, a non-match, and local request privacy for
 each deployment. Some postal codes are unavailable or approximate in
 the public GeoNames data. The five existing origins work without an import.
