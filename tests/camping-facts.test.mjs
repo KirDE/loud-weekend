@@ -56,3 +56,39 @@ test("unknown city cannot match a reviewed camping location", async () => {
     [],
   );
 });
+
+test("reviewed amenities remain separate nullable facts instead of inferred yes/no", () => {
+  const record = {
+    editionId: "edition",
+    festivalSlug: "fixture",
+    editionYear: 2027,
+    city: "Fixture City",
+    countryCode: "DE",
+    organizerHost: "organizer.example",
+    sourceUrl: "https://organizer.example/camping",
+    checkedOn: "2026-11-29",
+  };
+  for (const field of [
+    "electricity",
+    "showers",
+    "toilets",
+    "lockers",
+    "water",
+    "cashless",
+    "reentry",
+    "ageRules",
+    "schedule",
+    "caveats",
+  ]) {
+    const description = {
+      en: "Confirmed with stated restrictions.",
+      de: "Bestätigt mit Einschränkungen.",
+      ru: "Подтверждено с указанными ограничениями.",
+    };
+    const parsed = campingObservation.parse({ ...record, facts: [{ field, description }] });
+    assert.deepEqual(parsed.facts, [{ field, description }]);
+    assert.throws(() =>
+      campingObservation.parse({ ...record, facts: [{ field, available: true }] }),
+    );
+  }
+});

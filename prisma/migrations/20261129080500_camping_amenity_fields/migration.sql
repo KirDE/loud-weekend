@@ -1,0 +1,10 @@
+ALTER TYPE "EditionCampingField" ADD VALUE IF NOT EXISTS 'electricity';
+ALTER TYPE "EditionCampingField" ADD VALUE IF NOT EXISTS 'showers';
+ALTER TYPE "EditionCampingField" ADD VALUE IF NOT EXISTS 'toilets';
+ALTER TYPE "EditionCampingField" ADD VALUE IF NOT EXISTS 'lockers';
+ALTER TYPE "EditionCampingField" ADD VALUE IF NOT EXISTS 'water';
+ALTER TYPE "EditionCampingField" ADD VALUE IF NOT EXISTS 'cashless';
+ALTER TYPE "EditionCampingField" ADD VALUE IF NOT EXISTS 'reentry';
+ALTER TYPE "EditionCampingField" ADD VALUE IF NOT EXISTS 'ageRules';
+ALTER TYPE "EditionCampingField" ADD VALUE IF NOT EXISTS 'schedule';
+ALTER TYPE "EditionCampingField" ADD VALUE IF NOT EXISTS 'caveats';

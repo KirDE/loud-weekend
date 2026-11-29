@@ -22,3 +22,55 @@ planner hydration, is not prefetched or embedded, and shares the coordinates
 only when the visitor follows it. No road distance or journey time is guessed.
 Unpublished venues and paused editions do not get a directions link. Existing
 OpenStreetMap city search remains explicitly labelled as a city fallback.
+
+## Amenity kinds and qualified observations (#464)
+
+Reviewed descriptions can separately represent electricity, showers, toilets,
+lockers, drinking water, cashless payment, re-entry, age/supervision rules,
+campsite schedules and additional caveats. They use the same exact-edition
+source/check date, persisted candidate fingerprint, protected approval, atomic
+publication/audit and no-op replay as existing camping fields. Descriptions are
+localized in EN/DE/RU and retain their location and conditions; a field is not an
+inferred yes/no flag. Unmentioned fields have no new row and stay unknown. The
+reader does not invent missing facts; comparisons use the same validated rows.
+A partial update does not erase other previously reviewed fields. A complete
+Alcatraz observation always replaces its caveats with the currently evidenced
+conditions, including the required separate camper ticket. If prices, distances
+or motorhome sold-out wording disappear from a recognized complete observation,
+they disappear from the reviewed caveats too. Their absence does not establish
+availability or an absence of restrictions; unrelated fields remain untouched.
+
+The current Alcatraz adapter corroborates its edition-specific schedule and
+explicit motorhome/24-hour sanitary statements before proposing separate
+motorhome electricity, showers, toilets and published opening/closing schedule.
+The electricity description retains the observed voltage/amperage in every
+locale; a changed recognized rating is carried through, not replaced by a fixed
+number. The whole motorhome paragraph must match a recognized structure;
+additional sentences or paragraphs are withheld for review, not filtered through
+a keyword blocklist. Recognized pitch dimensions/prices and motorhome-only
+sold-out status are retained as localized caveats. Sanitary statements also use
+a whole-statement grammar and require the entire visible sanitary card body to
+contain only that statement. Separate restriction paragraphs or text nodes are
+withheld; hidden content is not treated as visible organizer evidence. Recognized
+distance and edition-specific extra-shower
+information is retained in caveats. Unrecognized rating formats
+are withheld for review.
+The Graspop adapter can propose accessible showers/toilets specifically in the
+Inter campsite, with its application/wristband conditions. Running water never
+establishes drinking-water availability. Electricity for motorhome pitches does
+not establish power for ordinary tents, and medical-only power is not a general
+campsite amenity. Lockers, cashless, re-entry and age rules are not manufactured
+when these particular sources do not supply recognized evidence.
+
+The additive migration only extends EditionCampingField; no existing fact is
+rewritten and no source is enabled. Do not approve new-field observations until
+the deployed application, provider worker and generated Prisma client all use
+the reviewed schema. Missing/changed source text remains review-only or
+unavailable; synthetic fixtures never enter production. Support for a field kind
+is not proof that an organizer supplies it or that a production observation has
+been approved.
+
+After new-kind facts have been approved, do not roll back to a generated client
+that cannot decode those enum values. Retain the additive enum and reviewed
+rows; disable new extraction/rendering with a reviewed roll-forward if needed.
+This PR provides no destructive enum rollback or automatic fact deletion.
