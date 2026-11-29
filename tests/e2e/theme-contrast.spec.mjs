@@ -46,9 +46,10 @@ for (const language of ["en", "de", "ru"]) {
       const card = page.locator(".festivalCard").filter({
         has: page.getByRole("heading", { name: "Synthetic Fest", exact: true }),
       });
-      const chip = card.locator(".artists span").filter({ hasText: "Sample Artist" });
+      const chip = card.locator(".artists span").first();
       const link = card.locator(":scope > a");
       await expect(chip).toBeVisible();
+      await expect(chip).toHaveText("Sample Artist");
       await card.scrollIntoViewIfNeeded();
       const inspectChip = async (state) => {
         const colors = await chip.evaluate((element) => {
