@@ -391,14 +391,15 @@ test("initial inserts use insertion time even inside a transaction older than pu
       where: { id: preferenceId },
     });
     assert.ok(transaction.startedAt <= staged.createdAt, "transaction predates publication");
-    assert.ok(
-      watch.activatedAt > staged.createdAt,
-      "initial artist activation must follow publication",
-    );
-    assert.ok(
-      preference.activatedAt > staged.createdAt,
-      "initial festival activation must follow publication",
-    );
+    // Keep the oracle at database precision: JS Date truncates distinct microseconds to equality.
+    const [ordering] = await tx.$queryRaw<Array<{ artistAfter: boolean; festivalAfter: boolean }>>`
+      SELECT w."activatedAt" > e."createdAt" AS "artistAfter",
+        p."activatedAt" > e."createdAt" AS "festivalAfter"
+      FROM "ArtistWatch" w, "NotificationPreference" p, "NotificationEvent" e
+      WHERE w.id = ${watch.id} AND p.id = ${preference.id} AND e.id = ${staged.id}
+    `;
+    assert.ok(ordering.artistAfter, "initial artist activation must follow publication");
+    assert.ok(ordering.festivalAfter, "initial festival activation must follow publication");
     return staged.createdAt;
   });
   const change = {
