@@ -1,3 +1,4 @@
+import { verifiedSetlistMbid } from "./recent-setlists.ts";
 import type { PrismaClient } from "@prisma/client";
 import { verifiedSpotifyArtistId } from "../artist-spotify-identity.ts";
 import {
@@ -56,6 +57,8 @@ export async function selectionArtists(
     requestedName,
     name: artist?.name ?? requestedName,
     slug: artist?.slug ?? null,
+    catalogueId: artist?.id ?? null,
+    setlistMbid: artist ? verifiedSetlistMbid(artist) : null,
     acceptedPrimaryNames: artist
       ? matchSelectionArtists(rows, [artist.name, ...artist.aliases])
           .filter((m) => m.artist?.id === artist.id)

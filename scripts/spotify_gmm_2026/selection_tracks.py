@@ -14,7 +14,7 @@ from track_policy import (
 from spotify_repertoire import validate_profile, eligible_track
 
 ID = re.compile(r"^[A-Za-z0-9]{22}$")
-TRACKS_PER_ARTIST = {"quick": 1, "preview": 4, "deep": 8}
+TRACKS_PER_ARTIST = {"quick": 1, "preview": 4, "recent": 8, "deep": 8}
 
 
 def select_selection_tracks(value):
@@ -56,6 +56,18 @@ def select_selection_tracks(value):
         ):
             ranked_artists.append((requested, []))
             continue
+        recent_counts = {}
+        if depth == "recent":
+            shows = row.get("recentShows", [])
+            if not isinstance(shows, list) or len(shows) > 8:
+                raise ValueError("Invalid recent evidence")
+            for songs in shows:
+                if (not isinstance(songs, list) or len(songs) > 100 or
+                    any(not isinstance(s, str) or not s.strip() or len(s) > 200 for s in songs)):
+                    raise ValueError("Invalid recent songs")
+                for key in {canonical_track_key(s) for s in songs}:
+                    if key:
+                        recent_counts[key] = recent_counts.get(key, 0) + 1
         eligible = []
         for track in tracks:
             if (
@@ -101,11 +113,14 @@ def select_selection_tracks(value):
                 name, track, name, verified_primary_artist_id=identity, track_policy=policy or None
             ):
                 continue
+            if depth == "recent" and canonical_track_key(track["name"]) not in recent_counts:
+                continue
             eligible.append(track)
         # Same ordinary fallback priorities as the festival planner, after the
         # exact canonical-ID / reviewed-repertoire eligibility gate.
         eligible.sort(
             key=lambda t: (
+                -recent_counts.get(canonical_track_key(t["name"]), 0),
                 is_feat_track(t),
                 track_version_penalty(t),
                 -t.get("popularity", 0),

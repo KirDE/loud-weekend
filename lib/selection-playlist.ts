@@ -1,4 +1,9 @@
 import path from "node:path";
+import {
+  recentSongShows,
+  NoRecentSetlistTracks,
+  type RecentSetlistEvidence,
+} from "./catalog/recent-setlists.ts";
 import type { PlaylistDepth } from "./playlist-depth.ts";
 import { executePlaylistJson } from "./catalog/python-playlist-rpc.ts";
 import {
@@ -13,6 +18,9 @@ export type SelectionArtist = {
   name: string;
   slug: string | null;
   spotifyId: string | null;
+  catalogueId?: string | null;
+  setlistMbid?: string | null;
+  recentEvidence?: RecentSetlistEvidence;
   repertoire?: SpotifyRepertoireProfile;
   trackPolicy?: SpotifyTrackPolicy;
   acceptedPrimaryNames?: string[];
@@ -148,8 +156,17 @@ export async function createSelectionPlaylist(input: {
     artists.push(artist);
   }
   const pools = [];
-  for (const artist of artists)
-    pools.push({ ...artist, tracks: await selectionPool(artist, request, headers) });
+  for (const artist of artists) {
+    const recentShows = depth === "recent" ? recentSongShows(artist) : [];
+    pools.push({
+      ...artist,
+      recentShows,
+      tracks:
+        depth === "recent" && !recentShows.some((s) => s.length)
+          ? []
+          : await selectionPool(artist, request, headers),
+    });
+  }
   // The same pure Python safeguards are imported by festival_playlists. No
   // provider calls, tokens, files or service credentials enter this policy RPC.
   const result = (await executePlaylistJson(
@@ -162,7 +179,9 @@ export async function createSelectionPlaylist(input: {
     {
       cwd: process.cwd(),
       env: {
-        ...process.env,
+        NODE_ENV: process.env.NODE_ENV,
+        PATH: process.env.PATH,
+        LANG: process.env.LANG,
         PYTHONDONTWRITEBYTECODE: "1",
         FESTIVAL_WORKER_STDIO: "1",
         FESTIVAL_REPORT_ONLY: "1",
@@ -178,7 +197,10 @@ export async function createSelectionPlaylist(input: {
   )
     throw new Error("Invalid selection policy reply");
   const tracks = result.selected.map((t) => t.uri);
-  if (!tracks.length) throw new Error("Spotify could not resolve any selected artists");
+  if (!tracks.length) {
+    if (depth === "recent") throw new NoRecentSetlistTracks("No verified recent setlist matches");
+    throw new Error("Spotify could not resolve any selected artists");
+  }
   const suffix =
     input.festivals.length === 1 ? input.festivals[0] : input.festivals.length + " festivals";
   const trackDescription =
@@ -186,7 +208,9 @@ export async function createSelectionPlaylist(input: {
       ? "One verified track"
       : depth === "preview"
         ? "Up to four verified tracks"
-        : "Up to eight verified tracks";
+        : depth === "recent"
+          ? "Up to eight verified recent-setlist tracks"
+          : "Up to eight verified tracks";
   try {
     const playlist = await spotifyJson<{ id: string; external_urls: { spotify: string } }>(
       request,
