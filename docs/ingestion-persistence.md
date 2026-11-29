@@ -18,3 +18,31 @@ updated in the same transaction as every successful attempt, so scheduling survi
 
 For bounded, read-only agent triage exports and the independent verification workflow,
 see [Agent-owned ingestion review queue](ingestion-agent-review.md).
+
+## Register an official organizer guidance source
+
+Operators can register a missing camping or overview source without inserting catalogue facts.
+Use the deployed runtime's DB capability; this is not a new public endpoint or an agent role grant.
+The exact source URL must already be registered in the relevant adapter. Festival identity, location,
+official host and current edition must match; arbitrary URLs, archive editions and caller facts are rejected.
+
+Run a read-only plan with the real slug, edition ID/year, adapter URL and deployed commit:
+
+```sh
+node scripts/register-organizer-guidance.mjs --kind=camping --slug="$festival_slug" \
+  --edition="$edition_id" --year="$edition_year" --source="$adapter_url" --commit="$deployed_commit"
+```
+
+Review the returned configuration and fingerprint. Repeat the same command with
+`--apply="$plan_fingerprint"` to create only the missing source, its native due schedule and an audit receipt.
+Apply rechecks the deployed commit and edition/configuration in a serializable transaction.
+It never fetches a page, approves a candidate, changes canonical facts or creates provider jobs.
+Existing conflicting, disabled, leased, failing or legacy configurations require their own recovery workflow.
+An identical configuration is a read-only no-op; its schedule, history and backoff are never reset.
+If the outcome is uncertain, reconcile the exact source and audit receipt before retrying. A concurrent
+serialization failure can be retried only after this reconciliation and a fresh plan.
+
+After registration, let the existing native worker collect normally. Inspect only the exact new case;
+use protected candidate review/publication and public readback before calling the task delivered.
+Registration alone is not evidence of published camping facts or a complete editorial overview.
+The native CLI tests use a disposable database; never exercise registration on production as a test.
