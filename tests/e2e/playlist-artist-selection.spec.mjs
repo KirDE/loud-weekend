@@ -188,7 +188,7 @@ for (const [language, [choose, first, , , , , create]] of Object.entries(copy)) 
     });
     const messages = {
       en: ["Playlist creation failed.", "Check your Spotify library"],
-      de: ["Playlist konnte nicht erstellt werden.", "Spotify-Mediathek"],
+      de: ["Playlist konnte nicht erstellt werden.", "Spotify-Bibliothek"],
       ru: ["Не удалось создать плейлист.", "Проверьте медиатеку Spotify"],
     };
     const [failure, unconfirmed] = messages[language];
