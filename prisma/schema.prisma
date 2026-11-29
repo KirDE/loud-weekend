@@ -383,6 +383,16 @@ enum EditionCampingField {
   facilities
   motorhomes
   viewing
+  electricity
+  showers
+  toilets
+  lockers
+  water
+  cashless
+  reentry
+  ageRules
+  schedule
+  caveats
 }
 
 model EditionCampingFact {

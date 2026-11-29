@@ -61,6 +61,21 @@ const copy = {
     de: "Auf dem Campingplatz sind Duschen und Toiletten mit fließendem Wasser rund um die Uhr zugänglich.",
     ru: "Душевые и туалеты с проточной водой доступны гостям кемпинга круглосуточно.",
   },
+  electricity: {
+    en: "The motorhome campsite provides one electrical hook-up per motorhome or caravan pitch.",
+    de: "Am Wohnmobilcamping gibt es einen Stromanschluss je Wohnmobil- oder Caravanstellplatz.",
+    ru: "В зоне автодомов на каждое место для автодома или каравана предусмотрено одно электроподключение.",
+  },
+  showersOnly: {
+    en: "Free access to campsite showers is available around the clock.",
+    de: "Die Duschen auf dem Campingplatz sind rund um die Uhr kostenlos zugänglich.",
+    ru: "Душевые в кемпинге доступны бесплатно и круглосуточно.",
+  },
+  toiletsOnly: {
+    en: "Free access to campsite toilets with running water is available around the clock.",
+    de: "Die Toiletten mit fließendem Wasser auf dem Campingplatz sind rund um die Uhr kostenlos zugänglich.",
+    ru: "Туалеты с проточной водой в кемпинге доступны бесплатно и круглосуточно.",
+  },
   motorhome: {
     en:
       "Motorhome pitches include one electrical hookup. A motorhome pitch " +
@@ -183,6 +198,14 @@ export function parseCampingGuidance(html: string, slug: CampingSlug, year: numb
       .siblings("p")
       .map((_, el) => plain($(el).text()))
       .get();
+    // Unknown restrictions cannot be dropped from fixed translated copy.
+    const restrictions =
+      /\b(?:only|unless|except|unavailable|subject to|not (?:provided|available|included))\b/i;
+    const sanitary = paragraphs.filter((p) =>
+      p.startsWith("24/7 free access to clean, well-maintained sanitary facilities"),
+    );
+    if (motor.some((p) => restrictions.test(p)) || sanitary.some((p) => restrictions.test(p)))
+      return;
     const openingStatement = /\bthe (?:alcatraz )?campsite is open from\b/i;
     const openings = pass
       .flatMap((item) => item.split(/(?=\bthe (?:alcatraz )?campsite is open from\b)/i))
@@ -229,6 +252,23 @@ export function parseCampingGuidance(html: string, slug: CampingSlug, year: numb
       { field: "arrival", earliestDate },
       { field: "facilities", description: copy.showers },
       { field: "motorhomes", description: copy.motorhome },
+      { field: "electricity", description: copy.electricity },
+      { field: "showers", description: copy.showersOnly },
+      { field: "toilets", description: copy.toiletsOnly },
+      {
+        field: "schedule",
+        description: {
+          en:
+            `Campsite opens ${earliestDate} at ${openingTime}:00 ` +
+            `and closes ${closingDate} at ${closingHour}:00, as published.`,
+          de:
+            `Campingbeginn: ${earliestDate} um ${openingTime}:00; ` +
+            `Ende: ${closingDate} um ${closingHour}:00, laut Veranstalter.`,
+          ru:
+            `По данным организатора, заезд: ${earliestDate} в ${openingTime}:00; ` +
+            `закрытие: ${closingDate} в ${closingHour}:00.`,
+        },
+      },
     ] as const;
   }
 
@@ -354,6 +394,22 @@ function parseGraspopAccessibility($: ReturnType<typeof load>, year: number) {
         ru:
           `У главных сцен, ${viewing[1]} и ${viewing[2]} есть приподнятые площадки. ` +
           "Разрешён один сопровождающий.",
+      },
+    },
+    {
+      field: "showers",
+      description: {
+        en: "Accessible showers are provided in the Inter campsite; its application and wristband rules apply.",
+        de: "Im Inter-Campingbereich gibt es barrierefreie Duschen; Antrag und Armbandregeln gelten.",
+        ru: "В кемпинге Inter есть доступные душевые; действуют правила заявки и браслетов этой зоны.",
+      },
+    },
+    {
+      field: "toilets",
+      description: {
+        en: "Accessible toilets are provided in the Inter campsite; its application and wristband rules apply.",
+        de: "Im Inter-Campingbereich gibt es barrierefreie Toiletten; Antrag und Armbandregeln gelten.",
+        ru: "В кемпинге Inter есть доступные туалеты; действуют правила заявки и браслетов этой зоны.",
       },
     },
   ] as const;

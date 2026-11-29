@@ -68,3 +68,37 @@ test("alcatraz: every Graveyard opening statement must corroborate the main sche
   }
   assert.deepEqual(parse(page.replace(opening, `${opening}</p><p>${opening}`)), parse(page));
 });
+
+test("explicit amenity facts keep their area qualifier and never turn running water into drinking water", () => {
+  const alcatraz = parseCampingGuidance(fixture("alcatraz"), "alcatraz", 2027);
+  const byField = new Map(alcatraz.map((f) => [f.field, f]));
+  assert.match(
+    byField.get("electricity").description.en,
+    /motorhome campsite.*motorhome or caravan/,
+  );
+  assert.ok(byField.has("showers") && byField.has("toilets"));
+  assert.match(byField.get("schedule").description.en, /2027-08-05.*9:00.*2027-08-09.*12:00/);
+  assert.ok(!byField.has("water") && !byField.has("lockers") && !byField.has("cashless"));
+  const graspop = parseCampingGuidance(fixture("graspop"), "graspop", 2027);
+  const showers = graspop.find((f) => f.field === "showers");
+  assert.match(showers.description.en, /Inter campsite.*application and wristband/);
+  assert.ok(!graspop.some((f) => f.field === "electricity" || f.field === "water"));
+  assert.equal(
+    parseCampingGuidance(fixture("alcatraz").replaceAll("2027", "2026"), "alcatraz", 2027),
+    undefined,
+  );
+});
+
+test("unrecognized amenity restrictions are withheld, not lost from translated descriptions", () => {
+  const page = fixture("alcatraz");
+  const motor = page.replace(
+    "is provided per motorhome/caravan.",
+    "is provided per motorhome/caravan. Electricity is only available for VIP bookings.",
+  );
+  const showers = page.replace(
+    "(showers and toilets with running water).",
+    "(showers and toilets with running water), except during overnight closures.",
+  );
+  assert.equal(parseCampingGuidance(motor, "alcatraz", 2027), undefined);
+  assert.equal(parseCampingGuidance(showers, "alcatraz", 2027), undefined);
+});

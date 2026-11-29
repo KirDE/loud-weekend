@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
+import { campingDescriptionFields } from "../camping-fields.ts";
 import { campingSourceHost } from "./camping-facts.ts";
 
 const description = z.string().trim().min(1).max(2000);
@@ -18,12 +19,13 @@ export const campingObservation = z.strictObject({
       z.union([
         z.strictObject({ field: z.literal("arrival"), earliestDate: z.iso.date() }),
         z.strictObject({
-          field: z.enum(["camping", "accessibility", "facilities", "motorhomes", "viewing"]),
+          field: z.enum(campingDescriptionFields),
           description: z.strictObject({ en: description, de: description, ru: description }),
         }),
       ]),
     )
-    .min(1),
+    .min(1)
+    .max(campingDescriptionFields.length + 1),
 });
 
 export type CampingObservation = z.infer<typeof campingObservation>;
