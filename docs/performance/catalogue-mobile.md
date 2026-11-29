@@ -22,3 +22,42 @@ The catalogue still searches and filters the entire result set. Rendering the fi
 | Longest recorded lab interaction |    920 ms |    152 ms |
 
 The candidate includes the catalogue projection change. These are local lab measurements, not Lighthouse scores or field INP. The typing measurement includes Playwright input and final DOM observation; the interaction measurement is the maximum observed Event Timing duration for this specific journey. The benchmark also checks `private, no-store`, full-catalogue search and document overflow. The browser suite separately verifies opening the next results, keyboard focus and comparison preservation.
+
+## Isolated projection benchmark
+
+Run `node --import tsx scripts/benchmark-catalog-projection.mjs` with the pinned
+Node runtime. It executes the real `DatabaseCatalogRepository.read()` projection
+against in-memory delegates inside its normal RepeatableRead callback. The
+fixture contains 550 current festivals, 1,650 edition rows and 3,500 artists;
+no database connection, provider access or production data is used. The script
+asserts those output counts, warms up eight reads, and reports p50/p90 for 35
+reads plus a complete projection digest.
+
+This measures JavaScript projection work only, not SQL/network latency, browser
+rendering, Lighthouse or field Web Vitals. Use the separate mobile procedure
+above for the rendered large-catalogue journey and its recorded baseline.
+
+## November 29 acceptance rerun
+
+Six alternating throttled runs of baseline `8958015` and `71831389` measured
+median query-to-render 10,837 -> 2,377 ms, longest lab interaction 1,832 -> 280 ms,
+and zero CLS. However LCP was 3,020 -> 3,548 ms, compressed HTML 48,801 ->
+122,538 B, and requested JavaScript 155,287 -> 222,086 B. These are current local
+lab observations, not field INP, Lighthouse scores or a universal device budget.
+
+A trial omitting home timetable/day payloads (`51b9e6ef`) did not improve the
+large fixture: HTML was 122,741 B, median LCP 3,652 ms and typing 2,601 ms in its
+follow-up run. The fixture has no timetable rows, so that optimization was
+withdrawn rather than presenting an unmeasured payload saving. Full home and
+season facts remain intact.
+
+Read-path profiling then exposed a lifecycle lookup per current edition.
+Against the same 551-current-edition disposable database, the original reader
+issued 2,780 SQL queries (551 lifecycle lookups) in 2,689 ms; batching PostgreSQL
+group maxima reduced that to 26 queries (one lifecycle lookup) in 972 ms. The
+complete public projection digest was identical before and after. These timings
+include connection/transport overhead and are not isolated CPU measurements.
+The batched reader retains RepeatableRead, validation of latest and approved
+proofs, immutable approval-audit checks and fail-closed corrupt evidence. It
+fetches only rows at per-edition timestamp maxima, not entire history tables.
+A new rendered comparison remains required before final performance acceptance.

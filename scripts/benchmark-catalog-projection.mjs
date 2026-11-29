@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { DatabaseCatalogRepository } from "../lib/catalog/repository.ts";
@@ -41,6 +42,7 @@ const editions = Array.from({ length: 550 }, (_, index) => {
             artist: artists[(index * 7 + position) % artists.length],
           }));
     return {
+      id: `fixture-${index}-${2026 + offset}`,
       festival,
       recordState,
       year: 2026 + offset,
@@ -56,6 +58,7 @@ const editions = Array.from({ length: 550 }, (_, index) => {
       playlists: [],
       playlistLinks: [],
       lineup,
+      lineupDays: [],
       timetable: lineup.map(({ artist }) => ({
         date,
         stage: "Fixture stage",
@@ -70,9 +73,19 @@ const editions = Array.from({ length: 550 }, (_, index) => {
   });
 }).flat();
 
-const catalogue = new DatabaseCatalogRepository({
+// This benchmark isolates the actual projection from database transport. Every
+// read goes through the production RepeatableRead boundary with fixture delegates.
+const snapshot = {
   festivalEdition: { findMany: async () => editions },
   artist: { findMany: async () => artists },
+  editionLifecycleProposalSnapshot: { groupBy: async () => [] },
+  ticketOfferProposalSnapshot: { findMany: async () => [] },
+};
+const catalogue = new DatabaseCatalogRepository({
+  $transaction: async (read, options) => {
+    assert.equal(options.isolationLevel, "RepeatableRead");
+    return read(snapshot);
+  },
 });
 for (let run = 0; run < 8; run++) await catalogue.read();
 
@@ -84,6 +97,9 @@ for (let run = 0; run < 35; run++) {
   times.push(performance.now() - start);
 }
 times.sort((left, right) => left - right);
+assert.equal(result.festivals.length, 550);
+assert.equal(result.editions.length, 1650);
+assert.equal(result.artists.length, 3500);
 const digest = createHash("sha256").update(JSON.stringify(result)).digest("hex");
 console.log(
   JSON.stringify(
