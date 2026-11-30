@@ -4174,7 +4174,10 @@ summary:focus-visible {
   outline-offset: 2px;
 }
 
-.originSearchForm button[type="submit"]:not(:disabled):hover,
-.originSearchResults .outlineButton:hover {
+.originSearchResults .outlineButton:is(:hover, :focus-visible) .originSearchPlaceMeta {
+  color: inherit;
+}
+
+.originSearchForm button[type="submit"]:not(:disabled):hover {
   background: var(--soft);
 }
