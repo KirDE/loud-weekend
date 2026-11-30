@@ -1,4 +1,4 @@
-import { queueImportEvent } from "./import-event-queue.ts";
+import { queueImportEvent, repairRetryIdentity } from "./import-event-queue.ts";
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { RefreshPolicy } from "./types.ts";
@@ -110,7 +110,7 @@ export async function finishParserRepair(
       if (result.status === "retry")
         await queueImportEvent(
           tx,
-          id + "-" + fingerprint({ hash, retryAt: payload.retryAt }),
+          repairRetryIdentity(id, hash, payload.retryAt!),
           { kind: "repair", repairId: id },
           new Date(payload.retryAt!),
         );

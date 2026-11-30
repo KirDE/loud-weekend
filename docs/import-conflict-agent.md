@@ -37,6 +37,10 @@ rechecked after the importer releases its lease; successful recognized no-ops,
 stale/resolved cases and completed repairs are discarded without model calls.
 Identical failed checks share one semantic event identity within a failure episode.
 A deliberate agent retry follows the existing backoff, never a generic health loop.
+A parser repair retry supersedes its previous dispatch generation. The outbox only delivers
+the current generation, and the protected readiness check acknowledges superseded identifiers
+as obsolete even while the current retry is waiting. Publication alone does not close a repair:
+the required deployed verification must still finish through the protected repair workflow.
 
 Transport uses optional production secrets `IMPORT_EVENTS_SSH_TARGET`,
 `IMPORT_EVENTS_SSH_KEY_B64` and `IMPORT_EVENTS_KNOWN_HOSTS` (pinned host key).
