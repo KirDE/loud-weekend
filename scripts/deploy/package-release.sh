@@ -56,8 +56,8 @@ if [[ "${RELEASE_CONTAINER:-0}" == 1 ]]; then
   image="loudweekend-release:$commit"
   docker build --file "$(dirname "$0")/release.Dockerfile" \
     --label "org.opencontainers.image.revision=$commit" --tag "$image" "$stage"
-  docker image inspect --format '{{.Id}}' "$image" > "$stage/app/CONTAINER_IMAGE_ID"
   docker save "$image" > "$stage/app/CONTAINER_IMAGE.tar"
+  sha256sum < "$stage/app/CONTAINER_IMAGE.tar" | cut -d " " -f 1 > "$stage/app/CONTAINER_IMAGE_SHA256"
 fi
 tar -C "$stage" -czf "$output" app
 archive_contents="$stage/archive-contents.txt"

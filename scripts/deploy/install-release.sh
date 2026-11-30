@@ -97,15 +97,18 @@ if ! "$runtime_preflight/app/.runtime/node" --version; then
   echo 'Bundled Node cannot run: install required host libraries (including libatomic1) before retrying deployment.' >&2
   exit 1
 fi
-tar -xzf "$archive" -C "$runtime_preflight" app/CONTAINER_IMAGE.tar app/CONTAINER_IMAGE_ID
-# Load and validate the reviewed image before changing the database.
-test -f "$runtime_preflight/app/CONTAINER_IMAGE.tar" && test -f "$runtime_preflight/app/CONTAINER_IMAGE_ID"
-read -r container_image < "$runtime_preflight/app/CONTAINER_IMAGE_ID"
-[[ "$container_image" =~ ^sha256:[0-9a-f]{64}$ ]]
+tar -xzf "$archive" -C "$runtime_preflight" app/CONTAINER_IMAGE.tar app/CONTAINER_IMAGE_SHA256
+# Image IDs are local to the daemon's image store. Check the transported bytes
+# before load, then pin the destination's image ID for migration and launch.
+read -r container_archive_hash < "$runtime_preflight/app/CONTAINER_IMAGE_SHA256"
+[[ "$container_archive_hash" =~ ^[0-9a-f]{64}$ ]]
+printf '%s  %s\n' "$container_archive_hash" "$runtime_preflight/app/CONTAINER_IMAGE.tar" | sha256sum --check --status
 docker load --input "$runtime_preflight/app/CONTAINER_IMAGE.tar"
-[[ "$(docker image inspect --format '{{.Id}}' "loudweekend-release:$commit")" == "$container_image" ]]
+container_tag="loudweekend-release:$commit"
+container_image=$(docker image inspect --format '{{.Id}}' "$container_tag")
+[[ "$container_image" =~ ^sha256:[0-9a-f]{64}$ ]]
 [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' \
-    "$container_image")" == "$commit" ]]
+    "$container_tag")" == "$commit" ]]
 rm -rf -- "$runtime_preflight"
 runtime_preflight=""
 install -d -m 0755 "$app_root/releases" "$shared"
@@ -156,7 +159,8 @@ rm -rf "$release"
 install -d -m 0755 "$release"
 tar -xzf "$archive" --strip-components=1 -C "$release"
 test "$(cat "$release/DEPLOYED_COMMIT")" = "$commit"
-rm -f -- "$release/CONTAINER_IMAGE.tar"
+rm -f -- "$release/CONTAINER_IMAGE.tar" "$release/CONTAINER_IMAGE_SHA256"
+printf '%s\n' "$container_image" > "$release/CONTAINER_IMAGE_ID"
 source "$release/scripts/deploy/db-due-assets.sh"
 source "$release/scripts/deploy/db-due-scheduler-assets.sh"
 scheduler_backup="$(mktemp -d /run/festival-radar-scheduler.XXXXXXXX)"

@@ -26,6 +26,9 @@ test("verify the loaded image before migrations and migrate before the current-r
   const migrate = installer.indexOf("node_modules/prisma/build/index.js migrate deploy");
   const switchRelease = installer.indexOf('ln -sfn "$release" "$app_root/current"');
   assert.ok(image >= 0 && image < migrate && migrate < switchRelease);
+  assert.ok(installer.indexOf("sha256sum --check --status") < image);
+  assert.match(installer, /container_image=\$\(docker image inspect --format '\{\{\.Id\}\}'/);
+  assert.match(installer, /> "\$release\/CONTAINER_IMAGE_ID"/);
   assert.match(
     installer,
     /--security-opt=no-new-privileges --env DATABASE_URL "\$container_image"/,

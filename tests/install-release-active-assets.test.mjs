@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -76,7 +77,10 @@ async function fixture(t, options = {}) {
     await writeFile(dir + "/" + asset, value);
   }
   await writeFile(stage + "/DEPLOYED_COMMIT", sha);
-  await writeFile(stage + "/CONTAINER_IMAGE_ID", "sha256:" + "c".repeat(64) + "\n");
+  await writeFile(
+    stage + "/CONTAINER_IMAGE_SHA256",
+    createHash("sha256").update("mock Docker archive").digest("hex") + "\n",
+  );
   await writeFile(stage + "/CONTAINER_IMAGE.tar", "mock Docker archive");
   await writeFile(stage + "/scripts/deploy/run-web-release", "#!/bin/bash\nexit 0\n");
   await writeFile(stage + "/.runtime/npm/bin/npm-cli.js", "// unused");
