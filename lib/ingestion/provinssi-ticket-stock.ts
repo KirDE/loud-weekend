@@ -14,7 +14,6 @@ export const PROVINSSI_SCOPE = { namespace: PROVINSSI_SALE, productId: PROVINSSI
 export const PROVINSSI_DOCUMENTS = "provinssi-public-ordinary-stock-v1";
 const edition = 2027;
 const eventName = `PROVINSSI ${edition}`;
-const categoryName = `PROVINSSI TICKETS ${edition}`;
 export function isProvinssiStockSource(source: FestivalSource): boolean {
   return (
     source.festivalSlug === "provinssi" &&
@@ -311,7 +310,8 @@ export function observeProvinssiStock(
     !one(p.min_per_order, p.max_per_order) ||
     st.categories?.length !== 1 ||
     parent?.uid !== "51df16042ca2429097b41a43feb2e105" ||
-    parent.name?.en !== categoryName ||
+    // The exact category can have an undated display label; event identity and dates remain mandatory.
+    !["PROVINSSI TICKETS", `PROVINSSI TICKETS ${edition}`].includes(parent.name?.en) ||
     parent.categories?.length !== 1 ||
     cat?.uid !== "ecb7c54a27d14cf787d4b7fd1953b01e" ||
     cat.name?.en !== "THREE DAYS" ||
