@@ -22,6 +22,7 @@ cleanup_install() {
     # assets only when the actual current still selects the prior stamped
     # release (or rollback really selected it). Unknown current/stamp fails closed.
     if prior_release_is_active; then
+      restore_web_unit || cleanup_failed=true
       if [[ "$scheduler_assets_armed" == true ]]; then
         scheduler_restore_assets "$scheduler_backup" || cleanup_failed=true
       fi
@@ -67,7 +68,19 @@ shared="$app_root/shared"
 previous="$(readlink -e "$app_root/current" 2>/dev/null || true)"
 previous_commit="$(cat "$previous/DEPLOYED_COMMIT" 2>/dev/null || true)"
 env_file="$shared/production.env"
-staged_env="$shared/.production.env.$commit.tmp"
+protected_env_dir="$app_root/deploy-env"
+staged_env="$protected_env_dir/$commit.env"
+web_unit="/etc/systemd/system/$service.service"
+web_unit_changed=false
+restore_web_unit() {
+  [[ "$web_unit_changed" == true ]] || return 0
+  if [[ -f "$scheduler_backup/web-unit" ]]; then
+    cp -a -- "$scheduler_backup/web-unit" "$web_unit" || return
+  else
+    rm -f -- "$web_unit" || return
+  fi
+  web_unit_changed=false
+}
 previous_env="$shared/.production.env.$commit.previous"
 had_previous_env=false
 
@@ -96,6 +109,8 @@ docker load --input "$runtime_preflight/app/CONTAINER_IMAGE.tar"
 rm -rf -- "$runtime_preflight"
 runtime_preflight=""
 install -d -m 0755 "$app_root/releases" "$shared"
+install -d -o root -g root -m 0700 "$protected_env_dir"
+[[ ! -L "$protected_env_dir" && "$(stat -c %u:%a "$protected_env_dir")" == 0:700 ]] || exit 4
 install -d -o www-data -g www-data -m 0750 "$shared/public-health"
 install -d -o www-data -g www-data -m 0750 "$shared/ingestion"
 if [[ ! -e "$shared/ingestion/source-fetch.lock" && ! -L "$shared/ingestion/source-fetch.lock" ]]; then
@@ -135,7 +150,7 @@ if [[ -f "$db_due_timer" ]]; then
   systemctl stop festival-radar-db-due-scheduler.service festival-radar-db-due@tick.service
 fi
 rm -f -- "$scheduler_state/last-tick"
-install -m 0600 "$env_source" "$staged_env"
+install -o root -g root -m 0600 "$env_source" "$staged_env"
 
 rm -rf "$release"
 install -d -m 0755 "$release"
@@ -191,7 +206,9 @@ docker run --rm --pull=never --network host --user 33:33 --cap-drop=ALL \
 install -o root -g root -m 0755 "$release/scripts/deploy/run-web-release" \
   /usr/local/libexec/festival-radar/run-web-release
 
-cat > "/etc/systemd/system/$service.service" <<UNIT
+if [[ -f "$web_unit" && ! -L "$web_unit" ]]; then cp -a -- "$web_unit" "$scheduler_backup/web-unit"; fi
+web_unit_changed=true
+cat > "$web_unit" <<UNIT
 [Unit]
 Description=Loud Weekend Next.js application
 After=network-online.target postgresql.service docker.service
@@ -199,7 +216,7 @@ Wants=network-online.target docker.service
 
 [Service]
 Type=simple
-EnvironmentFile=$shared/production.env
+EnvironmentFile=$staged_env
 Environment=NODE_ENV=production
 Environment=PORT=$port
 Environment=HOSTNAME=127.0.0.1
@@ -475,7 +492,7 @@ if [[ -f "$env_file" ]]; then
   cp -p "$env_file" "$previous_env"
   had_previous_env=true
 fi
-mv -f "$staged_env" "$env_file"
+install -m 0600 "$staged_env" "$env_file"
 ln -sfn "$release" "$app_root/current"
 chown -R www-data:www-data "$release" "$shared"
 chown root:root "$release" "$release/DEPLOYED_COMMIT" "$release/CONTAINER_IMAGE_ID"
@@ -512,6 +529,7 @@ if [[ "$healthy" != true ]]; then
   fi
   prior_release_is_active || { echo\
  "release health check failed; prior stamped release not restored; active assets retained" >&2; exit 1; }
+  restore_web_unit
   scheduler_restore_assets "$scheduler_backup"
   scheduler_assets_armed=false
   db_due_restore_assets "$db_due_unit" "$db_due_wrapper" "$db_due_backup"
@@ -565,6 +583,15 @@ db_due_assets_armed=false
 scheduler_assets_armed=false
 rm -f "$previous_env"
 
-find "$app_root/releases" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %p\n' \
-  | sort -nr | awk 'NR > 5 { sub(/^[^ ]+ /, ""); print }' \
-  | xargs -r rm -rf --
+# Retire only tags for the release directories actually removed.
+while IFS= read -r old_release; do
+  old_commit=${old_release##*/}
+  [[ "$old_commit" =~ ^[0-9a-f]{40}$ && "$old_commit" != "$commit" && "$old_release" != "$previous" ]] || continue
+  rm -rf -- "$old_release"
+  rm -f -- "$protected_env_dir/$old_commit.env"
+  old_image="loudweekend-release:$old_commit"
+  if docker image inspect "$old_image" >/dev/null 2>&1; then
+    docker image rm "$old_image" || echo "Could not retire inactive release image $old_commit" >&2
+  fi
+done < <(find "$app_root/releases" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %p\n' \
+  | sort -nr | awk 'NR > 5 { sub(/^[^ ]+ /, ""); print }')

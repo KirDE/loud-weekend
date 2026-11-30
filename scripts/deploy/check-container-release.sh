@@ -16,7 +16,7 @@ migrate=(/app/.runtime/node node_modules/prisma/build/index.js migrate deploy)
 docker run "${args[@]}" --env DATABASE_URL "$image" "${migrate[@]}"
 docker run "${args[@]}" --env DATABASE_URL "$image" "${migrate[@]}"
 docker run "${args[@]}" --env DATABASE_URL "$image" /app/.runtime/node scripts/deploy/check-prisma-release.mjs
-docker run "${args[@]}" "$image" python3 -c 'import requests, ytmusicapi'
+docker run "${args[@]}" "$image" /usr/bin/python3 -c 'import requests, ytmusicapi'
 docker run "${args[@]}" "$image" /usr/bin/ssh -V
 name="loudweekend-image-check-$commit"
 trap 'docker stop --time 5 "$name" >/dev/null 2>&1 || true' EXIT

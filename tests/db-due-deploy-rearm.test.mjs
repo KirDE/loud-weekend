@@ -14,7 +14,7 @@ function section(start, end) {
 }
 const snapshot = section(
   "scheduler_state=/var/lib/festival-radar-scheduler",
-  'install -m 0600 "$env_source"',
+  'install -o root -g root -m 0600 "$env_source"',
 );
 const rearm = section(
   'if [[ "$db_due_timer_was_armed" == true ]]; then',

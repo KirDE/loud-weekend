@@ -1,6 +1,7 @@
 FROM python:3.13.18-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 openssl ca-certificates openssh-client \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && ln -s /usr/local/bin/python3 /usr/bin/python3
 WORKDIR /app
 COPY app/ ./
 ENV PATH="/app/.runtime:${PATH}" PYTHONPATH=/app/.python PYTHONDONTWRITEBYTECODE=1

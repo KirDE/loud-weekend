@@ -49,6 +49,7 @@ async function fixture(t, options = {}) {
       .replaceAll("stat -c %U:%a", "stat -c %u:%a")
       .replaceAll("www-data:640", process.getuid() + ":640")
       .replaceAll("0:755", process.getuid() + ":755")
+      .replaceAll("0:700", process.getuid() + ":700")
       .replaceAll("0:644", process.getuid() + ":644");
   for (const p of [
     oldRelease,

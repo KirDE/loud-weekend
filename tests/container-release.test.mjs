@@ -36,5 +36,9 @@ test("verify the loaded image before migrations and migrate before the current-r
   );
   assert.match(launcher, /--cap-drop=ALL --security-opt=no-new-privileges/);
   assert.match(launcher, /setpriv --reuid=www-data/);
+  assert.match(installer, /protected_env_dir="\$app_root\/deploy-env"/);
+  assert.match(installer, /EnvironmentFile=\$staged_env/);
+  assert.match(installer, /"\$old_release" != "\$previous"/);
+  assert.match(installer, /docker image rm "\$old_image"/);
   assert.doesNotMatch(launcher, /\/var\/run\/docker\.sock|--privileged|--env-file/);
 });
