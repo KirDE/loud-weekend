@@ -1,7 +1,7 @@
 "use client";
 
 import { sendProductEvent } from "@/lib/product-events";
-import { createContext, useContext } from "react";
+import { createContext, useContext, useRef, useState } from "react";
 import { useLanguage } from "./LanguageProvider";
 import {
   legacyPlannerYear,
@@ -45,11 +45,34 @@ const Context = createContext<
 >(null);
 export function LocalPlannerProvider({ children }: { children: React.ReactNode }) {
   const { state, persistence, update, clear } = useBrowserPlanner();
+  const [pendingFilters, setPendingFilters] = useState<{
+    patch: Partial<DiscoveryPreferences>;
+    replacement?: DiscoveryPreferences;
+  }>();
+  const filterSequence = useRef(0);
+  function saveFilters(patch: Partial<DiscoveryPreferences>, replacement?: DiscoveryPreferences) {
+    const sequence = ++filterSequence.current;
+    // Controlled inputs need their new value before the asynchronous storage lock is acquired.
+    setPendingFilters((pending) =>
+      replacement
+        ? { patch: {}, replacement }
+        : { patch: { ...pending?.patch, ...patch }, replacement: pending?.replacement },
+    );
+    void update((current) => ({
+      ...current,
+      savedFilters: replacement ?? { ...current.savedFilters, ...patch },
+    })).finally(() => {
+      if (sequence === filterSequence.current) setPendingFilters(undefined);
+    });
+  }
   const ready = persistence !== "loading";
   const setSelected = (items: string[], item: string, selected: boolean) =>
     selected ? [...new Set([...items, item])] : items.filter((key) => key !== item);
   const value = {
     ...state,
+    savedFilters: pendingFilters
+      ? { ...(pendingFilters.replacement ?? state.savedFilters), ...pendingFilters.patch }
+      : state.savedFilters,
     ready,
     persistence,
     toggleFestival: (v: string) =>
@@ -144,10 +167,8 @@ export function LocalPlannerProvider({ children }: { children: React.ReactNode }
           !state.playlistFestivals.includes(v),
         ),
       })),
-    setSavedFilters: (savedFilters: DiscoveryPreferences) =>
-      void update((s) => ({ ...s, savedFilters })),
-    updateSavedFilters: (patch: Partial<DiscoveryPreferences>) =>
-      void update((s) => ({ ...s, savedFilters: { ...s.savedFilters, ...patch } })),
+    setSavedFilters: (savedFilters: DiscoveryPreferences) => saveFilters({}, savedFilters),
+    updateSavedFilters: (patch: Partial<DiscoveryPreferences>) => saveFilters(patch),
     replaceFields: (fields: Partial<PlannerState>, expected: PlannerState) =>
       void update((current) => {
         // The selected account document may have been loading while the device was edited.
