@@ -109,7 +109,7 @@ for (const [lang, [signin, action, connect, disconnected, unavailable, fallback]
     await expect(status).toContainText(unavailable);
     await expect(depth).toHaveValue("deep");
     await panel.getByText(fallback, { exact: false }).click();
-    await expect(panel.locator("a[download]")).toHaveAttribute("href", /Second%20Artist/);
+    await expect(panel.locator('a[download$=".txt"]')).toHaveAttribute("href", /Second%20Artist/);
     expect(attempts).toBe(2);
   });
 }
