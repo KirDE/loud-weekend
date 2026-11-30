@@ -1157,6 +1157,11 @@ main {
   padding: 15px;
 }
 
+.search input:where(:focus-visible) {
+  outline: 2px solid var(--ink, currentcolor);
+  outline-offset: -2px;
+}
+
 .toggle {
   display: flex;
   align-items: center;
@@ -4043,9 +4048,14 @@ summary:focus-visible {
   cursor: pointer;
 }
 
-.festivalLocationMarker:focus-visible,
+/* The map terrain remains light in both themes. */
+.festivalLocationMarker:focus-visible {
+  outline: 3px solid var(--solid, #171712);
+  outline-offset: 3px;
+}
+
 .festivalLocationToolbar :where(button):focus-visible {
-  outline: 3px solid var(--accent);
+  outline: 3px solid var(--ink, currentcolor);
   outline-offset: 3px;
 }
 
