@@ -11,8 +11,10 @@ reservation, voucher or queue API is called. No source authorization/cookies,
 redirects, token signing or stored credentials. HTTP/schema failures require
 review, never healthy-empty stock.
 
-Use the exact ordinary `3 DAYS` product, under current `PROVINSSI TICKETS 2027`
-→ `THREE DAYS`, not VIP, youth, day passes or accommodation. Require primary
+Use the exact ordinary `3 DAYS` product under the fixed Provinssi parent and
+`THREE DAYS` category IDs, not VIP, youth, day passes or accommodation. The
+parent can display `PROVINSSI TICKETS 2027` or `PROVINSSI TICKETS`; the separately
+validated event identity and dates establish the edition, not this label. Require primary
 1–3 July2027 to match API event dates, exact public event/product links and
 sale scope, active public non-membership/non-combo/non-personalized entrance,
 positive matching EUR prices/service costs, an allowed single-ticket order and

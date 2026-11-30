@@ -214,3 +214,26 @@ test("fractional-cent floating-point noise does not reject reconciled ordinary p
     assert.equal(observeProvinssiStock(JSON.stringify(d), dates).status, "available");
   }
 });
+
+test("real storefront accepts the same ordinary category after its display label loses the year", () => {
+  const d = JSON.parse(
+    readFileSync(
+      new URL("./fixtures/ticket-status/provinssi-category-20261130.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const observe = () => observeProvinssiStock(JSON.stringify(d), dates);
+  assert.equal(observe().status, "available");
+  assert.match(observe().excerpt, /EUR 219.00/);
+  for (const mutate of [
+    (s) => (s.categories[0].uid = "other"),
+    (s) => (s.categories[0].name.en = "PROVINSSI TICKETS 2026"),
+    (s) => (s.event.title.en = "PROVINSSI 2026"),
+    (s) => (s.categories[0].categories[0].items[0].is_sold_out = true),
+  ]) {
+    const store = structuredClone(d.store);
+    mutate(d.store);
+    assert.equal(observe().status, undefined);
+    d.store = store;
+  }
+});
