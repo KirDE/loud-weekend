@@ -30,6 +30,10 @@ type Trip = Summary & {
 const choices: readonly Choice[] = ["GOING", "MAYBE", "NOT_GOING"];
 const labels = {
   en: {
+    refreshFailed: "The change was saved, but the trip could not be refreshed.",
+    uncertain: "The change may have been saved. Refresh and check before repeating it.",
+    checked: "Check the updated trip before repeating the change.",
+    retry: "Retry refresh",
     title: "Group trips",
     intro:
       "Plan with invited accounts. Group trips do not share your private plan, favorites or connected accounts.",
@@ -75,6 +79,12 @@ const labels = {
       "Delete this trip for everyone? This removes all invitations, votes and comments.",
   },
   de: {
+    refreshFailed:
+      "Die Änderung wurde gespeichert, aber die Reise konnte nicht aktualisiert werden.",
+    uncertain:
+      "Die Änderung wurde möglicherweise gespeichert. Prüfe die Reise, bevor du sie wiederholst.",
+    checked: "Prüfe die aktualisierte Reise, bevor du die Änderung wiederholst.",
+    retry: "Aktualisierung wiederholen",
     title: "Gruppenreisen",
     intro:
       "Plane mit eingeladenen Konten. Dein privater Plan, deine Favoriten und verbundenen Konten bleiben privat.",
@@ -121,6 +131,10 @@ const labels = {
       "Diese Reise für alle löschen? Einladungen, Stimmen und Kommentare werden entfernt.",
   },
   ru: {
+    refreshFailed: "Изменение сохранено, но поездку не удалось обновить.",
+    uncertain: "Возможно, изменение сохранено. Обновите поездку и проверьте её перед повтором.",
+    checked: "Проверьте обновлённую поездку перед повтором изменения.",
+    retry: "Повторить обновление",
     title: "Групповые поездки",
     intro:
       "Планируйте с приглашёнными участниками. Личный план, избранное и подключённые аккаунты не раскрываются.",
@@ -168,6 +182,7 @@ const labels = {
 
 async function response<T>(query = "", body?: object): Promise<T> {
   const res = await fetch("/api/group-trips/" + query, {
+    signal: AbortSignal.timeout(15_000),
     cache: "no-store",
     credentials: "same-origin",
     ...(body && {
@@ -180,6 +195,8 @@ async function response<T>(query = "", body?: object): Promise<T> {
   return res.json();
 }
 
+type Readback = { tripId?: string; reloadIndex: boolean; acknowledged: boolean };
+
 export function GroupTrips() {
   const { language, locale } = useLanguage();
   const t = labels[language];
@@ -187,7 +204,10 @@ export function GroupTrips() {
   const [trip, setTrip] = useState<Trip | null>(null);
   const [secret, setSecret] = useState("");
   const [status, setStatus] = useState<"busy" | "auth" | "error" | "ready">("busy");
+  const [readback, setReadback] = useState<Readback | null>(null);
+  const [checkBeforeRepeating, setCheckBeforeRepeating] = useState(false);
   const authRevision = useRef(0);
+  const busy = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const controls = useRef<HTMLFieldSetElement>(null);
   const pendingFocus = useRef<HTMLElement | null>(null);
@@ -212,6 +232,9 @@ export function GroupTrips() {
       setIndex(null);
       setTrip(null);
       setSecret("");
+      setReadback(null);
+      setCheckBeforeRepeating(false);
+      busy.current = true;
       setStatus("busy");
       try {
         const next = await response<Index>();
@@ -220,6 +243,8 @@ export function GroupTrips() {
         setStatus("ready");
       } catch (error) {
         if (authRevision.current === revision) setStatus(error === 401 ? "auth" : "error");
+      } finally {
+        if (authRevision.current === revision) busy.current = false;
       }
     }
     void load();
@@ -236,33 +261,74 @@ export function GroupTrips() {
     body: object | undefined,
     nextTripId: string | undefined,
     reloadIndex = false,
+    retry?: Readback,
   ) {
+    if (busy.current || (readback && !retry)) return;
+    busy.current = true;
     const active = document.activeElement;
     pendingFocus.current =
       active instanceof HTMLElement && controls.current?.contains(active) ? active : null;
-    const revision = ++authRevision.current;
+    const revision = authRevision.current;
+    const current = () => authRevision.current === revision;
     setStatus("busy");
-    setSecret("");
+    setCheckBeforeRepeating(false);
+    if (body || (!retry && nextTripId !== trip?.id)) setSecret("");
+    let followup = retry ?? { tripId: nextTripId, reloadIndex, acknowledged: false };
+    let reading = !body;
     try {
-      const result = body ? await response<{ id?: string; secret?: string }>("", body) : {};
-      if (reloadIndex) {
+      if (body) {
+        const result = await response<{ id?: string; secret?: string }>("", body);
+        if (!current()) return;
+        const kind = "kind" in body ? body.kind : undefined;
+        if (
+          ((kind === "create" || kind === "accept") && typeof result.id !== "string") ||
+          (kind === "invite" &&
+            (typeof result.secret !== "string" || !/^[\w-]{43}$/.test(result.secret)))
+        ) {
+          throw new Error("Mutation receipt incomplete");
+        }
+        followup = { ...followup, tripId: nextTripId ?? result.id, acknowledged: true };
+        if (typeof result.secret === "string" && kind === "invite" && trip?.role === "OWNER") {
+          setSecret(result.secret);
+        }
+      }
+      reading = true;
+      if (followup.reloadIndex) {
         const updated = await response<Index>();
-        if (authRevision.current !== revision) return;
+        if (!current()) return;
         setIndex(updated);
       }
-      const tripId = nextTripId ?? (reloadIndex ? result.id : undefined);
-      const selected = tripId ? await response<Trip>(`?trip=${encodeURIComponent(tripId)}`) : null;
-      if (authRevision.current !== revision) return;
+      const selected = followup.tripId
+        ? await response<Trip>(`?trip=${encodeURIComponent(followup.tripId)}`)
+        : null;
+      if (!current()) return;
       setTrip(selected);
-      setSecret(result.secret ?? "");
+      if (selected?.role !== "OWNER") setSecret("");
       setStatus("ready");
-      return true;
+      setReadback(null);
+      setCheckBeforeRepeating(Boolean(retry && !retry.acknowledged));
     } catch (error) {
-      if (authRevision.current !== revision) return;
-      if (error === 401) setIndex(null);
-      if (error === 401 || error === 404 || nextTripId !== trip?.id) setTrip(null);
-      setStatus(error === 401 ? "auth" : "error");
+      if (!current()) return;
+      if (error === 401 || error === 403 || error === 404) {
+        if (error === 401 || error === 403) setIndex(null);
+        setTrip(null);
+        setSecret("");
+        setReadback(null);
+        setStatus(error === 401 ? "auth" : "error");
+        return followup.acknowledged;
+      }
+      const uncertain = !reading && body && (typeof error !== "number" || error >= 500);
+      if (retry || followup.acknowledged || uncertain) {
+        setReadback(followup);
+        setStatus("ready");
+      } else {
+        if (nextTripId !== trip?.id) setTrip(null);
+        setStatus("error");
+      }
+    } finally {
+      if (current()) busy.current = false;
     }
+    return followup.acknowledged;
   }
 
   function create(event: FormEvent<HTMLFormElement>) {
@@ -283,6 +349,20 @@ export function GroupTrips() {
     void perform({ kind: "accept", secret: code }, undefined, true);
   }
 
+  const waiting = status === "busy" || readback !== null;
+  const invitationCode =
+    secret && trip?.role === "OWNER" ? (
+      <label>
+        {t.secret}
+        <input
+          aria-label={t.code}
+          value={secret}
+          readOnly
+          onFocus={(event) => event.currentTarget.select()}
+        />
+      </label>
+    ) : null;
+
   return (
     <div className="directoryPage groupTrips">
       <Link className="back" href={`/${language}/planner/`}>
@@ -299,10 +379,26 @@ export function GroupTrips() {
             ? t.error
             : status === "busy"
               ? t.load
-              : ""}
+              : readback?.acknowledged
+                ? t.refreshFailed
+                : readback
+                  ? t.uncertain
+                  : checkBeforeRepeating
+                    ? t.checked
+                    : ""}
       </p>
+      {waiting && invitationCode}
+      {readback && (
+        <button
+          type="button"
+          disabled={status === "busy"}
+          onClick={() => void perform(undefined, undefined, false, readback)}
+        >
+          {t.retry}
+        </button>
+      )}
       {index && (
-        <fieldset ref={controls} disabled={status === "busy"}>
+        <fieldset ref={controls} disabled={waiting}>
           <label>
             {t.open}
             <select
@@ -448,17 +544,7 @@ export function GroupTrips() {
                     </label>
                     <button type="submit">{t.invite}</button>
                   </form>
-                  {secret && (
-                    <label>
-                      {t.secret}
-                      <input
-                        aria-label={t.code}
-                        value={secret}
-                        readOnly
-                        onFocus={(event) => event.currentTarget.select()}
-                      />
-                    </label>
-                  )}
+                  {!waiting && invitationCode}
                   <ul>
                     {trip.invites?.map((invite) => (
                       <li key={invite.id}>
