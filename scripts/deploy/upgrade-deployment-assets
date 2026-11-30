@@ -16,19 +16,35 @@ flock -n 9 || { echo "deployment or manual operation busy" >&2; exit 5; }
 temporary="$(mktemp -d)"
 trap 'rm -rf "$temporary"' EXIT
 
+# Retry only curl's receive error (including a connection reset) on read-only GitHub downloads.
+# No install or activation command belongs inside this retry boundary.
+download() {
+  local url="$1" output="$2" attempt status
+  for attempt in 1 2 3; do
+    rm -f -- "$output"
+    if curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-time 20 \
+      "$url" --output "$output"; then
+      return 0
+    else
+      status=$?
+    fi
+    if [[ "$status" != 56 || "$attempt" == 3 ]]; then
+      return "$status"
+    fi
+    printf 'GitHub download failed with curl %s; retrying in %ss (%s)\n' "$status" "$attempt" "$url" >&2
+    sleep "$attempt"
+  done
+}
+
 # Read the entire API response before parsing: head on a live curl pipe can
 # close early and yield SIGPIPE/141 under pipefail during deployment.
-curl --fail --silent --show-error --proto '=https' --tlsv1.2 \
-  --max-time 20 "https://api.github.com/repos/$repository/commits/main" \
-  --output "$temporary/main.json"
+download "https://api.github.com/repos/$repository/commits/main" "$temporary/main.json"
 main_sha="$(sed -n 's/.*"sha"[[:space:]]*:[[:space:]]*"\([0-9a-f]\{40\}\)".*/\1/p' "$temporary/main.json" \
   | sed -n '1p')"
 [[ "$main_sha" == "$commit" ]] || { echo "commit is not the current main head" >&2; exit 4; }
 
 for asset in activate-release install-release.sh upgrade-deployment-assets; do
-  curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-time 20 \
-    "https://raw.githubusercontent.com/$repository/$commit/scripts/deploy/$asset" \
-    --output "$temporary/$asset"
+  download "https://raw.githubusercontent.com/$repository/$commit/scripts/deploy/$asset" "$temporary/$asset"
   test -s "$temporary/$asset"
   bash -n "$temporary/$asset"
 done

@@ -2,10 +2,11 @@
 
 Production uses the unprivileged `festival-radar-deploy` account. Its SSH key may
 write only to `/var/lib/festival-radar-deploy/incoming`; it has no interactive
-root access. The only permitted sudo command is the root-owned
-`/usr/local/libexec/festival-radar/activate-release` wrapper with a commit SHA.
-The wrapper rejects unexpected callers, paths, symlinks, owners, and commit
-formats before invoking the reviewed installer.
+root access. The deploy account can invoke
+the root-owned `activate-release` and `upgrade-deployment-assets` wrappers
+in `/usr/local/libexec/festival-radar`, not a shell or a caller-supplied installer.
+The activation wrapper checks the caller, commit and incoming file paths, types
+and owners before invoking the reviewed installer.
 
 Provision or rotate the key from a trusted root checkout:
 
@@ -19,6 +20,30 @@ The first must report the deploy user; the second must reach the wrapper and
 reject the missing deployment inputs. Roll back by restoring the previous authorized key
 and root-owned wrapper files from the server backup. Remove obsolete root key
 authorization only after a successful deployment and external health checks.
+
+## Deployment asset downloads and first rollout
+
+Before uploading or activating a release, the workflow runs the **already installed**
+`upgrade-deployment-assets` helper. It checks that the requested SHA is the
+current GitHub main head, then fetches the root-managed scripts from that exact
+commit over HTTPS and validates all of them before installing any. The helper
+retries only curl receive failures (exit 56): at most three attempts per GET,
+with 1s and 2s delays and a 20s timeout per attempt. It discards partial files
+before retrying. Other failures and exhausted retries stop the deployment.
+
+On the first deployment containing this change, the old helper still makes the
+initial downloads. One normal successful update installs the retrying helper;
+no separate host edit or new sudo grant is needed. Verify the root-owned
+`DEPLOYMENT_ASSETS_COMMIT` and the installed helper against the reviewed release
+SHA after deployment. The marker alone does not prove that the app activated.
+
+If that bootstrap fails, check the exact Actions attempt, the installed assets
+marker (read-only), the current main SHA and live deployment health before
+deciding whether to rerun. Rerun an authorized exact-SHA deploy only after
+confirming it is still current, no equivalent deploy is running or has
+succeeded, and the failure occurred before upload or activation. If activation
+may have begun, reconcile its actual state first; do not blindly retry the
+workflow, SSH, upload or activation commands.
 
 ## Notification scheduler
 
