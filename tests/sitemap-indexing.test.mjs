@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { checkIndexing, inspectSitemap } from "../scripts/check-indexing.mjs";
+import { checkIndexing, inspectSitemap, verifyAliasRedirect } from "../scripts/check-indexing.mjs";
 
 const site = "https://loudweekend.eu";
 const languages = ["x-default", "en", "de", "ru"];
@@ -215,6 +215,10 @@ test("the HTTP smoke check validates crawl access and indexing directives", asyn
       ["Disallow: /*", /robots\.txt blocks Googlebot on \/sitemap\.xml/],
       ["Disallow: /festivals/", /robots\.txt blocks Googlebot on \/festivals\/synthetic\//],
       ["Allow: /\n\nUser-agent: Bingbot\nDisallow: /de/", /robots\.txt blocks Bingbot on \/de\//],
+      [
+        "Allow: /\n\nUser-agent: OAI-SearchBot\nDisallow: /de/",
+        /robots\.txt blocks OAI-SearchBot on \/de\//,
+      ],
     ]) {
       robotsBody = `User-agent: *\n${rules}\nSitemap: ${site}/sitemap.xml\n`;
       await assert.rejects(checkIndexing(origin), expected);
@@ -313,4 +317,24 @@ test("exact-edition locale clusters require reciprocal canonical years and rejec
       /unsupported sitemap path/,
     );
   }
+});
+
+test("migration aliases keep the original path and raw query without adding a redirect hop", () => {
+  const path = "/de/festivals/example/?ref=a%2Bb";
+  const target = site + path;
+  for (const status of [301, 308]) verifyAliasRedirect(status, target, path);
+  for (const status of [302, 307]) {
+    assert.throws(() => verifyAliasRedirect(status, target, path), /unexpected alias redirect/);
+    verifyAliasRedirect(status, target, path, false);
+  }
+  assert.throws(() => verifyAliasRedirect(200, target, path, false), /unexpected alias redirect/);
+  assert.throws(() => verifyAliasRedirect(301, site, path), /preserve canonical path/);
+  assert.throws(
+    () => verifyAliasRedirect(301, site + "/de/festivals/example/", path),
+    /preserve canonical path/,
+  );
+  assert.throws(
+    () => verifyAliasRedirect(301, "http://www.loudweekend.eu" + path, path),
+    /preserve canonical path/,
+  );
 });

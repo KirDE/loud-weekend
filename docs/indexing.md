@@ -6,12 +6,17 @@ from an installed checkout to check the public site without credentials. It
 checks the default robots group and sitemap reference, XML structure, unique
 canonical URLs in supported public route classes, non-future modification
 dates, and reciprocal EN/DE/RU
-alternatives. It checks Googlebot and Bingbot access to every URL in the
+alternatives. It checks Googlebot, Bingbot and OAI-SearchBot access to every URL in the
 sitemap against the fetched robots.txt rules, but requests HTML only for a
 bounded sample. The HTML request uses Next.js's non-streaming metadata mode
 and checks that canonical and hreflang links are in the document head. A
 redirect, error document or incomplete response is a
-failed check, not evidence that indexing is healthy. Update the checker when
+failed check, not evidence that indexing is healthy. On the public origin the
+checker also verifies HTTP/www and legacy-host redirects without following them.
+HTTP/www must use permanent redirects. The legacy host may use temporary
+redirects during the approved migration; both schemes must preserve the exact
+path and query and point directly at the HTTPS apex. The loopback test mode
+does not contact the public aliases. Update the checker when
 intentionally adding a new sitemap route class.
 
 `lastmod` comes from published changes to fields shown on the corresponding
