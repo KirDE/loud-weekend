@@ -1,8 +1,6 @@
 "use client";
 import { useId, useRef, useState } from "react";
-import { maxTripBudgets } from "@/lib/trip-budget";
 import { serializePlannerState } from "@/lib/planner-storage";
-import { maxPlaylistArtistPreferences } from "@/lib/playlist-selection";
 import { useLanguage } from "./LanguageProvider";
 import { useLocalPlanner, type PlannerState } from "./LocalPlanner";
 import {
@@ -122,6 +120,7 @@ export function PlannerReset({
   const [changed, setChanged] = useState(false);
   const [failed, setFailed] = useState(false);
   const [undoError, setUndoError] = useState(false);
+  const [restoring, setRestoring] = useState(false);
 
   function open() {
     setFailed(false);
@@ -140,24 +139,34 @@ export function PlannerReset({
     dialog.current?.showModal();
   }
 
-  function reset() {
+  async function reset() {
     const baseline = resetBaseline.current;
     if (!baseline || planner.persistence === "unreadable") return false;
     try {
-      const current = browserRunningOrderSnapshot(localStorage);
-      if (
-        Object.keys(current).length !== Object.keys(baseline).length ||
-        Object.entries(current).some(
-          ([key, picks]) => JSON.stringify(picks) !== JSON.stringify(baseline[key]),
-        )
-      ) {
+      const previous = snapshot(planner);
+      let runningOrders: Record<string, string[]> = {};
+      let runningOrdersChanged = false;
+      try {
+        await planner.clear(() => {
+          runningOrders = browserRunningOrderSnapshot(localStorage);
+          if (
+            Object.keys(runningOrders).length !== Object.keys(baseline).length ||
+            Object.entries(runningOrders).some(
+              ([key, picks]) => JSON.stringify(picks) !== JSON.stringify(baseline[key]),
+            )
+          ) {
+            runningOrdersChanged = true;
+            throw new Error("Running orders changed before reset");
+          }
+          clearBrowserRunningOrders(localStorage, runningOrders);
+        });
+      } catch (error) {
+        if (!runningOrdersChanged) throw error;
         setChanged(true);
         return false;
       }
-      const previous = { ...snapshot(planner), runningOrders: current };
-      planner.clear(() => clearBrowserRunningOrders(localStorage, current));
       setUndoError(false);
-      setBackup(previous);
+      setBackup({ ...previous, runningOrders });
       setFailed(false);
       window.dispatchEvent(new Event(timetablePlanChanged));
       return true;
@@ -167,28 +176,22 @@ export function PlannerReset({
     }
   }
 
-  function undo(backup: Backup) {
-    if (Object.keys({ ...backup.tripBudgets, ...planner.tripBudgets }).length > maxTripBudgets) {
-      setUndoError(true);
-      return;
-    }
+  async function undo(backup: Backup) {
+    setRestoring(true);
+    setUndoError(false);
+    setFailed(false);
     try {
       const { runningOrders, ...plan } = backup;
-      const current = planner.playlistExcludedArtists;
-      const saved = plan.playlistExcludedArtists;
-      const playlistExcludedArtists =
-        current && saved
-          ? [...new Set([...current, ...saved])].slice(0, maxPlaylistArtistPreferences)
-          : (current ?? saved);
-      if (runningOrders) restoreBrowserRunningOrders(localStorage, runningOrders);
-      planner.merge({ ...plan, playlistExcludedArtists });
+      await planner.restore(plan, () => {
+        if (runningOrders) restoreBrowserRunningOrders(localStorage, runningOrders);
+      });
       window.dispatchEvent(new Event(timetablePlanChanged));
       setBackup(null);
-      setUndoError(false);
-      setFailed(false);
     } catch (error) {
       if (error instanceof RangeError) setUndoError(true);
       else setFailed(true);
+    } finally {
+      setRestoring(false);
     }
   }
   function close() {
@@ -211,7 +214,7 @@ export function PlannerReset({
         ref={trigger}
         type="button"
         className="outlineButton"
-        disabled={!planner.ready || disabled}
+        disabled={!planner.ready || disabled || restoring}
         onClick={open}
       >
         {t.clear}
@@ -261,12 +264,10 @@ export function PlannerReset({
             type="submit"
             value="reset"
             disabled={disabled || !planner.ready || !canReset}
-            onClick={(event) => {
-              if (disabled || !planner.ready || !canReset) {
-                event.preventDefault();
-                return;
-              }
-              if (!reset()) event.preventDefault();
+            onClick={async (event) => {
+              event.preventDefault();
+              if (disabled || !planner.ready || !canReset) return;
+              if (await reset()) dialog.current?.close();
             }}
           >
             {t.confirm}
@@ -277,7 +278,7 @@ export function PlannerReset({
       {backup && (
         <div>
           <p role="status">{t.done}</p>
-          <button type="button" disabled={disabled} onClick={() => undo(backup)}>
+          <button type="button" disabled={disabled || restoring} onClick={() => void undo(backup)}>
             {t.undo}
           </button>
           {undoError && (

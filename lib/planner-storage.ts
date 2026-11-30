@@ -144,7 +144,7 @@ export function serializePlannerState(state: PlannerState) {
 }
 
 const persistedSlug = /^[a-z0-9][a-z0-9-]{0,179}$/;
-const plannerStorageKey = "festival-radar-planner-v1";
+export const plannerStorageKey = "festival-radar-planner-v1";
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -186,6 +186,98 @@ export function parsePlannerState(value: string) {
     playlistExcludedArtists: readPlaylistExclusions(parsed.playlistExcludedArtists),
     savedFilters: readDiscoveryPreferences(parsed.savedFilters),
   };
+}
+
+export type BrowserPlanner = ReturnType<typeof parsePlannerState>;
+
+function sameValue(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (!left || !right || typeof left !== "object" || typeof right !== "object") return false;
+  if (Array.isArray(left) || Array.isArray(right))
+    return (
+      Array.isArray(left) &&
+      Array.isArray(right) &&
+      left.length === right.length &&
+      left.every((value, index) => sameValue(value, right[index]))
+    );
+  const other = right as Record<string, unknown>;
+  // Object insertion order is not persisted meaning; array order still matters.
+  const entries = Object.entries(left).filter(([, value]) => value !== undefined);
+  return (
+    entries.length === Object.values(other).filter((value) => value !== undefined).length &&
+    entries.every(([key, value]) => Object.hasOwn(other, key) && sameValue(value, other[key]))
+  );
+}
+
+/** Keep unchanged field identities so account readbacks still detect intervening edits. */
+export function reusePlannerFields(previous: BrowserPlanner, next: BrowserPlanner): BrowserPlanner {
+  // Use the same representation as the storage decoder for an empty season.
+  if (next.seasonAttendance && !Object.keys(next.seasonAttendance).length)
+    next = { ...next, seasonAttendance: undefined };
+  const fields = Object.keys(next) as (keyof BrowserPlanner)[];
+  if (fields.every((key) => sameValue(next[key], previous[key]))) return previous;
+  const unchanged = fields.filter((key) => sameValue(next[key], previous[key]));
+  return { ...next, ...Object.fromEntries(unchanged.map((key) => [key, previous[key]])) };
+}
+
+function rebaseRecord<T extends object>(base: T, local: T, remote: T): T {
+  const result = new Map(Object.entries(remote));
+  const keys = new Set([...Object.keys(base), ...Object.keys(local)] as (keyof T & string)[]);
+  for (const key of keys) {
+    if (sameValue(base[key], local[key])) continue;
+    if (Object.hasOwn(local, key)) result.set(key, local[key]);
+    else result.delete(key);
+  }
+  return Object.fromEntries(result) as T;
+}
+
+/** Only unsaved edits are replayed. For the same entry, the last successful commit wins. */
+export function rebaseBrowserPlanner(
+  base: BrowserPlanner,
+  local: BrowserPlanner,
+  remote: BrowserPlanner,
+) {
+  const tripBudgets = rebaseRecord(base.tripBudgets, local.tripBudgets, remote.tripBudgets);
+  const exclusions = mergeSelection(
+    local.playlistExcludedArtists ?? [],
+    remote.playlistExcludedArtists ?? [],
+    base.playlistExcludedArtists ?? [],
+  );
+  const playlistExcludedArtists = readPlaylistExclusions(exclusions);
+  if (Object.keys(tripBudgets).length > maxTripBudgets || !playlistExcludedArtists)
+    return undefined;
+  const seasonAttendance = rebaseRecord(
+    base.seasonAttendance ?? {},
+    local.seasonAttendance ?? {},
+    remote.seasonAttendance ?? {},
+  );
+  return reusePlannerFields(local, {
+    favoriteFestivals: mergeSelection(
+      local.favoriteFestivals,
+      remote.favoriteFestivals,
+      base.favoriteFestivals,
+    ),
+    favoriteArtists: mergeSelection(
+      local.favoriteArtists,
+      remote.favoriteArtists,
+      base.favoriteArtists,
+    ),
+    attendance: rebaseRecord(base.attendance, local.attendance, remote.attendance),
+    seasonAttendance: Object.keys(seasonAttendance).length ? seasonAttendance : undefined,
+    tripBudgets,
+    playlistFestivals: mergeSelection(
+      local.playlistFestivals,
+      remote.playlistFestivals,
+      base.playlistFestivals,
+    ),
+    playlistExcludedArtists:
+      playlistExcludedArtists.length ||
+      local.playlistExcludedArtists ||
+      remote.playlistExcludedArtists
+        ? playlistExcludedArtists
+        : undefined,
+    savedFilters: rebaseRecord(base.savedFilters, local.savedFilters, remote.savedFilters),
+  });
 }
 
 type PlannerStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;

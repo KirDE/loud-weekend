@@ -64,7 +64,8 @@ for (const [locale, copy] of Object.entries(labels)) {
     const errors = await mockStorage(page, "get");
     await page.goto(`/${locale}/planner/`);
     await expect(page.getByText(copy.warning, { exact: false })).toBeVisible();
-    await south(page).check();
+    await south(page).click();
+    await expect(south(page)).toBeChecked();
     await page.getByRole("button", { name: copy.clear, exact: true }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByRole("button", { name: copy.reset, exact: true })).toBeDisabled();
@@ -84,7 +85,7 @@ test("quota failure preserves the last saved plan and makes in-memory changes ex
 }) => {
   const errors = await mockStorage(page, "set");
   await page.goto("/en/planner/");
-  await south(page).check();
+  await south(page).click();
   await expect(south(page)).toBeChecked();
   await expect(page.getByText("Changes could not be saved", { exact: false })).toBeVisible();
   expect(await page.evaluate(() => window.originalPlanner())).toEqual(previous);

@@ -157,7 +157,7 @@ function BudgetForm({
   stored: Estimate | undefined;
   t: Copy;
   locale: string;
-  onSave: (estimate: Estimate) => boolean;
+  onSave: (estimate: Estimate) => Promise<boolean>;
   status: string;
   clearStatus: () => void;
   ticketReference: ReturnType<typeof budgetTicketReference>;
@@ -205,11 +205,11 @@ function BudgetForm({
         setTicketBlank(!ticketInput.current?.value.trim());
         setPreview(read(event.currentTarget));
       }}
-      onSubmit={(event) => {
+      onSubmit={async (event) => {
         event.preventDefault();
         const value = read(event.currentTarget);
         if (!value) return setError(t.invalid);
-        setError(onSave(value) ? "" : t.limit);
+        setError((await onSave(value)) ? "" : t.limit);
       }}
       aria-describedby={notice}
     >
@@ -373,13 +373,13 @@ export function TripBudget({ festivals }: { festivals: Festival[] }) {
           locale={locale}
           status={status}
           clearStatus={() => setStatus("")}
-          onSave={(plan) => {
-            const saved = planner.setTripBudget(selected, plan);
+          onSave={async (plan) => {
+            const saved = await planner.setTripBudget(selected, plan);
             setStatus(saved ? t.saved : "");
             return saved;
           }}
-          onRemove={() => {
-            planner.setTripBudget(selected, undefined);
+          onRemove={async () => {
+            await planner.setTripBudget(selected, undefined);
             if (!options.some(([key]) => key === selected)) setSelected("");
             setStatus(t.removed);
           }}

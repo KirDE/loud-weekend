@@ -265,7 +265,10 @@ for (const [locale, t] of Object.entries(copy))
       expect(docs.collections.payload.playlistExcludedArtists).toEqual(["sample-artist"]);
       await page.getByRole("button", { name: t.clear, exact: true }).click();
       await page.getByRole("button", { name: t.confirm, exact: true }).click();
-      await page.getByRole("checkbox", { name: "Synthetic Fest", exact: true }).check();
+      await expect(page.getByRole("dialog")).not.toBeVisible();
+      const festival = page.getByRole("checkbox", { name: "Synthetic Fest", exact: true });
+      await festival.click();
+      await expect(festival).toBeChecked();
       await panel.getByRole("button", { name: t.sync, exact: true }).click();
       await expect(panel).toHaveAttribute("aria-busy", "false");
       expect(docs.collections.payload.playlistExcludedArtists).toEqual([]);
@@ -363,7 +366,8 @@ test("Spotify import does not restore a selection removed while account sync is 
 
   await page.goto("/en/planner/");
   const choice = page.locator(".playlistFestivalGrid input").first();
-  await choice.check();
+  await choice.click();
+  await expect(choice).toBeChecked();
   const panel = page.locator(".accountSync");
   await panel.getByRole("button", { name: copy.en.import, exact: true }).click();
   await writeStarted;
@@ -522,7 +526,8 @@ test("signing out removes the private account view but keeps device choices", as
   const panel = page.locator(".accountSync");
   await expect(panel.getByRole("link", { name: "Synthetic private playlist" })).toBeVisible();
   const choice = page.locator(".playlistFestivalGrid input").first();
-  await choice.check();
+  await choice.click();
+  await expect(choice).toBeChecked();
   const selection = () =>
     page.evaluate(
       () => JSON.parse(localStorage.getItem("festival-radar-planner-v1"))?.playlistFestivals,

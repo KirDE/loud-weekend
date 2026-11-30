@@ -188,11 +188,12 @@ test("undo merges the backup without removing selections made after reset", asyn
   await page.getByRole("button", { name: copy.en.clear, exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: copy.en.reset, exact: true }).click();
   await expect.poll(() => state(page)).toEqual(empty);
-  await page
+  const south = page
     .locator(".playlistFestivalGrid label")
     .filter({ hasText: "Synthetic South" })
-    .getByRole("checkbox")
-    .check();
+    .getByRole("checkbox");
+  await south.click();
+  await expect(south).toBeChecked();
   await page.getByRole("button", { name: copy.en.undo }).click();
   await expect
     .poll(async () => (await state(page)).playlistFestivals.slice().sort())
@@ -247,6 +248,7 @@ test("backup, reset and undo include edition running orders without writing the 
     [archive]: ["archived-show"],
   });
   await reset.click();
+  await expect(dialog).not.toBeVisible();
   expect(
     await page.evaluate(
       (keys) => keys.map((key) => localStorage.getItem(key)),
@@ -254,7 +256,9 @@ test("backup, reset and undo include edition running orders without writing the 
     ),
   ).toEqual([null, null, "keep"]);
   await page.evaluate((key) => localStorage.setItem(key, '["new-show"]'), current);
-  await page.getByRole("button", { name: copy.en.undo }).click();
+  const undo = page.getByRole("button", { name: copy.en.undo });
+  await undo.click();
+  await expect(undo).toHaveCount(0);
   expect(
     await page.evaluate(
       (keys) => keys.map((key) => localStorage.getItem(key)),
