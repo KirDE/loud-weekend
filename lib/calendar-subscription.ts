@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { readApprovedEditionLifecycleInSnapshot } from "./ingestion/edition-lifecycle-proposal-store.ts";
-import { calendarFile } from "./planning.ts";
+import { calendarFile, isCalendarAttendance } from "./planning.ts";
 
 export const calendarPrivateHeaders = {
   "Cache-Control": "private, no-store",
@@ -56,7 +56,7 @@ export async function readCalendarFeed(db: PrismaClient, key: string) {
       const slugs =
         attendance && typeof attendance === "object" && !Array.isArray(attendance)
           ? Object.entries(attendance)
-              .filter(([, value]) => value === "going" || value === "maybe")
+              .filter(([, value]) => isCalendarAttendance(value))
               .map(([slug]) => slug)
           : [];
       if (!slugs.length) return calendarFile([]);

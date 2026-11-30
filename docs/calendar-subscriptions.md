@@ -1,5 +1,10 @@
 # Private calendar subscriptions
 
+The planner's one-time attendance downloads include only editions marked Going
+or Maybe that have calendar-eligible dates. Favoriting a festival keeps it in
+the saved list but does not schedule it; Not going never adds it to a download.
+Season downloads also require published date evidence.
+
 From the signed-in planner, sync the plan and create a private subscription
 URL. Add the URL as a subscription in a calendar application, rather than
 importing it as a one-time download. The feed includes dated Going and Maybe

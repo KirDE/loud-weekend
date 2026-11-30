@@ -15,7 +15,7 @@ import { TripBudget } from "./TripBudget";
 import { PersonalCalendar } from "./PersonalCalendar";
 import { FestivalViews } from "./FestivalViews";
 import { SeasonNavigation } from "./SeasonNavigation";
-import { calendarEligible, calendarFile } from "@/lib/planning";
+import { calendarEligible, calendarFile, isCalendarAttendance } from "@/lib/planning";
 import { editionOnHiatus } from "@/lib/edition-lifecycle";
 import { useLanguage, translate, type Language } from "./LanguageProvider";
 
@@ -308,7 +308,11 @@ export function PlannerPage({
     p.setPlaylistExclusions([...next]);
   }
   const dated = planned
-    .filter(calendarEligible)
+    .filter(
+      (festival) =>
+        isCalendarAttendance(p.editionAttendance(festival.slug, festival.editionYear)) &&
+        calendarEligible(festival),
+    )
     .sort((a, b) => a.startDate!.localeCompare(b.startDate!));
   const calendarYear = dated[0]?.editionYear;
   const calendarFilename =
