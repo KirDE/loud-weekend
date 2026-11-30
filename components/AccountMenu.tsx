@@ -155,7 +155,19 @@ export function AccountMenu() {
         window.clearTimeout(timeout);
         if (!signal.aborted) setReady(true);
       });
+    function openSignIn() {
+      // An explicit 401 from the initiating action may invalidate a cached menu session.
+      sessionCheck.abort();
+      setUser(null);
+      setReady(true);
+      setMode("login");
+      setError("");
+      setOpen(true);
+      trigger.current?.focus();
+    }
+    window.addEventListener("loud-weekend-open-sign-in", openSignIn);
     return () => {
+      window.removeEventListener("loud-weekend-open-sign-in", openSignIn);
       window.clearTimeout(timeout);
       sessionCheck.abort();
     };
@@ -258,7 +270,13 @@ export function AccountMenu() {
 
   const googleForm = (mode: "link" | "login") =>
     googleAvailable && (
-      <form method="post" action={`/api/auth/google/start/?mode=${mode}`}>
+      <form
+        method="post"
+        action={`/api/auth/google/start/?mode=${mode}`}
+        onSubmit={() => {
+          window.dispatchEvent(new Event("loud-weekend-google-redirect"));
+        }}
+      >
         <button type="submit" disabled={busy}>
           {google[mode]}
         </button>

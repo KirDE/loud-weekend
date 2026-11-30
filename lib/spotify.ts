@@ -5,11 +5,15 @@ export const spotifyEndpoints = () => ({
   api: (process.env.SPOTIFY_API_URL ?? "https://api.spotify.com").replace(/\/$/, ""),
 });
 
+export class SpotifyUnavailable extends Error {}
+export class SpotifyReconnectRequired extends Error {}
+
 export const spotifyConfig = () => {
   const clientId = process.env.SPOTIFY_CLIENT_ID;
   const clientSecret = process.env.SPOTIFY_CLIENT_SECRET;
   const appUrl = process.env.APP_URL;
-  if (!clientId || !clientSecret || !appUrl) throw new Error("Spotify OAuth is not configured");
+  if (!clientId || !clientSecret || !appUrl)
+    throw new SpotifyUnavailable("Spotify OAuth is not configured");
   return {
     clientId,
     clientSecret,
@@ -31,6 +35,10 @@ export async function spotifyAccessToken(encryptedRefreshToken: string) {
     }),
     cache: "no-store",
   });
-  if (!response.ok) throw new Error("Spotify token refresh failed");
+  if (!response.ok) {
+    const body = response.status === 400 ? await response.json().catch(() => null) : null;
+    if (body?.error === "invalid_grant") throw new SpotifyReconnectRequired();
+    throw new Error("Spotify token refresh failed");
+  }
   return ((await response.json()) as { access_token: string }).access_token;
 }
