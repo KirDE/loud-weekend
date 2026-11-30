@@ -102,7 +102,36 @@ for (const [lang, labels] of Object.entries({
       .toBe(true);
     await input.fill("stuttgart");
     await input.press("Enter");
-    await expect(page.getByRole("button", { name: /Stuttgart/ })).toBeVisible();
+    const city = page.getByRole("button", { name: /Stuttgart/ });
+    await expect(city).toBeVisible();
+    await page.locator(".themeToggle").click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    const metadataContrast = () =>
+      city.locator(".originSearchPlaceMeta").evaluate((meta) => {
+        function luminance(color) {
+          const channels = color
+            .match(/\d+/g)
+            .slice(0, 3)
+            .map((value) => {
+              const v = Number(value) / 255;
+              return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+            });
+          return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+        }
+        const text = luminance(getComputedStyle(meta).color);
+        const background = luminance(getComputedStyle(meta.closest("button")).backgroundColor);
+        return (Math.max(text, background) + 0.05) / (Math.min(text, background) + 0.05);
+      });
+    await city.hover();
+    expect.soft(await metadataContrast()).toBeGreaterThanOrEqual(4.5);
+    await page.mouse.move(0, 0);
+    await input.focus();
+    await input.press("Tab");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await expect(city).toBeFocused();
+    expect(await city.evaluate((button) => button.matches(":focus-visible"))).toBe(true);
+    expect.soft(await metadataContrast()).toBeGreaterThanOrEqual(4.5);
     await input.fill("Munsing");
     await expect(page.getByRole("button", { name: /Stuttgart/ })).toHaveCount(0);
     await page.getByRole("button", { name: labels[2] }).click();
