@@ -228,7 +228,8 @@ for (const [language, [choose, first, , , , , create]] of Object.entries(copy)) 
     });
     const link = page.locator(`a[href="${url}"]`);
     await expect(link).toBeVisible();
-    await artist.uncheck();
+    await artist.click();
+    await expect(artist).not.toBeChecked();
     await expect(link).toHaveCount(0);
     await submit();
     await expect(page.locator(".playlistStatus")).toContainText(failure);
@@ -236,7 +237,8 @@ for (const [language, [choose, first, , , , , create]] of Object.entries(copy)) 
     await submit();
     await expect(link).toBeVisible();
     expect(requests[2]).toEqual(requests[1]);
-    await festival.check();
+    await festival.click();
+    await expect(festival).toBeChecked();
     await expect(link).toHaveCount(0);
     await submit();
     await expect(page.locator(".playlistStatus")).toContainText(unconfirmed);
