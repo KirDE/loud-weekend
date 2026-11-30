@@ -4,7 +4,15 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { transform } from "esbuild";
 import { NoRecentSetlistTracks, RecentSetlistRateLimit } from "../lib/catalog/recent-setlists.ts";
+import { repertoireEditionSchema } from "../lib/catalog/spotify-repertoire.ts";
+import * as selectionLimits from "../lib/playlist-selection.ts";
+import { editionOnHiatus } from "../lib/edition-lifecycle.ts";
 const require = createRequire(import.meta.url);
+const edition = { festivalSlug: "synthetic", editionYear: 2027 };
+const catalogue = {
+  festivals: [{ slug: "synthetic", name: "Verified festival", editionYear: 2027 }],
+  discoveryLineups: { artistSlugsByFestival: { synthetic: ["echo-a", "echo-b"] } },
+};
 async function handler({ error, signedIn = true } = {}) {
   const calls = [];
   const dependencies = {
@@ -19,6 +27,10 @@ async function handler({ error, signedIn = true } = {}) {
     "@/lib/request-origin": { rejectUntrustedOrigin: () => null },
     "@/lib/spotify": { spotifyAccessToken: async () => "synthetic", spotifyEndpoints: () => ({}) },
     "@/lib/playlist-depth": { playlistDepths: ["quick", "preview", "recent", "deep"] },
+    "@/lib/catalog/repository": { getCatalog: async () => catalogue },
+    "@/lib/catalog/spotify-repertoire": { repertoireEditionSchema },
+    "@/lib/edition-lifecycle": { editionOnHiatus },
+    "@/lib/playlist-selection": selectionLimits,
     "@/lib/catalog/selection-artists": {
       selectionArtists: async () => [{ name: "Bound canonical" }],
     },
@@ -105,3 +117,33 @@ test(
     assert.equal(ordinary.calls.length, 1);
   },
 );
+
+const submit = (payload) =>
+  new Request("https://synthetic.test/api/spotify/selection-playlist", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
+test("canonical requests preserve separate identities and trust catalog festival labels only", async () => {
+  const h = await handler();
+  const response = await h.POST(
+    submit({ artistSlugs: ["echo-b", "echo-a", "echo-a"], editions: [edition, edition] }),
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual(h.calls[0].artists, ["echo-b", "echo-a"]);
+  assert.deepEqual(h.calls[0].festivals, ["Verified festival"]);
+});
+
+test("canonical requests reject stale editions, off-roster slugs and oversized/mixed payloads", async () => {
+  for (const payload of [
+    { artistSlugs: ["echo-a"], editions: [{ ...edition, editionYear: 2026 }] },
+    { artistSlugs: ["off-roster"], editions: [edition] },
+    { artistSlugs: ["echo-a"], editions: Array(51).fill(edition) },
+    { artistSlugs: Array(251).fill("echo-a"), editions: [edition] },
+    { artistSlugs: ["echo-a"], editions: [edition], artists: ["Echo"], festivals: ["Synthetic"] },
+  ]) {
+    const h = await handler();
+    assert.equal((await h.POST(submit(payload))).status, 400);
+    assert.deepEqual(h.calls, []);
+  }
+});

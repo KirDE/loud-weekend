@@ -64,13 +64,13 @@ test("scoped overrides isolate editions and malformed overrides fail closed", as
     { key: trackPolicyKey("act"), payload: policy },
     { key: trackPolicyKey("act", edition), payload: scoped },
   ]);
-  assert.deepEqual((await spotifyTrackPoliciesForArtists(db, [artist], edition)).Act, scoped);
+  assert.deepEqual((await spotifyTrackPoliciesForArtists(db, [artist], edition)).act, scoped);
   for (const context of [
     undefined,
     { ...edition, editionYear: 2028 },
     { ...edition, festivalSlug: "other" },
   ])
-    assert.deepEqual((await spotifyTrackPoliciesForArtists(db, [artist], context)).Act, policy);
+    assert.deepEqual((await spotifyTrackPoliciesForArtists(db, [artist], context)).act, policy);
   rows[1].payload = { excluded: true };
   await assert.rejects(spotifyTrackPoliciesForArtists(db, [artist], edition));
 });

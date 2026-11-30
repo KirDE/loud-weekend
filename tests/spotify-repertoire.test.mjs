@@ -57,7 +57,7 @@ test("edition overrides stay out of other years, festivals and context-free sele
   ];
   const acts = [{ slug: "joint-act", name: "Act" }];
   assert.deepEqual(
-    (await spotifyRepertoiresForArtists(fixture(rows).db, acts, edition)).Act,
+    (await spotifyRepertoiresForArtists(fixture(rows).db, acts, edition))["joint-act"],
     scoped,
   );
   for (const context of [
@@ -66,7 +66,7 @@ test("edition overrides stay out of other years, festivals and context-free sele
     { ...edition, festivalSlug: "other" },
   ])
     assert.deepEqual(
-      (await spotifyRepertoiresForArtists(fixture(rows).db, acts, context)).Act,
+      (await spotifyRepertoiresForArtists(fixture(rows).db, acts, context))["joint-act"],
       profile,
     );
   const onlyScoped = rows.slice(2);
@@ -115,8 +115,8 @@ test(
       { slug: "joint-act", name: "One live act" },
       { slug: "solo", name: "Solo" },
     ]);
-    assert.deepEqual(Object.keys(result), ["One live act"]);
-    assert.deepEqual(result["One live act"], profile);
+    assert.deepEqual(Object.keys(result), ["joint-act"]);
+    assert.deepEqual(result["joint-act"], profile);
     assert.deepEqual(f.requests, [[B + "joint-act", B + "solo"], [P + profile.key]]);
   },
 );
@@ -177,5 +177,5 @@ test("one reviewed artist is album-bounded without inventing a canonical identit
   const result = await spotifyRepertoiresForArtists(fixture(rows).db, [
     { slug: "joint-act", name: "Ambiguous billing" },
   ]);
-  assert.deepEqual(result["Ambiguous billing"], single);
+  assert.deepEqual(result["joint-act"], single);
 });

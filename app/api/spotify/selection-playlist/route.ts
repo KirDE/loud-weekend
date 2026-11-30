@@ -14,13 +14,52 @@ import {
 } from "@/lib/selection-playlist";
 import { playlistDepths } from "@/lib/playlist-depth";
 import { selectionArtists } from "@/lib/catalog/selection-artists";
+import { getCatalog } from "@/lib/catalog/repository";
+import { repertoireEditionSchema } from "@/lib/catalog/spotify-repertoire";
+import { editionOnHiatus } from "@/lib/edition-lifecycle";
+import {
+  maxPlaylistArtists,
+  maxPlaylistFestivals,
+  playlistArtistSlug,
+} from "@/lib/playlist-selection";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
 
-const payload = z.object({
-  artists: z.array(z.string().trim().min(1).max(200)).min(1).max(250),
-  depth: z.enum(playlistDepths).optional(),
-  festivals: z.array(z.string().trim().min(1).max(200)).min(1).max(50),
-});
+const label = z.string().trim().min(1).max(200);
+const depth = z.enum(playlistDepths).optional();
+const payload = z.union([
+  z
+    .object({
+      artistSlugs: z.array(z.string().regex(playlistArtistSlug)).min(1).max(maxPlaylistArtists),
+      editions: z.array(repertoireEditionSchema).min(1).max(maxPlaylistFestivals),
+      depth,
+    })
+    .strict(),
+  z.object({
+    artistSlugs: z.never().optional(),
+    editions: z.never().optional(),
+    artists: z.array(label).min(1).max(maxPlaylistArtists),
+    festivals: z.array(label).min(1).max(maxPlaylistFestivals),
+    depth,
+  }),
+]);
+
+async function verifyPlaylistEditions(
+  editions: z.infer<typeof repertoireEditionSchema>[],
+  slugs: string[],
+) {
+  const { festivals, discoveryLineups } = await getCatalog();
+  const currentBySlug = new Map(festivals.map((f) => [f.slug, f]));
+  const names = new Map<string, string>();
+  const roster = new Set<string>();
+  for (const { festivalSlug, editionYear } of editions) {
+    const key = `${festivalSlug}:${editionYear}`;
+    const festival = currentBySlug.get(festivalSlug);
+    if (!festival || festival.editionYear !== editionYear || editionOnHiatus(festival)) return null;
+    names.set(key, festival.name);
+    for (const slug of discoveryLineups.artistSlugsByFestival[festivalSlug] ?? []) roster.add(slug);
+  }
+  return slugs.every((slug) => roster.has(slug)) ? [...names.values()] : null;
+}
 
 export async function POST(request: Request) {
   const originError = rejectUntrustedOrigin(request);
@@ -32,15 +71,24 @@ export async function POST(request: Request) {
   const connection = await db.spotifyConnection.findUnique({ where: { userId: user.id } });
   if (!connection) return error("Connect Spotify before creating a playlist.", 409);
   try {
-    const resolved = await selectionArtists(db, parsed.data.artists);
+    const input = parsed.data;
+    const slugs = input.artistSlugs ? [...new Set(input.artistSlugs)] : null;
+    const festivals = input.editions
+      ? await verifyPlaylistEditions(input.editions, slugs ?? [])
+      : input.festivals;
+    if (!festivals) return error("Refresh the planner and select a current festival lineup.", 400);
+    const artists = slugs ?? ("artists" in input ? input.artists : []);
+    const resolved = await selectionArtists(db, slugs ? { slugs } : artists);
     const canonicalArtists =
-      parsed.data.depth === "recent" ? await withRecentSetlists(db, resolved) : resolved;
+      input.depth === "recent" ? await withRecentSetlists(db, resolved) : resolved;
     const token = await spotifyAccessToken(connection.encryptedRefreshToken);
     return Response.json(
       await createSelectionPlaylist({
         token,
         spotifyUserId: connection.spotifyUserId,
-        ...parsed.data,
+        artists,
+        festivals,
+        depth: input.depth,
         canonicalArtists,
         request: (url, init) => {
           const target = new URL(url);

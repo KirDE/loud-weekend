@@ -120,7 +120,22 @@ for (const [
     const request = page.waitForRequest("**/api/spotify/selection-playlist");
     await page.getByRole("button", { name: create }).click();
     const body = (await request).postDataJSON();
-    expect(body.artists).toEqual([second, third]);
+    expect(body.artistSlugs).toEqual(["second-artist", thirdSlug]);
+    expect(body.editions).toEqual([
+      { festivalSlug: "synthetic-fest", editionYear: 2027 },
+      { festivalSlug: "synthetic-west", editionYear: 2027 },
+    ]);
+    const json = page.locator('a[download="loud-weekend-playlist-artists.json"]');
+    const uri = await json.getAttribute("href");
+    const fallbackData = JSON.parse(decodeURIComponent(uri.split(",")[1]));
+    expect(fallbackData).toEqual({
+      version: 1,
+      editions: body.editions,
+      artists: [
+        { slug: "second-artist", name: second, label: second },
+        { slug: thirdSlug, name: third, label: third },
+      ],
+    });
     expect(body.depth).toBe("preview");
     await expect(page.getByText(quotaLabel, { exact: false })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(

@@ -221,9 +221,9 @@ test("actual reviewer approval→catalogue EN/DE/RU desktop and mobile, offline 
   );
   await page.getByRole("button", { name: "Create private Spotify playlist", exact: true }).click();
   await expect.poll(() => submitted).toBeTruthy();
-  expect(submitted.artists).not.toContain("Paused Browser Artist");
-  expect(submitted.artists).toContain("Sample Artist");
-  expect(submitted.festivals).not.toContain("Rock en Seine");
+  expect(submitted.artistSlugs).toContain("sample-artist");
+  expect(submitted.artistSlugs).not.toContain("paused-browser-roster");
+  expect(submitted.editions.map((edition) => edition.festivalSlug)).not.toContain("rock-en-seine");
   const attendance = page.locator(".planList select");
   await expect(attendance).toHaveValue("going");
   await expect(attendance).toBeEnabled();

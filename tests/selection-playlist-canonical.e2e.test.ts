@@ -229,3 +229,34 @@ test("reviewed canonical MBID drives cached recent evidence and global reservati
   const [unresolved] = await withRecentSetlists(db, [mismatch], { apiKey: "" });
   assert.equal(unresolved.recentEvidence, undefined);
 });
+
+test("same-name DB artists retain distinct verified IDs and independent track policy", async () => {
+  const name = "Synthetic Shared Display " + suffix;
+  const first = await artist(name, true);
+  const second = await artist(name, true);
+  const blocked = {
+    schemaVersion: 1,
+    excluded: true,
+    reviewedOriginal: false,
+    blockedPrimaryNames: [],
+    blockedVersionHints: [],
+  };
+  const selected = { ...blocked, excluded: false, strictPrimary: true };
+  for (const [row, payload] of [
+    [first, blocked],
+    [second, selected],
+  ] as const) {
+    const key = "spotify-track-policy:" + row.slug;
+    await db.operationalState.create({ data: { key, payload } });
+    keys.push(key);
+  }
+
+  const [left, right] = await selectionArtists(db, {
+    slugs: [first.slug, second.slug, first.slug],
+  });
+  assert.equal(left.spotifyId, first.providerId);
+  assert.equal(right.spotifyId, second.providerId);
+  assert.deepEqual(left.trackPolicy, blocked);
+  assert.deepEqual(right.trackPolicy, selected);
+  assert.equal((await selectionArtists(db, [name]))[0].slug, null);
+});

@@ -101,7 +101,7 @@ const { code } = await transform(
   await readFile(new URL("../components/PlannerPage.tsx", import.meta.url), "utf8"),
   { loader: "tsx", jsx: "automatic", format: "cjs", target: "es2022" },
 );
-function readyPlanner(items, locale, overrides = {}) {
+function readyPlanner(items, locale, overrides = {}, catalogOverrides = {}) {
   const preferences = {
     ready: true,
     favoriteFestivals: [paused.slug, active.slug],
@@ -159,6 +159,7 @@ function readyPlanner(items, locale, overrides = {}) {
         artistSlugsByFestival: { [active.slug]: ["sample-artist"], [paused.slug]: ["paused-only"] },
         legacyFavoriteSlugs: {},
       },
+      ...catalogOverrides,
     }),
   );
   assert.deepEqual(preferences, before);
@@ -278,6 +279,35 @@ for (const locale of ["en", "de", "ru"])
       2,
     );
   });
+
+for (const locale of ["en", "de", "ru"]) {
+  test(`planner export keeps distinct IDs and labels for homonyms in ${locale}`, () => {
+    const homonyms = [
+      { slug: "echo-a", name: "Echo" },
+      { slug: "echo-b", name: "Echo" },
+    ];
+    const catalog = {
+      catalogueArtists: homonyms,
+      lineups: {
+        artistSlugsByFestival: { [active.slug]: homonyms.map(({ slug }) => slug) },
+        legacyFavoriteSlugs: {},
+      },
+    };
+    for (const excluded of [[], ["echo-a"]]) {
+      const html = readyPlanner([active], locale, { playlistExcludedArtists: excluded }, catalog);
+      assert.match(html, /Echo \(echo-a\)/);
+      assert.match(html, /Echo \(echo-b\)/);
+      const json = html.match(/href="data:application\/json;charset=utf-8,([^"]+)"/)[1];
+      assert.deepEqual(JSON.parse(decodeURIComponent(json)), {
+        version: 1,
+        editions: [{ festivalSlug: active.slug, editionYear: active.editionYear }],
+        artists: homonyms
+          .filter(({ slug }) => !excluded.includes(slug))
+          .map((artist) => ({ ...artist, label: `Echo (${artist.slug})` })),
+      });
+    }
+  });
+}
 
 test("an approved hiatus cannot create a personal-calendar conflict or erase attendance", () => {
   const current = { ...active, startDate: paused.startDate, endDate: paused.endDate };

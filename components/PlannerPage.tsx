@@ -5,7 +5,7 @@ import { favoriteArtistLabels, type FavoriteArtistIdentity } from "@/lib/favorit
 import Link from "./CatalogLink";
 import { useState } from "react";
 import { playlistDepths, type PlaylistDepth } from "@/lib/playlist-depth";
-import { playlistLineup } from "@/lib/playlist-selection";
+import { maxPlaylistArtists, maxPlaylistFestivals, playlistLineup } from "@/lib/playlist-selection";
 import type { DiscoveryLineups } from "@/lib/discovery-sort";
 import type { Festival } from "@/lib/domain/festival";
 import { useLocalPlanner, type Attendance } from "./LocalPlanner";
@@ -49,6 +49,7 @@ type PlannerLabels = {
   fallback: string;
   fallbackHelp: string;
   downloadArtists: string;
+  downloadArtistJson: string;
 };
 
 const plannerLabels: Record<Language, PlannerLabels> = {
@@ -88,6 +89,7 @@ const plannerLabels: Record<Language, PlannerLabels> = {
       " download this saved selection and import it with a playlist" +
       " transfer tool that supports newline-separated artists.",
     downloadArtists: "Download artist list",
+    downloadArtistJson: "Download artist IDs (.json)",
   },
   de: {
     eyebrow: "LOKALER REISEPLANER",
@@ -127,6 +129,7 @@ const plannerLabels: Record<Language, PlannerLabels> = {
       "ere sie mit einem Playlist-Transferwerkzeug, das zeilengetre" +
       "nnte Künstler unterstützt.",
     downloadArtists: "Künstlerliste herunterladen",
+    downloadArtistJson: "Künstler-IDs herunterladen (.json)",
   },
   ru: {
     eyebrow: "ЛОКАЛЬНЫЙ ПЛАН ПОЕЗДКИ",
@@ -165,6 +168,7 @@ const plannerLabels: Record<Language, PlannerLabels> = {
       "реноса плейлистов с поддержкой артистов, разделённых строкам" +
       "и.",
     downloadArtists: "Скачать список артистов",
+    downloadArtistJson: "Скачать ID артистов (.json)",
   },
 };
 const playlistCopy = {
@@ -274,11 +278,16 @@ export function PlannerPage({
   const planned = festivals.filter(
     (f) => p.favoriteFestivals.includes(f.slug) || p.editionAttendance(f.slug, f.editionYear),
   );
-  const selected = festivals.filter(
-    (f) => p.playlistFestivals.includes(f.slug) && !editionOnHiatus(f),
+  const currentBySlug = new Map(festivals.map((f) => [f.slug, f]));
+  const selected = [...currentBySlug.values()].flatMap((festival) =>
+    p.playlistFestivals.includes(festival.slug) &&
+    festival.editionYear !== undefined &&
+    !editionOnHiatus(festival)
+      ? [{ festivalSlug: festival.slug, editionYear: festival.editionYear }]
+      : [],
   );
   const candidates = playlistLineup(
-    selected.map((festival) => festival.slug),
+    selected.map((festival) => festival.festivalSlug),
     lineups,
     catalogueArtists,
   );
@@ -292,12 +301,16 @@ export function PlannerPage({
           : undefined,
     ),
   );
-  const artists = [
-    ...new Set(
-      candidates.filter((artist) => !excluded.has(artist.slug)).map((artist) => artist.name),
-    ),
-  ].sort();
-  const exceedsProviderLimit = artists.length > 250 || selected.length > 50;
+  const labelCount = new Map<string, number>();
+  for (const { name } of candidates) labelCount.set(name, (labelCount.get(name) ?? 0) + 1);
+  const artistLabel = (slug: string, name: string) =>
+    (labelCount.get(name) ?? 0) > 1 ? `${name} (${slug})` : name;
+  const artists = candidates
+    .filter(({ slug }) => !excluded.has(slug))
+    .map(({ slug, name }) => ({ slug, name, label: artistLabel(slug, name) }))
+    .sort((a, b) => a.label.localeCompare(b.label, language));
+  const exceedsProviderLimit =
+    artists.length > maxPlaylistArtists || selected.length > maxPlaylistFestivals;
 
   function selectArtists(favoritesOnly: boolean) {
     const next = new Set(excluded);
@@ -327,8 +340,8 @@ export function PlannerPage({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          artists,
-          festivals: selected.map((festival) => festival.name),
+          artistSlugs: artists.map(({ slug }) => slug),
+          editions: selected,
           ...(depth === "quick" ? {} : { depth }),
         }),
       });
@@ -511,7 +524,7 @@ export function PlannerPage({
                         checked={!excluded.has(slug)}
                         onChange={() => p.togglePlaylistArtist(slug)}
                       />
-                      <span>{name}</span>
+                      <span>{artistLabel(slug, name)}</span>
                     </label>
                   ))}
                 </div>
@@ -572,10 +585,19 @@ export function PlannerPage({
                   <p>{t.fallbackHelp}</p>
                   <a
                     className="outlineButton"
-                    href={`data:text/plain;charset=utf-8,${encodeURIComponent(artists.join("\n"))}`}
+                    href={`data:text/plain;charset=utf-8,${encodeURIComponent(artists.map((a) => a.name).join("\n"))}`}
                     download="loud-weekend-playlist-artists.txt"
                   >
                     {t.downloadArtists}
+                  </a>
+                  <a
+                    className="outlineButton"
+                    href={`data:application/json;charset=utf-8,${encodeURIComponent(
+                      JSON.stringify({ version: 1, editions: selected, artists }),
+                    )}`}
+                    download="loud-weekend-playlist-artists.json"
+                  >
+                    {t.downloadArtistJson}
                   </a>
                 </details>
               </div>

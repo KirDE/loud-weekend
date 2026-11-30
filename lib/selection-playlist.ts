@@ -151,8 +151,9 @@ export async function createSelectionPlaylist(input: {
       matches.length === 1
         ? matches[0]
         : { requestedName: name, name, slug: null, spotifyId: null };
-    if (artist.slug && seen.has(artist.slug)) continue;
-    if (artist.slug) seen.add(artist.slug);
+    const identity = artist.catalogueId ?? artist.slug;
+    if (identity && seen.has(identity)) continue;
+    if (identity) seen.add(identity);
     artists.push(artist);
   }
   const pools = [];

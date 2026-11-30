@@ -110,8 +110,8 @@ export async function spotifyRepertoiresForArtists(
     const artist = bindings[i].artist;
     if (!profile || !artist || !profile.artistSlugs.includes(artist.slug))
       throw new Error("Missing or mismatched repertoire binding");
-    if (Object.hasOwn(result, artist.name)) throw new Error("Ambiguous repertoire artist name");
-    result[artist.name] = profile;
+    if (Object.hasOwn(result, artist.slug)) throw new Error("Duplicate repertoire artist slug");
+    result[artist.slug] = profile;
   }
   return result;
 }
@@ -156,8 +156,8 @@ export async function spotifyTrackPoliciesForArtists(
       (edition && rows.find((r) => r.key === trackPolicyKey(artist.slug, edition))) ||
       rows.find((r) => r.key === trackPolicyKey(artist.slug));
     if (!row) continue;
-    if (Object.hasOwn(result, artist.name)) throw new Error("Ambiguous track policy artist name");
-    result[artist.name] = spotifyTrackPolicySchema.parse(row.payload);
+    if (Object.hasOwn(result, artist.slug)) throw new Error("Duplicate track policy artist slug");
+    result[artist.slug] = spotifyTrackPolicySchema.parse(row.payload);
   }
   return result;
 }
