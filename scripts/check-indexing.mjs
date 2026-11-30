@@ -7,7 +7,7 @@ const site = "https://loudweekend.eu";
 const namespace = "http://www.sitemaps.org/schemas/sitemap/0.9";
 const xhtmlNamespace = "http://www.w3.org/1999/xhtml";
 const languages = ["x-default", "en", "de", "ru"];
-const crawlers = ["Googlebot", "Bingbot"];
+const crawlers = ["Googlebot", "Bingbot", "OAI-SearchBot"];
 const monitor = "LoudWeekendIndexingCheck/1.0";
 // Next.js serves blocking head metadata for Bingbot. Keep the monitor
 // identifiable while requesting that HTML-only crawler representation.
@@ -169,6 +169,40 @@ export function inspectSitemap(xml, now = Date.now()) {
   return entries;
 }
 
+export function verifyAliasRedirect(status, location, path, permanent = true) {
+  const validStatuses = permanent ? [301, 308] : [301, 302, 307, 308];
+  assert.ok(
+    validStatuses.includes(status),
+    `unexpected alias redirect status ${status} for ${path}`,
+  );
+  assert.equal(
+    location,
+    site + path,
+    `alias redirect does not preserve canonical path/query: ${path}`,
+  );
+}
+
+async function checkPublicAliases() {
+  const hosts = [
+    ["http://loudweekend.eu", true],
+    ["http://www.loudweekend.eu", true],
+    ["https://www.loudweekend.eu", true],
+    ["http://festivals.kir-it.de", false],
+    ["https://festivals.kir-it.de", false],
+  ];
+  for (const [origin, permanent] of hosts) {
+    for (const path of ["/", "/robots.txt", "/sitemap.xml", "/de/?migration-probe=a%2Bb"]) {
+      const response = await fetch(origin + path, {
+        redirect: "manual",
+        signal: AbortSignal.timeout(10_000),
+        headers: { "User-Agent": monitor },
+      });
+      await response.body?.cancel();
+      verifyAliasRedirect(response.status, response.headers.get("location"), path, permanent);
+    }
+  }
+}
+
 function outsideTemplate(_, element) {
   // A parsed template has a document-fragment parent between its contents
   // and the template element, so follow the full tree, including fragments.
@@ -258,6 +292,7 @@ export async function checkIndexing(origin = site) {
       if (catalogueLink === "/archive/") sample.add("/archive/");
     }
   }
+  if (origin === site) await checkPublicAliases();
   return { entries: entries.size, sampled: sample.size };
 }
 
