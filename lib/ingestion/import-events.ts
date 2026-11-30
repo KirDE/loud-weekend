@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { inspectSource } from "./agent-issues.ts";
 import { fingerprint } from "./agent-contract.ts";
-import type { ImportEvent } from "./import-event-queue.ts";
+import { repairRetryIdentity, type ImportEvent } from "./import-event-queue.ts";
 export type DispatchEvent =
   | { eventId: string; kind: "source"; sourceId: string; issueId: string }
   | { eventId: string; kind: "repair"; repairId: string };
@@ -11,6 +11,7 @@ export async function prepareImportEvent(
   db: PrismaClient,
   event: ImportEvent,
   now = new Date(),
+  expected: { outboxKey?: string; dispatchId?: string } = {},
 ): Promise<{ event?: DispatchEvent; defer?: Date }> {
   if (event.kind === "repair") {
     const row = await db.operationalState.findUnique({
@@ -18,13 +19,24 @@ export async function prepareImportEvent(
     });
     const p = row?.payload as any;
     if (!p || p.status === "completed") return {};
+    const retryAt = p.retryAt ?? null;
+    const eventId = fingerprint({ repairId: event.repairId, retryAt });
+    const identity = retryAt
+      ? repairRetryIdentity(event.repairId, p.resultHash, retryAt)
+      : event.repairId;
+    // An obsolete generation must not be deferred or promoted into the current retry.
+    if (
+      (expected.outboxKey !== undefined && expected.outboxKey !== "import-event-" + identity) ||
+      (expected.dispatchId !== undefined && expected.dispatchId !== eventId)
+    )
+      return {};
     if (row!.leaseExpiresAt && row!.leaseExpiresAt > now) return { defer: row!.leaseExpiresAt };
     if (p.retryAt && new Date(p.retryAt) > now) return { defer: new Date(p.retryAt) };
     return {
       event: {
         kind: "repair",
         repairId: event.repairId,
-        eventId: fingerprint({ repairId: event.repairId, retryAt: p.retryAt ?? null }),
+        eventId,
       },
     };
   }
@@ -73,7 +85,7 @@ export async function verifyDispatchEvent(db: PrismaClient, event: DispatchEvent
           sourceId: event.sourceId,
           attemptId: (await inspectSource(db, event.sourceId))?.attempt?.id ?? "",
         };
-  const current = await prepareImportEvent(db, input);
+  const current = await prepareImportEvent(db, input, new Date(), { dispatchId: event.eventId });
   return {
     ready: Boolean(current.event && fingerprint(current.event) === fingerprint(event)),
     obsolete:
@@ -109,7 +121,7 @@ key,payload
     const row = rows[0];
     let payload = row.payload;
     try {
-      const prepared = await prepareImportEvent(db, payload);
+      const prepared = await prepareImportEvent(db, payload, new Date(), { outboxKey: row.key });
       if (prepared.defer) payload = { ...payload, notBefore: prepared.defer.toISOString() };
       else {
         if (prepared.event) {

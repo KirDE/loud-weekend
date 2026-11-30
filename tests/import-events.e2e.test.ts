@@ -11,8 +11,13 @@ import {
   prepareImportEvent,
   verifyDispatchEvent,
 } from "../lib/ingestion/import-events.ts";
-import { enqueueParserRepair } from "../lib/ingestion/parser-repairs.ts";
+import {
+  claimParserRepair,
+  enqueueParserRepair,
+  finishParserRepair,
+} from "../lib/ingestion/parser-repairs.ts";
 import { extractFestivalCandidate } from "../lib/ingestion/extract.ts";
+import { fingerprint } from "../lib/ingestion/agent-contract.ts";
 import { evaluateCandidate } from "../lib/ingestion/policy.ts";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 let sourceId: string, runId: string, url: string;
@@ -164,6 +169,56 @@ test("repair creation is transactional, deduplicated and completion never wakes 
   });
   assert.deepEqual(await verifyDispatchEvent(db, sent[0]), { ready: false, obsolete: true });
 });
+test("an initial repair event becomes obsolete when its repair is explicitly deferred", async () => {
+  const id = await db.$transaction((tx) =>
+    enqueueParserRepair(tx, { sourceId, issueId: "d".repeat(64), festivalSlug: "synthetic-fest" }),
+  );
+  const initial = await prepareImportEvent(db, { kind: "repair", repairId: id });
+  assert.ok(initial.event);
+  const claim = await claimParserRepair(db, id);
+  const retry = { status: "retry", reason: "Waiting for a verified release" } as const;
+  await finishParserRepair(db, id, claim.leaseToken, retry);
+  assert.deepEqual(await verifyDispatchEvent(db, initial.event), { ready: false, obsolete: true });
+
+  const outboxKey = "import-event-" + id;
+  const sent: unknown[] = [];
+  const send = async (event: unknown) => {
+    sent.push(event);
+  };
+  assert.deepEqual(await drainImportEvents(db, send), { delivered: 0, failed: 0 });
+  const initialRow = await db.operationalState.findUniqueOrThrow({ where: { key: outboxKey } });
+  assert.equal((initialRow.payload as { status: string }).status, "done");
+
+  // Advance the disposable fixture through the next producer retry without sleeping.
+  const repairKey = "parser-repair-" + id;
+  const repair = await db.operationalState.findUniqueOrThrow({ where: { key: repairKey } });
+  const retryAt = new Date(0).toISOString();
+  const payload = repair.payload as { resultHash: string; retryAt: string };
+  const oldRetryKey =
+    "import-event-" +
+    id +
+    "-" +
+    fingerprint({ hash: payload.resultHash, retryAt: payload.retryAt });
+  const newRetryKey =
+    "import-event-" + id + "-" + fingerprint({ hash: payload.resultHash, retryAt });
+  const pending = await db.operationalState.findUniqueOrThrow({ where: { key: oldRetryKey } });
+  await db.$transaction([
+    db.operationalState.update({
+      where: { key: repairKey },
+      data: { payload: { ...payload, retryAt } },
+    }),
+    db.operationalState.update({
+      where: { key: oldRetryKey },
+      data: { key: newRetryKey, payload: { ...(pending.payload as object), notBefore: retryAt } },
+    }),
+  ]);
+  assert.deepEqual(await drainImportEvents(db, send), { delivered: 1, failed: 0 });
+  assert.deepEqual(await drainImportEvents(db, send), { delivered: 0, failed: 0 });
+  assert.deepEqual(sent, [
+    { kind: "repair", repairId: id, eventId: fingerprint({ repairId: id, retryAt }) },
+  ]);
+});
+
 test("empty/healthy idle importer and missing attempts do not dispatch", async () => {
   assert.deepEqual(
     await drainImportEvents(db, async () => {
