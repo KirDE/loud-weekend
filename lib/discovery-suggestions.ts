@@ -1,4 +1,6 @@
 import type { Festival } from "./domain/festival.ts";
+import type { DiscoveryLineups } from "./discovery-sort.ts";
+import { announcedArtists } from "./festival-lineup.ts";
 
 export type SuggestionArtist = { slug: string; name: string; aliases: readonly string[] };
 export type SearchSuggestion = {
@@ -33,12 +35,63 @@ function oneEdit(left: string, right: string) {
   );
 }
 
-function score(needle: string, haystack: string) {
+function score(needle: string, haystack: string, allowTypo = true) {
+  if (!haystack) return Infinity;
   if (needle === haystack) return 0;
   if (haystack.startsWith(needle)) return 1;
   if (haystack.includes(needle)) return 2;
-  if (needle.length >= 4 && oneEdit(needle, haystack)) return 3;
+  if (allowTypo && needle.length >= 4 && oneEdit(needle, haystack)) return 3;
   return Infinity;
+}
+
+function rankedMatches<T extends { terms: readonly string[] }>(
+  needle: string,
+  entries: readonly T[],
+) {
+  const hits = entries.flatMap((entry) => {
+    const rank = Math.min(...entry.terms.map((term) => score(needle, term, needle.length <= 80)));
+    return Number.isFinite(rank) ? [{ entry, rank }] : [];
+  });
+  // A typo match is a fallback, not a near-name result alongside literal matches.
+  return hits.some(({ rank }) => rank < 3) ? hits.filter(({ rank }) => rank < 3) : hits;
+}
+
+function artistTerms({ name, aliases }: SuggestionArtist) {
+  return [name, ...aliases].map(normalized);
+}
+
+export function discoveryFestivalSearchIndex(
+  festivals: readonly Festival[],
+  artists: readonly SuggestionArtist[],
+  lineups?: DiscoveryLineups,
+) {
+  const termsByArtist = new Map(artists.map((artist) => [artist.slug, artistTerms(artist)]));
+  return festivals.map((festival) => {
+    const roster = announcedArtists(festival);
+    // Alias lookup is identity-based. A matching display name never confers another artist's aliases.
+    const canonicalTerms = roster.length
+      ? (lineups?.artistSlugsByFestival[festival.slug] ?? []).flatMap(
+          (slug) => termsByArtist.get(slug) ?? [],
+        )
+      : [];
+    return {
+      slug: festival.slug,
+      terms: [
+        ...[festival.name, festival.city ?? "", festival.country, ...roster].map(normalized),
+        ...canonicalTerms,
+      ],
+    };
+  });
+}
+
+export function matchingDiscoveryFestivalSlugs(
+  query: string,
+  index: ReturnType<typeof discoveryFestivalSearchIndex>,
+) {
+  const needle = normalized(query);
+  if (!query.trim()) return new Set(index.map(({ slug }) => slug));
+  if (!needle) return new Set<string>();
+  return new Set(rankedMatches(needle, index).map(({ entry }) => entry.slug));
 }
 
 export function discoverySuggestionIndex(
@@ -57,9 +110,9 @@ export function discoverySuggestionIndex(
     });
   }
   const index = {
-    artists: artists.map(({ slug, name, aliases }) => ({
-      suggestion: { id: slug, label: name, href: `/artists/${slug}/` },
-      terms: [name, ...aliases].map(normalized),
+    artists: artists.map((artist) => ({
+      suggestion: { id: artist.slug, label: artist.name, href: `/artists/${artist.slug}/` },
+      terms: artistTerms(artist),
     })),
     festivals: festivals.map(({ slug, name, countryCode, editionYear }) => ({
       suggestion: {
@@ -87,12 +140,8 @@ export function discoverySuggestions(
   const collator = new Intl.Collator(locale, { sensitivity: "base" });
   const top = (entries: readonly { suggestion: SearchSuggestion; terms: readonly string[] }[]) => {
     if (needle.length < 2 || needle.length > 80) return [];
-    return entries
-      .map(({ suggestion, terms }) => ({
-        suggestion,
-        rank: Math.min(...terms.map((term) => score(needle, term))),
-      }))
-      .filter(({ rank }) => Number.isFinite(rank))
+    return rankedMatches(needle, entries)
+      .map(({ entry, rank }) => ({ suggestion: entry.suggestion, rank }))
       .sort(
         (a, b) =>
           a.rank - b.rank ||

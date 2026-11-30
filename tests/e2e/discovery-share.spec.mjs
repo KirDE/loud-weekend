@@ -122,3 +122,21 @@ for (const [locale, t] of Object.entries(labels)) {
     }
   });
 }
+
+for (const locale of Object.keys(labels)) {
+  test(`restores normalized artist search with country and roster filters (${locale})`, async ({
+    page,
+  }) => {
+    const filters = "filters=1&q=fixture-stage+name&matchArtist=second-artist";
+    const search = page.locator(".search input");
+    const cards = page.locator(".festivalCard h2");
+    await page.goto(`/${locale}/?${filters}`);
+    await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
+    await expect(search).toHaveValue("fixture-stage name");
+    await expect(cards).toHaveText(["Synthetic Fest"]);
+    await page.goto(`/${locale}/?${filters}&country=FR`);
+    await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
+    await expect(search).toHaveValue("fixture-stage name");
+    await expect(cards).toHaveCount(0);
+  });
+}

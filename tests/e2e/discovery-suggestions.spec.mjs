@@ -60,11 +60,18 @@ for (const [locale, t] of Object.entries(labels)) {
         city.evaluate((button) => button.offsetWidth === button.parentElement.clientWidth),
       )
       .toBe(true);
+    await city.click();
+    await expect(search).toHaveValue("Sample City");
+    await search.fill("fixture—stage name");
+    await expect(panel.getByRole("link", { name: "Second Artist", exact: true })).toBeVisible();
+    await expect(page.locator(".festivalCard h2")).toHaveText(["Synthetic Fest"]);
     await search.fill("secod artist");
     const artist = panel
       .getByRole("region", { name: t.artists })
       .getByRole("link", { name: "Second Artist", exact: true });
     await expect(artist).toHaveAttribute("href", "/artists/second-artist/");
+    await search.press("Enter");
+    await expect(page.locator(".festivalCard h2")).toHaveText(["Synthetic Fest"]);
     await search.press("ArrowDown");
     await expect(artist).toBeFocused();
     await expect
