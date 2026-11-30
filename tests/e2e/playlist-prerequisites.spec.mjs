@@ -57,7 +57,10 @@ for (const [lang, [signin, action, connect, disconnected, unavailable, fallback]
       expect(route.request().postDataJSON().depth).toBe("deep");
       expect(route.request().postDataJSON()).toMatchObject({
         artistSlugs: ["second-artist"],
-        editions: [{ festivalSlug: "synthetic-fest", editionYear: 2027 }],
+        editions: [
+          { festivalSlug: "synthetic-fest", editionYear: 2027 },
+          { festivalSlug: "synthetic-west", editionYear: 2027 },
+        ],
       });
       return route.fulfill(
         attempts === 1
