@@ -84,9 +84,19 @@ if ! "$runtime_preflight/app/.runtime/node" --version; then
   echo 'Bundled Node cannot run: install required host libraries (including libatomic1) before retrying deployment.' >&2
   exit 1
 fi
+tar -xzf "$archive" -C "$runtime_preflight" app/CONTAINER_IMAGE.tar app/CONTAINER_IMAGE_ID
+# Load and validate the reviewed image before changing the database.
+test -f "$runtime_preflight/app/CONTAINER_IMAGE.tar" && test -f "$runtime_preflight/app/CONTAINER_IMAGE_ID"
+read -r container_image < "$runtime_preflight/app/CONTAINER_IMAGE_ID"
+[[ "$container_image" =~ ^sha256:[0-9a-f]{64}$ ]]
+docker load --input "$runtime_preflight/app/CONTAINER_IMAGE.tar"
+[[ "$(docker image inspect --format '{{.Id}}' "loudweekend-release:$commit")" == "$container_image" ]]
+[[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' \
+    "$container_image")" == "$commit" ]]
 rm -rf -- "$runtime_preflight"
 runtime_preflight=""
 install -d -m 0755 "$app_root/releases" "$shared"
+install -d -o www-data -g www-data -m 0750 "$shared/public-health"
 install -d -o www-data -g www-data -m 0750 "$shared/ingestion"
 if [[ ! -e "$shared/ingestion/source-fetch.lock" && ! -L "$shared/ingestion/source-fetch.lock" ]]; then
   install -o www-data -g www-data -m 0640 /dev/null "$shared/ingestion/source-fetch.lock"
@@ -131,6 +141,7 @@ rm -rf "$release"
 install -d -m 0755 "$release"
 tar -xzf "$archive" --strip-components=1 -C "$release"
 test "$(cat "$release/DEPLOYED_COMMIT")" = "$commit"
+rm -f -- "$release/CONTAINER_IMAGE.tar"
 source "$release/scripts/deploy/db-due-assets.sh"
 source "$release/scripts/deploy/db-due-scheduler-assets.sh"
 scheduler_backup="$(mktemp -d /run/festival-radar-scheduler.XXXXXXXX)"
@@ -172,31 +183,34 @@ flock -w 600 7 || { echo 'Spotify operation still active' >&2; exit 5; }
 exec 6<"$provider_lock_dir/refresh-youtube_music.lock"
 flock -w 600 6 || { echo 'YouTube operation still active' >&2; exit 5; }
 "$release/.runtime/node" node_modules/prisma/build/index.js generate
-"$release/.runtime/node" node_modules/prisma/build/index.js migrate deploy
+docker run --rm --pull=never --network host --user 33:33 --cap-drop=ALL \
+  --security-opt=no-new-privileges --env DATABASE_URL "$container_image" \
+  /app/.runtime/node node_modules/prisma/build/index.js migrate deploy
 
+
+install -o root -g root -m 0755 "$release/scripts/deploy/run-web-release" \
+  /usr/local/libexec/festival-radar/run-web-release
 
 cat > "/etc/systemd/system/$service.service" <<UNIT
 [Unit]
 Description=Loud Weekend Next.js application
-After=network-online.target postgresql.service
-Wants=network-online.target
+After=network-online.target postgresql.service docker.service
+Wants=network-online.target docker.service
 
 [Service]
 Type=simple
-User=www-data
-Group=www-data
-WorkingDirectory=$app_root/current
 EnvironmentFile=$shared/production.env
 Environment=NODE_ENV=production
 Environment=PORT=$port
 Environment=HOSTNAME=127.0.0.1
-ExecStart=$app_root/current/.runtime/node server.js
+ExecStart=/usr/local/libexec/festival-radar/run-web-release
+ExecStop=-/usr/bin/docker stop --time 25 loudweekend-web
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true
 PrivateTmp=true
-ProtectSystem=strict
-ReadWritePaths=$app_root
+KillMode=mixed
+TimeoutStopSec=45
 
 [Install]
 WantedBy=multi-user.target
@@ -464,18 +478,20 @@ fi
 mv -f "$staged_env" "$env_file"
 ln -sfn "$release" "$app_root/current"
 chown -R www-data:www-data "$release" "$shared"
+chown root:root "$release" "$release/DEPLOYED_COMMIT" "$release/CONTAINER_IMAGE_ID"
+chmod 0755 "$release"
+chmod 0644 "$release/DEPLOYED_COMMIT" "$release/CONTAINER_IMAGE_ID"
 systemctl daemon-reload
 systemctl enable "$service"
 for collection_job in artist-identities source-monitor spotify-stats; do
   systemctl enable --now "$service-collection-$collection_job.timer"
 done
 
-systemctl restart "$service"
-systemctl enable --now "$service-notifications.timer"
-systemctl enable --now "$service-analytics-retention.timer"
-bash "$release/scripts/deploy/reconfigure-webserver.sh" "$domain"
-
 healthy=false
+if systemctl restart "$service" &&
+   systemctl enable --now "$service-notifications.timer" &&
+   systemctl enable --now "$service-analytics-retention.timer" &&
+   bash "$release/scripts/deploy/reconfigure-webserver.sh" "$domain"; then
 for _ in $(seq 1 20); do
   if response="$(curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:$port/api/health/deployment/")" \
     && grep -Fq "\"commit\":\"$commit\"" <<<"$response" \
@@ -486,6 +502,7 @@ for _ in $(seq 1 20); do
   fi
   sleep 2
 done
+fi
 
 if [[ "$healthy" != true ]]; then
   if [[ -n "$previous" && -d "$previous" && "$previous_commit" =~ ^[0-9a-f]{40}$ &&

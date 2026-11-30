@@ -96,7 +96,9 @@ test("runtime packaging rejects a mismatched builder before creating the artifac
 test("installer preflights the archive runtime before any production mutation", async () => {
   const installer = await readFile("scripts/deploy/install-release.sh", "utf8");
   const start = installer.indexOf('runtime_preflight="$(mktemp -d)"');
-  const end = installer.indexOf('install -d -m 0755 "$app_root/releases"');
+  const end = installer.indexOf(
+    'tar -xzf "$archive" -C "$runtime_preflight" app/CONTAINER_IMAGE.tar',
+  );
   assert.ok(start > 0 && end > start);
   assert.ok(end < installer.indexOf("systemctl disable --now festival-radar-db-due.timer"));
   const preflight = installer.slice(start, end);

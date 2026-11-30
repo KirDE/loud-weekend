@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+app_root=/opt/festival-radar
+release=$(readlink -e -- "$app_root/current")
+commit=${release##*/}
+[[ "$commit" =~ ^[0-9a-f]{40}$ && "$release" == "$app_root/releases/$commit" ]]
+[[ "$(cat "$release/DEPLOYED_COMMIT")" == "$commit" ]]
+case "${DEPLOYED_COMMIT:-}" in
+  "$commit") ;;
+  *) echo 'Environment does not match the selected release.' >&2; exit 1 ;;
+esac
+if [[ ! -f "$release/CONTAINER_IMAGE_ID" ]]; then
+  # The first rollout can roll back to the previously installed native release.
+  cd "$release"
+  exec /usr/bin/setpriv --reuid=www-data --regid=www-data --init-groups --no-new-privs .runtime/node server.js
+fi
+read -r image < "$release/CONTAINER_IMAGE_ID"
+[[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]]
+[[ "$(docker image inspect --format '{{.Id}}' "loudweekend-release:$commit")" == "$image" ]]
+names=(
+  DATABASE_URL AUTH_SECRET APP_URL ADMIN_EMAILS INTERNAL_API_SECRET IMPORT_AGENT_SECRET
+  IMPORT_EVENTS_SSH_TARGET IMPORT_EVENTS_SSH_KEY_B64 IMPORT_EVENTS_KNOWN_HOSTS_B64 IMPORT_EVENTS_KNOWN_HOSTS
+  GOOGLE_OIDC_ENABLED GOOGLE_OIDC_CLIENT_ID GOOGLE_OIDC_CLIENT_SECRET
+  ANALYTICS_OPERATOR_TOKEN ANALYTICS_RETENTION_TOKEN ANALYTICS_RETENTION_DAYS
+  SPOTIFY_CLIENT_ID SPOTIFY_CLIENT_SECRET SPOTIFY_REFRESH_TOKEN SETLIST_API_KEY
+  EMAIL_WEBHOOK_URL TELEGRAM_BOT_TOKEN WEB_PUSH_WEBHOOK_URL NEXT_PUBLIC_WEB_PUSH_VAPID_KEY
+  NODE_ENV PORT HOSTNAME DEPLOYED_COMMIT NOTIFICATION_SCHEDULER_STATE_FILE
+)
+env_args=()
+for name in "${names[@]}"; do
+  if [[ -v "$name" ]]; then env_args+=(--env "$name"); fi
+done
+exec /usr/bin/docker run --rm --name loudweekend-web --init --pull=never --network host --user 33:33 \
+  --cap-drop=ALL --security-opt=no-new-privileges \
+  --mount "type=bind,src=$app_root/shared/public-health,dst=$app_root/shared/public-health,readonly" \
+  "${env_args[@]}" "$image"

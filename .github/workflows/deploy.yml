@@ -38,7 +38,9 @@ jobs:
           AUTH_SECRET: build-only-secret-that-is-never-used-at-runtime
           APP_URL: https://loudweekend.eu
           NEXT_PUBLIC_ANALYTICS_ENDPOINT: /api/analytics/page-view/
-      - name: Package production release
+      - name: Build and package production container
+        env:
+          RELEASE_CONTAINER: "1"
         run: bash scripts/deploy/package-release.sh "$GITHUB_SHA" release.tar.gz
       - name: Configure SSH
         env:
@@ -128,7 +130,7 @@ jobs:
             printf 'SPOTIFY_REFRESH_TOKEN=%q\n' "$SPOTIFY_REFRESH_TOKEN"
             printf 'SETLIST_API_KEY=%q\n' "$SETLIST_API_KEY"
             printf 'NOTIFICATION_SCHEDULER_STATE_FILE=%q\n' \
-            '/opt/festival-radar/shared/notification-scheduler-state.json'
+            '/opt/festival-radar/shared/public-health/notification-scheduler-state.json'
             printf 'DEPLOYED_COMMIT=%q\n' "$GITHUB_SHA"
           } > production.env
       - name: Upload and activate release

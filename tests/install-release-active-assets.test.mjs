@@ -75,6 +75,9 @@ async function fixture(t, options = {}) {
     await writeFile(dir + "/" + asset, value);
   }
   await writeFile(stage + "/DEPLOYED_COMMIT", sha);
+  await writeFile(stage + "/CONTAINER_IMAGE_ID", "sha256:" + "c".repeat(64) + "\n");
+  await writeFile(stage + "/CONTAINER_IMAGE.tar", "mock Docker archive");
+  await writeFile(stage + "/scripts/deploy/run-web-release", "#!/bin/bash\nexit 0\n");
   await writeFile(stage + "/.runtime/npm/bin/npm-cli.js", "// unused");
   await writeFile(
     stage + "/.runtime/node",
@@ -100,6 +103,14 @@ async function fixture(t, options = {}) {
   await writeFile(stage + "/scripts/deploy/check-python-release.sh", "#!/bin/bash\nexit 0\n");
   await writeFile(stage + "/scripts/deploy/reconfigure-webserver.sh", "#!/bin/bash\nexit 0\n");
   const stubs = {
+    docker: `#!/bin/bash
+case "$1" in
+ load|run) exit 0 ;;
+ image)
+   if [[ "$*" == *org.opencontainers.image.revision* ]]; then echo "${sha}"; else echo "sha256:${"c".repeat(64)}"; fi ;;
+ *) exit 2 ;;
+esac
+`,
     install: `#!/bin/bash
 args=()
 while (( $# )); do case "$1" in -o|-g) shift 2 ;; *) args+=("$1"); shift ;; esac; done
