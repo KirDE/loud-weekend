@@ -32,8 +32,10 @@ with 1s and 2s delays and a 20s timeout per attempt. It discards partial files
 before retrying. Other failures and exhausted retries stop the deployment.
 
 On the first deployment containing this change, the old helper still makes the
-initial downloads. One normal successful update installs the retrying helper;
-no separate host edit or new sudo grant is needed. Verify the root-owned
+initial downloads. If it returns curl 56, Actions retries only the asset
+updater once, before upload or activation. The new helper returns exit 6 on
+exhaustion so Actions does not retry it again. A successful update installs
+the retrying helper; no separate host edit or new sudo grant is needed. Verify the root-owned
 `DEPLOYMENT_ASSETS_COMMIT` and the installed helper against the reviewed release
 SHA after deployment. The marker alone does not prove that the app activated.
 

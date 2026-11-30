@@ -105,7 +105,8 @@ test("retries curl 56 on both GitHub download paths and installs only complete a
 
 test("persistent curl 56 stops at the retry limit without replacing any assets", (t) => {
   const outcome = run(t, { assetCodes: "56" });
-  assert.equal(outcome.result.status, 56, outcome.result.stderr);
+  assert.equal(outcome.result.status, 6, outcome.result.stderr);
+  assert.match(outcome.result.stderr, /exhausted retries after curl exit 56/);
   assert.deepEqual(outcome.calls, [
     main,
     ...assets.map(assetUrl),
@@ -135,4 +136,58 @@ test("a retried main lookup still rejects a different head before asset download
   assert.deepEqual(outcome.calls, [main, main]);
   assert.deepEqual(outcome.installed, []);
   assert.equal(outcome.marker, "previous");
+});
+
+test("the workflow retries only the pre-install exit from the legacy updater", (t) => {
+  const temp = mkdtempSync(join(tmpdir(), "deploy-asset-bootstrap-"));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  const workflow = readFileSync(".github/workflows/deploy.yml", "utf8");
+  const upgradeStep = workflow.match(
+    /      - name: Upgrade deployment assets\n        run: \|\n((?: {10}[^\n]*\n)+)/,
+  )[1];
+  const ssh = join(temp, "ssh");
+  writeFileSync(
+    ssh,
+    String.raw`#!/bin/bash
+set -eu
+printf '%s\n' "$*" >> "$CALLS"
+if [[ $(wc -l < "$CALLS") == 1 ]]; then exit "$FIRST_STATUS"; fi
+exit "$SECOND_STATUS"
+`,
+    { mode: 0o755 },
+  );
+  for (const [first, second, expected, calls] of [
+    [56, 0, 0, 2],
+    [56, 56, 56, 2],
+    [6, 0, 6, 1],
+    [4, 0, 4, 1],
+    [255, 0, 255, 1],
+  ]) {
+    const log = join(temp, "calls");
+    writeFileSync(log, "");
+    const result = spawnSync(
+      "bash",
+      ["-e", "-o", "pipefail", "-c", "sleep() { :; }\n" + upgradeStep],
+      {
+        encoding: "utf8",
+        timeout: 5000,
+        env: {
+          ...process.env,
+          PATH: temp + ":" + process.env.PATH,
+          GITHUB_SHA: commit,
+          CALLS: log,
+          FIRST_STATUS: String(first),
+          SECOND_STATUS: String(second),
+        },
+      },
+    );
+    assert.ifError(result.error);
+    assert.equal(result.status, expected, result.stderr);
+    const command =
+      "production sudo -n /usr/local/libexec/festival-radar/upgrade-deployment-assets";
+    assert.deepEqual(
+      readFileSync(log, "utf8").trim().split("\n"),
+      Array(calls).fill(command + " " + commit),
+    );
+  }
 });

@@ -28,8 +28,13 @@ download() {
     else
       status=$?
     fi
-    if [[ "$status" != 56 || "$attempt" == 3 ]]; then
+    if [[ "$status" != 56 ]]; then
       return "$status"
+    fi
+    if [[ "$attempt" == 3 ]]; then
+      # Keep raw exit 56 reserved for the legacy, single-attempt updater.
+      echo "GitHub download exhausted retries after curl exit 56 ($url)" >&2
+      return 6
     fi
     printf 'GitHub download failed with curl %s; retrying in %ss (%s)\n' "$status" "$attempt" "$url" >&2
     sleep "$attempt"

@@ -131,9 +131,26 @@ jobs:
             '/opt/festival-radar/shared/notification-scheduler-state.json'
             printf 'DEPLOYED_COMMIT=%q\n' "$GITHUB_SHA"
           } > production.env
+      - name: Upgrade deployment assets
+        run: |
+          upgrade_assets() {
+            ssh production sudo -n /usr/local/libexec/festival-radar/upgrade-deployment-assets "$GITHUB_SHA"
+          }
+          if upgrade_assets; then
+            exit 0
+          else
+            status=$?
+          fi
+          # The old updater returns curl 56 only while downloading, before installing anything.
+          # The retrying updater returns 6 on exhaustion, so it never enters this bootstrap path.
+          if [ "$status" -ne 56 ]; then
+            exit "$status"
+          fi
+          echo "Legacy deployment asset download reset; retrying only the asset updater" >&2
+          sleep 1
+          upgrade_assets
       - name: Upload and activate release
         run: |
-          ssh production sudo -n /usr/local/libexec/festival-radar/upgrade-deployment-assets "$GITHUB_SHA"
           ssh production 'test "$(id -un)" = festival-radar-deploy && sudo -n \
           /usr/local/libexec/festival-radar/activate-release \
           0000000000000000000000000000000000000000 2>&1 | grep -Fq "missing regular deployment input"'
