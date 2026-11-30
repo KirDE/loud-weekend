@@ -42,8 +42,18 @@ for (const language of ["en", "de", "ru"] as const) {
         </LanguageProvider>,
       );
 
-    const item = { ...festival, venue: publicFestivalVenue(evidence, festival) };
-    assert.equal(festivalMusicEvent(item, language)?.location.name, evidence.name);
+    const item = {
+      ...festival,
+      coordinates: { latitude: 51, longitude: 11 },
+      venue: publicFestivalVenue(evidence, festival),
+    };
+    const event = festivalMusicEvent(item, language);
+    assert.equal(event?.location.name, evidence.name);
+    assert.deepEqual(event?.location.geo, {
+      "@type": "GeoCoordinates",
+      latitude: evidence.latitude,
+      longitude: evidence.longitude,
+    });
     assert.equal(
       festivalMusicEvent(item, language)?.location.address.addressLocality,
       festival.city,
@@ -55,8 +65,10 @@ for (const language of ["en", "de", "ru"] as const) {
       { ...evidence, city: "Another City" },
       { ...evidence, sourceUrl: "https://other.example.test/venue" },
     ]) {
-      const fallback = { ...festival, venue: publicFestivalVenue(rejected, festival) };
-      assert.equal(festivalMusicEvent(fallback, language)?.location.name, festival.city);
+      const fallback = { ...item, venue: publicFestivalVenue(rejected, festival) };
+      const location = festivalMusicEvent(fallback, language)?.location;
+      assert.equal(location?.name, festival.city);
+      assert.equal(location?.geo, undefined);
       assert.doesNotMatch(render(fallback), /Fixture Venue/);
     }
 
