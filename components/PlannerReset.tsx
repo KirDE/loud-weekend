@@ -14,6 +14,11 @@ import {
 
 const labels = {
   en: {
+    unreadable:
+      "This tab could not read the saved plan. Changes stay in this tab; reloading may lose them.",
+    unsaved: "Changes could not be saved. Download a backup before reloading.",
+    partial:
+      "Only data available in this tab is included. Reset requires access to the saved plan and running orders.",
     clear: "Clear local data",
     title: "Reset this browser's plan?",
     scope:
@@ -32,6 +37,12 @@ const labels = {
       "Undo would exceed a plan limit. Download the backup or remove a newer item, then try again.",
   },
   de: {
+    unreadable:
+      "Der gespeicherte Plan konnte nicht gelesen werden. Änderungen können beim Neuladen verloren gehen.",
+    unsaved:
+      "Änderungen konnten nicht gespeichert werden. Lade vor dem Neuladen eine Sicherung herunter.",
+    partial:
+      "Die Sicherung enthält nur verfügbare Daten. Zum Zurücksetzen ist Zugriff auf Plan und Spielpläne nötig.",
     clear: "Lokale Daten löschen",
     title: "Plan in diesem Browser zurücksetzen?",
     scope:
@@ -51,6 +62,11 @@ const labels = {
       "entferne einen neueren Eintrag und versuche es erneut.",
   },
   ru: {
+    unreadable:
+      "Не удалось прочитать сохранённый план. Изменения могут потеряться при перезагрузке страницы.",
+    unsaved: "Не удалось сохранить изменения. Скачайте резервную копию перед перезагрузкой.",
+    partial:
+      "В копию войдут только доступные данные. Для сброса нужен доступ к плану и расписаниям.",
     clear: "Удалить локальные данные",
     title: "Сбросить план в этом браузере?",
     scope:
@@ -101,7 +117,8 @@ export function PlannerReset({
     description = useId();
   const [backup, setBackup] = useState<Backup | null>(null);
   const [runningOrders, setRunningOrders] = useState<Record<string, string[]>>({});
-  const resetBaseline = useRef(runningOrders);
+  const resetBaseline = useRef<Record<string, string[]> | null>(null);
+  const [canReset, setCanReset] = useState(false);
   const [changed, setChanged] = useState(false);
   const [failed, setFailed] = useState(false);
   const [undoError, setUndoError] = useState(false);
@@ -113,17 +130,21 @@ export function PlannerReset({
       const current = browserRunningOrderSnapshot(localStorage);
       resetBaseline.current = current;
       setRunningOrders(current);
-      onOpenChange(true);
-      dialog.current?.showModal();
+      setCanReset(planner.persistence !== "unreadable");
     } catch {
-      setFailed(true);
+      resetBaseline.current = null;
+      setRunningOrders({});
+      setCanReset(false);
     }
+    onOpenChange(true);
+    dialog.current?.showModal();
   }
 
   function reset() {
+    const baseline = resetBaseline.current;
+    if (!baseline || planner.persistence === "unreadable") return false;
     try {
       const current = browserRunningOrderSnapshot(localStorage);
-      const baseline = resetBaseline.current;
       if (
         Object.keys(current).length !== Object.keys(baseline).length ||
         Object.entries(current).some(
@@ -184,6 +205,8 @@ export function PlannerReset({
 
   return (
     <div className="plannerReset">
+      {planner.persistence === "unreadable" && <p role="status">{t.unreadable}</p>}
+      {planner.persistence === "unsaved" && <p role="status">{t.unsaved}</p>}
       <button
         ref={trigger}
         type="button"
@@ -202,6 +225,7 @@ export function PlannerReset({
       >
         <h2 id={title}>{t.title}</h2>
         <p id={description}>{t.scope}</p>
+        {!canReset && <p>{t.partial}</p>}
         <a
           className="outlineButton"
           href={backupHref(backupData)}
@@ -213,11 +237,14 @@ export function PlannerReset({
               event.currentTarget.href = backupHref(data);
               resetBaseline.current = current;
               setRunningOrders(current);
+              setCanReset(planner.persistence !== "unreadable");
               setChanged(false);
               setFailed(false);
             } catch {
-              event.preventDefault();
-              setFailed(true);
+              event.currentTarget.href = backupHref(snapshot(planner));
+              resetBaseline.current = null;
+              setRunningOrders({});
+              setCanReset(false);
             }
           }}
           download="loud-weekend-plan-backup.json"
@@ -233,9 +260,9 @@ export function PlannerReset({
           <button
             type="submit"
             value="reset"
-            disabled={disabled || !planner.ready}
+            disabled={disabled || !planner.ready || !canReset}
             onClick={(event) => {
-              if (disabled || !planner.ready) {
+              if (disabled || !planner.ready || !canReset) {
                 event.preventDefault();
                 return;
               }

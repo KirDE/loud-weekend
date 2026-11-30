@@ -89,11 +89,13 @@ for (const [locale, t] of Object.entries(labels)) {
       await expect(
         recipient.locator(".discoveryDates").getByLabel(t.from, { exact: true }),
       ).toHaveValue("2027-06-12");
+      // A read-only incoming link need not initialize an empty device plan.
       await expect
         .poll(() =>
           recipient.evaluate(
             () =>
-              JSON.parse(localStorage.getItem("festival-radar-planner-v1"))?.savedFilters.dateFrom,
+              JSON.parse(localStorage.getItem("festival-radar-planner-v1"))?.savedFilters
+                ?.dateFrom ?? "",
           ),
         )
         .toBe("");

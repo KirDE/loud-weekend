@@ -36,7 +36,9 @@ export function readEditionAttendance(
   slug: string,
   year?: number,
 ): Attendance | undefined {
-  if (year === legacyPlannerYear) return state.attendance[slug];
+  if (year === legacyPlannerYear && Object.hasOwn(state.attendance, slug))
+    return state.attendance[slug];
+  if (year === legacyPlannerYear) return undefined;
   return year === undefined ? undefined : state.seasonAttendance?.[`${year}:${slug}`];
 }
 
@@ -141,16 +143,83 @@ export function serializePlannerState(state: PlannerState) {
   return JSON.stringify(tripBudgets && Object.keys(tripBudgets).length ? state : original);
 }
 
-export function parsePlannerState(value: string): Partial<PlannerState> {
-  const parsed = JSON.parse(value) as Partial<PlannerState>;
+const persistedSlug = /^[a-z0-9][a-z0-9-]{0,179}$/;
+const plannerStorageKey = "festival-radar-planner-v1";
+
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function readSelection(value: unknown, valid: (value: string) => boolean) {
+  return Array.isArray(value)
+    ? [...new Set(value.filter((item): item is string => typeof item === "string" && valid(item)))]
+    : [];
+}
+
+export function parsePlannerState(value: string) {
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(value);
+  } catch {
+    // A broken payload must not prevent the planner from starting.
+  }
+  const parsed = record(decoded);
+  if (Object.hasOwn(parsed, "version") && parsed.version !== 1) {
+    throw new Error("Unsupported planner storage version");
+  }
   const seasonAttendance = readSeasonAttendance(parsed.seasonAttendance);
+  const attendance = Object.fromEntries(
+    Object.entries(record(parsed.attendance)).filter(
+      (entry): entry is [string, Attendance] =>
+        persistedSlug.test(entry[0]) && isAttendance(entry[1]),
+    ),
+  );
   return {
-    ...parsed,
+    favoriteFestivals: readSelection(parsed.favoriteFestivals, (slug) => persistedSlug.test(slug)),
+    favoriteArtists: readSelection(parsed.favoriteArtists, (key) => !!key.trim()),
+    attendance,
     seasonAttendance: Object.keys(seasonAttendance).length ? seasonAttendance : undefined,
     tripBudgets: readTripBudgets(parsed.tripBudgets),
-    playlistFestivals: Array.isArray(parsed.playlistFestivals)
-      ? parsed.playlistFestivals.filter((item): item is string => typeof item === "string")
-      : [],
+    playlistFestivals: readSelection(parsed.playlistFestivals, (slug) => persistedSlug.test(slug)),
     playlistExcludedArtists: readPlaylistExclusions(parsed.playlistExcludedArtists),
+    savedFilters: readDiscoveryPreferences(parsed.savedFilters),
   };
+}
+
+type PlannerStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+export function readBrowserPlanner(storage: () => PlannerStorage) {
+  try {
+    const raw = storage().getItem(plannerStorageKey);
+    return { readable: true as const, state: raw === null ? undefined : parsePlannerState(raw) };
+  } catch {
+    return { readable: false as const };
+  }
+}
+
+export function saveBrowserPlanner(
+  storage: () => PlannerStorage,
+  state: PlannerState,
+  updateRelatedData?: () => void,
+): boolean {
+  try {
+    const store = storage();
+    const previous = store.getItem(plannerStorageKey);
+    const next = serializePlannerState(state);
+    if (previous !== next) store.setItem(plannerStorageKey, next);
+    try {
+      updateRelatedData?.();
+    } catch (error) {
+      if (previous !== next) {
+        if (previous === null) store.removeItem(plannerStorageKey);
+        else store.setItem(plannerStorageKey, previous);
+      }
+      throw error;
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
