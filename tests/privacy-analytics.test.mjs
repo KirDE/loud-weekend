@@ -69,3 +69,19 @@ test("initial load and distinct SPA paths each send one minimized beacon", async
     false,
   );
 });
+
+test("share token pages never send analytics, with locale or base-path prefixes", () => {
+  for (const pathname of ["/share/private/", "/de/share/private/", "/demo/ru/share/private/"]) {
+    assert.equal(
+      sendPrivacyPageView({
+        endpoint: "/analytics",
+        pathname,
+        navigator: {
+          sendBeacon: () => assert.fail("A private share URL must not leave the browser"),
+        },
+        document: documentLike("en"),
+      }),
+      false,
+    );
+  }
+});

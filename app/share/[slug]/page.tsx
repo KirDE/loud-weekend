@@ -1,25 +1,17 @@
-import { SyncKind } from "@prisma/client";
 import { notFound } from "next/navigation";
 import { SharedPlanContent } from "@/components/PublicCatalogPages";
-import { db } from "@/lib/db";
+import { readSharedPlan } from "@/lib/plan-share";
+
 export const dynamic = "force-dynamic";
+export const metadata = { robots: { index: false, follow: false }, referrer: "no-referrer" };
+
 export default async function SharedPlan({ params }: { params: Promise<{ slug: string }> }) {
-  const link = await db.shareLink.findUnique({
-    where: { slug: (await params).slug },
-    include: { document: true },
-  });
-  if (
-    !link ||
-    link.document.kind === "SEASON_ATTENDANCE" ||
-    link.document.kind === SyncKind.TRIP_BUDGETS ||
-    (link.expiresAt && link.expiresAt <= new Date())
-  )
-    notFound();
-  const payload = link.document.payload as { attendance?: Record<string, string> };
+  const plan = await readSharedPlan((await params).slug);
+  if (!plan) notFound();
   return (
     <SharedPlanContent
-      attendance={payload.attendance || {}}
-      updatedAt={link.document.updatedAt.toISOString()}
+      attendance={plan.payload.attendance}
+      updatedAt={plan.updatedAt.toISOString()}
     />
   );
 }

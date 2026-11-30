@@ -3,6 +3,7 @@
 import { CalendarSubscription } from "./CalendarSubscription";
 import { useEffect, useState } from "react";
 import { z } from "zod";
+import { planShareScope } from "@/lib/plan-share-policy";
 import { readTripBudgets } from "@/lib/trip-budget";
 import { readDiscoveryPreferences } from "@/lib/discovery-preferences";
 import { readCollections, mergeCollections } from "@/lib/collections";
@@ -33,6 +34,11 @@ const documentKinds: Record<Kind, string> = {
 const favoritesPayload = z.object({
   favoriteFestivals: z.array(z.string()).optional(),
   favoriteArtists: z.array(z.string()).optional(),
+});
+const shareResult = z.object({
+  share: z
+    .object({ slug: z.string().regex(/^plan1-[A-Za-z0-9_-]{24}$/), expiresAt: z.iso.datetime() })
+    .nullable(),
 });
 const plansPayload = z.object({
   attendance: z.record(z.string(), z.enum(["going", "maybe", "not-going"])).optional(),
@@ -67,7 +73,14 @@ const labels = {
     keepLocal: "Keep this device",
     keepRemote: "Use other device",
     share: "Create public plan link",
-    expiry: "Link expiry",
+    shareScope:
+      "Anyone with the link can see your synced festival attendance, including future changes.",
+    consent: "I agree to share my festival attendance.",
+    rotate: "Replace public plan link",
+    revoke: "Revoke public plan link",
+    noShare: "No active public plan link.",
+    expiresOn: "Expires",
+    expiry: "Link expiry (up to 30 days)",
     copy: "Copy link",
     copied: "Copied",
     expired: "Expired links return Not Found.",
@@ -98,7 +111,14 @@ const labels = {
     keepLocal: "Dieses Gerät behalten",
     keepRemote: "Anderes Gerät verwenden",
     share: "Öffentlichen Plan-Link erstellen",
-    expiry: "Link-Ablauf",
+    shareScope:
+      "Wer den Link hat, kann deine synchronisierten Teilnahmeangaben und spätere Änderungen sehen.",
+    consent: "Ich möchte meine Teilnahmeangaben teilen.",
+    rotate: "Öffentlichen Plan-Link ersetzen",
+    revoke: "Öffentlichen Plan-Link widerrufen",
+    noShare: "Kein aktiver öffentlicher Plan-Link.",
+    expiresOn: "Läuft ab am",
+    expiry: "Link-Ablauf (bis zu 30 Tage)",
     copy: "Link kopieren",
     copied: "Kopiert",
     expired: "Abgelaufene Links zeigen „Nicht gefunden“.",
@@ -129,7 +149,14 @@ const labels = {
     keepLocal: "Оставить данные устройства",
     keepRemote: "Взять данные другого устройства",
     share: "Создать публичную ссылку на план",
-    expiry: "Срок ссылки",
+    shareScope:
+      "Любой, у кого есть ссылка, увидит синхронизированные отметки об участии и будущие изменения.",
+    consent: "Я согласен поделиться отметками об участии.",
+    rotate: "Заменить публичную ссылку на план",
+    revoke: "Отозвать публичную ссылку на план",
+    noShare: "Нет активной публичной ссылки на план.",
+    expiresOn: "Истекает",
+    expiry: "Срок ссылки (до 30 дней)",
     copy: "Копировать ссылку",
     copied: "Скопировано",
     expired: "Истёкшие ссылки возвращают «Не найдено».",
@@ -224,7 +251,13 @@ export function AccountSyncPanel({
   const [busy, setBusyState] = useState(false);
   const [status, setStatus] = useState("");
   const [conflict, setConflict] = useState<Conflict | null>(null);
-  const [shareUrl, setShareUrl] = useState("");
+  const [activeShare, setActiveShare] = useState<
+    { slug: string; expiresAt: string } | null | undefined
+  >();
+  const [shareConsent, setShareConsent] = useState(false);
+  const shareUrl = activeShare
+    ? `${location.origin}${process.env.NEXT_PUBLIC_BASE_PATH || ""}/share/${activeShare.slug}/`
+    : "";
   const [expiry, setExpiry] = useState("");
   function setBusy(value: boolean) {
     setBusyState(value);
@@ -307,7 +340,9 @@ export function AccountSyncPanel({
       setUser(null);
       setDocs({});
       setConflict(null);
-      setShareUrl("");
+      setActiveShare(undefined);
+      setShareConsent(false);
+      setExpiry("");
       setStatus("");
       try {
         const me = await fetch("/api/auth/me", { cache: "no-store", signal });
@@ -328,7 +363,10 @@ export function AccountSyncPanel({
           throw new Error(t.failed);
         }
         setUser({ ...account, signal });
-        const documents = await readDocuments(account.id, signal);
+        const [documents] = await Promise.all([
+          readDocuments(account.id, signal),
+          readShare(account.id, signal),
+        ]);
         if (signal.aborted) return;
         setDocs(documents);
         setBaseline("ready");
@@ -482,27 +520,55 @@ export function AccountSyncPanel({
     }
   }
 
-  async function share() {
+  async function readShare(accountId: string, signal: AbortSignal) {
+    try {
+      const response = await fetch("/api/share", {
+        headers: syncHeaders(accountId),
+        cache: "no-store",
+        signal,
+      });
+      if (!response.ok) return;
+      const { share } = shareResult.parse(await response.json());
+      if (!signal.aborted) setActiveShare(share);
+    } catch {
+      // Link status is independent of the account sync baseline.
+    }
+  }
+
+  async function changeShare(method: "POST" | "DELETE") {
+    if (!user || (method === "POST" && !shareConsent)) return;
+    const { id, signal } = user;
     setBusy(true);
     setStatus("");
     try {
-      let plan = docs.plans;
-      if (!plan) plan = await put("plans", { attendance: planner.attendance });
+      const plan =
+        method === "POST"
+          ? (docs.plans ??
+            (await put("plans", { attendance: planner.attendance }, undefined, "replace", signal)))
+          : null;
+      signal.throwIfAborted();
       const response = await fetch("/api/share", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          documentId: plan.id,
-          expiresAt: expiry ? new Date(`${expiry}T23:59:59.999Z`).toISOString() : null,
-        }),
+        method,
+        signal,
+        headers: { "content-type": "application/json", ...syncHeaders(id) },
+        body: plan
+          ? JSON.stringify({
+              documentId: plan.id,
+              consent: planShareScope,
+              expiresAt: expiry ? new Date(`${expiry}T23:59:59.999Z`).toISOString() : null,
+            })
+          : undefined,
       });
-      const body = await response.json();
       if (!response.ok) throw new Error(t.failed);
-      setShareUrl(`${location.origin}/share/${body.share.slug}/`);
+      const { share } = shareResult.parse(await response.json());
+      if (signal.aborted) return;
+      setActiveShare(share);
+      setShareConsent(false);
     } catch (reason) {
-      setStatus(reason instanceof Error ? reason.message : t.failed);
+      if (!signal.aborted && !(reason instanceof Error && reason.message === "conflict"))
+        setStatus(t.failed);
     } finally {
-      setBusy(false);
+      if (!signal.aborted) setBusy(false);
     }
   }
   async function spotifySync() {
@@ -603,25 +669,50 @@ export function AccountSyncPanel({
       <div className="syncGrid">
         <div>
           <h3>{t.share}</h3>
+          <p>{t.shareScope}</p>
+          <label>
+            <input
+              type="checkbox"
+              checked={shareConsent}
+              onChange={(event) => setShareConsent(event.target.checked)}
+            />
+            {t.consent}
+          </label>
           <label>
             {t.expiry}
             <input
               type="date"
               value={expiry}
               min={new Date().toISOString().slice(0, 10)}
+              max={new Date(Date.now() + 29 * 86400000).toISOString().slice(0, 10)}
               onChange={(event) => setExpiry(event.target.value)}
             />
           </label>
-          <button disabled={actionsDisabled} onClick={share}>
-            {t.share}
+          <button
+            disabled={actionsDisabled || !shareConsent}
+            onClick={() => void changeShare("POST")}
+          >
+            {activeShare ? t.rotate : t.share}
           </button>
-          {shareUrl && (
+          {activeShare === null && <p>{t.noShare}</p>}
+          {activeShare && (
             <div className="shareResult">
-              <a href={shareUrl}>{shareUrl}</a>
+              <a href={shareUrl} rel="noreferrer">
+                {shareUrl}
+              </a>
+              <p>
+                {t.expiresOn}:{" "}
+                <time dateTime={activeShare.expiresAt}>
+                  {new Date(activeShare.expiresAt).toLocaleDateString(locale)}
+                </time>
+              </p>
+              <button disabled={actionsDisabled} onClick={() => void changeShare("DELETE")}>
+                {t.revoke}
+              </button>
               <button
                 onClick={async () => {
                   await navigator.clipboard.writeText(shareUrl);
-                  setStatus(t.copied);
+                  if (!user?.signal.aborted) setStatus(t.copied);
                 }}
               >
                 {t.copy}

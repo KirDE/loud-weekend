@@ -124,10 +124,21 @@ test("explicit sync restores an estimate on another device; sharing sends only a
     await route.fulfill({ json: { document: documents[kind] ?? null } });
   });
   await context.route("**/api/share", async (route) => {
-    expect(route.request().postDataJSON()).toEqual({ documentId: "plans", expiresAt: null });
-    await route.fulfill({ status: 201, json: { share: { slug: "fixture-link" } } });
+    if (route.request().method() === "GET") return route.fulfill({ json: { share: null } });
+    expect(route.request().postDataJSON()).toEqual({
+      documentId: "plans",
+      expiresAt: null,
+      consent: "festival-attendance-v1",
+    });
+    await route.fulfill({
+      status: 201,
+      json: {
+        share: { slug: "plan1-fixturefixturefixture123", expiresAt: "2030-01-01T00:00:00.000Z" },
+      },
+    });
   });
   await page.goto("/en/planner/");
+  await page.getByRole("checkbox", { name: "I agree to share my festival attendance." }).check();
   await page.getByRole("button", { name: "Create public plan link" }).click();
   await expect(page.getByRole("button", { name: "Copy link" })).toBeVisible();
   expect(writes).toEqual(["plans"]);
