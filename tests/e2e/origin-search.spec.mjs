@@ -337,3 +337,65 @@ test("changing country cancels pending results and preserves keyboard focus", as
   }
   await expect(panel.getByRole("button", { name: /ZZ Island Town/ })).toHaveCount(0);
 });
+
+for (const [lang, prefix] of Object.entries({
+  en: "Selected origin:",
+  de: "Ausgewählter Startort:",
+  ru: "Выбранный пункт отправления:",
+})) {
+  test(`${lang} origin status follows effective filters, including browser history`, async ({
+    page,
+  }) => {
+    const root = `/${lang}/`;
+    await page.goto(root);
+    await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
+    const finder = page.locator(".originSearch");
+    const summary = finder.locator("summary");
+    const origin = page.locator(".filterBar select").filter({
+      has: page.locator('option[value="berlin"]'),
+    });
+    const status = finder.getByRole("status");
+    const pick = async () => {
+      const input = finder.getByRole("searchbox");
+      await input.fill("Stuttgart");
+      await input.press("Enter");
+      const place = finder.getByRole("button", { name: /Stuttgart/ });
+      await place.press("Enter");
+      await expect(input).toBeFocused();
+      await expect(origin).toHaveValue("custom");
+      await expect(status).toContainText(prefix + " Stuttgart");
+    };
+    await summary.press("Enter");
+    await pick();
+    await page.reload();
+    await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
+    await summary.press("Enter");
+    await expect(origin).toHaveValue("custom");
+    await expect(status).toContainText(prefix + " Stuttgart");
+
+    // A shared snapshot has no custom coordinates. Returning to saved filters restores the city.
+    await page.evaluate(() => history.pushState(null, "", "?filters=1&sort=distance"));
+    await expect(origin).toHaveValue("berlin");
+    await expect(status).toBeEmpty();
+    await page.goBack();
+    await expect(origin).toHaveValue("custom");
+    await expect(status).toContainText(prefix + " Stuttgart");
+    await page.goForward();
+    await expect(origin).toHaveValue("berlin");
+    await expect(status).toBeEmpty();
+    await page.goBack();
+    await expect(origin).toHaveValue("custom");
+
+    await page.locator(".clearFilters").press("Enter");
+    await expect(origin).toHaveValue("berlin");
+    await expect(status).toBeEmpty();
+    await summary.press("Enter");
+    await summary.press("Enter");
+    await expect(status).toBeEmpty();
+
+    await pick();
+    await origin.selectOption("berlin");
+    await expect(status).toBeEmpty();
+    await expect(page).toHaveURL(root);
+  });
+}
