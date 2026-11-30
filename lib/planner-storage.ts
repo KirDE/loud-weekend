@@ -190,8 +190,23 @@ export function parsePlannerState(value: string) {
 
 export type BrowserPlanner = ReturnType<typeof parsePlannerState>;
 
-function sameValue(left: unknown, right: unknown) {
-  return Object.is(left, right) || JSON.stringify(left) === JSON.stringify(right);
+function sameValue(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (!left || !right || typeof left !== "object" || typeof right !== "object") return false;
+  if (Array.isArray(left) || Array.isArray(right))
+    return (
+      Array.isArray(left) &&
+      Array.isArray(right) &&
+      left.length === right.length &&
+      left.every((value, index) => sameValue(value, right[index]))
+    );
+  const other = right as Record<string, unknown>;
+  // Object insertion order is not persisted meaning; array order still matters.
+  const entries = Object.entries(left).filter(([, value]) => value !== undefined);
+  return (
+    entries.length === Object.values(other).filter((value) => value !== undefined).length &&
+    entries.every(([key, value]) => Object.hasOwn(other, key) && sameValue(value, other[key]))
+  );
 }
 
 /** Keep unchanged field identities so account readbacks still detect intervening edits. */

@@ -47,3 +47,25 @@ test("clearing the last season selection keeps the committed and read-back state
   assert.strictEqual(reread, committed);
   assert.equal(committed.seasonAttendance, undefined);
 });
+
+test("reading stored filters retains identity across property order and detects genuine changes", () => {
+  const initial = parsePlannerState("{}");
+  const committed = {
+    ...initial,
+    savedFilters: {
+      ...initial.savedFilters,
+      query: "Synthetic",
+      artistSelection: ["first-artist", "second-artist"],
+    },
+  };
+  const readback = parsePlannerState(serializePlannerState(committed));
+  assert.strictEqual(reusePlannerFields(committed, readback), committed);
+  const changed = {
+    ...readback,
+    savedFilters: { ...readback.savedFilters, query: "Other" },
+  };
+  assert.notStrictEqual(
+    reusePlannerFields(committed, changed).savedFilters,
+    committed.savedFilters,
+  );
+});

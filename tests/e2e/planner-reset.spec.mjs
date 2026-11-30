@@ -256,7 +256,9 @@ test("backup, reset and undo include edition running orders without writing the 
     ),
   ).toEqual([null, null, "keep"]);
   await page.evaluate((key) => localStorage.setItem(key, '["new-show"]'), current);
-  await page.getByRole("button", { name: copy.en.undo }).click();
+  const undo = page.getByRole("button", { name: copy.en.undo });
+  await undo.click();
+  await expect(undo).toHaveCount(0);
   expect(
     await page.evaluate(
       (keys) => keys.map((key) => localStorage.getItem(key)),
