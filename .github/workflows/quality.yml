@@ -113,6 +113,10 @@ jobs:
       - run: npm run build
       # Exercise the actual archive: builder and production both target Python 3.13.
       - run: bash scripts/deploy/package-release.sh "$GITHUB_SHA" "$RUNNER_TEMP/python313-release.tar.gz"
+        env:
+          RELEASE_CONTAINER: "1"
+      - name: Validate migrations and health in the production container
+        run: bash scripts/deploy/check-container-release.sh "$GITHUB_SHA"
       - name: Validate Prisma in the extracted production archive
         run: |
           mkdir "$RUNNER_TEMP/prisma7-release"

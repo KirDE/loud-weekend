@@ -76,10 +76,10 @@ test("release activation configures both Plesk HTTP and HTTPS virtual hosts", as
 test("release activation stages the new environment and rollback restores the previous one", async () => {
   const installer = await readFile("scripts/deploy/install-release.sh", "utf8");
 
-  const stage = installer.indexOf('install -m 0600 "$env_source" "$staged_env"');
+  const stage = installer.indexOf('install -o root -g root -m 0600 "$env_source" "$staged_env"');
   const migration = installer.indexOf("migrate deploy");
   const backup = installer.indexOf('cp -p "$env_file" "$previous_env"');
-  const activateEnv = installer.indexOf('mv -f "$staged_env" "$env_file"');
+  const activateEnv = installer.indexOf('install -m 0600 "$staged_env" "$env_file"');
   const activateRelease = installer.indexOf('ln -sfn "$release" "$app_root/current"');
   const rollbackRelease = installer.indexOf('ln -sfn "$previous" "$app_root/current"');
   const rollbackEnv = installer.indexOf('mv -f "$previous_env" "$env_file"');

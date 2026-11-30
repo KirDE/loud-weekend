@@ -22,6 +22,7 @@ cleanup_install() {
     # assets only when the actual current still selects the prior stamped
     # release (or rollback really selected it). Unknown current/stamp fails closed.
     if prior_release_is_active; then
+      restore_web_unit || cleanup_failed=true
       if [[ "$scheduler_assets_armed" == true ]]; then
         scheduler_restore_assets "$scheduler_backup" || cleanup_failed=true
       fi
@@ -67,7 +68,19 @@ shared="$app_root/shared"
 previous="$(readlink -e "$app_root/current" 2>/dev/null || true)"
 previous_commit="$(cat "$previous/DEPLOYED_COMMIT" 2>/dev/null || true)"
 env_file="$shared/production.env"
-staged_env="$shared/.production.env.$commit.tmp"
+protected_env_dir="$app_root/deploy-env"
+staged_env="$protected_env_dir/$commit.env"
+web_unit="/etc/systemd/system/$service.service"
+web_unit_changed=false
+restore_web_unit() {
+  [[ "$web_unit_changed" == true ]] || return 0
+  if [[ -f "$scheduler_backup/web-unit" ]]; then
+    cp -a -- "$scheduler_backup/web-unit" "$web_unit" || return
+  else
+    rm -f -- "$web_unit" || return
+  fi
+  web_unit_changed=false
+}
 previous_env="$shared/.production.env.$commit.previous"
 had_previous_env=false
 
@@ -84,9 +97,21 @@ if ! "$runtime_preflight/app/.runtime/node" --version; then
   echo 'Bundled Node cannot run: install required host libraries (including libatomic1) before retrying deployment.' >&2
   exit 1
 fi
+tar -xzf "$archive" -C "$runtime_preflight" app/CONTAINER_IMAGE.tar app/CONTAINER_IMAGE_ID
+# Load and validate the reviewed image before changing the database.
+test -f "$runtime_preflight/app/CONTAINER_IMAGE.tar" && test -f "$runtime_preflight/app/CONTAINER_IMAGE_ID"
+read -r container_image < "$runtime_preflight/app/CONTAINER_IMAGE_ID"
+[[ "$container_image" =~ ^sha256:[0-9a-f]{64}$ ]]
+docker load --input "$runtime_preflight/app/CONTAINER_IMAGE.tar"
+[[ "$(docker image inspect --format '{{.Id}}' "loudweekend-release:$commit")" == "$container_image" ]]
+[[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' \
+    "$container_image")" == "$commit" ]]
 rm -rf -- "$runtime_preflight"
 runtime_preflight=""
 install -d -m 0755 "$app_root/releases" "$shared"
+install -d -o root -g root -m 0700 "$protected_env_dir"
+[[ ! -L "$protected_env_dir" && "$(stat -c %u:%a "$protected_env_dir")" == 0:700 ]] || exit 4
+install -d -o www-data -g www-data -m 0750 "$shared/public-health"
 install -d -o www-data -g www-data -m 0750 "$shared/ingestion"
 if [[ ! -e "$shared/ingestion/source-fetch.lock" && ! -L "$shared/ingestion/source-fetch.lock" ]]; then
   install -o www-data -g www-data -m 0640 /dev/null "$shared/ingestion/source-fetch.lock"
@@ -125,12 +150,13 @@ if [[ -f "$db_due_timer" ]]; then
   systemctl stop festival-radar-db-due-scheduler.service festival-radar-db-due@tick.service
 fi
 rm -f -- "$scheduler_state/last-tick"
-install -m 0600 "$env_source" "$staged_env"
+install -o root -g root -m 0600 "$env_source" "$staged_env"
 
 rm -rf "$release"
 install -d -m 0755 "$release"
 tar -xzf "$archive" --strip-components=1 -C "$release"
 test "$(cat "$release/DEPLOYED_COMMIT")" = "$commit"
+rm -f -- "$release/CONTAINER_IMAGE.tar"
 source "$release/scripts/deploy/db-due-assets.sh"
 source "$release/scripts/deploy/db-due-scheduler-assets.sh"
 scheduler_backup="$(mktemp -d /run/festival-radar-scheduler.XXXXXXXX)"
@@ -172,31 +198,36 @@ flock -w 600 7 || { echo 'Spotify operation still active' >&2; exit 5; }
 exec 6<"$provider_lock_dir/refresh-youtube_music.lock"
 flock -w 600 6 || { echo 'YouTube operation still active' >&2; exit 5; }
 "$release/.runtime/node" node_modules/prisma/build/index.js generate
-"$release/.runtime/node" node_modules/prisma/build/index.js migrate deploy
+docker run --rm --pull=never --network host --user 33:33 --cap-drop=ALL \
+  --security-opt=no-new-privileges --env DATABASE_URL "$container_image" \
+  /app/.runtime/node node_modules/prisma/build/index.js migrate deploy
 
 
-cat > "/etc/systemd/system/$service.service" <<UNIT
+install -o root -g root -m 0755 "$release/scripts/deploy/run-web-release" \
+  /usr/local/libexec/festival-radar/run-web-release
+
+if [[ -f "$web_unit" && ! -L "$web_unit" ]]; then cp -a -- "$web_unit" "$scheduler_backup/web-unit"; fi
+web_unit_changed=true
+cat > "$web_unit" <<UNIT
 [Unit]
 Description=Loud Weekend Next.js application
-After=network-online.target postgresql.service
-Wants=network-online.target
+After=network-online.target postgresql.service docker.service
+Wants=network-online.target docker.service
 
 [Service]
 Type=simple
-User=www-data
-Group=www-data
-WorkingDirectory=$app_root/current
-EnvironmentFile=$shared/production.env
+EnvironmentFile=$staged_env
 Environment=NODE_ENV=production
 Environment=PORT=$port
 Environment=HOSTNAME=127.0.0.1
-ExecStart=$app_root/current/.runtime/node server.js
+ExecStart=/usr/local/libexec/festival-radar/run-web-release
+ExecStop=-/usr/bin/docker stop --time 25 loudweekend-web
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true
 PrivateTmp=true
-ProtectSystem=strict
-ReadWritePaths=$app_root
+KillMode=mixed
+TimeoutStopSec=45
 
 [Install]
 WantedBy=multi-user.target
@@ -461,21 +492,23 @@ if [[ -f "$env_file" ]]; then
   cp -p "$env_file" "$previous_env"
   had_previous_env=true
 fi
-mv -f "$staged_env" "$env_file"
+install -m 0600 "$staged_env" "$env_file"
 ln -sfn "$release" "$app_root/current"
 chown -R www-data:www-data "$release" "$shared"
+chown root:root "$release" "$release/DEPLOYED_COMMIT" "$release/CONTAINER_IMAGE_ID"
+chmod 0755 "$release"
+chmod 0644 "$release/DEPLOYED_COMMIT" "$release/CONTAINER_IMAGE_ID"
 systemctl daemon-reload
 systemctl enable "$service"
 for collection_job in artist-identities source-monitor spotify-stats; do
   systemctl enable --now "$service-collection-$collection_job.timer"
 done
 
-systemctl restart "$service"
-systemctl enable --now "$service-notifications.timer"
-systemctl enable --now "$service-analytics-retention.timer"
-bash "$release/scripts/deploy/reconfigure-webserver.sh" "$domain"
-
 healthy=false
+if systemctl restart "$service" &&
+   systemctl enable --now "$service-notifications.timer" &&
+   systemctl enable --now "$service-analytics-retention.timer" &&
+   bash "$release/scripts/deploy/reconfigure-webserver.sh" "$domain"; then
 for _ in $(seq 1 20); do
   if response="$(curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:$port/api/health/deployment/")" \
     && grep -Fq "\"commit\":\"$commit\"" <<<"$response" \
@@ -486,6 +519,7 @@ for _ in $(seq 1 20); do
   fi
   sleep 2
 done
+fi
 
 if [[ "$healthy" != true ]]; then
   if [[ -n "$previous" && -d "$previous" && "$previous_commit" =~ ^[0-9a-f]{40}$ &&
@@ -495,6 +529,7 @@ if [[ "$healthy" != true ]]; then
   fi
   prior_release_is_active || { echo\
  "release health check failed; prior stamped release not restored; active assets retained" >&2; exit 1; }
+  restore_web_unit
   scheduler_restore_assets "$scheduler_backup"
   scheduler_assets_armed=false
   db_due_restore_assets "$db_due_unit" "$db_due_wrapper" "$db_due_backup"
@@ -548,6 +583,15 @@ db_due_assets_armed=false
 scheduler_assets_armed=false
 rm -f "$previous_env"
 
-find "$app_root/releases" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %p\n' \
-  | sort -nr | awk 'NR > 5 { sub(/^[^ ]+ /, ""); print }' \
-  | xargs -r rm -rf --
+# Retire only tags for the release directories actually removed.
+while IFS= read -r old_release; do
+  old_commit=${old_release##*/}
+  [[ "$old_commit" =~ ^[0-9a-f]{40}$ && "$old_commit" != "$commit" && "$old_release" != "$previous" ]] || continue
+  rm -rf -- "$old_release"
+  rm -f -- "$protected_env_dir/$old_commit.env"
+  old_image="loudweekend-release:$old_commit"
+  if docker image inspect "$old_image" >/dev/null 2>&1; then
+    docker image rm "$old_image" || echo "Could not retire inactive release image $old_commit" >&2
+  fi
+done < <(find "$app_root/releases" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %p\n' \
+  | sort -nr | awk 'NR > 5 { sub(/^[^ ]+ /, ""); print }')

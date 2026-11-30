@@ -36,6 +36,7 @@ python3 -m pip install --disable-pip-version-check --no-input --only-binary=:all
 cp scripts/deploy/check-prisma-release.mjs "$stage/app/scripts/deploy/"
 cp scripts/deploy/check-python-release.sh "$stage/app/scripts/deploy/"
 cp scripts/deploy/reconfigure-webserver.sh "$stage/app/scripts/deploy/"
+cp scripts/deploy/run-web-release "$stage/app/scripts/deploy/"
 cp scripts/deploy/provider-timers.sh "$stage/app/scripts/deploy/"
 cp scripts/analytics/prune-production.sh "$stage/app/scripts/analytics/"
 cp scripts/deploy/run-collection-job.sh "$stage/app/scripts/deploy/"
@@ -50,6 +51,14 @@ chmod 0755 "$stage/app/scripts/deploy/run-db-due-operation.sh" "$stage/app/scrip
 chmod 0755 "$stage/app/scripts/notifications/dispatch-production.sh"
 node scripts/deploy/prepare-release.mjs "$stage/app"
 printf '%s\n' "$commit" > "$stage/app/DEPLOYED_COMMIT"
+if [[ "${RELEASE_CONTAINER:-0}" == 1 ]]; then
+  [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid container release commit" >&2; exit 2; }
+  image="loudweekend-release:$commit"
+  docker build --file "$(dirname "$0")/release.Dockerfile" \
+    --label "org.opencontainers.image.revision=$commit" --tag "$image" "$stage"
+  docker image inspect --format '{{.Id}}' "$image" > "$stage/app/CONTAINER_IMAGE_ID"
+  docker save "$image" > "$stage/app/CONTAINER_IMAGE.tar"
+fi
 tar -C "$stage" -czf "$output" app
 archive_contents="$stage/archive-contents.txt"
 tar -tzf "$output" > "$archive_contents"

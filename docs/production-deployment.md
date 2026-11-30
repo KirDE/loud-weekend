@@ -53,3 +53,37 @@ Node 26 Linux prerequisites: install the distribution's `libatomic1` package
 executes the archive's actual Node binary before changing releases, timers, or
 assets, and fails closed with the loader error and a provisioning hint if any
 shared library is missing. It does not install host packages automatically.
+
+## Automatic container release and migrations
+
+Every push to `main`, including a merged PR, starts **Deploy production**.
+`workflow_dispatch` is only a recovery entry point. Production deployments remain
+serialized; GitHub can supersede an older *pending* release with a newer push.
+The workflow builds the app, packages the original host worker files and builds
+a commit-labelled runtime image. The existing restricted SSH activation
+imports the image and checks its image ID and commit before importing schema
+changes. It does not grant the SSH account direct Docker access or require a
+registry credential.
+
+Use Prisma's existing migration ledger. A short-lived container from the same
+image as the web service runs `prisma migrate deploy` before activation; it
+receives only the database URL. Failure prevents the new web release from
+starting. Do not initialize a second migration ledger or automatically reverse
+database changes on application rollback. Keep schema changes compatible
+with the prior release, which can be restored by existing runtime rollback.
+Keep its Docker image until the replacement passes public health checks.
+
+The web service runs the commit image as UID/GID 33, without Linux capabilities.
+It binds only to loopback and uses host networking for the existing localhost
+PostgreSQL connection; no database listener or external port changes. Production
+environment values are passed at runtime, never added to image layers. The only
+host mount in the web container is the read-only scheduler-health directory.
+Scheduled ingestion and provider workers remain on the host. A failed first
+container activation can restore the previous native web release.
+
+Quality runs the actual image with a disposable PostgreSQL database and checks a
+repeat migration, the Prisma adapter, Python dependencies and exact-commit
+HTTP health. For rollout, check the exact main-push run and public
+`/api/health/deployment/`; on the host inspect `loudweekend-web` and compare
+its image revision to the deployed commit. Do not use manual workflow dispatch
+to compensate for a queued automatic run.
