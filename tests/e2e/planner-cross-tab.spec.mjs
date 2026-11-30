@@ -123,3 +123,36 @@ test("the last explicit change wins for the same attendance entry", async ({ con
   await expect(attendance(page)).toHaveValue("not-going");
   expect((await snapshot(other)).attendance["synthetic-fest"]).toBe("not-going");
 });
+
+test("editing a saved discovery query keeps the caret while a lock is queued", async ({ page }) => {
+  await page.goto("/en/");
+  await expect(page.locator(".discoverySearch")).toHaveAttribute("data-ready", "true");
+  const search = page.locator(".discoverySearch input");
+  await search.fill("Synthetc Fest");
+  await expect.poll(async () => (await snapshot(page)).savedFilters.query).toBe("Synthetc Fest");
+
+  await page.evaluate((key) => {
+    window.pendingPlannerLock = navigator.locks.request(
+      key,
+      () =>
+        new Promise((release) => {
+          window.releasePlannerLock = release;
+        }),
+    );
+  }, key);
+  await expect.poll(() => page.evaluate(() => typeof window.releasePlannerLock)).toBe("function");
+  try {
+    await search.evaluate((input) => input.setSelectionRange(7, 7));
+    await page.keyboard.type("i");
+    await expect(search).toHaveValue("Synthetic Fest", { timeout: 1000 });
+    expect(await search.evaluate((input) => input.selectionStart)).toBe(8);
+    await page.keyboard.type("!");
+    await expect(search).toHaveValue("Syntheti!c Fest");
+    expect((await snapshot(page)).savedFilters.query).toBe("Synthetc Fest");
+  } finally {
+    await page.evaluate(() => window.releasePlannerLock());
+  }
+  await expect.poll(async () => (await snapshot(page)).savedFilters.query).toBe("Syntheti!c Fest");
+  await expect(search).toHaveValue("Syntheti!c Fest");
+  expect(await search.evaluate((input) => input.selectionStart)).toBe(9);
+});
