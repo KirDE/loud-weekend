@@ -113,3 +113,83 @@ for (const [lang, [signin, action, connect, disconnected, unavailable, fallback]
     expect(attempts).toBe(2);
   });
 }
+
+for (const authenticate of [false, true]) {
+  test(`in-place sign-in ${authenticate ? "success" : "dismissal"} does not leave a redirect snapshot`, async ({
+    page,
+  }) => {
+    let signedIn = false;
+    await page.addInitScript(() => {
+      const key = "festival-radar-planner-v1";
+      if (!localStorage.getItem(key))
+        localStorage.setItem(key, JSON.stringify({ playlistFestivals: ["synthetic-fest"] }));
+    });
+    await page.route("**/api/auth/me", (route) =>
+      route.fulfill({
+        json: { user: signedIn ? { id: "fixture", email: "fixture@example.test" } : null },
+      }),
+    );
+    await page.route("**/api/auth/login", (route) => {
+      signedIn = true;
+      return route.fulfill({ json: { user: { id: "fixture", email: "fixture@example.test" } } });
+    });
+    await page.route("**/api/spotify/status/", (route) =>
+      route.fulfill(signedIn ? { json: { connected: true } } : { status: 401, json: {} }),
+    );
+    await page.goto("/en/planner/");
+    const panel = page.locator(".playlistStatus").locator("..");
+    const depth = panel.getByRole("combobox");
+    await depth.selectOption("deep");
+    await panel.getByRole("button", { name: "Sign in to Loud Weekend", exact: true }).click();
+    const account = page.locator(".accountPopover");
+    await expect(account).toBeVisible();
+    if (authenticate) {
+      await account.locator('input[type="email"]').fill("fixture@example.test");
+      await account.locator('input[type="password"]').fill("synthetic-password");
+      await account.locator('form button[type="submit"]').first().click();
+      await expect(panel.locator(".primaryButton")).toBeEnabled();
+    } else {
+      await account.locator('input[type="email"]').press("Escape");
+      await expect(account).toHaveCount(0);
+    }
+    await expect(depth).toHaveValue("deep");
+    await depth.selectOption("quick");
+    await page.reload();
+    if (authenticate) await expect(panel.locator(".primaryButton")).toBeEnabled();
+    else
+      await expect(
+        panel.getByText("Sign in to Loud Weekend before", { exact: false }),
+      ).toBeVisible();
+    await expect(depth).toHaveValue("quick");
+  });
+}
+
+test("Google form navigation preserves the selected depth for its return", async ({ page }) => {
+  let signedIn = false;
+  await page.addInitScript(() => {
+    const key = "festival-radar-planner-v1";
+    if (!localStorage.getItem(key))
+      localStorage.setItem(key, JSON.stringify({ playlistFestivals: ["synthetic-fest"] }));
+  });
+  await page.route("**/api/auth/google/status/", (route) =>
+    route.fulfill({ json: { available: true } }),
+  );
+  await page.route("**/api/auth/google/start/?mode=login", (route) => {
+    expect(route.request().method()).toBe("POST");
+    signedIn = true;
+    return route.fulfill({ status: 303, headers: { location: "/en/planner/?google=connected" } });
+  });
+  await page.route("**/api/spotify/status/", (route) =>
+    route.fulfill(signedIn ? { json: { connected: true } } : { status: 401, json: {} }),
+  );
+  await page.goto("/en/planner/");
+  const panel = page.locator(".playlistStatus").locator("..");
+  const depth = panel.getByRole("combobox");
+  await depth.selectOption("deep");
+  await panel.getByRole("button", { name: "Sign in to Loud Weekend", exact: true }).click();
+  await page.getByRole("button", { name: "Continue with Google" }).click();
+  await expect(panel.locator(".primaryButton")).toBeEnabled();
+  await expect(depth).toHaveValue("deep");
+  await page.reload();
+  await expect(depth).toHaveValue("quick");
+});

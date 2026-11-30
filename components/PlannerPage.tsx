@@ -382,8 +382,12 @@ export function PlannerPage({
     }
   }
 
+  useEffect(() => {
+    window.addEventListener("loud-weekend-google-redirect", rememberRecoveryDepth);
+    return () => window.removeEventListener("loud-weekend-google-redirect", rememberRecoveryDepth);
+  });
+
   function openSignIn() {
-    rememberRecoveryDepth();
     window.dispatchEvent(new Event("loud-weekend-open-sign-in"));
   }
 

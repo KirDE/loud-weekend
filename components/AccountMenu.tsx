@@ -270,7 +270,13 @@ export function AccountMenu() {
 
   const googleForm = (mode: "link" | "login") =>
     googleAvailable && (
-      <form method="post" action={`/api/auth/google/start/?mode=${mode}`}>
+      <form
+        method="post"
+        action={`/api/auth/google/start/?mode=${mode}`}
+        onSubmit={() => {
+          window.dispatchEvent(new Event("loud-weekend-google-redirect"));
+        }}
+      >
         <button type="submit" disabled={busy}>
           {google[mode]}
         </button>
