@@ -55,7 +55,10 @@ for (const [lang, [signin, action, connect, disconnected, unavailable, fallback]
     await page.route("**/api/spotify/selection-playlist", (route) => {
       attempts++;
       expect(route.request().postDataJSON().depth).toBe("deep");
-      expect(route.request().postDataJSON().artists).toEqual(["Second Artist"]);
+      expect(route.request().postDataJSON()).toMatchObject({
+        artistSlugs: ["second-artist"],
+        editions: [{ festivalSlug: "synthetic-fest", editionYear: 2027 }],
+      });
       return route.fulfill(
         attempts === 1
           ? { status: 401, json: { error: "expired" } }

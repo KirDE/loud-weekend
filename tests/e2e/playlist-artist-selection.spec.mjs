@@ -197,6 +197,9 @@ for (const [language, [choose, first, , , , , create]] of Object.entries(copy)) 
     const [failure, unconfirmed] = messages[language];
     const requests = [];
     const url = "https://example.invalid/selection-result";
+    await page.route("**/api/spotify/status/", (route) =>
+      route.fulfill({ json: { connected: true } }),
+    );
     await page.route("**/api/spotify/selection-playlist", async (route) => {
       requests.push(route.request().postDataJSON());
       if (requests.length === 1) await deferred;
