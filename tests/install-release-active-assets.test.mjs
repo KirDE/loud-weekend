@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -76,7 +77,12 @@ async function fixture(t, options = {}) {
     await writeFile(dir + "/" + asset, value);
   }
   await writeFile(stage + "/DEPLOYED_COMMIT", sha);
-  await writeFile(stage + "/CONTAINER_IMAGE_ID", "sha256:" + "c".repeat(64) + "\n");
+  await writeFile(
+    stage + "/CONTAINER_IMAGE_SHA256",
+    (options.badChecksum
+      ? "0".repeat(64)
+      : createHash("sha256").update("mock Docker archive").digest("hex")) + "\n",
+  );
   await writeFile(stage + "/CONTAINER_IMAGE.tar", "mock Docker archive");
   await writeFile(stage + "/scripts/deploy/run-web-release", "#!/bin/bash\nexit 0\n");
   await writeFile(stage + "/.runtime/npm/bin/npm-cli.js", "// unused");
@@ -105,6 +111,7 @@ async function fixture(t, options = {}) {
   await writeFile(stage + "/scripts/deploy/reconfigure-webserver.sh", "#!/bin/bash\nexit 0\n");
   const stubs = {
     docker: `#!/bin/bash
+printf '%s\\n' "$1" >> "$FIXTURE/docker.log"
 case "$1" in
  load|run) exit 0 ;;
  image)
@@ -191,6 +198,7 @@ esac
     },
   });
   const log = await readFile(dir + "/log", "utf8").catch(() => {
+    if (options.badChecksum) return "";
     throw new Error("installer exited early: " + result.status + " " + result.stderr);
   });
   return { dir, root, release, oldRelease, prior, result, log };
@@ -316,4 +324,14 @@ test("installed private calendar proxy excludes token queries from logs and cach
     assert.match(block, /proxy_set_header X-Forwarded-For "";/);
   }
   assert.ok(nginx.includes("/api/analytics/page-view/"), "Keep existing analytics protection");
+});
+
+test("rejects a bad container checksum before Docker, migration or release mutation", async (t) => {
+  const h = await fixture(t, { badChecksum: true });
+  assert.equal(h.result.status, 1, h.result.stderr);
+  await assert.rejects(readFile(h.dir + "/docker.log"), { code: "ENOENT" });
+  await assert.rejects(readFile(h.release + "/DEPLOYED_COMMIT"), { code: "ENOENT" });
+  assert.equal(h.log, "");
+  assert.equal(await readFile(h.oldRelease + "/DEPLOYED_COMMIT", "utf8"), oldSha);
+  assert.equal(await readFile(h.root + "/shared/production.env", "utf8"), "PRIOR_ENV=true\n");
 });

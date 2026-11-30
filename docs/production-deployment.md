@@ -61,9 +61,9 @@ Every push to `main`, including a merged PR, starts **Deploy production**.
 serialized; GitHub can supersede an older *pending* release with a newer push.
 The workflow builds the app, packages the original host worker files and builds
 a commit-labelled runtime image. The existing restricted SSH activation
-imports the image and checks its image ID and commit before importing schema
-changes. It does not grant the SSH account direct Docker access or require a
-registry credential.
+checks the image archive checksum before loading it, then verifies its commit
+label and pins the destination Docker daemon’s image ID before changing the schema.
+It does not grant the SSH account direct Docker access or require a registry credential.
 
 Use Prisma's existing migration ledger. A short-lived container from the same
 image as the web service runs `prisma migrate deploy` before activation; it
