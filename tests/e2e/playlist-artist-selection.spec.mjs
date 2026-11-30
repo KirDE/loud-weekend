@@ -182,3 +182,77 @@ test("undo restores pre-reset exclusions without discarding new choices", async 
     "data:text/plain;charset=utf-8,Third%20Playlist%20Artist",
   );
 });
+
+for (const [language, [choose, first, , , , , create]] of Object.entries(copy)) {
+  test(`Spotify result follows the submitted selection (${language})`, async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem(
+        "festival-radar-planner-v1",
+        JSON.stringify({ playlistFestivals: ["synthetic-fest"] }),
+      );
+    });
+    let release;
+    const deferred = new Promise((resolve) => {
+      release = resolve;
+    });
+    const messages = {
+      en: ["Playlist creation failed.", "Check your Spotify library"],
+      de: ["Playlist konnte nicht erstellt werden.", "Spotify-Bibliothek"],
+      ru: ["Не удалось создать плейлист.", "Проверьте медиатеку Spotify"],
+    };
+    const [failure, unconfirmed] = messages[language];
+    const requests = [];
+    const url = "https://example.invalid/selection-result";
+    await page.route("**/api/spotify/selection-playlist", async (route) => {
+      requests.push(route.request().postDataJSON());
+      if (requests.length === 1) await deferred;
+      if (requests.length === 2) {
+        await route.fulfill({ status: 502, json: { error: "Fixture failure" } });
+      } else if (requests.length === 4) {
+        await route.fulfill({ status: 502, json: { code: "write_unconfirmed" } });
+      } else {
+        await route.fulfill({ json: { playlistUrl: url, trackCount: 1 } });
+      }
+    });
+    await page.goto(`/${language}/planner/`);
+    await page.getByText(choose, { exact: true }).click();
+    const artist = page.locator(".playlistArtistPicker").getByRole("checkbox", { name: first });
+    const festival = page.getByRole("checkbox", { name: "Synthetic West", exact: true });
+    const depth = page.getByRole("combobox", { name: depthCopy[language][0] });
+    await depth.selectOption("preview");
+    const submit = () => page.getByRole("button", { name: create, exact: true }).click();
+    await submit();
+    try {
+      await expect.poll(() => requests.length).toBe(1);
+      await expect(festival).toBeDisabled({ timeout: 1500 });
+      await expect(artist).toBeDisabled();
+      await expect(depth).toBeDisabled();
+    } finally {
+      release();
+    }
+    expect(requests[0]).toMatchObject({
+      depth: "preview",
+      artistSlugs: expect.arrayContaining(["sample-artist"]),
+      editions: [{ festivalSlug: "synthetic-fest", editionYear: 2027 }],
+    });
+    const link = page.locator(`a[href="${url}"]`);
+    await expect(link).toBeVisible();
+    await artist.click();
+    await expect(artist).not.toBeChecked();
+    await expect(link).toHaveCount(0);
+    await submit();
+    await expect(page.locator(".playlistStatus")).toContainText(failure);
+    expect(requests[1].artistSlugs).not.toContain("sample-artist");
+    await submit();
+    await expect(link).toBeVisible();
+    expect(requests[2]).toEqual(requests[1]);
+    await festival.click();
+    await expect(festival).toBeChecked();
+    await expect(link).toHaveCount(0);
+    await submit();
+    await expect(page.locator(".playlistStatus")).toContainText(unconfirmed);
+    await depth.selectOption("quick");
+    await expect(page.locator(".playlistStatus")).toContainText(unconfirmed);
+    expect(requests).toHaveLength(4);
+  });
+}

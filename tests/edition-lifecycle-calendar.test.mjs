@@ -258,7 +258,7 @@ for (const locale of ["en", "de", "ru"]) {
 }
 
 for (const locale of ["en", "de", "ru"])
-  test(`review regression: planner playlist excludes paused rosters but preserves selection in ${locale}`, () => {
+  test(`planner playlist disables paused rosters and preserves active selection in ${locale}`, () => {
     const stale = {
       ...paused,
       headliners: ["Paused Only Headliner"],
@@ -266,7 +266,8 @@ for (const locale of ["en", "de", "ru"])
     };
     const empty = readyPlanner([stale], locale);
     assert.doesNotMatch(empty, /data:text\/plain|Paused Only|selection-playlist/);
-    assert.match(empty, /type="checkbox" checked=""/);
+    assert.match(empty, /type="checkbox" disabled=""\/>/);
+    assert.doesNotMatch(empty, /checked=""/);
     const mixed = readyPlanner([stale, active], locale);
     const exported = decodeURIComponent(
       mixed.match(/href="data:text\/plain;charset=utf-8,([^"]+)"/)[1],
@@ -276,7 +277,7 @@ for (const locale of ["en", "de", "ru"])
     assert.equal(
       (mixed.match(/<div class="playlistFestivalGrid">(.*?)<\/div>/)[1].match(/checked=""/g) || [])
         .length,
-      2,
+      1,
     );
   });
 

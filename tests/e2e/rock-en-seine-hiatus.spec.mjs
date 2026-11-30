@@ -214,6 +214,9 @@ test("actual reviewer approval→catalogue EN/DE/RU desktop and mobile, offline 
     });
   });
   await page.goto("/en/planner/");
+  const pausedPlaylist = page.getByRole("checkbox", { name: "Rock en Seine — Edition on hiatus" });
+  await expect(pausedPlaylist).toBeDisabled();
+  await expect(pausedPlaylist).not.toBeChecked();
   const exportList = page.locator('a[download="loud-weekend-playlist-artists.txt"]');
   await expect(exportList).toHaveCount(1);
   expect(decodeURIComponent(await exportList.getAttribute("href"))).not.toContain(
