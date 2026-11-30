@@ -136,25 +136,33 @@ for (const [language, create] of Object.entries(playlistCopy)) {
           JSON.stringify({ playlistFestivals: ["synthetic-fest"] }),
         );
       });
+      let connected = false;
+      await page.route("**/api/spotify/status/", (route) =>
+        connected
+          ? route.fulfill({ json: { connected: true } })
+          : route.fulfill({ status: 401, json: { error: "Fixture signed out" } }),
+      );
       await page.goto(`/${language}/planner/`);
       if (theme === "dark") await page.locator(".themeToggle").click();
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       const button = page.getByRole("button", { name: create });
       const status = page.locator(".playlistStatus");
       await expect(status).toHaveAttribute("role", "status");
-      const endpoint = /\/api\/spotify\/selection-playlist\/?$/;
-      const signedOut = page.waitForResponse(
-        (response) =>
-          endpoint.test(new URL(response.url()).pathname) &&
-          response.request().method() === "POST" &&
-          ![307, 308].includes(response.status()),
-      );
-      await button.click();
-      expect((await signedOut).status()).toBe(401);
-      await expect(status).toHaveClass(/\berror\b/);
+      const signInActions = {
+        en: "Sign in to Loud Weekend",
+        de: "Bei Loud Weekend anmelden",
+        ru: "Войти в Loud Weekend",
+      };
+      await expect(
+        status.locator("..").getByRole("button", { name: signInActions[language], exact: true }),
+      ).toBeVisible();
+      await expect(button).toBeDisabled();
       await status.screenshot({ path: testInfo.outputPath("signed-out.png") });
       expect.soft(await textContrast(status), "signed-out feedback").toBeGreaterThanOrEqual(4.5);
+      connected = true;
+      await page.evaluate(() => window.dispatchEvent(new Event("loud-weekend-authenticated")));
 
+      const endpoint = /\/api\/spotify\/selection-playlist\/?$/;
       await page.route(endpoint, (route) =>
         route.fulfill({ status: 502, json: { error: "Fixture provider failure" } }),
       );
