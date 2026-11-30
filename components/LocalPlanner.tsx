@@ -14,7 +14,7 @@ export type { Attendance };
 import { type TripBudget, maxTripBudgets } from "@/lib/trip-budget";
 import { type DiscoveryPreferences } from "@/lib/discovery-preferences";
 import { favoriteArtistKey, favoriteArtistSlug } from "@/lib/favorite-artists";
-import { readPlaylistExclusions } from "@/lib/playlist-selection";
+import { maxPlaylistArtistPreferences, readPlaylistExclusions } from "@/lib/playlist-selection";
 export type PlannerState = BrowserPlanner;
 export { emptyPlannerState } from "./useBrowserPlanner";
 import { useBrowserPlanner } from "./useBrowserPlanner";
@@ -39,12 +39,13 @@ const Context = createContext<
       updateSavedFilters: (patch: Partial<DiscoveryPreferences>) => void;
       replaceFields: (value: Partial<PlannerState>, expected: PlannerState) => void;
       merge: (value: Partial<PlannerState>, expected?: PlannerState) => void;
+      restore: (backup: PlannerState, restoreRelatedData: () => void) => Promise<void>;
       clear: (clearRelatedData: () => void) => Promise<void>;
     })
   | null
 >(null);
 export function LocalPlannerProvider({ children }: { children: React.ReactNode }) {
-  const { state, persistence, update, clear } = useBrowserPlanner();
+  const { state, persistence, update, clear, restore } = useBrowserPlanner();
   const [pendingFilters, setPendingFilters] = useState<{
     patch: Partial<DiscoveryPreferences>;
     replacement?: DiscoveryPreferences;
@@ -178,6 +179,18 @@ export function LocalPlannerProvider({ children }: { children: React.ReactNode }
       }),
     merge: (next: Partial<PlannerState>, expected?: PlannerState) =>
       void update((current) => mergePlannerState(current, next, expected)),
+    restore: (backup: PlannerState, restoreRelatedData: () => void) =>
+      restore((current) => {
+        if (Object.keys({ ...backup.tripBudgets, ...current.tripBudgets }).length > maxTripBudgets)
+          throw new RangeError("Trip budget limit exceeded");
+        const saved = backup.playlistExcludedArtists;
+        const newer = current.playlistExcludedArtists;
+        const playlistExcludedArtists =
+          newer && saved
+            ? [...new Set([...newer, ...saved])].slice(0, maxPlaylistArtistPreferences)
+            : (newer ?? saved);
+        return mergePlannerState(current, { ...backup, playlistExcludedArtists });
+      }, restoreRelatedData),
     clear: (clearRelatedData: () => void) => clear(state, clearRelatedData),
   };
   return <Context.Provider value={value}>{children}</Context.Provider>;

@@ -156,3 +156,62 @@ test("editing a saved discovery query keeps the caret while a lock is queued", a
   await expect(search).toHaveValue("Syntheti!c Fest");
   expect(await search.evaluate((input) => input.selectionStart)).toBe(9);
 });
+
+test("undo checks the budget limit after a queued tab write", async ({ context, page }) => {
+  const estimate = { currency: "EUR", people: 1, nights: 1, days: 1, ticket: 25000 };
+  const archived = Object.fromEntries(
+    Array.from({ length: 100 }, (_, index) => [`old-festival-${index}:2027`, estimate]),
+  );
+  const other = await openTabs(context, page);
+  await page.evaluate(
+    ({ key, archived }) => {
+      localStorage.setItem(key, JSON.stringify({ tripBudgets: archived }));
+    },
+    { key, archived },
+  );
+  await page.reload();
+  await page.getByRole("button", { name: "Clear local data" }).click();
+  await page.getByRole("button", { name: "Reset local plan", exact: true }).click();
+  const undo = page.getByRole("button", { name: "Undo local reset" });
+  await expect(undo).toBeVisible();
+  await page.evaluate(() => (window.deferPlannerStorageEvent = true));
+  await other.evaluate(
+    ({ key, estimate }) => {
+      window.pendingBudgetWrite = navigator.locks.request(key, async () => {
+        await new Promise((release) => (window.commitBudgetWrite = release));
+        localStorage.setItem(
+          key,
+          JSON.stringify({ tripBudgets: { "synthetic-fest:2027": estimate } }),
+        );
+      });
+    },
+    { key, estimate },
+  );
+  await expect.poll(() => other.evaluate(() => typeof window.commitBudgetWrite)).toBe("function");
+  try {
+    await undo.click();
+  } finally {
+    await other.evaluate(() => {
+      window.commitBudgetWrite();
+      return window.pendingBudgetWrite;
+    });
+  }
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Undo would exceed a plan limit" }),
+  ).toBeVisible();
+  const backup = await page
+    .getByRole("link", { name: "Download plan backup (.json)" })
+    .getAttribute("href");
+  expect(JSON.parse(decodeURIComponent(backup.split(",")[1])).tripBudgets).toEqual(archived);
+  expect((await snapshot(page)).tripBudgets).toEqual({ "synthetic-fest:2027": estimate });
+  await other.evaluate(
+    (key) =>
+      navigator.locks.request(key, () => {
+        localStorage.setItem(key, "{}");
+      }),
+    key,
+  );
+  await undo.click();
+  await expect(undo).toHaveCount(0);
+  expect((await snapshot(page)).tripBudgets).toEqual(archived);
+});

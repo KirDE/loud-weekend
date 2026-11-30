@@ -127,5 +127,30 @@ export function useBrowserPlanner() {
     });
   }
 
-  return { state, persistence, update, clear };
+  async function restore(apply: Update, restoreRelatedData: () => void) {
+    if (!readable.current || !navigator.locks) throw new Error("Browser storage not available");
+    await navigator.locks.request(plannerStorageKey, () => {
+      const latest = readCurrent();
+      if (!latest) throw new Error("Could not read browser planner");
+      const next = reusePlannerFields(latest.next, apply(latest.next));
+      let relatedError: unknown;
+      if (
+        !saveBrowserPlanner(browserStorage, next, () => {
+          try {
+            restoreRelatedData();
+          } catch (error) {
+            relatedError = error;
+            throw error;
+          }
+        })
+      ) {
+        throw relatedError ?? new Error("Could not restore browser planner");
+      }
+      persisted.current = next;
+      setPersistence("available");
+      show(next);
+    });
+  }
+
+  return { state, persistence, update, clear, restore };
 }

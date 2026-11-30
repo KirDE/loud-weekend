@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parsePlannerState } from "../lib/planner-storage.ts";
+import {
+  parsePlannerState,
+  reusePlannerFields,
+  serializePlannerState,
+} from "../lib/planner-storage.ts";
 
 test("malformed collections do not prevent recovery of independent planner fields", () => {
   const restored = parsePlannerState(
@@ -34,4 +38,12 @@ test("invalid JSON roots recover, but an unsupported explicit format is not load
     ["festival"],
   );
   assert.throws(() => parsePlannerState('{"version":2,"favoriteFestivals":["festival"]}'));
+});
+
+test("clearing the last season selection keeps the committed and read-back states equivalent", () => {
+  const before = parsePlannerState('{"seasonAttendance":{"2026:festival":"maybe"}}');
+  const committed = reusePlannerFields(before, { ...before, seasonAttendance: {} });
+  const reread = reusePlannerFields(committed, parsePlannerState(serializePlannerState(committed)));
+  assert.strictEqual(reread, committed);
+  assert.equal(committed.seasonAttendance, undefined);
 });

@@ -196,6 +196,9 @@ function sameValue(left: unknown, right: unknown) {
 
 /** Keep unchanged field identities so account readbacks still detect intervening edits. */
 export function reusePlannerFields(previous: BrowserPlanner, next: BrowserPlanner): BrowserPlanner {
+  // Use the same representation as the storage decoder for an empty season.
+  if (next.seasonAttendance && !Object.keys(next.seasonAttendance).length)
+    next = { ...next, seasonAttendance: undefined };
   const fields = Object.keys(next) as (keyof BrowserPlanner)[];
   if (fields.every((key) => sameValue(next[key], previous[key]))) return previous;
   const unchanged = fields.filter((key) => sameValue(next[key], previous[key]));
