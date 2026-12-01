@@ -18,7 +18,7 @@ const html = readFileSync(
 const labels = {
   en: [
     "Load latest proposal",
-    "Approve both categories",
+    "Approve categories",
     "Approved",
     "Sold out",
     "Not on sale yet",
@@ -26,7 +26,7 @@ const labels = {
   ],
   de: [
     "Aktuellen Vorschlag laden",
-    "Beide Kategorien freigeben",
+    "Kategorien freigeben",
     "Freigegeben",
     "Ausverkauft",
     "Noch nicht im Verkauf",
@@ -34,7 +34,7 @@ const labels = {
   ],
   ru: [
     "Загрузить свежий снимок",
-    "Одобрить обе категории",
+    "Одобрить категории",
     "Одобрено",
     "Распродано",
     "Продажи ещё не открыты",

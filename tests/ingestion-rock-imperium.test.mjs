@@ -4,7 +4,11 @@ import { test } from "node:test";
 import { extractFestivalCandidate } from "../lib/ingestion/extract.ts";
 import { fetchSource } from "../lib/ingestion/fetch.ts";
 import { evaluateCandidate } from "../lib/ingestion/policy.ts";
-import { envelopeKind, findRockImperiumProduct } from "../lib/ingestion/adapters/rock-imperium.ts";
+import {
+  envelopeKind,
+  findRockImperiumProduct,
+  extractRockImperiumOffers,
+} from "../lib/ingestion/adapters/rock-imperium.ts";
 const fixture = (n) =>
   readFileSync(new URL(`./fixtures/rock-imperium/${n}.html`, import.meta.url), "utf8");
 const source = {
@@ -732,4 +736,46 @@ test("four-day current anchor category fetches the ordinary product and keeps da
     c,
   );
   assert(review.reviewReasons.length > 0);
+});
+
+const listedPrice =
+  '<div class="product-prices"><span class="current-price">' +
+  '<span class="current-price-value" content="215">215,00&nbsp;€</span></span></div>';
+const observedAt = "2026-12-01T17:00:00.000Z";
+
+test("the linked product supplies only its displayed standard-pass price with unknown fees", () => {
+  const bundle = direct();
+  bundle.documents.at(-1).html +=
+    listedPrice +
+    '<p><input type="checkbox">Garantía de devolución: 19,00 €</p>' +
+    '<aside><span class="current-price-value">10,00 €</span></aside>';
+  const proposal = extractRockImperiumOffers(bundle, source, observedAt);
+  assert.equal(proposal.sourceUrl, product);
+  assert.equal(proposal.offers.length, 1);
+  assert.equal(proposal.offers[0].kind, "standard_pass");
+  assert.deepEqual(proposal.offers[0].price, {
+    amountMinor: 21500,
+    currency: "EUR",
+    fees: "unknown",
+  });
+  assert.equal(proposal.offers[0].status, "unknown");
+  assert.equal(proposal.offers[0].saleDateText, null);
+});
+
+test("Rock Imperium price fails closed on hidden, contradictory, duplicate or wrong-product evidence", () => {
+  for (const html of [
+    "",
+    '<div style="display:none">' + listedPrice + "</div>",
+    listedPrice.replace('content="215"', 'content="234"'),
+    listedPrice + listedPrice,
+    listedPrice.replace("€", "$"),
+  ]) {
+    const bundle = direct();
+    bundle.documents.at(-1).html += html;
+    assert.throws(() => extractRockImperiumOffers(bundle, source, observedAt));
+  }
+  const bundle = direct();
+  bundle.documents.at(-1).html += listedPrice;
+  bundle.documents.at(-1).url = product + "?session=not-stable";
+  assert.throws(() => extractRockImperiumOffers(bundle, source, observedAt));
 });

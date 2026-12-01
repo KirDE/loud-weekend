@@ -1,4 +1,5 @@
 import { load } from "cheerio";
+import type { TicketOfferProposalBatch } from "../../domain/ticket-offer-proposal.ts";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
 import type { FestivalCandidate, FestivalSource, FieldEvidence } from "../types.ts";
 import { INGESTION_SCHEMA_VERSION } from "../types.ts";
@@ -160,16 +161,7 @@ export function findRockImperiumProduct(document: PassDocument, year: number): s
       })
       .flatMap(({ href, label }) => {
         const url = sellerUrl(href, document.url);
-        return url &&
-          generalPass(label, year) &&
-          new RegExp(
-            "^/(?:es|en)/rock-imperium-festival-" +
-              `${year}` +
-              "/\\d+-(?:comprar-entrada|buy-tickets)-abono-rock-imperium-fes" +
-              "tival-" +
-              `${year}` +
-              "-cartagena\\.html$",
-          ).test(url.pathname)
+        return url && generalPass(label, year) && isRockImperiumOfferUrl(url.href, year)
           ? [url.href]
           : [];
       }),
@@ -242,6 +234,96 @@ function announcedArtists(document: PassDocument, year: number): string[] | unde
   )
     return undefined;
   return names;
+}
+
+function linkedGeneralPass(
+  landing: PassDocument | undefined,
+  documents: PassDocument[],
+  year: number,
+) {
+  const categoryUrl = landing && findRockImperiumCategory(landing, year);
+  const categories = documents.filter((d) => d.url === categoryUrl);
+  const category = categories.length === 1 ? categories[0] : undefined;
+  const productUrl = category && findRockImperiumProduct(category, year);
+  const products = documents.filter((d) => d.url === productUrl);
+  return products.length === 1 ? products[0] : undefined;
+}
+
+export const ROCK_IMPERIUM_OFFER_PARSER = "rock-imperium-linked-price-v1";
+
+export function isRockImperiumOfferTarget(slug: string, url: string | null): boolean {
+  return (
+    slug === "rock-imperium" &&
+    /^https:\/\/www\.rockimperiumfestival\.es\/(?:es\/|en\/)?$/.test(url ?? "")
+  );
+}
+
+export function isRockImperiumOfferUrl(url: string, year: number): boolean {
+  const parsed = sellerUrl(url, url);
+  return (
+    parsed?.href === url &&
+    new RegExp(
+      `^/(?:es|en)/rock-imperium-festival-${year}/[0-9]+-` +
+        `(?:comprar-entrada|buy-tickets)-abono-rock-imperium-festival-${year}-cartagena\\.html$`,
+    ).test(parsed.pathname)
+  );
+}
+
+export function extractRockImperiumOffers(
+  bundle: PassEnvelope,
+  source: FestivalSource,
+  observedAt: string,
+): TicketOfferProposalBatch {
+  if (
+    !isRockImperiumOfferTarget(source.festivalSlug, source.url) ||
+    !isRockImperiumSource(source) ||
+    bundle.kind !== envelopeKind
+  )
+    throw new Error("Rock Imperium offer source identity mismatch");
+  const year = source.editionYear;
+  const landingUrl = findRockImperiumLanding(bundle.home, source);
+  const landings = bundle.documents.filter((d) => d.url === landingUrl);
+  const product = landings.length === 1 && linkedGeneralPass(landings[0], bundle.documents, year);
+  if (!product || !isRockImperiumOfferUrl(product.url, year))
+    throw new Error("Rock Imperium general-pass product not confirmed");
+  const $ = actionableMarkup(product.html);
+  $("nav, header, footer, aside").remove();
+  const heading = $("h1");
+  const label = text(heading.text());
+  const price = $(".product-prices .current-price .current-price-value");
+  const visible = renderedTicketText(price);
+  const match = /^(\d{1,4}),(\d{2}) €$/.exec(visible) ?? /^€ ?(\d{1,4})\.(\d{2})$/.exec(visible);
+  const amountMinor = match && Number(match[1]) * 100 + Number(match[2]);
+  const machine = price.attr("content") ?? "";
+  if (
+    heading.length !== 1 ||
+    !generalPass(label, year) ||
+    price.length !== 1 ||
+    !amountMinor ||
+    !/^\d{1,4}(?:\.\d{1,2})?$/.test(machine) ||
+    Math.round(Number(machine) * 100) !== amountMinor
+  )
+    throw new Error("Rock Imperium listed price not confirmed");
+  return {
+    festivalSlug: source.festivalSlug,
+    editionYear: year,
+    sourceUrl: product.url,
+    observedAt,
+    offers: [
+      {
+        key: `rock-imperium-${year}-standard_pass`,
+        kind: "standard_pass",
+        label,
+        status: "unknown",
+        price: { amountMinor, currency: "EUR", fees: "unknown" },
+        saleDateText: null,
+        sourceUrl: product.url,
+        observedAt,
+        excerpt: `${label}: ${visible}`,
+      },
+    ],
+    warnings: [],
+  };
 }
 
 export function extractRockImperiumCandidate(
@@ -362,11 +444,7 @@ export function extractRockImperiumCandidate(
         "Current Rock Imperium announcement is ambiguous or contains cancellation/replacement language",
       );
   }
-  const categoryUrl = landing && findRockImperiumCategory(landing, source.editionYear);
-  const category = documents.find((d) => d.url === categoryUrl);
-  const productUrl = category && findRockImperiumProduct(category, source.editionYear);
-  const products = documents.filter((d) => d.url === productUrl);
-  const product = products.length === 1 ? products[0] : undefined;
+  const product = linkedGeneralPass(landing, documents, source.editionYear);
   if (!product) {
     candidate.warnings.push("Current general-pass availability has not been uniquely verified");
     return candidate;
