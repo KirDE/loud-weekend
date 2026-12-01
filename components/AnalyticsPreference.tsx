@@ -52,7 +52,7 @@ export function AnalyticsPreference() {
   }, []);
 
   return (
-    <div>
+    <div className="footerAnalytics">
       <label>
         <input
           type="checkbox"

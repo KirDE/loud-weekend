@@ -140,21 +140,28 @@ for (const locale of ["en", "de", "ru"]) {
 for (const locale of ["en", "de", "ru"]) {
   test(`footer language picker aligns without overflow (${locale})`, async ({ page }) => {
     await page.goto(`/${locale}/`);
-    for (const width of [320, 375, 700, 850, 1100, 1440]) {
+    for (const width of [320, 375, 700, 850, 1100, 1101, 1440]) {
       await page.setViewportSize({ width, height: 1000 });
       await page.locator(".siteFooter").scrollIntoViewIfNeeded();
       const metrics = await page.locator(".siteFooter").evaluate((footer) => {
         const boxes = [...footer.children]
-          .filter((el) => !el.matches(".footerGuides"))
+          .filter((el) => !el.matches(".footerAnalytics, .footerGuides"))
           .map((el) => el.getBoundingClientRect());
         const picker = footer.querySelector(".languagePicker").getBoundingClientRect();
+        const analytics = footer.querySelector(".footerAnalytics").getBoundingClientRect();
+        const guides = footer.querySelector(".footerGuides").getBoundingClientRect();
         return {
+          analyticsBelowControls: analytics.top >= Math.max(...boxes.map((b) => b.bottom)),
+          analyticsAboveGuides: analytics.bottom <= guides.top,
           left: picker.left,
           firstLeft: boxes[0].left,
           centers: boxes.map((b) => b.top + b.height / 2),
           overflow: document.documentElement.scrollWidth > innerWidth,
         };
       });
+      await expect(page.locator(".footerAnalytics").getByRole("checkbox")).toBeVisible();
+      expect(metrics.analyticsBelowControls).toBe(true);
+      expect(metrics.analyticsAboveGuides).toBe(true);
       expect(metrics.overflow).toBe(false);
       if (width <= 700) expect(Math.abs(metrics.left - metrics.firstLeft)).toBeLessThan(1);
       if (width === 1440)
