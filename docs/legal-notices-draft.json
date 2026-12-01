@@ -17,8 +17,8 @@
       {
         "heading": "Website operation, security and statistics",
         "paragraphs": [
-          "The server and hosting infrastructure use connection and request data such as IP address, time, requested URL and response status to deliver the site, detect errors and protect against misuse. The hosting provider can process these data as part of operating the service.",
-          "Where enabled, first-party page-view statistics use the path without query or fragment and the interface language. The application stores aggregate daily counts and the browser integration respects Do Not Track and Global Privacy Control. Server access logs are separate."
+          "The hosting service (Lighthost) processes connection and request data such as IP address, time, requested URL and response status to deliver the site, detect errors and prevent misuse. The legitimate interest is safe and reliable operation (Article 6(1)(f) GDPR). Access and error logs use weekly rotation with up to 10 rotated files retained.",
+          "Optional first-party analytics are off until you enable them in the footer. The browser remembers your choice locally; you can withdraw it there at any time. Do Not Track and Global Privacy Control take priority. We use consent for this measurement (Article 6(1)(a) GDPR). We count daily page views by path and language, without query strings, cookies or referrers in the analytics request. Aggregate counts are kept for 90 days. Server access logs are separate."
         ]
       },
       {
@@ -32,8 +32,7 @@
       {
         "heading": "External services and notifications",
         "paragraphs": [
-          "If you connect Spotify, we store its account identifier and encrypted connection credentials; actions you choose may send track selections to Spotify. When offered, Google sign-in exchanges authentication data with Google and stores the linked account identifier. Provider activity is also subject to the provider’s own privacy information.",
-          "When you enable an available notification channel, we store your settings, delivery address or endpoint and delivery status. Delivery providers receive the address and message required for the selected channel. An email provider may also receive the data needed to send account verification messages.",
+          "Spotify receives data only for Spotify features you choose to use. We store the connected Spotify identifier and encrypted connection credentials; playlist actions may send track selections to Spotify. Google sign-in and the application’s email, Telegram and web push delivery channels are not enabled in the current production configuration.",
           "External ticket, music and calendar services operate separately. When you follow their links or subscribe from their software, they can receive connection or subscription data under their own privacy policies."
         ]
       },
@@ -78,8 +77,8 @@
       {
         "heading": "Websitebetrieb, Sicherheit und Statistik",
         "paragraphs": [
-          "Server und Hosting-Infrastruktur verarbeiten Verbindungs- und Zugriffsdaten wie IP-Adresse, Zeitpunkt, angeforderte URL und Antwortstatus, um die Website auszuliefern, Störungen zu erkennen und Missbrauch zu verhindern. Der Hostinganbieter kann diese Daten im Rahmen des Betriebs verarbeiten.",
-          "Soweit aktiviert, erfasst die eigene Seitenstatistik den Pfad ohne Abfrageparameter und Fragment sowie die Sprache der Oberfläche. Die Anwendung speichert zusammengefasste Tageswerte; die Browserintegration beachtet Do Not Track und Global Privacy Control. Serverzugriffsprotokolle sind davon getrennt."
+          "Der Hostingdienst Lighthost verarbeitet Verbindungs- und Zugriffsdaten wie IP-Adresse, Zeitpunkt, angeforderte URL und Antwortstatus zur Bereitstellung, Fehleranalyse und Missbrauchsabwehr. Das berechtigte Interesse ist der sichere und zuverlässige Betrieb (Art. 6 Abs. 1 lit. f DSGVO). Zugriffs- und Fehlerprotokolle rotieren wöchentlich; bis zu zehn rotierte Dateien bleiben erhalten.",
+          "Die optionale eigene Statistik bleibt aus, bis Sie sie in der Fußzeile einschalten. Der Browser speichert Ihre Auswahl lokal; Sie können sie dort jederzeit widerrufen. Do Not Track und Global Privacy Control haben Vorrang. Rechtsgrundlage der Messung ist Ihre Einwilligung (Art. 6 Abs. 1 lit. a DSGVO). Die Statistik zählt Seitenaufrufe je Tag, Pfad und Sprache. Die Anfrage enthält keine Abfrageparameter, Cookies oder Referrer. Zusammengefasste Zählwerte werden 90 Tage gespeichert. Zugriffsprotokolle sind davon getrennt."
         ]
       },
       {
@@ -93,8 +92,7 @@
       {
         "heading": "Externe Dienste und Benachrichtigungen",
         "paragraphs": [
-          "Wenn Sie Spotify verbinden, speichern wir die Spotify-Kennung und verschlüsselte Zugangsdaten für die Verbindung. Von Ihnen gewählte Funktionen können eine Titelauswahl an Spotify senden. Bei angebotener Google-Anmeldung werden Anmeldedaten mit Google ausgetauscht und die verknüpfte Kontokennung gespeichert. Für die Verarbeitung bei diesen Anbietern gelten auch deren Datenschutzhinweise.",
-          "Wenn Sie einen verfügbaren Benachrichtigungskanal aktivieren, speichern wir Einstellungen, Zieladresse oder Endpunkt und Versandstatus. Zustelldienste erhalten die für den gewählten Kanal nötige Zieladresse und Nachricht. Ein E-Mail-Dienst kann auch die für Bestätigungsmails erforderlichen Daten erhalten.",
+          "Spotify erhält Daten nur für Spotify-Funktionen, die Sie verwenden. Wir speichern die verknüpfte Spotify-Kennung und verschlüsselte Zugangsdaten. Aktionen an Playlists können eine Titelauswahl an Spotify senden. Google-Anmeldung sowie die E-Mail-, Telegram- und Web-Push-Zustellkanäle der Anwendung sind in der aktuellen Produktionskonfiguration nicht aktiviert.",
           "Externe Ticket-, Musik- und Kalenderdienste werden separat betrieben. Beim Öffnen ihrer Links oder beim Abonnieren in einer externen Anwendung können dort Verbindungs- oder Abonnementdaten nach den jeweiligen Datenschutzregeln verarbeitet werden."
         ]
       },
@@ -139,8 +137,8 @@
       {
         "heading": "Работа сайта, безопасность и статистика",
         "paragraphs": [
-          "Сервер и инфраструктура хостинга обрабатывают данные соединения и запроса, включая IP-адрес, время, запрошенный адрес и код ответа. Это нужно для работы сайта, диагностики и защиты от злоупотреблений. Хостинг-провайдер может обрабатывать эти данные при обслуживании сайта.",
-          "Если статистика включена, сайт учитывает путь страницы без параметров запроса и фрагмента, а также язык интерфейса. Приложение хранит суммарные показатели за день; браузерная часть учитывает Do Not Track и Global Privacy Control. Серверные журналы ведутся отдельно."
+          "Хостинг-провайдер Lighthost обрабатывает данные соединения и запроса, включая IP-адрес, время, URL и код ответа, для работы сайта, диагностики и защиты от злоупотреблений. Основание — законный интерес в безопасной и надёжной работе (ст. 6(1)(f) GDPR). Журналы доступа и ошибок ротируются еженедельно; сохраняется до десяти ротированных файлов.",
+          "Необязательная аналитика выключена, пока вы не включите её внизу страницы. Выбор сохраняется в браузере; там же его можно отозвать. Do Not Track и Global Privacy Control имеют приоритет. Основание обработки — согласие (ст. 6(1)(a) GDPR). Статистика считает просмотры за день по пути и языку. Запрос не содержит параметров URL, cookies или адреса предыдущей страницы. Суммарные показатели хранятся 90 дней. Журналы доступа ведутся отдельно."
         ]
       },
       {
@@ -154,8 +152,7 @@
       {
         "heading": "Внешние сервисы и уведомления",
         "paragraphs": [
-          "При подключении Spotify мы сохраняем идентификатор аккаунта и зашифрованные данные подключения. При выбранном вами действии Spotify может получить список треков. Если доступен вход через Google, данные для входа передаются Google, а на сайте сохраняется идентификатор привязанного аккаунта. У этих сервисов действуют собственные правила конфиденциальности.",
-          "При включении доступного канала уведомлений мы сохраняем настройки, адрес или конечную точку доставки и статус отправки. Сервис доставки получает адрес и сообщение, необходимые для выбранного канала. Почтовый сервис также может получать данные, необходимые для отправки письма с подтверждением адреса.",
+          "Spotify получает данные только при использовании выбранных вами функций Spotify. Мы сохраняем идентификатор связанного аккаунта и зашифрованные данные подключения. При работе с плейлистом Spotify может получить список треков. Вход через Google и доставка приложением через почту, Telegram и веб-пуш в текущей конфигурации продакшена не включены.",
           "Внешние билетные, музыкальные и календарные сервисы действуют самостоятельно. При переходе по их ссылкам или подписке из их приложений они могут обрабатывать данные соединения или подписки по своим правилам."
         ]
       },

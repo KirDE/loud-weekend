@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ANALYTICS_CONSENT_HEADER } from "@/lib/privacy-analytics.mjs";
 import { db } from "@/lib/db";
 import { PRODUCT_EVENT_TYPE } from "@/lib/product-events";
 import { createProductEventLimiter, parseProductEvent } from "@/lib/product-event-ingestion";
@@ -26,11 +27,7 @@ function utcDay() {
 
 async function ingestProductEvent(request: Request) {
   const headers = request.headers;
-  if (
-    process.env.PRODUCT_EVENTS_ENABLED !== "true" ||
-    headers.get("dnt") === "1" ||
-    headers.get("sec-gpc") === "1"
-  ) {
+  if (process.env.PRODUCT_EVENTS_ENABLED !== "true") {
     return new Response(null, { status: 204, headers: responseHeaders });
   }
   if (headers.get("sec-fetch-site") !== "same-origin")
@@ -49,6 +46,13 @@ async function ingestProductEvent(request: Request) {
 }
 
 export async function POST(request: Request) {
+  if (
+    request.headers.get(ANALYTICS_CONSENT_HEADER) !== "1" ||
+    request.headers.get("dnt") === "1" ||
+    request.headers.get("sec-gpc") === "1"
+  ) {
+    return new Response(null, { status: 204, headers: responseHeaders });
+  }
   if (
     request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() === PRODUCT_EVENT_TYPE
   ) {

@@ -12,6 +12,7 @@ export default defineConfig({
     reuseExistingServer: false,
     env: {
       DATABASE_URL: process.env.DATABASE_URL,
+      NEXT_PUBLIC_ANALYTICS_ENDPOINT: "/api/analytics/page-view/",
       LEGAL_NOTICES_JSON: JSON.stringify(
         Object.fromEntries(
           ["en", "de", "ru"].map((lang) => [

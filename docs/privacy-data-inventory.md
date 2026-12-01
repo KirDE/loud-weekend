@@ -24,8 +24,17 @@ The authenticated export provides a session-scoped JSON download of allowlisted 
   [Kir-IT’s Impressum](https://kir-it.de/impressum) and [privacy notice](https://kir-it.de/datenschutz).
   The source's statements about cookie-free static hosting, the absence of analytics and log rotation
   are specific to kir-it.de and have not been carried over to Loud Weekend.
-- Confirm the enabled deployment features, hosting and provider recipients, access and error logs, processing locations and backup behavior. Confirm who controls each external endpoint and which data it receives.
-- Approve purposes, legal bases, disclosures and any consent or opt-out behavior against the technologies actually enabled. Review cookie, browser storage and third-party link behavior in the deployed version.
+- Production verification (1 December 2026): the domain’s Plesk logrotate file specifies weekly rotation
+  with ten rotated files. The app container has a 90-day analytics prune window and its host retention
+  timer is active. Spotify is configured. Google sign-in, product event counters, and the app’s
+  email, Telegram and web push delivery configuration are not enabled in the running web container.
+  This observation did not include recipient records or environment secret values.
+- The release changes analytics to explicit opt-in via a persistent footer choice; DNT/GPC override
+  that choice. Unconsented or legacy client requests are ignored by the API. Neither analytics
+  transport sends a browser cookie or referrer. Access logs and aggregate counters have independent retention.
+- Recheck recipient and transfer details before enabling a new provider and update all three notices
+  before changing retention or adding an analytics purpose. No fixed backup lifetime or general
+  account/record retention schedule was verified from the web configuration.
 - Specify retention and deletion semantics per data class, including expired tokens, queued and sent deliveries, provider connection revocation, public shares, backups and editorial actor records. Several editorial relations restrict deletion of referenced users; define how operator-managed requests involving such records are handled.
 - Validate deletion with disposable fixtures: revoke every active session, prevent further queued deliveries, handle linked credentials and public share access, and confirm the agreed handling of retained records. Then verify localized links and disclosures against the same release.
 

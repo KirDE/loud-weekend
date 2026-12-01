@@ -49,3 +49,25 @@ test("account settings require sign-in and explicit confirmation before erasure"
   await expect(success).toBeFocused();
   expect((await page.request.get("/api/auth/me/")).status()).toBe(401);
 });
+
+test("page-view analytics are off until enabled and stop on withdrawal", async ({ page }) => {
+  const seen = [];
+  await page.route("**/api/analytics/page-view/", (route) => {
+    seen.push(route.request().postDataJSON().path);
+    return route.fulfill({ status: 204 });
+  });
+  const choice = page.getByRole("checkbox", { name: "Allow optional analytics" });
+  await page.goto("/en/about/");
+  await expect(choice).toBeEnabled();
+  await expect(choice).not.toBeChecked();
+  expect(seen).toEqual([]);
+
+  await choice.check();
+  await page.goto("/en/faq/");
+  await expect.poll(() => seen).toEqual(["/en/faq/"]);
+  await expect(choice).toBeChecked();
+  await choice.uncheck();
+  await page.goto("/en/about/");
+  await expect(choice).not.toBeChecked();
+  expect(seen).toEqual(["/en/faq/"]);
+});

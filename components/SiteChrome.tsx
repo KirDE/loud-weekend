@@ -6,6 +6,7 @@ import { festivalGuides, guideTopics } from "@/lib/festival-guides";
 import { useLanguage, type Language } from "./LanguageProvider";
 import { useTheme } from "./ThemeProvider";
 import { projectRepository } from "@/lib/site-information";
+import { AnalyticsPreference } from "./AnalyticsPreference";
 import { AccountMenu } from "./AccountMenu";
 import { legalLabels } from "@/lib/privacy-copy";
 
@@ -85,6 +86,7 @@ export function SiteFooter({ showLegalLinks }: { showLegalLinks: boolean }) {
           <span aria-hidden="true">{theme === "dark" ? "☾" : "☀"}</span> {themeLabel}
         </button>
       </div>
+      <AnalyticsPreference />
       <nav className="footerGuides" aria-label={guidesLabel}>
         {guideTopics.map((topic) => (
           <Link key={topic} href={`/${language}/guides/${topic}/`}>
