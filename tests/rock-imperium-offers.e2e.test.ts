@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
@@ -25,6 +26,7 @@ test("Rock Imperium: linked price needs exact human review and never rewrites fe
   const oldAdminEmails = process.env.ADMIN_EMAILS;
   let festivalId: string | undefined;
   let sourceId: string | undefined;
+  let actorId: string | undefined;
   try {
     assert.equal(await db.festival.count({ where: { slug } }), 0);
     const festival = await db.festival.create({
@@ -94,6 +96,7 @@ test("Rock Imperium: linked price needs exact human review and never rewrites fe
     assert.deepEqual(await readApprovedTicketOffers(db, [edition.id]), []);
     const email = "synthetic-rock-offer-review@example.test";
     const actor = await db.user.create({ data: { email, role: "ADMIN" } });
+    actorId = actor.id;
     process.env.ADMIN_EMAILS = email;
     const approve = { snapshotId: pending.id, decision: "approve" as const, actorId: actor.id };
     await assert.rejects(
@@ -118,8 +121,26 @@ test("Rock Imperium: linked price needs exact human review and never rewrites fe
   } finally {
     if (oldAdminEmails === undefined) delete process.env.ADMIN_EMAILS;
     else process.env.ADMIN_EMAILS = oldAdminEmails;
-    if (sourceId) await db.festivalSource.delete({ where: { id: sourceId } });
-    if (festivalId) await db.festival.delete({ where: { id: festivalId } });
-    await db.$disconnect();
+    try {
+      if (actorId) {
+        const id = actorId;
+        // Audit rows retain their actor; revoke access and release the fixture email instead.
+        await db.$transaction(async (tx) => {
+          await tx.session.deleteMany({ where: { userId: id } });
+          if (await tx.adminAuditEntry.count({ where: { actorId: id } })) {
+            await tx.user.update({
+              where: { id },
+              data: { role: "USER", email: `retired-rock-offer-${randomUUID()}@example.test` },
+            });
+          } else {
+            await tx.user.delete({ where: { id } });
+          }
+        });
+      }
+      if (sourceId) await db.festivalSource.delete({ where: { id: sourceId } });
+      if (festivalId) await db.festival.delete({ where: { id: festivalId } });
+    } finally {
+      await db.$disconnect();
+    }
   }
 });

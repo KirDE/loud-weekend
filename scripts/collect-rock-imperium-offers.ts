@@ -1,8 +1,8 @@
 import type { PrismaClient } from "@prisma/client";
-import type { FestivalSource } from "../lib/ingestion/types.ts";
 import { pathToFileURL } from "node:url";
 import { ticketOfferProposalSchema } from "../lib/domain/ticket-offer-review.ts";
 import {
+  createRockImperiumPreviewSource,
   isRockImperiumOfferTarget,
   isRockImperiumSource,
   extractRockImperiumOffers,
@@ -34,14 +34,7 @@ export async function collectRockImperiumOffers(
     (stage && !/^[A-Za-z0-9_-]{1,128}$/.test(typeof editionId === "string" ? editionId : ""))
   )
     throw new Error("Invalid arguments");
-  let source: FestivalSource = {
-    festivalSlug: "rock-imperium",
-    url: "https://www.rockimperiumfestival.es/",
-    strategies: ["html_fallback"],
-    editionYear: Number(year),
-    enabled: true,
-    refreshPolicy: "daily",
-  };
+  let source = createRockImperiumPreviewSource(Number(year));
   let sourceId: string | undefined;
   if (stage) {
     if (!db || typeof editionId !== "string") throw new Error("Explicit database required");
@@ -88,25 +81,46 @@ export async function collectRockImperiumOffers(
   return { mode: "staged_for_review", snapshotId: row.id, contentHash: row.contentHash };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+async function openExplicitDatabase(): Promise<PrismaClient> {
+  if (!process.env.DATABASE_URL) throw new Error("Explicit database required");
+  const { createPrismaClient } = await import("../lib/prisma-client.mjs");
+  return createPrismaClient();
+}
+
+export async function runRockImperiumCollection(
+  args: string[],
+  {
+    openDatabase = openExplicitDatabase,
+    output = console,
+  }: {
+    openDatabase?: () => Promise<PrismaClient>;
+    output?: Pick<Console, "log" | "error">;
+  } = {},
+): Promise<number> {
   let db: PrismaClient | undefined;
+  let exitCode = 0;
   try {
-    const args = process.argv.slice(2);
-    if (args.length === 1 && args[0] === "--help") console.log(usage);
+    if (args.length === 1 && args[0] === "--help") output.log(usage);
     else {
-      if (args.includes("--stage-pending")) {
-        if (!process.env.DATABASE_URL) throw new Error("Explicit database required");
-        const { createPrismaClient } = await import("../lib/prisma-client.mjs");
-        db = createPrismaClient();
-      }
-      console.log(JSON.stringify(await collectRockImperiumOffers(args, { db })));
+      if (args.includes("--stage-pending")) db = await openDatabase();
+      output.log(JSON.stringify(await collectRockImperiumOffers(args, { db })));
     }
   } catch {
-    console.error(
+    output.error(
       "rock_imperium_collection_failed: check exact edition, source and product; no approval performed",
     );
-    process.exitCode = 1;
+    exitCode = 1;
   } finally {
-    await db?.$disconnect();
+    try {
+      await db?.$disconnect();
+    } catch {
+      output.error("rock_imperium_disconnect_failed: check the command result before retrying");
+      exitCode = 1;
+    }
   }
+  return exitCode;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  process.exitCode = await runRockImperiumCollection(process.argv.slice(2));
 }

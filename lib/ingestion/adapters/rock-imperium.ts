@@ -4,24 +4,39 @@ import { renderedTicketText } from "../rendered-ticket-text.ts";
 import type { FestivalCandidate, FestivalSource, FieldEvidence } from "../types.ts";
 import { INGESTION_SCHEMA_VERSION } from "../types.ts";
 
+const festivalSlug = "rock-imperium";
 const festivalHost = "www.rockimperiumfestival.es";
+const officialOrigin = `https://${festivalHost}`;
+const strategy = "html_fallback";
+const homepagePath = /^\/(?:es\/|en\/)?$/;
 const sellerHost = "www.madnesslive.es";
 export const envelopeKind = "rock-imperium-linked-pass-v1";
 export type PassDocument = { url: string; html: string };
 export type PassEnvelope = { kind: typeof envelopeKind; home: string; documents: PassDocument[] };
 
+export function createRockImperiumPreviewSource(editionYear: number): FestivalSource {
+  return {
+    festivalSlug,
+    url: `${officialOrigin}/`,
+    strategies: [strategy],
+    editionYear,
+    enabled: true,
+    refreshPolicy: "daily",
+  };
+}
+
 export function isRockImperiumSource(source: FestivalSource): boolean {
   try {
     const url = new URL(source.url);
     return (
-      source.festivalSlug === "rock-imperium" &&
-      source.strategies.includes("html_fallback") &&
+      source.festivalSlug === festivalSlug &&
+      source.strategies.includes(strategy) &&
       url.protocol === "https:" &&
       url.hostname === festivalHost &&
       !url.port &&
       !url.username &&
       !url.password &&
-      /^\/(?:es\/|en\/)?$/.test(url.pathname) &&
+      homepagePath.test(url.pathname) &&
       !source.fetchUrl &&
       !source.followLinkPattern
     );
@@ -253,8 +268,10 @@ export const ROCK_IMPERIUM_OFFER_PARSER = "rock-imperium-linked-price-v1";
 
 export function isRockImperiumOfferTarget(slug: string, url: string | null): boolean {
   return (
-    slug === "rock-imperium" &&
-    /^https:\/\/www\.rockimperiumfestival\.es\/(?:es\/|en\/)?$/.test(url ?? "")
+    slug === festivalSlug &&
+    url !== null &&
+    url.startsWith(officialOrigin) &&
+    homepagePath.test(url.slice(officialOrigin.length))
   );
 }
 

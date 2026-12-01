@@ -3,9 +3,16 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { extractFestivalCandidate } from "../lib/ingestion/extract.ts";
 import { fetchSource } from "../lib/ingestion/fetch.ts";
+import {
+  collectRockImperiumOffers,
+  runRockImperiumCollection,
+} from "../scripts/collect-rock-imperium-offers.ts";
 import { evaluateCandidate } from "../lib/ingestion/policy.ts";
 import {
+  createRockImperiumPreviewSource,
   envelopeKind,
+  isRockImperiumOfferTarget,
+  isRockImperiumSource,
   findRockImperiumProduct,
   extractRockImperiumOffers,
 } from "../lib/ingestion/adapters/rock-imperium.ts";
@@ -778,4 +785,56 @@ test("Rock Imperium price fails closed on hidden, contradictory, duplicate or wr
   bundle.documents.at(-1).html += listedPrice;
   bundle.documents.at(-1).url = product + "?session=not-stable";
   assert.throws(() => extractRockImperiumOffers(bundle, source, observedAt));
+});
+
+test("the adapter's default source drives the database-free preview", async () => {
+  const previewSource = createRockImperiumPreviewSource(source.editionYear);
+  assert.equal(previewSource.url, source.url);
+  assert.ok(isRockImperiumSource(previewSource));
+  assert.ok(isRockImperiumOfferTarget(previewSource.festivalSlug, previewSource.url));
+  const pages = new Map([
+    [source.url, fixture("direct-home")],
+    [category, fixture("category")],
+    [product, fixture("product") + listedPrice],
+  ]);
+  const requests = [];
+  const preview = await collectRockImperiumOffers(["--year=2027"], {
+    fetchImpl: async (url) => {
+      requests.push(url);
+      assert.ok(pages.has(url));
+      return new Response(pages.get(url));
+    },
+  });
+  assert.deepEqual(requests, [...pages.keys()]);
+  assert.equal(preview.mode, "preview");
+  assert.equal(preview.writes, false);
+  assert.equal(preview.proposal.sourceUrl, product);
+});
+
+test("collection and disconnect errors yield distinct diagnostics without driver details", async () => {
+  const diagnostics = [];
+  const code = await runRockImperiumCollection(
+    ["--year=2027", "--stage-pending", "--edition-id=test"],
+    {
+      openDatabase: async () => ({
+        festivalSource: {
+          findMany: async () => {
+            throw new Error("private connection details");
+          },
+        },
+        $disconnect: async () => {
+          throw new Error("private disconnect details");
+        },
+      }),
+      output: {
+        log: () => assert.fail("Failed collection cannot report success"),
+        error: (message) => diagnostics.push(message),
+      },
+    },
+  );
+  assert.equal(code, 1);
+  assert.deepEqual(diagnostics, [
+    "rock_imperium_collection_failed: check exact edition, source and product; no approval performed",
+    "rock_imperium_disconnect_failed: check the command result before retrying",
+  ]);
 });
