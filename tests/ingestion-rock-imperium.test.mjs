@@ -964,3 +964,45 @@ test("the English gateway follows only its verified Spanish edition alternate fo
   assert.deepEqual(c.lineup, ["EVANESCENCE", "EDGUY", "ACCEPT", "OVERKILL"]);
   assert.equal(c.ticketStatus, "available");
 });
+
+test("an organizer cancellation amendment invalidates the closing lineup", () => {
+  const amendment = "<p>Por motivos ajenos al festival, ACCEPT no actuarán en Cartagena.</p>";
+  const e = envelope();
+  e.home += newsCard();
+  e.documents.push({
+    url: newsUrl,
+    html: newsArticle.replace("</article>", amendment + "</article>"),
+  });
+  const c = extract(e);
+  assert.equal(c.lineup, undefined);
+  assert.equal(c.ticketStatus, "available");
+});
+
+test("Rock Imperium retains official lineup evidence when the unrelated ticket gateway is absent", () => {
+  const e = envelope();
+  e.home = "<title>Rock Imperium Festival 2027</title>" + newsCard();
+  e.documents = [{ url: newsUrl, html: newsArticle }];
+  const c = extract(e);
+  assert.deepEqual(c.lineup, ["EVANESCENCE", "EDGUY", "ACCEPT", "OVERKILL"]);
+  assert.equal(c.ticketStatus, undefined);
+});
+
+test("Rock Imperium counts exhausted supplemental network retries without inventing evidence", async () => {
+  const pages = files();
+  pages.set(source.url, pages.get(source.url) + newsCard());
+  const seen = [];
+  const fetched = await fetchSource(source, {
+    maxAttempts: 2,
+    sleep: async () => {},
+    fetchImpl: async (url) => {
+      seen.push(url);
+      if (url === newsUrl) throw new Error("Synthetic network error");
+      return new Response(pages.get(url));
+    },
+  });
+  assert.equal(fetched.attempts, seen.length);
+  assert.equal(seen.filter((url) => url === newsUrl).length, 2);
+  const c = extractFestivalCandidate(await fetched.response.text(), source, "2026-12-01T22:00:00Z");
+  assert.equal(c.lineup, undefined);
+  assert.equal(c.ticketStatus, "available");
+});

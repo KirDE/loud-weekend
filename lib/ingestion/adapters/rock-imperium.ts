@@ -180,6 +180,12 @@ export function findRockImperiumCollectedLineupArticle(
   return findRockImperiumLineupArticle(matches[0].html, source);
 }
 
+const cancellationLanguage = new RegExp(
+  "cancelaci[oó]n|retirad[ao]|no actuar[aá]|sustituy[ea]|baja del cartel" +
+    "|cancelled|canceled|withdrawn|will not perform|replaces",
+  "i",
+);
+
 function closingBill(document: PassDocument, year: number) {
   const $ = actionableMarkup(document.html);
   const canonical = $('head link[rel="canonical"]');
@@ -198,6 +204,7 @@ function closingBill(document: PassDocument, year: number) {
     .find(".wpb_text_column p")
     .toArray()
     .map((p) => renderedTicketText($(p)));
+  if (cancellationLanguage.test(renderedTicketText(article))) return;
   const intro = `Rock Imperium Festival ${year} presenta su cartel completo y la distribución de bandas por días`;
   if (paragraphs.filter((p) => p.startsWith(intro)).length !== 1) return;
   const credits = paragraphs.filter((p) =>
@@ -305,14 +312,7 @@ function announcedArtists(document: PassDocument, year: number): string[] | unde
   const artistParagraphs = paragraphs.filter(
     (p) => !/^(?:Ticket information|Información entradas)\s*:/i.test(p),
   );
-  if (
-    blocks.length !== 1 ||
-    new RegExp(
-      "cancelación|retirada|no actuar[aá]|sustituye|baja del cartel" +
-        "|cancelled|canceled|withdrawn|will not perform|replaces",
-      "i",
-    ).test(artistParagraphs.join(" "))
-  )
+  if (blocks.length !== 1 || cancellationLanguage.test(artistParagraphs.join(" ")))
     return undefined;
   const block = blocks[0];
   if ([...block.matchAll(/\b20\d{2}\b/g)].some(([y]) => Number(y) !== year)) return undefined;
@@ -542,19 +542,6 @@ export function extractRockImperiumCandidate(
       );
     }
   }
-  const landingUrl = findRockImperiumLanding(home, source);
-  if (!landingUrl) {
-    candidate.warnings.push("No unambiguous current Rock Imperium ticket gateway");
-    return candidate;
-  }
-  // Keep the independently reviewed official gateway, never stale /en/tickets/.
-  add(
-    "ticketsUrl",
-    source.url,
-    { url: source.url, html: home },
-    `Current official ticket gateway links to ${landingUrl}`,
-  );
-  const landing = documents.find((d) => d.url === landingUrl);
   const articleUrl = findRockImperiumCollectedLineupArticle(home, documents, source);
   const articles = documents.filter((item) => item.url === articleUrl);
   const article = articles.length === 1 ? closingBill(articles[0], source.editionYear) : undefined;
@@ -572,7 +559,21 @@ export function extractRockImperiumCandidate(
         excerpt: article.excerpt,
       });
     }
-  } else if (landing && announcementMarker.test(text(clean(landing.html)))) {
+  }
+  const landingUrl = findRockImperiumLanding(home, source);
+  if (!landingUrl) {
+    candidate.warnings.push("No unambiguous current Rock Imperium ticket gateway");
+    return candidate;
+  }
+  // Keep the independently reviewed official gateway, never stale /en/tickets/.
+  add(
+    "ticketsUrl",
+    source.url,
+    { url: source.url, html: home },
+    `Current official ticket gateway links to ${landingUrl}`,
+  );
+  const landing = documents.find((d) => d.url === landingUrl);
+  if (!articleUrl && landing && announcementMarker.test(text(clean(landing.html)))) {
     const names = announcedArtists(landing, source.editionYear);
     if (names) {
       candidate.lineup = names;

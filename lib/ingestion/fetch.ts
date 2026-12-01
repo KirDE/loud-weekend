@@ -1108,7 +1108,8 @@ async function fetchSourceWithoutTicketSupplement(
         attempts += linked.attempts;
         if (linked.response.ok && (!linked.response.url || linked.response.url === target))
           documents.push({ url: target, html: await boundedTicketText(linked.response) });
-      } catch {
+      } catch (error) {
+        attempts += Number((error as Error & { attempts?: number })?.attempts ?? 0);
         // Extraction never asserts lineup facts from a missing document.
       }
     };
