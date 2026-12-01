@@ -838,3 +838,129 @@ test("collection and disconnect errors yield distinct diagnostics without driver
     "rock_imperium_disconnect_failed: check the command result before retrying",
   ]);
 });
+
+const newsUrl = source.url + "es/official-announcement-rock-imperium-festival-2027/";
+const newsTitle = "ROCK IMPERIUM FESTIVAL 2027 CIERRA SU CARTEL Y ANUNCIA LA DISTRIBUCIÓN POR DÍAS";
+const newsCard = (url = newsUrl) => `<div class="dt-blog-shortcode">
+  <article class="category-noticias"><h2 class="entry-title">
+    <a href="${url}">${newsTitle}</a>
+  </h2></article>
+</div>`;
+const newsArticle = `<head><link rel="canonical" href="${newsUrl}"></head><h1>${newsTitle}</h1>
+<article class="type-post category-noticias"><div class="wpb_text_column">
+<p>Rock Imperium Festival 2027 presenta su cartel completo y la distribución de bandas por días
+para su sexta edición.</p>
+<p>A los nombres ya anunciados, encabezados por EVANESCENCE y EDGUY, se incorporan ahora ACCEPT y OVERKILL.</p>
+<p>A historical reference mentions HELLOWEEN.</p>
+</div></article>`;
+
+test("Rock Imperium follows the current organizer news card and reviews only additive names", async () => {
+  const pages = files();
+  pages.set(source.url, pages.get(source.url) + newsCard());
+  pages.set(newsUrl, newsArticle);
+  const seen = [];
+  const fetched = await fetchSource(source, {
+    maxAttempts: 1,
+    fetchImpl: async (url, opts) => {
+      seen.push(url);
+      assert.ok(pages.has(url));
+      if (url === newsUrl) assert.equal(opts.redirect, "error");
+      return new Response(pages.get(url));
+    },
+  });
+  assert.equal(seen.at(-1), newsUrl);
+  const c = extractFestivalCandidate(await fetched.response.text(), source, "2026-12-01T22:00:00Z");
+  assert.deepEqual(c.lineup, ["EVANESCENCE", "EDGUY", "ACCEPT", "OVERKILL"]);
+  assert.equal(c.headliners, undefined);
+  assert.equal(c.status, undefined);
+  assert.equal(c.lineupScope, "announcement");
+  assert.equal(c.evidence.find((e) => e.field === "lineup").sourceUrl, newsUrl);
+  assert.equal(c.ticketStatus, "available");
+  const current = {
+    ...c,
+    slug: source.festivalSlug,
+    headliners: ["Evanescence"],
+    lineup: ["Previously reviewed"],
+    status: "confirmed",
+  };
+  const proposal = evaluateCandidate(current, c);
+  assert.equal(proposal.publishable, false);
+  assert.deepEqual(
+    proposal.changes.map((item) => item.kind),
+    ["artist_added", "artist_added", "artist_added"],
+  );
+  assert.deepEqual(proposal.reviewReasons, [
+    "Rock Imperium lineup announcement requires protected review",
+  ]);
+  const replay = evaluateCandidate(
+    { ...current, lineup: [...current.lineup, "Edguy", "Accept", "Overkill"] },
+    c,
+  );
+  assert.deepEqual(replay.changes, []);
+  assert.deepEqual(replay.reviewReasons, []);
+});
+
+test("Rock Imperium rejects the wrong organizer article without losing independent ticket evidence", () => {
+  const e = envelope();
+  e.home += newsCard();
+  for (const html of [
+    newsArticle.replace(newsUrl, source.url + "es/old/"),
+    newsArticle.replace("Festival 2027 presenta", "Festival 2026 presenta"),
+    newsArticle.replace("ACCEPT y OVERKILL", "ACCEPT y ACCEPT"),
+    newsArticle.replace("</article>", ""),
+  ]) {
+    const c = extract({ ...e, documents: [...e.documents, { url: newsUrl, html }] });
+    assert.equal(c.lineup, undefined);
+    assert.equal(c.ticketStatus, "available");
+    assert.ok(
+      c.warnings.includes("Current Rock Imperium lineup announcement could not be verified"),
+    );
+  }
+});
+
+test("Rock Imperium refuses off-origin, wrong-season and ambiguous organizer news links", async () => {
+  const { findRockImperiumLineupArticle } =
+    await import("../lib/ingestion/adapters/rock-imperium.ts");
+  const home = envelope().home;
+  for (const card of [
+    newsCard(newsUrl.replace("www.rockimperiumfestival.es", "example.com")),
+    newsCard(newsUrl.replace("2027", "2026")),
+    newsCard() + newsCard(newsUrl.replace("official-", "second-")),
+  ])
+    assert.equal(findRockImperiumLineupArticle(home + card, source), undefined);
+});
+
+test("the English gateway follows only its verified Spanish edition alternate for lineup evidence", async () => {
+  const alternate = source.url + "es/";
+  const pages = files();
+  const home = pages.get(source.url);
+  pages.set(
+    source.url,
+    home.replace(
+      "</title>",
+      `</title>
+    <link rel="canonical" href="${source.url}en/">
+    <link rel="alternate" hreflang="es" href="${alternate}">
+  `,
+    ),
+  );
+  pages.set(
+    alternate,
+    home.replace("</title>", `</title><link rel="canonical" href="${alternate}">`) + newsCard(),
+  );
+  pages.set(newsUrl, newsArticle);
+  const seen = [];
+  const fetched = await fetchSource(source, {
+    maxAttempts: 1,
+    fetchImpl: async (url, opts) => {
+      seen.push(url);
+      assert.ok(pages.has(url));
+      if ([alternate, newsUrl].includes(url)) assert.equal(opts.redirect, "error");
+      return new Response(pages.get(url));
+    },
+  });
+  assert.deepEqual(seen.slice(-2), [alternate, newsUrl]);
+  const c = extractFestivalCandidate(await fetched.response.text(), source, "2026-12-01T22:00:00Z");
+  assert.deepEqual(c.lineup, ["EVANESCENCE", "EDGUY", "ACCEPT", "OVERKILL"]);
+  assert.equal(c.ticketStatus, "available");
+});

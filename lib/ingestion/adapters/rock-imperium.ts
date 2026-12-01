@@ -114,6 +114,114 @@ function links(html: string): { href: string; label: string }[] {
     }))
     .get();
 }
+const closingBillTitle = (year: number) =>
+  `ROCK IMPERIUM FESTIVAL ${year} CIERRA SU CARTEL Y ANUNCIA LA DISTRIBUCIÓN POR DÍAS`;
+
+export function findRockImperiumLineupArticle(
+  html: string,
+  source: FestivalSource,
+): string | undefined {
+  if (!isRockImperiumSource(source) || !currentTitle(html, source.editionYear)) return undefined;
+  const $ = actionableMarkup(html);
+  return unique(
+    $(".dt-blog-shortcode article.category-noticias h2.entry-title > a[href]")
+      .toArray()
+      .flatMap((element) => {
+        if (renderedTicketText($(element)) !== closingBillTitle(source.editionYear)) return [];
+        try {
+          const url = new URL($(element).attr("href") ?? "", officialOrigin);
+          const path = new RegExp(`^/es/[a-z0-9-]+-${source.editionYear}(?:-[a-z0-9]+)*/$`);
+          return url.origin === officialOrigin &&
+            path.test(url.pathname) &&
+            !url.username &&
+            !url.password &&
+            !url.search &&
+            !url.hash
+            ? [url.href]
+            : [];
+        } catch {
+          return [];
+        }
+      }),
+  );
+}
+
+const spanishHomeUrl = officialOrigin + "/es/";
+
+export function findRockImperiumSpanishHome(
+  html: string,
+  source: FestivalSource,
+): string | undefined {
+  if (!isRockImperiumSource(source) || !currentTitle(html, source.editionYear)) return undefined;
+  const $ = load(html);
+  const links = $('head link[rel="alternate"][hreflang="es"]');
+  const canonical = $('head link[rel="canonical"]');
+  return links.length === 1 &&
+    links.attr("href") === spanishHomeUrl &&
+    canonical.length === 1 &&
+    canonical.attr("href") === officialOrigin + "/en/"
+    ? spanishHomeUrl
+    : undefined;
+}
+
+export function findRockImperiumCollectedLineupArticle(
+  home: string,
+  documents: readonly PassDocument[],
+  source: FestivalSource,
+): string | undefined {
+  const direct = findRockImperiumLineupArticle(home, source);
+  if (direct) return direct;
+  const alternate = findRockImperiumSpanishHome(home, source);
+  const matches = documents.filter((item) => item.url === alternate);
+  if (matches.length !== 1) return undefined;
+  const $ = load(matches[0].html);
+  const canonical = $('head link[rel="canonical"]');
+  if (canonical.length !== 1 || canonical.attr("href") !== alternate) return undefined;
+  return findRockImperiumLineupArticle(matches[0].html, source);
+}
+
+function closingBill(document: PassDocument, year: number) {
+  const $ = actionableMarkup(document.html);
+  const canonical = $('head link[rel="canonical"]');
+  const heading = $("h1");
+  const article = $("article.type-post.category-noticias");
+  if (
+    canonical.length !== 1 ||
+    canonical.attr("href") !== document.url ||
+    heading.length !== 1 ||
+    renderedTicketText(heading) !== closingBillTitle(year) ||
+    article.length !== 1 ||
+    !/<\/article>/i.test(document.html)
+  )
+    return;
+  const paragraphs = article
+    .find(".wpb_text_column p")
+    .toArray()
+    .map((p) => renderedTicketText($(p)));
+  const intro = `Rock Imperium Festival ${year} presenta su cartel completo y la distribución de bandas por días`;
+  if (paragraphs.filter((p) => p.startsWith(intro)).length !== 1) return;
+  const credits = paragraphs.filter((p) =>
+    p.startsWith("A los nombres ya anunciados, encabezados por "),
+  );
+  if (credits.length !== 1) return;
+  const credit = credits[0].match(
+    /^A los nombres ya anunciados, encabezados por (.+), se incorporan ahora (.+)\.$/,
+  );
+  if (!credit) return;
+  const list = (value: string) => value.split(/, | y /u);
+  const groups = [list(credit[1]), list(credit[2])];
+  const names = groups.flat();
+  if (
+    groups.some((group) => group.length < 2) ||
+    names.length > 80 ||
+    new Set(names).size !== names.length ||
+    names.some((name) => name.length > 70 || !/^[\p{Lu}\d][\p{Lu}\d &'’$!+().-]*$/u.test(name))
+  )
+    return;
+  // This paragraph lists only the named participants, not the poster's entire bill.
+  return { names, excerpt: credits[0] };
+}
+
 function unique(values: string[]): string | undefined {
   const distinct = [...new Set(values)];
   return distinct.length === 1 ? distinct[0] : undefined;
@@ -447,7 +555,24 @@ export function extractRockImperiumCandidate(
     `Current official ticket gateway links to ${landingUrl}`,
   );
   const landing = documents.find((d) => d.url === landingUrl);
-  if (landing && announcementMarker.test(text(clean(landing.html)))) {
+  const articleUrl = findRockImperiumCollectedLineupArticle(home, documents, source);
+  const articles = documents.filter((item) => item.url === articleUrl);
+  const article = articles.length === 1 ? closingBill(articles[0], source.editionYear) : undefined;
+  if (articleUrl) {
+    if (!article)
+      candidate.warnings.push("Current Rock Imperium lineup announcement could not be verified");
+    else {
+      candidate.lineup = article.names;
+      candidate.artistListMode = "additive";
+      candidate.lineupScope = "announcement";
+      candidate.evidence.push({
+        field: "lineup",
+        sourceUrl: articleUrl,
+        observedAt: fetchedAt,
+        excerpt: article.excerpt,
+      });
+    }
+  } else if (landing && announcementMarker.test(text(clean(landing.html)))) {
     const names = announcedArtists(landing, source.editionYear);
     if (names) {
       candidate.lineup = names;

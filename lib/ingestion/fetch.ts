@@ -86,6 +86,8 @@ import {
   isRockImperiumSource,
   envelopeKind,
   findRockImperiumLanding,
+  findRockImperiumCollectedLineupArticle,
+  findRockImperiumSpanishHome,
   findRockImperiumCategory,
   findRockImperiumProduct,
   type PassDocument,
@@ -1098,6 +1100,24 @@ async function fetchSourceWithoutTicketSupplement(
           ? findRockImperiumProduct(document, source.editionYear)
           : categoryUrl;
     }
+    // Supplemental same-origin pages are not ticket prerequisites.
+    const addLineupDocument = async (target: string | undefined) => {
+      if (!target) return;
+      try {
+        const linked = await fetchWithRetry(target, "error");
+        attempts += linked.attempts;
+        if (linked.response.ok && (!linked.response.url || linked.response.url === target))
+          documents.push({ url: target, html: await boundedTicketText(linked.response) });
+      } catch {
+        // Extraction never asserts lineup facts from a missing document.
+      }
+    };
+    let lineupUrl = findRockImperiumCollectedLineupArticle(home, documents, source);
+    if (!lineupUrl) {
+      await addLineupDocument(findRockImperiumSpanishHome(home, source));
+      lineupUrl = findRockImperiumCollectedLineupArticle(home, documents, source);
+    }
+    await addLineupDocument(lineupUrl);
     return {
       response: new Response(JSON.stringify({ kind: envelopeKind, home, documents }), {
         status: 200,
