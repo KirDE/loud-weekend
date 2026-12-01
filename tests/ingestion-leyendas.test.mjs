@@ -441,6 +441,14 @@ test("extracts the six named 2027 headliners without treating the poster as a co
   assert.equal(candidate.artistListMode, "additive");
   assert.equal(candidate.lineupScope, "announcement");
   assert.equal(candidate.ticketStatus, "available");
+  assert.equal(
+    candidate.evidence.find(({ field }) => field === "headliners").sourceUrl,
+    decemberPosts[0].url,
+  );
+  assert.equal(
+    candidate.evidence.find(({ field }) => field === "ticketStatus").sourceUrl,
+    origin + "/tickets/",
+  );
   assert.match(
     candidate.evidence.find(({ field }) => field === "headliners").excerpt,
     /cartel-completo/,
@@ -477,4 +485,18 @@ test("added lineup prose inside the travel lead still requires review", () => {
     "forma más comoda posible. Otra banda confirmada.",
   );
   assert.match(parse(bundle).warnings.join(" "), /Tour de Latinoamérica/);
+});
+
+test("headline provenance does not attribute another article's artists to one announcement", () => {
+  const bundle = withDecemberPosts();
+  const url = origin + "/new-headliner/";
+  const heading = "NEW BAND ENCABEZARÁ LEYENDAS DEL ROCK 2027";
+  bundle.news += `<a href="${url}"><h2 class="lc_post_title">${heading}</h2></a>`;
+  bundle.posts.push({
+    url,
+    html: `<h1 class="title_full_color">${heading}</h1><p class="wp-block-paragraph">Cabeza de cartel</p>`,
+  });
+  const result = parse(bundle);
+  assert.ok(result.headliners.includes("New Band"));
+  assert.equal(result.evidence.find(({ field }) => field === "headliners").sourceUrl, source.url);
 });

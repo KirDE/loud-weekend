@@ -163,6 +163,7 @@ export function leyendas(html: string, source: FestivalSource) {
     lineup: string[] = [],
     excerpts: string[] = [],
     warnings: string[] = [];
+  const headlinerSources = new Set<string>();
   const links = leyendasNewsLinks(data.news, source);
   if (links.length > 8)
     warnings.push(
@@ -223,6 +224,7 @@ export function leyendas(html: string, source: FestivalSource) {
       const confirmed = announcedHeadliners(paragraphs);
       if (confirmed) {
         headliners.push(...confirmed.names);
+        headlinerSources.add(post.url);
         excerpts.unshift(post.url + ": " + confirmed.evidence);
       }
       warnings.push(
@@ -242,6 +244,7 @@ export function leyendas(html: string, source: FestivalSource) {
       /\bENCABEZAR[ÁA](?=\s|$)/i.test(heading) &&
       paragraphs.some((p) => /\bheadliner\b|cabeza de cartel/i.test(p));
     (explicitHeadliner ? headliners : lineup).push(name);
+    if (explicitHeadliner) headlinerSources.add(post.url);
     for (const paragraph of paragraphs) {
       if (!/^A este nuevo anuncio de bandas se unen\b/i.test(paragraph)) continue;
       for (const m of paragraph.matchAll(
@@ -372,6 +375,8 @@ export function leyendas(html: string, source: FestivalSource) {
   return {
     editionYear: source.editionYear,
     ...(top.length ? { headliners: top } : {}),
+    // Do not attribute a combined list of headliners to just one of its articles.
+    headlinersSourceUrl: headlinerSources.size === 1 ? [...headlinerSources][0] : undefined,
     ...(support.length ? { lineup: support } : {}),
     artistListMode: "additive" as const,
     lineupScope: "announcement" as const,
