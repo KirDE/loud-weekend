@@ -199,14 +199,22 @@ export function leyendas(html: string, source: FestivalSource) {
       /^Vuelve el Tour de Latinoamérica de Leyendas Del Rock 20\d{2}$/iu.test(heading) &&
       paragraphs.length === 9 &&
       [
-        /^LATINOAMÉRICA! @TourConcerts te lleva a /iu,
+        new RegExp(
+          "^LATINOAMÉRICA! @TourConcerts te lleva a Villena con una experiencia pensada " +
+            "para disfrutar los [0-9]+ días del Leyendas Del Rock de la forma más c[oó]moda posible\\.$",
+          "iu",
+        ),
         /^\d+ noches de hotel en [\p{L} ]+$/iu,
         /^Desayuno buffet diario$/iu,
         /^Traslados privados diarios al festival$/iu,
         /^Entrada oficial para los \d+ días$/iu,
         /^Asistencia médica durante el viaje$/iu,
         /^Guía acompañante y obsequio exclusivo$/iu,
-        /^Porque no todos vivimos los festivales de la misma manera\. [^.!?]+Leyendas\.$/iu,
+        new RegExp(
+          "^Porque no todos vivimos los festivales de la misma manera\\. " +
+            "Y esta también es una forma de vivir el Leyendas\\.$",
+          "iu",
+        ),
         /^Único Tour Oficial con Tour Concerts\.$/iu,
       ].every((pattern, index) => pattern.test(paragraphs[index]))
     )

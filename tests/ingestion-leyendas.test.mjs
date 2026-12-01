@@ -469,3 +469,12 @@ test("future names are extracted from prose; incomplete or ambiguous evidence st
   bundle.posts[1].html += '<p class="wp-block-paragraph">Otra banda confirmada.</p>';
   assert.match(parse(bundle).warnings.join(" "), /Tour de Latinoamérica/);
 });
+
+test("added lineup prose inside the travel lead still requires review", () => {
+  const bundle = withDecemberPosts();
+  bundle.posts[1].html = bundle.posts[1].html.replace(
+    "forma más comoda posible.",
+    "forma más comoda posible. Otra banda confirmada.",
+  );
+  assert.match(parse(bundle).warnings.join(" "), /Tour de Latinoamérica/);
+});
