@@ -27,10 +27,19 @@ export function evaluateCandidate(
 ): IngestionResult {
   const observedCandidate = candidate;
   if (artists.length) {
-    const before = canonicalArtistNames([...current.headliners, ...current.lineup], artists);
+    // Match the reviewed Reload publisher's formatting-only artist lookup.
+    const options = {
+      orthography: current.slug === RELOAD_SLUG && candidate.festivalSlug === RELOAD_SLUG,
+    };
+    const before = canonicalArtistNames(
+      [...current.headliners, ...current.lineup],
+      artists,
+      options,
+    );
     const after = canonicalArtistNames(
       [...(candidate.headliners ?? []), ...(candidate.lineup ?? [])],
       artists,
+      options,
     );
     // Normalize identity names, retaining the original source evidence unchanged.
     if (before.warnings.length || after.warnings.length) {

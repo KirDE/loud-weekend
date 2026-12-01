@@ -93,3 +93,41 @@ test("Reload fetch refuses redirects and source overrides before performing an u
     /Unverified Reload announcement source/,
   );
 });
+
+test("Reload replay recognizes the published straight-apostrophe artist without hiding a new artist", () => {
+  const stated = "Humanity’s Last Breath";
+  const canonical = "Humanity's Last Breath";
+  const artists = [{ id: "1", slug: "humanitys-last-breath", name: canonical, aliases: [] }];
+  const article = html.replace("E und F", `E und ${stated}`);
+  const candidate = extract(article);
+  const published = {
+    ...current,
+    ...candidate,
+    lineup: [...candidate.lineup.slice(0, -1), canonical],
+  };
+  assert.equal(candidate.lineup.at(-1), stated);
+  const replay = evaluateCandidate(published, candidate, artists);
+  assert.deepEqual(replay.changes, []);
+  assert.deepEqual(replay.reviewReasons, []);
+
+  const changed = extract(article.replace(` und ${stated}`, `, ${stated} und New Fixture Act`));
+  const later = evaluateCandidate(published, changed, artists);
+  assert.deepEqual(
+    later.changes.map(({ kind, after }) => [kind, after]),
+    [["artist_added", "New Fixture Act"]],
+  );
+  assert.equal(later.publishable, false);
+  assert.ok(later.reviewReasons.includes(RELOAD_REVIEW));
+
+  const ambiguous = evaluateCandidate(published, candidate, [
+    ...artists,
+    { id: "2", slug: "other-artist", name: "Other Artist", aliases: [stated] },
+  ]);
+  assert.equal(ambiguous.publishable, false);
+  assert.ok(ambiguous.reviewReasons.includes(`Ambiguous artist alias: ${stated}`));
+
+  const duplicate = extract(article.replace(`E und ${stated}`, `${canonical} und ${stated}`));
+  const collision = evaluateCandidate(published, duplicate, artists);
+  assert.equal(collision.publishable, false);
+  assert.ok(collision.reviewReasons.includes("Duplicate artist alias identities require review"));
+});
