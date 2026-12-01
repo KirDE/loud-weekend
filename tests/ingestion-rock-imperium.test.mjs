@@ -1006,3 +1006,34 @@ test("Rock Imperium counts exhausted supplemental network retries without invent
   assert.equal(c.lineup, undefined);
   assert.equal(c.ticketStatus, "available");
 });
+
+test("seller HTTP and transport failures retain independently verified organizer lineup", async () => {
+  for (const transport of [false, true]) {
+    const pages = files();
+    pages.set(source.url, pages.get(source.url) + newsCard());
+    pages.set(newsUrl, newsArticle);
+    const seen = [];
+    const fetched = await fetchSource(source, {
+      maxAttempts: 2,
+      sleep: async () => {},
+      fetchImpl: async (url) => {
+        seen.push(url);
+        if (url === landing) {
+          if (transport) throw new Error("Synthetic ticket gateway failure");
+          return new Response("Seller unavailable", { status: 503 });
+        }
+        return new Response(pages.get(url));
+      },
+    });
+    assert.equal(fetched.attempts, seen.length);
+    assert.ok(seen.includes(newsUrl));
+    assert.equal(fetched.response.status, 200);
+    const c = extractFestivalCandidate(
+      await fetched.response.text(),
+      source,
+      "2026-12-01T22:00:00Z",
+    );
+    assert.deepEqual(c.lineup, ["EVANESCENCE", "EDGUY", "ACCEPT", "OVERKILL"]);
+    assert.equal(c.ticketStatus, undefined);
+  }
+});

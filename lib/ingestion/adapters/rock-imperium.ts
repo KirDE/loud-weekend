@@ -233,6 +233,15 @@ function unique(values: string[]): string | undefined {
   const distinct = [...new Set(values)];
   return distinct.length === 1 ? distinct[0] : undefined;
 }
+export function hasVerifiedRockImperiumLineup(
+  documents: readonly PassDocument[],
+  articleUrl: string,
+  year: number,
+): boolean {
+  const articles = documents.filter((item) => item.url === articleUrl);
+  return articles.length === 1 && Boolean(closingBill(articles[0], year));
+}
+
 export function findRockImperiumLanding(html: string, source: FestivalSource): string | undefined {
   if (!currentTitle(html, source.editionYear)) return undefined;
   const gateways = links(html).flatMap(({ href }) => {
