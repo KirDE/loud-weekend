@@ -1,3 +1,4 @@
+import { RELOAD_SLUG } from "../ingestion/adapters/reload.ts";
 import { recordArtistLineupAdditions } from "./artist-notifications.ts";
 import { stockProofSources } from "../ingestion/adapters/stock-proof-sources.ts";
 import { publishCampingObservation, type CampingObservation } from "./camping-import.ts";
@@ -1465,7 +1466,7 @@ export async function publishAgentFestivalResolution(
     edition.lineup.length === 0 &&
     (input.facts.headliners?.length ?? 0) + (input.facts.lineup?.length ?? 0) > 0 &&
     (input.facts.status ? input.facts.status !== "tba" : edition.status !== "TBA") &&
-    !["full-rewind", "area53"].includes(input.festivalSlug) &&
+    !["full-rewind", "area53", RELOAD_SLUG].includes(input.festivalSlug) &&
     (await db.festivalPlaylist.count({ where: { editionId: edition.id } })) === 0 &&
     (await db.catalogPublication.count({
       where: {

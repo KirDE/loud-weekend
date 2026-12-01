@@ -4420,3 +4420,61 @@ test("a headliner addition requires an observed edition year, not a storage fall
     0,
   );
 });
+
+test("Reload's first reviewed lineup does not enqueue a provider refresh", async () => {
+  const rollbackFixture = new Error("Discard the disposable fixture transaction");
+  await assert.rejects(
+    db.$transaction(async (tx) => {
+      const slug = "reload-festival";
+      const festival = await tx.festival.create({
+        data: {
+          slug,
+          name: "Synthetic Reload Fixture",
+          city: "Fixture City",
+          country: "Germany",
+          countryCode: "DE",
+          officialUrl: "https://festival.example.test/",
+          genres: [],
+          editions: {
+            create: {
+              year: 2027,
+              status: "TBA",
+              ticketStatus: "UNKNOWN",
+              completeness: "TBA",
+              recordState: "CURRENT",
+              sourceUpdatedAt: new Date(),
+            },
+          },
+        },
+        include: { editions: true },
+      });
+      const editionId = festival.editions[0].id;
+      const artist = `Synthetic Reload Act ${randomUUID()}`;
+      const reviewedAt = new Date();
+      const receipt = await publishAgentFestivalResolution(tx, {
+        editionId,
+        festivalSlug: slug,
+        sourceId: `reload-review-${randomUUID()}`,
+        reason: "Synthetic authorized fixture review",
+        facts: { status: "partial", headliners: [], lineup: [artist] },
+        evidence: ["status", "lineup"].map((field) => ({
+          field,
+          url: festival.officialUrl,
+          checkedAt: reviewedAt.toISOString(),
+          contentHash: "a".repeat(64),
+          excerpt: "Synthetic fixture",
+        })),
+        reviewedAt,
+      });
+      assert.ok(receipt?.lineupChanged);
+      assert.equal(receipt.playlistRefreshRequested, false);
+      assert.equal(await tx.lineupEntry.count({ where: { editionId, status: "ANNOUNCED" } }), 1);
+      assert.equal(
+        await tx.catalogPlaylistRefresh.count({ where: { publicationId: receipt.id } }),
+        0,
+      );
+      throw rollbackFixture;
+    }),
+    (error) => error === rollbackFixture,
+  );
+});
