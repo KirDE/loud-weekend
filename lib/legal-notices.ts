@@ -9,7 +9,14 @@ const notice = z.object({
 });
 const notices = z.object({ en: notice, de: notice, ru: notice });
 
-export function legalNotices(raw = process.env.LEGAL_NOTICES_JSON) {
+function configuredNotices() {
+  const local = process.env.LEGAL_NOTICES_JSON;
+  if (local) return local;
+  const encoded = process.env.LEGAL_NOTICES_JSON_B64;
+  return encoded ? Buffer.from(encoded, "base64").toString("utf8") : undefined;
+}
+
+export function legalNotices(raw = configuredNotices()) {
   if (!raw) return null;
   try {
     const result = notices.safeParse(JSON.parse(raw));

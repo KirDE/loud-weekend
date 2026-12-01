@@ -20,7 +20,10 @@ The authenticated export provides a session-scoped JSON download of allowlisted 
 
 ## Inputs for operator review
 
-- Confirm the operator/controller identity, published contact details and the channel that handles access, correction and deletion requests.
+- The operator and public contact in the [EN/DE/RU draft](legal-notices-draft.json) come from
+  [Kir-IT’s Impressum](https://kir-it.de/impressum) and [privacy notice](https://kir-it.de/datenschutz).
+  The source's statements about cookie-free static hosting, the absence of analytics and log rotation
+  are specific to kir-it.de and have not been carried over to Loud Weekend.
 - Confirm the enabled deployment features, hosting and provider recipients, access and error logs, processing locations and backup behavior. Confirm who controls each external endpoint and which data it receives.
 - Approve purposes, legal bases, disclosures and any consent or opt-out behavior against the technologies actually enabled. Review cookie, browser storage and third-party link behavior in the deployed version.
 - Specify retention and deletion semantics per data class, including expired tokens, queued and sent deliveries, provider connection revocation, public shares, backups and editorial actor records. Several editorial relations restrict deletion of referenced users; define how operator-managed requests involving such records are handled.
@@ -34,6 +37,11 @@ The authenticated export provides a session-scoped JSON download of allowlisted 
   of objects, each with a `heading` and a non-empty `paragraphs` array). Exact operator
   identity, service address and contact information must come from the operator, not from GitHub.
   Missing or malformed content does not publish any of the pages or links.
+- For production set the GitHub Actions `production` environment variable `LEGAL_NOTICES_JSON`
+  to the approved JSON. The deployment workflow base64-encodes the UTF-8 bytes for the systemd env file,
+  and the container launcher passes that value to the app. Do not copy the draft into this variable:
+  confirm recipients and transfers, log/backup retention and the legal bases for each activity, including
+  the decision on consent for statistics and browser storage. Leave both settings unset until approved.
 - Verify footer links, localized headings, canonical and alternate URLs, contact details, and privacy rights
   instructions on the target release using its actual runtime configuration. Do not equate DNT/GPC support
   with consent or the absence of all tracking. Adjust deployment or consent handling if required by review.

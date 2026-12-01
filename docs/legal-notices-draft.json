@@ -1,0 +1,185 @@
+{
+  "en": {
+    "impressum": [
+      "Loud Weekend (loudweekend.eu) · Provider information under section 5 DDG",
+      "Kir-IT, proprietor: Kirill Ures",
+      "Charlottenstr. 8, 70182 Stuttgart, Germany",
+      "Email: info@kir-it.de",
+      "Responsible for the content: Kirill Ures, at the address above."
+    ],
+    "privacy": [
+      {
+        "heading": "Controller and contact",
+        "paragraphs": [
+          "Kir-IT, proprietor Kirill Ures, Charlottenstr. 8, 70182 Stuttgart, Germany, is responsible for data processing on Loud Weekend (loudweekend.eu). Write to info@kir-it.de with privacy or data-rights requests."
+        ]
+      },
+      {
+        "heading": "Website operation, security and statistics",
+        "paragraphs": [
+          "The server and hosting infrastructure use connection and request data such as IP address, time, requested URL and response status to deliver the site, detect errors and protect against misuse. The hosting provider can process these data as part of operating the service.",
+          "Where enabled, first-party page-view statistics use the path without query or fragment and the interface language. The application stores aggregate daily counts and the browser integration respects Do Not Track and Global Privacy Control. Server access logs are separate."
+        ]
+      },
+      {
+        "heading": "Accounts, browser storage and planning",
+        "paragraphs": [
+          "Browsing does not require an account. When you register, we use your email, verification state and a password hash or passkey credential data to authenticate you. A session cookie keeps you signed in; the server stores a hash of the token. Sessions expire after 30 days.",
+          "Browser storage remembers choices such as language, theme and local plans; the service worker caches public resources for offline use. Signing in does not by itself upload a local plan: account synchronisation, group trips and calendar subscriptions are selected separately.",
+          "Syncing a plan stores it in your account. Group trip participants can see shared trip information and contributions according to their access. A public plan share link exposes selected attendance data to anyone with the link for up to 30 days unless you revoke it earlier."
+        ]
+      },
+      {
+        "heading": "External services and notifications",
+        "paragraphs": [
+          "If you connect Spotify, we store its account identifier and encrypted connection credentials; actions you choose may send track selections to Spotify. When offered, Google sign-in exchanges authentication data with Google and stores the linked account identifier. Provider activity is also subject to the provider’s own privacy information.",
+          "When you enable an available notification channel, we store your settings, delivery address or endpoint and delivery status. Delivery providers receive the address and message required for the selected channel. An email provider may also receive the data needed to send account verification messages.",
+          "External ticket, music and calendar services operate separately. When you follow their links or subscribe from their software, they can receive connection or subscription data under their own privacy policies."
+        ]
+      },
+      {
+        "heading": "Festival submissions and email contact",
+        "paragraphs": [
+          "The submission form stores your festival information and optional text for editorial review. The site uses a salted hash of the client address for abuse prevention. Please do not include unnecessary personal data in submissions.",
+          "When you contact us by email, we use your address, message and email metadata to handle your inquiry. A request relating to a contract or steps before a contract may be processed under Article 6(1)(b) GDPR; otherwise responding to inquiries may rely on the legitimate interest under Article 6(1)(f) GDPR."
+        ]
+      },
+      {
+        "heading": "Storage, access and deletion",
+        "paragraphs": [
+          "You can download an account JSON archive after signing in. Contact us for access to other data, corrections, or deletion requests. Where self-service deletion is available, it ends all your sessions and removes linked credentials, shared links and subscriptions from the active service.",
+          "Deletion does not erase browser data, recipient copies, messages already delivered or permissions granted at an external provider. Logs, backups or records needed to meet legal obligations are handled separately."
+        ]
+      },
+      {
+        "heading": "Your rights and complaints",
+        "paragraphs": [
+          "Subject to the GDPR, you may request access, rectification, erasure, restriction or portability. You may object to processing based on legitimate interests and withdraw consent for future processing where consent is the basis.",
+          "You may complain to a data protection supervisory authority, especially where you live or work or where the alleged infringement occurred."
+        ]
+      }
+    ]
+  },
+  "de": {
+    "impressum": [
+      "Loud Weekend (loudweekend.eu) · Angaben gemäß § 5 DDG",
+      "Kir-IT, Inhaber: Kirill Ures",
+      "Charlottenstr. 8, 70182 Stuttgart, Deutschland",
+      "E-Mail: info@kir-it.de",
+      "Verantwortlich für den Inhalt: Kirill Ures, Anschrift wie oben."
+    ],
+    "privacy": [
+      {
+        "heading": "Verantwortlicher und Kontakt",
+        "paragraphs": [
+          "Verantwortlich für die Datenverarbeitung auf Loud Weekend (loudweekend.eu) ist Kir-IT, Inhaber Kirill Ures, Charlottenstr. 8, 70182 Stuttgart, Deutschland. Fragen zum Datenschutz und Anträge zu Ihren Rechten richten Sie an info@kir-it.de."
+        ]
+      },
+      {
+        "heading": "Websitebetrieb, Sicherheit und Statistik",
+        "paragraphs": [
+          "Server und Hosting-Infrastruktur verarbeiten Verbindungs- und Zugriffsdaten wie IP-Adresse, Zeitpunkt, angeforderte URL und Antwortstatus, um die Website auszuliefern, Störungen zu erkennen und Missbrauch zu verhindern. Der Hostinganbieter kann diese Daten im Rahmen des Betriebs verarbeiten.",
+          "Soweit aktiviert, erfasst die eigene Seitenstatistik den Pfad ohne Abfrageparameter und Fragment sowie die Sprache der Oberfläche. Die Anwendung speichert zusammengefasste Tageswerte; die Browserintegration beachtet Do Not Track und Global Privacy Control. Serverzugriffsprotokolle sind davon getrennt."
+        ]
+      },
+      {
+        "heading": "Konten, Browserspeicher und Planung",
+        "paragraphs": [
+          "Das Lesen der Website erfordert kein Konto. Bei der Registrierung verwenden wir Ihre E-Mail-Adresse, den Bestätigungsstatus und einen Passwort-Hash oder Passkey-Anmeldedaten zur Authentifizierung. Ein Sitzungscookie hält Sie angemeldet; auf dem Server liegt nur der Hash des Sitzungstokens. Sitzungen laufen nach 30 Tagen ab.",
+          "Der Browserspeicher merkt sich Einstellungen wie Sprache und Design sowie lokale Pläne. Ein Service Worker speichert öffentliche Inhalte für die Offline-Nutzung. Die Anmeldung lädt lokale Pläne nicht automatisch hoch. Kontosynchronisierung, Gruppenreisen und Kalenderabos werden separat ausgewählt.",
+          "Beim Synchronisieren wird der Plan im Konto gespeichert. Teilnehmende einer Gruppenreise können gemeinsame Informationen und Beiträge entsprechend ihrer Berechtigung sehen. Ein öffentlicher Planlink gibt die ausgewählten Teilnahmedaten bis zu 30 Tage lang für alle Personen mit dem Link frei, sofern Sie ihn nicht früher widerrufen."
+        ]
+      },
+      {
+        "heading": "Externe Dienste und Benachrichtigungen",
+        "paragraphs": [
+          "Wenn Sie Spotify verbinden, speichern wir die Spotify-Kennung und verschlüsselte Zugangsdaten für die Verbindung. Von Ihnen gewählte Funktionen können eine Titelauswahl an Spotify senden. Bei angebotener Google-Anmeldung werden Anmeldedaten mit Google ausgetauscht und die verknüpfte Kontokennung gespeichert. Für die Verarbeitung bei diesen Anbietern gelten auch deren Datenschutzhinweise.",
+          "Wenn Sie einen verfügbaren Benachrichtigungskanal aktivieren, speichern wir Einstellungen, Zieladresse oder Endpunkt und Versandstatus. Zustelldienste erhalten die für den gewählten Kanal nötige Zieladresse und Nachricht. Ein E-Mail-Dienst kann auch die für Bestätigungsmails erforderlichen Daten erhalten.",
+          "Externe Ticket-, Musik- und Kalenderdienste werden separat betrieben. Beim Öffnen ihrer Links oder beim Abonnieren in einer externen Anwendung können dort Verbindungs- oder Abonnementdaten nach den jeweiligen Datenschutzregeln verarbeitet werden."
+        ]
+      },
+      {
+        "heading": "Festivalmeldungen und E-Mail-Kontakt",
+        "paragraphs": [
+          "Das Formular speichert Ihre Festivalangaben und freiwilligen Freitext zur redaktionellen Prüfung. Zum Schutz vor Missbrauch wird ein mit einem Zusatzwert gebildeter Hash der Client-Adresse verwendet. Übermitteln Sie bitte keine unnötigen personenbezogenen Daten.",
+          "Bei E-Mail-Kontakt verwenden wir Ihre Adresse, den Nachrichteninhalt und E-Mail-Metadaten zur Bearbeitung. Vertragsbezogene und vorvertragliche Anfragen können auf Art. 6 Abs. 1 lit. b DSGVO beruhen. Für sonstige Anfragen kommt das berechtigte Interesse an deren Bearbeitung nach Art. 6 Abs. 1 lit. f DSGVO in Betracht."
+        ]
+      },
+      {
+        "heading": "Speicherung, Auskunft und Löschung",
+        "paragraphs": [
+          "Nach Anmeldung können Sie einen JSON-Export Ihrer Kontodaten herunterladen. Für Auskünfte zu weiteren Daten, Berichtigungen oder Löschanträge wenden Sie sich an uns. Soweit die Selbstlöschung verfügbar ist, beendet sie alle Sitzungen und entfernt verknüpfte Zugangsdaten, Freigabelinks und Abonnements aus dem aktiven Dienst.",
+          "Die Löschung entfernt keine Browserdaten, Kopien bei Empfängern, bereits zugestellten Nachrichten oder Berechtigungen bei externen Anbietern. Protokolle, Sicherungskopien und gesetzlich erforderliche Unterlagen werden separat behandelt."
+        ]
+      },
+      {
+        "heading": "Ihre Rechte und Beschwerdemöglichkeit",
+        "paragraphs": [
+          "Nach Maßgabe der DSGVO können Sie Auskunft, Berichtigung, Löschung, Einschränkung oder Datenübertragbarkeit verlangen. Sie können einer Verarbeitung auf Grundlage berechtigter Interessen widersprechen und eine erteilte Einwilligung für die Zukunft widerrufen.",
+          "Sie können sich bei einer Datenschutzaufsichtsbehörde beschweren, insbesondere an Ihrem Wohn- oder Arbeitsort oder am Ort des mutmaßlichen Verstoßes."
+        ]
+      }
+    ]
+  },
+  "ru": {
+    "impressum": [
+      "Loud Weekend (loudweekend.eu) · Сведения об операторе согласно § 5 DDG",
+      "Kir-IT, владелец: Kirill Ures",
+      "Charlottenstr. 8, 70182 Stuttgart, Германия",
+      "Электронная почта: info@kir-it.de",
+      "Ответственный за содержание: Kirill Ures, по указанному выше адресу."
+    ],
+    "privacy": [
+      {
+        "heading": "Оператор и контакт",
+        "paragraphs": [
+          "За обработку данных на Loud Weekend (loudweekend.eu) отвечает Kir-IT, владелец Kirill Ures, Charlottenstr. 8, 70182 Stuttgart, Германия. Вопросы о конфиденциальности и запросы о реализации прав направляйте на info@kir-it.de."
+        ]
+      },
+      {
+        "heading": "Работа сайта, безопасность и статистика",
+        "paragraphs": [
+          "Сервер и инфраструктура хостинга обрабатывают данные соединения и запроса, включая IP-адрес, время, запрошенный адрес и код ответа. Это нужно для работы сайта, диагностики и защиты от злоупотреблений. Хостинг-провайдер может обрабатывать эти данные при обслуживании сайта.",
+          "Если статистика включена, сайт учитывает путь страницы без параметров запроса и фрагмента, а также язык интерфейса. Приложение хранит суммарные показатели за день; браузерная часть учитывает Do Not Track и Global Privacy Control. Серверные журналы ведутся отдельно."
+        ]
+      },
+      {
+        "heading": "Аккаунты, данные браузера и планы",
+        "paragraphs": [
+          "Для просмотра сайта аккаунт не нужен. При регистрации для входа используются электронная почта, статус её подтверждения и хеш пароля или данные ключа доступа. Вход поддерживается сессионным cookie; на сервере хранится хеш токена. Сеанс истекает через 30 дней.",
+          "Браузер сохраняет язык, оформление и локальные планы. Service worker кеширует общедоступные ресурсы для работы без сети. Сам по себе вход не отправляет локальные планы на сервер. Синхронизация, групповые поездки и подписки на календарь настраиваются отдельно.",
+          "Синхронизированные планы хранятся в аккаунте. Участники групповой поездки видят общую информацию и внесённые участниками данные в пределах своих прав. Публичная ссылка на план открывает выбранные сведения о посещении всем, у кого есть ссылка, на срок до 30 дней, если не отозвать её раньше."
+        ]
+      },
+      {
+        "heading": "Внешние сервисы и уведомления",
+        "paragraphs": [
+          "При подключении Spotify мы сохраняем идентификатор аккаунта и зашифрованные данные подключения. При выбранном вами действии Spotify может получить список треков. Если доступен вход через Google, данные для входа передаются Google, а на сайте сохраняется идентификатор привязанного аккаунта. У этих сервисов действуют собственные правила конфиденциальности.",
+          "При включении доступного канала уведомлений мы сохраняем настройки, адрес или конечную точку доставки и статус отправки. Сервис доставки получает адрес и сообщение, необходимые для выбранного канала. Почтовый сервис также может получать данные, необходимые для отправки письма с подтверждением адреса.",
+          "Внешние билетные, музыкальные и календарные сервисы действуют самостоятельно. При переходе по их ссылкам или подписке из их приложений они могут обрабатывать данные соединения или подписки по своим правилам."
+        ]
+      },
+      {
+        "heading": "Сообщения о фестивалях и обращения по почте",
+        "paragraphs": [
+          "Форма сохраняет сведения о фестивале и необязательный текст для проверки редакцией. Для защиты от злоупотреблений используется хеш адреса клиента, вычисленный с добавлением соли. Не включайте в заявку лишние персональные данные.",
+          "При обращении по почте мы используем адрес, содержание и метаданные письма для ответа. Для обращений по договору или до его заключения основанием может быть ст. 6(1)(b) GDPR. Для прочих запросов возможное основание — законный интерес в обработке обращения по ст. 6(1)(f) GDPR."
+        ]
+      },
+      {
+        "heading": "Хранение, доступ и удаление",
+        "paragraphs": [
+          "После входа можно скачать архив данных аккаунта в JSON. За сведениями о других данных, исправлением или удалением обращайтесь к оператору. Если доступно самостоятельное удаление, оно завершает все сеансы и удаляет из действующего сервиса данные подключений, ссылки для общего доступа и подписки.",
+          "Удаление не затрагивает данные браузера, копии у получателей, уже доставленные сообщения и разрешения, выданные внешним сервисам. Журналы, резервные копии и записи, хранение которых требует закон, обрабатываются отдельно."
+        ]
+      },
+      {
+        "heading": "Ваши права и жалобы",
+        "paragraphs": [
+          "В предусмотренных GDPR случаях можно запросить доступ к данным, исправление, удаление, ограничение обработки или перенос данных. Можно возразить против обработки на основании законного интереса или отозвать согласие на дальнейшую обработку.",
+          "Можно подать жалобу в надзорный орган по защите данных, в частности по месту проживания, работы или предполагаемого нарушения."
+        ]
+      }
+    ]
+  }
+}
