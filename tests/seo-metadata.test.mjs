@@ -113,6 +113,22 @@ test("exact-edition schema preserves its year URL and unknown offers", () => {
   assert.equal(event.offers, undefined);
 });
 
+test("MusicEvent reuses localized descriptions and exact-edition preview images", () => {
+  for (const language of ["en", "de", "ru"]) {
+    const event = festivalMusicEvent(festival, language);
+    assert.equal(event.description, festivalDescription(festival, language));
+    assert.deepEqual(event.image, [
+      `https://loudweekend.eu/api/social/${language}/festivals/synthetic-fest/2027/`,
+    ]);
+    assert.equal(event.organizer, undefined);
+  }
+  assert.equal(festivalMusicEvent({ ...festival, editionYear: undefined }).image, undefined);
+  assert.equal(festivalMusicEvent({ ...festival, recordState: "tracking" }).image, undefined);
+  assert.deepEqual(festivalMusicEvent({ ...festival, recordState: "archived" }).image, [
+    "https://loudweekend.eu/api/social/en/festivals/synthetic-fest/2027/",
+  ]);
+});
+
 test("event and social URLs share the configured deployment base path", () => {
   const prior = process.env.NEXT_PUBLIC_BASE_PATH;
   try {
@@ -127,6 +143,7 @@ test("event and social URLs share the configured deployment base path", () => {
       );
       assert.equal(event.url, `https://loudweekend.eu/preview/${language}${path}`);
       assert.equal(event.url, social.openGraph.url);
+      assert.deepEqual(event.image, [social.openGraph.images[0].url]);
       assert.match(social.openGraph.images[0].url, /\/preview\/api\/social\//);
     }
   } finally {

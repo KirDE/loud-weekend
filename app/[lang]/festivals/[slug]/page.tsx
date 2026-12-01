@@ -68,7 +68,7 @@ export default async function LocalizedFestivalPage({
     item.editionYear === undefined
       ? []
       : await readEditionHistory(db, item.slug, item.editionYear, item.officialUrl);
-  const event = festivalMusicEvent(item, lang);
+  const event = festivalMusicEvent(item, lang as Language);
   const artistSlugs = Object.fromEntries(artists.map(({ name, slug }) => [name, slug]));
   return (
     <>

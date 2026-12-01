@@ -16,6 +16,7 @@ const festivalActs = {
 for (const [language, phrase] of Object.entries(expected)) {
   test(`canonical artist and festival markup comes from the current catalogue (${language})`, async ({
     page,
+    request,
   }) => {
     await page.goto(`/${language}/artists/sample-artist/`);
     const description = await page.locator('meta[name="description"]').getAttribute("content");
@@ -48,6 +49,16 @@ for (const [language, phrase] of Object.entries(expected)) {
     expect(event.performer).toContainEqual({ "@type": "MusicGroup", name: "Sample Artist" });
     expect(event.offers).toBeUndefined();
     const festivalDescription = page.locator('meta[name="description"]');
+    expect(event.description).toBe(await festivalDescription.getAttribute("content"));
+    const imagePath = `/api/social/${language}/festivals/synthetic-fest/2027/`;
+    expect(event.image).toEqual([`${site}${imagePath}`]);
+    await expect(page.locator('meta[property="og:image"]')).toHaveAttribute(
+      "content",
+      event.image[0],
+    );
+    const image = await request.get(imagePath);
+    expect(image.status()).toBe(200);
+    expect(image.headers()["content-type"]).toBe("image/png");
     await expect(festivalDescription).toHaveAttribute("content", /Synthetic Fest 2027/);
     await expect(festivalDescription).toHaveAttribute("content", new RegExp(locality));
     await expect(festivalDescription).toHaveAttribute(
@@ -73,6 +84,8 @@ for (const [language, phrase] of Object.entries(expected)) {
       );
       expect(editionEvent.url).toBe(`${site}/${language}/festivals/synthetic-fest/2027/`);
       expect(editionEvent.performer).toEqual(event.performer);
+      expect(editionEvent.description).toBe(await festivalDescription.getAttribute("content"));
+      expect(editionEvent.image).toEqual(event.image);
       expect(editionEvent.location).toEqual(event.location);
       expect(editionEvent.offers).toBeUndefined();
       await expect(festivalDescription).toHaveAttribute("content", /Synthetic Fest 2027/);
@@ -103,4 +116,9 @@ test("default exact edition has its own description and structured URL", async (
   const event = JSON.parse(await page.locator('script[type="application/ld+json"]').textContent());
   expect(event.url).toBe(`${site}/festivals/synthetic-fest/2027/`);
   await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", event.url);
+  await expect(page.locator('meta[name="description"]')).toHaveAttribute(
+    "content",
+    event.description,
+  );
+  expect(event.image).toEqual([`${site}/api/social/en/festivals/synthetic-fest/2027/`]);
 });
