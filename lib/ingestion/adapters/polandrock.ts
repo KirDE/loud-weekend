@@ -1,6 +1,8 @@
 import type { FestivalCandidate, FestivalSource, FieldEvidence } from "../types.ts";
 import { INGESTION_SCHEMA_VERSION } from "../types.ts";
 
+export const POLANDROCK_ORIGIN = "https://polandrockfestival.pl";
+
 const codePoint = (n: number) =>
   Number.isInteger(n) && n >= 0 && n <= 0x10ffff ? String.fromCodePoint(n) : "�";
 const validDate = (value: string) => {
@@ -24,7 +26,7 @@ export function isPolandrockSource(source: FestivalSource): boolean {
   if (source.festivalSlug !== "polandrock") return false;
   const url = new URL(source.url);
   return (
-    url.origin === "https://polandrockfestival.pl" &&
+    url.origin === POLANDROCK_ORIGIN &&
     source.strategies.includes("html_fallback") &&
     !source.followLinkPattern
   );
@@ -42,7 +44,7 @@ export function polandrockAnnouncementUrl(
     try {
       const url = new URL(link[1].replace(/&amp;/gi, "&"), source.url);
       if (
-        url.origin === "https://polandrockfestival.pl" &&
+        url.origin === POLANDROCK_ORIGIN &&
         !url.username &&
         !url.password &&
         url.pathname.startsWith("/aktualnosci/") &&

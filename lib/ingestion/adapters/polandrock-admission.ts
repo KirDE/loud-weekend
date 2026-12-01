@@ -1,11 +1,13 @@
 import { load } from "cheerio";
 import type { FestivalCandidate, FestivalSource, FieldEvidence } from "../types.ts";
 import { INGESTION_SCHEMA_VERSION } from "../types.ts";
+import { POLANDROCK_ORIGIN } from "./polandrock.ts";
 
 export const POLANDROCK_NEWSROOM = "https://newsroom.polandrockfestival.pl/";
 export const polandrockAdmissionProof = {
   url: POLANDROCK_NEWSROOM,
   festivalSlug: "polandrock",
+  organizerHost: new URL(POLANDROCK_ORIGIN).hostname,
   fields: ["startDate", "endDate", "ticketStatus"] as const,
 };
 

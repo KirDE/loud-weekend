@@ -8,6 +8,11 @@ An explicitly configured `polandrock` / `html_fallback` source at the exact news
 
 The canonical publisher binds source identity, edition, normalized candidate, timestamps and durable field/value evidence. Missing/tampered evidence or source changes reject atomically; stale ticket changes roll back. Existing artist fields are omitted, never cleared; no playlist/provider work is requested. Free admission retains the model’s truthful official-info CTA and emits no paid-ticket sale notification.
 
-Live receipt on 22-Nov-2026: one GET, HTTP200, explicit free/unticketed admission for edition33, 29–31July2027, no warnings. This is proposed source support, not deployed/accepted coverage. Enabling an additional source must preserve the existing roster source rather than replacing it.
+On 22 November 2026, an ordinary GET returned HTTP 200 and verified free, unticketed admission
+for the 33rd edition (29–31 July 2027). This is source evidence, not proof of catalogue publication.
+Use the [guarded registration plan](ingestion-persistence.md#register-an-official-organizer-guidance-source)
+with `--kind=admission` to configure the newsroom separately. Do not replace the roster source.
+After native ingestion and protected publication, verify the current edition is marked free in the
+catalogue and its MusicEvent has `isAccessibleForFree: true` without a synthetic ticket offer.
 
 Tests: minimal contact-free markup fixture, guarded extraction/transport tests, and catalog publication DB chain including public readback, no-op/replay, missing/source/time/value/edition/source-stripping drift, and stale-write rollback.
