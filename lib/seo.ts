@@ -5,19 +5,13 @@ import type { FestivalEdition } from "./domain/edition";
 
 import { editionOnHiatus } from "./edition-lifecycle.ts";
 import { supportedLanguages } from "./catalog/public.ts";
+import type { Language } from "./language-preference.ts";
+import { absolutePublicUrl, canonicalPath } from "./public-url.ts";
+import { socialPreviewImageUrl } from "./social-preview.ts";
 
 type SeoFestival = Festival | FestivalEdition;
 
-export const SITE_ORIGIN = "https://loudweekend.eu";
-
-export function canonicalPath(path: string) {
-  const normalized = path.startsWith("/") ? path : `/${path}`;
-  return normalized.endsWith("/") ? normalized : `${normalized}/`;
-}
-
-export function absolutePublicUrl(path: string) {
-  return `${SITE_ORIGIN}${process.env.NEXT_PUBLIC_BASE_PATH || ""}${canonicalPath(path)}`;
-}
+export { absolutePublicUrl, canonicalPath, SITE_ORIGIN } from "./public-url.ts";
 
 export function localizedAlternates(path: string): Record<string, string> {
   const canonical = canonicalPath(path);
@@ -27,13 +21,20 @@ export function localizedAlternates(path: string): Record<string, string> {
   ]);
 }
 
-export function festivalMusicEvent(item: SeoFestival, language?: string, path?: string) {
+export function festivalMusicEvent(item: SeoFestival, language?: Language, path?: string) {
   if (editionOnHiatus(item)) return null;
   const interval = festivalDateInterval(item);
   const { venue } = item;
   const performers = [...new Set(announcedArtists(item))]
     .filter((name) => name.trim())
     .map((name) => ({ "@type": "MusicGroup", name }));
+  const image =
+    item.editionYear && (!("recordState" in item) || item.recordState !== "tracking")
+      ? socialPreviewImageUrl(
+          { kind: "festivals", slug: item.slug, year: item.editionYear },
+          language,
+        )
+      : undefined;
   const currentTickets = !("recordState" in item) || item.recordState === "current";
   const availability =
     item.ticketStatus === "available"
@@ -48,6 +49,8 @@ export function festivalMusicEvent(item: SeoFestival, language?: string, path?: 
     "@context": "https://schema.org",
     "@type": "MusicEvent",
     name: item.name,
+    description: festivalDescription(item, language),
+    ...(image ? { image: [image] } : {}),
     ...(interval ? { startDate: item.startDate } : {}),
     ...(interval && item.endDate ? { endDate: item.endDate } : {}),
     ...(interval && item.status !== "tba"
