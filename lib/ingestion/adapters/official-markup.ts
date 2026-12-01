@@ -41,6 +41,7 @@ type AdapterResult = {
   ticketsSourceUrl?: string;
   excerpt: string;
   lineupSourceUrl?: string;
+  headlinersSourceUrl?: string;
   warning?: string;
   warnings?: string[];
 };
@@ -841,9 +842,11 @@ export function extractOfficialMarkupCandidate(
       (field === "ticketsUrl" || field === "ticketStatus") && result.ticketsExcerpt;
     const sourceUrl = ticketEvidence
       ? (result.ticketsSourceUrl ?? result.ticketsUrl!)
-      : ["lineup", "headliners"].includes(field)
-        ? (result.lineupSourceUrl ?? source.url)
-        : source.url;
+      : field === "headliners"
+        ? (result.headlinersSourceUrl ?? result.lineupSourceUrl ?? source.url)
+        : field === "lineup"
+          ? (result.lineupSourceUrl ?? source.url)
+          : source.url;
     candidate.evidence.push({
       field: field as FieldEvidence["field"],
       sourceUrl,
