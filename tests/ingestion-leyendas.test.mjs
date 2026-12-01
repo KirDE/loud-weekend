@@ -409,3 +409,63 @@ test("commented purchase sections and headings do not affect live admission stoc
   const liveOffer = tickets.replace(heading, `${heading}<!--<h2>CAMPING</h2>-->`);
   assert.equal(parse({ ...copy(), tickets: liveOffer }).ticketStatus, "available");
 });
+
+const decemberPosts = JSON.parse(
+  await readFile(
+    new URL("./fixtures/official-markup/leyendas-full-bill-news.json", import.meta.url),
+    "utf8",
+  ),
+);
+function withDecemberPosts() {
+  const bundle = copy();
+  bundle.posts = structuredClone(decemberPosts);
+  bundle.news = "<h1>NOTICIAS</h1>";
+  for (const post of bundle.posts) {
+    const heading = post.html.match(/<h1[^>]*>(.*?)<\/h1>/s)[1];
+    bundle.news += `<a href="${post.url}"><h2 class="lc_post_title">${heading}</h2></a>`;
+  }
+  return bundle;
+}
+
+test("extracts the six named 2027 headliners without treating the poster as a complete roster", () => {
+  const candidate = parse(withDecemberPosts());
+  assert.deepEqual(candidate.headliners, [
+    "Knocked Loose",
+    "Beast In Black",
+    "Skillet",
+    "Mercyful Fate",
+    "Architects",
+    "Saxon",
+  ]);
+  assert.equal(candidate.lineup, undefined);
+  assert.equal(candidate.artistListMode, "additive");
+  assert.equal(candidate.lineupScope, "announcement");
+  assert.equal(candidate.ticketStatus, "available");
+  assert.match(
+    candidate.evidence.find(({ field }) => field === "headliners").excerpt,
+    /cartel-completo/,
+  );
+  const review = evaluateCandidate(current, candidate);
+  assert.equal(review.publishable, false);
+  assert.ok(review.reviewReasons.includes(LEYENDAS_ARTIST_REVIEW));
+  assert.deepEqual(
+    review.changes.filter(({ kind }) => kind.endsWith("_removed")),
+    [],
+  );
+  assert.ok(review.changes.some(({ after }) => after === "Beast In Black"));
+  assert.equal(
+    candidate.warnings.some((warning) => warning.includes("Tour")),
+    false,
+  );
+});
+
+test("future names are extracted from prose; incomplete or ambiguous evidence stays in review", () => {
+  const bundle = withDecemberPosts();
+  bundle.posts[0].html = bundle.posts[0].html.replace("Beast In Black", "New Band");
+  assert.ok(parse(bundle).headliners.includes("New Band"));
+  bundle.posts[0].html = bundle.posts[0].html.replace(" y Skillet", "");
+  assert.equal(parse(bundle).headliners, undefined);
+  assert.match(parse(bundle).warnings.join(" "), /full-bill announcement requires review/);
+  bundle.posts[1].html += '<p class="wp-block-paragraph">Otra banda confirmada.</p>';
+  assert.match(parse(bundle).warnings.join(" "), /Tour de Latinoamérica/);
+});

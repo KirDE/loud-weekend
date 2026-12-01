@@ -108,6 +108,34 @@ function artist(value: string): string | undefined {
     : label;
 }
 
+// The lineup announcement names the top acts in prose, but the poster may
+// contain additional names. Only recognize an explicit, bounded billing sentence.
+function announcedHeadliners(
+  paragraphs: string[],
+): { names: string[]; evidence: string } | undefined {
+  const opening =
+    /^(?:Finalmente )?la jornada del [\p{L}]+ estará encabezada por la triple entente formada por /iu;
+  const closing =
+    /, quienes harán shows completos y se unen así a (.+?) en la cúspide del cartel\.$/iu;
+  const matches = paragraphs.filter((p) => opening.test(p) && closing.test(p));
+  if (matches.length !== 1) return undefined;
+  const evidence = matches[0];
+  const ending = closing.exec(evidence);
+  if (!ending) return undefined;
+  // The text may insert a descriptive Grammy aside after the first act.
+  const day = evidence
+    .slice(0, ending.index)
+    .replace(opening, "")
+    .replace(/, nominad[oa]s? por (?:primera|segunda|tercera) vez a los Grammy,/iu, ",");
+  const groups = [day, ending[1]].map((list) => /^([^,]+), ([^,]+) y ([^,]+)$/u.exec(list));
+  const names = groups.flatMap((group) => (group?.slice(1) ?? []).map(artist));
+  const valid = names.filter((name) => name !== undefined);
+  if (valid.length !== 6) return undefined;
+  if (new Set(valid.map((name) => name.toLocaleLowerCase())).size !== valid.length)
+    return undefined;
+  return { names: valid, evidence };
+}
+
 // Headlines and explicitly enumerated prose are announcements, not a ranked
 // full bill. Image-only support and poster billing stay independently verified
 // in the catalogue; unfamiliar announcement titles return to review.
@@ -165,6 +193,33 @@ export function leyendas(html: string, source: FestivalSource) {
       )
     ) {
       warnings.push("Leyendas cancellation or replacement announcement requires review");
+      continue;
+    }
+    if (
+      /^Vuelve el Tour de Latinoamérica de Leyendas Del Rock 20\d{2}$/iu.test(heading) &&
+      paragraphs.length === 9 &&
+      [
+        /^LATINOAMÉRICA! @TourConcerts te lleva a /iu,
+        /^\d+ noches de hotel en [\p{L} ]+$/iu,
+        /^Desayuno buffet diario$/iu,
+        /^Traslados privados diarios al festival$/iu,
+        /^Entrada oficial para los \d+ días$/iu,
+        /^Asistencia médica durante el viaje$/iu,
+        /^Guía acompañante y obsequio exclusivo$/iu,
+        /^Porque no todos vivimos los festivales de la misma manera\. [^.!?]+Leyendas\.$/iu,
+        /^Único Tour Oficial con Tour Concerts\.$/iu,
+      ].every((pattern, index) => pattern.test(paragraphs[index]))
+    )
+      continue;
+    if (/^Cartel Completo Leyendas Del Rock 20\d{2}$/iu.test(heading)) {
+      const confirmed = announcedHeadliners(paragraphs);
+      if (confirmed) {
+        headliners.push(...confirmed.names);
+        excerpts.unshift(post.url + ": " + confirmed.evidence);
+      }
+      warnings.push(
+        "Leyendas full-bill announcement requires review of names not confirmed in text",
+      );
       continue;
     }
     const lead = heading.match(
