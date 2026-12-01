@@ -71,3 +71,43 @@ test("page-view analytics are off until enabled and stop on withdrawal", async (
   await expect(choice).not.toBeChecked();
   expect(seen).toEqual(["/en/faq/"]);
 });
+
+test("all account data locales declare reciprocal alternates without allowing indexing", async ({
+  page,
+}) => {
+  for (const locale of ["en", "de", "ru"]) {
+    await page.goto(`/${locale}/account-data/`);
+    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
+      "href",
+      new RegExp(`/${locale}/account-data/$`),
+    );
+    for (const alternate of ["en", "de", "ru", "x-default"]) {
+      const language = alternate === "x-default" ? "en" : alternate;
+      await expect(page.locator(`link[rel="alternate"][hreflang="${alternate}"]`)).toHaveAttribute(
+        "href",
+        new RegExp(`/${language}/account-data/$`),
+      );
+    }
+    await expect(page.locator('meta[name="robots"]')).toHaveAttribute(
+      "content",
+      "noindex, nofollow",
+    );
+  }
+});
+
+test("footer reflects analytics withdrawal and renewed consent across tabs", async ({
+  page,
+  context,
+}) => {
+  await context.route("**/api/analytics/page-view/", (route) => route.fulfill({ status: 204 }));
+  const other = await context.newPage();
+  const choice = (tab) => tab.getByRole("checkbox", { name: "Allow optional analytics" });
+  await page.goto("/en/about/");
+  await other.goto("/en/about/");
+  await choice(page).check();
+  await expect(choice(other)).toBeChecked();
+  await choice(page).uncheck();
+  await expect(choice(other)).not.toBeChecked();
+  await choice(other).check();
+  await expect(choice(page)).toBeChecked();
+});

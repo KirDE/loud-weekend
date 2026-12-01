@@ -4,7 +4,7 @@ import { currentUser } from "@/lib/auth";
 import { accountDeletionEnabled } from "@/lib/account-deletion";
 import { isLanguage } from "@/lib/language-preference";
 import { legalLabels } from "@/lib/privacy-copy";
-import type { LocalizedPageProps } from "@/components/LegalNotice";
+import { localizedNoticeAlternates, type LocalizedPageProps } from "@/components/LegalNotice";
 
 export async function generateMetadata({ params }: LocalizedPageProps) {
   const { lang } = await params;
@@ -12,7 +12,7 @@ export async function generateMetadata({ params }: LocalizedPageProps) {
   return {
     title: legalLabels[lang].account,
     robots: { index: false, follow: false },
-    alternates: { canonical: `/${lang}/account-data/` },
+    alternates: localizedNoticeAlternates(lang, "account-data"),
   };
 }
 

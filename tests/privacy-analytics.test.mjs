@@ -113,3 +113,23 @@ test("share token pages never send analytics, with locale or base-path prefixes"
   }
   assert.equal(mock.mock.callCount(), 0);
 });
+
+test("a successful local withdrawal honors explicit consent later saved in another tab", () => {
+  assert.equal(setAnalyticsPreference(true), true);
+  assert.equal(setAnalyticsPreference(false), true);
+  assert.equal(analyticsAllowed(), false);
+  storage.set("lw-analytics-consent-v1", "yes");
+  assert.equal(analyticsAllowed(), true);
+  storage.delete("lw-analytics-consent-v1");
+  assert.equal(analyticsAllowed(), false);
+});
+
+test("a failed withdrawal suppresses analytics even if old consent is still readable", (t) => {
+  assert.equal(setAnalyticsPreference(true), true);
+  t.mock.method(globalThis.localStorage, "removeItem", () => {
+    throw new Error("storage write unavailable");
+  });
+  assert.equal(setAnalyticsPreference(false), false);
+  assert.equal(storage.get("lw-analytics-consent-v1"), "yes");
+  assert.equal(analyticsAllowed(), false);
+});

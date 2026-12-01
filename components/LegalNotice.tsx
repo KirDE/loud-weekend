@@ -6,6 +6,18 @@ import { legalLabels } from "@/lib/privacy-copy";
 
 export type LocalizedPageProps = { params: Promise<{ lang: string }> };
 
+export function localizedNoticeAlternates(lang: string, page: LegalPage | "account-data") {
+  return {
+    canonical: `/${lang}/${page}/`,
+    languages: {
+      en: `/en/${page}/`,
+      de: `/de/${page}/`,
+      ru: `/ru/${page}/`,
+      "x-default": `/en/${page}/`,
+    },
+  };
+}
+
 export async function noticeMetadata(
   { params }: LocalizedPageProps,
   page: LegalPage,
@@ -14,15 +26,7 @@ export async function noticeMetadata(
   if (!isLanguage(lang) || !legalNotices()) notFound();
   return {
     title: legalLabels[lang][page],
-    alternates: {
-      canonical: `/${lang}/${page}/`,
-      languages: Object.fromEntries(
-        ["en", "de", "ru", "x-default"].map((key) => [
-          key,
-          `/${key === "x-default" ? "en" : key}/${page}/`,
-        ]),
-      ),
-    },
+    alternates: localizedNoticeAlternates(lang, page),
   };
 }
 

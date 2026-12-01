@@ -156,13 +156,14 @@ cancellations, timezone rules and the atomic import procedure.
 ## Privacy analytics
 
 Set `NEXT_PUBLIC_ANALYTICS_ENDPOINT=/api/analytics/page-view/` in the production
-build and provide a random `ANALYTICS_OPERATOR_TOKEN` only to operators. The
-browser sends exactly `{ "path": "/path-without-query", "locale": "en" }`
-on the initial page and each distinct client-side route. It sends no cookies,
-identifier, referrer, query string or URL fragment, uses credential-free
-requests, and is disabled when DNT or Global Privacy Control is enabled. This
-aggregate, non-identifying measurement is the documented consent policy; the
-site does not set analytics cookies or build visitor profiles.
+build and provide a random `ANALYTICS_OPERATOR_TOKEN` only to operators. Optional
+analytics are off by default. Once a visitor opts in using the footer setting,
+the browser can send page views on loads and distinct client-side routes, with
+no retroactive send for the current page when consent is granted. Withdrawal
+stops future sends, and DNT or Global Privacy Control override consent.
+The page-view payload contains only the pathname and locale, with no cookies,
+identifier, referrer, query string or URL fragment. See the
+[privacy data inventory](docs/privacy-data-inventory.md) for rollout conditions.
 
 The receiver stores only daily `path`/`locale` counters in PostgreSQL. Set
 `ANALYTICS_RETENTION_DAYS` (90 by default) and configure the dedicated

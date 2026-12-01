@@ -14,7 +14,8 @@ export const accountDataCopy = {
     openSignIn: "Sign in",
     download: "Download account data (JSON)",
     downloadInfo:
-      "The download includes the data saved in your account, not plans stored only in this browser.",
+      "The download includes account details, synced plans and preferences. " +
+      "It does not include group-trip data or plans stored only in this browser.",
     remove: "Delete account",
     warning:
       "This permanently deletes your account, ends all sessions and removes synced plans, " +
@@ -33,7 +34,8 @@ export const accountDataCopy = {
     openSignIn: "Anmelden",
     download: "Kontodaten herunterladen (JSON)",
     downloadInfo:
-      "Der Download enthält deine Kontodaten, aber keine nur in diesem Browser gespeicherten Pläne.",
+      "Der Download enthält Kontodaten, synchronisierte Pläne und Einstellungen. " +
+      "Daten zu Gruppenreisen und nur in diesem Browser gespeicherte Pläne sind nicht enthalten.",
     remove: "Konto löschen",
     warning:
       "Dein Konto wird endgültig gelöscht. Alle Sitzungen enden, und synchronisierte Pläne, eigene Gruppenreisen, " +
@@ -52,7 +54,9 @@ export const accountDataCopy = {
     signIn: "Войдите, чтобы управлять данными аккаунта.",
     openSignIn: "Войти",
     download: "Скачать данные аккаунта (JSON)",
-    downloadInfo: "В файл войдут данные аккаунта, но не планы, сохранённые только в этом браузере.",
+    downloadInfo:
+      "В файл войдут данные аккаунта, синхронизированные планы и настройки. " +
+      "Данных о групповых поездках и планов, сохранённых только в этом браузере, в файле не будет.",
     remove: "Удалить аккаунт",
     warning:
       "Аккаунт будет удалён безвозвратно. Все сеансы завершатся, а синхронизированные планы, созданные вами " +
