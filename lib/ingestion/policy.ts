@@ -1,3 +1,4 @@
+import { RELOAD_REVIEW, RELOAD_SLUG } from "./adapters/reload.ts";
 import { editionDateProblem } from "../domain/edition-dates.ts";
 import {
   artistAliasIndex,
@@ -177,6 +178,7 @@ export function evaluateCandidate(
         ),
     ),
   );
+  if (candidate.festivalSlug === RELOAD_SLUG && changes.length) reviewReasons.add(RELOAD_REVIEW);
   const billingAdditions = changes.filter(
     ({ kind }) => kind === "artist_added" || kind === "headliner_added",
   );

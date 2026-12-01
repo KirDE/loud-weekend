@@ -1,3 +1,4 @@
+import { RELOAD_SLUG, reload } from "./reload.ts";
 import { tolminator } from "./tolminator.ts";
 import { area53 } from "./area53.ts";
 import { summerPunch } from "./summer-punch.ts";
@@ -784,6 +785,7 @@ const adapters: Record<
   vainstream,
   "summer-punch": summerPunch,
   area53: area53,
+  [RELOAD_SLUG]: reload,
   "rock-the-lakes": rockTheLakes,
   "rock-im-park": ringAndPark,
   southside: fkpLineup,

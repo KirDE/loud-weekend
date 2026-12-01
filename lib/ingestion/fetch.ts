@@ -1,3 +1,4 @@
+import { RELOAD_SLUG, isReloadSource } from "./adapters/reload.ts";
 import { hellfestHomepageHeaders } from "./adapters/hellfest-lineup.ts";
 import {
   isTolminatorSource,
@@ -166,6 +167,10 @@ async function fetchSourceWithoutTicketSupplement(
   };
 
   validateBarcelonaFetch(source);
+  if (source.festivalSlug === RELOAD_SLUG) {
+    if (!isReloadSource(source)) throw new Error("Unverified Reload announcement source");
+    return fetchWithRetry(source.url, "error");
+  }
 
   if (isRoskildeSource(source) && !options.fetchImpl)
     return fetchRoskildeDocuments(source.editionYear);
