@@ -64,6 +64,7 @@ jobs:
       - run: npm run test:sources
       - run: npm run test:catalog-db
       - run: node --import tsx --test tests/hellfest-offer-proposal-store.e2e.test.ts
+      - run: node --import tsx --test tests/rock-imperium-offers.e2e.test.ts
       - run: >-
           node --import tsx --test --test-concurrency=1
           tests/ingestion-repository.e2e.test.mjs tests/*ticket-publication.e2e.test.ts

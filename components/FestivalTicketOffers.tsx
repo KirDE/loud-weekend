@@ -4,6 +4,7 @@ const copy = {
   en: {
     title: "Ticket categories",
     full_pass: "Four-day pass",
+    standard_pass: "Standard pass",
     day_pass: "One-day pass",
     sold_out: "Sold out",
     not_on_sale: "Not on sale yet",
@@ -17,6 +18,7 @@ const copy = {
   de: {
     title: "Ticketkategorien",
     full_pass: "Vier-Tages-Pass",
+    standard_pass: "Standardpass",
     day_pass: "Tagesticket",
     sold_out: "Ausverkauft",
     not_on_sale: "Noch nicht im Verkauf",
@@ -30,6 +32,7 @@ const copy = {
   ru: {
     title: "Категории билетов",
     full_pass: "Абонемент на четыре дня",
+    standard_pass: "Стандартный абонемент",
     day_pass: "Однодневный билет",
     sold_out: "Распродано",
     not_on_sale: "Продажи ещё не открыты",

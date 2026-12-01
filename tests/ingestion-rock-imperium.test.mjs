@@ -3,8 +3,19 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { extractFestivalCandidate } from "../lib/ingestion/extract.ts";
 import { fetchSource } from "../lib/ingestion/fetch.ts";
+import {
+  collectRockImperiumOffers,
+  runRockImperiumCollection,
+} from "../scripts/collect-rock-imperium-offers.ts";
 import { evaluateCandidate } from "../lib/ingestion/policy.ts";
-import { envelopeKind, findRockImperiumProduct } from "../lib/ingestion/adapters/rock-imperium.ts";
+import {
+  createRockImperiumPreviewSource,
+  envelopeKind,
+  isRockImperiumOfferTarget,
+  isRockImperiumSource,
+  findRockImperiumProduct,
+  extractRockImperiumOffers,
+} from "../lib/ingestion/adapters/rock-imperium.ts";
 const fixture = (n) =>
   readFileSync(new URL(`./fixtures/rock-imperium/${n}.html`, import.meta.url), "utf8");
 const source = {
@@ -732,4 +743,98 @@ test("four-day current anchor category fetches the ordinary product and keeps da
     c,
   );
   assert(review.reviewReasons.length > 0);
+});
+
+const listedPrice =
+  '<div class="product-prices"><span class="current-price">' +
+  '<span class="current-price-value" content="215">215,00&nbsp;€</span></span></div>';
+const observedAt = "2026-12-01T17:00:00.000Z";
+
+test("the linked product supplies only its displayed standard-pass price with unknown fees", () => {
+  const bundle = direct();
+  bundle.documents.at(-1).html +=
+    listedPrice +
+    '<p><input type="checkbox">Garantía de devolución: 19,00 €</p>' +
+    '<aside><span class="current-price-value">10,00 €</span></aside>';
+  const proposal = extractRockImperiumOffers(bundle, source, observedAt);
+  assert.equal(proposal.sourceUrl, product);
+  assert.equal(proposal.offers.length, 1);
+  assert.equal(proposal.offers[0].kind, "standard_pass");
+  assert.deepEqual(proposal.offers[0].price, {
+    amountMinor: 21500,
+    currency: "EUR",
+    fees: "unknown",
+  });
+  assert.equal(proposal.offers[0].status, "unknown");
+  assert.equal(proposal.offers[0].saleDateText, null);
+});
+
+test("Rock Imperium price fails closed on hidden, contradictory, duplicate or wrong-product evidence", () => {
+  for (const html of [
+    "",
+    '<div style="display:none">' + listedPrice + "</div>",
+    listedPrice.replace('content="215"', 'content="234"'),
+    listedPrice + listedPrice,
+    listedPrice.replace("€", "$"),
+  ]) {
+    const bundle = direct();
+    bundle.documents.at(-1).html += html;
+    assert.throws(() => extractRockImperiumOffers(bundle, source, observedAt));
+  }
+  const bundle = direct();
+  bundle.documents.at(-1).html += listedPrice;
+  bundle.documents.at(-1).url = product + "?session=not-stable";
+  assert.throws(() => extractRockImperiumOffers(bundle, source, observedAt));
+});
+
+test("the adapter's default source drives the database-free preview", async () => {
+  const previewSource = createRockImperiumPreviewSource(source.editionYear);
+  assert.equal(previewSource.url, source.url);
+  assert.ok(isRockImperiumSource(previewSource));
+  assert.ok(isRockImperiumOfferTarget(previewSource.festivalSlug, previewSource.url));
+  const pages = new Map([
+    [source.url, fixture("direct-home")],
+    [category, fixture("category")],
+    [product, fixture("product") + listedPrice],
+  ]);
+  const requests = [];
+  const preview = await collectRockImperiumOffers(["--year=2027"], {
+    fetchImpl: async (url) => {
+      requests.push(url);
+      assert.ok(pages.has(url));
+      return new Response(pages.get(url));
+    },
+  });
+  assert.deepEqual(requests, [...pages.keys()]);
+  assert.equal(preview.mode, "preview");
+  assert.equal(preview.writes, false);
+  assert.equal(preview.proposal.sourceUrl, product);
+});
+
+test("collection and disconnect errors yield distinct diagnostics without driver details", async () => {
+  const diagnostics = [];
+  const code = await runRockImperiumCollection(
+    ["--year=2027", "--stage-pending", "--edition-id=test"],
+    {
+      openDatabase: async () => ({
+        festivalSource: {
+          findMany: async () => {
+            throw new Error("private connection details");
+          },
+        },
+        $disconnect: async () => {
+          throw new Error("private disconnect details");
+        },
+      }),
+      output: {
+        log: () => assert.fail("Failed collection cannot report success"),
+        error: (message) => diagnostics.push(message),
+      },
+    },
+  );
+  assert.equal(code, 1);
+  assert.deepEqual(diagnostics, [
+    "rock_imperium_collection_failed: check exact edition, source and product; no approval performed",
+    "rock_imperium_disconnect_failed: check the command result before retrying",
+  ]);
 });

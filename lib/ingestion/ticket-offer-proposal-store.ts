@@ -9,18 +9,31 @@ import {
   isHellfestOfferTarget,
 } from "./adapters/hellfest-offers.ts";
 
+import {
+  extractRockImperiumOffers,
+  isRockImperiumOfferTarget,
+  isRockImperiumOfferUrl,
+  ROCK_IMPERIUM_OFFER_PARSER,
+  type PassEnvelope,
+} from "./adapters/rock-imperium.ts";
+import { mapSource } from "../sources/repository.ts";
+
 const digest = (value: z.infer<typeof schema>) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 /** List persisted current editions supported by the ticket-offer adapter. */
 export async function listTicketOfferReviewEditions(db: PrismaClient) {
   const editions = await db.festivalEdition.findMany({
-    where: { recordState: "CURRENT", festival: { officialUrl: sourceUrl } },
+    where: { recordState: "CURRENT", festival: { slug: { in: ["hellfest", "rock-imperium"] } } },
     select: { id: true, year: true, festival: { select: { slug: true, officialUrl: true } } },
     orderBy: { year: "desc" },
   });
   return editions
-    .filter(({ festival }) => isHellfestOfferTarget(festival.slug, festival.officialUrl))
+    .filter(
+      ({ festival }) =>
+        isHellfestOfferTarget(festival.slug, festival.officialUrl) ||
+        isRockImperiumOfferTarget(festival.slug, festival.officialUrl),
+    )
     .map(({ id, year }) => ({ id, year }));
 }
 
@@ -38,25 +51,59 @@ export async function stageHellfestOffers(
     observedAt: string;
   },
 ) {
+  return stageOffers(db, input.editionId, version, async (_tx, edition) => {
+    if (!isHellfestOfferTarget(edition.festival.slug, edition.festival.officialUrl))
+      throw new Error("Hellfest target identity mismatch");
+    return extractHellfestOfferProposals({ ...input, editionYear: edition.year });
+  });
+}
+
+export async function stageRockImperiumOffers(
+  db: PrismaClient,
+  input: { editionId: string; sourceId: string; bundle: PassEnvelope; observedAt: string },
+) {
+  return stageOffers(db, input.editionId, ROCK_IMPERIUM_OFFER_PARSER, async (tx, edition) => {
+    const row = await tx.festivalSource.findUniqueOrThrow({
+      where: { id: input.sourceId },
+      include: { edition: true },
+    });
+    if (
+      !isRockImperiumOfferTarget(edition.festival.slug, edition.festival.officialUrl) ||
+      row.editionId !== input.editionId ||
+      row.editionYear !== edition.year ||
+      row.festivalSlug !== edition.festival.slug ||
+      !row.enabled ||
+      row.requestHeaders !== null
+    )
+      throw new Error("Rock Imperium registered source identity mismatch");
+    return extractRockImperiumOffers(input.bundle, mapSource(row), input.observedAt);
+  });
+}
+
+async function stageOffers(
+  db: PrismaClient,
+  editionId: string,
+  parserVersion: string,
+  extract: (
+    tx: Prisma.TransactionClient,
+    edition: {
+      year: number;
+      festival: { slug: string; officialUrl: string | null };
+    },
+  ) => Promise<unknown>,
+) {
   return db.$transaction(async (tx) => {
     // Serialize competing observations, including an initially empty history.
     const locked = await tx.$queryRaw<
       { id: string }[]
-    >`SELECT "id" FROM "FestivalEdition" WHERE "id" = ${input.editionId} FOR UPDATE`;
+    >`SELECT "id" FROM "FestivalEdition" WHERE "id" = ${editionId} FOR UPDATE`;
     if (locked.length !== 1) throw new Error("Unknown target edition");
     const edition = await tx.festivalEdition.findUniqueOrThrow({
-      where: { id: input.editionId },
+      where: { id: editionId },
       include: { festival: true },
     });
-    if (
-      edition.recordState !== "CURRENT" ||
-      !isHellfestOfferTarget(edition.festival.slug, edition.festival.officialUrl)
-    ) {
-      throw new Error("Hellfest target identity mismatch");
-    }
-    const value = schema.parse(
-      extractHellfestOfferProposals({ ...input, editionYear: edition.year }),
-    );
+    if (edition.recordState !== "CURRENT") throw new Error("Target is not current");
+    const value = schema.parse(await extract(tx, edition));
     const observedAt = new Date(value.observedAt);
     const age = Date.now() - observedAt.getTime();
     if (age < -60_000 || age > 24 * 60 * 60_000) throw new Error("Stale or future observation");
@@ -65,25 +112,12 @@ export async function stageHellfestOffers(
       where: { editionId: edition.id },
       orderBy: { observedAt: "desc" },
     });
-    if (prior) {
-      const saved = schema.parse(prior.proposal);
-      if (
-        prior.sourceUrl !== sourceUrl ||
-        prior.parserVersion !== version ||
-        saved.editionYear !== edition.year ||
-        saved.festivalSlug !== edition.festival.slug ||
-        saved.sourceUrl !== sourceUrl ||
-        saved.observedAt !== prior.observedAt.toISOString() ||
-        digest(saved) !== prior.contentHash
-      ) {
-        throw new Error("Persisted tier proposal proof mismatch");
-      }
-    }
+    if (prior) validateSnapshot({ ...prior, edition });
     if (prior && observedAt.getTime() <= prior.observedAt.getTime()) {
       if (
         observedAt.getTime() === prior.observedAt.getTime() &&
         prior.contentHash === contentHash &&
-        prior.parserVersion === version
+        prior.parserVersion === parserVersion
       )
         return prior;
       throw new Error("Stale or conflicting tier observation");
@@ -91,10 +125,10 @@ export async function stageHellfestOffers(
     return tx.ticketOfferProposalSnapshot.create({
       data: {
         editionId: edition.id,
-        sourceUrl,
+        sourceUrl: value.sourceUrl,
         observedAt,
         contentHash,
-        parserVersion: version,
+        parserVersion,
         proposal: value as Prisma.InputJsonValue,
       },
     });
@@ -136,12 +170,19 @@ function validateSnapshot(
   },
 ) {
   const value = schema.parse(row.proposal);
+  const target = row.edition.festival;
+  const validSource =
+    value.festivalSlug === "hellfest"
+      ? row.parserVersion === version &&
+        row.sourceUrl === sourceUrl &&
+        isHellfestOfferTarget(target.slug, target.officialUrl)
+      : row.parserVersion === ROCK_IMPERIUM_OFFER_PARSER &&
+        isRockImperiumOfferTarget(target.slug, target.officialUrl) &&
+        isRockImperiumOfferUrl(row.sourceUrl, row.edition.year);
   if (
-    row.parserVersion !== version ||
-    row.sourceUrl !== sourceUrl ||
-    row.edition.festival.slug !== value.festivalSlug ||
+    !validSource ||
+    target.slug !== value.festivalSlug ||
     value.sourceUrl !== row.sourceUrl ||
-    !isHellfestOfferTarget(value.festivalSlug, row.edition.festival.officialUrl) ||
     row.edition.recordState !== "CURRENT" ||
     row.edition.year !== value.editionYear ||
     row.observedAt.toISOString() !== value.observedAt ||

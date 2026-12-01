@@ -4,7 +4,7 @@
  */
 export type TicketOfferProposal = {
   key: string;
-  kind: "full_pass" | "day_pass";
+  kind: "full_pass" | "day_pass" | "standard_pass";
   label: string;
   status: "sold_out" | "not_on_sale" | "unknown";
   price: { amountMinor: number; currency: "EUR"; fees: "unknown" } | null;

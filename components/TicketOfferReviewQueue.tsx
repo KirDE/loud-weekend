@@ -7,15 +7,15 @@ import { FestivalTicketOffers } from "./FestivalTicketOffers";
 
 const copy = {
   en: {
-    title: "Hellfest tier review",
+    title: "Ticket category review",
     help:
-      "Review both categories and their source evidence. " +
+      "Review the categories and their source evidence. " +
       "Approval publishes these categories only, not an overall ticket status.",
     refresh: "Load latest proposal",
     pending: "Pending review — not published",
     approved: "Approved",
     rejected: "Rejected",
-    approve: "Approve both categories",
+    approve: "Approve categories",
     reject: "Reject proposal",
     empty: "No proposal collected",
     error:
@@ -26,15 +26,15 @@ const copy = {
     stale: "Observation expired or future-dated; collect a fresh proposal.",
   },
   de: {
-    title: "Hellfest-Ticketprüfung",
+    title: "Ticketkategorien prüfen",
     help:
-      "Beide Kategorien und Quellenbelege prüfen. " +
+      "Kategorien und Quellenbelege prüfen. " +
       "Die Freigabe veröffentlicht nur diese Kategorien, keinen allgemeinen Ticketstatus.",
     refresh: "Aktuellen Vorschlag laden",
     pending: "Prüfung ausstehend — nicht veröffentlicht",
     approved: "Freigegeben",
     rejected: "Abgelehnt",
-    approve: "Beide Kategorien freigeben",
+    approve: "Kategorien freigeben",
     reject: "Vorschlag ablehnen",
     empty: "Kein Vorschlag erfasst",
     error:
@@ -45,15 +45,15 @@ const copy = {
     stale: "Beobachtung abgelaufen oder in der Zukunft; neuen Vorschlag erfassen.",
   },
   ru: {
-    title: "Проверка тарифов Hellfest",
+    title: "Проверка категорий билетов",
     help:
-      "Проверьте обе категории и доказательства источника. " +
+      "Проверьте категории и доказательства источника. " +
       "Одобрение публикует только эти категории, не общий статус билетов.",
     refresh: "Загрузить свежий снимок",
     pending: "Ожидает проверки — не опубликовано",
     approved: "Одобрено",
     rejected: "Отклонено",
-    approve: "Одобрить обе категории",
+    approve: "Одобрить категории",
     reject: "Отклонить снимок",
     empty: "Снимок ещё не собран",
     error:
