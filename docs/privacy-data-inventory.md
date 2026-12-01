@@ -1,13 +1,15 @@
 # Privacy review: application data inventory
 
-This is an engineering inventory for the review in [#430](https://github.com/KirDE/loud-weekend/issues/430), not a public privacy notice. It describes the account-export branch. Compare it with the release commit and deployed configuration before publishing any disclosures. No production configuration or records were inspected for this inventory.
+This is an engineering inventory for the review in [#430](https://github.com/KirDE/loud-weekend/issues/430), not a public privacy notice. Compare these code facts with the exact release and deployed configuration before publishing any disclosures. No production configuration or records were inspected for this inventory.
 
 ## Application data flows
 
 | Area | Data and behavior in code | Evidence |
 | --- | --- | --- |
 | Accounts and sign-in | Accounts store email, a password hash for password authentication, and verification state. The session cookie carries an opaque token; the database stores its hash. Sessions stop authenticating after 30 days, and logout deletes the current session. Passkey credentials store public credential material and usage metadata; the five-minute ceremony cookie carries encrypted challenge state. Verification tokens are hashed, expire after 30 minutes and are single-use. | [Authentication](../lib/auth.ts), [passkeys](../lib/passkeys.ts), [email verification](../lib/email-verification.ts), [schema](../prisma/schema.prisma) |
+| Google sign-in | Enabled by deployment settings. Sign-in exchanges an authorization code with Google and checks identity claims. The app persists the linked Google subject, not a Google access or refresh token. | [Google flow](../lib/google-authorization.ts), [account link](../lib/google-accounts.ts) |
 | Planning and sharing | The planner supports browser-local state, explicit account synchronization, and separately created read-only share links. Copies on other devices, downloaded files and recipient copies are not erased by clearing one browser. With explicit consent, a public plan link grants access to validated festival attendance only, including later attendance edits. It expires within 30 days and can be replaced or revoked without removing the plan. Legacy tokens do not carry the new consent and no longer resolve. | [Account collections](account-collections.md), [share readback](../app/api/share/%5Bslug%5D/route.ts), [schema](../prisma/schema.prisma) |
+| Groups and calendar | Account owners can create group trips and invite other accounts via expiring tokens. Votes and comments are linked to their authors. A calendar subscription has a separate bearer URL; only its digest is stored. Third-party calendars may keep copies. | [Group trips](../lib/group-trips.ts), [schema](../prisma/schema.prisma) |
 | Spotify | Connecting starts an OAuth flow with a ten-minute state cookie. The connection stores provider identity and encrypted credentials; the relevant playlist actions can send track selections to Spotify. | [Connect](../app/api/spotify/connect/route.ts), [callback](../app/api/spotify/callback/route.ts), [selection playlist](../app/api/spotify/selection-playlist/route.ts) |
 | Notifications and verification email | Preferences select event scope, channel and frequency. Explicit artist watches store canonical artist IDs, channel, frequency, enabled state and effective activation timestamp separately from festival preferences; the private account export includes these watches. Subscriptions can include delivery endpoints and metadata. Delivery records track scheduling, outcomes and diagnostic information. With providers configured, verification email and notifications transmit recipient and message data needed by the selected delivery channel. | [Notification routes](../app/api/notifications), [notification delivery](../lib/notifications.ts), [verification email](../lib/email-verification.ts) |
 | Festival submissions and editorial review | The public form stores submitted festival details and optional free text, a reference, deduplication fingerprint and salted digest of a proxy-supplied client address for rate limiting. Editorial work can record actor identity, decisions and evidence. A salted digest is not evidence of anonymous collection. | [Submission route](../app/api/submissions/route.ts), [schema](../prisma/schema.prisma) |
@@ -21,8 +23,30 @@ The authenticated export provides a session-scoped JSON download of allowlisted 
 - Confirm the operator/controller identity, published contact details and the channel that handles access, correction and deletion requests.
 - Confirm the enabled deployment features, hosting and provider recipients, access and error logs, processing locations and backup behavior. Confirm who controls each external endpoint and which data it receives.
 - Approve purposes, legal bases, disclosures and any consent or opt-out behavior against the technologies actually enabled. Review cookie, browser storage and third-party link behavior in the deployed version.
-- Specify retention and deletion semantics per data class, including expired tokens, queued and sent deliveries, provider connection revocation, public shares, backups and editorial actor records. Several editorial relations restrict deletion of referenced users; decide which records must remain attributable and how they should be handled before implementing deletion.
+- Specify retention and deletion semantics per data class, including expired tokens, queued and sent deliveries, provider connection revocation, public shares, backups and editorial actor records. Several editorial relations restrict deletion of referenced users; define how operator-managed requests involving such records are handled.
 - Validate deletion with disposable fixtures: revoke every active session, prevent further queued deliveries, handle linked credentials and public share access, and confirm the agreed handling of retained records. Then verify localized links and disclosures against the same release.
+
+## Release checklist
+
+- Obtain the operator-approved content in English, German and Russian. Set `LEGAL_NOTICES_JSON`
+  to one compact JSON object with `en`, `de` and `ru` keys. Each locale has
+  `impressum` (non-empty array of plain-text paragraphs) and `privacy` (non-empty array
+  of objects, each with a `heading` and a non-empty `paragraphs` array). Exact operator
+  identity, service address and contact information must come from the operator, not from GitHub.
+  Missing or malformed content does not publish any of the pages or links.
+- Verify footer links, localized headings, canonical and alternate URLs, contact details, and privacy rights
+  instructions on the target release using its actual runtime configuration. Do not equate DNT/GPC support
+  with consent or the absence of all tracking. Adjust deployment or consent handling if required by review.
+- Use `ACCOUNT_SELF_DELETION_ENABLED=true` only after approving the live-database erasure policy, external
+  cleanup, backup retention and a manual request channel. The API requires a same-origin request, explicit
+  confirmation and a session created in the last ten minutes. Privileged and editorially referenced accounts
+  must go through the operator; a restricted delete leaves the whole account unchanged.
+- Successful deletion atomically removes the account and cascades to sessions, provider links and stored
+  credentials, synced documents, bearer shares, running orders, group-owned trips, votes/comments, calendar
+  subscription and account notification subscriptions and delivery records. A dispatcher rechecks queued claims
+  before sending; a provider transfer already in progress cannot be recalled. Deletion is local to the live DB:
+  it does not erase backups, logs, already sent messages, browser state, saved files, third-party copies or
+  externally granted Spotify authorization. Verify the approved process for those cases separately.
 
 ## Public plan link rollout
 

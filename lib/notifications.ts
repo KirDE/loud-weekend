@@ -209,6 +209,12 @@ export async function dispatchDue(frequency?: NotificationFrequency, limit = 100
       continue;
     }
     try {
+      // A claim can disappear between loading the batch and reaching this recipient.
+      const current = await db.notificationDelivery.findFirst({
+        where: { id: delivery.id, claimToken, status: NotificationStatus.CLAIMED },
+        select: { id: true },
+      });
+      if (!current) continue;
       const response = await send(
         delivery.id,
         delivery.channel,

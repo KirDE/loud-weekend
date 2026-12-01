@@ -12,6 +12,20 @@ export default defineConfig({
     reuseExistingServer: false,
     env: {
       DATABASE_URL: process.env.DATABASE_URL,
+      LEGAL_NOTICES_JSON: JSON.stringify(
+        Object.fromEntries(
+          ["en", "de", "ru"].map((lang) => [
+            lang,
+            {
+              impressum: [`Synthetic operator (${lang})`],
+              privacy: [
+                { heading: "Test section", paragraphs: [`Synthetic disclosure (${lang})`] },
+              ],
+            },
+          ]),
+        ),
+      ),
+      ACCOUNT_SELF_DELETION_ENABLED: "true",
       CALENDAR_SUBSCRIPTIONS_ENABLED: "1",
       AUTH_SECRET: "admin-e2e-secret-at-least-32-characters",
       APP_URL: "http://localhost:3245",

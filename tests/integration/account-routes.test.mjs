@@ -109,6 +109,7 @@ async function startApp(configured) {
       AUTH_SECRET: authSecret,
       APP_URL: appUrl,
       GOOGLE_OIDC_ENABLED: String(configured),
+      ACCOUNT_SELF_DELETION_ENABLED: String(configured),
       ...(configured
         ? {
             NODE_OPTIONS: [
@@ -1222,4 +1223,101 @@ test("account export is a private download scoped to the current session", async
   );
   assert.equal((await client.json("/api/auth/logout", "POST")).status, 204);
   assert.equal((await client.json(path, "POST")).status, 401);
+});
+
+test("account deletion is confirmed, recent and atomic; all sessions lose access", async () => {
+  const client = new Client();
+  const secondSession = new Client();
+  const path = "/api/auth/delete/";
+  const credentials = {
+    email: "delete-fixture@example.test",
+    password: "disposable example password",
+  };
+  const confirmation = { method: "DELETE", headers: { "x-confirm-account-deletion": "true" } };
+  const guest = await client.request(path, confirmation);
+  assert.equal(guest.status, 401);
+  assert.equal(guest.headers.get("cache-control"), "private, no-store");
+  const registration = await client.json("/api/auth/register", "POST", credentials);
+  assert.equal(registration.status, 201);
+  const { user } = await registration.json();
+  assert.equal((await secondSession.json("/api/auth/login", "POST", credentials)).status, 200);
+  assert.equal((await client.request(path)).status, 405);
+  assert.equal((await client.request(path, { method: "DELETE" })).status, 400);
+  const foreign = {
+    ...confirmation,
+    headers: { ...confirmation.headers, origin: "https://foreign.invalid" },
+  };
+  assert.equal((await client.request(path, foreign)).status, 403);
+  const where = { userId: user.id };
+  await db.session.updateMany({ where, data: { createdAt: new Date(Date.now() - 11 * 60_000) } });
+  assert.equal((await (await client.request(path, confirmation)).json()).code, "REAUTHENTICATE");
+  assert.equal((await client.json("/api/auth/login", "POST", credentials)).status, 200);
+
+  const other = await db.user.create({ data: { email: "delete-unrelated@example.test" } });
+  const doc = await db.syncDocument.create({
+    data: { ...where, kind: "FAVORITES", payload: {} },
+  });
+  const slug = "delete-synthetic-share-slug";
+  await db.shareLink.create({ data: { ...where, documentId: doc.id, slug } });
+  await db.spotifyConnection.create({
+    data: { ...where, spotifyUserId: "delete-fixture", encryptedRefreshToken: "fixture" },
+  });
+  await db.googleIdentity.create({ data: { ...where, subject: "delete-fixture" } });
+  await db.calendarSubscription.create({
+    data: { ...where, keyDigest: "delete-fixture", seasons: [2027] },
+  });
+  await db.notificationSubscription.create({
+    data: { ...where, channel: "WEB_PUSH", endpoint: "https://example.test/fixture" },
+  });
+  const event = await db.notificationEvent.create({
+    data: {
+      dedupeKey: "delete-fixture",
+      festivalId: "delete-fixture",
+      type: "ARTIST_ADDED",
+      title: "Test event",
+      message: "Synthetic only",
+      occurredAt: new Date(),
+    },
+  });
+  await db.notificationDelivery.create({
+    data: { ...where, eventId: event.id, channel: "WEB_PUSH", frequency: "IMMEDIATE" },
+  });
+  await db.user.update({ where: { id: user.id }, data: { role: "EDITOR" } });
+  assert.equal((await (await client.request(path, confirmation)).json()).code, "OPERATOR_REVIEW");
+  await db.user.update({ where: { id: user.id }, data: { role: "USER" } });
+  const formerEditor = new Client();
+  const editorRegistration = await formerEditor.json("/api/auth/register", "POST", {
+    email: "former-editor@example.test",
+    password: credentials.password,
+  });
+  assert.equal(editorRegistration.status, 201);
+  const former = (await editorRegistration.json()).user;
+  await db.adminAuditEntry.create({
+    data: { actorId: former.id, actorLabel: "Synthetic editor", action: "fixture" },
+  });
+  await db.notificationDelivery.create({
+    data: { userId: former.id, eventId: event.id, channel: "WEB_PUSH", frequency: "IMMEDIATE" },
+  });
+  const blocked = await formerEditor.request(path, confirmation);
+  assert.equal(blocked.status, 409);
+  assert.equal((await blocked.json()).code, "OPERATOR_REVIEW");
+  assert.equal((await formerEditor.json("/api/auth/me/")).status, 200);
+  assert.equal(await db.notificationDelivery.count({ where: { userId: former.id } }), 1);
+
+  const deleted = await client.request(path + "?userId=" + other.id, confirmation);
+  assert.equal(deleted.status, 204);
+  assert.equal(deleted.headers.get("cache-control"), "private, no-store");
+  assert.equal(client.cookies.has("festival_radar_session"), false);
+  assert.equal((await secondSession.json("/api/auth/me/")).status, 401);
+  assert.equal((await secondSession.json("/api/auth/export/", "POST")).status, 401);
+  assert.equal(await db.user.count({ where: { id: user.id } }), 0);
+  assert.equal(await db.user.count({ where: { id: other.id } }), 1);
+  assert.equal(await db.session.count({ where }), 0);
+  assert.equal(await db.syncDocument.count({ where }), 0);
+  assert.equal(await db.shareLink.count({ where }), 0);
+  assert.equal(await db.spotifyConnection.count({ where }), 0);
+  assert.equal(await db.googleIdentity.count({ where }), 0);
+  assert.equal(await db.calendarSubscription.count({ where }), 0);
+  assert.equal(await db.notificationSubscription.count({ where }), 0);
+  assert.equal(await db.notificationDelivery.count({ where }), 0);
 });

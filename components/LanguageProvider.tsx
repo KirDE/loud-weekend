@@ -520,7 +520,6 @@ const translations = {
     appearancesYear: "{year} APPEARANCES",
     myPlan: "My plan",
     skip: "Skip to content",
-    privacy: "Privacy-first: a first-party language preference cookie; no cross-site tracking.",
     submitFestival: "Submit a festival",
     submitEyebrow: "COMMUNITY SOURCES",
     submitIntro:
@@ -754,8 +753,6 @@ const translations = {
     appearancesYear: "AUFTRITTE {year}",
     myPlan: "Mein Plan",
     skip: "Zum Inhalt springen",
-    privacy:
-      "Datenschutzfreundlich: ein eigenes Cookie für die Sprache; keine websiteübergreifende Verfolgung.",
     submitFestival: "Festival vorschlagen",
     submitEyebrow: "QUELLEN AUS DER COMMUNITY",
     submitIntro:
@@ -992,7 +989,6 @@ const translations = {
     appearancesYear: "ВЫСТУПЛЕНИЯ В {year}",
     myPlan: "Мой план",
     skip: "Перейти к содержимому",
-    privacy: "Приватность: собственный cookie для выбора языка; без межсайтового отслеживания.",
     submitFestival: "Предложить фестиваль",
     submitEyebrow: "ИСТОЧНИКИ СООБЩЕСТВА",
     submitIntro:

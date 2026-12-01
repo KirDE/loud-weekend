@@ -9,6 +9,13 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "/api/social/**/*": ["./node_modules/next/dist/compiled/@vercel/og/Geist-Regular.ttf"],
   },
+  async redirects() {
+    return ["impressum", "privacy"].map((page) => ({
+      source: `/${page}/`,
+      destination: `/en/${page}/`,
+      permanent: false,
+    }));
+  },
   async headers() {
     return ["/share/:slug", "/api/share/:slug"].map((source) => ({
       source,

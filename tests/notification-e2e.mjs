@@ -13,6 +13,7 @@ import { dispatchDue, recordChange } from "../lib/notifications.ts";
 if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required");
 
 const requests = [];
+let beforeAcceptance;
 const provider = createServer((request, response) => {
   let body = "";
   request.on("data", (chunk) => {
@@ -20,7 +21,10 @@ const provider = createServer((request, response) => {
   });
   request.on("end", () => {
     requests.push({ idempotencyKey: request.headers["idempotency-key"], body: JSON.parse(body) });
-    response.writeHead(202).end("accepted");
+    Promise.resolve()
+      .then(() => beforeAcceptance?.())
+      .then(() => response.writeHead(202).end("accepted"))
+      .catch(() => response.writeHead(500).end("fixture failed"));
   });
 });
 await new Promise((resolve) => provider.listen(0, "127.0.0.1", resolve));
@@ -86,11 +90,49 @@ try {
   assert.equal(requests[0].idempotencyKey, delivery.id);
   assert.equal(requests[0].body.deliveryId, delivery.id);
   assert.ok(requests[0].body.text.endsWith("\nhttps://loudweekend.eu/festivals/test-fest/2027/"));
+  const erased = await db.user.create({
+    data: { email: "erased-notifications@example.test", emailVerifiedAt: new Date() },
+  });
+  const queued = await db.notificationEvent.create({
+    data: {
+      dedupeKey: "erasure-dispatch-fixture",
+      festivalId: "test-fest:2027",
+      type: NotificationEventType.ARTIST_ADDED,
+      title: "Test event",
+      message: "Synthetic only",
+      occurredAt: new Date(),
+    },
+  });
+  await db.notificationDelivery.createMany({
+    data: [user.id, erased.id].map((userId, index) => ({
+      userId,
+      eventId: queued.id,
+      channel: NotificationChannel.EMAIL,
+      frequency: NotificationFrequency.IMMEDIATE,
+      nextAttemptAt: new Date(),
+      createdAt: new Date(Date.now() - 10_000 + index * 1000),
+    })),
+  });
+  beforeAcceptance = async () => {
+    beforeAcceptance = undefined;
+    await db.user.delete({ where: { id: erased.id } });
+  };
+  const sentBefore = requests.length;
+  const dispatch = await dispatchDue();
+  assert.equal(dispatch.length, 1, "a deleted account must not be sent to from a loaded batch");
+  assert.equal(dispatch[0].status, "sent");
+  assert.equal(
+    requests.length,
+    sentBefore + 1,
+    "the deleted recipient must not reach the provider",
+  );
+  assert.equal(await db.notificationDelivery.count({ where: { userId: erased.id } }), 0);
   console.log(
     JSON.stringify({
       event: "persisted",
       delivery: "sent",
       providerRequests: requests.length,
+      erasedRecipientSkipped: true,
       overlappingWorkers: 2,
     }),
   );
