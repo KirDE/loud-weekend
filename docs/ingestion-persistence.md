@@ -21,10 +21,12 @@ see [Agent-owned ingestion review queue](ingestion-agent-review.md).
 
 ## Register an official organizer guidance source
 
-Operators can register a missing camping or overview source without inserting catalogue facts.
+Operators can register a missing camping, overview, or Pol’and’Rock admission source without inserting catalogue facts.
 Use the deployed runtime's DB capability; this is not a new public endpoint or an agent role grant.
-The exact source URL must already be registered in the relevant adapter. Festival identity, location,
-official host and current edition must match; arbitrary URLs, archive editions and caller facts are rejected.
+The exact URL must already be registered in the relevant adapter. Festival identity, official host and current edition
+must match; camping and overview also check location. Arbitrary URLs, archive editions and caller facts are rejected.
+For Pol’and’Rock, use `--kind=admission` with the exact [newsroom URL](polandrock-admission-source.md).
+This creates a separate weekly `html_fallback` source without fetch overrides or changes to the roster source.
 
 Run a read-only plan with the real slug, edition ID/year, adapter URL and deployed commit:
 

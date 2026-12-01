@@ -7,11 +7,13 @@ import {
   type CampingSlug,
 } from "../ingestion/adapters/camping-guidance.ts";
 import { overviewOrganizer } from "../ingestion/adapters/festival-overview.ts";
+import { polandrockAdmissionProof } from "../ingestion/adapters/polandrock-admission.ts";
 import { campingSourceHost } from "../catalog/camping-facts.ts";
+import type { ParserStrategy } from "../ingestion/types.ts";
 import { mapSource, validateSource } from "./repository.ts";
 
 export const organizerRegistrationInput = z.strictObject({
-  kind: z.enum(["camping", "overview"]),
+  kind: z.enum(["camping", "overview", "admission"]),
   festivalSlug: z
     .string()
     .regex(/^[a-z0-9][a-z0-9-]*$/)
@@ -25,7 +27,13 @@ type Input = z.infer<typeof organizerRegistrationInput>;
 
 /** Identity/URL rules stay in the adapters; callers cannot invent a new source. */
 export function organizerRegistrationIdentity(input: Input) {
-  if (input.kind === "overview") {
+  if (input.kind === "admission") {
+    if (
+      input.festivalSlug === polandrockAdmissionProof.festivalSlug &&
+      input.sourceUrl === polandrockAdmissionProof.url
+    )
+      return polandrockAdmissionProof;
+  } else if (input.kind === "overview") {
     const identity = overviewOrganizer(input.festivalSlug, input.editionYear);
     if (identity?.url === input.sourceUrl) return identity;
   } else if (Object.hasOwn(campingSources, input.festivalSlug)) {
@@ -48,25 +56,32 @@ async function registrationPlan(tx: Prisma.TransactionClient, input: Input) {
     edition.recordState !== "CURRENT" ||
     edition.year !== input.editionYear ||
     edition.festival.slug !== input.festivalSlug ||
-    edition.festival.city !== identity.city ||
-    edition.festival.countryCode !== identity.countryCode ||
+    ("city" in identity && edition.festival.city !== identity.city) ||
+    ("countryCode" in identity && edition.festival.countryCode !== identity.countryCode) ||
     campingSourceHost(edition.festival.officialUrl) !== identity.organizerHost
   )
     throw new Error("Organizer guidance must match the current exact edition and location");
+  const strategy = input.kind === "admission" ? "html_fallback" : "manual_review";
   const configuration = {
     festivalId: edition.festivalId,
     festivalSlug: input.festivalSlug,
     editionId: input.editionId,
     editionYear: input.editionYear,
     url: input.sourceUrl,
-    strategies: ["manual_review" as const],
-    parserKey: "manual_review",
+    strategies: [strategy] satisfies ParserStrategy[],
+    parserKey: strategy,
     refreshPolicy: "weekly" as const,
     cadenceSeconds: 7 * 24 * 60 * 60,
     enabled: true,
-    manualReviewReason: "Official organizer guidance requires protected importer review",
+    manualReviewReason:
+      strategy === "manual_review"
+        ? "Official organizer guidance requires protected importer review"
+        : null,
   };
-  validateSource(configuration);
+  validateSource({
+    ...configuration,
+    manualReviewReason: configuration.manualReviewReason ?? undefined,
+  });
   const existing = await tx.festivalSource.findUnique({
     where: { festivalSlug_url: { festivalSlug: input.festivalSlug, url: input.sourceUrl } },
   });

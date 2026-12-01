@@ -183,4 +183,115 @@ test("native registration CLI preflights, atomically creates, replays and refuse
     await db.festival.delete({ where: { id: festival.id } });
   }
 });
+test("admission registration adds a due newsroom source without changing roster or edition", async () => {
+  const festival = await db.festival.create({
+    data: {
+      slug: "polandrock",
+      name: "Synthetic registration fixture",
+      city: "Fixture city",
+      country: "Fixture country",
+      countryCode: "PL",
+      officialUrl: "https://polandrockfestival.pl/",
+      genres: [],
+      catalogOrder: 9000,
+      editions: {
+        create: {
+          year: 2027,
+          recordState: "CURRENT",
+          status: "TBA",
+          ticketStatus: "UNKNOWN",
+          completeness: "TBA",
+          sourceUpdatedAt: new Date(),
+        },
+      },
+    },
+    include: { editions: true },
+  });
+  const [edition] = festival.editions;
+  const input = {
+    kind: "admission",
+    festivalSlug: festival.slug,
+    editionId: edition.id,
+    editionYear: edition.year,
+    sourceUrl: "https://newsroom.polandrockfestival.pl/",
+    commit,
+  };
+  const where = { festivalId: festival.id };
+  try {
+    const roster = await db.festivalSource.create({
+      data: {
+        ...where,
+        festivalSlug: festival.slug,
+        editionId: edition.id,
+        editionYear: edition.year,
+        url: festival.officialUrl,
+        enabled: true,
+        strategies: ["html_fallback"],
+        parserKey: "html_fallback",
+        refreshPolicy: "daily",
+        cadenceSeconds: 86400,
+        configurationBackfilledAt: new Date(),
+        nextRunAt: new Date(Date.now() + 86400000),
+      },
+    });
+    const plan = await registerOrganizerGuidance(db, input);
+    assert.equal(plan.applied, false);
+    assert.equal(plan.sourceId, null);
+    assert.deepEqual(await db.festivalSource.findMany({ where }), [roster]);
+    await assert.rejects(
+      registerOrganizerGuidance(db, { ...input, editionYear: edition.year + 1 }),
+      /exact edition/,
+    );
+    await db.festival.update({
+      where: { id: festival.id },
+      data: { officialUrl: "https://unrelated.example/" },
+    });
+    await assert.rejects(registerOrganizerGuidance(db, input, plan.fingerprint), /exact edition/);
+    await db.festival.update({
+      where: { id: festival.id },
+      data: { officialUrl: festival.officialUrl },
+    });
+    const applied = await registerOrganizerGuidance(db, input, plan.fingerprint);
+    assert.equal(applied.applied, true);
+    assert.ok(applied.sourceId);
+    const source = await db.festivalSource.findUniqueOrThrow({ where: { id: applied.sourceId } });
+    assert.equal(source.url, input.sourceUrl);
+    assert.equal(source.editionId, edition.id);
+    assert.equal(source.editionYear, edition.year);
+    assert.equal(source.enabled, true);
+    assert.equal(source.parserKey, "html_fallback");
+    assert.deepEqual(source.strategies, ["html_fallback"]);
+    assert.equal(source.cadenceSeconds, 604800);
+    assert.ok(source.nextRunAt && source.nextRunAt.getTime() <= Date.now());
+    for (const field of [
+      "manualReviewReason",
+      "fetchUrl",
+      "followLinkPattern",
+      "requestHeaders",
+    ] as const) {
+      assert.equal(source[field], null);
+    }
+    const replay = await registerOrganizerGuidance(db, input, plan.fingerprint);
+    assert.equal(replay.applied, false);
+    assert.equal(replay.sourceId, source.id);
+    assert.equal(await db.festivalSource.count({ where }), 2);
+    assert.deepEqual(await db.festivalSource.findUnique({ where: { id: roster.id } }), roster);
+    assert.deepEqual(await db.festivalSource.findUnique({ where: { id: source.id } }), source);
+    assert.deepEqual(await db.festivalEdition.findUnique({ where: { id: edition.id } }), edition);
+    assert.deepEqual(
+      await db.adminAuditEntry.findMany({
+        where: {
+          action: "ingestion.organizer_source.registered",
+          resourceKey: festival.slug,
+        },
+        select: { metadata: true },
+      }),
+      [{ metadata: { ...applied, published: false, providerJobs: 0 } }],
+    );
+    assert.equal(await db.catalogPublication.count({ where: { festivalSlug: festival.slug } }), 0);
+  } finally {
+    await db.festivalSource.deleteMany({ where });
+    await db.festival.delete({ where: { id: festival.id } });
+  }
+});
 test.after(() => db.$disconnect());

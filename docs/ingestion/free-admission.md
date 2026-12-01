@@ -38,9 +38,8 @@ includes `free`.
 On 22 November 2026 the official public newsroom homepage
 <https://newsroom.polandrockfestival.pl/> returned HTTP 200 using ordinary GET. It
 states that the festival is free and unticketed, and separately announces the
-33rd edition on 29–31 July 2027. This is a promising official source, not yet an
-implemented producer. The main festival homepage returned HTTP 403 to a plain
-request in this run. A future source integration must explicitly validate event
-identity, edition/date and ordinary-admission scope, preserve full provenance, and
-fail closed on changed schema, stale text, network failures or contradictory
-statements. Do not use the search engine's cached response as production proof.
+33rd edition on 29–31 July 2027. The
+[independent admission adapter](../polandrock-admission-source.md) checks both
+statements. Parser support alone does not establish that the source is configured
+or its observations published. The main festival homepage returned HTTP 403 to a
+plain request in that run and remains a separate roster source.

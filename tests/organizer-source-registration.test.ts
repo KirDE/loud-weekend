@@ -16,7 +16,9 @@ const input = {
   commit: "a".repeat(40),
 };
 test("registration permits only adapter-owned exact organizer URLs and identity", () => {
-  assert.equal(organizerRegistrationIdentity(input).city, "Kortrijk");
+  const identity = organizerRegistrationIdentity(input);
+  assert.ok("city" in identity);
+  assert.equal(identity.city, "Kortrijk");
   assert.equal(
     organizerRegistrationIdentity({
       ...input,
@@ -36,6 +38,25 @@ test("registration permits only adapter-owned exact organizer URLs and identity"
     /Unregistered/,
   );
 });
+test("admission registration is restricted to the exact Pol'and'Rock newsroom", () => {
+  const admission = {
+    ...input,
+    kind: "admission" as const,
+    festivalSlug: "polandrock",
+    sourceUrl: "https://newsroom.polandrockfestival.pl/",
+  };
+  assert.equal(organizerRegistrationIdentity(admission).organizerHost, "polandrockfestival.pl");
+  for (const change of [
+    { festivalSlug: "alcatraz" },
+    { sourceUrl: "https://polandrockfestival.pl/" },
+    { sourceUrl: admission.sourceUrl + "?page=2" },
+    { sourceUrl: admission.sourceUrl + "archive" },
+    { kind: "overview" } as const,
+  ]) {
+    assert.throws(() => organizerRegistrationIdentity({ ...admission, ...change }), /Unregistered/);
+  }
+});
+
 test("strict input rejects caller facts and invalid apply fingerprints before any DB access", async () => {
   assert.throws(() => organizerRegistrationInput.parse({ ...input, facts: [] }));
   assert.throws(() => organizerRegistrationInput.parse({ ...input, editionYear: 1900 }));
