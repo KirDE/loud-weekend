@@ -1,4 +1,8 @@
-import { privacySignalEnabled } from "./privacy-analytics.mjs";
+import {
+  analyticsAllowed,
+  ANALYTICS_CONSENT_HEADER,
+  privacySignalEnabled,
+} from "./privacy-analytics.mjs";
 
 export const PRODUCT_EVENT_TYPE = "application/vnd.loud-weekend.event+json";
 export const productEventNames = [
@@ -16,12 +20,16 @@ export function sendProductEvent(
   event: (typeof productEventNames)[number],
   locale: "en" | "de" | "ru",
 ) {
-  if (process.env.NEXT_PUBLIC_PRODUCT_EVENTS_ENABLED !== "true" || privacySignalEnabled(navigator))
+  if (
+    process.env.NEXT_PUBLIC_PRODUCT_EVENTS_ENABLED !== "true" ||
+    !analyticsAllowed() ||
+    privacySignalEnabled(navigator)
+  )
     return;
   const endpoint = (process.env.NEXT_PUBLIC_BASE_PATH ?? "") + "/api/analytics/page-view/";
   void fetch(endpoint, {
     method: "POST",
-    headers: { "content-type": PRODUCT_EVENT_TYPE },
+    headers: { "content-type": PRODUCT_EVENT_TYPE, [ANALYTICS_CONSENT_HEADER]: "1" },
     body: JSON.stringify({ event, locale }),
     mode: "same-origin",
     credentials: "omit",

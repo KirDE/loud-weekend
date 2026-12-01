@@ -4,7 +4,13 @@ import { usePathname } from "next/navigation";
 import { SiteFooter, SiteHeader } from "./SiteChrome";
 import { useLanguage } from "./LanguageProvider";
 
-export function AppShell({ children }: { children: React.ReactNode }) {
+export function AppShell({
+  children,
+  showLegalLinks,
+}: {
+  children: React.ReactNode;
+  showLegalLinks: boolean;
+}) {
   const pathname = usePathname();
   const { t, ta } = useLanguage();
   const admin = pathname?.startsWith("/admin") ?? false;
@@ -18,7 +24,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <main id="main-content" className={admin ? "adminPage" : undefined}>
         {children}
       </main>
-      {!admin && <SiteFooter />}
+      {!admin && <SiteFooter showLegalLinks={showLegalLinks} />}
     </>
   );
 }

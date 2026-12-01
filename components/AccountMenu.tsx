@@ -3,6 +3,8 @@
 import { FormEvent, useEffect, useId, useRef, useState } from "react";
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import { useLanguage } from "./LanguageProvider";
+import Link from "next/link";
+import { accountDataCopy, legalLabels } from "@/lib/privacy-copy";
 import { authErrorMessage } from "@/lib/auth-error-copy";
 
 type User = { id: string; email: string };
@@ -36,12 +38,6 @@ const googleCopy = {
       "Если у вас уже есть аккаунт, войдите обычным способом и отдельно привяжите Google.",
     failed: "Не удалось завершить аутентификацию через Google.",
   },
-} as const;
-
-const exportLabel = {
-  en: "Download account data (JSON)",
-  de: "Kontodaten herunterladen (JSON)",
-  ru: "Скачать данные аккаунта (JSON)",
 } as const;
 
 const copy = {
@@ -165,8 +161,17 @@ export function AccountMenu() {
       setOpen(true);
       trigger.current?.focus();
     }
+    function signedOut() {
+      sessionCheck.abort();
+      setUser(null);
+      setReady(true);
+      setMode("login");
+      setOpen(false);
+    }
+    window.addEventListener("loud-weekend-signed-out", signedOut);
     window.addEventListener("loud-weekend-open-sign-in", openSignIn);
     return () => {
+      window.removeEventListener("loud-weekend-signed-out", signedOut);
       window.removeEventListener("loud-weekend-open-sign-in", openSignIn);
       window.clearTimeout(timeout);
       sessionCheck.abort();
@@ -316,11 +321,17 @@ export function AccountMenu() {
               <button type="button" disabled={busy} onClick={logout}>
                 {busy ? t.loading : t.logout}
               </button>
-              <form action="/api/auth/export" method="post">
+              <form
+                action={`${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/api/auth/export/`}
+                method="post"
+              >
                 <button type="submit" disabled={busy}>
-                  {exportLabel[language]}
+                  {accountDataCopy[language].download}
                 </button>
               </form>
+              <Link href={`/${language}/account-data/`} onClick={() => setOpen(false)}>
+                {legalLabels[language].account}
+              </Link>
             </>
           ) : (
             <>

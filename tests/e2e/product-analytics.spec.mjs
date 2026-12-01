@@ -6,6 +6,7 @@ const endpoint = "/api/analytics/page-view/";
 const mediaType = "application/vnd.loud-weekend.event+json";
 const event = { event: "SEARCH_SUBMIT", locale: "en" };
 const sameOrigin = { "content-type": mediaType, "sec-fetch-site": "same-origin" };
+const consent = { ...sameOrigin, "x-lw-analytics-consent": "1" };
 
 test("product counters are disabled unless explicitly enabled", async ({ request }) => {
   test.skip(process.env.PRODUCT_EVENTS_ENABLED === "true");
@@ -13,7 +14,7 @@ test("product counters are disabled unless explicitly enabled", async ({ request
   const db = createPrismaClient();
   try {
     const before = await db.productEventDaily.count();
-    expect((await request.post(endpoint, { headers: sameOrigin, data: event })).status()).toBe(204);
+    expect((await request.post(endpoint, { headers: consent, data: event })).status()).toBe(204);
     expect(await db.productEventDaily.count()).toBe(before);
   } finally {
     await db.$disconnect();
@@ -40,6 +41,9 @@ test("opt-in analytics send only aggregate data and honor DNT and GPC", async ({
       await page.goto("/en/");
       const search = page.getByRole("textbox", { name: "Search festivals, artists or cities" });
       await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
+      const preference = page.getByRole("checkbox", { name: "Allow optional analytics" });
+      await expect(preference).not.toBeChecked();
+      await preference.check();
       await search.fill("Synthetic private query");
       const [result] = await Promise.all([
         page.waitForResponse((res) => new URL(res.url()).pathname === endpoint),
@@ -77,21 +81,26 @@ test("opt-in analytics send only aggregate data and honor DNT and GPC", async ({
           delete navigator[property];
         }, property);
       }
+      await preference.uncheck();
+      await page.reload();
+      await expect(preference).not.toBeChecked();
     } finally {
       await context.close();
     }
 
+    // A pre-consent client call is ignored even if it supplies a valid aggregate event.
+    expect((await request.post(endpoint, { headers: sameOrigin, data: event })).status()).toBe(204);
     for (const headers of [{ dnt: "1" }, { "sec-gpc": "1" }]) {
       expect(
         (
-          await request.post(endpoint, { headers: { ...sameOrigin, ...headers }, data: event })
+          await request.post(endpoint, { headers: { ...consent, ...headers }, data: event })
         ).status(),
       ).toBe(204);
     }
     expect(
       (
         await request.post(endpoint, {
-          headers: { ...sameOrigin, "sec-fetch-site": "cross-site" },
+          headers: { ...consent, "sec-fetch-site": "cross-site" },
           data: event,
         })
       ).status(),
@@ -99,13 +108,13 @@ test("opt-in analytics send only aggregate data and honor DNT and GPC", async ({
     expect(
       (
         await request.post(endpoint, {
-          headers: sameOrigin,
+          headers: consent,
           data: { ...event, search: "synthetic" },
         })
       ).status(),
     ).toBe(400);
     const accepted = await Promise.all(
-      Array.from({ length: 8 }, () => request.post(endpoint, { headers: sameOrigin, data: event })),
+      Array.from({ length: 8 }, () => request.post(endpoint, { headers: consent, data: event })),
     );
     expect(accepted.map((response) => response.status())).toEqual(Array(8).fill(204));
     const row = await db.productEventDaily.findUniqueOrThrow({ where: { day_event_locale: key } });

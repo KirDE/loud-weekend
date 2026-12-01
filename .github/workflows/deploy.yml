@@ -90,6 +90,8 @@ jobs:
           NEXT_PUBLIC_WEB_PUSH_VAPID_KEY: ${{ secrets.NEXT_PUBLIC_WEB_PUSH_VAPID_KEY }}
           SPOTIFY_REFRESH_TOKEN: ${{ secrets.SPOTIFY_REFRESH_TOKEN }}
           SETLIST_API_KEY: ${{ secrets.SETLIST_API_KEY }}
+          LEGAL_NOTICES_JSON: ${{ vars.LEGAL_NOTICES_JSON }}
+          ACCOUNT_SELF_DELETION_ENABLED: ${{ vars.ACCOUNT_SELF_DELETION_ENABLED || 'false' }}
         run: |
           for name in DATABASE_URL AUTH_SECRET APP_URL ADMIN_EMAILS INTERNAL_API_SECRET \
           ANALYTICS_OPERATOR_TOKEN ANALYTICS_RETENTION_TOKEN SPOTIFY_CLIENT_ID \
@@ -131,6 +133,10 @@ jobs:
             printf 'SETLIST_API_KEY=%q\n' "$SETLIST_API_KEY"
             printf 'NOTIFICATION_SCHEDULER_STATE_FILE=%q\n' \
             '/opt/festival-radar/shared/public-health/notification-scheduler-state.json'
+            if test -n "$LEGAL_NOTICES_JSON"; then
+              printf 'LEGAL_NOTICES_JSON_B64=%s\n' "$(printf '%s' "$LEGAL_NOTICES_JSON" | base64 -w0)"
+            fi
+            printf 'ACCOUNT_SELF_DELETION_ENABLED=%q\n' "$ACCOUNT_SELF_DELETION_ENABLED"
             printf 'DEPLOYED_COMMIT=%q\n' "$GITHUB_SHA"
           } > production.env
       - name: Upload and activate release

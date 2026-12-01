@@ -1,3 +1,6 @@
+export const ANALYTICS_CONSENT_HEADER: "x-lw-analytics-consent";
+export function analyticsAllowed(): boolean;
+export function setAnalyticsPreference(allowed: boolean): boolean;
 export function privacySignalEnabled(
   navigatorLike: Navigator & { globalPrivacyControl?: boolean },
 ): boolean;

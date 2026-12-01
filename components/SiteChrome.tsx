@@ -6,7 +6,9 @@ import { festivalGuides, guideTopics } from "@/lib/festival-guides";
 import { useLanguage, type Language } from "./LanguageProvider";
 import { useTheme } from "./ThemeProvider";
 import { projectRepository } from "@/lib/site-information";
+import { AnalyticsPreference } from "./AnalyticsPreference";
 import { AccountMenu } from "./AccountMenu";
+import { legalLabels } from "@/lib/privacy-copy";
 
 export function SiteHeader() {
   const { language, t } = useLanguage();
@@ -38,7 +40,7 @@ export function SiteHeader() {
   );
 }
 
-export function SiteFooter() {
+export function SiteFooter({ showLegalLinks }: { showLegalLinks: boolean }) {
   const { language, setLanguage, t } = useLanguage();
   const { theme, toggleTheme } = useTheme();
   const themeLabel = { en: "Dark mode", de: "Dunkelmodus", ru: "Тёмная тема" }[language];
@@ -48,10 +50,14 @@ export function SiteFooter() {
   return (
     <footer className="siteFooter">
       <span>Loud Weekend · {t("region")}</span>
-      <span>
-        {t("footerNote")} · {t("privacy")}
-      </span>
+      <span>{t("footerNote")}</span>
       <div className="siteFooterLinks">
+        {showLegalLinks && (
+          <>
+            <Link href={`/${language}/impressum/`}>{legalLabels[language].impressum}</Link>
+            <Link href={`/${language}/privacy/`}>{legalLabels[language].privacy}</Link>
+          </>
+        )}
         <Link href="/submit/">{t("submitFestival")}</Link>
         <Link href={`/${language}/about/`}>{t("aboutData")}</Link>
         <Link href={`/${language}/faq/`}>{t("siteFaq")}</Link>
@@ -80,6 +86,7 @@ export function SiteFooter() {
           <span aria-hidden="true">{theme === "dark" ? "☾" : "☀"}</span> {themeLabel}
         </button>
       </div>
+      <AnalyticsPreference />
       <nav className="footerGuides" aria-label={guidesLabel}>
         {guideTopics.map((topic) => (
           <Link key={topic} href={`/${language}/guides/${topic}/`}>

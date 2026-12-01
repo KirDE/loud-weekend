@@ -1,28 +1,69 @@
 # Privacy review: application data inventory
 
-This is an engineering inventory for the review in [#430](https://github.com/KirDE/loud-weekend/issues/430), not a public privacy notice. It describes the account-export branch. Compare it with the release commit and deployed configuration before publishing any disclosures. No production configuration or records were inspected for this inventory.
+This is an engineering inventory for the review in [#430](https://github.com/KirDE/loud-weekend/issues/430), not a public privacy notice. Compare these code facts with the exact release and deployed configuration before publishing any disclosures. No production configuration or records were inspected for this inventory.
 
 ## Application data flows
 
 | Area | Data and behavior in code | Evidence |
 | --- | --- | --- |
 | Accounts and sign-in | Accounts store email, a password hash for password authentication, and verification state. The session cookie carries an opaque token; the database stores its hash. Sessions stop authenticating after 30 days, and logout deletes the current session. Passkey credentials store public credential material and usage metadata; the five-minute ceremony cookie carries encrypted challenge state. Verification tokens are hashed, expire after 30 minutes and are single-use. | [Authentication](../lib/auth.ts), [passkeys](../lib/passkeys.ts), [email verification](../lib/email-verification.ts), [schema](../prisma/schema.prisma) |
+| Google sign-in | Enabled by deployment settings. Sign-in exchanges an authorization code with Google and checks identity claims. The app persists the linked Google subject, not a Google access or refresh token. | [Google flow](../lib/google-authorization.ts), [account link](../lib/google-accounts.ts) |
 | Planning and sharing | The planner supports browser-local state, explicit account synchronization, and separately created read-only share links. Copies on other devices, downloaded files and recipient copies are not erased by clearing one browser. With explicit consent, a public plan link grants access to validated festival attendance only, including later attendance edits. It expires within 30 days and can be replaced or revoked without removing the plan. Legacy tokens do not carry the new consent and no longer resolve. | [Account collections](account-collections.md), [share readback](../app/api/share/%5Bslug%5D/route.ts), [schema](../prisma/schema.prisma) |
+| Groups and calendar | Account owners can create group trips and invite other accounts via expiring tokens. Votes and comments are linked to their authors. A calendar subscription has a separate bearer URL; only its digest is stored. Third-party calendars may keep copies. | [Group trips](../lib/group-trips.ts), [schema](../prisma/schema.prisma) |
 | Spotify | Connecting starts an OAuth flow with a ten-minute state cookie. The connection stores provider identity and encrypted credentials; the relevant playlist actions can send track selections to Spotify. | [Connect](../app/api/spotify/connect/route.ts), [callback](../app/api/spotify/callback/route.ts), [selection playlist](../app/api/spotify/selection-playlist/route.ts) |
 | Notifications and verification email | Preferences select event scope, channel and frequency. Explicit artist watches store canonical artist IDs, channel, frequency, enabled state and effective activation timestamp separately from festival preferences; the private account export includes these watches. Subscriptions can include delivery endpoints and metadata. Delivery records track scheduling, outcomes and diagnostic information. With providers configured, verification email and notifications transmit recipient and message data needed by the selected delivery channel. | [Notification routes](../app/api/notifications), [notification delivery](../lib/notifications.ts), [verification email](../lib/email-verification.ts) |
 | Festival submissions and editorial review | The public form stores submitted festival details and optional free text, a reference, deduplication fingerprint and salted digest of a proxy-supplied client address for rate limiting. Editorial work can record actor identity, decisions and evidence. A salted digest is not evidence of anonymous collection. | [Submission route](../app/api/submissions/route.ts), [schema](../prisma/schema.prisma) |
 | Browser storage and public caching | Language preference uses local storage with a cookie fallback. The service worker caches eligible public resources and rejects private responses for the public catalog. The account-data export is explicitly not cacheable. | [Language preference](../components/LanguageProvider.tsx), [service worker](../public/sw.js), [export](../app/api/auth/export/route.ts) |
 | Analytics | Where configured, the client sends pathname and locale, strips query and fragment, and honors browser DNT/GPC signals. This does not establish how proxies, access logs or a configured endpoint handle network metadata. The aggregate pruning script defaults to 90 days when run; this is not proof of a deployed schedule or policy. | [Client](../lib/privacy-analytics.mjs), [page-view route](../app/api/analytics/page-view/route.ts), [pruning script](../scripts/prune-analytics.mjs) |
 
-The authenticated export provides a session-scoped JSON download of allowlisted product data. It omits authentication secrets, bearer share URLs, provider credentials, push endpoints and internal diagnostics. It does not clear the browser or revoke sessions. Token expiration, disabling a setting, logout and account deletion have different effects; none should be described as equivalent.
+The authenticated export provides a session-scoped JSON download of allowlisted product data. It omits authentication secrets, bearer share URLs, provider credentials, push endpoints and internal diagnostics. It also omits group-trip records and plans stored only in the browser. It does not clear the browser or revoke sessions. Token expiration, disabling a setting, logout and account deletion have different effects; none should be described as equivalent.
 
 ## Inputs for operator review
 
-- Confirm the operator/controller identity, published contact details and the channel that handles access, correction and deletion requests.
-- Confirm the enabled deployment features, hosting and provider recipients, access and error logs, processing locations and backup behavior. Confirm who controls each external endpoint and which data it receives.
-- Approve purposes, legal bases, disclosures and any consent or opt-out behavior against the technologies actually enabled. Review cookie, browser storage and third-party link behavior in the deployed version.
-- Specify retention and deletion semantics per data class, including expired tokens, queued and sent deliveries, provider connection revocation, public shares, backups and editorial actor records. Several editorial relations restrict deletion of referenced users; decide which records must remain attributable and how they should be handled before implementing deletion.
+- The operator and public contact in the [EN/DE/RU draft](legal-notices-draft.json) come from
+  [Kir-IT’s Impressum](https://kir-it.de/impressum) and [privacy notice](https://kir-it.de/datenschutz).
+  The source's statements about cookie-free static hosting, the absence of analytics and log rotation
+  are specific to kir-it.de and have not been carried over to Loud Weekend.
+- Production verification (1 December 2026): the domain’s Plesk logrotate file specifies weekly rotation
+  with ten rotated files. The app container has a 90-day analytics prune window and its host retention
+  timer is active. Spotify is configured. Google sign-in, product event counters, and the app’s
+  email, Telegram and web push delivery configuration are not enabled in the running web container.
+  This observation did not include recipient records or environment secret values.
+- The release changes analytics to explicit opt-in via a persistent footer choice; DNT/GPC override
+  that choice. Unconsented or legacy client requests are ignored by the API. Neither analytics
+  transport sends a browser cookie or referrer. Access logs and aggregate counters have independent retention.
+- Recheck recipient and transfer details before enabling a new provider and update all three notices
+  before changing retention or adding an analytics purpose. No fixed backup lifetime or general
+  account/record retention schedule was verified from the web configuration.
+- Specify retention and deletion semantics per data class, including expired tokens, queued and sent deliveries, provider connection revocation, public shares, backups and editorial actor records. Several editorial relations restrict deletion of referenced users; define how operator-managed requests involving such records are handled.
 - Validate deletion with disposable fixtures: revoke every active session, prevent further queued deliveries, handle linked credentials and public share access, and confirm the agreed handling of retained records. Then verify localized links and disclosures against the same release.
+
+## Release checklist
+
+- Obtain the operator-approved content in English, German and Russian. Set `LEGAL_NOTICES_JSON`
+  to one compact JSON object with `en`, `de` and `ru` keys. Each locale has
+  `impressum` (non-empty array of plain-text paragraphs) and `privacy` (non-empty array
+  of objects, each with a `heading` and a non-empty `paragraphs` array). Exact operator
+  identity, service address and contact information must come from the operator, not from GitHub.
+  Missing or malformed content does not publish any of the pages or links.
+- For production set the GitHub Actions `production` environment variable `LEGAL_NOTICES_JSON`
+  to the approved JSON. The deployment workflow base64-encodes the UTF-8 bytes for the systemd env file,
+  and the container launcher passes that value to the app. Do not copy the draft into this variable:
+  confirm recipients and transfers, log/backup retention and the legal bases for each activity, including
+  the decision on consent for statistics and browser storage. Leave both settings unset until approved.
+- Verify footer links, localized headings, canonical and alternate URLs, contact details, and privacy rights
+  instructions on the target release using its actual runtime configuration. Do not equate DNT/GPC support
+  with consent or the absence of all tracking. Adjust deployment or consent handling if required by review.
+- Use `ACCOUNT_SELF_DELETION_ENABLED=true` only after approving the live-database erasure policy, external
+  cleanup, backup retention and a manual request channel. The API requires a same-origin request, explicit
+  confirmation and a session created in the last ten minutes. Privileged and editorially referenced accounts
+  must go through the operator; a restricted delete leaves the whole account unchanged.
+- Successful deletion atomically removes the account and cascades to sessions, provider links and stored
+  credentials, synced documents, bearer shares, running orders, group-owned trips, votes/comments, calendar
+  subscription and account notification subscriptions and delivery records. A dispatcher rechecks queued claims
+  before sending; a provider transfer already in progress cannot be recalled. Deletion is local to the live DB:
+  it does not erase backups, logs, already sent messages, browser state, saved files, third-party copies or
+  externally granted Spotify authorization. Verify the approved process for those cases separately.
 
 ## Public plan link rollout
 

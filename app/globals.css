@@ -981,8 +981,12 @@ main {
   font-size: 13px;
 }
 
+.footerAnalytics,
 .footerGuides {
   grid-column: 1 / -1;
+}
+
+.footerGuides {
   display: flex;
   flex-wrap: wrap;
   gap: 12px 24px;

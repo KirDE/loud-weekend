@@ -39,7 +39,7 @@ for (const [language, label] of [
       );
       const geometry = await page.locator("footer").evaluate((footer) => {
         const boxes = [...footer.children]
-          .filter((el) => !el.matches(".footerGuides"))
+          .filter((el) => !el.matches(".footerAnalytics, .footerGuides"))
           .map((el) => el.getBoundingClientRect());
         return {
           pickerLeft: footer.querySelector(".languagePicker").getBoundingClientRect().left,
