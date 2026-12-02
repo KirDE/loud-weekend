@@ -611,7 +611,7 @@ test("sealed replay rejects changed manifest, recipe and document metadata or by
 });
 
 test("a sealed malformed parser input remains distinguishable from a missing stored input", () => {
-  const bad = { ...about, body: "{" };
+  const bad = { ...about, body: '{"parserInputOnly":' };
   const { manifest, sha256 } = sealRecipeCaptures(
     binding,
     linkedRecipe,
@@ -629,7 +629,24 @@ test("a sealed malformed parser input remains distinguishable from a missing sto
   assert.equal(result.status, "replayed");
   assert.equal(result.preview.requiredCollectionComplete, false);
   assert.equal(result.preview.steps[1].reason, "documentFormat");
-  assert.equal(manifest.documents[1].sha256, createHash("sha256").update(bad.body).digest("hex"));
+  const expectedEvidence = {
+    stepId: "about",
+    url: bad.url,
+    observedAt: bad.observedAt,
+    documentSha256: createHash("sha256").update(bad.body).digest("hex"),
+  };
+  assert.deepEqual(result.preview.steps[1].formatFailure, {
+    format: "json",
+    evidence: expectedEvidence,
+  });
+  assert.equal(manifest.documents[1].sha256, expectedEvidence.documentSha256);
+  assert.deepEqual(
+    result.preview.documents.map(({ stepId }) => stepId),
+    ["home"],
+  );
+  assert.deepEqual(result.preview.observations, {});
+  assert.doesNotMatch(JSON.stringify(result.preview), /parserInputOnly/);
+  assert.throws(() => replayRecipe(binding, linkedRecipe, [bad, home]), /Invalid captured JSON/);
 });
 
 test("restore canonicalizes stored object keys but does not invent an unacquired document", () => {

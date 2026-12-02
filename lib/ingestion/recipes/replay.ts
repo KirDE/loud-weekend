@@ -36,7 +36,8 @@ type Observation<T> = {
   sectionProof?: SectionProof;
 };
 
-type FailReason = "linkEvidence" | "captureUnavailable" | "documentFormat";
+type FailReason = "linkEvidence" | "captureUnavailable";
+type FormatFailure = { format: Capture["format"]; evidence: Evidence };
 type EditionLocator =
   | { scope: "document"; reader: Reader }
   | { scope: "htmlSection"; sectionSelector: string; reader: HtmlReader };
@@ -63,6 +64,7 @@ type StepOutcome = StepContext &
   (
     | { outcome: "collected"; evidence: Evidence }
     | { outcome: "failed"; reason: FailReason }
+    | { outcome: "failed"; reason: "documentFormat"; formatFailure: FormatFailure }
     | { outcome: "failed"; reason: "editionEvidence"; editionFailure: EditionFailure }
     | { outcome: "failed"; reason: "fieldEvidence"; fieldFailure: FieldFailure }
     | { outcome: "notAttempted"; reason: "dependencyUnavailable" }
@@ -92,6 +94,15 @@ class StepError extends Error {
   }
 }
 
+class DocumentFormatError extends Error {
+  constructor(
+    message: string,
+    readonly formatFailure: FormatFailure,
+  ) {
+    super(message);
+  }
+}
+
 class EditionEvidenceError extends Error {
   constructor(
     message: string,
@@ -118,8 +129,7 @@ function jsonDocument(input: string): unknown {
   }
 }
 
-function openDocument(capture: Capture): Document {
-  const hash = sha256Text(capture.body);
+function openDocument(capture: Capture, hash: string): Document {
   return capture.format === "html"
     ? { capture, hash, html: load(capture.body) }
     : { capture, hash, json: jsonDocument(capture.body) };
@@ -260,13 +270,19 @@ function collectStep(
   if (!capture || capture.format !== step.format)
     throw new StepError("captureUnavailable", "Missing authorized captured document");
 
-  const doc = evidencePhase("documentFormat", () => openDocument(capture));
   const evidence = {
     url,
     observedAt: capture.observedAt,
-    documentSha256: doc.hash,
+    documentSha256: sha256Text(capture.body),
     stepId: step.id,
   };
+  let doc: Document;
+  try {
+    doc = openDocument(capture, evidence.documentSha256);
+  } catch (error) {
+    if (!(error instanceof EvidenceError)) throw error;
+    throw new DocumentFormatError(error.message, { format: capture.format, evidence });
+  }
   const locator: EditionLocator =
     step.section && step.edition.kind === "html"
       ? { scope: "htmlSection", sectionSelector: step.section, reader: step.edition }
@@ -371,7 +387,14 @@ function executeReplay(
       steps.push({ ...context, outcome: "collected", evidence: collected.evidence });
     } catch (error) {
       if (strict) throw error;
-      if (error instanceof EditionEvidenceError) {
+      if (error instanceof DocumentFormatError) {
+        steps.push({
+          ...context,
+          outcome: "failed",
+          reason: "documentFormat",
+          formatFailure: error.formatFailure,
+        });
+      } else if (error instanceof EditionEvidenceError) {
         steps.push({
           ...context,
           outcome: "failed",

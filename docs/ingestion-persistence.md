@@ -105,7 +105,10 @@ Offline diagnostics report a collected, failed or not-attempted outcome for
 each graph step. Linked steps are required unless the pinned recipe marks
 them optional; the entry step is always required. A failed step contributes
 no fields and its descendants are not attempted; independent successful
-steps retain their own evidence. Required collection completeness does not
+steps retain their own evidence. A malformed parser input reports its declared
+format, capture digest and acquisition time, without returning the body or
+counting the document as collected. A missing capture has no such proof.
+Required collection completeness does not
 prove roster completeness, section-local edition evidence or publication
 eligibility. Diagnostics are not accepted as activation receipts: revision
 comparison and activation still require every step to succeed.
