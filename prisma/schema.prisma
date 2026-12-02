@@ -651,6 +651,8 @@ model FestivalSource {
   leaseExpiresAt     DateTime?
   leaseRecipeRevision Int?
   leaseRecipeGeneration Int?
+  leaseRecipeAttemptId String? @unique
+leasePin RecipeAttemptPin? @relation(fields:[leaseRecipeAttemptId],references:[id],onDelete:Restrict,onUpdate:Restrict)
   httpEtag           String?
   httpLastModified   String?
   configurationBackfilledAt DateTime?
@@ -681,8 +683,22 @@ model ImporterRecipeDraft {
 
   activation ImporterRecipeActivation?
   captureRuns ImporterRecipeCaptureRun[]
+  attemptPins RecipeAttemptPin[]
 
   @@id([sourceId, revision])
+}
+
+// Claim-time lineage; no observations, contacts, lease owner or publication authorization.
+model RecipeAttemptPin {
+  id         String   @id
+  sourceId   String
+  revision   Int
+  generation Int
+  claimedAt  DateTime
+  draft ImporterRecipeDraft @relation(fields: [sourceId,revision], references: [sourceId,revision], onDelete:Restrict)
+  liveLease  FestivalSource?
+
+  @@index([sourceId, claimedAt])
 }
 
 // A null revision retains the compare-and-set generation after deactivation.

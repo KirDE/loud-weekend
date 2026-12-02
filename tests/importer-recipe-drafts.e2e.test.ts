@@ -350,6 +350,43 @@ test("recipe activation and rollback are audited without catalogue writes", asyn
   assert.deepEqual({ ...after, audit: before.audit }, before);
 });
 
+test("draft registration keeps one submitted source, edition and administrator", async () => {
+  const { scope, makeBinding, makeRecipe } = await createFixture("draft-snapshot");
+  const other = await createFixture("draft-snapshot-other");
+  const input = { ...scope };
+  let lookupCompleted = false;
+  const instrumented = db.$extends({
+    query: {
+      festivalSource: {
+        async findUnique({ args, query }) {
+          const result = await query(args);
+          Object.assign(input, { ...other.scope, actorId: other.user.id });
+          lookupCompleted = true;
+          return result;
+        },
+      },
+    },
+  });
+  const result = await registerRecipeDraft(
+    instrumented as unknown as typeof db,
+    input,
+    makeBinding(1),
+    makeRecipe(1, ".old"),
+  );
+  assert(lookupCompleted);
+  assert.deepEqual(result, { sourceId: scope.sourceId, revision: 1 });
+  const saved = await db.importerRecipeDraft.findUniqueOrThrow({
+    where: { sourceId_revision: result },
+  });
+  assert.equal(saved.editionId, scope.editionId);
+  assert.equal(await db.importerRecipeDraft.count({ where: { sourceId: other.source.id } }), 0);
+  const audit = await db.adminAuditEntry.findFirstOrThrow({
+    where: { action: "importer.recipe.draft.registered", resourceKey: scope.sourceId },
+  });
+  assert.equal(audit.actorId, scope.actorId);
+  assert.deepEqual(audit.afterValue, { revision: 1, editionId: scope.editionId });
+});
+
 test("route revisions remain replayable but only the currently registered route may be selected", async () => {
   const {
     origin,
@@ -507,6 +544,28 @@ test("recipe completion fences stale generations and replacement leases after ro
   assert.equal(await claim(owner), null, "an inactive recipe does not claim a source");
   await select(0, 1);
   assert.equal(await claim(owner, "another-edition"), null);
+  const beforeClaim = await db.festivalSource.findUniqueOrThrow({ where });
+  const deniedInsert = db.$extends({
+    query: {
+      recipeAttemptPin: {
+        create() {
+          throw new Error("Synthetic attempt-pin insert failure");
+        },
+      },
+    },
+  });
+  await assert.rejects(
+    claimRecipeSourceLease(deniedInsert as unknown as typeof db, {
+      owner,
+      ttlMs: 60_000,
+      editionId: scope.editionId,
+      sourceId: source.id,
+    }),
+    /Synthetic attempt-pin insert failure/,
+  );
+  assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), beforeClaim);
+  assert.equal(await db.recipeAttemptPin.count({ where: { sourceId: source.id } }), 0);
+
   let checkedClaim = false;
   const instrumented = db.$extends({
     query: {
@@ -537,10 +596,22 @@ test("recipe completion fences stale generations and replacement leases after ro
   const { lease: leased, pin: oldPin } = started;
   assert.equal(await claim(randomUUID()), null, "the native source lease excludes another owner");
   const existing = await db.festivalSource.findUniqueOrThrow({ where });
+  assert.equal(existing.leaseRecipeAttemptId, oldPin.attemptId);
+  assert.deepEqual(
+    await db.recipeAttemptPin.findUniqueOrThrow({ where: { id: oldPin.attemptId } }),
+    {
+      id: oldPin.attemptId,
+      sourceId: source.id,
+      revision: 1,
+      generation: 1,
+      claimedAt: leased.updatedAt,
+    },
+  );
   await select(1, 2);
   await select(2, 1);
   const currentPin = await pinActiveRecipe(db, source.id);
   assert(currentPin);
+  const refreshedOldPin = { ...currentPin, attemptId: oldPin.attemptId };
   assert.equal(currentPin.revision, oldPin.revision);
   assert.equal(currentPin.generation, oldPin.generation + 2);
   assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), existing);
@@ -548,7 +619,7 @@ test("recipe completion fences stale generations and replacement leases after ro
   const attempt = { ...leased, now: new Date() };
   assert.equal(await completeSourceLease(db, { ...attempt, outcome: "success" }), false);
   assert.equal(
-    await completeRecipeSourceLease(db, { ...attempt, outcome: "success" }, currentPin),
+    await completeRecipeSourceLease(db, { ...attempt, outcome: "success" }, refreshedOldPin),
     false,
     "a worker cannot refresh its generation without acquiring a new lease",
   );
@@ -573,28 +644,31 @@ test("recipe completion fences stale generations and replacement leases after ro
     await completeRecipeSourceLease(
       db,
       { ...legacy, owner: legacyOwner, now: new Date(), outcome: "success" },
-      currentPin,
+      refreshedOldPin,
     ),
     false,
   );
   assert.equal(await releaseOwnedSourceLease(db, { id: source.id, owner: legacyOwner }), true);
   const resumed = await claim(replacementOwner);
   assert(resumed);
-  assert.deepEqual(resumed.pin, currentPin);
+  const { attemptId: newAttemptId, ...newSelection } = resumed.pin;
+  assert.notEqual(newAttemptId, oldPin.attemptId);
+  assert.deepEqual(newSelection, currentPin);
   const reclaimed = await db.festivalSource.findUniqueOrThrow({ where });
   assert.equal(
-    await completeRecipeSourceLease(db, { ...attempt, outcome: "success" }, currentPin),
+    await completeRecipeSourceLease(db, { ...attempt, outcome: "success" }, refreshedOldPin),
     false,
   );
   assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), reclaimed);
   const finish = { ...resumed.lease, now: new Date(), outcome: "success" as const };
   assert.equal(
-    await completeRecipeSourceLease(db, finish, { ...currentPin, sourceId: "foreign" }),
+    await completeRecipeSourceLease(db, finish, { ...resumed.pin, sourceId: "foreign" }),
     false,
   );
-  assert.equal(await completeRecipeSourceLease(db, finish, { ...currentPin, revision: 2 }), false);
+  assert.equal(await completeRecipeSourceLease(db, finish, { ...resumed.pin, revision: 2 }), false);
+  assert.equal(await completeRecipeSourceLease(db, finish, refreshedOldPin), false);
   await db.$transaction(async (tx) => {
-    assert.equal(await completeRecipeSourceLease(tx, finish, currentPin), true);
+    assert.equal(await completeRecipeSourceLease(tx, finish, resumed.pin), true);
     // Keep the selection locked until dependent effects have committed.
     await assert.rejects(
       db.$queryRaw`
@@ -608,6 +682,8 @@ test("recipe completion fences stale generations and replacement leases after ro
   assert.equal(finished.leaseOwner, null);
   assert.equal(finished.leaseRecipeRevision, null);
   assert.equal(finished.leaseRecipeGeneration, null);
+  assert.equal(finished.leaseRecipeAttemptId, null);
+  assert.equal(await completeRecipeSourceLease(db, finish, resumed.pin), false);
   assert.equal(
     await claim(randomUUID()),
     null,
@@ -616,6 +692,27 @@ test("recipe completion fences stale generations and replacement leases after ro
   assert.equal(finished.lastError, null);
   assert.equal(finished.consecutiveFailures, 0);
   assert.equal(finished.nextRunAt?.getTime(), finish.now.getTime() + 86_400_000);
+
+  await db.festivalSource.update({ where, data: { url: origin + "/replacement" } });
+  const history = await db.recipeAttemptPin.findMany({
+    where: { sourceId: source.id },
+    orderBy: { generation: "asc" },
+    include: { draft: { select: { editionId: true, binding: true } } },
+  });
+  assert.deepEqual(
+    history.map(({ id, generation }) => [id, generation]),
+    [
+      [oldPin.attemptId, 1],
+      [newAttemptId, 3],
+    ],
+  );
+  assert.equal(history[0]?.draft.editionId, scope.editionId);
+  assert.deepEqual(history[0]?.draft.binding, makeBinding(1));
+  assert.deepEqual(history[1]?.draft.binding, makeBinding(1));
+  await assert.rejects(
+    db.recipeAttemptPin.delete({ where: { id: oldPin.attemptId } }),
+    /immutable/,
+  );
 });
 
 test("activation still needs full replay evidence for a recipe with optional diagnostics", async () => {

@@ -616,6 +616,7 @@ export async function publishIngestionResult(
         WHERE id = ${input.sourceLease.id} AND "festivalSlug" = ${input.result.festivalSlug}
           AND url = ${input.result.sourceUrl} AND "leaseOwner" = ${input.sourceLease.owner}
           AND enabled = true AND "configurationBackfilledAt" IS NOT NULL
+          AND "leaseRecipeRevision" IS NULL
           -- Bind ISO UTC text explicitly; pg adapter Dates are timezone-naive.
           AND "updatedAt" = (${input.sourceLease.updatedAt.toISOString()}::timestamptz AT TIME ZONE 'UTC')
           AND "leaseExpiresAt" > (clock_timestamp() AT TIME ZONE 'UTC')

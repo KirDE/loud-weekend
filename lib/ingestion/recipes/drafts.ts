@@ -43,7 +43,7 @@ export async function requireRecipeAdministrator(
 
 export async function registerRecipeDraft(
   db: PrismaClient,
-  scope: { sourceId: string; editionId: string; actorId: string },
+  { sourceId, editionId, actorId }: { sourceId: string; editionId: string; actorId: string },
   bindingInput: unknown,
   recipeInput: unknown,
 ) {
@@ -51,13 +51,13 @@ export async function registerRecipeDraft(
   if (binding.revision !== recipe.revision) throw new Error("Draft revisions must match");
   return db.$transaction(
     async (tx) => {
-      await requireRecipeAdministrator(tx, scope.actorId);
-      const source = await registeredSource(tx, scope.sourceId);
-      assertSource(source, binding, scope.editionId);
+      await requireRecipeAdministrator(tx, actorId);
+      const source = await registeredSource(tx, sourceId);
+      assertSource(source, binding, editionId);
       const draft = await tx.importerRecipeDraft.create({
         data: {
-          sourceId: scope.sourceId,
-          editionId: scope.editionId,
+          sourceId,
+          editionId,
           revision: recipe.revision,
           binding,
           recipe,
@@ -66,11 +66,11 @@ export async function registerRecipeDraft(
       });
       await tx.adminAuditEntry.create({
         data: {
-          actorId: scope.actorId,
+          actorId,
           actorLabel: "importer-recipe-operator",
           action: "importer.recipe.draft.registered",
           resourceKey: draft.sourceId,
-          afterValue: { revision: draft.revision, editionId: scope.editionId },
+          afterValue: { revision: draft.revision, editionId },
         },
       });
       return draft;

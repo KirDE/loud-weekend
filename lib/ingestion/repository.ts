@@ -132,6 +132,7 @@ export async function persistAttempt(db: PrismaClient, input: AttemptInput) {
         SELECT id FROM "FestivalSource"
         WHERE id = ${lease.id} AND "leaseOwner" = ${lease.owner}
           AND enabled = true AND "configurationBackfilledAt" IS NOT NULL
+          AND "leaseRecipeRevision" IS NULL
           AND "festivalSlug" = ${input.festivalSlug} AND url = ${input.requestedUrl}
           AND "editionId" = ${organizer?.editionId ?? null}
           AND "editionYear" = ${organizer?.editionYear ?? null}

@@ -178,15 +178,24 @@ the same intent. It does not retry
 activation or establish ongoing permission for a historical selection. Older
 audit entries without an intent digest cannot produce an exact receipt.
 
-Recipe-mode workers must acknowledge success and failure with the source,
-revision and selection generation from their original pin. The completion
-statement locks the matching selection and checks the existing lease owner,
-configuration revision and expiry before updating cadence or failure state.
-Rollback to the same revision does not revive an old attempt: the generation
-has advanced. Keep this check in the same transaction as dependent effects.
-Legacy completion still follows the existing lease-only contract.
+An opt-in recipe claim commits an immutable, uniquely identified attempt pin
+in the same transaction as the native lease. The pin identifies the exact
+source and revision pair, the selection generation and the claim time. The
+draft preserves the edition and authorized binding even after source edits or
+rollback. A denied claim creates no receipt, and a failed receipt insert rolls
+back the lease. Expiry, reclaim, release and completion can clear or replace
+the live pointer but do not rewrite history. A receipt records a claim, not a
+successful fetch or an authorized observation.
+
+Recipe-mode workers acknowledge success or failure with the source, revision,
+selection generation and attempt ID from the original claim. Completion locks
+the matching selection and checks the live attempt ID, owner, source revision
+and expiry. Rollback to the same revision does not revive an old attempt.
+Legacy leased persistence, publication and acknowledgement reject recipe
+leases; ordinary legacy leases keep their existing behavior.
 
 This stage does not wire recipe selection into the scheduler, run live transport
-or persist attempt provenance. Existing adapters and protected publication are
-unchanged. The reference fixtures cover a lineup page and a multi-step organizer
-source. Migration and legacy cleanup are not enabled by these drafts.
+or associate recipe claims with persisted candidates or review decisions.
+Protected publication policy and the legacy scheduler remain unchanged. The
+reference fixtures cover a lineup page and a multi-step organizer source.
+Migration and legacy cleanup are not enabled by these drafts.

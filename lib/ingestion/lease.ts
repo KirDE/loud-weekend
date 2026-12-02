@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 type SourceScope = { editionId: string; sourceId: string };
@@ -18,6 +19,7 @@ type Completion = {
 };
 
 type RecipeSelectionPin = { sourceId: string; revision: number; generation: number };
+type RecipeAttemptPin = RecipeSelectionPin & { attemptId: string };
 type LeaseWriteClient = Pick<PrismaClient, "$queryRaw">;
 
 function validateOwner(owner: string) {
@@ -73,8 +75,23 @@ export async function claimRecipeSourceLease(
     async (tx) => {
       const pin = await readActiveRecipe(tx, sourceId, "lease-claim");
       if (!pin || pin.editionId !== editionId) return null;
-      const [lease] = await claimSources(tx, { owner, ttlMs, now: new Date(), limit: 1 }, pin);
-      return lease ? { lease: { ...lease, owner }, pin } : null;
+      const attemptPin = { ...pin, attemptId: randomUUID() };
+      const [lease] = await claimSources(
+        tx,
+        { owner, ttlMs, now: new Date(), limit: 1 },
+        attemptPin,
+      );
+      if (!lease) return null;
+      await tx.recipeAttemptPin.create({
+        data: {
+          id: attemptPin.attemptId,
+          sourceId,
+          revision: pin.revision,
+          generation: pin.generation,
+          claimedAt: lease.updatedAt,
+        },
+      });
+      return { lease: { ...lease, owner }, pin: attemptPin };
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
   );
@@ -83,7 +100,7 @@ export async function claimRecipeSourceLease(
 async function claimSources(
   db: LeaseWriteClient & Pick<PrismaClient, "$executeRaw">,
   { owner, now, limit, ttlMs, manualSource }: ClaimOptions,
-  pin?: RecipeSelectionPin & { editionId: string },
+  pin?: RecipeAttemptPin & { editionId: string },
 ): Promise<Array<{ id: string; updatedAt: Date }>> {
   validateOwner(owner);
   validateNow(now);
@@ -125,7 +142,8 @@ async function claimSources(
         "leaseExpiresAt" = (${expires.toISOString()}::timestamptz AT TIME ZONE 'UTC'),
         "updatedAt" = (${now.toISOString()}::timestamptz AT TIME ZONE 'UTC'),
         "leaseRecipeRevision" = ${pin?.revision ?? null},
-        "leaseRecipeGeneration" = ${pin?.generation ?? null}
+        "leaseRecipeGeneration" = ${pin?.generation ?? null},
+        "leaseRecipeAttemptId" = ${pin?.attemptId ?? null}
     FROM due WHERE source.id = due.id
     RETURNING source.id, source."updatedAt"
   `;
@@ -233,10 +251,11 @@ export async function completeSourceLease(
 export async function completeRecipeSourceLease(
   db: LeaseWriteClient,
   completion: Completion,
-  pin: RecipeSelectionPin,
+  pin: RecipeAttemptPin,
 ): Promise<boolean> {
   if (
     pin.sourceId !== completion.id ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(pin.attemptId) ||
     !Number.isSafeInteger(pin.revision) ||
     !Number.isSafeInteger(pin.generation) ||
     pin.revision < 1 ||
@@ -252,6 +271,7 @@ export async function completeRecipeSourceLease(
     db,
     completion,
     Prisma.sql`
+    AND "leaseRecipeAttemptId" = ${pin.attemptId}
     AND "leaseRecipeRevision" = ${pin.revision} AND "leaseRecipeGeneration" = ${pin.generation}
     AND EXISTS (
       SELECT 1 FROM "ImporterRecipeActivation"
@@ -283,7 +303,7 @@ async function acknowledgeSourceLease(
 
     UPDATE "FestivalSource"
     SET "leaseOwner" = NULL, "leaseExpiresAt" = NULL,
-        "leaseRecipeRevision" = NULL, "leaseRecipeGeneration" = NULL,
+        "leaseRecipeRevision" = NULL, "leaseRecipeGeneration" = NULL, "leaseRecipeAttemptId" = NULL,
         "lastAttemptAt" = (
 ${now.toISOString()}
 ::timestamptz AT TIME ZONE 'UTC'),
@@ -364,7 +384,7 @@ export async function releaseOwnedSourceLease(
   if (!lease.id) throw new Error("Invalid ingestion lease release");
   const rows = await db.$queryRaw<Array<{ id: string }>>`
     UPDATE "FestivalSource" SET "leaseOwner" = NULL, "leaseExpiresAt" = NULL,
-        "leaseRecipeRevision" = NULL, "leaseRecipeGeneration" = NULL
+        "leaseRecipeRevision" = NULL, "leaseRecipeGeneration" = NULL, "leaseRecipeAttemptId" = NULL
     WHERE id = ${lease.id} AND "leaseOwner" = ${lease.owner}
     RETURNING id
   `;

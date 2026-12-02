@@ -834,6 +834,32 @@ test("leased publication rejects an expired or reclaimed worker before catalog w
       }),
       /lease is no longer active/,
     );
+    await db.festivalSource.update({
+      where: { id: source.id },
+      data: { leaseRecipeRevision: 1, leaseRecipeGeneration: 1, updatedAt: restored.updatedAt },
+    });
+    await assert.rejects(
+      publishIngestionResult(db, {
+        attemptId: attempt.id,
+        result: value,
+        sourceCommit: suffix,
+        notificationEvents: [],
+        sourceLease: { id: source.id, owner: ownerB, updatedAt: restored.updatedAt },
+      }),
+      /lease is no longer active/,
+    );
+    assert.equal(
+      await db.catalogPublication.count({ where: { sourceId: "ingestion:" + candidate.id } }),
+      0,
+    );
+    await db.festivalSource.update({
+      where: { id: source.id },
+      data: {
+        leaseRecipeRevision: null,
+        leaseRecipeGeneration: null,
+        updatedAt: restored.updatedAt,
+      },
+    });
     const published = await publishIngestionResult(db, {
       attemptId: attempt.id,
       result: value,

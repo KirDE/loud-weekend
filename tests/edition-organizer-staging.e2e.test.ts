@@ -145,6 +145,20 @@ test("the native worker and protected review publish only the exact edition orga
       }),
       /lease is no longer active/,
     );
+    await db.festivalSource.update({
+      where: { id: binding.id },
+      data: { leaseRecipeRevision: 1, leaseRecipeGeneration: 1, updatedAt: binding.updatedAt },
+    });
+    await assert.rejects(persistAttempt(db, input), /lease is no longer active/);
+    assert.equal(await db.ingestionAttempt.count({ where: { runId: run.id } }), 0);
+    await db.festivalSource.update({
+      where: { id: binding.id },
+      data: {
+        leaseRecipeRevision: null,
+        leaseRecipeGeneration: null,
+        updatedAt: binding.updatedAt,
+      },
+    });
     const attempt = await persistAttempt(db, input);
     assert.equal(attempt.status, "REVIEW");
     const candidate = await db.ingestionCandidate.findUniqueOrThrow({
