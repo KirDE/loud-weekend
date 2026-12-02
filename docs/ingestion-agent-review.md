@@ -86,7 +86,8 @@ review queue or publication.
 The internal administrator-only recipe review preflight checks a sealed capture in a
 read-only database snapshot before any future candidate staging. It requires the
 original live recipe claim, the same active generation and exact source/edition,
-successful required steps and an unchanged version-2 catalogue baseline.
+the original source claim timestamp, successful required steps and an unchanged
+version-2 catalogue baseline.
 An apparent match reports the capture digest and pinned lineage, not permission
 to publish or proof that the roster is complete. Any future writer must recheck
 applicability atomically with its effects. Historical replay intentionally remains

@@ -55,6 +55,7 @@ export async function inspectRecipeReviewInput(
           enabled: true,
           configurationBackfilledAt: { not: null },
           deprecatedAt: null,
+          updatedAt: new Date(attempt.claimedAt),
           leaseRecipeAttemptId: attempt.id,
           leaseRecipeRevision: attempt.revision,
           leaseRecipeGeneration: attempt.generation,

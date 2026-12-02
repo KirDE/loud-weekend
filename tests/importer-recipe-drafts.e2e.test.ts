@@ -1028,6 +1028,19 @@ test("attempt captures belong to one live claim and remain readable after rollba
   assert.deepEqual(await review(), { status: "blocked", reason: "catalogueChanged" });
   await db.festivalEdition.update({ where: editionWhere, data: { completeness: "TBA" } });
   assert.equal((await review()).status, "apparentMatch");
+  await db.festivalSource.update({
+    where,
+    data: {
+      parserKey: "revised-fixture-parser",
+      updatedAt: new Date(before.updatedAt.getTime() + 1),
+    },
+  });
+  assert.deepEqual(await review(), { status: "blocked", reason: "attemptNotCurrent" });
+  await db.festivalSource.update({
+    where,
+    data: { parserKey: before.parserKey, updatedAt: before.updatedAt },
+  });
+  assert.equal((await review()).status, "apparentMatch");
   await db.festivalSource.update({ where, data: { url: origin + "/moved-edition" } });
   assert.deepEqual(await review(), { status: "blocked", reason: "attemptNotCurrent" });
   await db.festivalSource.update({ where, data: { url: source.url, updatedAt: before.updatedAt } });
