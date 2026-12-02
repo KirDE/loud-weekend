@@ -149,6 +149,7 @@ function validateCapture(capture: Capture, allowed: ReadonlySet<string>) {
     !["html", "json"].includes(capture.format) ||
     typeof capture.body !== "string" ||
     Buffer.byteLength(capture.body) > MAX_DOCUMENT_BYTES ||
+    !capture.body.isWellFormed() ||
     !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(capture.observedAt) ||
     !Number.isFinite(Date.parse(capture.observedAt)) ||
     new Date(capture.observedAt).toISOString() !== capture.observedAt

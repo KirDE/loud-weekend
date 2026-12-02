@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { diagnoseRecipeReplay, replayRecipe } from "../lib/ingestion/recipes/replay.ts";
 
@@ -326,4 +327,31 @@ test("scoped HTML readers do not expand simple selectors into recursive searches
   assert.deepEqual(replayRecipe(binding, scopedRecipe, [nested]).observations.lineup.value, [
     "Current Act",
   ]);
+});
+
+test("capture evidence survives a UTF-8 round trip without changing the observation", () => {
+  const capture = { ...lineup, body: lineup.body.replace("A &amp; B", "Écho 🎶 \uFFFD") };
+  const bytes = Buffer.from(capture.body, "utf8");
+  const original = replayRecipe(binding, lineupRecipe, [capture]);
+  const restored = replayRecipe(binding, lineupRecipe, [
+    { ...capture, body: bytes.toString("utf8") },
+  ]);
+  assert.deepEqual(restored, original);
+  assert.deepEqual(original.observations.lineup.value, ["Écho 🎶 \uFFFD"]);
+  assert.equal(
+    original.documents[0].documentSha256,
+    createHash("sha256").update(bytes).digest("hex"),
+  );
+});
+
+test("capture evidence rejects malformed Unicode instead of hashing different parser input", () => {
+  for (const replay of [replayRecipe, diagnoseRecipeReplay]) {
+    const badHtml = { ...lineup, body: lineup.body.replace("A &amp; B", "Act \uD800") };
+    const badJson = { ...about, body: about.body.replace("Example Organizer", "Organizer \uDC00") };
+    assert.throws(() => replay(binding, lineupRecipe, [badHtml]), /Invalid captured document/);
+    assert.throws(
+      () => replay(binding, linkedRecipe, [home, badJson]),
+      /Invalid captured document/,
+    );
+  }
 });

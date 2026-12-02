@@ -86,6 +86,10 @@ recipe edits alone. Historical preview uses the immutable draft's original
 route even after the source URL changes. Captures are not stored by the draft
 repository.
 
+Replay accepts well-formed Unicode capture text only. Its SHA-256 covers the
+UTF-8 encoding of exactly the text fed to the parser; invalid UTF-16 surrogate
+code units are rejected, not silently replaced during hashing.
+
 For mixed-edition HTML, set the step's `section` selector to the specific
 edition container. It must select exactly one element in the capture; year and
 field readers are then HTML-only and each selector starts at a direct child
