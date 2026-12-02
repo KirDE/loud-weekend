@@ -36,7 +36,6 @@ type Observation<T> = {
   sectionProof?: SectionProof;
 };
 
-type FailReason = "linkEvidence" | "captureUnavailable";
 type FormatFailure = { format: Capture["format"]; evidence: Evidence };
 type EditionLocator =
   | { scope: "document"; reader: Reader }
@@ -52,18 +51,27 @@ type FieldFailure = {
   evidence: Evidence;
   edition: { observedYear: number } & EditionLocator;
 };
-type DiscoveryProof = {
+type LinkLocator = {
   parentStepId: string;
   parentDocumentSha256: string;
   linkSelector: string;
-  linkForm: "absolute" | "rootRelative";
   targetUrl: string;
 };
+type DiscoveryProof = LinkLocator & { linkForm: "absolute" | "rootRelative" };
+const linkFailureMessages = {
+  missingMatch: "Missing or ambiguous document link",
+  ambiguousMatch: "Missing or ambiguous document link",
+  notAnchor: "Missing or ambiguous document link",
+  differentTarget: "Document link differs from authorized destination",
+  explicitBase: "Relative links with an explicit document base are unsupported",
+} as const;
+type LinkFailure = LinkLocator & { kind: keyof typeof linkFailureMessages };
 type StepContext = { stepId: string; required: boolean; discovery?: DiscoveryProof };
 type StepOutcome = StepContext &
   (
     | { outcome: "collected"; evidence: Evidence }
-    | { outcome: "failed"; reason: FailReason }
+    | { outcome: "failed"; reason: "captureUnavailable" }
+    | { outcome: "failed"; reason: "linkEvidence"; linkFailure: LinkFailure }
     | { outcome: "failed"; reason: "documentFormat"; formatFailure: FormatFailure }
     | { outcome: "failed"; reason: "editionEvidence"; editionFailure: EditionFailure }
     | { outcome: "failed"; reason: "fieldEvidence"; fieldFailure: FieldFailure }
@@ -76,21 +84,18 @@ type Observations = { lineup?: LineupObservation; organizerName?: Observation<st
 
 class EvidenceError extends Error {}
 
-function evidencePhase<T>(reason: FailReason, action: () => T): T {
-  try {
-    return action();
-  } catch (error) {
-    if (!(error instanceof EvidenceError)) throw error;
-    throw new StepError(reason, error.message);
-  }
-}
-
 class StepError extends Error {
-  readonly reason: FailReason | "dependencyUnavailable";
+  readonly reason: "captureUnavailable" | "dependencyUnavailable";
 
   constructor(reason: StepError["reason"], message: string) {
     super(message);
     this.reason = reason;
+  }
+}
+
+class LinkEvidenceError extends Error {
+  constructor(readonly linkFailure: LinkFailure) {
+    super(linkFailureMessages[linkFailure.kind]);
   }
 }
 
@@ -193,23 +198,20 @@ function textValues(doc: Document, reader: Reader, limit: number, section?: stri
   });
 }
 
-function linkForm(
-  parent: Document,
-  selector: string,
-  expected: string,
-): DiscoveryProof["linkForm"] {
+function linkForm(parent: Document, locator: LinkLocator): DiscoveryProof["linkForm"] {
+  const { linkSelector, targetUrl } = locator;
   const html = parent.html;
-  const matches = html?.(selector);
-  if (!html || matches?.length !== 1 || !matches.is("a[href]"))
-    throw new EvidenceError("Missing or ambiguous document link");
+  const matches = html?.(linkSelector);
+  if (!html || !matches?.length) throw new LinkEvidenceError({ ...locator, kind: "missingMatch" });
+  if (matches.length !== 1) throw new LinkEvidenceError({ ...locator, kind: "ambiguousMatch" });
+  if (!matches.is("a[href]")) throw new LinkEvidenceError({ ...locator, kind: "notAnchor" });
   const href = matches.attr("href");
-  if (href === expected) return "absolute";
-  if (href !== new URL(expected).pathname) {
-    throw new EvidenceError("Document link differs from authorized destination");
+  if (href === targetUrl) return "absolute";
+  if (href !== new URL(targetUrl).pathname) {
+    throw new LinkEvidenceError({ ...locator, kind: "differentTarget" });
   }
   // Root-relative evidence is only supported when the capture URL is the document base.
-  if (html("base[href]").length)
-    throw new EvidenceError("Relative links with an explicit document base are unsupported");
+  if (html("base[href]").length) throw new LinkEvidenceError({ ...locator, kind: "explicitBase" });
   return "rootRelative";
 }
 
@@ -221,14 +223,13 @@ function discoverStep(
   if (access.kind === "entry") return undefined;
   const parent = docs.get(access.from);
   if (!parent) throw new StepError("dependencyUnavailable", "Missing discovery document");
-  const targetUrl = binding.origin + access.targetPath;
-  return {
+  const locator = {
     parentStepId: access.from,
     parentDocumentSha256: parent.hash,
     linkSelector: access.selector,
-    linkForm: evidencePhase("linkEvidence", () => linkForm(parent, access.selector, targetUrl)),
-    targetUrl,
+    targetUrl: binding.origin + access.targetPath,
   };
+  return { ...locator, linkForm: linkForm(parent, locator) };
 }
 
 function verifyEdition(
@@ -407,6 +408,13 @@ function executeReplay(
           outcome: "failed",
           reason: "fieldEvidence",
           fieldFailure: error.fieldFailure,
+        });
+      } else if (error instanceof LinkEvidenceError) {
+        steps.push({
+          ...context,
+          outcome: "failed",
+          reason: "linkEvidence",
+          linkFailure: error.linkFailure,
         });
       } else if (!(error instanceof StepError)) {
         throw error;

@@ -269,6 +269,62 @@ test("detailed replay separates discovery proof from the linked document and its
   assert.equal(direct.steps[1].discovery.linkForm, "absolute");
 });
 
+test("rejected discovery identifies the exact parent and failure without returning source links", () => {
+  const marker = '<h1 id="year">2027</h1>';
+  const goodLink = '<a id="organizer" href="/about">About</a>';
+  const cases = [
+    ["missingMatch", marker, /Missing or ambiguous document link/],
+    ["ambiguousMatch", marker + goodLink + goodLink, /Missing or ambiguous document link/],
+    [
+      "notAnchor",
+      marker + '<span id="organizer">About</span>',
+      /Missing or ambiguous document link/,
+    ],
+    ["differentTarget", marker + '<a id="organizer" href="/withheld-slug">About</a>', /differs/],
+    ["explicitBase", '<base href="/withheld-slug/">' + marker + goodLink, /explicit document base/],
+  ];
+  for (const [kind, body, message] of cases) {
+    const parent = html("/edition", body);
+    const { manifest, sha256 } = sealRecipeCaptures(
+      binding,
+      linkedRecipe,
+      [parent, about],
+      "2026-12-02T10:00:00.000Z",
+    );
+    const result = replaySealedRecipe(
+      binding,
+      linkedRecipe,
+      sha256,
+      manifest,
+      [about, parent],
+      observedAt,
+    );
+    assert.equal(result.status, "replayed");
+    const { preview } = result;
+    assert.equal(preview.requiredCollectionComplete, false);
+    assert.deepEqual(preview.steps[1], {
+      stepId: "about",
+      required: true,
+      outcome: "failed",
+      reason: "linkEvidence",
+      linkFailure: {
+        kind,
+        parentStepId: "home",
+        parentDocumentSha256: createHash("sha256").update(body).digest("hex"),
+        linkSelector: "#organizer",
+        targetUrl: about.url,
+      },
+    });
+    assert.deepEqual(preview.observations, {});
+    assert.deepEqual(
+      preview.documents.map(({ stepId }) => stepId),
+      ["home"],
+    );
+    assert.doesNotMatch(JSON.stringify(preview), /withheld-slug/);
+    assert.throws(() => replayRecipe(binding, linkedRecipe, [parent, about]), message);
+  }
+});
+
 test("detailed replay fails closed on wrong-edition ancestors and never uses their descendants", () => {
   const foreign = { ...home, body: home.body.replace("2027", "2026") };
   const diagnostics = diagnoseRecipeReplay(binding, linkedRecipe, [about, foreign]);

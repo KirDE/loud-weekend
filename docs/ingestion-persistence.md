@@ -108,8 +108,11 @@ no fields and its descendants are not attempted; independent successful
 steps retain their own evidence. A malformed parser input reports its declared
 format, capture digest and acquisition time, without returning the body or
 counting the document as collected. A missing capture has no such proof.
-Required collection completeness does not
-prove roster completeness, section-local edition evidence or publication
+When a parent was successfully collected but discovery fails, diagnostics give
+the parent step and digest, exact selector, authorized destination, and the
+failure category. They never return the rejected link or base URL, or count
+the failed attempt as discovery evidence. Required collection completeness
+does not prove roster completeness, section-local edition evidence or publication
 eligibility. Diagnostics are not accepted as activation receipts: revision
 comparison and activation still require every step to succeed.
 
