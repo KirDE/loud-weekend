@@ -291,3 +291,23 @@ Webpack and reduced heaps/source maps did not finish the workflow. Do not lift
 the workspace resource limit or claim mobile/authenticated review success.
 Use the existing CI runner for the full browser/build gate and fix any actual
 assertions it reports. No production app, cookies, migrations or data were used.
+
+## Optional official resale information
+
+Add `--include-resale` to the explicit collection command to check the edition's
+official ticket office and follow only its ordinary resale information page.
+The same strict HTML transport applies to both requests; no widget, checkout or
+availability request is made. If either document cannot verify the link,
+the explicit resale run fails without staging. The default one-GET workflow is
+unchanged and makes no resale assertion.
+
+The optional evidence records the two document hashes, the exact source and
+destination, and the observation time. The existing snapshot digest/review and
+expiry cover both tiers and the link; legacy snapshots retain their existing
+digests. The approved EN/DE/RU view renders the link as information only.
+Nothing changes around fees, availability, JSON-LD or provider jobs. No migration
+or production staging is part of this change.
+
+The live ordinary tier collector permits the optional card only when both the
+Extreme Zone modifier and visible subtitle identify it. It still rejects unknown
+or duplicated cards; that ancillary product supplies no ordinary price or stock.

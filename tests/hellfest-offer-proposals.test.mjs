@@ -115,3 +115,20 @@ test("no page-wide inventory assertion or buy link can invent an available tier"
     ["sold_out", "not_on_sale"],
   );
 });
+
+test("ignores only the explicitly marked Extreme Zone product without borrowing its price", () => {
+  const ordinary = extractHellfestOfferProposals(input);
+  const extreme =
+    '<div class="home__ticket-card home__ticket-card--extreme">' +
+    '<div class="home__ticket-card-content"><div class="subtitle">Extreme zone</div>' +
+    '<div class="home__ticket-card-title">Pass 4 jours</div>' +
+    '<div class="home__ticket-card-price">239€</div></div></div>';
+  const using = (extra) => ({ ...input, html: input.html.replace("<!--]-->", extra + "<!--]-->") });
+  assert.deepEqual(extractHellfestOfferProposals(using(extreme)), ordinary);
+  for (const extra of [
+    extreme.replace("Extreme zone", "Ordinary"),
+    extreme.replace(" home__ticket-card--extreme", ""),
+    extreme + extreme,
+  ])
+    assert.equal(extractHellfestOfferProposals(using(extra)).offers.length, 0);
+});

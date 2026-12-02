@@ -1,5 +1,8 @@
 import { pathToFileURL } from "node:url";
-import { fetchHellfestOfferObservation } from "../lib/ingestion/hellfest-offer-collector.ts";
+import {
+  collectHellfestResaleObservation,
+  fetchHellfestOfferObservation,
+} from "../lib/ingestion/hellfest-offer-collector.ts";
 import {
   extractHellfestOfferProposals,
   isHellfestOfferTarget,
@@ -8,7 +11,7 @@ import { ticketOfferProposalSchema } from "../lib/domain/ticket-offer-review.ts"
 import { stageHellfestOffers } from "../lib/ingestion/ticket-offer-proposal-store.ts";
 
 export const usage =
-  "npm run tickets:collect-hellfest -- --year=YYYY [--stage-pending --edition-id=ID]\n" +
+  "npm run tickets:collect-hellfest -- --year=YYYY [--include-resale] [--stage-pending --edition-id=ID]\n" +
   "Default: read-only preview, no DB connection. Staging requires explicit DATABASE_URL " +
   "and an existing matching current edition. Never approves, migrates or changes global ticket status.";
 export function parseArguments(args) {
@@ -17,7 +20,7 @@ export function parseArguments(args) {
   for (const arg of args) {
     const match = /^(--year|--edition-id)=(.+)$/.exec(arg);
     const key = match?.[1] ?? arg;
-    if ((!match && arg !== "--stage-pending") || values.has(key))
+    if ((!match && arg !== "--stage-pending" && arg !== "--include-resale") || values.has(key))
       throw new Error("Invalid arguments");
     values.set(key, match?.[2] ?? true);
   }
@@ -30,7 +33,7 @@ export function parseArguments(args) {
     (editionId && !/^[A-Za-z0-9_-]{1,128}$/.test(editionId))
   )
     throw new Error("Invalid arguments");
-  return { year: Number(year), editionId, stage };
+  return { year: Number(year), editionId, stage, includeResale: values.has("--include-resale") };
 }
 
 /** Explicit operator invocation. Injected DB/fetch are for isolated tests only;
@@ -54,11 +57,28 @@ export async function runCollection(args, { db, fetchImpl } = {}) {
       throw new Error("Target mismatch");
   }
   const observation = await fetchHellfestOfferObservation({ fetchImpl });
-  const proposal = ticketOfferProposalSchema.parse(
+  const verifiedTiers = ticketOfferProposalSchema.parse(
     extractHellfestOfferProposals({ ...observation, editionYear: options.year }),
   );
+  const resaleDocuments = options.includeResale
+    ? await collectHellfestResaleObservation(options.year, { fetchImpl })
+    : null;
+  if (options.includeResale && !resaleDocuments) throw new Error("Unverified Hellfest resale link");
+  const proposal = resaleDocuments
+    ? ticketOfferProposalSchema.parse(
+        extractHellfestOfferProposals({
+          ...observation,
+          resaleDocuments,
+          editionYear: options.year,
+        }),
+      )
+    : verifiedTiers;
   if (!options.stage) return { mode: "preview", writes: false, proposal };
-  const row = await stageHellfestOffers(db, { ...observation, editionId: options.editionId });
+  const row = await stageHellfestOffers(db, {
+    ...observation,
+    editionId: options.editionId,
+    ...(resaleDocuments ? { resaleDocuments } : {}),
+  });
   return {
     mode: "staged_for_review",
     snapshotId: row.id,

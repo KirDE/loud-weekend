@@ -15,6 +15,7 @@ const html = readFileSync(
   new URL("../fixtures/hellfest/offer-cards.html", import.meta.url),
   "utf8",
 );
+const resaleUrl = "https://tickets.hellfest.fr/en/resale.html";
 const labels = {
   en: [
     "Load latest proposal",
@@ -23,6 +24,7 @@ const labels = {
     "Sold out",
     "Not on sale yet",
     "Fees: unknown",
+    "Official resale information",
   ],
   de: [
     "Aktuellen Vorschlag laden",
@@ -31,6 +33,7 @@ const labels = {
     "Ausverkauft",
     "Noch nicht im Verkauf",
     "Gebühren: unbekannt",
+    "Offizielle Informationen zum Weiterverkauf",
   ],
   ru: [
     "Загрузить свежий снимок",
@@ -39,6 +42,7 @@ const labels = {
     "Распродано",
     "Продажи ещё не открыты",
     "Комиссии неизвестны",
+    "Официальная информация о перепродаже",
   ],
 };
 test.beforeAll(async () => {
@@ -80,12 +84,32 @@ test.beforeAll(async () => {
       sourceUpdatedAt: new Date(),
     },
   });
+  const observedAt = new Date().toISOString();
   await stageHellfestOffers(db, {
     editionId,
     html,
     finalUrl: "https://hellfest.fr/",
     status: 200,
-    observedAt: new Date().toISOString(),
+    observedAt,
+    resaleDocuments: {
+      observedAt,
+      office: {
+        status: 200,
+        finalUrl: "https://tickets.hellfest.fr/en/index.html",
+        html: readFileSync(
+          new URL("../fixtures/hellfest/resale-office.html", import.meta.url),
+          "utf8",
+        ),
+      },
+      resale: {
+        status: 200,
+        finalUrl: resaleUrl,
+        html: readFileSync(
+          new URL("../fixtures/hellfest/resale-info.html", import.meta.url),
+          "utf8",
+        ),
+      },
+    },
   });
 });
 test.afterAll(async () => {
@@ -187,7 +211,10 @@ test("real session review publishes independent tiers; EN/DE/RU desktop and mobi
     await expect(offers.locator("[data-tier-kind=full_pass]")).toContainText(labels[locale][3]);
     await expect(offers.locator("[data-tier-kind=day_pass]")).toContainText(labels[locale][4]);
     await expect(offers).toContainText(labels[locale][5]);
-    await expect(offers.locator("a")).toHaveAttribute("href", "https://hellfest.fr/");
+    await expect(offers.locator('a[href="https://hellfest.fr/"]')).toBeVisible();
+    await expect(
+      offers.getByRole("link", { name: labels[locale][6], exact: true }),
+    ).toHaveAttribute("href", resaleUrl);
     await expect(offers.locator("button")).toHaveCount(0);
     for (const width of [1280, 320, 375, 390]) {
       await page.setViewportSize({ width, height: 900 });
@@ -203,7 +230,10 @@ test("real session review publishes independent tiers; EN/DE/RU desktop and mobi
     await expect(offers.locator("[data-tier-kind=full_pass]")).toContainText(labels[locale][3]);
     await expect(offers.locator("[data-tier-kind=day_pass]")).toContainText(labels[locale][4]);
     await expect(offers).toContainText(labels[locale][5]);
-    await expect(offers.locator("a")).toHaveAttribute("href", "https://hellfest.fr/");
+    await expect(offers.locator('a[href="https://hellfest.fr/"]')).toBeVisible();
+    await expect(
+      offers.getByRole("link", { name: labels[locale][6], exact: true }),
+    ).toHaveAttribute("href", resaleUrl);
     await expect(offers.locator("time")).toHaveAttribute("datetime", /^\d{4}-\d\d-\d\dT/);
     await noOverflow(page);
   }

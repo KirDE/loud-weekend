@@ -2,18 +2,24 @@ import type { PrismaClient } from "@prisma/client";
 import { stageHellfestOffers } from "./ticket-offer-proposal-store.ts";
 
 import { HELLFEST_OFFER_SOURCE as url } from "./adapters/hellfest-offers.ts";
+import {
+  extractHellfestResaleEvidence,
+  hellfestResaleDestination,
+  HELLFEST_RESALE_OFFICE,
+} from "./adapters/hellfest-resale.ts";
 const maxBytes = 2_000_000;
 
 /** One ordinary public GET, no redirects, retries, seller calls or credentials.
  * The deadline covers headers AND streaming the decompressed body. Errors never
  * become empty/healthy observations. Kept separate from the global-status runner.
  */
-export async function fetchHellfestOfferObservation(
-  options: {
-    fetchImpl?: typeof fetch;
-    timeoutMs?: number;
-  } = {},
-) {
+type FetchOptions = { fetchImpl?: typeof fetch; timeoutMs?: number };
+
+export function fetchHellfestOfferObservation(options: FetchOptions = {}) {
+  return fetchHellfestDocument(url, options);
+}
+
+async function fetchHellfestDocument(documentUrl: string, options: FetchOptions) {
   const timeoutMs = options.timeoutMs ?? 20_000;
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 20_000)
     throw new Error("Invalid Hellfest deadline");
@@ -29,7 +35,7 @@ export async function fetchHellfestOfferObservation(
   let response: Response | undefined;
   try {
     response = await Promise.race([
-      (options.fetchImpl ?? fetch)(url, {
+      (options.fetchImpl ?? fetch)(documentUrl, {
         method: "GET",
         redirect: "error",
         credentials: "omit",
@@ -38,7 +44,7 @@ export async function fetchHellfestOfferObservation(
       }),
       deadline,
     ]);
-    if (response.status !== 200 || response.url !== url || response.redirected)
+    if (response.status !== 200 || response.url !== documentUrl || response.redirected)
       throw new Error("Hellfest response identity/status mismatch");
     if (
       !/^(?:text\/html|application\/xhtml\+xml)(?:\s*;|\s*$)/i.test(
@@ -75,6 +81,22 @@ export async function fetchHellfestOfferObservation(
     else if (response?.body) void response.body.cancel().catch(() => {});
     controller.abort();
   }
+}
+
+/** No shop or widget request: follow only the adapter-confirmed ordinary information link. */
+export async function collectHellfestResaleObservation(
+  editionYear: number,
+  options: FetchOptions = {},
+) {
+  if (!Number.isInteger(editionYear) || editionYear < 2000 || editionYear > 2100)
+    throw new Error("Invalid Hellfest resale edition");
+  const office = await fetchHellfestDocument(HELLFEST_RESALE_OFFICE, options);
+  const destination = hellfestResaleDestination(office, editionYear);
+  if (!destination) return null;
+  const resale = await fetchHellfestDocument(destination, options);
+  const observedAt = resale.observedAt;
+  if (!extractHellfestResaleEvidence({ office, resale, editionYear, observedAt })) return null;
+  return { office, resale, observedAt };
 }
 
 /** Explicit pending staging only; no production runner or public publication.
