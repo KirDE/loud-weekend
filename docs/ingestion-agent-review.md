@@ -89,9 +89,12 @@ original live recipe claim, the same active generation and exact source/edition,
 the original source claim timestamp, successful required steps and an unchanged
 version-2 catalogue baseline.
 An apparent match reports the capture digest and pinned lineage, not permission
-to publish or proof that the roster is complete. Any future writer must recheck
-applicability atomically with its effects. Historical replay intentionally remains
-available after release or rollback, subject to capture retention.
+to publish or proof that the roster is complete. The internal staging guard repeats
+the check in the caller's serializable transaction and locks the active selection
+before the source and edition. A lock conflict or serialization failure aborts the
+transaction; a retry must repeat all checks. This guard does not insert candidates
+or authorize publication. Historical replay intentionally remains available after
+release or rollback, subject to capture retention.
 
 All scans have sentinel bounds: 1,000 sources, 1,000 pending REVIEW candidates, and 100
 evidence rows and 100 diff rows per scanned candidate. At most 2,000 identities receive one

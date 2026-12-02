@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { Prisma } from "@prisma/client";
 import {
   changeRecipeActivation,
   findRecipeActivationReceipt,
@@ -21,7 +22,10 @@ import {
   storeRecipeCaptures,
 } from "../lib/ingestion/recipes/capture-store.ts";
 import { replaySealedRecipe, sealRecipeCaptures } from "../lib/ingestion/recipes/sealed-replay.ts";
-import { inspectRecipeReviewInput } from "../lib/ingestion/recipes/review-preflight.ts";
+import {
+  inspectRecipeReviewInput,
+  lockRecipeReviewInput,
+} from "../lib/ingestion/recipes/review-preflight.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import {
   diffRecipeDrafts,
@@ -1023,9 +1027,52 @@ test("attempt captures belong to one live claim and remain readable after rollba
   assert.equal(reviewInput.status, "apparentMatch");
   assert.equal(reviewInput.attempt?.id, attempt.id);
   assert.equal(reviewInput.manifestSha256, run.manifestSha256);
+  const reviewKey = { id: run.id, actorId: scope.actorId };
+  const serializable = { isolationLevel: Prisma.TransactionIsolationLevel.Serializable };
+  const staging = () => db.$transaction((tx) => lockRecipeReviewInput(tx, reviewKey), serializable);
+  await assert.rejects(
+    db.$transaction((tx) => lockRecipeReviewInput(tx, reviewKey)),
+    /serializable/,
+  );
+  await assert.rejects(
+    db.$transaction(
+      (tx) => lockRecipeReviewInput(tx, { ...reviewKey, actorId: user.id }),
+      serializable,
+    ),
+    /administrator/,
+  );
+  const stagedInput = await staging();
+  assert.equal(stagedInput.status, "stagingMatch");
+  assert.equal(stagedInput.attempt?.id, attempt.id);
+  assert.equal(stagedInput.manifestSha256, run.manifestSha256);
+  // A read-only preview can still see the committed generation while rollback holds its selection lock.
+  const rollbackHeld = Promise.withResolvers<void>();
+  const finishRollback = Promise.withResolvers<void>();
+  const pendingRollback = db.$transaction(async (tx) => {
+    await tx.$queryRaw`
+      SELECT "sourceId" FROM "ImporterRecipeActivation" WHERE "sourceId" = ${source.id} FOR UPDATE
+    `;
+    rollbackHeld.resolve();
+    await finishRollback.promise;
+  });
+  try {
+    await Promise.race([rollbackHeld.promise, pendingRollback]);
+    assert.equal((await review()).status, "apparentMatch");
+    await assert.rejects(
+      db.$transaction(async (tx) => {
+        await tx.$executeRaw`SET LOCAL lock_timeout = '250ms'`;
+        return lockRecipeReviewInput(tx, reviewKey);
+      }, serializable),
+      /Code: `55P03`/,
+    );
+  } finally {
+    finishRollback.resolve();
+    await pendingRollback;
+  }
   const editionWhere = { id: scope.editionId };
   await db.festivalEdition.update({ where: editionWhere, data: { completeness: "PARTIAL" } });
   assert.deepEqual(await review(), { status: "blocked", reason: "catalogueChanged" });
+  assert.deepEqual(await staging(), { status: "blocked", reason: "catalogueChanged" });
   await db.festivalEdition.update({ where: editionWhere, data: { completeness: "TBA" } });
   assert.equal((await review()).status, "apparentMatch");
   await db.festivalSource.update({
@@ -1061,6 +1108,7 @@ test("attempt captures belong to one live claim and remain readable after rollba
   await select(1, false);
   await select(2, true);
   assert.deepEqual(await review(), { status: "blocked", reason: "attemptNotCurrent" });
+  assert.deepEqual(await staging(), { status: "blocked", reason: "attemptNotCurrent" });
   await assert.rejects(
     storeRecipeCaptures(db, key, acquired, { now, expiresAt }, attempt),
     /no longer active/,
