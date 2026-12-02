@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { decodeRecipeCatalogueContext, type RecipeCatalogueContext } from "./catalogue-context.ts";
 import { captureTimestamp, type Capture } from "./capture.ts";
 import { loadApplicableRecipeDraft, requireRecipeAdministrator } from "./drafts.ts";
 import {
@@ -20,6 +21,19 @@ type ReplayReader = Pick<
 >;
 
 type CaptureAttempt = { id: string; owner: string; updatedAt: Date };
+
+type HistoricalAttempt = {
+  id: string;
+  sourceId: string;
+  editionId: string;
+  revision: number;
+  generation: number;
+  claimedAt: string;
+  catalogueContext: RecipeCatalogueContext | null;
+};
+type Replayed = Extract<SealedRecipeReplayResult, { status: "replayed" }>;
+type StoredRecipeReplayResult =
+  Exclude<SealedRecipeReplayResult, Replayed> | (Replayed & { attempt?: HistoricalAttempt });
 
 async function lockCaptureAttempt(
   tx: Prisma.TransactionClient,
@@ -156,17 +170,28 @@ export async function replayStoredRecipeCaptures(
   db: ReplayReader,
   key: { id: string; actorId: string },
   now: string,
-): Promise<SealedRecipeReplayResult> {
+): Promise<StoredRecipeReplayResult> {
   const readAt = new Date(captureTimestamp.parse(now));
-  await requireRecipeAdministrator(db, key.actorId);
+  const { id, actorId } = key;
+  await requireRecipeAdministrator(db, actorId);
   const run = await db.importerRecipeCaptureRun.findUnique({
-    where: { id: key.id },
+    where: { id },
     select: {
       recordedAt: true,
       expiresAt: true,
       manifest: true,
       manifestSha256: true,
-      draft: { select: { binding: true, recipe: true } },
+      draft: { select: { binding: true, recipe: true, editionId: true } },
+      pin: {
+        select: {
+          id: true,
+          sourceId: true,
+          revision: true,
+          generation: true,
+          claimedAt: true,
+          catalogueContext: true,
+        },
+      },
     },
   });
   if (!run) return { status: "unavailable", reason: "missingManifest" };
@@ -176,8 +201,14 @@ export async function replayStoredRecipeCaptures(
   }
   if (readAt >= run.expiresAt) return { status: "unavailable", reason: "expired" };
 
+  const editionId = run.draft.editionId;
+  const context = run.pin?.catalogueContext ?? null;
+  const catalogueContext =
+    context === null ? null : decodeRecipeCatalogueContext(context, editionId);
+  if (context !== null && catalogueContext === null) return { status: "invalid" };
+
   const rows = await db.importerRecipeCaptureBody.findMany({
-    where: { runId: key.id },
+    where: { runId: id },
     select: { position: true, body: true },
   });
   const captures: Capture[] = [];
@@ -196,7 +227,7 @@ export async function replayStoredRecipeCaptures(
     }
   }
 
-  return replaySealedRecipe(
+  const replay = replaySealedRecipe(
     run.draft.binding,
     run.draft.recipe,
     run.manifestSha256,
@@ -204,6 +235,16 @@ export async function replayStoredRecipeCaptures(
     captures,
     now,
   );
+  if (replay.status !== "replayed" || !run.pin) return replay;
+  return {
+    ...replay,
+    attempt: {
+      ...run.pin,
+      editionId,
+      claimedAt: run.pin.claimedAt.toISOString(),
+      catalogueContext,
+    },
+  };
 }
 
 /** Remove only expired payloads; the run manifest and pinned draft remain available for audit. */

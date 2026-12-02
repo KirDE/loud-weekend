@@ -964,8 +964,13 @@ test("attempt captures belong to one live claim and remain readable after rollba
     /no longer active/,
   );
   assert.equal(await releaseOwnedSourceLease(db, started.lease), true);
+  await db.festivalEdition.update({
+    where: { id: scope.editionId },
+    data: { status: "CONFIRMED", completeness: "PARTIAL" },
+  });
   const replacement = await claim();
   assert(replacement);
+  assert.notDeepEqual(replacement.catalogueContext, started.catalogueContext);
   await assert.rejects(
     storeRecipeCaptures(
       db,
@@ -999,6 +1004,11 @@ test("attempt captures belong to one live claim and remain readable after rollba
     ),
     /no longer active/,
   );
+  await db.festivalSource.update({ where, data: { url: origin + "/new-edition" } });
+  await assert.rejects(
+    replayStoredRecipeCaptures(db, { id: run.id, actorId: user.id }, now),
+    /requires an administrator/,
+  );
   await db.$transaction(async (tx) => {
     await tx.$executeRaw`SET TRANSACTION READ ONLY`;
     const replay = await replayStoredRecipeCaptures(
@@ -1007,8 +1017,77 @@ test("attempt captures belong to one live claim and remain readable after rollba
       now,
     );
     assert.equal(replay.status, "replayed");
+    assert(replay.status === "replayed" && "attempt" in replay);
+    assert.deepEqual(replay.attempt, {
+      id: attempt.id,
+      sourceId: source.id,
+      editionId: scope.editionId,
+      revision: 1,
+      generation: 1,
+      claimedAt: attempt.updatedAt.toISOString(),
+      catalogueContext: started.catalogueContext,
+    });
   });
   assert.equal(await db.importerRecipeCaptureRun.count({ where: { sourceId: source.id } }), 1);
+
+  // Simulate records created before baseline retention and records restored with
+  // an unsupported or wrong-edition baseline. Never rewrite a historical pin.
+  const bodies = await db.importerRecipeCaptureBody.findMany({
+    where: { runId: run.id },
+    select: { position: true, body: true },
+  });
+  for (const context of [
+    undefined,
+    { ...started.catalogueContext, version: 2 },
+    { ...started.catalogueContext, editionId: randomUUID() },
+  ]) {
+    const historicalPin = await db.recipeAttemptPin.create({
+      data: {
+        id: randomUUID(),
+        sourceId: source.id,
+        revision: 1,
+        generation: 1,
+        claimedAt: attempt.updatedAt,
+        catalogueContext: context,
+      },
+    });
+    assert(stored.manifest !== null);
+    const restoredRun = await db.importerRecipeCaptureRun.create({
+      data: {
+        sourceId: key.sourceId,
+        revision: key.revision,
+        recordedBy: key.actorId,
+        pinId: historicalPin.id,
+        recordedAt: stored.recordedAt,
+        expiresAt: stored.expiresAt,
+        manifest: stored.manifest,
+        manifestSha256: stored.manifestSha256,
+        bodies: { create: bodies },
+      },
+    });
+    const replay = await replayStoredRecipeCaptures(
+      db,
+      { id: restoredRun.id, actorId: key.actorId },
+      now,
+    );
+    if (context) {
+      assert.deepEqual(replay, { status: "invalid" });
+    } else {
+      assert(replay.status === "replayed");
+      assert.equal(replay.attempt?.id, historicalPin.id);
+      assert.equal(replay.attempt?.catalogueContext, null);
+    }
+    assert.equal(
+      (
+        await purgeExpiredRecipeCaptureBodies(
+          db,
+          { id: restoredRun.id, actorId: key.actorId },
+          expiresAt,
+        )
+      ).count,
+      bodies.length,
+    );
+  }
   assert.equal(
     (await purgeExpiredRecipeCaptureBodies(db, { ...key, id: run.id }, expiresAt)).count,
     2,

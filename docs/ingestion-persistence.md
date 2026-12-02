@@ -205,9 +205,12 @@ time. The store writes the immutable attempt reference and manifest with
 the payloads; it does not persist the lease owner in the capture record or
 change source state. The original manifest remains replayable until its
 expiry even if the worker releases the lease or the recipe rolls back.
-Unlinked draft previews do not acquire attempt provenance. The link proves
-attribution within the internal capture boundary, not that acquisition was
-approved or that a result is eligible for publication.
+A successful administrator-only replay of a linked capture returns the
+historical attempt identity and its validated claim-time baseline alongside
+the extraction preview. An older linked pin reports a null baseline;
+unlinked draft previews have no attempt metadata. Replay rejects a malformed,
+unsupported or wrong-edition baseline rather than substituting live data.
+This is input for comparison, not reconciliation or publication authority.
 
 Recipe-mode workers acknowledge success or failure with the source, revision,
 selection generation and attempt ID from the original claim. Completion locks
