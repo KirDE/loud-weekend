@@ -1666,7 +1666,25 @@ test("recipe rejection has one immutable exact-intent receipt and does not appro
   await assert.rejects(inspect(input.candidateId, user.id), /administrator/);
   await assert.rejects(inspect(randomUUID(), user.id), /administrator/);
   assert.deepEqual(await inspect(randomUUID()), { status: "notFound" });
-  assert.deepEqual(await inspect(), { status: "pendingMatch", captureId: input.captureId });
+  const candidateDecision = {
+    reviewState: "REJECTED" as const,
+    reviewActor: input.actorId,
+    reviewedAt: new Date(),
+  };
+  await db.ingestionCandidate.update({ where, data: candidateDecision });
+  try {
+    assert.deepEqual(await inspect(), { status: "invalid" });
+  } finally {
+    await db.ingestionCandidate.update({
+      where,
+      data: { reviewState: "PENDING", reviewActor: null, reviewedAt: null },
+    });
+  }
+  assert.deepEqual(await inspect(), {
+    status: "pendingMatch",
+    captureId: input.captureId,
+    manifestSha256: input.manifestSha256,
+  });
   await assert.rejects(rejectRecipeReview(db, { ...input, actorId: user.id }), /administrator/);
   assert.deepEqual(await rejectRecipeReview(db, { ...input, candidateId: randomUUID() }), {
     status: "blocked",
@@ -1747,6 +1765,9 @@ test("recipe rejection has one immutable exact-intent receipt and does not appro
   const rejected = {
     status: "rejected",
     captureId: input.captureId,
+    auditId: first.auditId,
+    manifestSha256: input.manifestSha256,
+    reason: input.reason,
     reviewedAt: candidate.reviewedAt?.toISOString(),
   };
   assert.deepEqual(await inspect(), rejected);
@@ -1783,6 +1804,12 @@ test("recipe rejection has one immutable exact-intent receipt and does not appro
   const otherAdmin = await db.user.create({
     data: { role: "ADMIN", email: "recipe-rejection-other-administrator@example.test" },
   });
+  await db.ingestionCandidate.update({ where, data: { reviewActor: otherAdmin.id } });
+  try {
+    assert.deepEqual(await inspect(), { status: "invalid" });
+  } finally {
+    await db.ingestionCandidate.update({ where, data: { reviewActor: input.actorId } });
+  }
   assert.deepEqual(await rejectRecipeReview(db, { ...input, actorId: otherAdmin.id }), {
     status: "blocked",
     reason: "decisionConflict",

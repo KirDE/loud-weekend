@@ -1,16 +1,19 @@
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { z } from "zod";
+import type { z } from "zod";
 import { lockRecipeReviewAdministrator, lockRecipeReviewInput } from "./review-preflight.ts";
+import {
+  readRecipeRejectionReceipt,
+  recipeRejectionReason,
+  rejectionAction,
+} from "./review-receipt.ts";
 
-const rejectionAction = "ingestion.recipe.reject";
-const reasonCode = z.enum(["insufficientEvidence", "conflictingEvidence", "outOfScope"]);
 type RejectionInput = {
   candidateId: string;
   captureId: string;
   manifestSha256: string;
   actorId: string;
-  reason: z.infer<typeof reasonCode>;
+  reason: z.infer<typeof recipeRejectionReason>;
 };
 
 /**
@@ -19,21 +22,15 @@ type RejectionInput = {
  */
 export async function rejectRecipeReview(db: PrismaClient, input: RejectionInput) {
   const { candidateId, actorId, captureId, manifestSha256 } = input;
-  const intent = { captureId, manifestSha256, reason: reasonCode.parse(input.reason) };
+  const intent = { captureId, manifestSha256, reason: recipeRejectionReason.parse(input.reason) };
   return db.$transaction(
     async (tx) => {
       await lockRecipeReviewAdministrator(tx, actorId);
-      const receipt = await tx.adminAuditEntry.findFirst({
-        where: { action: rejectionAction, target: candidateId },
-        select: { id: true, actorId: true, metadata: true },
-      });
-      if (receipt) {
-        const { metadata } = receipt;
-        const recordedIntent =
-          metadata && typeof metadata === "object" && !Array.isArray(metadata)
-            ? metadata.intent
-            : null;
-        return receipt.actorId === actorId && isDeepStrictEqual(recordedIntent, intent)
+      const receipt = await readRecipeRejectionReceipt(tx, candidateId);
+      if (receipt.status !== "missing") {
+        return receipt.status === "recorded" &&
+          receipt.actorId === actorId &&
+          isDeepStrictEqual(receipt.intent, intent)
           ? { status: "rejected" as const, auditId: receipt.id }
           : { status: "blocked" as const, reason: "decisionConflict" as const };
       }

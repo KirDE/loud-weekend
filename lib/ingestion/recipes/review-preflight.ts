@@ -3,6 +3,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { readRecipeCatalogueContext } from "./catalogue-context.ts";
 import { replayStoredRecipeCaptures } from "./capture-store.ts";
 import { requireRecipeAdministrator } from "./drafts.ts";
+import { readRecipeRejectionReceipt } from "./review-receipt.ts";
 
 type ReviewBlocker =
   | "replayUnavailable"
@@ -133,27 +134,48 @@ export async function inspectStagedRecipeReview(
         reviewState: true,
         publishable: true,
         publishedAt: true,
+        reviewActor: true,
         reviewedAt: true,
-        attempt: { select: { recipeCaptureId: true } },
+        attempt: {
+          select: { recipeCapture: { select: { id: true, pinId: true, manifestSha256: true } } },
+        },
       },
     });
-    const captureId = candidate?.attempt.recipeCaptureId;
-    if (!candidate || !captureId) return { status: "notFound" as const };
+    const capture = candidate?.attempt.recipeCapture;
+    if (!candidate || !capture) return { status: "notFound" as const };
+    const { id: captureId, pinId, manifestSha256 } = capture;
     if (candidate.publishable || candidate.publishedAt) return { status: "invalid" as const };
     if (candidate.reviewState === "REJECTED" && candidate.reviewedAt) {
+      const receipt = await readRecipeRejectionReceipt(tx, candidateId);
+      if (
+        receipt.status !== "recorded" ||
+        receipt.actorId !== candidate.reviewActor ||
+        receipt.attemptPinId !== pinId ||
+        receipt.intent.captureId !== captureId ||
+        receipt.intent.manifestSha256 !== manifestSha256
+      ) {
+        return { status: "invalid" as const };
+      }
       return {
         status: "rejected" as const,
         captureId,
+        auditId: receipt.id,
+        manifestSha256,
+        reason: receipt.intent.reason,
         reviewedAt: candidate.reviewedAt.toISOString(),
       };
     }
-    if (candidate.reviewState !== "PENDING" || candidate.reviewedAt) {
+    if (
+      candidate.reviewState !== "PENDING" ||
+      candidate.reviewedAt ||
+      candidate.reviewActor !== null
+    ) {
       return { status: "invalid" as const };
     }
     const match = await checkRecipeReviewInput(tx, { id: captureId, actorId }, "apparentMatch");
     return match.status === "blocked"
       ? { status: "pendingBlocked" as const, captureId, reason: match.reason }
-      : { status: "pendingMatch" as const, captureId };
+      : { status: "pendingMatch" as const, captureId, manifestSha256: match.manifestSha256 };
   });
 }
 

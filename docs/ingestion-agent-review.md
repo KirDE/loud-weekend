@@ -113,9 +113,13 @@ original receipt after lease expiry, rollback or capture-body purge without reco
 another decision. A different actor, digest or reason cannot reuse a receipt.
 The administrator-only disposition lookup distinguishes a pending apparent match,
 a blocked pending candidate and a historical rejection in one read-only snapshot.
-It does not return captured documents or confer authority. Rollback does not
-rewrite candidate history, and a recorded rejection remains visible after body
-purge. There is not yet an operator route, recipe approval or apply path. Historical
+A pending match includes the exact manifest digest for a subsequent decision
+request. A rejection includes its audit ID and bounded reason only when the
+append-only receipt agrees with the candidate's reviewer, capture, digest and
+attempt pin; inconsistent history is invalid. No reviewer identity or captured
+documents are returned, and the lookup does not confer authority. Rollback does
+not rewrite candidate history, and a recorded rejection remains visible after
+body purge. There is not yet an operator route, recipe approval or apply path. Historical
 replay remains subject to capture retention.
 
 All scans have sentinel bounds: 1,000 sources, 1,000 pending REVIEW candidates, and 100
