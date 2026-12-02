@@ -163,6 +163,8 @@ exact candidate by applying a decision with only `editionOrganizer` set to
 resolver checks the current binding, candidate, dates and matching recent document
 under the lease. Publication stores the reviewed name, date interval and evidence
 lineage without changing dates, lineups, tickets, playlists or provider jobs.
+An unchanged name, source and interval do not republish when only the document
+changes; the protected decision audit still records the newly reviewed evidence.
 Public MusicEvent metadata omits the organizer if the edition is not current or
 its dates no longer match. The terms reference remains provenance; it is not the
 organization's website. The migration does not register a source or seed data.

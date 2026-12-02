@@ -1391,11 +1391,11 @@ export async function publishReviewedEditionOrganizer(
   `;
   if (editions.length !== 1) throw new Error("Reviewed organizer edition changed");
   const previous = await db.editionOrganizer.findUnique({ where: { editionId } });
+  // Document hash changes are retained by the protected review audit, not republished.
   if (
     previous &&
     previous.name === name &&
     previous.sourceUrl === sourceUrl &&
-    previous.contentHash === contentHash &&
     isoDate(previous.startDate) === startDate &&
     isoDate(previous.endDate) === endDate
   )

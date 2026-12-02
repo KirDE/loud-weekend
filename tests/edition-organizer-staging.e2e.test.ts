@@ -15,6 +15,7 @@ import {
   releaseAgentIssue,
   resolveAgentIssue,
 } from "../lib/ingestion/agent-issues.ts";
+import { publishReviewedEditionOrganizer } from "../lib/catalog/publication.ts";
 import { DatabaseCatalogRepository } from "../lib/catalog/repository.ts";
 import { readSitemapPublications } from "../lib/catalog/sitemap-publications.ts";
 import { festivalMusicEvent } from "../lib/seo.ts";
@@ -241,6 +242,28 @@ test("the native worker and protected review publish only the exact edition orga
     );
     assert.equal(await db.catalogPlaylistRefresh.count({ where: { festivalSlug: slug } }), 0);
     assert.equal(await db.festivalPlaylist.count({ where: { editionId } }), 0);
+    const updatedDocument = { ...result.candidate.organizer!, contentHash: "b".repeat(64) };
+    assert.notEqual(updatedDocument.contentHash, published.contentHash);
+    const unchanged = await db.$transaction((tx) =>
+      publishReviewedEditionOrganizer(tx, {
+        sourceId: "organizer-fixture-markup-change",
+        organizer: updatedDocument,
+        evidence: { observation: updatedDocument },
+      }),
+    );
+    assert.equal(unchanged, null);
+    assert.deepEqual(
+      await db.editionOrganizer.findUniqueOrThrow({
+        where: { editionId },
+        include: { publication: true },
+      }),
+      published,
+    );
+    assert.deepEqual((await readSitemapPublications(db, new Date())).get(`${slug}:2027`), sitemap);
+    assert.equal(
+      await db.catalogPublication.count({ where: { festivalSlug: slug } }),
+      publicationsBefore + 1,
+    );
     const testArtist = await db.artist.create({
       data: {
         slug: "organizer-fixture-artist",
