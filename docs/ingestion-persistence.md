@@ -87,7 +87,7 @@ route even after the source URL changes. Captures are not stored by the draft
 repository.
 
 The internal activation operation requires an administrator, the expected
-selection generation, and successful offline replay against the exact target
+selection generation, a concise non-sensitive audit reason, and successful offline replay against the exact target
 pair. The audit records the old/new generation and revision plus the documents
 supporting the replay, including discovery-only steps. Activation rejects
 future-dated capture evidence. Registration, selection and pinning reject
@@ -98,6 +98,14 @@ Alternatively, clear the selection to leave it inactive. The generation
 advances even after deactivation, so delayed operators cannot overwrite a
 newer selection. A selection snapshot binds one immutable pair for a future
 attempt even if the pointer changes later.
+
+When an activation response is lost, the internal read-only receipt lookup
+requires the original administrator, source, expected generation, target,
+reason and complete capture inputs. It matches a versioned intent digest in
+the audit (canonical capture order, exact document strings and capture metadata),
+without rerunning extraction or consulting the active pointer. It does not retry
+activation or establish ongoing permission for a historical selection. Older
+audit entries without an intent digest cannot produce an exact receipt.
 
 Recipe-mode workers must acknowledge success and failure with the source,
 revision and selection generation from their original pin. The completion

@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { changeRecipeActivation, pinActiveRecipe } from "../lib/ingestion/recipes/activation.ts";
+import {
+  changeRecipeActivation,
+  findRecipeActivationReceipt,
+  pinActiveRecipe,
+} from "../lib/ingestion/recipes/activation.ts";
 import { claimDueSources, completeRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import {
@@ -211,11 +215,15 @@ test("recipe activation and rollback are audited without catalogue writes", asyn
     sourceId: source.id,
     actorId: admin.id,
     expectedGeneration,
+    reason: "Validate immutable recipe fixture",
     target: { revision, captures },
   });
   assert.equal(await pinActiveRecipe(db, source.id), null);
+  const original = change(0, 1);
+  assert.equal(await findRecipeActivationReceipt(db, original), null);
+  await assert.rejects(changeRecipeActivation(db, { ...original, reason: " " }), /audit reason/);
   await assert.rejects(
-    changeRecipeActivation(db, { ...change(0, 1), actorId: user.id }),
+    changeRecipeActivation(db, { ...original, actorId: user.id }),
     /requires an administrator/,
   );
   await assert.rejects(changeRecipeActivation(db, change(0, 4)));
@@ -239,7 +247,12 @@ test("recipe activation and rollback are audited without catalogue writes", asyn
   assert.equal(await pinActiveRecipe(db, source.id), null);
   assert.deepEqual(await state(), before);
 
-  await changeRecipeActivation(db, change(0, 1));
+  await changeRecipeActivation(db, original);
+  const firstReceipt = await findRecipeActivationReceipt(db, original);
+  assert(firstReceipt);
+  assert.equal(firstReceipt.generation, 1);
+  assert.equal(firstReceipt.revision, 1);
+  assert.equal(firstReceipt.sourceId, source.id);
   const pinned = await pinActiveRecipe(db, source.id);
   assert(pinned);
   assert.equal(pinned.recipe.revision, 1);
@@ -259,9 +272,50 @@ test("recipe activation and rollback are audited without catalogue writes", asyn
   assert.equal(await pinActiveRecipe(db, source.id), null);
   await assert.rejects(changeRecipeActivation(db, change(0, 2)), /activation has changed/);
 
+  const beforeLookup = await state();
+  const reversed = { ...original, target: { revision: 1, captures: captures.toReversed() } };
+  assert.deepEqual(await findRecipeActivationReceipt(db, reversed), firstReceipt);
+  assert.equal(
+    await findRecipeActivationReceipt(db, { ...original, reason: "Different intent" }),
+    null,
+  );
+  assert.equal(await findRecipeActivationReceipt(db, { ...original, expectedGeneration: 1 }), null);
+  assert.equal(
+    await findRecipeActivationReceipt(db, { ...original, sourceId: "other-source" }),
+    null,
+  );
+  assert.equal(await findRecipeActivationReceipt(db, change(0, 2)), null);
+  const changedEvidence = [
+    { ...captures[0], body: captures[0].body + "<!-- different bytes -->" },
+    captures[1],
+  ];
+  assert.equal(
+    await findRecipeActivationReceipt(db, {
+      ...original,
+      target: { revision: 1, captures: changedEvidence },
+    }),
+    null,
+  );
+  const otherAdmin = await db.user.create({
+    data: { email: "recipe-other-receipt-admin@example.test", role: "ADMIN" },
+  });
+  assert.equal(
+    await findRecipeActivationReceipt(db, { ...original, actorId: otherAdmin.id }),
+    null,
+  );
+  await assert.rejects(
+    findRecipeActivationReceipt(db, { ...original, actorId: user.id }),
+    /requires an administrator/,
+  );
+  const inactive = await findRecipeActivationReceipt(db, { ...change(3, 1), target: null });
+  assert.equal(inactive?.generation, 4);
+  assert.equal(inactive?.revision, null);
+
   const after = await state();
+  assert.deepEqual(after, beforeLookup);
   const events = after.audit.slice(before.audit.length);
   assert.equal(events.length, 4);
+  assert.equal(events[0].id, firstReceipt.id);
   assert.deepEqual(
     events.map((event) => (event.beforeValue as { generation: number }).generation),
     [0, 1, 2, 3],
@@ -312,6 +366,7 @@ test("route revisions remain replayable but only the currently registered route 
     sourceId: source.id,
     actorId: actor.id,
     expectedGeneration,
+    reason: "Validate immutable recipe fixture",
     target: { revision, captures: makeCaptures(url) },
   });
   await db.festivalSource.update({ where: { id: source.id }, data: { url: nextUrl } });
@@ -341,6 +396,8 @@ test("route revisions remain replayable but only the currently registered route 
   await assert.rejects(pinActiveRecipe(db, source.id), /registered source and edition/);
   await changeRecipeActivation(db, change(1, 1, source.url));
   assert.equal((await pinActiveRecipe(db, source.id))?.binding.entryPath, "/edition");
+  // The old authorized route is no longer current, but the original receipt is still recoverable.
+  assert.equal((await findRecipeActivationReceipt(db, change(0, 2, nextUrl)))?.generation, 1);
 
   await db.festivalEdition.update({
     where: { id: scope.editionId },
@@ -375,6 +432,7 @@ test("recipe completion fences stale generations and replacement leases after ro
       sourceId: source.id,
       actorId: scope.actorId,
       expectedGeneration,
+      reason: "Exercise the selection generation fence",
       target: { revision, captures },
     });
   const now = new Date();
