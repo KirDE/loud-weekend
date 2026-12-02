@@ -115,6 +115,13 @@ export async function inspectRecipeReviewInput(db: PrismaClient, key: ReviewKey)
   );
 }
 
+export async function lockRecipeReviewAdministrator(tx: Prisma.TransactionClient, actorId: string) {
+  const [administrator] = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM "User" WHERE id = ${actorId} AND role = 'ADMIN' FOR SHARE
+  `;
+  if (!administrator) throw new Error("Recipe review requires an administrator");
+}
+
 /**
  * Revalidate in the serializable candidate-staging transaction, before taking any source
  * or catalogue locks. The result is valid only in that transaction and cannot authorize publication.
@@ -127,9 +134,6 @@ export async function lockRecipeReviewInput(tx: Prisma.TransactionClient, key: R
   if (settings?.isolation !== "serializable") {
     throw new Error("Recipe candidate staging requires a serializable transaction");
   }
-  const [administrator] = await tx.$queryRaw<{ id: string }[]>`
-    SELECT id FROM "User" WHERE id = ${request.actorId} AND role = 'ADMIN' FOR SHARE
-  `;
-  if (!administrator) throw new Error("Recipe candidate staging requires an administrator");
+  await lockRecipeReviewAdministrator(tx, request.actorId);
   return checkRecipeReviewInput(tx, request, "stagingMatch");
 }

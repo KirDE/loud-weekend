@@ -27,6 +27,7 @@ import {
   lockRecipeReviewInput,
 } from "../lib/ingestion/recipes/review-preflight.ts";
 import { stageRecipeReview } from "../lib/ingestion/recipes/review-staging.ts";
+import { rejectRecipeReview } from "../lib/ingestion/recipes/review-rejection.ts";
 // @ts-expect-error Legacy review queue CLI is implemented as an untyped ES module.
 import { readReviewQueue } from "../lib/ingestion/review-queue.mjs";
 import { ingestionQueries } from "../lib/ingestion/repository.ts";
@@ -1596,4 +1597,193 @@ test("batch purge is administrator-only, bounded, and preserves live and histori
     (await replayStoredRecipeCaptures(db, { id: live.id, ...actor }, cutoff)).status,
     "replayed",
   );
+});
+
+test("recipe rejection has one immutable exact-intent receipt and does not approve any candidate", async () => {
+  const { origin, source, scope, user, makeBinding, makeRecipe } =
+    await createFixture("recipe-rejection");
+  await registerRecipeDraft(db, scope, makeBinding(1), makeRecipe(1, ".old"));
+  const documents = lineupCaptures(origin, source.url);
+  const select = (expectedGeneration: number, active: boolean) =>
+    changeRecipeActivation(db, {
+      sourceId: source.id,
+      actorId: scope.actorId,
+      expectedGeneration,
+      reason: "Exercise recipe rejection",
+      target: active ? { revision: 1, captures: documents } : null,
+    });
+  await select(0, true);
+  await db.festivalSource.update({
+    where: { id: source.id },
+    data: {
+      enabled: true,
+      parserKey: "manual_review",
+      cadenceSeconds: 86400,
+      configurationBackfilledAt: new Date(),
+    },
+  });
+  const stage = async () => {
+    const claim = await claimRecipeSourceLease(db, {
+      ...scope,
+      owner: randomUUID(),
+      ttlMs: 120_000,
+    });
+    assert(claim);
+    const observedAt = claim.lease.updatedAt.toISOString();
+    const now = new Date().toISOString();
+    const capture = await storeRecipeCaptures(
+      db,
+      { sourceId: source.id, revision: 1, actorId: scope.actorId },
+      documents.map((document) => ({ ...document, observedAt })),
+      { now, expiresAt: new Date(Date.parse(now) + 60_000).toISOString() },
+      { id: claim.pin.attemptId, owner: claim.lease.owner, updatedAt: claim.lease.updatedAt },
+    );
+    const candidate = await stageRecipeReview(db, {
+      captureId: capture.id,
+      actorId: scope.actorId,
+      sourceCommit: "a".repeat(40),
+    });
+    assert(candidate.status === "staged");
+    return {
+      claim,
+      input: {
+        candidateId: candidate.candidateId,
+        captureId: capture.id,
+        manifestSha256: capture.manifestSha256,
+        actorId: scope.actorId,
+        reason: "conflictingEvidence" as const,
+      },
+    };
+  };
+  const publicationCount = await db.catalogPublication.count();
+  const outboxCount = await db.ingestionNotificationOutbox.count();
+  const { claim, input } = await stage();
+  const where = { id: input.candidateId };
+  const decisionAudits = { action: "ingestion.recipe.reject", target: input.candidateId };
+  await assert.rejects(rejectRecipeReview(db, { ...input, actorId: user.id }), /administrator/);
+  assert.deepEqual(await rejectRecipeReview(db, { ...input, candidateId: randomUUID() }), {
+    status: "blocked",
+    reason: "candidateNotPending",
+  });
+  assert.deepEqual(await rejectRecipeReview(db, { ...input, manifestSha256: "f".repeat(64) }), {
+    status: "blocked",
+    reason: "captureMismatch",
+  });
+  const editionWhere = { id: scope.editionId };
+  await db.festivalEdition.update({ where: editionWhere, data: { completeness: "PARTIAL" } });
+  assert.deepEqual(await rejectRecipeReview(db, input), {
+    status: "blocked",
+    reason: "catalogueChanged",
+  });
+  await db.festivalEdition.update({ where: editionWhere, data: { completeness: "TBA" } });
+  assert.equal((await db.ingestionCandidate.findUniqueOrThrow({ where })).reviewState, "PENDING");
+  assert.equal(await db.adminAuditEntry.count({ where: decisionAudits }), 0);
+
+  // An audit write failure must not leave the candidate rejected with no recoverable receipt.
+  await db.$executeRaw`
+    CREATE FUNCTION fail_fixture_recipe_rejection() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      RAISE EXCEPTION 'fixture recipe rejection audit unavailable';
+    END;
+    $$
+  `;
+  try {
+    await db.$executeRaw`
+      CREATE TRIGGER fail_fixture_recipe_rejection BEFORE INSERT ON "AdminAuditEntry"
+      FOR EACH ROW WHEN (NEW.action = 'ingestion.recipe.reject') EXECUTE FUNCTION fail_fixture_recipe_rejection()
+    `;
+    await assert.rejects(
+      rejectRecipeReview(db, input),
+      /fixture recipe rejection audit unavailable/,
+    );
+  } finally {
+    await db.$executeRaw`DROP TRIGGER IF EXISTS fail_fixture_recipe_rejection ON "AdminAuditEntry"`;
+    await db.$executeRaw`DROP FUNCTION fail_fixture_recipe_rejection()`;
+  }
+  assert.equal((await db.ingestionCandidate.findUniqueOrThrow({ where })).reviewState, "PENDING");
+  assert.equal(await db.adminAuditEntry.count({ where: decisionAudits }), 0);
+
+  const concurrent = await Promise.allSettled([
+    rejectRecipeReview(db, input),
+    rejectRecipeReview(db, input),
+  ]);
+  const first = await rejectRecipeReview(db, input);
+  assert(first.status === "rejected");
+  assert(
+    concurrent.some(
+      (result) => result.status === "fulfilled" && result.value.status === "rejected",
+    ),
+  );
+  for (const result of concurrent) {
+    if (result.status === "fulfilled") assert.deepEqual(result.value, first);
+    else assert.equal(result.reason.code, "P2034");
+  }
+  assert.deepEqual(await rejectRecipeReview(db, input), first);
+  const candidate = await db.ingestionCandidate.findUniqueOrThrow({ where });
+  assert.equal(candidate.reviewState, "REJECTED");
+  assert.equal(candidate.reviewActor, scope.actorId);
+  assert.equal(candidate.publishable, false);
+  assert.equal(candidate.publishedAt, null);
+  const [audit] = await db.adminAuditEntry.findMany({ where: decisionAudits });
+  assert.equal(audit.id, first.auditId);
+  assert.deepEqual(audit.metadata, {
+    version: 1,
+    intent: {
+      captureId: input.captureId,
+      manifestSha256: input.manifestSha256,
+      reason: input.reason,
+    },
+    attemptPinId: claim.pin.attemptId,
+    sourceId: source.id,
+    editionId: scope.editionId,
+    generation: 1,
+    bindingRevision: 1,
+    recipeRevision: 1,
+  });
+  await assert.rejects(
+    db.adminAuditEntry.update({ where: { id: audit.id }, data: { metadata: {} } }),
+    /append-only/,
+  );
+  for (const change of [
+    { reason: "outOfScope" as const },
+    { captureId: randomUUID() },
+    { manifestSha256: "f".repeat(64) },
+  ]) {
+    assert.deepEqual(await rejectRecipeReview(db, { ...input, ...change }), {
+      status: "blocked",
+      reason: "decisionConflict",
+    });
+  }
+  const otherAdmin = await db.user.create({
+    data: { role: "ADMIN", email: "recipe-rejection-other-administrator@example.test" },
+  });
+  assert.deepEqual(await rejectRecipeReview(db, { ...input, actorId: otherAdmin.id }), {
+    status: "blocked",
+    reason: "decisionConflict",
+  });
+
+  assert.equal(await releaseOwnedSourceLease(db, claim.lease), true);
+  const next = await stage();
+  await select(1, false);
+  await select(2, true);
+  assert.deepEqual(await rejectRecipeReview(db, next.input), {
+    status: "blocked",
+    reason: "attemptNotCurrent",
+  });
+  assert.equal(
+    (await db.ingestionCandidate.findUniqueOrThrow({ where: { id: next.input.candidateId } }))
+      .reviewState,
+    "PENDING",
+  );
+  const staleCapture = { id: input.captureId, actorId: scope.actorId };
+  await purgeExpiredRecipeCaptureBodies(db, staleCapture, new Date("2099-01-01").toISOString());
+  assert.deepEqual(await replayStoredRecipeCaptures(db, staleCapture, new Date().toISOString()), {
+    status: "unavailable",
+    reason: "missingDocument",
+  });
+  assert.deepEqual(await rejectRecipeReview(db, input), first);
+  await assert.rejects(rejectRecipeReview(db, { ...input, actorId: user.id }), /administrator/);
+  assert.equal(await db.adminAuditEntry.count({ where: decisionAudits }), 1);
+  assert.equal(await db.catalogPublication.count(), publicationCount);
+  assert.equal(await db.ingestionNotificationOutbox.count(), outboxCount);
 });
