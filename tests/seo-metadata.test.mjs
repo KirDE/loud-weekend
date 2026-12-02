@@ -35,7 +35,7 @@ test("sitemap uses content timestamps rather than future event dates", () => {
   assert.doesNotMatch(sitemapSource, /CATALOG_UPDATED_AT|lastModified:\s*(?:startDate|updatedAt)/);
 });
 
-test("MusicEvent omits unknown facts and maps verified ticket state", () => {
+test("MusicEvent omits unknown facts and never turns aggregate stock into a priced offer", () => {
   const event = festivalMusicEvent(
     { ...festival, startDate: "2027-02-30", ticketStatus: "unknown" },
     "de",
@@ -52,7 +52,7 @@ test("MusicEvent omits unknown facts and maps verified ticket state", () => {
     ticketsUrl: "https://example.test/tickets",
   });
   assert.equal(verified.startDate, festival.startDate);
-  assert.equal(verified.offers.availability, "https://schema.org/SoldOut");
+  assert.equal(verified.offers, undefined);
 });
 
 test("festival descriptions localize published dates and announced acts without promising a full roster", () => {
@@ -166,6 +166,6 @@ test("archived and tracking ticket claims are absent from schema, including free
     }
     const current = festivalMusicEvent({ ...item, recordState: "current" });
     if (ticketStatus === "free") assert.equal(current.isAccessibleForFree, true);
-    else assert.ok(current.offers);
+    else assert.equal(current.offers, undefined);
   }
 });

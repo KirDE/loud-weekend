@@ -36,14 +36,6 @@ export function festivalMusicEvent(item: SeoFestival, language?: Language, path?
         )
       : undefined;
   const currentTickets = !("recordState" in item) || item.recordState === "current";
-  const availability =
-    item.ticketStatus === "available"
-      ? "https://schema.org/InStock"
-      : item.ticketStatus === "low"
-        ? "https://schema.org/LimitedAvailability"
-        : item.ticketStatus === "sold_out"
-          ? "https://schema.org/SoldOut"
-          : undefined;
 
   return {
     "@context": "https://schema.org",
@@ -78,9 +70,6 @@ export function festivalMusicEvent(item: SeoFestival, language?: Language, path?
     url: absolutePublicUrl(`${language ? `/${language}` : ""}${path ?? `/festivals/${item.slug}`}`),
     sameAs: item.officialUrl,
     ...(currentTickets && item.ticketStatus === "free" ? { isAccessibleForFree: true } : {}),
-    ...(currentTickets && !item.ticketOffers && item.ticketsUrl && availability
-      ? { offers: { "@type": "Offer", url: item.ticketsUrl, availability } }
-      : {}),
   };
 }
 

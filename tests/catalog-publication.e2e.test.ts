@@ -2321,7 +2321,7 @@ test("free admission survives ingestion/replay and stale rollback without ticket
     const event = festivalMusicEvent(item);
     assert.ok(event);
     assert.equal(event.isAccessibleForFree, true);
-    assert.equal(event.offers, undefined);
+    assert.equal("offers" in event, false);
     assert.deepEqual(notificationEventsForChanges(item, value.changes, value.fetchedAt), []);
     const stored = await db.ingestionCandidate.findUniqueOrThrow({
       where: { attemptId: attempt.id },
@@ -2416,10 +2416,9 @@ test("explicit ticket states survive reviewed publication and canonical public r
       assert.equal(item.ticketStatus, status);
       const linked = { ...item, ticketsUrl: "https://festival.example.test/tickets" };
       assert.equal(ticketPresentation(linked).status, status);
-      assert.equal(
-        festivalMusicEvent(linked)?.offers?.availability === "https://schema.org/SoldOut",
-        status === "sold_out",
-      );
+      const event = festivalMusicEvent(linked);
+      assert.ok(event);
+      assert.equal("offers" in event, false);
       const stored = await db.catalogPublication.findUniqueOrThrow({
         where: { id: publication.id },
       });
