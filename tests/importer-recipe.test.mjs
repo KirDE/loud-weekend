@@ -62,6 +62,31 @@ test("a lineup replay emits pinned revisions, normalized values and document evi
   assert.match(result.observations.lineup.evidence.documentSha256, /^[a-f0-9]{64}$/);
 });
 
+test("lineup proof retains exact normalized match indexes before deduplication", () => {
+  const sectionRecipe = structuredClone(lineupRecipe);
+  sectionRecipe.steps[0].section = "#current";
+  const capture = html(
+    "/edition",
+    '<section id="archive"><p class="artist">Archive Act</p></section>' +
+      '<section id="current"><h1 id="year">2027</h1>' +
+      '<p class="artist">A &amp; B</p><p class="artist">Solo</p>' +
+      '<p class="artist"> A  &amp;   B </p></section>',
+  );
+  for (const result of [
+    replayRecipe(binding, sectionRecipe, [capture]),
+    diagnoseRecipeReplay(binding, sectionRecipe, [capture]),
+  ]) {
+    const claim = result.observations.lineup;
+    assert.equal(claim.editionProof.scope, "htmlSection");
+    assert.deepEqual(claim.value, ["A & B", "Solo"]);
+    assert.deepEqual(claim.items, [
+      { value: "A & B", matchIndex: 0 },
+      { value: "Solo", matchIndex: 1 },
+      { value: "A & B", matchIndex: 2 },
+    ]);
+  }
+});
+
 test("multi-step replay retains discovery evidence without attributing organizer data to it", () => {
   const result = replayRecipe(binding, linkedRecipe, [about, home]);
   assert.equal(result.observations.organizerName.value, "Example Organizer");
@@ -90,6 +115,10 @@ test("JSON-LD uses a bounded explicit path and rejects multiple blocks", () => {
   const one = html("/edition", block);
   const { lineup } = replayRecipe(binding, jsonLdRecipe, [one]).observations;
   assert.deepEqual(lineup.value, ["A", "B"]);
+  assert.deepEqual(lineup.items, [
+    { value: "A", matchIndex: 0 },
+    { value: "B", matchIndex: 1 },
+  ]);
   assert.deepEqual(lineup.editionProof, {
     scope: "document",
     observedYear: 2027,

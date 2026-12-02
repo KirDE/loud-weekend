@@ -45,7 +45,10 @@ type StepOutcome = StepContext &
     | { outcome: "failed"; reason: FailReason }
     | { outcome: "notAttempted"; reason: "dependencyUnavailable" }
   );
-type Observations = { lineup?: Observation<string[]>; organizerName?: Observation<string> };
+type LineupObservation = Observation<string[]> & {
+  items: { value: string; matchIndex: number }[];
+};
+type Observations = { lineup?: LineupObservation; organizerName?: Observation<string> };
 
 class EvidenceError extends Error {}
 
@@ -222,7 +225,10 @@ function collectStep(
     const output: Observations = {};
     if (step.fields.lineup) {
       const values = textValues(doc, step.fields.lineup, MAX_FIELD_VALUES, step.section);
-      output.lineup = observe([...new Set(values)], step.fields.lineup);
+      output.lineup = {
+        ...observe([...new Set(values)], step.fields.lineup),
+        items: values.map((value, matchIndex) => ({ value, matchIndex })),
+      };
     }
     if (step.fields.organizerName) {
       const [value] = textValues(doc, step.fields.organizerName, 1, step.section);

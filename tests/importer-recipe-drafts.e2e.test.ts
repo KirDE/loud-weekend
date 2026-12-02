@@ -886,6 +886,9 @@ test("protected capture replay restores exact inputs, including discovery, with 
   assert.equal(expected.status, "replayed");
   if (expected.status === "replayed") {
     assert.deepEqual(expected.preview.observations.lineup?.value, ["Fixture & 🎵"]);
+    assert.deepEqual(expected.preview.observations.lineup?.items, [
+      { value: "Fixture & 🎵", matchIndex: 0 },
+    ]);
     assert.equal(expected.preview.observations.lineup?.editionProof.observedYear, 2027);
     assert.equal(expected.preview.observations.lineup?.editionProof.scope, "document");
   }

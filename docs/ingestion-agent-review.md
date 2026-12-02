@@ -87,8 +87,11 @@ Offline replay pairs each observation's document hash with the observed year
 and the exact edition and field readers. It distinguishes HTML section evidence
 from document-level evidence, which alone cannot establish that a field and
 edition marker share a section. JSON and JSON-LD reader paths remain distinct
-from HTML selectors. These are replay diagnostics, not a reconciled observation,
-proof of completeness or publication permission.
+from HTML selectors. Each lineup item retains its zero-based index in the
+reader's results, including repeated normalized billings. An index refers to
+the scoped selector matches or JSON array elements, not the deduplicated lineup;
+a scalar reader result has index zero. These are replay diagnostics, not a
+reconciled observation, proof of completeness or publication permission.
 
 The internal administrator-only recipe review preflight checks a sealed capture in a
 read-only database snapshot before candidate staging. It requires the
