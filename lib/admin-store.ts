@@ -611,7 +611,7 @@ async function refreshSource(
     });
     runId = run.id;
     stage = "fetch_error";
-    const { response } = await fetchSource(active);
+    const { response, partialFailure } = await fetchSource(active);
     if (!response.ok) {
       httpStatus = response.status;
       throw new Error("Source HTTP failure");
@@ -625,6 +625,7 @@ async function refreshSource(
     if (candidate.observedEditionYears.some((year) => year !== active.editionYear))
       throw new Error("Official source returned another edition");
     const reviewReasons = [...result.reviewReasons];
+    if (partialFailure) reviewReasons.push(partialFailure.error);
     const fields = {
       startDate: "Start date",
       endDate: "End date",
@@ -684,7 +685,11 @@ async function refreshSource(
         });
         if (
           !bound ||
-          !(await completeSourceLease(tx, { ...lease, now: finishedAt, outcome: "success" }))
+          !(await completeSourceLease(tx, {
+            ...lease,
+            now: finishedAt,
+            outcome: partialFailure ? "fetch_error" : "success",
+          }))
         )
           throw new Error("Source or edition changed before recording the refresh");
         const resourceKind = AdminResourceKind.FESTIVAL;

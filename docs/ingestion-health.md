@@ -18,6 +18,12 @@ Sources intentionally configured as `manual_review` run weekly, carry an explici
 
 Diagnostic and summary artifacts contain no credentials and are retained for 30 days.
 
+## Partial Rock Imperium checks
+
+When the official announcement verifies but the ticket seller fails, the lineup evidence remains available for review.
+This does not refresh ticket availability or advance the successful-check timestamp. Retain the seller failure and use
+the existing failure backoff and escalation. An unverified optional announcement does not block a verified ticket update.
+
 ## Nummirock announcement
 
 The 2027 organizer homepage must agree on dates in its title and scheduled event metadata.

@@ -114,10 +114,135 @@ function links(html: string): { href: string; label: string }[] {
     }))
     .get();
 }
+const closingBillTitle = (year: number) =>
+  `ROCK IMPERIUM FESTIVAL ${year} CIERRA SU CARTEL Y ANUNCIA LA DISTRIBUCIÓN POR DÍAS`;
+
+export function findRockImperiumLineupArticle(
+  html: string,
+  source: FestivalSource,
+): string | undefined {
+  if (!isRockImperiumSource(source) || !currentTitle(html, source.editionYear)) return undefined;
+  const $ = actionableMarkup(html);
+  return unique(
+    $(".dt-blog-shortcode article.category-noticias h2.entry-title > a[href]")
+      .toArray()
+      .flatMap((element) => {
+        if (renderedTicketText($(element)) !== closingBillTitle(source.editionYear)) return [];
+        try {
+          const url = new URL($(element).attr("href") ?? "", officialOrigin);
+          const path = new RegExp(`^/es/[a-z0-9-]+-${source.editionYear}(?:-[a-z0-9]+)*/$`);
+          return url.origin === officialOrigin &&
+            path.test(url.pathname) &&
+            !url.username &&
+            !url.password &&
+            !url.search &&
+            !url.hash
+            ? [url.href]
+            : [];
+        } catch {
+          return [];
+        }
+      }),
+  );
+}
+
+const spanishHomeUrl = officialOrigin + "/es/";
+
+export function findRockImperiumSpanishHome(
+  html: string,
+  source: FestivalSource,
+): string | undefined {
+  if (!isRockImperiumSource(source) || !currentTitle(html, source.editionYear)) return undefined;
+  const $ = load(html);
+  const links = $('head link[rel="alternate"][hreflang="es"]');
+  const canonical = $('head link[rel="canonical"]');
+  return links.length === 1 &&
+    links.attr("href") === spanishHomeUrl &&
+    canonical.length === 1 &&
+    canonical.attr("href") === officialOrigin + "/en/"
+    ? spanishHomeUrl
+    : undefined;
+}
+
+export function findRockImperiumCollectedLineupArticle(
+  home: string,
+  documents: readonly PassDocument[],
+  source: FestivalSource,
+): string | undefined {
+  const direct = findRockImperiumLineupArticle(home, source);
+  if (direct) return direct;
+  const alternate = findRockImperiumSpanishHome(home, source);
+  const matches = documents.filter((item) => item.url === alternate);
+  if (matches.length !== 1) return undefined;
+  const $ = load(matches[0].html);
+  const canonical = $('head link[rel="canonical"]');
+  if (canonical.length !== 1 || canonical.attr("href") !== alternate) return undefined;
+  return findRockImperiumLineupArticle(matches[0].html, source);
+}
+
+const cancellationLanguage = new RegExp(
+  "cancelaci[oó]n|retirad[ao]|sustituy[ea]|baja del cartel" +
+    "|no (?:actuar[aá]n?|podr[aá]n? (?:actuar|tocar|participar))" +
+    "|cancelled|canceled|withdrawn|will not perform|replaces",
+  "i",
+);
+
+function closingBill(document: PassDocument, year: number) {
+  const $ = actionableMarkup(document.html);
+  const canonical = $('head link[rel="canonical"]');
+  const heading = $("h1");
+  const article = $("article.type-post.category-noticias");
+  if (
+    canonical.length !== 1 ||
+    canonical.attr("href") !== document.url ||
+    heading.length !== 1 ||
+    renderedTicketText(heading) !== closingBillTitle(year) ||
+    article.length !== 1 ||
+    !/<\/article>/i.test(document.html)
+  )
+    return;
+  const paragraphs = article
+    .find(".wpb_text_column p")
+    .toArray()
+    .map((p) => renderedTicketText($(p)));
+  if (cancellationLanguage.test(renderedTicketText(article))) return;
+  const intro = `Rock Imperium Festival ${year} presenta su cartel completo y la distribución de bandas por días`;
+  if (paragraphs.filter((p) => p.startsWith(intro)).length !== 1) return;
+  const prefix = "A los nombres ya anunciados, encabezados por ";
+  const separator = ", se incorporan ahora ";
+  const credits = paragraphs.filter((p) => p.startsWith(prefix));
+  if (credits.length !== 1) return;
+  const [credit] = credits;
+  // At most 80 names of 70 characters plus separators and the fixed wording.
+  if (credit.length > 6_000 || !credit.endsWith(".")) return;
+  const parts = credit.slice(prefix.length, -1).split(separator);
+  if (parts.length !== 2) return;
+  const groups = parts.map((value) => value.split(/, | y /u));
+  const names = groups.flat();
+  if (
+    groups.some((group) => group.length < 2) ||
+    names.length > 80 ||
+    new Set(names).size !== names.length ||
+    names.some((name) => name.length > 70 || !/^[\p{Lu}\d][\p{Lu}\d &'’$!+().-]*$/u.test(name))
+  )
+    return;
+  // This paragraph lists only the named participants, not the poster's entire bill.
+  return { names, excerpt: credits[0] };
+}
+
 function unique(values: string[]): string | undefined {
   const distinct = [...new Set(values)];
   return distinct.length === 1 ? distinct[0] : undefined;
 }
+export function hasVerifiedRockImperiumLineup(
+  documents: readonly PassDocument[],
+  articleUrl: string,
+  year: number,
+): boolean {
+  const articles = documents.filter((item) => item.url === articleUrl);
+  return articles.length === 1 && Boolean(closingBill(articles[0], year));
+}
+
 export function findRockImperiumLanding(html: string, source: FestivalSource): string | undefined {
   if (!currentTitle(html, source.editionYear)) return undefined;
   const gateways = links(html).flatMap(({ href }) => {
@@ -197,14 +322,7 @@ function announcedArtists(document: PassDocument, year: number): string[] | unde
   const artistParagraphs = paragraphs.filter(
     (p) => !/^(?:Ticket information|Información entradas)\s*:/i.test(p),
   );
-  if (
-    blocks.length !== 1 ||
-    new RegExp(
-      "cancelación|retirada|no actuar[aá]|sustituye|baja del cartel" +
-        "|cancelled|canceled|withdrawn|will not perform|replaces",
-      "i",
-    ).test(artistParagraphs.join(" "))
-  )
+  if (blocks.length !== 1 || cancellationLanguage.test(artistParagraphs.join(" ")))
     return undefined;
   const block = blocks[0];
   if ([...block.matchAll(/\b20\d{2}\b/g)].some(([y]) => Number(y) !== year)) return undefined;
@@ -434,6 +552,22 @@ export function extractRockImperiumCandidate(
       );
     }
   }
+  const articleUrl = findRockImperiumCollectedLineupArticle(home, documents, source);
+  const articles = documents.filter((item) => item.url === articleUrl);
+  const article = articles.length === 1 ? closingBill(articles[0], source.editionYear) : undefined;
+  // An absent or unverified article contributes no lineup evidence and must
+  // not put an independently verified ticket change into manual review.
+  if (articleUrl && article) {
+    candidate.lineup = article.names;
+    candidate.artistListMode = "additive";
+    candidate.lineupScope = "announcement";
+    candidate.evidence.push({
+      field: "lineup",
+      sourceUrl: articleUrl,
+      observedAt: fetchedAt,
+      excerpt: article.excerpt,
+    });
+  }
   const landingUrl = findRockImperiumLanding(home, source);
   if (!landingUrl) {
     candidate.warnings.push("No unambiguous current Rock Imperium ticket gateway");
@@ -447,7 +581,7 @@ export function extractRockImperiumCandidate(
     `Current official ticket gateway links to ${landingUrl}`,
   );
   const landing = documents.find((d) => d.url === landingUrl);
-  if (landing && announcementMarker.test(text(clean(landing.html)))) {
+  if (!articleUrl && landing && announcementMarker.test(text(clean(landing.html)))) {
     const names = announcedArtists(landing, source.editionYear);
     if (names) {
       candidate.lineup = names;

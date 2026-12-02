@@ -263,3 +263,62 @@ for (const stockUrl of [TOLMINATOR_PRODUCT, ROSKILDE_PRODUCTS_URL, POLANDROCK_NE
     assert.ok(await ingestionQueries.latestResult(db, isolatedSlug, stockUrl));
   });
 }
+
+test("persists degraded evidence for protected review without recording a successful check", async () => {
+  const url = "https://example.test/festival";
+  const run = await createIngestionRun(db, {
+    trigger: "TEST",
+    sourceCommit: "degraded",
+    totalSources: 1,
+  });
+  createdRunIds.push(run.id);
+  const baseline = await createIngestionRun(db, {
+    trigger: "TEST",
+    sourceCommit: "degraded-baseline",
+    totalSources: 1,
+  });
+  createdRunIds.push(baseline.id);
+  await persistAttempt(db, {
+    runId: baseline.id,
+    festivalSlug: slug,
+    requestedUrl: url,
+    durationMs: 1,
+    startedAt: now,
+    endedAt: new Date(now.getTime() + 9_000),
+    result: result("2027-06-04", false, ["baseline evidence"]),
+  });
+  const previous = await ingestionQueries.lastSuccessfulCheck(db, slug, url);
+  assert.ok(previous);
+  const endedAt = new Date(now.getTime() + 10_000);
+  const attempt = await persistAttempt(db, {
+    runId: run.id,
+    festivalSlug: slug,
+    requestedUrl: url,
+    httpStatus: 503,
+    retryCount: 2,
+    durationMs: 8,
+    startedAt: now,
+    endedAt,
+    error: "Independent check failed",
+    result: result("2027-06-05", false, ["verified evidence requires review"]),
+  });
+  assert.equal(attempt.status, "REVIEW");
+  assert.equal(attempt.httpStatus, 503);
+  assert.equal(attempt.retryCount, 2);
+  assert.equal(
+    await db.ingestionEvidence.count({ where: { candidate: { attemptId: attempt.id } } }),
+    1,
+  );
+  assert.equal(await ingestionQueries.consecutiveFailures(db, slug, url), 1);
+  assert.deepEqual(await ingestionQueries.lastSuccessfulCheck(db, slug, url), previous);
+  assert.deepEqual(
+    (await ingestionQueries.sourceStates(db)).find((state) => state.festivalSlug === slug)
+      .lastSuccessfulCheck,
+    previous.endedAt,
+  );
+  const finished = await finishIngestionRun(db, run.id);
+  assert.equal(finished.status, "PARTIAL");
+  assert.equal(finished.failed, 1);
+  assert.equal(finished.successful, 0);
+  assert.equal(finished.reviewRequired, 1);
+});

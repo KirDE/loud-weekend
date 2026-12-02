@@ -87,6 +87,9 @@ import {
   isRockImperiumSource,
   envelopeKind,
   findRockImperiumLanding,
+  findRockImperiumCollectedLineupArticle,
+  findRockImperiumSpanishHome,
+  hasVerifiedRockImperiumLineup,
   findRockImperiumCategory,
   findRockImperiumProduct,
   type PassDocument,
@@ -103,7 +106,12 @@ import {
   GRASPOP_DOCUMENTS,
 } from "./adapters/graspop.ts";
 
-export type FetchAttempt = { response: Response; attempts: number; verifiedPrimaryUrl?: string };
+export type FetchAttempt = {
+  response: Response;
+  attempts: number;
+  verifiedPrimaryUrl?: string;
+  partialFailure?: { error: string; httpStatus?: number };
+};
 export type FetchOptions = {
   fetchImpl?: typeof fetch;
   sleep?: (milliseconds: number) => Promise<void>;
@@ -1087,28 +1095,71 @@ async function fetchSourceWithoutTicketSupplement(
     const home = await initial.response.text();
     const documents: PassDocument[] = [];
     let attempts = initial.attempts;
+    let sellerFailure: { response: Response } | { error: unknown } | undefined;
     let url = findRockImperiumLanding(home, source);
-    for (let hop = 0; hop < 3 && url; hop += 1) {
-      // Linked seller pages must not redirect outside the reviewed origin.
-      const linked = await fetchWithRetry(url, "error");
-      attempts += linked.attempts;
-      if (!linked.response.ok) return { response: linked.response, attempts };
-      if (linked.response.url && linked.response.url !== url)
-        throw new Error("Rock Imperium linked document redirected");
-      const document = { url, html: await linked.response.text() };
-      documents.push(document);
-      const categoryUrl = findRockImperiumCategory(document, source.editionYear);
-      url =
-        categoryUrl === document.url
-          ? findRockImperiumProduct(document, source.editionYear)
-          : categoryUrl;
+    try {
+      for (let hop = 0; hop < 3 && url; hop += 1) {
+        const linked = await fetchWithRetry(url, "error");
+        attempts += linked.attempts;
+        if (!linked.response.ok) {
+          sellerFailure = { response: linked.response };
+          break;
+        }
+        if (linked.response.url && linked.response.url !== url)
+          throw new Error("Rock Imperium linked document redirected");
+        const document = { url, html: await linked.response.text() };
+        documents.push(document);
+        const categoryUrl = findRockImperiumCategory(document, source.editionYear);
+        url =
+          categoryUrl === document.url
+            ? findRockImperiumProduct(document, source.editionYear)
+            : categoryUrl;
+      }
+    } catch (error) {
+      attempts += Number((error as Error & { attempts?: number })?.attempts ?? 0);
+      sellerFailure = { error };
     }
+    // Supplemental same-origin pages are not ticket prerequisites.
+    const addLineupDocument = async (target: string | undefined) => {
+      if (!target) return;
+      try {
+        const linked = await fetchWithRetry(target, "error");
+        attempts += linked.attempts;
+        if (linked.response.ok && (!linked.response.url || linked.response.url === target))
+          documents.push({ url: target, html: await boundedTicketText(linked.response) });
+      } catch (error) {
+        attempts += Number((error as Error & { attempts?: number })?.attempts ?? 0);
+        // Extraction never asserts lineup facts from a missing document.
+      }
+    };
+    let lineupUrl = findRockImperiumCollectedLineupArticle(home, documents, source);
+    if (!lineupUrl) {
+      await addLineupDocument(findRockImperiumSpanishHome(home, source));
+      lineupUrl = findRockImperiumCollectedLineupArticle(home, documents, source);
+    }
+    await addLineupDocument(lineupUrl);
+    let partialFailure: FetchAttempt["partialFailure"];
+    if (sellerFailure) {
+      if (!lineupUrl || !hasVerifiedRockImperiumLineup(documents, lineupUrl, source.editionYear)) {
+        if ("response" in sellerFailure) return { response: sellerFailure.response, attempts };
+        const error = sellerFailure.error;
+        throw Object.assign(error instanceof Error ? error : new Error(String(error)), {
+          attempts,
+        });
+      }
+      partialFailure = {
+        error: "Rock Imperium ticket seller check failed",
+        httpStatus: "response" in sellerFailure ? sellerFailure.response.status : undefined,
+      };
+    }
+
     return {
       response: new Response(JSON.stringify({ kind: envelopeKind, home, documents }), {
         status: 200,
         headers: { "content-type": "application/json" },
       }),
       attempts,
+      ...(partialFailure && { partialFailure }),
     };
   }
   if (

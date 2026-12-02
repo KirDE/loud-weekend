@@ -170,7 +170,7 @@ export async function persistAttempt(db: PrismaClient, input: AttemptInput) {
           })),
         });
     }
-    if (result && !independent)
+    if (result && !input.error && !independent)
       await tx.ingestionSourceState.upsert({
         where: { festivalSlug: input.festivalSlug },
         create: {
@@ -198,20 +198,30 @@ export async function finishIngestionRun(db: Client, runId: string) {
   const grouped = await db.ingestionAttempt.groupBy({
     by: ["status"],
     where: { runId },
-    _count: true,
+    _count: { _all: true, error: true },
   });
-  const counts = Object.fromEntries(grouped.map((x) => [x.status, x._count]));
+  const counts = Object.fromEntries(
+    grouped.map(({ status, _count }) => [
+      status,
+      status === "FAILED" ? _count._all : _count._all - _count.error,
+    ]),
+  );
+  const partial = grouped.reduce(
+    (sum, { status, _count }) => sum + (status === "FAILED" ? 0 : _count.error),
+    0,
+  );
   const successful = (counts.UNCHANGED ?? 0) + (counts.REVIEW ?? 0) + (counts.PUBLISHABLE ?? 0);
+  const failed = (counts.FAILED ?? 0) + partial;
   return db.ingestionRun.update({
     where: { id: runId },
     data: {
       endedAt: new Date(),
-      status: counts.FAILED ? (successful ? "PARTIAL" : "FAILED") : "COMPLETED",
+      status: failed ? (successful || partial ? "PARTIAL" : "FAILED") : "COMPLETED",
       successful,
       unchanged: counts.UNCHANGED ?? 0,
-      reviewRequired: counts.REVIEW ?? 0,
+      reviewRequired: grouped.find(({ status }) => status === "REVIEW")?._count._all ?? 0,
       publishable: counts.PUBLISHABLE ?? 0,
-      failed: counts.FAILED ?? 0,
+      failed,
     },
   });
 }
@@ -240,7 +250,7 @@ export const ingestionQueries = {
     db.ingestionSourceState.findMany({ select: { festivalSlug: true, lastSuccessfulCheck: true } }),
   lastSuccessfulCheck: (db: Client, festivalSlug: string, requestedUrl: string) =>
     db.ingestionAttempt.findFirst({
-      where: { festivalSlug, requestedUrl, status: { not: "FAILED" } },
+      where: { festivalSlug, requestedUrl, status: { not: "FAILED" }, error: null },
       orderBy: { endedAt: "desc" },
       select: { endedAt: true },
     }),
@@ -255,10 +265,9 @@ export const ingestionQueries = {
       where: { festivalSlug, ...attemptScope(festivalSlug, requestedUrl) },
       orderBy: { endedAt: "desc" },
       take: 100,
-      select: { status: true },
+      select: { status: true, error: true },
     });
-    return attempts.findIndex(({ status }) => status !== "FAILED") === -1
-      ? attempts.length
-      : attempts.findIndex(({ status }) => status !== "FAILED");
+    const firstSuccess = attempts.findIndex(({ status, error }) => status !== "FAILED" && !error);
+    return firstSuccess === -1 ? attempts.length : firstSuccess;
   },
 };
