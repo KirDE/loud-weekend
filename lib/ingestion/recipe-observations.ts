@@ -23,12 +23,13 @@ const artistIdentity = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("ambiguous"), candidateIds: z.array(id).min(2).max(20) }),
 ]);
 
-function validTimeZone(value: string): boolean {
+/** Runtime-resolved IANA identity for comparison; observations retain the source spelling. */
+export function recipeTimeZoneIdentity(value: string): string | undefined {
+  if (/^[+-]/.test(value)) return undefined;
   try {
-    new Intl.DateTimeFormat("en", { timeZone: value });
-    return !/^[+-]/.test(value);
+    return new Intl.DateTimeFormat("en", { timeZone: value }).resolvedOptions().timeZone;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -36,7 +37,11 @@ const dateInterval = z
   .strictObject({
     startDate: z.iso.date(),
     endDate: z.iso.date(),
-    timeZone: z.string().min(1).max(80).refine(validTimeZone),
+    timeZone: z
+      .string()
+      .min(1)
+      .max(80)
+      .refine((value) => recipeTimeZoneIdentity(value) !== undefined),
   })
   .refine(({ startDate, endDate }) => startDate <= endDate, "End date precedes start date");
 

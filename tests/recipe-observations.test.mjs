@@ -433,6 +433,47 @@ test("contradictory date values keep the entire date group with its evidence in 
   }
 });
 
+test("equal date intervals group timezone aliases and case variants without rewriting evidence", () => {
+  const dates = {
+    kind: "dates",
+    value: { startDate: "2027-01-08", endDate: "2027-01-10", timeZone: "Europe/London" },
+    evidence: evidence("html"),
+  };
+  const steps = [collected("html"), collected("json-ld")];
+  const claim = (value, years = [2027]) => ({
+    ...dates,
+    value: { ...dates.value, ...value },
+    evidence: evidence("json-ld", years),
+  });
+  const orders = (other) => [
+    [dates, other],
+    [other, dates],
+  ];
+  for (const zone of ["Europe/Belfast", "europe/london"]) {
+    for (const claims of orders(claim({ timeZone: zone }))) {
+      const result = assertClaims(claims, steps);
+      assert.deepEqual(result.supported, [claims]);
+      assert.deepEqual(result.review, []);
+    }
+  }
+
+  for (const value of [
+    { timeZone: "UTC" }, // Same local offset in January, but a different zone.
+    { timeZone: "Europe/Belfast", endDate: "2027-01-11" },
+  ]) {
+    for (const claims of orders(claim(value))) {
+      const result = assertClaims(claims, steps);
+      assert.deepEqual(result.supported, []);
+      assert.deepEqual(result.review, [{ reason: "competingValues", observations: claims }]);
+    }
+  }
+
+  const archived = claim({ timeZone: "Europe/Belfast" }, [2026]);
+  const result = assertClaims([archived, dates], steps);
+  assert.deepEqual(result.supported, [[dates]]);
+  assert.deepEqual(result.review, [{ reason: "editionUnproven", observations: [archived] }]);
+});
+
 test("strict input rejects detached evidence, duplicate steps, split groups and trust overrides", () => {
   assert.throws(() => assertClaims([artist(1, { stepId: "absent" })]), /collected capture/);
   assert.throws(

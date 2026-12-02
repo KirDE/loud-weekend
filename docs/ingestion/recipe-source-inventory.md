@@ -84,7 +84,11 @@ boundaries until the corresponding evidence and effect have verified parity.
   catalogue lineup completeness.
 - **Edition dates:** a matching section year does not override an incompatible
   date interval. The whole competing date group stays in review. The domain
-  December–January rollover rule still applies.
+  December–January rollover rule still applies. Date intervals agree only when
+  both endpoints and the named time zone agree. The pinned Node runtime resolves
+  IANA aliases and case variants for comparison without changing the source values.
+  Equal offsets do not imply equal zones. Recheck alias fixtures on runtime or
+  time-zone data upgrades; historical parity comparisons must pin the runtime too.
 - **Reconciliation:** retain competing observations for the reviewer unless a
   shared, explicit authority rule resolves them. Preserve coherent groups such as
   start/end/timezone, venue/address/coordinates and product/price/currency/on-sale

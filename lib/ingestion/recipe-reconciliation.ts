@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { editionDateProblem } from "../domain/edition-dates.ts";
-import { recipeObservationBatchSchema } from "./recipe-observations.ts";
+import { recipeObservationBatchSchema, recipeTimeZoneIdentity } from "./recipe-observations.ts";
 import type { RecipeObservation, RecipeObservationBatch } from "./recipe-observations.ts";
 
 type ReviewReason =
@@ -41,7 +41,12 @@ function agrees(left: RecipeObservation, right: RecipeObservation): boolean {
   if (left.kind === "artist" && right.kind === "artist" && left.assertion !== right.assertion) {
     return false;
   }
-  return isDeepStrictEqual(left.value, right.value);
+  if (isDeepStrictEqual(left.value, right.value)) return true;
+  if (left.kind !== "dates" || right.kind !== "dates") return false;
+  const { startDate, endDate, timeZone } = left.value;
+  if (startDate !== right.value.startDate || endDate !== right.value.endDate) return false;
+  const leftZone = recipeTimeZoneIdentity(timeZone);
+  return leftZone !== undefined && leftZone === recipeTimeZoneIdentity(right.value.timeZone);
 }
 
 type OfferObservation = Extract<RecipeObservation, { kind: "offer" }>;
