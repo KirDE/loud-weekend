@@ -190,12 +190,17 @@ successful fetch or an authorized observation.
 New claims also retain a versioned catalogue comparison baseline from the
 same repeatable-read transaction: edition identity, dates, status and
 completeness, the date-matched organizer name and the ordered roster's artist
-IDs, billing, position and status. This narrow baseline does not snapshot
-aliases, credentials, source bodies or private user data. The claim fails
-without taking a lease if the baseline exceeds 2,048 roster entries or
-256 KiB of serialized JSON. Older pins have no baseline; do not reconstruct
-one from the current catalogue. A pinned baseline is historical input, not a
-substitute for checking current catalogue preconditions at apply time.
+IDs, billing, position and status. Version 2 also preserves the public
+catalogue name and aliases of each artist already on that edition's roster,
+so later catalogue edits cannot change those historical comparison inputs.
+This is roster-scoped evidence only: it cannot establish global alias
+uniqueness, resolve new artists, or authorize publication. The baseline
+does not snapshot credentials, source bodies or private user data. The claim
+fails without taking a lease if the baseline exceeds 2,048 roster entries
+or 256 KiB of serialized JSON. Version 1 remains readable without names
+or aliases, and older pins may have no baseline at all. Never fill these
+gaps from the current catalogue. Check current catalogue preconditions
+separately at apply time.
 
 An administrator can retain one capture set for a live recipe claim by
 supplying the original attempt ID, owner and lease revision. Capture storage

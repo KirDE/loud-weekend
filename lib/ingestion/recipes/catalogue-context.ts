@@ -16,8 +16,7 @@ const lineupEntry = z.strictObject({
   position: z.number().int(),
   status: z.enum(LineupEntryStatus),
 });
-const catalogueContextV1 = z.strictObject({
-  version: z.literal(1),
+const editionContext = z.strictObject({
   editionId: z.string().min(1),
   festivalId: z.string().min(1),
   year: z.number().int(),
@@ -26,15 +25,27 @@ const catalogueContextV1 = z.strictObject({
   status: z.enum(FestivalStatus),
   completeness: z.enum(EditionCompleteness),
   organizerName: z.string().nullable(),
-  lineup: z.array(z.unknown()).max(MAX_LINEUP_ENTRIES).pipe(z.array(lineupEntry)),
 });
+const boundedLineup = z.array(z.unknown()).max(MAX_LINEUP_ENTRIES);
+const catalogueContextV1 = editionContext.extend({
+  version: z.literal(1),
+  lineup: boundedLineup.pipe(z.array(lineupEntry)),
+});
+const lineupEntryWithIdentity = lineupEntry.extend({
+  artist: z.strictObject({ name: z.string().min(1), aliases: z.array(z.string()) }),
+});
+const catalogueContextV2 = editionContext.extend({
+  version: z.literal(2),
+  lineup: boundedLineup.pipe(z.array(lineupEntryWithIdentity)),
+});
+const catalogueContext = z.discriminatedUnion("version", [catalogueContextV1, catalogueContextV2]);
 
-export type RecipeCatalogueContext = z.infer<typeof catalogueContextV1>;
+export type RecipeCatalogueContext = z.infer<typeof catalogueContext>;
 
-/** Decode only the version we know and only for the immutable draft's edition. */
+/** Decode supported versions as stored and only for the immutable draft's edition. */
 export function decodeRecipeCatalogueContext(value: Prisma.JsonValue, editionId: string) {
   if (Buffer.byteLength(JSON.stringify(value), "utf8") > MAX_CONTEXT_BYTES) return null;
-  const parsed = catalogueContextV1.safeParse(value);
+  const parsed = catalogueContext.safeParse(value);
   return parsed.success && parsed.data.editionId === editionId ? parsed.data : null;
 }
 
@@ -60,14 +71,20 @@ export async function readRecipeCatalogueContext(
         lineup: {
           take: MAX_LINEUP_ENTRIES + 1,
           orderBy: [{ billing: "asc" }, { position: "asc" }],
-          select: { artistId: true, billing: true, position: true, status: true },
+          select: {
+            artistId: true,
+            billing: true,
+            position: true,
+            status: true,
+            artist: { select: { name: true, aliases: true } },
+          },
         },
       },
     });
   const firstDay = date(startDate);
   const lastDay = date(endDate);
-  const context: RecipeCatalogueContext = {
-    version: 1,
+  const context: z.infer<typeof catalogueContextV2> = {
+    version: 2,
     editionId: id,
     festivalId,
     year,
@@ -86,5 +103,5 @@ export async function readRecipeCatalogueContext(
     Buffer.byteLength(JSON.stringify(context), "utf8") > MAX_CONTEXT_BYTES
   )
     throw new Error("Recipe catalogue comparison context exceeds its size limit");
-  return catalogueContextV1.parse(context);
+  return catalogueContextV2.parse(context);
 }

@@ -575,13 +575,23 @@ test("recipe completion fences stale generations and replacement leases after ro
       topTracks: [],
       recentSetlists: [],
       freshness: {},
-      aliases: [],
+      aliases: ["Synthetic original alias"],
       genres: [],
     },
   });
   await db.lineupEntry.create({
     data: { editionId: scope.editionId, artistId: artist.id, billing: "LINEUP", position: 0 },
   });
+  const originalIdentity = { name: artist.name, aliases: artist.aliases };
+  const changedIdentity = { name: "Synthetic renamed artist", aliases: ["Synthetic new alias"] };
+  await db.artist.update({
+    where: { id: artist.id },
+    data: { aliases: ["😀".repeat(65_536)] },
+  });
+  await assert.rejects(claim(owner), /catalogue comparison context exceeds its size limit/);
+  assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), beforeClaim);
+  assert.equal(await db.recipeAttemptPin.count({ where: { sourceId: source.id } }), 0);
+  await db.artist.update({ where: { id: artist.id }, data: originalIdentity });
   let checkedClaim = false;
   const instrumented = db.$extends({
     query: {
@@ -601,6 +611,7 @@ test("recipe completion fences stale generations and replacement leases after ro
               where: { id: scope.editionId },
               data: { startDate: new Date("2027-08-01"), endDate: new Date("2027-08-02") },
             }),
+            db.artist.update({ where: { id: artist.id }, data: changedIdentity }),
             db.lineupEntry.update({
               where: { editionId_artistId: { editionId: scope.editionId, artistId: artist.id } },
               data: { status: "CANCELLED" },
@@ -622,7 +633,7 @@ test("recipe completion fences stale generations and replacement leases after ro
   assert(started);
   const { lease: leased, pin: oldPin, catalogueContext } = started;
   assert.deepEqual(catalogueContext, {
-    version: 1,
+    version: 2,
     editionId: scope.editionId,
     festivalId: source.festivalId,
     year: 2027,
@@ -631,7 +642,15 @@ test("recipe completion fences stale generations and replacement leases after ro
     status: "TBA",
     completeness: "TBA",
     organizerName: null,
-    lineup: [{ artistId: artist.id, billing: "LINEUP", position: 0, status: "ANNOUNCED" }],
+    lineup: [
+      {
+        artistId: artist.id,
+        billing: "LINEUP",
+        position: 0,
+        status: "ANNOUNCED",
+        artist: originalIdentity,
+      },
+    ],
   });
   assert.equal(await claim(randomUUID()), null, "the native source lease excludes another owner");
   const existing = await db.festivalSource.findUniqueOrThrow({ where });
@@ -767,7 +786,15 @@ test("recipe completion fences stale generations and replacement leases after ro
     ...catalogueContext,
     startDate: "2027-08-01",
     endDate: "2027-08-02",
-    lineup: [{ artistId: artist.id, billing: "LINEUP", position: 0, status: "CANCELLED" }],
+    lineup: [
+      {
+        artistId: artist.id,
+        billing: "LINEUP",
+        position: 0,
+        status: "CANCELLED",
+        artist: changedIdentity,
+      },
+    ],
   });
   assert.equal(history[0]?.draft.editionId, scope.editionId);
   assert.deepEqual(history[0]?.draft.binding, makeBinding(1));
@@ -1030,16 +1057,26 @@ test("attempt captures belong to one live claim and remain readable after rollba
   });
   assert.equal(await db.importerRecipeCaptureRun.count({ where: { sourceId: source.id } }), 1);
 
-  // Simulate records created before baseline retention and records restored with
-  // an unsupported or wrong-edition baseline. Never rewrite a historical pin.
+  // Check legacy baselines as stored, without filling in identity from live rows.
   const bodies = await db.importerRecipeCaptureBody.findMany({
     where: { runId: run.id },
     select: { position: true, body: true },
   });
-  for (const context of [
-    undefined,
-    { ...started.catalogueContext, version: 2 },
-    { ...started.catalogueContext, editionId: randomUUID() },
+  const legacyContext = {
+    ...started.catalogueContext,
+    version: 1,
+    lineup: started.catalogueContext.lineup.map(({ artistId, billing, position, status }) => ({
+      artistId,
+      billing,
+      position,
+      status,
+    })),
+  };
+  for (const { context, valid } of [
+    { context: undefined, valid: true },
+    { context: legacyContext, valid: true },
+    { context: { ...started.catalogueContext, version: 3 }, valid: false },
+    { context: { ...started.catalogueContext, editionId: randomUUID() }, valid: false },
   ]) {
     const historicalPin = await db.recipeAttemptPin.create({
       data: {
@@ -1070,12 +1107,12 @@ test("attempt captures belong to one live claim and remain readable after rollba
       { id: restoredRun.id, actorId: key.actorId },
       now,
     );
-    if (context) {
+    if (!valid) {
       assert.deepEqual(replay, { status: "invalid" });
     } else {
       assert(replay.status === "replayed");
       assert.equal(replay.attempt?.id, historicalPin.id);
-      assert.equal(replay.attempt?.catalogueContext, null);
+      assert.deepEqual(replay.attempt?.catalogueContext, context ?? null);
     }
     assert.equal(
       (
