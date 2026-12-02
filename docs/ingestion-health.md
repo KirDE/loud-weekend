@@ -17,3 +17,10 @@ Sources intentionally configured as `manual_review` run weekly, carry an explici
 - Tolminator: the official HTTPS homepage publishes the cross-month 2027 date range in stable rendered markup. A festival-specific adapter extracts that range while the generic fallback retains the official ticket link.
 
 Diagnostic and summary artifacts contain no credentials and are retained for 30 days.
+
+## Nummirock announcement
+
+The 2027 organizer homepage must agree on dates in its title and scheduled event metadata.
+The current-edition artist cards supply unranked, additive credits; the structured performer list can lag that grid.
+This source does not establish ticket stock. Initial publication and subsequent changes require protected review.
+Reviewed lineup publication neither reclassifies known artists based on CSS nor starts an initial playlist job.
