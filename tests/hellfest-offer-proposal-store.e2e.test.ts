@@ -606,3 +606,87 @@ test("operator command stages exact target only, preview and failures leave last
     Date.now = realNow;
   }
 });
+
+test("verified resale stays pending until exact approval and expires with its tiers", async () => {
+  const { decideHellfestOffers } = await import("../lib/ingestion/ticket-offer-proposal-store.ts");
+  // @ts-expect-error Actual JavaScript CLI module, no test-only alternate command implementation.
+  const { runCollection } = await import("../scripts/collect-hellfest-offers.mjs");
+  const office = "https://tickets.hellfest.fr/en/index.html";
+  const resale = "https://tickets.hellfest.fr/en/resale.html";
+  const bodies = new Map([
+    ["https://hellfest.fr/", html],
+    [
+      office,
+      readFileSync(new URL("./fixtures/hellfest/resale-office.html", import.meta.url), "utf8"),
+    ],
+    [
+      resale,
+      readFileSync(new URL("./fixtures/hellfest/resale-info.html", import.meta.url), "utf8"),
+    ],
+  ]);
+  const previous = await db.ticketOfferProposalSnapshot.findFirstOrThrow({
+    where: { editionId },
+    orderBy: { observedAt: "desc" },
+  });
+  const actor = await db.user.create({
+    data: { email: `synthetic-resale-${randomUUID()}@example.invalid`, role: "EDITOR" },
+  });
+  const oldAllowlist = process.env.ADMIN_EMAILS;
+  const before = await db.festivalEdition.findUnique({ where: { id: editionId } });
+  const providerJobs = await db.catalogPlaylistRefresh.count();
+  const clock = Date.now;
+  try {
+    process.env.ADMIN_EMAILS = actor.email;
+    Date.now = () => previous.observedAt.getTime() + 2_000;
+    const { snapshotId, contentHash } = await runCollection(
+      ["--year=2027", "--include-resale", "--stage-pending", `--edition-id=${editionId}`],
+      {
+        db,
+        fetchImpl: async (target: string) => {
+          assert.ok(bodies.has(target));
+          const response = new Response(bodies.get(target), {
+            headers: { "content-type": "text/html" },
+          });
+          Object.defineProperty(response, "url", { value: target });
+          return response;
+        },
+      },
+    );
+    assert.equal((await publicItem()).ticketOffers?.resale, undefined);
+    const pending = await readPendingHellfestOffers(db, editionId);
+    assert.equal(pending?.reviewState, "pending");
+    assert.equal(pending?.proposal.resale?.url, resale);
+    assert.match(pending?.proposal.resale?.pageHash ?? "", /^[a-f0-9]{64}$/);
+    await assert.rejects(
+      decideHellfestOffers(db, {
+        snapshotId,
+        expectedContentHash: previous.contentHash,
+        decision: "approve",
+        actorId: actor.id,
+      }),
+      /revision conflict/,
+    );
+    await decideHellfestOffers(db, {
+      snapshotId,
+      expectedContentHash: contentHash,
+      decision: "approve",
+      actorId: actor.id,
+    });
+    const published = await publicItem();
+    assert.deepEqual(published.ticketOffers?.resale, {
+      url: resale,
+      sourceUrl: office,
+      observedAt: pending?.proposal.resale?.observedAt,
+    });
+    assert.equal(published.ticketOffers?.offers[0].price?.fees, "unknown");
+    assert.deepEqual(await db.festivalEdition.findUnique({ where: { id: editionId } }), before);
+    assert.equal(await db.catalogPlaylistRefresh.count(), providerJobs);
+    Date.now = () => Date.parse(pending!.proposal.observedAt) + 86_400_001;
+    assert.equal((await publicItem()).ticketOffers, undefined);
+  } finally {
+    Date.now = clock;
+    if (oldAllowlist === undefined) delete process.env.ADMIN_EMAILS;
+    else process.env.ADMIN_EMAILS = oldAllowlist;
+    await db.user.update({ where: { id: actor.id }, data: { role: "USER" } });
+  }
+});

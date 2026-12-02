@@ -117,6 +117,46 @@ for (const locale of ["en", "de", "ru"])
     assert.equal(calls.length, 3);
     assert.equal(calls[0].options.cache, "no-store");
   });
+for (const [locale, approve, help, categoriesOnly] of [
+  [
+    "en",
+    "Approve categories and resale link",
+    "the official resale link shown below",
+    "Approve categories",
+  ],
+  [
+    "de",
+    "Kategorien und Weiterverkaufslink freigeben",
+    "den unten gezeigten offiziellen Weiterverkaufslink",
+    "Kategorien freigeben",
+  ],
+  [
+    "ru",
+    "Одобрить категории и ссылку на перепродажу",
+    "указанную ниже официальную ссылку на перепродажу",
+    "Одобрить категории",
+  ],
+])
+  test(`queue discloses resale in the approval only when present in ${locale}`, async () => {
+    for (const withResale of [true, false]) {
+      const value = snapshot();
+      if (withResale)
+        value.proposal.resale = {
+          url: "https://tickets.hellfest.fr/en/resale.html",
+          sourceUrl: "https://tickets.hellfest.fr/en/index.html",
+          observedAt: value.proposal.observedAt,
+          officeHash: "b".repeat(64),
+          pageHash: "c".repeat(64),
+        };
+      const h = harness(async () => reply(value), locale);
+      await h.buttons(h.render())[0].props.onClick();
+      const loaded = h.render();
+      const html = renderToStaticMarkup(loaded);
+      assert.equal(h.buttons(loaded)[2].props.children, withResale ? approve : categoriesOnly);
+      assert.equal(html.includes(help), withResale);
+      assert.equal(html.includes("https://tickets.hellfest.fr/en/resale.html"), withResale);
+    }
+  });
 test("queue clears stale actions on conflict, invalid data, denial or unconfirmed decision", async () => {
   for (const failure of [
     reply({ error: "Conflict" }, 409),

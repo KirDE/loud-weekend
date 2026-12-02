@@ -1,4 +1,11 @@
 import { load } from "cheerio";
+import { removeHiddenHellfestMarkup } from "./hellfest-ticket-visibility.ts";
+import { extractHellfestResaleEvidence } from "./hellfest-resale.ts";
+
+type OptionalResaleDocuments = Omit<
+  Parameters<typeof extractHellfestResaleEvidence>[0],
+  "editionYear"
+>;
 import type {
   TicketOfferProposal,
   TicketOfferProposalBatch,
@@ -23,6 +30,7 @@ export function extractHellfestOfferProposals(input: {
   status: number;
   editionYear: number;
   observedAt: string;
+  resaleDocuments?: OptionalResaleDocuments;
 }): TicketOfferProposalBatch {
   const result: TicketOfferProposalBatch = {
     festivalSlug,
@@ -51,17 +59,8 @@ export function extractHellfestOfferProposals(input: {
   if (Buffer.byteLength(input.html) > 2_000_000)
     return fail("Hellfest document exceeds bounded size");
   const $ = load(input.html);
-  $(
-    "script,style,template,noscript,nav,aside,footer,[hidden],[inert],[aria-hidden='true']",
-  ).remove();
-  $("[style]").each((_, el) => {
-    if (
-      /display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)|opacity\s*:\s*0(?:\s|;|$)/i.test(
-        $(el).attr("style") ?? "",
-      )
-    )
-      $(el).remove();
-  });
+  $("nav,aside,footer").remove();
+  removeHiddenHellfestMarkup($);
   const title = compact($("title").text());
   const identity = title.match(
     /^Hellfest \| (\d{1,2}) > (\d{1,2}) Juin (20\d{2}) \| Clisson - France$/,
@@ -84,9 +83,20 @@ export function extractHellfestOfferProposals(input: {
   )
     return fail("Hellfest visible edition dates missing");
   const containers = $(".home__tickets-cards");
-  const cards = containers.children(".home__ticket-card");
-  if (containers.length !== 1 || cards.length !== 2 || $(".home__ticket-card").length !== 2)
+  const allCards = containers.children(".home__ticket-card");
+  const ancillary = allCards.filter(".home__ticket-card--extreme");
+  const cards = allCards.not(ancillary);
+  if (
+    containers.length !== 1 ||
+    cards.length !== 2 ||
+    $(".home__ticket-card").length !== allCards.length ||
+    ancillary.length > 1 ||
+    (ancillary.length === 1 &&
+      (ancillary.find(".subtitle").length !== 1 ||
+        compact(ancillary.find(".subtitle").text()).toLowerCase() !== "extreme zone"))
+  ) {
     return fail("Hellfest ordinary tier structure changed");
+  }
   const offers: TicketOfferProposal[] = [];
   for (const el of cards.toArray()) {
     const card = $(el);
@@ -139,6 +149,14 @@ export function extractHellfestOfferProposals(input: {
       observedAt: input.observedAt,
       excerpt: compact(card.text()).slice(0, 500),
     });
+  }
+  if (input.resaleDocuments) {
+    const resale = extractHellfestResaleEvidence({
+      ...input.resaleDocuments,
+      editionYear: input.editionYear,
+    });
+    if (!resale) return fail("Hellfest resale evidence does not match the edition");
+    result.resale = resale;
   }
   result.offers = offers;
   return result;

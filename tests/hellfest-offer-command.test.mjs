@@ -37,6 +37,7 @@ test("strict explicit CLI modes reject typo/duplicate/override args before any w
     year: 2027,
     editionId: undefined,
     stage: false,
+    includeResale: false,
   });
 });
 test("preview performs one strict public GET and never touches injected DB", async () => {
@@ -126,4 +127,50 @@ test("actual CLI help/invalid/missing DB are bounded, offline and redact environ
     if (!status) assert.match(result.stdout, /read-only preview/);
     else assert.match(result.stderr, /hellfest_collection_failed/);
   }
+});
+
+test("explicit resale preview binds both public documents without changing tier prices or availability", async () => {
+  const office = "https://tickets.hellfest.fr/en/index.html";
+  const resale = "https://tickets.hellfest.fr/en/resale.html";
+  const requested = [];
+  const fetchImpl = async (target) => {
+    requested.push(target);
+    if (target === "https://hellfest.fr/") return response();
+    assert.ok([office, resale].includes(target));
+    const fixture = target === office ? "resale-office.html" : "resale-info.html";
+    const document = new Response(
+      readFileSync(new URL(`./fixtures/hellfest/${fixture}`, import.meta.url), "utf8"),
+      { headers: { "content-type": "text/html" } },
+    );
+    Object.defineProperty(document, "url", { value: target });
+    return document;
+  };
+  const args = ["--year=2027", "--include-resale"];
+  const { proposal, writes } = await runCollection(args, { fetchImpl });
+  assert.equal(writes, false);
+  assert.deepEqual(requested, ["https://hellfest.fr/", office, resale]);
+  assert.equal(proposal.resale.url, resale);
+  assert.equal(proposal.resale.sourceUrl, office);
+  assert.match(proposal.resale.officeHash, /^[a-f0-9]{64}$/);
+  assert.match(proposal.resale.pageHash, /^[a-f0-9]{64}$/);
+  assert.deepEqual(
+    proposal.offers.map((o) => [o.status, o.price?.fees]),
+    [
+      ["sold_out", "unknown"],
+      ["not_on_sale", undefined],
+    ],
+  );
+  await assert.rejects(
+    runCollection(args, {
+      fetchImpl: async (target) => {
+        if (target !== resale) return fetchImpl(target);
+        const old = new Response("<title>Official resale | Hellfest 2026</title>", {
+          headers: { "content-type": "text/html" },
+        });
+        Object.defineProperty(old, "url", { value: target });
+        return old;
+      },
+    }),
+    /Unverified Hellfest resale link/,
+  );
 });

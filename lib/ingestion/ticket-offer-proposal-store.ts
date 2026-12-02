@@ -16,6 +16,7 @@ import {
   ROCK_IMPERIUM_OFFER_PARSER,
   type PassEnvelope,
 } from "./adapters/rock-imperium.ts";
+import { HELLFEST_RESALE_OFFICE, HELLFEST_RESALE_PAGE } from "./adapters/hellfest-resale.ts";
 import { mapSource } from "../sources/repository.ts";
 
 const digest = (value: z.infer<typeof schema>) =>
@@ -49,6 +50,7 @@ export async function stageHellfestOffers(
     finalUrl: string;
     status: number;
     observedAt: string;
+    resaleDocuments?: Parameters<typeof extractHellfestOfferProposals>[0]["resaleDocuments"];
   },
 ) {
   return stageOffers(db, input.editionId, version, async (_tx, edition) => {
@@ -181,6 +183,9 @@ function validateSnapshot(
         isRockImperiumOfferUrl(row.sourceUrl, row.edition.year);
   if (
     !validSource ||
+    (value.resale &&
+      (value.resale.url !== HELLFEST_RESALE_PAGE ||
+        value.resale.sourceUrl !== HELLFEST_RESALE_OFFICE)) ||
     target.slug !== value.festivalSlug ||
     value.sourceUrl !== row.sourceUrl ||
     row.edition.recordState !== "CURRENT" ||

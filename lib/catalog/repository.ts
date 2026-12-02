@@ -125,6 +125,15 @@ export class DatabaseCatalogRepository implements CatalogRepository {
         editionYear,
         sourceUrl,
         observedAt,
+        ...(proposal.resale
+          ? {
+              resale: {
+                url: proposal.resale.url,
+                sourceUrl: proposal.resale.sourceUrl,
+                observedAt: proposal.resale.observedAt,
+              },
+            }
+          : {}),
         offers: offers.map(({ key, kind, status, price, saleDateText }) => ({
           key,
           kind,

@@ -14,6 +14,8 @@ const copy = {
     sale: "Sale announcement (year/time zone not specified)",
     source: "Official source",
     checked: "Checked",
+    resale: "Official resale information",
+    resaleUnknown: "Resale availability not verified",
   },
   de: {
     title: "Ticketkategorien",
@@ -28,6 +30,8 @@ const copy = {
     sale: "Verkaufsankündigung (Jahr/Zeitzone nicht angegeben)",
     source: "Offizielle Quelle",
     checked: "Geprüft",
+    resale: "Offizielle Informationen zum Weiterverkauf",
+    resaleUnknown: "Verfügbarkeit beim Weiterverkauf nicht bestätigt",
   },
   ru: {
     title: "Категории билетов",
@@ -42,6 +46,8 @@ const copy = {
     sale: "Анонс продажи (год и часовой пояс не указаны)",
     source: "Официальный источник",
     checked: "Проверено",
+    resale: "Официальная информация о перепродаже",
+    resaleUnknown: "Наличие билетов на перепродаже не подтверждено",
   },
 } as const;
 
@@ -83,6 +89,15 @@ export function FestivalTicketOffers({
           </article>
         ))}
       </div>
+      {value.resale && (
+        <p>
+          <a href={value.resale.url} target="_blank" rel="noreferrer">
+            {t.resale}
+          </a>
+          {" · "}
+          {t.resaleUnknown}
+        </p>
+      )}
       <p>
         <a href={value.sourceUrl} target="_blank" rel="noreferrer">
           {t.source}

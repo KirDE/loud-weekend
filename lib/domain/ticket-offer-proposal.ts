@@ -14,6 +14,7 @@ export type TicketOfferProposal = {
   observedAt: string;
   excerpt: string;
 };
+type PublicResaleLink = { url: string; sourceUrl: string; observedAt: string };
 export type TicketOfferProposalBatch = {
   festivalSlug: string;
   editionYear: number;
@@ -21,6 +22,7 @@ export type TicketOfferProposalBatch = {
   observedAt: string;
   offers: TicketOfferProposal[];
   warnings: string[];
+  resale?: PublicResaleLink & { officeHash: string; pageHash: string };
 };
 
 /** Public approved projection: no review IDs, actor, hash or internal excerpts. */
@@ -28,5 +30,6 @@ export type PublicTicketOffers = {
   editionYear: number;
   sourceUrl: string;
   observedAt: string;
+  resale?: PublicResaleLink;
   offers: Pick<TicketOfferProposal, "key" | "kind" | "status" | "price" | "saleDateText">[];
 };
