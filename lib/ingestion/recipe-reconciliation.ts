@@ -101,21 +101,58 @@ function findCompetingEditionProof(batch: RecipeObservationBatch): RecipeObserva
 }
 
 function findCompetingArtistIdentities(eligible: RecipeObservation[]): ArtistObservation[][] {
+  const artists = eligible.filter((item): item is ArtistObservation => item.kind === "artist");
   const billings = new Map<string, ArtistObservation[]>();
-  for (const item of eligible) {
-    if (item.kind !== "artist") continue;
+  const resolvedIds = new Map<string, ArtistObservation[]>();
+  for (const item of artists) {
     // This key detects conflicting claims about a billing, never assigns an identity.
     const key = item.value.billingText.toLowerCase().normalize("NFC").replace(/\s+/gu, " ");
     const claims = billings.get(key);
     if (claims) claims.push(item);
     else billings.set(key, [item]);
+
+    const { identity } = item.value;
+    if (identity.status === "resolved") {
+      const resolved = resolvedIds.get(identity.artistId);
+      if (resolved) resolved.push(item);
+      else resolvedIds.set(identity.artistId, [item]);
+    }
   }
-  return [...billings.values()].filter((claims) => {
+
+  const disputedBillings = new Map<ArtistObservation, ArtistObservation[]>();
+  for (const claims of billings.values()) {
     const ids = claims.flatMap(({ value: { identity } }) =>
       identity.status === "resolved" ? [identity.artistId] : [],
     );
-    return ids.length > 0 && (ids.length !== claims.length || new Set(ids).size > 1);
-  });
+    if (ids.length > 0 && (ids.length !== claims.length || new Set(ids).size > 1)) {
+      for (const claim of claims) disputedBillings.set(claim, claims);
+    }
+  }
+
+  // Follow confirmed identities across aliases, but never treat ambiguous candidate IDs as links.
+  const visitedGroups = new Set<ArtistObservation[]>();
+  const caseByClaim = new Map<ArtistObservation, ArtistObservation[]>();
+  const cases: ArtistObservation[][] = [];
+  for (const seed of disputedBillings.keys()) {
+    if (caseByClaim.has(seed)) continue;
+    const reviewCase: ArtistObservation[] = [];
+    cases.push(reviewCase);
+    const pending = [seed];
+    for (let claim = pending.pop(); claim; claim = pending.pop()) {
+      if (caseByClaim.has(claim)) continue;
+      caseByClaim.set(claim, reviewCase);
+      const { identity } = claim.value;
+      const canonical =
+        identity.status === "resolved" ? resolvedIds.get(identity.artistId) : undefined;
+      for (const group of [disputedBillings.get(claim), canonical]) {
+        if (!group || visitedGroups.has(group)) continue;
+        visitedGroups.add(group);
+        for (const linked of group) pending.push(linked);
+      }
+    }
+  }
+  for (const claim of artists) caseByClaim.get(claim)?.push(claim);
+  return cases;
 }
 
 /** Preview only. Supported evidence is not permission to change the catalogue. */

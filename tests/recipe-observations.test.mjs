@@ -336,6 +336,45 @@ test("wrong-edition identity evidence does not block a proven artist announcemen
   assert.deepEqual(result.review, [{ reason: "editionUnproven", observations: [archive] }]);
 });
 
+test("billing uncertainty cannot release an alternate billing with a competing withdrawal", () => {
+  const withdrawn = artist(1, { assertion: "withdrawn" });
+  const uncertain = artist(1, { stepId: "json" });
+  uncertain.value.identity = { status: "unresolved" };
+  const alternate = artist(1, { stepId: "json" });
+  alternate.value.billingText = "Fixture Act!";
+  const unrelated = artist(2);
+  const steps = [collected("html"), collected("json")];
+  const baseline = assertClaims([withdrawn, alternate, unrelated], steps);
+  assert.deepEqual(previewAnnouncementRoster([], baseline), ["artist-2"]);
+
+  const claims = [withdrawn, uncertain, alternate];
+  for (const observations of [claims, claims.toReversed()]) {
+    const result = assertClaims([...observations, unrelated], steps);
+    assert.deepEqual(previewAnnouncementRoster([], result), ["artist-2"]);
+    assert.deepEqual(result.review, [{ reason: "competingArtistIdentity", observations }]);
+  }
+});
+
+test("overlapping identity conflicts form one case without using ambiguous candidates as links", () => {
+  const first = artist(1);
+  const bridgeA = artist(2);
+  bridgeA.value.billingText = first.value.billingText;
+  const bridgeB = artist(2);
+  const third = artist(3);
+  third.value.billingText = bridgeB.value.billingText;
+  const alias = artist(3);
+  const ambiguous = artist(1);
+  ambiguous.value.identity = { status: "ambiguous", candidateIds: ["artist-1", "artist-4"] };
+  const unrelated = artist(4);
+
+  const claims = [first, bridgeA, bridgeB, third, alias, ambiguous];
+  for (const observations of [claims, claims.toReversed()]) {
+    const result = assertClaims([...observations, unrelated]);
+    assert.deepEqual(previewAnnouncementRoster([], result), ["artist-4"]);
+    assert.deepEqual(result.review, [{ reason: "competingArtistIdentity", observations }]);
+  }
+});
+
 test("withdrawal versus announcement and competing billing claims do not pick a winner", () => {
   const observations = [
     artist(1),
