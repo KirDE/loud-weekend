@@ -97,6 +97,7 @@ export async function inspectSource(db: Database, sourceId: string) {
     where: {
       festivalSlug: s.festivalSlug,
       requestedUrl: s.url,
+      recipeCaptureId: null,
       endedAt: { gte: s.configurationBackfilledAt ?? s.createdAt },
     },
     orderBy: [{ endedAt: "desc" }, { id: "desc" }],

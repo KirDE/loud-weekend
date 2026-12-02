@@ -114,7 +114,7 @@ export async function importReviewedVenue(
       }
 
       const candidate = await tx.ingestionCandidate.findUnique({
-        where: { id: approval.candidateId },
+        where: { id: approval.candidateId, attempt: { recipeCaptureId: null } },
         include: { evidence: true },
       });
       const scope = z

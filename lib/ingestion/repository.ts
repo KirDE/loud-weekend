@@ -55,9 +55,11 @@ const attemptScope = (
   requestedUrl?: string,
 ): Prisma.IngestionAttemptWhereInput => {
   const organizerUrl = editionOrganizerSourceUrl(festivalSlug);
+  const legacy = { recipeCaptureId: null };
   return requestedUrl
-    ? { requestedUrl }
+    ? { ...legacy, requestedUrl }
     : {
+        ...legacy,
         requestedUrl: {
           notIn: [
             ...independentTicketUrls,
@@ -327,7 +329,12 @@ export const ingestionQueries = {
     db.ingestionSourceState.findMany({ select: { festivalSlug: true, lastSuccessfulCheck: true } }),
   lastSuccessfulCheck: (db: Client, festivalSlug: string, requestedUrl: string) =>
     db.ingestionAttempt.findFirst({
-      where: { festivalSlug, requestedUrl, status: { not: "FAILED" }, error: null },
+      where: {
+        festivalSlug,
+        ...attemptScope(festivalSlug, requestedUrl),
+        status: { not: "FAILED" },
+        error: null,
+      },
       orderBy: { endedAt: "desc" },
       select: { endedAt: true },
     }),

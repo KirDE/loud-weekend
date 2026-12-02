@@ -731,6 +731,7 @@ model ImporterRecipeCaptureRun {
   pin RecipeAttemptPin? @relation(fields:[pinId,sourceId,revision],references:[id,sourceId,revision],onDelete:Restrict)
   draft ImporterRecipeDraft @relation(fields: [sourceId,revision], references: [sourceId,revision], onDelete:Restrict)
   bodies         ImporterRecipeCaptureBody[]
+  stagedAttempt  IngestionAttempt?
 
   @@index([expiresAt])
 }
@@ -1042,6 +1043,8 @@ priorAttempt IngestionAttempt? @relation("AttemptRetry", fields: [priorAttemptId
   retries        IngestionAttempt[]     @relation("AttemptRetry")
   run            IngestionRun           @relation(fields: [runId], references: [id], onDelete: Cascade)
   candidate      IngestionCandidate?
+  recipeCaptureId String? @unique
+  recipeCapture ImporterRecipeCaptureRun? @relation(fields: [recipeCaptureId], references: [id], onDelete: Restrict)
 
   @@index([runId, festivalSlug])
   @@index([festivalSlug, endedAt])

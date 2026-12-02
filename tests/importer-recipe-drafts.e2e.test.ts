@@ -26,6 +26,12 @@ import {
   inspectRecipeReviewInput,
   lockRecipeReviewInput,
 } from "../lib/ingestion/recipes/review-preflight.ts";
+import { stageRecipeReview } from "../lib/ingestion/recipes/review-staging.ts";
+// @ts-expect-error Legacy review queue CLI is implemented as an untyped ES module.
+import { readReviewQueue } from "../lib/ingestion/review-queue.mjs";
+import { ingestionQueries } from "../lib/ingestion/repository.ts";
+import { listAgentIssues } from "../lib/ingestion/agent-issues.ts";
+import { publishIngestionResult } from "../lib/catalog/publication.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import {
   diffRecipeDrafts,
@@ -1104,11 +1110,99 @@ test("attempt captures belong to one live claim and remain readable after rollba
     storeRecipeCaptures(db, key, acquired, { now, expiresAt }, attempt),
     /Unique constraint/,
   );
+  const stageInput = { captureId: run.id, actorId: scope.actorId, sourceCommit: "a".repeat(40) };
+  const festivalSlug = before.festivalSlug;
+  const legacyState = async () => ({
+    attempts: await ingestionQueries.latestResult(db, festivalSlug, source.url),
+    lastCheck: await ingestionQueries.lastSuccessfulCheck(db, festivalSlug, source.url),
+    agentIssues: await listAgentIssues(db),
+    reviewQueue: (await readReviewQueue(db)).entries,
+    sourceStates: await db.ingestionSourceState.count(),
+    queued: await db.operationalState.count(),
+    publications: await db.catalogPublication.count(),
+    notifications: await db.ingestionNotificationOutbox.count(),
+  });
+  const legacyBefore = await legacyState();
+  await assert.rejects(stageRecipeReview(db, { ...stageInput, actorId: user.id }), /administrator/);
+  const staged = await stageRecipeReview(db, stageInput);
+  assert(staged.status === "staged");
+  assert.deepEqual(await stageRecipeReview(db, stageInput), staged);
+  assert.deepEqual(await legacyState(), legacyBefore);
   assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), before);
+  const candidateWhere = { id: staged.candidateId };
+  const stagedCandidate = await db.ingestionCandidate.findUniqueOrThrow({
+    where: candidateWhere,
+    include: { attempt: true, evidence: true, diffs: true },
+  });
+  assert.equal(stagedCandidate.attempt.recipeCaptureId, run.id);
+  assert.equal(stagedCandidate.attempt.httpStatus, null);
+  assert.equal(stagedCandidate.reviewState, "PENDING");
+  assert.equal(stagedCandidate.reviewActor, null);
+  assert.equal(stagedCandidate.publishable, false);
+  assert.deepEqual(stagedCandidate.normalized, {});
+  assert.deepEqual(stagedCandidate.evidence, []);
+  assert.deepEqual(stagedCandidate.diffs, []);
+  const stageAudits = await db.adminAuditEntry.findMany({
+    where: { action: "ingestion.recipe.stage", target: staged.candidateId },
+  });
+  assert.equal(stageAudits.length, 1);
+  assert.deepEqual(stageAudits[0].metadata, {
+    captureId: run.id,
+    attemptPinId: attempt.id,
+    manifestSha256: run.manifestSha256,
+  });
   await select(1, false);
   await select(2, true);
   assert.deepEqual(await review(), { status: "blocked", reason: "attemptNotCurrent" });
   assert.deepEqual(await staging(), { status: "blocked", reason: "attemptNotCurrent" });
+  assert.deepEqual(await stageRecipeReview(db, stageInput), {
+    status: "blocked",
+    reason: "attemptNotCurrent",
+  });
+  assert.deepEqual(
+    await db.ingestionCandidate.findUniqueOrThrow({
+      where: candidateWhere,
+      include: { attempt: true, evidence: true, diffs: true },
+    }),
+    stagedCandidate,
+  );
+  // Even an inconsistent legacy publishable flag does not admit a recipe candidate.
+  await db.ingestionCandidate.update({
+    where: candidateWhere,
+    data: { reviewState: "APPROVED", publishable: true },
+  });
+  try {
+    await assert.rejects(
+      publishIngestionResult(db, {
+        attemptId: stagedCandidate.attemptId,
+        sourceCommit: stageInput.sourceCommit,
+        result: {
+          schemaVersion: 1,
+          festivalSlug,
+          sourceUrl: source.url,
+          fetchedAt: now,
+          publishable: true,
+          reviewReasons: [],
+          changes: [],
+          candidate: {
+            schemaVersion: 1,
+            festivalSlug,
+            sourceUrl: source.url,
+            fetchedAt: now,
+            observedEditionYears: [2027],
+            evidence: [],
+            warnings: [],
+          },
+        },
+      }),
+      /Publishable ingestion candidate was not persisted/,
+    );
+  } finally {
+    await db.ingestionCandidate.update({
+      where: candidateWhere,
+      data: { reviewState: "PENDING", publishable: false },
+    });
+  }
   await assert.rejects(
     storeRecipeCaptures(db, key, acquired, { now, expiresAt }, attempt),
     /no longer active/,

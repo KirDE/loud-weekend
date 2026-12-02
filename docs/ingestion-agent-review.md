@@ -81,10 +81,10 @@ references that receipt even after the selection changes. Renewal and acknowledg
 require the original live lease pin and the same active generation, including after
 rollback to the same revision. Legacy renewal and acknowledgement reject recipe leases.
 The recipe claim and capture paths are not connected to the production scheduler,
-review queue or publication.
+legacy review queue or publication.
 
 The internal administrator-only recipe review preflight checks a sealed capture in a
-read-only database snapshot before any future candidate staging. It requires the
+read-only database snapshot before candidate staging. It requires the
 original live recipe claim, the same active generation and exact source/edition,
 the original source claim timestamp, successful required steps and an unchanged
 version-2 catalogue baseline.
@@ -92,9 +92,17 @@ An apparent match reports the capture digest and pinned lineage, not permission
 to publish or proof that the roster is complete. The internal staging guard repeats
 the check in the caller's serializable transaction and locks the active selection
 before the source and edition. A lock conflict or serialization failure aborts the
-transaction; a retry must repeat all checks. This guard does not insert candidates
-or authorize publication. Historical replay intentionally remains available after
-release or rollback, subject to capture retention.
+transaction; a retry must repeat all checks.
+
+The internal recipe staging function uses that guard to write one pending,
+nonpublishable candidate per sealed capture, with the original attempt pin and
+manifest digest in its audit. It reuses existing ingestion history without storing
+a second copy of the captured bodies, producing a legacy normalized payload, or
+advancing the scheduler, freshness, or downstream queues. Repeating a still-current
+request returns the existing candidate. After release or rollback, the historical
+candidate is retained but the old capture cannot be staged again. Legacy review
+and publication exclude recipe-linked attempts. There is not yet a recipe approval
+or apply route. Historical replay remains subject to capture retention.
 
 All scans have sentinel bounds: 1,000 sources, 1,000 pending REVIEW candidates, and 100
 evidence rows and 100 diff rows per scanned candidate. At most 2,000 identities receive one

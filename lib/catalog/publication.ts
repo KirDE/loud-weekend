@@ -625,7 +625,7 @@ export async function publishIngestionResult(
         if (held.length !== 1) throw new Error("Ingestion source lease is no longer active");
       }
       const candidate = await db.ingestionCandidate.findUnique({
-        where: { attemptId: input.attemptId },
+        where: { attemptId: input.attemptId, attempt: { recipeCaptureId: null } },
         include: {
           diffs: true,
           evidence: true,

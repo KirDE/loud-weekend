@@ -76,7 +76,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
       leaseOwner: { not: null },
       recipeActivation: { is: { revision: attempt.revision, generation: attempt.generation } },
     },
-    select: { leaseExpiresAt: true },
+    select: { leaseExpiresAt: true, festivalSlug: true },
   });
   if (!source?.leaseExpiresAt) return blocked("attemptNotCurrent");
   const current = await readRecipeCatalogueContext(tx, attempt.editionId);
@@ -92,6 +92,8 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     status: matched,
     checkedAt: checkedAt.toISOString(),
     captureId: request.id,
+    festivalSlug: source.festivalSlug,
+    entryUrl: entry.url,
     manifestSha256,
     attempt,
     preview,

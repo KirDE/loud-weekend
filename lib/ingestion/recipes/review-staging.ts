@@ -1,0 +1,79 @@
+import { Prisma, type PrismaClient } from "@prisma/client";
+import { createIngestionRun } from "../repository.ts";
+import { INGESTION_SCHEMA_VERSION } from "../types.ts";
+import { lockRecipeReviewInput } from "./review-preflight.ts";
+
+/**
+ * Record one pending candidate for a sealed capture. This internal handoff has
+ * no legacy candidate payload, scheduler effects or authority to publish.
+ */
+export async function stageRecipeReview(
+  db: PrismaClient,
+  input: { captureId: string; actorId: string; sourceCommit: string },
+) {
+  const { captureId: id, actorId, sourceCommit } = input;
+  return db.$transaction(
+    async (tx) => {
+      const match = await lockRecipeReviewInput(tx, { id, actorId });
+      if (match.status !== "stagingMatch") return match;
+      const previous = await tx.ingestionAttempt.findUnique({
+        where: { recipeCaptureId: id },
+        select: { candidate: { select: { id: true } } },
+      });
+      if (previous) {
+        if (!previous.candidate) throw new Error("Recipe staging history is incomplete");
+        return { status: "staged" as const, candidateId: previous.candidate.id };
+      }
+
+      const { attempt, checkedAt, entryUrl, festivalSlug, manifestSha256, preview } = match;
+      const endedAt = new Date(checkedAt);
+      const startedAt = new Date(attempt.claimedAt);
+      const run = await createIngestionRun(tx, {
+        trigger: "MANUAL",
+        totalSources: 1,
+        sourceCommit,
+      });
+      const stored = await tx.ingestionAttempt.create({
+        data: {
+          runId: run.id,
+          recipeCaptureId: id,
+          festivalSlug,
+          requestedUrl: entryUrl,
+          startedAt,
+          endedAt,
+          durationMs: endedAt.getTime() - startedAt.getTime(),
+          parserVersions: { binding: preview.bindingRevision, recipe: preview.recipeRevision },
+          status: "REVIEW",
+        },
+      });
+      const candidate = await tx.ingestionCandidate.create({
+        data: {
+          runId: run.id,
+          attemptId: stored.id,
+          festivalSlug,
+          schemaVersion: INGESTION_SCHEMA_VERSION,
+          sourceYear: preview.editionYear,
+          normalized: {},
+          warnings: [],
+          publishable: false,
+        },
+        select: { id: true },
+      });
+      await tx.ingestionRun.update({
+        where: { id: run.id },
+        data: { startedAt, endedAt, status: "COMPLETED", successful: 1, reviewRequired: 1 },
+      });
+      await tx.adminAuditEntry.create({
+        data: {
+          actorId,
+          actorLabel: "administrator",
+          action: "ingestion.recipe.stage",
+          target: candidate.id,
+          metadata: { captureId: id, attemptPinId: attempt.id, manifestSha256 },
+        },
+      });
+      return { status: "staged" as const, candidateId: candidate.id };
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+  );
+}

@@ -211,7 +211,11 @@ test("query bounds and nested evidence are explicit; truncation fails closed", a
   const cq = db.calls.find(([kind]) => kind === "candidate")[1];
   assert.equal(sq.take, BOUNDS.sources + 1);
   assert.equal(cq.take, BOUNDS.candidates + 1);
-  assert.deepEqual(cq.where, { reviewState: "PENDING", attempt: { status: "REVIEW" } });
+  assert.deepEqual(cq.where, {
+    reviewState: "PENDING",
+    attempt: { status: "REVIEW", recipeCaptureId: null },
+  });
+  assert.equal(db.calls.find(([kind]) => kind === "attempt")[1].where.recipeCaptureId, null);
   assert.equal(cq.select.evidence.take, BOUNDS.evidence + 1);
   assert.equal(cq.select.evidence.select.excerpt, undefined);
   assert.equal(cq.select.diffs.take, BOUNDS.diffs + 1);
