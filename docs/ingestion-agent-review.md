@@ -155,8 +155,9 @@ import is a no-op. This does not change other festivals' separate provider gates
 
 ## Edition organizer decisions
 
-Rock Werchter's exact official terms can produce an edition-organizer review
-when that manual source is explicitly bound to the current edition. The collector
+The exact official terms for Rock Werchter and Rock am Ring can produce an
+edition-organizer review when the manual source for that festival is explicitly
+bound to the current edition. The collector
 requires matching canonical dates; collection alone does not publish. Approve an
 exact candidate by applying a decision with only `editionOrganizer` set to
 `candidate.editionOrganizerFingerprint` (plus the action and reason). The protected
