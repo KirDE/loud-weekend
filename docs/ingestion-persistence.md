@@ -126,8 +126,8 @@ recipe draft and store its exact UTF-8 parser inputs in separate PostgreSQL
 payload rows. The trusted run record retains the pinned draft reference,
 manifest, digest, administrator identity and expiry even after payload deletion.
 New captures require the currently authorized source/edition; historical replay
-uses the pinned draft, not the current source URL. Store, replay and targeted
-purge require the existing administrator capability. There is no public route
+uses the pinned draft, not the current source URL. Store, replay and all
+purge operations require the existing administrator capability. There is no public route
 or worker integration. Use only inputs from an approved public acquisition;
 integrity verification does not screen content for private data or credentials.
 
@@ -137,10 +137,14 @@ shares a 16 MiB logical payload budget across all sources and revisions. Each
 document is charged its UTF-8 byte length or 32 KiB, whichever is greater, so
 even empty documents consume capacity. Stores fail atomically at the limit;
 concurrent stores may instead receive a serialization conflict. Expired bytes
-count until targeted purge actually removes them.
+count until purge actually removes them.
 
-At expiry, replay returns unavailable without reading the payload. Targeted
-purge removes only expired bodies and preserves audit lineage. Restoring a
+At expiry, replay returns unavailable without reading the payload. Purge
+removes only expired bodies and preserves audit lineage. The internal batch
+operation uses a trusted clock and removes at most 32 bodies per call, oldest
+expiry first among unlocked rows. Concurrent batches skip locked bodies: a
+count of zero means nothing was removed by that call, not proof that no
+expired bodies remain. No automatic cleanup is configured. Restoring a
 pre-expiry snapshot does not extend the original expiry. The logical budget
 does not bound database files, audit manifests, WAL or backups. Before enabling
 production capture, approve operational quotas and purge cadence, access and

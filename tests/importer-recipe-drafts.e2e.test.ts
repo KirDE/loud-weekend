@@ -8,6 +8,7 @@ import {
 } from "../lib/ingestion/recipes/activation.ts";
 import { claimDueSources, completeRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import {
+  purgeExpiredRecipeCaptureBatch,
   purgeExpiredRecipeCaptureBodies,
   replayStoredRecipeCaptures,
   storeRecipeCaptures,
@@ -711,4 +712,71 @@ test("the shared capture quota counts expired bytes and fences concurrent writes
   assert.equal(await db.importerRecipeCaptureRun.count({ where: scopeFilter }), 17);
   await storeRecipeCaptures(db, key(second), [newInput], later);
   assert.equal(await db.importerRecipeCaptureRun.count({ where: scopeFilter }), 18);
+  const cleanup = await purgeExpiredRecipeCaptureBatch(
+    db,
+    { actorId: first.scope.actorId },
+    later.expiresAt,
+  );
+  assert.equal(cleanup.count, 31);
+});
+
+test("batch purge is administrator-only, bounded, and preserves live and historical run records", async () => {
+  const { origin, source, scope, user, makeBinding, makeRecipe } =
+    await createFixture("capture-batch");
+  await registerRecipeDraft(db, scope, makeBinding(1), makeRecipe(1, ".old"));
+  const key = { sourceId: source.id, revision: 1, actorId: scope.actorId };
+  const actor = { actorId: scope.actorId };
+  const inputs = lineupCaptures(origin, source.url);
+  const now = "2026-12-01T10:02:00.000Z";
+  const cutoff = "2026-12-03T10:00:00.000Z";
+  const older = await storeRecipeCaptures(db, key, inputs, {
+    now,
+    expiresAt: "2026-12-02T10:00:00.000Z",
+  });
+  const due = await storeRecipeCaptures(db, key, inputs, { now, expiresAt: cutoff });
+  const live = await storeRecipeCaptures(db, key, inputs, {
+    now,
+    expiresAt: "2026-12-03T10:00:00.001Z",
+  });
+  await assert.rejects(
+    purgeExpiredRecipeCaptureBatch(db, { actorId: user.id }, cutoff, 1),
+    /requires an administrator/,
+  );
+  for (const limit of [0, -1, 1.5, 33, Infinity]) {
+    await assert.rejects(purgeExpiredRecipeCaptureBatch(db, actor, cutoff, limit), /batch limit/);
+  }
+
+  const bodies = (runId: string) => db.importerRecipeCaptureBody.count({ where: { runId } });
+  assert.equal(await bodies(older.id), 2);
+  assert.equal((await purgeExpiredRecipeCaptureBatch(db, actor, cutoff, 1)).count, 1);
+  assert.equal(await bodies(older.id), 1);
+  assert.equal(await bodies(due.id), 2);
+
+  // Hold the oldest eligible row on a separate connection. The batch must still make progress.
+  await db.$transaction(async (tx) => {
+    const locked = await tx.$queryRaw`
+      SELECT "position" FROM "ImporterRecipeCaptureBody" WHERE "runId" = ${older.id} FOR UPDATE
+    `;
+    assert.deepEqual(locked, [{ position: 1 }]);
+    assert.equal((await purgeExpiredRecipeCaptureBatch(db, actor, cutoff, 2)).count, 2);
+    assert.equal(await bodies(older.id), 1);
+    assert.equal(await bodies(due.id), 0);
+    assert.equal((await purgeExpiredRecipeCaptureBatch(db, actor, cutoff)).count, 0);
+  });
+  assert.equal((await purgeExpiredRecipeCaptureBatch(db, actor, cutoff)).count, 1);
+  assert.equal((await purgeExpiredRecipeCaptureBatch(db, actor, cutoff)).count, 0);
+  assert.equal(await bodies(older.id), 0);
+  assert.equal(await bodies(due.id), 0);
+  assert.equal(await bodies(live.id), 2);
+  for (const run of [older, due, live]) {
+    assert.equal(
+      (await db.importerRecipeCaptureRun.findUniqueOrThrow({ where: { id: run.id } }))
+        .manifestSha256,
+      run.manifestSha256,
+    );
+  }
+  assert.equal(
+    (await replayStoredRecipeCaptures(db, { id: live.id, ...actor }, cutoff)).status,
+    "replayed",
+  );
 });

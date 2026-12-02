@@ -11,6 +11,7 @@ import {
 const MAX_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const PAYLOAD_QUOTA_BYTES = 16 * 1024 * 1024;
 const MIN_DOCUMENT_CHARGE_BYTES = 32 * 1024;
+const MAX_PURGE_DOCUMENTS = 32;
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 type ReplayReader = Pick<
@@ -152,5 +153,36 @@ export async function purgeExpiredRecipeCaptureBodies(
     return tx.importerRecipeCaptureBody.deleteMany({
       where: { runId: key.id, run: { expiresAt: { lte: expiry } } },
     });
+  });
+}
+
+/** Reclaim a bounded number of expired bodies using a trusted clock, without touching audit records. */
+export async function purgeExpiredRecipeCaptureBatch(
+  db: PrismaClient,
+  actor: { actorId: string },
+  now: string,
+  limit = MAX_PURGE_DOCUMENTS,
+) {
+  const cutoff = new Date(captureTimestamp.parse(now));
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_PURGE_DOCUMENTS) {
+    throw new Error("Invalid recipe capture purge batch limit");
+  }
+  return db.$transaction(async (tx) => {
+    await requireRecipeAdministrator(tx, actor.actorId);
+    // Concurrent batches claim disjoint body rows. Do not lock or change run manifests.
+    const count = await tx.$executeRaw`
+      WITH due AS (
+        SELECT body."runId", body."position"
+        FROM "ImporterRecipeCaptureBody" body
+        JOIN "ImporterRecipeCaptureRun" run ON run."id" = body."runId"
+        WHERE run."expiresAt" <= ${cutoff}
+        ORDER BY run."expiresAt", body."runId", body."position"
+        LIMIT ${limit}
+        FOR UPDATE OF body SKIP LOCKED
+      )
+      DELETE FROM "ImporterRecipeCaptureBody" body USING due
+      WHERE body."runId" = due."runId" AND body."position" = due."position"
+    `;
+    return { count };
   });
 }
