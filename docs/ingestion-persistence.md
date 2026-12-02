@@ -246,3 +246,12 @@ transport, approve a recipe candidate or apply it to the catalogue. Protected
 publication policy and the legacy scheduler remain unchanged. The reference
 fixtures cover a lineup page and a multi-step organizer source. Migration and
 legacy cleanup are not enabled by these drafts.
+
+The separate acquisition preflight accepts an injected one-request transport (no
+default network adapter). It requests validated routes only when the existing
+replay confirms their discovery evidence. It does not follow redirects or
+retry requests; a shared instance admits one in-flight request per origin,
+including body reads, and honors a rate-limit pause across binding revisions.
+The test transport exercises this contract, including deferral and resumption.
+This preflight does not persist responses, provide DNS/connection policy, or
+change the native scheduler, source freshness, or publication.

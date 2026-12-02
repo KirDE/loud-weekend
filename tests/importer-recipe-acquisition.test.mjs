@@ -1,0 +1,189 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createRecipeAcquirer } from "../lib/ingestion/recipes/acquisition.ts";
+import { diagnoseRecipeReplay } from "../lib/ingestion/recipes/replay.ts";
+import { MAX_DOCUMENT_BYTES } from "../lib/ingestion/recipes/schema.ts";
+
+const origin = "https://festival.example";
+const reader = (selector) => ({ kind: "html", selector });
+const binding = {
+  version: 1,
+  bindingId: "example-2027",
+  revision: 1,
+  editionYear: 2027,
+  origin,
+  entryPath: "/edition",
+  documentPaths: ["/edition", "/about"],
+};
+const recipe = {
+  version: 1,
+  recipeId: "example",
+  revision: 1,
+  steps: [
+    {
+      id: "home",
+      access: { kind: "entry" },
+      format: "html",
+      edition: reader("#year"),
+      fields: { lineup: reader(".artist") },
+    },
+  ],
+};
+const linkedRecipe = structuredClone(recipe);
+linkedRecipe.steps.push({
+  id: "about",
+  access: { kind: "link", from: "home", selector: "#organizer", targetPath: "/about" },
+  format: "json",
+  edition: { kind: "json", path: ["year"] },
+  fields: { organizerName: { kind: "json", path: ["organizer"] } },
+});
+const lineup = '<h1 id="year">2027</h1><p class="artist">A &amp; B</p>';
+const home = lineup + '<a id="organizer" href="/about">About</a>';
+
+test("acquisition reuses replay discovery, edition proof and observations", async () => {
+  const calls = [];
+  const acquire = createRecipeAcquirer((url, options) => {
+    assert.equal(options.redirect, "manual");
+    assert.equal(options.signal.aborted, false);
+    calls.push(url);
+    return new Response(
+      url.endsWith("/edition") ? home : '{"year":2027,"organizer":"Fixture Organizer"}',
+    );
+  });
+  const result = await acquire(binding, linkedRecipe);
+  assert.deepEqual(calls, [origin + "/edition", origin + "/about"]);
+  assert.deepEqual(result.failures, []);
+  assert.equal(result.replay.requiredCollectionComplete, true);
+  assert.deepEqual(result.replay, diagnoseRecipeReplay(binding, linkedRecipe, result.captures));
+  assert.deepEqual(result.replay.observations.lineup.value, ["A & B"]);
+  assert.equal(result.replay.observations.organizerName.value, "Fixture Organizer");
+});
+
+test("shared origin limits actual starts and honors Retry-After across revision changes", async () => {
+  let now = Date.parse("2026-12-03T00:00:00Z");
+  const started = now;
+  const calls = [];
+  const held = Promise.withResolvers();
+  let active = 0;
+  let maxActive = 0;
+  const acquire = createRecipeAcquirer(
+    async (url) => {
+      calls.push([url.slice(origin.length), now - started]);
+      maxActive = Math.max(maxActive, ++active);
+      try {
+        if (url.endsWith("/edition")) return await held.promise;
+        return new Response(lineup);
+      } finally {
+        active--;
+      }
+    },
+    () => now,
+  );
+  const a = acquire(binding, recipe);
+  const b = { ...binding, bindingId: "another-2027", entryPath: "/about" };
+  assert.deepEqual((await acquire(b, recipe)).failures, [{ reason: "originBusy", stepId: "home" }]);
+  now += 1_000;
+  held.resolve(new Response(null, { status: 429, headers: { "Retry-After": "30" } }));
+  assert.deepEqual((await a).failures, [{ reason: "http", status: 429, stepId: "home" }]);
+  now += 1_000;
+  const newRevision = { ...b, revision: 2 };
+  const expectedPause = [{ reason: "originPaused", retryAt: started + 31_000, stepId: "home" }];
+  assert.deepEqual((await acquire(newRevision, recipe)).failures, expectedPause);
+  now = started + 30_000;
+  assert.deepEqual((await acquire(newRevision, recipe)).failures, expectedPause);
+  assert.deepEqual(calls, [["/edition", 0]]);
+  now = started + 31_000;
+  assert.equal((await acquire(newRevision, recipe)).replay.requiredCollectionComplete, true);
+  assert.deepEqual(calls, [
+    ["/edition", 0],
+    ["/about", 31_000],
+  ]);
+  assert.equal(maxActive, 1);
+});
+
+test("invalid binding, rejected discovery and redirect never start a second request", async () => {
+  const calls = [];
+  let response = new Response(lineup + '<a id="organizer" href="/unapproved">About</a>');
+  const acquire = createRecipeAcquirer((url) => {
+    calls.push(url);
+    return response;
+  });
+  await assert.rejects(acquire({ ...binding, documentPaths: ["/edition"] }, linkedRecipe));
+  assert.deepEqual(calls, []);
+  let result = await acquire(binding, linkedRecipe);
+  assert.equal(result.replay.steps[1].reason, "linkEvidence");
+  assert.equal(result.replay.requiredCollectionComplete, false);
+  assert.deepEqual(calls, [origin + "/edition"]);
+  response = Response.redirect(origin + "/about");
+  result = await acquire(binding, linkedRecipe);
+  assert.deepEqual(result.failures, [{ reason: "http", status: 302, stepId: "home" }]);
+  assert.deepEqual(calls, [origin + "/edition", origin + "/edition"]);
+  assert.deepEqual(result.captures, []);
+});
+
+test("oversized or invalid byte input cannot become captured evidence", async () => {
+  let cancelled = false;
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array(MAX_DOCUMENT_BYTES));
+      controller.enqueue(new Uint8Array(1));
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  let response = new Response(body);
+  const acquire = createRecipeAcquirer(() => response);
+  let result = await acquire(binding, recipe);
+  assert.deepEqual(result.failures, [{ reason: "bodyTooLarge", stepId: "home" }]);
+  assert.deepEqual(result.captures, []);
+  assert.equal(cancelled, true);
+  response = new Response(new Uint8Array([0xc3]));
+  result = await acquire(binding, recipe);
+  assert.deepEqual(result.failures, [{ reason: "invalidEncoding", stepId: "home" }]);
+  assert.deepEqual(result.captures, []);
+});
+
+test("optional transport failure retains independent evidence and cannot become an observation", async () => {
+  const optional = structuredClone(linkedRecipe);
+  optional.steps[1].required = false;
+  const acquire = createRecipeAcquirer(
+    (url) =>
+      new Response(url.endsWith("/edition") ? home : null, {
+        status: url.endsWith("/edition") ? 200 : 503,
+      }),
+  );
+  const result = await acquire(binding, optional);
+  assert.deepEqual(result.failures, [{ reason: "http", status: 503, stepId: "about" }]);
+  assert.equal(result.replay.requiredCollectionComplete, true);
+  assert.deepEqual(result.replay.observations.lineup.value, ["A & B"]);
+  assert.equal(result.replay.observations.organizerName, undefined);
+});
+
+test("the shared origin slot stays held after headers until the body finishes", async () => {
+  const started = Promise.withResolvers();
+  let stream;
+  const calls = [];
+  const acquire = createRecipeAcquirer((url) => {
+    calls.push(url);
+    if (url.endsWith("/about")) return new Response(lineup);
+    return new Response(
+      new ReadableStream({
+        start(controller) {
+          stream = controller;
+          started.resolve();
+        },
+      }),
+    );
+  });
+  const a = acquire(binding, recipe);
+  await started.promise;
+  const b = { ...binding, bindingId: "another-2027", entryPath: "/about" };
+  assert.deepEqual((await acquire(b, recipe)).failures, [{ reason: "originBusy", stepId: "home" }]);
+  assert.deepEqual(calls, [origin + "/edition"]);
+  stream.enqueue(new TextEncoder().encode(lineup));
+  stream.close();
+  assert.equal((await a).replay.requiredCollectionComplete, true);
+  assert.equal((await acquire(b, recipe)).replay.requiredCollectionComplete, true);
+  assert.deepEqual(calls, [origin + "/edition", origin + "/about"]);
+});
