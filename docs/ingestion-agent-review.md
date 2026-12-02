@@ -94,12 +94,15 @@ a scalar reader result has index zero. For a linked step, diagnostics keep the
 validated parent step, document digest, selector, link form and authorized target
 separately from the child’s collection result and field evidence. A valid link
 can precede an unavailable child, but a rejected link or unavailable parent
-supplies no discovery proof. If edition proof succeeds but field extraction
-fails, diagnostics identify the failed field and reader, the capture digest,
-and the verified year reader and scope. No extracted value from that failed
-step is returned, and the step cannot satisfy required collection or enable
-child discovery. These diagnostics are not a reconciled observation, proof
-of completeness or publication permission.
+supplies no discovery proof. For rejected edition evidence, diagnostics identify
+the capture digest and exact reader and scope. They distinguish a single
+observed year that differs from the binding from evidence that cannot establish
+a year, without returning arbitrary source text. If edition proof succeeds but
+field extraction fails, diagnostics identify the failed field and reader, the
+capture digest, and the verified year reader and scope. No extracted value from
+a failed step is returned, and the step cannot satisfy required collection or
+enable child discovery. These diagnostics are not a reconciled observation,
+proof of completeness or publication permission.
 
 The internal administrator-only recipe review preflight checks a sealed capture in a
 read-only database snapshot before candidate staging. It requires the

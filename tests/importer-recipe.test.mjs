@@ -284,6 +284,35 @@ test("detailed replay fails closed on wrong-edition ancestors and never uses the
   assert.deepEqual(diagnostics.documents, []);
 });
 
+test("edition diagnostics distinguish an observed mismatch from unproven evidence", () => {
+  for (const [marker, finding] of [
+    ['<h1 id="year"> 2026 </h1>', { kind: "yearMismatch", observedYear: 2026 }],
+    ['<h1 id="year">sensitive fixture text</h1>', { kind: "unproven" }],
+    ['<h1 id="year">2026</h1><h2 id="year">2027</h2>', { kind: "unproven" }],
+    ["", { kind: "unproven" }],
+  ]) {
+    const capture = { ...home, body: home.body.replace('<h1 id="year">2027</h1>', marker) };
+    const result = diagnoseRecipeReplay(binding, linkedRecipe, [capture, about]);
+    assert.deepEqual(result.steps[0].editionFailure, {
+      locator: { scope: "document", reader: reader("#year") },
+      expectedYear: 2027,
+      evidence: {
+        stepId: "home",
+        url: home.url,
+        observedAt,
+        documentSha256: createHash("sha256").update(capture.body).digest("hex"),
+      },
+      ...finding,
+    });
+    assert.equal(result.steps[1].reason, "dependencyUnavailable");
+    assert.deepEqual(result.observations, {});
+    assert.deepEqual(result.documents, []);
+    assert.equal(result.requiredCollectionComplete, false);
+    assert.ok(!JSON.stringify(result).includes("sensitive fixture text"));
+    assert.throws(() => replayRecipe(binding, linkedRecipe, [capture, about]), /evidence/);
+  }
+});
+
 test("detailed replay identifies the failed reader without retaining partly extracted fields", () => {
   const both = structuredClone(lineupRecipe);
   both.steps[0].fields.organizerName = reader("#missing");
@@ -419,6 +448,15 @@ test("scoped year and field selectors cannot borrow evidence from the neighborin
       });
     } else {
       assert.equal(diagnostic.steps[0].fieldFailure, undefined);
+      assert.deepEqual(diagnostic.steps[0].editionFailure.locator, {
+        scope: "htmlSection",
+        sectionSelector: invalid.steps[0].section,
+        reader: invalid.steps[0].edition,
+      });
+      assert.equal(
+        diagnostic.steps[0].editionFailure.observedYear,
+        invalid === archive ? 2026 : undefined,
+      );
     }
     assert.equal(diagnostic.requiredCollectionComplete, false);
   }

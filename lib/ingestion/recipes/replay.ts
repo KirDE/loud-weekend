@@ -36,15 +36,20 @@ type Observation<T> = {
   sectionProof?: SectionProof;
 };
 
-type FailReason = "linkEvidence" | "captureUnavailable" | "documentFormat" | "editionEvidence";
+type FailReason = "linkEvidence" | "captureUnavailable" | "documentFormat";
+type EditionLocator =
+  | { scope: "document"; reader: Reader }
+  | { scope: "htmlSection"; sectionSelector: string; reader: HtmlReader };
+type EditionFailure = {
+  locator: EditionLocator;
+  expectedYear: number;
+  evidence: Evidence;
+} & ({ kind: "unproven" } | { kind: "yearMismatch"; observedYear: number });
 type FieldFailure = {
   field: keyof RecipeStep["fields"];
   reader: Reader;
   evidence: Evidence;
-  edition: { observedYear: number } & (
-    | { scope: "document"; reader: Reader }
-    | { scope: "htmlSection"; sectionSelector: string; reader: HtmlReader }
-  );
+  edition: { observedYear: number } & EditionLocator;
 };
 type DiscoveryProof = {
   parentStepId: string;
@@ -58,6 +63,7 @@ type StepOutcome = StepContext &
   (
     | { outcome: "collected"; evidence: Evidence }
     | { outcome: "failed"; reason: FailReason }
+    | { outcome: "failed"; reason: "editionEvidence"; editionFailure: EditionFailure }
     | { outcome: "failed"; reason: "fieldEvidence"; fieldFailure: FieldFailure }
     | { outcome: "notAttempted"; reason: "dependencyUnavailable" }
   );
@@ -83,6 +89,15 @@ class StepError extends Error {
   constructor(reason: StepError["reason"], message: string) {
     super(message);
     this.reason = reason;
+  }
+}
+
+class EditionEvidenceError extends Error {
+  constructor(
+    message: string,
+    readonly editionFailure: EditionFailure,
+  ) {
+    super(message);
   }
 }
 
@@ -206,6 +221,35 @@ function discoverStep(
   };
 }
 
+function verifyEdition(
+  step: RecipeStep,
+  doc: Document,
+  evidence: Evidence,
+  expectedYear: number,
+  locator: EditionLocator,
+): number {
+  const context = { locator, evidence, expectedYear };
+  let marker: string;
+  try {
+    [marker] = textValues(doc, step.edition, 1, step.section);
+  } catch (error) {
+    if (!(error instanceof EvidenceError)) throw error;
+    throw new EditionEvidenceError(error.message, { ...context, kind: "unproven" });
+  }
+  if (!/^[1-9][0-9]{3}$/.test(marker)) {
+    throw new EditionEvidenceError("Invalid edition evidence", { ...context, kind: "unproven" });
+  }
+  const observedYear = Number(marker);
+  if (observedYear !== expectedYear) {
+    throw new EditionEvidenceError("Wrong edition evidence", {
+      ...context,
+      kind: "yearMismatch",
+      observedYear,
+    });
+  }
+  return observedYear;
+}
+
 function collectStep(
   step: RecipeStep,
   expectedYear: number,
@@ -217,17 +261,17 @@ function collectStep(
     throw new StepError("captureUnavailable", "Missing authorized captured document");
 
   const doc = evidencePhase("documentFormat", () => openDocument(capture));
-  const observedYear = evidencePhase("editionEvidence", () => {
-    const [year] = textValues(doc, step.edition, 1, step.section);
-    if (year !== String(expectedYear)) throw new EvidenceError("Wrong edition evidence");
-    return Number(year);
-  });
   const evidence = {
     url,
     observedAt: capture.observedAt,
     documentSha256: doc.hash,
     stepId: step.id,
   };
+  const locator: EditionLocator =
+    step.section && step.edition.kind === "html"
+      ? { scope: "htmlSection", sectionSelector: step.section, reader: step.edition }
+      : { scope: "document", reader: step.edition };
+  const observedYear = verifyEdition(step, doc, evidence, expectedYear, locator);
   function observe<T>(value: T, reader: Reader): Observation<T> {
     if (!step.section || step.edition.kind !== "html" || reader.kind !== "html") {
       return {
@@ -264,15 +308,7 @@ function collectStep(
       return textValues(doc, reader, limit, step.section);
     } catch (error) {
       if (!(error instanceof EvidenceError)) throw error;
-      const edition: FieldFailure["edition"] =
-        step.section && step.edition.kind === "html"
-          ? {
-              scope: "htmlSection",
-              sectionSelector: step.section,
-              observedYear,
-              reader: step.edition,
-            }
-          : { scope: "document", observedYear, reader: step.edition };
+      const edition = { ...locator, observedYear };
       throw new FieldEvidenceError(error.message, { field, reader, evidence, edition });
     }
   }
@@ -335,7 +371,14 @@ function executeReplay(
       steps.push({ ...context, outcome: "collected", evidence: collected.evidence });
     } catch (error) {
       if (strict) throw error;
-      if (error instanceof FieldEvidenceError) {
+      if (error instanceof EditionEvidenceError) {
+        steps.push({
+          ...context,
+          outcome: "failed",
+          reason: "editionEvidence",
+          editionFailure: error.editionFailure,
+        });
+      } else if (error instanceof FieldEvidenceError) {
         steps.push({
           ...context,
           outcome: "failed",
