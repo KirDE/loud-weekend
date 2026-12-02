@@ -130,6 +130,7 @@ export function replayRecipe(
     input.set(capture.url, capture);
   }
   const docs = new Map<string, Document>();
+  const documents: Evidence[] = [];
   const observations: { lineup?: Observation<string[]>; organizerName?: Observation<string> } = {};
   for (const step of recipe.steps) {
     const access = step.access;
@@ -152,6 +153,7 @@ export function replayRecipe(
       documentSha256: doc.hash,
       stepId: step.id,
     };
+    documents.push(evidence);
     if (step.fields.lineup) {
       const values = textValues(doc, step.fields.lineup, MAX_FIELD_VALUES);
       observations.lineup = { value: [...new Set(values)], evidence };
@@ -167,6 +169,7 @@ export function replayRecipe(
     recipeId: recipe.recipeId,
     recipeRevision: recipe.revision,
     editionYear: binding.editionYear,
+    documents,
     observations,
   };
 }

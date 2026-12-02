@@ -29,8 +29,7 @@ export async function changeRecipeActivation(db: PrismaClient, change: Activatio
       if (change.target) {
         const pair = await loadRecipeDraft(tx, { ...where, revision: change.target.revision });
         editionId = pair.editionId;
-        const { observations } = replayRecipe(pair.binding, pair.recipe, change.target.captures);
-        documents = Object.values(observations).map(({ evidence }) => evidence);
+        documents = replayRecipe(pair.binding, pair.recipe, change.target.captures).documents;
       }
 
       const generation = change.expectedGeneration + 1;

@@ -53,10 +53,18 @@ test("a lineup replay emits pinned revisions, normalized values and document evi
   assert.match(result.observations.lineup.evidence.documentSha256, /^[a-f0-9]{64}$/);
 });
 
-test("multi-step replay binds the extracted organizer to its own evidence", () => {
+test("multi-step replay retains discovery evidence without attributing organizer data to it", () => {
   const result = replayRecipe(binding, linkedRecipe, [about, home]);
   assert.equal(result.observations.organizerName.value, "Example Organizer");
   assert.equal(result.observations.organizerName.evidence.url, about.url);
+  assert.deepEqual(
+    result.documents.map(({ stepId, url }) => [stepId, url]),
+    [
+      ["home", home.url],
+      ["about", about.url],
+    ],
+  );
+  assert.deepEqual(result.observations.organizerName.evidence, result.documents[1]);
 });
 
 test("JSON-LD uses a bounded explicit path and rejects multiple blocks", () => {

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { changeRecipeActivation, pinActiveRecipe } from "../lib/ingestion/recipes/activation.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
@@ -61,7 +62,7 @@ test("recipe activation and rollback are audited without catalogue writes", asyn
     editionYear: 2027,
     origin,
     entryPath: "/edition",
-    documentPaths: ["/edition"],
+    documentPaths: ["/edition", "/lineup"],
   });
   const makeRecipe = (revision: number, selector: string) => ({
     version: 1,
@@ -71,6 +72,13 @@ test("recipe activation and rollback are audited without catalogue writes", asyn
       {
         id: "page",
         access: { kind: "entry" },
+        format: "html",
+        edition: { kind: "html", selector: "#year" },
+        fields: {},
+      },
+      {
+        id: "lineup",
+        access: { kind: "link", from: "page", selector: "#lineup-link", targetPath: "/lineup" },
         format: "html",
         edition: { kind: "html", selector: "#year" },
         fields: { lineup: { kind: "html", selector } },
@@ -111,6 +119,12 @@ test("recipe activation and rollback are audited without catalogue writes", asyn
       url: source.url,
       format: "html" as const,
       observedAt: "2026-12-01T10:00:00.000Z",
+      body: '<h1 id="year">2027</h1><a id="lineup-link" href="/lineup">Lineup</a>',
+    },
+    {
+      url: origin + "/lineup",
+      format: "html" as const,
+      observedAt: "2026-12-01T10:01:00.000Z",
       body: '<h1 id="year">2027</h1><p class="old">One</p><p class="new">Two</p>',
     },
   ];
@@ -170,6 +184,16 @@ test("recipe activation and rollback are audited without catalogue writes", asyn
   assert.deepEqual(
     events.map((event) => (event.afterValue as { revision: number | null }).revision),
     [1, 2, 1, null],
+  );
+  const expectedEvidence = captures.map(({ url, observedAt, body }, i) => ({
+    url,
+    observedAt,
+    stepId: i === 0 ? "page" : "lineup",
+    documentSha256: createHash("sha256").update(body).digest("hex"),
+  }));
+  assert.deepEqual(
+    events.map((event) => (event.afterValue as { documents: unknown }).documents),
+    [expectedEvidence, expectedEvidence, expectedEvidence, []],
   );
   assert.deepEqual({ ...after, audit: before.audit }, before);
 });

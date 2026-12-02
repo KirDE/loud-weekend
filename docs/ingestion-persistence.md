@@ -83,7 +83,7 @@ output. Captures are not stored by the draft repository.
 The internal activation operation requires an administrator, the expected
 selection generation, and successful offline replay against the exact target
 pair. The audit records the old/new generation and revision plus the documents
-supporting the replay. To roll back, select the earlier revision with evidence
+supporting the replay, including discovery-only steps. To roll back, select the earlier revision with evidence
 for that revision, or clear the selection to leave it inactive. The generation
 advances even after deactivation, so delayed operators cannot overwrite a
 newer selection. A selection snapshot binds one immutable pair for a future
