@@ -129,7 +129,7 @@ test("multistep claims retain the producing document without borrowing discovery
 test("absent, archived and mixed edition proof cannot borrow expected or neighboring evidence", () => {
   const items = [[], [2026], [2026, 2027], [2027]].map((years, n) => ({
     ...artist(n),
-    evidence: evidence("html", years),
+    evidence: { ...evidence("html", years), section: `section-${n}` },
   }));
   const result = assertClaims(items);
   assert.deepEqual(result.supported, [[items[3]]]);
@@ -465,5 +465,64 @@ test("incompatible admission scope puts every claim for the affected product int
     );
     assert.deepEqual(result.supported, [[artist(1)]]);
     assert.deepEqual(result.review, [{ reason: "competingProductScope", observations: claims }]);
+  }
+});
+
+test("conflicting years for the same capture, section and locator hold all associated claims", () => {
+  const entry = collected("entry");
+  const about = { ...collected("about"), capture: entry.capture };
+  const current = {
+    kind: "organizer",
+    value: { name: "Fixture Organizer" },
+    evidence: evidence("entry"),
+  };
+  const archived = { ...current, evidence: evidence("about", [2026]) };
+  for (const claims of [
+    [current, archived],
+    [archived, current],
+  ]) {
+    const result = assertClaims(claims, [entry, about]);
+    assert.deepEqual(result.supported, []);
+    assert.deepEqual(result.review, [{ reason: "competingEditionProof", observations: claims }]);
+  }
+
+  for (const [otherStep, otherEvidence] of [
+    [collected("about"), archived.evidence],
+    [about, { ...archived.evidence, section: "archive" }],
+    [about, { ...archived.evidence, editionLocation: "otherYear" }],
+  ]) {
+    const result = assertClaims(
+      [current, { ...archived, evidence: otherEvidence }],
+      [entry, otherStep],
+    );
+    assert.deepEqual(result.supported, [[current]]);
+    assert.equal(result.review[0].reason, "editionUnproven");
+  }
+
+  const same = { ...current, evidence: evidence("about", [2027, 2027]) };
+  assert.deepEqual(assertClaims([current, same], [entry, about]).supported, [[current, same]]);
+  const unobserved = { ...current, evidence: evidence("about", []) };
+  assert.deepEqual(assertClaims([current, unobserved], [entry, about]).supported, [[current]]);
+});
+
+test("offer facts require observed price or on-sale time; product identity and stock are separate", () => {
+  const stock = productStock("weekend-pass", "available", "ordinaryAdmission", "html");
+  const { namespace, productId, scope } = stock.value;
+  const offer = {
+    kind: "offer",
+    value: { namespace, productId, scope },
+    evidence: evidence("html"),
+  };
+  assert.throws(
+    () => assertClaims([offer, stock]),
+    /Offer requires observed price or on-sale time/,
+  );
+  assert.deepEqual(assertClaims([stock]).supported, [[stock]]);
+  for (const details of [
+    { price: { amountMinor: 0, currency: "EUR" } },
+    { onSaleAt: "2027-01-03T10:00:00+01:00" },
+  ]) {
+    const observed = { ...offer, value: { ...offer.value, ...details } };
+    assert.deepEqual(assertClaims([observed, stock]).supported, [[observed], [stock]]);
   }
 });

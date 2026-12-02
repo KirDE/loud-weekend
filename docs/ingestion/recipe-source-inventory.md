@@ -87,7 +87,9 @@ boundaries until the corresponding evidence and effect have verified parity.
   snapshot. Do not copy parts of incompatible groups into a new synthetic fact.
 - **Stock:** a seller claim describes one explicitly identified ordinary-admission
   or ancillary product. Stock and offer details can come from independent
-  captures and retain separate proof. Conflicting stock stays in review without
+  captures and retain separate proof. Product identity alone is not an offer:
+  emit offer details only when price or an on-sale timestamp was observed.
+  Conflicting stock stays in review without
   changing the price preview; contradictory admission scope holds all claims
   about that product for review. A sold-out product, missing capture, free
   admission or purchase link does not establish edition-wide stock.
@@ -104,7 +106,9 @@ The protected caller must supply pinned context and step outcomes from the engin
 not recipe assertions. Step IDs reference durable capture metadata; access to
 the stored route and content stays with the capture boundary. If multiple steps
 read the same capture, the exact capture digest and acquisition timestamp must
-agree. Validation checks
+agree. Contradictory observed year sets for the same capture, section and
+edition locator hold all associated claims in review without affecting
+independently proven sections. Validation checks
 shape and capture references, not whether claimed locators really prove a value;
 the interpreter must read edition proof and the corresponding value in the same
 relevant section. A successful fetch does not itself produce a valid observation.

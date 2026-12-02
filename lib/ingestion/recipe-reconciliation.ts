@@ -1,10 +1,11 @@
 import { isDeepStrictEqual } from "node:util";
 import { editionDateProblem } from "../domain/edition-dates.ts";
 import { recipeObservationBatchSchema } from "./recipe-observations.ts";
-import type { RecipeObservation } from "./recipe-observations.ts";
+import type { RecipeObservation, RecipeObservationBatch } from "./recipe-observations.ts";
 
 type ReviewReason =
   | "editionUnproven"
+  | "competingEditionProof"
   | "datesOutsideEdition"
   | "artistUnresolved"
   | "competingValues"
@@ -52,6 +53,28 @@ function reviewReason(
   if (item.kind === "artist" && item.assertion === "withdrawn") return "withdrawalReview";
 }
 
+function findCompetingEditionProof(batch: RecipeObservationBatch): RecipeObservation[][] {
+  const captureIds = new Map(
+    batch.steps.flatMap((step) =>
+      step.outcome === "collected" ? [[step.stepId, step.capture.captureId] as const] : [],
+    ),
+  );
+  const proofs = new Map<string, { observations: RecipeObservation[]; yearSets: Set<string> }>();
+  for (const item of batch.observations) {
+    const { stepId, section, editionLocation, observedYears } = item.evidence;
+    const key = JSON.stringify([captureIds.get(stepId), section, editionLocation]);
+    const proof = proofs.get(key) ?? { observations: [], yearSets: new Set<string>() };
+    proof.observations.push(item);
+    if (observedYears.length) {
+      proof.yearSets.add([...new Set(observedYears)].sort((a, b) => a - b).join(","));
+    }
+    proofs.set(key, proof);
+  }
+  return [...proofs.values()]
+    .filter(({ yearSets }) => yearSets.size > 1)
+    .map(({ observations }) => observations);
+}
+
 /** Preview only. Supported evidence is not permission to change the catalogue. */
 export function reconcileRecipeObservations(input: unknown) {
   const batch = recipeObservationBatchSchema.parse(input);
@@ -61,9 +84,15 @@ export function reconcileRecipeObservations(input: unknown) {
   const eligible: RecipeObservation[] = [];
   const products = new Map<string, ProductObservation[]>();
   const supported: RecipeObservation[][] = [];
-  const review: ReviewCase[] = [];
+  const disputedProof = findCompetingEditionProof(batch);
+  const disputedObservations = new Set(disputedProof.flat());
+  const review: ReviewCase[] = disputedProof.map((observations) => ({
+    reason: "competingEditionProof",
+    observations,
+  }));
 
   for (const item of batch.observations) {
+    if (disputedObservations.has(item)) continue;
     const years = item.evidence.observedYears;
     if (!years.length || years.some((year) => year !== batch.context.expectedYear)) {
       review.push({ reason: "editionUnproven", observations: [item] });

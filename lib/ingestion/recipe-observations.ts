@@ -83,16 +83,20 @@ const observation = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     kind: z.literal("offer"),
-    value: z.strictObject({
-      ...product,
-      price: z
-        .strictObject({
-          amountMinor: z.number().int().nonnegative(),
-          currency: z.string().regex(/^[A-Z]{3}$/),
-        })
-        .optional(),
-      onSaleAt: z.iso.datetime({ offset: true }).optional(),
-    }),
+    value: z
+      .strictObject({
+        ...product,
+        price: z
+          .strictObject({
+            amountMinor: z.number().int().nonnegative(),
+            currency: z.string().regex(/^[A-Z]{3}$/),
+          })
+          .optional(),
+        onSaleAt: z.iso.datetime({ offset: true }).optional(),
+      })
+      .refine(({ price, onSaleAt }) => price !== undefined || onSaleAt !== undefined, {
+        message: "Offer requires observed price or on-sale time",
+      }),
     evidence: observationEvidence,
   }),
   z.strictObject({
