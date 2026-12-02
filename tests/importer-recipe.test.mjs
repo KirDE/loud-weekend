@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
+import { compareRecipeCatalogue } from "../lib/ingestion/recipes/catalogue-comparison.ts";
 import { diagnoseRecipeReplay, replayRecipe } from "../lib/ingestion/recipes/replay.ts";
 import { replaySealedRecipe, sealRecipeCaptures } from "../lib/ingestion/recipes/sealed-replay.ts";
 
@@ -499,4 +500,41 @@ test("restore canonicalizes stored object keys but does not invent an unacquired
     replaySealedRecipe(binding, linkedRecipe, sha256, manifest, [home], "2026-12-01T09:59:59.999Z"),
     { status: "invalid" },
   );
+});
+
+test("recipe catalogue comparison separates missing facts from exact text agreement", () => {
+  const values = {
+    lineup: { value: ["Méta Band", "méta band"] },
+    organizerName: { value: "Méta Events" },
+  };
+  const entry = {
+    artistId: "artist-id",
+    artist: { name: "Me\u0301ta Band", aliases: [" Méta   Band "] },
+  };
+  const baseline = { version: 2, lineup: [entry, entry], organizerName: " Me\u0301ta  Events " };
+  assert.deepEqual(compareRecipeCatalogue(values, baseline), {
+    version: 1,
+    lineup: {
+      status: "compared",
+      names: [
+        { name: "Méta Band", status: "uniqueInRoster", artistId: "artist-id" },
+        { name: "méta band", status: "notInRoster" },
+      ],
+    },
+    organizerName: { status: "sameText" },
+  });
+  assert.deepEqual(compareRecipeCatalogue(values, { version: 1, organizerName: "Other" }), {
+    version: 1,
+    lineup: { status: "baselineUnavailable" },
+    organizerName: { status: "differentText" },
+  });
+  assert.deepEqual(
+    compareRecipeCatalogue(values, { ...baseline, organizerName: null }).organizerName,
+    { status: "baselineUnavailable" },
+  );
+  assert.deepEqual(compareRecipeCatalogue({}, baseline), {
+    version: 1,
+    lineup: { status: "notObserved" },
+    organizerName: { status: "notObserved" },
+  });
 });

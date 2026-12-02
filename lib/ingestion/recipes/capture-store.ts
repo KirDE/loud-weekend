@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { compareRecipeCatalogue } from "./catalogue-comparison.ts";
 import { decodeRecipeCatalogueContext, type RecipeCatalogueContext } from "./catalogue-context.ts";
 import { captureTimestamp, type Capture } from "./capture.ts";
 import { loadApplicableRecipeDraft, requireRecipeAdministrator } from "./drafts.ts";
@@ -30,6 +31,7 @@ type HistoricalAttempt = {
   generation: number;
   claimedAt: string;
   catalogueContext: RecipeCatalogueContext | null;
+  comparison: ReturnType<typeof compareRecipeCatalogue> | null;
 };
 type Replayed = Extract<SealedRecipeReplayResult, { status: "replayed" }>;
 type StoredRecipeReplayResult =
@@ -236,6 +238,9 @@ export async function replayStoredRecipeCaptures(
     now,
   );
   if (replay.status !== "replayed" || !run.pin) return replay;
+  if (catalogueContext && catalogueContext.year !== replay.preview.editionYear) {
+    return { status: "invalid" };
+  }
   return {
     ...replay,
     attempt: {
@@ -243,6 +248,9 @@ export async function replayStoredRecipeCaptures(
       editionId,
       claimedAt: run.pin.claimedAt.toISOString(),
       catalogueContext,
+      comparison: catalogueContext
+        ? compareRecipeCatalogue(replay.preview.observations, catalogueContext)
+        : null,
     },
   };
 }

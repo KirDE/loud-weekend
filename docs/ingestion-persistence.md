@@ -151,8 +151,7 @@ does not bound database files, audit manifests, WAL or backups. Before enabling
 production capture, approve operational quotas and purge cadence, access and
 backup-retention controls, and verify an isolated restore under those controls.
 The excerpt-only production storage policy above is unchanged. Transport
-metadata, replay with pinned reconciliation inputs and full shadow isolation
-are not yet integrated.
+metadata, full catalogue reconciliation and shadow isolation are not yet integrated.
 
 The internal activation operation requires an administrator, the expected
 selection generation, a concise non-sensitive audit reason, and successful offline replay against the exact target
@@ -214,8 +213,18 @@ A successful administrator-only replay of a linked capture returns the
 historical attempt identity and its validated claim-time baseline alongside
 the extraction preview. An older linked pin reports a null baseline;
 unlinked draft previews have no attempt metadata. Replay rejects a malformed,
-unsupported or wrong-edition baseline rather than substituting live data.
-This is input for comparison, not reconciliation or publication authority.
+unsupported or wrong-edition/year baseline rather than substituting live data.
+
+Comparison version 1 reports whether each observed lineup name has no, one,
+or multiple exact name/alias matches in the pinned roster. Matching uses the
+same Unicode and whitespace normalization as extraction but is case-sensitive.
+Several spellings for one artist do not create an ambiguity; the same spelling
+for distinct roster artists does. The organizer comparison reports same or
+different text against the pinned date-matched name, not organizer identity.
+Missing observations stay distinct from unavailable historical facts (including
+lineup identities in baseline version 1). Comparison neither infers roster
+completeness or removals nor resolves global identity, creates a candidate,
+or grants review or publication authority.
 
 Recipe-mode workers acknowledge success or failure with the source, revision,
 selection generation and attempt ID from the original claim. Completion locks

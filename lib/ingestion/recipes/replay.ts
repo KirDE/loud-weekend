@@ -106,6 +106,10 @@ function readValues(doc: Document, reader: Reader, section?: string): unknown[] 
   return Array.isArray(value) ? value : [value];
 }
 
+export function normalizeRecipeText(value: string) {
+  return value.normalize("NFC").replace(/\s+/gu, " ").trim();
+}
+
 function textValues(doc: Document, reader: Reader, limit: number, section?: string): string[] {
   const raw = readValues(doc, reader, section);
   if (!raw.length || raw.length > limit)
@@ -113,7 +117,7 @@ function textValues(doc: Document, reader: Reader, limit: number, section?: stri
   return raw.map((value) => {
     if (typeof value !== "string" && typeof value !== "number")
       throw new EvidenceError("Invalid field evidence");
-    const normalized = String(value).normalize("NFC").replace(/\s+/gu, " ").trim();
+    const normalized = normalizeRecipeText(String(value));
     if (!normalized || normalized.length > 200 || /\p{Cc}/u.test(normalized)) {
       throw new EvidenceError("Invalid field evidence");
     }

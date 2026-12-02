@@ -938,6 +938,37 @@ test("attempt captures belong to one live claim and remain readable after rollba
     },
   });
   const claim = () => claimRecipeSourceLease(db, { ...scope, owner: randomUUID(), ttlMs: 60_000 });
+  const artist = await db.artist.create({
+    data: {
+      name: "Synthetic Artist",
+      slug: "recipe-capture-artist",
+      aliases: ["One", "Shared"],
+      identityState: "UNRESOLVED",
+      topTracks: [],
+      recentSetlists: [],
+      freshness: {},
+      genres: [],
+    },
+  });
+  const other = await db.artist.create({
+    data: {
+      name: "Shared",
+      slug: "recipe-capture-other",
+      identityState: "UNRESOLVED",
+      topTracks: [],
+      recentSetlists: [],
+      freshness: {},
+      genres: [],
+    },
+  });
+  await db.lineupEntry.createMany({
+    data: [artist, other].map(({ id }, position) => ({
+      editionId: scope.editionId,
+      artistId: id,
+      billing: "LINEUP",
+      position,
+    })),
+  });
   const started = await claim();
   assert(started);
   const attempt = {
@@ -948,6 +979,9 @@ test("attempt captures belong to one live claim and remain readable after rollba
   const acquired = inputs.map((input) => ({
     ...input,
     observedAt: attempt.updatedAt.toISOString(),
+    body: input.url.endsWith("/lineup")
+      ? input.body + '<p class="old">Shared</p><p class="old">Unknown</p>'
+      : input.body,
   }));
   const now = new Date().toISOString();
   const expiresAt = new Date(Date.parse(now) + 60_000).toISOString();
@@ -995,6 +1029,7 @@ test("attempt captures belong to one live claim and remain readable after rollba
     where: { id: scope.editionId },
     data: { status: "CONFIRMED", completeness: "PARTIAL" },
   });
+  await db.artist.update({ where: { id: artist.id }, data: { aliases: [] } });
   const replacement = await claim();
   assert(replacement);
   assert.notDeepEqual(replacement.catalogueContext, started.catalogueContext);
@@ -1053,6 +1088,18 @@ test("attempt captures belong to one live claim and remain readable after rollba
       generation: 1,
       claimedAt: attempt.updatedAt.toISOString(),
       catalogueContext: started.catalogueContext,
+      comparison: {
+        version: 1,
+        lineup: {
+          status: "compared",
+          names: [
+            { name: "One", status: "uniqueInRoster", artistId: artist.id },
+            { name: "Shared", status: "ambiguousInRoster" },
+            { name: "Unknown", status: "notInRoster" },
+          ],
+        },
+        organizerName: { status: "notObserved" },
+      },
     });
   });
   assert.equal(await db.importerRecipeCaptureRun.count({ where: { sourceId: source.id } }), 1);
@@ -1077,6 +1124,7 @@ test("attempt captures belong to one live claim and remain readable after rollba
     { context: legacyContext, valid: true },
     { context: { ...started.catalogueContext, version: 3 }, valid: false },
     { context: { ...started.catalogueContext, editionId: randomUUID() }, valid: false },
+    { context: { ...started.catalogueContext, year: 2030 }, valid: false },
   ]) {
     const historicalPin = await db.recipeAttemptPin.create({
       data: {
@@ -1113,6 +1161,16 @@ test("attempt captures belong to one live claim and remain readable after rollba
       assert(replay.status === "replayed");
       assert.equal(replay.attempt?.id, historicalPin.id);
       assert.deepEqual(replay.attempt?.catalogueContext, context ?? null);
+      assert.deepEqual(
+        replay.attempt?.comparison,
+        context
+          ? {
+              version: 1,
+              lineup: { status: "baselineUnavailable" },
+              organizerName: { status: "notObserved" },
+            }
+          : null,
+      );
     }
     assert.equal(
       (
