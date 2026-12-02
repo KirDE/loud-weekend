@@ -105,7 +105,12 @@ import {
   GRASPOP_DOCUMENTS,
 } from "./adapters/graspop.ts";
 
-export type FetchAttempt = { response: Response; attempts: number; verifiedPrimaryUrl?: string };
+export type FetchAttempt = {
+  response: Response;
+  attempts: number;
+  verifiedPrimaryUrl?: string;
+  partialFailure?: { error: string; httpStatus?: number };
+};
 export type FetchOptions = {
   fetchImpl?: typeof fetch;
   sleep?: (milliseconds: number) => Promise<void>;
@@ -1128,13 +1133,19 @@ async function fetchSourceWithoutTicketSupplement(
       lineupUrl = findRockImperiumCollectedLineupArticle(home, documents, source);
     }
     await addLineupDocument(lineupUrl);
-    if (
-      sellerFailure &&
-      (!lineupUrl || !hasVerifiedRockImperiumLineup(documents, lineupUrl, source.editionYear))
-    ) {
-      if ("response" in sellerFailure) return { response: sellerFailure.response, attempts };
-      const error = sellerFailure.error;
-      throw Object.assign(error instanceof Error ? error : new Error(String(error)), { attempts });
+    let partialFailure: FetchAttempt["partialFailure"];
+    if (sellerFailure) {
+      if (!lineupUrl || !hasVerifiedRockImperiumLineup(documents, lineupUrl, source.editionYear)) {
+        if ("response" in sellerFailure) return { response: sellerFailure.response, attempts };
+        const error = sellerFailure.error;
+        throw Object.assign(error instanceof Error ? error : new Error(String(error)), {
+          attempts,
+        });
+      }
+      partialFailure = {
+        error: "Rock Imperium ticket seller check failed",
+        httpStatus: "response" in sellerFailure ? sellerFailure.response.status : undefined,
+      };
     }
 
     return {
@@ -1143,6 +1154,7 @@ async function fetchSourceWithoutTicketSupplement(
         headers: { "content-type": "application/json" },
       }),
       attempts,
+      ...(partialFailure && { partialFailure }),
     };
   }
   if (

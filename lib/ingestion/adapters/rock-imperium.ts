@@ -181,7 +181,8 @@ export function findRockImperiumCollectedLineupArticle(
 }
 
 const cancellationLanguage = new RegExp(
-  "cancelaci[oó]n|retirad[ao]|no actuar[aá]|sustituy[ea]|baja del cartel" +
+  "cancelaci[oó]n|retirad[ao]|sustituy[ea]|baja del cartel" +
+    "|no (?:actuar[aá]n?|podr[aá]n? (?:actuar|tocar|participar))" +
     "|cancelled|canceled|withdrawn|will not perform|replaces",
   "i",
 );
@@ -207,16 +208,16 @@ function closingBill(document: PassDocument, year: number) {
   if (cancellationLanguage.test(renderedTicketText(article))) return;
   const intro = `Rock Imperium Festival ${year} presenta su cartel completo y la distribución de bandas por días`;
   if (paragraphs.filter((p) => p.startsWith(intro)).length !== 1) return;
-  const credits = paragraphs.filter((p) =>
-    p.startsWith("A los nombres ya anunciados, encabezados por "),
-  );
+  const prefix = "A los nombres ya anunciados, encabezados por ";
+  const separator = ", se incorporan ahora ";
+  const credits = paragraphs.filter((p) => p.startsWith(prefix));
   if (credits.length !== 1) return;
-  const credit = credits[0].match(
-    /^A los nombres ya anunciados, encabezados por (.+), se incorporan ahora (.+)\.$/,
-  );
-  if (!credit) return;
-  const list = (value: string) => value.split(/, | y /u);
-  const groups = [list(credit[1]), list(credit[2])];
+  const [credit] = credits;
+  // At most 80 names of 70 characters plus separators and the fixed wording.
+  if (credit.length > 6_000 || !credit.endsWith(".")) return;
+  const parts = credit.slice(prefix.length, -1).split(separator);
+  if (parts.length !== 2) return;
+  const groups = parts.map((value) => value.split(/, | y /u));
   const names = groups.flat();
   if (
     groups.some((group) => group.length < 2) ||
@@ -554,20 +555,18 @@ export function extractRockImperiumCandidate(
   const articleUrl = findRockImperiumCollectedLineupArticle(home, documents, source);
   const articles = documents.filter((item) => item.url === articleUrl);
   const article = articles.length === 1 ? closingBill(articles[0], source.editionYear) : undefined;
-  if (articleUrl) {
-    if (!article)
-      candidate.warnings.push("Current Rock Imperium lineup announcement could not be verified");
-    else {
-      candidate.lineup = article.names;
-      candidate.artistListMode = "additive";
-      candidate.lineupScope = "announcement";
-      candidate.evidence.push({
-        field: "lineup",
-        sourceUrl: articleUrl,
-        observedAt: fetchedAt,
-        excerpt: article.excerpt,
-      });
-    }
+  // An absent or unverified article contributes no lineup evidence and must
+  // not put an independently verified ticket change into manual review.
+  if (articleUrl && article) {
+    candidate.lineup = article.names;
+    candidate.artistListMode = "additive";
+    candidate.lineupScope = "announcement";
+    candidate.evidence.push({
+      field: "lineup",
+      sourceUrl: articleUrl,
+      observedAt: fetchedAt,
+      excerpt: article.excerpt,
+    });
   }
   const landingUrl = findRockImperiumLanding(home, source);
   if (!landingUrl) {

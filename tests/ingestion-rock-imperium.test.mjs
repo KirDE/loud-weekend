@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { runIngestion } from "../lib/ingestion/run.ts";
 import { test } from "node:test";
 import { extractFestivalCandidate } from "../lib/ingestion/extract.ts";
 import { fetchSource } from "../lib/ingestion/fetch.ts";
@@ -908,13 +911,25 @@ test("Rock Imperium rejects the wrong organizer article without losing independe
     newsArticle.replace("Festival 2027 presenta", "Festival 2026 presenta"),
     newsArticle.replace("ACCEPT y OVERKILL", "ACCEPT y ACCEPT"),
     newsArticle.replace("</article>", ""),
+    newsArticle.replace("</article>", "<p>ACCEPT no podrá actuar en Cartagena.</p></article>"),
   ]) {
     const c = extract({ ...e, documents: [...e.documents, { url: newsUrl, html }] });
     assert.equal(c.lineup, undefined);
     assert.equal(c.ticketStatus, "available");
-    assert.ok(
-      c.warnings.includes("Current Rock Imperium lineup announcement could not be verified"),
+    const current = {
+      ...c,
+      slug: source.festivalSlug,
+      lineup: [],
+      headliners: [],
+      ticketStatus: "unknown",
+    };
+    const result = evaluateCandidate(current, c);
+    assert.deepEqual(result.reviewReasons, []);
+    assert.deepEqual(
+      result.changes.map(({ field }) => field),
+      ["ticketStatus"],
     );
+    assert.equal(result.publishable, true);
   }
 });
 
@@ -1028,6 +1043,10 @@ test("seller HTTP and transport failures retain independently verified organizer
     assert.equal(fetched.attempts, seen.length);
     assert.ok(seen.includes(newsUrl));
     assert.equal(fetched.response.status, 200);
+    assert.deepEqual(fetched.partialFailure, {
+      error: "Rock Imperium ticket seller check failed",
+      httpStatus: transport ? undefined : 503,
+    });
     const c = extractFestivalCandidate(
       await fetched.response.text(),
       source,
@@ -1035,5 +1054,72 @@ test("seller HTTP and transport failures retain independently verified organizer
     );
     assert.deepEqual(c.lineup, ["EVANESCENCE", "EDGUY", "ACCEPT", "OVERKILL"]);
     assert.equal(c.ticketStatus, undefined);
+  }
+});
+
+test("the ingestion runner preserves lineup evidence without resetting seller failure health", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "rock-imperium-health-"));
+  try {
+    const pages = files();
+    pages.set(source.url, pages.get(source.url) + newsCard());
+    pages.set(newsUrl, newsArticle);
+    const current = {
+      ...extract(envelope()),
+      slug: source.festivalSlug,
+      lineup: [],
+      headliners: [],
+      status: "confirmed",
+    };
+    let sellerDown = false;
+    let now = new Date("2026-12-01T22:00:00Z");
+    const stateFile = join(directory, "state.json");
+    const run = () =>
+      runIngestion({
+        sources: [source],
+        festivals: [current],
+        outputDirectory: directory,
+        stateFile,
+        failureThreshold: 2,
+        now: () => now,
+        fetchOptions: {
+          maxAttempts: 1,
+          fetchImpl: async (url) =>
+            sellerDown && url === landing
+              ? new Response("", { status: 503 })
+              : new Response(pages.get(url)),
+        },
+      });
+    assert.equal((await run()).status, "healthy");
+    sellerDown = true;
+    now = new Date("2026-12-02T22:00:00Z");
+    assert.equal((await run()).status, "degraded");
+    now = new Date("2026-12-03T22:00:00Z");
+    const result = await run();
+    assert.equal(result.status, "failed");
+    assert.equal(result.fetchErrors, 1);
+    assert.equal(result.reviewRequired, 1);
+    const state = JSON.parse(readFileSync(stateFile, "utf8")).sources[source.festivalSlug];
+    assert.equal(state.consecutiveFailures, 2);
+    assert.equal(state.lastSuccessfulCheck, "2026-12-01T22:00:00.000Z");
+    assert.equal(state.lastSuccessfulExtraction, now.toISOString());
+    assert.equal(state.lastFailure.httpStatus, 503);
+    const artifact = JSON.parse(
+      readFileSync(join(directory, source.festivalSlug + ".json"), "utf8"),
+    );
+    assert.deepEqual(artifact.result.candidate.lineup, [
+      "EVANESCENCE",
+      "EDGUY",
+      "ACCEPT",
+      "OVERKILL",
+    ]);
+    assert.equal(artifact.result.candidate.ticketStatus, undefined);
+    sellerDown = false;
+    now = new Date("2026-12-04T22:00:00Z");
+    assert.equal((await run()).status, "healthy");
+    const recovered = JSON.parse(readFileSync(stateFile, "utf8")).sources[source.festivalSlug];
+    assert.equal(recovered.consecutiveFailures, 0);
+    assert.equal(recovered.lastSuccessfulCheck, now.toISOString());
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
   }
 });

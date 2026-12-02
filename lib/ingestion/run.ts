@@ -60,7 +60,7 @@ export async function runIngestion(input: {
     if (!current) throw new Error(`No current festival for ${source.festivalSlug}`);
     const fetchedAt = now().toISOString();
     try {
-      const { response, attempts } = await fetchSource(source, input.fetchOptions);
+      const { response, attempts, partialFailure } = await fetchSource(source, input.fetchOptions);
       if (!response.ok)
         throw Object.assign(new Error(`HTTP ${response.status}`), {
           httpStatus: response.status,
@@ -73,6 +73,9 @@ export async function runIngestion(input: {
         : result.publishable
           ? "publishable"
           : "unchanged";
+      const previous = state.sources[source.festivalSlug];
+      const consecutiveFailures = partialFailure ? (previous?.consecutiveFailures ?? 0) + 1 : 0;
+      const lastSuccessfulCheck = partialFailure ? previous?.lastSuccessfulCheck : fetchedAt;
       await writeFile(
         path.join(input.outputDirectory, `${source.festivalSlug}.json`),
         JSON.stringify(
@@ -80,21 +83,26 @@ export async function runIngestion(input: {
             status,
             source: { ...source, httpStatus: response.status, finalUrl: response.url, attempts },
             result,
+            ...(partialFailure && { partialFailure }),
           },
           null,
           2,
         ) + "\n",
       );
-      const previous = state.sources[source.festivalSlug];
       const lastSuccessfulExtraction = candidate.evidence.length
         ? fetchedAt
         : previous?.lastSuccessfulExtraction;
       state.sources[source.festivalSlug] = {
-        consecutiveFailures: 0,
+        consecutiveFailures,
         lastAttemptAt: fetchedAt,
-        lastSuccessfulCheck: fetchedAt,
+        lastSuccessfulCheck,
+        ...(partialFailure && { lastFailure: { at: fetchedAt, ...partialFailure } }),
         lastSuccessfulExtraction,
       };
+      if (partialFailure) {
+        summary.fetchErrors += 1;
+        if (consecutiveFailures >= input.failureThreshold) summary.escalatedFailures += 1;
+      }
       summary.processed += 1;
       if (result.changes.length) summary.changed += 1;
       if (result.publishable) summary.publishable += 1;
@@ -103,6 +111,7 @@ export async function runIngestion(input: {
         festivalSlug: source.festivalSlug,
         status,
         attempts,
+        ...(partialFailure && { ...partialFailure, consecutiveFailures, lastSuccessfulCheck }),
         extractionPath: source.strategies,
         manualReviewReason: source.manualReviewReason ?? null,
         evidenceFields: candidate.evidence.map(({ field }) => field),
