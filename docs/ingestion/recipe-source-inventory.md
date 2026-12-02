@@ -89,6 +89,10 @@ boundaries until the corresponding evidence and effect have verified parity.
   or ancillary product. Stock and offer details can come from independent
   captures and retain separate proof. Product identity alone is not an offer:
   emit offer details only when price or an on-sale timestamp was observed.
+  Offer claims agree only when all share at least one fact and every stated
+  price/currency pair and sale instant agrees. A missing field is not a
+  contradiction, but disjoint claims need review. Compare timestamps as exact
+  instants and retain each claim with its original value and capture evidence.
   Conflicting stock stays in review without
   changing the price preview; contradictory admission scope holds all claims
   about that product for review. A sold-out product, missing capture, free

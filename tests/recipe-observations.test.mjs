@@ -526,3 +526,77 @@ test("offer facts require observed price or on-sale time; product identity and s
     assert.deepEqual(assertClaims([observed, stock]).supported, [[observed], [stock]]);
   }
 });
+
+const offerClaim = (details, stepId = "html", observedYears = [2027]) => ({
+  kind: "offer",
+  value: {
+    namespace: "fixture-seller",
+    productId: "weekend-pass",
+    scope: "ordinaryAdmission",
+    ...details,
+  },
+  evidence: evidence(stepId, observedYears),
+});
+
+test("overlapping offer claims retain original evidence without filling missing facts", () => {
+  const price = { amountMinor: 1200, currency: "EUR" };
+  const onSaleAt = "2027-01-03T10:00:00Z";
+  const combined = offerClaim({ price, onSaleAt }, "combined");
+  const steps = [collected("html"), collected("combined")];
+  for (const details of [{ price }, { onSaleAt }]) {
+    const partial = offerClaim(details);
+    for (const claims of [
+      [combined, partial],
+      [partial, combined],
+    ]) {
+      const result = assertClaims(claims, steps);
+      assert.deepEqual(result.supported, [claims]);
+      assert.deepEqual(result.review, []);
+    }
+  }
+});
+
+test("sale-time comparison uses the exact instant and retains the original timestamps", () => {
+  const utc = offerClaim({ onSaleAt: "2027-01-03T23:15:00.123400Z" });
+  const offset = offerClaim({ onSaleAt: "2027-01-04T00:15:00.1234+01:00" }, "offset");
+  const steps = [collected("html"), collected("offset")];
+  for (const claims of [
+    [utc, offset],
+    [offset, utc],
+  ]) {
+    assert.deepEqual(assertClaims(claims, steps).supported, [claims]);
+  }
+  const different = offerClaim({ onSaleAt: "2027-01-04T00:15:00.1235+01:00" }, "offset");
+  assert.deepEqual(assertClaims([utc, different], steps).review, [
+    { reason: "competingValues", observations: [utc, different] },
+  ]);
+});
+
+test("missing offer fields do not mask conflicts or bridge disjoint claims", () => {
+  const price = { amountMinor: 1200, currency: "EUR" };
+  const onSaleAt = "2027-01-03T10:00:00Z";
+  const a = offerClaim({ price });
+  const b = offerClaim({ price, onSaleAt }, "second");
+  const otherTime = offerClaim({ price, onSaleAt: "2027-01-03T11:00:00Z" }, "third");
+  const otherCurrency = offerClaim({ price: { ...price, currency: "GBP" }, onSaleAt }, "third");
+  const timeOnly = offerClaim({ onSaleAt }, "third");
+  const steps = [collected("html"), collected("second"), collected("third")];
+  for (const c of [otherTime, otherCurrency, timeOnly]) {
+    for (const claims of [
+      [a, b, c],
+      [a, c, b],
+      [b, a, c],
+      [b, c, a],
+      [c, a, b],
+      [c, b, a],
+    ]) {
+      const result = assertClaims(claims, steps);
+      assert.deepEqual(result.supported, []);
+      assert.deepEqual(result.review, [{ reason: "competingValues", observations: claims }]);
+    }
+  }
+  const archive = offerClaim({ price, onSaleAt }, "second", [2026]);
+  const result = assertClaims([a, archive], steps);
+  assert.deepEqual(result.supported, [[a]]);
+  assert.deepEqual(result.review, [{ reason: "editionUnproven", observations: [archive] }]);
+});

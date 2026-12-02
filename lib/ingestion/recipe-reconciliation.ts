@@ -42,6 +42,29 @@ function agrees(left: RecipeObservation, right: RecipeObservation): boolean {
   return isDeepStrictEqual(left.value, right.value);
 }
 
+type OfferObservation = Extract<RecipeObservation, { kind: "offer" }>;
+
+function saleInstant(timestamp: string): string | undefined {
+  const fraction = timestamp.match(/\.(\d+)(?=Z|[+-])/)?.[0] ?? "";
+  const wholeSecond = Date.parse(fraction ? timestamp.replace(fraction, "") : timestamp);
+  if (!Number.isFinite(wholeSecond)) return undefined;
+  // Date alone loses precision beyond milliseconds. Strip only insignificant zeros.
+  return `${wholeSecond}:${fraction.slice(1).replace(/0+$/, "")}`;
+}
+
+function offersAgree(observations: OfferObservation[]): boolean {
+  const prices = observations.flatMap(({ value }) => (value.price ? [value.price] : []));
+  const instants = observations.flatMap(({ value }) =>
+    value.onSaleAt ? [saleInstant(value.onSaleAt)] : [],
+  );
+  // Keep disjoint facts in review, even if a third observation asserts both facts.
+  return (
+    (prices.length === observations.length || instants.length === observations.length) &&
+    prices.every((price) => isDeepStrictEqual(price, prices[0])) &&
+    instants.every((instant) => instant !== undefined && instant === instants[0])
+  );
+}
+
 function reviewReason(
   item: RecipeObservation,
   requiredCollectionComplete: boolean,
@@ -140,9 +163,11 @@ export function reconcileRecipeObservations(input: unknown) {
       review.push({ reason: "datesOutsideEdition", observations });
       continue;
     }
-    const reason = others.some((item) => !agrees(first, item))
-      ? "competingValues"
-      : reviewReason(first, requiredCollectionComplete);
+    const offers = observations.filter((item) => item.kind === "offer");
+    const competing = offers.length
+      ? !offersAgree(offers)
+      : others.some((item) => !agrees(first, item));
+    const reason = competing ? "competingValues" : reviewReason(first, requiredCollectionComplete);
     if (reason) review.push({ reason, observations });
     else supported.push(observations);
   }
