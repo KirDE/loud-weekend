@@ -119,6 +119,23 @@ test("only the exact approved link and captured origin are accepted", () => {
   }
 });
 
+test("documents declaring a base must provide an absolute authorized link", () => {
+  const withBase = {
+    ...home,
+    body: '<base href="/edition">' + home.body,
+  };
+  assert.throws(
+    () => replayRecipe(binding, linkedRecipe, [withBase, about]),
+    /explicit document base/,
+  );
+  const absolute = {
+    ...withBase,
+    body: withBase.body.replace('href="/about"', `href="${about.url}"`),
+  };
+  const result = replayRecipe(binding, linkedRecipe, [absolute, about]);
+  assert.equal(result.observations.organizerName.evidence.url, about.url);
+});
+
 test("unbound and ambiguous navigation is rejected", () => {
   assert.throws(
     () => replayRecipe({ ...binding, documentPaths: ["/edition"] }, linkedRecipe, [home, about]),

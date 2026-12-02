@@ -88,14 +88,18 @@ function textValues(doc: Document, reader: Reader, limit: number): string[] {
 }
 
 function linkedUrl(parent: Document, selector: string, expected: string): string {
-  const matches = parent.html?.(selector);
-  if (matches?.length !== 1 || !matches.is("a[href]"))
+  const html = parent.html;
+  const matches = html?.(selector);
+  if (!html || matches?.length !== 1 || !matches.is("a[href]"))
     throw new Error("Missing or ambiguous document link");
   const href = matches.attr("href");
-  const expectedUrl = new URL(expected);
-  if (!href || (href !== expected && href !== expectedUrl.pathname)) {
+  if (href === expected) return expected;
+  if (href !== new URL(expected).pathname) {
     throw new Error("Document link differs from authorized destination");
   }
+  // Root-relative evidence is only supported when the capture URL is the document base.
+  if (html("base[href]").length)
+    throw new Error("Relative links with an explicit document base are unsupported");
   return expected;
 }
 
