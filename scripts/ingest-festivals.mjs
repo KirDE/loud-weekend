@@ -1,3 +1,4 @@
+import { isEditionOrganizerUrl } from "../lib/ingestion/edition-organizer-collector.ts";
 import { isCampingSourceUrl } from "../lib/ingestion/adapters/camping-guidance.ts";
 import { organizerReviewCollector } from "../lib/ingestion/organizer-collector.ts";
 import { drainImportEvents } from "../lib/ingestion/import-events.ts";
@@ -245,7 +246,9 @@ const summary = {
 
 for (const source of selected) {
   const healthUrl =
-    isIndependentTicketUrl(source.url) || isCampingSourceUrl(source.festivalSlug, source.url)
+    isIndependentTicketUrl(source.url) ||
+    isCampingSourceUrl(source.festivalSlug, source.url) ||
+    isEditionOrganizerUrl(source.festivalSlug, source.url)
       ? source.url
       : undefined;
   let leaseCompleted = false;

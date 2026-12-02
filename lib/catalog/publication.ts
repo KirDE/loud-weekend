@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 import { admissionSources } from "../ingestion/adapters/admission-sources.ts";
 import { rosterFingerprint } from "./lineup-proof.ts";
 import { editionDateProblem, isCalendarDate } from "../domain/edition-dates.ts";
+import type { OrganizerObservation } from "../ingestion/edition-organizer-collector.ts";
 import { publishArrivalObservation, type ArrivalObservation } from "./arrival-import.ts";
 import {
   ticketSupplementUrl,
@@ -1374,6 +1375,54 @@ export async function publishAdminFestivalChange(
     previousArtistIds: applied.previousArtistIds,
     evidence: { adminChangeId: input.change.id, sourceEvidence: input.change.sourceEvidence },
   });
+}
+
+export async function publishReviewedEditionOrganizer(
+  db: Prisma.TransactionClient,
+  input: { sourceId: string; organizer: OrganizerObservation; evidence: unknown },
+) {
+  const { editionId, festivalSlug, editionYear, name, startDate, endDate, sourceUrl, contentHash } =
+    input.organizer;
+  const editions = await db.$queryRaw<{ id: string }[]>`
+    SELECT e.id FROM "FestivalEdition" e JOIN "Festival" f ON f.id = e."festivalId"
+    WHERE e.id = ${editionId} AND f.slug = ${festivalSlug} AND e.year = ${editionYear}
+      AND e."recordState" = 'CURRENT' AND e."startDate" = ${startDate}::date AND e."endDate" = ${endDate}::date
+    FOR UPDATE OF e
+  `;
+  if (editions.length !== 1) throw new Error("Reviewed organizer edition changed");
+  const previous = await db.editionOrganizer.findUnique({ where: { editionId } });
+  // Document hash changes are retained by the protected review audit, not republished.
+  if (
+    previous &&
+    previous.name === name &&
+    previous.sourceUrl === sourceUrl &&
+    isoDate(previous.startDate) === startDate &&
+    isoDate(previous.endDate) === endDate
+  )
+    return null;
+  const publication = await createPublication(db, {
+    source: CatalogPublicationSource.INGESTION,
+    sourceId: input.sourceId,
+    festivalSlug,
+    editionYear,
+    actorLabel: "OpenClaw import-conflict agent",
+    fields: ["organizer"],
+    evidence: input.evidence,
+  });
+  const data = {
+    publicationId: publication!.id,
+    name,
+    startDate: new Date(startDate),
+    endDate: new Date(endDate),
+    sourceUrl,
+    contentHash,
+  };
+  await db.editionOrganizer.upsert({
+    where: { editionId },
+    create: { editionId, ...data },
+    update: data,
+  });
+  return publication;
 }
 
 export async function publishAgentCampingResolution(

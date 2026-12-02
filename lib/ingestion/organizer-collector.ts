@@ -1,3 +1,7 @@
+import {
+  collectEditionOrganizerCandidate,
+  registeredEditionOrganizerSource,
+} from "./edition-organizer-collector.ts";
 import { collectArrivalCandidate, registeredArrivalSource } from "./arrival-collector.ts";
 import { collectOverviewCandidate, registeredOverviewSource } from "./overview-collector.ts";
 import { MissingOrganizerEvidence, readOrganizerPage } from "./organizer-page.ts";
@@ -36,6 +40,7 @@ async function collectSharedCandidate(source: ConfiguredSource, fetchImpl: typeo
 }
 
 export function organizerReviewCollector(source: ConfiguredSource) {
+  if (registeredEditionOrganizerSource(source)) return collectEditionOrganizerCandidate;
   const identity = {
     slug: source.festivalSlug,
     year: source.editionYear,

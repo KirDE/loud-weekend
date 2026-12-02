@@ -99,6 +99,10 @@ export const decisionSchema = z
       .string()
       .regex(/^[a-f0-9]{64}$/)
       .optional(),
+    editionOrganizer: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
     source: z
       .object({
         url: z.string().url().max(2048),
@@ -139,7 +143,28 @@ export const decisionSchema = z
         code: "custom",
         message: "Overview approval must reference only the persisted observation",
       });
-    if (v.action === "apply" && !v.evidence.length && !v.arrival && !v.overview && !v.camping)
+    if (
+      v.editionOrganizer &&
+      (v.action !== "apply" ||
+        v.facts ||
+        v.source ||
+        v.evidence.length ||
+        v.arrival ||
+        v.overview ||
+        v.camping)
+    )
+      c.addIssue({
+        code: "custom",
+        message: "Edition organizer approval must reference only the persisted observation",
+      });
+    if (
+      v.action === "apply" &&
+      !v.evidence.length &&
+      !v.arrival &&
+      !v.overview &&
+      !v.camping &&
+      !v.editionOrganizer
+    )
       c.addIssue({
         code: "custom",
         message: "Apply requires official evidence",

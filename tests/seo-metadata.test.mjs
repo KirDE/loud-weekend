@@ -180,3 +180,32 @@ test("archived and tracking ticket claims are absent from schema, including free
     else assert.equal(current.offers, undefined);
   }
 });
+
+test("MusicEvent uses a reviewed organizer for this edition, not the festival title or ticket seller", () => {
+  const organizer = {
+    editionYear: festival.editionYear,
+    name: "Sample Festival Productions",
+    url: "https://promoter.example.test/",
+  };
+  const item = { ...festival, organizer, ticketsUrl: "https://seller.example.test/" };
+  for (const language of ["en", "de", "ru"]) {
+    assert.deepEqual(festivalMusicEvent(item, language).organizer, {
+      "@type": "Organization",
+      name: organizer.name,
+      url: organizer.url,
+    });
+    assert.equal(festivalMusicEvent(festival, language).organizer, undefined);
+    assert.equal(festivalMusicEvent({ ...item, editionYear: 2028 }, language).organizer, undefined);
+    assert.equal(
+      festivalMusicEvent({ ...item, recordState: "tracking" }, language).organizer,
+      undefined,
+    );
+  }
+  assert.deepEqual(
+    festivalMusicEvent({
+      ...item,
+      organizer: { ...organizer, url: undefined },
+    }).organizer,
+    { "@type": "Organization", name: organizer.name },
+  );
+});

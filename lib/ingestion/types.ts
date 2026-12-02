@@ -1,3 +1,4 @@
+import type { OrganizerObservation } from "./edition-organizer-collector.ts";
 import type { CampingObservation } from "../catalog/camping-import.ts";
 import type { OverviewObservation } from "../catalog/festival-overview-import.ts";
 import type { ArrivalObservation } from "../catalog/arrival-import.ts";
@@ -27,6 +28,7 @@ export type FieldEvidence = {
     | "camping"
     | "arrival"
     | "overview"
+    | "organizer"
     | keyof Pick<
         Festival,
         | "startDate"
@@ -64,6 +66,7 @@ export type FestivalCandidate = Partial<
   arrival?: ArrivalObservation;
   camping?: CampingObservation;
   overview?: OverviewObservation;
+  organizer?: OrganizerObservation;
   /** Announcement feeds add artists; absence is not a removal. */
   artistListMode?: "additive";
   /** Explicit producer provenance; persisted with normalized candidate evidence. */

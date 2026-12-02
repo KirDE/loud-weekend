@@ -1,3 +1,9 @@
+import { ROCK_WERCHTER_TERMS } from "./adapters/edition-organizer.ts";
+import {
+  EDITION_ORGANIZER_ADAPTER,
+  isEditionOrganizerUrl,
+  organizerObservation,
+} from "./edition-organizer-collector.ts";
 import { campingSourceFilters, isCampingSourceUrl } from "./adapters/camping-guidance.ts";
 import { overviewSourceUrls } from "./adapters/festival-overview.ts";
 import { admissionSources } from "./adapters/admission-sources.ts";
@@ -51,14 +57,38 @@ const attemptScope = (
   requestedUrl
     ? { requestedUrl }
     : {
-        requestedUrl: { notIn: [...independentTicketUrls, ...overviewSourceUrls(festivalSlug)] },
+        requestedUrl: {
+          notIn: [
+            ...independentTicketUrls,
+            ...overviewSourceUrls(festivalSlug),
+            ...(isEditionOrganizerUrl(festivalSlug, ROCK_WERCHTER_TERMS)
+              ? [ROCK_WERCHTER_TERMS]
+              : []),
+          ],
+        },
         NOT: campingSourceFilters,
       };
 
+const editionOrganizerCandidateFields = new Set([
+  "schemaVersion",
+  "festivalSlug",
+  "sourceUrl",
+  "fetchedAt",
+  "organizer",
+  "evidence",
+  "warnings",
+  "observedEditionYears",
+]);
+
 export async function persistAttempt(db: PrismaClient, input: AttemptInput) {
   return db.$transaction(async (tx) => {
-    const { arrival, overview, camping } = input.result?.candidate ?? {};
-    const organizer = arrival ?? overview ?? camping;
+    const {
+      arrival,
+      overview,
+      camping,
+      organizer: editionOrganizer,
+    } = input.result?.candidate ?? {};
+    const organizer = arrival ?? overview ?? camping ?? editionOrganizer;
     if (Boolean(input.sourceLease) !== Boolean(organizer) || (camping && (arrival || overview)))
       throw new Error("Organizer observations require a source lease");
     if (
@@ -69,6 +99,33 @@ export async function persistAttempt(db: PrismaClient, input: AttemptInput) {
         arrival.festivalSlug !== overview.festivalSlug)
     )
       throw new Error("Shared organizer observations must refer to the same edition");
+    if (editionOrganizer) {
+      const observation = organizerObservation.parse(editionOrganizer);
+      const result = input.result!;
+      const [document, ...otherDocuments] = result.candidate.evidence;
+      if (
+        arrival ||
+        overview ||
+        camping ||
+        result.publishable ||
+        !result.reviewReasons.length ||
+        result.changes.length ||
+        observation.sourceId !== input.sourceLease?.id ||
+        observation.festivalSlug !== input.festivalSlug ||
+        observation.sourceUrl !== input.requestedUrl ||
+        !isEditionOrganizerUrl(input.festivalSlug, input.requestedUrl) ||
+        !document ||
+        otherDocuments.length ||
+        document.field !== "organizer" ||
+        document.adapter !== EDITION_ORGANIZER_ADAPTER ||
+        document.sourceUrl !== observation.sourceUrl ||
+        document.contentHash !== observation.contentHash ||
+        document.excerpt !== observation.excerpt ||
+        document.observedAt !== observation.observedAt ||
+        Object.keys(result.candidate).some((key) => !editionOrganizerCandidateFields.has(key))
+      )
+        throw new Error("Invalid edition organizer review candidate");
+    }
     if (input.sourceLease) {
       const lease = input.sourceLease;
       const rows = await tx.$queryRaw<{ id: string }[]>`
@@ -83,10 +140,29 @@ export async function persistAttempt(db: PrismaClient, input: AttemptInput) {
         FOR UPDATE
       `;
       if (rows.length !== 1) throw new Error("Ingestion source lease is no longer active");
+      if (editionOrganizer) {
+        const exactEdition = await tx.$queryRaw<{ id: string }[]>`
+          SELECT e.id FROM "FestivalEdition" e JOIN "FestivalSource" s ON s."editionId" = e.id
+          JOIN "Festival" f ON f.id = e."festivalId"
+          WHERE s.id = ${lease.id} AND s."festivalId" = f.id AND f.slug = ${input.festivalSlug}
+            AND e.id = ${editionOrganizer.editionId}
+            AND e.year = ${editionOrganizer.editionYear} AND s."editionYear" = e.year
+            AND e."recordState" = 'CURRENT'
+            AND e."startDate" = ${editionOrganizer.startDate}::date
+            AND e."endDate" = ${editionOrganizer.endDate}::date
+            AND s."parserKey" = 'manual_review' AND s.strategies = ARRAY['manual_review']::text[]
+            AND s."fetchUrl" IS NULL AND s."followLinkPattern" IS NULL
+            AND (s."requestHeaders" IS NULL OR s."requestHeaders" = 'null'::jsonb)
+            AND s."deprecatedAt" IS NULL
+          FOR SHARE OF e, f
+        `;
+        if (exactEdition.length !== 1) throw new Error("Edition organizer binding changed");
+      }
     }
     const result = input.result;
     const independent =
       isIndependentTicketUrl(input.requestedUrl) ||
+      isEditionOrganizerUrl(input.festivalSlug, input.requestedUrl) ||
       isCampingSourceUrl(input.festivalSlug, input.requestedUrl) ||
       overviewSourceUrls(input.festivalSlug).includes(input.requestedUrl);
     const scope = attemptScope(input.festivalSlug, independent ? input.requestedUrl : undefined);
