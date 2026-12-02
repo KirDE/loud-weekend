@@ -9,6 +9,8 @@ import {
 } from "./sealed-replay.ts";
 
 const MAX_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+const PAYLOAD_QUOTA_BYTES = 16 * 1024 * 1024;
+const MIN_DOCUMENT_CHARGE_BYTES = 32 * 1024;
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 type ReplayReader = Pick<
@@ -45,6 +47,19 @@ export async function storeRecipeCaptures(
         )
       ) {
         throw new Error("Capture timestamps are outside the retention window");
+      }
+      // Count all retained payloads, including expired rows not yet purged. The read and
+      // insert must share the serializable transaction so concurrent stores cannot oversubscribe.
+      const [usage] = await tx.$queryRaw<{ charged: bigint }[]>`
+        SELECT COALESCE(SUM(GREATEST(octet_length("body"), ${MIN_DOCUMENT_CHARGE_BYTES}::integer)), 0) AS charged
+        FROM "ImporterRecipeCaptureBody"
+      `;
+      const charge = manifest.documents.reduce(
+        (sum, { bytes }) => sum + Math.max(bytes, MIN_DOCUMENT_CHARGE_BYTES),
+        0,
+      );
+      if (!usage || usage.charged + BigInt(charge) > BigInt(PAYLOAD_QUOTA_BYTES)) {
+        throw new Error("Recipe capture storage quota exceeded");
       }
       const bodies = new Map(captures.map(({ url, body }) => [url, Buffer.from(body, "utf8")]));
       return tx.importerRecipeCaptureRun.create({

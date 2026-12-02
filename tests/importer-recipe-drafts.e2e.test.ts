@@ -656,4 +656,59 @@ test("capture replay separates missing bytes from invalid UTF-8 before parsing",
   // Simulate a damaged restore in the disposable DB, not an ordinary storage path.
   await db.importerRecipeCaptureBody.create({ data: { ...locator, body: Buffer.from([255]) } });
   assert.deepEqual(await replayStoredRecipeCaptures(db, reader, now), { status: "invalid" });
+  await purgeExpiredRecipeCaptureBodies(db, reader, "2026-12-02T10:00:00.000Z");
+});
+
+test("the shared capture quota counts expired bytes and fences concurrent writes until purge", async () => {
+  const first = await createFixture("quota-first");
+  const second = await createFixture("quota-second");
+  for (const fixture of [first, second]) {
+    await registerRecipeDraft(
+      db,
+      fixture.scope,
+      fixture.makeBinding(1),
+      fixture.makeRecipe(1, ".old"),
+    );
+  }
+  const key = (fixture: typeof first) => ({ ...fixture.scope, revision: 1 });
+  const large = (fixture: typeof first) =>
+    lineupCaptures(fixture.origin, fixture.source.url).map((capture) => ({
+      ...capture,
+      body: "é".repeat(256 * 1024),
+    }));
+  const now = "2026-12-01T10:02:00.000Z";
+  const expiresAt = "2026-12-02T10:00:00.000Z";
+  const clock = { now, expiresAt };
+  const fullRun = large(first);
+  const halfRun = fullRun.slice(0, 1);
+  // Fill the shared 16 MiB budget except for one 512 KiB body.
+  assert.equal(await db.importerRecipeCaptureBody.count(), 0);
+  const initial = await storeRecipeCaptures(db, key(first), fullRun, clock);
+  for (let i = 1; i < 15; i++) await storeRecipeCaptures(db, key(first), fullRun, clock);
+  await storeRecipeCaptures(db, key(first), halfRun, clock);
+
+  const attempts = await Promise.allSettled([
+    storeRecipeCaptures(db, key(first), halfRun, clock),
+    storeRecipeCaptures(db, key(second), large(second).slice(0, 1), clock),
+  ]);
+  assert.equal(attempts.filter(({ status }) => status === "fulfilled").length, 1);
+  for (const result of attempts) {
+    if (result.status !== "rejected") continue;
+    assert.match(String(result.reason), /quota|write conflict|serializ/i);
+  }
+  const newInput = { ...large(second)[0], observedAt: expiresAt };
+  const later = { now: expiresAt, expiresAt: "2026-12-03T10:00:00.000Z" };
+  const scopeFilter = { sourceId: { in: [first.source.id, second.source.id] } };
+  assert.equal(await db.importerRecipeCaptureRun.count({ where: scopeFilter }), 17);
+  await assert.rejects(
+    storeRecipeCaptures(db, key(second), [{ ...newInput, body: "" }], later),
+    /capture storage quota/i,
+  );
+  assert.equal(await db.importerRecipeCaptureRun.count({ where: scopeFilter }), 17);
+
+  const reader = { id: initial.id, actorId: first.scope.actorId };
+  assert.equal((await purgeExpiredRecipeCaptureBodies(db, reader, expiresAt)).count, 2);
+  assert.equal(await db.importerRecipeCaptureRun.count({ where: scopeFilter }), 17);
+  await storeRecipeCaptures(db, key(second), [newInput], later);
+  assert.equal(await db.importerRecipeCaptureRun.count({ where: scopeFilter }), 18);
 });

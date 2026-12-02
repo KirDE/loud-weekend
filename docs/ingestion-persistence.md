@@ -132,15 +132,22 @@ or worker integration. Use only inputs from an approved public acquisition;
 integrity verification does not screen content for private data or credentials.
 
 The storage boundary allows at most four 512 KiB inputs per run and requires a
-future expiry at most seven days after **each** acquisition. At expiry, replay
-returns unavailable without reading the payload; targeted purge can remove the
-bytes without removing audit lineage. Restoring a pre-expiry database snapshot
-does not extend the original expiry. Application expiry does not remove bytes
-from backups or database history. Before enabling production capture, define
-an aggregate quota, purge cadence, access and backup-retention controls, and
-verify an isolated restore under those controls. The excerpt-only production
-storage policy above is unchanged. Transport metadata, pinned reconciliation
-context and full shadow isolation are not yet integrated.
+future expiry at most seven days after **each** acquisition. The internal store
+shares a 16 MiB logical payload budget across all sources and revisions. Each
+document is charged its UTF-8 byte length or 32 KiB, whichever is greater, so
+even empty documents consume capacity. Stores fail atomically at the limit;
+concurrent stores may instead receive a serialization conflict. Expired bytes
+count until targeted purge actually removes them.
+
+At expiry, replay returns unavailable without reading the payload. Targeted
+purge removes only expired bodies and preserves audit lineage. Restoring a
+pre-expiry snapshot does not extend the original expiry. The logical budget
+does not bound database files, audit manifests, WAL or backups. Before enabling
+production capture, approve operational quotas and purge cadence, access and
+backup-retention controls, and verify an isolated restore under those controls.
+The excerpt-only production storage policy above is unchanged. Transport
+metadata, pinned reconciliation context and full shadow isolation are not yet
+integrated.
 
 The internal activation operation requires an administrator, the expected
 selection generation, a concise non-sensitive audit reason, and successful offline replay against the exact target
