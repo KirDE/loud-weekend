@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { readRecipeCatalogueContext } from "./catalogue-context.ts";
 import { replayStoredRecipeCaptures } from "./capture-store.ts";
+import { requireRecipeAdministrator } from "./drafts.ts";
 
 type ReviewBlocker =
   | "replayUnavailable"
@@ -100,19 +101,60 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
   };
 }
 
+function inReviewSnapshot<T>(db: PrismaClient, read: (tx: Prisma.TransactionClient) => Promise<T>) {
+  return db.$transaction(
+    async (tx) => {
+      await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+      return read(tx);
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+  );
+}
+
 /**
  * Assess a retained capture before staging a new recipe candidate. This is a read-only
  * snapshot, not an authorization receipt: any writer must check again in its own transaction.
  */
 export async function inspectRecipeReviewInput(db: PrismaClient, key: ReviewKey) {
   const request = { id: key.id, actorId: key.actorId };
-  return db.$transaction(
-    async (tx) => {
-      await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-      return checkRecipeReviewInput(tx, request, "apparentMatch");
-    },
-    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
-  );
+  return inReviewSnapshot(db, (tx) => checkRecipeReviewInput(tx, request, "apparentMatch"));
+}
+
+/** Read the disposition of one staged recipe candidate without returning captured documents. */
+export async function inspectStagedRecipeReview(
+  db: PrismaClient,
+  { candidateId, actorId }: { candidateId: string; actorId: string },
+) {
+  return inReviewSnapshot(db, async (tx) => {
+    await requireRecipeAdministrator(tx, actorId);
+    const candidate = await tx.ingestionCandidate.findUnique({
+      where: { id: candidateId, attempt: { recipeCaptureId: { not: null }, status: "REVIEW" } },
+      select: {
+        reviewState: true,
+        publishable: true,
+        publishedAt: true,
+        reviewedAt: true,
+        attempt: { select: { recipeCaptureId: true } },
+      },
+    });
+    const captureId = candidate?.attempt.recipeCaptureId;
+    if (!candidate || !captureId) return { status: "notFound" as const };
+    if (candidate.publishable || candidate.publishedAt) return { status: "invalid" as const };
+    if (candidate.reviewState === "REJECTED" && candidate.reviewedAt) {
+      return {
+        status: "rejected" as const,
+        captureId,
+        reviewedAt: candidate.reviewedAt.toISOString(),
+      };
+    }
+    if (candidate.reviewState !== "PENDING" || candidate.reviewedAt) {
+      return { status: "invalid" as const };
+    }
+    const match = await checkRecipeReviewInput(tx, { id: captureId, actorId }, "apparentMatch");
+    return match.status === "blocked"
+      ? { status: "pendingBlocked" as const, captureId, reason: match.reason }
+      : { status: "pendingMatch" as const, captureId };
+  });
 }
 
 export async function lockRecipeReviewAdministrator(tx: Prisma.TransactionClient, actorId: string) {

@@ -99,9 +99,10 @@ nonpublishable candidate per sealed capture, with the original attempt pin and
 manifest digest in its audit. It reuses existing ingestion history without storing
 a second copy of the captured bodies, producing a legacy normalized payload, or
 advancing the scheduler, freshness, or downstream queues. Repeating a still-current
-request returns the existing candidate. After release or rollback, the historical
-candidate is retained but the old capture cannot be staged again. Legacy review
-and publication exclude recipe-linked attempts.
+request returns the existing candidate only while it is still pending and
+nonpublishable. After rejection, release or rollback, the historical candidate is
+retained but cannot be staged again. Legacy review and publication exclude
+recipe-linked attempts.
 
 The internal rejection operation records a bounded reason code and a terminal,
 append-only receipt for the exact pending candidate and sealed capture digest. A new
@@ -110,8 +111,12 @@ candidate from pending to rejected. It never grants approval. The candidate stat
 and audit commit together; an administrator retrying the same intent can recover the
 original receipt after lease expiry, rollback or capture-body purge without recording
 another decision. A different actor, digest or reason cannot reuse a receipt.
-There is not yet an operator route, recipe approval or apply path. Historical replay
-remains subject to capture retention.
+The administrator-only disposition lookup distinguishes a pending apparent match,
+a blocked pending candidate and a historical rejection in one read-only snapshot.
+It does not return captured documents or confer authority. Rollback does not
+rewrite candidate history, and a recorded rejection remains visible after body
+purge. There is not yet an operator route, recipe approval or apply path. Historical
+replay remains subject to capture retention.
 
 All scans have sentinel bounds: 1,000 sources, 1,000 pending REVIEW candidates, and 100
 evidence rows and 100 diff rows per scanned candidate. At most 2,000 identities receive one

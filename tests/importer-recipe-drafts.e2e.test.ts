@@ -24,6 +24,7 @@ import {
 import { replaySealedRecipe, sealRecipeCaptures } from "../lib/ingestion/recipes/sealed-replay.ts";
 import {
   inspectRecipeReviewInput,
+  inspectStagedRecipeReview,
   lockRecipeReviewInput,
 } from "../lib/ingestion/recipes/review-preflight.ts";
 import { stageRecipeReview } from "../lib/ingestion/recipes/review-staging.ts";
@@ -1660,6 +1661,12 @@ test("recipe rejection has one immutable exact-intent receipt and does not appro
   const { claim, input } = await stage();
   const where = { id: input.candidateId };
   const decisionAudits = { action: "ingestion.recipe.reject", target: input.candidateId };
+  const inspect = (candidateId = input.candidateId, actorId = input.actorId) =>
+    inspectStagedRecipeReview(db, { candidateId, actorId });
+  await assert.rejects(inspect(input.candidateId, user.id), /administrator/);
+  await assert.rejects(inspect(randomUUID(), user.id), /administrator/);
+  assert.deepEqual(await inspect(randomUUID()), { status: "notFound" });
+  assert.deepEqual(await inspect(), { status: "pendingMatch", captureId: input.captureId });
   await assert.rejects(rejectRecipeReview(db, { ...input, actorId: user.id }), /administrator/);
   assert.deepEqual(await rejectRecipeReview(db, { ...input, candidateId: randomUUID() }), {
     status: "blocked",
@@ -1671,6 +1678,11 @@ test("recipe rejection has one immutable exact-intent receipt and does not appro
   });
   const editionWhere = { id: scope.editionId };
   await db.festivalEdition.update({ where: editionWhere, data: { completeness: "PARTIAL" } });
+  assert.deepEqual(await inspect(), {
+    status: "pendingBlocked",
+    captureId: input.captureId,
+    reason: "catalogueChanged",
+  });
   assert.deepEqual(await rejectRecipeReview(db, input), {
     status: "blocked",
     reason: "catalogueChanged",
@@ -1719,11 +1731,25 @@ test("recipe rejection has one immutable exact-intent receipt and does not appro
     else assert.equal(result.reason.code, "P2034");
   }
   assert.deepEqual(await rejectRecipeReview(db, input), first);
+  assert.deepEqual(
+    await stageRecipeReview(db, {
+      captureId: input.captureId,
+      actorId: input.actorId,
+      sourceCommit: "a".repeat(40),
+    }),
+    { status: "blocked", reason: "candidateNotPending" },
+  );
   const candidate = await db.ingestionCandidate.findUniqueOrThrow({ where });
   assert.equal(candidate.reviewState, "REJECTED");
   assert.equal(candidate.reviewActor, scope.actorId);
   assert.equal(candidate.publishable, false);
   assert.equal(candidate.publishedAt, null);
+  const rejected = {
+    status: "rejected",
+    captureId: input.captureId,
+    reviewedAt: candidate.reviewedAt?.toISOString(),
+  };
+  assert.deepEqual(await inspect(), rejected);
   const [audit] = await db.adminAuditEntry.findMany({ where: decisionAudits });
   assert.equal(audit.id, first.auditId);
   assert.deepEqual(audit.metadata, {
@@ -1766,6 +1792,11 @@ test("recipe rejection has one immutable exact-intent receipt and does not appro
   const next = await stage();
   await select(1, false);
   await select(2, true);
+  assert.deepEqual(await inspect(next.input.candidateId), {
+    status: "pendingBlocked",
+    captureId: next.input.captureId,
+    reason: "attemptNotCurrent",
+  });
   assert.deepEqual(await rejectRecipeReview(db, next.input), {
     status: "blocked",
     reason: "attemptNotCurrent",
@@ -1781,6 +1812,7 @@ test("recipe rejection has one immutable exact-intent receipt and does not appro
     status: "unavailable",
     reason: "missingDocument",
   });
+  assert.deepEqual(await inspect(), rejected);
   assert.deepEqual(await rejectRecipeReview(db, input), first);
   await assert.rejects(rejectRecipeReview(db, { ...input, actorId: user.id }), /administrator/);
   assert.equal(await db.adminAuditEntry.count({ where: decisionAudits }), 1);

@@ -18,11 +18,19 @@ export async function stageRecipeReview(
       if (match.status !== "stagingMatch") return match;
       const previous = await tx.ingestionAttempt.findUnique({
         where: { recipeCaptureId: id },
-        select: { candidate: { select: { id: true } } },
+        select: {
+          candidate: {
+            select: { id: true, reviewState: true, publishable: true, publishedAt: true },
+          },
+        },
       });
       if (previous) {
         if (!previous.candidate) throw new Error("Recipe staging history is incomplete");
-        return { status: "staged" as const, candidateId: previous.candidate.id };
+        const { id: candidateId, reviewState, publishable, publishedAt } = previous.candidate;
+        if (reviewState !== "PENDING" || publishable || publishedAt) {
+          return { status: "blocked" as const, reason: "candidateNotPending" as const };
+        }
+        return { status: "staged" as const, candidateId };
       }
 
       const { attempt, checkedAt, entryUrl, festivalSlug, manifestSha256, preview } = match;
