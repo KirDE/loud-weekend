@@ -75,8 +75,9 @@ boundaries until the corresponding evidence and effect have verified parity.
   IDs or a mix of resolved and unresolved/ambiguous claims go to review together.
   The same review case includes claims for alternate billings linked by a
   resolved canonical ID, so ambiguity cannot release a competing withdrawal.
-  Only edition-proven observations participate. Ambiguous candidate IDs are not
-  links; this comparison never assigns an ID, splits a billing or merges artists.
+  Only edition-proven observations participate. An ambiguous identity requires
+  distinct canonical candidate IDs; these IDs are not links. The comparison never
+  assigns an ID, splits a billing or merges artists.
 - **Assertions:** distinguish an additive announcement, a source-claimed roster
   snapshot and an explicit withdrawal. Unknown or absent fields have no clearing
   effect. A failed or truncated collection is not a negative claim. Model

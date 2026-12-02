@@ -796,3 +796,17 @@ test("equivalent zero prices retain both observations without ignoring currency 
     ]);
   }
 });
+
+test("ambiguous artist identity requires distinct canonical candidates", () => {
+  const claim = artist(1);
+  claim.value.identity = {
+    status: "ambiguous",
+    candidateIds: ["artist-1", "artist-2", "artist-1"],
+  };
+  assert.throws(() => assertClaims([claim]), /Duplicate ambiguous artist candidate ID/);
+
+  claim.value.identity.candidateIds = ["artist-2", "artist-1"];
+  const result = assertClaims([claim]);
+  assert.deepEqual(result.supported, []);
+  assert.deepEqual(result.review, [{ reason: "artistUnresolved", observations: [claim] }]);
+});

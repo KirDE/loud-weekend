@@ -20,7 +20,14 @@ const observationEvidence = z.strictObject({
 const artistIdentity = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("resolved"), artistId: id }),
   z.strictObject({ status: z.literal("unresolved") }),
-  z.strictObject({ status: z.literal("ambiguous"), candidateIds: z.array(id).min(2).max(20) }),
+  z.strictObject({
+    status: z.literal("ambiguous"),
+    candidateIds: z
+      .array(id)
+      .min(2)
+      .max(20)
+      .refine((ids) => new Set(ids).size === ids.length, "Duplicate ambiguous artist candidate ID"),
+  }),
 ]);
 
 /** Runtime-resolved IANA identity for comparison; observations retain the source spelling. */
