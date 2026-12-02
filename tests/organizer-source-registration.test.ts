@@ -75,3 +75,24 @@ test("CLI redacts credential-bearing client initialization errors", () => {
   assert.ok(!result.stderr.includes(secret));
   assert.ok(!result.stderr.includes("Prisma"));
 });
+
+test("rail registration accepts only the adapter's Graspop organizer page, not the operator URL", () => {
+  const rail = {
+    ...input,
+    kind: "rail-shuttle" as const,
+    festivalSlug: "graspop",
+    sourceUrl: "https://www.graspop.be/en/info/shuttles",
+  };
+  assert.deepEqual(organizerRegistrationIdentity(organizerRegistrationInput.parse(rail)), {
+    countryCode: "BE",
+    organizerHost: "graspop.be",
+    url: rail.sourceUrl,
+  });
+  for (const change of [
+    { festivalSlug: "alcatraz" },
+    { sourceUrl: "https://www.graspop.be/en/info/festival-essentials" },
+    { sourceUrl: "https://www.event-shuttle.be/en/GMM_Airport-rail-shuttle-c89443cc" },
+    { sourceUrl: rail.sourceUrl + "?edition=2027" },
+  ])
+    assert.throws(() => organizerRegistrationIdentity({ ...rail, ...change }), /Unregistered/);
+});

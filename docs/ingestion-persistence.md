@@ -21,12 +21,17 @@ see [Agent-owned ingestion review queue](ingestion-agent-review.md).
 
 ## Register an official organizer guidance source
 
-Operators can register a missing camping, overview, or Pol’and’Rock admission source without inserting catalogue facts.
+Operators can register a missing camping, overview, admission or rail-shuttle source without inserting catalogue facts.
 Use the deployed runtime's DB capability; this is not a new public endpoint or an agent role grant.
 The exact URL must already be registered in the relevant adapter. Festival identity, official host and current edition
 must match; camping and overview also check location. Arbitrary URLs, archive editions and caller facts are rejected.
 For Pol’and’Rock, use `--kind=admission` with the exact [newsroom URL](polandrock-admission-source.md).
 This creates a separate weekly `html_fallback` source without fetch overrides or changes to the roster source.
+For Graspop rail transfers, use `--kind=rail-shuttle` with the adapter's exact
+[organizer shuttle page](https://www.graspop.be/en/info/shuttles). This creates a separate
+`manual_review` source; it does not replace the festival essentials binding.
+The operator timetable is corroborating evidence, not a registrable source.
+The collector requires a verified edition date interval and will not publish guidance automatically.
 
 Run a read-only plan with the real slug, edition ID/year, adapter URL and deployed commit:
 
