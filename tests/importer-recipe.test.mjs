@@ -771,3 +771,115 @@ test("recipe catalogue comparison separates missing facts from exact text agreem
     organizerName: { status: "notObserved" },
   });
 });
+
+for (const kind of ["json", "jsonLd"]) {
+  for (const { field, token } of [
+    { field: "organizerName", token: "1e309" },
+    { field: "lineup", token: "[-1e309]" },
+  ]) {
+    test(`sealed ${kind} rejects numeric overflow for ${field}`, () => {
+      const expiry = "2026-12-03T10:00:00.000Z";
+      const replayAt = "2026-12-02T10:00:00.000Z";
+      const fixture = structuredClone(linkedRecipe);
+      const child = fixture.steps[1];
+      child.required = false;
+      child.format = kind === "json" ? "json" : "html";
+      child.edition = { kind, path: ["edition", "year"] };
+      child.fields = { [field]: { kind, path: ["edition", "value"] } };
+      const replay = (value) => {
+        const payload = '{"edition":{"year":2027,"value":' + value + "}}";
+        const body =
+          kind === "json" ? payload : '<script type="application/ld+json">' + payload + "</script>";
+        const document = { ...about, format: child.format, body };
+        const { manifest, sha256 } = sealRecipeCaptures(binding, fixture, [home, document], expiry);
+        const result = replaySealedRecipe(
+          binding,
+          fixture,
+          sha256,
+          manifest,
+          [document, home],
+          replayAt,
+        );
+        assert.equal(result.status, "replayed");
+        return { result: result.preview, document };
+      };
+      // A genuine string with the same spelling is not an overflow and remains usable.
+      const control = replay(field === "lineup" ? '["-Infinity"]' : '"Infinity"').result;
+      assert.equal(control.steps[1].outcome, "collected");
+      assert.deepEqual(
+        control.observations[field].value,
+        field === "lineup" ? ["-Infinity"] : "Infinity",
+      );
+      const { result, document } = replay(token);
+      const context = kind + "/" + field;
+      assert.equal(result.steps[1].outcome, "failed", context);
+      assert.equal(result.steps[1].reason, "fieldEvidence", context);
+      assert.equal(result.steps[1].fieldFailure.field, field, context);
+      assert.equal(result.steps[1].fieldFailure.edition.observedYear, 2027, context);
+      assert.equal(
+        result.steps[1].fieldFailure.evidence.documentSha256,
+        createHash("sha256").update(document.body).digest("hex"),
+        context,
+      );
+      assert.equal(result.observations[field], undefined, context);
+      assert.equal(result.requiredCollectionComplete, true, context);
+    });
+  }
+}
+
+for (const kind of ["json", "jsonLd"]) {
+  for (const field of ["organizerName", "lineup"]) {
+    test(`sealed ${kind} validates decoded Unicode scalars for ${field}`, () => {
+      const fixture = structuredClone(linkedRecipe);
+      const child = fixture.steps[1];
+      child.required = false;
+      child.format = kind === "json" ? "json" : "html";
+      child.edition = { kind, path: ["edition", "year"] };
+      child.fields = { [field]: { kind, path: ["edition", "value"] } };
+      function replay(value) {
+        const token = field === "lineup" ? '["Prior Artist",' + value + "]" : value;
+        const payload = '{"edition":{"year":2027,"value":' + token + "}}";
+        const body =
+          kind === "json" ? payload : '<script type="application/ld+json">' + payload + "</script>";
+        assert.equal(body.isWellFormed(), true, "JSON escapes themselves are valid capture bytes");
+        const document = { ...about, format: child.format, body };
+        const { manifest, sha256 } = sealRecipeCaptures(
+          binding,
+          fixture,
+          [home, document],
+          "2026-12-03T10:00:00.000Z",
+        );
+        const result = replaySealedRecipe(
+          binding,
+          fixture,
+          sha256,
+          manifest,
+          [document, home],
+          "2026-12-02T10:00:00.000Z",
+        );
+        assert.equal(result.status, "replayed");
+        assert.equal(result.preview.requiredCollectionComplete, true);
+        return { result: result.preview, digest: createHash("sha256").update(body).digest("hex") };
+      }
+      const proper = replay(String.raw`"Official \uD834\uDD1E Label"`).result;
+      assert.equal(proper.steps[1].outcome, "collected");
+      assert.deepEqual(
+        proper.observations[field].value,
+        field === "lineup" ? ["Prior Artist", "Official 𝄞 Label"] : "Official 𝄞 Label",
+      );
+      for (const token of [
+        String.raw`"Official \uD834 Label"`,
+        String.raw`"Official \uDD1E Label"`,
+      ]) {
+        const { result, digest } = replay(token);
+        const step = result.steps[1];
+        assert.equal(step.outcome, "failed");
+        assert.equal(step.reason, "fieldEvidence");
+        assert.equal(step.fieldFailure.field, field);
+        assert.equal(step.fieldFailure.edition.observedYear, 2027);
+        assert.equal(step.fieldFailure.evidence.documentSha256, digest);
+        assert.equal(result.observations[field], undefined);
+      }
+    });
+  }
+}

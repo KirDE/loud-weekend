@@ -188,9 +188,11 @@ function textValues(doc: Document, reader: Reader, limit: number, section?: stri
   if (!raw.length || raw.length > limit)
     throw new EvidenceError("Missing or ambiguous field evidence");
   return raw.map((value) => {
-    if (typeof value !== "string" && typeof value !== "number")
+    const text = typeof value === "number" && Number.isFinite(value) ? String(value) : value;
+    if (typeof text !== "string" || !text.isWellFormed()) {
       throw new EvidenceError("Invalid field evidence");
-    const normalized = normalizeRecipeText(String(value));
+    }
+    const normalized = normalizeRecipeText(text);
     if (!normalized || normalized.length > 200 || /\p{Cc}/u.test(normalized)) {
       throw new EvidenceError("Invalid field evidence");
     }
