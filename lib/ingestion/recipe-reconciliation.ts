@@ -8,6 +8,7 @@ type ReviewReason =
   | "competingEditionProof"
   | "datesOutsideEdition"
   | "artistUnresolved"
+  | "competingArtistIdentity"
   | "competingValues"
   | "competingProductScope"
   | "requiredCollectionIncomplete"
@@ -15,6 +16,7 @@ type ReviewReason =
   | "withdrawalReview"
   | "cancellationReview";
 type ReviewCase = { reason: ReviewReason; observations: RecipeObservation[] };
+type ArtistObservation = Extract<RecipeObservation, { kind: "artist" }>;
 type ProductObservation = Extract<RecipeObservation, { kind: "offer" | "productStock" }>;
 
 function isProductObservation(item: RecipeObservation): item is ProductObservation {
@@ -98,6 +100,24 @@ function findCompetingEditionProof(batch: RecipeObservationBatch): RecipeObserva
     .map(({ observations }) => observations);
 }
 
+function findCompetingArtistIdentities(eligible: RecipeObservation[]): ArtistObservation[][] {
+  const billings = new Map<string, ArtistObservation[]>();
+  for (const item of eligible) {
+    if (item.kind !== "artist") continue;
+    // This key detects conflicting claims about a billing, never assigns an identity.
+    const key = item.value.billingText.toLowerCase().normalize("NFC").replace(/\s+/gu, " ");
+    const claims = billings.get(key);
+    if (claims) claims.push(item);
+    else billings.set(key, [item]);
+  }
+  return [...billings.values()].filter((claims) => {
+    const ids = claims.flatMap(({ value: { identity } }) =>
+      identity.status === "resolved" ? [identity.artistId] : [],
+    );
+    return ids.length > 0 && (ids.length !== claims.length || new Set(ids).size > 1);
+  });
+}
+
 /** Preview only. Supported evidence is not permission to change the catalogue. */
 export function reconcileRecipeObservations(input: unknown) {
   const batch = recipeObservationBatchSchema.parse(input);
@@ -121,10 +141,6 @@ export function reconcileRecipeObservations(input: unknown) {
       review.push({ reason: "editionUnproven", observations: [item] });
       continue;
     }
-    if (item.kind === "artist" && item.value.identity.status !== "resolved") {
-      review.push({ reason: "artistUnresolved", observations: [item] });
-      continue;
-    }
     eligible.push(item);
     if (isProductObservation(item)) {
       const key = productKey(item);
@@ -142,8 +158,19 @@ export function reconcileRecipeObservations(input: unknown) {
     }
   }
 
+  const competingArtists = findCompetingArtistIdentities(eligible);
+  const disputedArtists = new Set<RecipeObservation>(competingArtists.flat());
+  for (const observations of competingArtists) {
+    review.push({ reason: "competingArtistIdentity", observations });
+  }
+
   const groups = new Map<string, RecipeObservation[]>();
   for (const item of eligible) {
+    if (disputedArtists.has(item)) continue;
+    if (item.kind === "artist" && item.value.identity.status !== "resolved") {
+      review.push({ reason: "artistUnresolved", observations: [item] });
+      continue;
+    }
     if (isProductObservation(item) && disputedProducts.has(productKey(item))) continue;
     const key = groupKey(item);
     const group = groups.get(key);

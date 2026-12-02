@@ -70,7 +70,11 @@ boundaries until the corresponding evidence and effect have verified parity.
   and step/field location. Preserve raw values where needed for reviewed evidence,
   separate from normalized values. An artist observation carries the unsplit
   billing and canonical identity or explicit unresolved/ambiguous status; it
-  cannot create or merge an identity by extraction order.
+  cannot create or merge an identity by extraction order. For the same whole
+  billing (ignoring case, spacing and Unicode composition), conflicting resolved
+  IDs or a mix of resolved and unresolved/ambiguous claims go to review together.
+  Only edition-proven observations participate; this comparison never assigns an
+  ID, splits a billing or merges artists.
 - **Assertions:** distinguish an additive announcement, a source-claimed roster
   snapshot and an explicit withdrawal. Unknown or absent fields have no clearing
   effect. A failed or truncated collection is not a negative claim. Model

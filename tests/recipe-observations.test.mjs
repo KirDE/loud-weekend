@@ -300,6 +300,42 @@ test("homonyms, snapshot claims, withdrawals and cancellations remain review-onl
   );
 });
 
+test("competing identity claims for the same billing remain together in review", () => {
+  const resolved = artist(1);
+  resolved.value.billingText = "Café & Guest";
+  const unrelated = artist(3);
+  const steps = [collected("html"), collected("json")];
+  const alternatives = [
+    { status: "resolved", artistId: "artist-2" },
+    { status: "ambiguous", candidateIds: ["artist-1", "artist-2"] },
+    { status: "unresolved" },
+  ];
+  for (const identity of alternatives) {
+    const competing = artist(2, { stepId: "json" });
+    competing.value.billingText = "CAFE\u0301  & Guest";
+    competing.value.identity = identity;
+    for (const pair of [
+      [resolved, competing],
+      [competing, resolved],
+    ]) {
+      const result = assertClaims([...pair, unrelated], steps);
+      assert.deepEqual(result.supported, [[unrelated]]);
+      assert.deepEqual(result.review, [{ reason: "competingArtistIdentity", observations: pair }]);
+      assert.deepEqual(previewAnnouncementRoster(["retained"], result), ["retained", "artist-3"]);
+    }
+  }
+});
+
+test("wrong-edition identity evidence does not block a proven artist announcement", () => {
+  const resolved = artist(1);
+  const archive = artist(2, { stepId: "json" });
+  archive.value.billingText = resolved.value.billingText;
+  archive.evidence.observedYears = [2026];
+  const result = assertClaims([archive, resolved], [collected("html"), collected("json")]);
+  assert.deepEqual(result.supported, [[resolved]]);
+  assert.deepEqual(result.review, [{ reason: "editionUnproven", observations: [archive] }]);
+});
+
 test("withdrawal versus announcement and competing billing claims do not pick a winner", () => {
   const observations = [
     artist(1),
