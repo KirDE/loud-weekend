@@ -357,9 +357,22 @@ model FestivalEdition {
   venue           EditionVenue?
   campingFacts    EditionCampingFact[]
   overview        EditionOverview?
+  organizer       EditionOrganizer?
 
   @@unique([festivalId, year])
   @@index([year, recordState])
+}
+
+model EditionOrganizer {
+  editionId      String             @id
+  publicationId  String             @unique
+  name           String
+  startDate      DateTime           @db.Date
+  endDate        DateTime           @db.Date
+  sourceUrl      String
+  contentHash    String
+  edition        FestivalEdition    @relation(fields: [editionId], references: [id], onDelete: Cascade)
+  publication    CatalogPublication @relation(fields: [publicationId], references: [id])
 }
 
 model EditionVenue {
@@ -1037,6 +1050,7 @@ model CatalogPublication {
   evidence        Json?
   createdAt       DateTime                 @default(now())
   playlistRefresh CatalogPlaylistRefresh?
+  editionOrganizer EditionOrganizer?
   notificationOutbox IngestionNotificationOutbox[]
 
   @@index([festivalSlug, createdAt])

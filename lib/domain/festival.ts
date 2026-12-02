@@ -25,6 +25,12 @@ export type FestivalVenue = {
   longitude: number;
 };
 
+export type ReviewedEditionOrganizer = Readonly<{
+  editionYear: number;
+  name: string;
+  url?: string;
+}>;
+
 export type LineupDayAppearance = {
   artist: string;
   artistSlug: string;
@@ -86,6 +92,7 @@ export type Festival = {
   genres: string[];
   coordinates?: { latitude: number; longitude: number };
   venue?: FestivalVenue;
+  organizer?: ReviewedEditionOrganizer;
   comparisonTripFacts?: { camping: PublicCampingFact[]; arrival: PublicArrivalFact[] };
   timetable?: TimetableEntry[];
   lineupDays?: LineupDayAppearance[];

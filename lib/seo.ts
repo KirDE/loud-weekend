@@ -36,6 +36,11 @@ export function festivalMusicEvent(item: SeoFestival, language?: Language, path?
         )
       : undefined;
   const currentTickets = !("recordState" in item) || item.recordState === "current";
+  const organizer =
+    item.organizer?.editionYear === item.editionYear &&
+    (!("recordState" in item) || item.recordState !== "tracking")
+      ? item.organizer
+      : undefined;
 
   return {
     "@context": "https://schema.org",
@@ -65,6 +70,13 @@ export function festivalMusicEvent(item: SeoFestival, language?: Language, path?
       },
     },
     ...(performers.length ? { performer: performers } : {}),
+    ...(organizer && {
+      organizer: {
+        "@type": "Organization",
+        name: organizer.name,
+        ...(organizer.url && { url: organizer.url }),
+      },
+    }),
     url: absolutePublicUrl(`${language ? `/${language}` : ""}${path ?? `/festivals/${item.slug}`}`),
     sameAs: item.officialUrl,
     ...(currentTickets && item.ticketStatus === "free" ? { isAccessibleForFree: true } : {}),

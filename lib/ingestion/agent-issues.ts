@@ -10,6 +10,12 @@ import {
   allowedArrivalEvidenceUrl,
   registeredArrivalSource,
 } from "./arrival-collector.ts";
+import {
+  EDITION_ORGANIZER_ADAPTER,
+  isEditionOrganizerUrl,
+  organizerObservation,
+  registeredEditionOrganizerSource,
+} from "./edition-organizer-collector.ts";
 import { failureRetryAt } from "./failure-policy.ts";
 import { enqueueParserRepair } from "./parser-repairs.ts";
 import { randomUUID } from "node:crypto";
@@ -24,6 +30,7 @@ import {
   publishAgentCampingResolution,
   publishAgentFestivalResolution,
   publishAgentOrganizerResolution,
+  publishReviewedEditionOrganizer,
 } from "../catalog/publication.ts";
 
 type Database = PrismaClient | PrismaTypes.TransactionClient;
@@ -65,6 +72,7 @@ export async function inspectSource(db: Database, sourceId: string) {
         include: {
           campingFacts: { orderBy: { field: "asc" } },
           overview: true,
+          organizer: true,
           lineup: {
             include: {
               artist: { select: { id: true, name: true, slug: true } },
@@ -152,6 +160,19 @@ export async function inspectSource(db: Database, sourceId: string) {
     }))
     .sort((a, b) => a.url.localeCompare(b.url));
   const arrivalFingerprint = arrival ? fingerprint({ arrival, evidence: arrivalEvidence }) : null;
+  const parsedEditionOrganizer = organizerObservation.safeParse(normalized.organizer);
+  const editionOrganizer = parsedEditionOrganizer.success ? parsedEditionOrganizer.data : null;
+  const organizerDocuments = (c?.evidence ?? [])
+    .filter((e) => e.field === "organizer" && e.adapter === EDITION_ORGANIZER_ADAPTER)
+    .map((e) => ({
+      url: e.sourceUrl,
+      observedAt: e.observedAt.toISOString(),
+      contentHash: e.contentHash,
+      excerpt: e.excerpt,
+    }));
+  const editionOrganizerFingerprint = editionOrganizer
+    ? fingerprint({ organizer: editionOrganizer, documents: organizerDocuments })
+    : null;
   const facts = Object.fromEntries(
     fields.filter((k) => Object.hasOwn(normalized, k)).map((k) => [k, normalized[k]]),
   );
@@ -198,6 +219,13 @@ export async function inspectSource(db: Database, sourceId: string) {
         editionId: overview.editionId,
         sourceUrl: overview.sourceUrl,
         summary: overview.summary,
+      },
+    }),
+    ...(editionOrganizer && {
+      editionOrganizer: {
+        name: editionOrganizer.name,
+        startDate: editionOrganizer.startDate,
+        endDate: editionOrganizer.endDate,
       },
     }),
     warnings: c?.warnings ?? [],
@@ -273,6 +301,11 @@ export async function inspectSource(db: Database, sourceId: string) {
       overviewCountry: s.festival.countryCode,
       overviewOfficialUrl: s.festival.officialUrl,
     }),
+    ...(editionOrganizer && {
+      editionOrganizerFingerprint,
+      currentOrganizer: s.edition.organizer,
+      configurationBackfilledAt: s.configurationBackfilledAt,
+    }),
     ...(arrival && {
       arrivalFingerprint,
       country: s.festival.countryCode,
@@ -317,6 +350,7 @@ export async function inspectSource(db: Database, sourceId: string) {
           ...(arrival && { arrival, arrivalFingerprint }),
           ...(camping && { camping, campingFingerprint }),
           ...(overview && { overview, overviewFingerprint }),
+          ...(editionOrganizer && { editionOrganizer, editionOrganizerFingerprint }),
           reviewState: c.reviewState,
           warnings: c.warnings,
           evidence: c.evidence.map((e) => ({
@@ -592,6 +626,54 @@ TIME ZONE 'UTC')) FOR UPDATE
 `;
       if (sources.length !== 1) throw new ImportAgentError("busy");
       allowedEvidence(i, d, now);
+      const candidateOrganizer = i.candidate?.editionOrganizer;
+      const isOrganizerSource = isEditionOrganizerUrl(i.festivalSlug, i.source.url);
+      if (
+        isOrganizerSource &&
+        d.action === "apply" &&
+        !d.editionOrganizer &&
+        (!d.source || d.facts)
+      )
+        throw new ImportAgentError("invalid");
+      if (candidateOrganizer && d.action === "apply" && !d.editionOrganizer)
+        throw new ImportAgentError("invalid");
+      if (d.editionOrganizer) {
+        const boundSource = await tx.festivalSource.findUniqueOrThrow({
+          where: { id: i.sourceId },
+        });
+        const documents = i.candidate?.evidence ?? [];
+        const [document] = documents;
+        if (
+          !registeredEditionOrganizerSource({
+            ...boundSource,
+            headers: boundSource.requestHeaders,
+          }) ||
+          !candidateOrganizer ||
+          i.candidate?.reviewState !== "PENDING" ||
+          i.kind === "failure" ||
+          i.attempt?.status !== "REVIEW" ||
+          i.candidate.editionOrganizerFingerprint !== d.editionOrganizer ||
+          Object.keys(i.candidate.facts).some((key) => key !== "observedEditionYears") ||
+          i.candidate.diffs.length !== 0 ||
+          candidateOrganizer.sourceId !== i.sourceId ||
+          candidateOrganizer.editionId !== i.current.editionId ||
+          candidateOrganizer.editionYear !== i.current.year ||
+          candidateOrganizer.festivalSlug !== i.festivalSlug ||
+          candidateOrganizer.sourceUrl !== i.source.url ||
+          candidateOrganizer.startDate !== i.current.startDate ||
+          candidateOrganizer.endDate !== i.current.endDate ||
+          documents.length !== 1 ||
+          document.field !== "organizer" ||
+          document.adapter !== EDITION_ORGANIZER_ADAPTER ||
+          document.url !== candidateOrganizer.sourceUrl ||
+          document.contentHash !== candidateOrganizer.contentHash ||
+          document.excerpt !== candidateOrganizer.excerpt ||
+          document.observedAt.toISOString() !== candidateOrganizer.observedAt ||
+          document.observedAt > now ||
+          document.observedAt.getTime() < now.getTime() - 86_400_000
+        )
+          throw new ImportAgentError("invalid");
+      }
       const candidateCamping = i.candidate && "camping" in i.candidate ? i.candidate.camping : null;
       const campingDocuments =
         i.candidate?.evidence.filter(
@@ -773,7 +855,23 @@ TIME ZONE 'UTC')) FOR UPDATE
           i.candidate.diffs.length > 0 ||
           !Array.isArray(i.candidate.warnings) ||
           i.candidate.warnings.length > 0);
-      let publication = organizerPublication ?? campingPublication;
+      const editionOrganizerEvidence =
+        d.editionOrganizer && candidateOrganizer
+          ? {
+              candidateId: i.candidate?.id,
+              fingerprint: d.editionOrganizer,
+              observation: candidateOrganizer,
+            }
+          : null;
+      const editionOrganizerPublication =
+        candidateOrganizer && editionOrganizerEvidence
+          ? await publishReviewedEditionOrganizer(tx, {
+              sourceId: publicationSourceId,
+              organizer: candidateOrganizer,
+              evidence: editionOrganizerEvidence,
+            })
+          : null;
+      let publication = editionOrganizerPublication ?? organizerPublication ?? campingPublication;
       if (d.action === "apply") {
         if (d.facts && changedFacts)
           publication = await publishAgentFestivalResolution(tx, {
@@ -843,6 +941,7 @@ TIME ZONE 'UTC')) FOR UPDATE
         !d.arrival &&
         !d.camping &&
         !d.overview &&
+        !isOrganizerSource &&
         (publication?.fields.some((field) => field !== "finalLineup") ||
           changedSource ||
           candidateFeedback)
@@ -875,6 +974,7 @@ TIME ZONE 'UTC')) FOR UPDATE
         ...(d.arrival && { arrivalPublished }),
         ...(d.overview && { overviewPublished }),
         ...(d.camping && { campingPublished: !!campingPublication }),
+        ...(d.editionOrganizer && { editionOrganizerPublished: !!editionOrganizerPublication }),
         parserRepairId,
         providerJobs: publication?.playlistRefreshRequested ? 1 : 0,
         at: now.toISOString(),
@@ -919,11 +1019,12 @@ TIME ZONE 'UTC')) FOR UPDATE
             ...(d.overview && { overview: candidateOverview, overviewFingerprint: d.overview }),
           },
           evidence:
-            d.arrival || d.overview
+            editionOrganizerEvidence ??
+            (d.arrival || d.overview
               ? [...persistedArrivalEvidence, ...persistedOverviewEvidence]
               : d.camping
                 ? persistedCampingEvidence
-                : d.evidence,
+                : d.evidence),
           metadata: {
             issueId: i.issueId,
             reason: d.reason,

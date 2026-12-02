@@ -73,6 +73,7 @@ export class DatabaseCatalogRepository implements CatalogRepository {
         include: {
           festival: true,
           venue: true,
+          organizer: true,
           ...(includeComparisonTripFacts && {
             arrivalFacts: { select: arrivalFactSelect, orderBy: { kind: "asc" } },
             campingFacts: { select: campingFactSelect, orderBy: { field: "asc" } },
@@ -208,6 +209,12 @@ export class DatabaseCatalogRepository implements CatalogRepository {
         startDate: dateOnly(row.startDate),
         endDate: dateOnly(row.endDate),
         dateLabel: row.dateLabel ?? undefined,
+        ...(row.recordState === "CURRENT" &&
+          row.organizer &&
+          dateOnly(row.organizer.startDate) === dateOnly(row.startDate) &&
+          dateOnly(row.organizer.endDate) === dateOnly(row.endDate) && {
+            organizer: { editionYear: row.year, name: row.organizer.name },
+          }),
         reviewedPlaylistLinks:
           row.recordState === "CURRENT" && row.playlistLinks.length
             ? {

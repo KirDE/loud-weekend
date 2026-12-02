@@ -152,3 +152,17 @@ announcement, and each changed artist field must have same-source evidence.
 Existing warnings, date-change/removal review and ambiguous billing protection
 remain. Missing bookings in partial announcements are retained; a repeated
 import is a no-op. This does not change other festivals' separate provider gates.
+
+## Edition organizer decisions
+
+Rock Werchter's exact official terms can produce an edition-organizer review
+when that manual source is explicitly bound to the current edition. The collector
+requires matching canonical dates; collection alone does not publish. Approve an
+exact candidate by applying a decision with only `editionOrganizer` set to
+`candidate.editionOrganizerFingerprint` (plus the action and reason). The protected
+resolver checks the current binding, candidate, dates and matching recent document
+under the lease. Publication stores the reviewed name, date interval and evidence
+lineage without changing dates, lineups, tickets, playlists or provider jobs.
+Public MusicEvent metadata omits the organizer if the edition is not current or
+its dates no longer match. The terms reference remains provenance; it is not the
+organization's website. The migration does not register a source or seed data.
