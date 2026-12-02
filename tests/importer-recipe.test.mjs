@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { diagnoseRecipeReplay, replayRecipe } from "../lib/ingestion/recipes/replay.ts";
+import { replaySealedRecipe, sealRecipeCaptures } from "../lib/ingestion/recipes/sealed-replay.ts";
 
 const origin = "https://festival.example";
 const observedAt = "2026-12-01T10:00:00.000Z";
@@ -354,4 +355,148 @@ test("capture evidence rejects malformed Unicode instead of hashing different pa
       /Invalid captured document/,
     );
   }
+});
+
+test("sealed replay restores all inputs, including discovery-only pages, without a network capability", (t) => {
+  const expiresAt = "2026-12-02T10:00:00.000Z";
+  const sealed = sealRecipeCaptures(binding, linkedRecipe, [about, home], expiresAt);
+  const stored = JSON.parse(JSON.stringify(sealed.manifest));
+  assert.deepEqual(
+    stored.documents.map((doc) => doc.url),
+    [home.url, about.url],
+  );
+  assert.equal(
+    stored.documents.some((doc) => "body" in doc),
+    false,
+  );
+  assert.deepEqual(sealRecipeCaptures(binding, linkedRecipe, [home, about], expiresAt), sealed);
+  const fetch = t.mock.method(globalThis, "fetch", () => {
+    throw new Error("Network is forbidden");
+  });
+  const result = replaySealedRecipe(
+    binding,
+    linkedRecipe,
+    sealed.sha256,
+    stored,
+    [about, home],
+    observedAt,
+  );
+  assert.deepEqual(result, {
+    status: "replayed",
+    preview: diagnoseRecipeReplay(binding, linkedRecipe, [home, about]),
+  });
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test("sealed replay reports absent or expired storage without returning partial results", () => {
+  const expiresAt = "2026-12-02T10:00:00.000Z";
+  const { manifest, sha256 } = sealRecipeCaptures(binding, linkedRecipe, [home, about], expiresAt);
+  assert.deepEqual(replaySealedRecipe(binding, linkedRecipe, sha256, null, [], observedAt), {
+    status: "unavailable",
+    reason: "missingManifest",
+  });
+  for (const bodies of [[home], [about], []]) {
+    assert.deepEqual(
+      replaySealedRecipe(binding, linkedRecipe, sha256, manifest, bodies, observedAt),
+      { status: "unavailable", reason: "missingDocument" },
+    );
+  }
+  assert.equal(
+    replaySealedRecipe(
+      binding,
+      linkedRecipe,
+      sha256,
+      manifest,
+      [home, about],
+      "2026-12-02T09:59:59.999Z",
+    ).status,
+    "replayed",
+  );
+  assert.deepEqual(
+    replaySealedRecipe(binding, linkedRecipe, sha256, manifest, [home, about], expiresAt),
+    { status: "unavailable", reason: "expired" },
+  );
+});
+
+test("sealed replay rejects changed manifest, recipe and document metadata or bytes", () => {
+  const expiresAt = "2026-12-02T10:00:00.000Z";
+  const { manifest, sha256 } = sealRecipeCaptures(binding, linkedRecipe, [home, about], expiresAt);
+  const changedRecipe = structuredClone(linkedRecipe);
+  changedRecipe.steps[1].required = false;
+  const changedBinding = { ...binding, revision: 2 };
+  for (const [b, r, m] of [
+    [binding, linkedRecipe, { ...manifest, expiresAt: "2026-12-03T10:00:00.000Z" }],
+    [binding, linkedRecipe, { ...manifest, documents: manifest.documents.slice(1) }],
+    [binding, changedRecipe, manifest],
+    [changedBinding, linkedRecipe, manifest],
+  ]) {
+    assert.deepEqual(replaySealedRecipe(b, r, sha256, m, [home, about], observedAt), {
+      status: "invalid",
+    });
+  }
+  for (const input of [
+    [home, { ...about, body: about.body.replace("Example Organizer", "Different Result!") }],
+    [home, { ...about, observedAt: "2026-12-01T10:00:00.001Z" }],
+    [home, { ...about, format: "html" }],
+    [home, { ...about, url: origin + "/unlisted" }],
+    [home, home],
+    [home, { ...about, body: "é".repeat(262145) }],
+  ]) {
+    assert.deepEqual(
+      replaySealedRecipe(binding, linkedRecipe, sha256, manifest, input, observedAt),
+      { status: "invalid" },
+    );
+  }
+});
+
+test("a sealed malformed parser input remains distinguishable from a missing stored input", () => {
+  const bad = { ...about, body: "{" };
+  const { manifest, sha256 } = sealRecipeCaptures(
+    binding,
+    linkedRecipe,
+    [home, bad],
+    "2026-12-02T10:00:00.000Z",
+  );
+  const result = replaySealedRecipe(
+    binding,
+    linkedRecipe,
+    sha256,
+    manifest,
+    [bad, home],
+    observedAt,
+  );
+  assert.equal(result.status, "replayed");
+  assert.equal(result.preview.requiredCollectionComplete, false);
+  assert.equal(result.preview.steps[1].reason, "documentFormat");
+  assert.equal(manifest.documents[1].sha256, createHash("sha256").update(bad.body).digest("hex"));
+});
+
+test("restore canonicalizes stored object keys but does not invent an unacquired document", () => {
+  const { manifest, sha256 } = sealRecipeCaptures(
+    binding,
+    linkedRecipe,
+    [home],
+    "2026-12-02T10:00:00.000Z",
+  );
+  const reversed = (record) => Object.fromEntries(Object.entries(record).reverse());
+  const stored = reversed({ ...manifest, documents: manifest.documents.map(reversed) });
+  const result = replaySealedRecipe(
+    reversed(binding),
+    reversed(linkedRecipe),
+    sha256,
+    stored,
+    [home],
+    observedAt,
+  );
+  assert.equal(result.status, "replayed");
+  assert.equal(result.preview.requiredCollectionComplete, false);
+  assert.equal(result.preview.steps[1].reason, "captureUnavailable");
+  assert.deepEqual(
+    replaySealedRecipe(binding, linkedRecipe, sha256, manifest, [home, about], observedAt),
+    { status: "invalid" },
+  );
+  assert.deepEqual(
+    replaySealedRecipe(binding, linkedRecipe, sha256, manifest, [home], "2026-12-01T09:59:59.999Z"),
+    { status: "invalid" },
+  );
 });

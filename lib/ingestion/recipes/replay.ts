@@ -1,14 +1,8 @@
-import { createHash } from "node:crypto";
 import { load } from "cheerio";
-import { MAX_DOCUMENT_BYTES, MAX_FIELD_VALUES, validateRecipePair } from "./schema.ts";
+import { captureInput, sha256Text } from "./capture.ts";
+import type { Capture } from "./capture.ts";
+import { MAX_FIELD_VALUES, validateRecipePair } from "./schema.ts";
 import type { RecipeStep } from "./schema.ts";
-
-type Capture = {
-  url: string;
-  body: string;
-  format: "html" | "json";
-  observedAt: string;
-};
 
 type Document = {
   capture: Capture;
@@ -67,7 +61,7 @@ function jsonDocument(input: string): unknown {
 }
 
 function openDocument(capture: Capture): Document {
-  const hash = createHash("sha256").update(capture.body).digest("hex");
+  const hash = sha256Text(capture.body);
   return capture.format === "html"
     ? { capture, hash, html: load(capture.body) }
     : { capture, hash, json: jsonDocument(capture.body) };
@@ -141,20 +135,6 @@ function linkedUrl(parent: Document, selector: string, expected: string): string
   if (html("base[href]").length)
     throw new EvidenceError("Relative links with an explicit document base are unsupported");
   return expected;
-}
-
-function validateCapture(capture: Capture, allowed: ReadonlySet<string>) {
-  if (
-    !allowed.has(capture.url) ||
-    !["html", "json"].includes(capture.format) ||
-    typeof capture.body !== "string" ||
-    Buffer.byteLength(capture.body) > MAX_DOCUMENT_BYTES ||
-    !capture.body.isWellFormed() ||
-    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(capture.observedAt) ||
-    !Number.isFinite(Date.parse(capture.observedAt)) ||
-    new Date(capture.observedAt).toISOString() !== capture.observedAt
-  )
-    throw new Error("Invalid captured document");
 }
 
 function collectStep(
@@ -239,7 +219,9 @@ function executeReplay(
   }
   const input = new Map<string, Capture>();
   for (const capture of captures) {
-    validateCapture(capture, allowed);
+    if (!captureInput.safeParse(capture).success || !allowed.has(capture.url)) {
+      throw new Error("Invalid captured document");
+    }
     if (input.has(capture.url)) throw new Error("Duplicate captured document");
     input.set(capture.url, capture);
   }

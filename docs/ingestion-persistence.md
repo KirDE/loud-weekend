@@ -110,6 +110,22 @@ prove roster completeness, section-local edition evidence or publication
 eligibility. Diagnostics are not accepted as activation receipts: revision
 comparison and activation still require every step to succeed.
 
+The offline sealed-replay helper verifies restored inputs against a manifest
+digest obtained separately from a trusted run record. The v1 manifest binds the
+exact validated recipe/binding pair, diagnostic engine version, original expiry,
+and each supplied parser input's authorized URL, format, acquisition time,
+UTF-8 length and digest. A discovery-only page or a malformed input is still
+included if acquired. Before any parser runs, the helper verifies all supplied
+inputs and rejects corrupt, extra or mismatched documents. A missing manifest,
+a missing expected document and expiry have distinct unavailable outcomes.
+Expiry is inclusive and checked against the caller's trusted clock. A valid
+restore can reproduce a parser failure; it cannot fetch a replacement input.
+
+This is an offline verification boundary only. It does not store raw documents,
+grant access, choose a retention window, capture network metadata, pin
+reconciliation context or authorize activation. The excerpt-only production
+storage policy above is unchanged.
+
 The internal activation operation requires an administrator, the expected
 selection generation, a concise non-sensitive audit reason, and successful offline replay against the exact target
 pair. The audit records the old/new generation and revision plus the documents

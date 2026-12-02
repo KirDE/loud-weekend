@@ -4,6 +4,9 @@ import { z } from "zod";
 export const MAX_DOCUMENTS = 4;
 export const MAX_DOCUMENT_BYTES = 512 * 1024;
 export const MAX_FIELD_VALUES = 150;
+const MAX_ORIGIN_LENGTH = 255;
+const MAX_PATH_LENGTH = 200;
+export const MAX_DOCUMENT_URL_LENGTH = MAX_ORIGIN_LENGTH + MAX_PATH_LENGTH;
 
 // v1 deliberately has no pseudo-selectors, wildcards, regular expressions or script evaluation.
 const simple = "[a-z][a-z0-9-]*|[.#][a-zA-Z_][a-zA-Z0-9_-]*";
@@ -22,11 +25,11 @@ const jsonPath = z
 const id = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
 const path = z
   .string()
-  .max(200)
+  .max(MAX_PATH_LENGTH)
   .regex(/^\/(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]*(?:\/|$))*$/);
 const origin = z
   .string()
-  .max(255)
+  .max(MAX_ORIGIN_LENGTH)
   .refine((value) => {
     try {
       const url = new URL(value);
