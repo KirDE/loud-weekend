@@ -239,6 +239,36 @@ test("detailed replay retains independent evidence when an optional linked captu
   );
 });
 
+test("detailed replay separates discovery proof from the linked document and its field proof", () => {
+  const parentSha256 = createHash("sha256").update(home.body).digest("hex");
+  const proof = {
+    parentStepId: "home",
+    parentDocumentSha256: parentSha256,
+    linkSelector: "#organizer",
+    linkForm: "rootRelative",
+    targetUrl: about.url,
+  };
+  const collected = diagnoseRecipeReplay(binding, linkedRecipe, [about, home]);
+  assert.equal(collected.steps[0].discovery, undefined);
+  assert.deepEqual(collected.steps[1].discovery, proof);
+  assert.equal(collected.observations.organizerName.evidence.stepId, "about");
+  assert.notEqual(collected.observations.organizerName.evidence.documentSha256, parentSha256);
+
+  const missing = diagnoseRecipeReplay(binding, linkedRecipe, [home]);
+  assert.equal(missing.steps[1].reason, "captureUnavailable");
+  assert.deepEqual(missing.steps[1].discovery, proof);
+  assert.equal(missing.observations.organizerName, undefined);
+
+  const rejected = { ...home, body: home.body.replace('href="/about"', 'href="/other"') };
+  const mismatch = diagnoseRecipeReplay(binding, linkedRecipe, [rejected, about]);
+  assert.equal(mismatch.steps[1].reason, "linkEvidence");
+  assert.equal(mismatch.steps[1].discovery, undefined);
+
+  const absolute = { ...home, body: home.body.replace('href="/about"', `href="${about.url}"`) };
+  const direct = diagnoseRecipeReplay(binding, linkedRecipe, [absolute, about]);
+  assert.equal(direct.steps[1].discovery.linkForm, "absolute");
+});
+
 test("detailed replay fails closed on wrong-edition ancestors and never uses their descendants", () => {
   const foreign = { ...home, body: home.body.replace("2027", "2026") };
   const diagnostics = diagnoseRecipeReplay(binding, linkedRecipe, [about, foreign]);

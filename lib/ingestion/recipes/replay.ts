@@ -38,7 +38,14 @@ type Observation<T> = {
 
 type FailReason =
   "linkEvidence" | "captureUnavailable" | "documentFormat" | "editionEvidence" | "fieldEvidence";
-type StepContext = { stepId: string; required: boolean };
+type DiscoveryProof = {
+  parentStepId: string;
+  parentDocumentSha256: string;
+  linkSelector: string;
+  linkForm: "absolute" | "rootRelative";
+  targetUrl: string;
+};
+type StepContext = { stepId: string; required: boolean; discovery?: DiscoveryProof };
 type StepOutcome = StepContext &
   (
     | { outcome: "collected"; evidence: Evidence }
@@ -143,37 +150,50 @@ function textValues(doc: Document, reader: Reader, limit: number, section?: stri
   });
 }
 
-function linkedUrl(parent: Document, selector: string, expected: string): string {
+function linkForm(
+  parent: Document,
+  selector: string,
+  expected: string,
+): DiscoveryProof["linkForm"] {
   const html = parent.html;
   const matches = html?.(selector);
   if (!html || matches?.length !== 1 || !matches.is("a[href]"))
     throw new EvidenceError("Missing or ambiguous document link");
   const href = matches.attr("href");
-  if (href === expected) return expected;
+  if (href === expected) return "absolute";
   if (href !== new URL(expected).pathname) {
     throw new EvidenceError("Document link differs from authorized destination");
   }
   // Root-relative evidence is only supported when the capture URL is the document base.
   if (html("base[href]").length)
     throw new EvidenceError("Relative links with an explicit document base are unsupported");
-  return expected;
+  return "rootRelative";
+}
+
+function discoverStep(
+  { access }: RecipeStep,
+  binding: ReturnType<typeof validateRecipePair>["binding"],
+  docs: ReadonlyMap<string, Document>,
+): DiscoveryProof | undefined {
+  if (access.kind === "entry") return undefined;
+  const parent = docs.get(access.from);
+  if (!parent) throw new StepError("dependencyUnavailable", "Missing discovery document");
+  const targetUrl = binding.origin + access.targetPath;
+  return {
+    parentStepId: access.from,
+    parentDocumentSha256: parent.hash,
+    linkSelector: access.selector,
+    linkForm: evidencePhase("linkEvidence", () => linkForm(parent, access.selector, targetUrl)),
+    targetUrl,
+  };
 }
 
 function collectStep(
   step: RecipeStep,
-  binding: ReturnType<typeof validateRecipePair>["binding"],
+  expectedYear: number,
+  url: string,
   input: ReadonlyMap<string, Capture>,
-  docs: ReadonlyMap<string, Document>,
 ) {
-  const { access } = step;
-  let url = binding.origin + binding.entryPath;
-  if (access.kind === "link") {
-    const parent = docs.get(access.from);
-    if (!parent) throw new StepError("dependencyUnavailable", "Missing discovery document");
-    url = evidencePhase("linkEvidence", () =>
-      linkedUrl(parent, access.selector, binding.origin + access.targetPath),
-    );
-  }
   const capture = input.get(url);
   if (!capture || capture.format !== step.format)
     throw new StepError("captureUnavailable", "Missing authorized captured document");
@@ -181,7 +201,7 @@ function collectStep(
   const doc = evidencePhase("documentFormat", () => openDocument(capture));
   const observedYear = evidencePhase("editionEvidence", () => {
     const [year] = textValues(doc, step.edition, 1, step.section);
-    if (year !== String(binding.editionYear)) throw new EvidenceError("Wrong edition evidence");
+    if (year !== String(expectedYear)) throw new EvidenceError("Wrong edition evidence");
     return Number(year);
   });
   const evidence = {
@@ -271,9 +291,12 @@ function executeReplay(
   const observations: Observations = {};
   const steps: StepOutcome[] = [];
   for (const step of recipe.steps) {
-    const context = { stepId: step.id, required: step.required !== false };
+    const context: StepContext = { stepId: step.id, required: step.required !== false };
     try {
-      const collected = collectStep(step, binding, input, docs);
+      const discovery = discoverStep(step, binding, docs);
+      if (discovery) context.discovery = discovery;
+      const url = discovery?.targetUrl ?? binding.origin + binding.entryPath;
+      const collected = collectStep(step, binding.editionYear, url, input);
       docs.set(step.id, collected.doc);
       documents.push(collected.evidence);
       Object.assign(observations, collected.observations);

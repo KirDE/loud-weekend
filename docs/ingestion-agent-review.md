@@ -90,7 +90,11 @@ edition marker share a section. JSON and JSON-LD reader paths remain distinct
 from HTML selectors. Each lineup item retains its zero-based index in the
 reader's results, including repeated normalized billings. An index refers to
 the scoped selector matches or JSON array elements, not the deduplicated lineup;
-a scalar reader result has index zero. These are replay diagnostics, not a
+a scalar reader result has index zero. For a linked step, diagnostics keep the
+validated parent step, document digest, selector, link form and authorized target
+separately from the child’s collection result and field evidence. A valid link
+can precede an unavailable child, but a rejected link or unavailable parent
+supplies no discovery proof. These are replay diagnostics, not a
 reconciled observation, proof of completeness or publication permission.
 
 The internal administrator-only recipe review preflight checks a sealed capture in a
