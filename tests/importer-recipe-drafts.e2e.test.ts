@@ -823,6 +823,139 @@ test("protected capture replay restores exact inputs, including discovery, with 
   });
 });
 
+test("attempt captures belong to one live claim and remain readable after rollback", async () => {
+  const { origin, source, scope, user, makeBinding, makeRecipe } =
+    await createFixture("attempt-capture");
+  await registerRecipeDraft(db, scope, makeBinding(1), makeRecipe(1, ".old"));
+  const inputs = lineupCaptures(origin, source.url);
+  const select = (expectedGeneration: number, active: boolean) =>
+    changeRecipeActivation(db, {
+      sourceId: source.id,
+      actorId: scope.actorId,
+      expectedGeneration,
+      reason: "Exercise capture attribution",
+      target: active ? { revision: 1, captures: inputs } : null,
+    });
+  await select(0, true);
+  const where = { id: source.id };
+  await db.festivalSource.update({
+    where,
+    data: {
+      enabled: true,
+      parserKey: "manual_review",
+      cadenceSeconds: 86400,
+      configurationBackfilledAt: new Date(),
+    },
+  });
+  const claim = () => claimRecipeSourceLease(db, { ...scope, owner: randomUUID(), ttlMs: 60_000 });
+  const started = await claim();
+  assert(started);
+  const attempt = {
+    id: started.pin.attemptId,
+    owner: started.lease.owner,
+    updatedAt: started.lease.updatedAt,
+  };
+  const acquired = inputs.map((input) => ({
+    ...input,
+    observedAt: attempt.updatedAt.toISOString(),
+  }));
+  const now = new Date().toISOString();
+  const expiresAt = new Date(Date.parse(now) + 60_000).toISOString();
+  const key = { sourceId: source.id, revision: 1, actorId: scope.actorId };
+  const before = await db.festivalSource.findUniqueOrThrow({ where });
+  await assert.rejects(
+    storeRecipeCaptures(db, { ...key, actorId: user.id }, acquired, { now, expiresAt }, attempt),
+    /requires an administrator/,
+  );
+  for (const supplied of [
+    { ...attempt, id: randomUUID() },
+    { ...attempt, owner: randomUUID() },
+    { ...attempt, updatedAt: new Date(0) },
+  ]) {
+    await assert.rejects(
+      storeRecipeCaptures(db, key, acquired, { now, expiresAt }, supplied),
+      /no longer active/,
+    );
+  }
+  await assert.rejects(
+    storeRecipeCaptures(db, key, inputs, { now, expiresAt }, attempt),
+    /predate the recipe claim/,
+  );
+  assert.equal(await db.importerRecipeCaptureRun.count({ where: { sourceId: source.id } }), 0);
+  const run = await storeRecipeCaptures(db, key, acquired, { now, expiresAt }, attempt);
+  const stored = await db.importerRecipeCaptureRun.findUniqueOrThrow({
+    where: { id: run.id },
+    include: { pin: true },
+  });
+  assert.equal(stored.pin?.id, attempt.id);
+  assert.equal(stored.pin?.generation, 1);
+  await assert.rejects(
+    storeRecipeCaptures(db, key, acquired, { now, expiresAt }, attempt),
+    /Unique constraint/,
+  );
+  assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), before);
+  await select(1, false);
+  await select(2, true);
+  await assert.rejects(
+    storeRecipeCaptures(db, key, acquired, { now, expiresAt }, attempt),
+    /no longer active/,
+  );
+  assert.equal(await releaseOwnedSourceLease(db, started.lease), true);
+  const replacement = await claim();
+  assert(replacement);
+  await assert.rejects(
+    storeRecipeCaptures(
+      db,
+      key,
+      acquired,
+      { now, expiresAt },
+      {
+        id: attempt.id,
+        owner: replacement.lease.owner,
+        updatedAt: replacement.lease.updatedAt,
+      },
+    ),
+    /no longer active/,
+  );
+  const replacementTime = replacement.lease.updatedAt.toISOString();
+  await db.$executeRaw`
+    UPDATE "FestivalSource" SET "leaseExpiresAt" = clock_timestamp() AT TIME ZONE 'UTC' - interval '1 second'
+    WHERE id = ${source.id}
+  `;
+  await assert.rejects(
+    storeRecipeCaptures(
+      db,
+      key,
+      acquired.map((input) => ({ ...input, observedAt: replacementTime })),
+      { now: replacementTime, expiresAt },
+      {
+        id: replacement.pin.attemptId,
+        owner: replacement.lease.owner,
+        updatedAt: replacement.lease.updatedAt,
+      },
+    ),
+    /no longer active/,
+  );
+  await db.$transaction(async (tx) => {
+    await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+    const replay = await replayStoredRecipeCaptures(
+      tx,
+      { id: run.id, actorId: scope.actorId },
+      now,
+    );
+    assert.equal(replay.status, "replayed");
+  });
+  assert.equal(await db.importerRecipeCaptureRun.count({ where: { sourceId: source.id } }), 1);
+  assert.equal(
+    (await purgeExpiredRecipeCaptureBodies(db, { ...key, id: run.id }, expiresAt)).count,
+    2,
+  );
+  assert.equal(
+    (await db.importerRecipeCaptureRun.findUniqueOrThrow({ where: { id: run.id } })).pinId,
+    attempt.id,
+  );
+});
+
 test("capture storage commits the exact validated bodies across the quota query", async () => {
   const { origin, source, scope, makeBinding, makeRecipe } = await createFixture("capture-race");
   const binding = makeBinding(1);

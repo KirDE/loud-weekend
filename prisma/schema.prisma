@@ -697,6 +697,9 @@ model RecipeAttemptPin {
   claimedAt  DateTime
   draft ImporterRecipeDraft @relation(fields: [sourceId,revision], references: [sourceId,revision], onDelete:Restrict)
   liveLease  FestivalSource?
+  captures   ImporterRecipeCaptureRun[]
+
+  @@unique([id, sourceId, revision])
 
   @@index([sourceId, claimedAt])
 }
@@ -723,6 +726,8 @@ model ImporterRecipeCaptureRun {
   expiresAt      DateTime
   manifest       Json
   manifestSha256 String
+  pinId String? @unique @map("attemptPinId")
+  pin RecipeAttemptPin? @relation(fields:[pinId,sourceId,revision],references:[id,sourceId,revision],onDelete:Restrict)
   draft ImporterRecipeDraft @relation(fields: [sourceId,revision], references: [sourceId,revision], onDelete:Restrict)
   bodies         ImporterRecipeCaptureBody[]
 

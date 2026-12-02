@@ -19,6 +19,46 @@ type ReplayReader = Pick<
   "user" | "importerRecipeCaptureRun" | "importerRecipeCaptureBody"
 >;
 
+type CaptureAttempt = { id: string; owner: string; updatedAt: Date };
+
+async function lockCaptureAttempt(
+  tx: Prisma.TransactionClient,
+  scope: { sourceId: string; revision: number; editionId: string },
+  attempt: { id: string; owner: string; updatedAt: string },
+  recordedAt: string,
+) {
+  // Lock the selection first, as the claim transaction does. A historical pin alone does not grant writes.
+  const [pin] = await tx.$queryRaw<{ claimedAt: Date; generation: number }[]>`
+    SELECT pin."claimedAt", pin."generation"
+    FROM "RecipeAttemptPin" pin JOIN "ImporterRecipeActivation" selection ON selection."sourceId" = pin."sourceId"
+    WHERE pin.id = ${attempt.id} AND pin."sourceId" = ${scope.sourceId} AND pin.revision = ${scope.revision}
+      AND selection.revision = pin.revision AND selection.generation = pin.generation
+    FOR SHARE OF selection
+  `;
+  if (!pin) throw new Error("Recipe capture attempt is no longer active");
+
+  // Test database wall time after the source and current edition locks have been acquired.
+  const [lease] = await tx.$queryRaw<{ active: boolean }[]>`
+    WITH locked AS MATERIALIZED (
+      SELECT source."leaseExpiresAt" AS expires
+      FROM "FestivalSource" source JOIN "FestivalEdition" edition ON edition.id = source."editionId"
+      WHERE source.id = ${scope.sourceId} AND edition.id = ${scope.editionId}
+        AND edition."recordState" = 'CURRENT' AND edition.year = source."editionYear"
+        AND edition."festivalId" = source."festivalId"
+        AND source.enabled AND source."configurationBackfilledAt" IS NOT NULL
+        AND source."leaseRecipeAttemptId" = ${attempt.id} AND source."leaseOwner" = ${attempt.owner}
+        AND source."leaseRecipeRevision" = ${scope.revision} AND source."leaseRecipeGeneration" = ${pin.generation}
+        AND source."updatedAt" = (${attempt.updatedAt}::timestamptz AT TIME ZONE 'UTC')
+      FOR SHARE OF source, edition
+    )
+    SELECT expires > (clock_timestamp() AT TIME ZONE 'UTC')
+      AND expires > (${recordedAt}::timestamptz AT TIME ZONE 'UTC') AS active
+    FROM locked
+  `;
+  if (!lease?.active) throw new Error("Recipe capture attempt is no longer active");
+  return pin.claimedAt.toISOString();
+}
+
 /**
  * Internal capability. Only accept exact parser inputs from an approved public acquisition;
  * this store verifies binding and integrity, not whether the input is safe to retain.
@@ -28,8 +68,14 @@ export async function storeRecipeCaptures(
   scope: { sourceId: string; revision: number; actorId: string },
   captures: readonly Capture[],
   clock: { now: string; expiresAt: string },
+  attempt?: CaptureAttempt,
 ) {
   const { sourceId, revision, actorId } = scope;
+  const lease = attempt && {
+    id: attempt.id,
+    owner: attempt.owner,
+    updatedAt: attempt.updatedAt.toISOString(),
+  };
   const now = captureTimestamp.parse(clock.now);
   const expiry = captureTimestamp.parse(clock.expiresAt);
   const recordedAt = new Date(now);
@@ -39,7 +85,10 @@ export async function storeRecipeCaptures(
   return db.$transaction(
     async (tx) => {
       await requireRecipeAdministrator(tx, actorId);
-      const { binding, recipe } = await loadApplicableRecipeDraft(tx, { sourceId, revision });
+      const { binding, recipe, editionId } = await loadApplicableRecipeDraft(tx, {
+        sourceId,
+        revision,
+      });
       const {
         manifest,
         sha256,
@@ -67,11 +116,23 @@ export async function storeRecipeCaptures(
       if (!usage || usage.charged + BigInt(charge) > BigInt(PAYLOAD_QUOTA_BYTES)) {
         throw new Error("Recipe capture storage quota exceeded");
       }
+      if (lease) {
+        const claimedAt = await lockCaptureAttempt(
+          tx,
+          { sourceId, revision, editionId },
+          lease,
+          now,
+        );
+        if (manifest.documents.some(({ observedAt }) => observedAt < claimedAt)) {
+          throw new Error("Capture inputs predate the recipe claim");
+        }
+      }
       return tx.importerRecipeCaptureRun.create({
         data: {
           sourceId,
           revision,
           recordedAt,
+          pinId: lease?.id,
           recordedBy: actorId,
           expiresAt,
           manifest,

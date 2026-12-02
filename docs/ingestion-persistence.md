@@ -187,6 +187,18 @@ back the lease. Expiry, reclaim, release and completion can clear or replace
 the live pointer but do not rewrite history. A receipt records a claim, not a
 successful fetch or an authorized observation.
 
+An administrator can retain one capture set for a live recipe claim by
+supplying the original attempt ID, owner and lease revision. Capture storage
+checks the matching source, draft and selection generation while holding
+their lease and selection locks. Inputs must be acquired at or after claim
+time. The store writes the immutable attempt reference and manifest with
+the payloads; it does not persist the lease owner in the capture record or
+change source state. The original manifest remains replayable until its
+expiry even if the worker releases the lease or the recipe rolls back.
+Unlinked draft previews do not acquire attempt provenance. The link proves
+attribution within the internal capture boundary, not that acquisition was
+approved or that a result is eligible for publication.
+
 Recipe-mode workers acknowledge success or failure with the source, revision,
 selection generation and attempt ID from the original claim. Completion locks
 the matching selection and checks the live attempt ID, owner, source revision
