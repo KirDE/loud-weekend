@@ -35,24 +35,35 @@ test("sitemap uses content timestamps rather than future event dates", () => {
   assert.doesNotMatch(sitemapSource, /CATALOG_UPDATED_AT|lastModified:\s*(?:startDate|updatedAt)/);
 });
 
-test("MusicEvent omits unknown facts and never turns aggregate stock into a priced offer", () => {
-  const event = festivalMusicEvent(
-    { ...festival, startDate: "2027-02-30", ticketStatus: "unknown" },
-    "de",
-  );
-  assert.equal(event.startDate, undefined);
-  assert.equal(event.eventStatus, undefined);
+test("MusicEvent requires valid dates without inventing unknown dates", () => {
+  for (const language of ["en", "de", "ru"]) {
+    for (const dates of [
+      { startDate: undefined, endDate: undefined },
+      { startDate: undefined },
+      { startDate: "2027-02-30" },
+      { endDate: "2027-01-01" },
+    ]) {
+      assert.equal(festivalMusicEvent({ ...festival, ...dates }, language), null);
+    }
+    const event = festivalMusicEvent({ ...festival, endDate: undefined }, language);
+    assert.equal(event.startDate, festival.startDate);
+    assert.equal(event.endDate, undefined);
+  }
+});
+
+test("Dated MusicEvent never turns aggregate stock into a priced offer", () => {
+  const event = festivalMusicEvent({ ...festival, ticketStatus: "unknown" }, "de");
   assert.equal(event.offers, undefined);
   assert.equal(event.location.address.addressLocality, festival.city);
   assert.deepEqual(event.performer, [{ "@type": "MusicGroup", name: "Sample Artist" }]);
   assert.equal(event.url, "https://loudweekend.eu/de/festivals/synthetic-fest/");
-  const verified = festivalMusicEvent({
+  const soldOut = festivalMusicEvent({
     ...festival,
     ticketStatus: "sold_out",
     ticketsUrl: "https://example.test/tickets",
   });
-  assert.equal(verified.startDate, festival.startDate);
-  assert.equal(verified.offers, undefined);
+  assert.equal(soldOut.startDate, festival.startDate);
+  assert.equal(soldOut.offers, undefined);
 });
 
 test("festival descriptions localize published dates and announced acts without promising a full roster", () => {

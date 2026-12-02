@@ -23,8 +23,8 @@ export function localizedAlternates(path: string): Record<string, string> {
 
 export function festivalMusicEvent(item: SeoFestival, language?: Language, path?: string) {
   if (editionOnHiatus(item)) return null;
-  const interval = festivalDateInterval(item);
-  const { venue } = item;
+  const { startDate, venue } = item;
+  if (!startDate || !festivalDateInterval(item)) return null;
   const performers = [...new Set(announcedArtists(item))]
     .filter((name) => name.trim())
     .map((name) => ({ "@type": "MusicGroup", name }));
@@ -43,11 +43,9 @@ export function festivalMusicEvent(item: SeoFestival, language?: Language, path?
     name: item.name,
     description: festivalDescription(item, language),
     ...(image ? { image: [image] } : {}),
-    ...(interval ? { startDate: item.startDate } : {}),
-    ...(interval && item.endDate ? { endDate: item.endDate } : {}),
-    ...(interval && item.status !== "tba"
-      ? { eventStatus: "https://schema.org/EventScheduled" }
-      : {}),
+    startDate,
+    ...(item.endDate ? { endDate: item.endDate } : {}),
+    ...(item.status !== "tba" ? { eventStatus: "https://schema.org/EventScheduled" } : {}),
     location: {
       "@type": "Place",
       name: venue?.name || item.city || item.country,

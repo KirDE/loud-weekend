@@ -791,7 +791,11 @@ test("current edition with no matching public link or refresh failure renders no
 });
 
 test("exact-edition route emits its own metadata and factual schema, not the series URL", async () => {
-  const item = makeEdition({ recordState: "current", lineup: ["Sample Artist"] });
+  const item = makeEdition({
+    recordState: "current",
+    startDate: "2027-07-07",
+    lineup: ["Sample Artist"],
+  });
   const page = loadPage([item]);
   const meta = await page.generateMetadata({
     params: Promise.resolve({ slug: item.slug, year: "2027" }),
@@ -803,6 +807,16 @@ test("exact-edition route emits its own metadata and factual schema, not the ser
   const event = JSON.parse(raw);
   assert.equal(event.url, "https://loudweekend.eu/festivals/synthetic-fest/2027/");
   assert.deepEqual(event.performer, [{ "@type": "MusicGroup", name: "Sample Artist" }]);
-  assert.equal(event.startDate, undefined);
+  assert.equal(event.startDate, "2027-07-07");
   assert.equal(event.offers, undefined);
+});
+
+test("undated dossiers retain their visible content without emitting MusicEvent", async () => {
+  const item = makeEdition({ recordState: "current", lineup: ["Sample Artist"] });
+  for (const language of ["en", "de", "ru"]) {
+    const html = await renderEdition(item, [item], language);
+    assert.match(html, /Synthetic Fest/);
+    assert.match(html, /Sample Artist/);
+    assert.doesNotMatch(html, /MusicEvent/);
+  }
 });

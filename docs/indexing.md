@@ -32,9 +32,10 @@ database timestamps. Pages without supporting modification evidence omit
 
 Festival series and exact-year dossiers use the same public-fact description
 and MusicEvent projection. An exact-year dossier declares its own localized
-year URL in both canonical metadata and JSON-LD, not the series URL. Paused
-editions emit no MusicEvent; unknown dates, performers and ticket availability
-stay omitted. [Place coordinates](https://schema.org/geo) come only from the
+year URL in canonical metadata and, when present, in JSON-LD, not the series URL.
+Paused editions or editions without a valid start date and date range emit no
+MusicEvent; they retain their normal page, metadata and canonical URL. Unknown
+performers and ticket availability stay omitted. [Place coordinates](https://schema.org/geo) come only from the
 reviewed venue for that edition. A general map pin never becomes event
 coordinates, and coordinates are not a substitute for a verified street address.
 Verified free-entry claims are current-edition only. The schema does not turn
