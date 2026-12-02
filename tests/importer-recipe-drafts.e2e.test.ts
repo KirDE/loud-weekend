@@ -567,6 +567,21 @@ test("recipe completion fences stale generations and replacement leases after ro
   assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), beforeClaim);
   assert.equal(await db.recipeAttemptPin.count({ where: { sourceId: source.id } }), 0);
 
+  const artist = await db.artist.create({
+    data: {
+      name: "Synthetic baseline artist",
+      slug: "recipe-baseline-artist",
+      identityState: "UNRESOLVED",
+      topTracks: [],
+      recentSetlists: [],
+      freshness: {},
+      aliases: [],
+      genres: [],
+    },
+  });
+  await db.lineupEntry.create({
+    data: { editionId: scope.editionId, artistId: artist.id, billing: "LINEUP", position: 0 },
+  });
   let checkedClaim = false;
   const instrumented = db.$extends({
     query: {
@@ -580,6 +595,17 @@ test("recipe completion fences stale generations and replacement leases after ro
             `,
             /55P03|could not obtain lock/,
           );
+          // This commits after the claim's repeatable-read snapshot was established.
+          await db.$transaction([
+            db.festivalEdition.update({
+              where: { id: scope.editionId },
+              data: { startDate: new Date("2027-08-01"), endDate: new Date("2027-08-02") },
+            }),
+            db.lineupEntry.update({
+              where: { editionId_artistId: { editionId: scope.editionId, artistId: artist.id } },
+              data: { status: "CANCELLED" },
+            }),
+          ]);
           checkedClaim = true;
         }
         return rows;
@@ -594,7 +620,19 @@ test("recipe completion fences stale generations and replacement leases after ro
   });
   assert(checkedClaim, "the current selection stayed locked while the lease was written");
   assert(started);
-  const { lease: leased, pin: oldPin } = started;
+  const { lease: leased, pin: oldPin, catalogueContext } = started;
+  assert.deepEqual(catalogueContext, {
+    version: 1,
+    editionId: scope.editionId,
+    festivalId: source.festivalId,
+    year: 2027,
+    startDate: null,
+    endDate: null,
+    status: "TBA",
+    completeness: "TBA",
+    organizerName: null,
+    lineup: [{ artistId: artist.id, billing: "LINEUP", position: 0, status: "ANNOUNCED" }],
+  });
   assert.equal(await claim(randomUUID()), null, "the native source lease excludes another owner");
   const existing = await db.festivalSource.findUniqueOrThrow({ where });
   assert.equal(existing.leaseRecipeAttemptId, oldPin.attemptId);
@@ -606,6 +644,7 @@ test("recipe completion fences stale generations and replacement leases after ro
       revision: 1,
       generation: 1,
       claimedAt: leased.updatedAt,
+      catalogueContext,
     },
   );
   assert.equal(
@@ -723,6 +762,13 @@ test("recipe completion fences stale generations and replacement leases after ro
       [newAttemptId, 3],
     ],
   );
+  assert.deepEqual(history[0]?.catalogueContext, catalogueContext);
+  assert.deepEqual(history[1]?.catalogueContext, {
+    ...catalogueContext,
+    startDate: "2027-08-01",
+    endDate: "2027-08-02",
+    lineup: [{ artistId: artist.id, billing: "LINEUP", position: 0, status: "CANCELLED" }],
+  });
   assert.equal(history[0]?.draft.editionId, scope.editionId);
   assert.deepEqual(history[0]?.draft.binding, makeBinding(1));
   assert.deepEqual(history[1]?.draft.binding, makeBinding(1));

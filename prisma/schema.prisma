@@ -695,6 +695,7 @@ model RecipeAttemptPin {
   revision   Int
   generation Int
   claimedAt  DateTime
+  catalogueContext Json?
   draft ImporterRecipeDraft @relation(fields: [sourceId,revision], references: [sourceId,revision], onDelete:Restrict)
   liveLease  FestivalSource?
   captures   ImporterRecipeCaptureRun[]

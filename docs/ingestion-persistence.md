@@ -151,8 +151,8 @@ does not bound database files, audit manifests, WAL or backups. Before enabling
 production capture, approve operational quotas and purge cadence, access and
 backup-retention controls, and verify an isolated restore under those controls.
 The excerpt-only production storage policy above is unchanged. Transport
-metadata, pinned reconciliation context and full shadow isolation are not yet
-integrated.
+metadata, replay with pinned reconciliation inputs and full shadow isolation
+are not yet integrated.
 
 The internal activation operation requires an administrator, the expected
 selection generation, a concise non-sensitive audit reason, and successful offline replay against the exact target
@@ -186,6 +186,16 @@ rollback. A denied claim creates no receipt, and a failed receipt insert rolls
 back the lease. Expiry, reclaim, release and completion can clear or replace
 the live pointer but do not rewrite history. A receipt records a claim, not a
 successful fetch or an authorized observation.
+
+New claims also retain a versioned catalogue comparison baseline from the
+same repeatable-read transaction: edition identity, dates, status and
+completeness, the date-matched organizer name and the ordered roster's artist
+IDs, billing, position and status. This narrow baseline does not snapshot
+aliases, credentials, source bodies or private user data. The claim fails
+without taking a lease if the baseline exceeds 2,048 roster entries or
+256 KiB of serialized JSON. Older pins have no baseline; do not reconstruct
+one from the current catalogue. A pinned baseline is historical input, not a
+substitute for checking current catalogue preconditions at apply time.
 
 An administrator can retain one capture set for a live recipe claim by
 supplying the original attempt ID, owner and lease revision. Capture storage

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { readRecipeCatalogueContext } from "./recipes/catalogue-context.ts";
 
 type SourceScope = { editionId: string; sourceId: string };
 type ClaimOptions = {
@@ -82,6 +83,7 @@ export async function claimRecipeSourceLease(
         attemptPin,
       );
       if (!lease) return null;
+      const catalogueContext = await readRecipeCatalogueContext(tx, editionId);
       await tx.recipeAttemptPin.create({
         data: {
           id: attemptPin.attemptId,
@@ -89,9 +91,10 @@ export async function claimRecipeSourceLease(
           revision: pin.revision,
           generation: pin.generation,
           claimedAt: lease.updatedAt,
+          catalogueContext,
         },
       });
-      return { lease: { ...lease, owner }, pin: attemptPin };
+      return { lease: { ...lease, owner }, pin: attemptPin, catalogueContext };
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
   );
