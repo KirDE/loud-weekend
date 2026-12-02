@@ -4,7 +4,11 @@ import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import { ROCK_WERCHTER_TERMS as url } from "../lib/ingestion/adapters/edition-organizer.ts";
 import { organizerReviewCollector } from "../lib/ingestion/organizer-collector.ts";
-import { createIngestionRun, persistAttempt } from "../lib/ingestion/repository.ts";
+import {
+  createIngestionRun,
+  ingestionQueries,
+  persistAttempt,
+} from "../lib/ingestion/repository.ts";
 import {
   claimAgentIssue,
   inspectSource,
@@ -12,6 +16,7 @@ import {
   resolveAgentIssue,
 } from "../lib/ingestion/agent-issues.ts";
 import { DatabaseCatalogRepository } from "../lib/catalog/repository.ts";
+import { readSitemapPublications } from "../lib/catalog/sitemap-publications.ts";
 import { festivalMusicEvent } from "../lib/seo.ts";
 import type { ConfiguredSource } from "../lib/sources/repository.ts";
 
@@ -61,6 +66,7 @@ test("the native worker and protected review publish only the exact edition orga
   });
   const editionId = festival.editions[0].id;
   let runId: string | undefined;
+  let sourceId: string | undefined;
   let issueKey: string | undefined;
   let testArtistId: string | undefined;
   try {
@@ -79,6 +85,7 @@ test("the native worker and protected review publish only the exact edition orga
         leaseExpiresAt: new Date(now.getTime() + 60_000),
       },
     });
+    sourceId = binding.id;
     const run = await createIngestionRun(db, {
       trigger: "TEST",
       sourceCommit: "a".repeat(40),
@@ -222,6 +229,12 @@ test("the native worker and protected review publish only the exact edition orga
     assert.equal(published.contentHash, candidate.evidence[0].contentHash);
     assert.deepEqual(published.publication.fields, ["organizer"]);
     assert.equal(published.publication.id, receipt.publicationId);
+    const sitemap = (await readSitemapPublications(db, new Date())).get(`${slug}:2027`);
+    const changedAt = published.publication.createdAt.toISOString();
+    assert.equal(sitemap?.festival, changedAt);
+    assert.equal(sitemap?.edition, changedAt);
+    assert.equal(sitemap?.directory, null);
+    assert.equal(sitemap?.listing, null);
     assert.equal(
       await db.catalogPublication.count({ where: { festivalSlug: slug } }),
       publicationsBefore + 1,
@@ -259,6 +272,25 @@ test("the native worker and protected review publish only the exact edition orga
       data: { endDate: new Date("2027-07-05") },
     });
     assert.equal(festivalMusicEvent(await readEdition())?.organizer, undefined);
+    for (const i of [1, 2]) {
+      const failedAt = new Date(Date.now() + i * 1_000);
+      await persistAttempt(db, {
+        runId: run.id,
+        festivalSlug: slug,
+        requestedUrl: url,
+        durationMs: 1,
+        startedAt: failedAt,
+        endedAt: failedAt,
+        error: "fixture-only failure",
+      });
+    }
+    assert.equal(await ingestionQueries.consecutiveFailures(db, slug, url), 2);
+    assert.equal(await ingestionQueries.consecutiveFailures(db, slug), 0);
+    assert.equal(
+      (await ingestionQueries.lastSuccessfulExtraction(db, slug, url))?.observedAt.toISOString(),
+      candidate.evidence[0].observedAt.toISOString(),
+    );
+    assert.equal(await ingestionQueries.lastSuccessfulExtraction(db, slug), null);
   } finally {
     try {
       await db.$transaction(async (tx) => {
@@ -267,6 +299,7 @@ test("the native worker and protected review publish only the exact edition orga
           await tx.ingestionCandidate.deleteMany({ where: { runId } });
           await tx.ingestionRun.delete({ where: { id: runId } });
         }
+        if (sourceId) await tx.festivalSource.deleteMany({ where: { id: sourceId } });
         await tx.festival.delete({ where: { id: festival.id } });
         if (testArtistId) await tx.artist.delete({ where: { id: testArtistId } });
       });
