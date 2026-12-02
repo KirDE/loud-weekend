@@ -108,6 +108,21 @@ test("optional collection failure does not invalidate an independent organizer o
   assert.deepEqual(result.batch.steps[1], failed);
 });
 
+test("multistep claims retain the producing document without borrowing discovery evidence", () => {
+  const organizer = {
+    kind: "organizer",
+    value: { name: "Fixture Organizer" },
+    evidence: evidence("about"),
+  };
+  const entry = collected("entry");
+  const about = collected("about");
+  const result = assertClaims([organizer], [entry, about]);
+  assert.deepEqual(result.batch.steps, [entry, about]);
+  assert.deepEqual(result.supported, [[organizer]]);
+  assert.deepEqual(result.review, []);
+  assert.throws(() => assertClaims([organizer], [entry]));
+});
+
 test("absent, archived and mixed edition proof cannot borrow expected or neighboring evidence", () => {
   const items = [[], [2026], [2026, 2027], [2027]].map((years, n) => ({
     ...artist(n),

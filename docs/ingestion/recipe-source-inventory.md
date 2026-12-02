@@ -39,6 +39,26 @@ unavailable or restricted source stays blocked and is not re-probed to fill a ro
 A count-only health response, dated coverage report or Git parser list is not a
 complete live ledger.
 
+### Reconciled baseline and separate operator paths
+
+The [read-only snapshot reconciliation](https://github.com/KirDE/loud-weekend/pull/895#issuecomment-7346950024)
+at deployed commit `4e8aa500` counted 82 distinct `FestivalSource` identities:
+70 enabled and 12 disabled. One disabled manual identity has no linked edition;
+keep that absence explicit. This is a dated census, not a current roster or
+field-level parity result. The per-binding artifact remains protected.
+
+The table below expands the operator paths at the same baseline. These seven
+entry points are not seven additional source bindings. Keep the existing
+boundaries until the corresponding evidence and effect have verified parity.
+
+| Operator entry point | Scope and effect to preserve | Disposition for phase 1 |
+| --- | --- | --- |
+| [Roskilde stock](../../scripts/collect-roskilde-stock.ts) and [Tolminator stock](../../scripts/collect-tolminator-stock.ts) (two commands) | Ordinary-admission product and exact reviewed route/target; audit only when explicitly requested. Empty and failed manual attempts must not enter primary roster health. | Retain manual audit; require product and failure-isolation parity before migration. |
+| [Hellfest offers](../../scripts/collect-hellfest-offers.mjs) | Pending offers use the validated edition; preview does not open the database. | Retain pending-offer review; require product-scoped evidence parity. |
+| [Rock Imperium offers](../../scripts/collect-rock-imperium-offers.ts) | Pending offers use the resolved registered source ID and exact edition, not a duplicate binding keyed by URL. | Retain pending-offer review; require source identity and product evidence parity. |
+| [Rock en Seine hiatus](../../scripts/collect-rock-en-seine-hiatus.ts) | Exact-edition pending lifecycle proposal, not a lineup withdrawal. | Retain current review; require explicit cancellation/hiatus evidence. |
+| [Timetable](../../scripts/import-timetable.mjs) and [lineup days](../../scripts/import-lineup-days.mjs) (two commands) | Reviewed documents; preview by default. Explicit application addresses distinct schedule and assignment records. | Retain reviewed imports; no implicit changes from lineup extraction. |
+
 ## V1 semantics for the shared observation boundary
 
 - **Context:** carry stable source and edition identities, immutable binding and
