@@ -429,6 +429,45 @@ test("route revisions remain replayable but only the currently registered route 
   assert.equal(await pinActiveRecipe(db, source.id), null);
 });
 
+test("keeps the submitted activation intent stable through asynchronous authorization", async () => {
+  const { origin, source, scope, user, makeBinding, makeRecipe } =
+    await createFixture("stable-intent");
+  await registerRecipeDraft(db, scope, makeBinding(1), makeRecipe(1, ".old"));
+  await registerRecipeDraft(db, scope, makeBinding(2), makeRecipe(2, ".new"));
+  const original = {
+    sourceId: source.id,
+    actorId: scope.actorId,
+    expectedGeneration: 0,
+    reason: "Approve the first revision",
+    target: { revision: 1, captures: lineupCaptures(origin, source.url) },
+  };
+  const change = structuredClone(original);
+  const pending = changeRecipeActivation(db, change);
+  change.actorId = user.id;
+  change.reason = "Substituted reason";
+  change.target.revision = 2;
+  change.target.captures[1].body += "<!-- substituted evidence -->";
+
+  assert.equal((await pending).revision, 1);
+  const lookup = structuredClone(original);
+  const receiptPromise = findRecipeActivationReceipt(db, lookup);
+  lookup.target.revision = 2;
+  lookup.expectedGeneration = 1;
+  const receipt = await receiptPromise;
+  assert(receipt);
+  assert.equal(receipt.revision, 1);
+  assert.equal(receipt.generation, 1);
+  const audit = await db.adminAuditEntry.findUniqueOrThrow({ where: { id: receipt.id } });
+  assert.equal(audit.actorId, scope.actorId);
+  assert.equal(audit.metadata && (audit.metadata as { reason: string }).reason, original.reason);
+  assert.deepEqual(
+    (audit.afterValue as { documents: unknown }).documents,
+    (await replayRecipeDraft(db, { sourceId: source.id, revision: 1 }, original.target.captures))
+      .documents,
+  );
+  assert.equal(await findRecipeActivationReceipt(db, { ...change, actorId: scope.actorId }), null);
+});
+
 test("recipe completion fences stale generations and replacement leases after rollback", async () => {
   const { origin, source, scope, makeBinding, makeRecipe } = await createFixture("lease-fence");
   await registerRecipeDraft(db, scope, makeBinding(1), makeRecipe(1, ".old"));

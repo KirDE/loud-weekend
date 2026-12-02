@@ -171,7 +171,10 @@ When an activation response is lost, the internal read-only receipt lookup
 requires the original administrator, source, expected generation, target,
 reason and complete capture inputs. It matches a versioned intent digest in
 the audit (canonical capture order, exact document strings and capture metadata),
-without rerunning extraction or consulting the active pointer. It does not retry
+without rerunning extraction or consulting the active pointer. Each operation
+copies the submitted source, actor, generation, reason and capture data before
+awaiting database work, so validation, replay, audit and receipt resolution use
+the same intent. It does not retry
 activation or establish ongoing permission for a historical selection. Older
 audit entries without an intent digest cannot produce an exact receipt.
 
