@@ -1267,9 +1267,14 @@ test("capture replay separates missing bytes from invalid UTF-8 before parsing",
   await purgeExpiredRecipeCaptureBodies(db, reader, "2026-12-02T10:00:00.000Z");
 });
 
-test("the shared capture quota counts expired bytes and fences concurrent writes until purge", async () => {
+test("the shared capture quota counts expired bytes and fences concurrent writes until purge", async (t) => {
   const first = await createFixture("quota-first");
   const second = await createFixture("quota-second");
+  const scopeFilter = { sourceId: { in: [first.source.id, second.source.id] } };
+  t.after(async () => {
+    // A failed assertion must not exhaust the shared budget for later tests.
+    await db.importerRecipeCaptureBody.deleteMany({ where: { run: scopeFilter } });
+  });
   for (const fixture of [first, second]) {
     await registerRecipeDraft(
       db,
@@ -1295,18 +1300,40 @@ test("the shared capture quota counts expired bytes and fences concurrent writes
   for (let i = 1; i < 15; i++) await storeRecipeCaptures(db, key(first), fullRun, clock);
   await storeRecipeCaptures(db, key(first), halfRun, clock);
 
+  // Both writers must read the available slot before either can insert. A sequential
+  // quota rejection would not exercise the serializable write fence.
+  const gate = Promise.withResolvers<void>();
+  let quotaReads = 0;
+  const instrumented = db.$extends({
+    query: {
+      async $queryRaw({ args, query }) {
+        const usage = await query(args);
+        if (++quotaReads === 2) gate.resolve();
+        await gate.promise;
+        return usage;
+      },
+    },
+  }) as unknown as typeof db;
   const attempts = await Promise.allSettled([
-    storeRecipeCaptures(db, key(first), halfRun, clock),
-    storeRecipeCaptures(db, key(second), large(second).slice(0, 1), clock),
+    storeRecipeCaptures(instrumented, key(first), halfRun, clock).finally(() => gate.resolve()),
+    storeRecipeCaptures(instrumented, key(second), large(second).slice(0, 1), clock).finally(() =>
+      gate.resolve(),
+    ),
   ]);
+  assert.equal(quotaReads, 2);
   assert.equal(attempts.filter(({ status }) => status === "fulfilled").length, 1);
   for (const result of attempts) {
     if (result.status !== "rejected") continue;
-    assert.match(String(result.reason), /quota|write conflict|serializ/i);
+    // Prisma may expose a database abort as P2034 or as the adapter's error at commit.
+    if (result.reason?.code !== "P2034") {
+      assert.match(
+        String(result.reason),
+        /\b(?:TransactionWriteConflict|write conflict|serializ(?:e|ation))\b/i,
+      );
+    }
   }
   const newInput = { ...large(second)[0], observedAt: expiresAt };
   const later = { now: expiresAt, expiresAt: "2026-12-03T10:00:00.000Z" };
-  const scopeFilter = { sourceId: { in: [first.source.id, second.source.id] } };
   assert.equal(await db.importerRecipeCaptureRun.count({ where: scopeFilter }), 17);
   await assert.rejects(
     storeRecipeCaptures(db, key(second), [{ ...newInput, body: "" }], later),
