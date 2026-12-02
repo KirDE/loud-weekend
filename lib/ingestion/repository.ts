@@ -1,4 +1,4 @@
-import { ROCK_WERCHTER_TERMS } from "./adapters/edition-organizer.ts";
+import { editionOrganizerSourceUrl } from "./adapters/edition-organizer.ts";
 import {
   EDITION_ORGANIZER_ADAPTER,
   isEditionOrganizerUrl,
@@ -53,21 +53,21 @@ export const isIndependentTicketUrl = (url: string) => independentTicketUrls.inc
 const attemptScope = (
   festivalSlug: string,
   requestedUrl?: string,
-): Prisma.IngestionAttemptWhereInput =>
-  requestedUrl
+): Prisma.IngestionAttemptWhereInput => {
+  const organizerUrl = editionOrganizerSourceUrl(festivalSlug);
+  return requestedUrl
     ? { requestedUrl }
     : {
         requestedUrl: {
           notIn: [
             ...independentTicketUrls,
             ...overviewSourceUrls(festivalSlug),
-            ...(isEditionOrganizerUrl(festivalSlug, ROCK_WERCHTER_TERMS)
-              ? [ROCK_WERCHTER_TERMS]
-              : []),
+            ...(organizerUrl ? [organizerUrl] : []),
           ],
         },
         NOT: campingSourceFilters,
       };
+};
 
 const editionOrganizerCandidateFields = new Set([
   "schemaVersion",

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { editionDateProblem } from "../domain/edition-dates.ts";
 import type { ConfiguredSource } from "../sources/repository.ts";
-import { parseEditionOrganizer, ROCK_WERCHTER_TERMS } from "./adapters/edition-organizer.ts";
+import { editionOrganizerSourceUrl, parseEditionOrganizer } from "./adapters/edition-organizer.ts";
 import { INGESTION_SCHEMA_VERSION, type IngestionResult } from "./types.ts";
 import { MissingOrganizerEvidence, readOrganizerPage } from "./organizer-page.ts";
 
@@ -30,7 +30,7 @@ export const organizerObservation = z
 export type OrganizerObservation = z.infer<typeof organizerObservation>;
 
 export function isEditionOrganizerUrl(slug: string, url: string) {
-  return slug === "rock-werchter" && url === ROCK_WERCHTER_TERMS;
+  return url === editionOrganizerSourceUrl(slug);
 }
 
 type OrganizerSourceBinding = {

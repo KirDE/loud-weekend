@@ -97,3 +97,94 @@ test("collector binds the exact document hash and edition, and refuses overrides
     /No verified organizer definition/,
   );
 });
+
+const ringUrl = "https://www.rock-am-ring.com/terms-and-conditions";
+const ringDefinition =
+  "Diese allgemeinen Geschäftsbedingungen für Veranstaltungen der Example GmbH & Co. KG („wir“, „uns“, „Veranstalter“)";
+const ring = `<!doctype html>
+<title>AGB - Rock am Ring | 4 - 6 Juni 2027 | Nürburgring</title>
+<link rel="canonical" href="${ringUrl}">
+<section><h1>AGB</h1><div class="page-body"><div>
+<p><strong>Rock am Ring</strong><br><strong>Allgemeine Geschäftsbedingungen des Veranstalters</strong></p>
+<p>${ringDefinition} gelten für den Erwerb von Tickets.</p>
+<p>Tickets können nur bei der CTS EVENTIM AG & Co. KGaA erworben werden.</p></div></div></section>`;
+const parseRing = (input, year = 2027, url = ringUrl) =>
+  parseEditionOrganizer(input, "rock-am-ring", year, url);
+
+test("Rock am Ring uses the contractual organizer and the edition interval, not the seller", () => {
+  assert.deepEqual(parseRing(ring), {
+    name: "Example GmbH & Co. KG",
+    startDate: "2027-06-04",
+    endDate: "2027-06-06",
+    excerpt: ringDefinition,
+  });
+  assert.equal(parseRing(ring, 2028), undefined);
+  assert.equal(parseRing(ring, 2027, ringUrl + "/"), undefined);
+  assert.equal(
+    parseRing(ring.replace('href="' + ringUrl, 'href="https://other.example/')),
+    undefined,
+  );
+  assert.equal(parseRing(ring.replace("4 - 6 Juni", "31 - 32 Juni")), undefined);
+  assert.equal(
+    parseRing(ring.replace("<strong>Rock am Ring", "<strong>Another festival")),
+    undefined,
+  );
+  assert.equal(parseRing(ring.replace("4 - 6 Juni", "6 - 4 Juni")), undefined);
+  assert.equal(parseRing(ring.replace(ringDefinition, "Keine Veranstalterangabe")), undefined);
+  assert.equal(
+    parseRing(ring.replace(ringDefinition, ringDefinition.replace("Veranstalter", "Verkäufer"))),
+    undefined,
+  );
+  assert.equal(
+    parseRing(ring.replace("<p>" + ringDefinition, '<p style="opacity: 0">' + ringDefinition)),
+    undefined,
+  );
+  assert.equal(
+    parseRing(ring.replace("</section>", `<div class="page-body"></div></section>`)),
+    undefined,
+  );
+  assert.equal(
+    parseRing(
+      ring.replace("</div></div>", `<p>${ringDefinition} gelten für Tickets.</p></div></div>`),
+    ),
+    undefined,
+  );
+});
+
+test("Rock am Ring evidence only stages against matching current dates", async () => {
+  const { collectEditionOrganizerCandidate } =
+    await import("../lib/ingestion/edition-organizer-collector.ts");
+  const source = {
+    id: "ring-source-fixture",
+    editionId: "ring-2027-fixture",
+    enabled: true,
+    festivalSlug: "rock-am-ring",
+    editionYear: 2027,
+    url: ringUrl,
+    parserKey: "manual_review",
+    strategies: ["manual_review"],
+  };
+  const fetchTerms = async () => {
+    const response = new Response(ring, { headers: { "content-type": "text/html" } });
+    Object.defineProperty(response, "url", { value: ringUrl });
+    return response;
+  };
+  const dates = { startDate: "2027-06-04", endDate: "2027-06-06" };
+  const result = await collectEditionOrganizerCandidate(source, fetchTerms, dates);
+  assert.equal(result.publishable, false);
+  assert.deepEqual(result.changes, []);
+  assert.equal(result.candidate.organizer.name, "Example GmbH & Co. KG");
+  await assert.rejects(
+    collectEditionOrganizerCandidate(source, fetchTerms, { ...dates, endDate: "2027-06-07" }),
+    /do not match/,
+  );
+});
+
+test("Rock am Ring terms attempts are isolated from the main festival history", async () => {
+  const { ingestionQueries } = await import("../lib/ingestion/repository.ts");
+  const db = { ingestionAttempt: { findFirst: ({ where }) => where.requestedUrl } };
+  const festivalScope = ingestionQueries.latestResult(db, "rock-am-ring");
+  assert.ok(festivalScope.notIn.includes(ringUrl));
+  assert.ok(!ingestionQueries.latestResult(db, "rock-werchter").notIn.includes(ringUrl));
+  assert.equal(ingestionQueries.latestResult(db, "rock-am-ring", ringUrl), ringUrl);
+});
