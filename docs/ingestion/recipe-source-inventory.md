@@ -56,6 +56,9 @@ complete live ledger.
   effect. A failed or truncated collection is not a negative claim. Model
   collection outcome separately from assertion scope and independently reviewed
   catalogue lineup completeness.
+- **Edition dates:** a matching section year does not override an incompatible
+  date interval. The whole competing date group stays in review. The domain
+  December–January rollover rule still applies.
 - **Reconciliation:** retain competing observations for the reviewer unless a
   shared, explicit authority rule resolves them. Preserve coherent groups such as
   start/end/timezone, venue/address/coordinates and product/price/currency/on-sale

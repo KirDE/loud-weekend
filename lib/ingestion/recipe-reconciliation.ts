@@ -1,9 +1,11 @@
 import { isDeepStrictEqual } from "node:util";
+import { editionDateProblem } from "../domain/edition-dates.ts";
 import { recipeObservationBatchSchema } from "./recipe-observations.ts";
 import type { RecipeObservation } from "./recipe-observations.ts";
 
 type ReviewReason =
   | "editionUnproven"
+  | "datesOutsideEdition"
   | "artistUnresolved"
   | "competingValues"
   | "requiredCollectionIncomplete"
@@ -68,6 +70,16 @@ export function reconcileRecipeObservations(input: unknown) {
 
   for (const observations of groups.values()) {
     const [first, ...others] = observations;
+    if (
+      observations.some(
+        (item) =>
+          item.kind === "dates" &&
+          editionDateProblem(batch.context.expectedYear, item.value.startDate, item.value.endDate),
+      )
+    ) {
+      review.push({ reason: "datesOutsideEdition", observations });
+      continue;
+    }
     const reason = others.some((item) => !agrees(first, item))
       ? "competingValues"
       : reviewReason(first, requiredCollectionComplete);

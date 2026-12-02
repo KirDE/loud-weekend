@@ -204,6 +204,49 @@ test("withdrawal versus announcement and competing billing claims do not pick a 
   );
 });
 
+test("date claims must match the pinned edition, including the New Year rollover rule", () => {
+  const cases = [
+    ["2026-06-01", "2026-06-03", false],
+    ["2027-06-01", "2027-06-03", true],
+    ["2027-12-30", "2028-01-02", true],
+    ["2027-12-30", "2028-02-02", false],
+  ];
+  for (const [startDate, endDate, valid] of cases) {
+    const dates = {
+      kind: "dates",
+      value: { startDate, endDate, timeZone: "Europe/Berlin" },
+      evidence: evidence("html"),
+    };
+    const result = assertClaims([dates, artist(1)]);
+    assert.deepEqual(result.supported, valid ? [[dates], [artist(1)]] : [[artist(1)]]);
+    assert.deepEqual(
+      result.review,
+      valid ? [] : [{ reason: "datesOutsideEdition", observations: [dates] }],
+    );
+  }
+});
+
+test("contradictory date values keep the entire date group with its evidence in review", () => {
+  const dates = {
+    kind: "dates",
+    value: { startDate: "2027-12-30", endDate: "2028-01-02", timeZone: "Europe/Berlin" },
+    evidence: evidence("html"),
+  };
+  const archived = {
+    ...dates,
+    value: { ...dates.value, startDate: "2026-12-30", endDate: "2027-01-02" },
+    evidence: evidence("json-ld"),
+  };
+  for (const claims of [
+    [dates, archived],
+    [archived, dates],
+  ]) {
+    const result = assertClaims(claims, [collected("html"), collected("json-ld")]);
+    assert.deepEqual(result.supported, []);
+    assert.deepEqual(result.review, [{ reason: "datesOutsideEdition", observations: claims }]);
+  }
+});
+
 test("strict input rejects detached evidence, duplicate steps, split groups and trust overrides", () => {
   assert.throws(() => assertClaims([artist(1, { stepId: "absent" })]), /collected capture/);
   assert.throws(
