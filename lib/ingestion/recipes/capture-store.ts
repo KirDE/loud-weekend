@@ -4,7 +4,7 @@ import { loadApplicableRecipeDraft, requireRecipeAdministrator } from "./drafts.
 import {
   readSealedRecipeManifest,
   replaySealedRecipe,
-  sealRecipeCaptures,
+  prepareRecipeCaptureSet,
   type SealedRecipeReplayResult,
 } from "./sealed-replay.ts";
 
@@ -29,22 +29,27 @@ export async function storeRecipeCaptures(
   captures: readonly Capture[],
   clock: { now: string; expiresAt: string },
 ) {
-  const recordedAt = new Date(captureTimestamp.parse(clock.now));
-  const expiresAt = new Date(captureTimestamp.parse(clock.expiresAt));
+  const { sourceId, revision, actorId } = scope;
+  const now = captureTimestamp.parse(clock.now);
+  const expiry = captureTimestamp.parse(clock.expiresAt);
+  const recordedAt = new Date(now);
+  const expiresAt = new Date(expiry);
   if (expiresAt <= recordedAt) throw new Error("Capture expiry must be in the future");
 
   return db.$transaction(
     async (tx) => {
-      await requireRecipeAdministrator(tx, scope.actorId);
-      const { sourceId, revision } = scope;
+      await requireRecipeAdministrator(tx, actorId);
       const { binding, recipe } = await loadApplicableRecipeDraft(tx, { sourceId, revision });
-      const { manifest, sha256 } = sealRecipeCaptures(binding, recipe, captures, clock.expiresAt);
+      const {
+        manifest,
+        sha256,
+        captures: validated,
+      } = prepareRecipeCaptureSet(binding, recipe, captures, expiry);
       if (
         manifest.documents.length === 0 ||
         manifest.documents.some(
           ({ observedAt }) =>
-            observedAt > clock.now ||
-            expiresAt.getTime() - Date.parse(observedAt) > MAX_RETENTION_MS,
+            observedAt > now || expiresAt.getTime() - Date.parse(observedAt) > MAX_RETENTION_MS,
         )
       ) {
         throw new Error("Capture timestamps are outside the retention window");
@@ -62,20 +67,19 @@ export async function storeRecipeCaptures(
       if (!usage || usage.charged + BigInt(charge) > BigInt(PAYLOAD_QUOTA_BYTES)) {
         throw new Error("Recipe capture storage quota exceeded");
       }
-      const bodies = new Map(captures.map(({ url, body }) => [url, Buffer.from(body, "utf8")]));
       return tx.importerRecipeCaptureRun.create({
         data: {
           sourceId,
           revision,
           recordedAt,
-          recordedBy: scope.actorId,
+          recordedBy: actorId,
           expiresAt,
           manifest,
           manifestSha256: sha256,
           bodies: {
-            create: manifest.documents.map(({ url }, position) => ({
+            create: validated.map(({ body }, position) => ({
               position,
-              body: bodies.get(url)!,
+              body: Buffer.from(body, "utf8"),
             })),
           },
         },

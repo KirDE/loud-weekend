@@ -630,6 +630,50 @@ test("protected capture replay restores exact inputs, including discovery, with 
   });
 });
 
+test("capture storage commits the exact validated bodies across the quota query", async () => {
+  const { origin, source, scope, makeBinding, makeRecipe } = await createFixture("capture-race");
+  const binding = makeBinding(1);
+  const recipe = makeRecipe(1, ".old");
+  await registerRecipeDraft(db, scope, binding, recipe);
+  const inputs = lineupCaptures(origin, source.url);
+  const original = structuredClone(inputs);
+  const now = "2026-12-01T10:02:00.000Z";
+  const expiresAt = "2026-12-02T10:00:00.000Z";
+  const expected = sealRecipeCaptures(binding, recipe, original, expiresAt);
+  let quotaReads = 0;
+  const instrumented = db.$extends({
+    query: {
+      async $queryRaw({ args, query }) {
+        const usage = await query(args);
+        quotaReads++;
+        // Models an upstream buffer owner replacing its inputs during the DB round trip.
+        inputs[1].body = "x".repeat(64 * 1024);
+        return usage;
+      },
+    },
+  });
+  const run = await storeRecipeCaptures(
+    instrumented as unknown as typeof db,
+    { sourceId: source.id, revision: 1, actorId: scope.actorId },
+    inputs,
+    { now, expiresAt },
+  );
+  assert.equal(quotaReads, 1);
+  assert.notEqual(inputs[1].body, original[1].body);
+  assert.equal(run.manifestSha256, expected.sha256);
+  const body = await db.importerRecipeCaptureBody.findUniqueOrThrow({
+    where: { runId_position: { runId: run.id, position: 1 } },
+  });
+  assert.equal(Buffer.from(body.body).toString("utf8"), original[1].body);
+  const key = { id: run.id, actorId: scope.actorId };
+  const replay = await replayStoredRecipeCaptures(db, key, now);
+  assert.equal(replay.status, "replayed");
+  if (replay.status === "replayed") {
+    assert.deepEqual(replay.preview.observations.lineup?.value, ["One"]);
+  }
+  await purgeExpiredRecipeCaptureBodies(db, key, expiresAt);
+});
+
 test("capture replay separates missing bytes from invalid UTF-8 before parsing", async () => {
   const { origin, source, scope, makeBinding, makeRecipe } = await createFixture("capture-damage");
   await registerRecipeDraft(db, scope, makeBinding(1), makeRecipe(1, ".old"));

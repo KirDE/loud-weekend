@@ -54,7 +54,7 @@ function captureMap(inputs: readonly unknown[], routes: ReturnType<typeof allowe
 }
 
 /** Call only with public parser inputs from the approved acquisition boundary. Does not parse or store them. */
-export function sealRecipeCaptures(
+export function prepareRecipeCaptureSet(
   binding: unknown,
   recipe: unknown,
   captures: readonly Capture[],
@@ -64,10 +64,11 @@ export function sealRecipeCaptures(
   const routes = allowedRoutes(pair);
   const inputs = captureMap(captures, routes);
   if (!inputs) throw new Error("Invalid captured documents");
-  const documents = [...routes.keys()].flatMap((url) => {
+  const ordered = [...routes.keys()].flatMap((url) => {
     const capture = inputs.get(url);
-    return capture ? [describe(capture)] : [];
+    return capture ? [capture] : [];
   });
+  const documents = ordered.map(describe);
   const manifest: Manifest = manifestV1.parse({
     version: 1,
     engine: "recipe-diagnostics-v1",
@@ -78,7 +79,17 @@ export function sealRecipeCaptures(
   if (documents.some((doc) => doc.observedAt >= manifest.expiresAt)) {
     throw new Error("Capture must precede expiry");
   }
-  return { manifest, sha256: sha256Text(JSON.stringify(manifest)) };
+  return { manifest, sha256: sha256Text(JSON.stringify(manifest)), captures: ordered };
+}
+
+export function sealRecipeCaptures(
+  binding: unknown,
+  recipe: unknown,
+  captures: readonly Capture[],
+  expiresAt: string,
+) {
+  const { manifest, sha256 } = prepareRecipeCaptureSet(binding, recipe, captures, expiresAt);
+  return { manifest, sha256 };
 }
 
 /** Read only after obtaining the expected digest from the trusted run record. */

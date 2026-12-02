@@ -135,7 +135,8 @@ The storage boundary allows at most four 512 KiB inputs per run and requires a
 future expiry at most seven days after **each** acquisition. The internal store
 shares a 16 MiB logical payload budget across all sources and revisions. Each
 document is charged its UTF-8 byte length or 32 KiB, whichever is greater, so
-even empty documents consume capacity. Stores fail atomically at the limit;
+even empty documents consume capacity. The manifest, charge and persisted
+bodies use the same validated snapshot. Stores fail atomically at the limit;
 concurrent stores may instead receive a serialization conflict. Expired bytes
 count until purge actually removes them.
 
