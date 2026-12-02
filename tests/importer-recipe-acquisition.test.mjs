@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { EventEmitter } from "node:events";
+import { Readable } from "node:stream";
 import { createRecipeAcquirer } from "../lib/ingestion/recipes/acquisition.ts";
+import { createNativeRecipeRequest } from "../lib/ingestion/recipes/native-transport.ts";
 import { diagnoseRecipeReplay } from "../lib/ingestion/recipes/replay.ts";
 import { MAX_DOCUMENT_BYTES } from "../lib/ingestion/recipes/schema.ts";
 
@@ -186,4 +189,34 @@ test("the shared origin slot stays held after headers until the body finishes", 
   assert.equal((await a).replay.requiredCollectionComplete, true);
   assert.equal((await acquire(b, recipe)).replay.requiredCollectionComplete, true);
   assert.deepEqual(calls, [origin + "/edition", origin + "/about"]);
+});
+
+test("native capability feeds the same single- and multi-step replay under mocked HTTPS", async () => {
+  const calls = [];
+  const address = "93.184.215.14";
+  const request = createNativeRecipeRequest(
+    binding,
+    async () => [{ address, family: 4 }],
+    (http, receive) => {
+      assert.equal(http.hostname, address);
+      assert.equal(http.servername, "festival.example");
+      calls.push(http.path);
+      const body =
+        http.path === "/edition" ? home : '{"year":2027,"organizer":"Fixture Organizer"}';
+      const message = Object.assign(Readable.from([Buffer.from(body)]), {
+        statusCode: 200,
+        headers: {},
+      });
+      queueMicrotask(() => receive(message));
+      return new EventEmitter();
+    },
+  );
+  const acquire = createRecipeAcquirer(request);
+  const single = await acquire(binding, recipe);
+  const multi = await acquire(binding, linkedRecipe);
+  assert.deepEqual(calls, ["/edition", "/edition", "/about"]);
+  assert.deepEqual(single.failures, []);
+  assert.deepEqual(multi.failures, []);
+  assert.deepEqual(single.replay.observations.lineup.value, ["A & B"]);
+  assert.equal(multi.replay.observations.organizerName.value, "Fixture Organizer");
 });

@@ -255,3 +255,12 @@ including body reads, and honors a rate-limit pause across binding revisions.
 The test transport exercises this contract, including deferral and resumption.
 This preflight does not persist responses, provide DNS/connection policy, or
 change the native scheduler, source freshness, or publication.
+
+The native acquisition capability takes an authorized binding revision, performs
+one direct HTTPS GET to an exact listed path, and reuses the legacy transport's
+public request identity without inheriting source headers, redirect behavior or
+retries. It rejects non-public or mixed DNS answers and dials one checked literal
+with TLS and the HTTP Host tied to the registered DNS name. It takes only a
+complete unencoded HTTP 200 as parser input and passes Retry-After through to
+acquisition. This capability is not yet attached to the worker or a durable
+origin limiter; it does not change live source selection or publication.
