@@ -1,3 +1,4 @@
+import { NUMMIROCK_SLUG, nummirock } from "./nummirock.ts";
 import { RELOAD_SLUG, reload } from "./reload.ts";
 import { tolminator } from "./tolminator.ts";
 import { area53 } from "./area53.ts";
@@ -786,6 +787,7 @@ const adapters: Record<
   "summer-punch": summerPunch,
   area53: area53,
   [RELOAD_SLUG]: reload,
+  [NUMMIROCK_SLUG]: nummirock,
   "rock-the-lakes": rockTheLakes,
   "rock-im-park": ringAndPark,
   southside: fkpLineup,

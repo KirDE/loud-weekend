@@ -1,3 +1,4 @@
+import { NUMMIROCK_REVIEW, NUMMIROCK_SLUG } from "./adapters/nummirock.ts";
 import { RELOAD_REVIEW, RELOAD_SLUG } from "./adapters/reload.ts";
 import { editionDateProblem } from "../domain/edition-dates.ts";
 import {
@@ -188,6 +189,8 @@ export function evaluateCandidate(
     ),
   );
   if (candidate.festivalSlug === RELOAD_SLUG && changes.length) reviewReasons.add(RELOAD_REVIEW);
+  if (candidate.festivalSlug === NUMMIROCK_SLUG && changes.length)
+    reviewReasons.add(NUMMIROCK_REVIEW);
   const billingAdditions = changes.filter(
     ({ kind }) => kind === "artist_added" || kind === "headliner_added",
   );

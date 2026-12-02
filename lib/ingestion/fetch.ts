@@ -1,3 +1,4 @@
+import { NUMMIROCK_SLUG, isNummirockSource } from "./adapters/nummirock.ts";
 import { RELOAD_SLUG, isReloadSource } from "./adapters/reload.ts";
 import { hellfestHomepageHeaders } from "./adapters/hellfest-lineup.ts";
 import {
@@ -175,6 +176,10 @@ async function fetchSourceWithoutTicketSupplement(
   };
 
   validateBarcelonaFetch(source);
+  if (source.festivalSlug === NUMMIROCK_SLUG) {
+    if (!isNummirockSource(source)) throw new Error("Unverified Nummirock announcement source");
+    return fetchWithRetry(source.url, "error");
+  }
   if (source.festivalSlug === RELOAD_SLUG) {
     if (!isReloadSource(source)) throw new Error("Unverified Reload announcement source");
     return fetchWithRetry(source.url, "error");

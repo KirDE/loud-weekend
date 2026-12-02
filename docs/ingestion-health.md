@@ -23,3 +23,10 @@ Diagnostic and summary artifacts contain no credentials and are retained for 30 
 When the official announcement verifies but the ticket seller fails, the lineup evidence remains available for review.
 This does not refresh ticket availability or advance the successful-check timestamp. Retain the seller failure and use
 the existing failure backoff and escalation. An unverified optional announcement does not block a verified ticket update.
+
+## Nummirock announcement
+
+The 2027 organizer homepage must agree on dates in its title and scheduled event metadata.
+The current-edition artist cards supply unranked, additive credits; the structured performer list can lag that grid.
+This source does not establish ticket stock. Initial publication and subsequent changes require protected review.
+Reviewed lineup publication neither reclassifies known artists based on CSS nor starts an initial playlist job.
