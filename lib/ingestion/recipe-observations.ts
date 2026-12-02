@@ -1,0 +1,154 @@
+import { z } from "zod";
+
+export const RECIPE_OBSERVATION_VERSION = 1 as const;
+
+const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
+const text = z.string().trim().min(1).max(500);
+const year = z.number().int().min(1900).max(9999);
+const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
+
+const observationEvidence = z.strictObject({
+  stepId: id,
+  // Both locators are within this capture and its declared section.
+  section: text,
+  valueLocation: text,
+  editionLocation: text,
+  observedYears: z.array(year).max(12),
+  rawValue: text.optional(),
+});
+
+const artistIdentity = z.discriminatedUnion("status", [
+  z.strictObject({ status: z.literal("resolved"), artistId: id }),
+  z.strictObject({ status: z.literal("unresolved") }),
+  z.strictObject({ status: z.literal("ambiguous"), candidateIds: z.array(id).min(2).max(20) }),
+]);
+
+function validTimeZone(value: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: value });
+    return !/^[+-]/.test(value);
+  } catch {
+    return false;
+  }
+}
+
+const dateInterval = z
+  .strictObject({
+    startDate: z.iso.date(),
+    endDate: z.iso.date(),
+    timeZone: z.string().min(1).max(80).refine(validTimeZone),
+  })
+  .refine(({ startDate, endDate }) => startDate <= endDate, "End date precedes start date");
+
+const observation = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("artist"),
+    assertion: z.enum(["announced", "withdrawn"]),
+    value: z.strictObject({
+      billingText: text,
+      identity: artistIdentity,
+      billingClaim: z.enum(["headliner", "support", "unspecified"]),
+    }),
+    evidence: observationEvidence,
+  }),
+  z.strictObject({
+    kind: z.literal("rosterSnapshot"),
+    value: z.strictObject({ memberBillingTexts: z.array(text).min(1).max(2000) }),
+    evidence: observationEvidence,
+  }),
+  z.strictObject({
+    kind: z.literal("dates"),
+    value: dateInterval,
+    evidence: observationEvidence,
+  }),
+  z.strictObject({
+    kind: z.literal("venue"),
+    value: z.strictObject({
+      name: text,
+      address: text.optional(),
+      coordinates: z
+        .strictObject({
+          latitude: z.number().min(-90).max(90),
+          longitude: z.number().min(-180).max(180),
+        })
+        .optional(),
+    }),
+    evidence: observationEvidence,
+  }),
+  z.strictObject({
+    kind: z.literal("offer"),
+    value: z.strictObject({
+      namespace: id,
+      productId: id,
+      scope: z.enum(["ordinaryAdmission", "ancillary"]),
+      price: z
+        .strictObject({
+          amountMinor: z.number().int().nonnegative(),
+          currency: z.string().regex(/^[A-Z]{3}$/),
+        })
+        .optional(),
+      onSaleAt: z.iso.datetime({ offset: true }).optional(),
+    }),
+    evidence: observationEvidence,
+  }),
+  z.strictObject({
+    kind: z.literal("organizer"),
+    value: z.strictObject({ name: text }),
+    evidence: observationEvidence,
+  }),
+  z.strictObject({
+    kind: z.literal("editionCancellation"),
+    value: z.strictObject({}),
+    evidence: observationEvidence,
+  }),
+]);
+
+const stepContext = { stepId: id, required: z.boolean() };
+const step = z.discriminatedUnion("outcome", [
+  z.strictObject({
+    ...stepContext,
+    outcome: z.literal("collected"),
+    capture: z.strictObject({
+      captureId: id,
+      documentSha256: sha256,
+      observedAt: z.iso.datetime(),
+    }),
+  }),
+  z.strictObject({
+    ...stepContext,
+    outcome: z.enum(["failed", "incomplete", "notAttempted"]),
+  }),
+]);
+
+export const recipeObservationBatchSchema = z
+  .strictObject({
+    version: z.literal(RECIPE_OBSERVATION_VERSION),
+    context: z.strictObject({
+      sourceId: id,
+      editionId: id,
+      expectedYear: year,
+      bindingRevisionId: id,
+      recipeRevisionId: id,
+      engineVersion: id,
+    }),
+    steps: z.array(step).min(1).max(64),
+    observations: z.array(observation).max(2000),
+  })
+  .superRefine(({ steps, observations }, ctx) => {
+    const outcomes = new Map(steps.map((step) => [step.stepId, step.outcome]));
+    if (outcomes.size !== steps.length) {
+      ctx.addIssue({ code: "custom", path: ["steps"], message: "Duplicate step ID" });
+    }
+    for (const [index, item] of observations.entries()) {
+      if (outcomes.get(item.evidence.stepId) !== "collected") {
+        ctx.addIssue({
+          code: "custom",
+          path: ["observations", index, "evidence", "stepId"],
+          message: "Observation must reference a collected capture",
+        });
+      }
+    }
+  });
+
+export type RecipeObservationBatch = z.infer<typeof recipeObservationBatchSchema>;
+export type RecipeObservation = RecipeObservationBatch["observations"][number];

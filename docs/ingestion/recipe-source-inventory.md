@@ -1,6 +1,6 @@
 # Recipe migration inventory and observation semantics
 
-This is a repository-side inventory of execution paths and a proposed observation
+This is a repository-side inventory of execution paths and a versioned observation
 contract for [#885](https://github.com/KirDE/loud-weekend/issues/885). It is not a
 production source roster, approval to migrate, or evidence that a source is live.
 Use it to select fixtures before expanding the recipe operation set.
@@ -39,7 +39,7 @@ unavailable or restricted source stays blocked and is not re-probed to fill a ro
 A count-only health response, dated coverage report or Git parser list is not a
 complete live ledger.
 
-## Proposed v1 semantics for the shared observation boundary
+## V1 semantics for the shared observation boundary
 
 - **Context:** carry stable source and edition identities, immutable binding and
   recipe references, and engine/contract versions. Preserve the expected edition
@@ -67,6 +67,23 @@ complete live ledger.
   [review and lineage rules](../ingestion-agent-review.md) and
   [candidate policy](../../lib/ingestion/policy.ts) before proposing a canonical
   change. Source access and publication authority are separate.
+
+The [strict v1 schema](../../lib/ingestion/recipe-observations.ts) and
+[read-only reconciliation](../../lib/ingestion/recipe-reconciliation.ts) are
+exercised by [normalized fixture cases](../../tests/recipe-observations.test.mjs).
+The protected caller must supply pinned context and step outcomes from the engine,
+not recipe assertions. Step IDs reference durable capture metadata; access to
+the stored route and content stays with the capture boundary. Validation checks
+shape and capture references, not whether claimed locators really prove a value;
+the interpreter must read edition proof and the corresponding value in the same
+relevant section. A successful fetch does not itself produce a valid observation.
+
+The preview groups agreeing claims without discarding evidence. It does not merge
+partial value groups or choose between competing claims, and it emits no clears
+from omission. Even when all required steps were collected, a roster assertion
+is review-only and is not a catalogue completeness conclusion. The current legacy
+runner does not consume this contract yet; recipe integration and field-specific
+publication decisions remain in the protected phase-1 path.
 
 ## Fixture matrix for implementation and migration
 

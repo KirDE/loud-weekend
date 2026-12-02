@@ -1,0 +1,241 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  previewAnnouncementRoster,
+  reconcileRecipeObservations,
+} from "../lib/ingestion/recipe-reconciliation.ts";
+
+const context = {
+  sourceId: "source-1",
+  editionId: "edition-1",
+  expectedYear: 2027,
+  bindingRevisionId: "binding-3",
+  recipeRevisionId: "recipe-5",
+  engineVersion: "engine-1",
+};
+
+function collected(stepId, required = true) {
+  return {
+    stepId,
+    outcome: "collected",
+    required,
+    capture: {
+      captureId: `capture-${stepId}`,
+      observedAt: "2026-12-02T12:00:00Z",
+      documentSha256: "1".repeat(64),
+    },
+  };
+}
+
+function evidence(stepId, observedYears = [2027]) {
+  return {
+    stepId,
+    section: "current",
+    valueLocation: "value",
+    editionLocation: "year",
+    observedYears,
+  };
+}
+
+function assertClaims(observations, steps = [collected("html")]) {
+  return reconcileRecipeObservations({ version: 1, context, steps, observations });
+}
+
+function artist(
+  n,
+  { assertion = "announced", stepId = "html", billingClaim = "unspecified" } = {},
+) {
+  return {
+    kind: "artist",
+    assertion,
+    value: {
+      billingText: `Fixture Act ${n} feat. Guest`,
+      identity: { status: "resolved", artistId: `artist-${n}` },
+      billingClaim,
+    },
+    evidence: evidence(stepId),
+  };
+}
+
+function roster() {
+  return {
+    kind: "rosterSnapshot",
+    value: { memberBillingTexts: ["Fixture Act 1 feat. Guest"] },
+    evidence: evidence("html"),
+  };
+}
+
+const cancellation = { kind: "editionCancellation", value: {}, evidence: evidence("html") };
+
+test("eight announcements describe additions, not replacements, clears or completion", () => {
+  const prior = Array.from({ length: 10 }, (_, n) => artist(n + 1));
+  const announcement = Array.from({ length: 8 }, (_, n) => artist(n + 10));
+  const result = assertClaims(announcement);
+  const priorIds = prior.map(({ value }) => value.identity.artistId);
+  for (const [claim] of result.supported) {
+    assert.equal(claim.assertion, "announced");
+    assert.equal(claim.value.billingClaim, "unspecified");
+    assert.match(claim.value.billingText, / feat\. Guest$/);
+  }
+  const roster = Array.from({ length: 17 }, (_, n) => `artist-${n + 1}`);
+  assert.deepEqual(previewAnnouncementRoster(priorIds, result), roster);
+  assert.deepEqual(previewAnnouncementRoster(roster, result), roster);
+  assert.deepEqual(result.review, []);
+  assert.equal(result.requiredCollectionComplete, true);
+});
+
+test("incomplete required collection cannot certify a roster despite a collected claim", () => {
+  const steps = [collected("html"), { stepId: "page2", outcome: "incomplete", required: true }];
+  const result = assertClaims([roster(), artist(1)], steps);
+  assert.equal(result.requiredCollectionComplete, false);
+  assert.deepEqual(
+    result.review.map(({ reason }) => reason),
+    ["requiredCollectionIncomplete"],
+  );
+  assert.deepEqual(result.supported, [[artist(1)]]);
+});
+
+test("optional collection failure does not invalidate an independent organizer observation", () => {
+  const organizer = {
+    kind: "organizer",
+    value: { name: "Fixture Organizer" },
+    evidence: evidence("html"),
+  };
+  const failed = { stepId: "stock", outcome: "failed", required: false };
+  const result = assertClaims([organizer], [collected("html"), failed]);
+  assert.equal(result.requiredCollectionComplete, true);
+  assert.deepEqual(result.supported, [[organizer]]);
+  assert.deepEqual(result.batch.steps[1], failed);
+});
+
+test("absent, archived and mixed edition proof cannot borrow expected or neighboring evidence", () => {
+  const items = [[], [2026], [2026, 2027], [2027]].map((years, n) => ({
+    ...artist(n),
+    evidence: evidence("html", years),
+  }));
+  const result = assertClaims(items);
+  assert.deepEqual(result.supported, [[items[3]]]);
+  assert.deepEqual(
+    result.review,
+    items.slice(0, 3).map((item) => ({
+      reason: "editionUnproven",
+      observations: [item],
+    })),
+  );
+});
+
+test("equivalent HTML and JSON-LD retain both evidence records for a canonical artist", () => {
+  const observations = [artist(1), artist(1, { stepId: "json-ld" })];
+  const steps = [collected("html"), collected("json-ld")];
+  const forward = assertClaims(observations, steps);
+  const reverse = assertClaims(observations.toReversed(), steps);
+  assert.deepEqual(forward.supported, [observations]);
+  assert.deepEqual(reverse.supported, [observations.toReversed()]);
+  assert.deepEqual(forward.review, []);
+});
+
+test("alternative venues and prices stay separate, regardless of extraction order", () => {
+  const venue = {
+    kind: "venue",
+    value: { name: "Fixture Hall", address: "Old" },
+    evidence: evidence("html"),
+  };
+  const alternative = {
+    ...venue,
+    value: { name: "Fixture Hall", coordinates: { latitude: 0, longitude: 0 } },
+    evidence: evidence("json-ld"),
+  };
+  const offer = {
+    kind: "offer",
+    value: {
+      namespace: "fixture",
+      productId: "pass",
+      scope: "ordinaryAdmission",
+      price: { amountMinor: 1200, currency: "EUR" },
+    },
+    evidence: evidence("html"),
+  };
+  const alternativeOffer = {
+    ...offer,
+    value: { ...offer.value, price: { amountMinor: 1300, currency: "GBP" } },
+    evidence: evidence("json-ld"),
+  };
+  for (const observations of [
+    [venue, alternative, offer, alternativeOffer],
+    [alternative, venue, alternativeOffer, offer],
+  ]) {
+    const result = assertClaims(observations, [collected("html"), collected("json-ld")]);
+    assert.deepEqual(result.supported, []);
+    assert.deepEqual(result.review, [
+      { reason: "competingValues", observations: observations.slice(0, 2) },
+      { reason: "competingValues", observations: observations.slice(2) },
+    ]);
+  }
+});
+
+test("homonyms, snapshot claims, withdrawals and cancellations remain review-only", () => {
+  const ambiguous = artist(2);
+  ambiguous.value.identity = { status: "ambiguous", candidateIds: ["same-name-1", "same-name-2"] };
+  const result = assertClaims([
+    ambiguous,
+    roster(),
+    artist(1, { assertion: "withdrawn" }),
+    cancellation,
+  ]);
+  assert.deepEqual(result.supported, []);
+  assert.deepEqual(
+    result.review.map(({ reason }) => reason),
+    ["artistUnresolved", "rosterReview", "withdrawalReview", "cancellationReview"],
+  );
+});
+
+test("withdrawal versus announcement and competing billing claims do not pick a winner", () => {
+  const observations = [
+    artist(1),
+    artist(1, { assertion: "withdrawn" }),
+    artist(2, { billingClaim: "headliner" }),
+    artist(2, { billingClaim: "support" }),
+  ];
+  const result = assertClaims(observations);
+  assert.deepEqual(result.supported, []);
+  assert.deepEqual(
+    result.review.map(({ reason }) => reason),
+    ["competingValues", "competingValues"],
+  );
+});
+
+test("strict input rejects detached evidence, duplicate steps, split groups and trust overrides", () => {
+  assert.throws(() => assertClaims([artist(1, { stepId: "absent" })]), /collected capture/);
+  assert.throws(
+    () => assertClaims([], [collected("html"), collected("html")]),
+    /Duplicate step ID/,
+  );
+  assert.throws(() => assertClaims([{ ...artist(1), publishable: true }]), /Unrecognized key/);
+  assert.throws(
+    () =>
+      assertClaims([
+        {
+          kind: "dates",
+          value: { startDate: "2027-06-03", endDate: "2027-06-01", timeZone: "Europe/Berlin" },
+          evidence: evidence("html"),
+        },
+      ]),
+    /End date precedes start date/,
+  );
+  assert.throws(
+    () =>
+      assertClaims([
+        {
+          kind: "offer",
+          value: {
+            namespace: "fixture",
+            productId: "pass",
+            scope: "ordinaryAdmission",
+            price: { amountMinor: 0 },
+          },
+          evidence: evidence("html"),
+        },
+      ]),
+    /currency/,
+  );
+});
