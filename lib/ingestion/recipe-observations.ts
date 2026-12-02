@@ -14,7 +14,11 @@ const observationEvidence = z.strictObject({
   valueLocation: text,
   editionLocation: text,
   observedYears: z.array(year).max(12),
-  rawValue: text.optional(),
+  rawValue: z
+    .string()
+    .max(500)
+    .refine((value) => value.trim().length > 0, "Raw evidence must not be blank")
+    .optional(),
 });
 
 const artistIdentity = z.discriminatedUnion("status", [

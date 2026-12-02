@@ -67,8 +67,10 @@ boundaries until the corresponding evidence and effect have verified parity.
   supplied its observed edition claim; mixed, absent or contradictory proof
   cannot establish a publishable observation.
 - **Evidence:** retain capture identity, validated source route, observation time
-  and step/field location. Preserve raw values where needed for reviewed evidence,
-  separate from normalized values. An artist observation carries the unsplit
+  and step/field location. When needed for review, preserve bounded excerpts of
+  approved public field values exactly, including whitespace, separately from
+  normalized facts. Omit blank excerpts; do not copy document bodies or private
+  source text into observations. An artist observation carries the unsplit
   billing and canonical identity or explicit unresolved/ambiguous status; it
   cannot create or merge an identity by extraction order. For the same whole
   billing (ignoring case, spacing and Unicode composition), conflicting resolved

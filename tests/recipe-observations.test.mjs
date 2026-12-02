@@ -70,6 +70,26 @@ function roster() {
 
 const cancellation = { kind: "editionCancellation", value: {}, evidence: evidence("html") };
 
+test("exact raw evidence survives validation independently of the normalized fact", () => {
+  const rawValue = " \tFixture   Organizer\n";
+  const observation = {
+    kind: "organizer",
+    value: { name: "Fixture Organizer" },
+    evidence: { ...evidence("html"), rawValue },
+  };
+  const result = assertClaims([observation]);
+  assert.deepEqual(result.supported, [[observation]]);
+  assert.equal(result.batch.observations[0].evidence.rawValue, rawValue);
+});
+
+test("blank and oversized raw evidence are rejected before normalization", () => {
+  for (const rawValue of ["", " \n", " ".repeat(500) + "example"]) {
+    const observation = artist(1);
+    observation.evidence.rawValue = rawValue;
+    assert.throws(() => assertClaims([observation]), /rawValue/);
+  }
+});
+
 test("eight announcements describe additions, not replacements, clears or completion", () => {
   const prior = Array.from({ length: 10 }, (_, n) => artist(n + 1));
   const announcement = Array.from({ length: 8 }, (_, n) => artist(n + 10));
