@@ -59,9 +59,9 @@ use protected candidate review/publication and public readback before calling th
 Registration alone is not evidence of published camping facts or a complete editorial overview.
 The native CLI tests use a disposable database; never exercise registration on production as a test.
 
-## Universal importer draft replay
+## Universal importer configuration and replay
 
-Recipe v1 is a dormant, versioned data format for authorized source operators.
+Recipe v1 is a versioned data format for authorized source operators.
 The shared engine owns its bounded operations, input checks and output semantics.
 A source binding owns the exact registered HTTPS origin, edition and permitted
 routes; a recipe revision owns the document order, selectors and JSON paths.
@@ -80,7 +80,16 @@ catalogue evidence. Identical captures may be replayed against two revisions to
 compare normalized fields; replaying the old revision still yields its old
 output. Captures are not stored by the draft repository.
 
-This stage has no live transport, activation, attempt integration, or publication
-path. Existing adapters and protected publication are unchanged. The reference
-fixtures cover a lineup page and a multi-step organizer source. Migration and
-legacy cleanup are not enabled by these drafts.
+The internal activation operation requires an administrator, the expected
+selection generation, and successful offline replay against the exact target
+pair. The audit records the old/new generation and revision plus the documents
+supporting the replay. To roll back, select the earlier revision with evidence
+for that revision, or clear the selection to leave it inactive. The generation
+advances even after deactivation, so delayed operators cannot overwrite a
+newer selection. A selection snapshot binds one immutable pair for a future
+attempt even if the pointer changes later.
+
+This stage does not wire recipe selection into the scheduler, run live transport
+or persist attempt provenance. Existing adapters and protected publication are
+unchanged. The reference fixtures cover a lineup page and a multi-step organizer
+source. Migration and legacy cleanup are not enabled by these drafts.

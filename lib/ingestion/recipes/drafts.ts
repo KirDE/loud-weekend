@@ -2,7 +2,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { replayRecipe } from "./replay.ts";
 import { validateRecipePair } from "./schema.ts";
 
-type Captures = Parameters<typeof replayRecipe>[2];
+export type Captures = Parameters<typeof replayRecipe>[2];
 
 function assertSource(
   source: {
@@ -27,6 +27,14 @@ function assertSource(
 }
 
 // Internal DB capability only. Not a route or an ingestion-agent grant.
+export async function requireRecipeAdministrator(
+  db: Pick<Prisma.TransactionClient, "user">,
+  actorId: string,
+) {
+  const actor = await db.user.findUnique({ where: { id: actorId }, select: { role: true } });
+  if (actor?.role !== "ADMIN") throw new Error("Recipe configuration requires an administrator");
+}
+
 export async function registerRecipeDraft(
   db: PrismaClient,
   scope: { sourceId: string; editionId: string; actorId: string },
@@ -37,12 +45,7 @@ export async function registerRecipeDraft(
   if (binding.revision !== recipe.revision) throw new Error("Draft revisions must match");
   return db.$transaction(
     async (tx) => {
-      const actor = await tx.user.findUnique({
-        where: { id: scope.actorId },
-        select: { role: true },
-      });
-      if (actor?.role !== "ADMIN")
-        throw new Error("Recipe draft registration requires an administrator");
+      await requireRecipeAdministrator(tx, scope.actorId);
       const source = await tx.festivalSource.findUnique({
         where: { id: scope.sourceId },
         include: { edition: { select: { year: true, festivalId: true } } },
@@ -73,10 +76,9 @@ export async function registerRecipeDraft(
   );
 }
 
-export async function replayRecipeDraft(
+export async function loadRecipeDraft(
   db: Pick<PrismaClient, "importerRecipeDraft">,
   key: { sourceId: string; revision: number },
-  captures: Captures,
 ) {
   const draft = await db.importerRecipeDraft.findUniqueOrThrow({
     where: { sourceId_revision: key },
@@ -87,6 +89,15 @@ export async function replayRecipeDraft(
     throw new Error("Stored recipe revision does not match its key");
   }
   assertSource(draft.source, binding, draft.editionId);
+  return { binding, recipe, editionId: draft.editionId };
+}
+
+export async function replayRecipeDraft(
+  db: Pick<PrismaClient, "importerRecipeDraft">,
+  key: { sourceId: string; revision: number },
+  captures: Captures,
+) {
+  const { binding, recipe } = await loadRecipeDraft(db, key);
   return replayRecipe(binding, recipe, captures);
 }
 

@@ -658,6 +658,7 @@ model FestivalSource {
   festival           Festival? @relation(fields: [festivalId], references: [id], onDelete: SetNull)
 
   recipeDrafts ImporterRecipeDraft[]
+  recipeActivation ImporterRecipeActivation?
 
   @@unique([festivalSlug, url])
   @@index([enabled, refreshPolicy])
@@ -666,7 +667,7 @@ model FestivalSource {
   @@index([editionId])
 }
 
-// Dormant revision pairs; no scheduled source reads from this table.
+// Immutable revision pairs; no scheduled source reads from this table yet.
 model ImporterRecipeDraft {
   sourceId   String
   revision   Int
@@ -676,7 +677,20 @@ model ImporterRecipeDraft {
   createdAt  DateTime @default(now())
   source     FestivalSource @relation(fields: [sourceId], references: [id], onDelete: Restrict)
 
+  activation ImporterRecipeActivation?
+
   @@id([sourceId, revision])
+}
+
+// A null revision retains the compare-and-set generation after deactivation.
+model ImporterRecipeActivation {
+  sourceId   String @id
+  revision   Int?
+  generation Int
+  source     FestivalSource @relation(fields: [sourceId], references: [id], onDelete: Restrict)
+  draft ImporterRecipeDraft? @relation(fields: [sourceId, revision], references: [sourceId,revision], onDelete:Restrict)
+
+  @@unique([sourceId, revision])
 }
 
 

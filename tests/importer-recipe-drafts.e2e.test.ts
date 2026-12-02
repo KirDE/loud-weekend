@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { changeRecipeActivation, pinActiveRecipe } from "../lib/ingestion/recipes/activation.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import {
   diffRecipeDrafts,
@@ -9,10 +10,11 @@ import {
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
+// The immutable fixture is the last suite before CI discards its disposable database.
 const db = createPrismaClient();
 test.after(() => db.$disconnect());
 
-test("administrator can append edition-scoped drafts; replay and diff leave operational state unchanged", async () => {
+test("recipe activation and rollback are audited without catalogue writes", async () => {
   const origin = "https://recipe.example.test";
   const festival = await db.festival.create({
     data: {
@@ -95,7 +97,7 @@ test("administrator can append edition-scoped drafts; replay and diff leave oper
     source: await db.festivalSource.findUnique({ where: { id: source.id } }),
     audit: await db.adminAuditEntry.findMany({
       where: { resourceKey: source.id },
-      orderBy: { createdAt: "asc" },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     }),
     attempts: await db.ingestionAttempt.count({ where: { festivalSlug: festival.slug } }),
     candidates: await db.ingestionCandidate.count({ where: { festivalSlug: festival.slug } }),
@@ -118,4 +120,56 @@ test("administrator can append edition-scoped drafts; replay and diff leave oper
   const older = await replayRecipeDraft(db, { sourceId: source.id, revision: 1 }, captures);
   assert.deepEqual(older.observations.lineup?.value, ["One"]);
   assert.deepEqual(await state(), before);
+
+  const change = (expectedGeneration: number, revision: number) => ({
+    sourceId: source.id,
+    actorId: admin.id,
+    expectedGeneration,
+    target: { revision, captures },
+  });
+  assert.equal(await pinActiveRecipe(db, source.id), null);
+  await assert.rejects(
+    changeRecipeActivation(db, { ...change(0, 1), actorId: user.id }),
+    /requires an administrator/,
+  );
+  await assert.rejects(changeRecipeActivation(db, change(0, 3)));
+  await assert.rejects(
+    changeRecipeActivation(db, { ...change(0, 1), target: { revision: 1, captures: [] } }),
+    /Unexpected captured document count/,
+  );
+  assert.equal(await pinActiveRecipe(db, source.id), null);
+  assert.deepEqual(await state(), before);
+
+  await changeRecipeActivation(db, change(0, 1));
+  const pinned = await pinActiveRecipe(db, source.id);
+  assert(pinned);
+  assert.equal(pinned.recipe.revision, 1);
+  assert.equal(pinned.binding.revision, 1);
+  const updates = await Promise.allSettled([
+    changeRecipeActivation(db, change(1, 2)),
+    changeRecipeActivation(db, change(1, 2)),
+  ]);
+  assert.equal(updates.filter((result) => result.status === "fulfilled").length, 1);
+  assert.equal((await pinActiveRecipe(db, source.id))?.recipe.revision, 2);
+  assert.equal(pinned.recipe.revision, 1);
+
+  await changeRecipeActivation(db, change(2, 1));
+  assert.equal((await pinActiveRecipe(db, source.id))?.recipe.revision, 1);
+  await assert.rejects(changeRecipeActivation(db, change(1, 2)), /activation has changed/);
+  await changeRecipeActivation(db, { ...change(3, 1), target: null });
+  assert.equal(await pinActiveRecipe(db, source.id), null);
+  await assert.rejects(changeRecipeActivation(db, change(0, 2)), /activation has changed/);
+
+  const after = await state();
+  const events = after.audit.slice(2);
+  assert.equal(events.length, 4);
+  assert.deepEqual(
+    events.map((event) => (event.beforeValue as { generation: number }).generation),
+    [0, 1, 2, 3],
+  );
+  assert.deepEqual(
+    events.map((event) => (event.afterValue as { revision: number | null }).revision),
+    [1, 2, 1, null],
+  );
+  assert.deepEqual({ ...after, audit: before.audit }, before);
 });
