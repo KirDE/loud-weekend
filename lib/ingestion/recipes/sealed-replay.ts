@@ -19,7 +19,7 @@ const manifestV1 = z.strictObject({
 
 type Pair = ReturnType<typeof validateRecipePair>;
 type Manifest = z.infer<typeof manifestV1>;
-type Result =
+export type SealedRecipeReplayResult =
   | { status: "replayed"; preview: ReturnType<typeof diagnoseRecipeReplay> }
   | { status: "unavailable"; reason: "missingManifest" | "missingDocument" | "expired" }
   | { status: "invalid" };
@@ -81,6 +81,14 @@ export function sealRecipeCaptures(
   return { manifest, sha256: sha256Text(JSON.stringify(manifest)) };
 }
 
+/** Read only after obtaining the expected digest from the trusted run record. */
+export function readSealedRecipeManifest(storedManifest: unknown, expectedSha256: string) {
+  const manifest = manifestV1.safeParse(storedManifest);
+  return manifest.success && sha256Text(JSON.stringify(manifest.data)) === expectedSha256
+    ? manifest.data
+    : null;
+}
+
 /** The expected digest must come from the trusted run record, never from the restored payload. */
 export function replaySealedRecipe(
   binding: unknown,
@@ -89,24 +97,22 @@ export function replaySealedRecipe(
   storedManifest: unknown,
   storedCaptures: readonly unknown[],
   now: string,
-): Result {
+): SealedRecipeReplayResult {
   if (!digest.safeParse(expectedSha256).success || !captureTimestamp.safeParse(now).success) {
     return { status: "invalid" };
   }
   if (storedManifest === null) return { status: "unavailable", reason: "missingManifest" };
-  const manifest = manifestV1.safeParse(storedManifest);
-  if (!manifest.success || sha256Text(JSON.stringify(manifest.data)) !== expectedSha256) {
-    return { status: "invalid" };
-  }
+  const manifest = readSealedRecipeManifest(storedManifest, expectedSha256);
+  if (!manifest) return { status: "invalid" };
   let pair: Pair;
   try {
     pair = validateRecipePair(binding, recipe);
   } catch {
     return { status: "invalid" };
   }
-  if (manifest.data.pairSha256 !== sha256Text(JSON.stringify(pair))) return { status: "invalid" };
+  if (manifest.pairSha256 !== sha256Text(JSON.stringify(pair))) return { status: "invalid" };
 
-  const { documents, expiresAt } = manifest.data;
+  const { documents, expiresAt } = manifest;
   if (now >= expiresAt) return { status: "unavailable", reason: "expired" };
   const routes = allowedRoutes(pair);
   const expected = new Map(documents.map((doc) => [doc.url, doc]));

@@ -678,6 +678,7 @@ model ImporterRecipeDraft {
   source     FestivalSource @relation(fields: [sourceId], references: [id], onDelete: Restrict)
 
   activation ImporterRecipeActivation?
+  captureRuns ImporterRecipeCaptureRun[]
 
   @@id([sourceId, revision])
 }
@@ -693,6 +694,31 @@ model ImporterRecipeActivation {
   @@unique([sourceId, revision])
 }
 
+
+// The manifest remains after expirable payload rows are removed.
+model ImporterRecipeCaptureRun {
+  id             String @id @default(uuid())
+  sourceId       String
+  revision       Int
+  recordedBy     String
+  recordedAt     DateTime
+  expiresAt      DateTime
+  manifest       Json
+  manifestSha256 String
+  draft ImporterRecipeDraft @relation(fields: [sourceId,revision], references: [sourceId,revision], onDelete:Restrict)
+  bodies         ImporterRecipeCaptureBody[]
+
+  @@index([expiresAt])
+}
+
+model ImporterRecipeCaptureBody {
+  runId    String
+  position Int
+  body     Bytes
+  run      ImporterRecipeCaptureRun @relation(fields: [runId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([runId, position])
+}
 
 model AdminDraft {
   id            String            @id @default(cuid())

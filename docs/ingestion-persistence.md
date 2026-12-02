@@ -121,10 +121,26 @@ a missing expected document and expiry have distinct unavailable outcomes.
 Expiry is inclusive and checked against the caller's trusted clock. A valid
 restore can reproduce a parser failure; it cannot fetch a replacement input.
 
-This is an offline verification boundary only. It does not store raw documents,
-grant access, choose a retention window, capture network metadata, pin
-reconciliation context or authorize activation. The excerpt-only production
-storage policy above is unchanged.
+The internal capture store can append an immutable run record for a registered
+recipe draft and store its exact UTF-8 parser inputs in separate PostgreSQL
+payload rows. The trusted run record retains the pinned draft reference,
+manifest, digest, administrator identity and expiry even after payload deletion.
+New captures require the currently authorized source/edition; historical replay
+uses the pinned draft, not the current source URL. Store, replay and targeted
+purge require the existing administrator capability. There is no public route
+or worker integration. Use only inputs from an approved public acquisition;
+integrity verification does not screen content for private data or credentials.
+
+The storage boundary allows at most four 512 KiB inputs per run and requires a
+future expiry at most seven days after **each** acquisition. At expiry, replay
+returns unavailable without reading the payload; targeted purge can remove the
+bytes without removing audit lineage. Restoring a pre-expiry database snapshot
+does not extend the original expiry. Application expiry does not remove bytes
+from backups or database history. Before enabling production capture, define
+an aggregate quota, purge cadence, access and backup-retention controls, and
+verify an isolated restore under those controls. The excerpt-only production
+storage policy above is unchanged. Transport metadata, pinned reconciliation
+context and full shadow isolation are not yet integrated.
 
 The internal activation operation requires an administrator, the expected
 selection generation, a concise non-sensitive audit reason, and successful offline replay against the exact target

@@ -7,6 +7,12 @@ import {
   pinActiveRecipe,
 } from "../lib/ingestion/recipes/activation.ts";
 import { claimDueSources, completeRecipeSourceLease } from "../lib/ingestion/lease.ts";
+import {
+  purgeExpiredRecipeCaptureBodies,
+  replayStoredRecipeCaptures,
+  storeRecipeCaptures,
+} from "../lib/ingestion/recipes/capture-store.ts";
+import { replaySealedRecipe, sealRecipeCaptures } from "../lib/ingestion/recipes/sealed-replay.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import {
   diffRecipeDrafts,
@@ -543,4 +549,111 @@ test("activation still needs full replay evidence for a recipe with optional dia
     target: { revision: 1, captures },
   });
   assert.equal(selected.generation, 1);
+});
+
+test("protected capture replay restores exact inputs, including discovery, with a read-only DB", async () => {
+  const { origin, source, scope, user, makeBinding, makeRecipe } =
+    await createFixture("capture-restore");
+  const binding = makeBinding(1);
+  const recipe = makeRecipe(1, ".old");
+  await registerRecipeDraft(db, scope, binding, recipe);
+  const inputs = lineupCaptures(origin, source.url);
+  inputs[1].body = '\uFEFF<h1 id="year">2027</h1><p class="old">Fixture &amp; 🎵</p><!-- \0 -->';
+  const now = "2026-12-01T10:02:00.000Z";
+  const expiresAt = "2026-12-02T10:00:00.000Z";
+  const key = { sourceId: source.id, revision: 1, actorId: scope.actorId };
+
+  await assert.rejects(
+    storeRecipeCaptures(db, { ...key, actorId: user.id }, inputs, { now, expiresAt }),
+    /requires an administrator/,
+  );
+  for (const clock of [
+    { now: inputs[0].observedAt, expiresAt },
+    { now, expiresAt: now },
+    { now, expiresAt: "2026-12-08T10:00:00.001Z" },
+  ]) {
+    await assert.rejects(storeRecipeCaptures(db, key, inputs, clock), /expiry|retention window/);
+  }
+  assert.equal(await db.importerRecipeCaptureRun.count({ where: { sourceId: source.id } }), 0);
+
+  const run = await storeRecipeCaptures(db, key, inputs, { now, expiresAt });
+  const reader = { id: run.id, actorId: scope.actorId };
+  await assert.rejects(
+    replayStoredRecipeCaptures(db, { ...reader, actorId: user.id }, now),
+    /requires an administrator/,
+  );
+
+  const sealed = sealRecipeCaptures(binding, recipe, inputs, expiresAt);
+  assert.equal(run.manifestSha256, sealed.sha256);
+  const expected = replaySealedRecipe(binding, recipe, sealed.sha256, sealed.manifest, inputs, now);
+  assert.equal(expected.status, "replayed");
+  if (expected.status === "replayed") {
+    assert.deepEqual(expected.preview.observations.lineup?.value, ["Fixture & 🎵"]);
+  }
+  await db.festivalSource.update({ where: { id: source.id }, data: { url: origin + "/changed" } });
+  await assert.rejects(
+    storeRecipeCaptures(db, key, inputs, { now, expiresAt }),
+    /registered source/,
+  );
+  const fetchBefore = globalThis.fetch;
+  globalThis.fetch = () => {
+    throw new Error("Offline replay cannot use fetch");
+  };
+  try {
+    await db.$transaction(async (tx) => {
+      await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+      assert.deepEqual(await replayStoredRecipeCaptures(tx, reader, now), expected);
+    });
+  } finally {
+    globalThis.fetch = fetchBefore;
+  }
+
+  await assert.rejects(
+    db.importerRecipeCaptureRun.update({ where: { id: run.id }, data: { expiresAt: new Date() } }),
+    /cannot be changed/,
+  );
+  assert.equal((await purgeExpiredRecipeCaptureBodies(db, reader, now)).count, 0);
+  assert.deepEqual(await replayStoredRecipeCaptures(db, reader, expiresAt), {
+    status: "unavailable",
+    reason: "expired",
+  });
+  assert.equal((await purgeExpiredRecipeCaptureBodies(db, reader, expiresAt)).count, 2);
+  assert.equal((await purgeExpiredRecipeCaptureBodies(db, reader, expiresAt)).count, 0);
+  assert.equal(
+    (await db.importerRecipeCaptureRun.findUniqueOrThrow({ where: { id: run.id } })).manifestSha256,
+    sealed.sha256,
+  );
+  assert.deepEqual(await replayStoredRecipeCaptures(db, reader, expiresAt), {
+    status: "unavailable",
+    reason: "expired",
+  });
+});
+
+test("capture replay separates missing bytes from invalid UTF-8 before parsing", async () => {
+  const { origin, source, scope, makeBinding, makeRecipe } = await createFixture("capture-damage");
+  await registerRecipeDraft(db, scope, makeBinding(1), makeRecipe(1, ".old"));
+  const now = "2026-12-01T10:02:00.000Z";
+  const run = await storeRecipeCaptures(
+    db,
+    { sourceId: source.id, revision: 1, actorId: scope.actorId },
+    lineupCaptures(origin, source.url),
+    { now, expiresAt: "2026-12-02T10:00:00.000Z" },
+  );
+  const reader = { id: run.id, actorId: scope.actorId };
+  const locator = { runId: run.id, position: 0 };
+  await assert.rejects(
+    db.importerRecipeCaptureBody.update({
+      where: { runId_position: locator },
+      data: { body: Buffer.from([255]) },
+    }),
+    /cannot be changed/,
+  );
+  await db.importerRecipeCaptureBody.delete({ where: { runId_position: locator } });
+  assert.deepEqual(await replayStoredRecipeCaptures(db, reader, now), {
+    status: "unavailable",
+    reason: "missingDocument",
+  });
+  // Simulate a damaged restore in the disposable DB, not an ordinary storage path.
+  await db.importerRecipeCaptureBody.create({ data: { ...locator, body: Buffer.from([255]) } });
+  assert.deepEqual(await replayStoredRecipeCaptures(db, reader, now), { status: "invalid" });
 });
