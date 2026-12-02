@@ -169,6 +169,9 @@ export const recipeObservationBatchSchema = z
     observations: z.array(observation).max(2000),
   })
   .superRefine(({ steps, observations }, ctx) => {
+    if (!steps.some(({ required }) => required)) {
+      ctx.addIssue({ code: "custom", path: ["steps"], message: "At least one required step" });
+    }
     const outcomes = new Map(steps.map((step) => [step.stepId, step.outcome]));
     if (outcomes.size !== steps.length) {
       ctx.addIssue({ code: "custom", path: ["steps"], message: "Duplicate step ID" });

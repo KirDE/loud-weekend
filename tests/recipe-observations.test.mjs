@@ -107,6 +107,15 @@ test("eight announcements describe additions, not replacements, clears or comple
   assert.equal(result.requiredCollectionComplete, true);
 });
 
+test("an optional-only batch cannot claim complete required collection", () => {
+  const failed = { stepId: "page2", outcome: "failed", required: false };
+  assert.throws(() => assertClaims([], [failed]), /At least one required step/);
+  assert.throws(
+    () => assertClaims([roster()], [collected("html", false), failed]),
+    /At least one required step/,
+  );
+});
+
 test("incomplete required collection cannot certify a roster despite a collected claim", () => {
   const steps = [collected("html"), { stepId: "page2", outcome: "incomplete", required: true }];
   const result = assertClaims([roster(), artist(1)], steps);

@@ -121,7 +121,9 @@ The [strict v1 schema](../../lib/ingestion/recipe-observations.ts) and
 [read-only reconciliation](../../lib/ingestion/recipe-reconciliation.ts) are
 exercised by [normalized fixture cases](../../tests/recipe-observations.test.mjs).
 The protected caller must supply pinned context and step outcomes from the engine,
-not recipe assertions. Step IDs reference durable capture metadata; access to
+not recipe assertions. A batch must declare at least one required step, so an
+optional-only batch cannot claim complete required collection. Step IDs reference
+durable capture metadata; access to
 the stored route and content stays with the capture boundary. If multiple steps
 read the same capture, the exact capture digest and acquisition timestamp must
 agree. Contradictory observed year sets for the same capture, section and
