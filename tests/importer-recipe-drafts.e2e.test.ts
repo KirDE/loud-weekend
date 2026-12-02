@@ -12,6 +12,7 @@ import {
   completeRecipeSourceLease,
   completeSourceLease,
   releaseOwnedSourceLease,
+  renewSourceLease,
 } from "../lib/ingestion/lease.ts";
 import {
   purgeExpiredRecipeCaptureBatch,
@@ -607,6 +608,16 @@ test("recipe completion fences stale generations and replacement leases after ro
       claimedAt: leased.updatedAt,
     },
   );
+  assert.equal(
+    await renewSourceLease(db, leased, 120_000),
+    false,
+    "legacy renewals cannot extend recipe leases",
+  );
+  const baselineExpiry = existing.leaseExpiresAt!;
+  assert.equal(await renewSourceLease(db, leased, 120_000, oldPin), true);
+  const extended = await db.festivalSource.findUniqueOrThrow({ where });
+  assert(extended.leaseExpiresAt! > baselineExpiry);
+  assert.deepEqual({ ...extended, leaseExpiresAt: baselineExpiry }, existing);
   await select(1, 2);
   await select(2, 1);
   const currentPin = await pinActiveRecipe(db, source.id);
@@ -614,7 +625,10 @@ test("recipe completion fences stale generations and replacement leases after ro
   const refreshedOldPin = { ...currentPin, attemptId: oldPin.attemptId };
   assert.equal(currentPin.revision, oldPin.revision);
   assert.equal(currentPin.generation, oldPin.generation + 2);
-  assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), existing);
+  assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), extended);
+
+  assert.equal(await renewSourceLease(db, leased, 180_000, oldPin), false);
+  assert.equal(await renewSourceLease(db, leased, 180_000, refreshedOldPin), false);
 
   const attempt = { ...leased, now: new Date() };
   assert.equal(await completeSourceLease(db, { ...attempt, outcome: "success" }), false);
@@ -626,7 +640,7 @@ test("recipe completion fences stale generations and replacement leases after ro
   for (const outcome of ["success", "fetch_error"] as const) {
     assert.equal(await completeRecipeSourceLease(db, { ...attempt, outcome }, oldPin), false);
   }
-  assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), existing);
+  assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), extended);
 
   const replacementOwner = randomUUID();
   await db.festivalSource.update({ where, data: { leaseExpiresAt: new Date(0) } });
@@ -659,6 +673,9 @@ test("recipe completion fences stale generations and replacement leases after ro
     await completeRecipeSourceLease(db, { ...attempt, outcome: "success" }, refreshedOldPin),
     false,
   );
+  assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), reclaimed);
+  assert.equal(await renewSourceLease(db, leased, 180_000, oldPin), false);
+  assert.equal(await renewSourceLease(db, resumed.lease, 180_000, refreshedOldPin), false);
   assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), reclaimed);
   const finish = { ...resumed.lease, now: new Date(), outcome: "success" as const };
   assert.equal(

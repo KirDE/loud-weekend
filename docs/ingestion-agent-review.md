@@ -66,7 +66,7 @@ for audit but are not actionable as candidate proposals. A separate enabled manu
 unverified-source case remains actionable for fresh official verification; historical
 candidates remain stale and non-actionable. No reviewState is updated.
 
-Attempts do not store a FestivalSource ID, parser configuration revision, or header snapshot.
+Legacy queue attempts do not store a FestivalSource ID, parser configuration revision, or header snapshot.
 Consequently, `updatedAt` is a deliberately conservative configuration-change check:
 scheduler/lease/health updates can also make candidates stale. The exported parser key is
 **current source configuration**, not proof of which parser configuration produced a historical
@@ -74,13 +74,14 @@ attempt. Ambiguous timestamps or associations should be verified independently. 
 old candidates are not endorsements of the surviving candidate.
 
 The dormant recipe claim helper takes an exact source and edition and uses the native due
-lease, without bypassing cadence or backoff. It records the active recipe revision and
-selection generation on that lease in the same transaction. A later preview cannot replace
-the original pin; recipe acknowledgement requires both the original lease pin and the
-still-current selection. Legacy acknowledgement rejects recipe leases. These transient
-fields are cleared on release, completion or a new ordinary claim; they are not historical
-attempt provenance. This helper is not connected to the production scheduler, review or
-publication.
+lease, without bypassing cadence or backoff. The claim stores the recipe revision and
+selection generation both on the lease and in a durable attempt receipt. Release or
+completion clears the transient lease fields, not the receipt. An attempt-bound capture
+references that receipt even after the selection changes. Renewal and acknowledgement
+require the original live lease pin and the same active generation, including after
+rollback to the same revision. Legacy renewal and acknowledgement reject recipe leases.
+The recipe claim and capture paths are not connected to the production scheduler,
+review queue or publication.
 
 All scans have sentinel bounds: 1,000 sources, 1,000 pending REVIEW candidates, and 100
 evidence rows and 100 diff rows per scanned candidate. At most 2,000 identities receive one

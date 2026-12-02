@@ -158,28 +158,86 @@ export async function claimDueSourceIds(
   return (await claimDueSources(db, options)).map(({ id }) => id);
 }
 
-/** Extend only expiry, never updatedAt: that revision fences operator edits and publication. */
+function matchesRecipeSource(id: string, pin: RecipeAttemptPin) {
+  return (
+    pin.sourceId === id &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(pin.attemptId) &&
+    Number.isInteger(pin.revision) &&
+    pin.revision > 0 &&
+    pin.revision <= 2_147_483_647 &&
+    Number.isInteger(pin.generation) &&
+    pin.generation > 0 &&
+    pin.generation <= 2_147_483_647
+  );
+}
+
+/** Extend only expiry; a recipe renewal must use the original pin and still-current selection. */
 export async function renewSourceLease(
   db: PrismaClient,
   lease: LeaseIdentity,
   ttlMs: number,
+  recipePin?: RecipeAttemptPin,
 ): Promise<boolean> {
-  validateOwner(lease.owner);
-  validateNow(lease.updatedAt);
-  if (!lease.id || !Number.isInteger(ttlMs) || ttlMs < 30_000 || ttlMs > 30 * 60_000)
+  const { id, owner, updatedAt } = lease;
+  validateOwner(owner);
+  validateNow(updatedAt);
+  if (!id || !Number.isInteger(ttlMs) || ttlMs < 30_000 || ttlMs > 30 * 60_000)
     throw new Error("Invalid ingestion lease renewal");
+  const claimedAt = updatedAt.toISOString();
+  if (!recipePin)
+    return extendSourceLease(
+      db,
+      { id, owner, claimedAt },
+      ttlMs,
+      Prisma.sql`AND "leaseRecipeRevision" IS NULL`,
+    );
+
+  const { sourceId, revision, generation, attemptId } = recipePin;
+  if (!matchesRecipeSource(id, { sourceId, revision, generation, attemptId })) return false;
+
+  return db.$transaction(async (tx) => {
+    // Match the native claim lock order: selection before the source. Never extend a lease
+    // based on an unlocked selection snapshot taken before a rollback.
+    const [active] = await tx.$queryRaw<{ sourceId: string }[]>`
+      SELECT "sourceId" FROM "ImporterRecipeActivation"
+      WHERE "sourceId" = ${id} AND "revision" = ${revision} AND "generation" = ${generation}
+      FOR SHARE
+    `;
+    if (!active) return false;
+    return extendSourceLease(
+      tx,
+      { id, owner, claimedAt },
+      ttlMs,
+      Prisma.sql`
+      AND "leaseRecipeAttemptId" = ${attemptId}
+      AND "leaseRecipeRevision" = ${revision} AND "leaseRecipeGeneration" = ${generation}
+    `,
+    );
+  });
+}
+
+async function extendSourceLease(
+  db: LeaseWriteClient,
+  { id, owner, claimedAt }: { id: string; owner: string; claimedAt: string },
+  ttlMs: number,
+  pinFence: Prisma.Sql,
+) {
   const rows = await db.$queryRaw<Array<{ id: string }>>`
-    UPDATE "FestivalSource"
+    WITH locked AS MATERIALIZED (
+      SELECT id, "leaseExpiresAt" FROM "FestivalSource"
+      WHERE id = ${id} AND "leaseOwner" = ${owner}
+        AND "updatedAt" = (${claimedAt}::timestamptz AT TIME ZONE 'UTC')
+        AND enabled = true AND "configurationBackfilledAt" IS NOT NULL
+        AND "festivalId" IS NOT NULL AND "editionId" IS NOT NULL
+        AND "parserKey" IS NOT NULL AND "cadenceSeconds" > 0
+        ${pinFence}
+      FOR NO KEY UPDATE
+    )
+    UPDATE "FestivalSource" source
     SET "leaseExpiresAt" = (clock_timestamp() AT TIME ZONE 'UTC') + (${ttlMs}::int * interval '1 millisecond')
-    WHERE id = ${lease.id} AND "leaseOwner" = ${lease.owner}
-      -- Bind an explicit ISO UTC string; pg adapter Date parameters are timezone-naive.
-      -- Compare UTC wall time explicitly instead of using the session TimeZone.
-      AND "updatedAt" = (${lease.updatedAt.toISOString()}::timestamptz AT TIME ZONE 'UTC')
-      AND "leaseExpiresAt" > (clock_timestamp() AT TIME ZONE 'UTC')
-      AND enabled = true AND "configurationBackfilledAt" IS NOT NULL
-      AND "festivalId" IS NOT NULL AND "editionId" IS NOT NULL
-      AND "parserKey" IS NOT NULL AND "cadenceSeconds" > 0
-    RETURNING id
+    FROM locked WHERE source.id = locked.id
+      AND locked."leaseExpiresAt" > (clock_timestamp() AT TIME ZONE 'UTC')
+    RETURNING source.id
   `;
   return rows.length === 1;
 }
@@ -253,17 +311,7 @@ export async function completeRecipeSourceLease(
   completion: Completion,
   pin: RecipeAttemptPin,
 ): Promise<boolean> {
-  if (
-    pin.sourceId !== completion.id ||
-    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(pin.attemptId) ||
-    !Number.isSafeInteger(pin.revision) ||
-    !Number.isSafeInteger(pin.generation) ||
-    pin.revision < 1 ||
-    pin.generation < 1 ||
-    pin.revision > 2_147_483_647 ||
-    pin.generation > 2_147_483_647
-  )
-    return false;
+  if (!matchesRecipeSource(completion.id, pin)) return false;
 
   // Serialize with activation/rollback through the selection row. A snapshot read alone
   // would allow an acknowledgement to observe the old generation during an uncommitted switch.
