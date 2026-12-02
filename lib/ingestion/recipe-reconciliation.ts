@@ -42,6 +42,19 @@ function agrees(left: RecipeObservation, right: RecipeObservation): boolean {
     return false;
   }
   if (isDeepStrictEqual(left.value, right.value)) return true;
+  if (
+    left.kind === "venue" &&
+    right.kind === "venue" &&
+    left.value.coordinates &&
+    right.value.coordinates
+  ) {
+    return (
+      left.value.name === right.value.name &&
+      left.value.address === right.value.address &&
+      left.value.coordinates.latitude === right.value.coordinates.latitude &&
+      left.value.coordinates.longitude === right.value.coordinates.longitude
+    );
+  }
   if (left.kind !== "dates" || right.kind !== "dates") return false;
   const { startDate, endDate, timeZone } = left.value;
   if (startDate !== right.value.startDate || endDate !== right.value.endDate) return false;

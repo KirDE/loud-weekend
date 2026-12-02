@@ -284,6 +284,61 @@ test("alternative venues and prices stay separate, regardless of extraction orde
   }
 });
 
+test("signed zero coordinates corroborate without rewriting venue observations", () => {
+  const venue = {
+    kind: "venue",
+    value: {
+      name: "Fixture Hall",
+      address: "Fixture Road",
+      coordinates: { latitude: 0, longitude: 0 },
+    },
+    evidence: evidence("html"),
+  };
+  const organizer = {
+    kind: "organizer",
+    value: { name: "Fixture Organizer" },
+    evidence: evidence("html"),
+  };
+  const steps = [collected("html"), collected("json-ld")];
+  const claim = (value) => ({ ...venue, value, evidence: evidence("json-ld") });
+  for (const [coordinates, supported] of [
+    [{ latitude: -0, longitude: 0 }, true],
+    [{ latitude: 0, longitude: -0 }, true],
+    [{ latitude: 1, longitude: -0 }, false],
+    [{ latitude: -0, longitude: 1 }, false],
+  ]) {
+    const alternative = claim({ ...venue.value, coordinates });
+    for (const claims of [
+      [venue, alternative],
+      [alternative, venue],
+    ]) {
+      const result = assertClaims([...claims, organizer], steps);
+      assert.deepEqual(result.supported, supported ? [claims, [organizer]] : [[organizer]]);
+      assert.deepEqual(
+        result.review,
+        supported ? [] : [{ reason: "competingValues", observations: claims }],
+      );
+    }
+  }
+
+  for (const difference of [
+    { name: "Other Hall" },
+    { address: "Other Road" },
+    { address: undefined },
+    { coordinates: undefined },
+  ]) {
+    const alternative = claim({ ...venue.value, ...difference });
+    for (const claims of [
+      [venue, alternative],
+      [alternative, venue],
+    ]) {
+      const result = assertClaims([...claims, organizer], steps);
+      assert.deepEqual(result.supported, [[organizer]]);
+      assert.deepEqual(result.review, [{ reason: "competingValues", observations: claims }]);
+    }
+  }
+});
+
 test("homonyms, snapshot claims, withdrawals and cancellations remain review-only", () => {
   const ambiguous = artist(2);
   ambiguous.value.identity = { status: "ambiguous", candidateIds: ["same-name-1", "same-name-2"] };

@@ -127,7 +127,9 @@ shape and capture references, not whether claimed locators really prove a value;
 the interpreter must read edition proof and the corresponding value in the same
 relevant section. A successful fetch does not itself produce a valid observation.
 
-The preview groups agreeing claims without discarding evidence. It does not merge
+The preview groups agreeing claims without discarding evidence. Venue coordinates
+compare numerically (including signed zero) without rounding or rewriting either
+claim. Different or missing venue facts remain distinct. The preview does not merge
 partial value groups or choose between competing claims, and it emits no clears
 from omission. Even when all required steps were collected, a roster assertion
 is review-only and is not a catalogue completeness conclusion. The current legacy
