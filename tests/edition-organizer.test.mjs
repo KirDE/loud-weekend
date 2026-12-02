@@ -188,3 +188,100 @@ test("Rock am Ring terms attempts are isolated from the main festival history", 
   assert.ok(!ingestionQueries.latestResult(db, "rock-werchter").notIn.includes(ringUrl));
   assert.equal(ingestionQueries.latestResult(db, "rock-am-ring", ringUrl), ringUrl);
 });
+
+const provinssiUrl = "https://www.provinssi.fi/en/terms-and-conditions/";
+const provinssiSite = "https://www.provinssi.fi/en/#website";
+const provinssiTitle = "Terms and conditions | Provinssi 2027";
+const provinssiCompany =
+  "The products and services available through the webstore are provided by " +
+  "Sample Festivals Oy (“Provinssi”).";
+const provinssiRole =
+  "For event tickets, the contractual relationship involves Provinssi " +
+  "as the event organiser and Lippupiste as the official ticketing provider.";
+const provinssiHtml = `<!doctype html>
+<title>${provinssiTitle}</title><link rel="canonical" href="${provinssiUrl}">
+<script type="application/ld+json" class="yoast-schema-graph">${JSON.stringify({
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebPage",
+      "@id": provinssiUrl,
+      url: provinssiUrl,
+      name: provinssiTitle,
+      isPartOf: { "@id": provinssiSite },
+    },
+    {
+      "@type": "WebSite",
+      "@id": provinssiSite,
+      url: "https://www.provinssi.fi/en/",
+      name: "Provinssi 2027",
+      description: "Provinssi 1.-3.7.2027 Seinäjoki, Finland",
+    },
+  ],
+})}</script>
+<main id="content"><h1>Terms and conditions</h1><div class="page-content"><div>
+<p><strong>WEBSTORE TERMS AND CONDITIONS</strong></p><ol><li>General</li></ol>
+<p>${provinssiCompany}</p><ol><li>Contracting Parties</li></ol>
+<p>${provinssiRole}</p><ol><li>Use of the Webstore</li></ol>
+<p><strong>PACKAGE TRAVEL TERMS AND CONDITIONS</strong></p>
+<p>Another company is the package organiser.</p></div></div></main>`;
+const parseProvinssi = (markup) => parseEditionOrganizer(markup, "provinssi", 2027, provinssiUrl);
+
+test("recognizes the Provinssi contract organizer, not its ticket provider", () => {
+  assert.deepEqual(parseProvinssi(provinssiHtml), {
+    name: "Sample Festivals Oy",
+    startDate: "2027-07-01",
+    endDate: "2027-07-03",
+    excerpt: `${provinssiCompany} ${provinssiRole}`,
+  });
+});
+
+test("rejects mismatched graph identity, impossible dates and unclear Provinssi roles", () => {
+  for (const markup of [
+    provinssiHtml.replace("1.-3.7.2027", "30.-31.6.2027"),
+    provinssiHtml.replace("1.-3.7.2027", "1.-3.7.2026"),
+    provinssiHtml.replace('"isPartOf":{"@id":"', '"isPartOf":{"@id":"https://other.example/'),
+    provinssiHtml.replace(provinssiCompany, ""),
+    provinssiHtml.replace(provinssiRole, ""),
+    provinssiHtml.replace(`<p>${provinssiRole}</p>`, `<p hidden>${provinssiRole}</p>`),
+    provinssiHtml.replace(
+      provinssiRole,
+      provinssiRole.replace("the event organiser", "a retailer"),
+    ),
+    provinssiHtml.replace(provinssiCompany, `${provinssiCompany}</p><p>${provinssiCompany}`),
+    provinssiHtml.replace("Contracting Parties", "Package Organiser"),
+  ])
+    assert.equal(parseProvinssi(markup), undefined);
+});
+
+test("Provinssi terms must match the current edition and can only stage a review", async () => {
+  const { collectEditionOrganizerCandidate } =
+    await import("../lib/ingestion/edition-organizer-collector.ts");
+  const source = {
+    id: "provinssi-terms-source-fixture",
+    editionId: "provinssi-2027-fixture",
+    enabled: true,
+    festivalSlug: "provinssi",
+    editionYear: 2027,
+    url: provinssiUrl,
+    parserKey: "manual_review",
+    strategies: ["manual_review"],
+  };
+  const fetchTerms = async (url, options) => {
+    assert.equal(url, provinssiUrl);
+    assert.equal(options.redirect, "error");
+    const response = new Response(provinssiHtml, { headers: { "content-type": "text/html" } });
+    Object.defineProperty(response, "url", { value: provinssiUrl });
+    return response;
+  };
+  const dates = { startDate: "2027-07-01", endDate: "2027-07-03" };
+  const result = await collectEditionOrganizerCandidate(source, fetchTerms, dates);
+  assert.equal(result.publishable, false);
+  assert.deepEqual(result.changes, []);
+  assert.equal(result.candidate.organizer.name, "Sample Festivals Oy");
+  assert.equal(result.candidate.organizer.contentHash, result.candidate.evidence[0].contentHash);
+  await assert.rejects(
+    collectEditionOrganizerCandidate(source, fetchTerms, { ...dates, endDate: "2027-07-04" }),
+    /do not match the current edition/,
+  );
+});

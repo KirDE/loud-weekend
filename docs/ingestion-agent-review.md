@@ -155,10 +155,12 @@ import is a no-op. This does not change other festivals' separate provider gates
 
 ## Edition organizer decisions
 
-The exact official terms for Rock Werchter and Rock am Ring can produce an
-edition-organizer review when the manual source for that festival is explicitly
-bound to the current edition. The collector
-requires matching canonical dates; collection alone does not publish. Approve an
+The exact official terms for Rock Werchter, Rock am Ring and Provinssi can
+produce an edition-organizer review when the manual source for that festival is
+explicitly bound to the current edition. For Provinssi, the terms' linked website
+metadata identifies the edition dates, and the webstore contract distinguishes
+the festival organiser from the ticketing provider. The collector requires matching
+canonical dates; collection alone does not publish. Approve an
 exact candidate by applying a decision with only `editionOrganizer` set to
 `candidate.editionOrganizerFingerprint` (plus the action and reason). The protected
 resolver checks the current binding, candidate, dates and matching recent document

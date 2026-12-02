@@ -1,4 +1,9 @@
 import { load, type CheerioAPI } from "cheerio";
+import {
+  parseProvinssiDates,
+  parseProvinssiOrganizer,
+  PROVINSSI_TERMS,
+} from "./provinssi-organizer.ts";
 import { editionDateProblem } from "../../domain/edition-dates.ts";
 
 export const ROCK_WERCHTER_TERMS = "https://www.rockwerchter.be/en/conditions-of-sale";
@@ -11,6 +16,8 @@ export function editionOrganizerSourceUrl(slug: string): string | undefined {
       return ROCK_WERCHTER_TERMS;
     case "rock-am-ring":
       return ROCK_AM_RING_TERMS;
+    case "provinssi":
+      return PROVINSSI_TERMS;
     default:
       return undefined;
   }
@@ -28,6 +35,7 @@ export function parseEditionOrganizer(html: string, slug: string, year: number, 
     return;
 
   const $ = load(html);
+  const provinssiDates = slug === "provinssi" ? parseProvinssiDates($, year) : undefined;
   $("script,style,noscript,template,footer,nav,[hidden],[inert],[aria-hidden='true']").remove();
   $("[style]").each((_, node) => {
     const style = $(node).attr("style") ?? "";
@@ -41,9 +49,12 @@ export function parseEditionOrganizer(html: string, slug: string, year: number, 
   const canonical = $("link[rel='canonical']");
   if (title.length !== 1 || canonical.length !== 1 || canonical.attr("href") !== url) return;
   const titleText = plain(title.text());
-  return slug === "rock-am-ring"
-    ? parseRockAmRing($, titleText, year)
-    : parseRockWerchter($, titleText, year);
+  if (slug === "provinssi")
+    return titleText === `Terms and conditions | Provinssi ${year}` && provinssiDates
+      ? parseProvinssiOrganizer($, provinssiDates)
+      : undefined;
+  if (slug === "rock-am-ring") return parseRockAmRing($, titleText, year);
+  return parseRockWerchter($, titleText, year);
 }
 
 function parseRockWerchter($: CheerioAPI, title: string, year: number) {
