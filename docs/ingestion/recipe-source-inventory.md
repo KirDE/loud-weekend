@@ -1,0 +1,82 @@
+# Recipe migration inventory and observation semantics
+
+This is a repository-side inventory of execution paths and a proposed observation
+contract for [#885](https://github.com/KirDE/loud-weekend/issues/885). It is not a
+production source roster, approval to migrate, or evidence that a source is live.
+Use it to select fixtures before expanding the recipe operation set.
+
+## Entry points and first dispositions
+
+| Family | Current entry point and evidence boundary | Proposed disposition |
+| --- | --- | --- |
+| Scheduled edition ingestion and bounded operator invocation | [DB-due tick](../../scripts/db-due-tick.mjs) and [CLI](../../scripts/ingest-festivals.mjs). Due leases, attempts, audit, schedule and retry state belong to the existing runner. | Migrate fetching and interpretation per binding; retain the runner and leases. |
+| Generic and edition-specific extraction | [Dispatcher](../../lib/ingestion/extract.ts), [HTML fallback](../../lib/ingestion/adapters/html-fallback.ts), [JSON-LD](../../lib/ingestion/adapters/json-ld.ts) and [official markup](../../lib/ingestion/adapters/official-markup.ts). A shared strategy label does not guarantee shared behavior. | Migrate only behaviors proven by paired captures and fixtures. Retain the legacy handler or mark blocked when a bounded operation is missing. |
+| Manual, disabled, archived and deprecated bindings | [Source repository](../../lib/sources/repository.ts), [schema](../../prisma/schema.prisma) and manual-review branches in the dispatcher. Manual sources may be intentional controls rather than broken parsers. | Keep manual scope explicitly; no automatic enable, fetch or retirement. Retire only with documented disposition and approval. |
+| Organizer, overview, venue, camping, arrival and admission | [Organizer registration](../../lib/sources/register-organizer-guidance.ts), [edition organizer](../../lib/ingestion/edition-organizer-collector.ts), [overview](../../lib/ingestion/overview-collector.ts), [venue](../../lib/ingestion/venue-collector.ts), [camping](../../lib/ingestion/camping-collector.ts) and [arrival](../../lib/ingestion/arrival-collector.ts). Some are separate bindings; others supply fields or proposals. | Migrate each supported evidence group independently. Preserve manual review and existing publication boundaries. |
+| Ordinary-ticket stock and separate offer proposals | [Ticket supplements](../../lib/ingestion/ticket-supplements.ts), [Roskilde](../../scripts/collect-roskilde-stock.ts), [Tolminator](../../scripts/collect-tolminator-stock.ts), [offer store](../../lib/ingestion/ticket-offer-proposal-store.ts). Producer-specific transport, product proof and admin proposal state are not interchangeable with lineup extraction. | Migrate only after product-scoped evidence parity and transport approval. Retain independent producer/proposal paths until replaced. |
+| Lifecycle, timetable and lineup-day proposals | [Lifecycle proposal store](../../lib/ingestion/edition-lifecycle-proposal-store.ts), [timetable import](../../scripts/import-timetable.mjs), [lineup-day import](../../scripts/import-lineup-days.mjs). State changes and schedule corrections have separate evidence and review. | Use the applicable proposal boundary; do not model withdrawals as absent lineup rows. Keep independent/manual paths unless explicitly in scope. |
+| Repair, protected review and replay | [Parser repairs](../../lib/ingestion/parser-repairs.ts), [agent endpoint](../../app/api/ingestion/agent/route.ts), [review export](../../scripts/export-ingestion-review-queue.mjs), [publication](../../lib/catalog/publication.ts). Claims, latest pointers, canonical writes and notification intents have independent protections. | Keep existing ownership and publication gates. A replay has no writer; a revalidated candidate must go through existing review. |
+| Source monitor and downstream providers | [Monitor](../../scripts/check-festival-sources.mjs), [runtime ownership](../runtime-ownership.md). Reachability is not evidence; notifications and playlist jobs are separate effects. | Keep outside the recipe interpreter. Health checks, replay and shadow work must not advance canonical or provider state. |
+
+### Completing the binding ledger
+
+Use an authorized read-only PostgreSQL snapshot for the deployed commit. Enumerate
+all `FestivalSource` identities, not only enabled or due rows. For each binding,
+record its stable source ID, edition ID/year (including unresolved links), enabled
+and deprecated/archive state, strategy and parser key, cadence/refresh policy and
+entry-point family. Record whether an approved fetch override, navigation rule or
+header configuration exists without exporting header values, raw routes containing
+secrets, captured bodies or private catalogue/account data. Keep detailed evidence
+and operational state references in the protected ledger, never in the repository.
+
+Reconcile the binding count against the snapshot, including disabled/manual rows.
+Add independent producers and review-only entry points that do not have a
+`FestivalSource` row, using their durable owner/binding identity rather than a
+guessed URL join. For each row, record covered field groups, evidence and edition
+checks, existing side effects, proposed disposition (migrate/manual/retire/blocked),
+and the fixture or precise blocking dependency. Use only permitted evidence; an
+unavailable or restricted source stays blocked and is not re-probed to fill a row.
+A count-only health response, dated coverage report or Git parser list is not a
+complete live ledger.
+
+## Proposed v1 semantics for the shared observation boundary
+
+- **Context:** carry stable source and edition identities, immutable binding and
+  recipe references, and engine/contract versions. Preserve the expected edition
+  as context, not proof. Each observation refers to the document or section that
+  supplied its observed edition claim; mixed, absent or contradictory proof
+  cannot establish a publishable observation.
+- **Evidence:** retain capture identity, validated source route, observation time
+  and step/field location. Preserve raw values where needed for reviewed evidence,
+  separate from normalized values. An artist observation carries the unsplit
+  billing and canonical identity or explicit unresolved/ambiguous status; it
+  cannot create or merge an identity by extraction order.
+- **Assertions:** distinguish an additive announcement, a source-claimed roster
+  snapshot and an explicit withdrawal. Unknown or absent fields have no clearing
+  effect. A failed or truncated collection is not a negative claim. Model
+  collection outcome separately from assertion scope and independently reviewed
+  catalogue lineup completeness.
+- **Reconciliation:** retain competing observations for the reviewer unless a
+  shared, explicit authority rule resolves them. Preserve coherent groups such as
+  start/end/timezone, venue/address/coordinates and product/price/currency/on-sale
+  state. Independent optional failures leave supported observations usable but do
+  not refresh the failing field group. Required failure cannot certify a complete
+  snapshot. Do not copy parts of incompatible groups into a new synthetic fact.
+- **Policy:** extraction never grants publication rights, approves destructive
+  changes or creates downstream jobs. Apply the existing
+  [review and lineage rules](../ingestion-agent-review.md) and
+  [candidate policy](../../lib/ingestion/policy.ts) before proposing a canonical
+  change. Source access and publication authority are separate.
+
+## Fixture matrix for implementation and migration
+
+| Representative input | Required regression |
+| --- | --- |
+| Single HTML roster and equivalent JSON or JSON-LD | Same meaningful additions, edition-scoped evidence and unresolved identities, independent of parse order. |
+| Eight-artist news announcement against a larger reviewed lineup | Retain earlier artists and billing. Do not infer completion or convert missing fields into clears. |
+| Multistep organizer or paginated lineup | Bind each document to its observed edition, preserve discovery evidence; missing required page cannot certify completeness. |
+| Independent ticket producer with optional lineup/stock failure | Preserve verified unrelated fields; distinguish ordinary admission and ancillary products; do not refresh unsupported groups. |
+| Archive/current collision, mixed editions or multiple artist matches | Reject incompatible claims or retain them for review; do not infer edition or identity from route configuration. |
+| Conflicting HTML and JSON-LD values | Preserve both supported claims including non-date conflicts; never silently take the last match. |
+| Explicit cancellation or claimed complete roster | Require current review for removals and billing; verified no-change replay produces no publication or provider work. |
+| Unsupported/manual input or forbidden navigation | Explicit non-publishable outcome; no generic fallback, production retry change or downstream work. |
