@@ -15,3 +15,12 @@ Use the existing admin ticket category review for the exact snapshot. An approve
 can appear in the ticket categories panel with source, observation time and unknown fees;
 it expires on the existing freshness policy. This kind of observed price cannot populate
 a priced Google Event Offer. No migrations or automatic source scheduling are needed.
+
+## Organizer lineup announcement
+
+The same edition-scoped homepage can link to the organizer's Spanish news card for the
+closing lineup announcement. The ingestion fetch verifies the article's origin and identity
+and extracts only participants named in its text. The announcement title is not proof that
+its text contains the entire lineup or a day-by-day timetable. Additions go to protected
+review without replacing existing artists, billing, or completeness. The article is not
+evidence for the ticket-offer collector.

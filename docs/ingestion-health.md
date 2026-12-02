@@ -17,3 +17,9 @@ Sources intentionally configured as `manual_review` run weekly, carry an explici
 - Tolminator: the official HTTPS homepage publishes the cross-month 2027 date range in stable rendered markup. A festival-specific adapter extracts that range while the generic fallback retains the official ticket link.
 
 Diagnostic and summary artifacts contain no credentials and are retained for 30 days.
+
+## Partial Rock Imperium checks
+
+When the official announcement verifies but the ticket seller fails, the lineup evidence remains available for review.
+This does not refresh ticket availability or advance the successful-check timestamp. Retain the seller failure and use
+the existing failure backoff and escalation. An unverified optional announcement does not block a verified ticket update.

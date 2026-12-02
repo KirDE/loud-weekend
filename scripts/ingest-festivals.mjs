@@ -260,6 +260,8 @@ for (const source of selected) {
     const fetchedAt = new Date().toISOString();
     const startedAt = new Date();
     let response;
+    let partialFailure;
+    let fetchAttempts;
     let html;
     let organizerReview;
     const collectReview = sourceLease && organizerCollector(source);
@@ -272,6 +274,8 @@ for (const source of selected) {
       } else if (!fixturePath) {
         const fetched = await fetchSource(source);
         response = fetched.response;
+        partialFailure = fetched.partialFailure;
+        fetchAttempts = fetched.attempts;
         if (!response.ok)
           throw Object.assign(new Error(`HTTP ${response.status}`), {
             httpStatus: response.status,
@@ -368,6 +372,7 @@ for (const source of selected) {
         finalUrl: response?.url ?? source.url,
       },
       result,
+      ...(partialFailure && { partialFailure }),
     };
     failureStage = "attempt_persistence";
     const attempt = run
@@ -376,7 +381,13 @@ for (const source of selected) {
           festivalSlug: source.festivalSlug,
           requestedUrl: source.url,
           finalUrl: response?.url ?? source.url,
-          httpStatus: organizerReview ? 200 : (response?.status ?? null),
+          httpStatus: partialFailure
+            ? partialFailure.httpStatus
+            : organizerReview
+              ? 200
+              : (response?.status ?? null),
+          error: partialFailure?.error,
+          retryCount: fetchAttempts === undefined ? undefined : fetchAttempts - 1,
           ...(organizerReview && { sourceLease }),
           durationMs: Date.now() - startedAt.getTime(),
           startedAt,
@@ -384,7 +395,7 @@ for (const source of selected) {
           result,
         })
       : null;
-    if (attempt) failureOutcome = "post_attempt_error";
+    if (attempt) failureOutcome = partialFailure ? "fetch_error" : "post_attempt_error";
     failureStage = "artifact_write";
     await writeFile(
       path.join(outputDirectory, `${source.festivalSlug}.json`),
@@ -401,7 +412,7 @@ for (const source of selected) {
         : "unchanged";
     let catalogPublication = null;
     failureStage = "publication";
-    if (publish && result.publishable && !result.reviewReasons.length) {
+    if (publish && !partialFailure && result.publishable && !result.reviewReasons.length) {
       leaseRenewal?.assertActive();
       const stagedNotificationEvents = sourceLease
         ? notificationEventsForChanges(current, result.changes, fetchedAt)
@@ -461,9 +472,18 @@ for (const source of selected) {
     const lastExtraction = persistenceEnabled
       ? await ingestionQueries.lastSuccessfulExtraction(db, source.festivalSlug, healthUrl)
       : null;
+    let consecutiveFailures;
+    if (partialFailure) {
+      consecutiveFailures = persistenceEnabled
+        ? await ingestionQueries.consecutiveFailures(db, source.festivalSlug, healthUrl)
+        : 1;
+      summary.fetchErrors += 1;
+      if (consecutiveFailures >= failureThreshold) summary.escalatedFailures += 1;
+    }
     summary.results.push({
       festivalSlug: source.festivalSlug,
       status,
+      ...(partialFailure && { ...partialFailure, consecutiveFailures }),
       outcome,
       catalogPublicationId: catalogPublication?.id ?? null,
       playlistRefreshRequested: catalogPublication?.playlistRefreshRequested ?? false,
@@ -479,7 +499,13 @@ for (const source of selected) {
     if (sourceLease && !leaseCompleted) {
       failureStage = "lease_completion";
       await leaseRenewal.stop();
-      if (!(await completeSourceLease(db, { ...sourceLease, now: new Date(), outcome: "success" })))
+      if (
+        !(await completeSourceLease(db, {
+          ...sourceLease,
+          now: new Date(),
+          outcome: partialFailure ? "fetch_error" : "success",
+        }))
+      )
         throw new Error("Ingestion source lease is no longer active");
       leaseCompleted = true;
     }
