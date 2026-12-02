@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
+import { extractHtmlFallbackCandidate } from "../lib/ingestion/adapters/html-fallback.ts";
+import { extractJsonLdCandidate } from "../lib/ingestion/adapters/json-ld.ts";
 import {
   previewAnnouncementRoster,
   reconcileRecipeObservations,
@@ -147,6 +150,99 @@ test("equivalent HTML and JSON-LD retain both evidence records for a canonical a
   assert.deepEqual(forward.supported, [observations]);
   assert.deepEqual(reverse.supported, [observations.toReversed()]);
   assert.deepEqual(forward.review, []);
+});
+
+test("paired HTML and linked JSON-LD capture fixtures retain distinct lineup evidence", () => {
+  const name = "Fixture Act feat. Guest";
+  const startDate = "2027-07-01";
+  const html = `
+    <meta property="event:start_time" content="${startDate}">
+    <div class="lineup-artist">${name}</div>
+    <a href="/schedule">Schedule</a>`;
+  const structured = `<script type="application/ld+json">${JSON.stringify({
+    "@type": "MusicEvent",
+    startDate,
+    performer: [{ name }],
+  })}</script>`;
+  const steps = [collected("entry"), collected("structured")];
+  const source = {
+    festivalSlug: "fixture-fest",
+    refreshPolicy: "daily",
+    enabled: true,
+    editionYear: context.expectedYear,
+  };
+  const observations = [
+    {
+      body: html,
+      parse: extractHtmlFallbackCandidate,
+      path: "/lineup",
+      strategy: "html_fallback",
+      valueLocation: ".lineup-artist",
+      editionLocation: 'meta[property="event:start_time"]',
+    },
+    {
+      body: structured,
+      parse: extractJsonLdCandidate,
+      path: "/schedule",
+      strategy: "json_ld_event",
+      valueLocation: "performer[0].name",
+      editionLocation: "startDate",
+    },
+  ].map(({ body, parse, path, strategy, valueLocation, editionLocation }, index) => {
+    const { stepId, capture } = steps[index];
+    capture.documentSha256 = createHash("sha256").update(body).digest("hex");
+    const result = parse(
+      body,
+      {
+        ...source,
+        url: "https://festival.example" + path,
+        strategies: [strategy],
+      },
+      capture.observedAt,
+    );
+    assert.deepEqual(result.lineup, [name]);
+    assert.deepEqual(result.observedEditionYears, [2027]);
+    // These locators and the identity mapping are fixture-owned, not inferred from a legacy candidate.
+    const claim = artist(1, { stepId });
+    return {
+      ...claim,
+      value: { ...claim.value, billingText: result.lineup[0] },
+      evidence: {
+        ...evidence(stepId, result.observedEditionYears),
+        valueLocation,
+        editionLocation,
+        rawValue: result.lineup[0],
+      },
+    };
+  });
+
+  assert.notEqual(steps[0].capture.documentSha256, steps[1].capture.documentSha256);
+  const paired = assertClaims(observations, steps);
+  assert.deepEqual(paired.batch.steps, steps);
+  assert.deepEqual(paired.supported, [observations]);
+  assert.deepEqual(paired.review, []);
+
+  const independentlySupported = assertClaims(observations.slice(0, 1), [
+    steps[0],
+    { stepId: "structured", outcome: "failed", required: false },
+  ]);
+  assert.equal(independentlySupported.requiredCollectionComplete, true);
+  assert.deepEqual(independentlySupported.supported, [observations.slice(0, 1)]);
+});
+
+test("one capture identity cannot claim contradictory hashes or acquisition times", () => {
+  const html = collected("html");
+  const structured = { ...html, stepId: "json-ld" };
+  assert.deepEqual(assertClaims([], [html, structured]).batch.steps, [html, structured]);
+  for (const mismatch of [
+    { documentSha256: "2".repeat(64) },
+    { observedAt: "2026-12-02T12:05:00Z" },
+  ]) {
+    assert.throws(
+      () => assertClaims([], [html, { ...structured, capture: { ...html.capture, ...mismatch } }]),
+      /Conflicting metadata for capture ID/,
+    );
+  }
 });
 
 test("alternative venues and prices stay separate, regardless of extraction order", () => {

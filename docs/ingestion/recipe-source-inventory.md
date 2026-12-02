@@ -96,7 +96,9 @@ The [strict v1 schema](../../lib/ingestion/recipe-observations.ts) and
 exercised by [normalized fixture cases](../../tests/recipe-observations.test.mjs).
 The protected caller must supply pinned context and step outcomes from the engine,
 not recipe assertions. Step IDs reference durable capture metadata; access to
-the stored route and content stays with the capture boundary. Validation checks
+the stored route and content stays with the capture boundary. If multiple steps
+read the same capture, the exact capture digest and acquisition timestamp must
+agree. Validation checks
 shape and capture references, not whether claimed locators really prove a value;
 the interpreter must read edition proof and the corresponding value in the same
 relevant section. A successful fetch does not itself produce a valid observation.
@@ -115,8 +117,19 @@ publication decisions remain in the protected phase-1 path.
 | Single HTML roster and equivalent JSON or JSON-LD | Same meaningful additions, edition-scoped evidence and unresolved identities, independent of parse order. |
 | Eight-artist news announcement against a larger reviewed lineup | Retain earlier artists and billing. Do not infer completion or convert missing fields into clears. |
 | Multistep organizer or paginated lineup | Bind each document to its observed edition, preserve discovery evidence; missing required page cannot certify completeness. |
+| HTML lineup and linked JSON-LD capture | Keep both claims and distinct document hashes; a failed optional step does not erase the independent HTML claim. |
 | Independent ticket producer with optional lineup/stock failure | Preserve verified unrelated fields; distinguish ordinary admission and ancillary products; do not refresh unsupported groups. |
 | Archive/current collision, mixed editions or multiple artist matches | Reject incompatible claims or retain them for review; do not infer edition or identity from route configuration. |
 | Conflicting HTML and JSON-LD values | Preserve both supported claims including non-date conflicts; never silently take the last match. |
 | Explicit cancellation or claimed complete roster | Require current review for removals and billing; verified no-change replay produces no publication or provider work. |
 | Unsupported/manual input or forbidden navigation | Explicit non-publishable outcome; no generic fallback, production retry change or downstream work. |
+
+
+The paired HTML/JSON-LD fixture runs the current extractors against synthetic
+documents and feeds their results into the preview with fixture-owned locators
+and artist identity. This is a parity baseline, not a production adapter. The
+integrated engine must emit claims from each authorized step rather than allow
+its last field assignment to win. It must declare required/optional steps in the
+pinned graph and record each outcome before reconciliation. Keep strict draft
+replay separate until that integration supplies the step outcomes and
+section-specific proof itself.

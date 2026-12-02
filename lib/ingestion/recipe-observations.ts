@@ -103,16 +103,18 @@ const observation = z.discriminatedUnion("kind", [
   }),
 ]);
 
+const captureSchema = z.strictObject({
+  captureId: id,
+  documentSha256: sha256,
+  observedAt: z.iso.datetime(),
+});
+
 const stepContext = { stepId: id, required: z.boolean() };
 const step = z.discriminatedUnion("outcome", [
   z.strictObject({
     ...stepContext,
     outcome: z.literal("collected"),
-    capture: z.strictObject({
-      captureId: id,
-      documentSha256: sha256,
-      observedAt: z.iso.datetime(),
-    }),
+    capture: captureSchema,
   }),
   z.strictObject({
     ...stepContext,
@@ -138,6 +140,23 @@ export const recipeObservationBatchSchema = z
     const outcomes = new Map(steps.map((step) => [step.stepId, step.outcome]));
     if (outcomes.size !== steps.length) {
       ctx.addIssue({ code: "custom", path: ["steps"], message: "Duplicate step ID" });
+    }
+    const captures = new Map<string, z.infer<typeof captureSchema>>();
+    for (const [index, step] of steps.entries()) {
+      if (step.outcome !== "collected") continue;
+      const { capture } = step;
+      const prior = captures.get(capture.captureId);
+      if (!prior) captures.set(capture.captureId, capture);
+      else if (
+        prior.documentSha256 !== capture.documentSha256 ||
+        prior.observedAt !== capture.observedAt
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["steps", index, "capture"],
+          message: "Conflicting metadata for capture ID",
+        });
+      }
     }
     for (const [index, item] of observations.entries()) {
       if (outcomes.get(item.evidence.stepId) !== "collected") {
