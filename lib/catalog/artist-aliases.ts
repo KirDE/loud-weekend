@@ -23,8 +23,12 @@ export function artistAliasIndex(artists: AliasArtist[], options: { orthography?
 }
 
 /** Canonicalize only unambiguous, one-to-one roster entries. Keep evidence raw. */
-export function canonicalArtistNames(names: string[], artists: AliasArtist[]) {
-  const lookup = artistAliasIndex(artists);
+export function canonicalArtistNames(
+  names: string[],
+  artists: AliasArtist[],
+  options: { orthography?: boolean } = {},
+) {
+  const lookup = artistAliasIndex(artists, options);
   const warnings: string[] = [];
   const resolved = names.map((name) => {
     const owners = lookup(name);
