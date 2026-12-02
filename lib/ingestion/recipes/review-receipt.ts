@@ -37,3 +37,49 @@ export async function readRecipeRejectionReceipt(
     intent: decoded.data.intent,
   };
 }
+
+export function readStagedRecipeDecisionCandidate(
+  tx: Prisma.TransactionClient,
+  candidateId: string,
+) {
+  return tx.ingestionCandidate.findUnique({
+    where: { id: candidateId, attempt: { recipeCaptureId: { not: null }, status: "REVIEW" } },
+    select: {
+      reviewState: true,
+      publishable: true,
+      publishedAt: true,
+      reviewActor: true,
+      reviewedAt: true,
+      attempt: {
+        select: { recipeCapture: { select: { id: true, pinId: true, manifestSha256: true } } },
+      },
+    },
+  });
+}
+
+export function matchRecipeRejectionReceipt(
+  candidate: Awaited<ReturnType<typeof readStagedRecipeDecisionCandidate>>,
+  receipt: Awaited<ReturnType<typeof readRecipeRejectionReceipt>>,
+) {
+  const capture = candidate?.attempt.recipeCapture;
+  if (
+    !candidate ||
+    !capture ||
+    candidate.reviewState !== "REJECTED" ||
+    candidate.publishable ||
+    candidate.publishedAt ||
+    !candidate.reviewedAt ||
+    receipt.status !== "recorded" ||
+    candidate.reviewActor !== receipt.actorId ||
+    capture.pinId !== receipt.attemptPinId ||
+    capture.id !== receipt.intent.captureId ||
+    capture.manifestSha256 !== receipt.intent.manifestSha256
+  ) {
+    return null;
+  }
+  return {
+    auditId: receipt.id,
+    reason: receipt.intent.reason,
+    reviewedAt: candidate.reviewedAt.toISOString(),
+  };
+}

@@ -3,7 +3,9 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import type { z } from "zod";
 import { lockRecipeReviewAdministrator, lockRecipeReviewInput } from "./review-preflight.ts";
 import {
+  matchRecipeRejectionReceipt,
   readRecipeRejectionReceipt,
+  readStagedRecipeDecisionCandidate,
   recipeRejectionReason,
   rejectionAction,
 } from "./review-receipt.ts";
@@ -28,11 +30,16 @@ export async function rejectRecipeReview(db: PrismaClient, input: RejectionInput
       await lockRecipeReviewAdministrator(tx, actorId);
       const receipt = await readRecipeRejectionReceipt(tx, candidateId);
       if (receipt.status !== "missing") {
-        return receipt.status === "recorded" &&
+        if (
+          receipt.status === "recorded" &&
           receipt.actorId === actorId &&
           isDeepStrictEqual(receipt.intent, intent)
-          ? { status: "rejected" as const, auditId: receipt.id }
-          : { status: "blocked" as const, reason: "decisionConflict" as const };
+        ) {
+          const candidate = await readStagedRecipeDecisionCandidate(tx, candidateId);
+          const rejection = matchRecipeRejectionReceipt(candidate, receipt);
+          if (rejection) return { status: "rejected" as const, auditId: rejection.auditId };
+        }
+        return { status: "blocked" as const, reason: "decisionConflict" as const };
       }
 
       const match = await lockRecipeReviewInput(tx, { id: captureId, actorId });

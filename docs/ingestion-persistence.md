@@ -233,8 +233,10 @@ and expiry. Rollback to the same revision does not revive an old attempt.
 Legacy leased persistence, publication and acknowledgement reject recipe
 leases; ordinary legacy leases keep their existing behavior.
 
-This stage does not wire recipe selection into the scheduler, run live transport
-or associate recipe claims with persisted candidates or review decisions.
-Protected publication policy and the legacy scheduler remain unchanged. The
-reference fixtures cover a lineup page and a multi-step organizer source.
-Migration and legacy cleanup are not enabled by these drafts.
+Internal [recipe review staging and rejection](ingestion-agent-review.md) link a
+nonpublishable candidate and its audit history to the original attempt and sealed
+capture. This stage does not wire recipe selection into the scheduler, run live
+transport, approve a recipe candidate or apply it to the catalogue. Protected
+publication policy and the legacy scheduler remain unchanged. The reference
+fixtures cover a lineup page and a multi-step organizer source. Migration and
+legacy cleanup are not enabled by these drafts.

@@ -111,6 +111,8 @@ candidate from pending to rejected. It never grants approval. The candidate stat
 and audit commit together; an administrator retrying the same intent can recover the
 original receipt after lease expiry, rollback or capture-body purge without recording
 another decision. A different actor, digest or reason cannot reuse a receipt.
+An exact-intent retry also fails closed if the stored candidate no longer agrees
+with the receipt; it does not repair or replace either record.
 The administrator-only disposition lookup distinguishes a pending apparent match,
 a blocked pending candidate and a historical rejection in one read-only snapshot.
 A pending match includes the exact manifest digest for a subsequent decision

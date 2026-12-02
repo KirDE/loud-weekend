@@ -3,7 +3,11 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { readRecipeCatalogueContext } from "./catalogue-context.ts";
 import { replayStoredRecipeCaptures } from "./capture-store.ts";
 import { requireRecipeAdministrator } from "./drafts.ts";
-import { readRecipeRejectionReceipt } from "./review-receipt.ts";
+import {
+  matchRecipeRejectionReceipt,
+  readRecipeRejectionReceipt,
+  readStagedRecipeDecisionCandidate,
+} from "./review-receipt.ts";
 
 type ReviewBlocker =
   | "replayUnavailable"
@@ -128,42 +132,16 @@ export async function inspectStagedRecipeReview(
 ) {
   return inReviewSnapshot(db, async (tx) => {
     await requireRecipeAdministrator(tx, actorId);
-    const candidate = await tx.ingestionCandidate.findUnique({
-      where: { id: candidateId, attempt: { recipeCaptureId: { not: null }, status: "REVIEW" } },
-      select: {
-        reviewState: true,
-        publishable: true,
-        publishedAt: true,
-        reviewActor: true,
-        reviewedAt: true,
-        attempt: {
-          select: { recipeCapture: { select: { id: true, pinId: true, manifestSha256: true } } },
-        },
-      },
-    });
+    const candidate = await readStagedRecipeDecisionCandidate(tx, candidateId);
     const capture = candidate?.attempt.recipeCapture;
     if (!candidate || !capture) return { status: "notFound" as const };
-    const { id: captureId, pinId, manifestSha256 } = capture;
+    const { id: captureId, manifestSha256 } = capture;
     if (candidate.publishable || candidate.publishedAt) return { status: "invalid" as const };
-    if (candidate.reviewState === "REJECTED" && candidate.reviewedAt) {
+    if (candidate.reviewState === "REJECTED") {
       const receipt = await readRecipeRejectionReceipt(tx, candidateId);
-      if (
-        receipt.status !== "recorded" ||
-        receipt.actorId !== candidate.reviewActor ||
-        receipt.attemptPinId !== pinId ||
-        receipt.intent.captureId !== captureId ||
-        receipt.intent.manifestSha256 !== manifestSha256
-      ) {
-        return { status: "invalid" as const };
-      }
-      return {
-        status: "rejected" as const,
-        captureId,
-        auditId: receipt.id,
-        manifestSha256,
-        reason: receipt.intent.reason,
-        reviewedAt: candidate.reviewedAt.toISOString(),
-      };
+      const rejection = matchRecipeRejectionReceipt(candidate, receipt);
+      if (!rejection) return { status: "invalid" as const };
+      return { status: "rejected" as const, captureId, manifestSha256, ...rejection };
     }
     if (
       candidate.reviewState !== "PENDING" ||

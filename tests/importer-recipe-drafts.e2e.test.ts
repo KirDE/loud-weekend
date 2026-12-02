@@ -1807,6 +1807,10 @@ test("recipe rejection has one immutable exact-intent receipt and does not appro
   await db.ingestionCandidate.update({ where, data: { reviewActor: otherAdmin.id } });
   try {
     assert.deepEqual(await inspect(), { status: "invalid" });
+    assert.deepEqual(await rejectRecipeReview(db, input), {
+      status: "blocked",
+      reason: "decisionConflict",
+    });
   } finally {
     await db.ingestionCandidate.update({ where, data: { reviewActor: input.actorId } });
   }
