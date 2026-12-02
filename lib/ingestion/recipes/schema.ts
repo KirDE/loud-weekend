@@ -72,6 +72,7 @@ const step = z.strictObject({
   id,
   access,
   format: z.enum(["html", "json"]),
+  required: z.boolean().optional(),
   edition: valueReader,
   fields: z.strictObject({ lineup: valueReader.optional(), organizerName: valueReader.optional() }),
 });
@@ -89,7 +90,7 @@ export const importerRecipe = z
     for (const [index, item] of steps.entries()) {
       const validAccess =
         item.access.kind === "entry" ? index === 0 : prior.get(item.access.from) === "html";
-      if (!validAccess || prior.has(item.id)) {
+      if (!validAccess || prior.has(item.id) || (index === 0 && item.required === false)) {
         ctx.addIssue({ code: "custom", path: ["steps", index], message: "Invalid document graph" });
       }
       prior.set(item.id, item.format);

@@ -514,3 +514,33 @@ test("recipe completion fences stale generations and replacement leases after ro
   assert.equal(completed.consecutiveFailures, 0);
   assert.equal(completed.nextRunAt?.getTime(), reclaimedAt.getTime() + 86_400_000);
 });
+
+test("activation still needs full replay evidence for a recipe with optional diagnostics", async () => {
+  const { origin, source, scope, makeBinding, makeRecipe } = await createFixture("diagnostics");
+  const input = makeRecipe(1, ".old");
+  const recipe = {
+    ...input,
+    steps: input.steps.map((step, index) => (index === 1 ? { ...step, required: false } : step)),
+  };
+  await registerRecipeDraft(db, scope, makeBinding(1), recipe);
+  const captures = lineupCaptures(origin, source.url);
+  const change = {
+    ...scope,
+    expectedGeneration: 0,
+    reason: "Validate strict recipe activation",
+    target: { revision: 1, captures: captures.slice(0, 1) },
+  };
+  await assert.rejects(changeRecipeActivation(db, change), /Unexpected captured document count/);
+  assert.equal(await db.importerRecipeActivation.count({ where: { sourceId: source.id } }), 0);
+  assert.equal(
+    await db.adminAuditEntry.count({
+      where: { resourceKey: source.id, action: "importer.recipe.selection.changed" },
+    }),
+    0,
+  );
+  const selected = await changeRecipeActivation(db, {
+    ...change,
+    target: { revision: 1, captures },
+  });
+  assert.equal(selected.generation, 1);
+});

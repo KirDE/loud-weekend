@@ -86,6 +86,15 @@ recipe edits alone. Historical preview uses the immutable draft's original
 route even after the source URL changes. Captures are not stored by the draft
 repository.
 
+Offline diagnostics report a collected, failed or not-attempted outcome for
+each graph step. Linked steps are required unless the pinned recipe marks
+them optional; the entry step is always required. A failed step contributes
+no fields and its descendants are not attempted; independent successful
+steps retain their own evidence. Required collection completeness does not
+prove roster completeness, section-local edition evidence or publication
+eligibility. Diagnostics are not accepted as activation receipts: revision
+comparison and activation still require every step to succeed.
+
 The internal activation operation requires an administrator, the expected
 selection generation, a concise non-sensitive audit reason, and successful offline replay against the exact target
 pair. The audit records the old/new generation and revision plus the documents

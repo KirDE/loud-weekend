@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { replayRecipe } from "../lib/ingestion/recipes/replay.ts";
+import { diagnoseRecipeReplay, replayRecipe } from "../lib/ingestion/recipes/replay.ts";
 
 const origin = "https://festival.example";
 const observedAt = "2026-12-01T10:00:00.000Z";
@@ -157,4 +157,91 @@ test("unknown operations, unbounded payloads and excessive output are rejected",
   );
   const many = { ...lineup, body: lineup.body + '<p class="artist">A</p>'.repeat(150) };
   assert.throws(() => replayRecipe(binding, lineupRecipe, [many]), /Too many field matches/);
+});
+
+test("detailed replay retains independent evidence when an optional linked capture is absent", () => {
+  const optionalRecipe = structuredClone(linkedRecipe);
+  optionalRecipe.steps[0].fields.lineup = reader(".artist");
+  optionalRecipe.steps[1].required = false;
+  const entryCapture = { ...home, body: home.body + '<p class="artist">A</p>' };
+  const diagnostics = diagnoseRecipeReplay(binding, optionalRecipe, [entryCapture]);
+  assert.equal(diagnostics.requiredCollectionComplete, true);
+  assert.deepEqual(
+    diagnostics.steps.map(({ stepId, outcome, required }) => [stepId, outcome, required]),
+    [
+      ["home", "collected", true],
+      ["about", "failed", false],
+    ],
+  );
+  assert.equal(diagnostics.steps[1].reason, "captureUnavailable");
+  assert.deepEqual(diagnostics.observations.lineup.value, ["A"]);
+  assert.equal(diagnostics.observations.organizerName, undefined);
+  assert.throws(
+    () => replayRecipe(binding, optionalRecipe, [entryCapture]),
+    /Unexpected captured document count/,
+  );
+  assert.equal(
+    diagnoseRecipeReplay(binding, optionalRecipe, [entryCapture, about]).steps[1].outcome,
+    "collected",
+  );
+});
+
+test("detailed replay fails closed on wrong-edition ancestors and never uses their descendants", () => {
+  const foreign = { ...home, body: home.body.replace("2027", "2026") };
+  const diagnostics = diagnoseRecipeReplay(binding, linkedRecipe, [about, foreign]);
+  assert.equal(diagnostics.requiredCollectionComplete, false);
+  assert.deepEqual(
+    diagnostics.steps.map(({ outcome, reason }) => [outcome, reason]),
+    [
+      ["failed", "editionEvidence"],
+      ["notAttempted", "dependencyUnavailable"],
+    ],
+  );
+  assert.deepEqual(diagnostics.observations, {});
+  assert.deepEqual(diagnostics.documents, []);
+});
+
+test("detailed replay does not retain partly extracted fields from a failed step", () => {
+  const both = structuredClone(lineupRecipe);
+  both.steps[0].fields.organizerName = reader("#missing");
+  const diagnostics = diagnoseRecipeReplay(binding, both, [lineup]);
+  assert.deepEqual(diagnostics.observations, {});
+  assert.equal(diagnostics.requiredCollectionComplete, false);
+  assert.equal(diagnostics.steps[0].reason, "fieldEvidence");
+});
+
+test("detailed replay validates the capture envelope even for optional steps", () => {
+  const options = structuredClone(linkedRecipe);
+  options.steps[1].required = false;
+  assert.throws(
+    () => diagnoseRecipeReplay(binding, options, [home, { ...about, url: home.url }]),
+    /Duplicate/,
+  );
+  assert.throws(() =>
+    diagnoseRecipeReplay(binding, options, [
+      home,
+      { ...about, url: "https://other.example/about" },
+    ]),
+  );
+  assert.throws(() =>
+    diagnoseRecipeReplay(binding, options, [home, { ...about, body: "a".repeat(512 * 1024 + 1) }]),
+  );
+  options.steps[0].required = false;
+  assert.throws(() => diagnoseRecipeReplay(binding, options, [home, about]));
+});
+
+test("failed required discovery leaves independent evidence but never certifies required collection", () => {
+  const withLineup = structuredClone(linkedRecipe);
+  withLineup.steps[0].fields.lineup = reader(".artist");
+  const noLink = { ...lineup };
+  const diagnostics = diagnoseRecipeReplay(binding, withLineup, [about, noLink]);
+  assert.equal(diagnostics.requiredCollectionComplete, false);
+  assert.equal(diagnostics.steps[1].reason, "linkEvidence");
+  assert.deepEqual(diagnostics.observations.lineup.value, ["A & B"]);
+  assert.equal(diagnostics.observations.organizerName, undefined);
+  assert.deepEqual(diagnoseRecipeReplay(binding, withLineup, [noLink, about]), diagnostics);
+  assert.throws(
+    () => replayRecipe(binding, withLineup, [noLink, about]),
+    /Missing or ambiguous document link/,
+  );
 });
