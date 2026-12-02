@@ -15,11 +15,11 @@ requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
 test.after(() => db.$disconnect());
 
-test("recipe activation and rollback are audited without catalogue writes", async () => {
+async function createFixture(key: string) {
   const origin = "https://recipe.example.test";
   const festival = await db.festival.create({
     data: {
-      slug: "recipe-draft-fixture",
+      slug: `recipe-draft-${key}`,
       name: "Synthetic Recipe Draft",
       officialUrl: origin,
       country: "Testland",
@@ -51,9 +51,9 @@ test("recipe activation and rollback are audited without catalogue writes", asyn
     },
   });
   const admin = await db.user.create({
-    data: { email: "recipe-admin@example.test", role: "ADMIN" },
+    data: { email: `recipe-admin-${key}@example.test`, role: "ADMIN" },
   });
-  const user = await db.user.create({ data: { email: "recipe-viewer@example.test" } });
+  const user = await db.user.create({ data: { email: `recipe-viewer-${key}@example.test` } });
   const scope = { sourceId: source.id, editionId: edition.id, actorId: admin.id };
   const makeBinding = (revision: number, route = "/lineup") => ({
     version: 1,
@@ -85,6 +85,12 @@ test("recipe activation and rollback are audited without catalogue writes", asyn
       },
     ],
   });
+  return { origin, festival, edition, source, admin, user, scope, makeBinding, makeRecipe };
+}
+
+test("recipe activation and rollback are audited without catalogue writes", async () => {
+  const { origin, festival, edition, source, admin, user, scope, makeBinding, makeRecipe } =
+    await createFixture("audit");
   await assert.rejects(
     registerRecipeDraft(db, { ...scope, actorId: user.id }, makeBinding(1), makeRecipe(1, ".old")),
     /requires an administrator/,
@@ -212,6 +218,19 @@ test("recipe activation and rollback are audited without catalogue writes", asyn
     changeRecipeActivation(db, { ...change(0, 1), target: { revision: 1, captures: [] } }),
     /Unexpected captured document count/,
   );
+  await assert.rejects(
+    changeRecipeActivation(db, {
+      ...change(0, 1),
+      target: {
+        revision: 1,
+        captures: [
+          captures[0],
+          { ...captures[1], observedAt: new Date(Date.now() + 86_400_000).toISOString() },
+        ],
+      },
+    }),
+    /observed after activation/,
+  );
   assert.equal(await pinActiveRecipe(db, source.id), null);
   assert.deepEqual(await state(), before);
 
@@ -257,4 +276,86 @@ test("recipe activation and rollback are audited without catalogue writes", asyn
     [expectedEvidence, expectedEvidence, expectedEvidence, []],
   );
   assert.deepEqual({ ...after, audit: before.audit }, before);
+});
+
+test("route revisions remain replayable but only the currently registered route may be selected", async () => {
+  const {
+    origin,
+    source,
+    admin: actor,
+    scope,
+    makeBinding,
+    makeRecipe,
+  } = await createFixture("route");
+  await registerRecipeDraft(db, scope, makeBinding(1), makeRecipe(1, ".old"));
+  const nextUrl = origin + "/replacement";
+  const makeCaptures = (url: string) => [
+    {
+      url,
+      format: "html" as const,
+      observedAt: "2026-12-01T10:00:00.000Z",
+      body: '<h1 id="year">2027</h1><a id="lineup-link" href="/lineup">Lineup</a>',
+    },
+    {
+      url: origin + "/lineup",
+      format: "html" as const,
+      observedAt: "2026-12-01T10:01:00.000Z",
+      body: '<h1 id="year">2027</h1><p class="old">One</p>',
+    },
+  ];
+  const change = (expectedGeneration: number, revision: number, url: string) => ({
+    sourceId: source.id,
+    actorId: actor.id,
+    expectedGeneration,
+    target: { revision, captures: makeCaptures(url) },
+  });
+  await db.festivalSource.update({ where: { id: source.id }, data: { url: nextUrl } });
+  await registerRecipeDraft(
+    db,
+    scope,
+    { ...makeBinding(2), entryPath: "/replacement", documentPaths: ["/replacement", "/lineup"] },
+    makeRecipe(2, ".old"),
+  );
+  const comparison = await diffRecipeDrafts(
+    db,
+    source.id,
+    { before: 1, after: 2 },
+    { mode: "per-revision", before: makeCaptures(source.url), after: makeCaptures(nextUrl) },
+  );
+  assert.deepEqual(comparison.changedFields, []);
+  assert.equal(comparison.before.documents[0].url, source.url);
+  assert.equal(comparison.after.documents[0].url, nextUrl);
+  await assert.rejects(
+    changeRecipeActivation(db, change(0, 1, source.url)),
+    /registered source and edition/,
+  );
+  await changeRecipeActivation(db, change(0, 2, nextUrl));
+  assert.equal((await pinActiveRecipe(db, source.id))?.binding.entryPath, "/replacement");
+
+  await db.festivalSource.update({ where: { id: source.id }, data: { url: source.url } });
+  await assert.rejects(pinActiveRecipe(db, source.id), /registered source and edition/);
+  await changeRecipeActivation(db, change(1, 1, source.url));
+  assert.equal((await pinActiveRecipe(db, source.id))?.binding.entryPath, "/edition");
+
+  await db.festivalEdition.update({
+    where: { id: scope.editionId },
+    data: { recordState: "ARCHIVED" },
+  });
+  await assert.rejects(
+    registerRecipeDraft(db, scope, makeBinding(3), makeRecipe(3, ".old")),
+    /registered source and edition/,
+  );
+  await assert.rejects(pinActiveRecipe(db, source.id), /registered source and edition/);
+  await changeRecipeActivation(db, { ...change(2, 1, source.url), target: null });
+  await assert.rejects(
+    changeRecipeActivation(db, change(3, 1, source.url)),
+    /registered source and edition/,
+  );
+  const history = await replayRecipeDraft(
+    db,
+    { sourceId: source.id, revision: 1 },
+    makeCaptures(source.url),
+  );
+  assert.deepEqual(history.observations.lineup?.value, ["One"]);
+  assert.equal(await pinActiveRecipe(db, source.id), null);
 });

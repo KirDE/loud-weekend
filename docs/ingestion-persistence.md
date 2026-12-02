@@ -82,13 +82,19 @@ changes, choose `per-revision` and supply a complete capture set for each
 revision. Each set must independently pass its revision's route and edition
 checks. The preview labels the comparison mode and returns both sets of
 document evidence; differences on separate captures cannot be attributed to
-recipe edits alone. Captures are not stored by the draft repository.
+recipe edits alone. Historical preview uses the immutable draft's original
+route even after the source URL changes. Captures are not stored by the draft
+repository.
 
 The internal activation operation requires an administrator, the expected
 selection generation, and successful offline replay against the exact target
 pair. The audit records the old/new generation and revision plus the documents
-supporting the replay, including discovery-only steps. To roll back, select the earlier revision with evidence
-for that revision, or clear the selection to leave it inactive. The generation
+supporting the replay, including discovery-only steps. Activation rejects
+future-dated capture evidence. Registration, selection and pinning reject
+archived editions and require the currently registered route. To roll back
+across a route change, an authorized source configuration change must restore
+the earlier route before selecting that revision with its own evidence.
+Alternatively, clear the selection to leave it inactive. The generation
 advances even after deactivation, so delayed operators cannot overwrite a
 newer selection. A selection snapshot binds one immutable pair for a future
 attempt even if the pointer changes later.

@@ -1,5 +1,5 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { loadRecipeDraft, requireRecipeAdministrator, type Captures } from "./drafts.ts";
+import { loadApplicableRecipeDraft, requireRecipeAdministrator, type Captures } from "./drafts.ts";
 import { replayRecipe } from "./replay.ts";
 
 type ActivationTarget = { revision: number; captures: Captures } | null;
@@ -27,9 +27,17 @@ export async function changeRecipeActivation(db: PrismaClient, change: Activatio
       let editionId: string | null = null;
       let documents: Prisma.InputJsonValue = [];
       if (change.target) {
-        const pair = await loadRecipeDraft(tx, { ...where, revision: change.target.revision });
+        const pair = await loadApplicableRecipeDraft(tx, {
+          ...where,
+          revision: change.target.revision,
+        });
         editionId = pair.editionId;
-        documents = replayRecipe(pair.binding, pair.recipe, change.target.captures).documents;
+        const checkedAt = Date.now();
+        const replay = replayRecipe(pair.binding, pair.recipe, change.target.captures);
+        if (replay.documents.some((document) => Date.parse(document.observedAt) > checkedAt)) {
+          throw new Error("Recipe evidence cannot be observed after activation");
+        }
+        documents = replay.documents;
       }
 
       const generation = change.expectedGeneration + 1;
@@ -65,7 +73,7 @@ export async function pinActiveRecipe(db: PrismaClient, sourceId: string) {
     async (tx) => {
       const selection = await tx.importerRecipeActivation.findUnique({ where: { sourceId } });
       if (selection?.revision == null) return null;
-      const pair = await loadRecipeDraft(tx, { sourceId, revision: selection.revision });
+      const pair = await loadApplicableRecipeDraft(tx, { sourceId, revision: selection.revision });
       return { ...pair, sourceId, generation: selection.generation };
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },

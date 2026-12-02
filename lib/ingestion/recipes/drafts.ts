@@ -8,19 +8,21 @@ type PreviewCaptures =
   | { mode: "shared"; captures: Captures }
   | { mode: "per-revision"; before: Captures; after: Captures };
 
+function registeredSource(db: Pick<Prisma.TransactionClient, "festivalSource">, id: string) {
+  return db.festivalSource.findUnique({
+    where: { id },
+    include: { edition: { select: { year: true, festivalId: true, recordState: true } } },
+  });
+}
+
 function assertSource(
-  source: {
-    url: string;
-    editionId: string | null;
-    editionYear: number;
-    festivalId: string | null;
-    edition: { year: number; festivalId: string } | null;
-  } | null,
+  source: Awaited<ReturnType<typeof registeredSource>>,
   binding: ReturnType<typeof validateRecipePair>["binding"],
   editionId: string,
 ) {
   if (
     !source?.edition ||
+    source.edition.recordState === "ARCHIVED" ||
     source.editionId !== editionId ||
     source.edition.year !== binding.editionYear ||
     source.editionYear !== binding.editionYear ||
@@ -50,10 +52,7 @@ export async function registerRecipeDraft(
   return db.$transaction(
     async (tx) => {
       await requireRecipeAdministrator(tx, scope.actorId);
-      const source = await tx.festivalSource.findUnique({
-        where: { id: scope.sourceId },
-        include: { edition: { select: { year: true, festivalId: true } } },
-      });
+      const source = await registeredSource(tx, scope.sourceId);
       assertSource(source, binding, scope.editionId);
       const draft = await tx.importerRecipeDraft.create({
         data: {
@@ -80,25 +79,30 @@ export async function registerRecipeDraft(
   );
 }
 
-export async function loadRecipeDraft(
-  db: Pick<PrismaClient, "importerRecipeDraft">,
-  key: { sourceId: string; revision: number },
-) {
+type DraftKey = { sourceId: string; revision: number };
+
+// Historical reads use the immutable authorization captured at registration.
+async function loadRecipeDraft(db: Pick<PrismaClient, "importerRecipeDraft">, key: DraftKey) {
   const draft = await db.importerRecipeDraft.findUniqueOrThrow({
     where: { sourceId_revision: key },
-    include: { source: { include: { edition: { select: { year: true, festivalId: true } } } } },
   });
   const { binding, recipe } = validateRecipePair(draft.binding, draft.recipe);
   if (binding.revision !== key.revision || recipe.revision !== key.revision) {
     throw new Error("Stored recipe revision does not match its key");
   }
-  assertSource(draft.source, binding, draft.editionId);
   return { binding, recipe, editionId: draft.editionId };
+}
+
+// A retained historical route is not permission to use it for new work.
+export async function loadApplicableRecipeDraft(tx: Prisma.TransactionClient, key: DraftKey) {
+  const draft = await loadRecipeDraft(tx, key);
+  assertSource(await registeredSource(tx, key.sourceId), draft.binding, draft.editionId);
+  return draft;
 }
 
 export async function replayRecipeDraft(
   db: Pick<PrismaClient, "importerRecipeDraft">,
-  key: { sourceId: string; revision: number },
+  key: DraftKey,
   captures: Captures,
 ) {
   const { binding, recipe } = await loadRecipeDraft(db, key);
