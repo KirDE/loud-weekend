@@ -21,6 +21,7 @@ import {
   storeRecipeCaptures,
 } from "../lib/ingestion/recipes/capture-store.ts";
 import { replaySealedRecipe, sealRecipeCaptures } from "../lib/ingestion/recipes/sealed-replay.ts";
+import { inspectRecipeReviewInput } from "../lib/ingestion/recipes/review-preflight.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import {
   diffRecipeDrafts,
@@ -1013,6 +1014,32 @@ test("attempt captures belong to one live claim and remain readable after rollba
   });
   assert.equal(stored.pin?.id, attempt.id);
   assert.equal(stored.pin?.generation, 1);
+  const review = () => inspectRecipeReviewInput(db, { id: run.id, actorId: scope.actorId });
+  await assert.rejects(
+    inspectRecipeReviewInput(db, { id: run.id, actorId: user.id }),
+    /administrator/,
+  );
+  const reviewInput = await review();
+  assert.equal(reviewInput.status, "apparentMatch");
+  assert.equal(reviewInput.attempt?.id, attempt.id);
+  assert.equal(reviewInput.manifestSha256, run.manifestSha256);
+  const editionWhere = { id: scope.editionId };
+  await db.festivalEdition.update({ where: editionWhere, data: { completeness: "PARTIAL" } });
+  assert.deepEqual(await review(), { status: "blocked", reason: "catalogueChanged" });
+  await db.festivalEdition.update({ where: editionWhere, data: { completeness: "TBA" } });
+  assert.equal((await review()).status, "apparentMatch");
+  await db.festivalSource.update({ where, data: { url: origin + "/moved-edition" } });
+  assert.deepEqual(await review(), { status: "blocked", reason: "attemptNotCurrent" });
+  await db.festivalSource.update({ where, data: { url: source.url, updatedAt: before.updatedAt } });
+  await db.festivalSource.update({
+    where,
+    data: { leaseExpiresAt: new Date(0), updatedAt: before.updatedAt },
+  });
+  assert.deepEqual(await review(), { status: "blocked", reason: "attemptNotCurrent" });
+  await db.festivalSource.update({
+    where,
+    data: { leaseExpiresAt: before.leaseExpiresAt, updatedAt: before.updatedAt },
+  });
   await assert.rejects(
     storeRecipeCaptures(db, key, acquired, { now, expiresAt }, attempt),
     /Unique constraint/,
@@ -1020,6 +1047,7 @@ test("attempt captures belong to one live claim and remain readable after rollba
   assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), before);
   await select(1, false);
   await select(2, true);
+  assert.deepEqual(await review(), { status: "blocked", reason: "attemptNotCurrent" });
   await assert.rejects(
     storeRecipeCaptures(db, key, acquired, { now, expiresAt }, attempt),
     /no longer active/,

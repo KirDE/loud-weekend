@@ -83,6 +83,15 @@ rollback to the same revision. Legacy renewal and acknowledgement reject recipe 
 The recipe claim and capture paths are not connected to the production scheduler,
 review queue or publication.
 
+The internal administrator-only recipe review preflight checks a sealed capture in a
+read-only database snapshot before any future candidate staging. It requires the
+original live recipe claim, the same active generation and exact source/edition,
+successful required steps and an unchanged version-2 catalogue baseline.
+An apparent match reports the capture digest and pinned lineage, not permission
+to publish or proof that the roster is complete. Any future writer must recheck
+applicability atomically with its effects. Historical replay intentionally remains
+available after release or rollback, subject to capture retention.
+
 All scans have sentinel bounds: 1,000 sources, 1,000 pending REVIEW candidates, and 100
 evidence rows and 100 diff rows per scanned candidate. At most 2,000 identities receive one
 latest-attempt lookup each (`findFirst`, not an unbounded history read). Any sentinel overflow aborts the
