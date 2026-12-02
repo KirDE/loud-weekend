@@ -47,7 +47,8 @@ test("the public map shows only persisted venue evidence for the selected editio
         editions: {
           create: {
             year: edition,
-            status: "TBA",
+            startDate: new Date("2027-08-06T00:00:00Z"),
+            status: "PARTIAL",
             ticketStatus: "UNKNOWN",
             recordState: "CURRENT",
             completeness: "TBA",
