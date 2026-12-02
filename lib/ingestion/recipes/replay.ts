@@ -36,8 +36,16 @@ type Observation<T> = {
   sectionProof?: SectionProof;
 };
 
-type FailReason =
-  "linkEvidence" | "captureUnavailable" | "documentFormat" | "editionEvidence" | "fieldEvidence";
+type FailReason = "linkEvidence" | "captureUnavailable" | "documentFormat" | "editionEvidence";
+type FieldFailure = {
+  field: keyof RecipeStep["fields"];
+  reader: Reader;
+  evidence: Evidence;
+  edition: { observedYear: number } & (
+    | { scope: "document"; reader: Reader }
+    | { scope: "htmlSection"; sectionSelector: string; reader: HtmlReader }
+  );
+};
 type DiscoveryProof = {
   parentStepId: string;
   parentDocumentSha256: string;
@@ -50,6 +58,7 @@ type StepOutcome = StepContext &
   (
     | { outcome: "collected"; evidence: Evidence }
     | { outcome: "failed"; reason: FailReason }
+    | { outcome: "failed"; reason: "fieldEvidence"; fieldFailure: FieldFailure }
     | { outcome: "notAttempted"; reason: "dependencyUnavailable" }
   );
 type LineupObservation = Observation<string[]> & {
@@ -74,6 +83,15 @@ class StepError extends Error {
   constructor(reason: StepError["reason"], message: string) {
     super(message);
     this.reason = reason;
+  }
+}
+
+class FieldEvidenceError extends Error {
+  constructor(
+    message: string,
+    readonly fieldFailure: FieldFailure,
+  ) {
+    super(message);
   }
 }
 
@@ -241,21 +259,35 @@ function collectStep(
       },
     };
   }
-  const observations = evidencePhase("fieldEvidence", () => {
-    const output: Observations = {};
-    if (step.fields.lineup) {
-      const values = textValues(doc, step.fields.lineup, MAX_FIELD_VALUES, step.section);
-      output.lineup = {
-        ...observe([...new Set(values)], step.fields.lineup),
-        items: values.map((value, matchIndex) => ({ value, matchIndex })),
-      };
+  function collectField(field: FieldFailure["field"], reader: Reader, limit: number) {
+    try {
+      return textValues(doc, reader, limit, step.section);
+    } catch (error) {
+      if (!(error instanceof EvidenceError)) throw error;
+      const edition: FieldFailure["edition"] =
+        step.section && step.edition.kind === "html"
+          ? {
+              scope: "htmlSection",
+              sectionSelector: step.section,
+              observedYear,
+              reader: step.edition,
+            }
+          : { scope: "document", observedYear, reader: step.edition };
+      throw new FieldEvidenceError(error.message, { field, reader, evidence, edition });
     }
-    if (step.fields.organizerName) {
-      const [value] = textValues(doc, step.fields.organizerName, 1, step.section);
-      output.organizerName = observe(value, step.fields.organizerName);
-    }
-    return output;
-  });
+  }
+  const observations: Observations = {};
+  if (step.fields.lineup) {
+    const values = collectField("lineup", step.fields.lineup, MAX_FIELD_VALUES);
+    observations.lineup = {
+      ...observe([...new Set(values)], step.fields.lineup),
+      items: values.map((value, matchIndex) => ({ value, matchIndex })),
+    };
+  }
+  if (step.fields.organizerName) {
+    const [value] = collectField("organizerName", step.fields.organizerName, 1);
+    observations.organizerName = observe(value, step.fields.organizerName);
+  }
   return { doc, evidence, observations };
 }
 
@@ -302,8 +334,17 @@ function executeReplay(
       Object.assign(observations, collected.observations);
       steps.push({ ...context, outcome: "collected", evidence: collected.evidence });
     } catch (error) {
-      if (strict || !(error instanceof StepError)) throw error;
-      if (error.reason === "dependencyUnavailable") {
+      if (strict) throw error;
+      if (error instanceof FieldEvidenceError) {
+        steps.push({
+          ...context,
+          outcome: "failed",
+          reason: "fieldEvidence",
+          fieldFailure: error.fieldFailure,
+        });
+      } else if (!(error instanceof StepError)) {
+        throw error;
+      } else if (error.reason === "dependencyUnavailable") {
         steps.push({ ...context, outcome: "notAttempted", reason: error.reason });
       } else {
         steps.push({ ...context, outcome: "failed", reason: error.reason });

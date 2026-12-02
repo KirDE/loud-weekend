@@ -284,13 +284,37 @@ test("detailed replay fails closed on wrong-edition ancestors and never uses the
   assert.deepEqual(diagnostics.documents, []);
 });
 
-test("detailed replay does not retain partly extracted fields from a failed step", () => {
+test("detailed replay identifies the failed reader without retaining partly extracted fields", () => {
   const both = structuredClone(lineupRecipe);
   both.steps[0].fields.organizerName = reader("#missing");
   const diagnostics = diagnoseRecipeReplay(binding, both, [lineup]);
   assert.deepEqual(diagnostics.observations, {});
+  assert.deepEqual(diagnostics.documents, []);
   assert.equal(diagnostics.requiredCollectionComplete, false);
   assert.equal(diagnostics.steps[0].reason, "fieldEvidence");
+  assert.deepEqual(diagnostics.steps[0].fieldFailure, {
+    field: "organizerName",
+    reader: reader("#missing"),
+    evidence: {
+      url: lineup.url,
+      stepId: "home",
+      observedAt,
+      documentSha256: createHash("sha256").update(lineup.body).digest("hex"),
+    },
+    edition: { scope: "document", observedYear: 2027, reader: reader("#year") },
+  });
+  assert.throws(() => replayRecipe(binding, both, [lineup]), /Missing or ambiguous field evidence/);
+});
+
+test("a field failure does not allow discovery through the failed document", () => {
+  const withRequiredField = structuredClone(linkedRecipe);
+  withRequiredField.steps[0].fields.lineup = reader(".artist");
+  const diagnostics = diagnoseRecipeReplay(binding, withRequiredField, [home, about]);
+  assert.equal(diagnostics.steps[0].fieldFailure.field, "lineup");
+  assert.equal(diagnostics.steps[1].reason, "dependencyUnavailable");
+  assert.equal(diagnostics.steps[1].discovery, undefined);
+  assert.deepEqual(diagnostics.documents, []);
+  assert.deepEqual(diagnostics.observations, {});
 });
 
 test("detailed replay validates the capture envelope even for optional steps", () => {
@@ -385,6 +409,17 @@ test("scoped year and field selectors cannot borrow evidence from the neighborin
     const diagnostic = diagnoseRecipeReplay(binding, invalid, [mixedEdition]);
     assert.deepEqual(diagnostic.observations, {});
     assert.equal(diagnostic.steps[0].reason, reason);
+    if (reason === "fieldEvidence") {
+      assert.equal(diagnostic.steps[0].fieldFailure.field, "lineup");
+      assert.deepEqual(diagnostic.steps[0].fieldFailure.edition, {
+        scope: "htmlSection",
+        sectionSelector: "#current",
+        observedYear: 2027,
+        reader: reader(".year"),
+      });
+    } else {
+      assert.equal(diagnostic.steps[0].fieldFailure, undefined);
+    }
     assert.equal(diagnostic.requiredCollectionComplete, false);
   }
 });
