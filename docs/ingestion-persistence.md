@@ -58,3 +58,29 @@ After registration, let the existing native worker collect normally. Inspect onl
 use protected candidate review/publication and public readback before calling the task delivered.
 Registration alone is not evidence of published camping facts or a complete editorial overview.
 The native CLI tests use a disposable database; never exercise registration on production as a test.
+
+## Universal importer draft replay
+
+Recipe v1 is a dormant, versioned data format for authorized source operators.
+The shared engine owns its bounded operations, input checks and output semantics.
+A source binding owns the exact registered HTTPS origin, edition and permitted
+routes; a recipe revision owns the document order, selectors and JSON paths.
+Registering a draft does not configure a worker or change source cadence.
+
+The internal draft repository requires an administrator identity and an exact
+registered source and edition. It appends an immutable binding/recipe pair and
+an audit receipt in one transaction. Each edit appends a different revision;
+never overwrite a previously reviewed pair. The repository is not a public API.
+
+Replay accepts captured public documents only. It never follows a link over the
+network. Route discovery selects exactly one previously authorized, captured
+destination. Each document must prove its own edition. Each output carries
+its source URL, observed time and document hash; it is a preview, not reviewed
+catalogue evidence. Identical captures may be replayed against two revisions to
+compare normalized fields; replaying the old revision still yields its old
+output. Captures are not stored by the draft repository.
+
+This stage has no live transport, activation, attempt integration, or publication
+path. Existing adapters and protected publication are unchanged. The reference
+fixtures cover a lineup page and a multi-step organizer source. Migration and
+legacy cleanup are not enabled by these drafts.

@@ -30,7 +30,7 @@
     "test:logo-serving": "node --import tsx --test tests/logo-serving.test.ts tests/festival-logo.test.ts",
     "test:logo-serving-db": "node --import tsx --test tests/logo-serving.e2e.test.ts",
     "test:due-worker": "node --import tsx --test --test-concurrency=1 tests/ingestion-due-worker.e2e.test.mjs tests/db-due-health.e2e.test.mjs",
-    "test:sources": "node --import tsx --test tests/source-configuration.test.ts tests/source-repository.e2e.test.ts tests/organizer-source-registration.test.ts tests/organizer-source-registration.e2e.test.ts",
+    "test:sources": "node --import tsx --test tests/source-configuration.test.ts tests/source-repository.e2e.test.ts tests/organizer-source-registration.test.ts tests/organizer-source-registration.e2e.test.ts tests/importer-recipe-drafts.e2e.test.ts",
     "test:catalog-db": "node --import tsx --test --test-concurrency=1 tests/catalog-repository.e2e.test.ts tests/catalog-publication.e2e.test.ts tests/artist-notifications.e2e.test.ts tests/artist-aliases.e2e.test.mjs tests/ingestion-lease.e2e.test.ts tests/spotify-repertoire.e2e.test.mjs tests/selection-playlist-canonical.e2e.test.ts tests/group-trips.e2e.test.ts tests/origin-import-mode.e2e.test.ts tests/origin-country-index.e2e.test.ts tests/camping-amenities.e2e.test.ts tests/edition-organizer-staging.e2e.test.ts",
     "test:integration": "node --test --test-concurrency=1 tests/integration/account-routes.test.mjs tests/integration/notification-routes.test.mjs tests/integration/admin-workflows.test.mjs",
     "test:notifications:e2e": "node tests/notification-e2e.mjs",

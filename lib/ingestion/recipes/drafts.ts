@@ -1,0 +1,109 @@
+import { Prisma, type PrismaClient } from "@prisma/client";
+import { replayRecipe } from "./replay.ts";
+import { validateRecipePair } from "./schema.ts";
+
+type Captures = Parameters<typeof replayRecipe>[2];
+
+function assertSource(
+  source: {
+    url: string;
+    editionId: string | null;
+    editionYear: number;
+    festivalId: string | null;
+    edition: { year: number; festivalId: string } | null;
+  } | null,
+  binding: ReturnType<typeof validateRecipePair>["binding"],
+  editionId: string,
+) {
+  if (
+    !source?.edition ||
+    source.editionId !== editionId ||
+    source.edition.year !== binding.editionYear ||
+    source.editionYear !== binding.editionYear ||
+    source.festivalId !== source.edition.festivalId ||
+    source.url !== binding.origin + binding.entryPath
+  )
+    throw new Error("Recipe does not match the registered source and edition");
+}
+
+// Internal DB capability only. Not a route or an ingestion-agent grant.
+export async function registerRecipeDraft(
+  db: PrismaClient,
+  scope: { sourceId: string; editionId: string; actorId: string },
+  bindingInput: unknown,
+  recipeInput: unknown,
+) {
+  const { binding, recipe } = validateRecipePair(bindingInput, recipeInput);
+  if (binding.revision !== recipe.revision) throw new Error("Draft revisions must match");
+  return db.$transaction(
+    async (tx) => {
+      const actor = await tx.user.findUnique({
+        where: { id: scope.actorId },
+        select: { role: true },
+      });
+      if (actor?.role !== "ADMIN")
+        throw new Error("Recipe draft registration requires an administrator");
+      const source = await tx.festivalSource.findUnique({
+        where: { id: scope.sourceId },
+        include: { edition: { select: { year: true, festivalId: true } } },
+      });
+      assertSource(source, binding, scope.editionId);
+      const draft = await tx.importerRecipeDraft.create({
+        data: {
+          sourceId: scope.sourceId,
+          editionId: scope.editionId,
+          revision: recipe.revision,
+          binding,
+          recipe,
+        },
+        select: { sourceId: true, revision: true },
+      });
+      await tx.adminAuditEntry.create({
+        data: {
+          actorId: scope.actorId,
+          actorLabel: "importer-recipe-operator",
+          action: "importer.recipe.draft.registered",
+          resourceKey: draft.sourceId,
+          afterValue: { revision: draft.revision, editionId: scope.editionId },
+        },
+      });
+      return draft;
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+  );
+}
+
+export async function replayRecipeDraft(
+  db: Pick<PrismaClient, "importerRecipeDraft">,
+  key: { sourceId: string; revision: number },
+  captures: Captures,
+) {
+  const draft = await db.importerRecipeDraft.findUniqueOrThrow({
+    where: { sourceId_revision: key },
+    include: { source: { include: { edition: { select: { year: true, festivalId: true } } } } },
+  });
+  const { binding, recipe } = validateRecipePair(draft.binding, draft.recipe);
+  if (binding.revision !== key.revision || recipe.revision !== key.revision) {
+    throw new Error("Stored recipe revision does not match its key");
+  }
+  assertSource(draft.source, binding, draft.editionId);
+  return replayRecipe(binding, recipe, captures);
+}
+
+export async function diffRecipeDrafts(
+  db: Pick<PrismaClient, "importerRecipeDraft">,
+  sourceId: string,
+  revisions: { before: number; after: number },
+  captures: Captures,
+) {
+  const [before, after] = await Promise.all([
+    replayRecipeDraft(db, { sourceId, revision: revisions.before }, captures),
+    replayRecipeDraft(db, { sourceId, revision: revisions.after }, captures),
+  ]);
+  const changedFields = (["lineup", "organizerName"] as const).filter(
+    (field) =>
+      JSON.stringify(before.observations[field]?.value) !==
+      JSON.stringify(after.observations[field]?.value),
+  );
+  return { before, after, changedFields };
+}

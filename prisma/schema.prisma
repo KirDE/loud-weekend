@@ -657,12 +657,28 @@ model FestivalSource {
   updatedAt          DateTime  @updatedAt
   festival           Festival? @relation(fields: [festivalId], references: [id], onDelete: SetNull)
 
+  recipeDrafts ImporterRecipeDraft[]
+
   @@unique([festivalSlug, url])
   @@index([enabled, refreshPolicy])
   @@index([enabled, nextRunAt])
   @@index([leaseExpiresAt])
   @@index([editionId])
 }
+
+// Dormant revision pairs; no scheduled source reads from this table.
+model ImporterRecipeDraft {
+  sourceId   String
+  revision   Int
+  editionId  String
+  binding    Json
+  recipe     Json
+  createdAt  DateTime @default(now())
+  source     FestivalSource @relation(fields: [sourceId], references: [id], onDelete: Restrict)
+
+  @@id([sourceId, revision])
+}
+
 
 model AdminDraft {
   id            String            @id @default(cuid())
