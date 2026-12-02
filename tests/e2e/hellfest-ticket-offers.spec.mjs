@@ -19,7 +19,7 @@ const resaleUrl = "https://tickets.hellfest.fr/en/resale.html";
 const labels = {
   en: [
     "Load latest proposal",
-    "Approve categories",
+    "Approve categories and resale link",
     "Approved",
     "Sold out",
     "Not on sale yet",
@@ -28,7 +28,7 @@ const labels = {
   ],
   de: [
     "Aktuellen Vorschlag laden",
-    "Kategorien freigeben",
+    "Kategorien und Weiterverkaufslink freigeben",
     "Freigegeben",
     "Ausverkauft",
     "Noch nicht im Verkauf",
@@ -37,7 +37,7 @@ const labels = {
   ],
   ru: [
     "Загрузить свежий снимок",
-    "Одобрить категории",
+    "Одобрить категории и ссылку на перепродажу",
     "Одобрено",
     "Распродано",
     "Продажи ещё не открыты",
@@ -145,7 +145,7 @@ async function noOverflow(page) {
   expect(sizes.body, JSON.stringify(sizes)).toBeLessThanOrEqual(sizes.viewport);
 }
 
-test("real session review publishes independent tiers; EN/DE/RU desktop and mobile", async ({
+test("real session review publishes independent tiers and resale information; EN/DE/RU desktop and mobile", async ({
   page,
 }, testInfo) => {
   test.setTimeout(180_000);
@@ -177,6 +177,7 @@ test("real session review publishes independent tiers; EN/DE/RU desktop and mobi
     await queue.getByRole("button", { name: labels[locale][0], exact: true }).click();
     await expect(queue.locator("[data-tier-kind=full_pass]")).toContainText(labels[locale][3]);
     await expect(queue.locator("[data-tier-kind=day_pass]")).toContainText(labels[locale][4]);
+    await expect(queue.getByRole("button", { name: labels[locale][1], exact: true })).toBeVisible();
     await queue.locator("summary").click();
     await expect(queue.locator("code")).toHaveText(/^[a-f0-9]{64}$/);
     for (const width of [1280, 320, 375, 390]) {

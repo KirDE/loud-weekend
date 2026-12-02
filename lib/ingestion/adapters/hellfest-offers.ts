@@ -1,4 +1,5 @@
 import { load } from "cheerio";
+import { removeHiddenHellfestMarkup } from "./hellfest-ticket-visibility.ts";
 import { extractHellfestResaleEvidence } from "./hellfest-resale.ts";
 
 type OptionalResaleDocuments = Omit<
@@ -58,17 +59,8 @@ export function extractHellfestOfferProposals(input: {
   if (Buffer.byteLength(input.html) > 2_000_000)
     return fail("Hellfest document exceeds bounded size");
   const $ = load(input.html);
-  $(
-    "script,style,template,noscript,nav,aside,footer,[hidden],[inert],[aria-hidden='true']",
-  ).remove();
-  $("[style]").each((_, el) => {
-    if (
-      /display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)|opacity\s*:\s*0(?:\s|;|$)/i.test(
-        $(el).attr("style") ?? "",
-      )
-    )
-      $(el).remove();
-  });
+  $("nav,aside,footer").remove();
+  removeHiddenHellfestMarkup($);
   const title = compact($("title").text());
   const identity = title.match(
     /^Hellfest \| (\d{1,2}) > (\d{1,2}) Juin (20\d{2}) \| Clisson - France$/,

@@ -11,11 +11,14 @@ const copy = {
     help:
       "Review the categories and their source evidence. " +
       "Approval publishes these categories only, not an overall ticket status.",
+    helpWithResale:
+      "Approval publishes these categories and the official resale link shown below, not an overall ticket status.",
     refresh: "Load latest proposal",
     pending: "Pending review — not published",
     approved: "Approved",
     rejected: "Rejected",
     approve: "Approve categories",
+    approveWithResale: "Approve categories and resale link",
     reject: "Reject proposal",
     empty: "No proposal collected",
     error:
@@ -30,11 +33,15 @@ const copy = {
     help:
       "Kategorien und Quellenbelege prüfen. " +
       "Die Freigabe veröffentlicht nur diese Kategorien, keinen allgemeinen Ticketstatus.",
+    helpWithResale:
+      "Die Freigabe veröffentlicht diese Kategorien und den unten gezeigten offiziellen " +
+      "Weiterverkaufslink. Der allgemeine Ticketstatus bleibt unverändert.",
     refresh: "Aktuellen Vorschlag laden",
     pending: "Prüfung ausstehend — nicht veröffentlicht",
     approved: "Freigegeben",
     rejected: "Abgelehnt",
     approve: "Kategorien freigeben",
+    approveWithResale: "Kategorien und Weiterverkaufslink freigeben",
     reject: "Vorschlag ablehnen",
     empty: "Kein Vorschlag erfasst",
     error:
@@ -49,11 +56,15 @@ const copy = {
     help:
       "Проверьте категории и доказательства источника. " +
       "Одобрение публикует только эти категории, не общий статус билетов.",
+    helpWithResale:
+      "Одобрение публикует эти категории и указанную ниже официальную ссылку на перепродажу. Общий " +
+      "статус билетов не меняется.",
     refresh: "Загрузить свежий снимок",
     pending: "Ожидает проверки — не опубликовано",
     approved: "Одобрено",
     rejected: "Отклонено",
     approve: "Одобрить категории",
+    approveWithResale: "Одобрить категории и ссылку на перепродажу",
     reject: "Отклонить снимок",
     empty: "Снимок ещё не собран",
     error:
@@ -114,7 +125,7 @@ export function TicketOfferReviewQueue({
       <h3>
         {t.title} · {year}
       </h3>
-      <p>{t.help}</p>
+      <p>{snapshot?.proposal.resale ? t.helpWithResale : t.help}</p>
       <button type="button" className="secondary" disabled={state === "busy"} onClick={() => run()}>
         {state === "busy" ? t.busy : t.refresh}
       </button>
@@ -154,7 +165,7 @@ export function TicketOfferReviewQueue({
                 disabled={state === "busy" || expired}
                 onClick={() => run("approve")}
               >
-                {t.approve}
+                {snapshot.proposal.resale ? t.approveWithResale : t.approve}
               </button>
             </div>
           )}

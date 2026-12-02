@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { load } from "cheerio";
+import { removeHiddenHellfestMarkup } from "./hellfest-ticket-visibility.ts";
 
 export const HELLFEST_RESALE_OFFICE = "https://tickets.hellfest.fr/en/index.html";
 const officeCanonical = "https://tickets.hellfest.fr/en/";
@@ -25,11 +26,7 @@ function exactDocument(response: Document, finalUrl: string, canonical: string, 
     titles.text().trim() !== title
   )
     return null;
-  $("script,style,template,noscript,[hidden],[inert],[aria-hidden='true']").remove();
-  $("[style]").each((_, el) => {
-    if (/display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)/i.test($(el).attr("style") ?? ""))
-      $(el).remove();
-  });
+  removeHiddenHellfestMarkup($);
   return $;
 }
 

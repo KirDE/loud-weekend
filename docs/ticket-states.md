@@ -27,3 +27,8 @@ members on rollback or rewrite historical evidence.
 Regression coverage: `tests/tickets.test.mjs` (EN/DE/RU rendering, filters and JSON-LD)
 and the ticket publication case in `tests/catalog-publication.e2e.test.ts` against
 a guarded, disposable local database. No production provider calls are required.
+
+The reviewed Hellfest tier snapshot may also carry a separate official resale
+information link. The approval screen explicitly identifies that link as part
+of the same decision. It does not verify a resale offer, availability, price or
+fees, and the link does not change overall ticket status or MusicEvent JSON-LD.

@@ -47,6 +47,8 @@ test("does not mistake hidden, ancillary or third-party links for official ordin
     officeHtml.replace("<a ", "<a hidden "),
     `<base href="https://other.invalid/">${officeHtml}`,
     officeHtml.replace("<a ", '<a style="display:none" '),
+    officeHtml.replace("<a ", '<a style="opacity: 0" '),
+    officeHtml.replace("<a ", '<div style="opacity: 0 !important"><a ') + "</div>",
     officeHtml.replace("./resale.html", "./extreme-zone-resale.html"),
     officeHtml.replace("./resale.html", "https://third-party.invalid/en/resale.html"),
     officeHtml.replace("./resale.html", "./resale.html?session=foreign"),
