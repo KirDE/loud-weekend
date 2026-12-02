@@ -55,16 +55,16 @@ test("recipe activation and rollback are audited without catalogue writes", asyn
   });
   const user = await db.user.create({ data: { email: "recipe-viewer@example.test" } });
   const scope = { sourceId: source.id, editionId: edition.id, actorId: admin.id };
-  const makeBinding = (revision: number) => ({
+  const makeBinding = (revision: number, route = "/lineup") => ({
     version: 1,
     bindingId: "fixture",
     revision,
     editionYear: 2027,
     origin,
     entryPath: "/edition",
-    documentPaths: ["/edition", "/lineup"],
+    documentPaths: ["/edition", route],
   });
-  const makeRecipe = (revision: number, selector: string) => ({
+  const makeRecipe = (revision: number, selector: string, route = "/lineup") => ({
     version: 1,
     recipeId: "fixture",
     revision,
@@ -78,7 +78,7 @@ test("recipe activation and rollback are audited without catalogue writes", asyn
       },
       {
         id: "lineup",
-        access: { kind: "link", from: "page", selector: "#lineup-link", targetPath: "/lineup" },
+        access: { kind: "link", from: "page", selector: "#lineup-link", targetPath: route },
         format: "html",
         edition: { kind: "html", selector: "#year" },
         fields: { lineup: { kind: "html", selector } },
@@ -96,6 +96,13 @@ test("recipe activation and rollback are audited without catalogue writes", asyn
   await registerRecipeDraft(db, scope, makeBinding(1), makeRecipe(1, ".old"));
   await assert.rejects(registerRecipeDraft(db, scope, makeBinding(1), makeRecipe(1, ".new")));
   await registerRecipeDraft(db, scope, makeBinding(2), makeRecipe(2, ".new"));
+  const alternateRoute = "/new-lineup";
+  await registerRecipeDraft(
+    db,
+    scope,
+    makeBinding(3, alternateRoute),
+    makeRecipe(3, ".new", alternateRoute),
+  );
   await assert.rejects(
     db.importerRecipeDraft.updateMany({ data: { editionId: "foreign" } }),
     /immutable/,
@@ -112,7 +119,7 @@ test("recipe activation and rollback are audited without catalogue writes", asyn
     lineup: await db.lineupEntry.count({ where: { editionId: edition.id } }),
   });
   const before = await state();
-  assert.equal(before.audit.length, 2);
+  assert.equal(before.audit.length, 3);
   assert(before.audit.every((event) => event.actorId === admin.id));
   const captures = [
     {
@@ -128,11 +135,65 @@ test("recipe activation and rollback are audited without catalogue writes", asyn
       body: '<h1 id="year">2027</h1><p class="old">One</p><p class="new">Two</p>',
     },
   ];
-  const diff = await diffRecipeDrafts(db, source.id, { before: 1, after: 2 }, captures);
+  const diff = await diffRecipeDrafts(
+    db,
+    source.id,
+    { before: 1, after: 2 },
+    { mode: "shared", captures },
+  );
+  assert.equal(diff.captureMode, "shared");
   assert.deepEqual(diff.changedFields, ["lineup"]);
   assert.deepEqual(diff.after.observations.lineup?.value, ["Two"]);
   const older = await replayRecipeDraft(db, { sourceId: source.id, revision: 1 }, captures);
   assert.deepEqual(older.observations.lineup?.value, ["One"]);
+  const alternateCaptures = captures.map((capture) => ({
+    ...capture,
+    url: capture.url === source.url ? source.url : origin + alternateRoute,
+    body: capture.body.replace('href="/lineup"', 'href="/new-lineup"'),
+    observedAt: "2026-12-01T11:00:00.000Z",
+  }));
+  const revisions = { before: 2, after: 3 };
+  const routeDiff = await diffRecipeDrafts(db, source.id, revisions, {
+    mode: "per-revision",
+    before: captures,
+    after: alternateCaptures,
+  });
+  assert.equal(routeDiff.captureMode, "per-revision");
+  assert.deepEqual(routeDiff.changedFields, []);
+  assert.deepEqual(routeDiff.after.observations.lineup?.value, ["Two"]);
+  assert.equal(routeDiff.before.documents[1].url, origin + "/lineup");
+  assert.equal(routeDiff.after.documents[1].url, origin + alternateRoute);
+  assert.notEqual(
+    routeDiff.before.documents[0].documentSha256,
+    routeDiff.after.documents[0].documentSha256,
+  );
+  assert.notEqual(
+    routeDiff.before.documents[1].observedAt,
+    routeDiff.after.documents[1].observedAt,
+  );
+  await assert.rejects(
+    diffRecipeDrafts(db, source.id, revisions, { mode: "shared", captures }),
+    /Invalid captured document/,
+  );
+  await assert.rejects(
+    diffRecipeDrafts(db, source.id, revisions, {
+      mode: "per-revision",
+      before: alternateCaptures,
+      after: captures,
+    }),
+    /Invalid captured document/,
+  );
+  await assert.rejects(
+    diffRecipeDrafts(db, source.id, revisions, {
+      mode: "per-revision",
+      before: captures,
+      after: alternateCaptures.map((item) => ({
+        ...item,
+        body: item.body.replace("2027", "2026"),
+      })),
+    }),
+    /edition/i,
+  );
   assert.deepEqual(await state(), before);
 
   const change = (expectedGeneration: number, revision: number) => ({
@@ -146,7 +207,7 @@ test("recipe activation and rollback are audited without catalogue writes", asyn
     changeRecipeActivation(db, { ...change(0, 1), actorId: user.id }),
     /requires an administrator/,
   );
-  await assert.rejects(changeRecipeActivation(db, change(0, 3)));
+  await assert.rejects(changeRecipeActivation(db, change(0, 4)));
   await assert.rejects(
     changeRecipeActivation(db, { ...change(0, 1), target: { revision: 1, captures: [] } }),
     /Unexpected captured document count/,
@@ -175,7 +236,7 @@ test("recipe activation and rollback are audited without catalogue writes", asyn
   await assert.rejects(changeRecipeActivation(db, change(0, 2)), /activation has changed/);
 
   const after = await state();
-  const events = after.audit.slice(2);
+  const events = after.audit.slice(before.audit.length);
   assert.equal(events.length, 4);
   assert.deepEqual(
     events.map((event) => (event.beforeValue as { generation: number }).generation),

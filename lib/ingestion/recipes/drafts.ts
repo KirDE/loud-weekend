@@ -4,6 +4,10 @@ import { validateRecipePair } from "./schema.ts";
 
 export type Captures = Parameters<typeof replayRecipe>[2];
 
+type PreviewCaptures =
+  | { mode: "shared"; captures: Captures }
+  | { mode: "per-revision"; before: Captures; after: Captures };
+
 function assertSource(
   source: {
     url: string;
@@ -105,16 +109,18 @@ export async function diffRecipeDrafts(
   db: Pick<PrismaClient, "importerRecipeDraft">,
   sourceId: string,
   revisions: { before: number; after: number },
-  captures: Captures,
+  input: PreviewCaptures,
 ) {
+  const beforeCaptures = input.mode === "shared" ? input.captures : input.before;
+  const afterCaptures = input.mode === "shared" ? input.captures : input.after;
   const [before, after] = await Promise.all([
-    replayRecipeDraft(db, { sourceId, revision: revisions.before }, captures),
-    replayRecipeDraft(db, { sourceId, revision: revisions.after }, captures),
+    replayRecipeDraft(db, { sourceId, revision: revisions.before }, beforeCaptures),
+    replayRecipeDraft(db, { sourceId, revision: revisions.after }, afterCaptures),
   ]);
   const changedFields = (["lineup", "organizerName"] as const).filter(
     (field) =>
       JSON.stringify(before.observations[field]?.value) !==
       JSON.stringify(after.observations[field]?.value),
   );
-  return { before, after, changedFields };
+  return { captureMode: input.mode, before, after, changedFields };
 }

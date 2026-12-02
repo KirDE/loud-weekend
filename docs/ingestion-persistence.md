@@ -76,9 +76,13 @@ Replay accepts captured public documents only. It never follows a link over the
 network. Route discovery selects exactly one previously authorized, captured
 destination. Each document must prove its own edition. Each output carries
 its source URL, observed time and document hash; it is a preview, not reviewed
-catalogue evidence. Identical captures may be replayed against two revisions to
-compare normalized fields; replaying the old revision still yields its old
-output. Captures are not stored by the draft repository.
+catalogue evidence. Use `shared` captures to compare two revisions on identical
+inputs (for example, when a selector changes). When an approved document route
+changes, choose `per-revision` and supply a complete capture set for each
+revision. Each set must independently pass its revision's route and edition
+checks. The preview labels the comparison mode and returns both sets of
+document evidence; differences on separate captures cannot be attributed to
+recipe edits alone. Captures are not stored by the draft repository.
 
 The internal activation operation requires an administrator, the expected
 selection generation, and successful offline replay against the exact target
