@@ -393,3 +393,77 @@ test("strict input rejects detached evidence, duplicate steps, split groups and 
     /currency/,
   );
 });
+
+function productStock(productId, stock, scope = "ordinaryAdmission", stepId = "stock") {
+  return {
+    kind: "productStock",
+    value: { namespace: "fixture-seller", productId, scope, stock },
+    evidence: evidence(stepId),
+  };
+}
+
+test("independent seller stock describes individual products and survives an optional lineup failure", () => {
+  const ordinary = productStock("weekend-pass", "available");
+  const ancillary = productStock("parking", "soldOut", "ancillary");
+  const steps = [collected("stock"), { stepId: "lineup", outcome: "failed", required: false }];
+  const result = assertClaims([ordinary, ancillary], steps);
+  assert.deepEqual(result.supported, [[ordinary], [ancillary]]);
+  assert.deepEqual(result.review, []);
+  assert.equal(result.requiredCollectionComplete, true);
+  assert.deepEqual(previewAnnouncementRoster(["existing-artist"], result), ["existing-artist"]);
+
+  const failedSeller = assertClaims(
+    [artist(1)],
+    [collected("html"), { stepId: "stock", outcome: "failed", required: false }],
+  );
+  assert.deepEqual(failedSeller.supported, [[artist(1)]]);
+  assert.throws(() => assertClaims([ordinary], failedSeller.batch.steps), /collected capture/);
+});
+
+test("stock and offer price keep independent proof, including when stock reports conflict", () => {
+  const available = productStock("weekend-pass", "available");
+  const soldOut = productStock("weekend-pass", "soldOut", "ordinaryAdmission", "second-stock");
+  const { namespace, productId, scope } = available.value;
+  const offer = {
+    kind: "offer",
+    value: { namespace, productId, scope, price: { amountMinor: 1200, currency: "EUR" } },
+    evidence: evidence("offer"),
+  };
+  const steps = [collected("stock"), collected("second-stock"), collected("offer")];
+  const independent = assertClaims([available, offer], steps);
+  assert.deepEqual(independent.supported, [[available], [offer]]);
+  for (const claims of [
+    [available, soldOut],
+    [soldOut, available],
+  ]) {
+    const result = assertClaims([...claims, offer], steps);
+    assert.deepEqual(result.review, [{ reason: "competingValues", observations: claims }]);
+    assert.deepEqual(result.supported, [[offer]]);
+  }
+});
+
+test("incompatible admission scope puts every claim for the affected product into review", () => {
+  const ordinary = productStock("weekend-pass", "available");
+  const { namespace, productId } = ordinary.value;
+  const offer = {
+    kind: "offer",
+    value: {
+      namespace,
+      productId,
+      scope: "ancillary",
+      price: { amountMinor: 1200, currency: "EUR" },
+    },
+    evidence: evidence("offer"),
+  };
+  for (const claims of [
+    [ordinary, offer],
+    [offer, ordinary],
+  ]) {
+    const result = assertClaims(
+      [...claims, artist(1)],
+      [collected("stock"), collected("offer"), collected("html")],
+    );
+    assert.deepEqual(result.supported, [[artist(1)]]);
+    assert.deepEqual(result.review, [{ reason: "competingProductScope", observations: claims }]);
+  }
+});

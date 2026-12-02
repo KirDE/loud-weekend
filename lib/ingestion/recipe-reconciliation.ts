@@ -8,18 +8,28 @@ type ReviewReason =
   | "datesOutsideEdition"
   | "artistUnresolved"
   | "competingValues"
+  | "competingProductScope"
   | "requiredCollectionIncomplete"
   | "rosterReview"
   | "withdrawalReview"
   | "cancellationReview";
 type ReviewCase = { reason: ReviewReason; observations: RecipeObservation[] };
+type ProductObservation = Extract<RecipeObservation, { kind: "offer" | "productStock" }>;
+
+function isProductObservation(item: RecipeObservation): item is ProductObservation {
+  return item.kind === "offer" || item.kind === "productStock";
+}
+
+function productKey({ value }: ProductObservation): string {
+  return JSON.stringify([value.namespace, value.productId]);
+}
 
 function groupKey(item: RecipeObservation): string {
   if (item.kind === "artist" && item.value.identity.status === "resolved") {
     return JSON.stringify([item.kind, item.value.identity.artistId]);
   }
-  if (item.kind === "offer") {
-    return JSON.stringify([item.kind, item.value.namespace, item.value.productId]);
+  if (isProductObservation(item)) {
+    return JSON.stringify([item.kind, productKey(item)]);
   }
   return item.kind;
 }
@@ -48,7 +58,8 @@ export function reconcileRecipeObservations(input: unknown) {
   const requiredCollectionComplete = batch.steps.every(
     (step) => !step.required || step.outcome === "collected",
   );
-  const groups = new Map<string, RecipeObservation[]>();
+  const eligible: RecipeObservation[] = [];
+  const products = new Map<string, ProductObservation[]>();
   const supported: RecipeObservation[][] = [];
   const review: ReviewCase[] = [];
 
@@ -62,6 +73,26 @@ export function reconcileRecipeObservations(input: unknown) {
       review.push({ reason: "artistUnresolved", observations: [item] });
       continue;
     }
+    eligible.push(item);
+    if (isProductObservation(item)) {
+      const key = productKey(item);
+      const claims = products.get(key);
+      if (claims) claims.push(item);
+      else products.set(key, [item]);
+    }
+  }
+
+  const disputedProducts = new Set<string>();
+  for (const [key, claims] of products) {
+    if (claims.some(({ value }) => value.scope !== claims[0].value.scope)) {
+      disputedProducts.add(key);
+      review.push({ reason: "competingProductScope", observations: claims });
+    }
+  }
+
+  const groups = new Map<string, RecipeObservation[]>();
+  for (const item of eligible) {
+    if (isProductObservation(item) && disputedProducts.has(productKey(item))) continue;
     const key = groupKey(item);
     const group = groups.get(key);
     if (group) group.push(item);

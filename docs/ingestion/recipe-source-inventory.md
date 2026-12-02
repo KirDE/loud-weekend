@@ -85,6 +85,12 @@ boundaries until the corresponding evidence and effect have verified parity.
   state. Independent optional failures leave supported observations usable but do
   not refresh the failing field group. Required failure cannot certify a complete
   snapshot. Do not copy parts of incompatible groups into a new synthetic fact.
+- **Stock:** a seller claim describes one explicitly identified ordinary-admission
+  or ancillary product. Stock and offer details can come from independent
+  captures and retain separate proof. Conflicting stock stays in review without
+  changing the price preview; contradictory admission scope holds all claims
+  about that product for review. A sold-out product, missing capture, free
+  admission or purchase link does not establish edition-wide stock.
 - **Policy:** extraction never grants publication rights, approves destructive
   changes or creates downstream jobs. Apply the existing
   [review and lineage rules](../ingestion-agent-review.md) and

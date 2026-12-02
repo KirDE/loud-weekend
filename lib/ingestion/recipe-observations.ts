@@ -40,6 +40,12 @@ const dateInterval = z
   })
   .refine(({ startDate, endDate }) => startDate <= endDate, "End date precedes start date");
 
+const product = {
+  namespace: id,
+  productId: id,
+  scope: z.enum(["ordinaryAdmission", "ancillary"]),
+};
+
 const observation = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("artist"),
@@ -78,9 +84,7 @@ const observation = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("offer"),
     value: z.strictObject({
-      namespace: id,
-      productId: id,
-      scope: z.enum(["ordinaryAdmission", "ancillary"]),
+      ...product,
       price: z
         .strictObject({
           amountMinor: z.number().int().nonnegative(),
@@ -88,6 +92,14 @@ const observation = z.discriminatedUnion("kind", [
         })
         .optional(),
       onSaleAt: z.iso.datetime({ offset: true }).optional(),
+    }),
+    evidence: observationEvidence,
+  }),
+  z.strictObject({
+    kind: z.literal("productStock"),
+    value: z.strictObject({
+      ...product,
+      stock: z.enum(["available", "soldOut"]),
     }),
     evidence: observationEvidence,
   }),
