@@ -73,6 +73,7 @@ const step = z.strictObject({
   access,
   format: z.enum(["html", "json"]),
   required: z.boolean().optional(),
+  section: selector.optional(),
   edition: valueReader,
   fields: z.strictObject({ lineup: valueReader.optional(), organizerName: valueReader.optional() }),
 });
@@ -105,7 +106,18 @@ export const importerRecipe = z
         }
         fields.add(field);
       }
-      for (const reader of [item.edition, ...Object.values(item.fields)]) {
+      const readers = [item.edition, ...Object.values(item.fields)];
+      if (
+        item.section &&
+        (item.format !== "html" || readers.some((reader) => reader && reader.kind !== "html"))
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["steps", index, "section"],
+          message: "An edition section requires HTML readers",
+        });
+      }
+      for (const reader of readers) {
         if (reader && (reader.kind === "json") !== (item.format === "json")) {
           ctx.addIssue({
             code: "custom",

@@ -245,3 +245,85 @@ test("failed required discovery leaves independent evidence but never certifies 
     /Missing or ambiguous document link/,
   );
 });
+
+const mixedEdition = html(
+  "/edition",
+  '<section id="archive"><b class="year">2026</b><p class="act">Archived Act</p></section>' +
+    '<section id="current"><b class="year">2027</b><div class="roster">' +
+    '<p class="act">Current Act</p></div></section>',
+);
+const scopedRecipe = {
+  ...recipe,
+  steps: [
+    {
+      ...recipe.steps[0],
+      section: "#current",
+      edition: reader(".year"),
+      fields: { lineup: reader(".roster > .act") },
+    },
+  ],
+};
+
+test("a mixed-edition page only emits HTML fields relative to the selected edition section", () => {
+  const { observations, documents } = replayRecipe(binding, scopedRecipe, [mixedEdition]);
+  assert.deepEqual(observations.lineup.value, ["Current Act"]);
+  assert.deepEqual(observations.lineup.sectionProof, {
+    sectionSelector: "#current",
+    editionSelector: ".year",
+    fieldSelector: ".roster > .act",
+    observedYear: 2027,
+  });
+  assert.deepEqual(observations.lineup.evidence, documents[0]);
+  assert.equal(documents[0].sectionProof, undefined);
+});
+
+test("scoped year and field selectors cannot borrow evidence from the neighboring edition", () => {
+  const crossedField = structuredClone(scopedRecipe);
+  crossedField.steps[0].fields.lineup = reader("#archive > .act");
+  const crossedYear = structuredClone(scopedRecipe);
+  crossedYear.steps[0].edition = reader("#archive > .year");
+  const archive = structuredClone(scopedRecipe);
+  archive.steps[0].section = "#archive";
+  archive.steps[0].fields.lineup = reader(".act");
+
+  for (const [invalid, reason] of [
+    [crossedField, "fieldEvidence"],
+    [crossedYear, "editionEvidence"],
+    [archive, "editionEvidence"],
+  ]) {
+    assert.throws(() => replayRecipe(binding, invalid, [mixedEdition]), /evidence/);
+    const diagnostic = diagnoseRecipeReplay(binding, invalid, [mixedEdition]);
+    assert.deepEqual(diagnostic.observations, {});
+    assert.equal(diagnostic.steps[0].reason, reason);
+    assert.equal(diagnostic.requiredCollectionComplete, false);
+  }
+});
+
+test("a missing or non-unique section and a document-wide reader fail closed", () => {
+  const duplicate = {
+    ...mixedEdition,
+    body: mixedEdition.body + '<section id="current"></section>',
+  };
+  for (const capture of [lineup, duplicate]) {
+    assert.throws(() => replayRecipe(binding, scopedRecipe, [capture]), /edition section/);
+  }
+  const mixedReaders = structuredClone(scopedRecipe);
+  mixedReaders.steps[0].fields.lineup = { kind: "jsonLd", path: ["performer"] };
+  assert.throws(() => replayRecipe(binding, mixedReaders, [mixedEdition]), /HTML readers/);
+});
+
+test("scoped HTML readers do not expand simple selectors into recursive searches", () => {
+  const nested = {
+    ...mixedEdition,
+    body: mixedEdition.body.replace(
+      "</div>",
+      "</div>" + '<section><p class="act">Nested Archive Act</p></section>',
+    ),
+  };
+  const broadField = structuredClone(scopedRecipe);
+  broadField.steps[0].fields.lineup = reader(".act");
+  assert.throws(() => replayRecipe(binding, broadField, [nested]), /field evidence/);
+  assert.deepEqual(replayRecipe(binding, scopedRecipe, [nested]).observations.lineup.value, [
+    "Current Act",
+  ]);
+});

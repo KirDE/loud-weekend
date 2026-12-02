@@ -86,6 +86,17 @@ recipe edits alone. Historical preview uses the immutable draft's original
 route even after the source URL changes. Captures are not stored by the draft
 repository.
 
+For mixed-edition HTML, set the step's `section` selector to the specific
+edition container. It must select exactly one element in the capture; year and
+field readers are then HTML-only and each selector starts at a direct child
+of that element (further ` > ` parts descend one level each). A scoped field
+returns its section, year and field selectors with the year actually read from
+the captured bytes. A neighboring section cannot provide the year or field
+match. Choose selectors for the relevant edition boundary: markup alone
+does not establish that the chosen container is authoritative. Document-wide
+readers remain available for existing previews, but do not produce section
+proof. Neither preview is permission to publish.
+
 Offline diagnostics report a collected, failed or not-attempted outcome for
 each graph step. Linked steps are required unless the pinned recipe marks
 them optional; the entry step is always required. A failed step contributes

@@ -18,7 +18,13 @@ type Document = {
 };
 
 type Evidence = { url: string; observedAt: string; documentSha256: string; stepId: string };
-type Observation<T> = { value: T; evidence: Evidence };
+type SectionProof = {
+  sectionSelector: string;
+  editionSelector: string;
+  fieldSelector: string;
+  observedYear: number;
+};
+type Observation<T> = { value: T; evidence: Evidence; sectionProof?: SectionProof };
 type Reader = RecipeStep["edition"];
 
 type FailReason =
@@ -81,11 +87,18 @@ function readPath(root: unknown, path: (string | number)[]): unknown {
   return root;
 }
 
-function readValues(doc: Document, reader: Reader): unknown[] {
+function readValues(doc: Document, reader: Reader, section?: string): unknown[] {
   if (reader.kind === "html") {
     const html = doc.html;
     if (!html) throw new EvidenceError("Missing HTML");
-    const matches = html(reader.selector);
+    let matches;
+    if (section) {
+      matches = html(section);
+      if (matches.length !== 1) throw new EvidenceError("Missing or ambiguous edition section");
+      for (const part of reader.selector.split(" > ")) matches = matches.children(part);
+    } else {
+      matches = html(reader.selector);
+    }
     if (matches.length > MAX_FIELD_VALUES) throw new EvidenceError("Too many field matches");
     return matches.toArray().map((node) => html(node).text());
   }
@@ -99,8 +112,8 @@ function readValues(doc: Document, reader: Reader): unknown[] {
   return Array.isArray(value) ? value : [value];
 }
 
-function textValues(doc: Document, reader: Reader, limit: number): string[] {
-  const raw = readValues(doc, reader);
+function textValues(doc: Document, reader: Reader, limit: number, section?: string): string[] {
+  const raw = readValues(doc, reader, section);
   if (!raw.length || raw.length > limit)
     throw new EvidenceError("Missing or ambiguous field evidence");
   return raw.map((value) => {
@@ -163,9 +176,10 @@ function collectStep(
     throw new StepError("captureUnavailable", "Missing authorized captured document");
 
   const doc = evidencePhase("documentFormat", () => openDocument(capture));
-  evidencePhase("editionEvidence", () => {
-    const [year] = textValues(doc, step.edition, 1);
+  const observedYear = evidencePhase("editionEvidence", () => {
+    const [year] = textValues(doc, step.edition, 1, step.section);
     if (year !== String(binding.editionYear)) throw new EvidenceError("Wrong edition evidence");
+    return Number(year);
   });
   const evidence = {
     url,
@@ -173,15 +187,30 @@ function collectStep(
     documentSha256: doc.hash,
     stepId: step.id,
   };
+  function observe<T>(value: T, reader: Reader): Observation<T> {
+    if (!step.section || step.edition.kind !== "html" || reader.kind !== "html") {
+      return { value, evidence };
+    }
+    return {
+      value,
+      evidence,
+      sectionProof: {
+        sectionSelector: step.section,
+        editionSelector: step.edition.selector,
+        fieldSelector: reader.selector,
+        observedYear,
+      },
+    };
+  }
   const observations = evidencePhase("fieldEvidence", () => {
     const output: Observations = {};
     if (step.fields.lineup) {
-      const values = textValues(doc, step.fields.lineup, MAX_FIELD_VALUES);
-      output.lineup = { value: [...new Set(values)], evidence };
+      const values = textValues(doc, step.fields.lineup, MAX_FIELD_VALUES, step.section);
+      output.lineup = observe([...new Set(values)], step.fields.lineup);
     }
     if (step.fields.organizerName) {
-      const [value] = textValues(doc, step.fields.organizerName, 1);
-      output.organizerName = { value, evidence };
+      const [value] = textValues(doc, step.fields.organizerName, 1, step.section);
+      output.organizerName = observe(value, step.fields.organizerName);
     }
     return output;
   });
