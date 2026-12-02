@@ -771,3 +771,28 @@ test("missing offer fields do not mask conflicts or bridge disjoint claims", () 
   assert.deepEqual(result.supported, [[a]]);
   assert.deepEqual(result.review, [{ reason: "editionUnproven", observations: [archive] }]);
 });
+
+test("equivalent zero prices retain both observations without ignoring currency or amount", () => {
+  const ordinary = offerClaim({ price: { amountMinor: 0, currency: "EUR" } });
+  const signed = offerClaim({ price: { amountMinor: -0, currency: "EUR" } }, "other");
+  const steps = [collected("html"), collected("other")];
+  for (const claims of [
+    [ordinary, signed],
+    [signed, ordinary],
+  ]) {
+    const result = assertClaims(claims, steps);
+    assert.deepEqual(result.supported, [claims]);
+    assert.deepEqual(result.review, []);
+  }
+  for (const price of [
+    { amountMinor: 0, currency: "GBP" },
+    { amountMinor: 1, currency: "EUR" },
+  ]) {
+    const other = offerClaim({ price }, "other");
+    const result = assertClaims([signed, ordinary, other], steps);
+    assert.deepEqual(result.supported, []);
+    assert.deepEqual(result.review, [
+      { reason: "competingValues", observations: [signed, ordinary, other] },
+    ]);
+  }
+});

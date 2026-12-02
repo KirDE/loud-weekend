@@ -80,7 +80,10 @@ function offersAgree(observations: OfferObservation[]): boolean {
   // Keep disjoint facts in review, even if a third observation asserts both facts.
   return (
     (prices.length === observations.length || instants.length === observations.length) &&
-    prices.every((price) => isDeepStrictEqual(price, prices[0])) &&
+    prices.every(
+      ({ amountMinor, currency }) =>
+        amountMinor === prices[0].amountMinor && currency === prices[0].currency,
+    ) &&
     instants.every((instant) => instant !== undefined && instant === instants[0])
   );
 }
