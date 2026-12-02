@@ -12,17 +12,17 @@ import { LocalPlannerProvider } from "../components/LocalPlanner.tsx";
 import { festival } from "./support/catalog.ts";
 
 const cases = [
-  ["available", "officialTickets", "InStock"],
-  ["low", "ticketsLow", "LimitedAvailability"],
-  ["not_on_sale", "ticketsNotOnSale", undefined],
-  ["sold_out", "ticketsSoldOut", "SoldOut"],
-  ["sales_ended", "ticketsSalesEnded", undefined],
-  ["unavailable", "ticketsUnavailable", undefined],
-  ["unknown", "ticketsUnknown", undefined],
+  ["available", "officialTickets"],
+  ["low", "ticketsLow"],
+  ["not_on_sale", "ticketsNotOnSale"],
+  ["sold_out", "ticketsSoldOut"],
+  ["sales_ended", "ticketsSalesEnded"],
+  ["unavailable", "ticketsUnavailable"],
+  ["unknown", "ticketsUnknown"],
 ];
 
-for (const [status, label, availability] of cases) {
-  test(`${status} keeps its meaning through ingestion, UI, filters and structured offers`, () => {
+for (const [status, label] of cases) {
+  test(`${status} preserves ticket UI and filters without an unpriced structured offer`, () => {
     const item = {
       ...festival,
       ticketStatus: status,
@@ -33,8 +33,7 @@ for (const [status, label, availability] of cases) {
     assert.deepEqual(ticketPresentation(item), { status, href: item.ticketsUrl, label });
     assert.equal(hasAvailableTickets(item), ["available", "low"].includes(status));
     const event = festivalMusicEvent(item);
-    if (availability) assert.equal(event.offers.availability, `https://schema.org/${availability}`);
-    else assert.equal(event.offers, undefined);
+    assert.equal(event.offers, undefined);
     for (const language of ["en", "de", "ru"]) {
       const html = renderToStaticMarkup(
         h(

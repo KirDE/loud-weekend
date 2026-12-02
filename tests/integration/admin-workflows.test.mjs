@@ -1194,7 +1194,7 @@ test("persisted admin drafts, decisions, conflicts, authorization and audit inva
   assert.equal(ticketChange.sourceEvidence.editionYear, 2027);
   assert.equal(ticketChange.sourceEvidence.evidence[0].sourceUrl, sourceOrigin + "/primary");
 
-  async function publicAvailability() {
+  async function publicTicketStatus() {
     const response = await anonymous.json("/festivals/wacken-open-air/");
     assert.equal(response.status, 200);
     const page = await response.text();
@@ -1202,9 +1202,12 @@ test("persisted admin drafts, decisions, conflicts, authorization and audit inva
       .map((match) => JSON.parse(match[1]))
       .find((entry) => entry["@type"] === "MusicEvent");
     assert.ok(event);
-    return event.offers?.availability;
+    assert.equal(event.offers, undefined);
+    const ticketStatus = page.match(/data-ticket-status="([^"]+)"/);
+    assert.ok(ticketStatus, "The public ticket status must render");
+    return ticketStatus[1];
   }
-  assert.equal(await publicAvailability(), undefined);
+  assert.equal(await publicTicketStatus(), "unknown");
 
   // Legacy proposals could accidentally publish to a later edition whose prior
   // value happened to match. Even an otherwise valid review cannot bind them.
@@ -1243,7 +1246,7 @@ test("persisted admin drafts, decisions, conflicts, authorization and audit inva
     await db.catalogPublication.count({ where: { sourceId: `admin:${legacyChange.id}` } }),
     0,
   );
-  assert.equal(await publicAvailability(), undefined);
+  assert.equal(await publicTicketStatus(), "unknown");
   assert.equal((await admin.json(legacyPath, "POST", { decision: "reject" })).status, 200);
 
   const attempts = requests.filter((path) => path === "/failing").length;
@@ -1268,7 +1271,7 @@ test("persisted admin drafts, decisions, conflicts, authorization and audit inva
   const approvePath = `/api/admin/changes/${ticketChange.id}`;
   assert.equal((await admin.json(approvePath, "POST", { decision: "approve" })).status, 200);
   assert.equal((await admin.json(approvePath, "POST", { decision: "approve" })).status, 409);
-  assert.equal(await publicAvailability(), "https://schema.org/SoldOut");
+  assert.equal(await publicTicketStatus(), "sold_out");
   const publication = await db.catalogPublication.findUniqueOrThrow({
     where: { sourceId: `admin:${ticketChange.id}` },
   });
@@ -1316,7 +1319,7 @@ test("persisted admin drafts, decisions, conflicts, authorization and audit inva
     await db.adminChange.count({ where: { parserRunId: stockRun.id, field: "ticketStatus" } }),
     0,
   );
-  assert.equal(await publicAvailability(), "https://schema.org/SoldOut");
+  assert.equal(await publicTicketStatus(), "sold_out");
   assert.equal(
     await db.adminChange.count({ where: { parserRunId: stockRun.id, field: "ticketsUrl" } }),
     0,
@@ -1472,7 +1475,7 @@ test("persisted admin drafts, decisions, conflicts, authorization and audit inva
   assert.equal((await admin.json(refreshPath, "POST")).status, 502);
   const failedRun = await db.adminParserRun.findFirstOrThrow({ orderBy: { startedAt: "desc" } });
   assert.equal(failedRun.status, "FAILED");
-  assert.equal(await publicAvailability(), "https://schema.org/SoldOut");
+  assert.equal(await publicTicketStatus(), "sold_out");
   const logResponse = await admin.json(`/api/admin/parser-runs/${failedRun.id}/log`);
   assert.equal(logResponse.status, 200);
   const storedLog = await logResponse.json();

@@ -37,10 +37,12 @@ editions emit no MusicEvent; unknown dates, performers and ticket availability
 stay omitted. [Place coordinates](https://schema.org/geo) come only from the
 reviewed venue for that edition. A general map pin never becomes event
 coordinates, and coordinates are not a substitute for a verified street address.
-Ticket offers and free-entry claims are current-edition only;
-retained archive/tracking stock is not advertised. Structured and social URLs
-share the configured deployment base path. Never fill missing prices or stock
-to satisfy a validator.
+Verified free-entry claims are current-edition only. The schema does not turn
+ticket-page links, aggregate availability or listed prices with unknown fees
+into offers. A priced offer needs a verified fee-inclusive admission price and
+currency for the exact edition. The visitor-facing ticket panel still shows
+reviewed ticket links, status and any supported price evidence. Structured and
+social URLs share the configured deployment base path.
 Validate representative live pages with Google's Rich Results Test after the
 release; local schema and canonical checks do not prove Google eligibility or
 indexing.
