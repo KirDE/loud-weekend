@@ -183,15 +183,23 @@ test("native registration CLI preflights, atomically creates, replays and refuse
     await db.festival.delete({ where: { id: festival.id } });
   }
 });
-test("admission registration adds a due newsroom source without changing roster or edition", async () => {
+async function assertIndependentRegistration(fixture: {
+  kind: "admission" | "rail-shuttle";
+  slug: string;
+  countryCode: string;
+  officialUrl: string;
+  existingUrl: string;
+  sourceUrl: string;
+  strategy: "html_fallback" | "manual_review";
+}) {
   const festival = await db.festival.create({
     data: {
-      slug: "polandrock",
+      slug: fixture.slug,
       name: "Synthetic registration fixture",
       city: "Fixture city",
       country: "Fixture country",
-      countryCode: "PL",
-      officialUrl: "https://polandrockfestival.pl/",
+      countryCode: fixture.countryCode,
+      officialUrl: fixture.officialUrl,
       genres: [],
       catalogOrder: 9000,
       editions: {
@@ -209,11 +217,11 @@ test("admission registration adds a due newsroom source without changing roster 
   });
   const [edition] = festival.editions;
   const input = {
-    kind: "admission",
+    kind: fixture.kind,
     festivalSlug: festival.slug,
     editionId: edition.id,
     editionYear: edition.year,
-    sourceUrl: "https://newsroom.polandrockfestival.pl/",
+    sourceUrl: fixture.sourceUrl,
     commit,
   };
   const where = { festivalId: festival.id };
@@ -224,7 +232,7 @@ test("admission registration adds a due newsroom source without changing roster 
         festivalSlug: festival.slug,
         editionId: edition.id,
         editionYear: edition.year,
-        url: festival.officialUrl,
+        url: fixture.existingUrl,
         enabled: true,
         strategies: ["html_fallback"],
         parserKey: "html_fallback",
@@ -259,16 +267,14 @@ test("admission registration adds a due newsroom source without changing roster 
     assert.equal(source.editionId, edition.id);
     assert.equal(source.editionYear, edition.year);
     assert.equal(source.enabled, true);
-    assert.equal(source.parserKey, "html_fallback");
-    assert.deepEqual(source.strategies, ["html_fallback"]);
+    assert.equal(source.parserKey, fixture.strategy);
+    assert.deepEqual(source.strategies, [fixture.strategy]);
+    if (fixture.strategy === "manual_review")
+      assert.match(source.manualReviewReason ?? "", /protected importer/);
+    else assert.equal(source.manualReviewReason, null);
     assert.equal(source.cadenceSeconds, 604800);
     assert.ok(source.nextRunAt && source.nextRunAt.getTime() <= Date.now());
-    for (const field of [
-      "manualReviewReason",
-      "fetchUrl",
-      "followLinkPattern",
-      "requestHeaders",
-    ] as const) {
+    for (const field of ["fetchUrl", "followLinkPattern", "requestHeaders"] as const) {
       assert.equal(source[field], null);
     }
     const replay = await registerOrganizerGuidance(db, input, plan.fingerprint);
@@ -293,5 +299,29 @@ test("admission registration adds a due newsroom source without changing roster 
     await db.festivalSource.deleteMany({ where });
     await db.festival.delete({ where: { id: festival.id } });
   }
-});
+}
+
+for (const fixture of [
+  {
+    kind: "admission",
+    slug: "polandrock",
+    countryCode: "PL",
+    officialUrl: "https://polandrockfestival.pl/",
+    existingUrl: "https://polandrockfestival.pl/",
+    sourceUrl: "https://newsroom.polandrockfestival.pl/",
+    strategy: "html_fallback",
+  },
+  {
+    kind: "rail-shuttle",
+    slug: "graspop",
+    countryCode: "BE",
+    officialUrl: "https://www.graspop.be/",
+    existingUrl: "https://www.graspop.be/en/info/festival-essentials",
+    sourceUrl: "https://www.graspop.be/en/info/shuttles",
+    strategy: "manual_review",
+  },
+] as const) {
+  test(`${fixture.kind} registration adds a due source without changing existing source or edition`, () =>
+    assertIndependentRegistration(fixture));
+}
 test.after(() => db.$disconnect());

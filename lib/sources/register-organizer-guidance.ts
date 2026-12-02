@@ -6,6 +6,11 @@ import {
   campingSourceUrl,
   type CampingSlug,
 } from "../ingestion/adapters/camping-guidance.ts";
+import {
+  arrivalSources,
+  graspopRailSources,
+  type ArrivalSlug,
+} from "../ingestion/adapters/arrival-guidance.ts";
 import { overviewOrganizer } from "../ingestion/adapters/festival-overview.ts";
 import { polandrockAdmissionProof } from "../ingestion/adapters/polandrock-admission.ts";
 import { campingSourceHost } from "../catalog/camping-facts.ts";
@@ -13,7 +18,7 @@ import type { ParserStrategy } from "../ingestion/types.ts";
 import { mapSource, validateSource } from "./repository.ts";
 
 export const organizerRegistrationInput = z.strictObject({
-  kind: z.enum(["camping", "overview", "admission"]),
+  kind: z.enum(["camping", "overview", "admission", "rail-shuttle"]),
   festivalSlug: z
     .string()
     .regex(/^[a-z0-9][a-z0-9-]*$/)
@@ -36,6 +41,10 @@ export function organizerRegistrationIdentity(input: Input) {
   } else if (input.kind === "overview") {
     const identity = overviewOrganizer(input.festivalSlug, input.editionYear);
     if (identity?.url === input.sourceUrl) return identity;
+  } else if (input.kind === "rail-shuttle") {
+    const slug = input.festivalSlug as ArrivalSlug;
+    const url = graspopRailSources(slug)?.[0];
+    if (url && input.sourceUrl === url) return { ...arrivalSources[slug], url };
   } else if (Object.hasOwn(campingSources, input.festivalSlug)) {
     const slug = input.festivalSlug as CampingSlug;
     if (campingSourceUrl(slug, input.editionYear) === input.sourceUrl)
