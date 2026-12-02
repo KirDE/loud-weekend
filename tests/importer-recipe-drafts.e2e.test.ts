@@ -6,7 +6,13 @@ import {
   findRecipeActivationReceipt,
   pinActiveRecipe,
 } from "../lib/ingestion/recipes/activation.ts";
-import { claimDueSources, completeRecipeSourceLease } from "../lib/ingestion/lease.ts";
+import {
+  claimDueSources,
+  claimRecipeSourceLease,
+  completeRecipeSourceLease,
+  completeSourceLease,
+  releaseOwnedSourceLease,
+} from "../lib/ingestion/lease.ts";
 import {
   purgeExpiredRecipeCaptureBatch,
   purgeExpiredRecipeCaptureBodies,
@@ -496,18 +502,40 @@ test("recipe completion fences stale generations and replacement leases after ro
     },
   });
   const owner = randomUUID();
-  const claim = (owner: string, now: Date) =>
-    claimDueSources(db, {
-      owner,
-      now,
-      ttlMs: 60_000,
-      limit: 1,
-      manualSource: { editionId: scope.editionId, sourceId: source.id },
-    });
+  const claim = (owner: string, editionId = scope.editionId) =>
+    claimRecipeSourceLease(db, { owner, ttlMs: 60_000, editionId, sourceId: source.id });
+  assert.equal(await claim(owner), null, "an inactive recipe does not claim a source");
   await select(0, 1);
-  const [leased] = await claim(owner, now);
-  const oldPin = await pinActiveRecipe(db, source.id);
-  assert(oldPin);
+  assert.equal(await claim(owner, "another-edition"), null);
+  let checkedClaim = false;
+  const instrumented = db.$extends({
+    query: {
+      async $queryRaw({ args, query }) {
+        const rows = await query(args);
+        if (String(args.sql).includes('UPDATE "FestivalSource" AS source')) {
+          await assert.rejects(
+            db.$queryRaw`
+              SELECT "sourceId" FROM "ImporterRecipeActivation"
+              WHERE "sourceId" = ${source.id} FOR UPDATE NOWAIT
+            `,
+            /55P03|could not obtain lock/,
+          );
+          checkedClaim = true;
+        }
+        return rows;
+      },
+    },
+  });
+  const started = await claimRecipeSourceLease(instrumented as unknown as typeof db, {
+    owner,
+    ttlMs: 60_000,
+    editionId: scope.editionId,
+    sourceId: source.id,
+  });
+  assert(checkedClaim, "the current selection stayed locked while the lease was written");
+  assert(started);
+  const { lease: leased, pin: oldPin } = started;
+  assert.equal(await claim(randomUUID()), null, "the native source lease excludes another owner");
   const existing = await db.festivalSource.findUniqueOrThrow({ where });
   await select(1, 2);
   await select(2, 1);
@@ -517,27 +545,49 @@ test("recipe completion fences stale generations and replacement leases after ro
   assert.equal(currentPin.generation, oldPin.generation + 2);
   assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), existing);
 
-  const attempt = { ...leased, owner, now };
+  const attempt = { ...leased, now: new Date() };
+  assert.equal(await completeSourceLease(db, { ...attempt, outcome: "success" }), false);
+  assert.equal(
+    await completeRecipeSourceLease(db, { ...attempt, outcome: "success" }, currentPin),
+    false,
+    "a worker cannot refresh its generation without acquiring a new lease",
+  );
   for (const outcome of ["success", "fetch_error"] as const) {
     assert.equal(await completeRecipeSourceLease(db, { ...attempt, outcome }, oldPin), false);
   }
   assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), existing);
 
-  const reclaimedAt = existing.leaseExpiresAt!;
   const replacementOwner = randomUUID();
-  const [replacement] = await claim(replacementOwner, reclaimedAt);
+  await db.festivalSource.update({ where, data: { leaseExpiresAt: new Date(0) } });
+  // An ordinary claim neither stores nor inherits a recipe pin.
+  const legacyOwner = randomUUID();
+  const [legacy] = await claimDueSources(db, {
+    owner: legacyOwner,
+    now: new Date(),
+    ttlMs: 60_000,
+    limit: 1,
+    manualSource: { editionId: scope.editionId, sourceId: source.id },
+  });
+  assert(legacy);
+  assert.equal(
+    await completeRecipeSourceLease(
+      db,
+      { ...legacy, owner: legacyOwner, now: new Date(), outcome: "success" },
+      currentPin,
+    ),
+    false,
+  );
+  assert.equal(await releaseOwnedSourceLease(db, { id: source.id, owner: legacyOwner }), true);
+  const resumed = await claim(replacementOwner);
+  assert(resumed);
+  assert.deepEqual(resumed.pin, currentPin);
   const reclaimed = await db.festivalSource.findUniqueOrThrow({ where });
   assert.equal(
     await completeRecipeSourceLease(db, { ...attempt, outcome: "success" }, currentPin),
     false,
   );
   assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), reclaimed);
-  const finish = {
-    ...replacement,
-    owner: replacementOwner,
-    now: reclaimedAt,
-    outcome: "success" as const,
-  };
+  const finish = { ...resumed.lease, now: new Date(), outcome: "success" as const };
   assert.equal(
     await completeRecipeSourceLease(db, finish, { ...currentPin, sourceId: "foreign" }),
     false,
@@ -554,11 +604,18 @@ test("recipe completion fences stale generations and replacement leases after ro
       /55P03|could not obtain lock/,
     );
   });
-  const completed = await db.festivalSource.findUniqueOrThrow({ where });
-  assert.equal(completed.leaseOwner, null);
-  assert.equal(completed.lastError, null);
-  assert.equal(completed.consecutiveFailures, 0);
-  assert.equal(completed.nextRunAt?.getTime(), reclaimedAt.getTime() + 86_400_000);
+  const finished = await db.festivalSource.findUniqueOrThrow({ where });
+  assert.equal(finished.leaseOwner, null);
+  assert.equal(finished.leaseRecipeRevision, null);
+  assert.equal(finished.leaseRecipeGeneration, null);
+  assert.equal(
+    await claim(randomUUID()),
+    null,
+    "a healthy source cannot bypass its existing cadence",
+  );
+  assert.equal(finished.lastError, null);
+  assert.equal(finished.consecutiveFailures, 0);
+  assert.equal(finished.nextRunAt?.getTime(), finish.now.getTime() + 86_400_000);
 });
 
 test("activation still needs full replay evidence for a recipe with optional diagnostics", async () => {

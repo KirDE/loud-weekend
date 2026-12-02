@@ -163,15 +163,29 @@ export async function findRecipeActivationReceipt(db: PrismaClient, input: Activ
   );
 }
 
-/** One DB snapshot for the selection and its exact, immutable pair. */
+/** One DB snapshot for the selection and its exact, immutable pair. For a claim, lock the pointer until commit. */
+export async function readActiveRecipe(
+  tx: Prisma.TransactionClient,
+  sourceId: string,
+  mode: "preview" | "lease-claim",
+) {
+  const selection =
+    mode === "lease-claim"
+      ? (
+          await tx.$queryRaw<Array<{ revision: number | null; generation: number }>>`
+        SELECT "revision", "generation" FROM "ImporterRecipeActivation"
+        WHERE "sourceId" = ${sourceId} FOR SHARE
+      `
+        )[0]
+      : await tx.importerRecipeActivation.findUnique({ where: { sourceId } });
+  if (selection?.revision == null) return null;
+  const pair = await loadApplicableRecipeDraft(tx, { sourceId, revision: selection.revision });
+  return { ...pair, sourceId, revision: selection.revision, generation: selection.generation };
+}
+
+/** Read-only preview; never use this to authorize an acknowledgement. */
 export async function pinActiveRecipe(db: PrismaClient, sourceId: string) {
-  return db.$transaction(
-    async (tx) => {
-      const selection = await tx.importerRecipeActivation.findUnique({ where: { sourceId } });
-      if (selection?.revision == null) return null;
-      const pair = await loadApplicableRecipeDraft(tx, { sourceId, revision: selection.revision });
-      return { ...pair, sourceId, revision: selection.revision, generation: selection.generation };
-    },
-    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
-  );
+  return db.$transaction((tx) => readActiveRecipe(tx, sourceId, "preview"), {
+    isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+  });
 }

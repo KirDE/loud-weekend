@@ -73,6 +73,15 @@ scheduler/lease/health updates can also make candidates stale. The exported pars
 attempt. Ambiguous timestamps or associations should be verified independently. Suppressed
 old candidates are not endorsements of the surviving candidate.
 
+The dormant recipe claim helper takes an exact source and edition and uses the native due
+lease, without bypassing cadence or backoff. It records the active recipe revision and
+selection generation on that lease in the same transaction. A later preview cannot replace
+the original pin; recipe acknowledgement requires both the original lease pin and the
+still-current selection. Legacy acknowledgement rejects recipe leases. These transient
+fields are cleared on release, completion or a new ordinary claim; they are not historical
+attempt provenance. This helper is not connected to the production scheduler, review or
+publication.
+
 All scans have sentinel bounds: 1,000 sources, 1,000 pending REVIEW candidates, and 100
 evidence rows and 100 diff rows per scanned candidate. At most 2,000 identities receive one
 latest-attempt lookup each (`findFirst`, not an unbounded history read). Any sentinel overflow aborts the

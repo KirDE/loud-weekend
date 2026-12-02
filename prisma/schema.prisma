@@ -649,6 +649,8 @@ model FestivalSource {
   lastSuccessAt      DateTime?
   leaseOwner         String?
   leaseExpiresAt     DateTime?
+  leaseRecipeRevision Int?
+  leaseRecipeGeneration Int?
   httpEtag           String?
   httpLastModified   String?
   configurationBackfilledAt DateTime?

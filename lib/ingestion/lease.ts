@@ -1,11 +1,12 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
+type SourceScope = { editionId: string; sourceId: string };
 type ClaimOptions = {
   owner: string;
   now: Date;
   limit: number;
   ttlMs: number;
-  manualSource?: { editionId: string; sourceId: string };
+  manualSource?: SourceScope;
 };
 type LeaseIdentity = { id: string; owner: string; updatedAt: Date };
 type Completion = {
@@ -32,7 +33,10 @@ function validateNow(now: Date) {
 
 /** Deprecate at the deadline even while a weekly retry is not yet due.
  * Keep weekly probes enabled: a successful check restores the source. */
-export async function markDeprecatedSources(db: PrismaClient, now = new Date()): Promise<number> {
+export async function markDeprecatedSources(
+  db: Pick<PrismaClient, "$executeRaw">,
+  now = new Date(),
+): Promise<number> {
   validateNow(now);
   return db.$executeRaw`
 UPDATE "FestivalSource" SET "deprecatedAt" = (
@@ -54,7 +58,32 @@ ${now.toISOString()}
 /** One atomic PostgreSQL statement: no worker may claim the same source while another holds its row lock. */
 export async function claimDueSources(
   db: PrismaClient,
+  options: ClaimOptions,
+): Promise<Array<{ id: string; updatedAt: Date }>> {
+  return claimSources(db, options);
+}
+
+/** Opt-in internal claim for an exact, due source: select and record the recipe in the native lease transaction. */
+export async function claimRecipeSourceLease(
+  db: PrismaClient,
+  { sourceId, editionId, owner, ttlMs }: SourceScope & Pick<ClaimOptions, "owner" | "ttlMs">,
+) {
+  const { readActiveRecipe } = await import("./recipes/activation.ts");
+  return db.$transaction(
+    async (tx) => {
+      const pin = await readActiveRecipe(tx, sourceId, "lease-claim");
+      if (!pin || pin.editionId !== editionId) return null;
+      const [lease] = await claimSources(tx, { owner, ttlMs, now: new Date(), limit: 1 }, pin);
+      return lease ? { lease: { ...lease, owner }, pin } : null;
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+  );
+}
+
+async function claimSources(
+  db: LeaseWriteClient & Pick<PrismaClient, "$executeRaw">,
   { owner, now, limit, ttlMs, manualSource }: ClaimOptions,
+  pin?: RecipeSelectionPin & { editionId: string },
 ): Promise<Array<{ id: string; updatedAt: Date }>> {
   validateOwner(owner);
   validateNow(now);
@@ -62,10 +91,11 @@ export async function claimDueSources(
     throw new Error("Invalid ingestion batch size");
   if (!Number.isInteger(ttlMs) || ttlMs < 30_000 || ttlMs > 30 * 60_000)
     throw new Error("Invalid ingestion lease duration");
-  if (!manualSource) await markDeprecatedSources(db, now);
-  const scope = manualSource
+  const exactSource = pin ?? manualSource;
+  if (!exactSource) await markDeprecatedSources(db, now);
+  const scope = exactSource
     ? Prisma.sql`
-    AND id = ${manualSource.sourceId} AND "editionId" = ${manualSource.editionId}
+    AND id = ${exactSource.sourceId} AND "editionId" = ${exactSource.editionId}
     AND EXISTS (SELECT 1 FROM "FestivalEdition" edition
       WHERE edition.id = "FestivalSource"."editionId" AND edition."recordState" = 'CURRENT'
         AND edition.year = "FestivalSource"."editionYear" AND edition."festivalId" = "FestivalSource"."festivalId")
@@ -93,7 +123,9 @@ export async function claimDueSources(
     UPDATE "FestivalSource" AS source
     SET "leaseOwner" = ${owner},
         "leaseExpiresAt" = (${expires.toISOString()}::timestamptz AT TIME ZONE 'UTC'),
-        "updatedAt" = (${now.toISOString()}::timestamptz AT TIME ZONE 'UTC')
+        "updatedAt" = (${now.toISOString()}::timestamptz AT TIME ZONE 'UTC'),
+        "leaseRecipeRevision" = ${pin?.revision ?? null},
+        "leaseRecipeGeneration" = ${pin?.generation ?? null}
     FROM due WHERE source.id = due.id
     RETURNING source.id, source."updatedAt"
   `;
@@ -194,7 +226,7 @@ export async function completeSourceLease(
   db: LeaseWriteClient,
   completion: Completion,
 ): Promise<boolean> {
-  return acknowledgeSourceLease(db, completion, Prisma.empty);
+  return acknowledgeSourceLease(db, completion, Prisma.sql`AND "leaseRecipeRevision" IS NULL`);
 }
 
 /** Recipe acknowledgements must use the exact selection pinned at attempt start. */
@@ -220,6 +252,7 @@ export async function completeRecipeSourceLease(
     db,
     completion,
     Prisma.sql`
+    AND "leaseRecipeRevision" = ${pin.revision} AND "leaseRecipeGeneration" = ${pin.generation}
     AND EXISTS (
       SELECT 1 FROM "ImporterRecipeActivation"
       WHERE "sourceId" = ${pin.sourceId} AND "revision" = ${pin.revision} AND "generation" = ${pin.generation}
@@ -250,6 +283,7 @@ async function acknowledgeSourceLease(
 
     UPDATE "FestivalSource"
     SET "leaseOwner" = NULL, "leaseExpiresAt" = NULL,
+        "leaseRecipeRevision" = NULL, "leaseRecipeGeneration" = NULL,
         "lastAttemptAt" = (
 ${now.toISOString()}
 ::timestamptz AT TIME ZONE 'UTC'),
@@ -329,7 +363,8 @@ export async function releaseOwnedSourceLease(
   validateOwner(lease.owner);
   if (!lease.id) throw new Error("Invalid ingestion lease release");
   const rows = await db.$queryRaw<Array<{ id: string }>>`
-    UPDATE "FestivalSource" SET "leaseOwner" = NULL, "leaseExpiresAt" = NULL
+    UPDATE "FestivalSource" SET "leaseOwner" = NULL, "leaseExpiresAt" = NULL,
+        "leaseRecipeRevision" = NULL, "leaseRecipeGeneration" = NULL
     WHERE id = ${lease.id} AND "leaseOwner" = ${lease.owner}
     RETURNING id
   `;
