@@ -16,6 +16,9 @@ type Completion = {
   outcome: "success" | "fetch_error" | "parser_error" | "pre_attempt_error" | "post_attempt_error";
 };
 
+type RecipeSelectionPin = { sourceId: string; revision: number; generation: number };
+type LeaseWriteClient = Pick<PrismaClient, "$queryRaw">;
+
 function validateOwner(owner: string) {
   // Per-run random UUID, never a stable hostname or user-supplied source value.
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(owner))
@@ -188,8 +191,49 @@ export function startSourceLeaseRenewal(
 
 /** Fenced acknowledgement; expired/reclaimed work may not advance the schedule or clear a new lease. */
 export async function completeSourceLease(
-  db: Pick<PrismaClient, "$queryRaw">,
+  db: LeaseWriteClient,
+  completion: Completion,
+): Promise<boolean> {
+  return acknowledgeSourceLease(db, completion, Prisma.empty);
+}
+
+/** Recipe acknowledgements must use the exact selection pinned at attempt start. */
+export async function completeRecipeSourceLease(
+  db: LeaseWriteClient,
+  completion: Completion,
+  pin: RecipeSelectionPin,
+): Promise<boolean> {
+  if (
+    pin.sourceId !== completion.id ||
+    !Number.isSafeInteger(pin.revision) ||
+    !Number.isSafeInteger(pin.generation) ||
+    pin.revision < 1 ||
+    pin.generation < 1 ||
+    pin.revision > 2_147_483_647 ||
+    pin.generation > 2_147_483_647
+  )
+    return false;
+
+  // Serialize with activation/rollback through the selection row. A snapshot read alone
+  // would allow an acknowledgement to observe the old generation during an uncommitted switch.
+  return acknowledgeSourceLease(
+    db,
+    completion,
+    Prisma.sql`
+    AND EXISTS (
+      SELECT 1 FROM "ImporterRecipeActivation"
+      WHERE "sourceId" = ${pin.sourceId} AND "revision" = ${pin.revision} AND "generation" = ${pin.generation}
+      FOR SHARE
+    )
+    AND "leaseExpiresAt" > (clock_timestamp() AT TIME ZONE 'UTC')
+  `,
+  );
+}
+
+async function acknowledgeSourceLease(
+  db: LeaseWriteClient,
   { id, owner, now, updatedAt, outcome }: Completion,
+  selectionFence: Prisma.Sql,
 ): Promise<boolean> {
   validateOwner(owner);
   validateNow(now);
@@ -269,6 +313,7 @@ ${now.toISOString()}
       AND "updatedAt" = (
 ${updatedAt.toISOString()}
 ::timestamptz AT TIME ZONE 'UTC')
+      ${selectionFence}
     RETURNING id
 
 `;

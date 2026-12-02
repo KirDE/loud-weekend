@@ -74,7 +74,7 @@ export async function pinActiveRecipe(db: PrismaClient, sourceId: string) {
       const selection = await tx.importerRecipeActivation.findUnique({ where: { sourceId } });
       if (selection?.revision == null) return null;
       const pair = await loadApplicableRecipeDraft(tx, { sourceId, revision: selection.revision });
-      return { ...pair, sourceId, generation: selection.generation };
+      return { ...pair, sourceId, revision: selection.revision, generation: selection.generation };
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
   );

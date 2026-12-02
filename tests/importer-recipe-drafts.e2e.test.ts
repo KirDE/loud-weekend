@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { changeRecipeActivation, pinActiveRecipe } from "../lib/ingestion/recipes/activation.ts";
+import { claimDueSources, completeRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import {
   diffRecipeDrafts,
@@ -88,6 +89,23 @@ async function createFixture(key: string) {
   return { origin, festival, edition, source, admin, user, scope, makeBinding, makeRecipe };
 }
 
+function lineupCaptures(origin: string, url: string) {
+  return [
+    {
+      url,
+      format: "html" as const,
+      observedAt: "2026-12-01T10:00:00.000Z",
+      body: '<h1 id="year">2027</h1><a id="lineup-link" href="/lineup">Lineup</a>',
+    },
+    {
+      url: origin + "/lineup",
+      format: "html" as const,
+      observedAt: "2026-12-01T10:01:00.000Z",
+      body: '<h1 id="year">2027</h1><p class="old">One</p><p class="new">Two</p>',
+    },
+  ];
+}
+
 test("recipe activation and rollback are audited without catalogue writes", async () => {
   const { origin, festival, edition, source, admin, user, scope, makeBinding, makeRecipe } =
     await createFixture("audit");
@@ -127,20 +145,7 @@ test("recipe activation and rollback are audited without catalogue writes", asyn
   const before = await state();
   assert.equal(before.audit.length, 3);
   assert(before.audit.every((event) => event.actorId === admin.id));
-  const captures = [
-    {
-      url: source.url,
-      format: "html" as const,
-      observedAt: "2026-12-01T10:00:00.000Z",
-      body: '<h1 id="year">2027</h1><a id="lineup-link" href="/lineup">Lineup</a>',
-    },
-    {
-      url: origin + "/lineup",
-      format: "html" as const,
-      observedAt: "2026-12-01T10:01:00.000Z",
-      body: '<h1 id="year">2027</h1><p class="old">One</p><p class="new">Two</p>',
-    },
-  ];
+  const captures = lineupCaptures(origin, source.url);
   const diff = await diffRecipeDrafts(
     db,
     source.id,
@@ -358,4 +363,96 @@ test("route revisions remain replayable but only the currently registered route 
   );
   assert.deepEqual(history.observations.lineup?.value, ["One"]);
   assert.equal(await pinActiveRecipe(db, source.id), null);
+});
+
+test("recipe completion fences stale generations and replacement leases after rollback", async () => {
+  const { origin, source, scope, makeBinding, makeRecipe } = await createFixture("lease-fence");
+  await registerRecipeDraft(db, scope, makeBinding(1), makeRecipe(1, ".old"));
+  await registerRecipeDraft(db, scope, makeBinding(2), makeRecipe(2, ".new"));
+  const captures = lineupCaptures(origin, source.url);
+  const select = (expectedGeneration: number, revision: number) =>
+    changeRecipeActivation(db, {
+      sourceId: source.id,
+      actorId: scope.actorId,
+      expectedGeneration,
+      target: { revision, captures },
+    });
+  const now = new Date();
+  const where = { id: source.id };
+  await db.festivalSource.update({
+    where,
+    data: {
+      enabled: true,
+      parserKey: "manual_review",
+      cadenceSeconds: 86400,
+      configurationBackfilledAt: now,
+      consecutiveFailures: 1,
+      lastError: "fetch_error",
+      failureStartedAt: now,
+    },
+  });
+  const owner = randomUUID();
+  const claim = (owner: string, now: Date) =>
+    claimDueSources(db, {
+      owner,
+      now,
+      ttlMs: 60_000,
+      limit: 1,
+      manualSource: { editionId: scope.editionId, sourceId: source.id },
+    });
+  await select(0, 1);
+  const [leased] = await claim(owner, now);
+  const oldPin = await pinActiveRecipe(db, source.id);
+  assert(oldPin);
+  const existing = await db.festivalSource.findUniqueOrThrow({ where });
+  await select(1, 2);
+  await select(2, 1);
+  const currentPin = await pinActiveRecipe(db, source.id);
+  assert(currentPin);
+  assert.equal(currentPin.revision, oldPin.revision);
+  assert.equal(currentPin.generation, oldPin.generation + 2);
+  assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), existing);
+
+  const attempt = { ...leased, owner, now };
+  for (const outcome of ["success", "fetch_error"] as const) {
+    assert.equal(await completeRecipeSourceLease(db, { ...attempt, outcome }, oldPin), false);
+  }
+  assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), existing);
+
+  const reclaimedAt = existing.leaseExpiresAt!;
+  const replacementOwner = randomUUID();
+  const [replacement] = await claim(replacementOwner, reclaimedAt);
+  const reclaimed = await db.festivalSource.findUniqueOrThrow({ where });
+  assert.equal(
+    await completeRecipeSourceLease(db, { ...attempt, outcome: "success" }, currentPin),
+    false,
+  );
+  assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), reclaimed);
+  const finish = {
+    ...replacement,
+    owner: replacementOwner,
+    now: reclaimedAt,
+    outcome: "success" as const,
+  };
+  assert.equal(
+    await completeRecipeSourceLease(db, finish, { ...currentPin, sourceId: "foreign" }),
+    false,
+  );
+  assert.equal(await completeRecipeSourceLease(db, finish, { ...currentPin, revision: 2 }), false);
+  await db.$transaction(async (tx) => {
+    assert.equal(await completeRecipeSourceLease(tx, finish, currentPin), true);
+    // Keep the selection locked until dependent effects have committed.
+    await assert.rejects(
+      db.$queryRaw`
+        SELECT "sourceId" FROM "ImporterRecipeActivation"
+        WHERE "sourceId" = ${source.id} FOR UPDATE NOWAIT
+      `,
+      /55P03|could not obtain lock/,
+    );
+  });
+  const completed = await db.festivalSource.findUniqueOrThrow({ where });
+  assert.equal(completed.leaseOwner, null);
+  assert.equal(completed.lastError, null);
+  assert.equal(completed.consecutiveFailures, 0);
+  assert.equal(completed.nextRunAt?.getTime(), reclaimedAt.getTime() + 86_400_000);
 });

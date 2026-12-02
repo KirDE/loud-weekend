@@ -99,6 +99,14 @@ advances even after deactivation, so delayed operators cannot overwrite a
 newer selection. A selection snapshot binds one immutable pair for a future
 attempt even if the pointer changes later.
 
+Recipe-mode workers must acknowledge success and failure with the source,
+revision and selection generation from their original pin. The completion
+statement locks the matching selection and checks the existing lease owner,
+configuration revision and expiry before updating cadence or failure state.
+Rollback to the same revision does not revive an old attempt: the generation
+has advanced. Keep this check in the same transaction as dependent effects.
+Legacy completion still follows the existing lease-only contract.
+
 This stage does not wire recipe selection into the scheduler, run live transport
 or persist attempt provenance. Existing adapters and protected publication are
 unchanged. The reference fixtures cover a lineup page and a multi-step organizer
