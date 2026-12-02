@@ -51,6 +51,12 @@ test("a lineup replay emits pinned revisions, normalized values and document evi
   assert.equal(result.recipeRevision, 1);
   assert.equal(result.editionYear, 2027);
   assert.deepEqual(result.observations.lineup.value, ["A & B"]);
+  assert.deepEqual(result.observations.lineup.editionProof, {
+    scope: "document",
+    observedYear: 2027,
+    editionReader: reader("#year"),
+    valueReader: reader(".artist"),
+  });
   assert.equal(result.observations.lineup.evidence.observedAt, observedAt);
   assert.equal(result.observations.lineup.evidence.url, origin + "/edition");
   assert.match(result.observations.lineup.evidence.documentSha256, /^[a-f0-9]{64}$/);
@@ -68,21 +74,36 @@ test("multi-step replay retains discovery evidence without attributing organizer
     ],
   );
   assert.deepEqual(result.observations.organizerName.evidence, result.documents[1]);
+  assert.deepEqual(result.observations.organizerName.editionProof, {
+    scope: "document",
+    observedYear: 2027,
+    editionReader: { kind: "json", path: ["edition", "year"] },
+    valueReader: { kind: "json", path: ["edition", "organizer"] },
+  });
 });
 
 test("JSON-LD uses a bounded explicit path and rejects multiple blocks", () => {
   const jsonLdRecipe = structuredClone(lineupRecipe);
   jsonLdRecipe.steps[0].fields.lineup = { kind: "jsonLd", path: ["performer"] };
-  const block = '<script type="application/ld+json">{"performer":["A","B"]}</script>';
-  const one = html("/edition", '<h1 id="year">2027</h1>' + block);
-  assert.deepEqual(replayRecipe(binding, jsonLdRecipe, [one]).observations.lineup.value, [
-    "A",
-    "B",
-  ]);
+  jsonLdRecipe.steps[0].edition = { kind: "jsonLd", path: ["year"] };
+  const block = '<script type="application/ld+json">{"year":2027,"performer":["A","B"]}</script>';
+  const one = html("/edition", block);
+  const { lineup } = replayRecipe(binding, jsonLdRecipe, [one]).observations;
+  assert.deepEqual(lineup.value, ["A", "B"]);
+  assert.deepEqual(lineup.editionProof, {
+    scope: "document",
+    observedYear: 2027,
+    editionReader: { kind: "jsonLd", path: ["year"] },
+    valueReader: { kind: "jsonLd", path: ["performer"] },
+  });
   assert.throws(
     () => replayRecipe(binding, jsonLdRecipe, [{ ...one, body: one.body + block }]),
     /ambiguous/,
   );
+  const archive = html("/edition", '<h1 id="year">2027</h1>' + block.replace("2027", "2026"));
+  const rejected = diagnoseRecipeReplay(binding, jsonLdRecipe, [archive]);
+  assert.deepEqual(rejected.observations, {});
+  assert.equal(rejected.steps[0].reason, "editionEvidence");
 });
 
 test("revision changes and rollback can be replayed over identical evidence", () => {
@@ -270,6 +291,13 @@ const scopedRecipe = {
 test("a mixed-edition page only emits HTML fields relative to the selected edition section", () => {
   const { observations, documents } = replayRecipe(binding, scopedRecipe, [mixedEdition]);
   assert.deepEqual(observations.lineup.value, ["Current Act"]);
+  assert.deepEqual(observations.lineup.editionProof, {
+    scope: "htmlSection",
+    sectionSelector: "#current",
+    observedYear: 2027,
+    editionReader: reader(".year"),
+    valueReader: reader(".roster > .act"),
+  });
   assert.deepEqual(observations.lineup.sectionProof, {
     sectionSelector: "#current",
     editionSelector: ".year",

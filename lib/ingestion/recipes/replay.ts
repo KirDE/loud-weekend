@@ -18,8 +18,23 @@ type SectionProof = {
   fieldSelector: string;
   observedYear: number;
 };
-type Observation<T> = { value: T; evidence: Evidence; sectionProof?: SectionProof };
 type Reader = RecipeStep["edition"];
+type HtmlReader = Extract<Reader, { kind: "html" }>;
+type EditionProof = { observedYear: number } & (
+  | { scope: "document"; editionReader: Reader; valueReader: Reader }
+  | {
+      scope: "htmlSection";
+      sectionSelector: string;
+      editionReader: HtmlReader;
+      valueReader: HtmlReader;
+    }
+);
+type Observation<T> = {
+  value: T;
+  evidence: Evidence;
+  editionProof: EditionProof;
+  sectionProof?: SectionProof;
+};
 
 type FailReason =
   "linkEvidence" | "captureUnavailable" | "documentFormat" | "editionEvidence" | "fieldEvidence";
@@ -174,11 +189,27 @@ function collectStep(
   };
   function observe<T>(value: T, reader: Reader): Observation<T> {
     if (!step.section || step.edition.kind !== "html" || reader.kind !== "html") {
-      return { value, evidence };
+      return {
+        value,
+        evidence,
+        editionProof: {
+          scope: "document",
+          observedYear,
+          editionReader: step.edition,
+          valueReader: reader,
+        },
+      };
     }
     return {
       value,
       evidence,
+      editionProof: {
+        scope: "htmlSection",
+        sectionSelector: step.section,
+        observedYear,
+        editionReader: step.edition,
+        valueReader: reader,
+      },
       sectionProof: {
         sectionSelector: step.section,
         editionSelector: step.edition.selector,
