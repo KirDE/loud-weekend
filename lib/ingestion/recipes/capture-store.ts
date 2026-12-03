@@ -21,8 +21,10 @@ type ReplayReader = Pick<
   "user" | "importerRecipeCaptureRun" | "importerRecipeCaptureBody"
 >;
 
-type CaptureAttempt = { id: string; owner: string; updatedAt: Date };
+export type CaptureAttempt = { id: string; owner: string; updatedAt: Date };
 
+export const RECIPE_WORKER_LABEL = "runtime:recipe-importer";
+type CaptureAuthority = { actorId: string; attempt?: CaptureAttempt } | { worker: CaptureAttempt };
 type HistoricalAttempt = {
   id: string;
   sourceId: string;
@@ -75,6 +77,28 @@ async function lockCaptureAttempt(
   return pin.claimedAt.toISOString();
 }
 
+/** Resolve the immutable pair from the live claim before spending any origin budget. */
+export async function readWorkerRecipeDraft(
+  db: PrismaClient,
+  scope: { sourceId: string; revision: number },
+  attempt: CaptureAttempt,
+) {
+  const identity = { ...attempt, updatedAt: attempt.updatedAt.toISOString() };
+  return db.$transaction(
+    async (tx) => {
+      const draft = await loadApplicableRecipeDraft(tx, scope);
+      await lockCaptureAttempt(
+        tx,
+        { ...scope, editionId: draft.editionId },
+        identity,
+        identity.updatedAt,
+      );
+      return draft;
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+  );
+}
+
 /**
  * Internal capability. Only accept exact parser inputs from an approved public acquisition;
  * this store verifies binding and integrity, not whether the input is safe to retain.
@@ -87,6 +111,35 @@ export async function storeRecipeCaptures(
   attempt?: CaptureAttempt,
 ) {
   const { sourceId, revision, actorId } = scope;
+  return persistCaptures(db, { sourceId, revision }, captures, clock, { actorId, attempt });
+}
+
+/** Only a worker holding the exact live claim may retain its own acquisition. */
+export async function storeWorkerRecipeCaptures(
+  db: PrismaClient,
+  scope: { sourceId: string; revision: number },
+  captures: readonly Capture[],
+  attempt: CaptureAttempt,
+) {
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + MAX_RETENTION_MS - 60 * 60_000);
+  return persistCaptures(
+    db,
+    scope,
+    captures,
+    { now: now.toISOString(), expiresAt: expiresAt.toISOString() },
+    { worker: attempt },
+  );
+}
+
+async function persistCaptures(
+  db: PrismaClient,
+  { sourceId, revision }: { sourceId: string; revision: number },
+  captures: readonly Capture[],
+  clock: { now: string; expiresAt: string },
+  authority: CaptureAuthority,
+) {
+  const attempt = "worker" in authority ? authority.worker : authority.attempt;
   const lease = attempt && {
     id: attempt.id,
     owner: attempt.owner,
@@ -100,7 +153,8 @@ export async function storeRecipeCaptures(
 
   return db.$transaction(
     async (tx) => {
-      await requireRecipeAdministrator(tx, actorId);
+      if ("actorId" in authority) await requireRecipeAdministrator(tx, authority.actorId);
+      else if (!lease) throw new Error("Recipe worker capture requires a claim");
       const { binding, recipe, editionId } = await loadApplicableRecipeDraft(tx, {
         sourceId,
         revision,
@@ -149,7 +203,7 @@ export async function storeRecipeCaptures(
           revision,
           recordedAt,
           pinId: lease?.id,
-          recordedBy: actorId,
+          recordedBy: "actorId" in authority ? authority.actorId : RECIPE_WORKER_LABEL,
           expiresAt,
           manifest,
           manifestSha256: sha256,
@@ -173,11 +227,48 @@ export async function replayStoredRecipeCaptures(
   key: { id: string; actorId: string },
   now: string,
 ): Promise<StoredRecipeReplayResult> {
+  await requireRecipeAdministrator(db, key.actorId);
+  return readRecipeCaptures(db, { id: key.id }, now);
+}
+
+/** For transactional staging only; the staging guard must still lock and verify the worker's lease. */
+export async function readWorkerRecipeCaptures(
+  tx: Prisma.TransactionClient,
+  id: string,
+  worker: CaptureAttempt,
+  now: string,
+) {
+  if (!worker.id || !worker.owner) throw new Error("Recipe worker replay requires a claim");
+  return readRecipeCaptures(
+    tx,
+    {
+      id,
+      pinId: worker.id,
+      recordedBy: RECIPE_WORKER_LABEL,
+      pin: {
+        liveLease: {
+          is: {
+            leaseOwner: worker.owner,
+            updatedAt: worker.updatedAt,
+            leaseExpiresAt: { gt: new Date(now) },
+          },
+        },
+      },
+    },
+    now,
+  );
+}
+
+async function readRecipeCaptures(
+  db: ReplayReader,
+  where: Prisma.ImporterRecipeCaptureRunWhereUniqueInput,
+  now: string,
+): Promise<StoredRecipeReplayResult> {
   const readAt = new Date(captureTimestamp.parse(now));
-  const { id, actorId } = key;
-  await requireRecipeAdministrator(db, actorId);
+  const { id } = where;
+  if (!id) throw new Error("Recipe replay requires a capture ID");
   const run = await db.importerRecipeCaptureRun.findUnique({
-    where: { id },
+    where,
     select: {
       recordedAt: true,
       expiresAt: true,

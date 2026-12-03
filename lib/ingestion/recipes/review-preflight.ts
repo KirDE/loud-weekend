@@ -1,7 +1,11 @@
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { readRecipeCatalogueContext } from "./catalogue-context.ts";
-import { replayStoredRecipeCaptures } from "./capture-store.ts";
+import {
+  readWorkerRecipeCaptures,
+  replayStoredRecipeCaptures,
+  type CaptureAttempt,
+} from "./capture-store.ts";
 import { requireRecipeAdministrator } from "./drafts.ts";
 import {
   matchRecipeRejectionReceipt,
@@ -23,16 +27,21 @@ async function databaseTime(tx: Prisma.TransactionClient) {
 }
 
 type ReviewKey = { id: string; actorId: string };
+type WorkerReviewKey = { id: string; worker: CaptureAttempt };
 
 async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMatch">(
   tx: Prisma.TransactionClient,
-  request: ReviewKey,
+  request: ReviewKey | WorkerReviewKey,
   matched: Match,
 ) {
   const lock = matched === "stagingMatch";
   const blocked = (reason: ReviewBlocker) => ({ status: "blocked" as const, reason });
   const now = await databaseTime(tx);
-  const replay = await replayStoredRecipeCaptures(tx, request, now.toISOString());
+  const worker = "worker" in request ? request.worker : null;
+  const replay =
+    "worker" in request
+      ? await readWorkerRecipeCaptures(tx, request.id, request.worker, now.toISOString())
+      : await replayStoredRecipeCaptures(tx, request, now.toISOString());
   if (replay.status !== "replayed") {
     return blocked(
       replay.status === "unavailable" && replay.reason === "expired"
@@ -44,6 +53,8 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
   const baseline = attempt?.catalogueContext;
   // Version 1 lacks artist aliases. Do not silently fill that gap with current data.
   if (!attempt || baseline?.version !== 2) return blocked("missingBaseline");
+  if (worker && worker.updatedAt.toISOString() !== attempt.claimedAt)
+    return blocked("attemptNotCurrent");
   const entry = preview.documents[0]; // The registered entry is always the first, required step.
   if (!entry || !preview.requiredCollectionComplete) return blocked("incompleteCollection");
   if (lock) {
@@ -79,7 +90,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
       leaseRecipeAttemptId: attempt.id,
       leaseRecipeRevision: attempt.revision,
       leaseRecipeGeneration: attempt.generation,
-      leaseOwner: { not: null },
+      leaseOwner: worker ? worker.owner : { not: null },
       recipeActivation: { is: { revision: attempt.revision, generation: attempt.generation } },
     },
     select: { leaseExpiresAt: true, festivalSlug: true },
@@ -168,14 +179,16 @@ export async function lockRecipeReviewAdministrator(tx: Prisma.TransactionClient
  * Revalidate in the serializable candidate-staging transaction, before taking any source
  * or catalogue locks. The result is valid only in that transaction and cannot authorize publication.
  */
-export async function lockRecipeReviewInput(tx: Prisma.TransactionClient, key: ReviewKey) {
-  const request = { id: key.id, actorId: key.actorId };
+export async function lockRecipeReviewInput(
+  tx: Prisma.TransactionClient,
+  key: ReviewKey | WorkerReviewKey,
+) {
   const [settings] = await tx.$queryRaw<{ isolation: string }[]>`
     SELECT current_setting('transaction_isolation') AS isolation
   `;
   if (settings?.isolation !== "serializable") {
     throw new Error("Recipe candidate staging requires a serializable transaction");
   }
-  await lockRecipeReviewAdministrator(tx, request.actorId);
-  return checkRecipeReviewInput(tx, request, "stagingMatch");
+  if ("actorId" in key) await lockRecipeReviewAdministrator(tx, key.actorId);
+  return checkRecipeReviewInput(tx, key, "stagingMatch");
 }

@@ -1,20 +1,48 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { createIngestionRun } from "../repository.ts";
 import { INGESTION_SCHEMA_VERSION } from "../types.ts";
+import { RECIPE_WORKER_LABEL, type CaptureAttempt } from "./capture-store.ts";
 import { lockRecipeReviewInput } from "./review-preflight.ts";
 
 /**
  * Record one pending candidate for a sealed capture. This internal handoff has
  * no legacy candidate payload, scheduler effects or authority to publish.
  */
-export async function stageRecipeReview(
+export function stageRecipeReview(
   db: PrismaClient,
-  input: { captureId: string; actorId: string; sourceCommit: string },
+  input: { captureId: string; sourceCommit: string; actorId: string },
 ) {
-  const { captureId: id, actorId, sourceCommit } = input;
+  return stageReview(db, input, { actorId: input.actorId }, "MANUAL");
+}
+
+/** Worker staging can only create a pending candidate for its own sealed capture. */
+export function stageWorkerRecipeReview(
+  db: PrismaClient,
+  input: {
+    captureId: string;
+    sourceCommit: string;
+    worker: CaptureAttempt;
+    trigger: "SCHEDULE" | "MANUAL";
+  },
+) {
+  const { id, owner, updatedAt } = input.worker;
+  return stageReview(
+    db,
+    input,
+    { worker: { id, owner, updatedAt: new Date(updatedAt) } },
+    input.trigger,
+  );
+}
+
+async function stageReview(
+  db: PrismaClient,
+  { captureId: id, sourceCommit }: { captureId: string; sourceCommit: string },
+  authority: { actorId: string } | { worker: CaptureAttempt },
+  trigger: "SCHEDULE" | "MANUAL",
+) {
   return db.$transaction(
     async (tx) => {
-      const match = await lockRecipeReviewInput(tx, { id, actorId });
+      const match = await lockRecipeReviewInput(tx, { id, ...authority });
       if (match.status !== "stagingMatch") return match;
       const previous = await tx.ingestionAttempt.findUnique({
         where: { recipeCaptureId: id },
@@ -37,7 +65,7 @@ export async function stageRecipeReview(
       const endedAt = new Date(checkedAt);
       const startedAt = new Date(attempt.claimedAt);
       const run = await createIngestionRun(tx, {
-        trigger: "MANUAL",
+        trigger,
         totalSources: 1,
         sourceCommit,
       });
@@ -73,8 +101,8 @@ export async function stageRecipeReview(
       });
       await tx.adminAuditEntry.create({
         data: {
-          actorId,
-          actorLabel: "administrator",
+          actorId: "actorId" in authority ? authority.actorId : null,
+          actorLabel: "worker" in authority ? RECIPE_WORKER_LABEL : "administrator",
           action: "ingestion.recipe.stage",
           target: candidate.id,
           metadata: { captureId: id, attemptPinId: attempt.id, manifestSha256 },

@@ -27,7 +27,12 @@ import {
   inspectStagedRecipeReview,
   lockRecipeReviewInput,
 } from "../lib/ingestion/recipes/review-preflight.ts";
-import { stageRecipeReview } from "../lib/ingestion/recipes/review-staging.ts";
+import { runClaimedRecipe } from "../lib/ingestion/recipes/run-claimed-recipe.ts";
+import { createPostgresRecipeOriginBudget } from "../lib/ingestion/recipes/postgres-origin-budget.ts";
+import {
+  stageRecipeReview,
+  stageWorkerRecipeReview,
+} from "../lib/ingestion/recipes/review-staging.ts";
 import { rejectRecipeReview } from "../lib/ingestion/recipes/review-rejection.ts";
 // @ts-expect-error Legacy review queue CLI is implemented as an untyped ES module.
 import { readReviewQueue } from "../lib/ingestion/review-queue.mjs";
@@ -1854,4 +1859,146 @@ test("recipe rejection has one immutable exact-intent receipt and does not appro
   assert.equal(await db.adminAuditEntry.count({ where: decisionAudits }), 1);
   assert.equal(await db.catalogPublication.count(), publicationCount);
   assert.equal(await db.ingestionNotificationOutbox.count(), outboxCount);
+});
+
+test("claimed recipe worker retains evidence and stages only for its own live claim", async () => {
+  const { origin, source, scope, user, makeBinding, makeRecipe } =
+    await createFixture("recipe-worker");
+  const docs = lineupCaptures(origin, source.url);
+  await registerRecipeDraft(db, scope, makeBinding(1), makeRecipe(1, ".old"));
+  const select = (expectedGeneration: number, active: boolean) =>
+    changeRecipeActivation(db, {
+      sourceId: source.id,
+      actorId: scope.actorId,
+      expectedGeneration,
+      reason: "Exercise the native worker boundary",
+      target: active ? { revision: 1, captures: docs } : null,
+    });
+  await select(0, true);
+  const where = { id: source.id };
+  await db.festivalSource.update({
+    where,
+    data: {
+      enabled: true,
+      parserKey: "manual_review",
+      cadenceSeconds: 86400,
+      configurationBackfilledAt: new Date(),
+      consecutiveFailures: 1,
+      lastSuccessAt: new Date("2026-01-01"),
+    },
+  });
+  const claim = await claimRecipeSourceLease(db, { ...scope, owner: randomUUID(), ttlMs: 120_000 });
+  assert(claim);
+  const before = await db.festivalSource.findUniqueOrThrow({ where });
+  const publications = await db.catalogPublication.count();
+  const outbox = await db.ingestionNotificationOutbox.count();
+  const options = { trigger: "SCHEDULE" as const, sourceCommit: "a".repeat(40) };
+  const requests: string[] = [];
+  const request = () => async (url: string) => {
+    requests.push(url);
+    const doc = docs.find((doc) => doc.url === url);
+    assert(doc);
+    return new Response(doc.body);
+  };
+  const budget = await createPostgresRecipeOriginBudget(db)(origin);
+  assert("finish" in budget);
+  try {
+    assert.deepEqual(await runClaimedRecipe(db, claim, options, request), {
+      status: "noCapture",
+      failures: [{ reason: "originBusy", stepId: "page" }],
+    });
+    assert.deepEqual(requests, []);
+    assert.equal(
+      await db.importerRecipeCaptureRun.findUnique({ where: { pinId: claim.pin.attemptId } }),
+      null,
+    );
+  } finally {
+    await budget.finish();
+  }
+  await assert.rejects(
+    runClaimedRecipe(
+      db,
+      { ...claim, lease: { ...claim.lease, owner: randomUUID() } },
+      options,
+      request,
+    ),
+    /attempt is no longer active/,
+  );
+  assert.equal(
+    await db.importerRecipeCaptureRun.findUnique({ where: { pinId: claim.pin.attemptId } }),
+    null,
+  );
+  assert.deepEqual(requests, [], "a stale owner does not acquire or consume origin budget");
+  const staged = await runClaimedRecipe(db, claim, options, request);
+  assert.equal(staged.status, "staged");
+  assert(staged.status === "staged");
+  assert.deepEqual(staged.failures, []);
+  assert.deepEqual(
+    requests,
+    docs.map((doc) => doc.url),
+  );
+  const capture = await db.importerRecipeCaptureRun.findUniqueOrThrow({
+    where: { id: staged.captureId },
+  });
+  assert.equal(capture.recordedBy, "runtime:recipe-importer");
+  assert.equal(capture.pinId, claim.pin.attemptId);
+  const candidate = await db.ingestionCandidate.findUniqueOrThrow({
+    where: { id: staged.candidateId },
+    include: { run: true },
+  });
+  assert.equal(candidate.reviewState, "PENDING");
+  assert.equal(candidate.publishable, false);
+  assert.equal(candidate.run.trigger, "SCHEDULE");
+  const audits = await db.adminAuditEntry.findMany({
+    where: { action: "ingestion.recipe.stage", target: staged.candidateId },
+  });
+  assert.equal(audits.length, 1);
+  assert.equal(audits[0].actorId, null);
+  assert.equal(audits[0].actorLabel, capture.recordedBy);
+  const worker = {
+    id: claim.pin.attemptId,
+    owner: claim.lease.owner,
+    updatedAt: claim.lease.updatedAt,
+  };
+  const stage = (identity = worker) =>
+    stageWorkerRecipeReview(db, { ...options, worker: identity, captureId: capture.id });
+  assert.equal((await stage({ ...worker, owner: randomUUID() })).status, "blocked");
+  assert.equal((await stage({ ...worker, id: randomUUID() })).status, "blocked");
+  assert.deepEqual(await stage(), { status: "staged", candidateId: staged.candidateId });
+  const now = new Date().toISOString();
+  await assert.rejects(
+    replayStoredRecipeCaptures(db, { id: capture.id, actorId: user.id }, now),
+    /administrator/,
+  );
+  assert.equal(
+    (await replayStoredRecipeCaptures(db, { id: capture.id, actorId: scope.actorId }, now)).status,
+    "replayed",
+  );
+  assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), before);
+  assert.equal(await db.catalogPublication.count(), publications);
+  assert.equal(await db.ingestionNotificationOutbox.count(), outbox);
+
+  await select(1, false);
+  assert.equal((await stage()).status, "blocked");
+  assert.equal(await releaseOwnedSourceLease(db, claim.lease), true);
+  await select(2, true);
+  const retry = await claimRecipeSourceLease(db, { ...scope, owner: randomUUID(), ttlMs: 120_000 });
+  assert(retry);
+  const beforeRetry = await db.festivalSource.findUniqueOrThrow({ where });
+  const partial = await runClaimedRecipe(
+    db,
+    retry,
+    options,
+    () => async (url) =>
+      url === docs[0].url ? new Response(docs[0].body) : new Response(null, { status: 502 }),
+  );
+  assert.equal(partial.status, "blocked");
+  assert("captureId" in partial);
+  assert.deepEqual(partial.failures, [{ reason: "http", status: 502, stepId: "lineup" }]);
+  assert.equal(
+    await db.ingestionAttempt.count({ where: { recipeCaptureId: partial.captureId } }),
+    0,
+  );
+  assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), beforeRetry);
+  assert.equal(await releaseOwnedSourceLease(db, retry.lease), true);
 });

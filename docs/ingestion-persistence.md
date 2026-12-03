@@ -223,7 +223,9 @@ checks the matching source, draft and selection generation while holding
 their lease and selection locks. Inputs must be acquired at or after claim
 time. The store writes the immutable attempt reference and manifest with
 the payloads; it does not persist the lease owner in the capture record or
-change source state. The original manifest remains replayable until its
+change source state. The claimed worker can retain its own bounded acquisition
+under a distinct runtime label, without borrowing an administrator identity.
+The original manifest remains replayable until its
 expiry even if the worker releases the lease or the recipe rolls back.
 A successful administrator-only replay of a linked capture returns the
 historical attempt identity and its validated claim-time baseline alongside
@@ -251,8 +253,11 @@ leases; ordinary legacy leases keep their existing behavior.
 
 Internal [recipe review staging and rejection](ingestion-agent-review.md) link a
 nonpublishable candidate and its audit history to the original attempt and sealed
-capture. This stage does not wire recipe selection into the scheduler, run live
-transport, approve a recipe candidate or apply it to the catalogue. Protected
+capture. The internal claimed worker uses the pinned transport and shared
+origin budget, seals its inputs and requests pending review. It reports
+transport failures separately and does not acknowledge the lease, advance
+freshness or apply a candidate. The scheduler does not call this worker yet.
+Protected
 publication policy and the legacy scheduler remain unchanged. The reference
 fixtures cover a lineup page and a multi-step organizer source. Migration and
 legacy cleanup are not enabled by these drafts.

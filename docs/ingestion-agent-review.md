@@ -122,7 +122,10 @@ a second copy of the captured bodies, producing a legacy normalized payload, or
 advancing the scheduler, freshness, or downstream queues. Repeating a still-current
 request returns the existing candidate only while it is still pending and
 nonpublishable. After rejection, release or rollback, the historical candidate is
-retained but cannot be staged again. Legacy review and publication exclude
+retained but cannot be staged again. The claimed worker can stage only its
+own sealed capture while its original lease remains live. The staging audit
+uses a runtime label with no user ID; administrator inspection and decisions
+remain separate. Legacy review and publication exclude
 recipe-linked attempts.
 
 The internal rejection operation records a bounded reason code and a terminal,

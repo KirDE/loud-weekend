@@ -94,35 +94,38 @@ class StepError extends Error {
 }
 
 class LinkEvidenceError extends Error {
-  constructor(readonly linkFailure: LinkFailure) {
+  readonly linkFailure: LinkFailure;
+
+  constructor(linkFailure: LinkFailure) {
     super(linkFailureMessages[linkFailure.kind]);
+    this.linkFailure = linkFailure;
   }
 }
 
 class DocumentFormatError extends Error {
-  constructor(
-    message: string,
-    readonly formatFailure: FormatFailure,
-  ) {
+  readonly formatFailure: FormatFailure;
+
+  constructor(message: string, formatFailure: FormatFailure) {
     super(message);
+    this.formatFailure = formatFailure;
   }
 }
 
 class EditionEvidenceError extends Error {
-  constructor(
-    message: string,
-    readonly editionFailure: EditionFailure,
-  ) {
+  readonly editionFailure: EditionFailure;
+
+  constructor(message: string, editionFailure: EditionFailure) {
     super(message);
+    this.editionFailure = editionFailure;
   }
 }
 
 class FieldEvidenceError extends Error {
-  constructor(
-    message: string,
-    readonly fieldFailure: FieldFailure,
-  ) {
+  readonly fieldFailure: FieldFailure;
+
+  constructor(message: string, fieldFailure: FieldFailure) {
     super(message);
+    this.fieldFailure = fieldFailure;
   }
 }
 
