@@ -9,6 +9,7 @@ import {
 } from "../lib/ingestion/recipes/activation.ts";
 import {
   claimDueSources,
+  claimNextDueSource,
   claimRecipeSourceLease,
   completeRecipeSourceLease,
   completeSourceLease,
@@ -141,6 +142,69 @@ function lineupCaptures(origin: string, url: string) {
     },
   ];
 }
+
+test("native due selection fences the manual legacy claim across activation and rollback", async () => {
+  const { origin, source, scope, makeBinding, makeRecipe } =
+    await createFixture("native-selection");
+  const where = { id: source.id };
+  const options = () => ({ owner: randomUUID(), now: new Date(), ttlMs: 120_000 });
+  await db.festivalSource.update({
+    where,
+    data: {
+      enabled: true,
+      parserKey: "manual_review",
+      cadenceSeconds: 86400,
+      configurationBackfilledAt: new Date(),
+    },
+  });
+  await registerRecipeDraft(db, scope, makeBinding(1), makeRecipe(1, ".old"));
+  const target = { revision: 1, captures: lineupCaptures(origin, source.url) };
+  const change = {
+    ...scope,
+    expectedGeneration: 0,
+    reason: "Exercise the scheduler handoff",
+    target,
+  };
+  const manual = () => claimDueSources(db, { ...options(), limit: 1, manualSource: scope });
+
+  const legacy = await claimNextDueSource(db, options());
+  assert.equal(legacy?.kind, "legacy");
+  assert.equal(legacy?.lease.id, source.id);
+  assert(legacy);
+  await assert.rejects(changeRecipeActivation(db, change), /live legacy lease/);
+  assert.equal(await pinActiveRecipe(db, source.id), null);
+  assert.equal(await findRecipeActivationReceipt(db, change), null);
+  assert.equal(await releaseOwnedSourceLease(db, legacy.lease), true);
+
+  const first = await changeRecipeActivation(db, change);
+  assert.deepEqual(await manual(), []);
+  const selected = await claimNextDueSource(db, options());
+  assert(selected?.kind === "recipe");
+  assert.equal(selected.lease.id, source.id);
+  assert.equal(selected.pin.revision, 1);
+  assert.equal(selected.pin.generation, first.generation);
+  assert.equal(
+    (await db.festivalSource.findUniqueOrThrow({ where })).leaseRecipeAttemptId,
+    selected.pin.attemptId,
+  );
+  assert.equal(await claimNextDueSource(db, options()), null);
+  await changeRecipeActivation(db, {
+    ...change,
+    target: null,
+    expectedGeneration: first.generation,
+  });
+  assert.equal(
+    await claimNextDueSource(db, options()),
+    null,
+    "rollback does not steal a live recipe lease",
+  );
+  assert.deepEqual(await manual(), []);
+  const finish = { ...selected.lease, now: new Date(), outcome: "success" as const };
+  assert.equal(await completeRecipeSourceLease(db, finish, selected.pin), false);
+  assert.equal(await releaseOwnedSourceLease(db, selected.lease), true);
+  assert.equal((await claimNextDueSource(db, options()))?.kind, "legacy");
+  await db.festivalSource.update({ where, data: { enabled: false } });
+});
 
 test("recipe activation and rollback are audited without catalogue writes", async () => {
   const { origin, festival, edition, source, admin, user, scope, makeBinding, makeRecipe } =
@@ -720,25 +784,17 @@ test("recipe completion fences stale generations and replacement leases after ro
 
   const replacementOwner = randomUUID();
   await db.festivalSource.update({ where, data: { leaseExpiresAt: new Date(0) } });
-  // An ordinary claim neither stores nor inherits a recipe pin.
-  const legacyOwner = randomUUID();
-  const [legacy] = await claimDueSources(db, {
-    owner: legacyOwner,
-    now: new Date(),
-    ttlMs: 60_000,
-    limit: 1,
-    manualSource: { editionId: scope.editionId, sourceId: source.id },
-  });
-  assert(legacy);
-  assert.equal(
-    await completeRecipeSourceLease(
-      db,
-      { ...legacy, owner: legacyOwner, now: new Date(), outcome: "success" },
-      refreshedOldPin,
-    ),
-    false,
+  // The legacy manual route must not inherit or replace an active recipe pin.
+  assert.deepEqual(
+    await claimDueSources(db, {
+      owner: randomUUID(),
+      now: new Date(),
+      ttlMs: 60_000,
+      limit: 1,
+      manualSource: { editionId: scope.editionId, sourceId: source.id },
+    }),
+    [],
   );
-  assert.equal(await releaseOwnedSourceLease(db, { id: source.id, owner: legacyOwner }), true);
   const resumed = await claim(replacementOwner);
   assert(resumed);
   const { attemptId: newAttemptId, ...newSelection } = resumed.pin;

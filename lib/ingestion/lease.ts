@@ -58,61 +58,144 @@ ${now.toISOString()}
 `;
 }
 
-/** One atomic PostgreSQL statement: no worker may claim the same source while another holds its row lock. */
+type SourceLease = { id: string; updatedAt: Date };
+type ClaimedSource = SourceLease & { editionId: string };
+
+async function claimInSnapshot<T>(
+  db: PrismaClient,
+  claim: (tx: Prisma.TransactionClient) => Promise<T>,
+) {
+  try {
+    return await db.$transaction(claim, {
+      isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+    });
+  } catch (error) {
+    // A concurrent claim or activation may have replaced a row after the snapshot.
+    // Retry an aborted transaction once, with a new snapshot, not an uncertain write.
+    if (
+      !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+      !(error.code === "P2034" || (error.code === "P2010" && error.meta?.code === "40001"))
+    )
+      throw error;
+    return db.$transaction(claim, {
+      isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+    });
+  }
+}
+
+/** Legacy-only claim, including the guarded manual refresh. No override of an active recipe. */
 export async function claimDueSources(
   db: PrismaClient,
   options: ClaimOptions,
-): Promise<Array<{ id: string; updatedAt: Date }>> {
-  return claimSources(db, options);
+): Promise<SourceLease[]> {
+  validateClaimOptions(options);
+  if (!options.manualSource) await markDeprecatedSources(db, options.now);
+  const claims = await claimInSnapshot(db, (tx) => claimSources(tx, options, null));
+  return claims.map(({ id, updatedAt }) => ({ id, updatedAt }));
 }
 
-/** Opt-in internal claim for an exact, due source: select and record the recipe in the native lease transaction. */
+async function recordRecipeAttempt(
+  tx: Prisma.TransactionClient,
+  lease: LeaseIdentity,
+  pin: RecipeAttemptPin,
+  editionId: string,
+) {
+  const catalogueContext = await readRecipeCatalogueContext(tx, editionId);
+  await tx.recipeAttemptPin.create({
+    data: {
+      id: pin.attemptId,
+      sourceId: pin.sourceId,
+      revision: pin.revision,
+      generation: pin.generation,
+      claimedAt: lease.updatedAt,
+      catalogueContext,
+    },
+  });
+  return { lease, pin, catalogueContext };
+}
+
+/** Internal exact recipe claim, without jumping a source's normal cadence/backoff. */
 export async function claimRecipeSourceLease(
   db: PrismaClient,
   { sourceId, editionId, owner, ttlMs }: SourceScope & Pick<ClaimOptions, "owner" | "ttlMs">,
 ) {
   const { readActiveRecipe } = await import("./recipes/activation.ts");
-  return db.$transaction(
-    async (tx) => {
-      const pin = await readActiveRecipe(tx, sourceId, "lease-claim");
-      if (!pin || pin.editionId !== editionId) return null;
-      const attemptPin = { ...pin, attemptId: randomUUID() };
-      const [lease] = await claimSources(
-        tx,
-        { owner, ttlMs, now: new Date(), limit: 1 },
-        attemptPin,
-      );
-      if (!lease) return null;
-      const catalogueContext = await readRecipeCatalogueContext(tx, editionId);
-      await tx.recipeAttemptPin.create({
-        data: {
-          id: attemptPin.attemptId,
-          sourceId,
-          revision: pin.revision,
-          generation: pin.generation,
-          claimedAt: lease.updatedAt,
-          catalogueContext,
-        },
-      });
-      return { lease: { ...lease, owner }, pin: attemptPin, catalogueContext };
-    },
-    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
-  );
+  return claimInSnapshot(db, async (tx) => {
+    const selection = await readActiveRecipe(tx, sourceId, "lease-claim");
+    if (!selection || selection.editionId !== editionId) return null;
+    const pin = { ...selection, attemptId: randomUUID() };
+    const options = { owner, ttlMs, now: new Date(), limit: 1 };
+    validateClaimOptions(options);
+    const [lease] = await claimSources(tx, options, pin);
+    if (!lease) return null;
+    const { id, updatedAt } = lease;
+    return recordRecipeAttempt(tx, { id, updatedAt, owner }, pin, editionId);
+  });
 }
 
-async function claimSources(
-  db: LeaseWriteClient & Pick<PrismaClient, "$executeRaw">,
-  { owner, now, limit, ttlMs, manualSource }: ClaimOptions,
-  pin?: RecipeAttemptPin & { editionId: string },
-): Promise<Array<{ id: string; updatedAt: Date }>> {
+/** One bounded, ordered due claim. Selection, catalogue baseline and pin share one DB snapshot. */
+export async function claimNextDueSource(
+  db: PrismaClient,
+  options: Omit<ClaimOptions, "limit" | "manualSource">,
+) {
+  const { readActiveRecipe } = await import("./recipes/activation.ts");
+  const bounded = { ...options, limit: 1 };
+  validateClaimOptions(bounded);
+  await markDeprecatedSources(db, options.now);
+  return claimInSnapshot(db, async (tx) => {
+    const [due] = await claimSources(tx, bounded, "scheduled");
+    if (!due) return null;
+    const { id, updatedAt, editionId } = due;
+    const lease = { id, updatedAt, owner: options.owner };
+    // Do not lock the selection row after taking the source lock (inverse order).
+    // Activation writes the source row in its own transaction so a stale snapshot
+    // cannot claim it, even when the selection was just inserted for the first time.
+    const selection = await readActiveRecipe(tx, id, "preview");
+    if (!selection) return { kind: "legacy" as const, lease };
+    if (selection.editionId !== editionId) throw new Error("Recipe does not match claimed source");
+    const pin = {
+      sourceId: id,
+      revision: selection.revision,
+      generation: selection.generation,
+      attemptId: randomUUID(),
+    };
+    const attempt = await recordRecipeAttempt(tx, lease, pin, editionId);
+    await tx.festivalSource.update({
+      where: { id },
+      data: {
+        updatedAt,
+        leaseRecipeRevision: pin.revision,
+        leaseRecipeGeneration: pin.generation,
+        leaseRecipeAttemptId: pin.attemptId,
+      },
+    });
+    return { kind: "recipe" as const, ...attempt };
+  });
+}
+
+function validateClaimOptions({ owner, now, limit, ttlMs }: ClaimOptions) {
   validateOwner(owner);
   validateNow(now);
   if (!Number.isInteger(limit) || limit < 1 || limit > 100)
     throw new Error("Invalid ingestion batch size");
   if (!Number.isInteger(ttlMs) || ttlMs < 30_000 || ttlMs > 30 * 60_000)
     throw new Error("Invalid ingestion lease duration");
+}
+
+async function claimSources(
+  db: LeaseWriteClient,
+  { owner, now, limit, ttlMs, manualSource }: ClaimOptions,
+  mode: (RecipeAttemptPin & { editionId: string }) | "scheduled" | null,
+): Promise<ClaimedSource[]> {
+  const pin = typeof mode === "object" ? mode : null;
+  const legacyOnly =
+    mode === null
+      ? Prisma.sql`AND NOT EXISTS (
+        SELECT 1 FROM "ImporterRecipeActivation" activation
+        WHERE activation."sourceId" = "FestivalSource".id AND activation.revision IS NOT NULL
+      )`
+      : Prisma.empty;
   const exactSource = pin ?? manualSource;
-  if (!exactSource) await markDeprecatedSources(db, now);
   const scope = exactSource
     ? Prisma.sql`
     AND id = ${exactSource.sourceId} AND "editionId" = ${exactSource.editionId}
@@ -127,13 +210,14 @@ async function claimSources(
     ? Prisma.sql`OR "consecutiveFailures" = 0`
     : Prisma.empty;
   const expires = new Date(now.getTime() + ttlMs);
-  const rows = await db.$queryRaw<Array<{ id: string; updatedAt: Date }>>`
+  const rows = await db.$queryRaw<ClaimedSource[]>`
     WITH due AS (
       SELECT id FROM "FestivalSource"
       WHERE enabled = true AND "configurationBackfilledAt" IS NOT NULL
         AND "festivalId" IS NOT NULL AND "editionId" IS NOT NULL
         AND "parserKey" IS NOT NULL AND "cadenceSeconds" > 0
         ${scope}
+        ${legacyOnly}
         AND ("nextRunAt" IS NULL OR "nextRunAt" <= (${now.toISOString()}::timestamptz AT TIME ZONE 'UTC')
              ${healthyManualSource})
         AND ("leaseExpiresAt" IS NULL OR "leaseExpiresAt" <= (${now.toISOString()}::timestamptz AT TIME ZONE 'UTC'))
@@ -148,7 +232,7 @@ async function claimSources(
         "leaseRecipeGeneration" = ${pin?.generation ?? null},
         "leaseRecipeAttemptId" = ${pin?.attemptId ?? null}
     FROM due WHERE source.id = due.id
-    RETURNING source.id, source."updatedAt"
+    RETURNING source.id, source."updatedAt", source."editionId"
   `;
   return rows;
 }

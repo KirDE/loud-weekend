@@ -112,6 +112,17 @@ export async function changeRecipeActivation(db: PrismaClient, input: Activation
           })
         : await tx.importerRecipeActivation.create({ data: { ...where, revision, generation } });
 
+      // Write the same row that every native claim locks. This creates a version
+      // barrier for repeatable-read claims, including the first selection (there
+      // is no existing activation row to lock). Preserve all operational fields.
+      const fenced = await tx.$executeRaw`
+        UPDATE "FestivalSource" SET "leaseOwner" = "leaseOwner"
+        WHERE id = ${intent.sourceId}
+          AND (${revision}::int IS NULL OR "leaseRecipeRevision" IS NOT NULL
+            OR "leaseExpiresAt" IS NULL OR "leaseExpiresAt" <= (clock_timestamp() AT TIME ZONE 'UTC'))
+      `;
+      if (fenced !== 1) throw new Error("Recipe selection cannot replace a live legacy lease");
+
       await tx.adminAuditEntry.create({
         data: {
           actorId: intent.actorId,
