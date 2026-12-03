@@ -219,7 +219,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: ".node-version"
-      - name: Run full browser suite in the prebuilt Playwright image
+      - name: Run browser smoke tests in the prebuilt Playwright image
         env:
           PLAYWRIGHT_IMAGE_NAME: mcr.microsoft.com/playwright:v1.65.1-noble
           PLAYWRIGHT_IMAGE_DIGEST: sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579

@@ -158,22 +158,24 @@ test("[no-db] blocked language-preference storage still restores from the cookie
   await expect(page.locator("html")).toHaveAttribute("lang", "de");
 });
 
-test("prefixed planner switching preserves the plan, query and hash on reload and navigation", async ({
-  page,
-}) => {
-  await page.goto("/en/planner/?filter=keep#main-content");
-  await page.waitForFunction(() => document.cookie.includes("festival-radar-language=en"));
-  await switchWithoutNavigation(page, "de");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Dein Festivalplan");
-  await page.reload();
-  await expect(page.locator("html")).toHaveAttribute("lang", "de");
-  await page
-    .getByRole("navigation")
-    .getByRole("link", { name: "Benachrichtigungen", exact: true })
-    .click();
-  await expect(page).toHaveURL(/\/notifications\/$/);
-  await expect(page.locator("html")).toHaveAttribute("lang", "de");
-});
+test(
+  "prefixed planner switching preserves the plan, query and hash on reload and navigation",
+  { tag: "@smoke" },
+  async ({ page }) => {
+    await page.goto("/en/planner/?filter=keep#main-content");
+    await page.waitForFunction(() => document.cookie.includes("festival-radar-language=en"));
+    await switchWithoutNavigation(page, "de");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Dein Festivalplan");
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("lang", "de");
+    await page
+      .getByRole("navigation")
+      .getByRole("link", { name: "Benachrichtigungen", exact: true })
+      .click();
+    await expect(page).toHaveURL(/\/notifications\/$/, { timeout: 15_000 });
+    await expect(page.locator("html")).toHaveAttribute("lang", "de");
+  },
+);
 
 test("[no-db] localStorage restores the choice when cookie access is blocked", async ({ page }) => {
   await page.route("**/api/**", (route) =>

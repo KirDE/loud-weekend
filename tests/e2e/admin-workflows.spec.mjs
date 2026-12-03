@@ -479,27 +479,31 @@ test("editor identity is rendered truthfully", async ({ page }) => {
   expect((await page.request.post("/api/admin/refresh/synthetic-fest")).status()).toBe(403);
 });
 
-test("allowlisted USER cannot enter or mutate the admin console", async ({ page }) => {
-  expect(
-    (
-      await page.request.post("/api/auth/register", {
-        data: { email: "browser-viewer@example.test", password: "correct horse battery staple" },
-      })
-    ).status(),
-  ).toBe(201);
-  expect((await page.request.get("/api/admin")).status()).toBe(403);
-  expect(
-    (
-      await page.request.post("/api/admin", {
-        data: {
-          resourceKind: "festival",
-          resourceKey: "denied",
-          baseRevision: 0,
-          values: { city: "denied" },
-        },
-      })
-    ).status(),
-  ).toBe(403);
-  await page.goto("/admin");
-  await expect(page).toHaveURL(/\?admin=forbidden$/);
-});
+test(
+  "allowlisted USER cannot enter or mutate the admin console",
+  { tag: "@smoke" },
+  async ({ page }) => {
+    expect(
+      (
+        await page.request.post("/api/auth/register", {
+          data: { email: "browser-viewer@example.test", password: "correct horse battery staple" },
+        })
+      ).status(),
+    ).toBe(201);
+    expect((await page.request.get("/api/admin")).status()).toBe(403);
+    expect(
+      (
+        await page.request.post("/api/admin", {
+          data: {
+            resourceKind: "festival",
+            resourceKey: "denied",
+            baseRevision: 0,
+            values: { city: "denied" },
+          },
+        })
+      ).status(),
+    ).toBe(403);
+    await page.goto("/admin");
+    await expect(page).toHaveURL(/\?admin=forbidden$/);
+  },
+);

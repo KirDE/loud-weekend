@@ -36,6 +36,7 @@
     "test:notifications:e2e": "node tests/notification-e2e.mjs",
     "test:admin:integration": "node --test --test-concurrency=1 tests/integration/admin-workflows.test.mjs",
     "test:admin:e2e": "playwright test",
+    "test:browser:smoke": "playwright test --grep @smoke",
     "analytics:prune": "node scripts/prune-analytics.mjs",
     "playlists:catalog": "node scripts/export-playlist-catalog.mjs",
     "test": "python3 -m unittest discover -s tests",

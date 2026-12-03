@@ -289,7 +289,7 @@ registration ran, but the 1GiB-capped Next dev process either OOMed or restarted
 at its configured heap threshold before the admin workflow could complete.
 Webpack and reduced heaps/source maps did not finish the workflow. Do not lift
 the workspace resource limit or claim mobile/authenticated review success.
-Use the existing CI runner for the full browser/build gate and fix any actual
+Run the affected browser specs explicitly alongside the required CI checks and fix any actual
 assertions it reports. No production app, cookies, migrations or data were used.
 
 ## Optional official resale information

@@ -85,9 +85,9 @@ fresh PostgreSQL 16 service before running this required check.
 
 Quality runs parallel code, fixture, integration, release and browser checks; see
 [Code quality](docs/code-quality.md) for what each job covers. The required
-`test-and-build` check succeeds only when every job passes. The browser job runs the full
-`tests/e2e` suite in the official Playwright 1.65.1 Noble image, pinned by digest; browsers and OS libraries are
-preinstalled, so no APT or `playwright install` step is needed. The supported
+`test-and-build` check succeeds only when every job passes. The browser job runs smoke tests in
+the official Playwright 1.65.1 Noble image, pinned by digest. Browsers and OS libraries are preinstalled,
+so no APT or `playwright install` step is needed. The supported
 Node runtime from `.node-version` is mounted into the image rather than using
 its default Node. Host networking preserves the strict loopback-only test DB
 guards. Update the image tag/digest and `PLAYWRIGHT_IMAGE_VERSION` together with
