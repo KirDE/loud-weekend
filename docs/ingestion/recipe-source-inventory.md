@@ -252,6 +252,15 @@ Changed evidence invalidates the intent even if it gives the same answer.
 Matching the fixture target, including an unchanged baseline, grants no
 live approval and creates no audit or publication.
 
+A separate disposable test maps a matching ticket fixture intent to the
+existing inner reviewed catalogue writer. Only ticket status, URL, their
+official-document provenance and the source-update clock change. A
+transaction rollback restores the original snapshot; replay of the same
+publication key does not repeat those effects. This writer assumes its
+caller has already reviewed and fenced the input; it does not validate
+sealed recipe stock proof, the frozen baseline or the exact review intent.
+The rehearsal does not add a recipe approval endpoint or publication path.
+
 The [two-document diagnostic ledger](../../lib/ingestion/recipe-migration-ledger.ts)
 pins changed, unchanged and required HTTP failure fixtures to exact response
 receipts, frozen baseline, implementation commits and recipe pair. It reports

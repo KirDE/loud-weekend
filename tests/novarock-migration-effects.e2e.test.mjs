@@ -48,6 +48,7 @@ async function setup(tx, fixture) {
   const edition = await tx.festivalEdition.create({
     data: {
       festivalId: festival.id,
+      id: fixture.editionId,
       year: editionYear,
       status: "CONFIRMED",
       completeness: "PARTIAL",
@@ -282,4 +283,82 @@ test("Nova Rock writers preserve lineup provenance and events but differ on tick
     .filter(({ section }) => section === "catalogueEffects")
     .map(({ key }) => key);
   assert.deepEqual(keys, ["roster", "tickets", "provenance", "publications"]);
+});
+
+test("exact Nova Rock ticket fixture rehearses ticket-only effects, rollback and replay", async () => {
+  const fixture = decisionFixture();
+  const preview = await replayNovarockMigrationCase(fixture);
+  const target = preview.recipe.ticketReviewTarget;
+  assert(target);
+  const checked = await replayNovarockMigrationCase({ ...fixture, ticketReviewIntent: target });
+  assert.equal(checked.recipe.ticketIntentMatch, "exactFixtureMatch");
+  const { stock } = checked.recipe;
+  const changes = checked.ticketComparison.recipeChanges;
+  assert.deepEqual(changes.map(({ field }) => field).sort(), ["ticketStatus", "ticketsUrl"]);
+
+  // Only test code maps the checked fixture into the existing inner catalogue writer.
+  // This is not a recipe API, candidate approval, or an audit receipt.
+  await isolatedPublication(async (tx) => {
+    const { edition, snapshot } = await setup(tx, fixture);
+    assert.equal(edition.id, target.editionId);
+    assert.equal(edition.year, target.editionYear);
+    const before = await snapshot();
+    assert.equal(before.catalogue.ticketStatus, "UNKNOWN");
+    assert.equal(before.catalogue.ticketsUrl, null);
+    const request = {
+      editionId: edition.id,
+      festivalSlug: fixture.baseline.slug,
+      sourceId: `fixture-nova-ticket:${target.candidateSha256}`,
+      reason: "Exact ticket-only fixture intent",
+      facts: Object.fromEntries(changes.map(({ field, after }) => [field, after])),
+      evidence: changes.map(({ field }) => ({
+        field,
+        url: stock.evidence.url,
+        checkedAt: stock.evidence.observedAt,
+        excerpt: `${stock.product}; ${stock.offer}; ${stock.status}`,
+      })),
+      reviewedAt: new Date(fixture.replayAt),
+    };
+    const publish = () => publishAgentFestivalResolution(tx, request);
+
+    await tx.$executeRaw`SAVEPOINT fixture_ticket_effects`;
+    assert(await publish());
+    assert.equal((await snapshot()).catalogue.ticketStatus, "AVAILABLE");
+    await tx.$executeRaw`ROLLBACK TO SAVEPOINT fixture_ticket_effects`;
+    await tx.$executeRaw`RELEASE SAVEPOINT fixture_ticket_effects`;
+    assert.deepEqual(await snapshot(), before);
+
+    const publication = await publish();
+    assert(publication);
+    assert.equal(publication.lineupChanged, false);
+    assert.equal(publication.playlistRefreshRequested, false);
+    const after = await snapshot();
+    assert.deepEqual(after, {
+      ...before,
+      catalogue: {
+        ...before.catalogue,
+        ticketStatus: "AVAILABLE",
+        ticketsUrl: tickets,
+        sourceUpdatedAt: new Date(stock.evidence.observedAt),
+      },
+      provenance: ["ticketStatus", "ticketsUrl"].map((field) => ({
+        field,
+        url: tickets,
+        checkedAt: new Date(stock.evidence.observedAt),
+      })),
+      publications: [{ fields: publication.fields, source: "ADMIN", affectedArtistIds: [] }],
+    });
+    assert.deepEqual([...publication.fields].sort(), ["ticketStatus", "ticketsUrl"]);
+    assert.equal((await publish()).id, publication.id);
+    assert.deepEqual(await snapshot(), after);
+
+    // The old action cannot be treated as an approval of the newly observed no-op.
+    const unchanged = await replayNovarockMigrationCase({
+      ...fixture,
+      baseline: { ...fixture.baseline, ticketStatus: "available", ticketsUrl: tickets },
+      ticketReviewIntent: target,
+    });
+    assert.equal(unchanged.recipe.ticketIntentMatch, "intentMismatch");
+    assert.deepEqual(unchanged.ticketComparison.recipeChanges, []);
+  });
 });
