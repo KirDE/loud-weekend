@@ -210,10 +210,9 @@ export function observeNovarockSealedStock(
 }
 
 /** Require the exact required companion from the sealed discovery graph. */
-export function observeNovarockCollectedStock(
+function requiredCompanion(
   source: FestivalSource,
   preview: ReturnType<typeof diagnoseRecipeReplay>,
-  captures: readonly Capture[],
 ) {
   if (!preview.requiredCollectionComplete || preview.documents[0]?.url !== source.url) return null;
   const entry = preview.documents[0];
@@ -231,10 +230,40 @@ export function observeNovarockCollectedStock(
   ) {
     return null;
   }
+  return { entry, ticket: step.evidence, discovery: step.discovery };
+}
+
+export function observeNovarockCollectedStock(
+  source: FestivalSource,
+  preview: ReturnType<typeof diagnoseRecipeReplay>,
+  captures: readonly Capture[],
+) {
+  const match = requiredCompanion(source, preview);
+  if (!match) return null;
   const ticketCaptures = captures.filter(({ url }) => url === novarockTicketsUrl);
   return ticketCaptures.length === 1
-    ? observeNovarockSealedStock(source, preview.editionYear, ticketCaptures[0], step.evidence)
+    ? observeNovarockSealedStock(source, preview.editionYear, ticketCaptures[0], match.ticket)
     : null;
+}
+
+/** Recompute fixed offline proof only from the two exact collected documents. */
+export function proveNovarockCollectedEdition(
+  source: FestivalSource,
+  preview: ReturnType<typeof diagnoseRecipeReplay>,
+  captures: readonly Capture[],
+) {
+  const match = requiredCompanion(source, preview);
+  if (!match || source.editionYear !== preview.editionYear) return null;
+  const prove = (receipt: typeof match.entry) => {
+    const matches = captures.filter(({ url }) => url === receipt.url);
+    const [capture] = matches;
+    if (matches.length !== 1 || capture.observedAt !== receipt.observedAt) return null;
+    const proof = readNovarockEditionProof(source, capture);
+    return proof?.documentSha256 === receipt.documentSha256 ? proof : null;
+  };
+  const entry = prove(match.entry);
+  const ticket = prove(match.ticket);
+  return entry && ticket ? { entry, ticket, discovery: match.discovery } : null;
 }
 
 export function readNovarockRecipeBilling(body: string, labels: readonly string[]) {

@@ -4,6 +4,7 @@ import {
   observeNovarockCollectedStock,
   observeNovarockSealedStock,
   readNovarockEditionProof,
+  proveNovarockCollectedEdition,
 } from "../lib/ingestion/adapters/novarock-recipe-evidence.ts";
 import { replaySingleDocumentMigrationCase } from "../lib/ingestion/recipe-migration-case.ts";
 import { replayNovarockMigrationCase } from "../lib/ingestion/recipe-migration-novarock.ts";
@@ -194,6 +195,39 @@ test("fixed Nova Rock edition proof rejects wrong, duplicate or hidden official 
       assert.equal(readNovarockEditionProof(input.source, { ...capture, body }), null);
     }
   }
+});
+
+test("sealed edition proof binds both official responses and the required discovery receipt", async () => {
+  const { recipe } = await replayNovarockMigrationCase(input);
+  const { preview, editionProof, ticketReviewTarget } = recipe;
+  const captures = responses.map(({ url, body }) => ({
+    url,
+    body,
+    format: "html",
+    observedAt: input.observedAt,
+  }));
+  assert.equal(editionProof.entry.documentSha256, responses[0].expectedSha256);
+  assert.equal(editionProof.ticket.documentSha256, responses[1].expectedSha256);
+  assert.equal(editionProof.discovery.targetUrl, tickets);
+  assert.match(ticketReviewTarget.editionProofSha256, /^[0-9a-f]{64}$/);
+  assert.deepEqual(proveNovarockCollectedEdition(input.source, preview, captures), editionProof);
+  assert.equal(proveNovarockCollectedEdition(input.source, preview, [captures[1]]), null);
+  const [entry, ticket] = preview.steps;
+  const drift = {
+    ...ticket,
+    discovery: { ...ticket.discovery, parentDocumentSha256: "0".repeat(64) },
+  };
+  assert.equal(
+    proveNovarockCollectedEdition(input.source, { ...preview, steps: [entry, drift] }, captures),
+    null,
+  );
+  assert.equal(
+    proveNovarockCollectedEdition(input.source, preview, [
+      { ...captures[0], body: captures[0].body + "\n" },
+      captures[1],
+    ]),
+    null,
+  );
 });
 
 test("ordinary recipe readers can seal a fixture ticket companion without enabling extended readers", () => {
@@ -503,6 +537,8 @@ test("the separate offline ticket intent matches only the exact sealed candidate
 
   for (const intent of [
     { ...target, editionYear: 2026 },
+    { ...target, action: "offline.recipe.review-ticket-stock.v1" },
+    { ...target, editionProofSha256: "f".repeat(64) },
     { ...target, candidateSha256: "f".repeat(64) },
     { ...target, captureId: "f".repeat(64) },
     { manifestSha256: target.manifestSha256, captureId: target.captureId, artists: [] },

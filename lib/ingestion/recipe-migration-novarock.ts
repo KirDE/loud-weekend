@@ -5,6 +5,7 @@ import { novarockTicketsUrl, usesNovarockDocuments } from "./adapters/novarock.t
 import {
   readNovarockRecipeBilling,
   observeNovarockCollectedStock,
+  proveNovarockCollectedEdition,
 } from "./adapters/novarock-recipe-evidence.ts";
 import { diffFestival } from "./diff.ts";
 import { extractFestivalCandidate } from "./extract.ts";
@@ -164,6 +165,7 @@ export async function replayNovarockMigrationCase(input: Input) {
   });
   const ticketObservation = observeNovarockCollectedStock(source, replay.preview, sealed.captures);
   const stock = ticketObservation?.stock ?? null;
+  const editionProof = proveNovarockCollectedEdition(source, replay.preview, sealed.captures);
   // Keep the diagnostic stock claim separate from the operational lineup review.
   const ticketReview = reconcileRecipeObservations({
     ...review.batch,
@@ -296,15 +298,16 @@ export async function replayNovarockMigrationCase(input: Input) {
   );
   // This is a digest of a fixture candidate, not an ID or approval in the live ingestion store.
   const ticketReviewTarget =
-    ticketStepReceipt?.outcome === "collected" && supportedStock && recipeChanges
+    ticketStepReceipt?.outcome === "collected" && supportedStock && recipeChanges && editionProof
       ? {
-          action: "offline.recipe.review-ticket-stock.v1" as const,
+          action: "offline.recipe.review-ticket-stock.v2" as const,
           sourceId,
           editionId,
           editionYear: pinned.editionYear,
           manifestSha256: sealed.sha256,
           captureId: ticketStepReceipt.capture.captureId,
           baselineSha256: baselineDigest,
+          editionProofSha256: migrationDigest(editionProof),
           candidateSha256: migrationDigest({
             claim: supportedStock,
             capture: ticketStepReceipt.capture,
@@ -341,6 +344,7 @@ export async function replayNovarockMigrationCase(input: Input) {
       review,
       stock,
       ticketReview,
+      editionProof,
       ticketReviewTarget,
       ticketIntentMatch,
     },
