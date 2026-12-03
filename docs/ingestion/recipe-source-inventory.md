@@ -185,3 +185,11 @@ database locks, application or downstream proposals. The fixtures are synthetic;
 a report does not certify source-wide coverage or cutover readiness even with an
 approved receipt for every measured difference. Discovery, multi-page legacy
 transport and other inventory families still need paired cases.
+
+The [single-document ledger](../../lib/ingestion/recipe-migration-ledger.ts) ties
+each report to an inventoried source and edition and lists unchanged, changed and
+failure cases separately. Supply the expected digests from the approved retained
+case and catalogue baseline independently of the replay payload. A missing case,
+context or digest mismatch, unexpected decision, or unreconciled difference is
+recorded as a blocker. Manual and unsupported lanes do not enter the runner.
+The ledger remains diagnostic; it does not authorize cutover.

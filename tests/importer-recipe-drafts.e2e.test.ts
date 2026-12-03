@@ -2750,7 +2750,7 @@ test("exact organizer approval publishes once, then records an observed no-op wi
       lastSuccessAt,
     },
   });
-  const stage = async () => {
+  const stage = async (name = organizerName) => {
     // Advance only the disposable fixture's due timestamp, not the lease clock.
     await db.festivalSource.update({ where, data: { nextRunAt: new Date(Date.now() - 10_000) } });
     const owner = randomUUID();
@@ -2763,7 +2763,13 @@ test("exact organizer approval publishes once, then records an observed no-op wi
       () => async (url) =>
         url === auxiliaryUrl
           ? new Response(null, { status: 502 })
-          : new Response(Buffer.from(docs.find(([known]) => known === url)![1])),
+          : new Response(
+              Buffer.from(
+                url === termsUrl
+                  ? terms.replace(organizerName, name)
+                  : docs.find(([known]) => known === url)![1],
+              ),
+            ),
     );
     assert(result.status === "staged");
     const { captureId, candidateId } = result;
@@ -2781,7 +2787,7 @@ test("exact organizer approval publishes once, then records an observed no-op wi
       captureId,
       manifestSha256: capture.manifestSha256,
       actorId: scope.actorId,
-      name: organizerName,
+      name,
     };
   };
 
@@ -2906,6 +2912,67 @@ test("exact organizer approval publishes once, then records an observed no-op wi
     status: "blocked",
     reason: "attemptNotCurrent",
   });
+
+  // Recovery is a new selection and independently reviewed publication, not
+  // a rewrite of the historical publication or the candidate that was fenced.
+  await changeRecipeActivation(db, {
+    ...scope,
+    expectedGeneration: 2,
+    reason: "Restore the validated recipe before staging a correction",
+    target: {
+      revision: 1,
+      captures: docs.map(([url, body]) => ({
+        url,
+        body,
+        format: "html",
+        observedAt: "2026-12-01T10:00:00.000Z",
+      })),
+    },
+  });
+  const correctedName = "Corrected Fixture Organizer";
+  const staleCorrection = await stage(correctedName);
+  const newerArtist = await db.artist.create({
+    data: {
+      slug: "recipe-correction-independent-artist",
+      name: "Independent Fixture Artist",
+      identityState: "UNRESOLVED",
+      genres: [],
+      aliases: [],
+      topTracks: [],
+      recentSetlists: [],
+      freshness: {},
+    },
+  });
+  const newerEntry = await db.lineupEntry.create({
+    data: { editionId: edition.id, artistId: newerArtist.id, billing: "LINEUP", position: 0 },
+  });
+  assert.deepEqual(await approveRecipeOrganizer(db, staleCorrection), {
+    status: "blocked",
+    reason: "catalogueChanged",
+  });
+  const freshCorrection = await stage(correctedName);
+  const corrected = await approveRecipeOrganizer(db, freshCorrection);
+  assert(corrected.status === "approved" && corrected.publicationId);
+  assert.notEqual(corrected.publicationId, applied.publicationId);
+  const current = await db.editionOrganizer.findUniqueOrThrow({
+    where: { editionId: edition.id },
+    include: { publication: true },
+  });
+  assert.equal(current.name, correctedName);
+  assert.equal(current.publicationId, corrected.publicationId);
+  assert.deepEqual(current.publication.fields, ["organizer"]);
+  assert.deepEqual(
+    await db.catalogPublication.findUniqueOrThrow({
+      where: { id: applied.publicationId },
+    }),
+    canonical.publication,
+  );
+  assert.deepEqual(await db.lineupEntry.findMany({ where: { editionId: edition.id } }), [
+    newerEntry,
+  ]);
+  assert.deepEqual(await approveRecipeOrganizer(db, input), applied);
+  assert.deepEqual(await approveRecipeOrganizer(db, freshCorrection), corrected);
+  assert.deepEqual(await jobs(), beforeJobs);
 });
 
 test("sealed single-page lineup review appends only the exact approved existing artist IDs", async (t) => {

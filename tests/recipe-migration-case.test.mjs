@@ -5,6 +5,8 @@ import {
   reportSingleDocumentMigrationCase,
 } from "../lib/ingestion/recipe-migration-case.ts";
 
+import { buildSingleDocumentMigrationLedger } from "../lib/ingestion/recipe-migration-ledger.ts";
+
 const url = "https://festival.example/edition";
 const at = "2026-12-01T10:00:00.000Z";
 const baseline = {
@@ -180,6 +182,49 @@ test("single-document lineup pilot runs the protected review planner offline", (
       })),
     },
   });
+  const ledgerBinding = {
+    sourceId: "fixture-source",
+    editionId: "fixture-edition",
+    lane: "singleDocumentCatalogue",
+  };
+  function retained(input) {
+    const { inputDigest, baselineDigest } = replaySingleDocumentMigrationCase(input).snapshot;
+    return { input, inputDigest, baselineDigest };
+  }
+  const cases = {
+    unchanged: retained(fixture(2027, identities)),
+    changed: retained(fixture(2027, identities.slice(0, 1))),
+    failure: retained(fixture(2026, identities)),
+  };
+  const makeLedger = (retainedCases) =>
+    buildSingleDocumentMigrationLedger(ledgerBinding, revisions, retainedCases);
+  const ledger = makeLedger(cases);
+  assert.deepEqual(ledger, JSON.parse(JSON.stringify(ledger)));
+  assert.deepEqual(ledger, makeLedger(structuredClone(cases)));
+  assert.equal(ledger.status, "blocked");
+  assert.deepEqual(
+    ledger.cases.map(({ report }) => report.recipeLineupDecision),
+    ["noChanges", "additions", "blocked"],
+  );
+  const incomplete = makeLedger({ changed: cases.unchanged });
+  assert.deepEqual(
+    incomplete.cases.map(({ blocker }) => blocker),
+    ["missingRetainedCase", "unexpectedRecipeDecision", "missingRetainedCase"],
+  );
+  const tampered = structuredClone(cases);
+  tampered.changed.input.captures[0].body += "<!-- byte drift -->";
+  assert.equal(makeLedger(tampered).cases[1].blocker, "retainedPinMismatch");
+  const mismatched = structuredClone(cases);
+  mismatched.unchanged.input.editionId = "other-edition";
+  assert.equal(makeLedger(mismatched).cases[0].blocker, "sourceEditionMismatch");
+  const unsupported = buildSingleDocumentMigrationLedger(
+    { ...ledgerBinding, lane: "unsupported" },
+    revisions,
+    cases,
+  );
+  assert.equal(unsupported.status, "unsupported");
+  assert.deepEqual(unsupported.cases, []);
+
   const changed = fixture(2027, identities.slice(0, 1));
   assert.deepEqual(replaySingleDocumentMigrationCase(changed).recipe.lineupPlan.additions, [
     "artist-1",
