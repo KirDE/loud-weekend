@@ -5,6 +5,7 @@ import {
   readRecipeCatalogueContext,
   RecipeCatalogueContextError,
 } from "./recipes/catalogue-context.ts";
+import type { ImporterRecipe } from "./recipes/schema.ts";
 import { RecipeNotApplicableError } from "./recipes/drafts.ts";
 
 type SourceScope = { editionId: string; sourceId: string };
@@ -106,8 +107,16 @@ async function recordRecipeAttempt(
   lease: LeaseIdentity,
   pin: RecipeAttemptPin,
   editionId: string,
+  recipe: ImporterRecipe,
 ) {
-  const catalogueContext = await readRecipeCatalogueContext(tx, editionId);
+  const hasTicketEvidence = recipe.steps.some(
+    ({ fields }) => fields.ordinaryAdmission !== undefined,
+  );
+  const catalogueContext = await readRecipeCatalogueContext(
+    tx,
+    editionId,
+    hasTicketEvidence ? 4 : 3,
+  );
   await tx.recipeAttemptPin.create({
     data: {
       id: pin.attemptId,
@@ -136,7 +145,7 @@ export async function claimRecipeSourceLease(
     const [lease] = await claimSources(tx, options, pin);
     if (!lease) return null;
     const { id, updatedAt } = lease;
-    return recordRecipeAttempt(tx, { id, updatedAt, owner }, pin, editionId);
+    return recordRecipeAttempt(tx, { id, updatedAt, owner }, pin, editionId, selection.recipe);
   });
 }
 
@@ -169,7 +178,7 @@ export async function claimNextDueSource(
           generation: selection.generation,
           attemptId: randomUUID(),
         };
-        return await recordRecipeAttempt(tx, lease, pin, editionId);
+        return await recordRecipeAttempt(tx, lease, pin, editionId, selection.recipe);
       } catch (error) {
         const reason =
           error instanceof RecipeNotApplicableError

@@ -361,7 +361,16 @@ catalogue name and aliases of each artist already on that edition's roster,
 so later catalogue edits cannot change those historical comparison inputs.
 Version 3 also pins the organizer publication ID, even when its dates differ
 from the current edition. This detects a provenance-only change before apply.
-This is roster-scoped evidence only: it cannot establish global alias
+Version 4 adds ticket status, URL and a digest over the ordered provenance
+rows for those two fields (up to 2,048 rows and 256 KiB serialized). The
+claim code selects version 4 only for a recipe that declares ordinary
+admission evidence. That reader is not admitted for operational drafts, so
+ordinary claims still write version 3. Preflight compares the same version
+as the original pin and does not add ticket data to earlier pins. A changed
+ticket value or ticket provenance invalidates the version 4 baseline; unrelated
+provenance does not. This comparison alone does not grant ticket approval.
+
+Artist identity evidence is roster-scoped: it cannot establish global alias
 uniqueness, resolve new artists, or authorize publication. The baseline
 does not snapshot credentials, source bodies or private user data. The exact claim fails without taking a lease if the baseline exceeds
 2,048 roster entries or 256 KiB of serialized JSON. The ordered due worker

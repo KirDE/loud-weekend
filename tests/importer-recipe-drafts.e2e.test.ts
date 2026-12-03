@@ -41,6 +41,11 @@ import {
   inspectStagedRecipeReview,
   lockRecipeReviewInput,
 } from "../lib/ingestion/recipes/review-preflight.ts";
+import {
+  catalogueContextMatches,
+  decodeRecipeCatalogueContext,
+  readRecipeCatalogueContext,
+} from "../lib/ingestion/recipes/catalogue-context.ts";
 import { drainIngestionNotificationOutbox } from "../lib/ingestion/notification-outbox.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 import { inspectRecipeShadow } from "../lib/ingestion/recipes/shadow.ts";
@@ -3865,6 +3870,58 @@ for (const name of ["required", "optional", "previously-staged"] as const) {
     assert.equal(after.leaseOwner, null);
   });
 }
+
+test("ticket baselines compare exact claim-time values and bounded field provenance", async () => {
+  const { edition, origin } = await createFixture("ticket-context");
+  const checkedAt = new Date("2026-01-02T00:00:00.000Z");
+  const url = origin + "/passes";
+  const data = { editionId: edition.id, url, checkedAt, note: "Synthetic evidence" };
+  const existing = await db.editionProvenance.create({ data: { ...data, field: "ticketStatus" } });
+  const read = (version: 3 | 4) =>
+    db.$transaction((tx) => readRecipeCatalogueContext(tx, edition.id, version), {
+      isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+    });
+
+  const previous = await read(3);
+  const pinned = await read(4);
+  assert(pinned.version === 4);
+  assert.equal(pinned.tickets.ticketStatus, "UNKNOWN");
+  assert.equal(pinned.tickets.ticketsUrl, null);
+  assert.deepEqual(decodeRecipeCatalogueContext(pinned, edition.id), pinned);
+  assert.equal(decodeRecipeCatalogueContext(pinned, randomUUID()), null);
+  assert.equal(decodeRecipeCatalogueContext({ ...pinned, tickets: {} }, edition.id), null);
+  assert.equal(catalogueContextMatches(previous, pinned), false);
+  assert.equal(catalogueContextMatches(pinned, previous), false);
+
+  await db.editionProvenance.create({ data: { ...data, field: "lineup" } });
+  assert.equal(catalogueContextMatches(await read(4), pinned), true);
+
+  for (const [change, restore] of [
+    [{ ticketStatus: "AVAILABLE" }, { ticketStatus: "UNKNOWN" }],
+    [{ ticketsUrl: url }, { ticketsUrl: null }],
+  ] as const) {
+    await db.festivalEdition.update({ where: { id: edition.id }, data: change });
+    assert.equal(catalogueContextMatches(await read(4), pinned), false);
+    assert.deepEqual(await read(3), previous);
+    await db.festivalEdition.update({ where: { id: edition.id }, data: restore });
+    assert.equal(catalogueContextMatches(await read(4), pinned), true);
+  }
+
+  await db.editionProvenance.update({ where: { id: existing.id }, data: { note: "Revised" } });
+  const changed = await read(4);
+  assert(changed.version === 4);
+  assert.equal(changed.tickets.ticketStatus, pinned.tickets.ticketStatus);
+  assert.equal(changed.tickets.ticketsUrl, pinned.tickets.ticketsUrl);
+  assert.notEqual(changed.tickets.provenanceSha256, pinned.tickets.provenanceSha256);
+  assert.equal(catalogueContextMatches(changed, pinned), false);
+
+  await db.editionProvenance.update({
+    where: { id: existing.id },
+    data: { note: "a".repeat(262_144) },
+  });
+  await assert.rejects(read(4), /Ticket provenance exceeds its comparison limits/);
+  assert.deepEqual(await read(3), previous);
+});
 
 test("revision rollback preserves a committed notification and its original retry lineage", async () => {
   const { origin, festival, edition, source, user, scope, makeBinding, makeRecipe } =
