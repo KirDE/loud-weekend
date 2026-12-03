@@ -230,6 +230,16 @@ HTML evidence, not proof of raw tag integrity, image content or alias
 approval. Stored operational drafts reject these extensions; existing
 recipes and retained manifests are unchanged.
 
+The versioned `novarock-edition-v1` edition reader is separate from those
+extensions. It accepts no selectors or affixes: it checks the fixed lineup
+heading and the unique ordinary-pass heading on their exact official URLs.
+A draft can use it only on both steps of the required lineup-to-tickets graph,
+for the registered Nova Rock official-markup source and edition. Only the
+entry emits ordinary lineup observations; the tickets step contributes
+evidence, not a ticket claim. The immutable recipe and sealed capture pin the
+reader version and exact parser inputs; adding the reader does not activate a
+source or authorize publication.
+
 Offline diagnostics report a collected, failed or not-attempted outcome for
 each graph step. Linked steps are required unless the pinned recipe marks
 them optional; the entry step is always required. A failed step contributes

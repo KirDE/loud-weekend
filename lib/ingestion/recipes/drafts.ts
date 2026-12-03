@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { usesNovarockDocuments } from "../adapters/novarock.ts";
 import { replayRecipe } from "./replay.ts";
-import { RecipeTargetError, validateRecipePair } from "./schema.ts";
+import { RecipeTargetError, usesNovarockEditionReader, validateRecipePair } from "./schema.ts";
 import { ZodError } from "zod";
 
 export class RecipeNotApplicableError extends Error {}
@@ -21,7 +22,7 @@ function registeredSource(db: Pick<Prisma.TransactionClient, "festivalSource">, 
 
 function assertSource(
   source: Awaited<ReturnType<typeof registeredSource>>,
-  binding: ReturnType<typeof validateRecipePair>["binding"],
+  { binding, recipe }: ReturnType<typeof validateRecipePair>,
   editionId: string,
 ) {
   if (
@@ -31,7 +32,9 @@ function assertSource(
     source.edition.year !== binding.editionYear ||
     source.editionYear !== binding.editionYear ||
     source.festivalId !== source.edition.festivalId ||
-    source.url !== binding.origin + binding.entryPath
+    source.url !== binding.origin + binding.entryPath ||
+    (usesNovarockEditionReader(recipe) &&
+      (!usesNovarockDocuments(source) || source.requestHeaders !== null))
   )
     throw new RecipeNotApplicableError("Recipe does not match the registered source and edition");
 }
@@ -92,7 +95,7 @@ export async function registerRecipeDraft(
     async (tx) => {
       await requireRecipeAdministrator(tx, actorId);
       const source = await registeredSource(tx, sourceId);
-      assertSource(source, binding, editionId);
+      assertSource(source, { binding, recipe }, editionId);
       // Reusing a component is safe only when its source-local identity keeps the same content.
       // Keep this predicate read and the insert in the same serializable transaction.
       const conflicting = await tx.$queryRaw<{ revision: number }[]>`
@@ -156,7 +159,7 @@ async function loadRecipeDraft(db: Pick<PrismaClient, "importerRecipeDraft">, ke
 // A retained historical route is not permission to use it for new work.
 export async function loadApplicableRecipeDraft(tx: Prisma.TransactionClient, key: DraftKey) {
   const draft = await loadRecipeDraft(tx, key);
-  assertSource(await registeredSource(tx, key.sourceId), draft.binding, draft.editionId);
+  assertSource(await registeredSource(tx, key.sourceId), draft, draft.editionId);
   return draft;
 }
 

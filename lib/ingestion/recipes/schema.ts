@@ -1,5 +1,6 @@
 import { isIP } from "node:net";
 import { z } from "zod";
+import { novarockLineupUrl, novarockTicketsUrl } from "../adapters/novarock.ts";
 
 export const MAX_DOCUMENTS = 4;
 export const MAX_DOCUMENT_BYTES = 512 * 1024;
@@ -113,7 +114,7 @@ const step = z.strictObject({
   format: z.enum(["html", "json"]),
   required: z.boolean().optional(),
   section: selector.optional(),
-  edition: valueReader,
+  edition: z.union([valueReader, z.strictObject({ kind: z.literal("novarock-edition-v1") })]),
   fields: z.strictObject({ lineup: valueReader.optional(), organizerName: valueReader.optional() }),
 });
 
@@ -146,9 +147,9 @@ export const importerRecipe = z
         fields.add(field);
       }
       const readers = [item.edition, ...Object.values(item.fields)];
-      const titleReader = (reader: z.infer<typeof valueReader> | undefined) =>
+      const titleReader = (reader: typeof item.edition | undefined) =>
         reader?.kind === "html" && reader.attribute === "title";
-      const headingReader = (reader: z.infer<typeof valueReader> | undefined) =>
+      const headingReader = (reader: typeof item.edition | undefined) =>
         reader?.kind === "html" && Boolean(reader.yearAffixes);
       if (
         readers.some(
@@ -225,5 +226,29 @@ export function validateRecipePair(bindingInput: unknown, recipeInput: unknown) 
     }
     paths.add(access.targetPath);
   }
+  if (usesNovarockEditionReader(recipe)) {
+    const [entry, ticket] = recipe.steps;
+    if (
+      binding.origin + binding.entryPath !== novarockLineupUrl ||
+      binding.documentPaths.length !== 2 ||
+      recipe.steps.length !== 2 ||
+      entry.edition.kind !== "novarock-edition-v1" ||
+      !entry.fields.lineup ||
+      entry.fields.organizerName ||
+      ticket.edition.kind !== "novarock-edition-v1" ||
+      Object.values(ticket.fields).some(Boolean) ||
+      ticket.required === false ||
+      ticket.access.kind !== "link" ||
+      ticket.access.from !== entry.id ||
+      binding.origin + ticket.access.targetPath !== novarockTicketsUrl
+    )
+      throw new RecipeTargetError(
+        "Fixed Nova Rock edition proof requires the official two-document lineup graph",
+      );
+  }
   return { binding, recipe };
+}
+
+export function usesNovarockEditionReader(recipe: ImporterRecipe) {
+  return recipe.steps.some(({ edition }) => edition.kind === "novarock-edition-v1");
 }

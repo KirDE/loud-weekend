@@ -1,4 +1,7 @@
 import { load } from "cheerio";
+import { readNovarockDocumentEdition } from "../adapters/novarock-recipe-evidence.ts";
+import { hiddenHtmlEvidence, normalizeRecipeText } from "./html-evidence.ts";
+export { normalizeRecipeText } from "./html-evidence.ts";
 import { captureInput, sha256Text } from "./capture.ts";
 import type { Capture } from "./capture.ts";
 import { MAX_FIELD_VALUES, validateRecipePair } from "./schema.ts";
@@ -18,10 +21,16 @@ type SectionProof = {
   fieldSelector: string;
   observedYear: number;
 };
-type Reader = RecipeStep["edition"];
+type EditionReader = RecipeStep["edition"];
+type Reader = NonNullable<RecipeStep["fields"]["lineup"]>;
 type HtmlReader = Extract<Reader, { kind: "html" }>;
 type EditionProof = { observedYear: number } & (
-  | { scope: "document"; editionReader: Reader; valueReader: Reader }
+  | {
+      scope: "document";
+      editionReader: EditionReader;
+      valueReader: Reader;
+      editionLocation?: string;
+    }
   | {
       scope: "htmlSection";
       sectionSelector: string;
@@ -38,7 +47,7 @@ type Observation<T> = {
 
 type FormatFailure = { format: Capture["format"]; evidence: Evidence };
 type EditionLocator =
-  | { scope: "document"; reader: Reader }
+  | { scope: "document"; reader: EditionReader }
   | { scope: "htmlSection"; sectionSelector: string; reader: HtmlReader };
 type EditionFailure = {
   locator: EditionLocator;
@@ -159,14 +168,6 @@ function readPath(root: unknown, path: (string | number)[]): unknown {
   return root;
 }
 
-export const hiddenHtmlEvidence = (attrs: Record<string, string>) =>
-  Object.hasOwn(attrs, "hidden") ||
-  Object.hasOwn(attrs, "inert") ||
-  attrs["aria-hidden"]?.trim().toLowerCase() === "true" ||
-  /(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:[;\s!]|$))/i.test(
-    attrs.style ?? "",
-  );
-
 function verifyAssetPins(
   html: ReturnType<typeof load>,
   origin: string,
@@ -242,10 +243,6 @@ function readValues(doc: Document, reader: Reader, section?: string): unknown[] 
   return Array.isArray(value) ? value : [value];
 }
 
-export function normalizeRecipeText(value: string) {
-  return value.normalize("NFC").replace(/\s+/gu, " ").trim();
-}
-
 function textValues(doc: Document, reader: Reader, limit: number, section?: string): string[] {
   const raw = readValues(doc, reader, section);
   if (!raw.length || raw.length > limit)
@@ -303,8 +300,14 @@ function verifyEdition(
   evidence: Evidence,
   expectedYear: number,
   locator: EditionLocator,
-): number {
+): { year: number; location?: string } {
   const context = { locator, evidence, expectedYear };
+  if (step.edition.kind === "novarock-edition-v1") {
+    const proof = readNovarockDocumentEdition(expectedYear, doc.capture);
+    if (!proof)
+      throw new EditionEvidenceError("Invalid edition evidence", { ...context, kind: "unproven" });
+    return { year: proof.year, location: proof.location };
+  }
   const affixes = step.edition.kind === "html" ? step.edition.yearAffixes : undefined;
   let marker: string;
   try {
@@ -339,7 +342,7 @@ function verifyEdition(
       observedYear,
     });
   }
-  return observedYear;
+  return { year: observedYear };
 }
 
 function collectStep(
@@ -369,7 +372,13 @@ function collectStep(
     step.section && step.edition.kind === "html"
       ? { scope: "htmlSection", sectionSelector: step.section, reader: step.edition }
       : { scope: "document", reader: step.edition };
-  const observedYear = verifyEdition(step, doc, evidence, expectedYear, locator);
+  const { year: observedYear, location: editionLocation } = verifyEdition(
+    step,
+    doc,
+    evidence,
+    expectedYear,
+    locator,
+  );
   function observe<T>(value: T, reader: Reader): Observation<T> {
     if (!step.section || step.edition.kind !== "html" || reader.kind !== "html") {
       return {
@@ -380,6 +389,7 @@ function collectStep(
           observedYear,
           editionReader: step.edition,
           valueReader: reader,
+          ...(editionLocation && { editionLocation }),
         },
       };
     }

@@ -17,6 +17,7 @@ import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
 
 import {
   decisionFixture,
+  fixedEditionRecipe,
   frozenArtists,
   input,
   lineup,
@@ -166,6 +167,72 @@ test("unmodified Nova Rock responses do not prove the edition with ordinary read
       assert.equal(replay.preview.steps[0].reason, "editionEvidence");
     }
   }
+});
+
+test("the operational fixed reader replays only the required official two-document graph", () => {
+  const { binding, recipe } = validateRecipeDraft(input.binding, fixedEditionRecipe);
+  const captures = responses.map(({ url, body }) => ({
+    url,
+    body,
+    format: "html",
+    observedAt: input.observedAt,
+  }));
+  function replay(documents, pair = { binding, recipe }) {
+    const sealed = prepareRecipeCaptureSet(pair.binding, pair.recipe, documents, input.expiresAt);
+    return replaySealedRecipe(
+      pair.binding,
+      pair.recipe,
+      sealed.sha256,
+      sealed.manifest,
+      documents,
+      input.replayAt,
+    );
+  }
+  const exact = replay(captures);
+  assert.equal(exact.status, "replayed");
+  assert.equal(exact.preview.requiredCollectionComplete, true);
+  assert.deepEqual(
+    exact.preview.documents.map(({ documentSha256 }) => documentSha256),
+    responses.map(({ expectedSha256 }) => expectedSha256),
+  );
+  assert.equal(exact.preview.steps[1].discovery.targetUrl, tickets);
+  assert.ok(exact.preview.observations.lineup.value.includes("Die Toten Hosen"));
+  assert.equal(
+    exact.preview.observations.lineup.editionProof.editionReader.kind,
+    "novarock-edition-v1",
+  );
+  for (const [index, title] of [
+    [0, "Line-Up"],
+    [1, "Festivalpass"],
+  ]) {
+    const wrongYear = captures.map((capture, i) =>
+      i === index
+        ? {
+            ...capture,
+            body: capture.body.replace(
+              new RegExp(`(<h[13]\\b[^>]*>\\s*)${title} 2027(\\s*</h[13]>)`),
+              `$1${title} 2026$2`,
+            ),
+          }
+        : capture,
+    );
+    assert.notEqual(wrongYear[index].body, captures[index].body);
+    const rejected = replay(wrongYear);
+    assert.equal(rejected.status, "replayed");
+    assert.equal(rejected.preview.requiredCollectionComplete, false);
+    assert.equal(rejected.preview.steps[index].reason, "editionEvidence");
+  }
+  assert.throws(
+    () => validateRecipeDraft({ ...binding, origin: "https://example.test" }, recipe),
+    /official two-document/,
+  );
+  const optional = structuredClone(recipe);
+  optional.steps[1].required = false;
+  assert.throws(() => validateRecipeDraft(binding, optional), /official two-document/);
+  const drift = structuredClone(recipe);
+  drift.steps[1].edition = { kind: "html", selector: "h1" };
+  assert.throws(() => validateRecipeDraft(binding, drift), /official two-document/);
+  assert.throws(() => validateRecipeDraft(input.binding, input.recipe), /offline parity only/);
 });
 
 test("fixed Nova Rock edition proof rejects wrong, duplicate or hidden official headings", () => {

@@ -72,6 +72,8 @@ import {
   registerRecipeDraft,
   replayRecipeDraft,
 } from "../lib/ingestion/recipes/drafts.ts";
+// @ts-expect-error The saved Nova Rock parity fixture is an untyped ES module.
+import * as nova from "./support/novarock-migration-fixture.mjs";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
@@ -3985,69 +3987,49 @@ test("revision rollback preserves a committed notification and its original retr
   );
 });
 
-test("completed Nova Rock fixture pins the required ticket document without exposing its body", async (t) => {
-  const { festival, edition, source, scope, makeBinding, makeRecipe } =
+test("completed Nova Rock candidate pins both saved official documents without exposing their bodies", async (t) => {
+  const { festival, edition, source, scope, makeBinding } =
     await createFixture("nova-ticket-companion");
   const origin = "https://www.novarock.at";
   const entryUrl = origin + "/lineup/";
   const ticketUrl = origin + "/tickets/";
   const where = { id: source.id };
-  await db.festival.update({
-    where: { id: festival.id },
-    data: { slug: "nova-rock", officialUrl: origin },
-  });
-  await db.festivalSource.update({
-    where,
-    data: { festivalSlug: "nova-rock", url: entryUrl, strategies: ["official_markup"] },
-  });
   t.after(() => db.festivalSource.update({ where, data: { enabled: false } }));
 
   const before = await db.festivalEdition.findUniqueOrThrow({ where: { id: edition.id } });
-  const base = makeRecipe(1, ".artist", "/tickets/");
-  const recipe = {
-    ...base,
-    steps: [
-      { ...base.steps[0], fields: { lineup: base.steps[1].fields.lineup } },
-      { ...base.steps[1], id: "tickets", fields: {} },
-    ],
-  };
   const binding = {
     ...makeBinding(1, "/tickets/"),
     origin,
     entryPath: "/lineup/",
     documentPaths: ["/lineup/", "/tickets/"],
   };
-  const pages = new Map([
-    [
-      entryUrl,
-      '<h1 id="year">2027</h1><a id="lineup-link" href="/tickets/">Tickets</a>' +
-        '<section class="lineupArchive"><div class="lineupArchive__header"><div class="layoutBlock__content">' +
-        '<div class="lineup__headerContent"><h1>Line-Up 2027</h1></div></div></div></section>' +
-        '<p class="artist">Fixture Artist</p>',
-    ],
-    [
-      ticketUrl,
-      '<link rel="canonical" href="' +
-        ticketUrl +
-        '">' +
-        '<main><h1 id="year">2027</h1><ul><li class="ticketCard"><div class="ticketCard__content">' +
-        '<h3 class="ticketCard__title">Festivalpass 2027</h3><ul class="ticketCard__offers">' +
-        '<li class="ticketCard__offer is:sold_out"><h4 class="ticketCard__offerTitle">Festivalpass</h4>' +
-        '<p class="ticketCard__offerInfoNotice">Sold Out!</p></li></ul></div></li></ul></main>' +
-        "<!-- fixture-body-not-for-preview -->",
-    ],
-  ]);
+  await db.festivalSource.update({
+    where,
+    data: { url: entryUrl, strategies: ["official_markup"] },
+  });
+  await assert.rejects(
+    registerRecipeDraft(db, scope, binding, nova.fixedEditionRecipe),
+    /registered source and edition/,
+  );
+  await db.festival.update({
+    where: { id: festival.id },
+    data: { slug: "nova-rock", officialUrl: origin },
+  });
+  await db.festivalSource.update({ where, data: { festivalSlug: "nova-rock" } });
+  const pages = new Map<string, string>(
+    nova.responses.map(({ url, body }: { url: string; body: string }) => [url, body]),
+  );
   const captures = [...pages].map(([url, body]) => ({
     url,
     body,
     format: "html" as const,
     observedAt: "2026-12-01T10:00:00.000Z",
   }));
-  await registerRecipeDraft(db, scope, binding, recipe);
+  await registerRecipeDraft(db, scope, binding, nova.fixedEditionRecipe);
   await changeRecipeActivation(db, {
     ...scope,
     expectedGeneration: 0,
-    reason: "Synthetic Nova Rock ticket companion",
+    reason: "Saved official Nova Rock documents in disposable PostgreSQL",
     target: { revision: 1, captures },
   });
   await db.festivalSource.update({
@@ -4081,11 +4063,11 @@ test("completed Nova Rock fixture pins the required ticket document without expo
     actorId: scope.actorId,
   });
   assert(publicPreview.status === "pendingMatch");
-  assert.equal(JSON.stringify(publicPreview).includes("fixture-body-not-for-preview"), false);
-  assert.deepEqual(
-    publicPreview.observationPreview.batch.observations.map(({ kind }) => kind),
-    ["artist"],
-  );
+  assert.equal(JSON.stringify(publicPreview).includes("Festivalpass 2027"), false);
+  const claims = publicPreview.observationPreview.batch.observations;
+  assert.ok(claims.length > 1);
+  assert.ok(claims.every(({ kind }) => kind === "artist"));
+  assert.match(claims[0].evidence.editionLocation, /^novarock-edition-v1:.*h1$/);
   const input = {
     candidateId,
     captureId,
@@ -4147,7 +4129,7 @@ test("completed Nova Rock fixture pins the required ticket document without expo
   });
   const matched = await check();
   assert(matched.status === "applicationMatch");
-  assert.equal(matched.claim?.value.stock, "soldOut");
+  assert.equal(matched.claim?.value.stock, "available");
   assert.equal(matched.digest, createHash("sha256").update(pages.get(ticketUrl)!).digest("hex"));
   assert(matched.proof);
   assert.equal(matched.proof.entry.contract, "novarock-edition-v1");

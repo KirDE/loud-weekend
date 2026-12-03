@@ -1,14 +1,11 @@
 import { load, type CheerioAPI } from "cheerio";
-import {
-  hiddenHtmlEvidence,
-  normalizeRecipeText,
-  type diagnoseRecipeReplay,
-} from "../recipes/replay.ts";
+import { hiddenHtmlEvidence, normalizeRecipeText } from "../recipes/html-evidence.ts";
+import type { diagnoseRecipeReplay } from "../recipes/replay.ts";
 import { sha256Text, type Capture } from "../recipes/capture.ts";
 import type { RecipeObservation } from "../recipe-observations.ts";
 import type { FestivalSource } from "../types.ts";
 import { MAX_DOCUMENT_BYTES, MAX_FIELD_VALUES } from "../recipes/schema.ts";
-import { novarockTicketsUrl, usesNovarockDocuments } from "./novarock.ts";
+import { novarockLineupUrl, novarockTicketsUrl, usesNovarockDocuments } from "./novarock.ts";
 
 type Selection = ReturnType<CheerioAPI>;
 const text = (element: Selection) => normalizeRecipeText(element.text());
@@ -74,22 +71,28 @@ function ordinaryPassHeading($: CheerioAPI, year: number) {
   return { title, content, card, section };
 }
 
-/** Fixed, offline edition proof: no configurable selectors or arbitrary year extraction. */
 export function readNovarockEditionProof(source: FestivalSource, capture: Capture) {
-  const year = source.editionYear;
+  return usesNovarockDocuments(source)
+    ? readNovarockDocumentEdition(source.editionYear, capture)
+    : null;
+}
+
+/** Fixed edition proof: no configurable selectors or arbitrary year extraction. */
+export function readNovarockDocumentEdition(year: number, capture: Capture) {
   if (
-    !usesNovarockDocuments(source) ||
     capture.format !== "html" ||
     !capture.body.isWellFormed() ||
     Buffer.byteLength(capture.body) > MAX_DOCUMENT_BYTES ||
-    (capture.url !== source.url && capture.url !== novarockTicketsUrl)
+    (capture.url !== novarockLineupUrl && capture.url !== novarockTicketsUrl)
   )
     return null;
   const $ = openSavedHtml(capture.body);
   const scope = $(".lineupArchive");
   const pass = capture.url === novarockTicketsUrl ? ordinaryPassHeading($, year) : null;
   const heading =
-    capture.url === source.url && scope.length === 1 ? scope.find(lineupHeading) : pass?.title;
+    capture.url === novarockLineupUrl && scope.length === 1
+      ? scope.find(lineupHeading)
+      : pass?.title;
   if (
     !heading ||
     heading.length !== 1 ||

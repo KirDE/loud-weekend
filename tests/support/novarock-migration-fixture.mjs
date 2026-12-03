@@ -106,6 +106,22 @@ export const input = {
   responses,
 };
 
+// Test the operational edition reader without the extended diagnostic selectors.
+export const fixedEditionRecipe = {
+  ...input.recipe,
+  recipeId: "nova-fixed-edition",
+  steps: input.recipe.steps.map(({ id, access, format }, index) => ({
+    id,
+    access,
+    format,
+    edition: { kind: "novarock-edition-v1" },
+    fields:
+      index === 0
+        ? { lineup: { kind: "html", selector: ".artistCard > a > .artistCard__content > h2" } }
+        : {},
+  })),
+};
+
 export function mutateDocument(index, change) {
   const response = responses[index];
   const body = change(response.body);
