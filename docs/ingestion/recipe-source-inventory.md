@@ -176,8 +176,12 @@ edition, catalogue and artist baseline, replay clock, runtime, commits and recip
 pair. Use approved retained inputs and keep reports in the protected ledger; no
 production reads, writes or network acquisition take place inside the runner.
 
-Report comparisons separate extraction from decisions and record which fields
-were observed. This lane cannot certify source-wide coverage or evaluate the
-recipe publication decision and downstream proposals. Even an approved receipt
-for every measured difference does not remove those gaps. Discovery, multi-page
-legacy transport and other inventory families need their own paired cases.
+Reports separate extraction from decisions and record which fields were observed.
+For the lineup-only lane, supply the frozen roster, finality, selected linked
+identity records and exact billing-to-identity review intent. The offline pilot
+runs the same lineup planner as protected approval and distinguishes additions,
+no changes and a blocked decision. This does not exercise authorization,
+database locks, application or downstream proposals. The fixtures are synthetic;
+a report does not certify source-wide coverage or cutover readiness even with an
+approved receipt for every measured difference. Discovery, multi-page legacy
+transport and other inventory families still need paired cases.

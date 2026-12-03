@@ -3071,8 +3071,17 @@ test("sealed single-page lineup review appends only the exact approved existing 
     0,
   );
 
-  const applied = await approveRecipeLineup(db, input);
-  assert(applied.status === "approved" && applied.publicationId);
+  await assert.rejects(async () => {
+    await approveRecipeLineup(db, input);
+    throw new Error("Fixture transport lost the committed approval response");
+  }, /Fixture transport lost the committed approval response/);
+  const committed = await inspectStagedRecipeReview(db, input);
+  assert(committed.status === "approved" && committed.publicationId);
+  const applied = {
+    status: committed.status,
+    auditId: committed.auditId,
+    publicationId: committed.publicationId,
+  };
   const after = await roster();
   assert.deepEqual(after.slice(0, -1), initialRoster);
   assert.equal(after.at(-1)?.artistId, added.id);
@@ -3083,8 +3092,6 @@ test("sealed single-page lineup review appends only the exact approved existing 
   });
   assert.deepEqual(publication.fields, ["lineup"]);
   assert.deepEqual(publication.affectedArtistIds, [added.id]);
-  assert.deepEqual(await approveRecipeLineup(db, input), applied);
-  assert.equal((await inspectStagedRecipeReview(db, input)).status, "approved");
   assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), health);
 
   const repeated = { ...input, ...(await stage()) };
@@ -3111,6 +3118,33 @@ test("sealed single-page lineup review appends only the exact approved existing 
     await approveRecipeLineup(db, { ...input, ...(await stage()) }),
     blocked("cancelledArtist"),
   );
+
+  // The committed response was not delivered to the caller. A selection rollback
+  // must not erase the decision or turn an exact retry into a second publication.
+  await changeRecipeActivation(db, {
+    ...scope,
+    expectedGeneration: 1,
+    reason: "Rehearse lost approval response followed by rollback",
+    target: null,
+  });
+  const afterRollback = await roster();
+  assert.equal(afterRollback.find(({ artistId }) => artistId === added.id)?.status, "CANCELLED");
+  assert.deepEqual(await approveRecipeLineup(db, input), applied);
+  assert.equal((await inspectStagedRecipeReview(db, input)).status, "approved");
+  assert.deepEqual(await roster(), afterRollback);
+  assert.equal(
+    await db.catalogPublication.count({
+      where: { sourceId: `recipe-review:${pending.candidateId}` },
+    }),
+    1,
+  );
+  assert.equal(
+    await db.adminAuditEntry.count({
+      where: { action: "ingestion.recipe.approve-lineup", target: pending.candidateId },
+    }),
+    1,
+  );
+  assert.deepEqual(await jobs(), beforeJobs);
 });
 
 test("native due dispatch defers a paused origin, stages an exact attempt and backs off stale selection", async (t) => {

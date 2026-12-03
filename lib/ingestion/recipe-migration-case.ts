@@ -2,6 +2,14 @@ import type { AliasArtist } from "../catalog/artist-aliases.ts";
 import type { Festival } from "../domain/festival.ts";
 import { extractFestivalCandidate } from "./extract.ts";
 import { evaluateCandidate } from "./policy.ts";
+import {
+  finalLineupBlocksAdditions,
+  planLineupReview,
+  prepareLineupReview,
+  type LineupPlanningBaseline,
+  type LineupPlanningIdentity,
+} from "./recipes/review-lineup-plan.ts";
+import { lineupApprovalIntent } from "./recipes/review-receipt.ts";
 import { reconcileSealedRecipeReview } from "./recipes/review-observations.ts";
 import { prepareRecipeCaptureSet, replaySealedRecipe } from "./recipes/sealed-replay.ts";
 import { validateRecipePair } from "./recipes/schema.ts";
@@ -25,7 +33,59 @@ type Case = {
   captures: readonly Capture[];
   expiresAt: string;
   replayAt: string;
+  reviewedLineup?: LineupPlanningBaseline & {
+    identities: LineupPlanningIdentity[];
+    selection: Parameters<typeof prepareLineupReview>[1];
+  };
 };
+
+function projectReviewedLineup(
+  input: Case,
+  batch: Parameters<typeof prepareLineupReview>[0],
+  sha256: string,
+) {
+  const pilot = input.reviewedLineup;
+  if (!pilot) return null;
+  const roster = pilot.lineup.filter(({ status }) => status === "ANNOUNCED");
+  for (const [billing, expected] of [
+    ["HEADLINER", input.baseline.headliners],
+    ["LINEUP", input.baseline.lineup],
+  ] as const) {
+    const names = roster
+      .filter((entry) => entry.billing === billing)
+      .map(({ artist }) => artist.name);
+    if (migrationDigest(names) !== migrationDigest(expected))
+      throw new Error("Offline lineup pilot must share the same frozen roster");
+  }
+  if (
+    input.baseline.completeness !== pilot.completeness.toLowerCase() ||
+    Boolean(input.baseline.finalLineup) !== Boolean(pilot.finalLineupFingerprint)
+  ) {
+    throw new Error("Offline lineup pilot must share the same completeness and finality");
+  }
+  const intent = lineupApprovalIntent.parse({
+    captureId: sha256,
+    manifestSha256: sha256,
+    artists: pilot.selection,
+  });
+  const prepared = prepareLineupReview(batch, intent.artists);
+  if (prepared.status === "blocked") return prepared;
+  // Match the protected reader: only selected linked identities, not the global search index.
+  const selectedIds = new Set(prepared.ids);
+  const plan = planLineupReview(
+    prepared,
+    pilot.lineup,
+    pilot.identities.filter(({ id }) => selectedIds.has(id)),
+  );
+  if (plan.status === "blocked") return plan;
+  if (plan.additions.length && finalLineupBlocksAdditions(pilot))
+    return { status: "blocked" as const, reason: "finalLineupRequiresReview" };
+  return {
+    status: plan.additions.length ? ("additions" as const) : ("noChanges" as const),
+    additions: plan.additions,
+    artistClaims: plan.resolved.batch.observations,
+  };
+}
 
 /** Read-only fixture entry point for the legacy single-document catalogue lane. */
 export function replaySingleDocumentMigrationCase(input: Case) {
@@ -92,7 +152,12 @@ export function replaySingleDocumentMigrationCase(input: Case) {
         replayAt,
         runtime: process.version,
       }),
-      baselineDigest: migrationDigest({ baseline, artists: input.artists, source }),
+      baselineDigest: migrationDigest({
+        baseline,
+        artists: input.artists,
+        source,
+        reviewedLineup: input.reviewedLineup ?? null,
+      }),
     } satisfies MigrationSnapshot,
     pairSha256: prepared.manifest.pairSha256,
     entry: {
@@ -101,7 +166,11 @@ export function replaySingleDocumentMigrationCase(input: Case) {
       sha256: prepared.manifest.documents[0].sha256,
     },
     legacy: { extraction, decision },
-    recipe: { replay: replay.preview, preview },
+    recipe: {
+      replay: replay.preview,
+      preview,
+      lineupPlan: projectReviewedLineup(input, preview.batch, prepared.sha256),
+    },
   };
 }
 
@@ -130,8 +199,10 @@ export function reportSingleDocumentMigrationCase(
     ...legacyFacts
   } = candidate;
   const { lineup, organizerName } = recipe.replay.observations;
+  const plan = recipe.lineupPlan;
   const recipeFacts = {
     ...(lineup && { lineup: lineup.value }),
+    ...(plan && plan.status !== "blocked" && { reviewedArtistClaims: plan.artistClaims }),
     ...(organizerName && { organizerName: organizerName.value }),
   };
   const comparison = compareMigrationProjections(
@@ -186,9 +257,13 @@ export function reportSingleDocumentMigrationCase(
         omissions: Object.keys(legacyFacts).filter((field) => !Object.hasOwn(recipeFacts, field)),
       },
       decision: {
-        changes: "notEvaluated",
-        reviewReasons: recipe.preview.review.map(({ reason }) => reason),
-        publicationEligibility: "notEvaluated",
+        changes: plan && plan.status !== "blocked" ? plan.additions : plan ? [] : "notEvaluated",
+        reviewReasons: plan
+          ? plan.status === "blocked"
+            ? [plan.reason]
+            : []
+          : recipe.preview.review.map(({ reason }) => reason),
+        publicationEligibility: plan ? plan.status : "notEvaluated",
         proposedDownstreamWork: "notEvaluated",
       },
     },
@@ -203,9 +278,10 @@ export function reportSingleDocumentMigrationCase(
       recipe: Object.keys(recipeFacts).sort(),
     },
     inventoryFamily: "singleDocumentCatalogue",
+    recipeLineupDecision: plan?.status ?? "notEvaluated",
     evidenceGaps: [
       "sourceWideCoverageNotEstablished",
-      "recipePublicationDecisionNotEvaluated",
+      ...(plan ? ["recipeApplicationNotEvaluated"] : ["recipePublicationDecisionNotEvaluated"]),
       "downstreamProposalNotEvaluated",
     ],
   };

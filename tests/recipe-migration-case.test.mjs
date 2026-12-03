@@ -141,3 +141,75 @@ test("capture failure and catalogue drift retain different reproducible evidence
   assert.equal(changedBaseline.inputDigest, original.inputDigest);
   assert.notEqual(changedBaseline.baselineDigest, original.baselineDigest);
 });
+
+test("single-document lineup pilot runs the protected review planner offline", () => {
+  const names = ["Original Act", "New Act", "Third Act", "Fourth Act"];
+  const identities = names.map((name, index) => ({
+    id: `artist-${index}`,
+    name,
+    slug: `artist-${index}`,
+    aliases: [],
+    identitySha256: String(index).repeat(64),
+  }));
+  const roster = (artists) =>
+    artists.map(({ id, name, aliases }, position) => ({
+      artistId: id,
+      position,
+      billing: "LINEUP",
+      status: "ANNOUNCED",
+      artist: { name, aliases },
+    }));
+  const fixture = (year, existing) => ({
+    ...scenario(year, names),
+    artists: identities.map(({ identitySha256: _digest, ...artist }) => artist),
+    baseline: {
+      ...baseline,
+      completeness: "partial",
+      lineup: existing.map(({ name }) => name),
+      startDate: "2027-06-01",
+    },
+    reviewedLineup: {
+      lineup: roster(existing),
+      completeness: "PARTIAL",
+      finalLineupFingerprint: null,
+      identities,
+      selection: identities.map(({ name, id, identitySha256 }) => ({
+        billingText: name,
+        artistId: id,
+        identitySha256,
+      })),
+    },
+  });
+  const changed = fixture(2027, identities.slice(0, 1));
+  assert.deepEqual(replaySingleDocumentMigrationCase(changed).recipe.lineupPlan.additions, [
+    "artist-1",
+    "artist-2",
+    "artist-3",
+  ]);
+  assert.equal(
+    reportSingleDocumentMigrationCase(changed, revisions).recipeLineupDecision,
+    "additions",
+  );
+  const unchanged = reportSingleDocumentMigrationCase(fixture(2027, identities), revisions);
+  assert.equal(unchanged.recipeLineupDecision, "noChanges");
+  assert.equal(unchanged.migrationStatus, "blocked");
+  assert.ok(unchanged.evidenceGaps.includes("recipeApplicationNotEvaluated"));
+  assert.equal(
+    reportSingleDocumentMigrationCase(fixture(2026, identities), revisions).recipeLineupDecision,
+    "blocked",
+  );
+  assert.throws(
+    () =>
+      reportSingleDocumentMigrationCase(
+        { ...changed, baseline: { ...changed.baseline, lineup: [] } },
+        revisions,
+      ),
+    /same frozen roster/,
+  );
+  const stale = structuredClone(changed);
+  stale.reviewedLineup.identities[1].identitySha256 = "f".repeat(64);
+  assert.deepEqual(replaySingleDocumentMigrationCase(stale).recipe.lineupPlan, {
+    status: "blocked",
+    reason: "artistIdentityChanged",
+  });
+});
