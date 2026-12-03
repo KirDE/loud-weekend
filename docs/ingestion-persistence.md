@@ -106,15 +106,34 @@ of the recovery.
   path, not a new job, changed target or blind retry. A needed external
   correction is a separate authorized operation.
 
-The recipe draft integration suite covers stale leases, protected corrections
-and immutable approval receipts. It also checks that a pending event retains
-its original publication and dedupe key across revision rollback, that a failed
-drain transaction can be retried once, and that repeat draining after rollback
-preserves a recorded delivery receipt. The due-worker suite covers a transaction
-failure during outbox recording. The YouTube publication integration fixture
-covers lost create and insert responses using a simulated provider and retains
-the original checkpoints. These are isolated exercises, not proof of recovery
-for a specific production source or external notification.
+#### Recovery rehearsal evidence
+
+These exercises use a disposable database. See the [recipe draft integration
+suite](../tests/importer-recipe-drafts.e2e.test.ts) for the selection and review
+cases; the fixtures do not establish recovery for a production source.
+
+| Exercise | Isolated evidence |
+| --- | --- |
+| Roll back with a worker still running | Generation and lease fences block the old worker; it cannot complete newer work or clear a replacement lease. |
+| Keep old candidates auditable | Stale generations cannot stage or apply the old evidence. Protected rejection retains one exact-intent receipt. |
+| Reject a changed baseline | Approval checks the current catalogue; a changed baseline blocks the stale candidate. |
+| Reconcile a lost acknowledgement | Repeating the exact intent after a commit returns the original receipt without another publication. |
+| Recover pending and uncertain effects | Rollback preserves the pending outbox link and key. A failed drain retries that same entry, and an existing sent receipt remains unchanged. The [simulated provider test](../tests/youtube-playlist-publication.e2e.test.ts) separately reconciles lost create and insert responses from the original checkpoints. |
+| Correct a committed error | A separate reviewed correction retains the original publication and independent newer data; a retry returns its original receipt. |
+| Preserve scheduling | Switching away and back keeps cadence, next run, and failure/backoff history. |
+
+For recipe-to-recipe recovery, pin the previous validated binding and recipe
+revision with fresh replay proof and the expected selection generation. The
+suite rehearses revision 2 → revision 1 without routing through legacy.
+This does not simulate removal of legacy code. If an old execution path
+has been retired, retain the readable receipt and classify its executable
+replay as unavailable; don't run an unrelated recipe against those bytes
+and count it as equivalent.
+
+Before #881, select an admitted source, record its deployed rollback target
+and receipts, then rehearse that source's protected configuration rollback
+without synthetic production publications or provider writes. A local
+rehearsal does not substitute for the source-specific check.
 
 ### Administrator recipe API
 
