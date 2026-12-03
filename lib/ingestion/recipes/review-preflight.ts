@@ -7,6 +7,7 @@ import {
   type CaptureAttempt,
 } from "./capture-store.ts";
 import { requireRecipeAdministrator } from "./drafts.ts";
+import { recipeCollectionOutcome } from "./replay.ts";
 import { reconcileSealedRecipeReview } from "./review-observations.ts";
 import {
   matchRecipeRejectionReceipt,
@@ -64,7 +65,12 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
   if (worker && worker.updatedAt.toISOString() !== attempt.claimedAt)
     return blocked("attemptNotCurrent");
   const entry = preview.documents[0]; // The registered entry is always the first, required step.
-  if (!entry || !preview.requiredCollectionComplete) return blocked("incompleteCollection");
+  if (!entry || !preview.requiredCollectionComplete) {
+    return {
+      ...blocked("incompleteCollection"),
+      collectionOutcome: recipeCollectionOutcome(preview.steps),
+    };
+  }
   if (lock) {
     // Match activation and claim ordering. Concurrent selection or source changes
     // after the transaction snapshot abort rather than authorizing stale evidence.

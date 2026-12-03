@@ -266,10 +266,15 @@ same live claim stages the already sealed capture without a second fetch.
 Completion of a staged candidate is separately fenced and atomically releases
 the lease while recording which pin may proceed to review. Optional collection
 failures retain the supported evidence but preserve the last successful check
-time and use the native failure backoff. Completion does not apply the candidate
+time and use the native failure backoff. The worker distinguishes a missing
+acquired input (fetch) from invalid extraction evidence; it recovers that
+classification from sealed replay even after interrupted staging. Completion does not apply the candidate
 or update canonical field freshness. The native due scheduler dispatches the
 exact pinned recipe for explicitly activated sources and otherwise keeps the
-legacy worker. The protected decision is separate: the organizer-only path
+legacy worker. Before claiming work, each native non-fixture due invocation uses
+the database clock to remove up to 32 expired capture bodies without deleting
+manifests or audit rows. This also runs on idle ticks, without a separate timer.
+The protected decision is separate: the organizer-only path
 records the producing document's observation time even for a no-op, without
 refreshing unrelated fields or the source's last success. The reference
 fixtures cover a lineup page and a multi-step organizer source. No source

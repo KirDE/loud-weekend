@@ -77,12 +77,13 @@ if [[ "$action" == tick ]]; then
  "$(stat -c %s "$audit")" -le 160 ]] || exit 6
   record="$(cat "$audit")"
   pattern='^DB_DUE_TICK fetch_ok=([01]) idle=([01]) fetch_error=([01]) drain_ok=([01]) drain_er'\
-'ror=([01]) delivered=(0|[1-9][0-9]?|100)$'
+'ror=([01]) delivered=(0|[1-9][0-9]?|100)( stage=(capture_cleanup|fetch|extraction))?$'
   [[ "$record" =~ $pattern ]] || exit 6
   fetch_ok="${BASH_REMATCH[1]}"; idle="${BASH_REMATCH[2]}"; fetch_error="${BASH_REMATCH[3]}"
   drain_ok="${BASH_REMATCH[4]}"; drain_error="${BASH_REMATCH[5]}"; delivered="${BASH_REMATCH[6]}"
   (( fetch_ok + idle + fetch_error == 1 && drain_ok + drain_error == 1 )) || exit 6
   (( drain_ok == 1 || delivered == 0 )) || exit 6
+  [[ -z "${BASH_REMATCH[8]}" || "$fetch_error" == 1 ]] || exit 6
   printf '%s\n' "$record" | cmp -s -- "$audit" - || exit 6
   temp="$(mktemp "$state/.tick.XXXXXXXX")"
   printf '%s %s %s\n' "$(date +%s)" "$fetch_error" "$drain_error" > "$temp"

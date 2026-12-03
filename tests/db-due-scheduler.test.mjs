@@ -53,3 +53,24 @@ test("tick CLI runs from relative path and symlink; rejects overrides before tou
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("tick retains only one bounded collection failure label and still drains", async () => {
+  for (const [stderr, expected] of [
+    ["private details\ndb_due_failure_stage=fetch\n", "fetch"],
+    ["db_due_failure_stage=extraction\n", "extraction"],
+    ["db_due_failure_stage=capture_cleanup\n", "capture_cleanup"],
+    ["db_due_failure_stage=fetch\ndb_due_failure_stage=extraction\n", undefined],
+    ["db_due_failure_stage=fetch private", undefined],
+    ["prefix db_due_failure_stage=fetch", undefined],
+    ["x".repeat(65536) + "\ndb_due_failure_stage=fetch", undefined],
+  ]) {
+    const counts = await runTick(async (operation) => {
+      if (operation === "drain") return { delivered: 1 };
+      throw Object.assign(new Error("not for audit"), { stderr });
+    });
+    assert.equal(counts.stage, expected);
+    assert.equal(counts.fetch_error, 1);
+    assert.equal(counts.delivered, 1);
+    assert(!JSON.stringify(counts).includes("private"));
+  }
+});

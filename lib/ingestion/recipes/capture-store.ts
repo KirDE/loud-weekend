@@ -374,20 +374,33 @@ export async function purgeExpiredRecipeCaptureBatch(
   }
   return db.$transaction(async (tx) => {
     await requireRecipeAdministrator(tx, actor.actorId);
-    // Concurrent batches claim disjoint body rows. Do not lock or change run manifests.
-    const count = await tx.$executeRaw`
-      WITH due AS (
-        SELECT body."runId", body."position"
-        FROM "ImporterRecipeCaptureBody" body
-        JOIN "ImporterRecipeCaptureRun" run ON run."id" = body."runId"
-        WHERE run."expiresAt" <= (${cutoff}::timestamptz AT TIME ZONE 'UTC')
-        ORDER BY run."expiresAt", body."runId", body."position"
-        LIMIT ${limit}
-        FOR UPDATE OF body SKIP LOCKED
-      )
-      DELETE FROM "ImporterRecipeCaptureBody" body USING due
-      WHERE body."runId" = due."runId" AND body."position" = due."position"
-    `;
-    return { count };
+    return purgeCaptureBatch(tx, limit, cutoff);
   });
+}
+
+/** Native due-worker maintenance. Neither the cutoff nor the batch size is caller-controlled. */
+export function purgeDueRecipeCaptureBodies(db: PrismaClient) {
+  return db.$transaction((tx) => purgeCaptureBatch(tx, MAX_PURGE_DOCUMENTS, null));
+}
+
+async function purgeCaptureBatch(
+  tx: Prisma.TransactionClient,
+  limit: number,
+  cutoff: string | null,
+) {
+  // Concurrent batches claim disjoint body rows. Do not lock or change run manifests.
+  const count = await tx.$executeRaw`
+    WITH due AS (
+      SELECT body."runId", body."position"
+      FROM "ImporterRecipeCaptureBody" body
+      JOIN "ImporterRecipeCaptureRun" run ON run."id" = body."runId"
+      WHERE run."expiresAt" <= (COALESCE(${cutoff}::timestamptz, statement_timestamp()) AT TIME ZONE 'UTC')
+      ORDER BY run."expiresAt", body."runId", body."position"
+      LIMIT ${limit}
+      FOR UPDATE OF body SKIP LOCKED
+    )
+    DELETE FROM "ImporterRecipeCaptureBody" body USING due
+    WHERE body."runId" = due."runId" AND body."position" = due."position"
+  `;
+  return { count };
 }

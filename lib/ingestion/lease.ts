@@ -489,7 +489,7 @@ export async function completeRecipeSourceLease(
 }
 
 function attemptReviewPin(pin: RecipeAttemptPin, outcome: Completion["outcome"]) {
-  if (outcome !== "success" && outcome !== "parser_error")
+  if (outcome !== "success" && outcome !== "parser_error" && outcome !== "fetch_error")
     throw new Error("Invalid staged recipe completion outcome");
   return pin.attemptId;
 }

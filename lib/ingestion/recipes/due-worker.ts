@@ -20,12 +20,9 @@ export async function executeDueRecipe(
         worker: { id: pin.attemptId, owner: lease.owner, updatedAt: lease.updatedAt },
       });
       if (completed.status === "completed") {
-        return {
-          status:
-            completed.outcome === "success"
-              ? ("reviewPending" as const)
-              : ("partialReview" as const),
-        };
+        return completed.outcome === "success"
+          ? { status: "reviewPending" as const }
+          : { status: "partialReview" as const, reason: completed.outcome };
       }
       throw new Error("Recipe review handoff is no longer current");
     }
@@ -50,7 +47,16 @@ export async function executeDueRecipe(
       return { status: "deferred" as const, reason: failure.reason };
     }
 
-    const outcome = result.failures.length > 0 ? "fetch_error" : "parser_error";
+    const outcome =
+      result.status === "noCapture"
+        ? "fetch_error"
+        : "collectionOutcome" in result &&
+            (result.collectionOutcome === "fetch_error" ||
+              result.collectionOutcome === "parser_error")
+          ? result.collectionOutcome
+          : null;
+    // Stale inputs or a changed review fence are not failures of the source.
+    if (!outcome) throw new Error("Recipe review staging is no longer applicable");
     if (!(await completeRecipeSourceLease(db, { ...lease, now, outcome }, pin)))
       throw new Error("Recipe failure lost its lease");
     return { status: "failed" as const, reason: outcome };

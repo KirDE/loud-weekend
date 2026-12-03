@@ -3,6 +3,7 @@ import { completeRecipeSourceLease } from "../lease.ts";
 import { createIngestionRun } from "../repository.ts";
 import { INGESTION_SCHEMA_VERSION } from "../types.ts";
 import { RECIPE_WORKER_LABEL, type CaptureAttempt } from "./capture-store.ts";
+import { recipeCollectionOutcome } from "./replay.ts";
 import { lockRecipeReviewInput } from "./review-preflight.ts";
 
 /**
@@ -129,9 +130,7 @@ export function completeStagedRecipeReview(
       const { attempt, checkedAt, preview } = match;
       // Required collection is checked by preflight. An optional failure can leave
       // usable evidence but does not refresh the source or reset native backoff.
-      const outcome = preview.steps.every(({ outcome }) => outcome === "collected")
-        ? "success"
-        : "parser_error";
+      const outcome = recipeCollectionOutcome(preview.steps);
       const acknowledged = await completeRecipeSourceLease(
         tx,
         {

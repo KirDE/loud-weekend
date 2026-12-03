@@ -29,6 +29,7 @@ import {
   releaseOwnedSourceLease,
   startSourceLeaseRenewal,
 } from "../lib/ingestion/lease.ts";
+import { purgeDueRecipeCaptureBodies } from "../lib/ingestion/recipes/capture-store.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 import { randomUUID } from "node:crypto";
 import {
@@ -160,6 +161,14 @@ let run = null;
 if (dbDue) {
   const owner = randomUUID();
   let claim;
+  if (!fixturePath) {
+    try {
+      await purgeDueRecipeCaptureBodies(db);
+    } catch (error) {
+      console.error("db_due_failure_stage=capture_cleanup");
+      throw error;
+    }
+  }
   try {
     const options = { owner, now: new Date(), ttlMs: 30 * 60_000 };
     if (fixturePath) {
@@ -205,7 +214,13 @@ if (dbDue) {
       await writeFile(path.join(outputDirectory, "summary.json"), JSON.stringify(summary) + "\n");
       console.log(JSON.stringify(summary));
       if (failed) {
-        console.error("db_due_failure_stage=source_setup");
+        const stage =
+          result.reason === "fetch_error"
+            ? "fetch"
+            : result.reason === "parser_error"
+              ? "extraction"
+              : "source_setup";
+        console.error(`db_due_failure_stage=${stage}`);
         process.exitCode = 2;
       }
     } finally {

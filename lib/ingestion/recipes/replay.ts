@@ -465,3 +465,13 @@ export function diagnoseRecipeReplay(
   );
   return { ...preview, steps, requiredCollectionComplete };
 }
+
+/** Diagnose from sealed inputs on both first dispatch and interrupted handoff. */
+export function recipeCollectionOutcome(steps: readonly StepOutcome[]) {
+  if (steps.every(({ outcome }) => outcome === "collected")) return "success";
+  // A missing eligible capture is acquisition; an unattempted descendant is not
+  // a separate failure. In mixed failures report the earlier pipeline stage.
+  return steps.some((step) => step.outcome === "failed" && step.reason === "captureUnavailable")
+    ? "fetch_error"
+    : "parser_error";
+}

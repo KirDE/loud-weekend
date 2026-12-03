@@ -2342,7 +2342,7 @@ for (const partial of [false, true]) {
     assert.deepEqual(await getSource(), before);
     assert.deepEqual(await complete(), {
       status: "completed",
-      outcome: partial ? "parser_error" : "success",
+      outcome: partial ? "fetch_error" : "success",
     });
     const completed = await getSource();
     assert.equal(completed.leaseOwner, null);
@@ -2536,12 +2536,10 @@ test("exact organizer approval publishes once, then records an observed no-op wi
     assert(result.status === "staged");
     const { captureId, candidateId } = result;
     assert.deepEqual(
-      await completeStagedRecipeReview(db, {
-        captureId,
-        candidateId,
-        worker: { owner, id: claim.pin.attemptId, updatedAt: claim.lease.updatedAt },
+      await executeDueRecipe(db, claim, { trigger: "MANUAL", sourceCommit: "a".repeat(40) }, () => {
+        assert.fail("staged partial evidence must not reacquire its failed optional page");
       }),
-      { status: "completed", outcome: "parser_error" },
+      { status: "partialReview", reason: "fetch_error" },
     );
     const capture = await db.importerRecipeCaptureRun.findUniqueOrThrow({
       where: { id: captureId },
@@ -2792,6 +2790,29 @@ test("native due dispatch defers a paused origin, stages an exact attempt and ba
   assert.equal(await db.catalogPublication.count(), publications);
   assert.equal(await db.ingestionNotificationOutbox.count(), outbox);
 
+  for (const [reason, response] of [
+    ["fetch_error", () => new Response(null, { status: 502 })],
+    ["parser_error", () => new Response('<h1 id="year">2026</h1>')],
+  ] as const) {
+    await db.festivalSource.update({ where, data: { nextRunAt: due } });
+    const retry = await claimNextDueSource(db, options());
+    assert(retry?.kind === "recipe");
+    assert.deepEqual(
+      await executeDueRecipe(
+        db,
+        retry,
+        { trigger: "SCHEDULE", sourceCommit: "fixture" },
+        () => async () => response(),
+      ),
+      { status: "failed", reason },
+    );
+    const rejected = await dbClock();
+    assert.equal(rejected.lastError, reason);
+    assert.deepEqual(rejected.lastSuccessAt, complete.lastSuccessAt);
+    assert.equal(rejected.reviewPinId, null);
+  }
+  await db.festivalSource.update({ where, data: { consecutiveFailures: 0 } });
+
   await db.festivalSource.update({ where, data: { url: origin + "/edited", nextRunAt: due } });
   const peer = await createFixture("native-dispatch-peer");
   const peerWhere = { id: peer.source.id };
@@ -2806,11 +2827,15 @@ test("native due dispatch defers a paused origin, stages an exact attempt and ba
     },
   });
   t.after(() => db.festivalSource.update({ where: peerWhere, data: { enabled: false } }));
-  await assert.rejects(cli(), (error: Error & { code?: number; stdout?: string }) => {
-    assert.equal(error.code, 2);
-    assert.equal(JSON.parse(error.stdout ?? "{}").recipeReason, "selectionNotApplicable");
-    return true;
-  });
+  await assert.rejects(
+    cli(),
+    (error: Error & { code?: number; stdout?: string; stderr?: string }) => {
+      assert.equal(error.code, 2);
+      assert.equal(JSON.parse(error.stdout ?? "{}").recipeReason, "selectionNotApplicable");
+      assert.match(error.stderr ?? "", /^db_due_failure_stage=source_setup$/m);
+      return true;
+    },
+  );
   const invalid = await dbClock();
   assert.equal(invalid.leaseOwner, null);
   assert.equal(invalid.reviewPinId, null);
@@ -2828,4 +2853,42 @@ test("native due dispatch defers a paused origin, stages an exact attempt and ba
   assert(next?.kind === "legacy");
   assert.equal(next.lease.id, peer.source.id);
   assert.equal(await releaseOwnedSourceLease(db, next.lease), true);
+});
+
+test("an idle due invocation prunes only expired bodies in a bounded batch", async (t) => {
+  await isolateDueSources(t);
+  const { origin, source, scope, makeBinding, makeRecipe } =
+    await createFixture("native-retention");
+  await registerRecipeDraft(db, scope, makeBinding(1), makeRecipe(1, ".old"));
+  const key = { sourceId: source.id, revision: 1, actorId: scope.actorId };
+  const nowMs = Date.now();
+  const iso = (delta: number) => new Date(nowMs + delta).toISOString();
+  const docs = lineupCaptures(origin, source.url).map((doc) => ({
+    ...doc,
+    observedAt: iso(-120_000),
+  }));
+  // Earlier fixtures may also contain expired bodies. Compare the entire queue
+  // and ensure cleanup never touches any body with an unexpired manifest.
+  const store = (expiresAt: string) =>
+    storeRecipeCaptures(db, key, docs, { now: iso(-90_000), expiresAt });
+  const retained = await store(iso(86_400_000));
+  for (let i = 0; i < 17; i++) await store(iso(-45_000));
+  const tmp = await mkdtemp(join(tmpdir(), "recipe-retention-"));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const cli = () =>
+    promisify(execFile)(process.execPath, [
+      "scripts/ingest-festivals.mjs",
+      "--db-due",
+      "--publish",
+      `--output=${tmp}`,
+    ]);
+  const bodyCount = () => db.importerRecipeCaptureBody.count();
+  const before = await bodyCount();
+  const runs = await db.importerRecipeCaptureRun.count();
+  const audit = await db.adminAuditEntry.count();
+  assert.equal(JSON.parse((await cli()).stdout).status, "NO_DUE_SOURCES");
+  assert.equal(await bodyCount(), before - 32);
+  assert.equal(await db.importerRecipeCaptureRun.count(), runs);
+  assert.equal(await db.adminAuditEntry.count(), audit);
+  assert.equal(await db.importerRecipeCaptureBody.count({ where: { runId: retained.id } }), 2);
 });
