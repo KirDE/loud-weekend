@@ -3219,6 +3219,19 @@ test("sealed single-page lineup review appends only the exact approved existing 
     reason: "Rehearse lost approval response followed by rollback",
     target: null,
   });
+  const expiredCapture = { id: input.captureId, actorId: input.actorId };
+  const { expiresAt } = await db.importerRecipeCaptureRun.findUniqueOrThrow({
+    where: { id: input.captureId },
+    select: { expiresAt: true },
+  });
+  assert.equal(
+    (await purgeExpiredRecipeCaptureBodies(db, expiredCapture, expiresAt.toISOString())).count,
+    1,
+  );
+  assert.deepEqual(await replayStoredRecipeCaptures(db, expiredCapture, expiresAt.toISOString()), {
+    status: "unavailable",
+    reason: "expired",
+  });
   const afterRollback = await roster();
   assert.equal(afterRollback.find(({ artistId }) => artistId === added.id)?.status, "CANCELLED");
   assert.deepEqual(await approveRecipeLineup(db, input), applied);

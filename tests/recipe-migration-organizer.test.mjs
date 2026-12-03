@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ROCK_WERCHTER_TERMS as terms } from "../lib/ingestion/adapters/edition-organizer.ts";
+import { buildOrganizerMigrationLedger } from "../lib/ingestion/recipe-migration-ledger.ts";
 import { reportOrganizerMigrationCase } from "../lib/ingestion/recipe-migration-organizer.ts";
 
 const { origin, pathname: termsPath } = new URL(terms);
@@ -126,4 +127,40 @@ test("the sealed organizer decision requires exact intent and a valid pinned int
     revisions,
   );
   assert.equal(missingDiscovery.recipeOrganizerBlocker, "unsupportedClaims");
+});
+
+test("organizer ledger separates unchanged names, proposed changes and missing discovery", () => {
+  const binding = {
+    sourceId: input.source.id,
+    editionId: input.source.editionId,
+    lane: "organizerDiscovery",
+  };
+  const reviewed = { ...input, reviewedName: organizer };
+  function retain(captured) {
+    const report = reportOrganizerMigrationCase(captured, revisions);
+    const { inputDigest, baselineDigest } = report.comparison.context.legacy;
+    return { input: captured, inputDigest, baselineDigest };
+  }
+  const cases = {
+    unchanged: retain({ ...reviewed, baseline: { ...baseline, organizerName: organizer } }),
+    changed: retain(reviewed),
+    failure: retain({ ...reviewed, captures: [input.captures[1]] }),
+  };
+  const ledger = buildOrganizerMigrationLedger(binding, revisions, cases);
+  assert.equal(ledger.status, "blocked");
+  assert.deepEqual(
+    ledger.cases.map(({ report }) => report.recipeOrganizerDecision),
+    ["planned", "planned", "blocked"],
+  );
+  assert.deepEqual(ledger, JSON.parse(JSON.stringify(ledger)));
+  const mismatched = buildOrganizerMigrationLedger(binding, revisions, {
+    changed: cases.unchanged,
+  });
+  assert.equal(mismatched.cases[1].blocker, "unexpectedRecipeDecision");
+  const wrongBaseline = structuredClone(cases);
+  wrongBaseline.changed.input.baseline.organizerName = "Other Organizer";
+  assert.equal(
+    buildOrganizerMigrationLedger(binding, revisions, wrongBaseline).cases[1].blocker,
+    "retainedPinMismatch",
+  );
 });
