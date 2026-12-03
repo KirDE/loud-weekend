@@ -6,6 +6,12 @@ import { reconcileSealedRecipeReview } from "./recipes/review-observations.ts";
 import { prepareRecipeCaptureSet, replaySealedRecipe } from "./recipes/sealed-replay.ts";
 import { validateRecipePair } from "./recipes/schema.ts";
 import type { Capture } from "./recipes/capture.ts";
+import {
+  compareMigrationProjections,
+  migrationDigest,
+  type MigrationDisposition,
+  type MigrationSnapshot,
+} from "./recipe-migration-parity.ts";
 import type { FestivalSource } from "./types.ts";
 
 type Case = {
@@ -76,6 +82,19 @@ export function replaySingleDocumentMigrationCase(input: Case) {
   return {
     sourceId,
     editionId,
+    snapshot: {
+      sourceId,
+      editionId,
+      editionYear: source.editionYear,
+      inputDigest: migrationDigest({
+        documents: prepared.manifest.documents,
+        expiresAt: prepared.manifest.expiresAt,
+        replayAt,
+        runtime: process.version,
+      }),
+      baselineDigest: migrationDigest({ baseline, artists: input.artists, source }),
+    } satisfies MigrationSnapshot,
+    pairSha256: prepared.manifest.pairSha256,
     entry: {
       url: entry.url,
       observedAt: entry.observedAt,
@@ -83,5 +102,111 @@ export function replaySingleDocumentMigrationCase(input: Case) {
     },
     legacy: { extraction, decision },
     recipe: { replay: replay.preview, preview },
+  };
+}
+
+/**
+ * Compare what the two real paths can currently prove, not a synthetic
+ * application of legacy publication policy to a recipe preview.
+ */
+export function reportSingleDocumentMigrationCase(
+  input: Case,
+  revisions: { legacy: string; recipe: string },
+  dispositions: readonly MigrationDisposition[] = [],
+) {
+  if (![revisions.legacy, revisions.recipe].every((rev) => /^[0-9a-f]{40}$/u.test(rev))) {
+    throw new Error("Migration report requires exact implementation commits");
+  }
+  const { snapshot, pairSha256, legacy, recipe } = replaySingleDocumentMigrationCase(input);
+  const { warnings, evidence, observedEditionYears, fieldEditionYears, ...candidate } =
+    legacy.extraction;
+  const {
+    schemaVersion: _schemaVersion,
+    festivalSlug: _festivalSlug,
+    sourceUrl: _sourceUrl,
+    fetchedAt: _fetchedAt,
+    lineupScope,
+    artistListMode,
+    ...legacyFacts
+  } = candidate;
+  const { lineup, organizerName } = recipe.replay.observations;
+  const recipeFacts = {
+    ...(lineup && { lineup: lineup.value }),
+    ...(organizerName && { organizerName: organizerName.value }),
+  };
+  const comparison = compareMigrationProjections(
+    {
+      snapshot,
+      implementation: { adapter: "legacyDispatcher", revision: revisions.legacy },
+      extraction: {
+        facts: legacyFacts,
+        evidence: {
+          fields: evidence,
+          observedEditionYears,
+          fieldEditionYears: fieldEditionYears ?? {},
+        },
+        assertionScope: {
+          lineupScope: lineupScope ?? null,
+          artistListMode: artistListMode ?? null,
+        },
+        completeness: { roster: "notEstablished" },
+        conflicts: warnings,
+        omissions: Object.keys(recipeFacts).filter((field) => !Object.hasOwn(legacyFacts, field)),
+      },
+      decision: {
+        changes: legacy.decision.changes,
+        reviewReasons: legacy.decision.reviewReasons,
+        publicationEligibility: legacy.decision.publishable,
+        proposedDownstreamWork: "notEvaluated",
+      },
+    },
+    {
+      snapshot,
+      implementation: {
+        adapter: "sealedRecipeReplay",
+        revision: revisions.recipe + ":" + pairSha256,
+      },
+      extraction: {
+        facts: recipeFacts,
+        evidence: {
+          observations: recipe.replay.observations,
+          steps: recipe.replay.steps,
+          reconciled: recipe.preview.batch.observations,
+        },
+        assertionScope: recipe.preview.batch.observations.flatMap((item) =>
+          item.kind === "artist"
+            ? [{ assertion: item.assertion, billing: item.value.billingClaim }]
+            : [],
+        ),
+        completeness: {
+          collection: recipe.preview.requiredCollectionComplete,
+          roster: "notEstablished",
+        },
+        conflicts: recipe.preview.review,
+        omissions: Object.keys(legacyFacts).filter((field) => !Object.hasOwn(recipeFacts, field)),
+      },
+      decision: {
+        changes: "notEvaluated",
+        reviewReasons: recipe.preview.review.map(({ reason }) => reason),
+        publicationEligibility: "notEvaluated",
+        proposedDownstreamWork: "notEvaluated",
+      },
+    },
+    dispositions,
+  );
+  return {
+    comparison,
+    migrationStatus: "blocked" as const,
+    runtime: process.version,
+    observedFields: {
+      legacy: Object.keys(legacyFacts).sort(),
+      recipe: Object.keys(recipeFacts).sort(),
+    },
+    inventoryFamily: "singleDocumentCatalogue",
+    evidenceGaps: [
+      "sourceWideCoverageNotEstablished",
+      "recipePublicationDecisionNotEvaluated",
+      "downstreamProposalNotEvaluated",
+    ],
   };
 }

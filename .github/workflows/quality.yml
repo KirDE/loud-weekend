@@ -62,7 +62,9 @@ jobs:
       - run: node --import tsx --test tests/spotify-playlist-checkpoint.e2e.test.ts
       - run: node --import tsx --test tests/youtube-recovery.e2e.test.ts
       - run: npm run test:sources
-      - run: node --test tests/recipe-observations.test.mjs
+      - run: >-
+          node --test tests/recipe-observations.test.mjs
+          tests/recipe-migration-parity.test.mjs tests/recipe-migration-case.test.mjs
       - run: npm run test:catalog-db
       - run: node --import tsx --test tests/hellfest-offer-proposal-store.e2e.test.ts
       - run: node --import tsx --test tests/rock-imperium-offers.e2e.test.ts

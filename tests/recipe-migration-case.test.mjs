@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { replaySingleDocumentMigrationCase } from "../lib/ingestion/recipe-migration-case.ts";
+import {
+  replaySingleDocumentMigrationCase,
+  reportSingleDocumentMigrationCase,
+} from "../lib/ingestion/recipe-migration-case.ts";
 
 const url = "https://festival.example/edition";
 const at = "2026-12-01T10:00:00.000Z";
@@ -42,11 +45,11 @@ const recipe = {
   ],
 };
 
-function run(year, names) {
+function scenario(year, names) {
   const html =
     `<h1 id="year">${year}</h1><time class="festival-start" datetime="${year}-06-01"></time>` +
     names.map((name) => `<p class="artist" data-artist="${name}">${name}</p>`).join("");
-  return replaySingleDocumentMigrationCase({
+  return {
     sourceId: "fixture-source",
     editionId: "fixture-edition",
     baseline,
@@ -64,7 +67,11 @@ function run(year, names) {
     captures: [{ format: "html", body: html, url, observedAt: at }],
     expiresAt: "2026-12-03T10:00:00.000Z",
     replayAt: "2026-12-02T10:00:00.000Z",
-  });
+  };
+}
+
+function run(year, names) {
+  return replaySingleDocumentMigrationCase(scenario(year, names));
 }
 
 test("actual legacy extraction and recipe replay share the fixture, preserving evidence and catalogue", () => {
@@ -87,4 +94,50 @@ test("wrong edition is not filled from the configured year", () => {
   assert.equal(result.legacy.decision.publishable, false);
   assert.equal(result.recipe.replay.observations.lineup, undefined);
   assert.equal(result.recipe.preview.requiredCollectionComplete, false);
+});
+
+const revisions = { legacy: "a".repeat(40), recipe: "b".repeat(40) };
+
+test("source report retains decision gaps even with receipts for every measured difference", () => {
+  const input = scenario(2027, ["Original Act", "New Act", "Third Act", "Fourth Act"]);
+  const report = reportSingleDocumentMigrationCase(input, revisions);
+  assert.deepEqual(report, reportSingleDocumentMigrationCase(structuredClone(input), revisions));
+  assert.deepEqual(report.observedFields.recipe, ["lineup"]);
+  assert.ok(report.observedFields.legacy.includes("startDate"));
+  assert.equal(report.comparison.status, "unresolvedDifference");
+  assert.ok(report.comparison.differences.some(({ key }) => key === "publicationEligibility"));
+  const receipts = report.comparison.differences.map(({ differenceId }) => ({
+    category: "verifiedCorrection",
+    differenceId,
+    evidenceRef: "fixture:evidence",
+    approvalRef: "fixture:approval",
+  }));
+  const withReceipts = reportSingleDocumentMigrationCase(input, revisions, receipts);
+  assert.equal(withReceipts.comparison.status, "approvedDifferences");
+  assert.equal(withReceipts.migrationStatus, "blocked");
+  assert.ok(withReceipts.evidenceGaps.includes("recipePublicationDecisionNotEvaluated"));
+});
+
+test("capture failure and catalogue drift retain different reproducible evidence", () => {
+  const unchanged = scenario(2027, ["Original Act", "Second Act", "Third Act", "Fourth Act"]);
+  unchanged.baseline = {
+    ...baseline,
+    lineup: ["Original Act", "Second Act", "Third Act", "Fourth Act"],
+    startDate: "2027-06-01",
+  };
+  const failed = { ...unchanged, captures: scenario(2026, ["Archive Act"]).captures };
+  const drift = {
+    ...unchanged,
+    artists: [{ id: "artist-1", slug: "act", name: "Original Act", aliases: [] }],
+  };
+  const original = reportSingleDocumentMigrationCase(unchanged, revisions).comparison.context
+    .legacy;
+  const failedReport = reportSingleDocumentMigrationCase(failed, revisions);
+  const changedBaseline = reportSingleDocumentMigrationCase(drift, revisions).comparison.context
+    .legacy;
+  assert.notEqual(failedReport.comparison.context.legacy.inputDigest, original.inputDigest);
+  assert.equal(failedReport.comparison.context.legacy.baselineDigest, original.baselineDigest);
+  assert.deepEqual(failedReport.observedFields.recipe, []);
+  assert.equal(changedBaseline.inputDigest, original.inputDigest);
+  assert.notEqual(changedBaseline.baselineDigest, original.baselineDigest);
 });

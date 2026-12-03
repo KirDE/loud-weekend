@@ -1,6 +1,12 @@
 import { createHash } from "node:crypto";
 
-type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json };
+export type MigrationJson =
+  | null
+  | boolean
+  | number
+  | string
+  | readonly MigrationJson[]
+  | { readonly [key: string]: MigrationJson };
 type Digest = string;
 
 export type MigrationSnapshot = {
@@ -17,18 +23,18 @@ export type MigrationProjection = {
   snapshot: MigrationSnapshot;
   implementation: { adapter: string; revision: string };
   extraction: {
-    facts: Json;
-    evidence: Json;
-    assertionScope: Json;
-    completeness: Json;
-    conflicts: Json;
-    omissions: Json;
+    facts: MigrationJson;
+    evidence: MigrationJson;
+    assertionScope: MigrationJson;
+    completeness: MigrationJson;
+    conflicts: MigrationJson;
+    omissions: MigrationJson;
   };
   decision: {
-    changes: Json;
-    reviewReasons: Json;
-    publicationEligibility: Json;
-    proposedDownstreamWork: Json;
+    changes: MigrationJson;
+    reviewReasons: MigrationJson;
+    publicationEligibility: MigrationJson;
+    proposedDownstreamWork: MigrationJson;
   };
 };
 
@@ -39,14 +45,15 @@ export type MigrationDisposition = {
   approvalRef: string;
 };
 
-function canonicalJson(value: Json): string {
+function canonicalJson(value: MigrationJson): string {
   if (typeof value === "number" && !Number.isFinite(value))
     throw new TypeError("Non-finite parity input");
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
   if (value !== null && typeof value === "object") {
-    const record = value as Readonly<Record<string, Json>>;
+    const record = value as Readonly<Record<string, MigrationJson>>;
     return `{${Object.keys(record)
       .sort()
+      .filter((key) => record[key] !== undefined)
       .map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`)
       .join(",")}}`;
   }
@@ -55,7 +62,7 @@ function canonicalJson(value: Json): string {
   return encoded;
 }
 
-function digest(value: Json): Digest {
+export function migrationDigest(value: MigrationJson): Digest {
   return createHash("sha256").update(canonicalJson(value), "utf8").digest("hex");
 }
 
@@ -109,12 +116,12 @@ export function compareMigrationProjections(
   const differences = sections.flatMap((section) => {
     const keys = section === "extraction" ? extractionKeys : decisionKeys;
     return keys.flatMap((key) => {
-      const before = (legacy[section] as Readonly<Record<string, Json>>)[key];
-      const after = (recipe[section] as Readonly<Record<string, Json>>)[key];
-      const beforeDigest = digest(before);
-      const afterDigest = digest(after);
+      const before = (legacy[section] as Readonly<Record<string, MigrationJson>>)[key];
+      const after = (recipe[section] as Readonly<Record<string, MigrationJson>>)[key];
+      const beforeDigest = migrationDigest(before);
+      const afterDigest = migrationDigest(after);
       if (beforeDigest === afterDigest) return [];
-      const differenceId = digest({
+      const differenceId = migrationDigest({
         context,
         implementation,
         section,

@@ -165,3 +165,19 @@ its last field assignment to win. It must declare required/optional steps in the
 pinned graph and record each outcome before reconciliation. Keep strict draft
 replay separate until that integration supplies the step outcomes and
 section-specific proof itself.
+
+## Offline comparison reports
+
+The [single-document catalogue runner](../../lib/ingestion/recipe-migration-case.ts)
+is the first [#889](https://github.com/KirDE/loud-weekend/issues/889) comparison
+lane. It passes identical saved HTML and its observation time to the legacy
+dispatcher and sealed recipe replay. The report pins the source configuration,
+edition, catalogue and artist baseline, replay clock, runtime, commits and recipe
+pair. Use approved retained inputs and keep reports in the protected ledger; no
+production reads, writes or network acquisition take place inside the runner.
+
+Report comparisons separate extraction from decisions and record which fields
+were observed. This lane cannot certify source-wide coverage or evaluate the
+recipe publication decision and downstream proposals. Even an approved receipt
+for every measured difference does not remove those gaps. Discovery, multi-page
+legacy transport and other inventory families need their own paired cases.
