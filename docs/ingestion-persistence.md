@@ -360,7 +360,13 @@ catalogue name and aliases of each artist already on that edition's roster,
 so later catalogue edits cannot change those historical comparison inputs.
 Version 3 also pins the organizer publication ID, even when its dates differ
 from the current edition. This detects a provenance-only change before apply.
-This is roster-scoped evidence only: it cannot establish global alias
+Version 4 is used for claims running the fixed Nova Rock edition reader.
+It also pins the ticket status, URL and hash of the current ticket provenance
+rows. The hash detects provenance-only changes without including provenance
+notes in the retained baseline. Review compares the same version; older pins
+are not upgraded with live ticket data. Ticket provenance is bounded to 2,048
+rows and 256 KiB of serialized input. The artist evidence is roster-scoped:
+it cannot establish global alias
 uniqueness, resolve new artists, or authorize publication. The baseline
 does not snapshot credentials, source bodies or private user data. The exact claim fails without taking a lease if the baseline exceeds
 2,048 roster entries or 256 KiB of serialized JSON. The ordered due worker

@@ -4044,6 +4044,12 @@ test("completed Nova Rock candidate pins both saved official documents without e
   });
   const claim = await claimRecipeSourceLease(db, { ...scope, owner: randomUUID(), ttlMs: 120_000 });
   assert(claim);
+  assert.equal(claim.catalogueContext.version, 4);
+  assert.deepEqual(claim.catalogueContext.tickets, {
+    ticketStatus: before.ticketStatus,
+    ticketsUrl: before.ticketsUrl,
+    provenanceSha256: createHash("sha256").update("[]").digest("hex"),
+  });
   const options = { trigger: "MANUAL" as const, sourceCommit: "a".repeat(40) };
   const requests: string[] = [];
   const staged = await runClaimedRecipe(db, claim, options, () => async (url) => {
@@ -4127,6 +4133,55 @@ test("completed Nova Rock candidate pins both saved official documents without e
     status: "blocked",
     reason: "candidateNotPending",
   });
+  // Change each input in isolation and roll the fixture transaction back to the same snapshot.
+  await db.$transaction(
+    async (tx) => {
+      const blockedOnDrift = { status: "blocked", reason: "catalogueChanged" };
+      const probes = [
+        () =>
+          tx.festivalEdition.update({
+            where: { id: edition.id },
+            data: { ticketStatus: before.ticketStatus === "AVAILABLE" ? "SOLD_OUT" : "AVAILABLE" },
+          }),
+        () =>
+          tx.festivalEdition.update({
+            where: { id: edition.id },
+            data: { ticketsUrl: before.ticketsUrl === ticketUrl ? null : ticketUrl },
+          }),
+        () =>
+          tx.editionProvenance.create({
+            data: {
+              editionId: edition.id,
+              field: "ticketStatus",
+              url: ticketUrl,
+              checkedAt: new Date(),
+              note: "fixture",
+            },
+          }),
+      ];
+      for (const change of probes) {
+        await tx.$executeRaw`SAVEPOINT ticket_baseline_probe`;
+        await change();
+        assert.deepEqual(await lockCompletedRecipeCandidate(tx, input), blockedOnDrift);
+        await tx.$executeRaw`ROLLBACK TO SAVEPOINT ticket_baseline_probe`;
+        await tx.$executeRaw`RELEASE SAVEPOINT ticket_baseline_probe`;
+      }
+      await tx.$executeRaw`SAVEPOINT unrelated_provenance`;
+      await tx.editionProvenance.create({
+        data: {
+          editionId: edition.id,
+          field: "lineup",
+          url: entryUrl,
+          checkedAt: new Date(),
+          note: "fixture",
+        },
+      });
+      assert.equal((await lockCompletedRecipeCandidate(tx, input)).status, "applicationMatch");
+      await tx.$executeRaw`ROLLBACK TO SAVEPOINT unrelated_provenance`;
+      await tx.$executeRaw`RELEASE SAVEPOINT unrelated_provenance`;
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+  );
   const matched = await check();
   assert(matched.status === "applicationMatch");
   assert.equal(matched.claim?.value.stock, "available");
