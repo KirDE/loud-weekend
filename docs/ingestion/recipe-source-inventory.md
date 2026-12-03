@@ -245,7 +245,12 @@ stock claim keyed to the exact sealed ticket response and its product/offer
 and edition locations. It emits no stock claim for ambiguous, hidden,
 wrong-edition or failed collection evidence, and never feeds the operational
 lineup review. A supported observation is not a protected ticket approval
-or end-to-end migration parity.
+or end-to-end migration parity. The fixture preview exposes a separate
+ticket-review target. An exact match covers the same manifest, capture,
+source/edition, baseline and digest of the candidate claim and deltas.
+Changed evidence invalidates the intent even if it gives the same answer.
+Matching the fixture target, including an unchanged baseline, grants no
+live approval and creates no audit or publication.
 
 The [two-document diagnostic ledger](../../lib/ingestion/recipe-migration-ledger.ts)
 pins changed, unchanged and required HTTP failure fixtures to exact response

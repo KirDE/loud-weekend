@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { AliasArtist } from "../catalog/artist-aliases.ts";
 import type { Festival } from "../domain/festival.ts";
 import { novarockTicketsUrl, usesNovarockDocuments } from "./adapters/novarock.ts";
@@ -38,6 +39,7 @@ type Input = {
   recipe: unknown;
   responses: readonly RetainedResponse[];
   reviewedLineup?: OfflineReviewedLineup;
+  ticketReviewIntent?: unknown;
   observedAt: string;
   replayAt: string;
   expiresAt: string;
@@ -311,6 +313,42 @@ export async function replayNovarockMigrationCase(input: Input) {
         migrationDigest([...lineupPlan.additions].sort())
       : null;
 
+  const baselineDigest = migrationDigest({
+    sourceId,
+    editionId,
+    source,
+    baseline,
+    artists: input.artists,
+    reviewedLineup: input.reviewedLineup ?? null,
+  });
+  const ticketStepReceipt = ticketReview.batch.steps.find(
+    ({ stepId }) => stepId === supportedStock?.evidence.stepId,
+  );
+  // This is a digest of a fixture candidate, not an ID or approval in the live ingestion store.
+  const ticketReviewTarget =
+    ticketStepReceipt?.outcome === "collected" && supportedStock && recipeChanges
+      ? {
+          action: "offline.recipe.review-ticket-stock.v1" as const,
+          sourceId,
+          editionId,
+          editionYear: pinned.editionYear,
+          manifestSha256: sealed.sha256,
+          captureId: ticketStepReceipt.capture.captureId,
+          baselineSha256: baselineDigest,
+          candidateSha256: migrationDigest({
+            claim: supportedStock,
+            capture: ticketStepReceipt.capture,
+            changes: recipeChanges,
+          }),
+        }
+      : null;
+  const ticketIntentMatch = !ticketReviewTarget
+    ? "stockUnproven"
+    : input.ticketReviewIntent === undefined
+      ? "notSubmitted"
+      : isDeepStrictEqual(input.ticketReviewIntent, ticketReviewTarget)
+        ? "exactFixtureMatch"
+        : "intentMismatch";
   return {
     sourceId,
     editionId,
@@ -323,14 +361,7 @@ export async function replayNovarockMigrationCase(input: Input) {
       replayAt,
       expiresAt,
     }),
-    baselineDigest: migrationDigest({
-      sourceId,
-      editionId,
-      source,
-      baseline,
-      artists: input.artists,
-      reviewedLineup: input.reviewedLineup ?? null,
-    }),
+    baselineDigest,
     migrationStatus: "blocked" as const,
     legacy: { requests: legacyRequests, status: response.status, extraction, decision },
     recipe: {
@@ -340,6 +371,8 @@ export async function replayNovarockMigrationCase(input: Input) {
       review,
       stock,
       ticketReview,
+      ticketReviewTarget,
+      ticketIntentMatch,
     },
     ticketComparison,
     billingComparison: {

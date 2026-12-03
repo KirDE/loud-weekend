@@ -324,3 +324,49 @@ test("the complete frozen index and required ticket capture fence the lineup pla
     assert.equal(result.billingComparison.matchingLineupAdditions, null);
   }
 });
+
+test("the separate offline ticket intent matches only the exact sealed candidate and baseline", async () => {
+  const { recipe } = await replayNovarockMigrationCase(input);
+  const target = recipe.ticketReviewTarget;
+  assert.equal(recipe.ticketIntentMatch, "notSubmitted");
+  assert.equal(target.editionYear, input.baseline.editionYear);
+  const replay = (ticketReviewIntent, overrides = {}) =>
+    replayNovarockMigrationCase({ ...input, ...overrides, ticketReviewIntent });
+  const matching = await replay(structuredClone(target));
+  assert.equal(matching.recipe.ticketIntentMatch, "exactFixtureMatch");
+  assert.equal(matching.migrationStatus, "blocked");
+
+  for (const intent of [
+    { ...target, editionYear: 2026 },
+    { ...target, candidateSha256: "f".repeat(64) },
+    { ...target, captureId: "f".repeat(64) },
+    { manifestSha256: target.manifestSha256, captureId: target.captureId, artists: [] },
+  ]) {
+    assert.equal((await replay(intent)).recipe.ticketIntentMatch, "intentMismatch");
+  }
+
+  const evidenceDrift = await replay(target, {
+    responses: mutateDocument(1, (doc) => doc + "\n"),
+  });
+  assert.equal(evidenceDrift.ticketComparison.outcome, "matchingStockDecision");
+  assert.equal(evidenceDrift.recipe.ticketIntentMatch, "intentMismatch");
+
+  const noOp = await replay(target, {
+    baseline: { ...input.baseline, ticketStatus: "available", ticketsUrl: tickets },
+  });
+  assert.equal(noOp.recipe.ticketIntentMatch, "intentMismatch");
+  assert.deepEqual(noOp.ticketComparison.recipeChanges, []);
+  const exactNoOp = await replay(noOp.recipe.ticketReviewTarget, {
+    baseline: { ...input.baseline, ticketStatus: "available", ticketsUrl: tickets },
+  });
+  assert.equal(exactNoOp.recipe.ticketIntentMatch, "exactFixtureMatch");
+  assert.deepEqual(exactNoOp.ticketComparison.recipeChanges, []);
+
+  const wrongEdition = await replay(target, {
+    responses: mutateDocument(1, (doc) =>
+      doc.replace(/(>\s*)Festivalpass 2027(\s*<\/h3>)/, "$1Festivalpass 2026$2"),
+    ),
+  });
+  assert.equal(wrongEdition.recipe.ticketIntentMatch, "stockUnproven");
+  assert.equal(wrongEdition.recipe.ticketReviewTarget, null);
+});
