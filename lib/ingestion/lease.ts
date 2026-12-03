@@ -97,9 +97,9 @@ export async function claimDueSources(
   db: PrismaClient,
   options: ClaimOptions,
 ): Promise<SourceLease[]> {
-  validateClaimOptions(options);
-  if (!options.manualSource) await markDeprecatedSources(db, options.now);
-  const claims = await claimInSnapshot(db, (tx) => claimSources(tx, options, null));
+  const intent = snapshotClaimOptions(options);
+  if (!intent.manualSource) await markDeprecatedSources(db, intent.now);
+  const claims = await claimInSnapshot(db, (tx) => claimSources(tx, intent, null));
   return claims.map(({ id, updatedAt }) => ({ id, updatedAt }));
 }
 
@@ -147,15 +147,15 @@ export async function claimNextDueSource(
   db: PrismaClient,
   options: Omit<ClaimOptions, "limit" | "manualSource">,
 ) {
+  const { owner, now, ttlMs } = options;
+  const bounded = snapshotClaimOptions({ owner, now, ttlMs, limit: 1 });
   const { readActiveRecipe } = await import("./recipes/activation.ts");
-  const bounded = { ...options, limit: 1 };
-  validateClaimOptions(bounded);
-  await markDeprecatedSources(db, options.now);
+  await markDeprecatedSources(db, bounded.now);
   return claimInSnapshot(db, async (tx) => {
     const [due] = await claimSources(tx, bounded, "scheduled");
     if (!due) return null;
     const { id, updatedAt, editionId } = due;
-    const lease = { id, updatedAt, owner: options.owner };
+    const lease = { id, updatedAt, owner: bounded.owner };
     // Do not lock the selection row after taking the source lock (inverse order).
     // Activation writes the source row in its own transaction so a stale snapshot
     // cannot claim it, even when the selection was just inserted for the first time.
@@ -184,7 +184,7 @@ export async function claimNextDueSource(
         // still locked and no recipe lease or attempt has been installed.
         const recorded = await completeSourceLease(tx, {
           ...lease,
-          now: options.now,
+          now: bounded.now,
           outcome: "pre_attempt_error",
         });
         if (!recorded) throw error;
@@ -205,6 +205,22 @@ export async function claimNextDueSource(
     });
     return { kind: "recipe" as const, ...attempt };
   });
+}
+
+function snapshotClaimOptions({ owner, now, limit, ttlMs, manualSource }: ClaimOptions) {
+  validateNow(now);
+  const intent = {
+    owner,
+    now: new Date(now.getTime()),
+    limit,
+    ttlMs,
+    manualSource: manualSource && {
+      sourceId: manualSource.sourceId,
+      editionId: manualSource.editionId,
+    },
+  };
+  validateClaimOptions(intent);
+  return intent;
 }
 
 function validateClaimOptions({ owner, now, limit, ttlMs }: ClaimOptions) {

@@ -116,7 +116,8 @@ export async function changeRecipeActivation(db: PrismaClient, input: Activation
       // barrier for repeatable-read claims, including the first selection (there
       // is no existing activation row to lock). Preserve all operational fields.
       const fenced = await tx.$executeRaw`
-        UPDATE "FestivalSource" SET "leaseOwner" = "leaseOwner"
+        UPDATE "FestivalSource"
+        SET "legacyReviewAfter" = greatest(clock_timestamp() AT TIME ZONE 'UTC', "lastAttemptAt")
         WHERE id = ${intent.sourceId}
           AND (${revision}::int IS NULL OR "leaseRecipeRevision" IS NOT NULL
             OR "leaseExpiresAt" IS NULL OR "leaseExpiresAt" <= (clock_timestamp() AT TIME ZONE 'UTC'))

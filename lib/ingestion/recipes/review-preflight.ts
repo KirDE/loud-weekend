@@ -96,7 +96,8 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
       edition: { is: { recordState: "CURRENT", year: baseline.year } },
       enabled: true,
       configurationBackfilledAt: { not: null },
-      deprecatedAt: null,
+      // Deprecation controls probe cadence, not the applicability of the exact
+      // probe or of supported evidence from a completed partial probe.
       OR: [liveClaim, ...(allowCompleted ? [{ reviewPinId: attempt.id, leaseOwner: null }] : [])],
       recipeActivation: { is: { revision: attempt.revision, generation: attempt.generation } },
     },

@@ -254,3 +254,12 @@ changes; the protected decision audit still records the newly reviewed evidence.
 Public MusicEvent metadata omits the organizer if the edition is not current or
 its dates no longer match. The terms reference remains provenance; it is not the
 organization's website. The migration does not register a source or seed data.
+
+### Recipe-managed bindings
+
+The legacy agent does not offer repair or manual-review capabilities for an actively pinned
+recipe source. A recipe transition fences earlier legacy capabilities and candidates. After
+selecting legacy mode again, only a new legacy acknowledgement can make source health actionable
+in the legacy agent. The existing due time, backoff and evidence history are retained. A deprecated
+source still receives its normally scheduled probes; exact recipe evidence can be staged and
+reviewed, and a successful probe clears deprecation.

@@ -645,6 +645,8 @@ model FestivalSource {
   failureStartedAt   DateTime?
   deprecatedAt       DateTime?
   lastError          String?
+  // Do not feed health or candidates from before a recipe transition to legacy review.
+  legacyReviewAfter  DateTime?
   lastAttemptAt      DateTime?
   lastSuccessAt      DateTime?
   leaseOwner         String?

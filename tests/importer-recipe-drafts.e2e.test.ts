@@ -46,7 +46,7 @@ import { rejectRecipeReview } from "../lib/ingestion/recipes/review-rejection.ts
 // @ts-expect-error Legacy review queue CLI is implemented as an untyped ES module.
 import { readReviewQueue } from "../lib/ingestion/review-queue.mjs";
 import { ingestionQueries } from "../lib/ingestion/repository.ts";
-import { listAgentIssues } from "../lib/ingestion/agent-issues.ts";
+import { claimAgentIssue, inspectSource, listAgentIssues } from "../lib/ingestion/agent-issues.ts";
 import { publishIngestionResult } from "../lib/catalog/publication.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import {
@@ -462,7 +462,11 @@ test("recipe activation and rollback are audited without catalogue writes", asyn
     events.map((event) => (event.afterValue as { documents: unknown }).documents),
     [expectedEvidence, expectedEvidence, expectedEvidence, []],
   );
-  assert.deepEqual({ ...after, audit: before.audit }, before);
+  assert(after.source?.legacyReviewAfter);
+  assert.deepEqual(
+    { ...after, audit: before.audit, source: { ...after.source, legacyReviewAfter: null } },
+    before,
+  );
 });
 
 test("draft registration keeps one submitted source, edition and administrator", async () => {
@@ -797,7 +801,9 @@ test("recipe completion fences stale generations and replacement leases after ro
   const refreshedOldPin = { ...currentPin, attemptId: oldPin.attemptId };
   assert.equal(currentPin.revision, oldPin.revision);
   assert.equal(currentPin.generation, oldPin.generation + 2);
-  assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), extended);
+  const transitioned = await db.festivalSource.findUniqueOrThrow({ where });
+  assert(transitioned.legacyReviewAfter! >= extended.legacyReviewAfter!);
+  assert.deepEqual({ ...transitioned, legacyReviewAfter: extended.legacyReviewAfter }, extended);
 
   assert.equal(await renewSourceLease(db, leased, 180_000, oldPin), false);
   assert.equal(await renewSourceLease(db, leased, 180_000, refreshedOldPin), false);
@@ -812,7 +818,7 @@ test("recipe completion fences stale generations and replacement leases after ro
   for (const outcome of ["success", "fetch_error"] as const) {
     assert.equal(await completeRecipeSourceLease(db, { ...attempt, outcome }, oldPin), false);
   }
-  assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), extended);
+  assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), transitioned);
 
   const replacementOwner = randomUUID();
   await db.festivalSource.update({ where, data: { leaseExpiresAt: new Date(0) } });
@@ -2091,6 +2097,147 @@ test("claimed recipe worker retains evidence and stages only for its own live cl
   assert.equal(await releaseOwnedSourceLease(db, retry.lease), true);
 });
 
+test("due claims use the original time, owner, lease duration and manual scope", async (t) => {
+  await isolateDueSources(t);
+  const { source, edition } = await createFixture("claim-options-snapshot");
+  const where = { id: source.id };
+  const time = Date.now();
+  const nextRunAt = new Date(time + 30_000);
+  await db.festivalSource.update({
+    where,
+    data: {
+      cadenceSeconds: 86400,
+      parserKey: "manual_review",
+      configurationBackfilledAt: new Date(time - 5000),
+      nextRunAt,
+    },
+  });
+  const owner = randomUUID();
+  const scope = { sourceId: source.id, editionId: edition.id };
+  const intent = { owner, now: new Date(time), ttlMs: 120_000, limit: 1 };
+  const scheduled = claimDueSources(db, intent);
+  Object.assign(intent, { owner: "invalid", ttlMs: 1, manualSource: scope });
+  intent.now.setTime(nextRunAt.getTime());
+  assert.deepEqual(
+    await scheduled,
+    [],
+    "a scheduled claim cannot be turned into a manual override",
+  );
+  const manual = {
+    ...intent,
+    owner,
+    ttlMs: 120_000,
+    now: new Date(time),
+    manualSource: { ...scope },
+  };
+  const claimed = claimDueSources(db, manual);
+  manual.manualSource.sourceId = "other-source";
+  manual.now.setTime(0);
+  assert.deepEqual(await claimed, [{ id: source.id, updatedAt: new Date(time) }]);
+  assert.equal(await releaseOwnedSourceLease(db, { ...where, owner }), true);
+
+  const due = { owner, now: new Date(nextRunAt), ttlMs: 120_000 };
+  const native = claimNextDueSource(db, due);
+  Object.assign(due, { owner: "invalid", ttlMs: 1 });
+  due.now.setTime(0);
+  assert.deepEqual(await native, {
+    kind: "legacy",
+    lease: { id: source.id, owner, updatedAt: nextRunAt },
+  });
+  const row = await db.festivalSource.findUniqueOrThrow({ where });
+  assert.equal(row.leaseOwner, owner);
+  assert.equal(row.leaseExpiresAt?.getTime(), nextRunAt.getTime() + 120_000);
+  assert.equal(await releaseOwnedSourceLease(db, { ...where, owner }), true);
+});
+
+test("recipe health and old legacy capabilities do not reappear after rollback", async () => {
+  const { origin, source, scope, makeBinding, makeRecipe } = await createFixture("health-fence");
+  const where = { id: source.id };
+  const time = new Date(Date.now() - 10_000);
+  await db.festivalSource.update({
+    where,
+    data: {
+      cadenceSeconds: 86400,
+      parserKey: "manual_review",
+      configurationBackfilledAt: time,
+      lastAttemptAt: time,
+      nextRunAt: null,
+    },
+  });
+  const run = await db.ingestionRun.create({
+    data: { trigger: "TEST", schemaVersion: 1, sourceCommit: "a".repeat(40) },
+  });
+  await db.ingestionAttempt.create({
+    data: {
+      festivalSlug: source.festivalSlug,
+      requestedUrl: source.url,
+      runId: run.id,
+      durationMs: 0,
+      parserVersions: {},
+      startedAt: time,
+      endedAt: time,
+      status: "FAILED",
+    },
+  });
+  const old = await inspectSource(db, source.id);
+  assert(old?.attempt);
+  await registerRecipeDraft(db, scope, makeBinding(1), makeRecipe(1, ".old"));
+  const change = (expectedGeneration: number, active: boolean) =>
+    changeRecipeActivation(db, {
+      ...scope,
+      expectedGeneration,
+      reason: "Exercise the legacy review mode fence",
+      target: active ? { revision: 1, captures: lineupCaptures(origin, source.url) } : null,
+    });
+  await change(0, true);
+  assert.equal(await inspectSource(db, source.id), null);
+  const recipe = await claimRecipeSourceLease(db, {
+    ...scope,
+    owner: randomUUID(),
+    ttlMs: 120_000,
+  });
+  assert(recipe);
+  const after = new Date(recipe.lease.updatedAt.getTime() + 1);
+  assert.equal(
+    await completeRecipeSourceLease(
+      db,
+      { ...recipe.lease, now: after, outcome: "parser_error" },
+      recipe.pin,
+    ),
+    true,
+  );
+  assert.equal((await db.festivalSource.findUniqueOrThrow({ where })).consecutiveFailures, 1);
+  await change(1, false);
+  assert.equal(await inspectSource(db, source.id), null);
+  await assert.rejects(claimAgentIssue(db, source.id, old.issueId), { code: "stale" });
+
+  const row = await db.festivalSource.findUniqueOrThrow({ where });
+  assert(row.nextRunAt);
+  const owner = randomUUID();
+  const [legacy] = await claimDueSources(db, {
+    owner,
+    now: row.nextRunAt,
+    ttlMs: 120_000,
+    limit: 1,
+    manualSource: scope,
+  });
+  assert(legacy);
+  assert.equal(
+    await completeSourceLease(db, {
+      ...legacy,
+      owner,
+      now: row.nextRunAt,
+      outcome: "parser_error",
+    }),
+    true,
+  );
+  const current = await inspectSource(db, source.id);
+  assert.equal(current?.kind, "failure");
+  assert.notEqual(current.issueId, old.issueId);
+  assert.equal(current.attempt, null, "legacy health cannot reuse a pre-transition attempt");
+  await assert.rejects(claimAgentIssue(db, source.id, old.issueId), { code: "stale" });
+});
+
 for (const partial of [false, true]) {
   test(`completed recipe evidence remains reviewable with partial=${partial}`, async () => {
     const { origin, source, scope, edition, makeBinding, makeRecipe } = await createFixture(
@@ -2112,6 +2259,7 @@ for (const partial of [false, true]) {
     await select(0, true);
     const where = { id: source.id };
     const previousSuccess = new Date("2026-01-01");
+    const failureStartedAt = new Date(Date.now() - 22 * 86_400_000);
     await db.festivalSource.update({
       where,
       data: {
@@ -2120,6 +2268,8 @@ for (const partial of [false, true]) {
         cadenceSeconds: 86400,
         configurationBackfilledAt: new Date(),
         consecutiveFailures: 1,
+        failureStartedAt,
+        deprecatedAt: partial ? null : failureStartedAt,
         lastSuccessAt: previousSuccess,
       },
     });
@@ -2180,6 +2330,7 @@ for (const partial of [false, true]) {
     assert.equal(completed.leaseOwner, null);
     assert.equal(completed.reviewPinId, selected.pin.attemptId);
     assert.equal(completed.consecutiveFailures, partial ? 2 : 0);
+    assert.equal(Boolean(completed.deprecatedAt), partial);
     assert.deepEqual(completed.lastSuccessAt, partial ? previousSuccess : completed.lastAttemptAt);
     assert.equal((await complete()).status, "blocked");
     assert.deepEqual(await getSource(), completed);
