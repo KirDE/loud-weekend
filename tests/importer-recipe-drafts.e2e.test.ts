@@ -2680,6 +2680,24 @@ test("exact organizer approval publishes once, then records an observed no-op wi
   };
 
   const input = await stage();
+  const attempt = await db.ingestionAttempt.findUniqueOrThrow({
+    where: { recipeCaptureId: input.captureId },
+    include: { run: true },
+  });
+  assert.equal(attempt.status, "REVIEW", "independent evidence remains reviewable");
+  assert.equal(attempt.error, "Recipe collection: fetch_error");
+  const { status: runStatus, successful, failed, reviewRequired, startedAt, endedAt } = attempt.run;
+  assert.deepEqual(
+    { runStatus, successful, failed, reviewRequired },
+    {
+      runStatus: "PARTIAL",
+      successful: 0,
+      failed: 1,
+      reviewRequired: 1,
+    },
+  );
+  assert.deepEqual(startedAt, attempt.startedAt);
+  assert.deepEqual(endedAt, attempt.endedAt);
   const key = { candidateId: input.candidateId, actorId: input.actorId };
   const pending = await inspectStagedRecipeReview(db, key);
   assert(pending.status === "pendingMatch");
@@ -3115,6 +3133,22 @@ test("native due dispatch defers a paused origin, stages an exact attempt and ba
   );
   const complete = await dbClock();
   assert.equal(complete.leaseOwner, null);
+  const attempt = await db.ingestionAttempt.findFirstOrThrow({
+    where: { recipeCapture: { pinId: claim.pin.attemptId } },
+    include: { run: true },
+  });
+  assert.equal(attempt.status, "REVIEW");
+  assert.equal(attempt.error, null);
+  const { status, successful, failed, reviewRequired } = attempt.run;
+  assert.deepEqual(
+    { status, successful, failed, reviewRequired },
+    {
+      status: "COMPLETED",
+      successful: 1,
+      failed: 0,
+      reviewRequired: 1,
+    },
+  );
   assert.equal(complete.reviewPinId, claim.pin.attemptId);
   assert.equal(complete.consecutiveFailures, 0);
   assert.notDeepEqual(complete.lastSuccessAt, lastSuccessAt);

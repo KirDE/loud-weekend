@@ -305,10 +305,11 @@ same live claim stages the already sealed capture without a second fetch.
 Completion of a staged candidate is separately fenced and atomically releases
 the lease while recording which pin may proceed to review. Optional collection
 failures retain the supported evidence but preserve the last successful check
-time and use the native failure backoff. The worker distinguishes a missing
-acquired input (fetch) from invalid extraction evidence; it recovers that
-classification from sealed replay even after interrupted staging. Completion does not apply the candidate
-or update canonical field freshness. The native due scheduler dispatches the
+time and use the native failure backoff. The attempt remains in review while
+its run is recorded as partial, not successful. Sealed replay distinguishes a
+missing acquired input (fetch) from invalid extraction evidence even after
+interrupted staging. Completion does not apply the candidate or update canonical
+field freshness. The native due scheduler dispatches the
 exact pinned recipe for explicitly activated sources and otherwise keeps the
 legacy worker. Before claiming work, each native non-fixture due invocation uses
 the database clock to remove up to 32 expired capture bodies without deleting

@@ -1,6 +1,6 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { completeRecipeSourceLease } from "../lease.ts";
-import { createIngestionRun } from "../repository.ts";
+import { createIngestionRun, finishIngestionRun } from "../repository.ts";
 import { INGESTION_SCHEMA_VERSION } from "../types.ts";
 import { RECIPE_WORKER_LABEL, type CaptureAttempt } from "./capture-store.ts";
 import { recipeCollectionOutcome } from "./replay.ts";
@@ -66,10 +66,12 @@ async function stageReview(
       const { attempt, checkedAt, entryUrl, festivalSlug, manifestSha256, preview } = match;
       const endedAt = new Date(checkedAt);
       const startedAt = new Date(attempt.claimedAt);
+      const outcome = recipeCollectionOutcome(preview.steps);
       const run = await createIngestionRun(tx, {
         trigger,
         totalSources: 1,
         sourceCommit,
+        startedAt,
       });
       const stored = await tx.ingestionAttempt.create({
         data: {
@@ -82,6 +84,7 @@ async function stageReview(
           durationMs: endedAt.getTime() - startedAt.getTime(),
           parserVersions: { binding: preview.bindingRevision, recipe: preview.recipeRevision },
           status: "REVIEW",
+          error: outcome === "success" ? null : `Recipe collection: ${outcome}`,
         },
       });
       const candidate = await tx.ingestionCandidate.create({
@@ -97,10 +100,7 @@ async function stageReview(
         },
         select: { id: true },
       });
-      await tx.ingestionRun.update({
-        where: { id: run.id },
-        data: { startedAt, endedAt, status: "COMPLETED", successful: 1, reviewRequired: 1 },
-      });
+      await finishIngestionRun(tx, run.id, endedAt);
       await tx.adminAuditEntry.create({
         data: {
           actorId: "actorId" in authority ? authority.actorId : null,

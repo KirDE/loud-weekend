@@ -38,6 +38,7 @@ export async function createIngestionRun(
     trigger: "SCHEDULE" | "MANUAL" | "API" | "TEST";
     sourceCommit: string;
     totalSources: number;
+    startedAt?: Date;
   },
 ) {
   return db.ingestionRun.create({ data: { schemaVersion: INGESTION_SCHEMA_VERSION, ...input } });
@@ -273,7 +274,7 @@ export async function persistAttempt(db: PrismaClient, input: AttemptInput) {
   });
 }
 
-export async function finishIngestionRun(db: Client, runId: string) {
+export async function finishIngestionRun(db: Client, runId: string, endedAt = new Date()) {
   const grouped = await db.ingestionAttempt.groupBy({
     by: ["status"],
     where: { runId },
@@ -294,7 +295,7 @@ export async function finishIngestionRun(db: Client, runId: string) {
   return db.ingestionRun.update({
     where: { id: runId },
     data: {
-      endedAt: new Date(),
+      endedAt,
       status: failed ? (successful || partial ? "PARTIAL" : "FAILED") : "COMPLETED",
       successful,
       unchanged: counts.UNCHANGED ?? 0,
