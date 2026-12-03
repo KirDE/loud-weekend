@@ -2600,6 +2600,11 @@ for (const [partial, deprecateAfter] of [
     const inspect = () => inspectStagedRecipeReview(db, key);
     const pending = await inspect();
     assert(pending.status === "pendingMatch");
+    assert.equal(pending.collectionOutcome, partial ? "fetch_error" : "success");
+    assert.deepEqual(
+      pending.acquisitionFailures,
+      partial ? [{ reason: "http", status: 502, stepId: "lineup" }] : undefined,
+    );
     const observationPreview = pending.observationPreview;
     assert.equal(observationPreview.requiredCollectionComplete, true);
     assert.deepEqual(
@@ -2800,6 +2805,10 @@ test("exact organizer approval publishes once, then records an observed no-op wi
     pending.observationPreview.batch.steps.map(({ outcome }) => outcome),
     ["collected", "collected", "failed"],
   );
+  assert.deepEqual(pending.acquisitionFailures, [
+    { reason: "http", status: 502, stepId: "auxiliary" },
+  ]);
+  assert.equal(pending.collectionOutcome, "fetch_error");
   const jobs = () =>
     Promise.all([db.catalogPlaylistRefresh.count(), db.ingestionNotificationOutbox.count()]);
   const beforeJobs = await jobs();

@@ -57,7 +57,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
         : "replayUnavailable",
     );
   }
-  const { attempt, preview } = replay;
+  const { attempt, preview, acquisitionFailures } = replay;
   const baseline = attempt?.catalogueContext;
   // Version 1 lacks artist aliases. Do not silently fill that gap with current data.
   if (!attempt || !baseline || baseline.version === 1 || (application && baseline.version !== 3))
@@ -161,6 +161,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     attempt,
     baseline,
     preview,
+    acquisitionFailures,
   };
 }
 
@@ -235,6 +236,8 @@ export async function inspectStagedRecipeReview(
           captureId,
           manifestSha256: match.manifestSha256,
           observationPreview: reconcileSealedRecipeReview(match),
+          collectionOutcome: recipeCollectionOutcome(match.preview.steps),
+          ...(match.acquisitionFailures && { acquisitionFailures: match.acquisitionFailures }),
         };
   });
 }

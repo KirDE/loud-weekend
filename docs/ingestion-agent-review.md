@@ -314,6 +314,9 @@ These operations do not use or change the legacy agent queue or privileges.
 - `pending` takes `sourceId` and returns up to 50 of its most recent pending
   recipe candidate IDs. `candidate` takes one `candidateId` and returns the
   sealed observation preview or decision status, never the captured body.
+  A matching pending candidate includes `collectionOutcome` and, when retained
+  by the native acquisition, `acquisitionFailures` with the affected step and
+  bounded reason. Old or supplied captures do not invent transport details.
   A matching preview does not authorize a later stale write.
 - `approveOrganizer` takes `candidateId` and
   `intent: { captureId, manifestSha256, name }`. Only the exact sealed organizer
