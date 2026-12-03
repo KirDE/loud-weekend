@@ -60,7 +60,7 @@ async function resolveWithDeadline(resolve: Resolve, host: string, signal: Abort
 
 function toRecipeResponse(message: IncomingMessage): Response {
   const status = message.statusCode ?? 0;
-  const encoding = message.headers["content-encoding"];
+  const encoding = message.headers["content-encoding"]?.toLowerCase();
   const mediaType = message.headers["content-type"]?.split(";", 1)[0].trim().toLowerCase();
   // A range representation is not a complete document, even with a mislabeled 200.
   const partial =

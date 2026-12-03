@@ -141,6 +141,15 @@ test("redirects are not followed and Retry-After flows to the existing acquirer"
   }
 });
 
+test("the identity content coding is accepted regardless of case", async () => {
+  for (const encoding of ["identity", "Identity", "IDENTITY"]) {
+    const mock = transport({ headers: { "content-encoding": encoding } });
+    const request = createNativeRecipeRequest(binding, async () => [publicV4], mock.get);
+    assert.equal(await (await request(entry, options())).text(), "Fixture");
+    assert.equal(mock.calls.length, 1);
+  }
+});
+
 test("partial and encoded HTTP success never become capture input", async () => {
   for (const fixture of [
     { status: 206 },
