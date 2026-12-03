@@ -41,6 +41,7 @@ import {
   inspectStagedRecipeReview,
   lockRecipeReviewInput,
 } from "../lib/ingestion/recipes/review-preflight.ts";
+import { drainIngestionNotificationOutbox } from "../lib/ingestion/notification-outbox.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 import { inspectRecipeShadow } from "../lib/ingestion/recipes/shadow.ts";
 import { runClaimedRecipe } from "../lib/ingestion/recipes/run-claimed-recipe.ts";
@@ -3783,3 +3784,118 @@ for (const name of ["required", "optional", "previously-staged"] as const) {
     assert.equal(after.leaseOwner, null);
   });
 }
+
+test("revision rollback preserves a committed notification and its original retry lineage", async () => {
+  const { origin, festival, edition, source, user, scope, makeBinding, makeRecipe } =
+    await createFixture("pending-notification-rollback");
+  await db.user.update({ where: { id: user.id }, data: { emailVerifiedAt: new Date() } });
+  const festivalId = festival.slug + ":" + edition.year;
+  await db.notificationPreference.create({
+    data: {
+      userId: user.id,
+      festivalId,
+      eventType: "FESTIVAL_DATE_MOVED",
+      channel: "EMAIL",
+      frequency: "IMMEDIATE",
+    },
+  });
+  const dedupeKey = festivalId + ":previous-publication";
+  const occurredAt = new Date();
+  // Seed the durable state left by an earlier legacy publication. The due-worker
+  // suite separately exercises its production transaction that creates this pair.
+  const publication = await db.catalogPublication.create({
+    data: {
+      source: "INGESTION",
+      sourceId: dedupeKey,
+      festivalSlug: festival.slug,
+      editionYear: edition.year,
+      actorLabel: "automatic-ingestion",
+      fields: ["startDate"],
+      notificationOutbox: {
+        create: {
+          dedupeKey,
+          event: {
+            dedupeKey,
+            festivalId,
+            type: "FESTIVAL_DATE_MOVED",
+            title: "Test publication",
+            message: "Earlier published date changes",
+            occurredAt: occurredAt.toISOString(),
+          },
+        },
+      },
+    },
+  });
+  const getOutbox = () =>
+    db.ingestionNotificationOutbox.findUniqueOrThrow({
+      where: { publicationId_dedupeKey: { publicationId: publication.id, dedupeKey } },
+    });
+  const pending = await getOutbox();
+  assert.equal(pending.deliveredAt, null);
+  const captures = lineupCaptures(origin, source.url);
+  const select = (expectedGeneration: number, revision: number) =>
+    changeRecipeActivation(db, {
+      ...scope,
+      expectedGeneration,
+      reason: "Rehearse recovery with an already committed event",
+      target: { revision, captures },
+    });
+  await registerRecipeDraft(db, scope, makeBinding(1), makeRecipe(1, ".old"));
+  await registerRecipeDraft(db, scope, makeBinding(2), makeRecipe(2, ".new"));
+  await select(0, 1);
+  await select(1, 2);
+  await select(2, 1);
+  assert.equal((await pinActiveRecipe(db, source.id))?.recipe.revision, 1);
+  assert.deepEqual(await getOutbox(), pending);
+  assert.deepEqual(
+    await db.catalogPublication.findUniqueOrThrow({ where: { id: publication.id } }),
+    publication,
+  );
+
+  const event = () => db.notificationEvent.findUnique({ where: { dedupeKey } });
+  const deliveries = () =>
+    db.notificationDelivery.findMany({ where: { event: { dedupeKey }, userId: user.id } });
+  await assert.rejects(
+    drainIngestionNotificationOutbox(db, {
+      afterRecord: async () => {
+        throw new Error("fixture drain lost its commit");
+      },
+    }),
+    /fixture drain lost its commit/,
+  );
+  assert.equal(await event(), null);
+  assert.deepEqual(await deliveries(), []);
+  assert.deepEqual(await getOutbox(), pending);
+
+  await drainIngestionNotificationOutbox(db);
+  const recorded = await event();
+  assert(recorded);
+  assert.equal(recorded.dedupeKey, pending.dedupeKey);
+  const acknowledged = await getOutbox();
+  assert(acknowledged.deliveredAt);
+  assert.deepEqual({ ...acknowledged, deliveredAt: null }, pending);
+  const [delivery] = await deliveries();
+  assert(delivery);
+  assert.equal(delivery.status, "PENDING");
+  // Existing subsystem receipt: never send to a real email provider in this exercise.
+  const sent = await db.notificationDelivery.update({
+    where: { id: delivery.id },
+    data: { status: "SENT", attempts: 1, sentAt: new Date() },
+  });
+  await changeRecipeActivation(db, {
+    ...scope,
+    expectedGeneration: 3,
+    reason: "Verify delivered receipt survives returning to legacy",
+    target: null,
+  });
+  assert.equal(await pinActiveRecipe(db, source.id), null);
+  await drainIngestionNotificationOutbox(db);
+  assert.deepEqual(await event(), recorded);
+  assert.deepEqual(await deliveries(), [sent]);
+  assert.deepEqual(await getOutbox(), acknowledged);
+  assert.equal(await db.catalogPublication.count({ where: { festivalSlug: festival.slug } }), 1);
+  assert.equal(
+    await db.catalogPlaylistRefresh.count({ where: { festivalSlug: festival.slug } }),
+    0,
+  );
+});

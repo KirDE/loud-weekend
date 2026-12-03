@@ -107,7 +107,10 @@ of the recovery.
   correction is a separate authorized operation.
 
 The recipe draft integration suite covers stale leases, protected corrections
-and immutable approval receipts. The due-worker suite covers a transaction
+and immutable approval receipts. It also checks that a pending event retains
+its original publication and dedupe key across revision rollback, that a failed
+drain transaction can be retried once, and that repeat draining after rollback
+preserves a recorded delivery receipt. The due-worker suite covers a transaction
 failure during outbox recording. The YouTube publication integration fixture
 covers lost create and insert responses using a simulated provider and retains
 the original checkpoints. These are isolated exercises, not proof of recovery
