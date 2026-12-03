@@ -7,6 +7,7 @@ import {
 } from "./recipe-migration-parity.ts";
 import type { Capture } from "./recipes/capture.ts";
 import { reconcileSealedRecipeReview } from "./recipes/review-observations.ts";
+import { planOrganizerReview } from "./recipes/review-organizer-plan.ts";
 import { prepareRecipeCaptureSet, replaySealedRecipe } from "./recipes/sealed-replay.ts";
 
 type OrganizerBinding = Parameters<typeof registeredEditionOrganizerSource>[0] & {
@@ -25,6 +26,7 @@ export function reportOrganizerMigrationCase(
     captures: readonly Capture[];
     expiresAt: string;
     replayAt: string;
+    reviewedName?: string;
   },
   revisions: { legacy: string; recipe: string },
   dispositions: readonly MigrationDisposition[] = [],
@@ -79,12 +81,25 @@ export function reportOrganizerMigrationCase(
         parserKey: source.parserKey,
       },
       baseline,
+      reviewedName: input.reviewedName ?? null,
     }),
   };
-  const unknownDecision = {
-    changes: "notEvaluated",
-    reviewReasons: "notEvaluated",
-    publicationEligibility: "notEvaluated",
+  const plan =
+    input.reviewedName === undefined
+      ? null
+      : planOrganizerReview({
+          preview: replay.preview,
+          observationPreview: reconciliation,
+          sourceId: source.id,
+          editionId: source.editionId,
+          festivalSlug: source.festivalSlug,
+          editionYear: source.editionYear,
+          startDate: baseline.startDate,
+          endDate: baseline.endDate,
+          name: input.reviewedName,
+        });
+  const comparableDecision = {
+    changes: "applicationNotEvaluated",
     proposedDownstreamWork: "notEvaluated",
   } as const;
   const comparison = compareMigrationProjections(
@@ -99,7 +114,13 @@ export function reportOrganizerMigrationCase(
         conflicts: proof && !legacyDatesMatch ? ["editionDatesMismatch"] : [],
         omissions: proof ? [] : ["organizerName"],
       },
-      decision: unknownDecision,
+      decision: {
+        ...comparableDecision,
+        reviewReasons: legacyDatesMatch
+          ? ["organizerRequiresProtectedReview"]
+          : ["unprovenEditionDates"],
+        publicationEligibility: legacyDatesMatch ? "reviewOnly" : "blocked",
+      },
     },
     {
       snapshot,
@@ -118,7 +139,11 @@ export function reportOrganizerMigrationCase(
         ],
         omissions: organizerName ? [] : ["organizerName"],
       },
-      decision: unknownDecision,
+      decision: {
+        ...comparableDecision,
+        reviewReasons: plan?.status === "blocked" ? [plan.reason] : [],
+        publicationEligibility: plan?.status ?? "notEvaluated",
+      },
     },
     dispositions,
   );
@@ -128,10 +153,12 @@ export function reportOrganizerMigrationCase(
     inventoryFamily: "organizerDiscovery",
     evidenceGaps: [
       "sourceWideCoverageNotEstablished",
-      "protectedDecisionNotEvaluated",
+      plan ? "protectedApplicationNotEvaluated" : "protectedDecisionNotEvaluated",
       "downstreamProposalNotEvaluated",
     ],
     observed: { legacy: proof?.name ?? null, recipe: organizerName?.value ?? null },
+    recipeOrganizerDecision: plan?.status ?? "notEvaluated",
+    recipeOrganizerBlocker: plan?.status === "blocked" ? plan.reason : null,
     recipeDiscoveryComplete: reconciliation.requiredCollectionComplete,
   };
 }

@@ -198,5 +198,6 @@ The [organizer discovery runner](../../lib/ingestion/recipe-migration-organizer.
 compares the registered direct terms parser with recipe link discovery over the
 same retained document set. A direct terms observation does not make missing
 discovery evidence equivalent. Equal organizer names do not erase differences
-in edition proof, dates or document provenance. This lane compares extraction
-only; it does not exercise protected approval or downstream decisions.
+in edition proof, dates or document provenance. With an explicit review intent
+it can exercise the shared organizer approval planner. A plan does not exercise
+authorization, database fences, publication or downstream effects.

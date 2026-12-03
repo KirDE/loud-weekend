@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { z } from "zod";
 import { publishReviewedEditionOrganizer } from "../../catalog/publication.ts";
-import { organizerObservation } from "../edition-organizer-collector.ts";
+import { planOrganizerReview } from "./review-organizer-plan.ts";
 import { lockCompletedRecipeCandidate, lockRecipeReviewAdministrator } from "./review-preflight.ts";
 import {
   organizerApprovalAction,
@@ -28,41 +28,20 @@ export function approveRecipeOrganizer(
         auditId,
         publicationId,
       });
-      const blocked = (
-        reason: "decisionConflict" | "unsupportedClaims" | "intentMismatch" | "invalidOrganizer",
-      ) => ({
-        status: "blocked" as const,
-        reason,
-      });
       if (previous.status !== "missing") {
         return previous.status === "approved" &&
           previous.actorId === actorId &&
           isDeepStrictEqual(previous.intent, intent)
           ? approved(previous.auditId, previous.publicationId)
-          : blocked("decisionConflict");
+          : { status: "blocked" as const, reason: "decisionConflict" as const };
       }
 
       const match = await lockCompletedRecipeCandidate(tx, { candidateId, actorId, ...intent });
       if (match.status !== "applicationMatch") return match;
       const { attempt, baseline, checkedAt, preview, festivalSlug, observationPreview } = match;
-      const { supported, review } = observationPreview;
-      const proof = preview.observations.organizerName;
-      const [claims] = supported;
-      // Do not terminally approve a candidate when doing so would discard unresolved claims.
-      if (
-        review.length ||
-        supported.length !== 1 ||
-        claims.length !== 1 ||
-        claims[0].kind !== "organizer" ||
-        !proof
-      ) {
-        return blocked("unsupportedClaims");
-      }
-      const [claim] = claims;
-      if (claim.value.name !== intent.name || proof.value !== intent.name)
-        return blocked("intentMismatch");
-
-      const organizer = organizerObservation.safeParse({
+      const plan = planOrganizerReview({
+        preview,
+        observationPreview,
         sourceId: attempt.sourceId,
         editionId: attempt.editionId,
         festivalSlug,
@@ -70,13 +49,9 @@ export function approveRecipeOrganizer(
         startDate: baseline.startDate,
         endDate: baseline.endDate,
         name: intent.name,
-        observedAt: proof.evidence.observedAt,
-        sourceUrl: proof.evidence.url,
-        contentHash: proof.evidence.documentSha256,
-        excerpt: intent.name,
       });
-      if (!organizer.success || organizer.data.name !== intent.name)
-        return blocked("invalidOrganizer");
+      if (plan.status === "blocked") return plan;
+      const { organizer, location } = plan;
 
       const evidence = {
         candidateId,
@@ -84,15 +59,15 @@ export function approveRecipeOrganizer(
         generation: attempt.generation,
         ...observationPreview.batch.context,
         organizer: {
-          sourceUrl: organizer.data.sourceUrl,
-          observedAt: organizer.data.observedAt,
-          documentSha256: organizer.data.contentHash,
-          location: claim.evidence,
+          sourceUrl: organizer.sourceUrl,
+          observedAt: organizer.observedAt,
+          documentSha256: organizer.contentHash,
+          location,
         },
       };
       const publication = await publishReviewedEditionOrganizer(tx, {
         sourceId: recipeReviewPublicationKey(candidateId),
-        organizer: organizer.data,
+        organizer,
         actorLabel: "administrator",
         evidence,
       });

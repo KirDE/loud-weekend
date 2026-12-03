@@ -444,6 +444,15 @@ test("recipe activation and rollback are audited without catalogue writes", asyn
     /immutable/,
   );
 
+  const schedule = {
+    cadenceSeconds: 86400,
+    nextRunAt: new Date("2027-01-03T00:00:00.000Z"),
+    lastSuccessAt: new Date("2026-12-01T10:00:00.000Z"),
+    consecutiveFailures: 3,
+    lastError: "fetch_error",
+    failureStartedAt: new Date("2026-12-02T10:00:00.000Z"),
+  };
+  await db.festivalSource.update({ where: { id: source.id }, data: schedule });
   const state = async () => ({
     source: await db.festivalSource.findUnique({ where: { id: source.id } }),
     audit: await db.adminAuditEntry.findMany({
@@ -579,6 +588,22 @@ test("recipe activation and rollback are audited without catalogue writes", asyn
   await changeRecipeActivation(db, { ...change(3, 1), target: null });
   assert.equal(await pinActiveRecipe(db, source.id), null);
   await assert.rejects(changeRecipeActivation(db, change(0, 2)), /activation has changed/);
+
+  assert.deepEqual(
+    await db.festivalSource.findUniqueOrThrow({
+      where: { id: source.id },
+      select: {
+        cadenceSeconds: true,
+        nextRunAt: true,
+        lastSuccessAt: true,
+        consecutiveFailures: true,
+        lastError: true,
+        failureStartedAt: true,
+      },
+    }),
+    schedule,
+    "activation and both rollback targets must not reset scheduling or failure history",
+  );
 
   const beforeLookup = await state();
   const reversed = { ...original, target: { revision: 1, captures: captures.toReversed() } };

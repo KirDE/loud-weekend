@@ -101,3 +101,29 @@ test("lack of recipe discovery evidence does not erase the legacy terms observat
     /pinned edition/,
   );
 });
+
+test("the sealed organizer decision requires exact intent and a valid pinned interval", () => {
+  const reviewed = { ...input, reviewedName: organizer };
+  const report = reportOrganizerMigrationCase(reviewed, revisions);
+  assert.equal(report.recipeOrganizerDecision, "planned");
+  assert.equal(report.migrationStatus, "blocked");
+  assert.ok(report.evidenceGaps.includes("protectedApplicationNotEvaluated"));
+  const wrongName = reportOrganizerMigrationCase({ ...reviewed, reviewedName: "Wrong" }, revisions);
+  assert.equal(wrongName.recipeOrganizerBlocker, "intentMismatch");
+  const missingDates = reportOrganizerMigrationCase(
+    {
+      ...reviewed,
+      baseline: { ...baseline, startDate: null },
+    },
+    revisions,
+  );
+  assert.equal(missingDates.recipeOrganizerBlocker, "invalidOrganizer");
+  const missingDiscovery = reportOrganizerMigrationCase(
+    {
+      ...reviewed,
+      captures: [input.captures[1]],
+    },
+    revisions,
+  );
+  assert.equal(missingDiscovery.recipeOrganizerBlocker, "unsupportedClaims");
+});
