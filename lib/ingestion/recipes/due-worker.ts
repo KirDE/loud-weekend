@@ -28,23 +28,20 @@ export async function executeDueRecipe(
     }
 
     const now = new Date();
-    const [failure] = result.failures;
-    if (
-      result.status === "noCapture" &&
-      (failure?.reason === "originBusy" || failure?.reason === "originPaused")
-    ) {
-      // No request ran. Preserve the existing failure episode and honor the shared
-      // pause. Long pauses are checked at most weekly without bypassing the budget.
+    if (result.status === "deferred") {
+      const { denial } = result;
+      // Local contention isn't a source failure, even after a document was collected.
+      // Long shared pauses are checked at most weekly without bypassing the budget.
       const retryAt = new Date(
-        failure.reason === "originPaused"
-          ? Math.min(now.getTime() + 7 * 86400_000, Math.max(now.getTime() + 1000, failure.retryAt))
+        denial.reason === "originPaused"
+          ? Math.min(now.getTime() + 7 * 86400_000, Math.max(now.getTime() + 1000, denial.retryAt))
           : now.getTime() + 30_000,
       );
       if (
         !(await completeRecipeSourceLease(db, { ...lease, now, outcome: "deferred", retryAt }, pin))
       )
         throw new Error("Recipe deferral lost its lease");
-      return { status: "deferred" as const, reason: failure.reason };
+      return { status: "deferred" as const, reason: denial.reason };
     }
 
     const outcome =

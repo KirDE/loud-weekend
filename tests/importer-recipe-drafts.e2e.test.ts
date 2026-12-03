@@ -2175,7 +2175,8 @@ test("claimed recipe worker retains evidence and stages only for its own live cl
   assert("finish" in budget);
   try {
     assert.deepEqual(await runClaimedRecipe(db, claim, options, request), {
-      status: "noCapture",
+      status: "deferred",
+      denial: { reason: "originBusy", stepId: "page" },
       failures: [{ reason: "originBusy", stepId: "page" }],
     });
     assert.deepEqual(requests, []);
@@ -3361,3 +3362,108 @@ test("an idle due invocation prunes only expired bodies in a bounded batch", asy
   assert.equal(await db.adminAuditEntry.count(), audit);
   assert.equal(await db.importerRecipeCaptureBody.count({ where: { runId: retained.id } }), 2);
 });
+
+for (const required of [true, false]) {
+  const name = required ? "required" : "optional";
+  test(`native dispatch defers a shared origin pause after capturing before the ${name} step`, async (t) => {
+    const { origin, source, scope, makeBinding, makeRecipe } = await createFixture(`pause-${name}`);
+    const recipe = makeRecipe(1, ".old");
+    const [entry, linked] = recipe.steps;
+    const docs = lineupCaptures(origin, source.url);
+    docs[0].body += '<p class="old">First Artist</p>';
+    await registerRecipeDraft(db, scope, makeBinding(1), {
+      ...recipe,
+      steps: [
+        { ...entry, fields: { lineup: { kind: "html", selector: ".old" } } },
+        { ...linked, fields: {}, required },
+      ],
+    });
+    await changeRecipeActivation(db, {
+      ...scope,
+      expectedGeneration: 0,
+      reason: "Exercise a shared pause between documents",
+      target: { revision: 1, captures: docs },
+    });
+    const where = { id: source.id };
+    const readSource = () => db.festivalSource.findUniqueOrThrow({ where });
+    await db.festivalSource.update({
+      where,
+      data: {
+        enabled: true,
+        parserKey: "manual_review",
+        cadenceSeconds: 86400,
+        configurationBackfilledAt: new Date(),
+        nextRunAt: new Date(Date.now() - 10_000),
+        lastSuccessAt: new Date("2026-01-01"),
+        lastAttemptAt: new Date("2026-01-02"),
+        failureStartedAt: new Date("2026-01-02"),
+        consecutiveFailures: 2,
+        lastError: "fetch_error",
+      },
+    });
+    t.after(async () => {
+      await db.festivalSource.update({ where, data: { enabled: false } });
+      await db.importerRecipeOriginBudget.deleteMany({ where: { origin } });
+    });
+    const before = await readSource();
+    const claim = await claimRecipeSourceLease(db, {
+      ...scope,
+      owner: randomUUID(),
+      ttlMs: 120_000,
+    });
+    assert(claim);
+    const input = { trigger: "SCHEDULE" as const, sourceCommit: "a".repeat(40) };
+    const retryAt = Date.now() + 120_000;
+    const requests: string[] = [];
+    const transport = () => async (url: string) => {
+      requests.push(url);
+      assert.equal(url, docs[0].url);
+      // Make the pause visible to the next claim without invalidating the current request's fence.
+      await db.importerRecipeOriginBudget.update({
+        where: { origin },
+        data: { retryAtMs: BigInt(retryAt) },
+      });
+      return new Response(docs[0].body);
+    };
+    if (!required) {
+      // The capture transaction committed before the due worker acknowledged the lease.
+      const first = await runClaimedRecipe(db, claim, input, transport);
+      assert("captureId" in first);
+    }
+    const result = await executeDueRecipe(
+      db,
+      claim,
+      input,
+      required ? transport : () => assert.fail("sealed evidence must not reacquire"),
+    );
+    assert.deepEqual(result, { status: "deferred", reason: "originPaused" });
+    assert.deepEqual(requests, [docs[0].url]);
+
+    const capture = await db.importerRecipeCaptureRun.findUniqueOrThrow({
+      where: { pinId: claim.pin.attemptId },
+    });
+    const manifest = readSealedRecipeManifest(capture.manifest, capture.manifestSha256);
+    assert.equal(manifest?.version, 2);
+    assert.deepEqual(
+      manifest.documents.map(({ url }) => url),
+      [docs[0].url],
+    );
+    assert.deepEqual(manifest.acquisitionFailures, [
+      { reason: "originPaused", stepId: "lineup", retryAt },
+    ]);
+    assert.equal(await db.ingestionAttempt.count({ where: { recipeCaptureId: capture.id } }), 0);
+    const after = await readSource();
+    for (const key of [
+      "lastAttemptAt",
+      "lastSuccessAt",
+      "failureStartedAt",
+      "consecutiveFailures",
+      "lastError",
+      "reviewPinId",
+    ] as const) {
+      assert.deepEqual(after[key], before[key], key);
+    }
+    assert.equal(after.nextRunAt?.getTime(), retryAt);
+    assert.equal(after.leaseOwner, null);
+  });
+}

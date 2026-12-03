@@ -279,10 +279,12 @@ does not snapshot credentials, source bodies or private user data. The exact cla
 2,048 roster entries or 256 KiB of serialized JSON. The ordered due worker
 records an inapplicable selection or unusable baseline as a pre-attempt
 error and applies native backoff in the same transaction, so later due
-sources can proceed without a legacy fallback. When a busy or paused
-shared origin prevents all acquisition, the worker defers its next run
-without touching the previous success, last attempt or failure counters. Version 1 remains readable without names
-or aliases, and older pins may have no baseline at all. Never fill these
+sources can proceed without a legacy fallback. When a busy or paused shared
+origin denies acquisition, the worker defers its next run without touching the
+previous success, last attempt or failure counters, even if it already captured
+a document. Any sealed inputs and diagnostics are retained for offline replay,
+but the deferred collection does not enter review. Version 1 remains readable
+without names or aliases, and older pins may have no baseline at all. Never fill these
 gaps from the current catalogue. Check current catalogue preconditions
 separately at apply time.
 
