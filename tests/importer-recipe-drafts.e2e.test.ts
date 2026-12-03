@@ -640,7 +640,8 @@ test("recipe activation and rollback are audited without catalogue writes", asyn
     findRecipeActivationReceipt(db, { ...original, actorId: user.id }),
     /requires an administrator/,
   );
-  const inactive = await findRecipeActivationReceipt(db, { ...change(3, 1), target: null });
+  const rollback = { ...change(3, 1), target: null };
+  const inactive = await findRecipeActivationReceipt(db, rollback);
   assert.equal(inactive?.generation, 4);
   assert.equal(inactive?.revision, null);
 
@@ -672,6 +673,19 @@ test("recipe activation and rollback are audited without catalogue writes", asyn
     { ...after, audit: before.audit, source: { ...after.source, legacyReviewAfter: null } },
     before,
   );
+
+  // Reconcile a lost rollback response after a newer operator selection.
+  await changeRecipeActivation(db, change(4, 2));
+  const later = await state();
+  assert.deepEqual(await findRecipeActivationReceipt(db, rollback), inactive);
+  await assert.rejects(changeRecipeActivation(db, rollback), /activation has changed/);
+  const active = await pinActiveRecipe(db, source.id);
+  assert.equal(active?.generation, 5);
+  assert.equal(active?.recipe.revision, 2);
+  assert.deepEqual(await state(), later);
+  assert.equal(later.audit.length, after.audit.length + 1);
+  assert.deepEqual(later.source?.nextRunAt, schedule.nextRunAt);
+  assert.equal(later.source?.consecutiveFailures, schedule.consecutiveFailures);
 });
 
 test("draft registration keeps one submitted source, edition and administrator", async () => {

@@ -70,6 +70,18 @@ const htmlReader = z.strictObject({
   kind: z.literal("html"),
   selector,
   attribute: z.literal("title").optional(),
+  assetPins: z
+    .array(z.strictObject({ caption: z.string().min(1).max(200), hrefPath: path, imagePath: path }))
+    .min(1)
+    .max(MAX_FIELD_VALUES)
+    .refine((pins) => {
+      const paths = pins.flatMap(({ hrefPath, imagePath }) => [hrefPath, imagePath]);
+      return (
+        new Set(pins.map(({ caption }) => caption)).size === pins.length &&
+        new Set(paths).size === paths.length
+      );
+    })
+    .optional(),
   // Match a whole, normalized heading using literal affixes, never arbitrary regex.
   yearAffixes: z
     .strictObject({ before: yearAffix, after: yearAffix })
@@ -128,6 +140,15 @@ export const importerRecipe = z
         reader?.kind === "html" && reader.attribute === "title";
       const headingReader = (reader: z.infer<typeof valueReader> | undefined) =>
         reader?.kind === "html" && Boolean(reader.yearAffixes);
+      if (
+        readers.some((reader) => reader?.kind === "html" && reader.assetPins && !reader.attribute)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["steps", index],
+          message: "Asset pins require a scoped lineup title reader",
+        });
+      }
       if (
         titleReader(item.edition) ||
         titleReader(item.fields.organizerName) ||

@@ -77,6 +77,47 @@ test("offline replay reads a literal edition heading and scoped lineup titles, b
   assert.throws(() => diagnoseRecipeReplay(binding, scoped, [input]), /HTML section scope/);
 });
 
+test("offline title replay requires every pinned caption to match both captured asset paths", () => {
+  const scoped = structuredClone(lineupRecipe);
+  const step = scoped.steps[0];
+  step.section = "#current";
+  step.fields.lineup = {
+    ...reader(".grid > a"),
+    attribute: "title",
+    assetPins: [{ caption: "A & B", hrefPath: "/assets/full.jpg", imagePath: "/assets/thumb.jpg" }],
+  };
+  const tile = '<a title="A &amp; B" href="/assets/full.jpg"><img src="/assets/thumb.jpg"></a>';
+  const grid = (cards) =>
+    `<section id="current"><h1 id="year">2027</h1><div class="grid">${cards}</div></section>`;
+  const run = (body) => diagnoseRecipeReplay(binding, scoped, [html("/edition", body)]);
+  const body = grid(tile + '<a title="Unpinned Artist"></a>');
+  const preview = run(body);
+  assert.deepEqual(preview.observations.lineup.value, ["A & B", "Unpinned Artist"]);
+  assert.deepEqual(preview.observations.lineup.editionProof.valueReader, step.fields.lineup);
+  assert.throws(() => validateRecipeDraft(binding, scoped), /offline parity only/);
+
+  for (const bad of [
+    body.replace("full.jpg", "changed-full.jpg").replace("thumb.jpg", "changed-thumb.jpg"),
+    body.replace("/assets/thumb.jpg", "https://other.example/assets/thumb.jpg"),
+    body.replace("full.jpg", "full.jpg?changed=1"),
+    body.replace("<img", "<img hidden"),
+    '<base href="https://other.example">' + body,
+    grid(tile + tile),
+    grid('<a title="Unpinned Artist"></a>') + tile,
+    grid(tile.replace("A &amp; B", "A  &amp; B")),
+  ]) {
+    const failed = run(bad);
+    assert.equal(failed.steps[0].reason, "fieldEvidence", bad);
+    assert.equal(failed.observations.lineup, undefined);
+  }
+  assert.deepEqual(
+    run(body.replaceAll('"/assets/', `"${origin}/assets/`)).observations.lineup.value,
+    ["A & B", "Unpinned Artist"],
+  );
+  delete step.fields.lineup.attribute;
+  assert.throws(() => run(body), /Asset pins require a scoped lineup title reader/);
+});
+
 const linkedRecipe = structuredClone(recipe);
 linkedRecipe.steps.push({
   id: "about",

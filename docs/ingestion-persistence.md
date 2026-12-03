@@ -198,9 +198,15 @@ Offline migration diagnostics may read a section-scoped HTML heading using
 literal `yearAffixes` around one four-digit year, and read lineup labels from
 the selected elements' `title` attributes. Missing or ambiguous edition
 evidence, missing titles, and explicitly hidden matches fail closed. These
-readers do not establish canonical artist identity or reproduce the legacy
-adapter's markup, asset, or publication guards. Stored operational drafts
-reject both extensions; existing recipes and retained manifests are unchanged.
+readers do not establish canonical artist identity or reproduce legacy
+markup and publication guards. For selected titles, optional `assetPins`
+require one exact caption, an anchor URL and exactly one direct visible
+image with the matching URL. Pins are literal same-origin paths; replay
+matches the captured attributes without fetching assets or reinterpreting
+the caption. Only explicitly pinned captions are checked. This is parsed
+HTML evidence, not proof of raw tag integrity, image content or alias
+approval. Stored operational drafts reject these extensions; existing
+recipes and retained manifests are unchanged.
 
 Offline diagnostics report a collected, failed or not-attempted outcome for
 each graph step. Linked steps are required unless the pinned recipe marks

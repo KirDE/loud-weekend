@@ -159,6 +159,48 @@ function readPath(root: unknown, path: (string | number)[]): unknown {
   return root;
 }
 
+const hidden = (attrs: Record<string, string>) =>
+  Object.hasOwn(attrs, "hidden") ||
+  Object.hasOwn(attrs, "inert") ||
+  attrs["aria-hidden"]?.trim().toLowerCase() === "true" ||
+  /(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:[;\s!]|$))/i.test(
+    attrs.style ?? "",
+  );
+
+function verifyAssetPins(
+  html: ReturnType<typeof load>,
+  origin: string,
+  matches: ReturnType<ReturnType<typeof load>>,
+  pins: NonNullable<HtmlReader["assetPins"]>,
+) {
+  const allowRelative = !html("base[href]").length;
+  const matchesPath = (value: string | undefined, path: string) =>
+    value === origin + path || (allowRelative && value === path);
+  const expected = new Map(pins.map((pin) => [pin.caption, pin]));
+  const seen = new Set<string>();
+  for (const node of matches.toArray()) {
+    const element = html(node);
+    const caption = element.attr("title");
+    if (caption === undefined) continue;
+    const pin = expected.get(normalizeRecipeText(caption));
+    if (!pin) continue;
+    const image = element.children("img");
+    if (
+      seen.has(pin.caption) ||
+      caption !== pin.caption ||
+      !element.is("a") ||
+      image.length !== 1 ||
+      hidden(image.attr() ?? {}) ||
+      !matchesPath(element.attr("href"), pin.hrefPath) ||
+      !matchesPath(image.attr("src"), pin.imagePath)
+    ) {
+      throw new EvidenceError("Mismatched or ambiguous lineup asset evidence");
+    }
+    seen.add(pin.caption);
+  }
+  if (seen.size !== pins.length) throw new EvidenceError("Missing lineup asset evidence");
+}
+
 function readValues(doc: Document, reader: Reader, section?: string): unknown[] {
   if (reader.kind === "html") {
     const html = doc.html;
@@ -172,16 +214,11 @@ function readValues(doc: Document, reader: Reader, section?: string): unknown[] 
       matches = html(reader.selector);
     }
     if (matches.length > MAX_FIELD_VALUES) throw new EvidenceError("Too many field matches");
+    if (reader.assetPins)
+      verifyAssetPins(html, new URL(doc.capture.url).origin, matches, reader.assetPins);
     return matches.toArray().map((node) => {
       const element = html(node);
       if (reader.attribute || reader.yearAffixes) {
-        const hidden = (attrs: Record<string, string>) =>
-          Object.hasOwn(attrs, "hidden") ||
-          Object.hasOwn(attrs, "inert") ||
-          attrs["aria-hidden"]?.trim().toLowerCase() === "true" ||
-          /(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:[;\s!]|$))/i.test(
-            attrs.style ?? "",
-          );
         if (
           hidden(element.attr() ?? {}) ||
           element
