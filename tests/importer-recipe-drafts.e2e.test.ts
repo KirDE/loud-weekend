@@ -27,6 +27,7 @@ import {
   purgeExpiredRecipeCaptureBatch,
   purgeExpiredRecipeCaptureBodies,
   replayStoredRecipeCaptures,
+  readStoredNovarockTicketEvidence,
   storeRecipeCaptures,
   storeWorkerRecipeCaptures,
 } from "../lib/ingestion/recipes/capture-store.ts";
@@ -62,9 +63,9 @@ import { readReviewQueue } from "../lib/ingestion/review-queue.mjs";
 import { ingestionQueries } from "../lib/ingestion/repository.ts";
 import { claimAgentIssue, inspectSource, listAgentIssues } from "../lib/ingestion/agent-issues.ts";
 import {
-  observeNovarockCollectedStock,
-  proveNovarockCollectedEdition,
-} from "../lib/ingestion/adapters/novarock-recipe-evidence.ts";
+  lockNovarockTicketPlan,
+  planNovarockTicketDecision,
+} from "../lib/ingestion/recipes/review-novarock-tickets.ts";
 import { publishIngestionResult } from "../lib/catalog/publication.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import {
@@ -4080,51 +4081,10 @@ test("completed Nova Rock candidate pins both saved official documents without e
     actorId: scope.actorId,
     manifestSha256: publicPreview.manifestSha256,
   };
-  const check = (overrides: Partial<typeof input> = {}) =>
-    db.$transaction(
-      async (tx) => {
-        const preflight = await lockCompletedRecipeCandidate(tx, { ...input, ...overrides });
-        if (preflight.status !== "applicationMatch") return preflight;
-        const run = await tx.importerRecipeCaptureRun.findUniqueOrThrow({
-          where: { id: captureId },
-        });
-        const manifest = readSealedRecipeManifest(run.manifest, input.manifestSha256);
-        assert(manifest);
-        const stored = await Promise.all(
-          manifest.documents.map(async (document, position) => {
-            const { body } = await tx.importerRecipeCaptureBody.findUniqueOrThrow({
-              where: { runId_position: { runId: captureId, position } },
-            });
-            return { ...document, body: Buffer.from(body).toString("utf8") };
-          }),
-        );
-        const readSource = {
-          festivalSlug: "nova-rock",
-          editionYear: edition.year,
-          url: entryUrl,
-          enabled: true,
-          strategies: ["official_markup" as const],
-          refreshPolicy: "weekly" as const,
-        };
-        const result = observeNovarockCollectedStock(readSource, preflight.preview, stored);
-        const proof = proveNovarockCollectedEdition(readSource, preflight.preview, stored);
-        assert.equal(
-          proveNovarockCollectedEdition(
-            readSource,
-            preflight.preview,
-            stored.filter(({ url }) => url !== entryUrl),
-          ),
-          null,
-        );
-        return {
-          status: preflight.status,
-          claim: result?.claim,
-          proof,
-          digest: result?.stock.evidence.documentSha256,
-        };
-      },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
-    );
+  const check = (overrides: Partial<typeof input> = {}, intent?: unknown) =>
+    db.$transaction((tx) => lockNovarockTicketPlan(tx, { ...input, ...overrides }, intent), {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+    });
   assert.deepEqual(await check({ manifestSha256: "f".repeat(64) }), {
     status: "blocked",
     reason: "captureMismatch",
@@ -4183,17 +4143,84 @@ test("completed Nova Rock candidate pins both saved official documents without e
     { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
   );
   const matched = await check();
-  assert(matched.status === "applicationMatch");
-  assert.equal(matched.claim?.value.stock, "available");
-  assert.equal(matched.digest, createHash("sha256").update(pages.get(ticketUrl)!).digest("hex"));
-  assert(matched.proof);
-  assert.equal(matched.proof.entry.contract, "novarock-edition-v1");
+  assert(matched.status === "planned");
+  assert.deepEqual(matched.after, { ticketStatus: "AVAILABLE", ticketsUrl: ticketUrl });
+  assert.deepEqual(matched.changedFields, ["ticketStatus", "ticketsUrl"]);
   assert.equal(
-    matched.proof.entry.documentSha256,
+    matched.document.documentSha256,
+    createHash("sha256").update(pages.get(ticketUrl)!).digest("hex"),
+  );
+  assert.equal(matched.editionProof.entry.contract, "novarock-edition-v1");
+  assert.equal(
+    matched.editionProof.entry.documentSha256,
     createHash("sha256").update(pages.get(entryUrl)!).digest("hex"),
   );
-  assert.equal(matched.proof.ticket.documentSha256, matched.digest);
-  assert.equal(matched.proof.discovery.parentDocumentSha256, matched.proof.entry.documentSha256);
+  assert.equal(matched.editionProof.ticket.documentSha256, matched.document.documentSha256);
+  assert.equal(
+    matched.editionProof.discovery.parentDocumentSha256,
+    matched.editionProof.entry.documentSha256,
+  );
+  assert.deepEqual(await check({}, JSON.parse(JSON.stringify(matched.intent))), matched);
+  for (const field of [
+    "candidateId",
+    "captureId",
+    "pinId",
+    "baselineSha256",
+    "editionProofSha256",
+    "decisionSha256",
+  ] as const) {
+    assert.deepEqual(await check({}, { ...matched.intent, [field]: "e".repeat(64) }), {
+      status: "blocked",
+      reason: "intentMismatch",
+    });
+  }
+  await db.$transaction(
+    async (tx) => {
+      const preflight = await lockCompletedRecipeCandidate(tx, input);
+      assert(preflight.status === "applicationMatch" && preflight.baseline.version === 4);
+      const planKey = {
+        candidateId,
+        captureId,
+        manifestSha256: input.manifestSha256,
+        pinId: preflight.attempt.id,
+        sourceId: source.id,
+      };
+      const evidence = await readStoredNovarockTicketEvidence(
+        tx,
+        { id: captureId, pinId: planKey.pinId, manifestSha256: input.manifestSha256 },
+        preflight.checkedAt,
+        {
+          festivalSlug: "nova-rock",
+          url: entryUrl,
+          editionYear: edition.year,
+          enabled: true,
+          strategies: ["official_markup"],
+        },
+      );
+      assert(evidence);
+      // Reuse the server proof with a hypothetical already-current baseline for the pure planner.
+      const current = {
+        ...preflight.baseline,
+        tickets: { ...preflight.baseline.tickets, ...matched.after },
+      };
+      const noop = planNovarockTicketDecision(planKey, current, evidence);
+      assert(noop.status === "planned");
+      assert.deepEqual(noop.changedFields, []);
+      assert.deepEqual(planNovarockTicketDecision(planKey, current, evidence, noop.intent), noop);
+      assert.deepEqual(planNovarockTicketDecision(planKey, current, evidence, matched.intent), {
+        status: "blocked",
+        reason: "intentMismatch",
+      });
+      assert.deepEqual(
+        planNovarockTicketDecision(planKey, current, { ...evidence, observation: null }),
+        {
+          status: "blocked",
+          reason: "ticketEvidenceUnproven",
+        },
+      );
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+  );
   const { expiresAt } = await db.importerRecipeCaptureRun.findUniqueOrThrow({
     where: { id: captureId },
   });

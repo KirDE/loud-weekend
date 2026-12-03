@@ -363,7 +363,12 @@ from the current edition. This detects a provenance-only change before apply.
 Version 4 is used for claims running the fixed Nova Rock edition reader.
 It also pins the ticket status, URL and hash of the current ticket provenance
 rows. The hash detects provenance-only changes without including provenance
-notes in the retained baseline. Review compares the same version; older pins
+notes in the retained baseline. The internal ticket decision plan then
+replays the exact completed candidate, checks both official edition proofs
+and the required ticket link, and binds the proposed changes to the pinned
+baseline and documents. It distinguishes an exact no-op from unproven stock.
+This plan does not approve the candidate or write ticket fields. Review
+compares the same version; older pins
 are not upgraded with live ticket data. Ticket provenance is bounded to 2,048
 rows and 256 KiB of serialized input. The artist evidence is roster-scoped:
 it cannot establish global alias

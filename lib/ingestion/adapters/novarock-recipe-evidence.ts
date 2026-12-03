@@ -7,6 +7,9 @@ import type { FestivalSource } from "../types.ts";
 import { MAX_DOCUMENT_BYTES, MAX_FIELD_VALUES } from "../recipes/schema.ts";
 import { novarockLineupUrl, novarockTicketsUrl, usesNovarockDocuments } from "./novarock.ts";
 
+export type NovarockEvidenceSource = Pick<FestivalSource, "editionYear" | "enabled" | "headers"> &
+  Parameters<typeof usesNovarockDocuments>[0];
+
 type Selection = ReturnType<CheerioAPI>;
 const text = (element: Selection) => normalizeRecipeText(element.text());
 
@@ -71,7 +74,7 @@ function ordinaryPassHeading($: CheerioAPI, year: number) {
   return { title, content, card, section };
 }
 
-export function readNovarockEditionProof(source: FestivalSource, capture: Capture) {
+export function readNovarockEditionProof(source: NovarockEvidenceSource, capture: Capture) {
   return usesNovarockDocuments(source)
     ? readNovarockDocumentEdition(source.editionYear, capture)
     : null;
@@ -109,7 +112,7 @@ export function readNovarockDocumentEdition(year: number, capture: Capture) {
   };
 }
 
-/** Offline observer independent of the legacy tokenizer. Never emits operational recipe claims. */
+/** Stock reader independent of the legacy tokenizer. Never writes catalogue data. */
 function readNovarockRecipeStock(body: string, year: number): TicketEvidence {
   const $ = openSavedHtml(body);
   const heading = ordinaryPassHeading($, year);
@@ -167,11 +170,11 @@ function readNovarockRecipeStock(body: string, year: number): TicketEvidence {
 }
 
 /**
- * Offline evidence contract: use only the collected official ticket response for this
+ * Sealed evidence contract: use only the collected official ticket response for this
  * source and edition. The receipt must come from verified replay, not reviewer input.
  */
 export function observeNovarockSealedStock(
-  source: FestivalSource,
+  source: NovarockEvidenceSource,
   editionYear: number,
   capture: Capture,
   receipt: { url: string; observedAt: string; documentSha256: string; stepId: string },
@@ -214,7 +217,7 @@ export function observeNovarockSealedStock(
 
 /** Require the exact required companion from the sealed discovery graph. */
 function requiredCompanion(
-  source: FestivalSource,
+  source: NovarockEvidenceSource,
   preview: ReturnType<typeof diagnoseRecipeReplay>,
 ) {
   if (!preview.requiredCollectionComplete || preview.documents[0]?.url !== source.url) return null;
@@ -237,7 +240,7 @@ function requiredCompanion(
 }
 
 export function observeNovarockCollectedStock(
-  source: FestivalSource,
+  source: NovarockEvidenceSource,
   preview: ReturnType<typeof diagnoseRecipeReplay>,
   captures: readonly Capture[],
 ) {
@@ -249,9 +252,9 @@ export function observeNovarockCollectedStock(
     : null;
 }
 
-/** Recompute fixed offline proof only from the two exact collected documents. */
+/** Recompute fixed proof only from the two exact collected documents. */
 export function proveNovarockCollectedEdition(
-  source: FestivalSource,
+  source: NovarockEvidenceSource,
   preview: ReturnType<typeof diagnoseRecipeReplay>,
   captures: readonly Capture[],
 ) {
