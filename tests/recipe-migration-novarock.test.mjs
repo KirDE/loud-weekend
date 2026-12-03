@@ -116,6 +116,56 @@ test("ticket proof cannot substitute issuer, edition, replay receipt or document
   assert.equal(read({ doc: { ...capture, format: "json" } }), null);
 });
 
+test("unmodified Nova Rock responses do not prove the edition with ordinary readers", () => {
+  // Isolate each saved document so a lineup failure cannot hide the ticket result.
+  for (const [response, selectors] of [
+    [responses[0], ["h1"]],
+    [responses[1], ["h1", ".ticketCard__title"]],
+  ]) {
+    assert.equal(sha256Text(response.body), response.expectedSha256);
+    const entryPath = new URL(response.url).pathname;
+    const binding = { ...input.binding, entryPath, documentPaths: [entryPath] };
+    const captures = [
+      {
+        url: response.url,
+        format: "html",
+        body: response.body,
+        observedAt: input.observedAt,
+      },
+    ];
+    for (const edition of [
+      ...selectors.map((selector) => ({ kind: "html", selector })),
+      { kind: "jsonLd", path: ["startDate"] },
+    ]) {
+      const recipe = {
+        ...input.recipe,
+        steps: [
+          {
+            id: "page",
+            access: { kind: "entry" },
+            format: "html",
+            edition,
+            fields: { lineup: { kind: "html", selector: "h1" } },
+          },
+        ],
+      };
+      validateRecipeDraft(binding, recipe);
+      const sealed = prepareRecipeCaptureSet(binding, recipe, captures, input.expiresAt);
+      const replay = replaySealedRecipe(
+        binding,
+        recipe,
+        sealed.sha256,
+        sealed.manifest,
+        captures,
+        input.replayAt,
+      );
+      assert.equal(replay.status, "replayed");
+      assert.equal(replay.preview.requiredCollectionComplete, false);
+      assert.equal(replay.preview.steps[0].reason, "editionEvidence");
+    }
+  }
+});
+
 test("ordinary recipe readers can seal a fixture ticket companion without enabling extended readers", () => {
   const marker = '<span id="fixture-edition">2027</span>';
   const recipe = structuredClone(input.recipe);

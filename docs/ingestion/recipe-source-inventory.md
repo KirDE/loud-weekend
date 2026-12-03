@@ -221,7 +221,16 @@ stock in the exact product card on the sealed ticket page. It compares only
 ticket URL/status deltas against the same catalogue baseline, distinguishes
 matched HTTP failures from missing evidence, and reports stricter recipe
 rejections as differences. Fixture edits (including HTTP failure) are not
-approved retained incidents. Billing comes from explicit card roles tied to
+approved retained incidents.
+On the unchanged saved HTML, the lineup heading is `Line-Up 2027`;
+the tickets heading is `Tickets`, and `Festivalpass 2027` appears among
+multiple product headings. Neither page has a JSON-LD script. The direct
+ordinary reader attempts fail at edition evidence on each page independently.
+The successful PostgreSQL fixture uses synthetic bare-year markers and does
+not close this gap. Do not copy fixture markers into an operational recipe
+or use a purchase target in place of product-scoped edition proof.
+
+Billing comes from explicit card roles tied to
 the replayed lineup labels; both paths use the same supplied identity index.
 A label without a unique owner blocks the optional offline review plan.
 That plan uses the existing protected support-only planner with a frozen
