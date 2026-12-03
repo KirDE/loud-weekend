@@ -1,0 +1,142 @@
+import { lookup } from "node:dns/promises";
+import type { LookupAddress } from "node:dns";
+import { addAbortListener } from "node:events";
+import { get, type RequestOptions } from "node:https";
+import type { ClientRequest, IncomingMessage } from "node:http";
+import { BlockList, isIP } from "node:net";
+import { Readable } from "node:stream";
+import { SOURCE_HTTP_HEADERS } from "../source-http-headers.ts";
+import { recipeBinding } from "./schema.ts";
+
+const special = new BlockList();
+for (const [prefix, bits] of [
+  ["0.0.0.0", 8],
+  ["10.0.0.0", 8],
+  ["100.64.0.0", 10],
+  ["127.0.0.0", 8],
+  ["169.254.0.0", 16],
+  ["172.16.0.0", 12],
+  ["192.0.0.0", 24],
+  ["192.0.2.0", 24],
+  ["192.88.99.0", 24],
+  ["192.168.0.0", 16],
+  ["198.18.0.0", 15],
+  ["198.51.100.0", 24],
+  ["203.0.113.0", 24],
+  ["224.0.0.0", 3],
+] as const) {
+  special.addSubnet(prefix, bits, "ipv4");
+}
+for (const [prefix, bits] of [
+  ["2001::", 23], // IETF protocol assignments, including Teredo.
+  ["2001:db8::", 32],
+  ["2002::", 16], // 6to4.
+  ["3fff::", 20],
+] as const) {
+  special.addSubnet(prefix, bits, "ipv6");
+}
+const globalV6 = new BlockList();
+globalV6.addSubnet("2000::", 3, "ipv6");
+
+function publicAddress({ address, family }: LookupAddress): boolean {
+  if (address.includes("%") || isIP(address) !== family) return false;
+  if (family === 4) return !special.check(address, "ipv4");
+  return family === 6 && globalV6.check(address, "ipv6") && !special.check(address, "ipv6");
+}
+
+type Resolve = (hostname: string) => Promise<LookupAddress[]>;
+type Get = (options: RequestOptions, receive: (message: IncomingMessage) => void) => ClientRequest;
+
+async function resolveWithDeadline(resolve: Resolve, host: string, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const result = Promise.withResolvers<LookupAddress[]>();
+  const onAbort = addAbortListener(signal, () => result.reject(signal.reason));
+  try {
+    return await Promise.race([resolve(host), result.promise]);
+  } finally {
+    onAbort[Symbol.dispose]();
+  }
+}
+
+function toRecipeResponse(message: IncomingMessage): Response {
+  const status = message.statusCode ?? 0;
+  const encoding = message.headers["content-encoding"]?.toLowerCase();
+  const mediaType = message.headers["content-type"]?.split(";", 1)[0].trim().toLowerCase();
+  // A range representation is not a complete document, even with a mislabeled 200.
+  const partial =
+    message.headers["content-range"] !== undefined || mediaType === "multipart/byteranges";
+  if (
+    status >= 200 &&
+    status < 300 &&
+    (status !== 200 || partial || (encoding && encoding !== "identity"))
+  ) {
+    throw new Error("Recipe document must be a complete, unencoded HTTP 200 response");
+  }
+  const headers = new Headers();
+  // Only metadata used by acquisition. In particular, never follow Location.
+  for (const name of ["content-type", "retry-after"]) {
+    const value = message.headers[name];
+    if (typeof value === "string") headers.set(name, value);
+  }
+  if (status === 304) {
+    message.destroy();
+    return new Response(null, { status, headers });
+  }
+  const body = Readable.toWeb(message, {
+    strategy: { highWaterMark: 16_384, size: (chunk: Uint8Array) => chunk.byteLength },
+  }) as ReadableStream<Uint8Array>;
+  return new Response(body, { status, headers });
+}
+
+/** Bind to the already-authorized revision; never accept source headers, redirects, proxy or retry. */
+export function createNativeRecipeRequest(
+  bindingInput: unknown,
+  resolve: Resolve = (hostname) => lookup(hostname, { all: true }),
+  getOnce: Get = get,
+) {
+  const binding = recipeBinding.parse(bindingInput);
+  const { hostname } = new URL(binding.origin);
+  const paths = new Map(binding.documentPaths.map((path) => [binding.origin + path, path]));
+
+  return async (url: string, { signal }: { redirect: "manual"; signal: AbortSignal }) => {
+    const path = paths.get(url);
+    if (!path) throw new Error("Recipe document is outside its registered binding");
+    const answers = await resolveWithDeadline(resolve, hostname, signal);
+    const address = answers[0];
+    if (!address || !answers.every(publicAddress)) {
+      throw new Error("Recipe origin did not resolve exclusively to public addresses");
+    }
+    signal.throwIfAborted();
+    return new Promise<Response>((resolveResponse, reject) => {
+      // Dial the checked literal (no second DNS answer), but authenticate the configured DNS name.
+      const request = getOnce(
+        {
+          hostname: address.address,
+          family: address.family,
+          port: 443,
+          servername: hostname,
+          rejectUnauthorized: true,
+          agent: false,
+          path,
+          signal,
+          headers: {
+            ...SOURCE_HTTP_HEADERS,
+            accept: "text/html,application/xhtml+xml,application/json,application/ld+json",
+            "accept-encoding": "identity",
+            host: hostname,
+          },
+        },
+        (message) => {
+          try {
+            resolveResponse(toRecipeResponse(message));
+          } catch (error) {
+            message.destroy();
+            reject(error);
+          }
+        },
+      );
+      request.once("error", reject);
+      request.once("close", () => reject(new Error("Recipe connection closed before a response")));
+    });
+  };
+}

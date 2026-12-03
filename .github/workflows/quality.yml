@@ -96,8 +96,18 @@ jobs:
           AUTH_SECRET: google-integration-test-only-not-for-runtime
       - run: npm run test:integration
       - run: npm run test:admin:integration
-      # Lifecycle audit actors are intentionally retained; run immediately before reset.
+      # Immutable recipe drafts and lifecycle audit actors survive ordinary cleanup.
+      # Run these fixtures immediately before resetting the disposable database.
       - run: node --import tsx --test tests/edition-lifecycle-proposal-store.e2e.test.ts
+      - run: >-
+          printf "ALTER DATABASE festival_integration SET TimeZone TO 'Europe/Berlin';" | npx prisma
+          db execute --stdin
+      - run: >-
+          node --import tsx --test --test-concurrency=1 tests/importer-recipe-drafts.e2e.test.ts
+          tests/importer-recipe-origin-budget.e2e.test.ts
+        env:
+          TEST_DB_TIMEZONE: Europe/Berlin
+      - run: printf "ALTER DATABASE festival_integration SET TimeZone TO 'UTC';" | npx prisma db execute --stdin
       - run: npx prisma migrate reset --force
       - run: npm run test:seed
       - run: npm run typecheck

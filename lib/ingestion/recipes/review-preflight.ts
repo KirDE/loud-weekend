@@ -1,0 +1,347 @@
+import { isDeepStrictEqual } from "node:util";
+import { Prisma, type PrismaClient } from "@prisma/client";
+import { catalogueContextMatches, readRecipeCatalogueContext } from "./catalogue-context.ts";
+import {
+  readWorkerRecipeCaptures,
+  replayStoredRecipeCaptures,
+  type CaptureAttempt,
+} from "./capture-store.ts";
+import { RecipeAdministratorRequiredError, requireRecipeAdministrator } from "./drafts.ts";
+import { recipeCollectionOutcome } from "./replay.ts";
+import { reconcileSealedRecipeReview } from "./review-observations.ts";
+import {
+  matchRecipeRejectionReceipt,
+  readRecipeApproval,
+  readRecipeRejectionReceipt,
+  readStagedRecipeDecisionCandidate,
+} from "./review-receipt.ts";
+
+type ReviewBlocker =
+  | "replayUnavailable"
+  | "missingBaseline"
+  | "incompleteCollection"
+  | "attemptNotCurrent"
+  | "catalogueChanged"
+  | "captureExpired";
+
+async function databaseTime(tx: Prisma.TransactionClient) {
+  // The pg adapter normalizes timestamp results to UTC; convert the DB clock first.
+  const [row] = await tx.$queryRaw<
+    [{ now: Date }]
+  >`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
+  return row.now;
+}
+
+type ReviewKey = { id: string; actorId: string };
+type WorkerReviewKey = { id: string; worker: CaptureAttempt };
+
+async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMatch">(
+  tx: Prisma.TransactionClient,
+  request: ReviewKey | WorkerReviewKey,
+  matched: Match,
+  scope: "staging" | "decision" | "application" = "staging",
+) {
+  const lock = matched === "stagingMatch";
+  const application = scope === "application";
+  const blocked = (reason: ReviewBlocker) => ({ status: "blocked" as const, reason });
+  const now = await databaseTime(tx);
+  const worker = "worker" in request ? request.worker : null;
+  const replay =
+    "worker" in request
+      ? await readWorkerRecipeCaptures(tx, request.id, request.worker, now.toISOString())
+      : await replayStoredRecipeCaptures(tx, request, now.toISOString());
+  if (replay.status !== "replayed") {
+    return blocked(
+      replay.status === "unavailable" && replay.reason === "expired"
+        ? "captureExpired"
+        : "replayUnavailable",
+    );
+  }
+  const { attempt, preview, acquisitionFailures } = replay;
+  const baseline = attempt?.catalogueContext;
+  // Version 1 lacks artist aliases. Do not silently fill that gap with current data.
+  if (!attempt || !baseline || baseline.version === 1 || (application && baseline.version !== 3))
+    return blocked("missingBaseline");
+  if (worker && worker.updatedAt.toISOString() !== attempt.claimedAt)
+    return blocked("attemptNotCurrent");
+  const entry = preview.documents[0]; // The registered entry is always the first, required step.
+  if (!entry || !preview.requiredCollectionComplete) {
+    return {
+      ...blocked("incompleteCollection"),
+      collectionOutcome: recipeCollectionOutcome(preview.steps),
+    };
+  }
+  if (lock) {
+    // Match activation and claim ordering. Concurrent selection or source changes
+    // after the transaction snapshot abort rather than authorizing stale evidence.
+    const [selection] = await tx.$queryRaw<{ sourceId: string }[]>`
+      SELECT "sourceId" FROM "ImporterRecipeActivation"
+      WHERE "sourceId" = ${attempt.sourceId} AND revision = ${attempt.revision}
+        AND generation = ${attempt.generation}
+      FOR SHARE
+    `;
+    if (!selection) return blocked("attemptNotCurrent");
+    const [binding] = await tx.$queryRaw<{ id: string }[]>`
+      SELECT source.id FROM "FestivalSource" source
+      JOIN "FestivalEdition" edition ON edition.id = source."editionId"
+      WHERE source.id = ${attempt.sourceId} AND edition.id = ${attempt.editionId}
+      FOR SHARE OF source
+      ${application ? Prisma.sql`FOR UPDATE OF edition` : Prisma.sql`FOR SHARE OF edition`}
+    `;
+    if (!binding) return blocked("attemptNotCurrent");
+  }
+  const liveClaim = {
+    updatedAt: new Date(attempt.claimedAt),
+    leaseRecipeAttemptId: attempt.id,
+    leaseRecipeRevision: attempt.revision,
+    leaseRecipeGeneration: attempt.generation,
+    leaseOwner: worker ? worker.owner : { not: null },
+  };
+  const completedClaim = {
+    reviewPinId: attempt.id,
+    leaseOwner: null,
+    leaseExpiresAt: null,
+    leaseRecipeAttemptId: null,
+    leaseRecipeRevision: null,
+    leaseRecipeGeneration: null,
+  };
+  const source = await tx.festivalSource.findFirst({
+    where: {
+      id: attempt.sourceId,
+      url: entry.url,
+      editionId: attempt.editionId,
+      editionYear: baseline.year,
+      festivalId: baseline.festivalId,
+      edition: { is: { recordState: "CURRENT", year: baseline.year } },
+      enabled: true,
+      configurationBackfilledAt: { not: null },
+      // Deprecation controls probe cadence, not the applicability of the exact
+      // probe or of supported evidence from a completed partial probe.
+      OR:
+        scope === "staging"
+          ? [liveClaim]
+          : application
+            ? [completedClaim]
+            : [liveClaim, completedClaim],
+      recipeActivation: { is: { revision: attempt.revision, generation: attempt.generation } },
+    },
+    select: {
+      leaseExpiresAt: true,
+      leaseOwner: true,
+      festivalSlug: true,
+      reviewPinId: true,
+      updatedAt: true,
+      lastAttemptAt: true,
+    },
+  });
+  if (!source) return blocked("attemptNotCurrent");
+  const completed =
+    scope !== "staging" &&
+    source.leaseOwner === null &&
+    source.reviewPinId === attempt.id &&
+    source.leaseExpiresAt === null &&
+    source.lastAttemptAt?.getTime() === source.updatedAt.getTime();
+  const current = await readRecipeCatalogueContext(tx, attempt.editionId);
+  if (!catalogueContextMatches(current, baseline)) return blocked("catalogueChanged");
+  const { expiresAt, manifestSha256 } = await tx.importerRecipeCaptureRun.findUniqueOrThrow({
+    where: { id: request.id },
+    select: { expiresAt: true, manifestSha256: true },
+  });
+  const checkedAt = await databaseTime(tx);
+  if (expiresAt <= checkedAt) return blocked("captureExpired");
+  if (!completed && (application || !source.leaseExpiresAt || source.leaseExpiresAt <= checkedAt))
+    return blocked("attemptNotCurrent");
+  return {
+    status: matched,
+    checkedAt: checkedAt.toISOString(),
+    captureId: request.id,
+    festivalSlug: source.festivalSlug,
+    entryUrl: entry.url,
+    manifestSha256,
+    attempt,
+    baseline,
+    preview,
+    acquisitionFailures,
+  };
+}
+
+function inReviewSnapshot<T>(db: PrismaClient, read: (tx: Prisma.TransactionClient) => Promise<T>) {
+  return db.$transaction(
+    async (tx) => {
+      await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+      return read(tx);
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+  );
+}
+
+/**
+ * Assess a retained capture before staging a new recipe candidate. This is a read-only
+ * snapshot, not an authorization receipt: any writer must check again in its own transaction.
+ */
+export async function inspectRecipeReviewInput(db: PrismaClient, key: ReviewKey) {
+  const request = { id: key.id, actorId: key.actorId };
+  return inReviewSnapshot(db, (tx) => checkRecipeReviewInput(tx, request, "apparentMatch"));
+}
+
+/** Read the disposition of one staged recipe candidate without returning captured documents. */
+export async function inspectStagedRecipeReview(
+  db: PrismaClient,
+  { candidateId, actorId }: { candidateId: string; actorId: string },
+) {
+  return inReviewSnapshot(db, async (tx) => {
+    await requireRecipeAdministrator(tx, actorId);
+    const candidate = await readStagedRecipeDecisionCandidate(tx, candidateId);
+    const capture = candidate?.attempt.recipeCapture;
+    if (!candidate || !capture) return { status: "notFound" as const };
+    const { id: captureId, manifestSha256 } = capture;
+    if (candidate.reviewState === "APPROVED" || candidate.reviewState === "PUBLISHED") {
+      const approval = await readRecipeApproval(tx, candidateId);
+      if (approval.status !== "approved") return { status: "invalid" as const };
+      const { auditId, publicationId, reviewedAt, intent } = approval;
+      return {
+        status: "approved" as const,
+        captureId,
+        manifestSha256,
+        auditId,
+        publicationId,
+        reviewedAt,
+        ...("name" in intent ? { name: intent.name } : { artists: intent.artists }),
+      };
+    }
+    if (candidate.publishable || candidate.publishedAt) return { status: "invalid" as const };
+    if (candidate.reviewState === "REJECTED") {
+      const receipt = await readRecipeRejectionReceipt(tx, candidateId);
+      const rejection = matchRecipeRejectionReceipt(candidate, receipt);
+      if (!rejection) return { status: "invalid" as const };
+      return { status: "rejected" as const, captureId, manifestSha256, ...rejection };
+    }
+    if (
+      candidate.reviewState !== "PENDING" ||
+      candidate.reviewedAt ||
+      candidate.reviewActor !== null
+    ) {
+      return { status: "invalid" as const };
+    }
+    const match = await checkRecipeReviewInput(
+      tx,
+      { id: captureId, actorId },
+      "apparentMatch",
+      "decision",
+    );
+    return match.status === "blocked"
+      ? { status: "pendingBlocked" as const, captureId, reason: match.reason }
+      : {
+          status: "pendingMatch" as const,
+          captureId,
+          manifestSha256: match.manifestSha256,
+          observationPreview: reconcileSealedRecipeReview(match),
+          collectionOutcome: recipeCollectionOutcome(match.preview.steps),
+          ...(match.acquisitionFailures && { acquisitionFailures: match.acquisitionFailures }),
+        };
+  });
+}
+
+export async function lockRecipeReviewAdministrator(tx: Prisma.TransactionClient, actorId: string) {
+  const [administrator] = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM "User" WHERE id = ${actorId} AND role = 'ADMIN' FOR SHARE
+  `;
+  if (!administrator)
+    throw new RecipeAdministratorRequiredError("Recipe review requires an administrator");
+}
+
+/**
+ * Revalidate in the serializable transaction before taking any source or catalogue locks.
+ * Application uses the stricter completed-only fence; its caller must also lock and verify
+ * the exact candidate through lockCompletedRecipeCandidate.
+ */
+export async function lockRecipeReviewInput(
+  tx: Prisma.TransactionClient,
+  key: ReviewKey | WorkerReviewKey,
+  scope: "staging" | "decision" | "application" = "staging",
+) {
+  const [settings] = await tx.$queryRaw<{ isolation: string }[]>`
+    SELECT current_setting('transaction_isolation') AS isolation
+  `;
+  if (settings?.isolation !== "serializable") {
+    throw new Error("Recipe review requires a serializable transaction");
+  }
+  if ("actorId" in key) await lockRecipeReviewAdministrator(tx, key.actorId);
+  return checkRecipeReviewInput(tx, key, "stagingMatch", scope);
+}
+
+/**
+ * Start approval/application only from a completed, unchanged, pending candidate.
+ * Read the evidence from the sealed replay, never from mutable candidate fields.
+ * This is a transaction-local precondition, not a decision or a receipt.
+ */
+export async function lockCompletedRecipeCandidate(
+  tx: Prisma.TransactionClient,
+  {
+    candidateId,
+    captureId,
+    manifestSha256,
+    actorId,
+  }: {
+    candidateId: string;
+    captureId: string;
+    manifestSha256: string;
+    actorId: string;
+  },
+) {
+  const match = await lockRecipeReviewInput(tx, { id: captureId, actorId }, "application");
+  if (match.status !== "stagingMatch") return match;
+  const blocked = (reason: "captureMismatch" | "candidateNotPending" | "stagingMismatch") => ({
+    status: "blocked" as const,
+    reason,
+  });
+  if (match.manifestSha256 !== manifestSha256) return blocked("captureMismatch");
+
+  // Source and edition are locked first, in worker order. This locks the exact
+  // candidate before checking the audit or handing control to the apply code.
+  const [candidate] = await tx.$queryRaw<{ id: string }[]>`
+    SELECT candidate.id
+    FROM "IngestionCandidate" candidate
+    JOIN "IngestionAttempt" attempt ON attempt.id = candidate."attemptId"
+    WHERE candidate.id = ${candidateId}
+      AND attempt."recipeCaptureId" = ${captureId} AND attempt.status = 'REVIEW'
+      AND attempt."runId" = candidate."runId" AND attempt."requestedUrl" = ${match.entryUrl}
+      AND candidate."festivalSlug" = ${match.festivalSlug}
+      AND attempt."festivalSlug" = candidate."festivalSlug"
+      AND candidate."sourceYear" = ${match.preview.editionYear}
+      AND candidate."reviewState" = 'PENDING' AND candidate.publishable = false
+      AND candidate."reviewActor" IS NULL AND candidate."reviewedAt" IS NULL AND candidate."publishedAt" IS NULL
+    FOR UPDATE OF candidate
+  `;
+  if (!candidate) return blocked("candidateNotPending");
+  const [audit, duplicate] = await tx.adminAuditEntry.findMany({
+    where: { action: "ingestion.recipe.stage", target: candidateId },
+    select: { metadata: true },
+    take: 2,
+  });
+  if (
+    duplicate ||
+    !isDeepStrictEqual(audit?.metadata, {
+      captureId,
+      attemptPinId: match.attempt.id,
+      manifestSha256,
+    })
+  ) {
+    return blocked("stagingMismatch");
+  }
+  // Checking the clock again matters if a competing decision held the row.
+  const { expiresAt } = await tx.importerRecipeCaptureRun.findUniqueOrThrow({
+    where: { id: captureId },
+    select: { expiresAt: true },
+  });
+  const checkedAt = await databaseTime(tx);
+  if (expiresAt <= checkedAt)
+    return { status: "blocked" as const, reason: "captureExpired" as const };
+  return {
+    ...match,
+    status: "applicationMatch" as const,
+    candidateId,
+    checkedAt: checkedAt.toISOString(),
+    observationPreview: reconcileSealedRecipeReview(match),
+  };
+}

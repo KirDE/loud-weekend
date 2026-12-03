@@ -1,8 +1,10 @@
+import { claimRecipeSourceLease } from "../../lib/ingestion/lease.ts";
+import { executeDueRecipe } from "../../lib/ingestion/recipes/due-worker.ts";
 import { readCatalog } from "../../lib/catalog/repository.ts";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -1555,4 +1557,311 @@ test("persisted admin drafts, decisions, conflicts, authorization and audit inva
     }),
     /append-only/,
   );
+});
+
+test("administrator recipe API previews, selects and rolls back an exact fixture revision", async (t) => {
+  const path = "/api/admin/importer-recipes";
+  const anonymous = new Client();
+  const post = (client, body, headers) => client.json(path, "POST", body, headers);
+  const admin = new Client();
+  const credentials = {
+    email: "recipe-api@example.test",
+    password: "correct horse battery staple",
+  };
+  assert.equal((await admin.json("/api/auth/register", "POST", credentials)).status, 201);
+  const authUser = await db.user.findUniqueOrThrow({ where: { email: credentials.email } });
+  const shadow = { operation: "shadow", sourceId: "missing", revision: 1 };
+  assert.equal((await post(anonymous, shadow)).status, 401);
+  for (const role of ["USER", "EDITOR"]) {
+    await db.user.update({ where: { id: authUser.id }, data: { role } });
+    assert.equal((await post(admin, shadow)).status, 403);
+  }
+  await db.user.update({ where: { id: authUser.id }, data: { role: "ADMIN" } });
+  assert.equal((await post(admin, shadow, { origin: "https://foreign.example.test" })).status, 403);
+  assert.equal(
+    (await post(admin, { ...shadow, url: "https://unregistered.example.test" })).status,
+    400,
+  );
+  assert.equal((await post(admin, shadow)).status, 409);
+  const festival = await db.festival.create({
+    data: {
+      slug: `recipe-api-fixture-${randomUUID()}`,
+      name: "Synthetic Recipe API Festival",
+      officialUrl: "https://recipe-api.example.test",
+      country: "Testland",
+      countryCode: "DE",
+      genres: [],
+      editions: {
+        create: {
+          year: 2027,
+          status: "CONFIRMED",
+          ticketStatus: "UNKNOWN",
+          recordState: "CURRENT",
+          completeness: "PARTIAL",
+          startDate: new Date("2027-07-28T00:00:00.000Z"),
+          endDate: new Date("2027-07-31T00:00:00.000Z"),
+          sourceUpdatedAt: new Date("2026-01-01T00:00:00.000Z"),
+        },
+      },
+    },
+    include: { editions: true },
+  });
+  const [edition] = festival.editions;
+  const source = await db.festivalSource.create({
+    data: {
+      festivalId: festival.id,
+      festivalSlug: festival.slug,
+      editionId: edition.id,
+      editionYear: edition.year,
+      url: "https://recipe-api.example.test/edition",
+      refreshPolicy: "weekly",
+      strategies: ["manual_review"],
+      enabled: false,
+    },
+  });
+  t.after(async () => {
+    // Quality runs this HTTP test twice before testing the global capture quota.
+    // Remove only this disposable fixture's payloads; leave immutable history in place.
+    await db.importerRecipeCaptureBody.deleteMany({ where: { run: { sourceId: source.id } } });
+  });
+  const before = await db.festivalSource.findUniqueOrThrow({ where: { id: source.id } });
+  const providerJobsBefore = await db.catalogPlaylistRefresh.count();
+  const attemptsBefore = await db.ingestionAttempt.count({ where: { requestedUrl: source.url } });
+  const captures = [
+    {
+      url: source.url,
+      format: "html",
+      observedAt: "2026-01-01T00:00:00.000Z",
+      body: '<div id="year">2027</div><div id="old">First Crew</div><div id="new">Second Crew</div>',
+    },
+  ];
+  for (const [revision, selector] of [
+    [1, "#old"],
+    [2, "#new"],
+  ]) {
+    const binding = {
+      version: 1,
+      bindingId: "fixture",
+      revision: 1,
+      editionYear: edition.year,
+      origin: new URL(source.url).origin,
+      entryPath: "/edition",
+      documentPaths: ["/edition"],
+    };
+    const recipe = {
+      version: 1,
+      recipeId: "fixture",
+      revision,
+      steps: [
+        {
+          id: "entry",
+          access: { kind: "entry" },
+          format: "html",
+          edition: { kind: "html", selector: "#year" },
+          fields: { organizerName: { kind: "html", selector } },
+        },
+      ],
+    };
+    const pair = { binding, recipe, ...(revision === 2 ? { draftRevision: 2 } : {}) };
+    if (revision === 2) {
+      assert.equal((await post(admin, { operation: "validate", binding, recipe })).status, 422);
+    }
+    const validated = await post(admin, { operation: "validate", ...pair });
+    assert.equal(validated.status, 200);
+    assert.deepEqual(await validated.json(), { revision });
+    const registration = {
+      operation: "register",
+      sourceId: source.id,
+      editionId: edition.id,
+      ...pair,
+    };
+    assert.equal(
+      (await post(admin, registration, { origin: "https://foreign.example.test" })).status,
+      403,
+    );
+    assert.equal((await post(admin, { ...registration, actorId: "forged" })).status, 400);
+    assert.equal((await post(admin, registration)).status, 201);
+    assert.equal((await post(admin, registration)).status, 409);
+  }
+  const readSelection = async () => {
+    const response = await post(admin, { operation: "selection", sourceId: source.id });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    return (await response.json()).selection;
+  };
+  assert.deepEqual(await readSelection(), { revision: null, generation: 0 });
+  const preview = await post(admin, {
+    operation: "preview",
+    sourceId: source.id,
+    revision: 1,
+    captures,
+  });
+  assert.equal(preview.status, 200);
+  assert.equal((await preview.json()).observations.organizerName.value, "First Crew");
+  const comparison = await post(admin, {
+    operation: "compare",
+    sourceId: source.id,
+    revisions: { before: 1, after: 2 },
+    input: { mode: "shared", captures },
+  });
+  assert.equal(comparison.status, 200);
+  assert.deepEqual((await comparison.json()).changedFields, ["organizerName"]);
+  const selection = {
+    operation: "select",
+    sourceId: source.id,
+    expectedGeneration: 0,
+    reason: "Check fixture revision",
+    target: { revision: 2, captures },
+  };
+  const invalid = await post(admin, {
+    ...selection,
+    target: {
+      revision: 2,
+      captures: [{ ...captures[0], body: captures[0].body.replace("2027", "2026") }],
+    },
+  });
+  assert.equal(invalid.status, 422);
+  assert.deepEqual(await readSelection(), { revision: null, generation: 0 });
+  assert.equal((await post(admin, selection)).status, 200);
+  assert.equal((await post(admin, selection)).status, 409);
+  const receipt = await post(admin, { ...selection, operation: "selectionReceipt" });
+  assert.equal(receipt.status, 200);
+  assert.equal((await receipt.json()).receipt.revision, 2);
+  assert.equal(
+    (
+      await post(admin, {
+        ...selection,
+        expectedGeneration: 1,
+        reason: "Rollback fixture",
+        target: { revision: 1, captures },
+      })
+    ).status,
+    200,
+  );
+  assert.deepEqual(await readSelection(), { revision: 1, generation: 2 });
+  assert.equal(
+    (
+      await post(admin, {
+        ...selection,
+        expectedGeneration: 2,
+        reason: "Restore fixture to legacy",
+        target: null,
+      })
+    ).status,
+    200,
+  );
+  assert.deepEqual(await readSelection(), { revision: null, generation: 3 });
+  assert.equal((await post(admin, { operation: "candidate", candidateId: "missing" })).status, 404);
+  assert.deepEqual(
+    await (await post(admin, { operation: "identities", artistIds: ["missing"] })).json(),
+    [],
+  );
+  assert.equal(
+    (
+      await post(admin, {
+        operation: "approveOrganizer",
+        candidateId: "missing",
+        intent: { captureId: "missing", manifestSha256: "a".repeat(64), name: "First Crew" },
+      })
+    ).status,
+    409,
+  );
+  assert.equal(
+    (await post(admin, { operation: "validate", padding: "x".repeat(5 * 1024 * 1024) })).status,
+    413,
+  );
+  const after = await db.festivalSource.findUniqueOrThrow({ where: { id: source.id } });
+  assert.deepEqual({ ...after, legacyReviewAfter: before.legacyReviewAfter }, before);
+  assert.equal(
+    await db.ingestionAttempt.count({ where: { requestedUrl: source.url } }),
+    attemptsBefore,
+  );
+  assert.equal(await db.catalogPlaylistRefresh.count(), providerJobsBefore);
+  assert.equal(
+    await db.adminAuditEntry.count({
+      where: { actorId: authUser.id, action: "importer.recipe.selection.changed" },
+    }),
+    3,
+  );
+  assert.equal(
+    (
+      await post(admin, {
+        ...selection,
+        expectedGeneration: 3,
+        reason: "Stage fixture for review",
+      })
+    ).status,
+    200,
+  );
+  const scope = { sourceId: source.id, editionId: edition.id };
+  const where = { id: source.id };
+  await db.festivalSource.update({
+    where,
+    data: {
+      enabled: true,
+      parserKey: "manual_review",
+      cadenceSeconds: 86400,
+      configurationBackfilledAt: new Date(),
+      nextRunAt: new Date(Date.now() - 10_000),
+    },
+  });
+  const claim = await claimRecipeSourceLease(db, {
+    ...scope,
+    owner: randomUUID(),
+    ttlMs: 120_000,
+  });
+  assert.ok(claim);
+  assert.deepEqual(
+    await executeDueRecipe(
+      db,
+      claim,
+      { trigger: "MANUAL", sourceCommit: "a".repeat(40) },
+      () => async (url) => {
+        assert.equal(url, source.url);
+        return new Response(captures[0].body, {
+          headers: { "Content-Type": "text/html; charset=UTF-8" },
+        });
+      },
+    ),
+    { status: "reviewPending" },
+  );
+  const pendingRequest = { operation: "pending", sourceId: source.id };
+  const pending = await post(admin, pendingRequest);
+  assert.equal(pending.status, 200);
+  const { candidates } = await pending.json();
+  assert.equal(candidates.length, 1);
+  const [{ id: candidateId }] = candidates;
+  const readCandidate = { operation: "candidate", candidateId };
+  const read = await post(admin, readCandidate);
+  assert.equal(read.status, 200);
+  const candidate = await read.json();
+  assert.equal(candidate.status, "pendingMatch");
+  assert.ok(!JSON.stringify(candidate).includes(captures[0].body));
+  const approval = {
+    operation: "approveOrganizer",
+    candidateId,
+    intent: {
+      captureId: candidate.captureId,
+      manifestSha256: candidate.manifestSha256,
+      name: "Second Crew",
+    },
+  };
+  assert.equal(
+    (
+      await post(admin, {
+        ...approval,
+        intent: { ...approval.intent, name: "Unproven Crew" },
+      })
+    ).status,
+    409,
+  );
+  const approved = await post(admin, approval);
+  assert.equal(approved.status, 200);
+  const approvedReceipt = await approved.json();
+  assert.equal(approvedReceipt.status, "approved");
+  assert.ok(approvedReceipt.publicationId);
+  assert.deepEqual(await (await post(admin, approval)).json(), approvedReceipt);
+  assert.deepEqual(await (await post(admin, pendingRequest)).json(), { candidates: [] });
+  assert.equal((await (await post(admin, readCandidate)).json()).status, "approved");
+  assert.equal(await db.catalogPlaylistRefresh.count(), providerJobsBefore);
 });

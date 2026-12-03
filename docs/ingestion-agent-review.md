@@ -66,12 +66,99 @@ for audit but are not actionable as candidate proposals. A separate enabled manu
 unverified-source case remains actionable for fresh official verification; historical
 candidates remain stale and non-actionable. No reviewState is updated.
 
-Attempts do not store a FestivalSource ID, parser configuration revision, or header snapshot.
+Legacy queue attempts do not store a FestivalSource ID, parser configuration revision, or header snapshot.
 Consequently, `updatedAt` is a deliberately conservative configuration-change check:
 scheduler/lease/health updates can also make candidates stale. The exported parser key is
 **current source configuration**, not proof of which parser configuration produced a historical
 attempt. Ambiguous timestamps or associations should be verified independently. Suppressed
 old candidates are not endorsements of the surviving candidate.
+
+The native due worker chooses the legacy parser or the exact active recipe in the same
+claim snapshot, without bypassing cadence or backoff. An active selection never falls
+back to the legacy parser. The claim stores the recipe revision and
+selection generation both on the lease and in a durable attempt receipt. Release or
+completion clears the transient lease fields, not the receipt. An attempt-bound capture
+references that receipt even after the selection changes. Renewal and acknowledgement
+require the original live lease pin and the same active generation, including after
+rollback to the same revision. Legacy renewal and acknowledgement reject recipe leases.
+Only an explicitly activated recipe uses this path; the existing scheduler does not
+activate recipes. The worker stages review evidence, not a publication.
+
+Offline replay pairs each observation's document hash with the observed year
+and the exact edition and field readers. It distinguishes HTML section evidence
+from document-level evidence, which alone cannot establish that a field and
+edition marker share a section. JSON and JSON-LD reader paths remain distinct
+from HTML selectors. Each lineup item retains its zero-based index in the
+reader's results, including repeated normalized billings. An index refers to
+the scoped selector matches or JSON array elements, not the deduplicated lineup;
+a scalar reader result has index zero. For a linked step, diagnostics keep the
+validated parent step, document digest, selector, link form and authorized target
+separately from the child’s collection result and field evidence. A valid link
+can precede an unavailable child, but a rejected link or unavailable parent
+supplies no discovery proof. For rejected edition evidence, diagnostics identify
+the capture digest and exact reader and scope. They distinguish a single
+observed year that differs from the binding from evidence that cannot establish
+a year, without returning arbitrary source text. If edition proof succeeds but
+field extraction fails, diagnostics identify the failed field and reader, the
+capture digest, and the verified year reader and scope. No extracted value from
+a failed step is returned, and the step cannot satisfy required collection or
+enable child discovery. These diagnostics are not a reconciled observation,
+proof of completeness or publication permission.
+
+The internal administrator-only recipe review preflight checks a sealed capture in a
+read-only database snapshot before candidate staging. It requires the
+original live recipe claim, the same active generation and exact source/edition,
+the original source claim timestamp, successful required steps and an unchanged
+version-2 or newer catalogue baseline.
+An apparent match reports the capture digest and pinned lineage, not permission
+to publish or proof that the roster is complete. The internal staging guard repeats
+the check in the caller's serializable transaction and locks the active selection
+before the source and edition. A lock conflict or serialization failure aborts the
+transaction; a retry must repeat all checks.
+
+The internal recipe staging function uses that guard to write one pending,
+nonpublishable candidate per sealed capture, with the original attempt pin and
+manifest digest in its audit. It reuses existing ingestion history without storing
+a second copy of the captured bodies, producing a legacy normalized payload, or
+advancing the scheduler, freshness, or downstream queues. Repeating a still-current
+request returns the existing candidate only while it is still pending and
+nonpublishable. After rejection, release or rollback, the historical candidate is
+retained but cannot be staged again. The claimed worker can stage only its
+own sealed capture while its original lease remains live, and can resume staging
+from that capture without fetching it again. A fenced completion may then release
+the lease and preserve review eligibility for that exact pin. Any new source
+claim supersedes the completed review pin; source edits, a different activation
+generation, capture expiry or changed catalogue baseline also block decisions.
+An ordinary release, expiry or acknowledgement without that completion cannot
+make the candidate reviewable after the lease ends. The staging audit
+uses a runtime label with no user ID; administrator inspection and decisions
+remain separate. Legacy review and publication exclude
+recipe-linked attempts.
+
+The internal rejection operation records a bounded reason code and a terminal,
+append-only receipt for the exact pending candidate and sealed capture digest. A new
+decision uses the same serializable checks as staging, but accepts either the
+live claim or its unmodified completed review pin. It transitions only that
+candidate from pending to rejected. It never grants approval. The candidate state
+and audit commit together; an administrator retrying the same intent can recover the
+original receipt after lease expiry, rollback or capture-body purge without recording
+another decision. A different actor, digest or reason cannot reuse a receipt.
+An exact-intent retry also fails closed if the stored candidate no longer agrees
+with the receipt; it does not repair or replace either record.
+The administrator-only disposition lookup distinguishes a pending apparent match,
+a blocked pending candidate and a historical rejection in one read-only snapshot.
+A pending match includes the exact manifest digest for a subsequent decision
+request. A rejection includes its audit ID and bounded reason only when the
+append-only receipt agrees with the candidate's reviewer, capture, digest and
+attempt pin; inconsistent history is invalid. No reviewer identity or captured
+documents are returned, and the lookup does not confer authority. Rollback does
+not rewrite candidate history, and a recorded rejection remains visible after
+body purge. The internal application preflight requires the completed review pin
+(not a live claim) and locks the edition and exact pending candidate in a
+serializable transaction. It checks the append-only staging audit and sealed
+capture lineage rather than using the candidate's mutable normalized payload.
+This preflight itself does not change catalogue data. Historical replay remains
+subject to capture retention.
 
 All scans have sentinel bounds: 1,000 sources, 1,000 pending REVIEW candidates, and 100
 evidence rows and 100 diff rows per scanned candidate. At most 2,000 identities receive one
@@ -171,3 +258,79 @@ changes; the protected decision audit still records the newly reviewed evidence.
 Public MusicEvent metadata omits the organizer if the edition is not current or
 its dates no longer match. The terms reference remains provenance; it is not the
 organization's website. The migration does not register a source or seed data.
+
+### Recipe-managed bindings
+
+The legacy agent does not offer repair or manual-review capabilities for an actively pinned
+recipe source. A recipe transition fences earlier legacy capabilities and candidates. After
+selecting legacy mode again, only a new legacy acknowledgement can make source health actionable
+in the legacy agent. The existing due time, backoff and evidence history are retained. A deprecated
+source still receives its normally scheduled probes; exact recipe evidence can be staged and
+reviewed, and a successful probe clears deprecation.
+
+The internal recipe candidate preview projects sealed replay into the shared
+typed observation contract. It associates each collected step with a capture
+identity derived from the run ID and document URL, retaining the observed
+time, digest, edition marker and field locator. Duplicate lineup occurrences
+keep their individual match indexes. An optional failure cannot supply facts
+but does not discard independent collected evidence. Organizer claims can
+reconcile as supported; lineup text remains an unresolved additive announcement,
+not global artist identity, roster completeness or permission to write.
+The completed candidate preflight recomputes the same preview under its locks.
+The separate internal administrator operation `approveRecipeOrganizer` requires
+the exact candidate, capture ID, manifest digest and reconciled organizer name.
+This terminal decision accepts only organizer-only candidates with a valid
+existing edition date interval and a version-3 catalogue baseline. Candidates
+with unresolved claims stay pending. It uses the shared organizer publisher;
+candidate, publication and audit either commit together or all roll back.
+A no-op records the field's observed-at time and document proof without a new
+publication. An optional failure cannot refresh source health, another field
+or a provider queue. The same reviewer and intent recover the historical
+decision, including its nullable publication ID, even after rollback or
+capture-body purge.
+
+For a lineup-only candidate, the internal administrator operation
+`approveRecipeLineup` takes the same capture and manifest fences and a complete
+mapping from distinct sealed billings to existing linked artist IDs. Use
+`inspectRecipeLineupIdentities` to pin the selected identities before review;
+the identity digest binds the name, aliases and linked external identity
+records. It is not a name-based resolver. Approval rechecks those selections
+under locks against the sealed observations and unchanged edition. Competing
+roster aliases, stale identities, cancelled entries, mixed claims and additions
+to a final roster stay pending. Exact repeated billings keep each evidence
+location but authorize at most one addition per artist.
+
+Approved additions append in source order without moving or rebilling existing
+entries. The audit retains capture locations, digests and observed times; a
+no-op has no publication. Retrying the identical decision reconciles its
+receipt. This phase deliberately defers playlist generation/refresh, does not
+enqueue notifications and does not change source freshness or completeness.
+
+### Administrator recipe review API
+
+Use the [administrator recipe API](ingestion-persistence.md#administrator-recipe-api).
+These operations do not use or change the legacy agent queue or privileges.
+
+- `pending` takes `sourceId` and returns up to 50 of its most recent pending
+  recipe candidate IDs. `candidate` takes one `candidateId` and returns the
+  sealed observation preview or decision status, never the captured body.
+  A matching pending candidate includes `collectionOutcome` and, when retained
+  by the native acquisition, `acquisitionFailures` with the affected step and
+  bounded reason. Old or supplied captures do not invent transport details.
+  A matching preview does not authorize a later stale write.
+- `approveOrganizer` takes `candidateId` and
+  `intent: { captureId, manifestSha256, name }`. Only the exact sealed organizer
+  value can be approved.
+- `identities` takes explicitly selected `artistIds` and returns eligible
+  identities and their fingerprints. `approveLineup` takes `candidateId` and
+  `intent: { captureId, manifestSha256, artists }`, where `artists` maps each
+  distinct `billingText` to a selected `artistId` and `identitySha256`. Compare
+  the sealed billings with the selected identities before approving.
+- `reject` takes `candidateId`, `captureId`, `manifestSha256` and `reason`
+  (`insufficientEvidence`, `conflictingEvidence` or `outOfScope`). All
+  decisions use the signed-in actor, not an actor supplied in the request.
+
+A blocked decision returns 409. Inspect current status before editing a stale
+intent. Use the same actor and exact intent to recover an approved/rejected
+receipt if its response was lost. Decisions advance neither source freshness
+nor provider queues. Do not exercise writes on live sources for release checks.

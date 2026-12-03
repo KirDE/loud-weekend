@@ -1,0 +1,136 @@
+import { isDeepStrictEqual } from "node:util";
+import {
+  EditionCompleteness,
+  FestivalStatus,
+  LineupBilling,
+  LineupEntryStatus,
+  type Prisma,
+} from "@prisma/client";
+import { z } from "zod";
+
+const MAX_LINEUP_ENTRIES = 2_048;
+const MAX_CONTEXT_BYTES = 256 * 1_024;
+
+const lineupEntry = z.strictObject({
+  artistId: z.string().min(1),
+  billing: z.enum(LineupBilling),
+  position: z.number().int(),
+  status: z.enum(LineupEntryStatus),
+});
+const editionContext = z.strictObject({
+  editionId: z.string().min(1),
+  festivalId: z.string().min(1),
+  year: z.number().int(),
+  startDate: z.iso.date().nullable(),
+  endDate: z.iso.date().nullable(),
+  status: z.enum(FestivalStatus),
+  completeness: z.enum(EditionCompleteness),
+  organizerName: z.string().nullable(),
+});
+const boundedLineup = z.array(z.unknown()).max(MAX_LINEUP_ENTRIES);
+const catalogueContextV1 = editionContext.extend({
+  version: z.literal(1),
+  lineup: boundedLineup.pipe(z.array(lineupEntry)),
+});
+const lineupEntryWithIdentity = lineupEntry.extend({
+  artist: z.strictObject({ name: z.string().min(1), aliases: z.array(z.string()) }),
+});
+const catalogueContextV2 = editionContext.extend({
+  version: z.literal(2),
+  lineup: boundedLineup.pipe(z.array(lineupEntryWithIdentity)),
+});
+const catalogueContextV3 = catalogueContextV2.extend({
+  version: z.literal(3),
+  organizerPublicationId: z.string().min(1).nullable(),
+});
+const catalogueContext = z.discriminatedUnion("version", [
+  catalogueContextV1,
+  catalogueContextV2,
+  catalogueContextV3,
+]);
+
+export class RecipeCatalogueContextError extends Error {}
+
+export type RecipeCatalogueContext = z.infer<typeof catalogueContext>;
+
+/** Decode supported versions as stored and only for the immutable draft's edition. */
+export function decodeRecipeCatalogueContext(value: Prisma.JsonValue, editionId: string) {
+  if (Buffer.byteLength(JSON.stringify(value), "utf8") > MAX_CONTEXT_BYTES) return null;
+  const parsed = catalogueContext.safeParse(value);
+  return parsed.success && parsed.data.editionId === editionId ? parsed.data : null;
+}
+
+const date = (value: Date | null) => value?.toISOString().slice(0, 10) ?? null;
+
+/** Read the comparison baseline inside the original claim snapshot; never use it to authorize writes. */
+export async function readRecipeCatalogueContext(
+  tx: Pick<Prisma.TransactionClient, "festivalEdition">,
+  editionId: string,
+) {
+  const edition = await tx.festivalEdition.findUnique({
+    where: { id: editionId, recordState: "CURRENT" },
+    select: {
+      id: true,
+      festivalId: true,
+      year: true,
+      startDate: true,
+      endDate: true,
+      status: true,
+      completeness: true,
+      organizer: { select: { name: true, startDate: true, endDate: true, publicationId: true } },
+      lineup: {
+        take: MAX_LINEUP_ENTRIES + 1,
+        orderBy: [{ billing: "asc" }, { position: "asc" }],
+        select: {
+          artistId: true,
+          billing: true,
+          position: true,
+          status: true,
+          artist: { select: { name: true, aliases: true } },
+        },
+      },
+    },
+  });
+  if (!edition) throw new RecipeCatalogueContextError("Recipe edition is not current");
+  const { id, festivalId, year, startDate, endDate, status, completeness, organizer, lineup } =
+    edition;
+  const firstDay = date(startDate);
+  const lastDay = date(endDate);
+  const context: z.infer<typeof catalogueContextV3> = {
+    version: 3,
+    editionId: id,
+    festivalId,
+    year,
+    startDate: firstDay,
+    endDate: lastDay,
+    status,
+    completeness,
+    organizerName:
+      organizer && date(organizer.startDate) === firstDay && date(organizer.endDate) === lastDay
+        ? organizer.name
+        : null,
+    organizerPublicationId: organizer?.publicationId ?? null,
+    lineup,
+  };
+  if (
+    lineup.length > MAX_LINEUP_ENTRIES ||
+    Buffer.byteLength(JSON.stringify(context), "utf8") > MAX_CONTEXT_BYTES
+  )
+    throw new RecipeCatalogueContextError(
+      "Recipe catalogue comparison context exceeds its size limit",
+    );
+  const checked = catalogueContextV3.safeParse(context);
+  if (!checked.success)
+    throw new RecipeCatalogueContextError("Invalid recipe catalogue comparison context");
+  return checked.data;
+}
+
+/** Historical version-2 pins remain reviewable, but lack the provenance fence for application. */
+export function catalogueContextMatches(
+  current: Awaited<ReturnType<typeof readRecipeCatalogueContext>>,
+  baseline: Extract<RecipeCatalogueContext, { version: 2 | 3 }>,
+) {
+  if (baseline.version === 3) return isDeepStrictEqual(current, baseline);
+  const { organizerPublicationId: _publication, ...previousShape } = current;
+  return isDeepStrictEqual({ ...previousShape, version: 2 }, baseline);
+}

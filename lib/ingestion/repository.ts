@@ -38,6 +38,7 @@ export async function createIngestionRun(
     trigger: "SCHEDULE" | "MANUAL" | "API" | "TEST";
     sourceCommit: string;
     totalSources: number;
+    startedAt?: Date;
   },
 ) {
   return db.ingestionRun.create({ data: { schemaVersion: INGESTION_SCHEMA_VERSION, ...input } });
@@ -55,9 +56,11 @@ const attemptScope = (
   requestedUrl?: string,
 ): Prisma.IngestionAttemptWhereInput => {
   const organizerUrl = editionOrganizerSourceUrl(festivalSlug);
+  const legacy = { recipeCaptureId: null };
   return requestedUrl
-    ? { requestedUrl }
+    ? { ...legacy, requestedUrl }
     : {
+        ...legacy,
         requestedUrl: {
           notIn: [
             ...independentTicketUrls,
@@ -132,6 +135,7 @@ export async function persistAttempt(db: PrismaClient, input: AttemptInput) {
         SELECT id FROM "FestivalSource"
         WHERE id = ${lease.id} AND "leaseOwner" = ${lease.owner}
           AND enabled = true AND "configurationBackfilledAt" IS NOT NULL
+          AND "leaseRecipeRevision" IS NULL
           AND "festivalSlug" = ${input.festivalSlug} AND url = ${input.requestedUrl}
           AND "editionId" = ${organizer?.editionId ?? null}
           AND "editionYear" = ${organizer?.editionYear ?? null}
@@ -270,7 +274,7 @@ export async function persistAttempt(db: PrismaClient, input: AttemptInput) {
   });
 }
 
-export async function finishIngestionRun(db: Client, runId: string) {
+export async function finishIngestionRun(db: Client, runId: string, endedAt = new Date()) {
   const grouped = await db.ingestionAttempt.groupBy({
     by: ["status"],
     where: { runId },
@@ -291,7 +295,7 @@ export async function finishIngestionRun(db: Client, runId: string) {
   return db.ingestionRun.update({
     where: { id: runId },
     data: {
-      endedAt: new Date(),
+      endedAt,
       status: failed ? (successful || partial ? "PARTIAL" : "FAILED") : "COMPLETED",
       successful,
       unchanged: counts.UNCHANGED ?? 0,
@@ -326,7 +330,12 @@ export const ingestionQueries = {
     db.ingestionSourceState.findMany({ select: { festivalSlug: true, lastSuccessfulCheck: true } }),
   lastSuccessfulCheck: (db: Client, festivalSlug: string, requestedUrl: string) =>
     db.ingestionAttempt.findFirst({
-      where: { festivalSlug, requestedUrl, status: { not: "FAILED" }, error: null },
+      where: {
+        festivalSlug,
+        ...attemptScope(festivalSlug, requestedUrl),
+        status: { not: "FAILED" },
+        error: null,
+      },
       orderBy: { endedAt: "desc" },
       select: { endedAt: true },
     }),

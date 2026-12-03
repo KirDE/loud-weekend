@@ -24,10 +24,13 @@ import { publishIngestionResult } from "../lib/catalog/publication.ts";
 import { readCatalog } from "../lib/catalog/repository.ts";
 import {
   claimDueSources,
+  claimNextDueSource,
   completeSourceLease,
   releaseOwnedSourceLease,
   startSourceLeaseRenewal,
 } from "../lib/ingestion/lease.ts";
+import { purgeDueRecipeCaptureBodies } from "../lib/ingestion/recipes/capture-store.ts";
+import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 import { randomUUID } from "node:crypto";
 import {
   createIngestionRun,
@@ -157,19 +160,75 @@ let leaseRenewal = null;
 let run = null;
 if (dbDue) {
   const owner = randomUUID();
-  let claims;
+  let claim;
+  if (!fixturePath) {
+    try {
+      await purgeDueRecipeCaptureBodies(db);
+    } catch (error) {
+      console.error("db_due_failure_stage=capture_cleanup");
+      throw error;
+    }
+  }
   try {
-    claims = await claimDueSources(db, { owner, now: new Date(), limit: 1, ttlMs: 30 * 60_000 });
+    const options = { owner, now: new Date(), ttlMs: 30 * 60_000 };
+    if (fixturePath) {
+      // Legacy HTML fixtures must never acquire live recipe documents.
+      const [legacy] = await claimDueSources(db, { ...options, limit: 1 });
+      claim = legacy ? { kind: "legacy", lease: { ...legacy, owner } } : null;
+    } else {
+      claim = await claimNextDueSource(db, options);
+    }
   } catch (error) {
     console.error("db_due_failure_stage=claim");
     throw error;
   }
-  if (claims.length === 0) {
+  if (!claim) {
     console.log(JSON.stringify({ status: "NO_DUE_SOURCES", attempted: 0 }));
     await db.$disconnect();
     process.exit(0);
   }
-  sourceLease = { ...claims[0], owner };
+  if (claim.kind !== "legacy") {
+    try {
+      const result =
+        claim.kind === "recipe"
+          ? await executeDueRecipe(db, claim, {
+              trigger: process.env.GITHUB_EVENT_NAME === "schedule" ? "SCHEDULE" : "MANUAL",
+              sourceCommit: process.env.GITHUB_SHA || "local",
+            })
+          : { status: "failed", reason: claim.reason };
+      const deferred = result.status === "deferred";
+      const processed = result.status === "reviewPending" || result.status === "partialReview";
+      const failed = result.status === "failed" || result.status === "partialReview";
+      const summary = {
+        status: deferred ? "RECIPE_DEFERRED" : failed ? "FAILED" : "COMPLETED",
+        dryRun: false,
+        totalSources: 1,
+        attempted: deferred ? 0 : 1,
+        processed: Number(processed),
+        published: 0,
+        reviewRequired: Number(processed),
+        fetchErrors: Number(failed),
+        recipeOutcome: result.status,
+        recipeReason: result.reason ?? null,
+      };
+      await writeFile(path.join(outputDirectory, "summary.json"), JSON.stringify(summary) + "\n");
+      console.log(JSON.stringify(summary));
+      if (failed) {
+        const stage =
+          result.reason === "fetch_error"
+            ? "fetch"
+            : result.reason === "parser_error"
+              ? "extraction"
+              : "source_setup";
+        console.error(`db_due_failure_stage=${stage}`);
+        process.exitCode = 2;
+      }
+    } finally {
+      await db.$disconnect();
+    }
+    process.exit(process.exitCode ?? 0);
+  }
+  sourceLease = claim.lease;
   try {
     leaseRenewal = startSourceLeaseRenewal(db, sourceLease);
     // Resolve after claim to avoid parsing a stale pre-claim configuration.

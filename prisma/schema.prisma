@@ -645,10 +645,18 @@ model FestivalSource {
   failureStartedAt   DateTime?
   deprecatedAt       DateTime?
   lastError          String?
+  // Do not feed health or candidates from before a recipe transition to legacy review.
+  legacyReviewAfter  DateTime?
   lastAttemptAt      DateTime?
   lastSuccessAt      DateTime?
   leaseOwner         String?
   leaseExpiresAt     DateTime?
+  leaseRecipeRevision Int?
+  leaseRecipeGeneration Int?
+  leaseRecipeAttemptId String? @unique
+  pin RecipeAttemptPin? @relation("L",fields:[leaseRecipeAttemptId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  reviewPinId String? @unique
+  reviewPin RecipeAttemptPin? @relation("R",fields:[reviewPinId],references:[id],onDelete:Restrict,onUpdate:Restrict)
   httpEtag           String?
   httpLastModified   String?
   configurationBackfilledAt DateTime?
@@ -657,11 +665,96 @@ model FestivalSource {
   updatedAt          DateTime  @updatedAt
   festival           Festival? @relation(fields: [festivalId], references: [id], onDelete: SetNull)
 
+  recipeDrafts ImporterRecipeDraft[]
+  recipeActivation ImporterRecipeActivation?
+
   @@unique([festivalSlug, url])
   @@index([enabled, refreshPolicy])
   @@index([enabled, nextRunAt])
   @@index([leaseExpiresAt])
   @@index([editionId])
+}
+
+// Immutable revision pairs; no scheduled source reads from this table yet.
+model ImporterRecipeOriginBudget {
+  origin     String    @id
+  owner      String?
+  expiresAt  DateTime? @db.Timestamptz(3)
+  retryAtMs  BigInt    @default(0)
+}
+
+model ImporterRecipeDraft {
+  sourceId   String
+  revision   Int
+  editionId  String
+  binding    Json
+  recipe     Json
+  createdAt  DateTime @default(now())
+  source     FestivalSource @relation(fields: [sourceId], references: [id], onDelete: Restrict)
+
+  activation ImporterRecipeActivation?
+  captureRuns ImporterRecipeCaptureRun[]
+  attemptPins RecipeAttemptPin[]
+
+  @@id([sourceId, revision])
+}
+
+// Claim-time lineage; no observations, contacts, lease owner or publication authorization.
+model RecipeAttemptPin {
+  id         String   @id
+  sourceId   String
+  revision   Int
+  generation Int
+  claimedAt  DateTime
+  catalogueContext Json?
+  draft ImporterRecipeDraft @relation(fields: [sourceId,revision], references: [sourceId,revision], onDelete:Restrict)
+  liveLease FestivalSource? @relation("L")
+  completedReview FestivalSource? @relation("R")
+  captures   ImporterRecipeCaptureRun[]
+
+  @@unique([id, sourceId, revision])
+
+  @@index([sourceId, claimedAt])
+}
+
+// A null revision retains the compare-and-set generation after deactivation.
+model ImporterRecipeActivation {
+  sourceId   String @id
+  revision   Int?
+  generation Int
+  source     FestivalSource @relation(fields: [sourceId], references: [id], onDelete: Restrict)
+  draft ImporterRecipeDraft? @relation(fields: [sourceId, revision], references: [sourceId,revision], onDelete:Restrict)
+
+  @@unique([sourceId, revision])
+}
+
+
+// The manifest remains after expirable payload rows are removed.
+model ImporterRecipeCaptureRun {
+  id             String @id @default(uuid())
+  sourceId       String
+  revision       Int
+  recordedBy     String
+  recordedAt     DateTime
+  expiresAt      DateTime
+  manifest       Json
+  manifestSha256 String
+  pinId String? @unique @map("attemptPinId")
+  pin RecipeAttemptPin? @relation(fields:[pinId,sourceId,revision],references:[id,sourceId,revision],onDelete:Restrict)
+  draft ImporterRecipeDraft @relation(fields: [sourceId,revision], references: [sourceId,revision], onDelete:Restrict)
+  bodies         ImporterRecipeCaptureBody[]
+  stagedAttempt  IngestionAttempt?
+
+  @@index([expiresAt])
+}
+
+model ImporterRecipeCaptureBody {
+  runId    String
+  position Int
+  body     Bytes
+  run      ImporterRecipeCaptureRun @relation(fields: [runId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([runId, position])
 }
 
 model AdminDraft {
@@ -962,6 +1055,8 @@ priorAttempt IngestionAttempt? @relation("AttemptRetry", fields: [priorAttemptId
   retries        IngestionAttempt[]     @relation("AttemptRetry")
   run            IngestionRun           @relation(fields: [runId], references: [id], onDelete: Cascade)
   candidate      IngestionCandidate?
+  recipeCaptureId String? @unique
+  recipeCapture ImporterRecipeCaptureRun? @relation(fields: [recipeCaptureId], references: [id], onDelete: Restrict)
 
   @@index([runId, festivalSlug])
   @@index([festivalSlug, endedAt])

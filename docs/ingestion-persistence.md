@@ -58,3 +58,314 @@ After registration, let the existing native worker collect normally. Inspect onl
 use protected candidate review/publication and public readback before calling the task delivered.
 Registration alone is not evidence of published camping facts or a complete editorial overview.
 The native CLI tests use a disposable database; never exercise registration on production as a test.
+
+## Universal importer configuration and replay
+
+Recipe v1 is a versioned data format for authorized source operators.
+The shared engine owns its bounded operations, input checks and output semantics.
+A source binding owns the exact registered HTTPS origin, edition and permitted
+routes; a recipe revision owns the document order, selectors and JSON paths.
+Registering a draft does not configure a worker or change source cadence.
+
+The internal draft repository requires an administrator identity and an exact
+registered source and edition. It appends an immutable binding/recipe pair and
+an audit receipt in one transaction. Each edit appends a different draft
+revision without changing previous pairs. The draft revision selects the exact
+pair; the binding and recipe each keep their own revision. Within a source,
+reusing a component ID and revision requires identical content. Changing a
+selector can reuse the binding, and changing a binding can reuse the recipe.
+
+### Administrator recipe API
+
+Use `POST /api/admin/importer-recipes` with a current administrator session,
+the trusted application `Origin` header and a JSON object with an `operation`
+field. Editors and ingestion-agent credentials do not grant access. Replies
+are not cacheable. The request envelope is capped at 5 MiB of UTF-8 JSON,
+independently of the four-document and per-document limits in the engine;
+for large comparisons, use two separate previews rather than exceeding the
+wire limit. Submit only public-source captures, not credentials or private data.
+
+- `validate` accepts `binding` and `recipe` without saving. `register` also
+  requires `sourceId` and `editionId` and appends the validated pair. Both
+  take an optional positive integer `draftRevision`; it is required when
+  the component revisions differ. Without it, the shared component revision
+  remains the draft revision, preserving older clients and stored drafts.
+  The returned `revision` is the draft revision used in all later commands.
+- `preview` takes `sourceId`, `revision` and `captures`. `compare` takes
+  `sourceId`, `revisions: { before, after }` and `input`: either
+  `{ mode: "shared", captures }` or `{ mode: "per-revision", before, after }`.
+  Each capture has `url`, `format` (`html` or `json`), UTC millisecond
+  `observedAt` and `body`. The output contains extracted evidence, not the
+  original body. Both commands are offline.
+- `shadow` takes only `sourceId` and an exact registered draft `revision`.
+  It needs no activation and returns ephemeral observations and diagnostics,
+  not response bodies, an attempt, a candidate or publication authority. It
+  checks current source/edition applicability in a read-only snapshot before
+  using the same bounded native GET and PostgreSQL origin limiter as the
+  worker. Only that limiter can change: a remote rate-limit response pauses
+  the origin for the worker too. Shadow does not change source cadence,
+  retry counters, freshness, selection, queues, captures or catalogue state.
+- `selection` takes `sourceId` and returns the edition ID, selected revision
+  (or null for legacy) and generation. After reviewing the diff, `select`
+  takes `sourceId`, `expectedGeneration`, `reason` and
+  `target: { revision, captures }` to select an exact revision, including a
+  previous revision for rollback. Use `target: null` to return to legacy.
+  A stale generation returns 409. On an uncertain response, first call
+  `selectionReceipt` with the same fields instead of resubmitting the write.
+- To inspect or decide a staged candidate, use the [recipe review API](ingestion-agent-review.md#administrator-recipe-review-api).
+
+Deploying this API does not change any selection. Default-mode release checks
+must read status only; exercise acquisition, selection and rollback on a disposable DB with mocked transport.
+
+Recipe acquisition uses one PostgreSQL-coordinated slot per canonical HTTPS
+origin across worker processes. Different bindings, editions and revisions
+on the same origin share the slot and the same Retry-After pause. An acquired
+slot covers DNS, the single request and bounded body consumption. The whole
+acquisition has a 20-second deadline; abandoned 30-second slots expire. Only
+the current unexpired owner can release a slot or update its pause. The
+database clock governs lease expiry and Retry-After; no database transaction
+holds locks across network I/O. This is separate from the source lease and
+does not change cadence or activate a source.
+
+Replay accepts captured public documents only. It never follows a link over the
+network. Route discovery selects exactly one previously authorized, captured
+destination. Each document must prove its own edition. Each output carries
+its source URL, observed time and document hash; it is a preview, not reviewed
+catalogue evidence. Use `shared` captures to compare two revisions on identical
+inputs (for example, when a selector changes). When an approved document route
+changes, choose `per-revision` and supply a complete capture set for each
+revision. Each set must independently pass its revision's route and edition
+checks. The preview labels the comparison mode and returns both sets of
+document evidence; differences on separate captures cannot be attributed to
+recipe edits alone. Historical preview uses the immutable draft's original
+route even after the source URL changes. Captures are not stored by the draft
+repository.
+
+Replay accepts well-formed Unicode capture text only. Its SHA-256 covers the
+UTF-8 encoding of exactly the text fed to the parser; invalid UTF-16 surrogate
+code units are rejected, not silently replaced during hashing.
+
+For mixed-edition HTML, set the step's `section` selector to the specific
+edition container. It must select exactly one element in the capture; year and
+field readers are then HTML-only and each selector starts at a direct child
+of that element (further ` > ` parts descend one level each). A scoped field
+returns its section, year and field selectors with the year actually read from
+the captured bytes. A neighboring section cannot provide the year or field
+match. Choose selectors for the relevant edition boundary: markup alone
+does not establish that the chosen container is authoritative. Document-wide
+readers remain available for existing previews, but do not produce section
+proof. Neither preview is permission to publish.
+
+Offline diagnostics report a collected, failed or not-attempted outcome for
+each graph step. Linked steps are required unless the pinned recipe marks
+them optional; the entry step is always required. A failed step contributes
+no fields and its descendants are not attempted; independent successful
+steps retain their own evidence. A malformed parser input reports its declared
+format, capture digest and acquisition time, without returning the body or
+counting the document as collected. A missing capture has no such proof.
+When a parent was successfully collected but discovery fails, diagnostics give
+the parent step and digest, exact selector, authorized destination, and the
+failure category. They never return the rejected link or base URL, or count
+the failed attempt as discovery evidence. Required collection completeness
+does not prove roster completeness, section-local edition evidence or publication
+eligibility. Diagnostics are not accepted as activation receipts: revision
+comparison and activation still require every step to succeed.
+
+The offline sealed-replay helper verifies restored inputs against a manifest
+digest obtained separately from a trusted run record. The v1 manifest binds the
+exact validated recipe/binding pair, diagnostic engine version, original expiry,
+and each supplied parser input's authorized URL, format, acquisition time,
+UTF-8 length and digest. A discovery-only page or a malformed input is still
+included if acquired. Before any parser runs, the helper verifies all supplied
+inputs and rejects corrupt, extra or mismatched documents. A missing manifest,
+a missing expected document and expiry have distinct unavailable outcomes.
+Expiry is inclusive and checked against the caller's trusted clock. A valid
+restore can reproduce a parser failure; it cannot fetch a replacement input.
+
+New native worker captures use manifest v2. Each descriptor additionally binds
+the requested and final URLs (identical for the direct transport), empty
+redirect history, HTTP 200 status and a bounded, normalized Content-Type
+media type if present. Parameters, cookies and all other raw response headers
+are not retained. The transport does not follow redirects or retain non-200
+responses as parser inputs. A present Content-Type must match the pinned
+parser format: HTML or XHTML for HTML, and application/json or an application
++json media type for JSON. A malformed or mismatched type yields the typed
+`unexpectedContentType` diagnostic without retaining the body. An absent header
+does not change the pinned parser or edition-proof requirements. The header is
+not evidence of a verified fact. Supplied administrator captures and historical
+manifests remain replayable without requiring new HTTP metadata.
+When a native run retains at least one document, its manifest also seals
+typed acquisition failures for steps with no parser input. It retains only
+the step identifier, failure category and the applicable HTTP status or
+shared-origin retry time, never an error message, failure body or raw header.
+Offline replay and an interrupted worker handoff retain those diagnostics
+without re-fetching; they do not count as evidence or change review eligibility.
+
+The internal capture store can append an immutable run record for a registered
+recipe draft and store its exact UTF-8 parser inputs in separate PostgreSQL
+payload rows. The trusted run record retains the pinned draft reference,
+manifest, digest, administrator identity and expiry even after payload deletion.
+New captures require the currently authorized source/edition; historical replay
+uses the pinned draft, not the current source URL. Administrator replay and
+purge require the existing administrator capability. A claimed worker can
+store and stage only its own attempt-bound inputs. There is no public route.
+Use only inputs from an approved public acquisition;
+integrity verification does not screen content for private data or credentials.
+
+The storage boundary allows at most four 512 KiB inputs per run and requires a
+future expiry at most seven days after **each** acquisition. The internal store
+shares a 16 MiB logical payload budget across all sources and revisions. Each
+document is charged its UTF-8 byte length or 32 KiB, whichever is greater, so
+even empty documents consume capacity. The manifest, charge and persisted
+bodies use the same validated snapshot. Stores fail atomically at the limit;
+concurrent stores may instead receive a serialization conflict. Expired bytes
+count until purge actually removes them.
+
+At expiry, replay returns unavailable without reading the payload. Purge
+removes only expired bodies and preserves audit lineage. The internal batch
+operation uses a trusted clock and removes at most 32 bodies per call, oldest
+expiry first among unlocked rows. Concurrent batches skip locked bodies: a
+count of zero means nothing was removed by that call, not proof that no
+expired bodies remain. The native due path runs this batch; see the native
+execution contract below. Restoring a
+pre-expiry snapshot does not extend the original expiry. The logical budget
+does not bound database files, audit manifests, WAL or backups. Before enabling
+production capture, approve operational quotas and purge cadence, access and
+backup-retention controls, and verify an isolated restore under those controls.
+The excerpt-only policy still applies to the legacy path; retained recipe
+captures are governed by the separate policy above.
+
+The internal activation operation requires an administrator, the expected
+selection generation, a concise non-sensitive audit reason, and successful offline replay against the exact target
+pair. The audit records the old/new generation and revision plus the documents
+supporting the replay, including discovery-only steps. Activation rejects
+future-dated capture evidence. Registration, selection and pinning reject
+archived editions and require the currently registered route. To roll back
+across a route change, an authorized source configuration change must restore
+the earlier route before selecting that revision with its own evidence.
+Alternatively, clear the selection to leave it inactive. The generation
+advances even after deactivation, so delayed operators cannot overwrite a
+newer selection. A selection snapshot binds one immutable pair for a future
+attempt even if the pointer changes later.
+
+When an activation response is lost, the internal read-only receipt lookup
+requires the original administrator, source, expected generation, target,
+reason and complete capture inputs. It matches a versioned intent digest in
+the audit (canonical capture order, exact document strings and capture metadata),
+without rerunning extraction or consulting the active pointer. Each operation
+copies the submitted source, actor, generation, reason and capture data before
+awaiting database work, so validation, replay, audit and receipt resolution use
+the same intent. It does not retry
+activation or establish ongoing permission for a historical selection. Older
+audit entries without an intent digest cannot produce an exact receipt.
+
+An opt-in recipe claim commits an immutable, uniquely identified attempt pin
+in the same transaction as the native lease. The pin identifies the exact
+source and revision pair, the selection generation and the claim time. The
+draft preserves the edition and authorized binding even after source edits or
+rollback. A denied claim creates no receipt, and a failed receipt insert rolls
+back the lease. Expiry, reclaim, release and completion can clear or replace
+the live pointer but do not rewrite history. A receipt records a claim, not a
+successful fetch or an authorized observation.
+
+New claims also retain a versioned catalogue comparison baseline from the
+same repeatable-read transaction: edition identity, dates, status and
+completeness, the date-matched organizer name and the ordered roster's artist
+IDs, billing, position and status. Version 2 also preserves the public
+catalogue name and aliases of each artist already on that edition's roster,
+so later catalogue edits cannot change those historical comparison inputs.
+Version 3 also pins the organizer publication ID, even when its dates differ
+from the current edition. This detects a provenance-only change before apply.
+This is roster-scoped evidence only: it cannot establish global alias
+uniqueness, resolve new artists, or authorize publication. The baseline
+does not snapshot credentials, source bodies or private user data. The exact claim fails without taking a lease if the baseline exceeds
+2,048 roster entries or 256 KiB of serialized JSON. The ordered due worker
+records an inapplicable selection or unusable baseline as a pre-attempt
+error and applies native backoff in the same transaction, so later due
+sources can proceed without a legacy fallback. When a busy or paused shared
+origin denies acquisition, the worker defers its next run without touching the
+previous success, last attempt or failure counters, even if it already captured
+a document. Any sealed inputs and diagnostics are retained for offline replay,
+but the deferred collection cannot create a new review candidate. If an earlier
+worker already staged the exact capture before interruption, the live fenced
+attempt can finish that partial review handoff without reacquiring or refreshing
+the source. Version 1 remains readable
+without names or aliases, and older pins may have no baseline at all. Never fill these
+gaps from the current catalogue. Check current catalogue preconditions
+separately at apply time.
+
+An administrator can retain one capture set for a live recipe claim by
+supplying the original attempt ID, owner and lease revision. Capture storage
+checks the matching source, draft and selection generation while holding
+their lease and selection locks. Inputs must be acquired at or after claim
+time. The store writes the immutable attempt reference and manifest with
+the payloads; it does not persist the lease owner in the capture record or
+change source state. The claimed worker can retain its own bounded acquisition
+under a distinct runtime label, without borrowing an administrator identity.
+The original manifest remains replayable until its
+expiry even if the worker releases the lease or the recipe rolls back.
+A successful administrator-only replay of a linked capture returns the
+historical attempt identity and its validated claim-time baseline alongside
+the extraction preview. An older linked pin reports a null baseline;
+unlinked draft previews have no attempt metadata. Replay rejects a malformed,
+unsupported or wrong-edition/year baseline rather than substituting live data.
+
+Comparison version 1 reports whether each observed lineup name has no, one,
+or multiple exact name/alias matches in the pinned roster. Matching uses the
+same Unicode and whitespace normalization as extraction but is case-sensitive.
+Several spellings for one artist do not create an ambiguity; the same spelling
+for distinct roster artists does. The organizer comparison reports same or
+different text against the pinned date-matched name, not organizer identity.
+Missing observations stay distinct from unavailable historical facts (including
+lineup identities in baseline version 1). Comparison neither infers roster
+completeness or removals nor resolves global identity, creates a candidate,
+or grants review or publication authority.
+
+Recipe-mode workers acknowledge success or failure with the source, revision,
+selection generation and attempt ID from the original claim. Completion locks
+the matching selection and checks the live attempt ID, owner, source revision
+and expiry. Rollback to the same revision does not revive an old attempt.
+Legacy leased persistence, publication and acknowledgement reject recipe
+leases; ordinary legacy leases keep their existing behavior.
+
+Internal [recipe review staging and rejection](ingestion-agent-review.md) link a
+nonpublishable candidate and its audit history to the original attempt and sealed
+capture. The internal claimed worker uses the pinned transport and shared
+origin budget, seals its inputs and requests pending review. Repeating the
+same live claim stages the already sealed capture without a second fetch.
+Completion of a staged candidate is separately fenced and atomically releases
+the lease while recording which pin may proceed to review. Optional collection
+failures retain the supported evidence but preserve the last successful check
+time and use the native failure backoff. The attempt remains in review while
+its run is recorded as partial, not successful. Sealed replay distinguishes a
+missing acquired input (fetch) from invalid extraction evidence even after
+interrupted staging. Completion does not apply the candidate or update canonical
+field freshness. The native due scheduler dispatches the
+exact pinned recipe for explicitly activated sources and otherwise keeps the
+legacy worker. Before claiming work, each native non-fixture due invocation uses
+the database clock to remove up to 32 expired capture bodies without deleting
+manifests or audit rows. This also runs on idle ticks, without a separate timer.
+The protected decision is separate: the organizer-only path
+records the producing document's observation time even for a no-op, without
+refreshing unrelated fields or the source's last success. The reference
+fixtures cover a lineup page and a multi-step organizer source. No source
+migration or legacy cleanup is enabled by these changes.
+
+The separate acquisition preflight accepts an injected one-request transport (no
+default network adapter). It requests validated routes only when the existing
+replay confirms their discovery evidence. It does not follow redirects or
+retry requests; a shared instance admits one in-flight request per origin,
+including body reads, and honors a rate-limit pause across binding revisions.
+The test transport exercises this contract, including deferral and resumption.
+This preflight does not persist responses, provide DNS/connection policy, or
+change the native scheduler, source freshness, or publication.
+
+The native acquisition capability takes an authorized binding revision, performs
+one direct HTTPS GET to an exact listed path, and reuses the legacy transport's
+public request identity without inheriting source headers, redirect behavior or
+retries. It rejects non-public or mixed DNS answers and dials one checked literal
+with TLS and the HTTP Host tied to the registered DNS name. It takes only a
+complete unencoded HTTP 200 as parser input. It rejects a range response
+(`Content-Range` or `multipart/byteranges`) even if its status is 200, and
+passes Retry-After through to acquisition. The claimed worker uses this
+transport with the shared PostgreSQL origin limiter; this does not change live source selection or publication.

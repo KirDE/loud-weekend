@@ -1,0 +1,479 @@
+import { load } from "cheerio";
+import { captureInput, sha256Text } from "./capture.ts";
+import type { Capture } from "./capture.ts";
+import { MAX_FIELD_VALUES, validateRecipePair } from "./schema.ts";
+import type { RecipeStep } from "./schema.ts";
+
+type Document = {
+  capture: Capture;
+  html?: ReturnType<typeof load>;
+  json?: unknown;
+  hash: string;
+};
+
+type Evidence = { url: string; observedAt: string; documentSha256: string; stepId: string };
+type SectionProof = {
+  sectionSelector: string;
+  editionSelector: string;
+  fieldSelector: string;
+  observedYear: number;
+};
+type Reader = RecipeStep["edition"];
+type HtmlReader = Extract<Reader, { kind: "html" }>;
+type EditionProof = { observedYear: number } & (
+  | { scope: "document"; editionReader: Reader; valueReader: Reader }
+  | {
+      scope: "htmlSection";
+      sectionSelector: string;
+      editionReader: HtmlReader;
+      valueReader: HtmlReader;
+    }
+);
+type Observation<T> = {
+  value: T;
+  evidence: Evidence;
+  editionProof: EditionProof;
+  sectionProof?: SectionProof;
+};
+
+type FormatFailure = { format: Capture["format"]; evidence: Evidence };
+type EditionLocator =
+  | { scope: "document"; reader: Reader }
+  | { scope: "htmlSection"; sectionSelector: string; reader: HtmlReader };
+type EditionFailure = {
+  locator: EditionLocator;
+  expectedYear: number;
+  evidence: Evidence;
+} & ({ kind: "unproven" } | { kind: "yearMismatch"; observedYear: number });
+type FieldFailure = {
+  field: keyof RecipeStep["fields"];
+  reader: Reader;
+  evidence: Evidence;
+  edition: { observedYear: number } & EditionLocator;
+};
+type LinkLocator = {
+  parentStepId: string;
+  parentDocumentSha256: string;
+  linkSelector: string;
+  targetUrl: string;
+};
+type DiscoveryProof = LinkLocator & { linkForm: "absolute" | "rootRelative" };
+const linkFailureMessages = {
+  missingMatch: "Missing or ambiguous document link",
+  ambiguousMatch: "Missing or ambiguous document link",
+  notAnchor: "Missing or ambiguous document link",
+  differentTarget: "Document link differs from authorized destination",
+  explicitBase: "Relative links with an explicit document base are unsupported",
+} as const;
+type LinkFailure = LinkLocator & { kind: keyof typeof linkFailureMessages };
+type StepContext = { stepId: string; required: boolean; discovery?: DiscoveryProof };
+type StepOutcome = StepContext &
+  (
+    | { outcome: "collected"; evidence: Evidence }
+    | { outcome: "failed"; reason: "captureUnavailable" }
+    | { outcome: "failed"; reason: "linkEvidence"; linkFailure: LinkFailure }
+    | { outcome: "failed"; reason: "documentFormat"; formatFailure: FormatFailure }
+    | { outcome: "failed"; reason: "editionEvidence"; editionFailure: EditionFailure }
+    | { outcome: "failed"; reason: "fieldEvidence"; fieldFailure: FieldFailure }
+    | { outcome: "notAttempted"; reason: "dependencyUnavailable" }
+  );
+type LineupObservation = Observation<string[]> & {
+  items: { value: string; matchIndex: number }[];
+};
+type Observations = { lineup?: LineupObservation; organizerName?: Observation<string> };
+
+export class RecipeReplayError extends Error {}
+
+class EvidenceError extends RecipeReplayError {}
+
+class StepError extends RecipeReplayError {
+  readonly reason: "captureUnavailable" | "dependencyUnavailable";
+
+  constructor(reason: StepError["reason"], message: string) {
+    super(message);
+    this.reason = reason;
+  }
+}
+
+class LinkEvidenceError extends RecipeReplayError {
+  readonly linkFailure: LinkFailure;
+
+  constructor(linkFailure: LinkFailure) {
+    super(linkFailureMessages[linkFailure.kind]);
+    this.linkFailure = linkFailure;
+  }
+}
+
+class DocumentFormatError extends RecipeReplayError {
+  readonly formatFailure: FormatFailure;
+
+  constructor(message: string, formatFailure: FormatFailure) {
+    super(message);
+    this.formatFailure = formatFailure;
+  }
+}
+
+class EditionEvidenceError extends RecipeReplayError {
+  readonly editionFailure: EditionFailure;
+
+  constructor(message: string, editionFailure: EditionFailure) {
+    super(message);
+    this.editionFailure = editionFailure;
+  }
+}
+
+class FieldEvidenceError extends RecipeReplayError {
+  readonly fieldFailure: FieldFailure;
+
+  constructor(message: string, fieldFailure: FieldFailure) {
+    super(message);
+    this.fieldFailure = fieldFailure;
+  }
+}
+
+function jsonDocument(input: string): unknown {
+  try {
+    return JSON.parse(input) as unknown;
+  } catch {
+    throw new EvidenceError("Invalid captured JSON");
+  }
+}
+
+function openDocument(capture: Capture, hash: string): Document {
+  return capture.format === "html"
+    ? { capture, hash, html: load(capture.body) }
+    : { capture, hash, json: jsonDocument(capture.body) };
+}
+
+function readPath(root: unknown, path: (string | number)[]): unknown {
+  for (const key of path) {
+    if (
+      root === null ||
+      typeof root !== "object" ||
+      Array.isArray(root) !== (typeof key === "number") ||
+      !Object.hasOwn(root, key)
+    )
+      return undefined;
+    root = (root as Record<string | number, unknown>)[key];
+  }
+  return root;
+}
+
+function readValues(doc: Document, reader: Reader, section?: string): unknown[] {
+  if (reader.kind === "html") {
+    const html = doc.html;
+    if (!html) throw new EvidenceError("Missing HTML");
+    let matches;
+    if (section) {
+      matches = html(section);
+      if (matches.length !== 1) throw new EvidenceError("Missing or ambiguous edition section");
+      for (const part of reader.selector.split(" > ")) matches = matches.children(part);
+    } else {
+      matches = html(reader.selector);
+    }
+    if (matches.length > MAX_FIELD_VALUES) throw new EvidenceError("Too many field matches");
+    return matches.toArray().map((node) => html(node).text());
+  }
+  let root = doc.json;
+  if (reader.kind === "jsonLd") {
+    const blocks = doc.html?.('script[type="application/ld+json"]');
+    if (blocks?.length !== 1) throw new EvidenceError("Missing or ambiguous JSON-LD");
+    root = jsonDocument(blocks.text());
+  }
+  const value = readPath(root, reader.path);
+  return Array.isArray(value) ? value : [value];
+}
+
+export function normalizeRecipeText(value: string) {
+  return value.normalize("NFC").replace(/\s+/gu, " ").trim();
+}
+
+function textValues(doc: Document, reader: Reader, limit: number, section?: string): string[] {
+  const raw = readValues(doc, reader, section);
+  if (!raw.length || raw.length > limit)
+    throw new EvidenceError("Missing or ambiguous field evidence");
+  return raw.map((value) => {
+    const text = typeof value === "number" && Number.isFinite(value) ? String(value) : value;
+    if (typeof text !== "string" || !text.isWellFormed()) {
+      throw new EvidenceError("Invalid field evidence");
+    }
+    const normalized = normalizeRecipeText(text);
+    if (!normalized || normalized.length > 200 || /\p{Cc}/u.test(normalized)) {
+      throw new EvidenceError("Invalid field evidence");
+    }
+    return normalized;
+  });
+}
+
+function linkForm(parent: Document, locator: LinkLocator): DiscoveryProof["linkForm"] {
+  const { linkSelector, targetUrl } = locator;
+  const html = parent.html;
+  const matches = html?.(linkSelector);
+  if (!html || !matches?.length) throw new LinkEvidenceError({ ...locator, kind: "missingMatch" });
+  if (matches.length !== 1) throw new LinkEvidenceError({ ...locator, kind: "ambiguousMatch" });
+  if (!matches.is("a[href]")) throw new LinkEvidenceError({ ...locator, kind: "notAnchor" });
+  const href = matches.attr("href");
+  if (href === targetUrl) return "absolute";
+  if (href !== new URL(targetUrl).pathname) {
+    throw new LinkEvidenceError({ ...locator, kind: "differentTarget" });
+  }
+  // Root-relative evidence is only supported when the capture URL is the document base.
+  if (html("base[href]").length) throw new LinkEvidenceError({ ...locator, kind: "explicitBase" });
+  return "rootRelative";
+}
+
+function discoverStep(
+  { access }: RecipeStep,
+  binding: ReturnType<typeof validateRecipePair>["binding"],
+  docs: ReadonlyMap<string, Document>,
+): DiscoveryProof | undefined {
+  if (access.kind === "entry") return undefined;
+  const parent = docs.get(access.from);
+  if (!parent) throw new StepError("dependencyUnavailable", "Missing discovery document");
+  const locator = {
+    parentStepId: access.from,
+    parentDocumentSha256: parent.hash,
+    linkSelector: access.selector,
+    targetUrl: binding.origin + access.targetPath,
+  };
+  return { ...locator, linkForm: linkForm(parent, locator) };
+}
+
+function verifyEdition(
+  step: RecipeStep,
+  doc: Document,
+  evidence: Evidence,
+  expectedYear: number,
+  locator: EditionLocator,
+): number {
+  const context = { locator, evidence, expectedYear };
+  let marker: string;
+  try {
+    [marker] = textValues(doc, step.edition, 1, step.section);
+  } catch (error) {
+    if (!(error instanceof EvidenceError)) throw error;
+    throw new EditionEvidenceError(error.message, { ...context, kind: "unproven" });
+  }
+  if (!/^[1-9][0-9]{3}$/.test(marker)) {
+    throw new EditionEvidenceError("Invalid edition evidence", { ...context, kind: "unproven" });
+  }
+  const observedYear = Number(marker);
+  if (observedYear !== expectedYear) {
+    throw new EditionEvidenceError("Wrong edition evidence", {
+      ...context,
+      kind: "yearMismatch",
+      observedYear,
+    });
+  }
+  return observedYear;
+}
+
+function collectStep(
+  step: RecipeStep,
+  expectedYear: number,
+  url: string,
+  input: ReadonlyMap<string, Capture>,
+) {
+  const capture = input.get(url);
+  if (!capture || capture.format !== step.format)
+    throw new StepError("captureUnavailable", "Missing authorized captured document");
+
+  const evidence = {
+    url,
+    observedAt: capture.observedAt,
+    documentSha256: sha256Text(capture.body),
+    stepId: step.id,
+  };
+  let doc: Document;
+  try {
+    doc = openDocument(capture, evidence.documentSha256);
+  } catch (error) {
+    if (!(error instanceof EvidenceError)) throw error;
+    throw new DocumentFormatError(error.message, { format: capture.format, evidence });
+  }
+  const locator: EditionLocator =
+    step.section && step.edition.kind === "html"
+      ? { scope: "htmlSection", sectionSelector: step.section, reader: step.edition }
+      : { scope: "document", reader: step.edition };
+  const observedYear = verifyEdition(step, doc, evidence, expectedYear, locator);
+  function observe<T>(value: T, reader: Reader): Observation<T> {
+    if (!step.section || step.edition.kind !== "html" || reader.kind !== "html") {
+      return {
+        value,
+        evidence,
+        editionProof: {
+          scope: "document",
+          observedYear,
+          editionReader: step.edition,
+          valueReader: reader,
+        },
+      };
+    }
+    return {
+      value,
+      evidence,
+      editionProof: {
+        scope: "htmlSection",
+        sectionSelector: step.section,
+        observedYear,
+        editionReader: step.edition,
+        valueReader: reader,
+      },
+      sectionProof: {
+        sectionSelector: step.section,
+        editionSelector: step.edition.selector,
+        fieldSelector: reader.selector,
+        observedYear,
+      },
+    };
+  }
+  function collectField(field: FieldFailure["field"], reader: Reader, limit: number) {
+    try {
+      return textValues(doc, reader, limit, step.section);
+    } catch (error) {
+      if (!(error instanceof EvidenceError)) throw error;
+      const edition = { ...locator, observedYear };
+      throw new FieldEvidenceError(error.message, { field, reader, evidence, edition });
+    }
+  }
+  const observations: Observations = {};
+  if (step.fields.lineup) {
+    const values = collectField("lineup", step.fields.lineup, MAX_FIELD_VALUES);
+    observations.lineup = {
+      ...observe([...new Set(values)], step.fields.lineup),
+      items: values.map((value, matchIndex) => ({ value, matchIndex })),
+    };
+  }
+  if (step.fields.organizerName) {
+    const [value] = collectField("organizerName", step.fields.organizerName, 1);
+    observations.organizerName = observe(value, step.fields.organizerName);
+  }
+  return { doc, evidence, observations };
+}
+
+function executeReplay(
+  bindingInput: unknown,
+  recipeInput: unknown,
+  captures: readonly Capture[],
+  strict: boolean,
+) {
+  const { binding, recipe } = validateRecipePair(bindingInput, recipeInput);
+  const routes = recipe.steps.map(({ access }) =>
+    access.kind === "entry" ? binding.entryPath : access.targetPath,
+  );
+  const allowed = new Set(
+    (strict ? binding.documentPaths : routes).map((path) => binding.origin + path),
+  );
+  if (
+    (strict && captures.length !== recipe.steps.length) ||
+    captures.length > recipe.steps.length
+  ) {
+    throw new RecipeReplayError("Unexpected captured document count");
+  }
+  const input = new Map<string, Capture>();
+  for (const capture of captures) {
+    if (!captureInput.safeParse(capture).success || !allowed.has(capture.url)) {
+      throw new RecipeReplayError("Invalid captured document");
+    }
+    if (input.has(capture.url)) throw new RecipeReplayError("Duplicate captured document");
+    input.set(capture.url, capture);
+  }
+  const docs = new Map<string, Document>();
+  const documents: Evidence[] = [];
+  const observations: Observations = {};
+  const steps: StepOutcome[] = [];
+  for (const step of recipe.steps) {
+    const context: StepContext = { stepId: step.id, required: step.required !== false };
+    try {
+      const discovery = discoverStep(step, binding, docs);
+      if (discovery) context.discovery = discovery;
+      const url = discovery?.targetUrl ?? binding.origin + binding.entryPath;
+      const collected = collectStep(step, binding.editionYear, url, input);
+      docs.set(step.id, collected.doc);
+      documents.push(collected.evidence);
+      Object.assign(observations, collected.observations);
+      steps.push({ ...context, outcome: "collected", evidence: collected.evidence });
+    } catch (error) {
+      if (strict) throw error;
+      if (error instanceof DocumentFormatError) {
+        steps.push({
+          ...context,
+          outcome: "failed",
+          reason: "documentFormat",
+          formatFailure: error.formatFailure,
+        });
+      } else if (error instanceof EditionEvidenceError) {
+        steps.push({
+          ...context,
+          outcome: "failed",
+          reason: "editionEvidence",
+          editionFailure: error.editionFailure,
+        });
+      } else if (error instanceof FieldEvidenceError) {
+        steps.push({
+          ...context,
+          outcome: "failed",
+          reason: "fieldEvidence",
+          fieldFailure: error.fieldFailure,
+        });
+      } else if (error instanceof LinkEvidenceError) {
+        steps.push({
+          ...context,
+          outcome: "failed",
+          reason: "linkEvidence",
+          linkFailure: error.linkFailure,
+        });
+      } else if (!(error instanceof StepError)) {
+        throw error;
+      } else if (error.reason === "dependencyUnavailable") {
+        steps.push({ ...context, outcome: "notAttempted", reason: error.reason });
+      } else {
+        steps.push({ ...context, outcome: "failed", reason: error.reason });
+      }
+    }
+  }
+  return {
+    preview: {
+      bindingId: binding.bindingId,
+      bindingRevision: binding.revision,
+      recipeId: recipe.recipeId,
+      recipeRevision: recipe.revision,
+      editionYear: binding.editionYear,
+      documents,
+      observations,
+    },
+    steps,
+  };
+}
+
+/** Strict preview for revision comparison and activation: every step must succeed. */
+export function replayRecipe(
+  bindingInput: unknown,
+  recipeInput: unknown,
+  captures: readonly Capture[],
+) {
+  return executeReplay(bindingInput, recipeInput, captures, true).preview;
+}
+
+/** Offline diagnostics only. A complete collection does not certify roster completeness or permission. */
+export function diagnoseRecipeReplay(
+  bindingInput: unknown,
+  recipeInput: unknown,
+  captures: readonly Capture[],
+) {
+  const { preview, steps } = executeReplay(bindingInput, recipeInput, captures, false);
+  const requiredCollectionComplete = steps.every(
+    ({ required, outcome }) => !required || outcome === "collected",
+  );
+  return { ...preview, steps, requiredCollectionComplete };
+}
+
+/** Diagnose from sealed inputs on both first dispatch and interrupted handoff. */
+export function recipeCollectionOutcome(steps: readonly StepOutcome[]) {
+  if (steps.every(({ outcome }) => outcome === "collected")) return "success";
+  // A missing eligible capture is acquisition; an unattempted descendant is not
+  // a separate failure. In mixed failures report the earlier pipeline stage.
+  return steps.some((step) => step.outcome === "failed" && step.reason === "captureUnavailable")
+    ? "fetch_error"
+    : "parser_error";
+}

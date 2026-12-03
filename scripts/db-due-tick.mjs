@@ -6,6 +6,15 @@ import { mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 
 const execute = promisify(execFile);
+// Child diagnostics can contain URLs or exception text. Relay only one known
+// collection/maintenance label; keep every other byte inside the child result.
+function collectionFailureStage(stderr) {
+  if (typeof stderr !== "string" || Buffer.byteLength(stderr) > 65536) return;
+  const labels = stderr.split("\n").filter((line) => line.includes("db_due_failure_stage="));
+  if (labels.length !== 1) return;
+  return /^db_due_failure_stage=(capture_cleanup|fetch|extraction)$/.exec(labels[0])?.[1];
+}
+
 // Separate bounded operations: never skip drain because fetching failed or was idle.
 export async function runTick(run) {
   const counts = {
@@ -18,7 +27,12 @@ export async function runTick(run) {
   };
   try {
     const summary = await run("fetch");
-    if (summary.status === "NO_DUE_SOURCES" && summary.attempted === 0) counts.idle = 1;
+    if (
+      summary.attempted === 0 &&
+      (summary.status === "NO_DUE_SOURCES" ||
+        (summary.status === "RECIPE_DEFERRED" && summary.fetchErrors === 0))
+    )
+      counts.idle = 1;
     else if (
       summary.attempted === 1 &&
       summary.fetchErrors === 0 &&
@@ -26,8 +40,10 @@ export async function runTick(run) {
     )
       counts.fetch_ok = 1;
     else throw new Error("Invalid bounded fetch result");
-  } catch {
+  } catch (error) {
     counts.fetch_error = 1;
+    const stage = collectionFailureStage(error?.stderr);
+    if (stage) counts.stage = stage;
   }
   try {
     const result = await run("drain");

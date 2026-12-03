@@ -34,8 +34,8 @@ case "$mode" in
         while IFS= read -r line || [[ -n "$line" ]]; do
           if [[ "$line" == *db_due_failure_stage=* ]]; then
             case "$line" in
-              db_due_failure_stage=claim|db_due_failure_stage=source_setup|db_due_failure_stage\
-=source_lookup|db_due_failure_stage=fetch|db_due_failure_stage=extraction|db_due_failure_stage=\
+              db_due_failure_stage=capture_cleanup|db_due_failure_stage=claim|db_due_failure_stage=source_setup|\
+db_due_failure_stage=source_lookup|db_due_failure_stage=fetch|db_due_failure_stage=extraction|db_due_failure_stage=\
 attempt_persistence|db_due_failure_stage=artifact_write|db_due_failure_stage=publication|db_due\
 _failure_stage=lease_completion|db_due_failure_stage=result_recording|db_due_failure_stage=run_finalization)
                 stage="${line#db_due_failure_stage=}"; (( stage_count += 1 ));;

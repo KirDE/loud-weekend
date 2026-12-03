@@ -36,7 +36,7 @@ export async function readFreshnessEvidence(db: Prisma.TransactionClient, now: D
         SELECT a."endedAt" AS "checkedAt"
         FROM "IngestionAttempt" a
         JOIN "IngestionCandidate" c ON c."attemptId" = a.id AND c."festivalSlug" = f.slug
-        WHERE a."festivalSlug" = f.slug AND a."requestedUrl" = s.url
+        WHERE a."festivalSlug" = f.slug AND a."requestedUrl" = s.url AND a."recipeCaptureId" IS NULL
           AND a."endedAt" <= (${now.toISOString()}::timestamptz AT TIME ZONE 'UTC')
           AND a."httpStatus" BETWEEN 200 AND 299
           AND a.status IN ('UNCHANGED', 'PUBLISHABLE') AND c."reviewState" <> 'REJECTED'

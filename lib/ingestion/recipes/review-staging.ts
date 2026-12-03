@@ -1,0 +1,163 @@
+import { Prisma, type PrismaClient } from "@prisma/client";
+import { completeRecipeSourceLease } from "../lease.ts";
+import { createIngestionRun, finishIngestionRun } from "../repository.ts";
+import { INGESTION_SCHEMA_VERSION } from "../types.ts";
+import { RECIPE_WORKER_LABEL, type CaptureAttempt } from "./capture-store.ts";
+import { findSharedOriginDenial } from "./capture.ts";
+import { recipeCollectionOutcome } from "./replay.ts";
+import { lockRecipeReviewInput } from "./review-preflight.ts";
+
+/**
+ * Record one pending candidate for a sealed capture. This internal handoff has
+ * no legacy candidate payload, scheduler effects or authority to publish.
+ */
+export function stageRecipeReview(
+  db: PrismaClient,
+  input: { captureId: string; sourceCommit: string; actorId: string },
+) {
+  return stageReview(db, input, { actorId: input.actorId }, "MANUAL");
+}
+
+/** Worker staging can only create a pending candidate for its own sealed capture. */
+export function stageWorkerRecipeReview(
+  db: PrismaClient,
+  input: {
+    captureId: string;
+    sourceCommit: string;
+    worker: CaptureAttempt;
+    trigger: "SCHEDULE" | "MANUAL";
+  },
+) {
+  const { id, owner, updatedAt } = input.worker;
+  return stageReview(
+    db,
+    input,
+    { worker: { id, owner, updatedAt: new Date(updatedAt) } },
+    input.trigger,
+  );
+}
+
+async function stageReview(
+  db: PrismaClient,
+  { captureId: id, sourceCommit }: { captureId: string; sourceCommit: string },
+  authority: { actorId: string } | { worker: CaptureAttempt },
+  trigger: "SCHEDULE" | "MANUAL",
+) {
+  return db.$transaction(
+    async (tx) => {
+      const match = await lockRecipeReviewInput(tx, { id, ...authority });
+      if (match.status !== "stagingMatch") return match;
+      const previous = await tx.ingestionAttempt.findUnique({
+        where: { recipeCaptureId: id },
+        select: {
+          candidate: {
+            select: { id: true, reviewState: true, publishable: true, publishedAt: true },
+          },
+        },
+      });
+      if (previous) {
+        if (!previous.candidate) throw new Error("Recipe staging history is incomplete");
+        const { id: candidateId, reviewState, publishable, publishedAt } = previous.candidate;
+        if (reviewState !== "PENDING" || publishable || publishedAt) {
+          return { status: "blocked" as const, reason: "candidateNotPending" as const };
+        }
+        return { status: "staged" as const, candidateId };
+      }
+
+      // Allow the exact previously staged handoff above, but never create a new
+      // candidate from evidence collected before a shared-origin deferral.
+      if (findSharedOriginDenial(match.acquisitionFailures ?? []))
+        return { status: "blocked" as const, reason: "acquisitionDeferred" as const };
+
+      const { attempt, checkedAt, entryUrl, festivalSlug, manifestSha256, preview } = match;
+      const endedAt = new Date(checkedAt);
+      const startedAt = new Date(attempt.claimedAt);
+      const outcome = recipeCollectionOutcome(preview.steps);
+      const run = await createIngestionRun(tx, {
+        trigger,
+        totalSources: 1,
+        sourceCommit,
+        startedAt,
+      });
+      const stored = await tx.ingestionAttempt.create({
+        data: {
+          runId: run.id,
+          recipeCaptureId: id,
+          festivalSlug,
+          requestedUrl: entryUrl,
+          startedAt,
+          endedAt,
+          durationMs: endedAt.getTime() - startedAt.getTime(),
+          parserVersions: { binding: preview.bindingRevision, recipe: preview.recipeRevision },
+          status: "REVIEW",
+          error: outcome === "success" ? null : `Recipe collection: ${outcome}`,
+        },
+      });
+      const candidate = await tx.ingestionCandidate.create({
+        data: {
+          runId: run.id,
+          attemptId: stored.id,
+          festivalSlug,
+          schemaVersion: INGESTION_SCHEMA_VERSION,
+          sourceYear: preview.editionYear,
+          normalized: {},
+          warnings: [],
+          publishable: false,
+        },
+        select: { id: true },
+      });
+      await finishIngestionRun(tx, run.id, endedAt);
+      await tx.adminAuditEntry.create({
+        data: {
+          actorId: "actorId" in authority ? authority.actorId : null,
+          actorLabel: "worker" in authority ? RECIPE_WORKER_LABEL : "administrator",
+          action: "ingestion.recipe.stage",
+          target: candidate.id,
+          metadata: { captureId: id, attemptPinId: attempt.id, manifestSha256 },
+        },
+      });
+      return { status: "staged" as const, candidateId: candidate.id };
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+  );
+}
+
+/** Hand an exact pending capture to human review without keeping an artificial live lease. */
+export function completeStagedRecipeReview(
+  db: PrismaClient,
+  input: { captureId: string; candidateId: string; worker: CaptureAttempt },
+) {
+  const { captureId, candidateId, worker: identity } = input;
+  const worker = { ...identity, updatedAt: new Date(identity.updatedAt) };
+  return db.$transaction(
+    async (tx) => {
+      const match = await lockRecipeReviewInput(tx, { id: captureId, worker });
+      if (match.status !== "stagingMatch") return match;
+      const { attempt, checkedAt, preview } = match;
+      // Required collection is checked by preflight. An optional failure can leave
+      // usable evidence but does not refresh the source or reset native backoff.
+      const outcome = recipeCollectionOutcome(preview.steps);
+      const acknowledged = await completeRecipeSourceLease(
+        tx,
+        {
+          id: attempt.sourceId,
+          owner: worker.owner,
+          updatedAt: worker.updatedAt,
+          now: new Date(checkedAt),
+          outcome,
+        },
+        {
+          sourceId: attempt.sourceId,
+          revision: attempt.revision,
+          generation: attempt.generation,
+          attemptId: attempt.id,
+        },
+        candidateId,
+      );
+      return acknowledged
+        ? { status: "completed" as const, outcome }
+        : { status: "blocked" as const, reason: "candidateNotPending" as const };
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+  );
+}

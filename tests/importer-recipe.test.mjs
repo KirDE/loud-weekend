@@ -1,0 +1,956 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { test } from "node:test";
+import { compareRecipeCatalogue } from "../lib/ingestion/recipes/catalogue-comparison.ts";
+import { reconcileSealedRecipeReview } from "../lib/ingestion/recipes/review-observations.ts";
+import { diagnoseRecipeReplay, replayRecipe } from "../lib/ingestion/recipes/replay.ts";
+import { replaySealedRecipe, sealRecipeCaptures } from "../lib/ingestion/recipes/sealed-replay.ts";
+
+const origin = "https://festival.example";
+const observedAt = "2026-12-01T10:00:00.000Z";
+const html = (path, body) => ({ url: origin + path, format: "html", body, observedAt });
+const reader = (selector) => ({ kind: "html", selector });
+const entry = { kind: "entry" };
+const binding = {
+  version: 1,
+  bindingId: "example-2027",
+  revision: 1,
+  editionYear: 2027,
+  origin,
+  entryPath: "/edition",
+  documentPaths: ["/edition", "/about"],
+};
+const recipe = {
+  version: 1,
+  recipeId: "example",
+  revision: 1,
+  steps: [{ id: "home", access: entry, format: "html", edition: reader("#year"), fields: {} }],
+};
+const lineupRecipe = structuredClone(recipe);
+lineupRecipe.steps[0].fields.lineup = reader(".artist");
+const lineup = html("/edition", '<h1 id="year">2027</h1><p class="artist">A &amp; B</p>');
+
+const linkedRecipe = structuredClone(recipe);
+linkedRecipe.steps.push({
+  id: "about",
+  access: { kind: "link", from: "home", selector: "#organizer", targetPath: "/about" },
+  format: "json",
+  edition: { kind: "json", path: ["edition", "year"] },
+  fields: { organizerName: { kind: "json", path: ["edition", "organizer"] } },
+});
+const home = html("/edition", '<h1 id="year">2027</h1><a id="organizer" href="/about">About</a>');
+const about = {
+  url: origin + "/about",
+  format: "json",
+  body: JSON.stringify({ edition: { year: 2027, organizer: "Example Organizer" } }),
+  observedAt,
+};
+
+test("a lineup replay emits pinned revisions, normalized values and document evidence", () => {
+  const result = replayRecipe(binding, lineupRecipe, [lineup]);
+  assert.equal(result.bindingRevision, 1);
+  assert.equal(result.recipeRevision, 1);
+  assert.equal(result.editionYear, 2027);
+  assert.deepEqual(result.observations.lineup.value, ["A & B"]);
+  assert.deepEqual(result.observations.lineup.editionProof, {
+    scope: "document",
+    observedYear: 2027,
+    editionReader: reader("#year"),
+    valueReader: reader(".artist"),
+  });
+  assert.equal(result.observations.lineup.evidence.observedAt, observedAt);
+  assert.equal(result.observations.lineup.evidence.url, origin + "/edition");
+  assert.match(result.observations.lineup.evidence.documentSha256, /^[a-f0-9]{64}$/);
+});
+
+test("lineup proof retains exact normalized match indexes before deduplication", () => {
+  const sectionRecipe = structuredClone(lineupRecipe);
+  sectionRecipe.steps[0].section = "#current";
+  const capture = html(
+    "/edition",
+    '<section id="archive"><p class="artist">Archive Act</p></section>' +
+      '<section id="current"><h1 id="year">2027</h1>' +
+      '<p class="artist">A &amp; B</p><p class="artist">Solo</p>' +
+      '<p class="artist"> A  &amp;   B </p></section>',
+  );
+  for (const result of [
+    replayRecipe(binding, sectionRecipe, [capture]),
+    diagnoseRecipeReplay(binding, sectionRecipe, [capture]),
+  ]) {
+    const claim = result.observations.lineup;
+    assert.equal(claim.editionProof.scope, "htmlSection");
+    assert.deepEqual(claim.value, ["A & B", "Solo"]);
+    assert.deepEqual(claim.items, [
+      { value: "A & B", matchIndex: 0 },
+      { value: "Solo", matchIndex: 1 },
+      { value: "A & B", matchIndex: 2 },
+    ]);
+  }
+});
+
+test("multi-step replay retains discovery evidence without attributing organizer data to it", () => {
+  const result = replayRecipe(binding, linkedRecipe, [about, home]);
+  assert.equal(result.observations.organizerName.value, "Example Organizer");
+  assert.equal(result.observations.organizerName.evidence.url, about.url);
+  assert.deepEqual(
+    result.documents.map(({ stepId, url }) => [stepId, url]),
+    [
+      ["home", home.url],
+      ["about", about.url],
+    ],
+  );
+  assert.deepEqual(result.observations.organizerName.evidence, result.documents[1]);
+  assert.deepEqual(result.observations.organizerName.editionProof, {
+    scope: "document",
+    observedYear: 2027,
+    editionReader: { kind: "json", path: ["edition", "year"] },
+    valueReader: { kind: "json", path: ["edition", "organizer"] },
+  });
+});
+
+test("JSON-LD uses a bounded explicit path and rejects multiple blocks", () => {
+  const jsonLdRecipe = structuredClone(lineupRecipe);
+  jsonLdRecipe.steps[0].fields.lineup = { kind: "jsonLd", path: ["performer"] };
+  jsonLdRecipe.steps[0].edition = { kind: "jsonLd", path: ["year"] };
+  const block = '<script type="application/ld+json">{"year":2027,"performer":["A","B"]}</script>';
+  const one = html("/edition", block);
+  const { lineup } = replayRecipe(binding, jsonLdRecipe, [one]).observations;
+  assert.deepEqual(lineup.value, ["A", "B"]);
+  assert.deepEqual(lineup.items, [
+    { value: "A", matchIndex: 0 },
+    { value: "B", matchIndex: 1 },
+  ]);
+  assert.deepEqual(lineup.editionProof, {
+    scope: "document",
+    observedYear: 2027,
+    editionReader: { kind: "jsonLd", path: ["year"] },
+    valueReader: { kind: "jsonLd", path: ["performer"] },
+  });
+  assert.throws(
+    () => replayRecipe(binding, jsonLdRecipe, [{ ...one, body: one.body + block }]),
+    /ambiguous/,
+  );
+  const archive = html("/edition", '<h1 id="year">2027</h1>' + block.replace("2027", "2026"));
+  const rejected = diagnoseRecipeReplay(binding, jsonLdRecipe, [archive]);
+  assert.deepEqual(rejected.observations, {});
+  assert.equal(rejected.steps[0].reason, "editionEvidence");
+});
+
+test("revision changes and rollback can be replayed over identical evidence", () => {
+  const modified = { ...lineup, body: lineup.body + '<p class="alternate">Alternate</p>' };
+  const next = structuredClone(lineupRecipe);
+  next.revision = 2;
+  next.steps[0].fields.lineup = reader(".alternate");
+  const original = replayRecipe(binding, lineupRecipe, [modified]);
+  assert.deepEqual(replayRecipe(binding, next, [modified]).observations.lineup.value, [
+    "Alternate",
+  ]);
+  assert.deepEqual(replayRecipe(binding, lineupRecipe, [modified]), original);
+});
+
+test("wrong and ambiguous edition evidence fail closed, including on the discovered document", () => {
+  const foreign = { ...about, body: about.body.replace("2027", "2026") };
+  assert.throws(() => replayRecipe(binding, linkedRecipe, [home, foreign]), /Wrong edition/);
+  const ambiguous = { ...lineup, body: lineup.body + '<b id="year">2027</b>' };
+  assert.throws(() => replayRecipe(binding, lineupRecipe, [ambiguous]), /ambiguous/);
+});
+
+test("only the exact approved link and captured origin are accepted", () => {
+  for (const href of ["https://other.example/about", "/about?x=1", "/archive", "/about#name"]) {
+    const changed = { ...home, body: home.body.replace('href="/about"', `href="${href}"`) };
+    assert.throws(
+      () => replayRecipe(binding, linkedRecipe, [changed, about]),
+      /authorized destination/,
+    );
+  }
+  assert.throws(
+    () =>
+      replayRecipe(binding, linkedRecipe, [home, { ...about, url: "https://other.example/about" }]),
+    /Invalid captured document/,
+  );
+  for (const origin of ["http://festival.example", "https://127.0.0.1", "https://service.local"]) {
+    assert.throws(() => replayRecipe({ ...binding, origin }, lineupRecipe, [lineup]));
+  }
+});
+
+test("documents declaring a base must provide an absolute authorized link", () => {
+  const withBase = {
+    ...home,
+    body: '<base href="/edition">' + home.body,
+  };
+  assert.throws(
+    () => replayRecipe(binding, linkedRecipe, [withBase, about]),
+    /explicit document base/,
+  );
+  const absolute = {
+    ...withBase,
+    body: withBase.body.replace('href="/about"', `href="${about.url}"`),
+  };
+  const result = replayRecipe(binding, linkedRecipe, [absolute, about]);
+  assert.equal(result.observations.organizerName.evidence.url, about.url);
+});
+
+test("unbound and ambiguous navigation is rejected", () => {
+  assert.throws(
+    () => replayRecipe({ ...binding, documentPaths: ["/edition"] }, linkedRecipe, [home, about]),
+    /authorized document/,
+  );
+  const duplicateLink = { ...home, body: home.body + '<a id="organizer" href="/about">Again</a>' };
+  assert.throws(
+    () => replayRecipe(binding, linkedRecipe, [duplicateLink, about]),
+    /ambiguous document link/,
+  );
+});
+
+test("unknown operations, unbounded payloads and excessive output are rejected", () => {
+  const arbitrary = structuredClone(lineupRecipe);
+  arbitrary.steps[0].fields.lineup = reader("main :has(p)");
+  assert.throws(() => replayRecipe(binding, arbitrary, [lineup]));
+  assert.throws(() =>
+    replayRecipe(binding, lineupRecipe, [{ ...lineup, body: "é".repeat(300000) }]),
+  );
+  const many = { ...lineup, body: lineup.body + '<p class="artist">A</p>'.repeat(150) };
+  assert.throws(() => replayRecipe(binding, lineupRecipe, [many]), /Too many field matches/);
+});
+
+test("detailed replay retains independent evidence when an optional linked capture is absent", () => {
+  const optionalRecipe = structuredClone(linkedRecipe);
+  optionalRecipe.steps[0].fields.lineup = reader(".artist");
+  optionalRecipe.steps[1].required = false;
+  const entryCapture = { ...home, body: home.body + '<p class="artist">A</p>' };
+  const diagnostics = diagnoseRecipeReplay(binding, optionalRecipe, [entryCapture]);
+  assert.equal(diagnostics.requiredCollectionComplete, true);
+  assert.deepEqual(
+    diagnostics.steps.map(({ stepId, outcome, required }) => [stepId, outcome, required]),
+    [
+      ["home", "collected", true],
+      ["about", "failed", false],
+    ],
+  );
+  assert.equal(diagnostics.steps[1].reason, "captureUnavailable");
+  assert.deepEqual(diagnostics.observations.lineup.value, ["A"]);
+  assert.equal(diagnostics.observations.organizerName, undefined);
+  assert.throws(
+    () => replayRecipe(binding, optionalRecipe, [entryCapture]),
+    /Unexpected captured document count/,
+  );
+  assert.equal(
+    diagnoseRecipeReplay(binding, optionalRecipe, [entryCapture, about]).steps[1].outcome,
+    "collected",
+  );
+});
+
+test("detailed replay separates discovery proof from the linked document and its field proof", () => {
+  const parentSha256 = createHash("sha256").update(home.body).digest("hex");
+  const proof = {
+    parentStepId: "home",
+    parentDocumentSha256: parentSha256,
+    linkSelector: "#organizer",
+    linkForm: "rootRelative",
+    targetUrl: about.url,
+  };
+  const collected = diagnoseRecipeReplay(binding, linkedRecipe, [about, home]);
+  assert.equal(collected.steps[0].discovery, undefined);
+  assert.deepEqual(collected.steps[1].discovery, proof);
+  assert.equal(collected.observations.organizerName.evidence.stepId, "about");
+  assert.notEqual(collected.observations.organizerName.evidence.documentSha256, parentSha256);
+
+  const missing = diagnoseRecipeReplay(binding, linkedRecipe, [home]);
+  assert.equal(missing.steps[1].reason, "captureUnavailable");
+  assert.deepEqual(missing.steps[1].discovery, proof);
+  assert.equal(missing.observations.organizerName, undefined);
+
+  const rejected = { ...home, body: home.body.replace('href="/about"', 'href="/other"') };
+  const mismatch = diagnoseRecipeReplay(binding, linkedRecipe, [rejected, about]);
+  assert.equal(mismatch.steps[1].reason, "linkEvidence");
+  assert.equal(mismatch.steps[1].discovery, undefined);
+
+  const absolute = { ...home, body: home.body.replace('href="/about"', `href="${about.url}"`) };
+  const direct = diagnoseRecipeReplay(binding, linkedRecipe, [absolute, about]);
+  assert.equal(direct.steps[1].discovery.linkForm, "absolute");
+});
+
+test("rejected discovery identifies the exact parent and failure without returning source links", () => {
+  const marker = '<h1 id="year">2027</h1>';
+  const goodLink = '<a id="organizer" href="/about">About</a>';
+  const cases = [
+    ["missingMatch", marker, /Missing or ambiguous document link/],
+    ["ambiguousMatch", marker + goodLink + goodLink, /Missing or ambiguous document link/],
+    [
+      "notAnchor",
+      marker + '<span id="organizer">About</span>',
+      /Missing or ambiguous document link/,
+    ],
+    ["differentTarget", marker + '<a id="organizer" href="/withheld-slug">About</a>', /differs/],
+    ["explicitBase", '<base href="/withheld-slug/">' + marker + goodLink, /explicit document base/],
+  ];
+  for (const [kind, body, message] of cases) {
+    const parent = html("/edition", body);
+    const { manifest, sha256 } = sealRecipeCaptures(
+      binding,
+      linkedRecipe,
+      [parent, about],
+      "2026-12-02T10:00:00.000Z",
+    );
+    const result = replaySealedRecipe(
+      binding,
+      linkedRecipe,
+      sha256,
+      manifest,
+      [about, parent],
+      observedAt,
+    );
+    assert.equal(result.status, "replayed");
+    const { preview } = result;
+    assert.equal(preview.requiredCollectionComplete, false);
+    assert.deepEqual(preview.steps[1], {
+      stepId: "about",
+      required: true,
+      outcome: "failed",
+      reason: "linkEvidence",
+      linkFailure: {
+        kind,
+        parentStepId: "home",
+        parentDocumentSha256: createHash("sha256").update(body).digest("hex"),
+        linkSelector: "#organizer",
+        targetUrl: about.url,
+      },
+    });
+    assert.deepEqual(preview.observations, {});
+    assert.deepEqual(
+      preview.documents.map(({ stepId }) => stepId),
+      ["home"],
+    );
+    assert.doesNotMatch(JSON.stringify(preview), /withheld-slug/);
+    assert.throws(() => replayRecipe(binding, linkedRecipe, [parent, about]), message);
+  }
+});
+
+test("detailed replay fails closed on wrong-edition ancestors and never uses their descendants", () => {
+  const foreign = { ...home, body: home.body.replace("2027", "2026") };
+  const diagnostics = diagnoseRecipeReplay(binding, linkedRecipe, [about, foreign]);
+  assert.equal(diagnostics.requiredCollectionComplete, false);
+  assert.deepEqual(
+    diagnostics.steps.map(({ outcome, reason }) => [outcome, reason]),
+    [
+      ["failed", "editionEvidence"],
+      ["notAttempted", "dependencyUnavailable"],
+    ],
+  );
+  assert.deepEqual(diagnostics.observations, {});
+  assert.deepEqual(diagnostics.documents, []);
+});
+
+test("edition diagnostics distinguish an observed mismatch from unproven evidence", () => {
+  for (const [marker, finding] of [
+    ['<h1 id="year"> 2026 </h1>', { kind: "yearMismatch", observedYear: 2026 }],
+    ['<h1 id="year">sensitive fixture text</h1>', { kind: "unproven" }],
+    ['<h1 id="year">2026</h1><h2 id="year">2027</h2>', { kind: "unproven" }],
+    ["", { kind: "unproven" }],
+  ]) {
+    const capture = { ...home, body: home.body.replace('<h1 id="year">2027</h1>', marker) };
+    const result = diagnoseRecipeReplay(binding, linkedRecipe, [capture, about]);
+    assert.deepEqual(result.steps[0].editionFailure, {
+      locator: { scope: "document", reader: reader("#year") },
+      expectedYear: 2027,
+      evidence: {
+        stepId: "home",
+        url: home.url,
+        observedAt,
+        documentSha256: createHash("sha256").update(capture.body).digest("hex"),
+      },
+      ...finding,
+    });
+    assert.equal(result.steps[1].reason, "dependencyUnavailable");
+    assert.deepEqual(result.observations, {});
+    assert.deepEqual(result.documents, []);
+    assert.equal(result.requiredCollectionComplete, false);
+    assert.ok(!JSON.stringify(result).includes("sensitive fixture text"));
+    assert.throws(() => replayRecipe(binding, linkedRecipe, [capture, about]), /evidence/);
+  }
+});
+
+test("detailed replay identifies the failed reader without retaining partly extracted fields", () => {
+  const both = structuredClone(lineupRecipe);
+  both.steps[0].fields.organizerName = reader("#missing");
+  const diagnostics = diagnoseRecipeReplay(binding, both, [lineup]);
+  assert.deepEqual(diagnostics.observations, {});
+  assert.deepEqual(diagnostics.documents, []);
+  assert.equal(diagnostics.requiredCollectionComplete, false);
+  assert.equal(diagnostics.steps[0].reason, "fieldEvidence");
+  assert.deepEqual(diagnostics.steps[0].fieldFailure, {
+    field: "organizerName",
+    reader: reader("#missing"),
+    evidence: {
+      url: lineup.url,
+      stepId: "home",
+      observedAt,
+      documentSha256: createHash("sha256").update(lineup.body).digest("hex"),
+    },
+    edition: { scope: "document", observedYear: 2027, reader: reader("#year") },
+  });
+  assert.throws(() => replayRecipe(binding, both, [lineup]), /Missing or ambiguous field evidence/);
+});
+
+test("a field failure does not allow discovery through the failed document", () => {
+  const withRequiredField = structuredClone(linkedRecipe);
+  withRequiredField.steps[0].fields.lineup = reader(".artist");
+  const diagnostics = diagnoseRecipeReplay(binding, withRequiredField, [home, about]);
+  assert.equal(diagnostics.steps[0].fieldFailure.field, "lineup");
+  assert.equal(diagnostics.steps[1].reason, "dependencyUnavailable");
+  assert.equal(diagnostics.steps[1].discovery, undefined);
+  assert.deepEqual(diagnostics.documents, []);
+  assert.deepEqual(diagnostics.observations, {});
+});
+
+test("detailed replay validates the capture envelope even for optional steps", () => {
+  const options = structuredClone(linkedRecipe);
+  options.steps[1].required = false;
+  assert.throws(
+    () => diagnoseRecipeReplay(binding, options, [home, { ...about, url: home.url }]),
+    /Duplicate/,
+  );
+  assert.throws(() =>
+    diagnoseRecipeReplay(binding, options, [
+      home,
+      { ...about, url: "https://other.example/about" },
+    ]),
+  );
+  assert.throws(() =>
+    diagnoseRecipeReplay(binding, options, [home, { ...about, body: "a".repeat(512 * 1024 + 1) }]),
+  );
+  options.steps[0].required = false;
+  assert.throws(() => diagnoseRecipeReplay(binding, options, [home, about]));
+});
+
+test("failed required discovery leaves independent evidence but never certifies required collection", () => {
+  const withLineup = structuredClone(linkedRecipe);
+  withLineup.steps[0].fields.lineup = reader(".artist");
+  const noLink = { ...lineup };
+  const diagnostics = diagnoseRecipeReplay(binding, withLineup, [about, noLink]);
+  assert.equal(diagnostics.requiredCollectionComplete, false);
+  assert.equal(diagnostics.steps[1].reason, "linkEvidence");
+  assert.deepEqual(diagnostics.observations.lineup.value, ["A & B"]);
+  assert.equal(diagnostics.observations.organizerName, undefined);
+  assert.deepEqual(diagnoseRecipeReplay(binding, withLineup, [noLink, about]), diagnostics);
+  assert.throws(
+    () => replayRecipe(binding, withLineup, [noLink, about]),
+    /Missing or ambiguous document link/,
+  );
+});
+
+const mixedEdition = html(
+  "/edition",
+  '<section id="archive"><b class="year">2026</b><p class="act">Archived Act</p></section>' +
+    '<section id="current"><b class="year">2027</b><div class="roster">' +
+    '<p class="act">Current Act</p></div></section>',
+);
+const scopedRecipe = {
+  ...recipe,
+  steps: [
+    {
+      ...recipe.steps[0],
+      section: "#current",
+      edition: reader(".year"),
+      fields: { lineup: reader(".roster > .act") },
+    },
+  ],
+};
+
+test("a mixed-edition page only emits HTML fields relative to the selected edition section", () => {
+  const { observations, documents } = replayRecipe(binding, scopedRecipe, [mixedEdition]);
+  assert.deepEqual(observations.lineup.value, ["Current Act"]);
+  assert.deepEqual(observations.lineup.editionProof, {
+    scope: "htmlSection",
+    sectionSelector: "#current",
+    observedYear: 2027,
+    editionReader: reader(".year"),
+    valueReader: reader(".roster > .act"),
+  });
+  assert.deepEqual(observations.lineup.sectionProof, {
+    sectionSelector: "#current",
+    editionSelector: ".year",
+    fieldSelector: ".roster > .act",
+    observedYear: 2027,
+  });
+  assert.deepEqual(observations.lineup.evidence, documents[0]);
+  assert.equal(documents[0].sectionProof, undefined);
+});
+
+test("scoped year and field selectors cannot borrow evidence from the neighboring edition", () => {
+  const crossedField = structuredClone(scopedRecipe);
+  crossedField.steps[0].fields.lineup = reader("#archive > .act");
+  const crossedYear = structuredClone(scopedRecipe);
+  crossedYear.steps[0].edition = reader("#archive > .year");
+  const archive = structuredClone(scopedRecipe);
+  archive.steps[0].section = "#archive";
+  archive.steps[0].fields.lineup = reader(".act");
+
+  for (const [invalid, reason] of [
+    [crossedField, "fieldEvidence"],
+    [crossedYear, "editionEvidence"],
+    [archive, "editionEvidence"],
+  ]) {
+    assert.throws(() => replayRecipe(binding, invalid, [mixedEdition]), /evidence/);
+    const diagnostic = diagnoseRecipeReplay(binding, invalid, [mixedEdition]);
+    assert.deepEqual(diagnostic.observations, {});
+    assert.equal(diagnostic.steps[0].reason, reason);
+    if (reason === "fieldEvidence") {
+      assert.equal(diagnostic.steps[0].fieldFailure.field, "lineup");
+      assert.deepEqual(diagnostic.steps[0].fieldFailure.edition, {
+        scope: "htmlSection",
+        sectionSelector: "#current",
+        observedYear: 2027,
+        reader: reader(".year"),
+      });
+    } else {
+      assert.equal(diagnostic.steps[0].fieldFailure, undefined);
+      assert.deepEqual(diagnostic.steps[0].editionFailure.locator, {
+        scope: "htmlSection",
+        sectionSelector: invalid.steps[0].section,
+        reader: invalid.steps[0].edition,
+      });
+      assert.equal(
+        diagnostic.steps[0].editionFailure.observedYear,
+        invalid === archive ? 2026 : undefined,
+      );
+    }
+    assert.equal(diagnostic.requiredCollectionComplete, false);
+  }
+});
+
+test("a missing or non-unique section and a document-wide reader fail closed", () => {
+  const duplicate = {
+    ...mixedEdition,
+    body: mixedEdition.body + '<section id="current"></section>',
+  };
+  for (const capture of [lineup, duplicate]) {
+    assert.throws(() => replayRecipe(binding, scopedRecipe, [capture]), /edition section/);
+  }
+  const mixedReaders = structuredClone(scopedRecipe);
+  mixedReaders.steps[0].fields.lineup = { kind: "jsonLd", path: ["performer"] };
+  assert.throws(() => replayRecipe(binding, mixedReaders, [mixedEdition]), /HTML readers/);
+});
+
+test("scoped HTML readers do not expand simple selectors into recursive searches", () => {
+  const nested = {
+    ...mixedEdition,
+    body: mixedEdition.body.replace(
+      "</div>",
+      "</div>" + '<section><p class="act">Nested Archive Act</p></section>',
+    ),
+  };
+  const broadField = structuredClone(scopedRecipe);
+  broadField.steps[0].fields.lineup = reader(".act");
+  assert.throws(() => replayRecipe(binding, broadField, [nested]), /field evidence/);
+  assert.deepEqual(replayRecipe(binding, scopedRecipe, [nested]).observations.lineup.value, [
+    "Current Act",
+  ]);
+});
+
+test("capture evidence survives a UTF-8 round trip without changing the observation", () => {
+  const capture = { ...lineup, body: lineup.body.replace("A &amp; B", "Écho 🎶 \uFFFD") };
+  const bytes = Buffer.from(capture.body, "utf8");
+  const original = replayRecipe(binding, lineupRecipe, [capture]);
+  const restored = replayRecipe(binding, lineupRecipe, [
+    { ...capture, body: bytes.toString("utf8") },
+  ]);
+  assert.deepEqual(restored, original);
+  assert.deepEqual(original.observations.lineup.value, ["Écho 🎶 \uFFFD"]);
+  assert.equal(
+    original.documents[0].documentSha256,
+    createHash("sha256").update(bytes).digest("hex"),
+  );
+});
+
+test("capture evidence rejects malformed Unicode instead of hashing different parser input", () => {
+  for (const replay of [replayRecipe, diagnoseRecipeReplay]) {
+    const badHtml = { ...lineup, body: lineup.body.replace("A &amp; B", "Act \uD800") };
+    const badJson = { ...about, body: about.body.replace("Example Organizer", "Organizer \uDC00") };
+    assert.throws(() => replay(binding, lineupRecipe, [badHtml]), /Invalid captured document/);
+    assert.throws(
+      () => replay(binding, linkedRecipe, [home, badJson]),
+      /Invalid captured document/,
+    );
+  }
+});
+
+test("sealed replay restores all inputs, including discovery-only pages, without a network capability", (t) => {
+  const expiresAt = "2026-12-02T10:00:00.000Z";
+  const sealed = sealRecipeCaptures(binding, linkedRecipe, [about, home], expiresAt);
+  const stored = JSON.parse(JSON.stringify(sealed.manifest));
+  assert.deepEqual(
+    stored.documents.map((doc) => doc.url),
+    [home.url, about.url],
+  );
+  assert.equal(
+    stored.documents.some((doc) => "body" in doc),
+    false,
+  );
+  assert.deepEqual(sealRecipeCaptures(binding, linkedRecipe, [home, about], expiresAt), sealed);
+  const fetch = t.mock.method(globalThis, "fetch", () => {
+    throw new Error("Network is forbidden");
+  });
+  const result = replaySealedRecipe(
+    binding,
+    linkedRecipe,
+    sealed.sha256,
+    stored,
+    [about, home],
+    observedAt,
+  );
+  assert.deepEqual(result, {
+    status: "replayed",
+    preview: diagnoseRecipeReplay(binding, linkedRecipe, [home, about]),
+  });
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test("sealed replay reports absent or expired storage without returning partial results", () => {
+  const expiresAt = "2026-12-02T10:00:00.000Z";
+  const { manifest, sha256 } = sealRecipeCaptures(binding, linkedRecipe, [home, about], expiresAt);
+  assert.deepEqual(replaySealedRecipe(binding, linkedRecipe, sha256, null, [], observedAt), {
+    status: "unavailable",
+    reason: "missingManifest",
+  });
+  for (const bodies of [[home], [about], []]) {
+    assert.deepEqual(
+      replaySealedRecipe(binding, linkedRecipe, sha256, manifest, bodies, observedAt),
+      { status: "unavailable", reason: "missingDocument" },
+    );
+  }
+  assert.equal(
+    replaySealedRecipe(
+      binding,
+      linkedRecipe,
+      sha256,
+      manifest,
+      [home, about],
+      "2026-12-02T09:59:59.999Z",
+    ).status,
+    "replayed",
+  );
+  assert.deepEqual(
+    replaySealedRecipe(binding, linkedRecipe, sha256, manifest, [home, about], expiresAt),
+    { status: "unavailable", reason: "expired" },
+  );
+});
+
+test("sealed replay rejects changed manifest, recipe and document metadata or bytes", () => {
+  const expiresAt = "2026-12-02T10:00:00.000Z";
+  const { manifest, sha256 } = sealRecipeCaptures(binding, linkedRecipe, [home, about], expiresAt);
+  const changedRecipe = structuredClone(linkedRecipe);
+  changedRecipe.steps[1].required = false;
+  const changedBinding = { ...binding, revision: 2 };
+  for (const [b, r, m] of [
+    [binding, linkedRecipe, { ...manifest, expiresAt: "2026-12-03T10:00:00.000Z" }],
+    [binding, linkedRecipe, { ...manifest, documents: manifest.documents.slice(1) }],
+    [binding, changedRecipe, manifest],
+    [changedBinding, linkedRecipe, manifest],
+  ]) {
+    assert.deepEqual(replaySealedRecipe(b, r, sha256, m, [home, about], observedAt), {
+      status: "invalid",
+    });
+  }
+  for (const input of [
+    [home, { ...about, body: about.body.replace("Example Organizer", "Different Result!") }],
+    [home, { ...about, observedAt: "2026-12-01T10:00:00.001Z" }],
+    [home, { ...about, format: "html" }],
+    [home, { ...about, url: origin + "/unlisted" }],
+    [home, home],
+    [home, { ...about, body: "é".repeat(262145) }],
+  ]) {
+    assert.deepEqual(
+      replaySealedRecipe(binding, linkedRecipe, sha256, manifest, input, observedAt),
+      { status: "invalid" },
+    );
+  }
+});
+
+test("a sealed malformed parser input remains distinguishable from a missing stored input", () => {
+  const bad = { ...about, body: '{"parserInputOnly":' };
+  const { manifest, sha256 } = sealRecipeCaptures(
+    binding,
+    linkedRecipe,
+    [home, bad],
+    "2026-12-02T10:00:00.000Z",
+  );
+  const result = replaySealedRecipe(
+    binding,
+    linkedRecipe,
+    sha256,
+    manifest,
+    [bad, home],
+    observedAt,
+  );
+  assert.equal(result.status, "replayed");
+  assert.equal(result.preview.requiredCollectionComplete, false);
+  assert.equal(result.preview.steps[1].reason, "documentFormat");
+  const expectedEvidence = {
+    stepId: "about",
+    url: bad.url,
+    observedAt: bad.observedAt,
+    documentSha256: createHash("sha256").update(bad.body).digest("hex"),
+  };
+  assert.deepEqual(result.preview.steps[1].formatFailure, {
+    format: "json",
+    evidence: expectedEvidence,
+  });
+  assert.equal(manifest.documents[1].sha256, expectedEvidence.documentSha256);
+  assert.deepEqual(
+    result.preview.documents.map(({ stepId }) => stepId),
+    ["home"],
+  );
+  assert.deepEqual(result.preview.observations, {});
+  assert.doesNotMatch(JSON.stringify(result.preview), /parserInputOnly/);
+  assert.throws(() => replayRecipe(binding, linkedRecipe, [bad, home]), /Invalid captured JSON/);
+});
+
+test("restore canonicalizes stored object keys but does not invent an unacquired document", () => {
+  const { manifest, sha256 } = sealRecipeCaptures(
+    binding,
+    linkedRecipe,
+    [home],
+    "2026-12-02T10:00:00.000Z",
+  );
+  const reversed = (record) => Object.fromEntries(Object.entries(record).reverse());
+  const stored = reversed({ ...manifest, documents: manifest.documents.map(reversed) });
+  const result = replaySealedRecipe(
+    reversed(binding),
+    reversed(linkedRecipe),
+    sha256,
+    stored,
+    [home],
+    observedAt,
+  );
+  assert.equal(result.status, "replayed");
+  assert.equal(result.preview.requiredCollectionComplete, false);
+  assert.equal(result.preview.steps[1].reason, "captureUnavailable");
+  assert.deepEqual(
+    replaySealedRecipe(binding, linkedRecipe, sha256, manifest, [home, about], observedAt),
+    { status: "invalid" },
+  );
+  assert.deepEqual(
+    replaySealedRecipe(binding, linkedRecipe, sha256, manifest, [home], "2026-12-01T09:59:59.999Z"),
+    { status: "invalid" },
+  );
+});
+
+test("recipe catalogue comparison separates missing facts from exact text agreement", () => {
+  const values = {
+    lineup: { value: ["Méta Band", "méta band"] },
+    organizerName: { value: "Méta Events" },
+  };
+  const entry = {
+    artistId: "artist-id",
+    artist: { name: "Me\u0301ta Band", aliases: [" Méta   Band "] },
+  };
+  const baseline = { version: 2, lineup: [entry, entry], organizerName: " Me\u0301ta  Events " };
+  assert.deepEqual(compareRecipeCatalogue(values, baseline), {
+    version: 1,
+    lineup: {
+      status: "compared",
+      names: [
+        { name: "Méta Band", status: "uniqueInRoster", artistId: "artist-id" },
+        { name: "méta band", status: "notInRoster" },
+      ],
+    },
+    organizerName: { status: "sameText" },
+  });
+  assert.deepEqual(compareRecipeCatalogue(values, { version: 1, organizerName: "Other" }), {
+    version: 1,
+    lineup: { status: "baselineUnavailable" },
+    organizerName: { status: "differentText" },
+  });
+  assert.deepEqual(
+    compareRecipeCatalogue(values, { ...baseline, organizerName: null }).organizerName,
+    { status: "baselineUnavailable" },
+  );
+  assert.deepEqual(compareRecipeCatalogue({}, baseline), {
+    version: 1,
+    lineup: { status: "notObserved" },
+    organizerName: { status: "notObserved" },
+  });
+});
+
+for (const kind of ["json", "jsonLd"]) {
+  for (const { field, token } of [
+    { field: "organizerName", token: "1e309" },
+    { field: "lineup", token: "[-1e309]" },
+  ]) {
+    test(`sealed ${kind} rejects numeric overflow for ${field}`, () => {
+      const expiry = "2026-12-03T10:00:00.000Z";
+      const replayAt = "2026-12-02T10:00:00.000Z";
+      const fixture = structuredClone(linkedRecipe);
+      const child = fixture.steps[1];
+      child.required = false;
+      child.format = kind === "json" ? "json" : "html";
+      child.edition = { kind, path: ["edition", "year"] };
+      child.fields = { [field]: { kind, path: ["edition", "value"] } };
+      const replay = (value) => {
+        const payload = '{"edition":{"year":2027,"value":' + value + "}}";
+        const body =
+          kind === "json" ? payload : '<script type="application/ld+json">' + payload + "</script>";
+        const document = { ...about, format: child.format, body };
+        const { manifest, sha256 } = sealRecipeCaptures(binding, fixture, [home, document], expiry);
+        const result = replaySealedRecipe(
+          binding,
+          fixture,
+          sha256,
+          manifest,
+          [document, home],
+          replayAt,
+        );
+        assert.equal(result.status, "replayed");
+        return { result: result.preview, document };
+      };
+      // A genuine string with the same spelling is not an overflow and remains usable.
+      const control = replay(field === "lineup" ? '["-Infinity"]' : '"Infinity"').result;
+      assert.equal(control.steps[1].outcome, "collected");
+      assert.deepEqual(
+        control.observations[field].value,
+        field === "lineup" ? ["-Infinity"] : "Infinity",
+      );
+      const { result, document } = replay(token);
+      const context = kind + "/" + field;
+      assert.equal(result.steps[1].outcome, "failed", context);
+      assert.equal(result.steps[1].reason, "fieldEvidence", context);
+      assert.equal(result.steps[1].fieldFailure.field, field, context);
+      assert.equal(result.steps[1].fieldFailure.edition.observedYear, 2027, context);
+      assert.equal(
+        result.steps[1].fieldFailure.evidence.documentSha256,
+        createHash("sha256").update(document.body).digest("hex"),
+        context,
+      );
+      assert.equal(result.observations[field], undefined, context);
+      assert.equal(result.requiredCollectionComplete, true, context);
+    });
+  }
+}
+
+for (const kind of ["json", "jsonLd"]) {
+  for (const field of ["organizerName", "lineup"]) {
+    test(`sealed ${kind} validates decoded Unicode scalars for ${field}`, () => {
+      const fixture = structuredClone(linkedRecipe);
+      const child = fixture.steps[1];
+      child.required = false;
+      child.format = kind === "json" ? "json" : "html";
+      child.edition = { kind, path: ["edition", "year"] };
+      child.fields = { [field]: { kind, path: ["edition", "value"] } };
+      function replay(value) {
+        const token = field === "lineup" ? '["Prior Artist",' + value + "]" : value;
+        const payload = '{"edition":{"year":2027,"value":' + token + "}}";
+        const body =
+          kind === "json" ? payload : '<script type="application/ld+json">' + payload + "</script>";
+        assert.equal(body.isWellFormed(), true, "JSON escapes themselves are valid capture bytes");
+        const document = { ...about, format: child.format, body };
+        const { manifest, sha256 } = sealRecipeCaptures(
+          binding,
+          fixture,
+          [home, document],
+          "2026-12-03T10:00:00.000Z",
+        );
+        const result = replaySealedRecipe(
+          binding,
+          fixture,
+          sha256,
+          manifest,
+          [document, home],
+          "2026-12-02T10:00:00.000Z",
+        );
+        assert.equal(result.status, "replayed");
+        assert.equal(result.preview.requiredCollectionComplete, true);
+        return { result: result.preview, digest: createHash("sha256").update(body).digest("hex") };
+      }
+      const proper = replay(String.raw`"Official \uD834\uDD1E Label"`).result;
+      assert.equal(proper.steps[1].outcome, "collected");
+      assert.deepEqual(
+        proper.observations[field].value,
+        field === "lineup" ? ["Prior Artist", "Official 𝄞 Label"] : "Official 𝄞 Label",
+      );
+      for (const token of [
+        String.raw`"Official \uD834 Label"`,
+        String.raw`"Official \uDD1E Label"`,
+      ]) {
+        const { result, digest } = replay(token);
+        const step = result.steps[1];
+        assert.equal(step.outcome, "failed");
+        assert.equal(step.reason, "fieldEvidence");
+        assert.equal(step.fieldFailure.field, field);
+        assert.equal(step.fieldFailure.edition.observedYear, 2027);
+        assert.equal(step.fieldFailure.evidence.documentSha256, digest);
+        assert.equal(result.observations[field], undefined);
+      }
+    });
+  }
+}
+
+test("recipe review keeps duplicate announcements at their actual section evidence locations", () => {
+  const sectionRecipe = structuredClone(lineupRecipe);
+  sectionRecipe.steps[0].section = "#current";
+  const capture = html(
+    "/edition",
+    '<section id="archive"><p class="artist">Archive Act</p></section>' +
+      '<section id="current"><h1 id="year">2027</h1>' +
+      '<p class="artist">Same Act</p><p class="artist">Same Act</p></section>',
+  );
+  const preview = diagnoseRecipeReplay(binding, sectionRecipe, [capture]);
+  const attempt = { sourceId: "source-1", editionId: "edition-1" };
+  const reviewed = reconcileSealedRecipeReview({ captureId: "run-1", attempt, preview });
+  assert.equal(reviewed.supported.length, 0);
+  assert.deepEqual(
+    reviewed.review.map(({ reason }) => reason),
+    ["artistUnresolved", "artistUnresolved"],
+  );
+  assert.deepEqual(
+    reviewed.batch.observations.map(({ evidence }) => evidence),
+    [0, 1].map((index) => ({
+      stepId: "home",
+      section: "#current",
+      valueLocation: `html:.artist[${index}]`,
+      editionLocation: "html:#year",
+      observedYears: [2027],
+    })),
+  );
+  assert.equal(reviewed.batch.steps[0].capture.documentSha256, preview.documents[0].documentSha256);
+});
+
+test("recipe review ties a multistep organizer to its own capture and not a failed optional step", () => {
+  const combined = structuredClone(linkedRecipe);
+  combined.steps.push({
+    id: "acts",
+    required: false,
+    access: { kind: "link", from: "home", selector: "#lineup", targetPath: "/lineup" },
+    format: "html",
+    edition: reader("#year"),
+    fields: { lineup: reader(".artist") },
+  });
+  const bound = { ...binding, documentPaths: [...binding.documentPaths, "/lineup"] };
+  const linkedHome = { ...home, body: home.body + '<a id="lineup" href="/lineup">Acts</a>' };
+  const wrongEdition = html("/lineup", '<h1 id="year">2026</h1><p class="artist">Foreign Act</p>');
+  const preview = diagnoseRecipeReplay(bound, combined, [linkedHome, about, wrongEdition]);
+  const attempt = { sourceId: "source-1", editionId: "edition-1" };
+  const review = reconcileSealedRecipeReview({ captureId: "run-2", attempt, preview });
+  assert.equal(review.requiredCollectionComplete, true);
+  assert.deepEqual(
+    review.batch.steps.map(({ outcome }) => outcome),
+    ["collected", "collected", "failed"],
+  );
+  assert.notEqual(review.batch.steps[0].capture.captureId, review.batch.steps[1].capture.captureId);
+  assert.equal(review.batch.steps[1].capture.documentSha256, preview.documents[1].documentSha256);
+  assert.deepEqual(review.supported, [
+    [
+      {
+        kind: "organizer",
+        value: { name: "Example Organizer" },
+        evidence: {
+          stepId: "about",
+          section: "document",
+          valueLocation: 'json:["edition","organizer"]',
+          editionLocation: 'json:["edition","year"]',
+          observedYears: [2027],
+        },
+      },
+    ],
+  ]);
+});

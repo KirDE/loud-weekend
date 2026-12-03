@@ -96,6 +96,7 @@ import {
 } from "./adapters/rock-imperium.ts";
 import { novarockDocuments, novarockTicketsUrl } from "./adapters/novarock.ts";
 import type { FestivalSource } from "./types.ts";
+import { SOURCE_HTTP_HEADERS } from "./source-http-headers.ts";
 import { discoverDynamoTickets } from "./adapters/dynamo-tickets.ts";
 import { discoverDynamoBands, isDynamoAnnouncement } from "./adapters/dynamo.ts";
 import {
@@ -144,11 +145,7 @@ async function fetchSourceWithoutTicketSupplement(
           redirect,
           signal: AbortSignal.timeout(20_000),
           headers: {
-            accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "accept-language": "en-GB,en;q=0.8",
-            "cache-control": "no-cache",
-            "user-agent":
-              "LoudWeekendBot/1.1 (+https://loudweekend.eu/; public festival-data monitor)",
+            ...SOURCE_HTTP_HEADERS,
             ...source.headers,
             ...hellfestHomepageHeaders(source),
             ...requestHeaders,

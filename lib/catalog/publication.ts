@@ -311,14 +311,30 @@ async function addLineupArtist(
     if (existing.billing !== billing) throw new Error(`Ambiguous billing change for ${name}`);
     return null;
   }
+  await appendLineupArtists(db, editionId, billing, [artist.id]);
+  return artist.id;
+}
+
+async function appendLineupArtists(
+  db: Database,
+  editionId: string,
+  billing: LineupBilling,
+  artistIds: string[],
+) {
+  if (!artistIds.length) return;
   const last = await db.lineupEntry.aggregate({
     where: { editionId, billing },
     _max: { position: true },
   });
-  await db.lineupEntry.create({
-    data: { editionId, artistId: artist.id, billing, position: (last._max.position ?? -1) + 1 },
+  const firstPosition = (last._max.position ?? -1) + 1;
+  await db.lineupEntry.createMany({
+    data: artistIds.map((artistId, offset) => ({
+      editionId,
+      artistId,
+      billing,
+      position: firstPosition + offset,
+    })),
   });
-  return artist.id;
 }
 
 async function advanceEditionSourceClock(db: Database, editionId: string, observedAt: Date) {
@@ -616,6 +632,7 @@ export async function publishIngestionResult(
         WHERE id = ${input.sourceLease.id} AND "festivalSlug" = ${input.result.festivalSlug}
           AND url = ${input.result.sourceUrl} AND "leaseOwner" = ${input.sourceLease.owner}
           AND enabled = true AND "configurationBackfilledAt" IS NOT NULL
+          AND "leaseRecipeRevision" IS NULL
           -- Bind ISO UTC text explicitly; pg adapter Dates are timezone-naive.
           AND "updatedAt" = (${input.sourceLease.updatedAt.toISOString()}::timestamptz AT TIME ZONE 'UTC')
           AND "leaseExpiresAt" > (clock_timestamp() AT TIME ZONE 'UTC')
@@ -624,7 +641,7 @@ export async function publishIngestionResult(
         if (held.length !== 1) throw new Error("Ingestion source lease is no longer active");
       }
       const candidate = await db.ingestionCandidate.findUnique({
-        where: { attemptId: input.attemptId },
+        where: { attemptId: input.attemptId, attempt: { recipeCaptureId: null } },
         include: {
           diffs: true,
           evidence: true,
@@ -1377,9 +1394,47 @@ export async function publishAdminFestivalChange(
   });
 }
 
+/**
+ * Apply an already fenced and reviewed additive announcement. The caller owns the
+ * serializable candidate decision and has verified exact catalogue identities.
+ */
+export async function publishReviewedLineupAdditions(
+  db: Prisma.TransactionClient,
+  input: {
+    sourceId: string;
+    editionId: string;
+    festivalSlug: string;
+    editionYear: number;
+    artistIds: string[];
+    evidence: unknown;
+  },
+) {
+  if (!input.artistIds.length) return null;
+  await appendLineupArtists(db, input.editionId, LineupBilling.LINEUP, input.artistIds);
+  return createPublication(db, {
+    source: CatalogPublicationSource.INGESTION,
+    sourceId: input.sourceId,
+    festivalSlug: input.festivalSlug,
+    editionYear: input.editionYear,
+    actorLabel: "administrator",
+    fields: ["lineup"],
+    affectedArtistIds: input.artistIds,
+    evidence: input.evidence,
+    playlistRefreshDeferral: {
+      policy: "recipe-phase-1",
+      reason: "Additive recipe review does not generate or refresh playlists",
+    },
+  });
+}
+
 export async function publishReviewedEditionOrganizer(
   db: Prisma.TransactionClient,
-  input: { sourceId: string; organizer: OrganizerObservation; evidence: unknown },
+  input: {
+    sourceId: string;
+    organizer: Omit<OrganizerObservation, "sourceId" | "observedAt" | "excerpt">;
+    evidence: unknown;
+    actorLabel?: string;
+  },
 ) {
   const { editionId, festivalSlug, editionYear, name, startDate, endDate, sourceUrl, contentHash } =
     input.organizer;
@@ -1405,7 +1460,7 @@ export async function publishReviewedEditionOrganizer(
     sourceId: input.sourceId,
     festivalSlug,
     editionYear,
-    actorLabel: "OpenClaw import-conflict agent",
+    actorLabel: input.actorLabel ?? "OpenClaw import-conflict agent",
     fields: ["organizer"],
     evidence: input.evidence,
   });

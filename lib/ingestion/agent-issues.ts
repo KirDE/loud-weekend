@@ -37,6 +37,7 @@ type Database = PrismaClient | PrismaTypes.TransactionClient;
 const prefix = "ingestion-agent-";
 const config = (s: {
   id: string;
+  legacyReviewAfter: Date | null;
   festivalSlug: string;
   url: string;
   parserKey: string | null;
@@ -51,6 +52,7 @@ const config = (s: {
   editionId: s.editionId,
   year: s.editionYear,
   strategies: s.strategies,
+  ...(s.legacyReviewAfter && { legacyReviewAfter: s.legacyReviewAfter.toISOString() }),
 });
 const fields = [
   "startDate",
@@ -68,6 +70,7 @@ export async function inspectSource(db: Database, sourceId: string) {
     where: { id: sourceId },
     include: {
       festival: true,
+      recipeActivation: { select: { revision: true } },
       edition: {
         include: {
           campingFacts: { orderBy: { field: "asc" } },
@@ -86,6 +89,8 @@ export async function inspectSource(db: Database, sourceId: string) {
   if (
     !s?.enabled ||
     !!s.deprecatedAt ||
+    s.recipeActivation?.revision != null ||
+    (s.legacyReviewAfter && (!s.lastAttemptAt || s.lastAttemptAt <= s.legacyReviewAfter)) ||
     !s.festival ||
     !s.edition ||
     s.edition.festivalId !== s.festivalId ||
@@ -97,6 +102,8 @@ export async function inspectSource(db: Database, sourceId: string) {
     where: {
       festivalSlug: s.festivalSlug,
       requestedUrl: s.url,
+      recipeCaptureId: null,
+      ...(s.legacyReviewAfter && { startedAt: { gt: s.legacyReviewAfter } }),
       endedAt: { gte: s.configurationBackfilledAt ?? s.createdAt },
     },
     orderBy: [{ endedAt: "desc" }, { id: "desc" }],

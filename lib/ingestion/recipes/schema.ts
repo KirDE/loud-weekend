@@ -1,0 +1,155 @@
+import { isIP } from "node:net";
+import { z } from "zod";
+
+export const MAX_DOCUMENTS = 4;
+export const MAX_DOCUMENT_BYTES = 512 * 1024;
+export const MAX_FIELD_VALUES = 150;
+const MAX_ORIGIN_LENGTH = 255;
+const MAX_PATH_LENGTH = 200;
+export const MAX_DOCUMENT_URL_LENGTH = MAX_ORIGIN_LENGTH + MAX_PATH_LENGTH;
+
+// v1 deliberately has no pseudo-selectors, wildcards, regular expressions or script evaluation.
+const simple = "[a-z][a-z0-9-]*|[.#][a-zA-Z_][a-zA-Z0-9_-]*";
+const selector = z
+  .string()
+  .max(120)
+  .regex(new RegExp(`^(?:${simple})(?: > (?:${simple})){0,3}$`));
+const jsonPath = z
+  .array(
+    z.union([
+      z.string().regex(/^[A-Za-z@][A-Za-z0-9_@-]{0,63}$/),
+      z.number().int().min(0).max(149),
+    ]),
+  )
+  .max(8);
+const id = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
+const path = z
+  .string()
+  .max(MAX_PATH_LENGTH)
+  .regex(/^\/(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]*(?:\/|$))*$/);
+const origin = z
+  .string()
+  .max(MAX_ORIGIN_LENGTH)
+  .refine((value) => {
+    try {
+      const url = new URL(value);
+      return (
+        url.protocol === "https:" &&
+        value === url.origin &&
+        !url.port &&
+        !isIP(url.hostname.replace(/^\[|\]$/g, "")) &&
+        /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/.test(url.hostname) &&
+        !/\.(?:local|localhost|internal|onion|lan|home|invalid)$/.test(url.hostname)
+      );
+    } catch {
+      return false;
+    }
+  });
+
+export const recipeBinding = z
+  .strictObject({
+    version: z.literal(1),
+    bindingId: id,
+    revision: z.number().int().positive().max(2147483647),
+    editionYear: z.number().int().min(2000).max(2100),
+    origin,
+    entryPath: path,
+    documentPaths: z.array(path).min(1).max(MAX_DOCUMENTS),
+  })
+  .refine(
+    (binding) =>
+      new Set(binding.documentPaths).size === binding.documentPaths.length &&
+      binding.documentPaths.includes(binding.entryPath),
+  );
+
+const valueReader = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("html"), selector }),
+  z.strictObject({ kind: z.literal("json"), path: jsonPath }),
+  z.strictObject({ kind: z.literal("jsonLd"), path: jsonPath }),
+]);
+const access = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("entry") }),
+  z.strictObject({ kind: z.literal("link"), from: id, selector, targetPath: path }),
+]);
+const step = z.strictObject({
+  id,
+  access,
+  format: z.enum(["html", "json"]),
+  required: z.boolean().optional(),
+  section: selector.optional(),
+  edition: valueReader,
+  fields: z.strictObject({ lineup: valueReader.optional(), organizerName: valueReader.optional() }),
+});
+
+export const importerRecipe = z
+  .strictObject({
+    version: z.literal(1),
+    recipeId: id,
+    revision: z.number().int().positive().max(2147483647),
+    steps: z.array(step).min(1).max(MAX_DOCUMENTS),
+  })
+  .superRefine(({ steps }, ctx) => {
+    const prior = new Map<string, "html" | "json">();
+    const fields = new Set<string>();
+    for (const [index, item] of steps.entries()) {
+      const validAccess =
+        item.access.kind === "entry" ? index === 0 : prior.get(item.access.from) === "html";
+      if (!validAccess || prior.has(item.id) || (index === 0 && item.required === false)) {
+        ctx.addIssue({ code: "custom", path: ["steps", index], message: "Invalid document graph" });
+      }
+      prior.set(item.id, item.format);
+      for (const [field, reader] of Object.entries(item.fields)) {
+        if (!reader) continue;
+        if (fields.has(field)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["steps", index, "fields", field],
+            message: "Duplicate field",
+          });
+        }
+        fields.add(field);
+      }
+      const readers = [item.edition, ...Object.values(item.fields)];
+      if (
+        item.section &&
+        (item.format !== "html" || readers.some((reader) => reader && reader.kind !== "html"))
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["steps", index, "section"],
+          message: "An edition section requires HTML readers",
+        });
+      }
+      for (const reader of readers) {
+        if (reader && (reader.kind === "json") !== (item.format === "json")) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["steps", index],
+            message: "Reader and document format differ",
+          });
+        }
+      }
+    }
+    if (!fields.size)
+      ctx.addIssue({ code: "custom", path: ["steps"], message: "No output fields" });
+  });
+
+export type RecipeBinding = z.infer<typeof recipeBinding>;
+export type ImporterRecipe = z.infer<typeof importerRecipe>;
+export type RecipeStep = ImporterRecipe["steps"][number];
+
+export class RecipeTargetError extends Error {}
+
+export function validateRecipePair(bindingInput: unknown, recipeInput: unknown) {
+  const binding = recipeBinding.parse(bindingInput);
+  const recipe = importerRecipe.parse(recipeInput);
+  const paths = new Set([binding.entryPath]);
+  for (const { access } of recipe.steps) {
+    if (access.kind !== "link") continue;
+    if (!binding.documentPaths.includes(access.targetPath) || paths.has(access.targetPath)) {
+      throw new RecipeTargetError("Recipe target is not a distinct authorized document");
+    }
+    paths.add(access.targetPath);
+  }
+  return { binding, recipe };
+}
