@@ -61,7 +61,15 @@ async function resolveWithDeadline(resolve: Resolve, host: string, signal: Abort
 function toRecipeResponse(message: IncomingMessage): Response {
   const status = message.statusCode ?? 0;
   const encoding = message.headers["content-encoding"];
-  if (status >= 200 && status < 300 && (status !== 200 || (encoding && encoding !== "identity"))) {
+  const mediaType = message.headers["content-type"]?.split(";", 1)[0].trim().toLowerCase();
+  // A range representation is not a complete document, even with a mislabeled 200.
+  const partial =
+    message.headers["content-range"] !== undefined || mediaType === "multipart/byteranges";
+  if (
+    status >= 200 &&
+    status < 300 &&
+    (status !== 200 || partial || (encoding && encoding !== "identity"))
+  ) {
     throw new Error("Recipe document must be a complete, unencoded HTTP 200 response");
   }
   const headers = new Headers();

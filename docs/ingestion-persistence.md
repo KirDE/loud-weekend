@@ -362,6 +362,7 @@ one direct HTTPS GET to an exact listed path, and reuses the legacy transport's
 public request identity without inheriting source headers, redirect behavior or
 retries. It rejects non-public or mixed DNS answers and dials one checked literal
 with TLS and the HTTP Host tied to the registered DNS name. It takes only a
-complete unencoded HTTP 200 as parser input and passes Retry-After through to
-acquisition. The claimed worker uses this transport with the shared PostgreSQL
-origin limiter; this does not change live source selection or publication.
+complete unencoded HTTP 200 as parser input. It rejects a range response
+(`Content-Range` or `multipart/byteranges`) even if its status is 200, and
+passes Retry-After through to acquisition. The claimed worker uses this
+transport with the shared PostgreSQL origin limiter; this does not change live source selection or publication.

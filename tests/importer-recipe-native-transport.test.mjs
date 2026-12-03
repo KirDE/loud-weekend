@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { Readable } from "node:stream";
 import { test } from "node:test";
+import { createRecipeAcquirer } from "../lib/ingestion/recipes/acquisition.ts";
 import { createNativeRecipeRequest } from "../lib/ingestion/recipes/native-transport.ts";
 
 const origin = "https://festival.example";
@@ -144,12 +145,44 @@ test("partial and encoded HTTP success never become capture input", async () => 
   for (const fixture of [
     { status: 206 },
     { status: 200, headers: { "content-encoding": "gzip" } },
+    { status: 200, headers: { "content-type": "Multipart/Byteranges; boundary=fixture" } },
   ]) {
     const mock = transport(fixture);
     const request = createNativeRecipeRequest(binding, async () => [publicV4], mock.get);
     await assert.rejects(request(entry, options()), /complete, unencoded HTTP 200/);
     assert.equal(mock.calls.length, 1);
   }
+});
+
+test("a range response mislabeled HTTP 200 cannot become a fresh lineup observation", async () => {
+  const mock = transport({
+    headers: { "content-range": "bytes 0-48/200", "content-type": "text/html" },
+    body: '<h1 id="year">2027</h1><p class="artist">A Band</p>',
+  });
+  const reader = (selector) => ({ kind: "html", selector });
+  const recipe = {
+    version: 1,
+    recipeId: "example",
+    revision: 1,
+    steps: [
+      {
+        id: "home",
+        access: { kind: "entry" },
+        format: "html",
+        edition: reader("#year"),
+        fields: { lineup: reader(".artist") },
+      },
+    ],
+  };
+  const acquire = createRecipeAcquirer(
+    createNativeRecipeRequest(binding, async () => [publicV4], mock.get),
+  );
+  const result = await acquire(binding, recipe);
+  assert.deepEqual(result.captures, []);
+  assert.deepEqual(result.failures, [{ reason: "transport", stepId: "home" }]);
+  assert.equal(result.replay.requiredCollectionComplete, false);
+  assert.deepEqual(result.replay.observations, {});
+  assert.equal(mock.calls.length, 1);
 });
 
 test("abort stops waiting for DNS and a late answer cannot start a request", async () => {
