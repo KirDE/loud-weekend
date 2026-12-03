@@ -114,7 +114,7 @@ async function setup(tx, fixture) {
   return { edition, snapshot };
 }
 
-test("Nova Rock catalogue writers expose ticket, provenance and event differences", async () => {
+test("Nova Rock writers agree on artist events but differ on tickets and provenance", async () => {
   const fixture = decisionFixture();
   const report = await replayNovarockMigrationCase(fixture);
   const legacyDecision = report.legacy.decision;
@@ -236,7 +236,7 @@ test("Nova Rock catalogue writers expose ticket, provenance and event difference
   );
   assert.deepEqual(recipe.after.provenance, []);
   assert.deepEqual(legacy.after.events, [{ type: "ARTIST_ADDED", artistId: "test-4" }]);
-  assert.deepEqual(recipe.after.events, []);
+  assert.deepEqual(recipe.after.events, legacy.after.events);
   assert.deepEqual(legacy.after.publications[0].fields.sort(), [
     "lineup",
     "ticketStatus",
@@ -277,5 +277,5 @@ test("Nova Rock catalogue writers expose ticket, provenance and event difference
   const keys = measured.report.comparison.differences
     .filter(({ section }) => section === "catalogueEffects")
     .map(({ key }) => key);
-  assert.deepEqual(keys, ["roster", "tickets", "provenance", "publications", "notifications"]);
+  assert.deepEqual(keys, ["roster", "tickets", "provenance", "publications"]);
 });

@@ -234,10 +234,10 @@ The [disposable PostgreSQL comparison](../../tests/novarock-migration-effects.e2
 checks both inner catalogue writers on equivalent test baselines. Legacy
 automatic publication refuses the review-required result, and the extended
 recipe cannot be registered. After explicit fixture-only review, both inner
-writers add the same artist without queuing a provider refresh, but only
-legacy writes ticket facts and edition provenance and emits the artist-added
-event. The fixture therefore shows a difference, not complete protected
-approval or end-to-end migration parity.
+writers add the same artist and record the same artist-added event without
+queuing a provider refresh. Only legacy writes ticket facts and edition
+provenance; roster positions and publication fields also differ. This is not
+complete protected approval or end-to-end migration parity.
 
 The [two-document diagnostic ledger](../../lib/ingestion/recipe-migration-ledger.ts)
 pins changed, unchanged and required HTTP failure fixtures to exact response

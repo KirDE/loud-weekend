@@ -1410,6 +1410,10 @@ export async function publishReviewedLineupAdditions(
   },
 ) {
   if (!input.artistIds.length) return null;
+  const previous = await db.lineupEntry.findMany({
+    where: { editionId: input.editionId },
+    select: { artistId: true },
+  });
   await appendLineupArtists(db, input.editionId, LineupBilling.LINEUP, input.artistIds);
   return createPublication(db, {
     source: CatalogPublicationSource.INGESTION,
@@ -1419,6 +1423,7 @@ export async function publishReviewedLineupAdditions(
     actorLabel: "administrator",
     fields: ["lineup"],
     affectedArtistIds: input.artistIds,
+    previousArtistIds: previous.map(({ artistId }) => artistId),
     evidence: input.evidence,
     playlistRefreshDeferral: {
       policy: "recipe-phase-1",
