@@ -1156,17 +1156,40 @@ test("activation still needs full replay evidence for a recipe with optional dia
 test("protected capture replay restores exact inputs, including discovery, with a read-only DB", async () => {
   const { origin, source, scope, user, makeBinding, makeRecipe } =
     await createFixture("capture-restore");
-  const binding = makeBinding(1);
-  const recipe = makeRecipe(1, ".old");
+  const binding = { ...makeBinding(1), documentPaths: ["/edition", "/lineup", "/organizer"] };
+  const draft = makeRecipe(1, ".old");
+  const recipe = {
+    ...draft,
+    steps: [
+      ...draft.steps,
+      {
+        id: "organizer",
+        access: { kind: "link", from: "lineup", selector: "#organizer", targetPath: "/organizer" },
+        format: "json",
+        edition: { kind: "json", path: ["year"] },
+        fields: { organizerName: { kind: "json", path: ["name"] } },
+      },
+    ],
+  };
   await registerRecipeDraft(db, scope, binding, recipe);
   const inputs = lineupCaptures(origin, source.url);
   inputs[1].body = '\uFEFF<h1 id="year">2027</h1><p class="old">Fixture &amp; 🎵</p><!-- \0 -->';
+  inputs[1].body += '<a id="organizer" href="/organizer">Organizer API</a>';
+  const documents = [
+    ...inputs,
+    {
+      url: origin + "/organizer",
+      format: "json" as const,
+      observedAt: inputs[1].observedAt,
+      body: '{"year":2027,"name":"Fixture Organizer"}',
+    },
+  ];
   const now = "2026-12-01T10:02:00.000Z";
   const expiresAt = "2026-12-02T10:00:00.000Z";
   const key = { sourceId: source.id, revision: 1, actorId: scope.actorId };
 
   await assert.rejects(
-    storeRecipeCaptures(db, { ...key, actorId: user.id }, inputs, { now, expiresAt }),
+    storeRecipeCaptures(db, { ...key, actorId: user.id }, documents, { now, expiresAt }),
     /requires an administrator/,
   );
   for (const clock of [
@@ -1174,20 +1197,27 @@ test("protected capture replay restores exact inputs, including discovery, with 
     { now, expiresAt: now },
     { now, expiresAt: "2026-12-08T10:00:00.001Z" },
   ]) {
-    await assert.rejects(storeRecipeCaptures(db, key, inputs, clock), /expiry|retention window/);
+    await assert.rejects(storeRecipeCaptures(db, key, documents, clock), /expiry|retention window/);
   }
   assert.equal(await db.importerRecipeCaptureRun.count({ where: { sourceId: source.id } }), 0);
 
-  const run = await storeRecipeCaptures(db, key, inputs, { now, expiresAt });
+  const run = await storeRecipeCaptures(db, key, documents, { now, expiresAt });
   const reader = { id: run.id, actorId: scope.actorId };
   await assert.rejects(
     replayStoredRecipeCaptures(db, { ...reader, actorId: user.id }, now),
     /requires an administrator/,
   );
 
-  const sealed = sealRecipeCaptures(binding, recipe, inputs, expiresAt);
+  const sealed = sealRecipeCaptures(binding, recipe, documents, expiresAt);
   assert.equal(run.manifestSha256, sealed.sha256);
-  const expected = replaySealedRecipe(binding, recipe, sealed.sha256, sealed.manifest, inputs, now);
+  const expected = replaySealedRecipe(
+    binding,
+    recipe,
+    sealed.sha256,
+    sealed.manifest,
+    documents,
+    now,
+  );
   assert.equal(expected.status, "replayed");
   if (expected.status === "replayed") {
     assert.deepEqual(expected.preview.observations.lineup?.value, ["Fixture & 🎵"]);
@@ -1196,10 +1226,16 @@ test("protected capture replay restores exact inputs, including discovery, with 
     ]);
     assert.equal(expected.preview.observations.lineup?.editionProof.observedYear, 2027);
     assert.equal(expected.preview.observations.lineup?.editionProof.scope, "document");
+    assert.equal(expected.preview.observations.organizerName?.value, "Fixture Organizer");
+    assert.equal(expected.preview.observations.organizerName?.evidence.url, documents[2].url);
+    assert.deepEqual(
+      expected.preview.steps.map(({ outcome }) => outcome),
+      Array(3).fill("collected"),
+    );
   }
   await db.festivalSource.update({ where: { id: source.id }, data: { url: origin + "/changed" } });
   await assert.rejects(
-    storeRecipeCaptures(db, key, inputs, { now, expiresAt }),
+    storeRecipeCaptures(db, key, documents, { now, expiresAt }),
     /registered source/,
   );
   const fetchBefore = globalThis.fetch;
@@ -1210,6 +1246,10 @@ test("protected capture replay restores exact inputs, including discovery, with 
     await db.$transaction(async (tx) => {
       await tx.$executeRaw`SET TRANSACTION READ ONLY`;
       assert.deepEqual(await replayStoredRecipeCaptures(tx, reader, now), expected);
+      assert.deepEqual(
+        await replayStoredRecipeCaptures(tx, reader, "2026-12-01T11:00:00.000Z"),
+        expected,
+      );
     });
   } finally {
     globalThis.fetch = fetchBefore;
@@ -1224,7 +1264,7 @@ test("protected capture replay restores exact inputs, including discovery, with 
     status: "unavailable",
     reason: "expired",
   });
-  assert.equal((await purgeExpiredRecipeCaptureBodies(db, reader, expiresAt)).count, 2);
+  assert.equal((await purgeExpiredRecipeCaptureBodies(db, reader, expiresAt)).count, 3);
   assert.equal((await purgeExpiredRecipeCaptureBodies(db, reader, expiresAt)).count, 0);
   assert.equal(
     (await db.importerRecipeCaptureRun.findUniqueOrThrow({ where: { id: run.id } })).manifestSha256,
@@ -3404,9 +3444,20 @@ test("native due dispatch defers a paused origin, stages an exact attempt and ba
   assert.equal(await db.catalogPublication.count(), publications);
   assert.equal(await db.ingestionNotificationOutbox.count(), outbox);
 
+  const editionBeforeFailure = await db.festivalEdition.findUniqueOrThrow({
+    where: { id: scope.editionId },
+  });
   for (const [reason, response] of [
     ["fetch_error", () => new Response(null, { status: 502 })],
     ["parser_error", () => new Response(Buffer.from('<h1 id="year">2026</h1>'))],
+    [
+      "parser_error",
+      () =>
+        new Response("<!doctype html><title>Verify your browser</title><p>Please wait</p>", {
+          status: 200,
+          headers: { "content-type": "text/html" },
+        }),
+    ],
   ] as const) {
     await db.festivalSource.update({ where, data: { nextRunAt: due } });
     const retry = await claimNextDueSource(db, options());
@@ -3424,6 +3475,12 @@ test("native due dispatch defers a paused origin, stages an exact attempt and ba
     assert.equal(rejected.lastError, reason);
     assert.deepEqual(rejected.lastSuccessAt, complete.lastSuccessAt);
     assert.equal(rejected.reviewPinId, null);
+    assert.deepEqual(
+      await db.festivalEdition.findUniqueOrThrow({ where: { id: scope.editionId } }),
+      editionBeforeFailure,
+    );
+    assert.equal(await db.catalogPublication.count(), publications);
+    assert.equal(await db.ingestionNotificationOutbox.count(), outbox);
   }
   await db.festivalSource.update({ where, data: { consecutiveFailures: 0 } });
 
