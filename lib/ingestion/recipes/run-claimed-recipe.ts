@@ -1,7 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import type { claimRecipeSourceLease } from "../lease.ts";
 import { createRecipeAcquirer } from "./acquisition.ts";
-import type { CaptureFailure } from "./capture.ts";
+import { findSharedOriginDenial, type CaptureFailure } from "./capture.ts";
 import {
   RECIPE_WORKER_LABEL,
   readWorkerRecipeDraft,
@@ -14,14 +14,6 @@ import { readSealedRecipeManifest } from "./sealed-replay.ts";
 
 type Claim = NonNullable<Awaited<ReturnType<typeof claimRecipeSourceLease>>>;
 
-function originDenial(failures: CaptureFailure[]) {
-  // A published shared pause takes precedence over the generic busy retry.
-  return (
-    failures.find(({ reason }) => reason === "originPaused") ??
-    failures.find(({ reason }) => reason === "originBusy")
-  );
-}
-
 /** Execute only the immutable pair returned by the native claim; never fall back to a legacy parser. */
 export async function runClaimedRecipe(
   db: PrismaClient,
@@ -32,12 +24,15 @@ export async function runClaimedRecipe(
   const worker = { id: pin.attemptId, owner: lease.owner, updatedAt: lease.updatedAt };
   const scope = { sourceId: pin.sourceId, revision: pin.revision };
   const { binding, recipe } = await readWorkerRecipeDraft(db, scope, worker);
-  async function stageOrDefer(captureId: string, failures: CaptureFailure[]) {
-    const denial = originDenial(failures);
-    // Keep diagnostic evidence without promoting a locally deferred collection to review.
-    if (denial) return { status: "deferred" as const, denial, captureId, failures };
+  async function reconcileCapture(captureId: string, failures: CaptureFailure[], resumed = false) {
+    const denial = findSharedOriginDenial(failures);
+    if (denial && !resumed) return { status: "deferred" as const, denial, captureId, failures };
+    // A prior worker may already have staged optional evidence before acknowledging
+    // its lease. Finish that exact review handoff instead of orphaning the candidate.
     const staging = await stageWorkerRecipeReview(db, { ...input, captureId, worker });
-    return { ...staging, captureId, failures };
+    return denial && staging.status !== "staged"
+      ? { status: "deferred" as const, denial, captureId, failures }
+      : { ...staging, captureId, failures };
   }
   // Capture storage commits before the pending candidate. Resume that exact
   // sealed input after an interrupted handoff instead of fetching a second copy.
@@ -49,7 +44,7 @@ export async function runClaimedRecipe(
     const manifest = readSealedRecipeManifest(stored.manifest, stored.manifestSha256);
     if (!manifest) throw new Error("Stored recipe capture manifest is invalid");
     const failures = (manifest.version === 2 ? manifest.acquisitionFailures : undefined) ?? [];
-    return { ...(await stageOrDefer(stored.id, failures)), resumed: true as const };
+    return { ...(await reconcileCapture(stored.id, failures, true)), resumed: true as const };
   }
   const acquire = createRecipeAcquirer(
     requestForBinding(binding),
@@ -58,7 +53,7 @@ export async function runClaimedRecipe(
   );
   const { captures, acquisition, failures } = await acquire(binding, recipe);
   if (!captures.length) {
-    const denial = originDenial(failures);
+    const denial = findSharedOriginDenial(failures);
     return denial
       ? { status: "deferred" as const, denial, failures }
       : { status: "noCapture" as const, failures };
@@ -74,5 +69,5 @@ export async function runClaimedRecipe(
   );
   // This boundary does not complete the lease or set freshness. Collection and
   // review disposition are separate, including optional transport failures.
-  return stageOrDefer(capture.id, failures);
+  return reconcileCapture(capture.id, failures);
 }

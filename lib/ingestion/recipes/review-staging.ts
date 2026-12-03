@@ -3,6 +3,7 @@ import { completeRecipeSourceLease } from "../lease.ts";
 import { createIngestionRun, finishIngestionRun } from "../repository.ts";
 import { INGESTION_SCHEMA_VERSION } from "../types.ts";
 import { RECIPE_WORKER_LABEL, type CaptureAttempt } from "./capture-store.ts";
+import { findSharedOriginDenial } from "./capture.ts";
 import { recipeCollectionOutcome } from "./replay.ts";
 import { lockRecipeReviewInput } from "./review-preflight.ts";
 
@@ -62,6 +63,11 @@ async function stageReview(
         }
         return { status: "staged" as const, candidateId };
       }
+
+      // Allow the exact previously staged handoff above, but never create a new
+      // candidate from evidence collected before a shared-origin deferral.
+      if (findSharedOriginDenial(match.acquisitionFailures ?? []))
+        return { status: "blocked" as const, reason: "acquisitionDeferred" as const };
 
       const { attempt, checkedAt, entryUrl, festivalSlug, manifestSha256, preview } = match;
       const endedAt = new Date(checkedAt);

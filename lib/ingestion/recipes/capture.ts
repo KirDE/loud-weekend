@@ -70,6 +70,14 @@ export const captureFailure = z.discriminatedUnion("reason", [
 ]);
 export type CaptureFailure = z.infer<typeof captureFailure>;
 
+export function findSharedOriginDenial(failures: readonly CaptureFailure[]) {
+  // A published shared pause takes precedence over the generic busy retry.
+  return (
+    failures.find(({ reason }) => reason === "originPaused") ??
+    failures.find(({ reason }) => reason === "originBusy")
+  );
+}
+
 export function captureContentType(header: string | null) {
   const end = header?.indexOf(";") ?? -1;
   const token = (end < 0 ? header : header?.slice(0, end))?.trim().toLowerCase();

@@ -213,6 +213,7 @@ test("drafts pin independent immutable component revisions through activation an
   assert.ok(
     isPrismaSerializationConflict(loser.reason) ||
       /already identifies different/i.test(loser.reason.message),
+    String(loser.reason),
   );
 
   const activate = (expectedGeneration: number, revision: number) =>
@@ -3363,9 +3364,9 @@ test("an idle due invocation prunes only expired bodies in a bounded batch", asy
   assert.equal(await db.importerRecipeCaptureBody.count({ where: { runId: retained.id } }), 2);
 });
 
-for (const required of [true, false]) {
-  const name = required ? "required" : "optional";
-  test(`native dispatch defers a shared origin pause after capturing before the ${name} step`, async (t) => {
+for (const name of ["required", "optional", "previously-staged"] as const) {
+  const required = name === "required";
+  test(`native dispatch reconciles a partial shared origin pause: ${name}`, async (t) => {
     const { origin, source, scope, makeBinding, makeRecipe } = await createFixture(`pause-${name}`);
     const recipe = makeRecipe(1, ".old");
     const [entry, linked] = recipe.steps;
@@ -3425,10 +3426,69 @@ for (const required of [true, false]) {
       });
       return new Response(docs[0].body);
     };
+    let candidateId: string | undefined;
     if (!required) {
       // The capture transaction committed before the due worker acknowledged the lease.
       const first = await runClaimedRecipe(db, claim, input, transport);
-      assert("captureId" in first);
+      assert(first.status === "deferred" && "captureId" in first);
+      if (name === "optional") {
+        assert.deepEqual(
+          await stageRecipeReview(db, {
+            captureId: first.captureId,
+            sourceCommit: input.sourceCommit,
+            actorId: scope.actorId,
+          }),
+          { status: "blocked", reason: "acquisitionDeferred" },
+        );
+      }
+      if (name === "previously-staged") {
+        // Model the database left by the old worker after staging but before acknowledgment.
+        const capture = await db.importerRecipeCaptureRun.findUniqueOrThrow({
+          where: { id: first.captureId },
+        });
+        const endedAt = new Date();
+        const run = await db.ingestionRun.create({
+          data: { ...input, schemaVersion: 1, totalSources: 1, endedAt },
+        });
+        const attempt = await db.ingestionAttempt.create({
+          data: {
+            runId: run.id,
+            recipeCaptureId: capture.id,
+            festivalSlug: source.festivalSlug,
+            requestedUrl: source.url,
+            startedAt: claim.lease.updatedAt,
+            endedAt,
+            durationMs: 0,
+            parserVersions: { binding: 1, recipe: 1 },
+            status: "REVIEW",
+          },
+        });
+        const candidate = await db.ingestionCandidate.create({
+          data: {
+            runId: run.id,
+            attemptId: attempt.id,
+            festivalSlug: source.festivalSlug,
+            schemaVersion: 1,
+            sourceYear: source.editionYear,
+            normalized: {},
+            warnings: [],
+            publishable: false,
+          },
+        });
+        candidateId = candidate.id;
+        await db.adminAuditEntry.create({
+          data: {
+            actorLabel: capture.recordedBy,
+            action: "ingestion.recipe.stage",
+            target: candidateId,
+            metadata: {
+              captureId: capture.id,
+              attemptPinId: claim.pin.attemptId,
+              manifestSha256: capture.manifestSha256,
+            },
+          },
+        });
+      }
     }
     const result = await executeDueRecipe(
       db,
@@ -3436,7 +3496,12 @@ for (const required of [true, false]) {
       input,
       required ? transport : () => assert.fail("sealed evidence must not reacquire"),
     );
-    assert.deepEqual(result, { status: "deferred", reason: "originPaused" });
+    assert.deepEqual(
+      result,
+      candidateId
+        ? { status: "partialReview", reason: "fetch_error" }
+        : { status: "deferred", reason: "originPaused" },
+    );
     assert.deepEqual(requests, [docs[0].url]);
 
     const capture = await db.importerRecipeCaptureRun.findUniqueOrThrow({
@@ -3451,8 +3516,20 @@ for (const required of [true, false]) {
     assert.deepEqual(manifest.acquisitionFailures, [
       { reason: "originPaused", stepId: "lineup", retryAt },
     ]);
-    assert.equal(await db.ingestionAttempt.count({ where: { recipeCaptureId: capture.id } }), 0);
+    assert.equal(
+      await db.ingestionAttempt.count({ where: { recipeCaptureId: capture.id } }),
+      candidateId ? 1 : 0,
+    );
     const after = await readSource();
+    if (candidateId) {
+      const review = await inspectStagedRecipeReview(db, { candidateId, actorId: scope.actorId });
+      assert.equal(review.status, "pendingMatch");
+      assert.equal(after.reviewPinId, claim.pin.attemptId);
+      assert.equal(after.leaseOwner, null);
+      assert.deepEqual(after.lastSuccessAt, before.lastSuccessAt);
+      assert.equal(await db.adminAuditEntry.count({ where: { target: candidateId } }), 1);
+      return;
+    }
     for (const key of [
       "lastAttemptAt",
       "lastSuccessAt",

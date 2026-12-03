@@ -283,7 +283,10 @@ sources can proceed without a legacy fallback. When a busy or paused shared
 origin denies acquisition, the worker defers its next run without touching the
 previous success, last attempt or failure counters, even if it already captured
 a document. Any sealed inputs and diagnostics are retained for offline replay,
-but the deferred collection does not enter review. Version 1 remains readable
+but the deferred collection cannot create a new review candidate. If an earlier
+worker already staged the exact capture before interruption, the live fenced
+attempt can finish that partial review handoff without reacquiring or refreshing
+the source. Version 1 remains readable
 without names or aliases, and older pins may have no baseline at all. Never fill these
 gaps from the current catalogue. Check current catalogue preconditions
 separately at apply time.
