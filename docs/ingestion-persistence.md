@@ -209,6 +209,8 @@ completeness, the date-matched organizer name and the ordered roster's artist
 IDs, billing, position and status. Version 2 also preserves the public
 catalogue name and aliases of each artist already on that edition's roster,
 so later catalogue edits cannot change those historical comparison inputs.
+Version 3 also pins the organizer publication ID, even when its dates differ
+from the current edition. This detects a provenance-only change before apply.
 This is roster-scoped evidence only: it cannot establish global alias
 uniqueness, resolve new artists, or authorize publication. The baseline
 does not snapshot credentials, source bodies or private user data. The exact claim fails without taking a lease if the baseline exceeds
@@ -265,10 +267,13 @@ Completion of a staged candidate is separately fenced and atomically releases
 the lease while recording which pin may proceed to review. Optional collection
 failures retain the supported evidence but preserve the last successful check
 time and use the native failure backoff. Completion does not apply the candidate
-or update canonical field freshness. The scheduler does not call this worker yet.
-Protected publication policy and the legacy scheduler remain unchanged. The reference
-fixtures cover a lineup page and a multi-step organizer source. Migration and
-legacy cleanup are not enabled by these drafts.
+or update canonical field freshness. The native due scheduler dispatches the
+exact pinned recipe for explicitly activated sources and otherwise keeps the
+legacy worker. The protected decision is separate: the organizer-only path
+records the producing document's observation time even for a no-op, without
+refreshing unrelated fields or the source's last success. The reference
+fixtures cover a lineup page and a multi-step organizer source. No source
+migration or legacy cleanup is enabled by these changes.
 
 The separate acquisition preflight accepts an injected one-request transport (no
 default network adapter). It requests validated routes only when the existing

@@ -109,7 +109,7 @@ The internal administrator-only recipe review preflight checks a sealed capture 
 read-only database snapshot before candidate staging. It requires the
 original live recipe claim, the same active generation and exact source/edition,
 the original source claim timestamp, successful required steps and an unchanged
-version-2 catalogue baseline.
+version-2 or newer catalogue baseline.
 An apparent match reports the capture digest and pinned lineage, not permission
 to publish or proof that the roster is complete. The internal staging guard repeats
 the check in the caller's serializable transaction and locks the active selection
@@ -157,8 +157,8 @@ body purge. The internal application preflight requires the completed review pin
 (not a live claim) and locks the edition and exact pending candidate in a
 serializable transaction. It checks the append-only staging audit and sealed
 capture lineage rather than using the candidate's mutable normalized payload.
-This preflight neither approves nor changes catalogue data. There is not yet
-an operator route or apply path. Historical replay remains subject to capture retention.
+This preflight itself does not change catalogue data. Historical replay remains
+subject to capture retention.
 
 All scans have sentinel bounds: 1,000 sources, 1,000 pending REVIEW candidates, and 100
 evidence rows and 100 diff rows per scanned candidate. At most 2,000 identities receive one
@@ -277,4 +277,14 @@ but does not discard independent collected evidence. Organizer claims can
 reconcile as supported; lineup text remains an unresolved additive announcement,
 not global artist identity, roster completeness or permission to write.
 The completed candidate preflight recomputes the same preview under its locks.
-Neither path applies or publishes the candidate.
+The separate internal administrator operation `approveRecipeOrganizer` requires
+the exact candidate, capture ID, manifest digest and reconciled organizer name.
+This terminal decision accepts only organizer-only candidates with a valid
+existing edition date interval and a version-3 catalogue baseline. Candidates
+with unresolved claims stay pending. It uses the shared organizer publisher;
+candidate, publication and audit either commit together or all roll back.
+A no-op records the field's observed-at time and document proof without a new
+publication. An optional failure cannot refresh source health, another field
+or a provider queue. The same reviewer and intent recover the historical
+decision, including its nullable publication ID, even after rollback or
+capture-body purge. This operation is not yet exposed via a CLI or HTTP route.

@@ -83,3 +83,74 @@ export function matchRecipeRejectionReceipt(
     reviewedAt: candidate.reviewedAt.toISOString(),
   };
 }
+
+export const organizerApprovalAction = "ingestion.recipe.approve-organizer";
+export const organizerApprovalIntent = z.strictObject({
+  captureId: z.string().min(1),
+  manifestSha256: z.string().regex(/^[0-9a-f]{64}$/),
+  name: z.string().min(1).max(150),
+});
+
+const organizerApprovalMetadata = z.object({
+  version: z.literal(1),
+  attemptPinId: z.string().min(1),
+  intent: organizerApprovalIntent,
+  publicationId: z.string().min(1).nullable(),
+  reviewedAt: z.iso.datetime(),
+});
+
+export const recipeReviewPublicationKey = (candidateId: string) => `recipe-review:${candidateId}`;
+
+export async function readRecipeOrganizerApproval(
+  tx: Prisma.TransactionClient,
+  candidateId: string,
+) {
+  const [receipt, duplicate] = await tx.adminAuditEntry.findMany({
+    where: { action: organizerApprovalAction, target: candidateId },
+    select: { id: true, actorId: true, metadata: true },
+    take: 2,
+  });
+  if (!receipt) return { status: "missing" as const };
+  const decoded = organizerApprovalMetadata.safeParse(receipt.metadata);
+  if (!decoded.success || duplicate || !receipt.actorId) return { status: "invalid" as const };
+
+  const { intent, attemptPinId, publicationId, reviewedAt } = decoded.data;
+  const candidate = await readStagedRecipeDecisionCandidate(tx, candidateId);
+  const capture = candidate?.attempt.recipeCapture;
+  if (
+    !candidate ||
+    !capture ||
+    candidate.publishable ||
+    candidate.reviewState !== (publicationId ? "PUBLISHED" : "APPROVED") ||
+    (candidate.publishedAt?.toISOString() ?? null) !== (publicationId ? reviewedAt : null) ||
+    candidate.reviewedAt?.toISOString() !== reviewedAt ||
+    candidate.reviewActor !== receipt.actorId ||
+    capture.pinId !== attemptPinId ||
+    capture.id !== intent.captureId ||
+    capture.manifestSha256 !== intent.manifestSha256
+  ) {
+    return { status: "invalid" as const };
+  }
+
+  const publication = await tx.catalogPublication.findUnique({
+    where: { sourceId: recipeReviewPublicationKey(candidateId) },
+    select: { id: true, source: true, fields: true },
+  });
+  if (
+    (publication?.id ?? null) !== publicationId ||
+    (publication &&
+      (publication.source !== "INGESTION" ||
+        publication.fields.length !== 1 ||
+        publication.fields[0] !== "organizer"))
+  ) {
+    return { status: "invalid" as const };
+  }
+  return {
+    status: "approved" as const,
+    actorId: receipt.actorId,
+    intent,
+    auditId: receipt.id,
+    publicationId,
+    reviewedAt,
+  };
+}

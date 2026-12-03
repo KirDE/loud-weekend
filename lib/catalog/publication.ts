@@ -1380,7 +1380,12 @@ export async function publishAdminFestivalChange(
 
 export async function publishReviewedEditionOrganizer(
   db: Prisma.TransactionClient,
-  input: { sourceId: string; organizer: OrganizerObservation; evidence: unknown },
+  input: {
+    sourceId: string;
+    organizer: Omit<OrganizerObservation, "sourceId" | "observedAt" | "excerpt">;
+    evidence: unknown;
+    actorLabel?: string;
+  },
 ) {
   const { editionId, festivalSlug, editionYear, name, startDate, endDate, sourceUrl, contentHash } =
     input.organizer;
@@ -1406,7 +1411,7 @@ export async function publishReviewedEditionOrganizer(
     sourceId: input.sourceId,
     festivalSlug,
     editionYear,
-    actorLabel: "OpenClaw import-conflict agent",
+    actorLabel: input.actorLabel ?? "OpenClaw import-conflict agent",
     fields: ["organizer"],
     evidence: input.evidence,
   });

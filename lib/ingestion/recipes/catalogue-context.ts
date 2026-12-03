@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   EditionCompleteness,
   FestivalStatus,
@@ -38,7 +39,15 @@ const catalogueContextV2 = editionContext.extend({
   version: z.literal(2),
   lineup: boundedLineup.pipe(z.array(lineupEntryWithIdentity)),
 });
-const catalogueContext = z.discriminatedUnion("version", [catalogueContextV1, catalogueContextV2]);
+const catalogueContextV3 = catalogueContextV2.extend({
+  version: z.literal(3),
+  organizerPublicationId: z.string().min(1).nullable(),
+});
+const catalogueContext = z.discriminatedUnion("version", [
+  catalogueContextV1,
+  catalogueContextV2,
+  catalogueContextV3,
+]);
 
 export class RecipeCatalogueContextError extends Error {}
 
@@ -68,7 +77,7 @@ export async function readRecipeCatalogueContext(
       endDate: true,
       status: true,
       completeness: true,
-      organizer: { select: { name: true, startDate: true, endDate: true } },
+      organizer: { select: { name: true, startDate: true, endDate: true, publicationId: true } },
       lineup: {
         take: MAX_LINEUP_ENTRIES + 1,
         orderBy: [{ billing: "asc" }, { position: "asc" }],
@@ -87,8 +96,8 @@ export async function readRecipeCatalogueContext(
     edition;
   const firstDay = date(startDate);
   const lastDay = date(endDate);
-  const context: z.infer<typeof catalogueContextV2> = {
-    version: 2,
+  const context: z.infer<typeof catalogueContextV3> = {
+    version: 3,
     editionId: id,
     festivalId,
     year,
@@ -100,6 +109,7 @@ export async function readRecipeCatalogueContext(
       organizer && date(organizer.startDate) === firstDay && date(organizer.endDate) === lastDay
         ? organizer.name
         : null,
+    organizerPublicationId: organizer?.publicationId ?? null,
     lineup,
   };
   if (
@@ -109,8 +119,18 @@ export async function readRecipeCatalogueContext(
     throw new RecipeCatalogueContextError(
       "Recipe catalogue comparison context exceeds its size limit",
     );
-  const checked = catalogueContextV2.safeParse(context);
+  const checked = catalogueContextV3.safeParse(context);
   if (!checked.success)
     throw new RecipeCatalogueContextError("Invalid recipe catalogue comparison context");
   return checked.data;
+}
+
+/** Historical version-2 pins remain reviewable, but lack the provenance fence for application. */
+export function catalogueContextMatches(
+  current: Awaited<ReturnType<typeof readRecipeCatalogueContext>>,
+  baseline: Extract<RecipeCatalogueContext, { version: 2 | 3 }>,
+) {
+  if (baseline.version === 3) return isDeepStrictEqual(current, baseline);
+  const { organizerPublicationId: _publication, ...previousShape } = current;
+  return isDeepStrictEqual({ ...previousShape, version: 2 }, baseline);
 }

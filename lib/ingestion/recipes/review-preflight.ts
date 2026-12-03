@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { readRecipeCatalogueContext } from "./catalogue-context.ts";
+import { catalogueContextMatches, readRecipeCatalogueContext } from "./catalogue-context.ts";
 import {
   readWorkerRecipeCaptures,
   replayStoredRecipeCaptures,
@@ -10,6 +10,7 @@ import { requireRecipeAdministrator } from "./drafts.ts";
 import { reconcileSealedRecipeReview } from "./review-observations.ts";
 import {
   matchRecipeRejectionReceipt,
+  readRecipeOrganizerApproval,
   readRecipeRejectionReceipt,
   readStagedRecipeDecisionCandidate,
 } from "./review-receipt.ts";
@@ -58,7 +59,8 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
   const { attempt, preview } = replay;
   const baseline = attempt?.catalogueContext;
   // Version 1 lacks artist aliases. Do not silently fill that gap with current data.
-  if (!attempt || baseline?.version !== 2) return blocked("missingBaseline");
+  if (!attempt || !baseline || baseline.version === 1 || (application && baseline.version !== 3))
+    return blocked("missingBaseline");
   if (worker && worker.updatedAt.toISOString() !== attempt.claimedAt)
     return blocked("attemptNotCurrent");
   const entry = preview.documents[0]; // The registered entry is always the first, required step.
@@ -134,7 +136,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     source.leaseExpiresAt === null &&
     source.lastAttemptAt?.getTime() === source.updatedAt.getTime();
   const current = await readRecipeCatalogueContext(tx, attempt.editionId);
-  if (!isDeepStrictEqual(current, baseline)) return blocked("catalogueChanged");
+  if (!catalogueContextMatches(current, baseline)) return blocked("catalogueChanged");
   const { expiresAt, manifestSha256 } = await tx.importerRecipeCaptureRun.findUniqueOrThrow({
     where: { id: request.id },
     select: { expiresAt: true, manifestSha256: true },
@@ -186,6 +188,20 @@ export async function inspectStagedRecipeReview(
     const capture = candidate?.attempt.recipeCapture;
     if (!candidate || !capture) return { status: "notFound" as const };
     const { id: captureId, manifestSha256 } = capture;
+    if (candidate.reviewState === "APPROVED" || candidate.reviewState === "PUBLISHED") {
+      const approval = await readRecipeOrganizerApproval(tx, candidateId);
+      if (approval.status !== "approved") return { status: "invalid" as const };
+      const { auditId, publicationId, reviewedAt, intent } = approval;
+      return {
+        status: "approved" as const,
+        captureId,
+        manifestSha256,
+        auditId,
+        publicationId,
+        reviewedAt,
+        name: intent.name,
+      };
+    }
     if (candidate.publishable || candidate.publishedAt) return { status: "invalid" as const };
     if (candidate.reviewState === "REJECTED") {
       const receipt = await readRecipeRejectionReceipt(tx, candidateId);

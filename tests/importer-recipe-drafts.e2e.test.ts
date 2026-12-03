@@ -43,6 +43,7 @@ import {
   stageRecipeReview,
   stageWorkerRecipeReview,
 } from "../lib/ingestion/recipes/review-staging.ts";
+import { approveRecipeOrganizer } from "../lib/ingestion/recipes/review-organizer.ts";
 import { rejectRecipeReview } from "../lib/ingestion/recipes/review-rejection.ts";
 // @ts-expect-error Legacy review queue CLI is implemented as an untyped ES module.
 import { readReviewQueue } from "../lib/ingestion/review-queue.mjs";
@@ -752,7 +753,8 @@ test("recipe completion fences stale generations and replacement leases after ro
   assert(started);
   const { lease: leased, pin: oldPin, catalogueContext } = started;
   assert.deepEqual(catalogueContext, {
-    version: 2,
+    version: 3,
+    organizerPublicationId: null,
     editionId: scope.editionId,
     festivalId: source.festivalId,
     year: 2027,
@@ -1399,8 +1401,9 @@ test("attempt captures belong to one live claim and remain readable after rollba
     where: { runId: run.id },
     select: { position: true, body: true },
   });
+  const { organizerPublicationId: _publicationId, ...previousContext } = started.catalogueContext;
   const legacyContext = {
-    ...started.catalogueContext,
+    ...previousContext,
     version: 1,
     lineup: started.catalogueContext.lineup.map(({ artistId, billing, position, status }) => ({
       artistId,
@@ -1412,7 +1415,8 @@ test("attempt captures belong to one live claim and remain readable after rollba
   for (const { context, valid } of [
     { context: undefined, valid: true },
     { context: legacyContext, valid: true },
-    { context: { ...started.catalogueContext, version: 3 }, valid: false },
+    { context: { ...previousContext, version: 2 }, valid: true },
+    { context: { ...started.catalogueContext, version: 4 }, valid: false },
     { context: { ...started.catalogueContext, editionId: randomUUID() }, valid: false },
     { context: { ...started.catalogueContext, year: 2030 }, valid: false },
   ]) {
@@ -1451,15 +1455,9 @@ test("attempt captures belong to one live claim and remain readable after rollba
       assert(replay.status === "replayed");
       assert.equal(replay.attempt?.id, historicalPin.id);
       assert.deepEqual(replay.attempt?.catalogueContext, context ?? null);
-      assert.deepEqual(
-        replay.attempt?.comparison,
-        context
-          ? {
-              version: 1,
-              lineup: { status: "baselineUnavailable" },
-              organizerName: { status: "notObserved" },
-            }
-          : null,
+      assert.equal(
+        replay.attempt?.comparison?.lineup.status ?? null,
+        !context ? null : context.version === 1 ? "baselineUnavailable" : "compared",
       );
     }
     assert.equal(
@@ -2451,6 +2449,212 @@ for (const partial of [false, true]) {
     }
   });
 }
+
+test("exact organizer approval publishes once, then records an observed no-op without effects", async () => {
+  const { source, scope, user, edition, makeBinding, makeRecipe } =
+    await createFixture("approve-organizer");
+  await db.festivalEdition.update({
+    where: { id: edition.id },
+    data: { startDate: new Date("2027-07-07"), endDate: new Date("2027-07-09") },
+  });
+  const organizerName = "Fixture Organizer";
+  const recipe = makeRecipe(1, ".old");
+  const [entry, organizerPage] = recipe.steps;
+  const binding = makeBinding(1);
+  await registerRecipeDraft(
+    db,
+    scope,
+    { ...binding, documentPaths: [...binding.documentPaths, "/auxiliary"] },
+    {
+      ...recipe,
+      steps: [
+        entry,
+        { ...organizerPage, fields: { organizerName: { kind: "html", selector: ".organizer" } } },
+        {
+          id: "auxiliary",
+          access: { kind: "link", from: "page", selector: "#aux", targetPath: "/auxiliary" },
+          format: "html",
+          edition: { kind: "html", selector: "#year" },
+          fields: {},
+          required: false,
+        },
+      ],
+    },
+  );
+  const advertised =
+    '<h1 id="year">2027</h1><a id="lineup-link" href="/lineup">Terms</a>' +
+    '<a id="aux" href="/auxiliary">More</a>';
+  const terms = `<h1 id="year">2027</h1><p class="organizer">${organizerName}</p>`;
+  const termsUrl = new URL("/lineup", source.url).href;
+  const auxiliaryUrl = new URL("/auxiliary", source.url).href;
+  const docs = [
+    [source.url, advertised],
+    [termsUrl, terms],
+    [auxiliaryUrl, '<h1 id="year">2027</h1>'],
+  ];
+  await changeRecipeActivation(db, {
+    ...scope,
+    expectedGeneration: 0,
+    reason: "Exercise protected organizer review",
+    target: {
+      revision: 1,
+      captures: docs.map(([url, body]) => ({
+        url,
+        body,
+        format: "html",
+        observedAt: "2026-12-01T10:00:00.000Z",
+      })),
+    },
+  });
+  const where = { id: source.id };
+  const lastSuccessAt = new Date("2026-01-01");
+  await db.festivalSource.update({
+    where,
+    data: {
+      enabled: true,
+      parserKey: "manual_review",
+      cadenceSeconds: 86400,
+      configurationBackfilledAt: new Date(),
+      lastSuccessAt,
+    },
+  });
+  const stage = async () => {
+    // Advance only the disposable fixture's due timestamp, not the lease clock.
+    await db.festivalSource.update({ where, data: { nextRunAt: new Date(Date.now() - 10_000) } });
+    const owner = randomUUID();
+    const claim = await claimRecipeSourceLease(db, { ...scope, owner, ttlMs: 120_000 });
+    assert(claim);
+    const result = await runClaimedRecipe(
+      db,
+      claim,
+      { trigger: "MANUAL", sourceCommit: "a".repeat(40) },
+      () => async (url) =>
+        url === auxiliaryUrl
+          ? new Response(null, { status: 502 })
+          : new Response(docs.find(([known]) => known === url)![1]),
+    );
+    assert(result.status === "staged");
+    const { captureId, candidateId } = result;
+    assert.deepEqual(
+      await completeStagedRecipeReview(db, {
+        captureId,
+        candidateId,
+        worker: { owner, id: claim.pin.attemptId, updatedAt: claim.lease.updatedAt },
+      }),
+      { status: "completed", outcome: "parser_error" },
+    );
+    const capture = await db.importerRecipeCaptureRun.findUniqueOrThrow({
+      where: { id: captureId },
+    });
+    return {
+      candidateId,
+      captureId,
+      manifestSha256: capture.manifestSha256,
+      actorId: scope.actorId,
+      name: organizerName,
+    };
+  };
+
+  const input = await stage();
+  const key = { candidateId: input.candidateId, actorId: input.actorId };
+  const pending = await inspectStagedRecipeReview(db, key);
+  assert(pending.status === "pendingMatch");
+  assert.deepEqual(
+    pending.observationPreview.batch.steps.map(({ outcome }) => outcome),
+    ["collected", "collected", "failed"],
+  );
+  const jobs = () =>
+    Promise.all([db.catalogPlaylistRefresh.count(), db.ingestionNotificationOutbox.count()]);
+  const beforeJobs = await jobs();
+  const status = await db.festivalSource.findUniqueOrThrow({ where });
+  assert.deepEqual(status.lastSuccessAt, lastSuccessAt);
+  await assert.rejects(approveRecipeOrganizer(db, { ...input, actorId: user.id }), /administrator/);
+  assert.deepEqual(await approveRecipeOrganizer(db, { ...input, name: "Other organizer" }), {
+    status: "blocked",
+    reason: "intentMismatch",
+  });
+  assert.deepEqual(await approveRecipeOrganizer(db, { ...input, manifestSha256: "f".repeat(64) }), {
+    status: "blocked",
+    reason: "captureMismatch",
+  });
+
+  // Failure at the final audit write must roll back publication, canonical organizer and candidate.
+  await db.$executeRawUnsafe(`
+    CREATE FUNCTION fail_fixture_organizer_approval() RETURNS trigger LANGUAGE plpgsql
+    AS $$ BEGIN RAISE EXCEPTION 'fixture organizer approval failure'; END; $$
+  `);
+  try {
+    await db.$executeRawUnsafe(`
+      CREATE TRIGGER fail_fixture_organizer_approval BEFORE INSERT ON "AdminAuditEntry"
+      FOR EACH ROW WHEN (NEW.action = 'ingestion.recipe.approve-organizer')
+      EXECUTE FUNCTION fail_fixture_organizer_approval()
+    `);
+    await assert.rejects(approveRecipeOrganizer(db, input), /fixture organizer approval failure/);
+  } finally {
+    await db.$executeRawUnsafe(
+      'DROP TRIGGER IF EXISTS fail_fixture_organizer_approval ON "AdminAuditEntry"',
+    );
+    await db.$executeRawUnsafe("DROP FUNCTION fail_fixture_organizer_approval()");
+  }
+  assert.equal(await db.editionOrganizer.count({ where: { editionId: edition.id } }), 0);
+  assert.equal(
+    await db.catalogPublication.count({
+      where: { sourceId: `recipe-review:${input.candidateId}` },
+    }),
+    0,
+  );
+  assert.equal((await inspectStagedRecipeReview(db, key)).status, "pendingMatch");
+  const applied = await approveRecipeOrganizer(db, input);
+  assert(applied.status === "approved" && applied.publicationId);
+  assert.deepEqual(await approveRecipeOrganizer(db, input), applied);
+  assert.deepEqual(await approveRecipeOrganizer(db, { ...input, name: "Different intent" }), {
+    status: "blocked",
+    reason: "decisionConflict",
+  });
+  assert.equal((await inspectStagedRecipeReview(db, key)).status, "approved");
+  const canonical = await db.editionOrganizer.findUniqueOrThrow({
+    where: { editionId: edition.id },
+    include: { publication: true },
+  });
+  assert.equal(canonical.publicationId, applied.publicationId);
+  assert.equal(canonical.name, organizerName);
+  assert.equal(canonical.sourceUrl, termsUrl);
+  assert.deepEqual(canonical.publication.fields, ["organizer"]);
+  assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), status);
+
+  const repeated = await stage();
+  const beforeNoOp = await db.festivalSource.findUniqueOrThrow({ where });
+  const noOp = await approveRecipeOrganizer(db, repeated);
+  assert(noOp.status === "approved");
+  assert.equal(noOp.publicationId, null);
+  const audit = await db.adminAuditEntry.findUniqueOrThrow({ where: { id: noOp.auditId } });
+  const receipt = audit.metadata as { organizer: { observedAt: string; documentSha256: string } };
+  assert(Date.parse(receipt.organizer.observedAt) > Date.parse("2026-12-01T10:00:00.000Z"));
+  assert.equal(receipt.organizer.documentSha256, canonical.contentHash);
+  assert.deepEqual(await approveRecipeOrganizer(db, repeated), noOp);
+  assert.deepEqual(await approveRecipeOrganizer(db, input), applied);
+  assert.deepEqual(
+    await db.editionOrganizer.findUniqueOrThrow({
+      where: { editionId: edition.id },
+      include: { publication: true },
+    }),
+    canonical,
+  );
+  assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), beforeNoOp);
+  assert.deepEqual(await jobs(), beforeJobs);
+
+  const pendingAgain = await stage();
+  await changeRecipeActivation(db, {
+    ...scope,
+    expectedGeneration: 1,
+    reason: "Roll back after staging",
+    target: null,
+  });
+  assert.deepEqual(await approveRecipeOrganizer(db, pendingAgain), {
+    status: "blocked",
+    reason: "attemptNotCurrent",
+  });
+});
 
 test("native due dispatch defers a paused origin, stages an exact attempt and backs off stale selection", async (t) => {
   await isolateDueSources(t);
