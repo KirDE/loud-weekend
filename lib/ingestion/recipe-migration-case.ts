@@ -1,5 +1,6 @@
 import { artistAliasIndex, type AliasArtist } from "../catalog/artist-aliases.ts";
 import type { Festival } from "../domain/festival.ts";
+import { usesNovarockDocuments } from "./adapters/novarock.ts";
 import { extractFestivalCandidate } from "./extract.ts";
 import { evaluateCandidate } from "./policy.ts";
 import {
@@ -136,6 +137,9 @@ export function replaySingleDocumentMigrationCase(input: Case) {
   ) {
     throw new Error("Migration fixture must pin one source and edition");
   }
+
+  if (usesNovarockDocuments(source))
+    throw new Error("Legacy Nova Rock acquisition requires both lineup and ticket documents");
 
   const pair = validateRecipePair(binding, recipe);
   const primaryUrl = pair.binding.origin + pair.binding.entryPath;

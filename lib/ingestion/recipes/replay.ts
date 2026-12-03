@@ -305,14 +305,24 @@ function verifyEdition(
   locator: EditionLocator,
 ): number {
   const context = { locator, evidence, expectedYear };
+  const affixes = step.edition.kind === "html" ? step.edition.yearAffixes : undefined;
   let marker: string;
   try {
-    [marker] = textValues(doc, step.edition, 1, step.section);
+    const values = textValues(
+      doc,
+      step.edition,
+      affixes?.selectUniqueMatch ? MAX_FIELD_VALUES : 1,
+      step.section,
+    );
+    const matches = affixes?.selectUniqueMatch
+      ? values.filter((value) => value.startsWith(affixes.before) && value.endsWith(affixes.after))
+      : values;
+    if (matches.length !== 1) throw new EvidenceError("Missing or ambiguous edition heading");
+    [marker] = matches;
   } catch (error) {
     if (!(error instanceof EvidenceError)) throw error;
     throw new EditionEvidenceError(error.message, { ...context, kind: "unproven" });
   }
-  const affixes = step.edition.kind === "html" ? step.edition.yearAffixes : undefined;
   const year = affixes
     ? marker.startsWith(affixes.before) && marker.endsWith(affixes.after)
       ? marker.slice(affixes.before.length, marker.length - affixes.after.length)

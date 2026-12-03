@@ -205,3 +205,17 @@ discovery evidence equivalent. Equal organizer names do not erase differences
 in edition proof, dates or document provenance. With an explicit review intent
 it can exercise the shared organizer approval planner. A plan does not exercise
 authorization, database fences, publication or downstream effects.
+
+The [Nova Rock two-document diagnostic](../../lib/ingestion/recipe-migration-novarock.ts)
+runs the scheduled legacy fetch and recipe acquisition against the same
+two hash-pinned response bodies, without network access. The legacy fetch's
+implicit ticket request makes this binding ineligible for the single-document
+runner. The recipe must discover the exact ticket route from the saved lineup
+and require it. The diagnostic uses bounded child chains in a unique section
+and a unique visible standard-pass heading for edition proof; these extended
+readers are not accepted in operational drafts. Transport failures are sealed
+and replayed without unblocking collection. A missing discovery link is not
+the same as an HTTP failure, and a collected ticket page is not proof of
+stock. The runner does not evaluate recipe ticket claims, billing and identity
+decisions, application, or downstream effects. A mock HTTP failure is not an
+approved retained incident.

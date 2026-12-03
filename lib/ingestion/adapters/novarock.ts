@@ -290,6 +290,17 @@ function novarockCards(html: string, source: FestivalSource) {
   };
 }
 
+/** The scheduled legacy fetch always acquires both documents for this route. */
+export function usesNovarockDocuments(source: FestivalSource) {
+  return (
+    source.festivalSlug === "nova-rock" &&
+    source.strategies.includes("official_markup") &&
+    source.url === url &&
+    !source.fetchUrl &&
+    !source.followLinkPattern
+  );
+}
+
 export const novarockTicketsUrl = "https://www.novarock.at/tickets/";
 export function novarockDocuments(lineup: string, tickets: string): string {
   return JSON.stringify({ format: "novarock-documents-v1", lineup, tickets });

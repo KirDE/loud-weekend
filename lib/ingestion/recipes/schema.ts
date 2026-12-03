@@ -14,6 +14,11 @@ const selector = z
   .string()
   .max(120)
   .regex(new RegExp(`^(?:${simple})(?: > (?:${simple})){0,3}$`));
+// Scoped diagnostic readers need to walk real card trees without descendant selectors.
+const scopedDiagnosticSelector = z
+  .string()
+  .max(120)
+  .regex(new RegExp(`^(?:${simple})(?: > (?:${simple})){0,6}$`));
 const jsonPath = z
   .array(
     z.union([
@@ -68,7 +73,7 @@ const yearAffix = z
   .regex(/^[^\p{N}\p{C}]*$/u);
 const htmlReader = z.strictObject({
   kind: z.literal("html"),
-  selector,
+  selector: scopedDiagnosticSelector,
   attribute: z.literal("title").optional(),
   assetPins: z
     .array(z.strictObject({ caption: z.string().min(1).max(200), hrefPath: path, imagePath: path }))
@@ -84,7 +89,12 @@ const htmlReader = z.strictObject({
     .optional(),
   // Match a whole, normalized heading using literal affixes, never arbitrary regex.
   yearAffixes: z
-    .strictObject({ before: yearAffix, after: yearAffix })
+    .strictObject({
+      before: yearAffix,
+      after: yearAffix,
+      // Allow selecting one explicitly named product among other product heading texts.
+      selectUniqueMatch: z.literal(true).optional(),
+    })
     .refine(({ before, after }) => Boolean((before + after).trim()))
     .optional(),
 });
@@ -140,6 +150,18 @@ export const importerRecipe = z
         reader?.kind === "html" && reader.attribute === "title";
       const headingReader = (reader: z.infer<typeof valueReader> | undefined) =>
         reader?.kind === "html" && Boolean(reader.yearAffixes);
+      if (
+        readers.some(
+          (reader) => reader?.kind === "html" && !selector.safeParse(reader.selector).success,
+        ) &&
+        !(item.section && headingReader(item.edition))
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["steps", index],
+          message: "Long child chains require scoped offline heading evidence",
+        });
+      }
       if (
         readers.some((reader) => reader?.kind === "html" && reader.assetPins && !reader.attribute)
       ) {
