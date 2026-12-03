@@ -182,6 +182,16 @@ a missing expected document and expiry have distinct unavailable outcomes.
 Expiry is inclusive and checked against the caller's trusted clock. A valid
 restore can reproduce a parser failure; it cannot fetch a replacement input.
 
+New native worker captures use manifest v2. Each descriptor additionally binds
+the requested and final URLs (identical for the direct transport), empty
+redirect history, HTTP 200 status and a bounded, normalized Content-Type
+media type if present. Parameters, cookies and all other raw response headers
+are not retained. The transport does not follow redirects or retain non-200
+responses as parser inputs. Response metadata is sealed as provenance, not
+used to choose the parser or represent verified facts. Supplied administrator
+captures and historical v1 manifests remain replayable without inventing HTTP
+metadata.
+
 The internal capture store can append an immutable run record for a registered
 recipe draft and store its exact UTF-8 parser inputs in separate PostgreSQL
 payload rows. The trusted run record retains the pinned draft reference,

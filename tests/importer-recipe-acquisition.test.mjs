@@ -5,6 +5,11 @@ import { Readable } from "node:stream";
 import { createRecipeAcquirer } from "../lib/ingestion/recipes/acquisition.ts";
 import { createNativeRecipeRequest } from "../lib/ingestion/recipes/native-transport.ts";
 import { diagnoseRecipeReplay } from "../lib/ingestion/recipes/replay.ts";
+import {
+  readSealedRecipeManifest,
+  replaySealedRecipe,
+  sealRecipeCaptures,
+} from "../lib/ingestion/recipes/sealed-replay.ts";
 import { MAX_DOCUMENT_BYTES } from "../lib/ingestion/recipes/schema.ts";
 
 const origin = "https://festival.example";
@@ -60,6 +65,58 @@ test("acquisition reuses replay discovery, edition proof and observations", asyn
   assert.deepEqual(result.replay, diagnoseRecipeReplay(binding, linkedRecipe, result.captures));
   assert.deepEqual(result.replay.observations.lineup.value, ["A & B"]);
   assert.equal(result.replay.observations.organizerName.value, "Fixture Organizer");
+});
+
+test("sealed worker capture retains bounded response provenance without headers or parser changes", async () => {
+  const start = "2026-12-03T00:00:00.000Z";
+  const expiry = "2026-12-04T00:00:00.000Z";
+  const acquire = createRecipeAcquirer(
+    (url) => {
+      const html = url.endsWith("/edition");
+      return new Response(html ? home : '{"year":2027,"organizer":"Fixture Organizer"}', {
+        headers: {
+          "Content-Type": html ? "Text/HTML; charset=UTF-8" : "application/json",
+          "Set-Cookie": "session=not-for-retention",
+        },
+      });
+    },
+    () => Date.parse(start),
+  );
+  const { captures, acquisition, replay } = await acquire(binding, linkedRecipe);
+  const sealed = sealRecipeCaptures(binding, linkedRecipe, captures, expiry, acquisition);
+  assert.equal(sealed.manifest.version, 2);
+  assert.deepEqual(
+    sealed.manifest.documents.map((doc) => doc.acquisition),
+    [
+      {
+        requestedUrl: binding.origin + "/edition",
+        finalUrl: binding.origin + "/edition",
+        redirects: [],
+        status: 200,
+        contentType: "text/html",
+      },
+      {
+        requestedUrl: binding.origin + "/about",
+        finalUrl: binding.origin + "/about",
+        redirects: [],
+        status: 200,
+        contentType: "application/json",
+      },
+    ],
+  );
+  assert.doesNotMatch(JSON.stringify(sealed.manifest), /cookie|retention|charset/i);
+  const restore = (manifest) =>
+    replaySealedRecipe(binding, linkedRecipe, sealed.sha256, manifest, captures, start);
+  assert.deepEqual(restore(sealed.manifest), { status: "replayed", preview: replay });
+  const tampered = structuredClone(sealed.manifest);
+  tampered.documents[0].acquisition.contentType = "text/plain";
+  assert.deepEqual(restore(tampered), { status: "invalid" });
+  assert.throws(() =>
+    sealRecipeCaptures(binding, linkedRecipe, captures, expiry, acquisition.slice(1)),
+  );
+  const historic = sealRecipeCaptures(binding, linkedRecipe, captures, expiry);
+  assert.equal(historic.manifest.version, 1);
+  assert.deepEqual(readSealedRecipeManifest(historic.manifest, historic.sha256), historic.manifest);
 });
 
 test("shared origin limits actual starts and honors Retry-After across revision changes", async () => {

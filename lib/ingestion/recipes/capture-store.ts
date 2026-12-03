@@ -1,7 +1,12 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { compareRecipeCatalogue } from "./catalogue-comparison.ts";
 import { decodeRecipeCatalogueContext, type RecipeCatalogueContext } from "./catalogue-context.ts";
-import { captureTimestamp, type Capture } from "./capture.ts";
+import {
+  captureAcquisition,
+  captureTimestamp,
+  type Capture,
+  type CaptureAcquisition,
+} from "./capture.ts";
 import { loadApplicableRecipeDraft, requireRecipeAdministrator } from "./drafts.ts";
 import {
   readSealedRecipeManifest,
@@ -120,6 +125,7 @@ export async function storeWorkerRecipeCaptures(
   scope: { sourceId: string; revision: number },
   captures: readonly Capture[],
   attempt: CaptureAttempt,
+  acquisition: readonly CaptureAcquisition[],
 ) {
   const now = new Date();
   const expiresAt = new Date(now.getTime() + MAX_RETENTION_MS - 60 * 60_000);
@@ -129,6 +135,7 @@ export async function storeWorkerRecipeCaptures(
     captures,
     { now: now.toISOString(), expiresAt: expiresAt.toISOString() },
     { worker: attempt },
+    acquisition,
   );
 }
 
@@ -138,7 +145,9 @@ async function persistCaptures(
   captures: readonly Capture[],
   clock: { now: string; expiresAt: string },
   authority: CaptureAuthority,
+  acquisition?: readonly CaptureAcquisition[],
 ) {
+  const receipts = acquisition && captureAcquisition.array().parse(acquisition);
   const attempt = "worker" in authority ? authority.worker : authority.attempt;
   const lease = attempt && {
     id: attempt.id,
@@ -163,7 +172,7 @@ async function persistCaptures(
         manifest,
         sha256,
         captures: validated,
-      } = prepareRecipeCaptureSet(binding, recipe, captures, expiry);
+      } = prepareRecipeCaptureSet(binding, recipe, captures, expiry, receipts);
       if (
         manifest.documents.length === 0 ||
         manifest.documents.some(

@@ -1,4 +1,4 @@
-import type { Capture } from "./capture.ts";
+import { captureContentType, type Capture, type CaptureAcquisition } from "./capture.ts";
 import {
   RECIPE_ACQUISITION_MS,
   createLocalRecipeOriginBudget,
@@ -24,6 +24,8 @@ type Failure =
     }
   | { reason: "originPaused"; retryAt: number }
   | { reason: "http"; status: number };
+
+type AcquiredDocument = { body: string; observedAt: string; receipt: CaptureAcquisition };
 
 async function readBody(
   response: Response,
@@ -76,7 +78,7 @@ export function createRecipeAcquirer(
     url: string,
     signal: AbortSignal,
     pause: (value: string | null) => void,
-  ): Promise<{ body: string; observedAt: string } | Failure> {
+  ): Promise<AcquiredDocument | Failure> {
     try {
       signal.throwIfAborted();
       const response = await request(url, { redirect: "manual", signal });
@@ -84,7 +86,7 @@ export function createRecipeAcquirer(
         await response.body?.cancel();
         return { reason: "destinationChanged" };
       }
-      if (!response.ok) {
+      if (response.status !== 200) {
         if (
           response.status === 429 ||
           (response.status === 503 && response.headers.has("retry-after"))
@@ -96,7 +98,18 @@ export function createRecipeAcquirer(
       }
       const result = await readBody(response, signal);
       signal.throwIfAborted();
-      return "body" in result ? { ...result, observedAt: new Date(now()).toISOString() } : result;
+      if (!("body" in result)) return result;
+      return {
+        ...result,
+        observedAt: new Date(now()).toISOString(),
+        receipt: {
+          requestedUrl: url,
+          finalUrl: response.url || url,
+          redirects: [],
+          status: response.status,
+          contentType: captureContentType(response.headers.get("content-type")),
+        },
+      };
     } catch {
       return { reason: signal.aborted ? "deadline" : "transport" };
     }
@@ -107,12 +120,12 @@ export function createRecipeAcquirer(
     url: string,
     signal: AbortSignal,
     deadline: number,
-  ): Promise<{ body: string; observedAt: string } | Failure> {
+  ): Promise<AcquiredDocument | Failure> {
     if (signal.aborted || performance.now() >= deadline) return { reason: "deadline" };
     const claim = await claimOrigin(origin);
     if ("reason" in claim) return claim;
     let retryAfter: string | null | undefined;
-    let result: { body: string; observedAt: string } | Failure;
+    let result: AcquiredDocument | Failure;
     let owned: boolean;
     try {
       result =
@@ -135,6 +148,7 @@ export function createRecipeAcquirer(
     const deadline = performance.now() + RECIPE_ACQUISITION_MS;
     const signal = AbortSignal.timeout(RECIPE_ACQUISITION_MS);
     const captures: Capture[] = [];
+    const acquisition: CaptureAcquisition[] = [];
     const failures: (Failure & { stepId: string })[] = [];
     let replay = diagnoseRecipeReplay(binding, recipe, captures);
     for (const [index, step] of recipe.steps.entries()) {
@@ -151,9 +165,11 @@ export function createRecipeAcquirer(
         failures.push({ ...result, stepId: step.id });
         continue;
       }
-      captures.push({ ...result, url, format: step.format });
+      const { receipt, ...input } = result;
+      captures.push({ ...input, url, format: step.format });
+      acquisition.push(receipt);
       replay = diagnoseRecipeReplay(binding, recipe, captures);
     }
-    return { captures, failures, replay };
+    return { captures, acquisition, failures, replay };
   };
 }

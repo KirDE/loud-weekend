@@ -37,10 +37,10 @@ export async function runClaimedRecipe(
     Date.now,
     createPostgresRecipeOriginBudget(db),
   );
-  const { captures, failures } = await acquire(binding, recipe);
+  const { captures, acquisition, failures } = await acquire(binding, recipe);
   if (!captures.length) return { status: "noCapture" as const, failures };
 
-  const capture = await storeWorkerRecipeCaptures(db, scope, captures, worker);
+  const capture = await storeWorkerRecipeCaptures(db, scope, captures, worker, acquisition);
   const staging = await stageWorkerRecipeReview(db, { ...input, captureId: capture.id, worker });
   // This boundary does not complete the lease or set freshness. Collection and
   // review disposition are separate, including optional transport failures.

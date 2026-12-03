@@ -30,7 +30,11 @@ import {
   storeRecipeCaptures,
   storeWorkerRecipeCaptures,
 } from "../lib/ingestion/recipes/capture-store.ts";
-import { replaySealedRecipe, sealRecipeCaptures } from "../lib/ingestion/recipes/sealed-replay.ts";
+import {
+  readSealedRecipeManifest,
+  replaySealedRecipe,
+  sealRecipeCaptures,
+} from "../lib/ingestion/recipes/sealed-replay.ts";
 import {
   inspectRecipeReviewInput,
   lockCompletedRecipeCandidate,
@@ -2209,6 +2213,18 @@ test("claimed recipe worker retains evidence and stages only for its own live cl
   });
   assert.equal(capture.recordedBy, "runtime:recipe-importer");
   assert.equal(capture.pinId, claim.pin.attemptId);
+  const manifest = readSealedRecipeManifest(capture.manifest, capture.manifestSha256);
+  assert.equal(manifest?.version, 2);
+  assert.deepEqual(
+    manifest.documents.map(({ acquisition }) => acquisition),
+    docs.map(({ url }) => ({
+      requestedUrl: url,
+      finalUrl: url,
+      redirects: [],
+      status: 200,
+      contentType: "text/plain",
+    })),
+  );
   const candidate = await db.ingestionCandidate.findUniqueOrThrow({
     where: { id: staged.candidateId },
     include: { run: true },
@@ -2480,6 +2496,13 @@ for (const [partial, deprecateAfter] of [
             { ...scope, revision: 1 },
             docs.map((doc) => ({ ...doc, observedAt })),
             worker,
+            docs.map(({ url }) => ({
+              requestedUrl: url,
+              finalUrl: url,
+              redirects: [],
+              status: 200,
+              contentType: null,
+            })),
           );
           const resume = () =>
             runClaimedRecipe(db, selected, options, () => {

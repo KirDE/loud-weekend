@@ -23,6 +23,28 @@ export const captureInput = captureIdentity.extend({
     ),
 });
 
+// Live transport only permits a complete direct response. Do not retain raw header values.
+const mediaType = z
+  .string()
+  .max(127)
+  .regex(/^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/);
+export const captureAcquisition = z.strictObject({
+  requestedUrl: captureIdentity.shape.url,
+  finalUrl: captureIdentity.shape.url,
+  redirects: z.tuple([]),
+  status: z.literal(200),
+  contentType: mediaType.nullable(),
+});
+
+export type CaptureAcquisition = z.infer<typeof captureAcquisition>;
+
+export function captureContentType(header: string | null) {
+  const end = header?.indexOf(";") ?? -1;
+  const token = (end < 0 ? header : header?.slice(0, end))?.trim().toLowerCase();
+  const parsed = mediaType.safeParse(token);
+  return parsed.success ? parsed.data : null;
+}
+
 export type Capture = z.infer<typeof captureInput>;
 
 export function sha256Text(text: string) {
