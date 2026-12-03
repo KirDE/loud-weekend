@@ -46,6 +46,10 @@ import {
   decodeRecipeCatalogueContext,
   readRecipeCatalogueContext,
 } from "../lib/ingestion/recipes/catalogue-context.ts";
+import {
+  approveRecipeTicketStatus,
+  recipeTicketApprovalAction,
+} from "../lib/ingestion/recipes/review-ticket-approval.ts";
 import { lockRecipeTicketPlan } from "../lib/ingestion/recipes/review-ticket-plan.ts";
 import { drainIngestionNotificationOutbox } from "../lib/ingestion/notification-outbox.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
@@ -3889,7 +3893,7 @@ for (const name of ["required", "optional", "previously-staged"] as const) {
   });
 }
 
-test("exact completed v4 candidate yields a ticket plan without catalogue effects", async (t) => {
+test("exact completed v4 candidate plans without writes and approves status atomically", async (t) => {
   const { edition, origin, source, scope, makeBinding, makeRecipe } =
     await createFixture("completed-ticket-plan");
   const sourceWhere = { id: source.id };
@@ -4071,13 +4075,15 @@ test("exact completed v4 candidate yields a ticket plan without catalogue effect
   assert.equal(result.intent.candidateId, seeded.candidate.id);
   assert.equal(result.proof.discovery?.targetUrl, origin + route);
   assert.equal(result.proof.stock.evidence.documentSha256, manifest.documents[1].sha256);
-  assert.deepEqual(await plan(result.intent), result);
+  const repeat = await plan(result.intent);
+  assert(repeat.status === "planned");
+  assert.deepEqual({ ...repeat, checkedAt: result.checkedAt }, result);
   assert.deepEqual(await plan({ ...result.intent, pinId: randomUUID() }), {
     status: "blocked",
     reason: "intentMismatch",
   });
   assert.deepEqual(await snapshot(), before);
-  await db.editionProvenance.create({
+  const drift = await db.editionProvenance.create({
     data: {
       editionId: edition.id,
       field: "ticketStatus",
@@ -4087,6 +4093,55 @@ test("exact completed v4 candidate yields a ticket plan without catalogue effect
     },
   });
   assert.deepEqual(await plan(result.intent), { status: "blocked", reason: "catalogueChanged" });
+  const approve = (intent: unknown = result.intent) =>
+    approveRecipeTicketStatus(db, scope.actorId, intent);
+  assert.deepEqual(await approve(), { status: "blocked", reason: "catalogueChanged" });
+  await db.editionProvenance.delete({ where: { id: drift.id } });
+
+  await db.$executeRaw`
+    ALTER TABLE "AdminAuditEntry" ADD CONSTRAINT fixture_reject_ticket_receipt
+    CHECK (action <> 'ingestion.recipe.approve-ticket-status') NOT VALID
+  `;
+  try {
+    await assert.rejects(approve(), /fixture_reject_ticket_receipt/);
+    assert.deepEqual(await snapshot(), before);
+  } finally {
+    await db.$executeRaw`ALTER TABLE "AdminAuditEntry" DROP CONSTRAINT fixture_reject_ticket_receipt`;
+  }
+
+  const approved = await approve();
+  assert(approved.status === "approved" && approved.publicationId);
+  const postApproval = await snapshot();
+  const [updated, provenance, candidate, publications, audits, events, outbox, refresh] =
+    postApproval;
+  assert.equal(updated.ticketStatus, "AVAILABLE");
+  assert.equal(updated.ticketsUrl, edition.ticketsUrl);
+  assert.equal(updated.sourceUpdatedAt.toISOString(), observed.toISOString());
+  assert.equal(provenance.length, 1);
+  assert.equal(provenance[0].field, "ticketStatus");
+  assert.equal(provenance[0].url, origin + route);
+  assert.deepEqual(candidate, seeded.candidate);
+  assert.equal(publications, before[3] + 1);
+  assert.equal(audits, before[4] + 1);
+  assert.deepEqual([events, outbox, refresh], before.slice(5));
+  const publication = await db.catalogPublication.findUniqueOrThrow({
+    where: { id: approved.publicationId },
+  });
+  assert.deepEqual(publication.fields, ["ticketStatus"]);
+  const receipt = await db.adminAuditEntry.findUniqueOrThrow({ where: { id: approved.auditId } });
+  assert.equal(receipt.action, recipeTicketApprovalAction);
+  assert.deepEqual(receipt.metadata, {
+    version: 1,
+    intent: result.intent,
+    changed: true,
+    publicationId: approved.publicationId,
+  });
+  assert.deepEqual(await approve(), approved);
+  assert.deepEqual(await approve({ ...result.intent, pinId: randomUUID() }), {
+    status: "blocked",
+    reason: "decisionConflict",
+  });
+  assert.deepEqual(await snapshot(), postApproval);
 });
 
 test("ticket baselines compare exact claim-time values and bounded field provenance", async () => {

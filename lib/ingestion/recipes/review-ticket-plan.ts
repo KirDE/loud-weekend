@@ -66,10 +66,13 @@ export async function lockRecipeTicketPlan(
   if (match.status !== "applicationMatch") return match;
   const { candidateId, captureId, manifestSha256, attempt, baseline, preview } = match;
   if (baseline.version !== 4) return blocked("ticketBaselineUnavailable");
-  return projectRecipeTicketPlan(
+  const plan = projectRecipeTicketPlan(
     { candidateId, captureId, manifestSha256, sourceId: attempt.sourceId, pinId: attempt.id },
     baseline,
     preview,
     submittedIntent,
   );
+  return plan.status === "planned"
+    ? { ...plan, festivalSlug: match.festivalSlug, checkedAt: match.checkedAt }
+    : plan;
 }

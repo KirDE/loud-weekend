@@ -247,7 +247,13 @@ serializable guard verifies the administrator and original attempt. The
 plan binds the proposed status and source evidence to the candidate,
 capture, manifest and baseline. Matching stock can produce a no-op;
 missing proof blocks instead. It never proposes a ticket URL from the
-evidence page, writes catalogue data, or exposes an approval route.
+evidence page or writes catalogue data.
+A separate internal administrator approval recomputes the exact decision
+and records an immutable receipt in the same transaction as any status
+publication. A changed status writes only the ticket status, its provenance
+and the observation clock. An unchanged decision records only the receipt.
+An exact retry returns the original receipt instead of publishing again.
+This path is not routed or admitted for operational drafts.
 
 Offline diagnostics report a collected, failed or not-attempted outcome for
 each graph step. Linked steps are required unless the pinned recipe marks
