@@ -1,4 +1,10 @@
-import { captureContentType, type Capture, type CaptureAcquisition } from "./capture.ts";
+import {
+  captureContentType,
+  type AcquisitionFailure as Failure,
+  type Capture,
+  type CaptureAcquisition,
+  type CaptureFailure,
+} from "./capture.ts";
 import {
   RECIPE_ACQUISITION_MS,
   createLocalRecipeOriginBudget,
@@ -12,19 +18,6 @@ type RequestDocument = (
   url: string,
   options: { redirect: "manual"; signal: AbortSignal },
 ) => Promise<Response>;
-type Failure =
-  | {
-      reason:
-        | "originBusy"
-        | "destinationChanged"
-        | "bodyTooLarge"
-        | "invalidEncoding"
-        | "transport"
-        | "deadline";
-    }
-  | { reason: "originPaused"; retryAt: number }
-  | { reason: "http"; status: number };
-
 type AcquiredDocument = { body: string; observedAt: string; receipt: CaptureAcquisition };
 
 async function readBody(
@@ -149,7 +142,7 @@ export function createRecipeAcquirer(
     const signal = AbortSignal.timeout(RECIPE_ACQUISITION_MS);
     const captures: Capture[] = [];
     const acquisition: CaptureAcquisition[] = [];
-    const failures: (Failure & { stepId: string })[] = [];
+    const failures: CaptureFailure[] = [];
     let replay = diagnoseRecipeReplay(binding, recipe, captures);
     for (const [index, step] of recipe.steps.entries()) {
       // Only a missing capture with valid discovery is eligible. A failed parent never opens a route.

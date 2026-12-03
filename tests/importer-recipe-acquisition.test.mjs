@@ -218,6 +218,33 @@ test("optional transport failure retains independent evidence and cannot become 
   assert.equal(result.replay.requiredCollectionComplete, true);
   assert.deepEqual(result.replay.observations.lineup.value, ["A & B"]);
   assert.equal(result.replay.observations.organizerName, undefined);
+  const expiresAt = new Date(Date.now() + 60_000).toISOString();
+  const { captures, acquisition, failures } = result;
+  const { manifest, sha256 } = sealRecipeCaptures(
+    binding,
+    optional,
+    captures,
+    expiresAt,
+    acquisition,
+    failures,
+  );
+  const restore = (input) =>
+    replaySealedRecipe(binding, optional, sha256, input, captures, new Date().toISOString());
+  assert.deepEqual(restore(manifest), {
+    status: "replayed",
+    preview: result.replay,
+    acquisitionFailures: failures,
+  });
+  const tampered = structuredClone(manifest);
+  tampered.acquisitionFailures[0].status = 404;
+  assert.deepEqual(restore(tampered), { status: "invalid" });
+  for (const stepId of ["home", "unknown"]) {
+    assert.throws(() =>
+      sealRecipeCaptures(binding, optional, captures, expiresAt, acquisition, [
+        { ...failures[0], stepId },
+      ]),
+    );
+  }
 });
 
 test("the shared origin slot stays held after headers until the body finishes", async () => {

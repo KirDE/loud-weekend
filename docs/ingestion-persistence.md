@@ -191,6 +191,12 @@ responses as parser inputs. Response metadata is sealed as provenance, not
 used to choose the parser or represent verified facts. Supplied administrator
 captures and historical v1 manifests remain replayable without inventing HTTP
 metadata.
+When a native run retains at least one document, its manifest also seals
+typed acquisition failures for steps with no parser input. It retains only
+the step identifier, failure category and the applicable HTTP status or
+shared-origin retry time, never an error message, failure body or raw header.
+Offline replay and an interrupted worker handoff retain those diagnostics
+without re-fetching; they do not count as evidence or change review eligibility.
 
 The internal capture store can append an immutable run record for a registered
 recipe draft and store its exact UTF-8 parser inputs in separate PostgreSQL

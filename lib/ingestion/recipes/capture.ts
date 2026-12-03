@@ -38,6 +38,38 @@ export const captureAcquisition = z.strictObject({
 
 export type CaptureAcquisition = z.infer<typeof captureAcquisition>;
 
+const acquisitionFailure = z.discriminatedUnion("reason", [
+  z.strictObject({
+    reason: z.enum([
+      "originBusy",
+      "destinationChanged",
+      "bodyTooLarge",
+      "invalidEncoding",
+      "transport",
+      "deadline",
+    ]),
+  }),
+  z.strictObject({ reason: z.literal("originPaused"), retryAt: z.number().int().nonnegative() }),
+  z.strictObject({
+    reason: z.literal("http"),
+    status: z
+      .number()
+      .int()
+      .min(200)
+      .max(599)
+      .refine((value) => value !== 200),
+  }),
+]);
+export type AcquisitionFailure = z.infer<typeof acquisitionFailure>;
+
+const stepId = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
+export const captureFailure = z.discriminatedUnion("reason", [
+  acquisitionFailure.options[0].extend({ stepId }),
+  acquisitionFailure.options[1].extend({ stepId }),
+  acquisitionFailure.options[2].extend({ stepId }),
+]);
+export type CaptureFailure = z.infer<typeof captureFailure>;
+
 export function captureContentType(header: string | null) {
   const end = header?.indexOf(";") ?? -1;
   const token = (end < 0 ? header : header?.slice(0, end))?.trim().toLowerCase();

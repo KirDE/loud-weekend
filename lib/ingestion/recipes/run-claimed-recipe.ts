@@ -9,6 +9,7 @@ import {
 import { createNativeRecipeRequest } from "./native-transport.ts";
 import { createPostgresRecipeOriginBudget } from "./postgres-origin-budget.ts";
 import { stageWorkerRecipeReview } from "./review-staging.ts";
+import { readSealedRecipeManifest } from "./sealed-replay.ts";
 
 type Claim = NonNullable<Awaited<ReturnType<typeof claimRecipeSourceLease>>>;
 
@@ -26,11 +27,14 @@ export async function runClaimedRecipe(
   // sealed input after an interrupted handoff instead of fetching a second copy.
   const stored = await db.importerRecipeCaptureRun.findUnique({
     where: { pinId: worker.id, recordedBy: RECIPE_WORKER_LABEL },
-    select: { id: true },
+    select: { id: true, manifest: true, manifestSha256: true },
   });
   if (stored) {
+    const manifest = readSealedRecipeManifest(stored.manifest, stored.manifestSha256);
+    if (!manifest) throw new Error("Stored recipe capture manifest is invalid");
+    const failures = (manifest.version === 2 ? manifest.acquisitionFailures : undefined) ?? [];
     const staging = await stageWorkerRecipeReview(db, { ...input, captureId: stored.id, worker });
-    return { ...staging, captureId: stored.id, failures: [], resumed: true as const };
+    return { ...staging, captureId: stored.id, failures, resumed: true as const };
   }
   const acquire = createRecipeAcquirer(
     requestForBinding(binding),
@@ -40,7 +44,14 @@ export async function runClaimedRecipe(
   const { captures, acquisition, failures } = await acquire(binding, recipe);
   if (!captures.length) return { status: "noCapture" as const, failures };
 
-  const capture = await storeWorkerRecipeCaptures(db, scope, captures, worker, acquisition);
+  const capture = await storeWorkerRecipeCaptures(
+    db,
+    scope,
+    captures,
+    worker,
+    acquisition,
+    failures,
+  );
   const staging = await stageWorkerRecipeReview(db, { ...input, captureId: capture.id, worker });
   // This boundary does not complete the lease or set freshness. Collection and
   // review disposition are separate, including optional transport failures.

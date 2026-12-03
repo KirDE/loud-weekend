@@ -2278,6 +2278,17 @@ test("claimed recipe worker retains evidence and stages only for its own live cl
   assert.equal(partial.status, "blocked");
   assert("captureId" in partial);
   assert.deepEqual(partial.failures, [{ reason: "http", status: 502, stepId: "lineup" }]);
+  const replay = await replayStoredRecipeCaptures(
+    db,
+    { id: partial.captureId, actorId: scope.actorId },
+    new Date().toISOString(),
+  );
+  assert.equal(replay.status, "replayed");
+  assert.deepEqual(replay.acquisitionFailures, partial.failures);
+  const resumedPartial = await runClaimedRecipe(db, retry, options, () => {
+    assert.fail("resuming a sealed partial capture cannot trigger another acquisition");
+  });
+  assert.deepEqual(resumedPartial, { ...partial, resumed: true });
   assert.equal(
     await db.ingestionAttempt.count({ where: { recipeCaptureId: partial.captureId } }),
     0,

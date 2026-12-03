@@ -1,12 +1,14 @@
 import { z } from "zod";
 import {
   captureAcquisition,
+  captureFailure,
   captureIdentity,
   captureInput,
   captureTimestamp,
   sha256Text,
   type Capture,
   type CaptureAcquisition,
+  type CaptureFailure,
 } from "./capture.ts";
 import { diagnoseRecipeReplay } from "./replay.ts";
 import { MAX_DOCUMENT_BYTES, MAX_DOCUMENTS, validateRecipePair } from "./schema.ts";
@@ -31,15 +33,21 @@ const acquiredDocument = documentDescriptor
   .refine(
     ({ url, acquisition }) => acquisition.requestedUrl === url && acquisition.finalUrl === url,
   );
+export const acquisitionFailureList = z
+  .array(z.unknown())
+  .max(MAX_DOCUMENTS)
+  .pipe(z.array(captureFailure));
 const manifestV2 = manifestV1.extend({
   version: z.literal(2),
   documents: z.array(z.unknown()).max(MAX_DOCUMENTS).pipe(z.array(acquiredDocument)),
+  acquisitionFailures: acquisitionFailureList.optional(),
 });
 const manifestSchema = z.discriminatedUnion("version", [manifestV1, manifestV2]);
 
+type Preview = ReturnType<typeof diagnoseRecipeReplay>;
 type Pair = ReturnType<typeof validateRecipePair>;
 export type SealedRecipeReplayResult =
-  | { status: "replayed"; preview: ReturnType<typeof diagnoseRecipeReplay> }
+  | { status: "replayed"; preview: Preview; acquisitionFailures?: CaptureFailure[] }
   | { status: "unavailable"; reason: "missingManifest" | "missingDocument" | "expired" }
   | { status: "invalid" };
 
@@ -82,6 +90,15 @@ function describeAcquisition(captures: Capture[], acquisition: readonly CaptureA
   }));
 }
 
+function matchesFailedSteps(failures: CaptureFailure[], preview: Preview) {
+  const eligible = new Set(
+    preview.steps.flatMap((step) =>
+      step.outcome === "failed" && step.reason === "captureUnavailable" ? [step.stepId] : [],
+    ),
+  );
+  return failures.every(({ stepId }) => eligible.delete(stepId));
+}
+
 /** Call only with public parser inputs from the approved acquisition boundary. Does not parse or store them. */
 export function prepareRecipeCaptureSet(
   binding: unknown,
@@ -89,6 +106,7 @@ export function prepareRecipeCaptureSet(
   captures: readonly Capture[],
   expiresAt: string,
   acquisition?: readonly CaptureAcquisition[],
+  failures?: readonly CaptureFailure[],
 ) {
   const pair = validateRecipePair(binding, recipe);
   const routes = allowedRoutes(pair);
@@ -98,6 +116,16 @@ export function prepareRecipeCaptureSet(
     const capture = inputs.get(url);
     return capture ? [capture] : [];
   });
+  if (failures?.length && !acquisition) throw new Error("Missing capture acquisition receipts");
+  const acquisitionFailures = failures?.length ? acquisitionFailureList.parse(failures) : undefined;
+  if (
+    acquisitionFailures &&
+    !matchesFailedSteps(
+      acquisitionFailures,
+      diagnoseRecipeReplay(pair.binding, pair.recipe, ordered),
+    )
+  )
+    throw new Error("Invalid acquisition failures");
   const shared = {
     engine: RECIPE_DIAGNOSTICS_ENGINE,
     pairSha256: sha256Text(JSON.stringify(pair)),
@@ -110,6 +138,7 @@ export function prepareRecipeCaptureSet(
           version: 2,
           ...shared,
           documents: describeAcquisition(ordered, acquisition),
+          ...(acquisitionFailures && { acquisitionFailures }),
         });
   if (manifest.documents.some((doc) => doc.observedAt >= manifest.expiresAt)) {
     throw new Error("Capture must precede expiry");
@@ -123,6 +152,7 @@ export function sealRecipeCaptures(
   captures: readonly Capture[],
   expiresAt: string,
   acquisition?: readonly CaptureAcquisition[],
+  failures?: readonly CaptureFailure[],
 ) {
   const { manifest, sha256 } = prepareRecipeCaptureSet(
     binding,
@@ -130,6 +160,7 @@ export function sealRecipeCaptures(
     captures,
     expiresAt,
     acquisition,
+    failures,
   );
   return { manifest, sha256 };
 }
@@ -191,8 +222,10 @@ export function replaySealedRecipe(
     }
   }
   if (inputs.size !== expected.size) return { status: "unavailable", reason: "missingDocument" };
-  return {
-    status: "replayed",
-    preview: diagnoseRecipeReplay(pair.binding, pair.recipe, [...inputs.values()]),
-  };
+  const preview = diagnoseRecipeReplay(pair.binding, pair.recipe, [...inputs.values()]);
+  const acquisitionFailures = manifest.version === 2 ? manifest.acquisitionFailures : undefined;
+  if (acquisitionFailures && !matchesFailedSteps(acquisitionFailures, preview)) {
+    return { status: "invalid" };
+  }
+  return { status: "replayed", preview, ...(acquisitionFailures && { acquisitionFailures }) };
 }

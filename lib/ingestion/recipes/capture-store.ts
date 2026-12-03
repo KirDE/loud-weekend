@@ -6,9 +6,11 @@ import {
   captureTimestamp,
   type Capture,
   type CaptureAcquisition,
+  type CaptureFailure,
 } from "./capture.ts";
 import { loadApplicableRecipeDraft, requireRecipeAdministrator } from "./drafts.ts";
 import {
+  acquisitionFailureList,
   readSealedRecipeManifest,
   replaySealedRecipe,
   prepareRecipeCaptureSet,
@@ -126,6 +128,7 @@ export async function storeWorkerRecipeCaptures(
   captures: readonly Capture[],
   attempt: CaptureAttempt,
   acquisition: readonly CaptureAcquisition[],
+  failures?: readonly CaptureFailure[],
 ) {
   const now = new Date();
   const expiresAt = new Date(now.getTime() + MAX_RETENTION_MS - 60 * 60_000);
@@ -136,6 +139,7 @@ export async function storeWorkerRecipeCaptures(
     { now: now.toISOString(), expiresAt: expiresAt.toISOString() },
     { worker: attempt },
     acquisition,
+    failures,
   );
 }
 
@@ -146,8 +150,10 @@ async function persistCaptures(
   clock: { now: string; expiresAt: string },
   authority: CaptureAuthority,
   acquisition?: readonly CaptureAcquisition[],
+  failures?: readonly CaptureFailure[],
 ) {
   const receipts = acquisition && captureAcquisition.array().parse(acquisition);
+  const failedSteps = failures && acquisitionFailureList.parse(failures);
   const attempt = "worker" in authority ? authority.worker : authority.attempt;
   const lease = attempt && {
     id: attempt.id,
@@ -172,7 +178,7 @@ async function persistCaptures(
         manifest,
         sha256,
         captures: validated,
-      } = prepareRecipeCaptureSet(binding, recipe, captures, expiry, receipts);
+      } = prepareRecipeCaptureSet(binding, recipe, captures, expiry, receipts, failedSteps);
       if (
         manifest.documents.length === 0 ||
         manifest.documents.some(
