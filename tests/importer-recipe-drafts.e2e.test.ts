@@ -3142,7 +3142,19 @@ test("sealed single-page lineup review appends only the exact approved existing 
   const binding = { ...makeBinding(1), documentPaths: ["/edition"] };
   const body =
     '<h1 id="year">2027</h1><p class="artist">Featured Fixture</p>' +
-    '<p class="artist">New Fixture</p><p class="artist">New Fixture</p>';
+    '<p class="artist">New Fixture</p><p class="artist">New Fixture</p>' +
+    '<section id="ticket-card"><h2>Festivalpass 2027</h2>' +
+    '<p id="stock">available</p><a href="/tickets">Jetzt kaufen</a></section>';
+  await assert.rejects(
+    registerRecipeDraft(db, scope, binding, {
+      ...recipe,
+      steps: recipe.steps.map((step) => ({
+        ...step,
+        fields: { ...step.fields, ticketStatus: { kind: "html", selector: "#stock" } },
+      })),
+    }),
+    /Unrecognized key.*ticketStatus/,
+  );
   await registerRecipeDraft(db, scope, binding, recipe);
   await changeRecipeActivation(db, {
     ...scope,
@@ -3211,6 +3223,24 @@ test("sealed single-page lineup review appends only the exact approved existing 
   ];
   const { observedAt, keys: pending } = await stage();
   const input = { ...pending, actorId: scope.actorId, artists };
+  const preflight = await db.$transaction(
+    (tx) => lockCompletedRecipeCandidate(tx, { ...pending, actorId: scope.actorId }),
+    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+  );
+  assert.equal(preflight.status, "applicationMatch");
+  if (preflight.status !== "applicationMatch")
+    assert.fail("Expected the exact completed candidate");
+  assert.deepEqual(
+    preflight.observationPreview.batch.observations.map(({ kind }) => kind),
+    ["artist", "artist", "artist"],
+  );
+  const mixedIntent = { ...input, ticketStatus: "available", ticketsUrl: source.url };
+  await assert.rejects(
+    async () => approveRecipeLineup(db, mixedIntent),
+    /Unrecognized keys?.*ticketStatus/,
+  );
+  assert.equal((await inspectStagedRecipeReview(db, input)).status, "pendingMatch");
+  assert.deepEqual(await unrelatedFacts(), initialFacts);
   const health = await db.festivalSource.findUniqueOrThrow({ where });
   const jobs = () =>
     Promise.all([db.catalogPlaylistRefresh.count(), db.ingestionNotificationOutbox.count()]);

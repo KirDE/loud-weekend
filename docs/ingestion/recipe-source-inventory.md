@@ -262,6 +262,16 @@ no-op adds no effects. The caller must still verify sealed stock proof and
 own the approval and replay receipt. No recipe approval endpoint calls
 this operation yet.
 
+The protected completed-candidate test also pins the input boundary: the
+current operational draft schema has only lineup and organizer readers.
+Even if the sealed page contains an ordinary-pass heading, stock text and
+a purchase link, the lineup candidate exposes no stock observation and
+the strict lineup intent rejects injected ticket fields. A future ticket
+reader must derive the product, edition and explicit stock assertion from
+the same collected document, retain their locators, and leave unsupported
+or contradictory evidence out of the ticket decision. It must not infer
+stock from an arbitrary text field or enable the offline HTML extensions.
+
 The [two-document diagnostic ledger](../../lib/ingestion/recipe-migration-ledger.ts)
 pins changed, unchanged and required HTTP failure fixtures to exact response
 receipts, frozen baseline, implementation commits and recipe pair. It reports
