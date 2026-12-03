@@ -61,7 +61,10 @@ import { rejectRecipeReview } from "../lib/ingestion/recipes/review-rejection.ts
 import { readReviewQueue } from "../lib/ingestion/review-queue.mjs";
 import { ingestionQueries } from "../lib/ingestion/repository.ts";
 import { claimAgentIssue, inspectSource, listAgentIssues } from "../lib/ingestion/agent-issues.ts";
-import { observeNovarockCollectedStock } from "../lib/ingestion/adapters/novarock-recipe-evidence.ts";
+import {
+  observeNovarockCollectedStock,
+  proveNovarockCollectedEdition,
+} from "../lib/ingestion/adapters/novarock-recipe-evidence.ts";
 import { publishIngestionResult } from "../lib/catalog/publication.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import {
@@ -4018,6 +4021,8 @@ test("completed Nova Rock fixture pins the required ticket document without expo
     [
       entryUrl,
       '<h1 id="year">2027</h1><a id="lineup-link" href="/tickets/">Tickets</a>' +
+        '<section class="lineupArchive"><div class="lineupArchive__header"><div class="layoutBlock__content">' +
+        '<div class="lineup__headerContent"><h1>Line-Up 2027</h1></div></div></div></section>' +
         '<p class="artist">Fixture Artist</p>',
     ],
     [
@@ -4087,46 +4092,71 @@ test("completed Nova Rock fixture pins the required ticket document without expo
     actorId: scope.actorId,
     manifestSha256: publicPreview.manifestSha256,
   };
-  const check = () =>
+  const check = (overrides: Partial<typeof input> = {}) =>
     db.$transaction(
       async (tx) => {
-        const preflight = await lockCompletedRecipeCandidate(tx, input);
+        const preflight = await lockCompletedRecipeCandidate(tx, { ...input, ...overrides });
         if (preflight.status !== "applicationMatch") return preflight;
         const run = await tx.importerRecipeCaptureRun.findUniqueOrThrow({
           where: { id: captureId },
         });
         const manifest = readSealedRecipeManifest(run.manifest, input.manifestSha256);
         assert(manifest);
-        const position = manifest.documents.findIndex(({ url }) => url === ticketUrl);
-        const document = manifest.documents[position];
-        assert(document);
-        const body = await tx.importerRecipeCaptureBody.findUniqueOrThrow({
-          where: { runId_position: { runId: captureId, position } },
-        });
-        const result = observeNovarockCollectedStock(
-          {
-            festivalSlug: "nova-rock",
-            editionYear: edition.year,
-            url: entryUrl,
-            enabled: true,
-            strategies: ["official_markup"],
-            refreshPolicy: "weekly",
-          },
-          preflight.preview,
-          [{ ...document, body: Buffer.from(body.body).toString("utf8") }],
+        const stored = await Promise.all(
+          manifest.documents.map(async (document, position) => {
+            const { body } = await tx.importerRecipeCaptureBody.findUniqueOrThrow({
+              where: { runId_position: { runId: captureId, position } },
+            });
+            return { ...document, body: Buffer.from(body).toString("utf8") };
+          }),
+        );
+        const readSource = {
+          festivalSlug: "nova-rock",
+          editionYear: edition.year,
+          url: entryUrl,
+          enabled: true,
+          strategies: ["official_markup" as const],
+          refreshPolicy: "weekly" as const,
+        };
+        const result = observeNovarockCollectedStock(readSource, preflight.preview, stored);
+        const proof = proveNovarockCollectedEdition(readSource, preflight.preview, stored);
+        assert.equal(
+          proveNovarockCollectedEdition(
+            readSource,
+            preflight.preview,
+            stored.filter(({ url }) => url !== entryUrl),
+          ),
+          null,
         );
         return {
           status: preflight.status,
           claim: result?.claim,
+          proof,
           digest: result?.stock.evidence.documentSha256,
         };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
+  assert.deepEqual(await check({ manifestSha256: "f".repeat(64) }), {
+    status: "blocked",
+    reason: "captureMismatch",
+  });
+  assert.deepEqual(await check({ candidateId: randomUUID() }), {
+    status: "blocked",
+    reason: "candidateNotPending",
+  });
   const matched = await check();
   assert(matched.status === "applicationMatch");
   assert.equal(matched.claim?.value.stock, "soldOut");
   assert.equal(matched.digest, createHash("sha256").update(pages.get(ticketUrl)!).digest("hex"));
+  assert(matched.proof);
+  assert.equal(matched.proof.entry.contract, "novarock-edition-v1");
+  assert.equal(
+    matched.proof.entry.documentSha256,
+    createHash("sha256").update(pages.get(entryUrl)!).digest("hex"),
+  );
+  assert.equal(matched.proof.ticket.documentSha256, matched.digest);
+  assert.equal(matched.proof.discovery.parentDocumentSha256, matched.proof.entry.documentSha256);
   const { expiresAt } = await db.importerRecipeCaptureRun.findUniqueOrThrow({
     where: { id: captureId },
   });
