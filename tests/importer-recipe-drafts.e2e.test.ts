@@ -3889,6 +3889,206 @@ for (const name of ["required", "optional", "previously-staged"] as const) {
   });
 }
 
+test("exact completed v4 candidate yields a ticket plan without catalogue effects", async (t) => {
+  const { edition, origin, source, scope, makeBinding, makeRecipe } =
+    await createFixture("completed-ticket-plan");
+  const sourceWhere = { id: source.id };
+  t.after(() => db.festivalSource.update({ where: sourceWhere, data: { enabled: false } }));
+
+  const route = "/passes";
+  const revision = 1;
+  const generation = 1;
+  const binding = makeBinding(revision, route);
+  const base = makeRecipe(revision, ".artist", route);
+  const recipe = {
+    ...base,
+    steps: [
+      base.steps[0],
+      {
+        ...base.steps[1],
+        section: "#standard",
+        fields: {
+          ordinaryAdmission: {
+            productSelector: "h3",
+            productLabel: "Standard pass",
+            stockSelector: ".stock",
+            availableText: "On sale",
+            soldOutText: "Sold out",
+          },
+        },
+      },
+    ],
+  };
+  await assert.rejects(registerRecipeDraft(db, scope, binding, recipe), /offline parity only/);
+
+  const observed = new Date(Date.now() - 10_000);
+  const recordedAt = new Date();
+  const expiresAt = new Date(recordedAt.getTime() + 600_000);
+  const captures = [
+    {
+      url: source.url,
+      body: '<h1 id="year">2027</h1><a id="lineup-link" href="/passes">Passes</a>',
+    },
+    {
+      url: origin + route,
+      body:
+        '<section id="standard"><h2 id="year">2027</h2>' +
+        '<h3>Standard pass</h3><p class="stock">On sale</p></section>',
+    },
+  ].map((page) => ({ ...page, format: "html" as const, observedAt: observed.toISOString() }));
+  const { manifest, sha256 } = sealRecipeCaptures(
+    binding,
+    recipe,
+    captures,
+    expiresAt.toISOString(),
+  );
+
+  // Seed the completed read-side fixture directly on the disposable database.
+  // The actual registration gate stays closed and no worker or transport runs.
+  const seeded = await db.$transaction(
+    async (tx) => {
+      const sourceId = source.id;
+      const pinId = randomUUID();
+      await tx.importerRecipeDraft.create({
+        data: { sourceId, revision, editionId: edition.id, binding, recipe },
+      });
+      await tx.importerRecipeActivation.create({ data: { sourceId, revision, generation } });
+      await tx.recipeAttemptPin.create({
+        data: {
+          id: pinId,
+          sourceId,
+          revision,
+          generation,
+          claimedAt: observed,
+          catalogueContext: await readRecipeCatalogueContext(tx, edition.id, 4),
+        },
+      });
+      const capture = await tx.importerRecipeCaptureRun.create({
+        data: {
+          sourceId,
+          revision,
+          pinId,
+          recordedBy: scope.actorId,
+          recordedAt,
+          expiresAt,
+          manifest,
+          manifestSha256: sha256,
+          bodies: {
+            create: captures.map(({ body }, position) => ({ position, body: Buffer.from(body) })),
+          },
+        },
+      });
+      await tx.festivalSource.update({
+        where: sourceWhere,
+        data: {
+          configurationBackfilledAt: observed,
+          updatedAt: observed,
+          lastAttemptAt: observed,
+          nextRunAt: expiresAt,
+          reviewPinId: pinId,
+          enabled: true,
+        },
+      });
+      const run = await tx.ingestionRun.create({
+        data: {
+          schemaVersion: 1,
+          trigger: "MANUAL",
+          sourceCommit: "a".repeat(40),
+          endedAt: recordedAt,
+        },
+      });
+      const attempt = await tx.ingestionAttempt.create({
+        data: {
+          runId: run.id,
+          recipeCaptureId: capture.id,
+          festivalSlug: source.festivalSlug,
+          requestedUrl: source.url,
+          startedAt: observed,
+          endedAt: recordedAt,
+          durationMs: 0,
+          parserVersions: { binding: 1, recipe: 1 },
+          status: "REVIEW",
+        },
+      });
+      const candidate = await tx.ingestionCandidate.create({
+        data: {
+          runId: run.id,
+          attemptId: attempt.id,
+          festivalSlug: source.festivalSlug,
+          schemaVersion: 1,
+          sourceYear: edition.year,
+          normalized: { ticketStatus: "SOLD_OUT" },
+          warnings: [],
+          publishable: false,
+        },
+      });
+      await tx.adminAuditEntry.create({
+        data: {
+          actorLabel: scope.actorId,
+          action: "ingestion.recipe.stage",
+          target: candidate.id,
+          metadata: { captureId: capture.id, attemptPinId: pinId, manifestSha256: sha256 },
+        },
+      });
+      return { candidate, capture, pinId };
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+  );
+
+  const snapshot = () =>
+    Promise.all([
+      db.festivalEdition.findUniqueOrThrow({ where: { id: edition.id } }),
+      db.editionProvenance.findMany({ where: { editionId: edition.id } }),
+      db.ingestionCandidate.findUniqueOrThrow({ where: { id: seeded.candidate.id } }),
+      db.catalogPublication.count(),
+      db.adminAuditEntry.count(),
+      db.notificationEvent.count(),
+      db.ingestionNotificationOutbox.count(),
+      db.catalogPlaylistRefresh.count(),
+    ]);
+  const plan = (intent?: unknown) =>
+    db.$transaction(
+      (tx) =>
+        lockRecipeTicketPlan(
+          tx,
+          {
+            candidateId: seeded.candidate.id,
+            captureId: seeded.capture.id,
+            manifestSha256: sha256,
+            actorId: scope.actorId,
+          },
+          intent,
+        ),
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  const before = await snapshot();
+  const result = await plan();
+  assert(result.status === "planned");
+  assert.equal(result.before, "UNKNOWN");
+  assert.equal(result.after, "AVAILABLE"); // From sealed bytes, not the contradiction in candidate JSON.
+  assert.equal(result.changed, true);
+  assert.equal(result.intent.pinId, seeded.pinId);
+  assert.equal(result.intent.candidateId, seeded.candidate.id);
+  assert.equal(result.proof.discovery?.targetUrl, origin + route);
+  assert.equal(result.proof.stock.evidence.documentSha256, manifest.documents[1].sha256);
+  assert.deepEqual(await plan(result.intent), result);
+  assert.deepEqual(await plan({ ...result.intent, pinId: randomUUID() }), {
+    status: "blocked",
+    reason: "intentMismatch",
+  });
+  assert.deepEqual(await snapshot(), before);
+  await db.editionProvenance.create({
+    data: {
+      editionId: edition.id,
+      field: "ticketStatus",
+      url: source.url,
+      checkedAt: observed,
+      note: "Drift",
+    },
+  });
+  assert.deepEqual(await plan(result.intent), { status: "blocked", reason: "catalogueChanged" });
+});
+
 test("ticket baselines compare exact claim-time values and bounded field provenance", async () => {
   const { edition, origin } = await createFixture("ticket-context");
   const checkedAt = new Date("2026-01-02T00:00:00.000Z");
