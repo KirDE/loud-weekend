@@ -92,7 +92,7 @@ async function setup(tx, fixture) {
     });
     const provenance = await tx.editionProvenance.findMany({
       where,
-      select: { field: true },
+      select: { field: true, url: true, checkedAt: true },
       orderBy: { field: "asc" },
     });
     const events = await tx.notificationEvent.findMany({
@@ -114,7 +114,7 @@ async function setup(tx, fixture) {
   return { edition, snapshot };
 }
 
-test("Nova Rock writers agree on artist events but differ on tickets and provenance", async () => {
+test("Nova Rock writers preserve lineup provenance and events but differ on ticket effects", async () => {
   const fixture = decisionFixture();
   const report = await replayNovarockMigrationCase(fixture);
   const legacyDecision = report.legacy.decision;
@@ -187,6 +187,7 @@ test("Nova Rock writers agree on artist events but differ on tickets and provena
       festivalSlug: fixture.baseline.slug,
       sourceId: "fixture-recipe-nova-reviewed",
       artistIds: plan.additions,
+      lineupSource: report.recipe.preview.observations.lineup.evidence,
       evidence: { manifest: report.recipe.manifest, claims: plan.artistClaims },
     };
     const publication = await publishReviewedLineupAdditions(tx, request);
@@ -234,7 +235,10 @@ test("Nova Rock writers agree on artist events but differ on tickets and provena
     legacy.after.provenance.map(({ field }) => field),
     ["lineup", "ticketStatus", "ticketsUrl"],
   );
-  assert.deepEqual(recipe.after.provenance, []);
+  assert.deepEqual(
+    recipe.after.provenance,
+    legacy.after.provenance.filter(({ field }) => field === "lineup"),
+  );
   assert.deepEqual(legacy.after.events, [{ type: "ARTIST_ADDED", artistId: "test-4" }]);
   assert.deepEqual(recipe.after.events, legacy.after.events);
   assert.deepEqual(legacy.after.publications[0].fields.sort(), [

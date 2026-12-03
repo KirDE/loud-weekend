@@ -1406,6 +1406,7 @@ export async function publishReviewedLineupAdditions(
     festivalSlug: string;
     editionYear: number;
     artistIds: string[];
+    lineupSource: { url: string; observedAt: string };
     evidence: unknown;
   },
 ) {
@@ -1415,6 +1416,15 @@ export async function publishReviewedLineupAdditions(
     select: { artistId: true },
   });
   await appendLineupArtists(db, input.editionId, LineupBilling.LINEUP, input.artistIds);
+  await db.editionProvenance.create({
+    data: {
+      editionId: input.editionId,
+      field: "lineup",
+      url: input.lineupSource.url,
+      checkedAt: new Date(input.lineupSource.observedAt),
+      note: "Reviewed official lineup additions",
+    },
+  });
   return createPublication(db, {
     source: CatalogPublicationSource.INGESTION,
     sourceId: input.sourceId,

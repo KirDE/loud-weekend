@@ -94,7 +94,7 @@ export function approveRecipeLineup(
       }
       const match = await lockCompletedRecipeCandidate(tx, { candidateId, actorId, ...intent });
       if (match.status !== "applicationMatch") return match;
-      const { attempt, baseline, checkedAt, observationPreview, festivalSlug } = match;
+      const { attempt, baseline, checkedAt, observationPreview, festivalSlug, preview } = match;
       const { batch } = observationPreview;
       const prepared = prepareLineupReview(batch, intent.artists);
       if (prepared.status === "blocked") return prepared;
@@ -128,12 +128,15 @@ export function approveRecipeLineup(
         lineup: resolved.batch.observations,
         captures: batch.steps,
       };
+      const lineupSource = preview.observations.lineup?.evidence;
+      if (!lineupSource) return blocked("unsupportedClaims");
       const publication = await publishReviewedLineupAdditions(tx, {
         sourceId: recipeReviewPublicationKey(candidateId),
         editionId: attempt.editionId,
         festivalSlug,
         editionYear: baseline.year,
         artistIds: additions,
+        lineupSource,
         evidence,
       });
       return recordRecipeApproval(tx, {

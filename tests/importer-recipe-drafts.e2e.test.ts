@@ -3126,6 +3126,14 @@ test("sealed single-page lineup review appends only the exact approved existing 
       orderBy: [{ billing: "asc" }, { position: "asc" }],
     });
   const initialRoster = await roster();
+  const editionWhere = { editionId: edition.id };
+  const provenance = () => db.editionProvenance.findMany({ where: editionWhere });
+  const unrelatedFacts = () =>
+    db.festivalEdition.findUniqueOrThrow({
+      where: { id: edition.id },
+      select: { ticketStatus: true, ticketsUrl: true, sourceUpdatedAt: true, completeness: true },
+    });
+  const initialFacts = await unrelatedFacts();
   const base = makeRecipe(1, ".artist");
   const recipe = {
     ...base,
@@ -3181,10 +3189,15 @@ test("sealed single-page lineup review appends only the exact approved existing 
     });
     assert(pending.status === "pendingMatch");
     assert.equal(pending.observationPreview.review.length, 3);
+    const step = pending.observationPreview.batch.steps[0];
+    assert(step.outcome === "collected");
     return {
-      candidateId: result.candidateId,
-      captureId: pending.captureId,
-      manifestSha256: pending.manifestSha256,
+      observedAt: step.capture.observedAt,
+      keys: {
+        candidateId: result.candidateId,
+        captureId: pending.captureId,
+        manifestSha256: pending.manifestSha256,
+      },
     };
   };
   const identity = async (id: string, billingText: string) => {
@@ -3196,7 +3209,7 @@ test("sealed single-page lineup review appends only the exact approved existing 
     await identity(featured.id, "Featured Fixture"),
     await identity(added.id, "New Fixture"),
   ];
-  const pending = await stage();
+  const { observedAt, keys: pending } = await stage();
   const input = { ...pending, actorId: scope.actorId, artists };
   const health = await db.festivalSource.findUniqueOrThrow({ where });
   const jobs = () =>
@@ -3249,6 +3262,7 @@ test("sealed single-page lineup review appends only the exact approved existing 
   }
   assert.deepEqual(await roster(), initialRoster);
   assert.deepEqual(await events(), []);
+  assert.deepEqual(await provenance(), []);
   assert.equal(
     await db.catalogPublication.count({
       where: { sourceId: `recipe-review:${pending.candidateId}` },
@@ -3277,6 +3291,12 @@ test("sealed single-page lineup review appends only the exact approved existing 
   });
   assert.deepEqual(publication.fields, ["lineup"]);
   assert.deepEqual(publication.affectedArtistIds, [added.id]);
+  const recordedProvenance = await provenance();
+  assert.equal(recordedProvenance.length, 1);
+  assert.equal(recordedProvenance[0].field, "lineup");
+  assert.equal(recordedProvenance[0].url, source.url);
+  assert.equal(recordedProvenance[0].checkedAt.toISOString(), observedAt);
+  assert.deepEqual(await unrelatedFacts(), initialFacts);
   const recorded = await events();
   assert.equal(recorded.length, 1);
   assert.equal(recorded[0].type, "ARTIST_ADDED");
@@ -3294,7 +3314,7 @@ test("sealed single-page lineup review appends only the exact approved existing 
   ]);
   assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), health);
 
-  const repeated = { ...input, ...(await stage()) };
+  const repeated = { ...input, ...(await stage()).keys };
   const noop = await approveRecipeLineup(db, repeated);
   assert(noop.status === "approved" && noop.publicationId === null);
   assert.deepEqual(await approveRecipeLineup(db, repeated), noop);
@@ -3307,15 +3327,16 @@ test("sealed single-page lineup review appends only the exact approved existing 
   const receipt = audit.metadata as { lineup: { evidence: { valueLocation: string } }[] };
   assert.equal(new Set(receipt.lineup.map(({ evidence }) => evidence.valueLocation)).size, 3);
   assert.deepEqual(await jobs(), beforeJobs);
+  assert.deepEqual(await provenance(), recordedProvenance);
 
-  const stale = { ...input, ...(await stage()) };
+  const stale = { ...input, ...(await stage()).keys };
   await db.lineupEntry.update({
     where: { editionId_artistId: { editionId: edition.id, artistId: added.id } },
     data: { status: "CANCELLED" },
   });
   assert.deepEqual(await approveRecipeLineup(db, stale), blocked("catalogueChanged"));
   assert.deepEqual(
-    await approveRecipeLineup(db, { ...input, ...(await stage()) }),
+    await approveRecipeLineup(db, { ...input, ...(await stage()).keys }),
     blocked("cancelledArtist"),
   );
 
@@ -3346,6 +3367,7 @@ test("sealed single-page lineup review appends only the exact approved existing 
   assert.equal((await inspectStagedRecipeReview(db, input)).status, "approved");
   assert.deepEqual(await roster(), afterRollback);
   assert.deepEqual(await events(), recorded);
+  assert.deepEqual(await provenance(), recordedProvenance);
   assert.equal(
     await db.catalogPublication.count({
       where: { sourceId: `recipe-review:${pending.candidateId}` },
