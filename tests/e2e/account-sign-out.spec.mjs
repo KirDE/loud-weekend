@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 
-test("signing out emits one account invalidation event", async ({ page }) => {
+test("signing out emits one account invalidation event", { tag: "@smoke" }, async ({ page }) => {
   const email = `sign-out-${randomUUID()}@example.test`;
   const registration = await page.request.post("/api/auth/register/", {
     data: { email, password: "synthetic sign-out test password" },
@@ -18,7 +18,15 @@ test("signing out emits one account invalidation event", async ({ page }) => {
     });
   });
   await account.click();
-  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  const [logout] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/auth/logout/" &&
+        response.request().method() === "POST",
+    ),
+    page.getByRole("button", { name: "Sign out", exact: true }).click(),
+  ]);
+  expect(logout.status()).toBe(204);
   await expect(account).toHaveText("Account");
   expect(await page.evaluate(() => sessionStorage.getItem("signed-out-events"))).toBe("1");
   expect((await page.request.get("/api/auth/me/")).status()).toBe(401);

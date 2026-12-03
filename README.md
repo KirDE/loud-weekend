@@ -80,14 +80,14 @@ DATABASE_URL=postgresql://festival:festival@127.0.0.1:5432/festival_integration 
 
 The suite resets only the database named by `DATABASE_URL`, starts a local
 Next.js server, and mocks Spotify OAuth and Web API traffic. Never point it at
-a shared or production database. CI provisions a fresh PostgreSQL 16 service
-for every job before running this required check.
+a shared or production database. The CI integration job provisions its own
+fresh PostgreSQL 16 service before running this required check.
 
-Quality runs independent `core` and `browser-tests` jobs. The existing required
-`test-and-build` check succeeds only when both jobs succeed (including on cancel
-or skip). The browser job runs the full `tests/e2e` suite in the official
-Playwright 1.65.1 Noble image, pinned by digest; browsers and OS libraries are
-preinstalled, so no APT or `playwright install` step is needed. The supported
+Quality runs parallel code, fixture, integration, release and browser checks; see
+[Code quality](docs/code-quality.md) for what each job covers. The required
+`test-and-build` check succeeds only when every job passes. The browser job runs smoke tests in
+the official Playwright 1.65.1 Noble image, pinned by digest. Browsers and OS libraries are preinstalled,
+so no APT or `playwright install` step is needed. The supported
 Node runtime from `.node-version` is mounted into the image rather than using
 its default Node. Host networking preserves the strict loopback-only test DB
 guards. Update the image tag/digest and `PLAYWRIGHT_IMAGE_VERSION` together with

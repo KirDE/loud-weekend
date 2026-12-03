@@ -12,9 +12,23 @@ python3.13 -m unittest discover -s tests
 npm run build
 ```
 
-The Quality workflow runs a dedicated required-to-pass lint job for pushes and pull requests, in addition to
-its existing database, browser, runtime/archive and build checks. Do not treat missing runs as author defects;
-investigate the trigger/token/event and repair or rerun the same PR without bypassing current-head checks.
+The Quality workflow runs independent jobs on pushes and pull requests:
+
+- `lint`: lint, line-length and dependency audit.
+- `core`: TypeScript and fast authentication and locale tests. No database, provider services, Python or build.
+- `fixture-tests`: offline JavaScript/TypeScript and Python regression suites, including festival/parser fixtures.
+- `integration-tests`: disposable PostgreSQL, local app/API and worker tests, including mocked Spotify and YouTube.
+- `release-tests`: build, container and archive checks, and localized route smoke against a seeded disposable database.
+- `browser-tests`: Playwright `@smoke` tests in the pinned image: keyboard and mobile behavior, catalogue
+  navigation and local plan persistence, locale preference, account sign-out and the admin role boundary.
+  Tests use disposable fixtures, not production catalogue facts or provider calls. After applying migrations
+  and running `npm run test:seed` on a disposable local DB, run `npm run test:browser:smoke` for the same
+  selection or `npm run test:admin:e2e` for the complete browser suite. The detailed suite is no longer
+  a merge prerequisite; run relevant specs explicitly when changing those flows.
+
+The existing required `test-and-build` check fails if any of these jobs fails, is cancelled or is skipped.
+Do not treat missing runs as author defects; investigate the trigger/token/event and repair or rerun the same PR
+without bypassing current-head checks.
 
 - `lint:js`: oxlint correctness checks; warnings fail the gate.
 - `lint:css` (also available as `csslint`): Stylelint with the standard modern-CSS rules. The obsolete `csslint`

@@ -1,18 +1,58 @@
 import { expect, test } from "@playwright/test";
 
-test("search clear icon resets query and restores input focus", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/en/");
-  await expect(page.locator(".filterBar .search")).toHaveAttribute("data-ready", "true");
-  const search = page.getByRole("textbox", { name: "Search festivals, artists or cities" });
-  await search.fill("not-a-real-festival");
-  const clear = page.getByRole("button", { name: "Clear search" });
-  await expect(clear).toBeVisible();
-  await clear.click();
-  await expect(search).toHaveValue("");
-  await expect(search).toBeFocused();
-  await expect(clear).toHaveCount(0);
-});
+test(
+  "search clear icon resets query and restores input focus",
+  { tag: "@smoke" },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/en/");
+    await expect(page.locator(".filterBar .search")).toHaveAttribute("data-ready", "true");
+    const search = page.getByRole("textbox", { name: "Search festivals, artists or cities" });
+    await search.fill("not-a-real-festival");
+    const clear = page.getByRole("button", { name: "Clear search" });
+    await expect(clear).toBeVisible();
+    await clear.click();
+    await expect(search).toHaveValue("");
+    await expect(search).toBeFocused();
+    await expect(clear).toHaveCount(0);
+  },
+);
+
+test(
+  "a catalogue result opens by keyboard and stays saved after reload on mobile",
+  { tag: "@smoke" },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 844 });
+    await page.goto("/en/");
+    const result = page.locator(".festivalGrid article").first().getByRole("link");
+    await expect(result).toBeVisible();
+    const href = await result.getAttribute("href");
+    expect(href).toMatch(/^\/festivals\/[^/]+\/$/);
+    const title = await result.getByRole("heading").textContent();
+    await result.focus();
+    await result.press("Enter");
+    // The test server compiles a detail route on its first navigation.
+    await expect(page).toHaveURL(href, { timeout: 15_000 });
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+      .toBeLessThanOrEqual(320);
+
+    await page.getByRole("button", { name: "☆ Save", exact: true }).click();
+    const saved = page.getByRole("button", { name: "★ Saved", exact: true });
+    await expect(saved).toHaveAttribute("aria-pressed", "true");
+    const slug = href.split("/")[2];
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => JSON.parse(localStorage.getItem("festival-radar-planner-v1"))?.favoriteFestivals,
+        ),
+      )
+      .toContain(slug);
+    await page.reload();
+    await expect(saved).toHaveAttribute("aria-pressed", "true");
+  },
+);
 
 test("square festival logos fit inside mobile card tiles without clipping", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

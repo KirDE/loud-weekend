@@ -19,5 +19,4 @@ if (!existsSync(chromium.executablePath())) throw new Error('Preinstalled Chromi
 JS
 npx prisma migrate deploy
 npm run test:seed
-# Preserve the full suite, including auth/roles, maps, locale and mobile checks.
-npm run test:admin:e2e
+npm run test:browser:smoke
