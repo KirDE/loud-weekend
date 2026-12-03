@@ -337,3 +337,122 @@ test("contradictory card billing is not inferred from position or the recipe's u
   assert.ok(result.recipe.preview.observations.lineup);
   assert.equal(result.billingComparison.recipe, null);
 });
+
+// A reduced offline decision fixture, not a reconstruction of any historic catalogue.
+// IDs and receipt hashes are test-only, with no aliases or inferred identity links.
+const frozenNames = [
+  "Die Toten Hosen",
+  "The Smashing Pumpkins",
+  "Faith No More",
+  "Die Ärzte",
+  "Evanescence",
+  "Independent Fixture Act",
+];
+const frozenArtists = frozenNames.map((name, i) => ({
+  name,
+  id: `test-${i}`,
+  slug: `test-${i}`,
+  aliases: [],
+}));
+const decisionResponses = mutateDocument(0, (doc) => {
+  let index = 0;
+  return doc.replace(/<li class="artistCard[^"]*"[^>]*>[\s\S]*?<\/li>/g, (card) =>
+    index++ < 5 ? card : "",
+  );
+});
+
+function decisionFixture({ added = false, missingHeadliner = false, conflict = false } = {}) {
+  const identities = frozenArtists.map((artist) => ({
+    ...artist,
+    identitySha256: sha256Text(JSON.stringify(artist)),
+  }));
+  const lineup = identities.flatMap(({ id, name, aliases }, position) =>
+    (position === 4 && !added) || (position === 0 && missingHeadliner)
+      ? []
+      : [
+          {
+            artistId: id,
+            position,
+            billing: position < 4 && !(position === 0 && conflict) ? "HEADLINER" : "LINEUP",
+            status: "ANNOUNCED",
+            artist: { name, aliases },
+          },
+        ],
+  );
+  return {
+    ...input,
+    responses: decisionResponses,
+    artists: frozenArtists,
+    baseline: {
+      ...input.baseline,
+      completeness: "partial",
+      headliners: lineup.filter((row) => row.billing === "HEADLINER").map((row) => row.artist.name),
+      lineup: lineup.filter((row) => row.billing === "LINEUP").map((row) => row.artist.name),
+    },
+    reviewedLineup: {
+      lineup,
+      completeness: "PARTIAL",
+      finalLineupFingerprint: null,
+      identities,
+      selection: identities.slice(0, 5).map(({ name, id, identitySha256 }) => ({
+        billingText: name,
+        artistId: id,
+        identitySha256,
+      })),
+    },
+  };
+}
+
+test("protected planner and legacy both add one support act and preserve the independent roster", async () => {
+  const changed = await replayNovarockMigrationCase(decisionFixture());
+  const unchanged = await replayNovarockMigrationCase(decisionFixture({ added: true }));
+  assert.equal(changed.billingComparison.outcome, "matchingObservedBilling");
+  assert.equal(changed.billingComparison.lineupPlan.status, "additions");
+  assert.deepEqual(changed.billingComparison.lineupPlan.additions, ["test-4"]);
+  assert.equal(changed.billingComparison.matchingLineupAdditions, true);
+  assert.deepEqual(
+    changed.billingComparison.legacyLineupChanges.map(({ kind, after }) => [kind, after]),
+    [["artist_added", "Evanescence"]],
+  );
+  assert.equal(unchanged.billingComparison.lineupPlan.status, "noChanges");
+  assert.deepEqual(unchanged.billingComparison.legacyLineupChanges, []);
+  assert.equal(unchanged.billingComparison.matchingLineupAdditions, true);
+  assert.notEqual(changed.baselineDigest, unchanged.baselineDigest);
+  assert.equal(unchanged.migrationStatus, "blocked");
+});
+
+test("protected support-only planning cannot reinterpret headliner evidence", async () => {
+  for (const [options, reason] of [
+    [{ conflict: true }, "reviewedBillingConflict"],
+    [{ missingHeadliner: true }, "headlinerPublicationUnsupported"],
+  ]) {
+    const { billingComparison } = await replayNovarockMigrationCase(decisionFixture(options));
+    assert.deepEqual(billingComparison.lineupPlan, { status: "blocked", reason });
+    assert.equal(billingComparison.matchingLineupAdditions, null);
+  }
+});
+
+test("the complete frozen index and required ticket capture fence the lineup plan", async () => {
+  const fixture = decisionFixture();
+  const cases = [
+    [{ artists: frozenArtists.filter(({ id }) => id !== "test-4") }, "globalIdentityUnproven"],
+    [
+      {
+        artists: [
+          ...frozenArtists,
+          { id: "another-fixture-owner", name: "Evanescence", aliases: [] },
+        ],
+      },
+      "globalIdentityUnproven",
+    ],
+    [
+      { responses: [fixture.responses[0], { ...responses[1], status: 503 }] },
+      "requiredBillingEvidenceMissing",
+    ],
+  ];
+  for (const [changes, reason] of cases) {
+    const result = await replayNovarockMigrationCase({ ...fixture, ...changes });
+    assert.deepEqual(result.billingComparison.lineupPlan, { status: "blocked", reason });
+    assert.equal(result.billingComparison.matchingLineupAdditions, null);
+  }
+});

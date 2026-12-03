@@ -223,6 +223,9 @@ matched HTTP failures from missing evidence, and reports stricter recipe
 rejections as differences. Fixture edits (including HTTP failure) are not
 approved retained incidents. Billing comes from explicit card roles tied to
 the replayed lineup labels; both paths use the same supplied identity index.
-A label without a unique owner stays unresolved. These debug observations
-do not feed operational claims; reviewed billing decisions, application and
-downstream effects remain unverified.
+A label without a unique owner blocks the optional offline review plan.
+That plan uses the existing protected support-only planner with a frozen
+roster and explicit review selection; it will not reinterpret a new
+headliner as support or override an existing reviewed role. It compares
+additions only, not publication authority. These observations do not feed
+operational claims; application and downstream effects remain unverified.

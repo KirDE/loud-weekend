@@ -120,7 +120,7 @@ export function readNovarockRecipeBilling(body: string, labels: readonly string[
     const label = labels[matchIndex];
     if (roles.length !== 1 || title.length !== 1 || text(title) !== label || !visible($, title))
       return null;
-    const billing =
+    const billing: "headliner" | "support" | null =
       roles[0] === "artistCollection__artist--headliner"
         ? "headliner"
         : roles[0] === "artistCollection__artist--support"

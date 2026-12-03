@@ -9,6 +9,7 @@ import { diffFestival } from "./diff.ts";
 import { extractFestivalCandidate } from "./extract.ts";
 import { fetchSource } from "./fetch.ts";
 import { evaluateCandidate } from "./policy.ts";
+import { projectNovarockLineup, type OfflineReviewedLineup } from "./recipe-migration-lineup.ts";
 import { migrationDigest, resolveMigrationLineupLabels } from "./recipe-migration-parity.ts";
 import { createRecipeAcquirer } from "./recipes/acquisition.ts";
 import { captureTimestamp, sha256Text } from "./recipes/capture.ts";
@@ -35,6 +36,7 @@ type Input = {
   binding: unknown;
   recipe: unknown;
   responses: readonly RetainedResponse[];
+  reviewedLineup?: OfflineReviewedLineup;
   observedAt: string;
   replayAt: string;
   expiresAt: string;
@@ -258,6 +260,25 @@ export async function replayNovarockMigrationCase(input: Input) {
     recipeEvidence: recipeBilling ? lineupObservation?.evidence : null,
   };
 
+  const lineupPlan = projectNovarockLineup(input, review.batch, sealed.sha256, recipeBilling);
+  const legacyLineupChanges =
+    decision?.changes.filter(({ field }) => field === "headliners" || field === "lineup") ?? null;
+  const legacySupportIds = resolveMigrationLineupLabels(
+    legacyLineupChanges?.flatMap(({ kind, after }) =>
+      kind === "artist_added" && after ? [after] : [],
+    ) ?? [],
+    input.artists,
+  ).map(({ artistId }) => artistId);
+  const matchingLineupAdditions =
+    lineupPlan &&
+    lineupPlan.status !== "blocked" &&
+    legacyLineupChanges &&
+    billingOutcome === "matchingObservedBilling" &&
+    legacySupportIds.length === legacyLineupChanges.length
+      ? migrationDigest(legacySupportIds.sort()) ===
+        migrationDigest([...lineupPlan.additions].sort())
+      : null;
+
   return {
     sourceId,
     editionId,
@@ -276,15 +297,23 @@ export async function replayNovarockMigrationCase(input: Input) {
       source,
       baseline,
       artists: input.artists,
+      reviewedLineup: input.reviewedLineup ?? null,
     }),
     migrationStatus: "blocked" as const,
     legacy: { requests: legacyRequests, status: response.status, extraction, decision },
     recipe: { requests: recipeRequests, manifest: sealed.manifest, ...replay, review, stock },
     ticketComparison,
-    billingComparison,
+    billingComparison: {
+      ...billingComparison,
+      lineupPlan,
+      legacyLineupChanges,
+      matchingLineupAdditions,
+    },
     evidenceGaps: [
       "approvedRetainedCasesAndGlobalIdentityIndexNotEstablished",
-      "recipeBillingReviewDecisionNotEvaluated",
+      ...(lineupPlan && lineupPlan.status !== "blocked"
+        ? []
+        : ["recipeBillingReviewDecisionNotEstablished"]),
       "publicationAndDownstreamEffectsNotEvaluated",
     ],
   };
