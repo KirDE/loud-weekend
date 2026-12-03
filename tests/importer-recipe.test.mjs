@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { compareRecipeCatalogue } from "../lib/ingestion/recipes/catalogue-comparison.ts";
+import { reconcileSealedRecipeReview } from "../lib/ingestion/recipes/review-observations.ts";
 import { diagnoseRecipeReplay, replayRecipe } from "../lib/ingestion/recipes/replay.ts";
 import { replaySealedRecipe, sealRecipeCaptures } from "../lib/ingestion/recipes/sealed-replay.ts";
 
@@ -883,3 +884,73 @@ for (const kind of ["json", "jsonLd"]) {
     });
   }
 }
+
+test("recipe review keeps duplicate announcements at their actual section evidence locations", () => {
+  const sectionRecipe = structuredClone(lineupRecipe);
+  sectionRecipe.steps[0].section = "#current";
+  const capture = html(
+    "/edition",
+    '<section id="archive"><p class="artist">Archive Act</p></section>' +
+      '<section id="current"><h1 id="year">2027</h1>' +
+      '<p class="artist">Same Act</p><p class="artist">Same Act</p></section>',
+  );
+  const preview = diagnoseRecipeReplay(binding, sectionRecipe, [capture]);
+  const attempt = { sourceId: "source-1", editionId: "edition-1" };
+  const reviewed = reconcileSealedRecipeReview({ captureId: "run-1", attempt, preview });
+  assert.equal(reviewed.supported.length, 0);
+  assert.deepEqual(
+    reviewed.review.map(({ reason }) => reason),
+    ["artistUnresolved", "artistUnresolved"],
+  );
+  assert.deepEqual(
+    reviewed.batch.observations.map(({ evidence }) => evidence),
+    [0, 1].map((index) => ({
+      stepId: "home",
+      section: "#current",
+      valueLocation: `html:.artist[${index}]`,
+      editionLocation: "html:#year",
+      observedYears: [2027],
+    })),
+  );
+  assert.equal(reviewed.batch.steps[0].capture.documentSha256, preview.documents[0].documentSha256);
+});
+
+test("recipe review ties a multistep organizer to its own capture and not a failed optional step", () => {
+  const combined = structuredClone(linkedRecipe);
+  combined.steps.push({
+    id: "acts",
+    required: false,
+    access: { kind: "link", from: "home", selector: "#lineup", targetPath: "/lineup" },
+    format: "html",
+    edition: reader("#year"),
+    fields: { lineup: reader(".artist") },
+  });
+  const bound = { ...binding, documentPaths: [...binding.documentPaths, "/lineup"] };
+  const linkedHome = { ...home, body: home.body + '<a id="lineup" href="/lineup">Acts</a>' };
+  const wrongEdition = html("/lineup", '<h1 id="year">2026</h1><p class="artist">Foreign Act</p>');
+  const preview = diagnoseRecipeReplay(bound, combined, [linkedHome, about, wrongEdition]);
+  const attempt = { sourceId: "source-1", editionId: "edition-1" };
+  const review = reconcileSealedRecipeReview({ captureId: "run-2", attempt, preview });
+  assert.equal(review.requiredCollectionComplete, true);
+  assert.deepEqual(
+    review.batch.steps.map(({ outcome }) => outcome),
+    ["collected", "collected", "failed"],
+  );
+  assert.notEqual(review.batch.steps[0].capture.captureId, review.batch.steps[1].capture.captureId);
+  assert.equal(review.batch.steps[1].capture.documentSha256, preview.documents[1].documentSha256);
+  assert.deepEqual(review.supported, [
+    [
+      {
+        kind: "organizer",
+        value: { name: "Example Organizer" },
+        evidence: {
+          stepId: "about",
+          section: "document",
+          valueLocation: 'json:["edition","organizer"]',
+          editionLocation: 'json:["edition","year"]',
+          observedYears: [2027],
+        },
+      },
+    ],
+  ]);
+});

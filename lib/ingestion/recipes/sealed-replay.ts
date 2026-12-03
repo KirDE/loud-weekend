@@ -4,6 +4,8 @@ import type { Capture } from "./capture.ts";
 import { diagnoseRecipeReplay } from "./replay.ts";
 import { MAX_DOCUMENT_BYTES, MAX_DOCUMENTS, validateRecipePair } from "./schema.ts";
 
+export const RECIPE_DIAGNOSTICS_ENGINE = "recipe-diagnostics-v1";
+
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const documentDescriptor = captureIdentity.extend({
   bytes: z.number().int().min(0).max(MAX_DOCUMENT_BYTES),
@@ -11,7 +13,7 @@ const documentDescriptor = captureIdentity.extend({
 });
 const manifestV1 = z.strictObject({
   version: z.literal(1),
-  engine: z.literal("recipe-diagnostics-v1"),
+  engine: z.literal(RECIPE_DIAGNOSTICS_ENGINE),
   pairSha256: digest,
   expiresAt: captureTimestamp,
   documents: z.array(z.unknown()).max(MAX_DOCUMENTS).pipe(z.array(documentDescriptor)),
@@ -71,7 +73,7 @@ export function prepareRecipeCaptureSet(
   const documents = ordered.map(describe);
   const manifest: Manifest = manifestV1.parse({
     version: 1,
-    engine: "recipe-diagnostics-v1",
+    engine: RECIPE_DIAGNOSTICS_ENGINE,
     pairSha256: sha256Text(JSON.stringify(pair)),
     expiresAt,
     documents,

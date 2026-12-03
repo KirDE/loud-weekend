@@ -1785,11 +1785,12 @@ test("recipe rejection has one immutable exact-intent receipt and does not appro
       data: { reviewState: "PENDING", reviewActor: null, reviewedAt: null },
     });
   }
-  assert.deepEqual(await inspect(), {
-    status: "pendingMatch",
-    captureId: input.captureId,
-    manifestSha256: input.manifestSha256,
-  });
+  const review = await inspect();
+  assert(review.status === "pendingMatch");
+  assert.equal(review.captureId, input.captureId);
+  assert.equal(review.manifestSha256, input.manifestSha256);
+  assert.equal(review.observationPreview.batch.context.sourceId, scope.sourceId);
+  assert.deepEqual(await inspect(), review);
   await assert.rejects(rejectRecipeReview(db, { ...input, actorId: user.id }), /administrator/);
   assert.deepEqual(await rejectRecipeReview(db, { ...input, candidateId: randomUUID() }), {
     status: "blocked",
@@ -2380,6 +2381,16 @@ for (const partial of [false, true]) {
     const inspect = () => inspectStagedRecipeReview(db, key);
     const pending = await inspect();
     assert(pending.status === "pendingMatch");
+    const observationPreview = pending.observationPreview;
+    assert.equal(observationPreview.requiredCollectionComplete, true);
+    assert.deepEqual(
+      observationPreview.batch.steps.map(({ outcome }) => outcome),
+      ["collected", partial ? "failed" : "collected"],
+    );
+    assert.equal(
+      observationPreview.review.some(({ reason }) => reason === "artistUnresolved"),
+      !partial,
+    );
     assert.equal(
       (await inspectRecipeReviewInput(db, { id: captureId, actorId: scope.actorId })).status,
       "blocked",

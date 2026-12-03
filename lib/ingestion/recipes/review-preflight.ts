@@ -7,6 +7,7 @@ import {
   type CaptureAttempt,
 } from "./capture-store.ts";
 import { requireRecipeAdministrator } from "./drafts.ts";
+import { reconcileSealedRecipeReview } from "./review-observations.ts";
 import {
   matchRecipeRejectionReceipt,
   readRecipeRejectionReceipt,
@@ -207,7 +208,12 @@ export async function inspectStagedRecipeReview(
     );
     return match.status === "blocked"
       ? { status: "pendingBlocked" as const, captureId, reason: match.reason }
-      : { status: "pendingMatch" as const, captureId, manifestSha256: match.manifestSha256 };
+      : {
+          status: "pendingMatch" as const,
+          captureId,
+          manifestSha256: match.manifestSha256,
+          observationPreview: reconcileSealedRecipeReview(match),
+        };
   });
 }
 
@@ -310,5 +316,6 @@ export async function lockCompletedRecipeCandidate(
     status: "applicationMatch" as const,
     candidateId,
     checkedAt: checkedAt.toISOString(),
+    observationPreview: reconcileSealedRecipeReview(match),
   };
 }

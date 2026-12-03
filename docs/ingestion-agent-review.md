@@ -267,3 +267,14 @@ selecting legacy mode again, only a new legacy acknowledgement can make source h
 in the legacy agent. The existing due time, backoff and evidence history are retained. A deprecated
 source still receives its normally scheduled probes; exact recipe evidence can be staged and
 reviewed, and a successful probe clears deprecation.
+
+The internal recipe candidate preview projects sealed replay into the shared
+typed observation contract. It associates each collected step with a capture
+identity derived from the run ID and document URL, retaining the observed
+time, digest, edition marker and field locator. Duplicate lineup occurrences
+keep their individual match indexes. An optional failure cannot supply facts
+but does not discard independent collected evidence. Organizer claims can
+reconcile as supported; lineup text remains an unresolved additive announcement,
+not global artist identity, roster completeness or permission to write.
+The completed candidate preflight recomputes the same preview under its locks.
+Neither path applies or publishes the candidate.
