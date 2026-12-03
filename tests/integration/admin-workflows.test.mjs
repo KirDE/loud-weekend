@@ -1818,7 +1818,9 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
       { trigger: "MANUAL", sourceCommit: "a".repeat(40) },
       () => async (url) => {
         assert.equal(url, source.url);
-        return new Response(captures[0].body);
+        return new Response(captures[0].body, {
+          headers: { "Content-Type": "text/html; charset=UTF-8" },
+        });
       },
     ),
     { status: "reviewPending" },
