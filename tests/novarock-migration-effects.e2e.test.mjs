@@ -1,0 +1,244 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  publishAgentFestivalResolution,
+  publishIngestionResult,
+  publishReviewedLineupAdditions,
+} from "../lib/catalog/publication.ts";
+import { replayNovarockMigrationCase } from "../lib/ingestion/recipe-migration-novarock.ts";
+import { registerRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
+import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { decisionFixture, tickets } from "./support/novarock-migration-fixture.mjs";
+
+requireLocalDisposableDatabase(process.env.DATABASE_URL);
+const db = createPrismaClient();
+test.after(() => db.$disconnect());
+
+const rollback = new Error("Discard the Nova Rock fixture");
+async function isolatedPublication(work) {
+  let result;
+  await assert.rejects(
+    db.$transaction(
+      async (tx) => {
+        result = await work(tx);
+        throw rollback;
+      },
+      { timeout: 15_000 },
+    ),
+    (error) => error === rollback,
+  );
+  return result;
+}
+
+async function setup(tx, fixture) {
+  const { slug, editionYear } = fixture.baseline;
+  const festival = await tx.festival.create({
+    data: {
+      slug,
+      name: "Nova Rock migration fixture",
+      country: "Austria",
+      countryCode: "AT",
+      officialUrl: fixture.binding.origin,
+      genres: [],
+    },
+  });
+  const edition = await tx.festivalEdition.create({
+    data: {
+      festivalId: festival.id,
+      year: editionYear,
+      status: "CONFIRMED",
+      completeness: "PARTIAL",
+      recordState: "CURRENT",
+      ticketStatus: "UNKNOWN",
+      startDate: new Date("2027-06-09"),
+      endDate: new Date("2027-06-12"),
+      sourceUpdatedAt: new Date("2026-01-01"),
+    },
+  });
+  await tx.artist.createMany({
+    data: fixture.artists.map((artist) => ({
+      ...artist,
+      genres: [],
+      identityState: "LINKED",
+      topTracks: [],
+      recentSetlists: [],
+      freshness: {},
+    })),
+  });
+  await tx.lineupEntry.createMany({
+    data: fixture.reviewedLineup.lineup.map(({ artist: _artist, ...row }) => ({
+      ...row,
+      editionId: edition.id,
+    })),
+  });
+
+  async function snapshot() {
+    const where = { editionId: edition.id };
+    const catalogue = await tx.festivalEdition.findUniqueOrThrow({
+      where: { id: edition.id },
+      select: { ticketStatus: true, ticketsUrl: true, completeness: true, sourceUpdatedAt: true },
+    });
+    const roster = await tx.lineupEntry.findMany({
+      where,
+      orderBy: [{ billing: "asc" }, { position: "asc" }],
+      select: { artistId: true, billing: true, position: true, status: true },
+    });
+    const publications = await tx.catalogPublication.findMany({
+      where: { festivalSlug: slug, editionYear },
+      select: { fields: true, source: true, affectedArtistIds: true },
+    });
+    const provenance = await tx.editionProvenance.findMany({
+      where,
+      select: { field: true },
+      orderBy: { field: "asc" },
+    });
+    const events = await tx.notificationEvent.findMany({
+      where: { festivalId: `${slug}:${editionYear}` },
+      select: { type: true, artistId: true },
+    });
+    return {
+      catalogue,
+      roster,
+      publications,
+      provenance,
+      events,
+      auditCount: await tx.adminAuditEntry.count(),
+      outboxCount: await tx.ingestionNotificationOutbox.count(),
+      refreshCount: await tx.catalogPlaylistRefresh.count(),
+      playlists: await tx.festivalPlaylist.findMany({ where }),
+    };
+  }
+  return { edition, snapshot };
+}
+
+test("Nova Rock catalogue writers expose ticket, provenance and event differences", async () => {
+  const fixture = decisionFixture();
+  const report = await replayNovarockMigrationCase(fixture);
+  const legacyDecision = report.legacy.decision;
+  const plan = report.billingComparison.lineupPlan;
+  assert.equal(legacyDecision.publishable, false);
+  assert.match(legacyDecision.reviewReasons.join(" "), /Agent review required/);
+  assert.equal(plan.status, "additions");
+  assert.equal(report.billingComparison.matchingLineupAdditions, true);
+  assert.equal(report.ticketComparison.outcome, "matchingStockDecision");
+
+  // Test actual preconditions before touching either publication writer.
+  await assert.rejects(
+    publishIngestionResult(db, {
+      attemptId: "no-automatic-attempt",
+      result: legacyDecision,
+      sourceCommit: "a".repeat(40),
+    }),
+    /Refusing ambiguous ingestion publication/,
+  );
+  await assert.rejects(
+    registerRecipeDraft(
+      db,
+      { ...fixture, actorId: "test-reviewer" },
+      fixture.binding,
+      fixture.recipe,
+    ),
+    /Extended HTML evidence is available for offline parity only/,
+  );
+
+  const legacy = await isolatedPublication(async (tx) => {
+    const { edition, snapshot } = await setup(tx, fixture);
+    const before = await snapshot();
+    const candidate = report.legacy.extraction;
+    // Explicit fixture-only review intent, not an automatic approval or a reconstructed review.
+    const request = {
+      editionId: edition.id,
+      festivalSlug: fixture.baseline.slug,
+      sourceId: "fixture-legacy-nova-reviewed",
+      reason: "Synthetic reviewed additive fixture",
+      facts: {
+        headliners: fixture.baseline.headliners,
+        lineup: [...fixture.baseline.lineup, ...candidate.lineup],
+        ticketsUrl: candidate.ticketsUrl,
+        ticketStatus: candidate.ticketStatus,
+      },
+      evidence: ["lineup", "ticketsUrl", "ticketStatus"].map((field) => {
+        const { sourceUrl, observedAt, excerpt } = candidate.evidence.find(
+          (item) => item.field === field,
+        );
+        return { field, url: sourceUrl, checkedAt: observedAt, excerpt };
+      }),
+      reviewedAt: new Date(fixture.replayAt),
+    };
+    const publication = await publishAgentFestivalResolution(tx, request);
+    assert(publication);
+    assert.equal(publication.playlistRefreshRequested, false);
+    const after = await snapshot();
+    assert.equal((await publishAgentFestivalResolution(tx, request)).id, publication.id);
+    assert.deepEqual(await snapshot(), after);
+    return { before, after };
+  });
+
+  const recipe = await isolatedPublication(async (tx) => {
+    const { edition, snapshot } = await setup(tx, fixture);
+    const before = await snapshot();
+    // Only the inner reviewed writer is exercised: operational draft registration was refused.
+    const request = {
+      editionId: edition.id,
+      editionYear: edition.year,
+      festivalSlug: fixture.baseline.slug,
+      sourceId: "fixture-recipe-nova-reviewed",
+      artistIds: plan.additions,
+      evidence: { manifest: report.recipe.manifest, claims: plan.artistClaims },
+    };
+    const publication = await publishReviewedLineupAdditions(tx, request);
+    assert(publication);
+    assert.equal(publication.playlistRefreshRequested, false);
+    const after = await snapshot();
+    const replay = await replayNovarockMigrationCase(decisionFixture({ added: true }));
+    assert.equal(replay.billingComparison.lineupPlan.status, "noChanges");
+    assert.equal(
+      await publishReviewedLineupAdditions(tx, {
+        ...request,
+        artistIds: replay.billingComparison.lineupPlan.additions,
+      }),
+      null,
+    );
+    assert.deepEqual(await snapshot(), after);
+    return { before, after };
+  });
+
+  assert.deepEqual(legacy.before, recipe.before);
+  for (const { before, after } of [legacy, recipe]) {
+    const oldRoles = before.roster.map(({ position: _position, ...row }) => row);
+    assert.deepEqual(
+      after.roster
+        .filter(({ artistId }) => artistId !== "test-4")
+        .map(({ position: _position, ...row }) => row),
+      oldRoles,
+    );
+    assert.equal(after.roster.length, before.roster.length + 1);
+    assert.deepEqual(
+      after.publications.map(({ affectedArtistIds }) => affectedArtistIds),
+      [["test-4"]],
+    );
+    for (const key of ["auditCount", "outboxCount", "refreshCount", "playlists"])
+      assert.deepEqual(after[key], before[key]);
+  }
+  assert.deepEqual(
+    recipe.after.roster.filter(({ artistId }) => artistId !== "test-4"),
+    recipe.before.roster,
+  );
+  assert.equal(legacy.after.catalogue.ticketStatus, "AVAILABLE");
+  assert.equal(legacy.after.catalogue.ticketsUrl, tickets);
+  assert.deepEqual(recipe.after.catalogue, recipe.before.catalogue);
+  assert.deepEqual(
+    legacy.after.provenance.map(({ field }) => field),
+    ["lineup", "ticketStatus", "ticketsUrl"],
+  );
+  assert.deepEqual(recipe.after.provenance, []);
+  assert.deepEqual(legacy.after.events, [{ type: "ARTIST_ADDED", artistId: "test-4" }]);
+  assert.deepEqual(recipe.after.events, []);
+  assert.deepEqual(legacy.after.publications[0].fields.sort(), [
+    "lineup",
+    "ticketStatus",
+    "ticketsUrl",
+  ]);
+  assert.deepEqual(recipe.after.publications[0].fields, ["lineup"]);
+});

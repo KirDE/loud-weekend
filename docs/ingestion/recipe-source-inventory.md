@@ -229,3 +229,12 @@ roster and explicit review selection; it will not reinterpret a new
 headliner as support or override an existing reviewed role. It compares
 additions only, not publication authority. These observations do not feed
 operational claims; application and downstream effects remain unverified.
+
+The [disposable PostgreSQL comparison](../../tests/novarock-migration-effects.e2e.test.mjs)
+checks both inner catalogue writers on equivalent test baselines. Legacy
+automatic publication refuses the review-required result, and the extended
+recipe cannot be registered. After explicit fixture-only review, both inner
+writers add the same artist without queuing a provider refresh, but only
+legacy writes ticket facts and edition provenance and emits the artist-added
+event. The fixture therefore shows a difference, not complete protected
+approval or end-to-end migration parity.
