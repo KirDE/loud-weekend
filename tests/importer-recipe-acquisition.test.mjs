@@ -55,7 +55,9 @@ test("acquisition reuses replay discovery, edition proof and observations", asyn
     assert.equal(options.signal.aborted, false);
     calls.push(url);
     return new Response(
-      url.endsWith("/edition") ? home : '{"year":2027,"organizer":"Fixture Organizer"}',
+      Buffer.from(
+        url.endsWith("/edition") ? home : '{"year":2027,"organizer":"Fixture Organizer"}',
+      ),
     );
   });
   const result = await acquire(binding, linkedRecipe);
@@ -119,6 +121,48 @@ test("sealed worker capture retains bounded response provenance without headers 
   assert.deepEqual(readSealedRecipeManifest(historic.manifest, historic.sha256), historic.manifest);
 });
 
+test("mismatched media types cannot supply edition evidence or enter a sealed capture", async () => {
+  const organizer = '{"year":2027,"organizer":"Fixture Organizer"}';
+  const optional = structuredClone(linkedRecipe);
+  optional.steps[1].required = false;
+  const acquire = createRecipeAcquirer((url) =>
+    url.endsWith("/edition")
+      ? new Response(home, { headers: { "Content-Type": "application/xhtml+xml" } })
+      : new Response(organizer, { headers: { "Content-Type": "text/html; charset=UTF-8" } }),
+  );
+  const { captures, acquisition, failures, replay } = await acquire(binding, optional);
+  assert.deepEqual(
+    captures.map(({ url }) => url),
+    [origin + "/edition"],
+  );
+  assert.deepEqual(failures, [{ reason: "unexpectedContentType", stepId: "about" }]);
+  assert.equal(replay.requiredCollectionComplete, true);
+  assert.deepEqual(replay.observations.lineup.value, ["A & B"]);
+  assert.equal(replay.observations.organizerName, undefined);
+  const expiry = new Date(Date.now() + 60_000).toISOString();
+  const { manifest, sha256 } = sealRecipeCaptures(
+    binding,
+    optional,
+    captures,
+    expiry,
+    acquisition,
+    failures,
+  );
+  assert.deepEqual(
+    replaySealedRecipe(binding, optional, sha256, manifest, captures, new Date().toISOString()),
+    { status: "replayed", preview: replay, acquisitionFailures: failures },
+  );
+
+  const wrongEntry = createRecipeAcquirer(
+    () => new Response(lineup, { headers: { "Content-Type": "application/json" } }),
+  );
+  const rejected = await wrongEntry(binding, recipe);
+  assert.deepEqual(rejected.captures, []);
+  assert.deepEqual(rejected.failures, [{ reason: "unexpectedContentType", stepId: "home" }]);
+  assert.equal(rejected.replay.requiredCollectionComplete, false);
+  assert.deepEqual(rejected.replay.observations, {});
+});
+
 test("shared origin limits actual starts and honors Retry-After across revision changes", async () => {
   let now = Date.parse("2026-12-03T00:00:00Z");
   const started = now;
@@ -132,7 +176,7 @@ test("shared origin limits actual starts and honors Retry-After across revision 
       maxActive = Math.max(maxActive, ++active);
       try {
         if (url.endsWith("/edition")) return await held.promise;
-        return new Response(lineup);
+        return new Response(Buffer.from(lineup));
       } finally {
         active--;
       }
@@ -163,7 +207,9 @@ test("shared origin limits actual starts and honors Retry-After across revision 
 
 test("invalid binding, rejected discovery and redirect never start a second request", async () => {
   const calls = [];
-  let response = new Response(lineup + '<a id="organizer" href="/unapproved">About</a>');
+  let response = new Response(
+    Buffer.from(lineup + '<a id="organizer" href="/unapproved">About</a>'),
+  );
   const acquire = createRecipeAcquirer((url) => {
     calls.push(url);
     return response;
@@ -209,7 +255,7 @@ test("optional transport failure retains independent evidence and cannot become 
   optional.steps[1].required = false;
   const acquire = createRecipeAcquirer(
     (url) =>
-      new Response(url.endsWith("/edition") ? home : null, {
+      new Response(url.endsWith("/edition") ? Buffer.from(home) : null, {
         status: url.endsWith("/edition") ? 200 : 503,
       }),
   );
@@ -253,7 +299,7 @@ test("the shared origin slot stays held after headers until the body finishes", 
   const calls = [];
   const acquire = createRecipeAcquirer((url) => {
     calls.push(url);
-    if (url.endsWith("/about")) return new Response(lineup);
+    if (url.endsWith("/about")) return new Response(Buffer.from(lineup));
     return new Response(
       new ReadableStream({
         start(controller) {

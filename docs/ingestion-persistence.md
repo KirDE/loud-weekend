@@ -187,10 +187,13 @@ the requested and final URLs (identical for the direct transport), empty
 redirect history, HTTP 200 status and a bounded, normalized Content-Type
 media type if present. Parameters, cookies and all other raw response headers
 are not retained. The transport does not follow redirects or retain non-200
-responses as parser inputs. Response metadata is sealed as provenance, not
-used to choose the parser or represent verified facts. Supplied administrator
-captures and historical v1 manifests remain replayable without inventing HTTP
-metadata.
+responses as parser inputs. A present Content-Type must match the pinned
+parser format: HTML or XHTML for HTML, and application/json or an application
++json media type for JSON. A malformed or mismatched type yields the typed
+`unexpectedContentType` diagnostic without retaining the body. An absent header
+does not change the pinned parser or edition-proof requirements. The header is
+not evidence of a verified fact. Supplied administrator captures and historical
+manifests remain replayable without requiring new HTTP metadata.
 When a native run retains at least one document, its manifest also seals
 typed acquisition failures for steps with no parser input. It retains only
 the step identifier, failure category and the applicable HTTP status or

@@ -61,6 +61,13 @@ async function readBody(
   }
 }
 
+function supportsFormat(contentType: string, format: Capture["format"]) {
+  return format === "html"
+    ? contentType === "text/html" || contentType === "application/xhtml+xml"
+    : contentType === "application/json" ||
+        (contentType.startsWith("application/") && contentType.endsWith("+json"));
+}
+
 /** Native callers must supply the shared database budget; the default is for offline fixtures. */
 export function createRecipeAcquirer(
   request: RequestDocument,
@@ -69,6 +76,7 @@ export function createRecipeAcquirer(
 ) {
   async function fetchDocument(
     url: string,
+    format: Capture["format"],
     signal: AbortSignal,
     pause: (value: string | null) => void,
   ): Promise<AcquiredDocument | Failure> {
@@ -89,6 +97,13 @@ export function createRecipeAcquirer(
         await response.body?.cancel();
         return { reason: "http", status: response.status };
       }
+      const declaredType = response.headers.get("content-type");
+      const contentType = captureContentType(declaredType);
+      // The pinned recipe still chooses the parser; an explicit contradictory header cannot authorize input.
+      if (declaredType !== null && (contentType === null || !supportsFormat(contentType, format))) {
+        await response.body?.cancel();
+        return { reason: "unexpectedContentType" };
+      }
       const result = await readBody(response, signal);
       signal.throwIfAborted();
       if (!("body" in result)) return result;
@@ -100,7 +115,7 @@ export function createRecipeAcquirer(
           finalUrl: response.url || url,
           redirects: [],
           status: response.status,
-          contentType: captureContentType(response.headers.get("content-type")),
+          contentType,
         },
       };
     } catch {
@@ -111,6 +126,7 @@ export function createRecipeAcquirer(
   async function acquireOne(
     origin: string,
     url: string,
+    format: Capture["format"],
     signal: AbortSignal,
     deadline: number,
   ): Promise<AcquiredDocument | Failure> {
@@ -124,7 +140,7 @@ export function createRecipeAcquirer(
       result =
         performance.now() >= deadline
           ? { reason: "deadline" }
-          : await fetchDocument(url, signal, (value) => {
+          : await fetchDocument(url, format, signal, (value) => {
               retryAfter = value;
             });
     } finally {
@@ -153,7 +169,7 @@ export function createRecipeAcquirer(
           ? binding.origin + binding.entryPath
           : candidate.discovery?.targetUrl;
       if (!url) continue;
-      const result = await acquireOne(binding.origin, url, signal, deadline);
+      const result = await acquireOne(binding.origin, url, step.format, signal, deadline);
       if ("reason" in result) {
         failures.push({ ...result, stepId: step.id });
         continue;

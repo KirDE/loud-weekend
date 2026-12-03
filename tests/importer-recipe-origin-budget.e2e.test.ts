@@ -73,7 +73,7 @@ test("two clients share the origin slot through body reads and backoff across re
       starts++;
       return throttled
         ? new Response(null, { status: 503, headers: { "Retry-After": "30" } })
-        : new Response(body);
+        : new Response(Buffer.from(body));
     },
     () => 2,
     createPostgresRecipeOriginBudget(db2),
@@ -148,7 +148,7 @@ test("a lost request fence cannot yield a capture or refresh evidence", async ()
         UPDATE "ImporterRecipeOriginBudget" SET "expiresAt" = clock_timestamp() - interval '1 second'
         WHERE "origin" = ${origin}
       `;
-      return new Response(body);
+      return new Response(Buffer.from(body));
     },
     Date.now,
     createPostgresRecipeOriginBudget(db1),

@@ -256,7 +256,7 @@ test("shadow uses the shared transport budget without changing ingestion or publ
     requests.push(target);
     const document = documents.find(({ url }) => url === target);
     assert.ok(document);
-    return new Response(document.body);
+    return new Response(Buffer.from(document.body));
   };
   const tables = [
     "FestivalSource",
@@ -2170,7 +2170,7 @@ test("claimed recipe worker retains evidence and stages only for its own live cl
     requests.push(url);
     const doc = docs.find((doc) => doc.url === url);
     assert(doc);
-    return new Response(doc.body);
+    return new Response(doc.body, { headers: { "Content-Type": "text/html" } });
   };
   const budget = await createPostgresRecipeOriginBudget(db)(origin);
   assert("finish" in budget);
@@ -2224,7 +2224,7 @@ test("claimed recipe worker retains evidence and stages only for its own live cl
       finalUrl: url,
       redirects: [],
       status: 200,
-      contentType: "text/plain",
+      contentType: "text/html",
     })),
   );
   const candidate = await db.ingestionCandidate.findUniqueOrThrow({
@@ -2275,7 +2275,9 @@ test("claimed recipe worker retains evidence and stages only for its own live cl
     retry,
     options,
     () => async (url) =>
-      url === docs[0].url ? new Response(docs[0].body) : new Response(null, { status: 502 }),
+      url === docs[0].url
+        ? new Response(Buffer.from(docs[0].body))
+        : new Response(null, { status: 502 }),
   );
   assert.equal(partial.status, "blocked");
   assert("captureId" in partial);
@@ -2499,7 +2501,9 @@ for (const [partial, deprecateAfter] of [
           selected,
           options,
           () => async (url) =>
-            url === docs[1].url ? new Response(null, { status: 502 }) : new Response(docs[0].body),
+            url === docs[1].url
+              ? new Response(null, { status: 502 })
+              : new Response(Buffer.from(docs[0].body)),
         )
       : await (async () => {
           // Simulate process interruption after persistence but before staging.
@@ -2759,7 +2763,7 @@ test("exact organizer approval publishes once, then records an observed no-op wi
       () => async (url) =>
         url === auxiliaryUrl
           ? new Response(null, { status: 502 })
-          : new Response(docs.find(([known]) => known === url)![1]),
+          : new Response(Buffer.from(docs.find(([known]) => known === url)![1])),
     );
     assert(result.status === "staged");
     const { captureId, candidateId } = result;
@@ -2980,7 +2984,7 @@ test("sealed single-page lineup review appends only the exact approved existing 
       { trigger: "MANUAL", sourceCommit: "a".repeat(40) },
       () => async (url) => {
         assert.equal(url, source.url);
-        return new Response(body);
+        return new Response(Buffer.from(body));
       },
     );
     assert(result.status === "staged");
@@ -3228,7 +3232,7 @@ test("native due dispatch defers a paused origin, stages an exact attempt and ba
         seen.push(url);
         const doc = docs.find((doc) => doc.url === url);
         assert(doc);
-        return new Response(doc.body);
+        return new Response(Buffer.from(doc.body));
       },
     ),
     { status: "reviewPending" },
@@ -3263,7 +3267,7 @@ test("native due dispatch defers a paused origin, stages an exact attempt and ba
 
   for (const [reason, response] of [
     ["fetch_error", () => new Response(null, { status: 502 })],
-    ["parser_error", () => new Response('<h1 id="year">2026</h1>')],
+    ["parser_error", () => new Response(Buffer.from('<h1 id="year">2026</h1>'))],
   ] as const) {
     await db.festivalSource.update({ where, data: { nextRunAt: due } });
     const retry = await claimNextDueSource(db, options());
@@ -3424,7 +3428,7 @@ for (const name of ["required", "optional", "previously-staged"] as const) {
         where: { origin },
         data: { retryAtMs: BigInt(retryAt) },
       });
-      return new Response(docs[0].body);
+      return new Response(Buffer.from(docs[0].body));
     };
     let candidateId: string | undefined;
     if (!required) {

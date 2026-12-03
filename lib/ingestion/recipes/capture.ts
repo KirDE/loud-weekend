@@ -45,6 +45,7 @@ const acquisitionFailure = z.discriminatedUnion("reason", [
       "destinationChanged",
       "bodyTooLarge",
       "invalidEncoding",
+      "unexpectedContentType",
       "transport",
       "deadline",
     ]),
