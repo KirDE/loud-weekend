@@ -62,8 +62,22 @@ export const recipeBinding = z
       binding.documentPaths.includes(binding.entryPath),
   );
 
+const yearAffix = z
+  .string()
+  .max(80)
+  .regex(/^[^\p{N}\p{C}]*$/u);
+const htmlReader = z.strictObject({
+  kind: z.literal("html"),
+  selector,
+  attribute: z.literal("title").optional(),
+  // Match a whole, normalized heading using literal affixes, never arbitrary regex.
+  yearAffixes: z
+    .strictObject({ before: yearAffix, after: yearAffix })
+    .refine(({ before, after }) => Boolean((before + after).trim()))
+    .optional(),
+});
 const valueReader = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("html"), selector }),
+  htmlReader,
   z.strictObject({ kind: z.literal("json"), path: jsonPath }),
   z.strictObject({ kind: z.literal("jsonLd"), path: jsonPath }),
 ]);
@@ -110,6 +124,23 @@ export const importerRecipe = z
         fields.add(field);
       }
       const readers = [item.edition, ...Object.values(item.fields)];
+      const titleReader = (reader: z.infer<typeof valueReader> | undefined) =>
+        reader?.kind === "html" && reader.attribute === "title";
+      const headingReader = (reader: z.infer<typeof valueReader> | undefined) =>
+        reader?.kind === "html" && Boolean(reader.yearAffixes);
+      if (
+        titleReader(item.edition) ||
+        titleReader(item.fields.organizerName) ||
+        headingReader(item.fields.lineup) ||
+        headingReader(item.fields.organizerName) ||
+        (!item.section && (titleReader(item.fields.lineup) || headingReader(item.edition)))
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["steps", index],
+          message: "Extended evidence requires HTML section scope; title is lineup-only",
+        });
+      }
       if (
         item.section &&
         (item.format !== "html" || readers.some((reader) => reader && reader.kind !== "html"))

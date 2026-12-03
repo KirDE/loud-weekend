@@ -52,6 +52,7 @@ export function validateRecipeDraft(
   draftRevision?: number,
 ) {
   const { binding, recipe } = validateRecipePair(bindingInput, recipeInput);
+  assertOperationalReaders(recipe);
   if (draftRevision === undefined && binding.revision !== recipe.revision)
     throw new RecipeTargetError("Different component revisions require an explicit draft revision");
   const revision = draftRevision ?? recipe.revision;
@@ -60,6 +61,17 @@ export function validateRecipeDraft(
   return { binding, recipe, revision };
 }
 
+function assertOperationalReaders(recipe: ReturnType<typeof validateRecipePair>["recipe"]) {
+  if (
+    recipe.steps.some(
+      ({ edition, fields: { lineup } }) =>
+        (edition.kind === "html" && edition.yearAffixes) ||
+        (lineup?.kind === "html" && lineup.attribute),
+    )
+  ) {
+    throw new RecipeTargetError("Extended HTML evidence is available for offline parity only");
+  }
+}
 export async function registerRecipeDraft(
   db: PrismaClient,
   {
@@ -132,6 +144,7 @@ async function loadRecipeDraft(db: Pick<PrismaClient, "importerRecipeDraft">, ke
   if (!draft) throw new RecipeNotApplicableError("Stored recipe revision is missing");
   try {
     const { binding, recipe } = validateRecipePair(draft.binding, draft.recipe);
+    assertOperationalReaders(recipe);
     return { binding, recipe, editionId: draft.editionId };
   } catch (error) {
     if (error instanceof ZodError || error instanceof RecipeTargetError)

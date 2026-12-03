@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { compareRecipeCatalogue } from "../lib/ingestion/recipes/catalogue-comparison.ts";
+import { validateRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
 import { reconcileSealedRecipeReview } from "../lib/ingestion/recipes/review-observations.ts";
 import { diagnoseRecipeReplay, replayRecipe } from "../lib/ingestion/recipes/replay.ts";
 import { replaySealedRecipe, sealRecipeCaptures } from "../lib/ingestion/recipes/sealed-replay.ts";
@@ -29,6 +30,52 @@ const recipe = {
 const lineupRecipe = structuredClone(recipe);
 lineupRecipe.steps[0].fields.lineup = reader(".artist");
 const lineup = html("/edition", '<h1 id="year">2027</h1><p class="artist">A &amp; B</p>');
+
+test("offline replay reads a literal edition heading and scoped lineup titles, but drafts refuse them", () => {
+  const scoped = structuredClone(lineupRecipe);
+  const step = scoped.steps[0];
+  step.section = "#current";
+  step.edition = { ...reader("h3"), yearAffixes: { before: "Edition ", after: "er Line-Up!" } };
+  step.fields.lineup = { ...reader(".grid > a"), attribute: "title" };
+  const body =
+    '<section id="archive"><h3>Edition 2026er Line-Up!</h3><a title="Archive"></a></section>' +
+    '<section id="current"><h3>Edition 2027er Line-Up!</h3>' +
+    '<div class="grid"><a title="A &amp; B">Not the artist</a><a title="Solo"></a></div></section>';
+  const capture = (body) => html("/edition", body);
+  const input = capture(body);
+  const { manifest, sha256 } = sealRecipeCaptures(
+    binding,
+    scoped,
+    [input],
+    "2026-12-02T00:00:00.000Z",
+  );
+  const restored = replaySealedRecipe(binding, scoped, sha256, manifest, [input], observedAt);
+  assert.equal(restored.status, "replayed");
+  const { preview } = restored;
+  assert.deepEqual(preview.observations.lineup.value, ["A & B", "Solo"]);
+  assert.deepEqual(preview.observations.lineup.editionProof.editionReader, step.edition);
+  const { batch } = reconcileSealedRecipeReview({
+    captureId: sha256,
+    attempt: { sourceId: "example-source", editionId: "example-edition" },
+    preview,
+  });
+  assert.equal(batch.observations[0].evidence.valueLocation, "html:.grid > a@title[0]");
+  assert.throws(() => validateRecipeDraft(binding, scoped), /offline parity only/);
+  const failures = [
+    [body.replace("2027er", "2026er"), "editionEvidence"],
+    [body.replace("2027er", "2027/2028er"), "editionEvidence"],
+    [body.replace("<h3>Edition 2027", "<h3 hidden>Edition 2027"), "editionEvidence"],
+    [body.replace('title="Solo"', ""), "fieldEvidence"],
+    [body.replace('class="grid"', 'class="grid" aria-hidden="true"'), "fieldEvidence"],
+  ];
+  for (const [invalidBody, reason] of failures) {
+    const result = diagnoseRecipeReplay(binding, scoped, [capture(invalidBody)]);
+    assert.equal(result.steps[0].reason, reason);
+    assert.equal(result.observations.lineup, undefined);
+  }
+  delete step.section;
+  assert.throws(() => diagnoseRecipeReplay(binding, scoped, [input]), /HTML section scope/);
+});
 
 const linkedRecipe = structuredClone(recipe);
 linkedRecipe.steps.push({

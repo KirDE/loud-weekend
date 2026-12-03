@@ -194,6 +194,14 @@ does not establish that the chosen container is authoritative. Document-wide
 readers remain available for existing previews, but do not produce section
 proof. Neither preview is permission to publish.
 
+Offline migration diagnostics may read a section-scoped HTML heading using
+literal `yearAffixes` around one four-digit year, and read lineup labels from
+the selected elements' `title` attributes. Missing or ambiguous edition
+evidence, missing titles, and explicitly hidden matches fail closed. These
+readers do not establish canonical artist identity or reproduce the legacy
+adapter's markup, asset, or publication guards. Stored operational drafts
+reject both extensions; existing recipes and retained manifests are unchanged.
+
 Offline diagnostics report a collected, failed or not-attempted outcome for
 each graph step. Linked steps are required unless the pinned recipe marks
 them optional; the entry step is always required. A failed step contributes

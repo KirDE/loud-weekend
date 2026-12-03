@@ -172,7 +172,28 @@ function readValues(doc: Document, reader: Reader, section?: string): unknown[] 
       matches = html(reader.selector);
     }
     if (matches.length > MAX_FIELD_VALUES) throw new EvidenceError("Too many field matches");
-    return matches.toArray().map((node) => html(node).text());
+    return matches.toArray().map((node) => {
+      const element = html(node);
+      if (reader.attribute || reader.yearAffixes) {
+        const hidden = (attrs: Record<string, string>) =>
+          Object.hasOwn(attrs, "hidden") ||
+          Object.hasOwn(attrs, "inert") ||
+          attrs["aria-hidden"]?.trim().toLowerCase() === "true" ||
+          /(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:[;\s!]|$))/i.test(
+            attrs.style ?? "",
+          );
+        if (
+          hidden(element.attr() ?? {}) ||
+          element
+            .parents()
+            .toArray()
+            .some((parent) => hidden(parent.attribs))
+        ) {
+          throw new EvidenceError("Hidden field evidence");
+        }
+      }
+      return reader.attribute ? element.attr(reader.attribute) : element.text();
+    });
   }
   let root = doc.json;
   if (reader.kind === "jsonLd") {
@@ -254,10 +275,16 @@ function verifyEdition(
     if (!(error instanceof EvidenceError)) throw error;
     throw new EditionEvidenceError(error.message, { ...context, kind: "unproven" });
   }
-  if (!/^[1-9][0-9]{3}$/.test(marker)) {
+  const affixes = step.edition.kind === "html" ? step.edition.yearAffixes : undefined;
+  const year = affixes
+    ? marker.startsWith(affixes.before) && marker.endsWith(affixes.after)
+      ? marker.slice(affixes.before.length, marker.length - affixes.after.length)
+      : ""
+    : marker;
+  if (!/^[1-9][0-9]{3}$/.test(year)) {
     throw new EditionEvidenceError("Invalid edition evidence", { ...context, kind: "unproven" });
   }
-  const observedYear = Number(marker);
+  const observedYear = Number(year);
   if (observedYear !== expectedYear) {
     throw new EditionEvidenceError("Wrong edition evidence", {
       ...context,
