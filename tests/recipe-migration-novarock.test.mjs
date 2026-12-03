@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { observeNovarockSealedStock } from "../lib/ingestion/adapters/novarock-recipe-evidence.ts";
 import { replaySingleDocumentMigrationCase } from "../lib/ingestion/recipe-migration-case.ts";
 import { replayNovarockMigrationCase } from "../lib/ingestion/recipe-migration-novarock.ts";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
@@ -81,6 +82,30 @@ test("real pages match the ordinary-pass decision and retain explicit billing ev
   );
   assert.ok(result.legacy.extraction.lineup.includes("Static-X"));
   assert.equal(result.migrationStatus, "blocked");
+});
+
+test("ticket proof cannot substitute issuer, edition, replay receipt or document bytes", () => {
+  const capture = {
+    url: tickets,
+    body: responses[1].body,
+    format: "html",
+    observedAt: input.observedAt,
+  };
+  const receipt = {
+    url: tickets,
+    observedAt: capture.observedAt,
+    documentSha256: responses[1].expectedSha256,
+    stepId: "tickets",
+  };
+  const read = ({ source = input.source, year = 2027, doc = capture, proof = receipt } = {}) =>
+    observeNovarockSealedStock(source, year, doc, proof);
+  assert.equal(read().claim.value.stock, "available");
+  assert.equal(read({ source: { ...input.source, url: "https://example.test/lineup/" } }), null);
+  assert.equal(read({ year: 2026 }), null);
+  assert.equal(read({ doc: { ...capture, body: capture.body + "\n" } }), null);
+  assert.equal(read({ proof: { ...receipt, url: lineup } }), null);
+  assert.equal(read({ proof: { ...receipt, observedAt: "2026-10-10T14:00:00.000Z" } }), null);
+  assert.equal(read({ doc: { ...capture, format: "json" } }), null);
 });
 
 test("a required ticket HTTP failure survives sealing and suppresses legacy extraction", async () => {

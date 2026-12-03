@@ -4,7 +4,7 @@ import type { Festival } from "../domain/festival.ts";
 import { novarockTicketsUrl, usesNovarockDocuments } from "./adapters/novarock.ts";
 import {
   readNovarockRecipeBilling,
-  readNovarockRecipeStock,
+  observeNovarockSealedStock,
 } from "./adapters/novarock-recipe-evidence.ts";
 import { diffFestival } from "./diff.ts";
 import { extractFestivalCandidate } from "./extract.ts";
@@ -164,40 +164,17 @@ export async function replayNovarockMigrationCase(input: Input) {
   });
   const ticketResult = replay.preview.steps[1];
   const ticketCapture = sealed.captures.find(({ url }) => url === novarockTicketsUrl);
-  const stock =
+  const ticketObservation =
     replay.preview.requiredCollectionComplete &&
     ticketResult.outcome === "collected" &&
     ticketCapture
-      ? {
-          ...readNovarockRecipeStock(ticketCapture.body, pinned.editionYear),
-          editionYear: pinned.editionYear,
-          evidence: ticketResult.evidence,
-        }
+      ? observeNovarockSealedStock(source, pinned.editionYear, ticketCapture, ticketResult.evidence)
       : null;
+  const stock = ticketObservation?.stock ?? null;
   // Keep the diagnostic stock claim separate from the operational lineup review.
   const ticketReview = reconcileRecipeObservations({
     ...review.batch,
-    observations:
-      stock && stock.status !== "unproven"
-        ? [
-            {
-              kind: "productStock",
-              value: {
-                namespace: source.festivalSlug,
-                productId: `festivalpass-${stock.editionYear}`,
-                scope: "ordinaryAdmission",
-                stock: stock.status === "sold_out" ? "soldOut" : "available",
-              },
-              evidence: {
-                ...stock.location,
-                stepId: stock.evidence.stepId,
-                observedYears: [stock.editionYear],
-                rawValue:
-                  stock.status === "sold_out" ? stock.notice : `${stock.price} ${stock.currency}`,
-              },
-            },
-          ]
-        : [],
+    observations: ticketObservation?.claim ? [ticketObservation.claim] : [],
   });
   const supportedStock = ticketReview.supported.flat().find(({ kind }) => kind === "productStock");
   const recipeStock =

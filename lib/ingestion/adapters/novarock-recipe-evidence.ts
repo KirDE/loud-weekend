@@ -1,7 +1,10 @@
 import { load, type CheerioAPI } from "cheerio";
 import { hiddenHtmlEvidence, normalizeRecipeText } from "../recipes/replay.ts";
-import { MAX_FIELD_VALUES } from "../recipes/schema.ts";
-import { novarockTicketsUrl } from "./novarock.ts";
+import { sha256Text, type Capture } from "../recipes/capture.ts";
+import type { RecipeObservation } from "../recipe-observations.ts";
+import type { FestivalSource } from "../types.ts";
+import { MAX_DOCUMENT_BYTES, MAX_FIELD_VALUES } from "../recipes/schema.ts";
+import { novarockTicketsUrl, usesNovarockDocuments } from "./novarock.ts";
 
 type Selection = ReturnType<CheerioAPI>;
 const text = (element: Selection) => normalizeRecipeText(element.text());
@@ -45,7 +48,7 @@ function trustedVendor(url: string, year: number) {
 }
 
 /** Offline observer independent of the legacy tokenizer. Never emits operational recipe claims. */
-export function readNovarockRecipeStock(body: string, year: number): TicketEvidence {
+function readNovarockRecipeStock(body: string, year: number): TicketEvidence {
   const $ = openSavedHtml(body);
   const main = $("main");
   const product = `Festivalpass ${year}`;
@@ -109,6 +112,52 @@ export function readNovarockRecipeStock(body: string, year: number): TicketEvide
   )
     return { ...scope, status: "available", price: value, currency: "EUR", purchaseUrl };
   return { status: "unproven", reason: "stock" };
+}
+
+/**
+ * Offline evidence contract: use only the collected official ticket response for this
+ * source and edition. The receipt must come from verified replay, not reviewer input.
+ */
+export function observeNovarockSealedStock(
+  source: FestivalSource,
+  editionYear: number,
+  capture: Capture,
+  receipt: { url: string; observedAt: string; documentSha256: string; stepId: string },
+) {
+  if (
+    !source.enabled ||
+    source.headers ||
+    !usesNovarockDocuments(source) ||
+    source.editionYear !== editionYear ||
+    capture.format !== "html" ||
+    capture.url !== novarockTicketsUrl ||
+    receipt.url !== capture.url ||
+    receipt.observedAt !== capture.observedAt ||
+    !capture.body.isWellFormed() ||
+    Buffer.byteLength(capture.body) > MAX_DOCUMENT_BYTES ||
+    receipt.documentSha256 !== sha256Text(capture.body)
+  ) {
+    return null;
+  }
+  const parsed = readNovarockRecipeStock(capture.body, editionYear);
+  const stock = { ...parsed, editionYear, evidence: receipt };
+  if (parsed.status === "unproven") return { stock, claim: null };
+  const claim: Extract<RecipeObservation, { kind: "productStock" }> = {
+    kind: "productStock",
+    value: {
+      namespace: source.festivalSlug,
+      productId: `festivalpass-${editionYear}`,
+      scope: "ordinaryAdmission",
+      stock: parsed.status === "sold_out" ? "soldOut" : "available",
+    },
+    evidence: {
+      ...parsed.location,
+      stepId: receipt.stepId,
+      observedYears: [editionYear],
+      rawValue: parsed.status === "sold_out" ? parsed.notice : `${parsed.price} ${parsed.currency}`,
+    },
+  };
+  return { stock, claim };
 }
 
 export function readNovarockRecipeBilling(body: string, labels: readonly string[]) {
