@@ -1,16 +1,21 @@
 import type { AliasArtist } from "../catalog/artist-aliases.ts";
 import type { Festival } from "../domain/festival.ts";
 import { novarockTicketsUrl, usesNovarockDocuments } from "./adapters/novarock.ts";
+import {
+  readNovarockRecipeBilling,
+  readNovarockRecipeStock,
+} from "./adapters/novarock-recipe-evidence.ts";
+import { diffFestival } from "./diff.ts";
 import { extractFestivalCandidate } from "./extract.ts";
 import { fetchSource } from "./fetch.ts";
 import { evaluateCandidate } from "./policy.ts";
-import { migrationDigest } from "./recipe-migration-parity.ts";
+import { migrationDigest, resolveMigrationLineupLabels } from "./recipe-migration-parity.ts";
 import { createRecipeAcquirer } from "./recipes/acquisition.ts";
 import { captureTimestamp, sha256Text } from "./recipes/capture.ts";
 import { reconcileSealedRecipeReview } from "./recipes/review-observations.ts";
 import { prepareRecipeCaptureSet, replaySealedRecipe } from "./recipes/sealed-replay.ts";
 import { MAX_DOCUMENT_BYTES, validateRecipePair } from "./recipes/schema.ts";
-import type { FestivalSource } from "./types.ts";
+import { INGESTION_SCHEMA_VERSION, type FestivalSource } from "./types.ts";
 
 type RetainedResponse = {
   url: string;
@@ -34,6 +39,8 @@ type Input = {
   replayAt: string;
   expiresAt: string;
 };
+
+const ticketFields = new Set(["ticketStatus", "ticketsUrl"]);
 
 /** Compare transport and extraction offline. There is deliberately no publication or cutover verdict. */
 export async function replayNovarockMigrationCase(input: Input) {
@@ -150,6 +157,107 @@ export async function replayNovarockMigrationCase(input: Input) {
     attempt: { sourceId, editionId },
     preview: replay.preview,
   });
+  const ticketResult = replay.preview.steps[1];
+  const ticketCapture = sealed.captures.find(({ url }) => url === novarockTicketsUrl);
+  const stock =
+    replay.preview.requiredCollectionComplete &&
+    ticketResult.outcome === "collected" &&
+    ticketCapture
+      ? {
+          ...readNovarockRecipeStock(ticketCapture.body, pinned.editionYear),
+          editionYear: pinned.editionYear,
+          evidence: ticketResult.evidence,
+        }
+      : null;
+  const legacyChanges = decision?.changes.filter(({ field }) => ticketFields.has(field)) ?? null;
+  const recipeChanges = stock
+    ? diffFestival(baseline, {
+        schemaVersion: INGESTION_SCHEMA_VERSION,
+        festivalSlug: source.festivalSlug,
+        sourceUrl: novarockTicketsUrl,
+        fetchedAt: stock.evidence.observedAt,
+        observedEditionYears: [stock.editionYear],
+        warnings: [],
+        evidence: [],
+        ...(stock.status !== "unproven" && {
+          ticketStatus: stock.status,
+          ticketsUrl: novarockTicketsUrl,
+        }),
+      }).filter(({ field }) => ticketFields.has(field))
+    : null;
+  const legacyStock = extraction?.ticketStatus ?? null;
+  const recipeStock = stock && stock.status !== "unproven" ? stock.status : null;
+  const sameHttpFailure =
+    !response.ok &&
+    replay.acquisitionFailures?.some(
+      (failure) => failure.reason === "http" && failure.status === response.status,
+    );
+  const ticketComparison = {
+    outcome:
+      !legacyChanges || !recipeChanges
+        ? sameHttpFailure
+          ? "matchingHttpFailure"
+          : "collectionIncomplete"
+        : legacyStock !== recipeStock ||
+            migrationDigest(legacyChanges) !== migrationDigest(recipeChanges)
+          ? "different"
+          : recipeStock
+            ? "matchingStockDecision"
+            : "bothUnproven",
+    legacyStock,
+    legacyChanges,
+    recipeChanges,
+  };
+
+  const lineupObservation = replay.preview.observations.lineup;
+  const lineupCapture = sealed.captures.find(({ url }) => url === source.url);
+  const billing =
+    lineupObservation && lineupCapture
+      ? readNovarockRecipeBilling(
+          lineupCapture.body,
+          lineupObservation.items.map(({ value }) => value),
+        )
+      : null;
+  const recipeBilling = billing
+    ? resolveMigrationLineupLabels(
+        billing.map(({ label }) => label),
+        input.artists,
+      ).map((identity, index) => ({ ...identity, ...billing[index] }))
+    : null;
+  const legacyBilling =
+    extraction?.headliners && extraction.lineup
+      ? [
+          ...resolveMigrationLineupLabels(extraction.headliners, input.artists).map((identity) => ({
+            ...identity,
+            billing: "headliner",
+          })),
+          ...resolveMigrationLineupLabels(extraction.lineup, input.artists).map((identity) => ({
+            ...identity,
+            billing: "support",
+          })),
+        ]
+      : null;
+  const billingKeys = (claims: NonNullable<typeof legacyBilling>) =>
+    claims
+      .map(({ artistId, label, billing }) =>
+        JSON.stringify([billing, artistId ? ["id", artistId] : ["label", label]]),
+      )
+      .sort();
+  const billingOutcome =
+    !legacyBilling || !recipeBilling
+      ? "incomplete"
+      : migrationDigest(billingKeys(legacyBilling)) !== migrationDigest(billingKeys(recipeBilling))
+        ? "different"
+        : [...legacyBilling, ...recipeBilling].some(({ artistId }) => !artistId)
+          ? "identitiesUnproven"
+          : "matchingObservedBilling";
+  const billingComparison = {
+    outcome: billingOutcome,
+    legacy: legacyBilling,
+    recipe: recipeBilling,
+    recipeEvidence: recipeBilling ? lineupObservation?.evidence : null,
+  };
+
   return {
     sourceId,
     editionId,
@@ -171,10 +279,12 @@ export async function replayNovarockMigrationCase(input: Input) {
     }),
     migrationStatus: "blocked" as const,
     legacy: { requests: legacyRequests, status: response.status, extraction, decision },
-    recipe: { requests: recipeRequests, manifest: sealed.manifest, ...replay, review },
+    recipe: { requests: recipeRequests, manifest: sealed.manifest, ...replay, review, stock },
+    ticketComparison,
+    billingComparison,
     evidenceGaps: [
-      "recipeTicketOfferNotEvaluated",
-      "recipeBillingAndIdentityDecisionNotEvaluated",
+      "approvedRetainedCasesAndGlobalIdentityIndexNotEstablished",
+      "recipeBillingReviewDecisionNotEvaluated",
       "publicationAndDownstreamEffectsNotEvaluated",
     ],
   };

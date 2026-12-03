@@ -1,0 +1,132 @@
+import { load, type CheerioAPI } from "cheerio";
+import { hiddenHtmlEvidence, normalizeRecipeText } from "../recipes/replay.ts";
+import { MAX_FIELD_VALUES } from "../recipes/schema.ts";
+import { novarockTicketsUrl } from "./novarock.ts";
+
+type Selection = ReturnType<CheerioAPI>;
+const text = (element: Selection) => normalizeRecipeText(element.text());
+
+function visible($: CheerioAPI, elements: Selection) {
+  return elements
+    .add(elements.parents())
+    .toArray()
+    .every((node) => !hiddenHtmlEvidence($(node).attr() ?? {}));
+}
+
+function openSavedHtml(body: string) {
+  const $ = load(body);
+  $("script, style, noscript, template").remove();
+  return $;
+}
+
+type TicketEvidence =
+  | { status: "unproven"; reason: "product" | "offer" | "visibility" | "conflict" | "stock" }
+  | ({
+      product: string;
+      offer: "Festivalpass";
+    } & (
+      | { status: "available"; purchaseUrl: string; price: string; currency: "EUR" }
+      | { status: "sold_out"; notice: "Sold Out!" }
+    ));
+
+function trustedVendor(url: string, year: number) {
+  try {
+    const target = new URL(url);
+    return (
+      target.origin === "https://www.oeticket.com" &&
+      !target.username &&
+      !target.password &&
+      new RegExp(`^/noapp/event/nova-rock-${year}-[a-z0-9-]+/$`, "i").test(target.pathname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Offline observer independent of the legacy tokenizer. Never emits operational recipe claims. */
+export function readNovarockRecipeStock(body: string, year: number): TicketEvidence {
+  const $ = openSavedHtml(body);
+  const main = $("main");
+  const product = `Festivalpass ${year}`;
+  if (
+    main.length !== 1 ||
+    $('link[rel="canonical"]').length !== 1 ||
+    $('link[rel="canonical"]').attr("href") !== novarockTicketsUrl
+  )
+    return { status: "unproven", reason: "product" };
+  const title = main.find("h3.ticketCard__title").filter((_, node) => text($(node)) === product);
+  const content = title.parent(".ticketCard__content");
+  const card = content.parent("li.ticketCard");
+  if (title.length !== 1 || card.length !== 1 || card.find(".ticketCard__title").length !== 1)
+    return { status: "unproven", reason: "product" };
+  const offers = content.children("ul.ticketCard__offers");
+  const ordinaryTitles = card
+    .find("h4.ticketCard__offerTitle")
+    .filter((_, node) => text($(node)) === "Festivalpass");
+  const offer = ordinaryTitles.parent("li.ticketCard__offer");
+  if (
+    offers.length !== 1 ||
+    ordinaryTitles.length !== 1 ||
+    offer.length !== 1 ||
+    offer.parent()[0] !== offers[0] ||
+    offer.find(".ticketCard__offerTitle").length !== 1
+  )
+    return { status: "unproven", reason: "offer" };
+  if (!visible($, title.add(offer).add(offer.find("*"))))
+    return { status: "unproven", reason: "visibility" };
+
+  const available = offer.hasClass("is:available");
+  const soldOut = offer.hasClass("is:sold_out");
+  const links = offer.find("a");
+  const notices = offer.find(".ticketCard__offerInfoNotice");
+  if ((available && soldOut) || (soldOut && links.length) || (available && notices.length))
+    return { status: "unproven", reason: "conflict" };
+  const scope = { product, offer: "Festivalpass" as const };
+  if (soldOut && notices.length === 1 && text(notices) === "Sold Out!")
+    return { ...scope, status: "sold_out", notice: "Sold Out!" };
+  const price = offer.find(".ticketCard__offerInfoPrice");
+  const value = text(price.children("strong"));
+  const purchaseUrl = links.attr("href") ?? "";
+  if (
+    available &&
+    price.length === 1 &&
+    price.children("strong").length === 1 &&
+    price.children("i").length === 1 &&
+    text(price.children("i")) === "EUR" &&
+    /^\d+(?:[.,]\d{2})?$/.test(value) &&
+    Number(value.replace(",", ".")) > 0 &&
+    links.length === 1 &&
+    text(links) === "Jetzt kaufen" &&
+    trustedVendor(purchaseUrl, year)
+  )
+    return { ...scope, status: "available", price: value, currency: "EUR", purchaseUrl };
+  return { status: "unproven", reason: "stock" };
+}
+
+export function readNovarockRecipeBilling(body: string, labels: readonly string[]) {
+  const $ = openSavedHtml(body);
+  const cards = $(".lineupArchive__content > div > ul.eventCollection__items > li.artistCard");
+  if (!cards.length || cards.length > MAX_FIELD_VALUES || cards.length !== labels.length)
+    return null;
+  const claims = cards.toArray().map((node, matchIndex) => {
+    const card = $(node);
+    const roles = (card.attr("class") ?? "")
+      .split(/\s+/)
+      .filter((token) => token.startsWith("artistCollection__artist--"));
+    const title = card
+      .children("a")
+      .children(".artistCard__content")
+      .children("h2.artistCard__title");
+    const label = labels[matchIndex];
+    if (roles.length !== 1 || title.length !== 1 || text(title) !== label || !visible($, title))
+      return null;
+    const billing =
+      roles[0] === "artistCollection__artist--headliner"
+        ? "headliner"
+        : roles[0] === "artistCollection__artist--support"
+          ? "support"
+          : null;
+    return billing && { label, billing, matchIndex };
+  });
+  return claims.every((claim) => claim !== null) ? claims : null;
+}

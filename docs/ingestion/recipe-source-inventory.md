@@ -216,6 +216,13 @@ and a unique visible standard-pass heading for edition proof; these extended
 readers are not accepted in operational drafts. Transport failures are sealed
 and replayed without unblocking collection. A missing discovery link is not
 the same as an HTTP failure, and a collected ticket page is not proof of
-stock. The runner does not evaluate recipe ticket claims, billing and identity
-decisions, application, or downstream effects. A mock HTTP failure is not an
-approved retained incident.
+stock. The source-specific offline observer requires explicit ordinary-pass
+stock in the exact product card on the sealed ticket page. It compares only
+ticket URL/status deltas against the same catalogue baseline, distinguishes
+matched HTTP failures from missing evidence, and reports stricter recipe
+rejections as differences. Fixture edits (including HTTP failure) are not
+approved retained incidents. Billing comes from explicit card roles tied to
+the replayed lineup labels; both paths use the same supplied identity index.
+A label without a unique owner stays unresolved. These debug observations
+do not feed operational claims; reviewed billing decisions, application and
+downstream effects remain unverified.

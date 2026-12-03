@@ -1,4 +1,4 @@
-import { artistAliasIndex, type AliasArtist } from "../catalog/artist-aliases.ts";
+import { type AliasArtist } from "../catalog/artist-aliases.ts";
 import type { Festival } from "../domain/festival.ts";
 import { usesNovarockDocuments } from "./adapters/novarock.ts";
 import { extractFestivalCandidate } from "./extract.ts";
@@ -18,6 +18,7 @@ import type { Capture } from "./recipes/capture.ts";
 import {
   compareMigrationProjections,
   migrationDigest,
+  resolveMigrationLineupLabels,
   type MigrationDisposition,
   type MigrationSnapshot,
 } from "./recipe-migration-parity.ts";
@@ -64,17 +65,6 @@ function validateLineupIdentities(
     )
       throw new Error("Offline lineup pilot roster identities must match the frozen artist index");
   }
-}
-
-/** Diagnostic only: a unique label owner is not a reviewed billing or an approval. */
-export function resolveMigrationLineupLabels(labels: readonly string[], artists: AliasArtist[]) {
-  const lookup = artistAliasIndex(artists);
-  return labels.map((label) => {
-    const ownerIds = lookup(label)
-      .map(({ id }) => id)
-      .sort();
-    return { label, ownerIds, artistId: ownerIds.length === 1 ? ownerIds[0] : null };
-  });
 }
 
 function projectReviewedLineup(

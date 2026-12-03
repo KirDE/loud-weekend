@@ -159,7 +159,7 @@ function readPath(root: unknown, path: (string | number)[]): unknown {
   return root;
 }
 
-const hidden = (attrs: Record<string, string>) =>
+export const hiddenHtmlEvidence = (attrs: Record<string, string>) =>
   Object.hasOwn(attrs, "hidden") ||
   Object.hasOwn(attrs, "inert") ||
   attrs["aria-hidden"]?.trim().toLowerCase() === "true" ||
@@ -190,7 +190,7 @@ function verifyAssetPins(
       caption !== pin.caption ||
       !element.is("a") ||
       image.length !== 1 ||
-      hidden(image.attr() ?? {}) ||
+      hiddenHtmlEvidence(image.attr() ?? {}) ||
       !matchesPath(element.attr("href"), pin.hrefPath) ||
       !matchesPath(image.attr("src"), pin.imagePath)
     ) {
@@ -220,11 +220,11 @@ function readValues(doc: Document, reader: Reader, section?: string): unknown[] 
       const element = html(node);
       if (reader.attribute || reader.yearAffixes) {
         if (
-          hidden(element.attr() ?? {}) ||
+          hiddenHtmlEvidence(element.attr() ?? {}) ||
           element
             .parents()
             .toArray()
-            .some((parent) => hidden(parent.attribs))
+            .some((parent) => hiddenHtmlEvidence(parent.attribs))
         ) {
           throw new EvidenceError("Hidden field evidence");
         }

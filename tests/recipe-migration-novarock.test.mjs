@@ -47,7 +47,11 @@ const input = {
     lineup: [],
     status: "confirmed",
   },
-  artists: [],
+  // Synthetic immutable IDs for comparison only; there are no production aliases here.
+  artists: [
+    { id: "fixture-headliner", name: "Die Toten Hosen", aliases: [] },
+    { id: "fixture-support", name: "Static-X", aliases: [] },
+  ],
   binding: {
     version: 1,
     revision: 1,
@@ -105,7 +109,7 @@ const input = {
   responses,
 };
 
-test("real pages replay through both paths with edition proof but without recipe stock proof", async () => {
+test("real pages match the ordinary-pass decision and retain explicit billing evidence", async () => {
   const result = await replayNovarockMigrationCase(input);
   assert.deepEqual(result, await replayNovarockMigrationCase(structuredClone(input)));
   assert.deepEqual(result.legacy.requests, [lineup, tickets]);
@@ -117,7 +121,26 @@ test("real pages replay through both paths with edition proof but without recipe
   );
   assert.equal(result.recipe.preview.steps[1].outcome, "collected");
   assert.equal(result.recipe.preview.requiredCollectionComplete, true);
-  assert.ok(result.evidenceGaps.includes("recipeTicketOfferNotEvaluated"));
+  assert.equal(result.recipe.stock.status, "available");
+  assert.equal(result.recipe.stock.product, "Festivalpass 2027");
+  assert.equal(result.recipe.stock.currency, "EUR");
+  assert.equal(result.recipe.stock.price, "279.99");
+  assert.equal(result.recipe.stock.evidence.documentSha256, responses[1].expectedSha256);
+  assert.equal(result.ticketComparison.outcome, "matchingStockDecision");
+  assert.deepEqual(result.ticketComparison.recipeChanges, result.ticketComparison.legacyChanges);
+  assert.ok(result.ticketComparison.recipeChanges.some(({ field }) => field === "ticketStatus"));
+  const headliner = result.billingComparison.recipe.find(
+    ({ artistId }) => artistId === "fixture-headliner",
+  );
+  assert.equal(headliner.billing, "headliner");
+  assert.equal(result.billingComparison.outcome, "different");
+  const support = result.billingComparison.recipe.find(({ label }) => label === "Static X");
+  assert.equal(support.billing, "support");
+  assert.equal(support.artistId, null);
+  assert.equal(
+    result.billingComparison.legacy.find(({ label }) => label === "Static-X").artistId,
+    "fixture-support",
+  );
   assert.ok(result.recipe.preview.observations.lineup.value.includes("Static X"));
   assert.ok(
     result.recipe.review.batch.observations.every(
@@ -144,6 +167,9 @@ test("a required ticket HTTP failure survives sealing and suppresses legacy extr
   ]);
   assert.equal(result.recipe.manifest.documents.length, 1);
   assert.equal(result.recipe.review.requiredCollectionComplete, false);
+  assert.equal(result.recipe.stock, null);
+  assert.equal(result.ticketComparison.outcome, "matchingHttpFailure");
+  assert.equal(result.ticketComparison.recipeChanges, null);
 });
 
 test("missing link to the companion is a mismatch, not an HTTP failure", async () => {
@@ -157,6 +183,8 @@ test("missing link to the companion is a mismatch, not an HTTP failure", async (
   assert.deepEqual(result.recipe.requests, [lineup]);
   assert.equal(result.recipe.preview.steps[1].reason, "linkEvidence");
   assert.equal(result.recipe.acquisitionFailures, undefined);
+  assert.equal(result.recipe.stock, null);
+  assert.equal(result.ticketComparison.outcome, "collectionIncomplete");
 });
 
 test("missing, substituted or optional ticket inputs cannot enter the required-pair comparison", async () => {
@@ -210,4 +238,102 @@ test("long scoped child chains do not widen ordinary recipe readers", async () =
     replayNovarockMigrationCase(ordinary),
     /Long child chains require scoped offline/,
   );
+});
+
+function mutateDocument(index, change) {
+  const response = responses[index];
+  const body = change(response.body);
+  assert.notEqual(body, response.body);
+  return responses.map((item, i) =>
+    i === index ? { ...response, body, expectedSha256: sha256Text(body) } : item,
+  );
+}
+
+function changeOrdinaryOffer(doc, change) {
+  return doc.replace(
+    /<li class="ticketCard__offer is:available">\s*<h4[^>]*>\s*Festivalpass\s*<\/h4>[\s\S]*?<\/li>/,
+    change,
+  );
+}
+
+test("ordinary-pass sold-out notice proposes a change; an already sold-out baseline is a no-op", async () => {
+  const modified = mutateDocument(1, (doc) =>
+    changeOrdinaryOffer(doc, (offer) =>
+      offer
+        .replace("is:available", "is:sold_out")
+        .replace(
+          /<a\b[^>]*>[\s\S]*?<\/a>/,
+          '<span class="ticketCard__offerInfoNotice">Sold Out!</span>',
+        ),
+    ),
+  );
+  for (const ticketStatus of ["available", "sold_out"]) {
+    const result = await replayNovarockMigrationCase({
+      ...input,
+      baseline: { ...input.baseline, ticketStatus, ticketsUrl: tickets },
+      responses: modified,
+    });
+    assert.equal(result.recipe.stock.status, "sold_out");
+    assert.equal(result.ticketComparison.outcome, "matchingStockDecision");
+    assert.equal(
+      result.ticketComparison.recipeChanges.length,
+      ticketStatus === "available" ? 1 : 0,
+    );
+  }
+});
+
+const unprovenCases = [
+  [
+    "a different product tier",
+    "offer",
+    (offer) => offer.replace(/(>\s*)Festivalpass(\s*<\/h4>)/, "$1VIP Festivalpass$2"),
+  ],
+  ["the purchase link alone", "stock", (offer) => offer.replace(" is:available", "")],
+  [
+    "contradictory status classes",
+    "conflict",
+    (offer) => offer.replace("is:available", "is:available is:sold_out"),
+  ],
+  ["hidden stock evidence", "visibility", (offer) => offer.replace("<strong>", "<strong hidden>")],
+];
+for (const [label, reason, change] of unprovenCases) {
+  test(`an ordinary-pass heading does not make ${label} stock evidence`, async () => {
+    const result = await replayNovarockMigrationCase({
+      ...input,
+      baseline: { ...input.baseline, ticketStatus: "sold_out", ticketsUrl: tickets },
+      responses: mutateDocument(1, (doc) => changeOrdinaryOffer(doc, change)),
+    });
+    assert.equal(result.recipe.preview.requiredCollectionComplete, true);
+    assert.equal(result.recipe.stock.status, "unproven");
+    assert.equal(result.recipe.stock.reason, reason);
+    assert.deepEqual(result.ticketComparison.recipeChanges, []);
+    assert.equal(result.ticketComparison.outcome, "bothUnproven");
+  });
+}
+
+test("the comparison exposes a legacy availability decision from a hidden offer ancestor", async () => {
+  const result = await replayNovarockMigrationCase({
+    ...input,
+    responses: mutateDocument(1, (doc) =>
+      doc.replace('<ul class="ticketCard__offers">', '<ul class="ticketCard__offers" hidden>'),
+    ),
+  });
+  assert.equal(result.recipe.stock.reason, "visibility");
+  assert.equal(result.ticketComparison.legacyStock, "available");
+  assert.equal(result.ticketComparison.outcome, "different");
+  assert.deepEqual(result.ticketComparison.recipeChanges, []);
+});
+
+test("contradictory card billing is not inferred from position or the recipe's unranked result", async () => {
+  const result = await replayNovarockMigrationCase({
+    ...input,
+    responses: mutateDocument(0, (doc) =>
+      doc.replace(
+        "artistCollection__artist--headliner",
+        "artistCollection__artist--headliner artistCollection__artist--support",
+      ),
+    ),
+  });
+  assert.ok(result.recipe.preview.observations.lineup);
+  assert.equal(result.billingComparison.recipe, null);
 });
