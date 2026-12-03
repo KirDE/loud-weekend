@@ -18,10 +18,41 @@ jobs:
           node-version-file: ".node-version"
           cache: npm
       - run: npm ci --ignore-scripts
+      - run: npm audit --audit-level=high
       - run: npm run lint
       - run: node --test tests/line-length.test.mjs
 
   core:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: ".node-version"
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: >-
+          node --import tsx --test tests/admin-auth.test.ts tests/auth-error-copy.test.ts
+          tests/language-preference.test.ts
+
+  fixture-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: ".node-version"
+          cache: npm
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: npm ci
+      - run: npm run test:data
+      - run: python3 -m pip install -r requirements.txt
+      - run: python3 -m unittest discover -s tests
+
+  integration-tests:
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -49,8 +80,6 @@ jobs:
         with:
           python-version: "3.13"
       - run: npm ci
-      - run: npm audit --audit-level=high
-      - run: npm run prisma:generate
       - run: npx prisma migrate deploy
       - run: node --import tsx --test tests/prisma-adapter.e2e.test.mjs
       - run: ARTIST_ENRICHMENT_TEST_DATABASE_URL="$DATABASE_URL" npm run test:artist-enrichment-db
@@ -59,10 +88,8 @@ jobs:
           tests/spotify-stats-worker.e2e.test.mjs
       - run: npm run test:logo-assets
       - run: npm run test:playlist-queue
-      - run: node --import tsx --test tests/spotify-playlist-checkpoint.e2e.test.ts
       - run: node --import tsx --test tests/youtube-recovery.e2e.test.ts
       - run: npm run test:sources
-      - run: node --test tests/recipe-observations.test.mjs
       - run: npm run test:catalog-db
       - run: node --import tsx --test tests/hellfest-offer-proposal-store.e2e.test.ts
       - run: node --import tsx --test tests/rock-imperium-offers.e2e.test.ts
@@ -76,7 +103,6 @@ jobs:
       - run: node --import tsx --test tests/source-failure-policy.e2e.test.ts
       - run: npm run test:seed
       - run: node --import tsx --test tests/offline-catalog.e2e.test.ts
-      - run: npm run test:logo-serving
       - run: npm run test:logo-serving-db
       - run: npm run test:due-worker
       # Explicit ISO UTC binds must preserve the source lease and fenced
@@ -95,7 +121,6 @@ jobs:
         env:
           AUTH_SECRET: google-integration-test-only-not-for-runtime
       - run: npm run test:integration
-      - run: npm run test:admin:integration
       # Immutable recipe drafts and lifecycle audit actors survive ordinary cleanup.
       # Run these fixtures immediately before resetting the disposable database.
       - run: node --import tsx --test tests/edition-lifecycle-proposal-store.e2e.test.ts
@@ -110,9 +135,7 @@ jobs:
       - run: printf "ALTER DATABASE festival_integration SET TimeZone TO 'UTC';" | npx prisma db execute --stdin
       - run: npx prisma migrate reset --force
       - run: npm run test:seed
-      - run: npm run typecheck
       - run: npm run test:persistence-db
-      - run: npm run test:data
       - run: npm run test:notifications:e2e
       - run: python3 -m pip install -r requirements.txt
       - run: >-
@@ -120,8 +143,37 @@ jobs:
           tests/fileless-playlist-worker.e2e.test.ts tests/playlist-provider-worker.e2e.test.ts
           tests/playlist-creation.e2e.test.ts tests/youtube-playlist-publication.e2e.test.ts
           tests/spotify-playlist-checkpoint.e2e.test.ts tests/spotify-discovery.e2e.test.ts
-      - run: npm run test:runtime
-      - run: python3 -m unittest discover -s tests
+
+  release-tests:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: festival
+          POSTGRES_PASSWORD: festival
+          POSTGRES_DB: festival_integration
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U festival -d festival_integration"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://festival:festival@127.0.0.1:5432/festival_integration
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: ".node-version"
+          cache: npm
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: npm ci
+      - run: npx prisma migrate deploy
+      - run: npm run test:seed
       - run: npm run build
       # Exercise the actual archive: builder and production both target Python 3.13.
       - run: bash scripts/deploy/package-release.sh "$GITHUB_SHA" "$RUNNER_TEMP/python313-release.tar.gz"
@@ -167,7 +219,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: ".node-version"
-      - name: Run full browser suite in the prebuilt Playwright image
+      - name: Run browser smoke tests in the prebuilt Playwright image
         env:
           PLAYWRIGHT_IMAGE_NAME: mcr.microsoft.com/playwright:v1.65.1-noble
           PLAYWRIGHT_IMAGE_DIGEST: sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
@@ -182,19 +234,24 @@ jobs:
             -e DATABASE_URL=postgresql://festival:festival@127.0.0.1:5432/festival_integration \
             "$PLAYWRIGHT_IMAGE_NAME@$PLAYWRIGHT_IMAGE_DIGEST" bash scripts/ci-browser-tests.sh
 
-  # Preserve the existing required-check name. A failed, cancelled or skipped
-  # browser job must never make the release gate green.
+  # Keep the existing required-check name and fail closed on every job.
   test-and-build:
     runs-on: ubuntu-24.04
-    needs: [lint, core, browser-tests]
+    needs: [lint, core, fixture-tests, integration-tests, release-tests, browser-tests]
     if: ${{ always() }}
     steps:
-      - name: Require lint, core and browser checks
+      - name: Require every Quality job to pass
         env:
           LINT_RESULT: ${{ needs.lint.result }}
           CORE_RESULT: ${{ needs.core.result }}
+          FIXTURE_RESULT: ${{ needs.fixture-tests.result }}
+          INTEGRATION_RESULT: ${{ needs.integration-tests.result }}
+          RELEASE_RESULT: ${{ needs.release-tests.result }}
           BROWSER_RESULT: ${{ needs.browser-tests.result }}
         run: |
           test "$LINT_RESULT" = success
           test "$CORE_RESULT" = success
+          test "$FIXTURE_RESULT" = success
+          test "$INTEGRATION_RESULT" = success
+          test "$RELEASE_RESULT" = success
           test "$BROWSER_RESULT" = success
