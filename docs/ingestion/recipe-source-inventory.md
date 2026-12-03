@@ -193,3 +193,10 @@ case and catalogue baseline independently of the replay payload. A missing case,
 context or digest mismatch, unexpected decision, or unreconciled difference is
 recorded as a blocker. Manual and unsupported lanes do not enter the runner.
 The ledger remains diagnostic; it does not authorize cutover.
+
+The [organizer discovery runner](../../lib/ingestion/recipe-migration-organizer.ts)
+compares the registered direct terms parser with recipe link discovery over the
+same retained document set. A direct terms observation does not make missing
+discovery evidence equivalent. Equal organizer names do not erase differences
+in edition proof, dates or document provenance. This lane compares extraction
+only; it does not exercise protected approval or downstream decisions.

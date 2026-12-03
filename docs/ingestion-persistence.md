@@ -75,6 +75,44 @@ pair; the binding and recipe each keep their own revision. Within a source,
 reusing a component ID and revision requires identical content. Changing a
 selector can reuse the binding, and changing a binding can reuse the recipe.
 
+### Recover one source without replaying external effects
+
+For [#890](https://github.com/KirDE/loud-weekend/issues/890), record the exact
+source, edition, selection generation, attempt and affected candidate or
+publication before taking action. Keep unrelated source and provider work out
+of the recovery.
+
+- **Future runs:** use the protected selection action and its expected
+  generation. During migration, return to a validated recipe revision or the
+  still-supported legacy selection. After legacy retirement, recover to a
+  validated prior recipe; do not assume legacy execution is available.
+- **Unpublished work:** an old attempt or decision must not be resumed under
+  the new selection. Keep the historical candidate and audit. Use protected
+  rejection when the candidate is still eligible; otherwise leave stale
+  evidence fenced and restage against the current context as needed.
+- **Committed publication:** do not edit or delete the original publication.
+  Reconcile the exact approval receipt after a lost response. If facts were
+  wrong, stage new edition-scoped evidence, compare the current catalogue and
+  separately approve the smallest correction. A historical replay with
+  expired, missing or unsupported inputs is unavailable, not a pass.
+- **Pending outbox:** keep the original dedupe key and publication link; let
+  the existing transactional ingestion outbox drain recover it. Its receipt
+  means the notification intent was recorded, not that an email was sent.
+- **Sent or uncertain effects:** selection rollback does not recall a
+  notification or reverse a provider write. Read existing delivery receipts or
+  [provider checkpoints](playlist-provider-checkpoints.md) for the original
+  identity and operation. If verified, retain the receipt and do not resend;
+  if uncertain, leave it unresolved and use that subsystem's reconciliation
+  path, not a new job, changed target or blind retry. A needed external
+  correction is a separate authorized operation.
+
+The recipe draft integration suite covers stale leases, protected corrections
+and immutable approval receipts. The due-worker suite covers a transaction
+failure during outbox recording. The YouTube publication integration fixture
+covers lost create and insert responses using a simulated provider and retains
+the original checkpoints. These are isolated exercises, not proof of recovery
+for a specific production source or external notification.
+
 ### Administrator recipe API
 
 Use `POST /api/admin/importer-recipes` with a current administrator session,

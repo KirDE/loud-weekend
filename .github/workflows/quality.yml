@@ -65,6 +65,7 @@ jobs:
       - run: >-
           node --test tests/recipe-observations.test.mjs
           tests/recipe-migration-parity.test.mjs tests/recipe-migration-case.test.mjs
+          tests/recipe-migration-organizer.test.mjs
       - run: npm run test:catalog-db
       - run: node --import tsx --test tests/hellfest-offer-proposal-store.e2e.test.ts
       - run: node --import tsx --test tests/rock-imperium-offers.e2e.test.ts
