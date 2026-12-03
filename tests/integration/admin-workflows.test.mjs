@@ -1570,15 +1570,19 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
   };
   assert.equal((await admin.json("/api/auth/register", "POST", credentials)).status, 201);
   const authUser = await db.user.findUniqueOrThrow({ where: { email: credentials.email } });
-  assert.equal(
-    (await post(anonymous, { operation: "selection", sourceId: "fixture" })).status,
-    401,
-  );
+  const shadow = { operation: "shadow", sourceId: "missing", revision: 1 };
+  assert.equal((await post(anonymous, shadow)).status, 401);
   for (const role of ["USER", "EDITOR"]) {
     await db.user.update({ where: { id: authUser.id }, data: { role } });
-    assert.equal((await post(admin, { operation: "selection", sourceId: "fixture" })).status, 403);
+    assert.equal((await post(admin, shadow)).status, 403);
   }
   await db.user.update({ where: { id: authUser.id }, data: { role: "ADMIN" } });
+  assert.equal((await post(admin, shadow, { origin: "https://foreign.example.test" })).status, 403);
+  assert.equal(
+    (await post(admin, { ...shadow, url: "https://unregistered.example.test" })).status,
+    400,
+  );
+  assert.equal((await post(admin, shadow)).status, 409);
   const festival = await db.festival.create({
     data: {
       slug: `recipe-api-fixture-${randomUUID()}`,

@@ -38,6 +38,7 @@ import {
   lockRecipeReviewInput,
 } from "../lib/ingestion/recipes/review-preflight.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
+import { inspectRecipeShadow } from "../lib/ingestion/recipes/shadow.ts";
 import { runClaimedRecipe } from "../lib/ingestion/recipes/run-claimed-recipe.ts";
 import { createPostgresRecipeOriginBudget } from "../lib/ingestion/recipes/postgres-origin-budget.ts";
 import {
@@ -175,6 +176,99 @@ function lineupCaptures(origin: string, url: string) {
     },
   ];
 }
+
+test("shadow uses the shared transport budget without changing ingestion or publication state", async () => {
+  const { source, user, scope, makeBinding, makeRecipe } = await createFixture("shadow");
+  const origin = "https://shadow.example.test";
+  const url = origin + "/edition";
+  await db.festivalSource.update({ where: { id: source.id }, data: { url } });
+  await registerRecipeDraft(db, scope, { ...makeBinding(1), origin }, makeRecipe(1, ".old"));
+  const documents = lineupCaptures(origin, url);
+  const requests: string[] = [];
+  const input = { actorId: scope.actorId, sourceId: source.id, revision: 1 };
+  const mock = () => async (target: string) => {
+    requests.push(target);
+    const document = documents.find(({ url }) => url === target);
+    assert.ok(document);
+    return new Response(document.body);
+  };
+  const tables = [
+    "FestivalSource",
+    "FestivalEdition",
+    "EditionOrganizer",
+    "LineupEntry",
+    "ImporterRecipeDraft",
+    "ImporterRecipeActivation",
+    "RecipeAttemptPin",
+    "ImporterRecipeCaptureRun",
+    "ImporterRecipeCaptureBody",
+    "IngestionRun",
+    "IngestionSourceState",
+    "IngestionAttempt",
+    "IngestionCandidate",
+    "IngestionEvidence",
+    "IngestionDiff",
+    "AdminAuditEntry",
+    "CatalogPublication",
+    "IngestionNotificationOutbox",
+    "CatalogPlaylistRefresh",
+    "FestivalPlaylist",
+    "NotificationEvent",
+  ];
+  const digests = tables.map(
+    (table) => Prisma.sql`
+    SELECT ${table}::text AS name,
+      md5(coalesce(string_agg(to_jsonb(row)::text, ',' ORDER BY to_jsonb(row)::text), '')) AS digest
+    FROM ${Prisma.raw('"' + table + '"')} AS row
+  `,
+  );
+  const snapshot = () => db.$queryRaw`${Prisma.join(digests, " UNION ALL ")} ORDER BY name`;
+
+  const before = await snapshot();
+  await assert.rejects(
+    inspectRecipeShadow(db, { ...input, actorId: user.id }, mock),
+    /administrator/,
+  );
+  await assert.rejects(inspectRecipeShadow(db, { ...input, revision: 2 }, mock), /missing/);
+  assert.deepEqual(requests, []);
+
+  const result = await inspectRecipeShadow(db, input, mock);
+  assert.equal(result.mode, "shadow");
+  assert.equal(result.collection, "success");
+  assert.deepEqual(result.replay.observations.lineup?.value, ["One"]);
+  assert.deepEqual(
+    requests,
+    documents.map(({ url }) => url),
+  );
+  assert.ok(!JSON.stringify(result).includes(documents[0].body));
+
+  const slot = await createPostgresRecipeOriginBudget(db)(origin);
+  assert.ok("finish" in slot);
+  try {
+    const busy = await inspectRecipeShadow(db, input, mock);
+    assert.deepEqual(busy.failures, [{ reason: "originBusy", stepId: "page" }]);
+    assert.equal(busy.collection, "fetch_error");
+  } finally {
+    await slot.finish();
+  }
+  assert.equal(requests.length, 2);
+
+  const limited = await inspectRecipeShadow(
+    db,
+    input,
+    () => async () => new Response(null, { status: 429, headers: { "Retry-After": "120" } }),
+  );
+  assert.deepEqual(limited.failures, [{ reason: "http", status: 429, stepId: "page" }]);
+  assert.equal(limited.replay.requiredCollectionComplete, false);
+  assert.equal(limited.replay.steps[1].outcome, "notAttempted");
+  const paused = await createPostgresRecipeOriginBudget(db)(origin);
+  assert.ok("reason" in paused && paused.reason === "originPaused");
+  assert.deepEqual(await snapshot(), before);
+
+  await db.festivalSource.update({ where: { id: source.id }, data: { url: origin + "/other" } });
+  await assert.rejects(inspectRecipeShadow(db, input, mock), /registered source and edition/);
+  assert.equal(requests.length, 2);
+});
 
 async function isolateDueSources(t: import("node:test").TestContext) {
   // Quality runs this suite after the seeded worker tests. A bound manual

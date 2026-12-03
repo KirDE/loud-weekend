@@ -89,7 +89,15 @@ wire limit. Submit only public-source captures, not credentials or private data.
   `{ mode: "shared", captures }` or `{ mode: "per-revision", before, after }`.
   Each capture has `url`, `format` (`html` or `json`), UTC millisecond
   `observedAt` and `body`. The output contains extracted evidence, not the
-  original body. No command fetches a source on behalf of the operator.
+  original body. Both commands are offline.
+- `shadow` takes only `sourceId` and an exact registered draft `revision`.
+  It needs no activation and returns ephemeral observations and diagnostics,
+  not response bodies, an attempt, a candidate or publication authority. It
+  checks current source/edition applicability in a read-only snapshot before
+  using the same bounded native GET and PostgreSQL origin limiter as the
+  worker. Only that limiter can change: a remote rate-limit response pauses
+  the origin for the worker too. Shadow does not change source cadence,
+  retry counters, freshness, selection, queues, captures or catalogue state.
 - `selection` takes `sourceId` and returns the edition ID, selected revision
   (or null for legacy) and generation. After reviewing the diff, `select`
   takes `sourceId`, `expectedGeneration`, `reason` and
@@ -100,7 +108,7 @@ wire limit. Submit only public-source captures, not credentials or private data.
 - To inspect or decide a staged candidate, use the [recipe review API](ingestion-agent-review.md#administrator-recipe-review-api).
 
 Deploying this API does not change any selection. Default-mode release checks
-must read status only; exercise selection and rollback on a disposable DB.
+must read status only; exercise acquisition, selection and rollback on a disposable DB with mocked transport.
 
 Recipe acquisition uses one PostgreSQL-coordinated slot per canonical HTTPS
 origin across worker processes. Different bindings, editions and revisions

@@ -36,6 +36,7 @@ import {
   RecipeTargetError,
   validateRecipePair,
 } from "@/lib/ingestion/recipes/schema";
+import { inspectRecipeShadow } from "@/lib/ingestion/recipes/shadow";
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
 const revision = z.int().min(1).max(2147483647);
@@ -51,6 +52,7 @@ const input = z.discriminatedUnion("operation", [
   z.strictObject({ operation: z.literal("validate"), ...pair }),
   z.strictObject({ operation: z.literal("register"), sourceId: id, editionId: id, ...pair }),
   z.strictObject({ operation: z.literal("preview"), sourceId: id, revision, captures }),
+  z.strictObject({ operation: z.literal("shadow"), sourceId: id, revision }),
   z.strictObject({
     operation: z.literal("compare"),
     sourceId: id,
@@ -142,6 +144,8 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
           command.captures,
         ),
       );
+    case "shadow":
+      return reply(await inspectRecipeShadow(db, { ...command, actorId }));
     case "compare":
       return reply(await diffRecipeDrafts(db, command.sourceId, command.revisions, command.input));
     case "selection": {
