@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { rejectUntrustedOrigin, requireAdminActor } from "@/lib/admin-auth";
 import { db } from "@/lib/db";
+import { isPrismaSerializationConflict } from "@/lib/prisma-errors";
 import {
   changeRecipeActivation,
   findRecipeActivationReceipt,
@@ -231,8 +232,9 @@ export async function POST(request: Request) {
     if (
       error instanceof RecipeNotApplicableError ||
       error instanceof RecipeSelectionConflictError ||
+      isPrismaSerializationConflict(error) ||
       (error instanceof Prisma.PrismaClientKnownRequestError &&
-        ["P2002", "P2025", "P2034"].includes(error.code))
+        ["P2002", "P2025"].includes(error.code))
     ) {
       return reply({ error: "Recipe state does not match this request." }, 409);
     }

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { isPrismaSerializationConflict } from "../prisma-errors.ts";
 import {
   readRecipeCatalogueContext,
   RecipeCatalogueContextError,
@@ -44,7 +45,8 @@ function validateNow(now: Date) {
 }
 
 /** Deprecate at the deadline even while a weekly retry is not yet due.
- * Keep weekly probes enabled: a successful check restores the source. */
+ * Keep weekly probes enabled: a successful check restores the source.
+ * Do not change the completed-review fence for a health-only transition. */
 export async function markDeprecatedSources(
   db: Pick<PrismaClient, "$executeRaw">,
   now = new Date(),
@@ -54,10 +56,10 @@ export async function markDeprecatedSources(
 UPDATE "FestivalSource" SET "deprecatedAt" = (
 ${now.toISOString()}
 ::timestamptz AT TIME ZONE 'UTC'),
-    "updatedAt" = (
-${now.toISOString()}
-::timestamptz AT TIME ZONE 'UTC') WHERE enabled = true AND "deprecatedAt"
-IS NULL
+    "updatedAt" = CASE WHEN "reviewPinId" IS NULL
+      THEN (${now.toISOString()}::timestamptz AT TIME ZONE 'UTC')
+      ELSE "updatedAt" END
+    WHERE enabled = true AND "deprecatedAt" IS NULL
     AND "consecutiveFailures" > 0 AND "failureStartedAt" <= (
 ${now.toISOString()}
 ::timestamptz AT TIME ZONE 'UTC') - interval '21 days'
@@ -81,11 +83,7 @@ async function claimInSnapshot<T>(
   } catch (error) {
     // A concurrent claim or activation may have replaced a row after the snapshot.
     // Retry an aborted transaction once, with a new snapshot, not an uncertain write.
-    if (!(error instanceof Prisma.PrismaClientKnownRequestError)) throw error;
-    const adapter = error.meta?.driverAdapterError as
-      { cause?: { originalCode?: string } } | undefined;
-    const sqlState = adapter?.cause?.originalCode ?? error.meta?.code;
-    if (error.code !== "P2034" && !(error.code === "P2010" && sqlState === "40001")) throw error;
+    if (!isPrismaSerializationConflict(error)) throw error;
     return db.$transaction(claim, {
       isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
     });

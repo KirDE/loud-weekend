@@ -305,8 +305,6 @@ entries. The audit retains capture locations, digests and observed times; a
 no-op has no publication. Retrying the identical decision reconciles its
 receipt. This phase deliberately defers playlist generation/refresh, does not
 enqueue notifications and does not change source freshness or completeness.
-The lineup approval is not yet exposed via a CLI or HTTP route.
-
 
 ### Administrator recipe review API
 

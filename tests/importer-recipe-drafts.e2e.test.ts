@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { Prisma } from "@prisma/client";
+import { isPrismaSerializationConflict } from "../lib/prisma-errors.ts";
 import {
   changeRecipeActivation,
   findRecipeActivationReceipt,
@@ -18,6 +19,7 @@ import {
   claimRecipeSourceLease,
   completeRecipeSourceLease,
   completeSourceLease,
+  markDeprecatedSources,
   releaseOwnedSourceLease,
   renewSourceLease,
 } from "../lib/ingestion/lease.ts";
@@ -70,6 +72,18 @@ test.before(async () => {
   if (!process.env.TEST_DB_TIMEZONE) return;
   const [row] = await db.$queryRaw<[{ zone: string }]>`SELECT current_setting('TimeZone') AS zone`;
   assert.equal(row.zone, process.env.TEST_DB_TIMEZONE);
+});
+
+test("serialization conflict classification handles both Prisma and raw PostgreSQL errors", () => {
+  const requestError = (code: string, meta?: Record<string, unknown>) =>
+    new Prisma.PrismaClientKnownRequestError("fixture", { code, meta, clientVersion: "fixture" });
+  assert.equal(isPrismaSerializationConflict(requestError("P2034")), true);
+  assert.equal(isPrismaSerializationConflict(requestError("P2010", { code: "40001" })), true);
+  const wrapped = (originalCode: string) =>
+    requestError("P2010", { driverAdapterError: { cause: { originalCode } } });
+  assert.equal(isPrismaSerializationConflict(wrapped("40001")), true);
+  assert.equal(isPrismaSerializationConflict(wrapped("42P01")), false);
+  assert.equal(isPrismaSerializationConflict(new Error("serialization failure")), false);
 });
 
 async function createFixture(key: string) {
@@ -2242,10 +2256,15 @@ test("recipe health and old legacy capabilities do not reappear after rollback",
   await assert.rejects(claimAgentIssue(db, source.id, old.issueId), { code: "stale" });
 });
 
-for (const partial of [false, true]) {
-  test(`completed recipe evidence remains reviewable with partial=${partial}`, async () => {
+for (const [partial, deprecateAfter] of [
+  [false, false],
+  [true, false],
+  [true, true],
+]) {
+  const scenario = deprecateAfter ? "later automatic deprecation" : `partial=${partial}`;
+  test(`completed recipe evidence remains reviewable with ${scenario}`, async () => {
     const { origin, source, scope, edition, makeBinding, makeRecipe } = await createFixture(
-      `review-handoff-${partial}`,
+      `review-handoff-${partial}-${deprecateAfter}`,
     );
     const docs = lineupCaptures(origin, source.url);
     const recipe = makeRecipe(1, ".old");
@@ -2263,7 +2282,10 @@ for (const partial of [false, true]) {
     await select(0, true);
     const where = { id: source.id };
     const previousSuccess = new Date("2026-01-01");
-    const failureStartedAt = new Date(Date.now() - 22 * 86_400_000);
+    const hour = 3_600_000;
+    const failureStartedAt = new Date(
+      Date.now() - 21 * 86_400_000 + (deprecateAfter ? hour : -hour),
+    );
     await db.festivalSource.update({
       where,
       data: {
@@ -2352,10 +2374,16 @@ for (const partial of [false, true]) {
     assert.equal(completed.leaseOwner, null);
     assert.equal(completed.reviewPinId, selected.pin.attemptId);
     assert.equal(completed.consecutiveFailures, partial ? 2 : 0);
-    assert.equal(Boolean(completed.deprecatedAt), partial);
+    assert.equal(Boolean(completed.deprecatedAt), partial && !deprecateAfter);
     assert.deepEqual(completed.lastSuccessAt, partial ? previousSuccess : completed.lastAttemptAt);
     assert.equal((await complete()).status, "blocked");
     assert.deepEqual(await getSource(), completed);
+    if (deprecateAfter) {
+      const afterDeadline = new Date(failureStartedAt.getTime() + 21 * 86_400_000 + 1_000);
+      await markDeprecatedSources(db, afterDeadline);
+      const deprecated = await getSource();
+      assert.deepEqual(deprecated, { ...completed, deprecatedAt: afterDeadline });
+    }
     const ready = await check();
     assert.equal(ready.status, "applicationMatch");
     assert.deepEqual(await check({ manifestSha256: "f".repeat(64) }), {

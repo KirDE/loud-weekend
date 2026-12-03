@@ -1559,7 +1559,7 @@ test("persisted admin drafts, decisions, conflicts, authorization and audit inva
   );
 });
 
-test("administrator recipe API previews, selects and rolls back an exact fixture revision", async () => {
+test("administrator recipe API previews, selects and rolls back an exact fixture revision", async (t) => {
   const path = "/api/admin/importer-recipes";
   const anonymous = new Client();
   const post = (client, body, headers) => client.json(path, "POST", body, headers);
@@ -1614,6 +1614,11 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
       strategies: ["manual_review"],
       enabled: false,
     },
+  });
+  t.after(async () => {
+    // Quality runs this HTTP test twice before testing the global capture quota.
+    // Remove only this disposable fixture's payloads; leave immutable history in place.
+    await db.importerRecipeCaptureBody.deleteMany({ where: { run: { sourceId: source.id } } });
   });
   const before = await db.festivalSource.findUniqueOrThrow({ where: { id: source.id } });
   const providerJobsBefore = await db.catalogPlaylistRefresh.count();
