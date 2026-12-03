@@ -230,16 +230,6 @@ HTML evidence, not proof of raw tag integrity, image content or alias
 approval. Stored operational drafts reject these extensions; existing
 recipes and retained manifests are unchanged.
 
-The versioned `novarock-edition-v1` edition reader is separate from those
-extensions. It accepts no selectors or affixes: it checks the fixed lineup
-heading and the unique ordinary-pass heading on their exact official URLs.
-A draft can use it only on both steps of the required lineup-to-tickets graph,
-for the registered Nova Rock official-markup source and edition. Only the
-entry emits ordinary lineup observations; the tickets step contributes
-evidence, not a ticket claim. The immutable recipe and sealed capture pin the
-reader version and exact parser inputs; adding the reader does not activate a
-source or authorize publication.
-
 Offline diagnostics report a collected, failed or not-attempted outcome for
 each graph step. Linked steps are required unless the pinned recipe marks
 them optional; the entry step is always required. A failed step contributes
@@ -360,24 +350,7 @@ catalogue name and aliases of each artist already on that edition's roster,
 so later catalogue edits cannot change those historical comparison inputs.
 Version 3 also pins the organizer publication ID, even when its dates differ
 from the current edition. This detects a provenance-only change before apply.
-Version 4 is used for claims running the fixed Nova Rock edition reader.
-It also pins the ticket status, URL and hash of the current ticket provenance
-rows. The hash detects provenance-only changes without including provenance
-notes in the retained baseline. The internal ticket decision plan then
-replays the exact completed candidate, checks both official edition proofs
-and the required ticket link, and binds the proposed changes to the pinned
-baseline and documents. It distinguishes an exact no-op from unproven stock.
-The plan itself does not write. The internal administrator ticket approval
-revalidates it and atomically records either an unchanged decision or a
-publication with ticket provenance. An exact retry reads the original receipt;
-it does not replay the write. Ticket approval does not mark the lineup
-approved. If a ticket write changes the baseline, a fresh candidate is
-required for subsequent decisions. The ticket approval is not exposed
-as a route here. Review
-compares the same version; older pins
-are not upgraded with live ticket data. Ticket provenance is bounded to 2,048
-rows and 256 KiB of serialized input. The artist evidence is roster-scoped:
-it cannot establish global alias
+This is roster-scoped evidence only: it cannot establish global alias
 uniqueness, resolve new artists, or authorize publication. The baseline
 does not snapshot credentials, source bodies or private user data. The exact claim fails without taking a lease if the baseline exceeds
 2,048 roster entries or 256 KiB of serialized JSON. The ordered due worker

@@ -94,11 +94,7 @@ import {
   findRockImperiumProduct,
   type PassDocument,
 } from "./adapters/rock-imperium.ts";
-import {
-  novarockDocuments,
-  novarockTicketsUrl,
-  usesNovarockDocuments,
-} from "./adapters/novarock.ts";
+import { novarockDocuments, novarockTicketsUrl } from "./adapters/novarock.ts";
 import type { FestivalSource } from "./types.ts";
 import { SOURCE_HTTP_HEADERS } from "./source-http-headers.ts";
 import { discoverDynamoTickets } from "./adapters/dynamo-tickets.ts";
@@ -1163,7 +1159,14 @@ async function fetchSourceWithoutTicketSupplement(
       ...(partialFailure && { partialFailure }),
     };
   }
-  if (usesNovarockDocuments(source) && initial.response.ok) {
+  if (
+    source.festivalSlug === "nova-rock" &&
+    source.strategies.includes("official_markup") &&
+    source.url === "https://www.novarock.at/lineup/" &&
+    !source.fetchUrl &&
+    !source.followLinkPattern &&
+    initial.response.ok
+  ) {
     const tickets = await fetchWithRetry(novarockTicketsUrl);
     if (!tickets.response.ok)
       return { response: tickets.response, attempts: initial.attempts + tickets.attempts };

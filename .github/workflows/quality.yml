@@ -81,7 +81,6 @@ jobs:
           python-version: "3.13"
       - run: npm ci
       - run: npx prisma migrate deploy
-      - run: node --import tsx --test tests/novarock-migration-effects.e2e.test.mjs
       - run: node --import tsx --test tests/prisma-adapter.e2e.test.mjs
       - run: ARTIST_ENRICHMENT_TEST_DATABASE_URL="$DATABASE_URL" npm run test:artist-enrichment-db
       - run: >-

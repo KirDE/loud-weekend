@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { artistAliasIndex, type AliasArtist } from "../catalog/artist-aliases.ts";
 
 export type MigrationJson =
   | null
@@ -31,24 +30,12 @@ export type MigrationProjection = {
     conflicts: MigrationJson;
     omissions: MigrationJson;
   };
-  catalogueEffects?: MigrationCatalogueEffects;
   decision: {
     changes: MigrationJson;
     reviewReasons: MigrationJson;
     publicationEligibility: MigrationJson;
     proposedDownstreamWork: MigrationJson;
   };
-};
-
-export type MigrationCatalogueEffects = {
-  roster: MigrationJson;
-  tickets: MigrationJson;
-  provenance: MigrationJson;
-  publications: MigrationJson;
-  notifications: MigrationJson;
-  outbox: MigrationJson;
-  audits: MigrationJson;
-  providerWork: MigrationJson;
 };
 
 export type MigrationDisposition = {
@@ -79,20 +66,21 @@ export function migrationDigest(value: MigrationJson): Digest {
   return createHash("sha256").update(canonicalJson(value), "utf8").digest("hex");
 }
 
-const sectionKeys = {
-  extraction: ["facts", "evidence", "assertionScope", "completeness", "conflicts", "omissions"],
-  decision: ["changes", "reviewReasons", "publicationEligibility", "proposedDownstreamWork"],
-  catalogueEffects: [
-    "roster",
-    "tickets",
-    "provenance",
-    "publications",
-    "notifications",
-    "outbox",
-    "audits",
-    "providerWork",
-  ],
-} as const;
+const sections = ["extraction", "decision"] as const;
+const extractionKeys = [
+  "facts",
+  "evidence",
+  "assertionScope",
+  "completeness",
+  "conflicts",
+  "omissions",
+];
+const decisionKeys = [
+  "changes",
+  "reviewReasons",
+  "publicationEligibility",
+  "proposedDownstreamWork",
+];
 const digestPattern = /^[0-9a-f]{64}$/u;
 
 function validSnapshot(snapshot: MigrationSnapshot) {
@@ -125,46 +113,41 @@ export function compareMigrationProjections(
   const implementationChanged =
     canonicalJson(implementation.legacy) !== canonicalJson(implementation.recipe);
 
-  const differences = (Object.keys(sectionKeys) as (keyof typeof sectionKeys)[]).flatMap(
-    (section) => {
-      const left = legacy[section] as Readonly<Record<string, MigrationJson>> | undefined;
-      const right = recipe[section] as Readonly<Record<string, MigrationJson>> | undefined;
-      if (!left && !right) return [];
-      return sectionKeys[section].flatMap((key) => {
-        const before = left ? left[key] : "notEvaluated";
-        const after = right ? right[key] : "notEvaluated";
-        const beforeDigest = migrationDigest(before);
-        const afterDigest = migrationDigest(after);
-        if (beforeDigest === afterDigest) return [];
-        const differenceId = migrationDigest({
-          context,
-          implementation,
+  const differences = sections.flatMap((section) => {
+    const keys = section === "extraction" ? extractionKeys : decisionKeys;
+    return keys.flatMap((key) => {
+      const before = (legacy[section] as Readonly<Record<string, MigrationJson>>)[key];
+      const after = (recipe[section] as Readonly<Record<string, MigrationJson>>)[key];
+      const beforeDigest = migrationDigest(before);
+      const afterDigest = migrationDigest(after);
+      if (beforeDigest === afterDigest) return [];
+      const differenceId = migrationDigest({
+        context,
+        implementation,
+        section,
+        key,
+        beforeDigest,
+        afterDigest,
+      });
+      const matches = dispositions.filter((entry) => entry.differenceId === differenceId);
+      const entry = matches[0];
+      const accepted =
+        sameContext &&
+        matches.length === 1 &&
+        (entry.category === "verifiedCorrection" || entry.category === "approvedBehaviorChange") &&
+        Boolean(entry.evidenceRef.trim() && entry.approvalRef.trim());
+      return [
+        {
           section,
           key,
+          differenceId,
           beforeDigest,
           afterDigest,
-        });
-        const matches = dispositions.filter((entry) => entry.differenceId === differenceId);
-        const entry = matches[0];
-        const accepted =
-          sameContext &&
-          matches.length === 1 &&
-          (entry.category === "verifiedCorrection" ||
-            entry.category === "approvedBehaviorChange") &&
-          Boolean(entry.evidenceRef.trim() && entry.approvalRef.trim());
-        return [
-          {
-            section,
-            key,
-            differenceId,
-            beforeDigest,
-            afterDigest,
-            disposition: accepted ? entry : null,
-          },
-        ];
-      });
-    },
-  );
+          disposition: accepted ? entry : null,
+        },
+      ];
+    });
+  });
   const status = !sameContext
     ? "contextMismatch"
     : differences.some((difference) => difference.disposition === null)
@@ -180,15 +163,4 @@ export function compareMigrationProjections(
     implementationChanged,
     differences,
   };
-}
-
-/** Diagnostic only: a unique label owner is not a reviewed billing or an approval. */
-export function resolveMigrationLineupLabels(labels: readonly string[], artists: AliasArtist[]) {
-  const lookup = artistAliasIndex(artists);
-  return labels.map((label) => {
-    const ownerIds = lookup(label)
-      .map(({ id }) => id)
-      .sort();
-    return { label, ownerIds, artistId: ownerIds.length === 1 ? ownerIds[0] : null };
-  });
 }

@@ -1,10 +1,4 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
-import {
-  observeNovarockCollectedStock,
-  proveNovarockCollectedEdition,
-  type NovarockEvidenceSource,
-} from "../adapters/novarock-recipe-evidence.ts";
-import { usesNovarockEditionReader, validateRecipePair } from "./schema.ts";
 import { compareRecipeCatalogue } from "./catalogue-comparison.ts";
 import { decodeRecipeCatalogueContext, type RecipeCatalogueContext } from "./catalogue-context.ts";
 import {
@@ -50,8 +44,7 @@ type HistoricalAttempt = {
 };
 type Replayed = Extract<SealedRecipeReplayResult, { status: "replayed" }>;
 type StoredRecipeReplayResult =
-  | Exclude<SealedRecipeReplayResult, Replayed>
-  | (Replayed & { attempt?: HistoricalAttempt; novarockTicketEvidence?: NovarockTicketEvidence });
+  Exclude<SealedRecipeReplayResult, Replayed> | (Replayed & { attempt?: HistoricalAttempt });
 
 async function lockCaptureAttempt(
   tx: Prisma.TransactionClient,
@@ -281,27 +274,10 @@ export async function readWorkerRecipeCaptures(
   );
 }
 
-type NovarockTicketEvidence = {
-  observation: ReturnType<typeof observeNovarockCollectedStock>;
-  editionProof: NonNullable<ReturnType<typeof proveNovarockCollectedEdition>>;
-};
-
-/** Internal replay for the exact, preflight-locked attempt. No raw HTML leaves capture storage. */
-export async function readStoredNovarockTicketEvidence(
-  tx: Prisma.TransactionClient,
-  key: { id: string; pinId: string; manifestSha256: string },
-  now: string,
-  source: NovarockEvidenceSource,
-) {
-  const replay = await readRecipeCaptures(tx, key, now, source);
-  return replay.status === "replayed" ? (replay.novarockTicketEvidence ?? null) : null;
-}
-
 async function readRecipeCaptures(
   db: ReplayReader,
   where: Prisma.ImporterRecipeCaptureRunWhereUniqueInput,
   now: string,
-  novarockSource?: NovarockEvidenceSource,
 ): Promise<StoredRecipeReplayResult> {
   const readAt = new Date(captureTimestamp.parse(now));
   const { id } = where;
@@ -371,20 +347,8 @@ async function readRecipeCaptures(
   if (catalogueContext && catalogueContext.year !== replay.preview.editionYear) {
     return { status: "invalid" };
   }
-  const editionProof =
-    novarockSource &&
-    catalogueContext?.version === 4 &&
-    usesNovarockEditionReader(validateRecipePair(run.draft.binding, run.draft.recipe).recipe)
-      ? proveNovarockCollectedEdition(novarockSource, replay.preview, captures)
-      : null;
-  const novarockTicketEvidence = novarockSource &&
-    editionProof && {
-      editionProof,
-      observation: observeNovarockCollectedStock(novarockSource, replay.preview, captures),
-    };
   return {
     ...replay,
-    ...(novarockTicketEvidence && { novarockTicketEvidence }),
     attempt: {
       ...run.pin,
       editionId,

@@ -4,14 +4,11 @@ import {
   FestivalStatus,
   LineupBilling,
   LineupEntryStatus,
-  TicketStatus,
   type Prisma,
 } from "@prisma/client";
 import { z } from "zod";
-import { sha256Text } from "./capture.ts";
 
 const MAX_LINEUP_ENTRIES = 2_048;
-const MAX_TICKET_PROVENANCE_ROWS = 2_048;
 const MAX_CONTEXT_BYTES = 256 * 1_024;
 
 const lineupEntry = z.strictObject({
@@ -46,19 +43,10 @@ const catalogueContextV3 = catalogueContextV2.extend({
   version: z.literal(3),
   organizerPublicationId: z.string().min(1).nullable(),
 });
-const catalogueContextV4 = catalogueContextV3.extend({
-  version: z.literal(4),
-  tickets: z.strictObject({
-    ticketStatus: z.enum(TicketStatus),
-    ticketsUrl: z.string().nullable(),
-    provenanceSha256: z.string().regex(/^[0-9a-f]{64}$/),
-  }),
-});
 const catalogueContext = z.discriminatedUnion("version", [
   catalogueContextV1,
   catalogueContextV2,
   catalogueContextV3,
-  catalogueContextV4,
 ]);
 
 export class RecipeCatalogueContextError extends Error {}
@@ -76,9 +64,8 @@ const date = (value: Date | null) => value?.toISOString().slice(0, 10) ?? null;
 
 /** Read the comparison baseline inside the original claim snapshot; never use it to authorize writes. */
 export async function readRecipeCatalogueContext(
-  tx: Pick<Prisma.TransactionClient, "festivalEdition" | "editionProvenance">,
+  tx: Pick<Prisma.TransactionClient, "festivalEdition">,
   editionId: string,
-  includeTickets = false,
 ) {
   const edition = await tx.festivalEdition.findUnique({
     where: { id: editionId, recordState: "CURRENT" },
@@ -90,8 +77,6 @@ export async function readRecipeCatalogueContext(
       endDate: true,
       status: true,
       completeness: true,
-      ticketStatus: true,
-      ticketsUrl: true,
       organizer: { select: { name: true, startDate: true, endDate: true, publicationId: true } },
       lineup: {
         take: MAX_LINEUP_ENTRIES + 1,
@@ -127,58 +112,25 @@ export async function readRecipeCatalogueContext(
     organizerPublicationId: organizer?.publicationId ?? null,
     lineup,
   };
-  const withTickets = includeTickets
-    ? {
-        ...context,
-        version: 4 as const,
-        tickets: {
-          ticketStatus: edition.ticketStatus,
-          ticketsUrl: edition.ticketsUrl,
-          provenanceSha256: await ticketProvenanceDigest(tx, editionId),
-        },
-      }
-    : context;
   if (
     lineup.length > MAX_LINEUP_ENTRIES ||
-    Buffer.byteLength(JSON.stringify(withTickets), "utf8") > MAX_CONTEXT_BYTES
+    Buffer.byteLength(JSON.stringify(context), "utf8") > MAX_CONTEXT_BYTES
   )
     throw new RecipeCatalogueContextError(
       "Recipe catalogue comparison context exceeds its size limit",
     );
-  const checked = (withTickets.version === 4 ? catalogueContextV4 : catalogueContextV3).safeParse(
-    withTickets,
-  );
+  const checked = catalogueContextV3.safeParse(context);
   if (!checked.success)
     throw new RecipeCatalogueContextError("Invalid recipe catalogue comparison context");
   return checked.data;
 }
 
-async function ticketProvenanceDigest(
-  tx: Pick<Prisma.TransactionClient, "editionProvenance">,
-  editionId: string,
-) {
-  const rows = await tx.editionProvenance.findMany({
-    where: { editionId, field: { in: ["ticketStatus", "ticketsUrl"] } },
-    orderBy: { id: "asc" },
-    select: { id: true, field: true, url: true, checkedAt: true, note: true },
-    take: MAX_TICKET_PROVENANCE_ROWS + 1,
-  });
-  const serialized = JSON.stringify(rows);
-  if (
-    rows.length > MAX_TICKET_PROVENANCE_ROWS ||
-    Buffer.byteLength(serialized, "utf8") > MAX_CONTEXT_BYTES
-  )
-    throw new RecipeCatalogueContextError("Ticket provenance exceeds its comparison limits");
-  return sha256Text(serialized);
-}
-
 /** Historical version-2 pins remain reviewable, but lack the provenance fence for application. */
 export function catalogueContextMatches(
   current: Awaited<ReturnType<typeof readRecipeCatalogueContext>>,
-  baseline: Extract<RecipeCatalogueContext, { version: 2 | 3 | 4 }>,
+  baseline: Extract<RecipeCatalogueContext, { version: 2 | 3 }>,
 ) {
-  if (baseline.version !== 2) return isDeepStrictEqual(current, baseline);
-  if (current.version !== 3) return false;
+  if (baseline.version === 3) return isDeepStrictEqual(current, baseline);
   const { organizerPublicationId: _publication, ...previousShape } = current;
   return isDeepStrictEqual({ ...previousShape, version: 2 }, baseline);
 }

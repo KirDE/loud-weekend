@@ -1,9 +1,9 @@
-import { resolveMigrationLineupLabels } from "../lib/ingestion/recipe-migration-parity.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   replaySingleDocumentMigrationCase,
   reportSingleDocumentMigrationCase,
+  resolveMigrationLineupLabels,
 } from "../lib/ingestion/recipe-migration-case.ts";
 
 import { buildSingleDocumentMigrationLedger } from "../lib/ingestion/recipe-migration-ledger.ts";

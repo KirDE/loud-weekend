@@ -1,7 +1,4 @@
 import { load } from "cheerio";
-import { readNovarockDocumentEdition } from "../adapters/novarock-recipe-evidence.ts";
-import { hiddenHtmlEvidence, normalizeRecipeText } from "./html-evidence.ts";
-export { normalizeRecipeText } from "./html-evidence.ts";
 import { captureInput, sha256Text } from "./capture.ts";
 import type { Capture } from "./capture.ts";
 import { MAX_FIELD_VALUES, validateRecipePair } from "./schema.ts";
@@ -21,16 +18,10 @@ type SectionProof = {
   fieldSelector: string;
   observedYear: number;
 };
-type EditionReader = RecipeStep["edition"];
-type Reader = NonNullable<RecipeStep["fields"]["lineup"]>;
+type Reader = RecipeStep["edition"];
 type HtmlReader = Extract<Reader, { kind: "html" }>;
 type EditionProof = { observedYear: number } & (
-  | {
-      scope: "document";
-      editionReader: EditionReader;
-      valueReader: Reader;
-      editionLocation?: string;
-    }
+  | { scope: "document"; editionReader: Reader; valueReader: Reader }
   | {
       scope: "htmlSection";
       sectionSelector: string;
@@ -47,7 +38,7 @@ type Observation<T> = {
 
 type FormatFailure = { format: Capture["format"]; evidence: Evidence };
 type EditionLocator =
-  | { scope: "document"; reader: EditionReader }
+  | { scope: "document"; reader: Reader }
   | { scope: "htmlSection"; sectionSelector: string; reader: HtmlReader };
 type EditionFailure = {
   locator: EditionLocator;
@@ -168,6 +159,14 @@ function readPath(root: unknown, path: (string | number)[]): unknown {
   return root;
 }
 
+const hidden = (attrs: Record<string, string>) =>
+  Object.hasOwn(attrs, "hidden") ||
+  Object.hasOwn(attrs, "inert") ||
+  attrs["aria-hidden"]?.trim().toLowerCase() === "true" ||
+  /(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:[;\s!]|$))/i.test(
+    attrs.style ?? "",
+  );
+
 function verifyAssetPins(
   html: ReturnType<typeof load>,
   origin: string,
@@ -191,7 +190,7 @@ function verifyAssetPins(
       caption !== pin.caption ||
       !element.is("a") ||
       image.length !== 1 ||
-      hiddenHtmlEvidence(image.attr() ?? {}) ||
+      hidden(image.attr() ?? {}) ||
       !matchesPath(element.attr("href"), pin.hrefPath) ||
       !matchesPath(image.attr("src"), pin.imagePath)
     ) {
@@ -221,11 +220,11 @@ function readValues(doc: Document, reader: Reader, section?: string): unknown[] 
       const element = html(node);
       if (reader.attribute || reader.yearAffixes) {
         if (
-          hiddenHtmlEvidence(element.attr() ?? {}) ||
+          hidden(element.attr() ?? {}) ||
           element
             .parents()
             .toArray()
-            .some((parent) => hiddenHtmlEvidence(parent.attribs))
+            .some((parent) => hidden(parent.attribs))
         ) {
           throw new EvidenceError("Hidden field evidence");
         }
@@ -241,6 +240,10 @@ function readValues(doc: Document, reader: Reader, section?: string): unknown[] 
   }
   const value = readPath(root, reader.path);
   return Array.isArray(value) ? value : [value];
+}
+
+export function normalizeRecipeText(value: string) {
+  return value.normalize("NFC").replace(/\s+/gu, " ").trim();
 }
 
 function textValues(doc: Document, reader: Reader, limit: number, section?: string): string[] {
@@ -300,32 +303,16 @@ function verifyEdition(
   evidence: Evidence,
   expectedYear: number,
   locator: EditionLocator,
-): { year: number; location?: string } {
+): number {
   const context = { locator, evidence, expectedYear };
-  if (step.edition.kind === "novarock-edition-v1") {
-    const proof = readNovarockDocumentEdition(expectedYear, doc.capture);
-    if (!proof)
-      throw new EditionEvidenceError("Invalid edition evidence", { ...context, kind: "unproven" });
-    return { year: proof.year, location: proof.location };
-  }
-  const affixes = step.edition.kind === "html" ? step.edition.yearAffixes : undefined;
   let marker: string;
   try {
-    const values = textValues(
-      doc,
-      step.edition,
-      affixes?.selectUniqueMatch ? MAX_FIELD_VALUES : 1,
-      step.section,
-    );
-    const matches = affixes?.selectUniqueMatch
-      ? values.filter((value) => value.startsWith(affixes.before) && value.endsWith(affixes.after))
-      : values;
-    if (matches.length !== 1) throw new EvidenceError("Missing or ambiguous edition heading");
-    [marker] = matches;
+    [marker] = textValues(doc, step.edition, 1, step.section);
   } catch (error) {
     if (!(error instanceof EvidenceError)) throw error;
     throw new EditionEvidenceError(error.message, { ...context, kind: "unproven" });
   }
+  const affixes = step.edition.kind === "html" ? step.edition.yearAffixes : undefined;
   const year = affixes
     ? marker.startsWith(affixes.before) && marker.endsWith(affixes.after)
       ? marker.slice(affixes.before.length, marker.length - affixes.after.length)
@@ -342,7 +329,7 @@ function verifyEdition(
       observedYear,
     });
   }
-  return { year: observedYear };
+  return observedYear;
 }
 
 function collectStep(
@@ -372,13 +359,7 @@ function collectStep(
     step.section && step.edition.kind === "html"
       ? { scope: "htmlSection", sectionSelector: step.section, reader: step.edition }
       : { scope: "document", reader: step.edition };
-  const { year: observedYear, location: editionLocation } = verifyEdition(
-    step,
-    doc,
-    evidence,
-    expectedYear,
-    locator,
-  );
+  const observedYear = verifyEdition(step, doc, evidence, expectedYear, locator);
   function observe<T>(value: T, reader: Reader): Observation<T> {
     if (!step.section || step.edition.kind !== "html" || reader.kind !== "html") {
       return {
@@ -389,7 +370,6 @@ function collectStep(
           observedYear,
           editionReader: step.edition,
           valueReader: reader,
-          ...(editionLocation && { editionLocation }),
         },
       };
     }

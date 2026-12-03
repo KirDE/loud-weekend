@@ -10,7 +10,7 @@ import { RECIPE_DIAGNOSTICS_ENGINE } from "./sealed-replay.ts";
 
 type ReplayPreview = ReturnType<typeof diagnoseRecipeReplay>;
 type Proof = NonNullable<ReplayPreview["observations"]["organizerName"]>;
-type Reader = Exclude<Proof["editionProof"]["editionReader"], { kind: "novarock-edition-v1" }>;
+type Reader = Proof["editionProof"]["editionReader"];
 
 function location(reader: Reader, registeredField: string, matchIndex?: number) {
   const part =
@@ -29,17 +29,11 @@ function observationEvidence(
   field: "lineup" | "organizerName",
   matchIndex?: number,
 ): RecipeObservation["evidence"] {
-  const editionReader = editionProof.editionReader;
-  const fixedLocation =
-    editionProof.scope === "document" ? editionProof.editionLocation : undefined;
   return {
     stepId: evidence.stepId,
     section: editionProof.scope === "document" ? "document" : editionProof.sectionSelector,
     valueLocation: location(editionProof.valueReader, `fields.${field}`, matchIndex),
-    editionLocation:
-      editionReader.kind === "novarock-edition-v1"
-        ? `${editionReader.kind}:${fixedLocation ?? "edition"}`
-        : location(editionReader, "edition"),
+    editionLocation: location(editionProof.editionReader, "edition"),
     observedYears: [editionProof.observedYear],
   };
 }

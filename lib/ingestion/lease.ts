@@ -5,7 +5,6 @@ import {
   readRecipeCatalogueContext,
   RecipeCatalogueContextError,
 } from "./recipes/catalogue-context.ts";
-import { usesNovarockEditionReader, type ImporterRecipe } from "./recipes/schema.ts";
 import { RecipeNotApplicableError } from "./recipes/drafts.ts";
 
 type SourceScope = { editionId: string; sourceId: string };
@@ -107,13 +106,8 @@ async function recordRecipeAttempt(
   lease: LeaseIdentity,
   pin: RecipeAttemptPin,
   editionId: string,
-  recipe: ImporterRecipe,
 ) {
-  const catalogueContext = await readRecipeCatalogueContext(
-    tx,
-    editionId,
-    usesNovarockEditionReader(recipe),
-  );
+  const catalogueContext = await readRecipeCatalogueContext(tx, editionId);
   await tx.recipeAttemptPin.create({
     data: {
       id: pin.attemptId,
@@ -142,7 +136,7 @@ export async function claimRecipeSourceLease(
     const [lease] = await claimSources(tx, options, pin);
     if (!lease) return null;
     const { id, updatedAt } = lease;
-    return recordRecipeAttempt(tx, { id, updatedAt, owner }, pin, editionId, selection.recipe);
+    return recordRecipeAttempt(tx, { id, updatedAt, owner }, pin, editionId);
   });
 }
 
@@ -175,7 +169,7 @@ export async function claimNextDueSource(
           generation: selection.generation,
           attemptId: randomUUID(),
         };
-        return await recordRecipeAttempt(tx, lease, pin, editionId, selection.recipe);
+        return await recordRecipeAttempt(tx, lease, pin, editionId);
       } catch (error) {
         const reason =
           error instanceof RecipeNotApplicableError

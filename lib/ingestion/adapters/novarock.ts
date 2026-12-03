@@ -1,7 +1,6 @@
 import type { FestivalSource } from "../types.ts";
 
 const url = "https://www.novarock.at/lineup/";
-export { url as novarockLineupUrl };
 const canonical = "https://www.novarock.at/event/nova-rock-2027-pannonia-fields-2027-06-09/";
 const days = ["2027-06-09", "2027-06-10", "2027-06-11", "2027-06-12"];
 const decode = (value: string) =>
@@ -289,23 +288,6 @@ function novarockCards(html: string, source: FestivalSource) {
       `${firstEvidence}`,
     warning: "Agent review required before lineup-triggered provider activity",
   };
-}
-
-/** The scheduled legacy fetch always acquires both documents for this route. */
-export function usesNovarockDocuments(source: {
-  festivalSlug: string;
-  strategies: readonly string[];
-  url: string;
-  fetchUrl?: string | null;
-  followLinkPattern?: string | null;
-}) {
-  return (
-    source.festivalSlug === "nova-rock" &&
-    source.strategies.includes("official_markup") &&
-    source.url === url &&
-    !source.fetchUrl &&
-    !source.followLinkPattern
-  );
 }
 
 export const novarockTicketsUrl = "https://www.novarock.at/tickets/";
