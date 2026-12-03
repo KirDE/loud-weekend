@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { Prisma } from "@prisma/client";
 import { isPrismaSerializationConflict } from "../lib/prisma-errors.ts";
 import {
@@ -3893,9 +3893,13 @@ for (const name of ["required", "optional", "previously-staged"] as const) {
   });
 }
 
-test("exact completed v4 candidate plans without writes and approves status atomically", async (t) => {
-  const { edition, origin, source, scope, makeBinding, makeRecipe } =
-    await createFixture("completed-ticket-plan");
+async function seedCompletedTicketCandidate(
+  t: TestContext,
+  initialStatus: "UNKNOWN" | "AVAILABLE",
+) {
+  const { edition, origin, source, scope, makeBinding, makeRecipe } = await createFixture(
+    `completed-ticket-plan-${initialStatus.toLowerCase()}`,
+  );
   const sourceWhere = { id: source.id };
   t.after(() => db.festivalSource.update({ where: sourceWhere, data: { enabled: false } }));
 
@@ -3957,6 +3961,10 @@ test("exact completed v4 candidate plans without writes and approves status atom
         data: { sourceId, revision, editionId: edition.id, binding, recipe },
       });
       await tx.importerRecipeActivation.create({ data: { sourceId, revision, generation } });
+      await tx.festivalEdition.update({
+        where: { id: edition.id },
+        data: { ticketStatus: initialStatus, ticketsUrl: origin + "/ticket-information" },
+      });
       await tx.recipeAttemptPin.create({
         data: {
           id: pinId,
@@ -4065,6 +4073,12 @@ test("exact completed v4 candidate plans without writes and approves status atom
         ),
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
+  return { edition, origin, source, scope, route, observed, manifest, seeded, snapshot, plan };
+}
+
+test("exact completed v4 candidate plans without writes and approves status atomically", async (t) => {
+  const { edition, origin, source, scope, route, observed, manifest, seeded, snapshot, plan } =
+    await seedCompletedTicketCandidate(t, "UNKNOWN");
   const before = await snapshot();
   const result = await plan();
   assert(result.status === "planned");
@@ -4115,7 +4129,7 @@ test("exact completed v4 candidate plans without writes and approves status atom
   const [updated, provenance, candidate, publications, audits, events, outbox, refresh] =
     postApproval;
   assert.equal(updated.ticketStatus, "AVAILABLE");
-  assert.equal(updated.ticketsUrl, edition.ticketsUrl);
+  assert.equal(updated.ticketsUrl, before[0].ticketsUrl);
   assert.equal(updated.sourceUpdatedAt.toISOString(), observed.toISOString());
   assert.equal(provenance.length, 1);
   assert.equal(provenance[0].field, "ticketStatus");
@@ -4142,6 +4156,44 @@ test("exact completed v4 candidate plans without writes and approves status atom
     reason: "decisionConflict",
   });
   assert.deepEqual(await snapshot(), postApproval);
+});
+
+test("concurrent unchanged ticket approvals record one receipt and no catalogue effects", async (t) => {
+  const { scope, seeded, snapshot, plan } = await seedCompletedTicketCandidate(t, "AVAILABLE");
+  const baseline = await snapshot();
+  const proposed = await plan();
+  assert(proposed.status === "planned");
+  assert.equal(proposed.changed, false);
+  assert.equal(proposed.before, "AVAILABLE");
+  assert.equal(proposed.after, "AVAILABLE");
+  const approve = () => approveRecipeTicketStatus(db, scope.actorId, proposed.intent);
+
+  const attempts = await Promise.allSettled([approve(), approve()]);
+  const replay = await approve();
+  assert(replay.status === "approved");
+  assert.equal(replay.publicationId, null);
+  assert(attempts.some((result) => result.status === "fulfilled"));
+  for (const result of attempts) {
+    if (result.status === "fulfilled") assert.deepEqual(result.value, replay);
+    else assert.equal(isPrismaSerializationConflict(result.reason), true, String(result.reason));
+  }
+
+  const receipts = await db.adminAuditEntry.findMany({
+    where: { action: recipeTicketApprovalAction, target: seeded.candidate.id },
+  });
+  assert.equal(receipts.length, 1);
+  assert.equal(receipts[0].id, replay.auditId);
+  assert.deepEqual(receipts[0].metadata, {
+    version: 1,
+    intent: proposed.intent,
+    changed: false,
+    publicationId: null,
+  });
+  const after = await snapshot();
+  assert.deepEqual(
+    after,
+    baseline.map((value, index) => (index === 4 ? baseline[4] + 1 : value)),
+  );
 });
 
 test("ticket baselines compare exact claim-time values and bounded field provenance", async () => {
