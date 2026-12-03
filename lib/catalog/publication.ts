@@ -1442,6 +1442,100 @@ export async function publishReviewedLineupAdditions(
   });
 }
 
+/**
+ * Write already reviewed ordinary-admission facts. The caller must validate sealed stock proof
+ * and own the serializable candidate decision and its replay receipt.
+ */
+export async function publishReviewedEditionTickets(
+  db: Prisma.TransactionClient,
+  input: {
+    sourceId: string;
+    editionId: string;
+    festivalSlug: string;
+    editionYear: number;
+    before: { ticketStatus: TicketStatus; ticketsUrl: string | null };
+    ticketStatus: "available" | "sold_out";
+    officialPage: { url: string; observedAt: string; excerpt: string };
+    reviewedAt: Date;
+    evidence: unknown;
+  },
+) {
+  const { url, observedAt: timestamp, excerpt } = input.officialPage;
+  const observedAt = new Date(timestamp);
+  const target = new URL(url);
+  if (
+    target.protocol !== "https:" ||
+    target.username ||
+    target.password ||
+    target.port ||
+    target.search ||
+    target.hash ||
+    !excerpt.trim() ||
+    !Number.isFinite(observedAt.getTime()) ||
+    !Number.isFinite(input.reviewedAt.getTime()) ||
+    observedAt > input.reviewedAt ||
+    (input.ticketStatus !== "available" && input.ticketStatus !== "sold_out")
+  ) {
+    throw new Error("Invalid reviewed ticket evidence");
+  }
+  const editions = await db.$queryRaw<{ ticketStatus: TicketStatus; ticketsUrl: string | null }[]>`
+    SELECT e."ticketStatus"::text, e."ticketsUrl" FROM "FestivalEdition" e
+    JOIN "Festival" f ON f.id = e."festivalId"
+    WHERE e.id = ${input.editionId} AND f.slug = ${input.festivalSlug}
+      AND e.year = ${input.editionYear} AND e."recordState" = 'CURRENT'
+    FOR UPDATE OF e
+  `;
+  if (editions.length !== 1) throw new Error("Reviewed ticket edition changed");
+  const [edition] = editions;
+  if (
+    edition.ticketStatus !== input.before.ticketStatus ||
+    edition.ticketsUrl !== input.before.ticketsUrl
+  )
+    throw new Error("Reviewed ticket baseline changed");
+
+  const refuseArtist = () => {
+    throw new Error("Ticket publication cannot resolve artists");
+  };
+  const { changedFields } = await applyFestivalChanges(
+    db,
+    {
+      festivalSlug: input.festivalSlug,
+      expectedEditionId: input.editionId,
+      expectedYear: input.editionYear,
+      strictBefore: true,
+      changes: [
+        {
+          field: "ticketStatus",
+          before: edition.ticketStatus.toLowerCase(),
+          after: input.ticketStatus,
+        },
+        { field: "ticketsUrl", before: edition.ticketsUrl, after: url },
+      ],
+    },
+    Object.assign(refuseArtist, { observedIn: refuseArtist }),
+  );
+  if (!changedFields.length) return null;
+  await db.editionProvenance.createMany({
+    data: changedFields.map((field) => ({
+      editionId: input.editionId,
+      field,
+      url,
+      checkedAt: observedAt,
+      note: excerpt,
+    })),
+  });
+  await advanceEditionSourceClock(db, input.editionId, observedAt);
+  return createPublication(db, {
+    source: CatalogPublicationSource.INGESTION,
+    sourceId: input.sourceId,
+    festivalSlug: input.festivalSlug,
+    editionYear: input.editionYear,
+    actorLabel: "administrator",
+    fields: changedFields,
+    evidence: input.evidence,
+  });
+}
+
 export async function publishReviewedEditionOrganizer(
   db: Prisma.TransactionClient,
   input: {

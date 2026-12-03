@@ -4,6 +4,7 @@ import {
   publishAgentFestivalResolution,
   publishIngestionResult,
   publishReviewedLineupAdditions,
+  publishReviewedEditionTickets,
 } from "../lib/catalog/publication.ts";
 import { buildNovarockDiagnosticLedger } from "../lib/ingestion/recipe-migration-ledger.ts";
 import { reportNovarockMigrationCase } from "../lib/ingestion/recipe-migration-novarock-report.ts";
@@ -285,7 +286,7 @@ test("Nova Rock writers preserve lineup provenance and events but differ on tick
   assert.deepEqual(keys, ["roster", "tickets", "provenance", "publications"]);
 });
 
-test("exact Nova Rock ticket fixture rehearses ticket-only effects, rollback and replay", async () => {
+test("exact Nova Rock ticket fixture fences ticket-only effects, rollback and no-op", async () => {
   const fixture = decisionFixture();
   const preview = await replayNovarockMigrationCase(fixture);
   const target = preview.recipe.ticketReviewTarget;
@@ -296,8 +297,7 @@ test("exact Nova Rock ticket fixture rehearses ticket-only effects, rollback and
   const changes = checked.ticketComparison.recipeChanges;
   assert.deepEqual(changes.map(({ field }) => field).sort(), ["ticketStatus", "ticketsUrl"]);
 
-  // Only test code maps the checked fixture into the existing inner catalogue writer.
-  // This is not a recipe API, candidate approval, or an audit receipt.
+  // The fixture serves as the reviewed caller. There is no live approval or audit here.
   await isolatedPublication(async (tx) => {
     const { edition, snapshot } = await setup(tx, fixture);
     assert.equal(edition.id, target.editionId);
@@ -307,19 +307,29 @@ test("exact Nova Rock ticket fixture rehearses ticket-only effects, rollback and
     assert.equal(before.catalogue.ticketsUrl, null);
     const request = {
       editionId: edition.id,
+      editionYear: edition.year,
       festivalSlug: fixture.baseline.slug,
       sourceId: `fixture-nova-ticket:${target.candidateSha256}`,
-      reason: "Exact ticket-only fixture intent",
-      facts: Object.fromEntries(changes.map(({ field, after }) => [field, after])),
-      evidence: changes.map(({ field }) => ({
-        field,
+      before: { ticketStatus: "UNKNOWN", ticketsUrl: null },
+      ticketStatus: changes.find(({ field }) => field === "ticketStatus").after,
+      officialPage: {
         url: stock.evidence.url,
-        checkedAt: stock.evidence.observedAt,
+        observedAt: stock.evidence.observedAt,
         excerpt: `${stock.product}; ${stock.offer}; ${stock.status}`,
-      })),
+      },
       reviewedAt: new Date(fixture.replayAt),
+      evidence: { intent: target, document: stock.evidence },
     };
-    const publish = () => publishAgentFestivalResolution(tx, request);
+    const publish = (overrides = {}) =>
+      publishReviewedEditionTickets(tx, { ...request, ...overrides });
+    await assert.rejects(publish({ editionYear: edition.year - 1 }), /edition changed/);
+    await assert.rejects(publish({ editionId: "other-fixture" }), /edition changed/);
+    await assert.rejects(
+      publish({ before: { ticketStatus: "SOLD_OUT", ticketsUrl: null } }),
+      /baseline changed/,
+    );
+    await assert.rejects(publish({ reviewedAt: new Date(0) }), /Invalid reviewed ticket evidence/);
+    assert.deepEqual(await snapshot(), before);
 
     await tx.$executeRaw`SAVEPOINT fixture_ticket_effects`;
     assert(await publish());
@@ -346,10 +356,17 @@ test("exact Nova Rock ticket fixture rehearses ticket-only effects, rollback and
         url: tickets,
         checkedAt: new Date(stock.evidence.observedAt),
       })),
-      publications: [{ fields: publication.fields, source: "ADMIN", affectedArtistIds: [] }],
+      publications: [{ fields: publication.fields, source: "INGESTION", affectedArtistIds: [] }],
     });
     assert.deepEqual([...publication.fields].sort(), ["ticketStatus", "ticketsUrl"]);
-    assert.equal((await publish()).id, publication.id);
+    await assert.rejects(publish(), /baseline changed/);
+    assert.equal(
+      await publish({
+        before: { ticketStatus: "AVAILABLE", ticketsUrl: tickets },
+        sourceId: "fixture-nova-ticket-no-op",
+      }),
+      null,
+    );
     assert.deepEqual(await snapshot(), after);
 
     // The old action cannot be treated as an approval of the newly observed no-op.
