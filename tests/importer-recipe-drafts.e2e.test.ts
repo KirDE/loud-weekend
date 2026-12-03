@@ -61,6 +61,7 @@ import { rejectRecipeReview } from "../lib/ingestion/recipes/review-rejection.ts
 import { readReviewQueue } from "../lib/ingestion/review-queue.mjs";
 import { ingestionQueries } from "../lib/ingestion/repository.ts";
 import { claimAgentIssue, inspectSource, listAgentIssues } from "../lib/ingestion/agent-issues.ts";
+import { observeNovarockCollectedStock } from "../lib/ingestion/adapters/novarock-recipe-evidence.ts";
 import { publishIngestionResult } from "../lib/catalog/publication.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import {
@@ -3979,4 +3980,165 @@ test("revision rollback preserves a committed notification and its original retr
     await db.catalogPlaylistRefresh.count({ where: { festivalSlug: festival.slug } }),
     0,
   );
+});
+
+test("completed Nova Rock fixture pins the required ticket document without exposing its body", async (t) => {
+  const { festival, edition, source, scope, makeBinding, makeRecipe } =
+    await createFixture("nova-ticket-companion");
+  const origin = "https://www.novarock.at";
+  const entryUrl = origin + "/lineup/";
+  const ticketUrl = origin + "/tickets/";
+  const where = { id: source.id };
+  await db.festival.update({
+    where: { id: festival.id },
+    data: { slug: "nova-rock", officialUrl: origin },
+  });
+  await db.festivalSource.update({
+    where,
+    data: { festivalSlug: "nova-rock", url: entryUrl, strategies: ["official_markup"] },
+  });
+  t.after(() => db.festivalSource.update({ where, data: { enabled: false } }));
+
+  const before = await db.festivalEdition.findUniqueOrThrow({ where: { id: edition.id } });
+  const base = makeRecipe(1, ".artist", "/tickets/");
+  const recipe = {
+    ...base,
+    steps: [
+      { ...base.steps[0], fields: { lineup: base.steps[1].fields.lineup } },
+      { ...base.steps[1], id: "tickets", fields: {} },
+    ],
+  };
+  const binding = {
+    ...makeBinding(1, "/tickets/"),
+    origin,
+    entryPath: "/lineup/",
+    documentPaths: ["/lineup/", "/tickets/"],
+  };
+  const pages = new Map([
+    [
+      entryUrl,
+      '<h1 id="year">2027</h1><a id="lineup-link" href="/tickets/">Tickets</a>' +
+        '<p class="artist">Fixture Artist</p>',
+    ],
+    [
+      ticketUrl,
+      '<link rel="canonical" href="' +
+        ticketUrl +
+        '">' +
+        '<main><h1 id="year">2027</h1><ul><li class="ticketCard"><div class="ticketCard__content">' +
+        '<h3 class="ticketCard__title">Festivalpass 2027</h3><ul class="ticketCard__offers">' +
+        '<li class="ticketCard__offer is:sold_out"><h4 class="ticketCard__offerTitle">Festivalpass</h4>' +
+        '<p class="ticketCard__offerInfoNotice">Sold Out!</p></li></ul></div></li></ul></main>' +
+        "<!-- fixture-body-not-for-preview -->",
+    ],
+  ]);
+  const captures = [...pages].map(([url, body]) => ({
+    url,
+    body,
+    format: "html" as const,
+    observedAt: "2026-12-01T10:00:00.000Z",
+  }));
+  await registerRecipeDraft(db, scope, binding, recipe);
+  await changeRecipeActivation(db, {
+    ...scope,
+    expectedGeneration: 0,
+    reason: "Synthetic Nova Rock ticket companion",
+    target: { revision: 1, captures },
+  });
+  await db.festivalSource.update({
+    where,
+    data: {
+      enabled: true,
+      parserKey: "official_markup",
+      cadenceSeconds: 86400,
+      configurationBackfilledAt: new Date(),
+      nextRunAt: new Date(Date.now() - 10_000),
+    },
+  });
+  const claim = await claimRecipeSourceLease(db, { ...scope, owner: randomUUID(), ttlMs: 120_000 });
+  assert(claim);
+  const options = { trigger: "MANUAL" as const, sourceCommit: "a".repeat(40) };
+  const requests: string[] = [];
+  const staged = await runClaimedRecipe(db, claim, options, () => async (url) => {
+    requests.push(String(url));
+    const body = pages.get(String(url));
+    assert(body, "No fixture network fallback");
+    return new Response(body, { headers: { "content-type": "text/html" } });
+  });
+  assert(staged.status === "staged");
+  assert.deepEqual(requests, [entryUrl, ticketUrl]);
+  await executeDueRecipe(db, claim, options, () =>
+    assert.fail("Completed capture must not refetch"),
+  );
+  const { candidateId, captureId } = staged;
+  const publicPreview = await inspectStagedRecipeReview(db, {
+    candidateId,
+    actorId: scope.actorId,
+  });
+  assert(publicPreview.status === "pendingMatch");
+  assert.equal(JSON.stringify(publicPreview).includes("fixture-body-not-for-preview"), false);
+  assert.deepEqual(
+    publicPreview.observationPreview.batch.observations.map(({ kind }) => kind),
+    ["artist"],
+  );
+  const input = {
+    candidateId,
+    captureId,
+    actorId: scope.actorId,
+    manifestSha256: publicPreview.manifestSha256,
+  };
+  const check = () =>
+    db.$transaction(
+      async (tx) => {
+        const preflight = await lockCompletedRecipeCandidate(tx, input);
+        if (preflight.status !== "applicationMatch") return preflight;
+        const run = await tx.importerRecipeCaptureRun.findUniqueOrThrow({
+          where: { id: captureId },
+        });
+        const manifest = readSealedRecipeManifest(run.manifest, input.manifestSha256);
+        assert(manifest);
+        const position = manifest.documents.findIndex(({ url }) => url === ticketUrl);
+        const document = manifest.documents[position];
+        assert(document);
+        const body = await tx.importerRecipeCaptureBody.findUniqueOrThrow({
+          where: { runId_position: { runId: captureId, position } },
+        });
+        const result = observeNovarockCollectedStock(
+          {
+            festivalSlug: "nova-rock",
+            editionYear: edition.year,
+            url: entryUrl,
+            enabled: true,
+            strategies: ["official_markup"],
+            refreshPolicy: "weekly",
+          },
+          preflight.preview,
+          [{ ...document, body: Buffer.from(body.body).toString("utf8") }],
+        );
+        return {
+          status: preflight.status,
+          claim: result?.claim,
+          digest: result?.stock.evidence.documentSha256,
+        };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  const matched = await check();
+  assert(matched.status === "applicationMatch");
+  assert.equal(matched.claim?.value.stock, "soldOut");
+  assert.equal(matched.digest, createHash("sha256").update(pages.get(ticketUrl)!).digest("hex"));
+  const { expiresAt } = await db.importerRecipeCaptureRun.findUniqueOrThrow({
+    where: { id: captureId },
+  });
+  await purgeExpiredRecipeCaptureBodies(
+    db,
+    { id: captureId, actorId: scope.actorId },
+    expiresAt.toISOString(),
+  );
+  assert.deepEqual(await check(), { status: "blocked", reason: "replayUnavailable" });
+  assert.deepEqual(
+    await db.festivalEdition.findUniqueOrThrow({ where: { id: edition.id } }),
+    before,
+  );
+  assert.equal(await db.editionProvenance.count({ where: { editionId: edition.id } }), 0);
 });
