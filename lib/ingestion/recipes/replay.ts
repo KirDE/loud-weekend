@@ -80,7 +80,15 @@ type StepOutcome = StepContext &
 type LineupObservation = Observation<string[]> & {
   items: { value: string; matchIndex: number }[];
 };
-type Observations = { lineup?: LineupObservation; organizerName?: Observation<string> };
+type OrdinaryAdmissionObservation = Observation<"available" | "soldOut"> & {
+  product: { selector: string; label: string };
+  excerpt: string;
+};
+type Observations = {
+  lineup?: LineupObservation;
+  organizerName?: Observation<string>;
+  ordinaryAdmission?: OrdinaryAdmissionObservation;
+};
 
 export class RecipeReplayError extends Error {}
 
@@ -201,7 +209,12 @@ function verifyAssetPins(
   if (seen.size !== pins.length) throw new EvidenceError("Missing lineup asset evidence");
 }
 
-function readValues(doc: Document, reader: Reader, section?: string): unknown[] {
+function readValues(
+  doc: Document,
+  reader: Reader,
+  section?: string,
+  strictText = false,
+): unknown[] {
   if (reader.kind === "html") {
     const html = doc.html;
     if (!html) throw new EvidenceError("Missing HTML");
@@ -218,7 +231,16 @@ function readValues(doc: Document, reader: Reader, section?: string): unknown[] 
       verifyAssetPins(html, new URL(doc.capture.url).origin, matches, reader.assetPins);
     return matches.toArray().map((node) => {
       const element = html(node);
-      if (reader.attribute || reader.yearAffixes) {
+      if (strictText) {
+        const nonText = "script, style, template, noscript";
+        if (
+          [...element.parents().toArray(), node, ...element.find("*").toArray()].some(
+            (part) => hidden(html(part).attr() ?? {}) || html(part).is(nonText),
+          )
+        ) {
+          throw new EvidenceError("Hidden or non-content ticket evidence");
+        }
+      } else if (reader.attribute || reader.yearAffixes) {
         if (
           hidden(element.attr() ?? {}) ||
           element
@@ -246,8 +268,14 @@ export function normalizeRecipeText(value: string) {
   return value.normalize("NFC").replace(/\s+/gu, " ").trim();
 }
 
-function textValues(doc: Document, reader: Reader, limit: number, section?: string): string[] {
-  const raw = readValues(doc, reader, section);
+function textValues(
+  doc: Document,
+  reader: Reader,
+  limit: number,
+  section?: string,
+  strictText = false,
+): string[] {
+  const raw = readValues(doc, reader, section, strictText);
   if (!raw.length || raw.length > limit)
     throw new EvidenceError("Missing or ambiguous field evidence");
   return raw.map((value) => {
@@ -307,7 +335,13 @@ function verifyEdition(
   const context = { locator, evidence, expectedYear };
   let marker: string;
   try {
-    [marker] = textValues(doc, step.edition, 1, step.section);
+    [marker] = textValues(
+      doc,
+      step.edition,
+      1,
+      step.section,
+      Boolean(step.fields.ordinaryAdmission),
+    );
   } catch (error) {
     if (!(error instanceof EvidenceError)) throw error;
     throw new EditionEvidenceError(error.message, { ...context, kind: "unproven" });
@@ -411,6 +445,37 @@ function collectStep(
   if (step.fields.organizerName) {
     const [value] = collectField("organizerName", step.fields.organizerName, 1);
     observations.organizerName = observe(value, step.fields.organizerName);
+  }
+  const admission = step.fields.ordinaryAdmission;
+  if (admission) {
+    const reader = { kind: "html", selector: admission.stockSelector } as const;
+    try {
+      const productReader = { kind: "html", selector: admission.productSelector } as const;
+      const [label] = textValues(doc, productReader, 1, step.section, true);
+      const [excerpt] = textValues(doc, reader, 1, step.section, true);
+      const available = normalizeRecipeText(admission.availableText);
+      const soldOut = normalizeRecipeText(admission.soldOutText);
+      if (
+        label !== normalizeRecipeText(admission.productLabel) ||
+        new Set([label, available, soldOut]).size !== 3 ||
+        (excerpt !== available && excerpt !== soldOut)
+      ) {
+        throw new EvidenceError("Unproven ordinary-admission stock");
+      }
+      observations.ordinaryAdmission = {
+        ...observe(excerpt === available ? "available" : "soldOut", reader),
+        product: { selector: admission.productSelector, label },
+        excerpt,
+      };
+    } catch (error) {
+      if (!(error instanceof EvidenceError)) throw error;
+      throw new FieldEvidenceError(error.message, {
+        field: "ordinaryAdmission",
+        reader,
+        evidence,
+        edition: { ...locator, observedYear },
+      });
+    }
   }
   return { doc, evidence, observations };
 }
@@ -529,6 +594,7 @@ export function diagnoseRecipeReplay(
   const requiredCollectionComplete = steps.every(
     ({ required, outcome }) => !required || outcome === "collected",
   );
+  if (!requiredCollectionComplete) delete preview.observations.ordinaryAdmission;
   return { ...preview, steps, requiredCollectionComplete };
 }
 

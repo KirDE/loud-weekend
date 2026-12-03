@@ -118,6 +118,120 @@ test("offline title replay requires every pinned caption to match both captured 
   assert.throws(() => run(body), /Asset pins require a scoped lineup title reader/);
 });
 
+test("sealed offline ordinary-admission proof binds edition, product, stock and discovery", () => {
+  const links = { ...binding, documentPaths: ["/edition", "/passes"] };
+  const draft = structuredClone(recipe);
+  const proof = {
+    productSelector: "h3",
+    productLabel: "Standard pass",
+    stockSelector: ".stock",
+    availableText: "On sale",
+    soldOutText: "Sold out",
+  };
+  draft.steps.push({
+    id: "passes",
+    access: { kind: "link", from: "home", selector: "#passes", targetPath: "/passes" },
+    format: "html",
+    section: "#standard",
+    edition: reader("h2"),
+    fields: { ordinaryAdmission: proof },
+  });
+  const first = html("/edition", '<h1 id="year">2027</h1><a id="passes" href="/passes">Passes</a>');
+  const card = (content) =>
+    '<section id="standard"><h2>2027</h2><h3>Standard pass</h3>' + content + "</section>";
+  const body = card('<p class="stock">On <b>sale</b></p><a href="/checkout">Buy</a>');
+  const pass = html("/passes", body);
+  const expiry = "2026-12-02T00:00:00.000Z";
+  const { manifest, sha256 } = sealRecipeCaptures(links, draft, [first, pass], expiry);
+  const restored = replaySealedRecipe(links, draft, sha256, manifest, [first, pass], observedAt);
+  assert.equal(restored.status, "replayed");
+  const { preview } = restored;
+  const stock = preview.observations.ordinaryAdmission;
+  assert.equal(stock.value, "available");
+  assert.deepEqual(stock.evidence, {
+    url: origin + "/passes",
+    observedAt,
+    stepId: "passes",
+    documentSha256: createHash("sha256").update(body).digest("hex"),
+  });
+  assert.equal(stock.excerpt, "On sale");
+  assert.deepEqual(stock.product, { selector: "h3", label: "Standard pass" });
+  assert.deepEqual(stock.sectionProof, {
+    sectionSelector: "#standard",
+    editionSelector: "h2",
+    fieldSelector: ".stock",
+    observedYear: 2027,
+  });
+  assert.equal(preview.steps[1].discovery.targetUrl, stock.evidence.url);
+  const { batch } = reconcileSealedRecipeReview({
+    captureId: sha256,
+    attempt: { sourceId: "example-source", editionId: "example-edition" },
+    preview,
+  });
+  assert.deepEqual(batch.observations, []);
+  assert.throws(() => validateRecipeDraft(links, draft), /offline parity only/);
+  const soldOut = html("/passes", card('<p class="stock">Sold out</p>'));
+  assert.equal(
+    diagnoseRecipeReplay(links, draft, [first, soldOut]).observations.ordinaryAdmission.value,
+    "soldOut",
+  );
+  assert.equal(
+    replaySealedRecipe(links, draft, sha256, manifest, [first, soldOut], observedAt).status,
+    "invalid",
+  );
+  const altered = structuredClone(draft);
+  altered.steps[1].fields.ordinaryAdmission.availableText = "Now on sale";
+  assert.equal(
+    replaySealedRecipe(links, altered, sha256, manifest, [first, pass], observedAt).status,
+    "invalid",
+  );
+  for (const bad of [
+    body.replace("2027", "2026"),
+    body.replace("<h2>", "<h2 hidden>"),
+    body.replace("Standard pass", "VIP pass"),
+    body.replace("<b>", "<b hidden>"),
+    body.replace('class="stock"', 'class="stock" hidden'),
+    body.replace("<b>sale</b>", "<script>sale</script>"),
+    card('<a href="/checkout">Buy</a>'),
+    card('<p class="stock">Not on sale yet</p>'),
+    card('<p class="stock">On sale</p><p class="stock">Sold out</p>'),
+    card("") + '<aside><p class="stock">On sale</p></aside>',
+    body + body,
+  ]) {
+    const failed = diagnoseRecipeReplay(links, draft, [first, html("/passes", bad)]);
+    assert.equal(failed.requiredCollectionComplete, false, bad);
+    assert.equal(failed.observations.ordinaryAdmission, undefined, bad);
+  }
+  const orphan = diagnoseRecipeReplay(links, draft, [
+    html("/edition", '<h1 id="year">2027</h1>'),
+    pass,
+  ]);
+  assert.equal(orphan.steps[1].reason, "linkEvidence");
+  assert.equal(orphan.observations.ordinaryAdmission, undefined);
+
+  const thirdStep = {
+    id: "other",
+    access: { kind: "link", from: "home", selector: "#other", targetPath: "/other" },
+    format: "html",
+    edition: reader("h1"),
+    fields: {},
+  };
+  const partial = diagnoseRecipeReplay(
+    { ...links, documentPaths: [...links.documentPaths, "/other"] },
+    { ...draft, steps: [...draft.steps, thirdStep] },
+    [first, pass],
+  );
+  assert.equal(partial.steps[1].outcome, "collected");
+  assert.equal(partial.requiredCollectionComplete, false);
+  assert.equal(partial.observations.ordinaryAdmission, undefined);
+
+  draft.steps[1].required = false;
+  assert.throws(
+    () => diagnoseRecipeReplay(links, draft, [first, pass]),
+    /requires a required HTML step/,
+  );
+});
+
 const linkedRecipe = structuredClone(recipe);
 linkedRecipe.steps.push({
   id: "about",

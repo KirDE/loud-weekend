@@ -97,6 +97,18 @@ const access = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("entry") }),
   z.strictObject({ kind: z.literal("link"), from: id, selector, targetPath: path }),
 ]);
+const proofText = z
+  .string()
+  .min(1)
+  .max(200)
+  .regex(/^[^\p{Cc}]+$/u);
+const ordinaryAdmission = z.strictObject({
+  productSelector: selector,
+  productLabel: proofText,
+  stockSelector: selector,
+  availableText: proofText,
+  soldOutText: proofText,
+});
 const step = z.strictObject({
   id,
   access,
@@ -104,7 +116,11 @@ const step = z.strictObject({
   required: z.boolean().optional(),
   section: selector.optional(),
   edition: valueReader,
-  fields: z.strictObject({ lineup: valueReader.optional(), organizerName: valueReader.optional() }),
+  fields: z.strictObject({
+    lineup: valueReader.optional(),
+    organizerName: valueReader.optional(),
+    ordinaryAdmission: ordinaryAdmission.optional(),
+  }),
 });
 
 export const importerRecipe = z
@@ -135,7 +151,21 @@ export const importerRecipe = z
         }
         fields.add(field);
       }
-      const readers = [item.edition, ...Object.values(item.fields)];
+      if (
+        item.fields.ordinaryAdmission &&
+        (item.format !== "html" ||
+          item.edition.kind !== "html" ||
+          !item.section ||
+          item.required === false)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["steps", index, "fields", "ordinaryAdmission"],
+          message:
+            "Ordinary-admission evidence requires a required HTML step with a unique section",
+        });
+      }
+      const readers = [item.edition, item.fields.lineup, item.fields.organizerName];
       const titleReader = (reader: z.infer<typeof valueReader> | undefined) =>
         reader?.kind === "html" && reader.attribute === "title";
       const headingReader = (reader: z.infer<typeof valueReader> | undefined) =>

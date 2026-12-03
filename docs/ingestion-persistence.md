@@ -230,6 +230,17 @@ HTML evidence, not proof of raw tag integrity, image content or alias
 approval. Stored operational drafts reject these extensions; existing
 recipes and retained manifests are unchanged.
 
+The offline-only `ordinaryAdmission` diagnostic matches an exact product
+label and one of two distinct explicit stock statements. Its bounded selectors
+and literals belong to the immutable recipe. A single section in one required
+HTML document must supply the edition, product label and stock text. Missing,
+ambiguous, hidden or unrecognized evidence produces no ticket observation.
+A link alone is not stock evidence. Sealed replay retains the source URL,
+capture time, document digest, and edition, product and stock locators.
+The URL identifies the evidence page, not a verified checkout destination.
+Operational drafts reject the reader and the existing lineup/organizer review
+does not consume its output; this diagnostic grants no publication authority.
+
 Offline diagnostics report a collected, failed or not-attempted outcome for
 each graph step. Linked steps are required unless the pinned recipe marks
 them optional; the entry step is always required. A failed step contributes
