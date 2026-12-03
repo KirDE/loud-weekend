@@ -63,6 +63,10 @@ import { readReviewQueue } from "../lib/ingestion/review-queue.mjs";
 import { ingestionQueries } from "../lib/ingestion/repository.ts";
 import { claimAgentIssue, inspectSource, listAgentIssues } from "../lib/ingestion/agent-issues.ts";
 import {
+  approveNovarockTickets,
+  novarockTicketApprovalAction,
+} from "../lib/ingestion/recipes/review-novarock-ticket-approval.ts";
+import {
   lockNovarockTicketPlan,
   planNovarockTicketDecision,
 } from "../lib/ingestion/recipes/review-novarock-tickets.ts";
@@ -3989,7 +3993,7 @@ test("revision rollback preserves a committed notification and its original retr
 });
 
 test("completed Nova Rock candidate pins both saved official documents without exposing their bodies", async (t) => {
-  const { festival, edition, source, scope, makeBinding } =
+  const { festival, edition, source, scope, makeBinding, user } =
     await createFixture("nova-ticket-companion");
   const origin = "https://www.novarock.at";
   const entryUrl = origin + "/lineup/";
@@ -4160,7 +4164,9 @@ test("completed Nova Rock candidate pins both saved official documents without e
     matched.editionProof.discovery.parentDocumentSha256,
     matched.editionProof.entry.documentSha256,
   );
-  assert.deepEqual(await check({}, JSON.parse(JSON.stringify(matched.intent))), matched);
+  const confirmed = await check({}, JSON.parse(JSON.stringify(matched.intent)));
+  assert(confirmed.status === "planned");
+  assert.deepEqual({ ...confirmed, checkedAt: matched.checkedAt }, matched);
   for (const field of [
     "candidateId",
     "captureId",
@@ -4221,6 +4227,99 @@ test("completed Nova Rock candidate pins both saved official documents without e
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
   );
+  const counts = async () => ({
+    publications: await db.catalogPublication.count(),
+    receipts: await db.adminAuditEntry.count({ where: { action: novarockTicketApprovalAction } }),
+    provenance: await db.editionProvenance.count({ where: { editionId: edition.id } }),
+    lineup: await db.lineupEntry.count({ where: { editionId: edition.id } }),
+    events: await db.notificationEvent.count(),
+    deliveries: await db.notificationDelivery.count(),
+    outbox: await db.ingestionNotificationOutbox.count(),
+    playlistRefresh: await db.catalogPlaylistRefresh.count(),
+  });
+  const initialEffects = await counts();
+  const candidateBefore = await db.ingestionCandidate.findUniqueOrThrow({
+    where: { id: candidateId },
+  });
+  await assert.rejects(approveNovarockTickets(db, user.id, matched.intent), /administrator/i);
+  assert.deepEqual(
+    await approveNovarockTickets(db, scope.actorId, {
+      ...matched.intent,
+      decisionSha256: "e".repeat(64),
+    }),
+    { status: "blocked", reason: "intentMismatch" },
+  );
+  await db.festivalEdition.update({ where: { id: edition.id }, data: { ticketsUrl: ticketUrl } });
+  assert.deepEqual(await approveNovarockTickets(db, scope.actorId, matched.intent), {
+    status: "blocked",
+    reason: "catalogueChanged",
+  });
+  await db.festivalEdition.update({
+    where: { id: edition.id },
+    data: {
+      ticketsUrl: before.ticketsUrl,
+      updatedAt: before.updatedAt,
+    },
+  });
+  // Fail the last write to prove the earlier publication and provenance are atomic with the receipt.
+  await db.$executeRaw`
+    ALTER TABLE "AdminAuditEntry" ADD CONSTRAINT fixture_novarock_approval
+    CHECK (action <> 'ingestion.recipe.approve-novarock-tickets')
+  `;
+  try {
+    await assert.rejects(
+      approveNovarockTickets(db, scope.actorId, matched.intent),
+      /fixture_novarock_approval/,
+    );
+  } finally {
+    await db.$executeRaw`ALTER TABLE "AdminAuditEntry" DROP CONSTRAINT fixture_novarock_approval`;
+  }
+  assert.deepEqual(await counts(), initialEffects);
+  assert.deepEqual(
+    await db.festivalEdition.findUniqueOrThrow({ where: { id: edition.id } }),
+    before,
+  );
+  const approved = await approveNovarockTickets(db, scope.actorId, matched.intent);
+  assert(approved.status === "approved" && approved.publicationId);
+  assert.deepEqual(await approveNovarockTickets(db, scope.actorId, matched.intent), approved);
+  assert.deepEqual(
+    await approveNovarockTickets(db, scope.actorId, {
+      ...matched.intent,
+      decisionSha256: "e".repeat(64),
+    }),
+    { status: "blocked", reason: "decisionConflict" },
+  );
+  assert.deepEqual(
+    await db.ingestionCandidate.findUniqueOrThrow({ where: { id: candidateId } }),
+    candidateBefore,
+  );
+  assert.deepEqual(await counts(), {
+    ...initialEffects,
+    publications: initialEffects.publications + 1,
+    receipts: initialEffects.receipts + 1,
+    provenance: initialEffects.provenance + 2,
+  });
+  const finalEdition = await db.festivalEdition.findUniqueOrThrow({ where: { id: edition.id } });
+  assert.deepEqual(finalEdition, {
+    ...before,
+    ...matched.after,
+    sourceUpdatedAt: new Date(
+      Math.max(before.sourceUpdatedAt.getTime(), Date.parse(matched.officialPage.observedAt)),
+    ),
+    updatedAt: finalEdition.updatedAt,
+  });
+  assert.deepEqual(
+    await db.editionProvenance.findMany({
+      where: { editionId: edition.id },
+      orderBy: { field: "asc" },
+      select: { field: true, url: true, checkedAt: true },
+    }),
+    ["ticketStatus", "ticketsUrl"].map((field) => ({
+      field,
+      url: ticketUrl,
+      checkedAt: new Date(matched.officialPage.observedAt),
+    })),
+  );
   const { expiresAt } = await db.importerRecipeCaptureRun.findUniqueOrThrow({
     where: { id: captureId },
   });
@@ -4230,9 +4329,5 @@ test("completed Nova Rock candidate pins both saved official documents without e
     expiresAt.toISOString(),
   );
   assert.deepEqual(await check(), { status: "blocked", reason: "replayUnavailable" });
-  assert.deepEqual(
-    await db.festivalEdition.findUniqueOrThrow({ where: { id: edition.id } }),
-    before,
-  );
-  assert.equal(await db.editionProvenance.count({ where: { editionId: edition.id } }), 0);
+  assert.deepEqual(await approveNovarockTickets(db, scope.actorId, matched.intent), approved);
 });

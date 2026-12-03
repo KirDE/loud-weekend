@@ -105,7 +105,7 @@ export async function lockNovarockTicketPlan(
     checkedAt,
     source,
   );
-  return planNovarockTicketDecision(
+  const plan = planNovarockTicketDecision(
     {
       candidateId: match.candidateId,
       captureId: match.captureId,
@@ -117,4 +117,7 @@ export async function lockNovarockTicketPlan(
     evidence,
     submittedIntent,
   );
+  return plan.status === "planned"
+    ? { ...plan, checkedAt, festivalSlug: source.festivalSlug }
+    : plan;
 }

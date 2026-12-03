@@ -367,7 +367,13 @@ notes in the retained baseline. The internal ticket decision plan then
 replays the exact completed candidate, checks both official edition proofs
 and the required ticket link, and binds the proposed changes to the pinned
 baseline and documents. It distinguishes an exact no-op from unproven stock.
-This plan does not approve the candidate or write ticket fields. Review
+The plan itself does not write. The internal administrator ticket approval
+revalidates it and atomically records either an unchanged decision or a
+publication with ticket provenance. An exact retry reads the original receipt;
+it does not replay the write. Ticket approval does not mark the lineup
+approved. If a ticket write changes the baseline, a fresh candidate is
+required for subsequent decisions. The ticket approval is not exposed
+as a route here. Review
 compares the same version; older pins
 are not upgraded with live ticket data. Ticket provenance is bounded to 2,048
 rows and 256 KiB of serialized input. The artist evidence is roster-scoped:
