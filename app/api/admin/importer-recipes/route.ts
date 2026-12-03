@@ -16,6 +16,7 @@ import {
   RecipeNotApplicableError,
   registerRecipeDraft,
   replayRecipeDraft,
+  validateRecipeDraft,
 } from "@/lib/ingestion/recipes/drafts";
 import { RecipeReplayError } from "@/lib/ingestion/recipes/replay";
 import {
@@ -31,11 +32,7 @@ import {
   recipeRejectionReason,
 } from "@/lib/ingestion/recipes/review-receipt";
 import { rejectRecipeReview } from "@/lib/ingestion/recipes/review-rejection";
-import {
-  MAX_DOCUMENTS,
-  RecipeTargetError,
-  validateRecipePair,
-} from "@/lib/ingestion/recipes/schema";
+import { MAX_DOCUMENTS, RecipeTargetError } from "@/lib/ingestion/recipes/schema";
 import { inspectRecipeShadow } from "@/lib/ingestion/recipes/shadow";
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
@@ -47,7 +44,7 @@ const selection = {
   reason: z.string().max(300),
   target: z.strictObject({ revision, captures }).nullable(),
 };
-const pair = { binding: z.unknown(), recipe: z.unknown() };
+const pair = { binding: z.unknown(), recipe: z.unknown(), draftRevision: revision.optional() };
 const input = z.discriminatedUnion("operation", [
   z.strictObject({ operation: z.literal("validate"), ...pair }),
   z.strictObject({ operation: z.literal("register"), sourceId: id, editionId: id, ...pair }),
@@ -126,10 +123,12 @@ async function parse(request: Request) {
 async function execute(command: z.infer<typeof input>, actorId: string): Promise<Response> {
   switch (command.operation) {
     case "validate": {
-      const { binding, recipe } = validateRecipePair(command.binding, command.recipe);
-      if (binding.revision !== recipe.revision)
-        throw new RecipeTargetError("Draft revisions must match");
-      return reply({ revision: recipe.revision });
+      const { revision } = validateRecipeDraft(
+        command.binding,
+        command.recipe,
+        command.draftRevision,
+      );
+      return reply({ revision });
     }
     case "register":
       return reply(

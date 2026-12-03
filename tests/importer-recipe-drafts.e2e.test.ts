@@ -177,6 +177,67 @@ function lineupCaptures(origin: string, url: string) {
   ];
 }
 
+test("drafts pin independent immutable component revisions through activation and rollback", async () => {
+  const { origin, source, scope, makeBinding, makeRecipe } =
+    await createFixture("component-revisions");
+  const binding = makeBinding(1);
+  const first = makeRecipe(1, ".old");
+  const second = makeRecipe(2, ".new");
+  const captures = lineupCaptures(origin, source.url);
+  const register = (draftRevision: number, b = binding, r = second) =>
+    registerRecipeDraft(db, { ...scope, draftRevision }, b, r);
+  await registerRecipeDraft(db, scope, binding, first);
+  await assert.rejects(registerRecipeDraft(db, scope, binding, second), /draft revision/i);
+  assert.equal((await register(10)).revision, 10);
+  assert.equal((await register(11, makeBinding(3))).revision, 11);
+
+  await assert.rejects(
+    register(12, { ...binding, documentPaths: [...binding.documentPaths, "/archive"] }),
+    /already identifies different/i,
+  );
+  await assert.rejects(
+    register(13, binding, makeRecipe(2, ".old")),
+    /already identifies different/i,
+  );
+  const raced = await Promise.allSettled([
+    register(14, binding, makeRecipe(3, ".new")),
+    register(15, binding, makeRecipe(3, ".old")),
+  ]);
+  assert.equal(raced.filter(({ status }) => status === "fulfilled").length, 1);
+  const loser = raced.find((result) => result.status === "rejected");
+  assert.ok(loser?.status === "rejected");
+  assert.ok(
+    isPrismaSerializationConflict(loser.reason) ||
+      /already identifies different/i.test(loser.reason.message),
+  );
+
+  const activate = (expectedGeneration: number, revision: number) =>
+    changeRecipeActivation(db, {
+      ...scope,
+      expectedGeneration,
+      target: { revision, captures },
+      reason: "Verify independent revisions",
+    });
+  await activate(0, 10);
+  const pinned = await pinActiveRecipe(db, source.id);
+  assert.equal(pinned?.revision, 10);
+  assert.equal(pinned?.binding.revision, 1);
+  assert.equal(pinned?.recipe.revision, 2);
+  const preview = (revision: number) =>
+    replayRecipeDraft(db, { sourceId: source.id, revision }, captures);
+  assert.deepEqual((await preview(10)).observations.lineup?.value, ["Two"]);
+  await activate(1, 1);
+  assert.equal((await pinActiveRecipe(db, source.id))?.revision, 1);
+  assert.deepEqual((await preview(1)).observations.lineup?.value, ["One"]);
+  assert.deepEqual((await preview(10)).observations.lineup?.value, ["Two"]);
+  assert.equal(
+    await db.adminAuditEntry.count({
+      where: { resourceKey: source.id, action: "importer.recipe.draft.registered" },
+    }),
+    4,
+  );
+});
+
 test("shadow uses the shared transport budget without changing ingestion or publication state", async () => {
   const { source, user, scope, makeBinding, makeRecipe } = await createFixture("shadow");
   const origin = "https://shadow.example.test";

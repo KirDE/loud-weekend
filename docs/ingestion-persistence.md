@@ -69,8 +69,11 @@ Registering a draft does not configure a worker or change source cadence.
 
 The internal draft repository requires an administrator identity and an exact
 registered source and edition. It appends an immutable binding/recipe pair and
-an audit receipt in one transaction. Each edit appends a different revision;
-never overwrite a previously reviewed pair.
+an audit receipt in one transaction. Each edit appends a different draft
+revision without changing previous pairs. The draft revision selects the exact
+pair; the binding and recipe each keep their own revision. Within a source,
+reusing a component ID and revision requires identical content. Changing a
+selector can reuse the binding, and changing a binding can reuse the recipe.
 
 ### Administrator recipe API
 
@@ -83,7 +86,11 @@ for large comparisons, use two separate previews rather than exceeding the
 wire limit. Submit only public-source captures, not credentials or private data.
 
 - `validate` accepts `binding` and `recipe` without saving. `register` also
-  requires `sourceId` and `editionId` and appends the validated pair.
+  requires `sourceId` and `editionId` and appends the validated pair. Both
+  take an optional positive integer `draftRevision`; it is required when
+  the component revisions differ. Without it, the shared component revision
+  remains the draft revision, preserving older clients and stored drafts.
+  The returned `revision` is the draft revision used in all later commands.
 - `preview` takes `sourceId`, `revision` and `captures`. `compare` takes
   `sourceId`, `revisions: { before, after }` and `input`: either
   `{ mode: "shared", captures }` or `{ mode: "per-revision", before, after }`.

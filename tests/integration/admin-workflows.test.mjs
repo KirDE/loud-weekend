@@ -1642,7 +1642,7 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
     const binding = {
       version: 1,
       bindingId: "fixture",
-      revision,
+      revision: 1,
       editionYear: edition.year,
       origin: new URL(source.url).origin,
       entryPath: "/edition",
@@ -1662,15 +1662,18 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
         },
       ],
     };
-    const validated = await post(admin, { operation: "validate", binding, recipe });
+    const pair = { binding, recipe, ...(revision === 2 ? { draftRevision: 2 } : {}) };
+    if (revision === 2) {
+      assert.equal((await post(admin, { operation: "validate", binding, recipe })).status, 422);
+    }
+    const validated = await post(admin, { operation: "validate", ...pair });
     assert.equal(validated.status, 200);
     assert.deepEqual(await validated.json(), { revision });
     const registration = {
       operation: "register",
       sourceId: source.id,
       editionId: edition.id,
-      binding,
-      recipe,
+      ...pair,
     };
     assert.equal(
       (await post(admin, registration, { origin: "https://foreign.example.test" })).status,

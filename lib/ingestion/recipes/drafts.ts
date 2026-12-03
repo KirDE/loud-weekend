@@ -46,25 +46,64 @@ export async function requireRecipeAdministrator(
     throw new RecipeAdministratorRequiredError("Recipe configuration requires an administrator");
 }
 
+export function validateRecipeDraft(
+  bindingInput: unknown,
+  recipeInput: unknown,
+  draftRevision?: number,
+) {
+  const { binding, recipe } = validateRecipePair(bindingInput, recipeInput);
+  if (draftRevision === undefined && binding.revision !== recipe.revision)
+    throw new RecipeTargetError("Different component revisions require an explicit draft revision");
+  const revision = draftRevision ?? recipe.revision;
+  if (!Number.isInteger(revision) || revision < 1 || revision > 2_147_483_647)
+    throw new RecipeTargetError("Invalid draft revision");
+  return { binding, recipe, revision };
+}
+
 export async function registerRecipeDraft(
   db: PrismaClient,
-  { sourceId, editionId, actorId }: { sourceId: string; editionId: string; actorId: string },
+  {
+    sourceId,
+    editionId,
+    actorId,
+    draftRevision,
+  }: { sourceId: string; editionId: string; actorId: string; draftRevision?: number },
   bindingInput: unknown,
   recipeInput: unknown,
 ) {
-  const { binding, recipe } = validateRecipePair(bindingInput, recipeInput);
-  if (binding.revision !== recipe.revision)
-    throw new RecipeTargetError("Draft revisions must match");
+  const { binding, recipe, revision } = validateRecipeDraft(
+    bindingInput,
+    recipeInput,
+    draftRevision,
+  );
   return db.$transaction(
     async (tx) => {
       await requireRecipeAdministrator(tx, actorId);
       const source = await registeredSource(tx, sourceId);
       assertSource(source, binding, editionId);
+      // Reusing a component is safe only when its source-local identity keeps the same content.
+      // Keep this predicate read and the insert in the same serializable transaction.
+      const conflicting = await tx.$queryRaw<{ revision: number }[]>`
+        SELECT revision FROM "ImporterRecipeDraft"
+        WHERE "sourceId" = ${sourceId} AND (
+          (binding->>'bindingId' = ${binding.bindingId}
+            AND binding->'revision' = to_jsonb(${binding.revision}::int)
+            AND binding IS DISTINCT FROM ${JSON.stringify(binding)}::jsonb)
+          OR (recipe->>'recipeId' = ${recipe.recipeId}
+            AND recipe->'revision' = to_jsonb(${recipe.revision}::int)
+            AND recipe IS DISTINCT FROM ${JSON.stringify(recipe)}::jsonb)
+        )
+        LIMIT 1
+      `;
+      if (conflicting.length)
+        throw new RecipeNotApplicableError(
+          "Component revision already identifies different content",
+        );
       const draft = await tx.importerRecipeDraft.create({
         data: {
           sourceId,
           editionId,
-          revision: recipe.revision,
+          revision,
           binding,
           recipe,
         },
@@ -93,8 +132,6 @@ async function loadRecipeDraft(db: Pick<PrismaClient, "importerRecipeDraft">, ke
   if (!draft) throw new RecipeNotApplicableError("Stored recipe revision is missing");
   try {
     const { binding, recipe } = validateRecipePair(draft.binding, draft.recipe);
-    if (binding.revision !== key.revision || recipe.revision !== key.revision)
-      throw new RecipeNotApplicableError("Stored recipe revision does not match its key");
     return { binding, recipe, editionId: draft.editionId };
   } catch (error) {
     if (error instanceof ZodError || error instanceof RecipeTargetError)
