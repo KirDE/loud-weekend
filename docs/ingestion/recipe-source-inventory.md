@@ -238,3 +238,10 @@ writers add the same artist without queuing a provider refresh, but only
 legacy writes ticket facts and edition provenance and emits the artist-added
 event. The fixture therefore shows a difference, not complete protected
 approval or end-to-end migration parity.
+
+The [two-document diagnostic ledger](../../lib/ingestion/recipe-migration-ledger.ts)
+pins changed, unchanged and required HTTP failure fixtures to exact response
+receipts, frozen baseline, implementation commits and recipe pair. It reports
+extraction, decisions and measured catalogue effects separately. A measured
+effect receipt only joins the same comparison scope. Even if every measured
+difference has a disposition, this fixture lane cannot admit a pilot.

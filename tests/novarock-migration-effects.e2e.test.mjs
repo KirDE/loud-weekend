@@ -5,6 +5,8 @@ import {
   publishIngestionResult,
   publishReviewedLineupAdditions,
 } from "../lib/catalog/publication.ts";
+import { buildNovarockDiagnosticLedger } from "../lib/ingestion/recipe-migration-ledger.ts";
+import { reportNovarockMigrationCase } from "../lib/ingestion/recipe-migration-novarock-report.ts";
 import { replayNovarockMigrationCase } from "../lib/ingestion/recipe-migration-novarock.ts";
 import { registerRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
@@ -241,4 +243,39 @@ test("Nova Rock catalogue writers expose ticket, provenance and event difference
     "ticketsUrl",
   ]);
   assert.deepEqual(recipe.after.publications[0].fields, ["lineup"]);
+
+  // Supply measured values, not the effects guessed by either offline decision.
+  const measure = ({ before, after }) => ({
+    roster: after.roster,
+    tickets: { status: after.catalogue.ticketStatus, url: after.catalogue.ticketsUrl },
+    provenance: after.provenance,
+    publications: after.publications,
+    notifications: after.events,
+    outbox: after.outboxCount - before.outboxCount,
+    audits: after.auditCount - before.auditCount,
+    providerWork: after.refreshCount - before.refreshCount,
+  });
+  const revisions = { legacy: "a".repeat(40), recipe: "b".repeat(40) };
+  const { comparison, scopeSha256 } = await reportNovarockMigrationCase(fixture, revisions);
+  const { sourceId, editionId, inputDigest, baselineDigest } = comparison.context.legacy;
+  const ledger = await buildNovarockDiagnosticLedger(
+    { sourceId, editionId, lane: "novarockTwoDocument" },
+    revisions,
+    {
+      changed: {
+        input: fixture,
+        inputDigest,
+        baselineDigest,
+        effects: { scopeSha256, legacy: measure(legacy), recipe: measure(recipe) },
+      },
+    },
+  );
+  const measured = ledger.cases[1];
+  assert.equal(measured.blocker, "unresolvedDifference");
+  assert.equal(measured.report.effects.boundary, "innerCatalogueWriters");
+  assert.equal(measured.report.decisions.ticket.outcome, "matchingStockDecision");
+  const keys = measured.report.comparison.differences
+    .filter(({ section }) => section === "catalogueEffects")
+    .map(({ key }) => key);
+  assert.deepEqual(keys, ["roster", "tickets", "provenance", "publications", "notifications"]);
 });

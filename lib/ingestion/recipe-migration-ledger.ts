@@ -1,5 +1,9 @@
 import { reportSingleDocumentMigrationCase } from "./recipe-migration-case.ts";
 
+import {
+  reportNovarockMigrationCase,
+  type NovarockEffectsReceipt,
+} from "./recipe-migration-novarock-report.ts";
 import { reportOrganizerMigrationCase } from "./recipe-migration-organizer.ts";
 
 type Catalogue = typeof reportSingleDocumentMigrationCase;
@@ -120,4 +124,68 @@ export function buildOrganizerMigrationLedger(
       );
     },
   );
+}
+
+type NovarockCase = RetainedCase<Parameters<typeof reportNovarockMigrationCase>[0]> & {
+  effects?: NovarockEffectsReceipt;
+};
+
+/** The two-document fixture lane is deliberately incapable of admitting a source. */
+export async function buildNovarockDiagnosticLedger(
+  binding: { sourceId: string; editionId: string; lane: "novarockTwoDocument" },
+  revisions: Revisions,
+  cases: Partial<Record<Scenario, NovarockCase>>,
+) {
+  if (!binding.sourceId || !binding.editionId || binding.lane !== "novarockTwoDocument")
+    throw new Error("Offline ledger requires an inventoried two-document binding");
+  if (![revisions.legacy, revisions.recipe].every((rev) => /^[0-9a-f]{40}$/u.test(rev)))
+    throw new Error("Offline ledger requires exact implementation commits");
+  const records = [];
+  for (const scenario of Object.keys(expectations) as Scenario[]) {
+    const item = cases[scenario];
+    const record = (
+      blocker: string,
+      report: Awaited<ReturnType<typeof reportNovarockMigrationCase>> | null = null,
+    ) => ({ scenario, blocker, report });
+    if (!item) {
+      records.push(record("missingFixture"));
+      continue;
+    }
+    const { sourceId, editionId } = item.input;
+    if (sourceId !== binding.sourceId || editionId !== binding.editionId) {
+      records.push(record("sourceEditionMismatch"));
+      continue;
+    }
+    let report;
+    try {
+      report = await reportNovarockMigrationCase(item.input, revisions, item);
+    } catch {
+      records.push(record("caseNotReplayable"));
+      continue;
+    }
+    const { legacy } = report.comparison.context;
+    if (legacy.inputDigest !== item.inputDigest || legacy.baselineDigest !== item.baselineDigest) {
+      records.push(record("fixturePinMismatch"));
+      continue;
+    }
+    const { ticket, billing } = report.decisions;
+    const matches =
+      scenario === "failure"
+        ? ticket.outcome === "matchingHttpFailure" && billing.lineupPlan?.status === "blocked"
+        : billing.lineupPlan?.status === expectations[scenario] &&
+          billing.matchingLineupAdditions === true &&
+          ticket.outcome === "matchingStockDecision" &&
+          (ticket.recipeChanges?.length === 0) === (scenario === "unchanged");
+    records.push(
+      record(
+        !matches
+          ? "unexpectedFixtureDecision"
+          : report.comparison.status === "unresolvedDifference"
+            ? "unresolvedDifference"
+            : "fixtureNotAdmissionEvidence",
+        report,
+      ),
+    );
+  }
+  return { version: 1 as const, binding, revisions, status: "blocked" as const, cases: records };
 }
