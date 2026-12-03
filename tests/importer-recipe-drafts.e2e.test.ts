@@ -54,6 +54,11 @@ requireLocalDisposableDatabase(process.env.DATABASE_URL);
 // The immutable fixture is the last suite before CI discards its disposable database.
 const db = createPrismaClient();
 test.after(() => db.$disconnect());
+test.before(async () => {
+  if (!process.env.TEST_DB_TIMEZONE) return;
+  const [row] = await db.$queryRaw<[{ zone: string }]>`SELECT current_setting('TimeZone') AS zone`;
+  assert.equal(row.zone, process.env.TEST_DB_TIMEZONE);
+});
 
 async function createFixture(key: string) {
   const origin = "https://recipe.example.test";
@@ -145,10 +150,23 @@ function lineupCaptures(origin: string, url: string) {
   ];
 }
 
-test("native due selection fences the manual legacy claim across activation and rollback", async () => {
+test("native due selection fences the manual legacy claim across activation and rollback", async (t) => {
+  // Quality runs this suite after the seeded worker tests. A bound manual
+  // claim can ignore other sources, but the real scheduler cannot.
+  const previous = await db.$queryRaw<{ id: string }[]>`
+    UPDATE "FestivalSource" SET enabled = false WHERE enabled = true RETURNING id
+  `;
+  t.after(async () => {
+    if (previous.length === 0) return;
+    await db.$executeRaw`
+      UPDATE "FestivalSource" SET enabled = true
+      WHERE id IN (${Prisma.join(previous.map(({ id }) => id))})
+    `;
+  });
   const { origin, source, scope, makeBinding, makeRecipe } =
     await createFixture("native-selection");
   const where = { id: source.id };
+  t.after(() => db.festivalSource.update({ where, data: { enabled: false } }));
   const options = () => ({ owner: randomUUID(), now: new Date(), ttlMs: 120_000 });
   await db.festivalSource.update({
     where,
@@ -204,8 +222,10 @@ test("native due selection fences the manual legacy claim across activation and 
   const finish = { ...selected.lease, now: new Date(), outcome: "success" as const };
   assert.equal(await completeRecipeSourceLease(db, finish, selected.pin), false);
   assert.equal(await releaseOwnedSourceLease(db, selected.lease), true);
-  assert.equal((await claimNextDueSource(db, options()))?.kind, "legacy");
-  await db.festivalSource.update({ where, data: { enabled: false } });
+  const restored = await claimNextDueSource(db, options());
+  assert(restored?.kind === "legacy");
+  assert.equal(restored.lease.id, source.id);
+  assert.equal(await releaseOwnedSourceLease(db, restored.lease), true);
 });
 
 test("recipe activation and rollback are audited without catalogue writes", async () => {

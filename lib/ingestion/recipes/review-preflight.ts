@@ -22,7 +22,10 @@ type ReviewBlocker =
   | "captureExpired";
 
 async function databaseTime(tx: Prisma.TransactionClient) {
-  const [row] = await tx.$queryRaw<[{ now: Date }]>`SELECT clock_timestamp() AS now`;
+  // The pg adapter normalizes timestamp results to UTC; convert the DB clock first.
+  const [row] = await tx.$queryRaw<
+    [{ now: Date }]
+  >`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
   return row.now;
 }
 

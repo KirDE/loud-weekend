@@ -39,8 +39,10 @@ export function createPostgresRecipeOriginBudget(db: PrismaClient): RecipeOrigin
         return db.$transaction(async (tx) => {
           let retryAt = BigInt(0);
           if (retryAfter !== undefined) {
-            const [time] = await tx.$queryRaw<[{ now: Date }]>`SELECT clock_timestamp() AS now`;
-            retryAt = BigInt(recipeOriginRetryAt(retryAfter, time.now.getTime()));
+            const [time] = await tx.$queryRaw<[{ epochMs: bigint }]>`
+              SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint AS "epochMs"
+            `;
+            retryAt = BigInt(recipeOriginRetryAt(retryAfter, Number(time.epochMs)));
           }
           const updated = await tx.$executeRaw`
             UPDATE "ImporterRecipeOriginBudget" SET "owner" = NULL, "expiresAt" = NULL,

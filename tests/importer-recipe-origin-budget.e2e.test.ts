@@ -10,6 +10,13 @@ const db1 = createPrismaClient();
 const db2 = createPrismaClient();
 test.after(async () => Promise.all([db1.$disconnect(), db2.$disconnect()]));
 
+async function databaseEpochMs() {
+  const [row] = await db2.$queryRaw<[{ epoch: string }]>`
+    SELECT extract(epoch FROM clock_timestamp())::text AS epoch
+  `;
+  return Math.floor(Number(row.epoch) * 1000);
+}
+
 const recipe = {
   version: 1,
   recipeId: "origin-test",
@@ -82,16 +89,16 @@ test("two clients share the origin slot through body reads and backoff across re
     finish.resolve();
     assert.equal((await first).replay.requiredCollectionComplete, true);
   }
-  const [before] = await db2.$queryRaw<[{ now: Date }]>`SELECT clock_timestamp() AS now`;
+  const before = await databaseEpochMs();
   assert.deepEqual((await acquireSecond(secondBinding, secondRecipe)).failures, [
     { reason: "http", status: 503, stepId: "home" },
   ]);
-  const [after] = await db2.$queryRaw<[{ now: Date }]>`SELECT clock_timestamp() AS now`;
+  const after = await databaseEpochMs();
   const paused = (await acquireFirst({ ...firstBinding, revision: 3 }, { ...recipe, revision: 3 }))
     .failures[0];
   assert.ok(paused?.reason === "originPaused");
-  assert.ok(paused.retryAt >= before.now.getTime() + 30_000);
-  assert.ok(paused.retryAt <= after.now.getTime() + 30_000);
+  assert.ok(paused.retryAt >= before + 30_000);
+  assert.ok(paused.retryAt <= after + 30_000);
   assert.equal(starts, 1);
 
   // Simulate the pause elapsing against DB time, without waiting or mocking either worker's clock.

@@ -368,7 +368,7 @@ export async function purgeExpiredRecipeCaptureBatch(
   now: string,
   limit = MAX_PURGE_DOCUMENTS,
 ) {
-  const cutoff = new Date(captureTimestamp.parse(now));
+  const cutoff = captureTimestamp.parse(now);
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_PURGE_DOCUMENTS) {
     throw new Error("Invalid recipe capture purge batch limit");
   }
@@ -380,7 +380,7 @@ export async function purgeExpiredRecipeCaptureBatch(
         SELECT body."runId", body."position"
         FROM "ImporterRecipeCaptureBody" body
         JOIN "ImporterRecipeCaptureRun" run ON run."id" = body."runId"
-        WHERE run."expiresAt" <= ${cutoff}
+        WHERE run."expiresAt" <= (${cutoff}::timestamptz AT TIME ZONE 'UTC')
         ORDER BY run."expiresAt", body."runId", body."position"
         LIMIT ${limit}
         FOR UPDATE OF body SKIP LOCKED
