@@ -31,6 +31,33 @@ test("real pages match the ordinary-pass decision and retain explicit billing ev
   assert.equal(result.recipe.stock.currency, "EUR");
   assert.equal(result.recipe.stock.price, "279.99");
   assert.equal(result.recipe.stock.evidence.documentSha256, responses[1].expectedSha256);
+  const ticketReview = result.recipe.ticketReview;
+  assert.equal(ticketReview.requiredCollectionComplete, true);
+  assert.deepEqual(ticketReview.review, []);
+  const [stockClaim] = ticketReview.supported.flat();
+  assert.equal(stockClaim.kind, "productStock");
+  assert.deepEqual(stockClaim.value, {
+    namespace: "nova-rock",
+    productId: "festivalpass-2027",
+    scope: "ordinaryAdmission",
+    stock: "available",
+  });
+  assert.equal(stockClaim.evidence.stepId, "tickets");
+  assert.deepEqual(stockClaim.evidence.observedYears, [2027]);
+  assert.match(stockClaim.evidence.valueLocation, /ticketCard.*ticketCard__offer/);
+  const proof = ticketReview.batch.steps.find(
+    ({ stepId }) => stepId === stockClaim.evidence.stepId,
+  );
+  assert.equal(proof.capture.documentSha256, responses[1].expectedSha256);
+  assert.equal(proof.capture.observedAt, input.observedAt);
+  assert.equal(
+    proof.capture.captureId,
+    result.recipe.review.batch.steps.find(({ stepId }) => stepId === "tickets").capture.captureId,
+  );
+  assert.equal(
+    result.recipe.review.batch.observations.some(({ kind }) => kind === "productStock"),
+    false,
+  );
   assert.equal(result.ticketComparison.outcome, "matchingStockDecision");
   assert.deepEqual(result.ticketComparison.recipeChanges, result.ticketComparison.legacyChanges);
   assert.ok(result.ticketComparison.recipeChanges.some(({ field }) => field === "ticketStatus"));
@@ -73,6 +100,7 @@ test("a required ticket HTTP failure survives sealing and suppresses legacy extr
   assert.equal(result.recipe.manifest.documents.length, 1);
   assert.equal(result.recipe.review.requiredCollectionComplete, false);
   assert.equal(result.recipe.stock, null);
+  assert.deepEqual(result.recipe.ticketReview.supported, []);
   assert.equal(result.ticketComparison.outcome, "matchingHttpFailure");
   assert.equal(result.ticketComparison.recipeChanges, null);
 });
@@ -132,6 +160,7 @@ test("only one visible, exact ordinary-pass heading may establish the ticket edi
       responses: [responses[0], ticket],
     });
     assert.equal(result.recipe.preview.steps[1].reason, "editionEvidence");
+    assert.deepEqual(result.recipe.ticketReview.batch.observations, []);
     assert.equal(result.recipe.preview.requiredCollectionComplete, false);
   }
 });
@@ -170,6 +199,7 @@ test("ordinary-pass sold-out notice proposes a change; an already sold-out basel
       responses: modified,
     });
     assert.equal(result.recipe.stock.status, "sold_out");
+    assert.equal(result.recipe.ticketReview.supported[0][0].value.stock, "soldOut");
     assert.equal(result.ticketComparison.outcome, "matchingStockDecision");
     assert.equal(
       result.ticketComparison.recipeChanges.length,
@@ -184,6 +214,12 @@ const unprovenCases = [
     "offer",
     (offer) => offer.replace(/(>\s*)Festivalpass(\s*<\/h4>)/, "$1VIP Festivalpass$2"),
   ],
+  [
+    "a purchase link for the wrong edition",
+    "stock",
+    (offer) => offer.replace("nova-rock-2027-", "nova-rock-2026-"),
+  ],
+  ["duplicate ordinary offers", "offer", (offer) => offer + offer],
   ["the purchase link alone", "stock", (offer) => offer.replace(" is:available", "")],
   [
     "contradictory status classes",
@@ -202,6 +238,7 @@ for (const [label, reason, change] of unprovenCases) {
     assert.equal(result.recipe.preview.requiredCollectionComplete, true);
     assert.equal(result.recipe.stock.status, "unproven");
     assert.equal(result.recipe.stock.reason, reason);
+    assert.deepEqual(result.recipe.ticketReview.supported, []);
     assert.deepEqual(result.ticketComparison.recipeChanges, []);
     assert.equal(result.ticketComparison.outcome, "bothUnproven");
   });

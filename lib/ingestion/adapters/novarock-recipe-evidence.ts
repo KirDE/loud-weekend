@@ -24,6 +24,7 @@ type TicketEvidence =
   | ({
       product: string;
       offer: "Festivalpass";
+      location: { section: string; valueLocation: string; editionLocation: string };
     } & (
       | { status: "available"; purchaseUrl: string; price: string; currency: "EUR" }
       | { status: "sold_out"; notice: "Sold Out!" }
@@ -81,7 +82,14 @@ export function readNovarockRecipeStock(body: string, year: number): TicketEvide
   const notices = offer.find(".ticketCard__offerInfoNotice");
   if ((available && soldOut) || (soldOut && links.length) || (available && notices.length))
     return { status: "unproven", reason: "conflict" };
-  const scope = { product, offer: "Festivalpass" as const };
+  // Indexes are zero-based in the main card list and then within the chosen card.
+  const section = `main li.ticketCard[${main.find("li.ticketCard").index(card[0])}]`;
+  const location = {
+    section,
+    editionLocation: `${section} h3.ticketCard__title`,
+    valueLocation: `${section} li.ticketCard__offer[${card.find("li.ticketCard__offer").index(offer[0])}]`,
+  };
+  const scope = { product, offer: "Festivalpass" as const, location };
   if (soldOut && notices.length === 1 && text(notices) === "Sold Out!")
     return { ...scope, status: "sold_out", notice: "Sold Out!" };
   const price = offer.find(".ticketCard__offerInfoPrice");

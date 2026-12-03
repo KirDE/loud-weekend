@@ -11,6 +11,7 @@ import { fetchSource } from "./fetch.ts";
 import { evaluateCandidate } from "./policy.ts";
 import { projectNovarockLineup, type OfflineReviewedLineup } from "./recipe-migration-lineup.ts";
 import { migrationDigest, resolveMigrationLineupLabels } from "./recipe-migration-parity.ts";
+import { reconcileRecipeObservations } from "./recipe-reconciliation.ts";
 import { createRecipeAcquirer } from "./recipes/acquisition.ts";
 import { captureTimestamp, sha256Text } from "./recipes/capture.ts";
 import { reconcileSealedRecipeReview } from "./recipes/review-observations.ts";
@@ -171,6 +172,38 @@ export async function replayNovarockMigrationCase(input: Input) {
           evidence: ticketResult.evidence,
         }
       : null;
+  // Keep the diagnostic stock claim separate from the operational lineup review.
+  const ticketReview = reconcileRecipeObservations({
+    ...review.batch,
+    observations:
+      stock && stock.status !== "unproven"
+        ? [
+            {
+              kind: "productStock",
+              value: {
+                namespace: source.festivalSlug,
+                productId: `festivalpass-${stock.editionYear}`,
+                scope: "ordinaryAdmission",
+                stock: stock.status === "sold_out" ? "soldOut" : "available",
+              },
+              evidence: {
+                ...stock.location,
+                stepId: stock.evidence.stepId,
+                observedYears: [stock.editionYear],
+                rawValue:
+                  stock.status === "sold_out" ? stock.notice : `${stock.price} ${stock.currency}`,
+              },
+            },
+          ]
+        : [],
+  });
+  const supportedStock = ticketReview.supported.flat().find(({ kind }) => kind === "productStock");
+  const recipeStock =
+    supportedStock?.kind === "productStock"
+      ? supportedStock.value.stock === "soldOut"
+        ? "sold_out"
+        : "available"
+      : null;
   const legacyChanges = decision?.changes.filter(({ field }) => ticketFields.has(field)) ?? null;
   const recipeChanges = stock
     ? diffFestival(baseline, {
@@ -181,14 +214,13 @@ export async function replayNovarockMigrationCase(input: Input) {
         observedEditionYears: [stock.editionYear],
         warnings: [],
         evidence: [],
-        ...(stock.status !== "unproven" && {
-          ticketStatus: stock.status,
+        ...(recipeStock && {
+          ticketStatus: recipeStock,
           ticketsUrl: novarockTicketsUrl,
         }),
       }).filter(({ field }) => ticketFields.has(field))
     : null;
   const legacyStock = extraction?.ticketStatus ?? null;
-  const recipeStock = stock && stock.status !== "unproven" ? stock.status : null;
   const sameHttpFailure =
     !response.ok &&
     replay.acquisitionFailures?.some(
@@ -301,7 +333,14 @@ export async function replayNovarockMigrationCase(input: Input) {
     }),
     migrationStatus: "blocked" as const,
     legacy: { requests: legacyRequests, status: response.status, extraction, decision },
-    recipe: { requests: recipeRequests, manifest: sealed.manifest, ...replay, review, stock },
+    recipe: {
+      requests: recipeRequests,
+      manifest: sealed.manifest,
+      ...replay,
+      review,
+      stock,
+      ticketReview,
+    },
     ticketComparison,
     billingComparison: {
       ...billingComparison,

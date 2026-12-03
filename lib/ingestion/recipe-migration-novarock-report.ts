@@ -92,6 +92,7 @@ export async function reportNovarockMigrationCase(
         },
         evidence: {
           stock: recipe.stock,
+          ticketClaims: recipe.ticketReview.batch.observations,
           lineup: recipe.preview.observations.lineup ?? null,
           steps: recipe.preview.steps,
           failures: recipe.acquisitionFailures ?? [],

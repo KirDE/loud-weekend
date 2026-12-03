@@ -240,7 +240,12 @@ writes ticket facts and their provenance; roster positions and publication
 fields also differ. The legacy ticket publisher needs independently verified
 edition- and product-scoped evidence; a lineup decision, a purchase link and
 the separate ticket-offer proposal decision cannot supply that approval.
-This is not complete protected approval or end-to-end migration parity.
+The offline ticket preview now projects a reconciled ordinary-admission
+stock claim keyed to the exact sealed ticket response and its product/offer
+and edition locations. It emits no stock claim for ambiguous, hidden,
+wrong-edition or failed collection evidence, and never feeds the operational
+lineup review. A supported observation is not a protected ticket approval
+or end-to-end migration parity.
 
 The [two-document diagnostic ledger](../../lib/ingestion/recipe-migration-ledger.ts)
 pins changed, unchanged and required HTTP failure fixtures to exact response
