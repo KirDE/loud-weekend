@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { compareRecipeCatalogue } from "../lib/ingestion/recipes/catalogue-comparison.ts";
 import { validateRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
 import { reconcileSealedRecipeReview } from "../lib/ingestion/recipes/review-observations.ts";
+import { projectRecipeTicketPlan } from "../lib/ingestion/recipes/review-ticket-plan.ts";
 import { diagnoseRecipeReplay, replayRecipe } from "../lib/ingestion/recipes/replay.ts";
 import { replaySealedRecipe, sealRecipeCaptures } from "../lib/ingestion/recipes/sealed-replay.ts";
 
@@ -163,6 +164,60 @@ test("sealed offline ordinary-admission proof binds edition, product, stock and 
     observedYear: 2027,
   });
   assert.equal(preview.steps[1].discovery.targetUrl, stock.evidence.url);
+  const key = {
+    candidateId: "fixture-candidate",
+    captureId: "fixture-capture",
+    manifestSha256: sha256,
+    sourceId: "fixture-source",
+    pinId: "fixture-attempt",
+  };
+  const baseline = {
+    version: 4,
+    editionId: "fixture-edition",
+    year: 2027,
+    tickets: { ticketStatus: "UNKNOWN", ticketsUrl: null, provenanceSha256: "f".repeat(64) },
+  };
+  const plan = projectRecipeTicketPlan(key, baseline, preview);
+  assert.equal(plan.status, "planned");
+  assert.equal(plan.changed, true);
+  assert.equal(plan.before, "UNKNOWN");
+  assert.equal(plan.after, "AVAILABLE");
+  assert.deepEqual(plan.proof.discovery, preview.steps[1].discovery);
+  assert.equal("ticketsUrl" in plan, false);
+  assert.deepEqual(
+    projectRecipeTicketPlan(key, baseline, preview, structuredClone(plan.intent)),
+    plan,
+  );
+  for (const field of Object.keys(plan.intent)) {
+    assert.deepEqual(
+      projectRecipeTicketPlan(key, baseline, preview, { ...plan.intent, [field]: "changed" }),
+      {
+        status: "blocked",
+        reason: "intentMismatch",
+      },
+    );
+  }
+  assert.deepEqual(
+    projectRecipeTicketPlan(
+      key,
+      { ...baseline, tickets: { ...baseline.tickets, provenanceSha256: "a".repeat(64) } },
+      preview,
+      plan.intent,
+    ),
+    { status: "blocked", reason: "intentMismatch" },
+  );
+  const noChange = projectRecipeTicketPlan(
+    key,
+    { ...baseline, tickets: { ...baseline.tickets, ticketStatus: "AVAILABLE" } },
+    preview,
+  );
+  assert.equal(noChange.status, "planned");
+  assert.equal(noChange.changed, false);
+  assert.deepEqual(projectRecipeTicketPlan(key, { ...baseline, year: 2026 }, preview), {
+    status: "blocked",
+    reason: "ticketEvidenceUnproven",
+  });
+
   const { batch } = reconcileSealedRecipeReview({
     captureId: sha256,
     attempt: { sourceId: "example-source", editionId: "example-edition" },
@@ -208,6 +263,10 @@ test("sealed offline ordinary-admission proof binds edition, product, stock and 
   ]);
   assert.equal(orphan.steps[1].reason, "linkEvidence");
   assert.equal(orphan.observations.ordinaryAdmission, undefined);
+  assert.deepEqual(projectRecipeTicketPlan(key, baseline, orphan), {
+    status: "blocked",
+    reason: "ticketEvidenceUnproven",
+  });
 
   const thirdStep = {
     id: "other",

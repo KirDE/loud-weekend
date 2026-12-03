@@ -241,6 +241,14 @@ The URL identifies the evidence page, not a verified checkout destination.
 Operational drafts reject the reader and the existing lineup/organizer review
 does not consume its output; this diagnostic grants no publication authority.
 
+The separate internal ticket-status planner requires a completed pending
+candidate, its exact sealed replay and an unchanged v4 baseline. The
+serializable guard verifies the administrator and original attempt. The
+plan binds the proposed status and source evidence to the candidate,
+capture, manifest and baseline. Matching stock can produce a no-op;
+missing proof blocks instead. It never proposes a ticket URL from the
+evidence page, writes catalogue data, or exposes an approval route.
+
 Offline diagnostics report a collected, failed or not-attempted outcome for
 each graph step. Linked steps are required unless the pinned recipe marks
 them optional; the entry step is always required. A failed step contributes

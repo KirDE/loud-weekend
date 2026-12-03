@@ -46,6 +46,7 @@ import {
   decodeRecipeCatalogueContext,
   readRecipeCatalogueContext,
 } from "../lib/ingestion/recipes/catalogue-context.ts";
+import { lockRecipeTicketPlan } from "../lib/ingestion/recipes/review-ticket-plan.ts";
 import { drainIngestionNotificationOutbox } from "../lib/ingestion/notification-outbox.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 import { inspectRecipeShadow } from "../lib/ingestion/recipes/shadow.ts";
@@ -3239,6 +3240,23 @@ test("sealed single-page lineup review appends only the exact approved existing 
     preflight.observationPreview.batch.observations.map(({ kind }) => kind),
     ["artist", "artist", "artist"],
   );
+  const planTickets = (keys: typeof pending, actorId = scope.actorId) =>
+    db.$transaction((tx) => lockRecipeTicketPlan(tx, { ...keys, actorId }), {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+    });
+  await assert.rejects(planTickets(pending, user.id), /administrator/);
+  assert.deepEqual(await planTickets({ ...pending, manifestSha256: "0".repeat(64) }), {
+    status: "blocked",
+    reason: "captureMismatch",
+  });
+  assert.deepEqual(await planTickets({ ...pending, candidateId: randomUUID() }), {
+    status: "blocked",
+    reason: "candidateNotPending",
+  });
+  assert.deepEqual(await planTickets(pending), {
+    status: "blocked",
+    reason: "ticketBaselineUnavailable",
+  });
   const mixedIntent = { ...input, ticketStatus: "available", ticketsUrl: source.url };
   await assert.rejects(
     async () => approveRecipeLineup(db, mixedIntent),
