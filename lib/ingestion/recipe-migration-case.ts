@@ -1,4 +1,4 @@
-import type { AliasArtist } from "../catalog/artist-aliases.ts";
+import { artistAliasIndex, type AliasArtist } from "../catalog/artist-aliases.ts";
 import type { Festival } from "../domain/festival.ts";
 import { extractFestivalCandidate } from "./extract.ts";
 import { evaluateCandidate } from "./policy.ts";
@@ -39,6 +39,43 @@ type Case = {
   };
 };
 
+function validateLineupIdentities(
+  pilot: NonNullable<Case["reviewedLineup"]>,
+  artists: AliasArtist[],
+) {
+  const global = new Map(artists.map((artist) => [artist.id, artist]));
+  if (
+    global.size !== artists.length ||
+    new Set(pilot.identities.map(({ id }) => id)).size !== pilot.identities.length
+  )
+    throw new Error("Offline lineup pilot requires unique frozen artist IDs");
+  for (const { identitySha256: _digest, ...artist } of pilot.identities) {
+    const pinned = global.get(artist.id);
+    if (!pinned || migrationDigest(artist) !== migrationDigest(pinned))
+      throw new Error("Offline lineup pilot must share the same frozen artist identities");
+  }
+  for (const { artistId, artist } of pilot.lineup) {
+    const pinned = global.get(artistId);
+    if (
+      !pinned ||
+      pinned.name !== artist.name ||
+      migrationDigest(pinned.aliases) !== migrationDigest(artist.aliases)
+    )
+      throw new Error("Offline lineup pilot roster identities must match the frozen artist index");
+  }
+}
+
+/** Diagnostic only: a unique label owner is not a reviewed billing or an approval. */
+export function resolveMigrationLineupLabels(labels: readonly string[], artists: AliasArtist[]) {
+  const lookup = artistAliasIndex(artists);
+  return labels.map((label) => {
+    const ownerIds = lookup(label)
+      .map(({ id }) => id)
+      .sort();
+    return { label, ownerIds, artistId: ownerIds.length === 1 ? ownerIds[0] : null };
+  });
+}
+
 function projectReviewedLineup(
   input: Case,
   batch: Parameters<typeof prepareLineupReview>[0],
@@ -46,6 +83,7 @@ function projectReviewedLineup(
 ) {
   const pilot = input.reviewedLineup;
   if (!pilot) return null;
+  validateLineupIdentities(pilot, input.artists);
   const roster = pilot.lineup.filter(({ status }) => status === "ANNOUNCED");
   for (const [billing, expected] of [
     ["HEADLINER", input.baseline.headliners],
@@ -200,6 +238,18 @@ export function reportSingleDocumentMigrationCase(
   } = candidate;
   const { lineup, organizerName } = recipe.replay.observations;
   const plan = recipe.lineupPlan;
+  const identities = input.reviewedLineup
+    ? {
+        legacy: resolveMigrationLineupLabels(
+          [...(legacyFacts.headliners ?? []), ...(legacyFacts.lineup ?? [])],
+          input.artists,
+        ),
+        recipe: resolveMigrationLineupLabels(lineup?.value ?? [], input.artists),
+      }
+    : null;
+  const missingIdentity =
+    identities &&
+    [...identities.legacy, ...identities.recipe].some(({ artistId }) => artistId === null);
   const recipeFacts = {
     ...(lineup && { lineup: lineup.value }),
     ...(plan && plan.status !== "blocked" && { reviewedArtistClaims: plan.artistClaims }),
@@ -210,7 +260,10 @@ export function reportSingleDocumentMigrationCase(
       snapshot,
       implementation: { adapter: "legacyDispatcher", revision: revisions.legacy },
       extraction: {
-        facts: legacyFacts,
+        facts: {
+          ...legacyFacts,
+          ...(identities && { lineupArtistIds: identities.legacy.map(({ artistId }) => artistId) }),
+        },
         evidence: {
           fields: evidence,
           observedEditionYears,
@@ -238,7 +291,10 @@ export function reportSingleDocumentMigrationCase(
         revision: revisions.recipe + ":" + pairSha256,
       },
       extraction: {
-        facts: recipeFacts,
+        facts: {
+          ...recipeFacts,
+          ...(identities && { lineupArtistIds: identities.recipe.map(({ artistId }) => artistId) }),
+        },
         evidence: {
           observations: recipe.replay.observations,
           steps: recipe.replay.steps,
@@ -279,8 +335,10 @@ export function reportSingleDocumentMigrationCase(
     },
     inventoryFamily: "singleDocumentCatalogue",
     recipeLineupDecision: plan?.status ?? "notEvaluated",
+    lineupIdentities: identities,
     evidenceGaps: [
       "sourceWideCoverageNotEstablished",
+      ...(missingIdentity ? ["lineupIdentityNotEstablished"] : []),
       ...(plan ? ["recipeApplicationNotEvaluated"] : ["recipePublicationDecisionNotEvaluated"]),
       "downstreamProposalNotEvaluated",
     ],

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   replaySingleDocumentMigrationCase,
   reportSingleDocumentMigrationCase,
+  resolveMigrationLineupLabels,
 } from "../lib/ingestion/recipe-migration-case.ts";
 
 import { buildSingleDocumentMigrationLedger } from "../lib/ingestion/recipe-migration-ledger.ts";
@@ -235,6 +236,49 @@ test("single-document lineup pilot runs the protected review planner offline", (
     reportSingleDocumentMigrationCase(changed, revisions).recipeLineupDecision,
     "additions",
   );
+  const expectedIds = identities.map(({ id }) => id);
+  const mapped = reportSingleDocumentMigrationCase(changed, revisions);
+  for (const side of ["legacy", "recipe"]) {
+    assert.deepEqual(
+      mapped.lineupIdentities[side].map(({ artistId }) => artistId),
+      expectedIds,
+    );
+  }
+  assert.ok(!mapped.evidenceGaps.includes("lineupIdentityNotEstablished"));
+
+  const splitBaseline = structuredClone(changed);
+  splitBaseline.artists[1].aliases = ["Only In The Legacy Snapshot"];
+  assert.throws(
+    () => reportSingleDocumentMigrationCase(splitBaseline, revisions),
+    /same frozen artist identities/,
+  );
+  const splitRoster = structuredClone(changed);
+  splitRoster.reviewedLineup.lineup[0].artist.aliases = ["Only In The Roster"];
+  assert.throws(
+    () => reportSingleDocumentMigrationCase(splitRoster, revisions),
+    /roster identities must match/,
+  );
+
+  const ambiguous = structuredClone(changed);
+  ambiguous.artists.push({
+    id: "artist-unselected",
+    slug: "unselected",
+    name: "Other Act",
+    aliases: ["New Act"],
+  });
+  const held = reportSingleDocumentMigrationCase(ambiguous, revisions);
+  assert.equal(
+    held.recipeLineupDecision,
+    "additions",
+    "the protected planner only reads selected IDs",
+  );
+  assert.deepEqual(held.lineupIdentities.recipe[1], {
+    label: "New Act",
+    ownerIds: ["artist-1", "artist-unselected"],
+    artistId: null,
+  });
+  assert.ok(held.evidenceGaps.includes("lineupIdentityNotEstablished"));
+  assert.equal(held.migrationStatus, "blocked");
   const unchanged = reportSingleDocumentMigrationCase(fixture(2027, identities), revisions);
   assert.equal(unchanged.recipeLineupDecision, "noChanges");
   assert.equal(unchanged.migrationStatus, "blocked");
@@ -257,4 +301,18 @@ test("single-document lineup pilot runs the protected review planner offline", (
     status: "blocked",
     reason: "artistIdentityChanged",
   });
+});
+
+test("lineup label diagnostics require an exact canonical spelling or a frozen alias", () => {
+  const roster = [{ id: "id-1", slug: "fixture-act", name: "Fïxture Act", aliases: [] }];
+  const labels = ["Fïxture Act", "Fixture Act"];
+  assert.deepEqual(
+    resolveMigrationLineupLabels(labels, roster).map(({ artistId }) => artistId),
+    ["id-1", null],
+  );
+  roster[0].aliases.push("Fixture Act");
+  assert.deepEqual(
+    resolveMigrationLineupLabels(labels, roster).map(({ artistId }) => artistId),
+    ["id-1", "id-1"],
+  );
 });

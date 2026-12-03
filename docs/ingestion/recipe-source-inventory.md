@@ -180,7 +180,11 @@ Reports separate extraction from decisions and record which fields were observed
 For the lineup-only lane, supply the frozen roster, finality, selected linked
 identity records and exact billing-to-identity review intent. The offline pilot
 runs the same lineup planner as protected approval and distinguishes additions,
-no changes and a blocked decision. This does not exercise authorization,
+no changes and a blocked decision. Selected and roster identities must agree
+with the same frozen artist index used by legacy evaluation. The report lists
+raw labels and their exact canonical or alias owners on each path. A missing
+or ambiguous owner remains an evidence gap even if the scoped review planner
+can propose additions. This does not exercise authorization,
 database locks, application or downstream proposals. The fixtures are synthetic;
 a report does not certify source-wide coverage or cutover readiness even with an
 approved receipt for every measured difference. Discovery, multi-page legacy

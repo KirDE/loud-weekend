@@ -3052,6 +3052,31 @@ test("exact organizer approval publishes once, then records an observed no-op wi
   assert.deepEqual(await approveRecipeOrganizer(db, input), applied);
   assert.deepEqual(await approveRecipeOrganizer(db, freshCorrection), corrected);
   assert.deepEqual(await jobs(), beforeJobs);
+
+  // Recover a lost correction response after a newer reviewed decision.
+  const supersedingName = "Later Fixture Organizer";
+  const superseding = await approveRecipeOrganizer(db, await stage(supersedingName));
+  assert(superseding.status === "approved" && superseding.publicationId);
+  assert.notEqual(superseding.publicationId, corrected.publicationId);
+  const publicationCount = await db.catalogPublication.count();
+  const auditCount = await db.adminAuditEntry.count();
+  assert.deepEqual(await approveRecipeOrganizer(db, freshCorrection), corrected);
+  assert.deepEqual(await approveRecipeOrganizer(db, input), applied);
+  const readback = await db.editionOrganizer.findUniqueOrThrow({
+    where: { editionId: edition.id },
+  });
+  assert.equal(readback.name, supersedingName);
+  assert.equal(readback.publicationId, superseding.publicationId);
+  assert.deepEqual(
+    await db.catalogPublication.findUniqueOrThrow({ where: { id: corrected.publicationId } }),
+    current.publication,
+  );
+  assert.equal(await db.catalogPublication.count(), publicationCount);
+  assert.equal(await db.adminAuditEntry.count(), auditCount);
+  assert.deepEqual(await db.lineupEntry.findMany({ where: { editionId: edition.id } }), [
+    newerEntry,
+  ]);
+  assert.deepEqual(await jobs(), beforeJobs);
 });
 
 test("sealed single-page lineup review appends only the exact approved existing artist IDs", async (t) => {
