@@ -36,9 +36,10 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
   tx: Prisma.TransactionClient,
   request: ReviewKey | WorkerReviewKey,
   matched: Match,
-  allowCompleted = false,
+  scope: "staging" | "decision" | "application" = "staging",
 ) {
   const lock = matched === "stagingMatch";
+  const application = scope === "application";
   const blocked = (reason: ReviewBlocker) => ({ status: "blocked" as const, reason });
   const now = await databaseTime(tx);
   const worker = "worker" in request ? request.worker : null;
@@ -75,7 +76,8 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
       SELECT source.id FROM "FestivalSource" source
       JOIN "FestivalEdition" edition ON edition.id = source."editionId"
       WHERE source.id = ${attempt.sourceId} AND edition.id = ${attempt.editionId}
-      FOR SHARE OF source, edition
+      FOR SHARE OF source
+      ${application ? Prisma.sql`FOR UPDATE OF edition` : Prisma.sql`FOR SHARE OF edition`}
     `;
     if (!binding) return blocked("attemptNotCurrent");
   }
@@ -85,6 +87,14 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     leaseRecipeRevision: attempt.revision,
     leaseRecipeGeneration: attempt.generation,
     leaseOwner: worker ? worker.owner : { not: null },
+  };
+  const completedClaim = {
+    reviewPinId: attempt.id,
+    leaseOwner: null,
+    leaseExpiresAt: null,
+    leaseRecipeAttemptId: null,
+    leaseRecipeRevision: null,
+    leaseRecipeGeneration: null,
   };
   const source = await tx.festivalSource.findFirst({
     where: {
@@ -98,11 +108,17 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
       configurationBackfilledAt: { not: null },
       // Deprecation controls probe cadence, not the applicability of the exact
       // probe or of supported evidence from a completed partial probe.
-      OR: [liveClaim, ...(allowCompleted ? [{ reviewPinId: attempt.id, leaseOwner: null }] : [])],
+      OR:
+        scope === "staging"
+          ? [liveClaim]
+          : application
+            ? [completedClaim]
+            : [liveClaim, completedClaim],
       recipeActivation: { is: { revision: attempt.revision, generation: attempt.generation } },
     },
     select: {
       leaseExpiresAt: true,
+      leaseOwner: true,
       festivalSlug: true,
       reviewPinId: true,
       updatedAt: true,
@@ -111,7 +127,8 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
   });
   if (!source) return blocked("attemptNotCurrent");
   const completed =
-    allowCompleted &&
+    scope !== "staging" &&
+    source.leaseOwner === null &&
     source.reviewPinId === attempt.id &&
     source.leaseExpiresAt === null &&
     source.lastAttemptAt?.getTime() === source.updatedAt.getTime();
@@ -123,7 +140,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
   });
   const checkedAt = await databaseTime(tx);
   if (expiresAt <= checkedAt) return blocked("captureExpired");
-  if (!completed && (!source.leaseExpiresAt || source.leaseExpiresAt <= checkedAt))
+  if (!completed && (application || !source.leaseExpiresAt || source.leaseExpiresAt <= checkedAt))
     return blocked("attemptNotCurrent");
   return {
     status: matched,
@@ -133,6 +150,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     entryUrl: entry.url,
     manifestSha256,
     attempt,
+    baseline,
     preview,
   };
 }
@@ -185,7 +203,7 @@ export async function inspectStagedRecipeReview(
       tx,
       { id: captureId, actorId },
       "apparentMatch",
-      true,
+      "decision",
     );
     return match.status === "blocked"
       ? { status: "pendingBlocked" as const, captureId, reason: match.reason }
@@ -201,20 +219,96 @@ export async function lockRecipeReviewAdministrator(tx: Prisma.TransactionClient
 }
 
 /**
- * Revalidate in the serializable candidate-staging transaction, before taking any source
- * or catalogue locks. The result is valid only in that transaction and cannot authorize publication.
+ * Revalidate in the serializable transaction before taking any source or catalogue locks.
+ * Application uses the stricter completed-only fence; its caller must also lock and verify
+ * the exact candidate through lockCompletedRecipeCandidate.
  */
 export async function lockRecipeReviewInput(
   tx: Prisma.TransactionClient,
   key: ReviewKey | WorkerReviewKey,
-  scope: "staging" | "decision" = "staging",
+  scope: "staging" | "decision" | "application" = "staging",
 ) {
   const [settings] = await tx.$queryRaw<{ isolation: string }[]>`
     SELECT current_setting('transaction_isolation') AS isolation
   `;
   if (settings?.isolation !== "serializable") {
-    throw new Error("Recipe candidate staging requires a serializable transaction");
+    throw new Error("Recipe review requires a serializable transaction");
   }
   if ("actorId" in key) await lockRecipeReviewAdministrator(tx, key.actorId);
-  return checkRecipeReviewInput(tx, key, "stagingMatch", scope === "decision");
+  return checkRecipeReviewInput(tx, key, "stagingMatch", scope);
+}
+
+/**
+ * Start approval/application only from a completed, unchanged, pending candidate.
+ * Read the evidence from the sealed replay, never from mutable candidate fields.
+ * This is a transaction-local precondition, not a decision or a receipt.
+ */
+export async function lockCompletedRecipeCandidate(
+  tx: Prisma.TransactionClient,
+  {
+    candidateId,
+    captureId,
+    manifestSha256,
+    actorId,
+  }: {
+    candidateId: string;
+    captureId: string;
+    manifestSha256: string;
+    actorId: string;
+  },
+) {
+  const match = await lockRecipeReviewInput(tx, { id: captureId, actorId }, "application");
+  if (match.status !== "stagingMatch") return match;
+  const blocked = (reason: "captureMismatch" | "candidateNotPending" | "stagingMismatch") => ({
+    status: "blocked" as const,
+    reason,
+  });
+  if (match.manifestSha256 !== manifestSha256) return blocked("captureMismatch");
+
+  // Source and edition are locked first, in worker order. This locks the exact
+  // candidate before checking the audit or handing control to the apply code.
+  const [candidate] = await tx.$queryRaw<{ id: string }[]>`
+    SELECT candidate.id
+    FROM "IngestionCandidate" candidate
+    JOIN "IngestionAttempt" attempt ON attempt.id = candidate."attemptId"
+    WHERE candidate.id = ${candidateId}
+      AND attempt."recipeCaptureId" = ${captureId} AND attempt.status = 'REVIEW'
+      AND attempt."runId" = candidate."runId" AND attempt."requestedUrl" = ${match.entryUrl}
+      AND candidate."festivalSlug" = ${match.festivalSlug}
+      AND attempt."festivalSlug" = candidate."festivalSlug"
+      AND candidate."sourceYear" = ${match.preview.editionYear}
+      AND candidate."reviewState" = 'PENDING' AND candidate.publishable = false
+      AND candidate."reviewActor" IS NULL AND candidate."reviewedAt" IS NULL AND candidate."publishedAt" IS NULL
+    FOR UPDATE OF candidate
+  `;
+  if (!candidate) return blocked("candidateNotPending");
+  const [audit, duplicate] = await tx.adminAuditEntry.findMany({
+    where: { action: "ingestion.recipe.stage", target: candidateId },
+    select: { metadata: true },
+    take: 2,
+  });
+  if (
+    duplicate ||
+    !isDeepStrictEqual(audit?.metadata, {
+      captureId,
+      attemptPinId: match.attempt.id,
+      manifestSha256,
+    })
+  ) {
+    return blocked("stagingMismatch");
+  }
+  // Checking the clock again matters if a competing decision held the row.
+  const { expiresAt } = await tx.importerRecipeCaptureRun.findUniqueOrThrow({
+    where: { id: captureId },
+    select: { expiresAt: true },
+  });
+  const checkedAt = await databaseTime(tx);
+  if (expiresAt <= checkedAt)
+    return { status: "blocked" as const, reason: "captureExpired" as const };
+  return {
+    ...match,
+    status: "applicationMatch" as const,
+    candidateId,
+    checkedAt: checkedAt.toISOString(),
+  };
 }

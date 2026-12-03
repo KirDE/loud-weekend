@@ -31,6 +31,7 @@ import {
 import { replaySealedRecipe, sealRecipeCaptures } from "../lib/ingestion/recipes/sealed-replay.ts";
 import {
   inspectRecipeReviewInput,
+  lockCompletedRecipeCandidate,
   inspectStagedRecipeReview,
   lockRecipeReviewInput,
 } from "../lib/ingestion/recipes/review-preflight.ts";
@@ -2312,6 +2313,24 @@ for (const partial of [false, true]) {
         })();
     assert(staged.status === "staged");
     const { captureId, candidateId } = staged;
+    const capture = await db.importerRecipeCaptureRun.findUniqueOrThrow({
+      where: { id: captureId },
+    });
+    const check = (
+      override: Partial<{ candidateId: string; actorId: string; manifestSha256: string }> = {},
+    ) =>
+      db.$transaction(
+        (tx) =>
+          lockCompletedRecipeCandidate(tx, {
+            candidateId,
+            captureId,
+            actorId: scope.actorId,
+            manifestSha256: capture.manifestSha256,
+            ...override,
+          }),
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      );
+    assert.deepEqual(await check(), { status: "blocked", reason: "attemptNotCurrent" });
     const complete = (candidate = candidateId, identity = worker) =>
       completeStagedRecipeReview(db, { captureId, candidateId: candidate, worker: identity });
     const getSource = () => db.festivalSource.findUniqueOrThrow({ where });
@@ -2334,6 +2353,29 @@ for (const partial of [false, true]) {
     assert.deepEqual(completed.lastSuccessAt, partial ? previousSuccess : completed.lastAttemptAt);
     assert.equal((await complete()).status, "blocked");
     assert.deepEqual(await getSource(), completed);
+    const ready = await check();
+    assert.equal(ready.status, "applicationMatch");
+    assert.deepEqual(await check({ manifestSha256: "f".repeat(64) }), {
+      status: "blocked",
+      reason: "captureMismatch",
+    });
+    assert.deepEqual(await check({ candidateId: randomUUID() }), {
+      status: "blocked",
+      reason: "candidateNotPending",
+    });
+    const candidateWhere = { id: candidateId };
+    const storedCandidate = await db.ingestionCandidate.findUniqueOrThrow({
+      where: candidateWhere,
+    });
+    await db.ingestionCandidate.update({
+      where: candidateWhere,
+      data: { sourceYear: storedCandidate.sourceYear! - 1 },
+    });
+    assert.deepEqual(await check(), { status: "blocked", reason: "candidateNotPending" });
+    await db.ingestionCandidate.update({
+      where: candidateWhere,
+      data: { sourceYear: storedCandidate.sourceYear },
+    });
     const key = { candidateId, actorId: scope.actorId };
     const inspect = () => inspectStagedRecipeReview(db, key);
     const pending = await inspect();
@@ -2350,6 +2392,7 @@ for (const partial of [false, true]) {
         reason: "catalogueChanged",
         captureId,
       });
+      assert.deepEqual(await check(), { status: "blocked", reason: "catalogueChanged" });
       await db.festivalEdition.update({ where: { id: edition.id }, data: { status: "TBA" } });
       assert.equal(
         (
@@ -2362,10 +2405,22 @@ for (const partial of [false, true]) {
         ).status,
         "rejected",
       );
+      assert.deepEqual(await check(), { status: "blocked", reason: "candidateNotPending" });
       await select(1, false);
       assert.equal((await inspect()).status, "rejected");
     } else {
+      await db.adminAuditEntry.create({
+        data: {
+          actorId: scope.actorId,
+          actorLabel: "administrator",
+          action: "ingestion.recipe.stage",
+          target: candidateId,
+          metadata: { captureId },
+        },
+      });
+      assert.deepEqual(await check(), { status: "blocked", reason: "stagingMismatch" });
       await db.festivalSource.update({ where, data: { nextRunAt: null } });
+      assert.deepEqual(await check(), { status: "blocked", reason: "attemptNotCurrent" });
       assert.equal(
         (await inspect()).status,
         "pendingBlocked",

@@ -153,8 +153,12 @@ append-only receipt agrees with the candidate's reviewer, capture, digest and
 attempt pin; inconsistent history is invalid. No reviewer identity or captured
 documents are returned, and the lookup does not confer authority. Rollback does
 not rewrite candidate history, and a recorded rejection remains visible after
-body purge. There is not yet an operator route, recipe approval or apply path. Historical
-replay remains subject to capture retention.
+body purge. The internal application preflight requires the completed review pin
+(not a live claim) and locks the edition and exact pending candidate in a
+serializable transaction. It checks the append-only staging audit and sealed
+capture lineage rather than using the candidate's mutable normalized payload.
+This preflight neither approves nor changes catalogue data. There is not yet
+an operator route or apply path. Historical replay remains subject to capture retention.
 
 All scans have sentinel bounds: 1,000 sources, 1,000 pending REVIEW candidates, and 100
 evidence rows and 100 diff rows per scanned candidate. At most 2,000 identities receive one
