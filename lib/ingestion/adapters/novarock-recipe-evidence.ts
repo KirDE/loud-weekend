@@ -1,5 +1,9 @@
 import { load, type CheerioAPI } from "cheerio";
-import { hiddenHtmlEvidence, normalizeRecipeText } from "../recipes/replay.ts";
+import {
+  hiddenHtmlEvidence,
+  normalizeRecipeText,
+  type diagnoseRecipeReplay,
+} from "../recipes/replay.ts";
 import { sha256Text, type Capture } from "../recipes/capture.ts";
 import type { RecipeObservation } from "../recipe-observations.ts";
 import type { FestivalSource } from "../types.ts";
@@ -158,6 +162,34 @@ export function observeNovarockSealedStock(
     },
   };
   return { stock, claim };
+}
+
+/** Require the exact required companion from the sealed discovery graph. */
+export function observeNovarockCollectedStock(
+  source: FestivalSource,
+  preview: ReturnType<typeof diagnoseRecipeReplay>,
+  captures: readonly Capture[],
+) {
+  if (!preview.requiredCollectionComplete || preview.documents[0]?.url !== source.url) return null;
+  const entry = preview.documents[0];
+  const steps = preview.steps.filter(
+    (step) => step.outcome === "collected" && step.evidence.url === novarockTicketsUrl,
+  );
+  const [step] = steps;
+  if (
+    steps.length !== 1 ||
+    step.outcome !== "collected" ||
+    !step.required ||
+    step.discovery?.parentStepId !== entry.stepId ||
+    step.discovery.parentDocumentSha256 !== entry.documentSha256 ||
+    step.discovery.targetUrl !== novarockTicketsUrl
+  ) {
+    return null;
+  }
+  const ticketCaptures = captures.filter(({ url }) => url === novarockTicketsUrl);
+  return ticketCaptures.length === 1
+    ? observeNovarockSealedStock(source, preview.editionYear, ticketCaptures[0], step.evidence)
+    : null;
 }
 
 export function readNovarockRecipeBilling(body: string, labels: readonly string[]) {

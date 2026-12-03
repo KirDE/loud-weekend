@@ -1,8 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { observeNovarockSealedStock } from "../lib/ingestion/adapters/novarock-recipe-evidence.ts";
+import {
+  observeNovarockCollectedStock,
+  observeNovarockSealedStock,
+} from "../lib/ingestion/adapters/novarock-recipe-evidence.ts";
 import { replaySingleDocumentMigrationCase } from "../lib/ingestion/recipe-migration-case.ts";
 import { replayNovarockMigrationCase } from "../lib/ingestion/recipe-migration-novarock.ts";
+import { validateRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
+import {
+  prepareRecipeCaptureSet,
+  replaySealedRecipe,
+} from "../lib/ingestion/recipes/sealed-replay.ts";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
 
 import {
@@ -106,6 +114,58 @@ test("ticket proof cannot substitute issuer, edition, replay receipt or document
   assert.equal(read({ proof: { ...receipt, url: lineup } }), null);
   assert.equal(read({ proof: { ...receipt, observedAt: "2026-10-10T14:00:00.000Z" } }), null);
   assert.equal(read({ doc: { ...capture, format: "json" } }), null);
+});
+
+test("ordinary recipe readers can seal a fixture ticket companion without enabling extended readers", () => {
+  const marker = '<span id="fixture-edition">2027</span>';
+  const recipe = structuredClone(input.recipe);
+  for (const step of recipe.steps) {
+    delete step.section;
+    step.fields = {};
+    step.edition = { kind: "html", selector: "#fixture-edition" };
+  }
+  recipe.steps[0].fields.lineup = { kind: "html", selector: "#fixture-artist" };
+  const { binding, recipe: admitted } = validateRecipeDraft(input.binding, recipe);
+  const captures = responses.map(({ url, body }) => ({
+    url,
+    body: body.replace(
+      "</body>",
+      marker +
+        (url === lineup ? '<span id="fixture-artist">Fixture Artist</span>' : "") +
+        "</body>",
+    ),
+    format: "html",
+    observedAt: input.observedAt,
+  }));
+  assert(captures.every(({ body }) => body.includes(marker)));
+  const sealed = prepareRecipeCaptureSet(binding, admitted, captures, input.expiresAt);
+  const replay = replaySealedRecipe(
+    binding,
+    admitted,
+    sealed.sha256,
+    sealed.manifest,
+    captures,
+    input.replayAt,
+  );
+  assert.equal(replay.status, "replayed");
+  const { preview } = replay;
+  assert.equal(preview.requiredCollectionComplete, true);
+  assert.deepEqual(Object.keys(preview.observations), ["lineup"]);
+  const observed = observeNovarockCollectedStock(input.source, preview, captures);
+  assert.equal(observed.claim.value.stock, "available");
+  assert.equal(observed.stock.evidence.documentSha256, sealed.manifest.documents[1].sha256);
+  const [entry, ticket] = preview.steps;
+  for (const step of [
+    { ...ticket, required: false },
+    { ...ticket, discovery: undefined },
+    { ...ticket, discovery: { ...ticket.discovery, parentDocumentSha256: "0".repeat(64) } },
+  ]) {
+    assert.equal(
+      observeNovarockCollectedStock(input.source, { ...preview, steps: [entry, step] }, captures),
+      null,
+    );
+  }
+  assert.equal(observeNovarockCollectedStock(input.source, preview, [captures[0]]), null);
 });
 
 test("a required ticket HTTP failure survives sealing and suppresses legacy extraction", async () => {
