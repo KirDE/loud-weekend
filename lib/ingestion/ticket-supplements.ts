@@ -352,6 +352,16 @@ export function observeTicketSupplement(
     });
   // Like JSON-LD edition metadata, a decorative aria-hidden ticket stub is
   // identity metadata only. Stock still requires visible ordinary-pass controls.
+  const motocultorMusicFestivals: Record<string, unknown>[] = [];
+  if (source.festivalSlug === "motocultor")
+    $("head > script[type='application/ld+json']").each((_, node) => {
+      try {
+        const value = JSON.parse($(node).text());
+        if (value?.["@type"] === "MusicFestival") motocultorMusicFestivals.push(value);
+      } catch {
+        // Missing usable edition metadata cannot establish compact-card stock.
+      }
+    });
   const motocultorEditions = new Map<object, { brand: string; year: string; dates: string }>();
   if (source.festivalSlug === "motocultor")
     $(".passes__list > .pass > .ticket").each((_, element) => {
@@ -383,19 +393,86 @@ export function observeTicketSupplement(
     const cards = $(".passes__list > .pass > .ticket").filter(
       (_, card) => text($(card).children(".ticket__main").children("h3").text()) === "Pass 4 jours",
     );
+    const compactCards = $("section.passes > ul.passes__list > li.pass").filter((_, card) =>
+      $(card)
+        .children("h3")
+        .toArray()
+        .some((heading) => text($(heading).text()) === "Pass 4 jours"),
+    );
+    if (compactCards.length) {
+      if (compactCards.length !== 1 || cards.length)
+        return fail("ordinary four-day pass duplicated");
+      const [event] = motocultorMusicFestivals;
+      const isEditionDate = (value: unknown): value is string =>
+        typeof value === "string" &&
+        new RegExp(`^${year}-[0-9]{2}-[0-9]{2}$`).test(value) &&
+        Number.isFinite(Date.parse(value)) &&
+        new Date(value).toISOString().slice(0, 10) === value;
+      if (
+        motocultorMusicFestivals.length !== 1 ||
+        event.name !== `Motocultor Festival ${year}` ||
+        event.url !== url ||
+        !isEditionDate(event.startDate) ||
+        !isEditionDate(event.endDate) ||
+        Date.parse(event.endDate) - Date.parse(event.startDate) !== 3 * 86_400_000 ||
+        (dates?.startDate && dates.startDate !== event.startDate) ||
+        (dates?.endDate && dates.endDate !== event.endDate) ||
+        !Array.isArray(event.offers)
+      )
+        return fail("compact pass edition absent or conflicting");
+      const ordinaryOffers = event.offers.filter((offer) => offer?.name === "Pass 4 jours");
+      const [offer] = ordinaryOffers;
+      const card = compactCards.first();
+      const price = card.children("p.pass__price");
+      const buy = card.children("a.pass__cta[href]");
+      const priceText = text(price.text());
+      const amount = /^(\d+(?:[.,]\d{1,2})?)\s*€$/.exec(priceText);
+      const disabled = "[disabled], [aria-disabled='true'], .disabled, .is-disabled";
+      const href = buy.attr("href");
+      // The compact card and the same ordinary offer must agree. Neither a
+      // generic sales CTA nor stock from a day/VIP offer is sufficient.
+      if (
+        ordinaryOffers.length !== 1 ||
+        offer["@type"] !== "Offer" ||
+        offer.availability !== "https://schema.org/InStock" ||
+        offer.priceCurrency !== "EUR" ||
+        typeof offer.price !== "number" ||
+        offer.price <= 0 ||
+        !amount ||
+        Number(amount[1].replace(",", ".")) !== offer.price ||
+        card.children("h3").length !== 1 ||
+        !card.hasClass("pass--on-sale") ||
+        card.is(".pass--vip, .pass--sold-out") ||
+        price.length !== 1 ||
+        buy.length !== 1 ||
+        price.closest(disabled).length ||
+        price.find(disabled).length ||
+        buy.closest(disabled).length ||
+        buy.find(disabled).length ||
+        text(buy.text()) !== "Pass 4 jours, Prendre mon pass" ||
+        href !== offer.url ||
+        !href ||
+        !/^https:\/\/feverup\.com\/m\/\d+(?:\?thm=\d+)?$/.test(href)
+      )
+        return fail("no corroborated compact ordinary four-day admission");
+      return {
+        status: "available",
+        excerpt: `Motocultor Festival ${year}; Pass 4 jours; ${priceText}; matching organizer InStock offer`,
+      };
+    }
     if (cards.length !== 1) return fail("ordinary four-day pass absent or duplicated");
     const card = cards.first(),
       metadata = motocultorEditions.get(card[0]);
-    const dates = (metadata?.dates ?? "").match(
+    const stubDates = (metadata?.dates ?? "").match(
       new RegExp(`^(\\d{1,2})\\s*[-–]\\s*(\\d{1,2})\\s+août\\s+${year}$`),
     );
     if (
       metadata?.brand !== "Motocultor Festival" ||
       metadata?.year !== String(year) ||
-      !dates ||
-      Number(dates[2]) - Number(dates[1]) !== 3 ||
-      Number(dates[1]) < 1 ||
-      Number(dates[2]) > 31
+      !stubDates ||
+      Number(stubDates[2]) - Number(stubDates[1]) !== 3 ||
+      Number(stubDates[1]) < 1 ||
+      Number(stubDates[2]) > 31
     )
       return fail("four-day admission edition absent or conflicting");
     const main = card.children(".ticket__main");

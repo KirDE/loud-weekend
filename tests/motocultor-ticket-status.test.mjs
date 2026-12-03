@@ -43,6 +43,125 @@ test("Motocultor: regular four-day pass remains available despite sold-out early
   assert.equal(observe(fixture).warning, undefined);
   assert.equal(observe(fixture.replaceAll("239", "249")).status, "available");
 });
+const compact = readFileSync(
+  new URL("./fixtures/ticket-status/motocultor-compact-pass.html", import.meta.url),
+  "utf8",
+);
+const editCompact = (edit) => {
+  const $ = load(compact);
+  const event = JSON.parse($("script[type='application/ld+json']").text());
+  const ordinary = $(".passes__list > .pass").first();
+  edit($, event, ordinary);
+  $("script[type='application/ld+json']").text(JSON.stringify(event));
+  return $.html();
+};
+test("Motocultor: new official card and edition-bound offer confirm regular four-day stock", () => {
+  const result = observe(compact);
+  assert.equal(result.status, "available");
+  assert.match(result.excerpt, /Pass 4 jours.*239.*InStock/);
+  const changedPrice = compact.replaceAll("239", "249");
+  assert.equal(observe(changedPrice).status, "available");
+});
+for (const [name, edit] of [
+  [
+    "archived offer",
+    (_, e) => {
+      e.startDate = "2026-08-19";
+    },
+  ],
+  [
+    "invalid dates",
+    (_, e) => {
+      e.startDate = "2027-02-29";
+      e.endDate = "2027-03-04";
+    },
+  ],
+  [
+    "wrong edition URL",
+    (_, e) => {
+      e.url = "https://foreign.example.test/";
+    },
+  ],
+  [
+    "other admission only",
+    (_, e) => {
+      e.offers.shift();
+    },
+  ],
+  [
+    "duplicate offer",
+    (_, e) => {
+      e.offers.push(e.offers[0]);
+    },
+  ],
+  [
+    "out-of-stock offer",
+    (_, e) => {
+      e.offers[0].availability = "https://schema.org/SoldOut";
+    },
+  ],
+  [
+    "conflicting price",
+    (_, e) => {
+      e.offers[0].price = 240;
+    },
+  ],
+  [
+    "conflicting seller link",
+    (_, e) => {
+      e.offers[0].url += "&session_id=123";
+    },
+  ],
+  [
+    "foreign seller",
+    (_, e, card) => {
+      e.offers[0].url = "https://foreign.example.test/m/123";
+      card.find("a").attr("href", e.offers[0].url);
+    },
+  ],
+  [
+    "VIP card",
+    (_, e, card) => {
+      card.addClass("pass--vip");
+    },
+  ],
+  [
+    "link without sale marker",
+    (_, e, card) => {
+      card.removeClass("pass--on-sale");
+    },
+  ],
+  [
+    "conflicting card state",
+    (_, e, card) => {
+      card.addClass("pass--sold-out");
+    },
+  ],
+  [
+    "hidden card",
+    (_, e, card) => {
+      card.attr("hidden", "");
+    },
+  ],
+  [
+    "disabled link",
+    (_, e, card) => {
+      card.find("a").attr("aria-disabled", "true");
+    },
+  ],
+  [
+    "duplicate ordinary card",
+    (_, e, card) => {
+      card.after(card.clone());
+    },
+  ],
+])
+  test(`Motocultor compact: ${name} abstains`, () => {
+    const result = observe(editCompact(edit));
+    assert.equal(result.status, undefined);
+    assert.ok(result.warning);
+  });
+
 for (const [name, html] of [
   ["archived page", fixture.replaceAll("2027", "2026")],
   [
