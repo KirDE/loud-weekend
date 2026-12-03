@@ -70,7 +70,37 @@ Registering a draft does not configure a worker or change source cadence.
 The internal draft repository requires an administrator identity and an exact
 registered source and edition. It appends an immutable binding/recipe pair and
 an audit receipt in one transaction. Each edit appends a different revision;
-never overwrite a previously reviewed pair. The repository is not a public API.
+never overwrite a previously reviewed pair.
+
+### Administrator recipe API
+
+Use `POST /api/admin/importer-recipes` with a current administrator session,
+the trusted application `Origin` header and a JSON object with an `operation`
+field. Editors and ingestion-agent credentials do not grant access. Replies
+are not cacheable. The request envelope is capped at 5 MiB of UTF-8 JSON,
+independently of the four-document and per-document limits in the engine;
+for large comparisons, use two separate previews rather than exceeding the
+wire limit. Submit only public-source captures, not credentials or private data.
+
+- `validate` accepts `binding` and `recipe` without saving. `register` also
+  requires `sourceId` and `editionId` and appends the validated pair.
+- `preview` takes `sourceId`, `revision` and `captures`. `compare` takes
+  `sourceId`, `revisions: { before, after }` and `input`: either
+  `{ mode: "shared", captures }` or `{ mode: "per-revision", before, after }`.
+  Each capture has `url`, `format` (`html` or `json`), UTC millisecond
+  `observedAt` and `body`. The output contains extracted evidence, not the
+  original body. No command fetches a source on behalf of the operator.
+- `selection` takes `sourceId` and returns the edition ID, selected revision
+  (or null for legacy) and generation. After reviewing the diff, `select`
+  takes `sourceId`, `expectedGeneration`, `reason` and
+  `target: { revision, captures }` to select an exact revision, including a
+  previous revision for rollback. Use `target: null` to return to legacy.
+  A stale generation returns 409. On an uncertain response, first call
+  `selectionReceipt` with the same fields instead of resubmitting the write.
+- To inspect or decide a staged candidate, use the [recipe review API](ingestion-agent-review.md#administrator-recipe-review-api).
+
+Deploying this API does not change any selection. Default-mode release checks
+must read status only; exercise selection and rollback on a disposable DB.
 
 Recipe acquisition uses one PostgreSQL-coordinated slot per canonical HTTPS
 origin across worker processes. Different bindings, editions and revisions
@@ -162,13 +192,14 @@ removes only expired bodies and preserves audit lineage. The internal batch
 operation uses a trusted clock and removes at most 32 bodies per call, oldest
 expiry first among unlocked rows. Concurrent batches skip locked bodies: a
 count of zero means nothing was removed by that call, not proof that no
-expired bodies remain. No automatic cleanup is configured. Restoring a
+expired bodies remain. The native due path runs this batch; see the native
+execution contract below. Restoring a
 pre-expiry snapshot does not extend the original expiry. The logical budget
 does not bound database files, audit manifests, WAL or backups. Before enabling
 production capture, approve operational quotas and purge cadence, access and
 backup-retention controls, and verify an isolated restore under those controls.
-The excerpt-only production storage policy above is unchanged. Transport
-metadata, full catalogue reconciliation and shadow isolation are not yet integrated.
+The excerpt-only policy still applies to the legacy path; retained recipe
+captures are governed by the separate policy above.
 
 The internal activation operation requires an administrator, the expected
 selection generation, a concise non-sensitive audit reason, and successful offline replay against the exact target

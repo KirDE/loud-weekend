@@ -6,7 +6,7 @@ import {
   replayStoredRecipeCaptures,
   type CaptureAttempt,
 } from "./capture-store.ts";
-import { requireRecipeAdministrator } from "./drafts.ts";
+import { RecipeAdministratorRequiredError, requireRecipeAdministrator } from "./drafts.ts";
 import { recipeCollectionOutcome } from "./replay.ts";
 import { reconcileSealedRecipeReview } from "./review-observations.ts";
 import {
@@ -243,7 +243,8 @@ export async function lockRecipeReviewAdministrator(tx: Prisma.TransactionClient
   const [administrator] = await tx.$queryRaw<{ id: string }[]>`
     SELECT id FROM "User" WHERE id = ${actorId} AND role = 'ADMIN' FOR SHARE
   `;
-  if (!administrator) throw new Error("Recipe review requires an administrator");
+  if (!administrator)
+    throw new RecipeAdministratorRequiredError("Recipe review requires an administrator");
 }
 
 /**

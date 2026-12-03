@@ -1,0 +1,241 @@
+import { Prisma } from "@prisma/client";
+import { z } from "zod";
+import { rejectUntrustedOrigin, requireAdminActor } from "@/lib/admin-auth";
+import { db } from "@/lib/db";
+import {
+  changeRecipeActivation,
+  findRecipeActivationReceipt,
+  RecipeSelectionConflictError,
+  RecipeSelectionInputError,
+} from "@/lib/ingestion/recipes/activation";
+import { captureInput } from "@/lib/ingestion/recipes/capture";
+import {
+  diffRecipeDrafts,
+  RecipeAdministratorRequiredError,
+  RecipeNotApplicableError,
+  registerRecipeDraft,
+  replayRecipeDraft,
+} from "@/lib/ingestion/recipes/drafts";
+import { RecipeReplayError } from "@/lib/ingestion/recipes/replay";
+import {
+  approveRecipeLineup,
+  inspectRecipeLineupIdentities,
+} from "@/lib/ingestion/recipes/review-lineup";
+import { approveRecipeOrganizer } from "@/lib/ingestion/recipes/review-organizer";
+import { inspectStagedRecipeReview } from "@/lib/ingestion/recipes/review-preflight";
+import {
+  lineupApprovalIntent,
+  lineupIdentitySelection,
+  organizerApprovalIntent,
+  recipeRejectionReason,
+} from "@/lib/ingestion/recipes/review-receipt";
+import { rejectRecipeReview } from "@/lib/ingestion/recipes/review-rejection";
+import {
+  MAX_DOCUMENTS,
+  RecipeTargetError,
+  validateRecipePair,
+} from "@/lib/ingestion/recipes/schema";
+
+const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
+const revision = z.int().min(1).max(2147483647);
+const captures = z.array(captureInput).min(1).max(MAX_DOCUMENTS);
+const selection = {
+  sourceId: id,
+  expectedGeneration: z.int().min(0).max(2147483646),
+  reason: z.string().max(300),
+  target: z.strictObject({ revision, captures }).nullable(),
+};
+const pair = { binding: z.unknown(), recipe: z.unknown() };
+const input = z.discriminatedUnion("operation", [
+  z.strictObject({ operation: z.literal("validate"), ...pair }),
+  z.strictObject({ operation: z.literal("register"), sourceId: id, editionId: id, ...pair }),
+  z.strictObject({ operation: z.literal("preview"), sourceId: id, revision, captures }),
+  z.strictObject({
+    operation: z.literal("compare"),
+    sourceId: id,
+    revisions: z.strictObject({ before: revision, after: revision }),
+    input: z.discriminatedUnion("mode", [
+      z.strictObject({ mode: z.literal("shared"), captures }),
+      z.strictObject({ mode: z.literal("per-revision"), before: captures, after: captures }),
+    ]),
+  }),
+  z.strictObject({ operation: z.literal("selection"), sourceId: id }),
+  z.strictObject({ operation: z.literal("select"), ...selection }),
+  z.strictObject({ operation: z.literal("selectionReceipt"), ...selection }),
+  z.strictObject({ operation: z.literal("pending"), sourceId: id }),
+  z.strictObject({ operation: z.literal("candidate"), candidateId: id }),
+  z.strictObject({ operation: z.literal("identities"), artistIds: lineupIdentitySelection }),
+  z.strictObject({
+    operation: z.literal("approveOrganizer"),
+    candidateId: id,
+    intent: organizerApprovalIntent,
+  }),
+  z.strictObject({
+    operation: z.literal("approveLineup"),
+    candidateId: id,
+    intent: lineupApprovalIntent,
+  }),
+  z.strictObject({
+    operation: z.literal("reject"),
+    candidateId: id,
+    captureId: id,
+    manifestSha256: organizerApprovalIntent.shape.manifestSha256,
+    reason: recipeRejectionReason,
+  }),
+]);
+
+// This caps the encoded JSON envelope independently of per-document parser limits.
+const maxRequestBytes = 5 * 1024 * 1024;
+
+function reply(payload: unknown, status = 200) {
+  return Response.json(payload, { status, headers: { "Cache-Control": "no-store" } });
+}
+
+async function parse(request: Request) {
+  if (!request.body) return { error: reply({ error: "Invalid recipe request." }, 400) };
+  const reader = request.body.getReader();
+  try {
+    let size = 0;
+    const chunks: Uint8Array[] = [];
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxRequestBytes) {
+        void reader.cancel().catch(() => undefined);
+        return { error: reply({ error: "Recipe request is too large." }, 413) };
+      }
+      chunks.push(value);
+    }
+    const value: unknown = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)),
+    );
+    const parsed = input.safeParse(value);
+    if (parsed.success) return { data: parsed.data };
+  } catch {
+    // Invalid UTF-8/JSON or an incomplete stream. Never echo capture bytes.
+  } finally {
+    reader.releaseLock();
+  }
+  return { error: reply({ error: "Invalid recipe request." }, 400) };
+}
+
+async function execute(command: z.infer<typeof input>, actorId: string): Promise<Response> {
+  switch (command.operation) {
+    case "validate": {
+      const { binding, recipe } = validateRecipePair(command.binding, command.recipe);
+      if (binding.revision !== recipe.revision)
+        throw new RecipeTargetError("Draft revisions must match");
+      return reply({ revision: recipe.revision });
+    }
+    case "register":
+      return reply(
+        await registerRecipeDraft(db, { ...command, actorId }, command.binding, command.recipe),
+        201,
+      );
+    case "preview":
+      return reply(
+        await replayRecipeDraft(
+          db,
+          { sourceId: command.sourceId, revision: command.revision },
+          command.captures,
+        ),
+      );
+    case "compare":
+      return reply(await diffRecipeDrafts(db, command.sourceId, command.revisions, command.input));
+    case "selection": {
+      const source = await db.festivalSource.findUnique({
+        where: { id: command.sourceId },
+        select: {
+          editionId: true,
+          recipeActivation: { select: { revision: true, generation: true } },
+        },
+      });
+      return source
+        ? reply({
+            editionId: source.editionId,
+            selection: source.recipeActivation ?? { revision: null, generation: 0 },
+          })
+        : reply({ error: "Source not found." }, 404);
+    }
+    case "select":
+      return reply(await changeRecipeActivation(db, { ...command, actorId }));
+    case "selectionReceipt":
+      return reply({ receipt: await findRecipeActivationReceipt(db, { ...command, actorId }) });
+    case "pending":
+      return reply({
+        candidates: await db.ingestionCandidate.findMany({
+          where: {
+            reviewState: "PENDING",
+            attempt: { status: "REVIEW", recipeCapture: { sourceId: command.sourceId } },
+          },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          take: 50,
+          select: { id: true, createdAt: true },
+        }),
+      });
+    case "candidate": {
+      const result = await inspectStagedRecipeReview(db, { ...command, actorId });
+      return reply(result, result.status === "notFound" ? 404 : 200);
+    }
+    case "identities":
+      return reply(await inspectRecipeLineupIdentities(db, actorId, command.artistIds));
+    case "approveOrganizer":
+      return decision(
+        await approveRecipeOrganizer(db, {
+          ...command.intent,
+          candidateId: command.candidateId,
+          actorId,
+        }),
+      );
+    case "approveLineup":
+      return decision(
+        await approveRecipeLineup(db, {
+          ...command.intent,
+          candidateId: command.candidateId,
+          actorId,
+        }),
+      );
+    case "reject":
+      return decision(await rejectRecipeReview(db, { ...command, actorId }));
+  }
+}
+
+function decision(result: { status: string }) {
+  return reply(result, result.status === "blocked" ? 409 : 200);
+}
+
+export async function POST(request: Request) {
+  if (rejectUntrustedOrigin(request)) return reply({ error: "Untrusted request origin." }, 403);
+  const auth = await requireAdminActor(["ADMIN"]);
+  if (auth.response) {
+    return reply({ error: "Administrator session required." }, auth.response.status);
+  }
+
+  const parsed = await parse(request);
+  if (parsed.error) return parsed.error;
+  try {
+    return await execute(parsed.data, auth.actor.id);
+  } catch (error) {
+    if (error instanceof RecipeAdministratorRequiredError) {
+      return reply({ error: "Administrator session required." }, 403);
+    }
+    if (
+      error instanceof z.ZodError ||
+      error instanceof RecipeTargetError ||
+      error instanceof RecipeReplayError ||
+      error instanceof RecipeSelectionInputError
+    ) {
+      return reply({ error: "Invalid recipe or capture evidence." }, 422);
+    }
+    if (
+      error instanceof RecipeNotApplicableError ||
+      error instanceof RecipeSelectionConflictError ||
+      (error instanceof Prisma.PrismaClientKnownRequestError &&
+        ["P2002", "P2025", "P2034"].includes(error.code))
+    ) {
+      return reply({ error: "Recipe state does not match this request." }, 409);
+    }
+    return reply({ error: "Recipe operation failed." }, 500);
+  }
+}

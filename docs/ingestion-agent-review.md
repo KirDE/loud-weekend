@@ -287,7 +287,7 @@ A no-op records the field's observed-at time and document proof without a new
 publication. An optional failure cannot refresh source health, another field
 or a provider queue. The same reviewer and intent recover the historical
 decision, including its nullable publication ID, even after rollback or
-capture-body purge. This operation is not yet exposed via a CLI or HTTP route.
+capture-body purge.
 
 For a lineup-only candidate, the internal administrator operation
 `approveRecipeLineup` takes the same capture and manifest fences and a complete
@@ -306,3 +306,30 @@ no-op has no publication. Retrying the identical decision reconciles its
 receipt. This phase deliberately defers playlist generation/refresh, does not
 enqueue notifications and does not change source freshness or completeness.
 The lineup approval is not yet exposed via a CLI or HTTP route.
+
+
+### Administrator recipe review API
+
+Use the [administrator recipe API](ingestion-persistence.md#administrator-recipe-api).
+These operations do not use or change the legacy agent queue or privileges.
+
+- `pending` takes `sourceId` and returns up to 50 of its most recent pending
+  recipe candidate IDs. `candidate` takes one `candidateId` and returns the
+  sealed observation preview or decision status, never the captured body.
+  A matching preview does not authorize a later stale write.
+- `approveOrganizer` takes `candidateId` and
+  `intent: { captureId, manifestSha256, name }`. Only the exact sealed organizer
+  value can be approved.
+- `identities` takes explicitly selected `artistIds` and returns eligible
+  identities and their fingerprints. `approveLineup` takes `candidateId` and
+  `intent: { captureId, manifestSha256, artists }`, where `artists` maps each
+  distinct `billingText` to a selected `artistId` and `identitySha256`. Compare
+  the sealed billings with the selected identities before approving.
+- `reject` takes `candidateId`, `captureId`, `manifestSha256` and `reason`
+  (`insufficientEvidence`, `conflictingEvidence` or `outOfScope`). All
+  decisions use the signed-in actor, not an actor supplied in the request.
+
+A blocked decision returns 409. Inspect current status before editing a stale
+intent. Use the same actor and exact intent to recover an approved/rejected
+receipt if its response was lost. Decisions advance neither source freshness
+nor provider queues. Do not exercise writes on live sources for release checks.

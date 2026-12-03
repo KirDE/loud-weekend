@@ -4,6 +4,9 @@ import { loadApplicableRecipeDraft, requireRecipeAdministrator, type Captures } 
 import { replayRecipe } from "./replay.ts";
 import { MAX_DOCUMENT_BYTES, MAX_DOCUMENTS } from "./schema.ts";
 
+export class RecipeSelectionConflictError extends Error {}
+export class RecipeSelectionInputError extends Error {}
+
 const selectionAction = "importer.recipe.selection.changed";
 
 type ActivationTarget = { revision: number; captures: Captures } | null;
@@ -24,14 +27,15 @@ function prepareActivationIntent(input: ActivationChange) {
     expectedGeneration < 0 ||
     (target && (revision == null || !Number.isSafeInteger(revision) || revision < 1))
   ) {
-    throw new Error("Invalid recipe activation generation or revision");
+    throw new RecipeSelectionInputError("Invalid recipe activation generation or revision");
   }
   const reason = typeof rawReason === "string" ? rawReason.trim() : "";
   if (!reason || reason.length > 300 || /\p{Cc}/u.test(reason)) {
-    throw new Error("Recipe activation requires a concise audit reason");
+    throw new RecipeSelectionInputError("Recipe activation requires a concise audit reason");
   }
   const submitted = target?.captures ?? [];
-  if (submitted.length > MAX_DOCUMENTS) throw new Error("Unexpected captured document count");
+  if (submitted.length > MAX_DOCUMENTS)
+    throw new RecipeSelectionInputError("Unexpected captured document count");
   const captures = submitted.map(({ url, format, observedAt, body }) => {
     if (
       typeof body !== "string" ||
@@ -42,7 +46,7 @@ function prepareActivationIntent(input: ActivationChange) {
       typeof observedAt !== "string" ||
       observedAt.length !== 24
     ) {
-      throw new Error("Invalid captured document");
+      throw new RecipeSelectionInputError("Invalid captured document");
     }
     return { url, format, observedAt, body };
   });
@@ -83,10 +87,10 @@ export async function changeRecipeActivation(db: PrismaClient, input: Activation
       const where = { sourceId: intent.sourceId };
       const current = await tx.importerRecipeActivation.findUnique({ where });
       if ((current?.generation ?? 0) !== intent.expectedGeneration)
-        throw new Error("Recipe activation has changed");
+        throw new RecipeSelectionConflictError("Recipe activation has changed");
       const { revision } = intent;
       if ((current?.revision ?? null) === revision)
-        throw new Error("Recipe activation is unchanged");
+        throw new RecipeSelectionConflictError("Recipe activation is unchanged");
 
       let editionId: string | null = null;
       let documents: Prisma.InputJsonValue = [];
@@ -99,7 +103,9 @@ export async function changeRecipeActivation(db: PrismaClient, input: Activation
         const checkedAt = Date.now();
         const replay = replayRecipe(pair.binding, pair.recipe, intent.captures);
         if (replay.documents.some((document) => Date.parse(document.observedAt) > checkedAt)) {
-          throw new Error("Recipe evidence cannot be observed after activation");
+          throw new RecipeSelectionInputError(
+            "Recipe evidence cannot be observed after activation",
+          );
         }
         documents = replay.documents;
       }
@@ -122,7 +128,10 @@ export async function changeRecipeActivation(db: PrismaClient, input: Activation
           AND (${revision}::int IS NULL OR "leaseRecipeRevision" IS NOT NULL
             OR "leaseExpiresAt" IS NULL OR "leaseExpiresAt" <= (clock_timestamp() AT TIME ZONE 'UTC'))
       `;
-      if (fenced !== 1) throw new Error("Recipe selection cannot replace a live legacy lease");
+      if (fenced !== 1)
+        throw new RecipeSelectionConflictError(
+          "Recipe selection cannot replace a live legacy lease",
+        );
 
       await tx.adminAuditEntry.create({
         data: {

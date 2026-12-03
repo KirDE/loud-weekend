@@ -82,9 +82,11 @@ type LineupObservation = Observation<string[]> & {
 };
 type Observations = { lineup?: LineupObservation; organizerName?: Observation<string> };
 
-class EvidenceError extends Error {}
+export class RecipeReplayError extends Error {}
 
-class StepError extends Error {
+class EvidenceError extends RecipeReplayError {}
+
+class StepError extends RecipeReplayError {
   readonly reason: "captureUnavailable" | "dependencyUnavailable";
 
   constructor(reason: StepError["reason"], message: string) {
@@ -93,7 +95,7 @@ class StepError extends Error {
   }
 }
 
-class LinkEvidenceError extends Error {
+class LinkEvidenceError extends RecipeReplayError {
   readonly linkFailure: LinkFailure;
 
   constructor(linkFailure: LinkFailure) {
@@ -102,7 +104,7 @@ class LinkEvidenceError extends Error {
   }
 }
 
-class DocumentFormatError extends Error {
+class DocumentFormatError extends RecipeReplayError {
   readonly formatFailure: FormatFailure;
 
   constructor(message: string, formatFailure: FormatFailure) {
@@ -111,7 +113,7 @@ class DocumentFormatError extends Error {
   }
 }
 
-class EditionEvidenceError extends Error {
+class EditionEvidenceError extends RecipeReplayError {
   readonly editionFailure: EditionFailure;
 
   constructor(message: string, editionFailure: EditionFailure) {
@@ -120,7 +122,7 @@ class EditionEvidenceError extends Error {
   }
 }
 
-class FieldEvidenceError extends Error {
+class FieldEvidenceError extends RecipeReplayError {
   readonly fieldFailure: FieldFailure;
 
   constructor(message: string, fieldFailure: FieldFailure) {
@@ -366,14 +368,14 @@ function executeReplay(
     (strict && captures.length !== recipe.steps.length) ||
     captures.length > recipe.steps.length
   ) {
-    throw new Error("Unexpected captured document count");
+    throw new RecipeReplayError("Unexpected captured document count");
   }
   const input = new Map<string, Capture>();
   for (const capture of captures) {
     if (!captureInput.safeParse(capture).success || !allowed.has(capture.url)) {
-      throw new Error("Invalid captured document");
+      throw new RecipeReplayError("Invalid captured document");
     }
-    if (input.has(capture.url)) throw new Error("Duplicate captured document");
+    if (input.has(capture.url)) throw new RecipeReplayError("Duplicate captured document");
     input.set(capture.url, capture);
   }
   const docs = new Map<string, Document>();

@@ -4,6 +4,7 @@ import { RecipeTargetError, validateRecipePair } from "./schema.ts";
 import { ZodError } from "zod";
 
 export class RecipeNotApplicableError extends Error {}
+export class RecipeAdministratorRequiredError extends Error {}
 
 export type Captures = Parameters<typeof replayRecipe>[2];
 
@@ -41,7 +42,8 @@ export async function requireRecipeAdministrator(
   actorId: string,
 ) {
   const actor = await db.user.findUnique({ where: { id: actorId }, select: { role: true } });
-  if (actor?.role !== "ADMIN") throw new Error("Recipe configuration requires an administrator");
+  if (actor?.role !== "ADMIN")
+    throw new RecipeAdministratorRequiredError("Recipe configuration requires an administrator");
 }
 
 export async function registerRecipeDraft(
@@ -51,7 +53,8 @@ export async function registerRecipeDraft(
   recipeInput: unknown,
 ) {
   const { binding, recipe } = validateRecipePair(bindingInput, recipeInput);
-  if (binding.revision !== recipe.revision) throw new Error("Draft revisions must match");
+  if (binding.revision !== recipe.revision)
+    throw new RecipeTargetError("Draft revisions must match");
   return db.$transaction(
     async (tx) => {
       await requireRecipeAdministrator(tx, actorId);
