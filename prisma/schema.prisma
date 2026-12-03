@@ -652,7 +652,9 @@ model FestivalSource {
   leaseRecipeRevision Int?
   leaseRecipeGeneration Int?
   leaseRecipeAttemptId String? @unique
-leasePin RecipeAttemptPin? @relation(fields:[leaseRecipeAttemptId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  pin RecipeAttemptPin? @relation("L",fields:[leaseRecipeAttemptId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  reviewPinId String? @unique
+  reviewPin RecipeAttemptPin? @relation("R",fields:[reviewPinId],references:[id],onDelete:Restrict,onUpdate:Restrict)
   httpEtag           String?
   httpLastModified   String?
   configurationBackfilledAt DateTime?
@@ -704,7 +706,8 @@ model RecipeAttemptPin {
   claimedAt  DateTime
   catalogueContext Json?
   draft ImporterRecipeDraft @relation(fields: [sourceId,revision], references: [sourceId,revision], onDelete:Restrict)
-  liveLease  FestivalSource?
+  liveLease FestivalSource? @relation("L")
+  completedReview FestivalSource? @relation("R")
   captures   ImporterRecipeCaptureRun[]
 
   @@unique([id, sourceId, revision])

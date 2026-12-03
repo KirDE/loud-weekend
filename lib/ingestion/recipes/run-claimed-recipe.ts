@@ -1,7 +1,11 @@
 import type { PrismaClient } from "@prisma/client";
 import type { claimRecipeSourceLease } from "../lease.ts";
 import { createRecipeAcquirer } from "./acquisition.ts";
-import { readWorkerRecipeDraft, storeWorkerRecipeCaptures } from "./capture-store.ts";
+import {
+  RECIPE_WORKER_LABEL,
+  readWorkerRecipeDraft,
+  storeWorkerRecipeCaptures,
+} from "./capture-store.ts";
 import { createNativeRecipeRequest } from "./native-transport.ts";
 import { createPostgresRecipeOriginBudget } from "./postgres-origin-budget.ts";
 import { stageWorkerRecipeReview } from "./review-staging.ts";
@@ -18,6 +22,16 @@ export async function runClaimedRecipe(
   const worker = { id: pin.attemptId, owner: lease.owner, updatedAt: lease.updatedAt };
   const scope = { sourceId: pin.sourceId, revision: pin.revision };
   const { binding, recipe } = await readWorkerRecipeDraft(db, scope, worker);
+  // Capture storage commits before the pending candidate. Resume that exact
+  // sealed input after an interrupted handoff instead of fetching a second copy.
+  const stored = await db.importerRecipeCaptureRun.findUnique({
+    where: { pinId: worker.id, recordedBy: RECIPE_WORKER_LABEL },
+    select: { id: true },
+  });
+  if (stored) {
+    const staging = await stageWorkerRecipeReview(db, { ...input, captureId: stored.id, worker });
+    return { ...staging, captureId: stored.id, failures: [], resumed: true as const };
+  }
   const acquire = createRecipeAcquirer(
     requestForBinding(binding),
     Date.now,

@@ -142,9 +142,10 @@ recipe draft and store its exact UTF-8 parser inputs in separate PostgreSQL
 payload rows. The trusted run record retains the pinned draft reference,
 manifest, digest, administrator identity and expiry even after payload deletion.
 New captures require the currently authorized source/edition; historical replay
-uses the pinned draft, not the current source URL. Store, replay and all
-purge operations require the existing administrator capability. There is no public route
-or worker integration. Use only inputs from an approved public acquisition;
+uses the pinned draft, not the current source URL. Administrator replay and
+purge require the existing administrator capability. A claimed worker can
+store and stage only its own attempt-bound inputs. There is no public route.
+Use only inputs from an approved public acquisition;
 integrity verification does not screen content for private data or credentials.
 
 The storage boundary allows at most four 512 KiB inputs per run and requires a
@@ -254,11 +255,14 @@ leases; ordinary legacy leases keep their existing behavior.
 Internal [recipe review staging and rejection](ingestion-agent-review.md) link a
 nonpublishable candidate and its audit history to the original attempt and sealed
 capture. The internal claimed worker uses the pinned transport and shared
-origin budget, seals its inputs and requests pending review. It reports
-transport failures separately and does not acknowledge the lease, advance
-freshness or apply a candidate. The scheduler does not call this worker yet.
-Protected
-publication policy and the legacy scheduler remain unchanged. The reference
+origin budget, seals its inputs and requests pending review. Repeating the
+same live claim stages the already sealed capture without a second fetch.
+Completion of a staged candidate is separately fenced and atomically releases
+the lease while recording which pin may proceed to review. Optional collection
+failures retain the supported evidence but preserve the last successful check
+time and use the native failure backoff. Completion does not apply the candidate
+or update canonical field freshness. The scheduler does not call this worker yet.
+Protected publication policy and the legacy scheduler remain unchanged. The reference
 fixtures cover a lineup page and a multi-step organizer source. Migration and
 legacy cleanup are not enabled by these drafts.
 
@@ -277,5 +281,5 @@ public request identity without inheriting source headers, redirect behavior or
 retries. It rejects non-public or mixed DNS answers and dials one checked literal
 with TLS and the HTTP Host tied to the registered DNS name. It takes only a
 complete unencoded HTTP 200 as parser input and passes Retry-After through to
-acquisition. This capability is not yet attached to the worker or a durable
-origin limiter; it does not change live source selection or publication.
+acquisition. The claimed worker uses this transport with the shared PostgreSQL
+origin limiter; this does not change live source selection or publication.

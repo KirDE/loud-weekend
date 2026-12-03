@@ -42,7 +42,7 @@ export async function rejectRecipeReview(db: PrismaClient, input: RejectionInput
         return { status: "blocked" as const, reason: "decisionConflict" as const };
       }
 
-      const match = await lockRecipeReviewInput(tx, { id: captureId, actorId });
+      const match = await lockRecipeReviewInput(tx, { id: captureId, actorId }, "decision");
       if (match.status !== "stagingMatch") return match;
       if (match.manifestSha256 !== manifestSha256) {
         return { status: "blocked" as const, reason: "captureMismatch" as const };

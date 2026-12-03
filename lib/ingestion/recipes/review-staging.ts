@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { completeRecipeSourceLease } from "../lease.ts";
 import { createIngestionRun } from "../repository.ts";
 import { INGESTION_SCHEMA_VERSION } from "../types.ts";
 import { RECIPE_WORKER_LABEL, type CaptureAttempt } from "./capture-store.ts";
@@ -109,6 +110,48 @@ async function stageReview(
         },
       });
       return { status: "staged" as const, candidateId: candidate.id };
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+  );
+}
+
+/** Hand an exact pending capture to human review without keeping an artificial live lease. */
+export function completeStagedRecipeReview(
+  db: PrismaClient,
+  input: { captureId: string; candidateId: string; worker: CaptureAttempt },
+) {
+  const { captureId, candidateId, worker: identity } = input;
+  const worker = { ...identity, updatedAt: new Date(identity.updatedAt) };
+  return db.$transaction(
+    async (tx) => {
+      const match = await lockRecipeReviewInput(tx, { id: captureId, worker });
+      if (match.status !== "stagingMatch") return match;
+      const { attempt, checkedAt, preview } = match;
+      // Required collection is checked by preflight. An optional failure can leave
+      // usable evidence but does not refresh the source or reset native backoff.
+      const outcome = preview.steps.every(({ outcome }) => outcome === "collected")
+        ? "success"
+        : "parser_error";
+      const acknowledged = await completeRecipeSourceLease(
+        tx,
+        {
+          id: attempt.sourceId,
+          owner: worker.owner,
+          updatedAt: worker.updatedAt,
+          now: new Date(checkedAt),
+          outcome,
+        },
+        {
+          sourceId: attempt.sourceId,
+          revision: attempt.revision,
+          generation: attempt.generation,
+          attemptId: attempt.id,
+        },
+        candidateId,
+      );
+      return acknowledged
+        ? { status: "completed" as const, outcome }
+        : { status: "blocked" as const, reason: "candidateNotPending" as const };
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
   );

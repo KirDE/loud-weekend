@@ -21,6 +21,7 @@ import {
   purgeExpiredRecipeCaptureBodies,
   replayStoredRecipeCaptures,
   storeRecipeCaptures,
+  storeWorkerRecipeCaptures,
 } from "../lib/ingestion/recipes/capture-store.ts";
 import { replaySealedRecipe, sealRecipeCaptures } from "../lib/ingestion/recipes/sealed-replay.ts";
 import {
@@ -31,6 +32,7 @@ import {
 import { runClaimedRecipe } from "../lib/ingestion/recipes/run-claimed-recipe.ts";
 import { createPostgresRecipeOriginBudget } from "../lib/ingestion/recipes/postgres-origin-budget.ts";
 import {
+  completeStagedRecipeReview,
   stageRecipeReview,
   stageWorkerRecipeReview,
 } from "../lib/ingestion/recipes/review-staging.ts";
@@ -2058,3 +2060,147 @@ test("claimed recipe worker retains evidence and stages only for its own live cl
   assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), beforeRetry);
   assert.equal(await releaseOwnedSourceLease(db, retry.lease), true);
 });
+
+for (const partial of [false, true]) {
+  test(`completed recipe evidence remains reviewable with partial=${partial}`, async () => {
+    const { origin, source, scope, edition, makeBinding, makeRecipe } = await createFixture(
+      `review-handoff-${partial}`,
+    );
+    const docs = lineupCaptures(origin, source.url);
+    const recipe = makeRecipe(1, ".old");
+    const steps = recipe.steps.map((step) =>
+      step.id === "lineup" ? { ...step, required: false } : step,
+    );
+    await registerRecipeDraft(db, scope, makeBinding(1), { ...recipe, steps });
+    const select = (expectedGeneration: number, active: boolean) =>
+      changeRecipeActivation(db, {
+        ...scope,
+        expectedGeneration,
+        reason: "Exercise the completed attempt fence",
+        target: active ? { revision: 1, captures: docs } : null,
+      });
+    await select(0, true);
+    const where = { id: source.id };
+    const previousSuccess = new Date("2026-01-01");
+    await db.festivalSource.update({
+      where,
+      data: {
+        enabled: true,
+        parserKey: "manual_review",
+        cadenceSeconds: 86400,
+        configurationBackfilledAt: new Date(),
+        consecutiveFailures: 1,
+        lastSuccessAt: previousSuccess,
+      },
+    });
+    const claim = () =>
+      claimRecipeSourceLease(db, { ...scope, owner: randomUUID(), ttlMs: 120_000 });
+    const selected = await claim();
+    assert(selected);
+    const worker = {
+      id: selected.pin.attemptId,
+      owner: selected.lease.owner,
+      updatedAt: selected.lease.updatedAt,
+    };
+    const options = { sourceCommit: "a".repeat(40), trigger: "SCHEDULE" as const };
+    const staged = partial
+      ? await runClaimedRecipe(
+          db,
+          selected,
+          options,
+          () => async (url) =>
+            url === docs[1].url ? new Response(null, { status: 502 }) : new Response(docs[0].body),
+        )
+      : await (async () => {
+          // Simulate process interruption after persistence but before staging.
+          const observedAt = new Date().toISOString();
+          const stored = await storeWorkerRecipeCaptures(
+            db,
+            { ...scope, revision: 1 },
+            docs.map((doc) => ({ ...doc, observedAt })),
+            worker,
+          );
+          const resume = () =>
+            runClaimedRecipe(db, selected, options, () => {
+              throw new Error("A sealed attempt must not request the network again");
+            });
+          const first = await resume();
+          assert(first.status === "staged");
+          assert.equal(first.captureId, stored.id);
+          assert.deepEqual(await resume(), first);
+          return first;
+        })();
+    assert(staged.status === "staged");
+    const { captureId, candidateId } = staged;
+    const complete = (candidate = candidateId, identity = worker) =>
+      completeStagedRecipeReview(db, { captureId, candidateId: candidate, worker: identity });
+    const getSource = () => db.festivalSource.findUniqueOrThrow({ where });
+    const before = await getSource();
+    assert.equal((await complete(randomUUID())).status, "blocked");
+    assert.equal(
+      (await complete(candidateId, { ...worker, owner: randomUUID() })).status,
+      "blocked",
+    );
+    assert.deepEqual(await getSource(), before);
+    assert.deepEqual(await complete(), {
+      status: "completed",
+      outcome: partial ? "parser_error" : "success",
+    });
+    const completed = await getSource();
+    assert.equal(completed.leaseOwner, null);
+    assert.equal(completed.reviewPinId, selected.pin.attemptId);
+    assert.equal(completed.consecutiveFailures, partial ? 2 : 0);
+    assert.deepEqual(completed.lastSuccessAt, partial ? previousSuccess : completed.lastAttemptAt);
+    assert.equal((await complete()).status, "blocked");
+    assert.deepEqual(await getSource(), completed);
+    const key = { candidateId, actorId: scope.actorId };
+    const inspect = () => inspectStagedRecipeReview(db, key);
+    const pending = await inspect();
+    assert(pending.status === "pendingMatch");
+    assert.equal(
+      (await inspectRecipeReviewInput(db, { id: captureId, actorId: scope.actorId })).status,
+      "blocked",
+      "completed evidence allows a decision but never a new staging operation",
+    );
+    if (partial) {
+      await db.festivalEdition.update({ where: { id: edition.id }, data: { status: "CONFIRMED" } });
+      assert.deepEqual(await inspect(), {
+        status: "pendingBlocked",
+        reason: "catalogueChanged",
+        captureId,
+      });
+      await db.festivalEdition.update({ where: { id: edition.id }, data: { status: "TBA" } });
+      assert.equal(
+        (
+          await rejectRecipeReview(db, {
+            ...key,
+            captureId,
+            manifestSha256: pending.manifestSha256,
+            reason: "insufficientEvidence",
+          })
+        ).status,
+        "rejected",
+      );
+      await select(1, false);
+      assert.equal((await inspect()).status, "rejected");
+    } else {
+      await db.festivalSource.update({ where, data: { nextRunAt: null } });
+      assert.equal(
+        (await inspect()).status,
+        "pendingBlocked",
+        "a newer source version blocks review",
+      );
+      const replacement = await claim();
+      assert(replacement);
+      assert.equal(await releaseOwnedSourceLease(db, replacement.lease), true);
+      assert.equal((await getSource()).reviewPinId, null);
+      await select(1, false);
+      await select(2, true);
+      assert.equal(
+        (await inspect()).status,
+        "pendingBlocked",
+        "same-revision rollback does not revive review",
+      );
+    }
+  });
+}

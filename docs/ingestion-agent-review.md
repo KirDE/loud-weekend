@@ -123,14 +123,21 @@ advancing the scheduler, freshness, or downstream queues. Repeating a still-curr
 request returns the existing candidate only while it is still pending and
 nonpublishable. After rejection, release or rollback, the historical candidate is
 retained but cannot be staged again. The claimed worker can stage only its
-own sealed capture while its original lease remains live. The staging audit
+own sealed capture while its original lease remains live, and can resume staging
+from that capture without fetching it again. A fenced completion may then release
+the lease and preserve review eligibility for that exact pin. Any new source
+claim supersedes the completed review pin; source edits, a different activation
+generation, capture expiry or changed catalogue baseline also block decisions.
+An ordinary release, expiry or acknowledgement without that completion cannot
+make the candidate reviewable after the lease ends. The staging audit
 uses a runtime label with no user ID; administrator inspection and decisions
 remain separate. Legacy review and publication exclude
 recipe-linked attempts.
 
 The internal rejection operation records a bounded reason code and a terminal,
 append-only receipt for the exact pending candidate and sealed capture digest. A new
-decision uses the same serializable guard as staging, then transitions only that
+decision uses the same serializable checks as staging, but accepts either the
+live claim or its unmodified completed review pin. It transitions only that
 candidate from pending to rejected. It never grants approval. The candidate state
 and audit commit together; an administrator retrying the same intent can recover the
 original receipt after lease expiry, rollback or capture-body purge without recording

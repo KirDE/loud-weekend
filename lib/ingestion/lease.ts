@@ -72,11 +72,11 @@ async function claimInSnapshot<T>(
   } catch (error) {
     // A concurrent claim or activation may have replaced a row after the snapshot.
     // Retry an aborted transaction once, with a new snapshot, not an uncertain write.
-    if (
-      !(error instanceof Prisma.PrismaClientKnownRequestError) ||
-      !(error.code === "P2034" || (error.code === "P2010" && error.meta?.code === "40001"))
-    )
-      throw error;
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError)) throw error;
+    const adapter = error.meta?.driverAdapterError as
+      { cause?: { originalCode?: string } } | undefined;
+    const sqlState = adapter?.cause?.originalCode ?? error.meta?.code;
+    if (error.code !== "P2034" && !(error.code === "P2010" && sqlState === "40001")) throw error;
     return db.$transaction(claim, {
       isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
     });
@@ -230,7 +230,8 @@ async function claimSources(
         "updatedAt" = (${now.toISOString()}::timestamptz AT TIME ZONE 'UTC'),
         "leaseRecipeRevision" = ${pin?.revision ?? null},
         "leaseRecipeGeneration" = ${pin?.generation ?? null},
-        "leaseRecipeAttemptId" = ${pin?.attemptId ?? null}
+        "leaseRecipeAttemptId" = ${pin?.attemptId ?? null},
+        "reviewPinId" = NULL
     FROM due WHERE source.id = due.id
     RETURNING source.id, source."updatedAt", source."editionId"
   `;
@@ -397,6 +398,7 @@ export async function completeRecipeSourceLease(
   db: LeaseWriteClient,
   completion: Completion,
   pin: RecipeAttemptPin,
+  stagedCandidateId?: string,
 ): Promise<boolean> {
   if (!matchesRecipeSource(completion.id, pin)) return false;
 
@@ -414,14 +416,39 @@ export async function completeRecipeSourceLease(
       FOR SHARE
     )
     AND "leaseExpiresAt" > (clock_timestamp() AT TIME ZONE 'UTC')
+    ${
+      stagedCandidateId === undefined
+        ? Prisma.empty
+        : Prisma.sql`
+      AND EXISTS (
+        SELECT 1 FROM "IngestionCandidate" candidate
+        JOIN "IngestionAttempt" attempt ON attempt.id = candidate."attemptId"
+        JOIN "ImporterRecipeCaptureRun" capture ON capture.id = attempt."recipeCaptureId"
+        WHERE candidate.id = ${stagedCandidateId} AND capture."attemptPinId" = ${pin.attemptId}
+          AND attempt.status = 'REVIEW' AND candidate."reviewState" = 'PENDING'
+          AND candidate."publishable" = false AND candidate."publishedAt" IS NULL
+          AND candidate."reviewedAt" IS NULL AND candidate."reviewActor" IS NULL
+          AND capture."expiresAt" > (clock_timestamp() AT TIME ZONE 'UTC')
+        FOR SHARE OF candidate
+      )
+    `
+    }
   `,
+    stagedCandidateId === undefined ? null : attemptReviewPin(pin, completion.outcome),
   );
+}
+
+function attemptReviewPin(pin: RecipeAttemptPin, outcome: Completion["outcome"]) {
+  if (outcome !== "success" && outcome !== "parser_error")
+    throw new Error("Invalid staged recipe completion outcome");
+  return pin.attemptId;
 }
 
 async function acknowledgeSourceLease(
   db: LeaseWriteClient,
   { id, owner, now, updatedAt, outcome }: Completion,
   selectionFence: Prisma.Sql,
+  reviewPinId: string | null = null,
 ): Promise<boolean> {
   validateOwner(owner);
   validateNow(now);
@@ -439,6 +466,7 @@ async function acknowledgeSourceLease(
     UPDATE "FestivalSource"
     SET "leaseOwner" = NULL, "leaseExpiresAt" = NULL,
         "leaseRecipeRevision" = NULL, "leaseRecipeGeneration" = NULL, "leaseRecipeAttemptId" = NULL,
+        "reviewPinId" = ${reviewPinId},
         "lastAttemptAt" = (
 ${now.toISOString()}
 ::timestamptz AT TIME ZONE 'UTC'),

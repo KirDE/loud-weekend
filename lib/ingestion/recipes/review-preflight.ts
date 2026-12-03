@@ -33,6 +33,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
   tx: Prisma.TransactionClient,
   request: ReviewKey | WorkerReviewKey,
   matched: Match,
+  allowCompleted = false,
 ) {
   const lock = matched === "stagingMatch";
   const blocked = (reason: ReviewBlocker) => ({ status: "blocked" as const, reason });
@@ -75,6 +76,13 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     `;
     if (!binding) return blocked("attemptNotCurrent");
   }
+  const liveClaim = {
+    updatedAt: new Date(attempt.claimedAt),
+    leaseRecipeAttemptId: attempt.id,
+    leaseRecipeRevision: attempt.revision,
+    leaseRecipeGeneration: attempt.generation,
+    leaseOwner: worker ? worker.owner : { not: null },
+  };
   const source = await tx.festivalSource.findFirst({
     where: {
       id: attempt.sourceId,
@@ -86,16 +94,23 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
       enabled: true,
       configurationBackfilledAt: { not: null },
       deprecatedAt: null,
-      updatedAt: new Date(attempt.claimedAt),
-      leaseRecipeAttemptId: attempt.id,
-      leaseRecipeRevision: attempt.revision,
-      leaseRecipeGeneration: attempt.generation,
-      leaseOwner: worker ? worker.owner : { not: null },
+      OR: [liveClaim, ...(allowCompleted ? [{ reviewPinId: attempt.id, leaseOwner: null }] : [])],
       recipeActivation: { is: { revision: attempt.revision, generation: attempt.generation } },
     },
-    select: { leaseExpiresAt: true, festivalSlug: true },
+    select: {
+      leaseExpiresAt: true,
+      festivalSlug: true,
+      reviewPinId: true,
+      updatedAt: true,
+      lastAttemptAt: true,
+    },
   });
-  if (!source?.leaseExpiresAt) return blocked("attemptNotCurrent");
+  if (!source) return blocked("attemptNotCurrent");
+  const completed =
+    allowCompleted &&
+    source.reviewPinId === attempt.id &&
+    source.leaseExpiresAt === null &&
+    source.lastAttemptAt?.getTime() === source.updatedAt.getTime();
   const current = await readRecipeCatalogueContext(tx, attempt.editionId);
   if (!isDeepStrictEqual(current, baseline)) return blocked("catalogueChanged");
   const { expiresAt, manifestSha256 } = await tx.importerRecipeCaptureRun.findUniqueOrThrow({
@@ -104,7 +119,8 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
   });
   const checkedAt = await databaseTime(tx);
   if (expiresAt <= checkedAt) return blocked("captureExpired");
-  if (source.leaseExpiresAt <= checkedAt) return blocked("attemptNotCurrent");
+  if (!completed && (!source.leaseExpiresAt || source.leaseExpiresAt <= checkedAt))
+    return blocked("attemptNotCurrent");
   return {
     status: matched,
     checkedAt: checkedAt.toISOString(),
@@ -161,7 +177,12 @@ export async function inspectStagedRecipeReview(
     ) {
       return { status: "invalid" as const };
     }
-    const match = await checkRecipeReviewInput(tx, { id: captureId, actorId }, "apparentMatch");
+    const match = await checkRecipeReviewInput(
+      tx,
+      { id: captureId, actorId },
+      "apparentMatch",
+      true,
+    );
     return match.status === "blocked"
       ? { status: "pendingBlocked" as const, captureId, reason: match.reason }
       : { status: "pendingMatch" as const, captureId, manifestSha256: match.manifestSha256 };
@@ -182,6 +203,7 @@ export async function lockRecipeReviewAdministrator(tx: Prisma.TransactionClient
 export async function lockRecipeReviewInput(
   tx: Prisma.TransactionClient,
   key: ReviewKey | WorkerReviewKey,
+  scope: "staging" | "decision" = "staging",
 ) {
   const [settings] = await tx.$queryRaw<{ isolation: string }[]>`
     SELECT current_setting('transaction_isolation') AS isolation
@@ -190,5 +212,5 @@ export async function lockRecipeReviewInput(
     throw new Error("Recipe candidate staging requires a serializable transaction");
   }
   if ("actorId" in key) await lockRecipeReviewAdministrator(tx, key.actorId);
-  return checkRecipeReviewInput(tx, key, "stagingMatch");
+  return checkRecipeReviewInput(tx, key, "stagingMatch", scope === "decision");
 }
