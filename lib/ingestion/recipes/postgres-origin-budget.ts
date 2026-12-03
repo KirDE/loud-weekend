@@ -1,0 +1,55 @@
+import { randomUUID } from "node:crypto";
+import type { PrismaClient } from "@prisma/client";
+import {
+  RECIPE_ACQUISITION_MS,
+  recipeOriginRetryAt,
+  type RecipeOriginBudget,
+} from "./origin-budget.ts";
+
+// The entire acquisition (including DNS and bounded body reads) has a shorter deadline.
+const ORIGIN_LEASE_MS = RECIPE_ACQUISITION_MS + 10_000;
+
+/** One persisted slot per canonical HTTPS origin, independent of binding, edition and revision. */
+export function createPostgresRecipeOriginBudget(db: PrismaClient): RecipeOriginBudget {
+  return async (origin) => {
+    const owner = randomUUID();
+    const won = await db.$executeRaw`
+      INSERT INTO "ImporterRecipeOriginBudget" ("origin", "owner", "expiresAt")
+      VALUES (${origin}, ${owner}, clock_timestamp() + ${ORIGIN_LEASE_MS} * interval '1 millisecond')
+      ON CONFLICT ("origin") DO UPDATE SET "owner" = ${owner},
+        "expiresAt" = clock_timestamp() + ${ORIGIN_LEASE_MS} * interval '1 millisecond'
+      WHERE ("ImporterRecipeOriginBudget"."owner" IS NULL
+          OR "ImporterRecipeOriginBudget"."expiresAt" <= clock_timestamp())
+        AND "ImporterRecipeOriginBudget"."retryAtMs" <= extract(epoch FROM clock_timestamp()) * 1000
+    `;
+    if (won !== 1) {
+      // This is a diagnostic read only: a concurrently released slot is retried by the next run.
+      const [paused] = await db.$queryRaw<{ retryAtMs: bigint }[]>`
+        SELECT "retryAtMs" FROM "ImporterRecipeOriginBudget"
+        WHERE "origin" = ${origin} AND "retryAtMs" > extract(epoch FROM clock_timestamp()) * 1000
+      `;
+      return paused
+        ? { reason: "originPaused", retryAt: Number(paused.retryAtMs) }
+        : { reason: "originBusy" };
+    }
+    return {
+      async finish(retryAfter) {
+        // Keep the database clock as authority even for delta-seconds Retry-After.
+        // This transaction never spans DNS, the request, or the body read.
+        return db.$transaction(async (tx) => {
+          let retryAt = BigInt(0);
+          if (retryAfter !== undefined) {
+            const [time] = await tx.$queryRaw<[{ now: Date }]>`SELECT clock_timestamp() AS now`;
+            retryAt = BigInt(recipeOriginRetryAt(retryAfter, time.now.getTime()));
+          }
+          const updated = await tx.$executeRaw`
+            UPDATE "ImporterRecipeOriginBudget" SET "owner" = NULL, "expiresAt" = NULL,
+              "retryAtMs" = greatest("retryAtMs", ${retryAt})
+            WHERE "origin" = ${origin} AND "owner" = ${owner} AND "expiresAt" > clock_timestamp()
+          `;
+          return updated === 1;
+        });
+      },
+    };
+  };
+}

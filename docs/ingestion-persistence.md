@@ -72,6 +72,16 @@ registered source and edition. It appends an immutable binding/recipe pair and
 an audit receipt in one transaction. Each edit appends a different revision;
 never overwrite a previously reviewed pair. The repository is not a public API.
 
+Recipe acquisition uses one PostgreSQL-coordinated slot per canonical HTTPS
+origin across worker processes. Different bindings, editions and revisions
+on the same origin share the slot and the same Retry-After pause. An acquired
+slot covers DNS, the single request and bounded body consumption. The whole
+acquisition has a 20-second deadline; abandoned 30-second slots expire. Only
+the current unexpired owner can release a slot or update its pause. The
+database clock governs lease expiry and Retry-After; no database transaction
+holds locks across network I/O. This is separate from the source lease and
+does not change cadence or activate a source.
+
 Replay accepts captured public documents only. It never follows a link over the
 network. Route discovery selects exactly one previously authorized, captured
 destination. Each document must prove its own edition. Each output carries

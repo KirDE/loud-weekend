@@ -672,6 +672,13 @@ leasePin RecipeAttemptPin? @relation(fields:[leaseRecipeAttemptId],references:[i
 }
 
 // Immutable revision pairs; no scheduled source reads from this table yet.
+model ImporterRecipeOriginBudget {
+  origin     String    @id
+  owner      String?
+  expiresAt  DateTime? @db.Timestamptz(3)
+  retryAtMs  BigInt    @default(0)
+}
+
 model ImporterRecipeDraft {
   sourceId   String
   revision   Int
