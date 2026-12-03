@@ -288,3 +288,21 @@ publication. An optional failure cannot refresh source health, another field
 or a provider queue. The same reviewer and intent recover the historical
 decision, including its nullable publication ID, even after rollback or
 capture-body purge. This operation is not yet exposed via a CLI or HTTP route.
+
+For a lineup-only candidate, the internal administrator operation
+`approveRecipeLineup` takes the same capture and manifest fences and a complete
+mapping from distinct sealed billings to existing linked artist IDs. Use
+`inspectRecipeLineupIdentities` to pin the selected identities before review;
+the identity digest binds the name, aliases and linked external identity
+records. It is not a name-based resolver. Approval rechecks those selections
+under locks against the sealed observations and unchanged edition. Competing
+roster aliases, stale identities, cancelled entries, mixed claims and additions
+to a final roster stay pending. Exact repeated billings keep each evidence
+location but authorize at most one addition per artist.
+
+Approved additions append in source order without moving or rebilling existing
+entries. The audit retains capture locations, digests and observed times; a
+no-op has no publication. Retrying the identical decision reconciles its
+receipt. This phase deliberately defers playlist generation/refresh, does not
+enqueue notifications and does not change source freshness or completeness.
+The lineup approval is not yet exposed via a CLI or HTTP route.

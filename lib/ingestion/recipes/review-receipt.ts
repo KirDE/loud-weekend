@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
+import { MAX_FIELD_VALUES } from "./schema.ts";
 
 export const rejectionAction = "ingestion.recipe.reject";
 export const recipeRejectionReason = z.enum([
@@ -85,36 +86,57 @@ export function matchRecipeRejectionReceipt(
 }
 
 export const organizerApprovalAction = "ingestion.recipe.approve-organizer";
-export const organizerApprovalIntent = z.strictObject({
+export const lineupApprovalAction = "ingestion.recipe.approve-lineup";
+const approvalEvidence = {
   captureId: z.string().min(1),
   manifestSha256: z.string().regex(/^[0-9a-f]{64}$/),
+};
+export const organizerApprovalIntent = z.strictObject({
+  ...approvalEvidence,
   name: z.string().min(1).max(150),
 });
 
-const organizerApprovalMetadata = z.object({
+const artistId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
+export const lineupApprovalIntent = z.strictObject({
+  ...approvalEvidence,
+  artists: z
+    .array(
+      z.strictObject({
+        billingText: z.string().min(1).max(500),
+        artistId,
+        identitySha256: approvalEvidence.manifestSha256,
+      }),
+    )
+    .min(1)
+    .max(MAX_FIELD_VALUES),
+});
+export const lineupIdentitySelection = z.array(artistId).min(1).max(MAX_FIELD_VALUES);
+
+const approvalMetadata = z.object({
   version: z.literal(1),
   attemptPinId: z.string().min(1),
-  intent: organizerApprovalIntent,
+  intent: z.union([organizerApprovalIntent, lineupApprovalIntent]),
   publicationId: z.string().min(1).nullable(),
   reviewedAt: z.iso.datetime(),
 });
 
 export const recipeReviewPublicationKey = (candidateId: string) => `recipe-review:${candidateId}`;
 
-export async function readRecipeOrganizerApproval(
-  tx: Prisma.TransactionClient,
-  candidateId: string,
-) {
+export async function readRecipeApproval(tx: Prisma.TransactionClient, candidateId: string) {
   const [receipt, duplicate] = await tx.adminAuditEntry.findMany({
-    where: { action: organizerApprovalAction, target: candidateId },
-    select: { id: true, actorId: true, metadata: true },
+    where: { action: { in: [organizerApprovalAction, lineupApprovalAction] }, target: candidateId },
+    select: { id: true, action: true, actorId: true, metadata: true },
     take: 2,
   });
   if (!receipt) return { status: "missing" as const };
-  const decoded = organizerApprovalMetadata.safeParse(receipt.metadata);
+  const decoded = approvalMetadata.safeParse(receipt.metadata);
   if (!decoded.success || duplicate || !receipt.actorId) return { status: "invalid" as const };
 
   const { intent, attemptPinId, publicationId, reviewedAt } = decoded.data;
+  const field = "name" in intent ? "organizer" : "lineup";
+  if (receipt.action !== (field === "organizer" ? organizerApprovalAction : lineupApprovalAction)) {
+    return { status: "invalid" as const };
+  }
   const candidate = await readStagedRecipeDecisionCandidate(tx, candidateId);
   const capture = candidate?.attempt.recipeCapture;
   if (
@@ -141,7 +163,7 @@ export async function readRecipeOrganizerApproval(
     (publication &&
       (publication.source !== "INGESTION" ||
         publication.fields.length !== 1 ||
-        publication.fields[0] !== "organizer"))
+        publication.fields[0] !== field))
   ) {
     return { status: "invalid" as const };
   }
@@ -153,4 +175,43 @@ export async function readRecipeOrganizerApproval(
     publicationId,
     reviewedAt,
   };
+}
+
+/** Terminal decision and its receipt must share the publication transaction. */
+export async function recordRecipeApproval(
+  tx: Prisma.TransactionClient,
+  input: {
+    candidateId: string;
+    actorId: string;
+    checkedAt: string;
+    publicationId: string | null;
+    action: typeof organizerApprovalAction | typeof lineupApprovalAction;
+    metadata: Prisma.InputJsonObject;
+  },
+) {
+  const { candidateId, actorId, checkedAt, publicationId, action, metadata } = input;
+  const reviewedAt = new Date(checkedAt);
+  const reviewState = publicationId ? "PUBLISHED" : "APPROVED";
+  await tx.ingestionCandidate.update({
+    where: { id: candidateId },
+    data: {
+      reviewState,
+      reviewActor: actorId,
+      reviewedAt,
+      publishedAt: publicationId ? reviewedAt : null,
+    },
+  });
+  const audit = await tx.adminAuditEntry.create({
+    data: {
+      actorId,
+      actorLabel: "administrator",
+      action,
+      target: candidateId,
+      beforeValue: { reviewState: "PENDING" },
+      afterValue: { reviewState, publicationId },
+      metadata: { ...metadata, version: 1, publicationId, reviewedAt: checkedAt },
+    },
+    select: { id: true },
+  });
+  return { status: "approved" as const, auditId: audit.id, publicationId };
 }

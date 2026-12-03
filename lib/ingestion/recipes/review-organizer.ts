@@ -7,8 +7,9 @@ import { lockCompletedRecipeCandidate, lockRecipeReviewAdministrator } from "./r
 import {
   organizerApprovalAction,
   organizerApprovalIntent,
-  readRecipeOrganizerApproval,
+  readRecipeApproval,
   recipeReviewPublicationKey,
+  recordRecipeApproval,
 } from "./review-receipt.ts";
 
 /** Approve exactly the sealed organizer value; other claims require their own review workflow. */
@@ -21,7 +22,7 @@ export function approveRecipeOrganizer(
   return db.$transaction(
     async (tx) => {
       await lockRecipeReviewAdministrator(tx, actorId);
-      const previous = await readRecipeOrganizerApproval(tx, candidateId);
+      const previous = await readRecipeApproval(tx, candidateId);
       const approved = (auditId: string, publicationId: string | null) => ({
         status: "approved" as const,
         auditId,
@@ -95,31 +96,14 @@ export function approveRecipeOrganizer(
         actorLabel: "administrator",
         evidence,
       });
-      const reviewedAt = new Date(checkedAt);
-      const reviewState = publication ? "PUBLISHED" : "APPROVED";
-      await tx.ingestionCandidate.update({
-        where: { id: candidateId },
-        data: {
-          reviewState,
-          reviewActor: actorId,
-          reviewedAt,
-          publishedAt: publication ? reviewedAt : null,
-        },
+      return recordRecipeApproval(tx, {
+        candidateId,
+        actorId,
+        checkedAt,
+        publicationId: publication?.id ?? null,
+        action: organizerApprovalAction,
+        metadata: { intent, ...evidence },
       });
-      const publicationId = publication?.id ?? null;
-      const audit = await tx.adminAuditEntry.create({
-        data: {
-          actorId,
-          actorLabel: "administrator",
-          action: organizerApprovalAction,
-          target: candidateId,
-          beforeValue: { reviewState: "PENDING" },
-          afterValue: { reviewState, publicationId },
-          metadata: { version: 1, intent, ...evidence, publicationId, reviewedAt: checkedAt },
-        },
-        select: { id: true },
-      });
-      return approved(audit.id, publicationId);
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
   );

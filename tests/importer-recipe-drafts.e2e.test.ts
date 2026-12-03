@@ -43,6 +43,10 @@ import {
   stageRecipeReview,
   stageWorkerRecipeReview,
 } from "../lib/ingestion/recipes/review-staging.ts";
+import {
+  approveRecipeLineup,
+  inspectRecipeLineupIdentities,
+} from "../lib/ingestion/recipes/review-lineup.ts";
 import { approveRecipeOrganizer } from "../lib/ingestion/recipes/review-organizer.ts";
 import { rejectRecipeReview } from "../lib/ingestion/recipes/review-rejection.ts";
 // @ts-expect-error Legacy review queue CLI is implemented as an untyped ES module.
@@ -2652,6 +2656,211 @@ test("exact organizer approval publishes once, then records an observed no-op wi
     status: "blocked",
     reason: "attemptNotCurrent",
   });
+});
+
+test("sealed single-page lineup review appends only the exact approved existing artist IDs", async (t) => {
+  const { edition, source, scope, user, makeBinding, makeRecipe } =
+    await createFixture("approve-lineup");
+  const where = { id: source.id };
+  t.after(() => db.festivalSource.update({ where, data: { enabled: false } }));
+  const artist = async (slug: string, name: string) =>
+    db.artist.create({
+      data: {
+        slug,
+        name,
+        aliases: [],
+        genres: [],
+        identityState: "LINKED",
+        topTracks: [],
+        recentSetlists: [],
+        freshness: {},
+        identities: { create: { provider: "spotify", externalId: slug } },
+      },
+    });
+  const featured = await artist("recipe-test-featured", "Featured Fixture");
+  const regular = await artist("recipe-test-regular", "Existing Fixture");
+  const added = await artist("recipe-test-append", "New Fixture");
+  await db.lineupEntry.createMany({
+    data: [
+      { editionId: edition.id, artistId: featured.id, billing: "HEADLINER", position: 0 },
+      { editionId: edition.id, artistId: regular.id, billing: "LINEUP", position: 4 },
+    ],
+  });
+  const roster = () =>
+    db.lineupEntry.findMany({
+      where: { editionId: edition.id },
+      orderBy: [{ billing: "asc" }, { position: "asc" }],
+    });
+  const initialRoster = await roster();
+  const base = makeRecipe(1, ".artist");
+  const recipe = {
+    ...base,
+    steps: [{ ...base.steps[0], fields: { lineup: base.steps[1].fields.lineup } }],
+  };
+  const binding = { ...makeBinding(1), documentPaths: ["/edition"] };
+  const body =
+    '<h1 id="year">2027</h1><p class="artist">Featured Fixture</p>' +
+    '<p class="artist">New Fixture</p><p class="artist">New Fixture</p>';
+  await registerRecipeDraft(db, scope, binding, recipe);
+  await changeRecipeActivation(db, {
+    ...scope,
+    expectedGeneration: 0,
+    reason: "Exercise protected lineup review",
+    target: {
+      revision: 1,
+      captures: [{ url: source.url, body, format: "html", observedAt: "2026-12-01T10:00:00.000Z" }],
+    },
+  });
+  await db.festivalSource.update({
+    where,
+    data: {
+      enabled: true,
+      parserKey: "manual_review",
+      cadenceSeconds: 86400,
+      configurationBackfilledAt: new Date(),
+    },
+  });
+  const stage = async () => {
+    await db.festivalSource.update({ where, data: { nextRunAt: new Date(Date.now() - 10_000) } });
+    const claim = await claimRecipeSourceLease(db, {
+      ...scope,
+      owner: randomUUID(),
+      ttlMs: 120_000,
+    });
+    assert(claim);
+    const result = await runClaimedRecipe(
+      db,
+      claim,
+      { trigger: "MANUAL", sourceCommit: "a".repeat(40) },
+      () => async (url) => {
+        assert.equal(url, source.url);
+        return new Response(body);
+      },
+    );
+    assert(result.status === "staged");
+    await executeDueRecipe(db, claim, { trigger: "MANUAL", sourceCommit: "a".repeat(40) }, () => {
+      assert.fail("sealed lineup does not reacquire on completion");
+    });
+    const pending = await inspectStagedRecipeReview(db, {
+      candidateId: result.candidateId,
+      actorId: scope.actorId,
+    });
+    assert(pending.status === "pendingMatch");
+    assert.equal(pending.observationPreview.review.length, 3);
+    return {
+      candidateId: result.candidateId,
+      captureId: pending.captureId,
+      manifestSha256: pending.manifestSha256,
+    };
+  };
+  const identity = async (id: string, billingText: string) => {
+    const [found] = await inspectRecipeLineupIdentities(db, scope.actorId, [id]);
+    assert(found);
+    return { artistId: id, billingText, identitySha256: found.identitySha256 };
+  };
+  const artists = [
+    await identity(featured.id, "Featured Fixture"),
+    await identity(added.id, "New Fixture"),
+  ];
+  const pending = await stage();
+  const input = { ...pending, actorId: scope.actorId, artists };
+  const health = await db.festivalSource.findUniqueOrThrow({ where });
+  const jobs = () =>
+    Promise.all([db.catalogPlaylistRefresh.count(), db.ingestionNotificationOutbox.count()]);
+  const beforeJobs = await jobs();
+  const blocked = (reason: string) => ({ status: "blocked", reason });
+  await assert.rejects(inspectRecipeLineupIdentities(db, user.id, [added.id]), /administrator/);
+  await assert.rejects(approveRecipeLineup(db, { ...input, actorId: user.id }), /administrator/);
+  assert.deepEqual(
+    await approveRecipeLineup(db, { ...input, artists: [artists[0]] }),
+    blocked("intentMismatch"),
+  );
+  const wrongArtist = await identity(regular.id, "New Fixture");
+  assert.deepEqual(
+    await approveRecipeLineup(db, { ...input, artists: [artists[0], wrongArtist] }),
+    blocked("artistBillingConflict"),
+  );
+  const identityKey = { artistId_provider: { artistId: added.id, provider: "spotify" } };
+  await db.artistIdentity.update({
+    where: identityKey,
+    data: { externalId: "recipe-test-append-changed" },
+  });
+  assert.deepEqual(await approveRecipeLineup(db, input), blocked("artistIdentityChanged"));
+  await db.artistIdentity.update({ where: identityKey, data: { externalId: added.slug } });
+  await db.festivalEdition.update({
+    where: { id: edition.id },
+    data: { finalLineupFingerprint: "locked" },
+  });
+  assert.deepEqual(await approveRecipeLineup(db, input), blocked("finalLineupRequiresReview"));
+  await db.festivalEdition.update({
+    where: { id: edition.id },
+    data: { finalLineupFingerprint: null },
+  });
+
+  // Exercise the post-publication rollback using the disposable database only.
+  await db.$executeRaw`
+    CREATE FUNCTION fail_fixture_lineup_approval() RETURNS trigger LANGUAGE plpgsql
+    AS $$ BEGIN RAISE EXCEPTION 'fixture lineup approval failure'; END; $$
+  `;
+  try {
+    await db.$executeRaw`
+      CREATE TRIGGER fail_fixture_lineup_approval BEFORE INSERT ON "AdminAuditEntry"
+      FOR EACH ROW WHEN (NEW.action = 'ingestion.recipe.approve-lineup')
+      EXECUTE FUNCTION fail_fixture_lineup_approval()
+    `;
+    await assert.rejects(approveRecipeLineup(db, input), /fixture lineup approval failure/);
+  } finally {
+    await db.$executeRaw`DROP TRIGGER IF EXISTS fail_fixture_lineup_approval ON "AdminAuditEntry"`;
+    await db.$executeRaw`DROP FUNCTION fail_fixture_lineup_approval()`;
+  }
+  assert.deepEqual(await roster(), initialRoster);
+  assert.equal(
+    await db.catalogPublication.count({
+      where: { sourceId: `recipe-review:${pending.candidateId}` },
+    }),
+    0,
+  );
+
+  const applied = await approveRecipeLineup(db, input);
+  assert(applied.status === "approved" && applied.publicationId);
+  const after = await roster();
+  assert.deepEqual(after.slice(0, -1), initialRoster);
+  assert.equal(after.at(-1)?.artistId, added.id);
+  assert.equal(after.at(-1)?.position, 5);
+  assert.equal(after.at(-1)?.billing, "LINEUP");
+  const publication = await db.catalogPublication.findUniqueOrThrow({
+    where: { id: applied.publicationId },
+  });
+  assert.deepEqual(publication.fields, ["lineup"]);
+  assert.deepEqual(publication.affectedArtistIds, [added.id]);
+  assert.deepEqual(await approveRecipeLineup(db, input), applied);
+  assert.equal((await inspectStagedRecipeReview(db, input)).status, "approved");
+  assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), health);
+
+  const repeated = { ...input, ...(await stage()) };
+  const noop = await approveRecipeLineup(db, repeated);
+  assert(noop.status === "approved" && noop.publicationId === null);
+  assert.deepEqual(await approveRecipeLineup(db, repeated), noop);
+  assert.deepEqual(
+    await approveRecipeLineup(db, { ...repeated, artists: [artists[1], artists[0]] }),
+    blocked("decisionConflict"),
+  );
+  assert.deepEqual(await roster(), after);
+  const audit = await db.adminAuditEntry.findUniqueOrThrow({ where: { id: noop.auditId } });
+  const receipt = audit.metadata as { lineup: { evidence: { valueLocation: string } }[] };
+  assert.equal(new Set(receipt.lineup.map(({ evidence }) => evidence.valueLocation)).size, 3);
+  assert.deepEqual(await jobs(), beforeJobs);
+
+  const stale = { ...input, ...(await stage()) };
+  await db.lineupEntry.update({
+    where: { editionId_artistId: { editionId: edition.id, artistId: added.id } },
+    data: { status: "CANCELLED" },
+  });
+  assert.deepEqual(await approveRecipeLineup(db, stale), blocked("catalogueChanged"));
+  assert.deepEqual(
+    await approveRecipeLineup(db, { ...input, ...(await stage()) }),
+    blocked("cancelledArtist"),
+  );
 });
 
 test("native due dispatch defers a paused origin, stages an exact attempt and backs off stale selection", async (t) => {

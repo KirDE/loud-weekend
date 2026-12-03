@@ -11,7 +11,7 @@ import { recipeCollectionOutcome } from "./replay.ts";
 import { reconcileSealedRecipeReview } from "./review-observations.ts";
 import {
   matchRecipeRejectionReceipt,
-  readRecipeOrganizerApproval,
+  readRecipeApproval,
   readRecipeRejectionReceipt,
   readStagedRecipeDecisionCandidate,
 } from "./review-receipt.ts";
@@ -195,7 +195,7 @@ export async function inspectStagedRecipeReview(
     if (!candidate || !capture) return { status: "notFound" as const };
     const { id: captureId, manifestSha256 } = capture;
     if (candidate.reviewState === "APPROVED" || candidate.reviewState === "PUBLISHED") {
-      const approval = await readRecipeOrganizerApproval(tx, candidateId);
+      const approval = await readRecipeApproval(tx, candidateId);
       if (approval.status !== "approved") return { status: "invalid" as const };
       const { auditId, publicationId, reviewedAt, intent } = approval;
       return {
@@ -205,7 +205,7 @@ export async function inspectStagedRecipeReview(
         auditId,
         publicationId,
         reviewedAt,
-        name: intent.name,
+        ...("name" in intent ? { name: intent.name } : { artists: intent.artists }),
       };
     }
     if (candidate.publishable || candidate.publishedAt) return { status: "invalid" as const };
