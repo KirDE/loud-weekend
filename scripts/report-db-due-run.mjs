@@ -10,12 +10,13 @@ try {
   const count = (key) =>
     Number.isSafeInteger(summary[key]) && summary[key] >= 0 && summary[key] <= 1;
   if (
-    summary.status !== "COMPLETED" ||
+    !["COMPLETED", "RECIPE_DEFERRED"].includes(summary.status) ||
     summary.dryRun !== false ||
     summary.totalSources !== 1 ||
-    summary.attempted !== 1 ||
+    summary.attempted !== Number(summary.status === "COMPLETED") ||
     !["processed", "published", "reviewRequired", "fetchErrors"].every(count) ||
     summary.fetchErrors !== 0 ||
+    summary.processed > summary.attempted ||
     summary.published > summary.processed ||
     summary.reviewRequired > summary.processed ||
     summary.published + summary.reviewRequired > summary.processed
@@ -23,7 +24,7 @@ try {
     throw new Error("summary");
   console.log(
     JSON.stringify({
-      attempted: 1,
+      attempted: summary.attempted,
       processed: summary.processed,
       published: summary.published,
       reviewRequired: summary.reviewRequired,

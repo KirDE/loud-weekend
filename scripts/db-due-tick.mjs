@@ -18,7 +18,12 @@ export async function runTick(run) {
   };
   try {
     const summary = await run("fetch");
-    if (summary.status === "NO_DUE_SOURCES" && summary.attempted === 0) counts.idle = 1;
+    if (
+      summary.attempted === 0 &&
+      (summary.status === "NO_DUE_SOURCES" ||
+        (summary.status === "RECIPE_DEFERRED" && summary.fetchErrors === 0))
+    )
+      counts.idle = 1;
     else if (
       summary.attempted === 1 &&
       summary.fetchErrors === 0 &&

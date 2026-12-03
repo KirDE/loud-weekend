@@ -1,4 +1,9 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { Prisma } from "@prisma/client";
@@ -29,6 +34,7 @@ import {
   inspectStagedRecipeReview,
   lockRecipeReviewInput,
 } from "../lib/ingestion/recipes/review-preflight.ts";
+import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 import { runClaimedRecipe } from "../lib/ingestion/recipes/run-claimed-recipe.ts";
 import { createPostgresRecipeOriginBudget } from "../lib/ingestion/recipes/postgres-origin-budget.ts";
 import {
@@ -150,7 +156,7 @@ function lineupCaptures(origin: string, url: string) {
   ];
 }
 
-test("native due selection fences the manual legacy claim across activation and rollback", async (t) => {
+async function isolateDueSources(t: import("node:test").TestContext) {
   // Quality runs this suite after the seeded worker tests. A bound manual
   // claim can ignore other sources, but the real scheduler cannot.
   const previous = await db.$queryRaw<{ id: string }[]>`
@@ -163,6 +169,10 @@ test("native due selection fences the manual legacy claim across activation and 
       WHERE id IN (${Prisma.join(previous.map(({ id }) => id))})
     `;
   });
+}
+
+test("native due selection fences the manual legacy claim across activation and rollback", async (t) => {
+  await isolateDueSources(t);
   const { origin, source, scope, makeBinding, makeRecipe } =
     await createFixture("native-selection");
   const where = { id: source.id };
@@ -2224,3 +2234,177 @@ for (const partial of [false, true]) {
     }
   });
 }
+
+test("native due dispatch defers a paused origin, stages an exact attempt and backs off stale selection", async (t) => {
+  await isolateDueSources(t);
+  const { origin, source, scope, makeBinding, makeRecipe } = await createFixture("native-dispatch");
+  const docs = lineupCaptures(origin, source.url);
+  await registerRecipeDraft(db, scope, makeBinding(1), makeRecipe(1, ".old"));
+  const selection = await changeRecipeActivation(db, {
+    ...scope,
+    expectedGeneration: 0,
+    reason: "Exercise the native due dispatcher",
+    target: { revision: 1, captures: docs },
+  });
+  const where = { id: source.id };
+  const lastSuccessAt = new Date("2026-01-01");
+  const failureStartedAt = new Date();
+  const due = new Date(Date.now() - 10_000);
+  await db.festivalSource.update({
+    where,
+    data: {
+      enabled: true,
+      parserKey: "manual_review",
+      cadenceSeconds: 86400,
+      configurationBackfilledAt: new Date(),
+      nextRunAt: due,
+      lastSuccessAt,
+      failureStartedAt,
+      consecutiveFailures: 2,
+      lastError: "fetch_error",
+    },
+  });
+  t.after(() => db.festivalSource.update({ where, data: { enabled: false } }));
+  const dbClock = () => db.festivalSource.findUniqueOrThrow({ where });
+  const options = () => ({ owner: randomUUID(), now: new Date(), ttlMs: 120_000 });
+  const before = await dbClock();
+  const publications = await db.catalogPublication.count();
+  const outbox = await db.ingestionNotificationOutbox.count();
+
+  const busy = await createPostgresRecipeOriginBudget(db)(origin);
+  assert("finish" in busy);
+  try {
+    const claim = await claimNextDueSource(db, options());
+    assert(claim?.kind === "recipe");
+    assert.deepEqual(
+      await executeDueRecipe(db, claim, { trigger: "SCHEDULE", sourceCommit: "fixture" }, () => {
+        return async () => {
+          assert.fail("busy origin cannot acquire a document");
+        };
+      }),
+      { status: "deferred", reason: "originBusy" },
+    );
+    assert((await dbClock()).nextRunAt! > new Date());
+  } finally {
+    await busy.finish();
+  }
+  const pause = await createPostgresRecipeOriginBudget(db)(origin);
+  assert("finish" in pause);
+  assert.equal(await pause.finish("600"), true);
+  t.after(() => db.importerRecipeOriginBudget.deleteMany({ where: { origin } }));
+  await db.festivalSource.update({ where, data: { nextRunAt: due } });
+
+  const tmp = await mkdtemp(join(tmpdir(), "recipe-due-"));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const run = promisify(execFile);
+  const cli = () =>
+    run(process.execPath, [
+      "scripts/ingest-festivals.mjs",
+      "--db-due",
+      "--publish",
+      "--max-fetch-errors=0",
+      `--output=${tmp}`,
+    ]);
+  assert.deepEqual(JSON.parse((await cli()).stdout), {
+    status: "RECIPE_DEFERRED",
+    dryRun: false,
+    totalSources: 1,
+    attempted: 0,
+    processed: 0,
+    published: 0,
+    reviewRequired: 0,
+    fetchErrors: 0,
+    recipeOutcome: "deferred",
+    recipeReason: "originPaused",
+  });
+  const audit = await run(process.execPath, [
+    "scripts/report-db-due-run.mjs",
+    join(tmp, "summary.json"),
+  ]);
+  assert.deepEqual(JSON.parse(audit.stdout), {
+    attempted: 0,
+    processed: 0,
+    published: 0,
+    reviewRequired: 0,
+    fetchErrors: 0,
+  });
+  const deferred = await dbClock();
+  const budget = await db.importerRecipeOriginBudget.findUniqueOrThrow({ where: { origin } });
+  assert.equal(deferred.nextRunAt?.getTime(), Number(budget.retryAtMs));
+  assert.equal(deferred.leaseOwner, null);
+  assert.equal(deferred.reviewPinId, null);
+  assert.equal(deferred.lastAttemptAt, before.lastAttemptAt);
+  assert.deepEqual(deferred.lastSuccessAt, lastSuccessAt);
+  assert.deepEqual(deferred.failureStartedAt, failureStartedAt);
+  assert.equal(deferred.consecutiveFailures, 2);
+  assert.equal(deferred.lastError, "fetch_error");
+  assert.equal(await claimNextDueSource(db, options()), null);
+
+  await db.importerRecipeOriginBudget.delete({ where: { origin } });
+  await db.festivalSource.update({ where, data: { nextRunAt: due } });
+  const claim = await claimNextDueSource(db, options());
+  assert(claim?.kind === "recipe");
+  const seen: string[] = [];
+  assert.deepEqual(
+    await executeDueRecipe(
+      db,
+      claim,
+      { trigger: "SCHEDULE", sourceCommit: "fixture" },
+      () => async (url) => {
+        seen.push(url);
+        const doc = docs.find((doc) => doc.url === url);
+        assert(doc);
+        return new Response(doc.body);
+      },
+    ),
+    { status: "reviewPending" },
+  );
+  assert.deepEqual(
+    seen,
+    docs.map((doc) => doc.url),
+  );
+  const complete = await dbClock();
+  assert.equal(complete.leaseOwner, null);
+  assert.equal(complete.reviewPinId, claim.pin.attemptId);
+  assert.equal(complete.consecutiveFailures, 0);
+  assert.notDeepEqual(complete.lastSuccessAt, lastSuccessAt);
+  assert.equal(await db.catalogPublication.count(), publications);
+  assert.equal(await db.ingestionNotificationOutbox.count(), outbox);
+
+  await db.festivalSource.update({ where, data: { url: origin + "/edited", nextRunAt: due } });
+  const peer = await createFixture("native-dispatch-peer");
+  const peerWhere = { id: peer.source.id };
+  await db.festivalSource.update({
+    where: peerWhere,
+    data: {
+      enabled: true,
+      parserKey: "manual_review",
+      cadenceSeconds: 86400,
+      configurationBackfilledAt: new Date(),
+      nextRunAt: new Date(),
+    },
+  });
+  t.after(() => db.festivalSource.update({ where: peerWhere, data: { enabled: false } }));
+  await assert.rejects(cli(), (error: Error & { code?: number; stdout?: string }) => {
+    assert.equal(error.code, 2);
+    assert.equal(JSON.parse(error.stdout ?? "{}").recipeReason, "selectionNotApplicable");
+    return true;
+  });
+  const invalid = await dbClock();
+  assert.equal(invalid.leaseOwner, null);
+  assert.equal(invalid.reviewPinId, null);
+  assert.deepEqual(invalid.lastSuccessAt, complete.lastSuccessAt);
+  assert.equal(invalid.lastError, "pre_attempt_error");
+  assert.equal(invalid.consecutiveFailures, 1);
+  assert((invalid.nextRunAt?.getTime() ?? 0) > Date.now());
+  assert.equal(await pinActiveRecipe(db, peer.source.id), null);
+  assert.equal(
+    (await db.importerRecipeActivation.findUniqueOrThrow({ where: { sourceId: source.id } }))
+      .generation,
+    selection.generation,
+  );
+  const next = await claimNextDueSource(db, options());
+  assert(next?.kind === "legacy");
+  assert.equal(next.lease.id, peer.source.id);
+  assert.equal(await releaseOwnedSourceLease(db, next.lease), true);
+});

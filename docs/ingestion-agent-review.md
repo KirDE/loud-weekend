@@ -73,15 +73,16 @@ scheduler/lease/health updates can also make candidates stale. The exported pars
 attempt. Ambiguous timestamps or associations should be verified independently. Suppressed
 old candidates are not endorsements of the surviving candidate.
 
-The dormant recipe claim helper takes an exact source and edition and uses the native due
-lease, without bypassing cadence or backoff. The claim stores the recipe revision and
+The native due worker chooses the legacy parser or the exact active recipe in the same
+claim snapshot, without bypassing cadence or backoff. An active selection never falls
+back to the legacy parser. The claim stores the recipe revision and
 selection generation both on the lease and in a durable attempt receipt. Release or
 completion clears the transient lease fields, not the receipt. An attempt-bound capture
 references that receipt even after the selection changes. Renewal and acknowledgement
 require the original live lease pin and the same active generation, including after
 rollback to the same revision. Legacy renewal and acknowledgement reject recipe leases.
-The recipe claim and capture paths are not connected to the production scheduler,
-legacy review queue or publication.
+Only an explicitly activated recipe uses this path; the existing scheduler does not
+activate recipes. The worker stages review evidence, not a publication.
 
 Offline replay pairs each observation's document hash with the observed year
 and the exact edition and field readers. It distinguishes HTML section evidence

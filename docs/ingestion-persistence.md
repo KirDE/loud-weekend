@@ -211,9 +211,13 @@ catalogue name and aliases of each artist already on that edition's roster,
 so later catalogue edits cannot change those historical comparison inputs.
 This is roster-scoped evidence only: it cannot establish global alias
 uniqueness, resolve new artists, or authorize publication. The baseline
-does not snapshot credentials, source bodies or private user data. The claim
-fails without taking a lease if the baseline exceeds 2,048 roster entries
-or 256 KiB of serialized JSON. Version 1 remains readable without names
+does not snapshot credentials, source bodies or private user data. The exact claim fails without taking a lease if the baseline exceeds
+2,048 roster entries or 256 KiB of serialized JSON. The ordered due worker
+records an inapplicable selection or unusable baseline as a pre-attempt
+error and applies native backoff in the same transaction, so later due
+sources can proceed without a legacy fallback. When a busy or paused
+shared origin prevents all acquisition, the worker defers its next run
+without touching the previous success, last attempt or failure counters. Version 1 remains readable without names
 or aliases, and older pins may have no baseline at all. Never fill these
 gaps from the current catalogue. Check current catalogue preconditions
 separately at apply time.

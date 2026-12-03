@@ -1,6 +1,9 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { replayRecipe } from "./replay.ts";
-import { validateRecipePair } from "./schema.ts";
+import { RecipeTargetError, validateRecipePair } from "./schema.ts";
+import { ZodError } from "zod";
+
+export class RecipeNotApplicableError extends Error {}
 
 export type Captures = Parameters<typeof replayRecipe>[2];
 
@@ -29,7 +32,7 @@ function assertSource(
     source.festivalId !== source.edition.festivalId ||
     source.url !== binding.origin + binding.entryPath
   )
-    throw new Error("Recipe does not match the registered source and edition");
+    throw new RecipeNotApplicableError("Recipe does not match the registered source and edition");
 }
 
 // Internal DB capability only. Not a route or an ingestion-agent grant.
@@ -83,14 +86,18 @@ type DraftKey = { sourceId: string; revision: number };
 
 // Historical reads use the immutable authorization captured at registration.
 async function loadRecipeDraft(db: Pick<PrismaClient, "importerRecipeDraft">, key: DraftKey) {
-  const draft = await db.importerRecipeDraft.findUniqueOrThrow({
-    where: { sourceId_revision: key },
-  });
-  const { binding, recipe } = validateRecipePair(draft.binding, draft.recipe);
-  if (binding.revision !== key.revision || recipe.revision !== key.revision) {
-    throw new Error("Stored recipe revision does not match its key");
+  const draft = await db.importerRecipeDraft.findUnique({ where: { sourceId_revision: key } });
+  if (!draft) throw new RecipeNotApplicableError("Stored recipe revision is missing");
+  try {
+    const { binding, recipe } = validateRecipePair(draft.binding, draft.recipe);
+    if (binding.revision !== key.revision || recipe.revision !== key.revision)
+      throw new RecipeNotApplicableError("Stored recipe revision does not match its key");
+    return { binding, recipe, editionId: draft.editionId };
+  } catch (error) {
+    if (error instanceof ZodError || error instanceof RecipeTargetError)
+      throw new RecipeNotApplicableError("Stored recipe revision is invalid", { cause: error });
+    throw error;
   }
-  return { binding, recipe, editionId: draft.editionId };
 }
 
 // A retained historical route is not permission to use it for new work.

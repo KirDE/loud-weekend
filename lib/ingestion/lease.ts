@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { readRecipeCatalogueContext } from "./recipes/catalogue-context.ts";
+import {
+  readRecipeCatalogueContext,
+  RecipeCatalogueContextError,
+} from "./recipes/catalogue-context.ts";
+import { RecipeNotApplicableError } from "./recipes/drafts.ts";
 
 type SourceScope = { editionId: string; sourceId: string };
 type ClaimOptions = {
@@ -16,8 +20,13 @@ type Completion = {
   owner: string;
   now: Date;
   updatedAt: Date;
-  outcome: "success" | "fetch_error" | "parser_error" | "pre_attempt_error" | "post_attempt_error";
-};
+} & (
+  | {
+      outcome:
+        "success" | "fetch_error" | "parser_error" | "pre_attempt_error" | "post_attempt_error";
+    }
+  | { outcome: "deferred"; retryAt: Date }
+);
 
 type RecipeSelectionPin = { sourceId: string; revision: number; generation: number };
 type RecipeAttemptPin = RecipeSelectionPin & { attemptId: string };
@@ -150,16 +159,41 @@ export async function claimNextDueSource(
     // Do not lock the selection row after taking the source lock (inverse order).
     // Activation writes the source row in its own transaction so a stale snapshot
     // cannot claim it, even when the selection was just inserted for the first time.
-    const selection = await readActiveRecipe(tx, id, "preview");
-    if (!selection) return { kind: "legacy" as const, lease };
-    if (selection.editionId !== editionId) throw new Error("Recipe does not match claimed source");
-    const pin = {
-      sourceId: id,
-      revision: selection.revision,
-      generation: selection.generation,
-      attemptId: randomUUID(),
-    };
-    const attempt = await recordRecipeAttempt(tx, lease, pin, editionId);
+    const attempt = await (async () => {
+      try {
+        const selection = await readActiveRecipe(tx, id, "preview");
+        if (!selection) return null;
+        if (selection.editionId !== editionId)
+          throw new RecipeNotApplicableError("Recipe does not match claimed source");
+        const pin = {
+          sourceId: id,
+          revision: selection.revision,
+          generation: selection.generation,
+          attemptId: randomUUID(),
+        };
+        return await recordRecipeAttempt(tx, lease, pin, editionId);
+      } catch (error) {
+        const reason =
+          error instanceof RecipeNotApplicableError
+            ? "selectionNotApplicable"
+            : error instanceof RecipeCatalogueContextError
+              ? "catalogueContextUnavailable"
+              : null;
+        if (!reason) throw error;
+        // The claim and its pre-attempt backoff commit together. The source is
+        // still locked and no recipe lease or attempt has been installed.
+        const recorded = await completeSourceLease(tx, {
+          ...lease,
+          now: options.now,
+          outcome: "pre_attempt_error",
+        });
+        if (!recorded) throw error;
+        return { kind: "recipeBlocked" as const, reason };
+      }
+    })();
+    if (!attempt) return { kind: "legacy" as const, lease };
+    if ("kind" in attempt) return attempt;
+    const { pin } = attempt;
     await tx.festivalSource.update({
       where: { id },
       data: {
@@ -388,7 +422,7 @@ export function startSourceLeaseRenewal(
 /** Fenced acknowledgement; expired/reclaimed work may not advance the schedule or clear a new lease. */
 export async function completeSourceLease(
   db: LeaseWriteClient,
-  completion: Completion,
+  completion: Exclude<Completion, { outcome: "deferred" }>,
 ): Promise<boolean> {
   return acknowledgeSourceLease(db, completion, Prisma.sql`AND "leaseRecipeRevision" IS NULL`);
 }
@@ -446,15 +480,32 @@ function attemptReviewPin(pin: RecipeAttemptPin, outcome: Completion["outcome"])
 
 async function acknowledgeSourceLease(
   db: LeaseWriteClient,
-  { id, owner, now, updatedAt, outcome }: Completion,
+  completion: Completion,
   selectionFence: Prisma.Sql,
   reviewPinId: string | null = null,
 ): Promise<boolean> {
+  const { id, owner, now, updatedAt, outcome } = completion;
   validateOwner(owner);
   validateNow(now);
   validateNow(updatedAt);
+  if (!id) throw new Error("Invalid ingestion completion");
+  if (outcome === "deferred") {
+    validateNow(completion.retryAt);
+    if (completion.retryAt <= now) throw new Error("Invalid ingestion deferral");
+    const deferred = await db.$queryRaw<Array<{ id: string }>>`
+      UPDATE "FestivalSource"
+      SET "leaseOwner" = NULL, "leaseExpiresAt" = NULL,
+          "leaseRecipeRevision" = NULL, "leaseRecipeGeneration" = NULL, "leaseRecipeAttemptId" = NULL,
+          "nextRunAt" = greatest("nextRunAt", ${completion.retryAt.toISOString()}::timestamptz AT TIME ZONE 'UTC')
+      WHERE id = ${id} AND "leaseOwner" = ${owner} AND enabled = true
+        AND "configurationBackfilledAt" IS NOT NULL
+        AND "updatedAt" = (${updatedAt.toISOString()}::timestamptz AT TIME ZONE 'UTC')
+        ${selectionFence}
+      RETURNING id
+    `;
+    return deferred.length === 1;
+  }
   if (
-    !id ||
     !["success", "fetch_error", "parser_error", "pre_attempt_error", "post_attempt_error"].includes(
       outcome,
     )

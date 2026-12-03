@@ -138,6 +138,8 @@ export type RecipeBinding = z.infer<typeof recipeBinding>;
 export type ImporterRecipe = z.infer<typeof importerRecipe>;
 export type RecipeStep = ImporterRecipe["steps"][number];
 
+export class RecipeTargetError extends Error {}
+
 export function validateRecipePair(bindingInput: unknown, recipeInput: unknown) {
   const binding = recipeBinding.parse(bindingInput);
   const recipe = importerRecipe.parse(recipeInput);
@@ -145,7 +147,7 @@ export function validateRecipePair(bindingInput: unknown, recipeInput: unknown) 
   for (const { access } of recipe.steps) {
     if (access.kind !== "link") continue;
     if (!binding.documentPaths.includes(access.targetPath) || paths.has(access.targetPath)) {
-      throw new Error("Recipe target is not a distinct authorized document");
+      throw new RecipeTargetError("Recipe target is not a distinct authorized document");
     }
     paths.add(access.targetPath);
   }

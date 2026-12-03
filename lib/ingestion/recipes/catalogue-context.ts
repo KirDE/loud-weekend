@@ -40,6 +40,8 @@ const catalogueContextV2 = editionContext.extend({
 });
 const catalogueContext = z.discriminatedUnion("version", [catalogueContextV1, catalogueContextV2]);
 
+export class RecipeCatalogueContextError extends Error {}
+
 export type RecipeCatalogueContext = z.infer<typeof catalogueContext>;
 
 /** Decode supported versions as stored and only for the immutable draft's edition. */
@@ -56,31 +58,33 @@ export async function readRecipeCatalogueContext(
   tx: Pick<Prisma.TransactionClient, "festivalEdition">,
   editionId: string,
 ) {
-  const { id, festivalId, year, startDate, endDate, status, completeness, organizer, lineup } =
-    await tx.festivalEdition.findUniqueOrThrow({
-      where: { id: editionId, recordState: "CURRENT" },
-      select: {
-        id: true,
-        festivalId: true,
-        year: true,
-        startDate: true,
-        endDate: true,
-        status: true,
-        completeness: true,
-        organizer: { select: { name: true, startDate: true, endDate: true } },
-        lineup: {
-          take: MAX_LINEUP_ENTRIES + 1,
-          orderBy: [{ billing: "asc" }, { position: "asc" }],
-          select: {
-            artistId: true,
-            billing: true,
-            position: true,
-            status: true,
-            artist: { select: { name: true, aliases: true } },
-          },
+  const edition = await tx.festivalEdition.findUnique({
+    where: { id: editionId, recordState: "CURRENT" },
+    select: {
+      id: true,
+      festivalId: true,
+      year: true,
+      startDate: true,
+      endDate: true,
+      status: true,
+      completeness: true,
+      organizer: { select: { name: true, startDate: true, endDate: true } },
+      lineup: {
+        take: MAX_LINEUP_ENTRIES + 1,
+        orderBy: [{ billing: "asc" }, { position: "asc" }],
+        select: {
+          artistId: true,
+          billing: true,
+          position: true,
+          status: true,
+          artist: { select: { name: true, aliases: true } },
         },
       },
-    });
+    },
+  });
+  if (!edition) throw new RecipeCatalogueContextError("Recipe edition is not current");
+  const { id, festivalId, year, startDate, endDate, status, completeness, organizer, lineup } =
+    edition;
   const firstDay = date(startDate);
   const lastDay = date(endDate);
   const context: z.infer<typeof catalogueContextV2> = {
@@ -102,6 +106,11 @@ export async function readRecipeCatalogueContext(
     lineup.length > MAX_LINEUP_ENTRIES ||
     Buffer.byteLength(JSON.stringify(context), "utf8") > MAX_CONTEXT_BYTES
   )
-    throw new Error("Recipe catalogue comparison context exceeds its size limit");
-  return catalogueContextV2.parse(context);
+    throw new RecipeCatalogueContextError(
+      "Recipe catalogue comparison context exceeds its size limit",
+    );
+  const checked = catalogueContextV2.safeParse(context);
+  if (!checked.success)
+    throw new RecipeCatalogueContextError("Invalid recipe catalogue comparison context");
+  return checked.data;
 }

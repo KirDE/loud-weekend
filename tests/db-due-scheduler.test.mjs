@@ -7,18 +7,19 @@ import test from "node:test";
 import { runTick } from "../scripts/db-due-tick.mjs";
 
 test("bounded tick drains on idle and fetch failure; audits drain failure separately", async () => {
-  for (const fetch of ["idle", "ok", "failed", "oversized"]) {
+  for (const fetch of ["idle", "deferred", "ok", "failed", "oversized"]) {
     const calls = [];
     const counts = await runTick(async (operation) => {
       calls.push(operation);
       if (operation === "drain") return { delivered: 100 };
       if (fetch === "failed") throw new Error("private");
+      if (fetch === "deferred") return { status: "RECIPE_DEFERRED", attempted: 0, fetchErrors: 0 };
       return fetch === "idle"
         ? { status: "NO_DUE_SOURCES", attempted: 0 }
         : { status: "COMPLETED", attempted: fetch === "ok" ? 1 : 2, fetchErrors: 0 };
     });
     assert.deepEqual(calls, ["fetch", "drain"]);
-    assert.equal(counts.idle, Number(fetch === "idle"));
+    assert.equal(counts.idle, Number(["idle", "deferred"].includes(fetch)));
     assert.equal(counts.fetch_error, Number(["failed", "oversized"].includes(fetch)));
     assert.equal(counts.drain_ok, 1);
     assert.equal(counts.delivered, 100);
