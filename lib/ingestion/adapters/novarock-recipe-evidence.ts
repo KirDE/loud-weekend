@@ -51,22 +51,68 @@ function trustedVendor(url: string, year: number) {
   }
 }
 
-/** Offline observer independent of the legacy tokenizer. Never emits operational recipe claims. */
-function readNovarockRecipeStock(body: string, year: number): TicketEvidence {
-  const $ = openSavedHtml(body);
+const lineupHeading =
+  ".lineupArchive__header > .layoutBlock__content > .lineup__headerContent > h1";
+const ticketHeading = "h3.ticketCard__title";
+
+function ordinaryPassHeading($: CheerioAPI, year: number) {
   const main = $("main");
-  const product = `Festivalpass ${year}`;
   if (
     main.length !== 1 ||
     $('link[rel="canonical"]').length !== 1 ||
     $('link[rel="canonical"]').attr("href") !== novarockTicketsUrl
   )
-    return { status: "unproven", reason: "product" };
-  const title = main.find("h3.ticketCard__title").filter((_, node) => text($(node)) === product);
+    return null;
+  const title = main
+    .find(ticketHeading)
+    .filter((_, node) => /^Festivalpass \d{4}$/.test(text($(node))));
+  if (title.length !== 1 || text(title) !== `Festivalpass ${year}`) return null;
   const content = title.parent(".ticketCard__content");
   const card = content.parent("li.ticketCard");
-  if (title.length !== 1 || card.length !== 1 || card.find(".ticketCard__title").length !== 1)
-    return { status: "unproven", reason: "product" };
+  if (card.length !== 1 || card.find(".ticketCard__title").length !== 1) return null;
+  const section = `main li.ticketCard[${main.find("li.ticketCard").index(card[0])}]`;
+  return { title, content, card, section };
+}
+
+/** Fixed, offline edition proof: no configurable selectors or arbitrary year extraction. */
+export function readNovarockEditionProof(source: FestivalSource, capture: Capture) {
+  const year = source.editionYear;
+  if (
+    !usesNovarockDocuments(source) ||
+    capture.format !== "html" ||
+    !capture.body.isWellFormed() ||
+    Buffer.byteLength(capture.body) > MAX_DOCUMENT_BYTES ||
+    (capture.url !== source.url && capture.url !== novarockTicketsUrl)
+  )
+    return null;
+  const $ = openSavedHtml(capture.body);
+  const scope = $(".lineupArchive");
+  const pass = capture.url === novarockTicketsUrl ? ordinaryPassHeading($, year) : null;
+  const heading =
+    capture.url === source.url && scope.length === 1 ? scope.find(lineupHeading) : pass?.title;
+  if (
+    !heading ||
+    heading.length !== 1 ||
+    text(heading) !== (pass ? `Festivalpass ${year}` : `Line-Up ${year}`) ||
+    !visible($, heading.add(heading.find("*")))
+  )
+    return null;
+  return {
+    contract: "novarock-edition-v1" as const,
+    year,
+    url: capture.url,
+    documentSha256: sha256Text(capture.body),
+    location: pass ? `${pass.section} ${ticketHeading}` : `.lineupArchive ${lineupHeading}`,
+  };
+}
+
+/** Offline observer independent of the legacy tokenizer. Never emits operational recipe claims. */
+function readNovarockRecipeStock(body: string, year: number): TicketEvidence {
+  const $ = openSavedHtml(body);
+  const heading = ordinaryPassHeading($, year);
+  if (!heading) return { status: "unproven", reason: "product" };
+  const { title, content, card, section } = heading;
+  const product = text(title);
   const offers = content.children("ul.ticketCard__offers");
   const ordinaryTitles = card
     .find("h4.ticketCard__offerTitle")
@@ -80,7 +126,7 @@ function readNovarockRecipeStock(body: string, year: number): TicketEvidence {
     offer.find(".ticketCard__offerTitle").length !== 1
   )
     return { status: "unproven", reason: "offer" };
-  if (!visible($, title.add(offer).add(offer.find("*"))))
+  if (!visible($, title.add(title.find("*")).add(offer).add(offer.find("*"))))
     return { status: "unproven", reason: "visibility" };
 
   const available = offer.hasClass("is:available");
@@ -90,7 +136,6 @@ function readNovarockRecipeStock(body: string, year: number): TicketEvidence {
   if ((available && soldOut) || (soldOut && links.length) || (available && notices.length))
     return { status: "unproven", reason: "conflict" };
   // Indexes are zero-based in the main card list and then within the chosen card.
-  const section = `main li.ticketCard[${main.find("li.ticketCard").index(card[0])}]`;
   const location = {
     section,
     editionLocation: `${section} h3.ticketCard__title`,

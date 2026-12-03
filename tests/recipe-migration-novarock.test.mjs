@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   observeNovarockCollectedStock,
   observeNovarockSealedStock,
+  readNovarockEditionProof,
 } from "../lib/ingestion/adapters/novarock-recipe-evidence.ts";
 import { replaySingleDocumentMigrationCase } from "../lib/ingestion/recipe-migration-case.ts";
 import { replayNovarockMigrationCase } from "../lib/ingestion/recipe-migration-novarock.ts";
@@ -162,6 +163,35 @@ test("unmodified Nova Rock responses do not prove the edition with ordinary read
       assert.equal(replay.status, "replayed");
       assert.equal(replay.preview.requiredCollectionComplete, false);
       assert.equal(replay.preview.steps[0].reason, "editionEvidence");
+    }
+  }
+});
+
+test("fixed Nova Rock edition proof rejects wrong, duplicate or hidden official headings", () => {
+  for (const [response, heading] of [
+    [responses[0], "Line-Up 2027"],
+    [responses[1], "Festivalpass 2027"],
+  ]) {
+    const capture = {
+      url: response.url,
+      body: response.body,
+      format: "html",
+      observedAt: input.observedAt,
+    };
+    const proof = readNovarockEditionProof(input.source, capture);
+    assert.equal(proof.contract, "novarock-edition-v1");
+    assert.equal(proof.year, 2027);
+    assert.equal(proof.documentSha256, response.expectedSha256);
+    assert.equal(readNovarockEditionProof({ ...input.source, editionYear: 2026 }, capture), null);
+    const pattern = new RegExp(`(<h[13]\\b[^>]*>)(\\s*${heading}\\s*)(</h[13]>)`);
+    for (const replacement of [
+      "$1$2$3$1$2$3",
+      "$1<span hidden>$2</span>$3",
+      "$1" + heading.replace("2027", "2026") + "$3",
+    ]) {
+      const body = capture.body.replace(pattern, replacement);
+      assert.notEqual(body, capture.body);
+      assert.equal(readNovarockEditionProof(input.source, { ...capture, body }), null);
     }
   }
 });
