@@ -1,4 +1,5 @@
 import { load } from "cheerio";
+import { isCalendarDate } from "../../domain/edition-dates.ts";
 import { captureInput, sha256Text } from "./capture.ts";
 import type { Capture } from "./capture.ts";
 import { MAX_FIELD_VALUES, validateRecipePair } from "./schema.ts";
@@ -210,6 +211,61 @@ function verifyAssetPins(
   if (seen.size !== pins.length) throw new EvidenceError("Missing lineup asset evidence");
 }
 
+function readCorroboratedCards(html: ReturnType<typeof load>, reader: HtmlReader) {
+  const proof = reader.cardProof!;
+  const container = html(proof.container);
+  const descendants = (root: ReturnType<ReturnType<typeof load>>, path: string) =>
+    path.split(" > ").reduce((matches, part) => matches.children(part), root);
+  const cards = descendants(container, reader.selector);
+  if (
+    container.length !== 1 ||
+    html("base[href]").length ||
+    cards.length < proof.minCards ||
+    cards.length > proof.maxCards
+  ) {
+    throw new EvidenceError("Missing or ambiguous lineup cards");
+  }
+  const visible = (element: ReturnType<ReturnType<typeof load>>, includeChildren = false) =>
+    [
+      ...element.parents().toArray(),
+      ...element.toArray(),
+      ...(includeChildren ? element.find("*").toArray() : []),
+    ].every(
+      (node) =>
+        !hidden(html(node).attr() ?? {}) && !html(node).is("script, style, template, noscript"),
+    );
+  const seen = new Set<string>();
+  const targets = new Set<string>();
+  return cards.toArray().map((node) => {
+    const card = html(node);
+    const caption = descendants(card, proof.label);
+    const link = descendants(card, proof.link);
+    const label = normalizeRecipeText(caption.text());
+    const key = label.toLowerCase();
+    const href = link.attr("href") ?? "";
+    if (
+      caption.length !== 1 ||
+      link.length !== 1 ||
+      !link.is("a") ||
+      !visible(caption, true) ||
+      !visible(link) ||
+      !label ||
+      label.length > 100 ||
+      /\b(?:19|20)[0-9]{2}\b/.test(label) ||
+      link.attr("title") !== label ||
+      card.attr(proof.labelAttribute)?.toLowerCase() !== key ||
+      !href.startsWith(proof.hrefPrefix) ||
+      !/^[a-z0-9-]+\/$/.test(href.slice(proof.hrefPrefix.length)) ||
+      seen.has(key) ||
+      targets.has(href)
+    )
+      throw new EvidenceError("Uncorroborated or ambiguous lineup card");
+    seen.add(key);
+    targets.add(href);
+    return label;
+  });
+}
+
 function readValues(
   doc: Document,
   reader: Reader,
@@ -219,6 +275,7 @@ function readValues(
   if (reader.kind === "html") {
     const html = doc.html;
     if (!html) throw new EvidenceError("Missing HTML");
+    if (reader.cardProof) return readCorroboratedCards(html, reader);
     let matches;
     if (section) {
       matches = html(section);
@@ -326,6 +383,43 @@ function discoverStep(
   return { ...locator, linkForm: linkForm(parent, locator) };
 }
 
+const englishMonths = [
+  "january",
+  "february",
+  "march",
+  "april",
+  "may",
+  "june",
+  "july",
+  "august",
+  "september",
+  "october",
+  "november",
+  "december",
+];
+
+function datedTitleYear(marker: string, rule: NonNullable<HtmlReader["datedTitle"]>) {
+  if (!marker.startsWith(rule.before)) return "";
+  const parts = /^([1-9][0-9]{3}) - ([A-Za-z]+) ([0-9]{1,2}(?:-[0-9]{1,2}){1,6})$/.exec(
+    marker.slice(rule.before.length),
+  );
+  if (!parts) return "";
+  const [, year, monthName, span] = parts;
+  const month = englishMonths.indexOf(monthName.toLowerCase()) + 1;
+  const days = span.split("-").map(Number);
+  if (!month || days.length !== rule.dayCount) return "";
+  const monthText = String(month).padStart(2, "0");
+  if (
+    days.some(
+      (day, index) =>
+        day !== days[0] + index ||
+        !isCalendarDate(`${year}-${monthText}-${String(day).padStart(2, "0")}`),
+    )
+  )
+    return "";
+  return year;
+}
+
 function verifyEdition(
   step: RecipeStep,
   doc: Document,
@@ -341,18 +435,25 @@ function verifyEdition(
       step.edition,
       1,
       step.section,
-      Boolean(step.fields.ordinaryAdmission || step.fields.headliners),
+      Boolean(
+        step.fields.ordinaryAdmission ||
+        step.fields.headliners ||
+        (step.edition.kind === "html" && step.edition.datedTitle),
+      ),
     );
   } catch (error) {
     if (!(error instanceof EvidenceError)) throw error;
     throw new EditionEvidenceError(error.message, { ...context, kind: "unproven" });
   }
   const affixes = step.edition.kind === "html" ? step.edition.yearAffixes : undefined;
-  const year = affixes
-    ? marker.startsWith(affixes.before) && marker.endsWith(affixes.after)
-      ? marker.slice(affixes.before.length, marker.length - affixes.after.length)
-      : ""
-    : marker;
+  const datedTitle = step.edition.kind === "html" ? step.edition.datedTitle : undefined;
+  const year = datedTitle
+    ? datedTitleYear(marker, datedTitle)
+    : affixes
+      ? marker.startsWith(affixes.before) && marker.endsWith(affixes.after)
+        ? marker.slice(affixes.before.length, marker.length - affixes.after.length)
+        : ""
+      : marker;
   if (!/^[1-9][0-9]{3}$/.test(year)) {
     throw new EditionEvidenceError("Invalid edition evidence", { ...context, kind: "unproven" });
   }
@@ -603,6 +704,8 @@ export function diagnoseRecipeReplay(
     ({ required, outcome }) => !required || outcome === "collected",
   );
   if (!requiredCollectionComplete) {
+    const lineupReader = preview.observations.lineup?.editionProof.valueReader;
+    if (lineupReader?.kind === "html" && lineupReader.cardProof) delete preview.observations.lineup;
     delete preview.observations.headliners;
     delete preview.observations.ordinaryAdmission;
   }

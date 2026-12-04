@@ -97,25 +97,30 @@ export const organizerApprovalIntent = z.strictObject({
 });
 
 const artistId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
+const lineupSelection = z.strictObject({
+  billingText: z.string().min(1).max(500),
+  artistId,
+  identitySha256: approvalEvidence.manifestSha256,
+});
+const boundedSelections = <T extends z.ZodType>(selection: T) =>
+  z.array(selection).min(1).max(MAX_FIELD_VALUES);
 export const lineupApprovalIntent = z.strictObject({
   ...approvalEvidence,
-  artists: z
-    .array(
-      z.strictObject({
-        billingText: z.string().min(1).max(500),
-        artistId,
-        identitySha256: approvalEvidence.manifestSha256,
-      }),
-    )
-    .min(1)
-    .max(MAX_FIELD_VALUES),
+  artists: boundedSelections(lineupSelection),
+});
+export const lineupDecisionIntent = lineupApprovalIntent.extend({
+  artists: boundedSelections(
+    lineupSelection.extend({
+      identitySha256: approvalEvidence.manifestSha256.nullable(),
+    }),
+  ),
 });
 export const lineupIdentitySelection = z.array(artistId).min(1).max(MAX_FIELD_VALUES);
 
 const approvalMetadata = z.object({
   version: z.literal(1),
   attemptPinId: z.string().min(1),
-  intent: z.union([organizerApprovalIntent, lineupApprovalIntent]),
+  intent: z.union([organizerApprovalIntent, lineupDecisionIntent]),
   publicationId: z.string().min(1).nullable(),
   reviewedAt: z.iso.datetime(),
 });

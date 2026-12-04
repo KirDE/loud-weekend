@@ -62,13 +62,23 @@ export function validateRecipeDraft(
 }
 
 function assertOperationalReaders(recipe: ReturnType<typeof validateRecipePair>["recipe"]) {
+  const [entry] = recipe.steps;
+  if (
+    recipe.steps.length === 1 &&
+    entry.edition.kind === "html" &&
+    entry.edition.datedTitle &&
+    entry.fields.lineup?.kind === "html" &&
+    entry.fields.lineup.cardProof &&
+    Object.keys(entry.fields).length === 1
+  )
+    return;
   if (
     recipe.steps.some(
       ({ edition, fields: { lineup, headliners, ordinaryAdmission } }) =>
         ordinaryAdmission ||
         headliners ||
-        (edition.kind === "html" && edition.yearAffixes) ||
-        (lineup?.kind === "html" && lineup.attribute),
+        (edition.kind === "html" && (edition.yearAffixes || edition.datedTitle)) ||
+        (lineup?.kind === "html" && (lineup.attribute || lineup.cardProof)),
     )
   ) {
     throw new RecipeTargetError("Extended HTML evidence is available for offline parity only");

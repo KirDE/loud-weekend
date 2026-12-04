@@ -7,7 +7,7 @@ import type { RecipeCatalogueContext } from "./catalogue-context.ts";
 import type { reconcileSealedRecipeReview } from "./review-observations.ts";
 
 type Batch = ReturnType<typeof reconcileSealedRecipeReview>["batch"];
-type Selection = { billingText: string; artistId: string; identitySha256: string };
+type Selection = { billingText: string; artistId: string; identitySha256: string | null };
 export type LineupPlanningBaseline = {
   lineup: Extract<RecipeCatalogueContext, { version: 3 }>["lineup"];
   completeness: RecipeCatalogueContext["completeness"];
@@ -49,6 +49,7 @@ export function planLineupReview(
   prepared: Extract<ReturnType<typeof prepareLineupReview>, { status: "prepared" }>,
   lineup: LineupPlanningBaseline["lineup"],
   identities: readonly LineupPlanningIdentity[],
+  { allowRosterProof = false } = {},
 ) {
   const { batch, announcements, selected, ids } = prepared;
   const identityById = new Map(identities.map((identity) => [identity.id, identity]));
@@ -56,8 +57,13 @@ export function planLineupReview(
   for (const { artistId, artist } of lineup) {
     if (!identityById.has(artistId)) aliases.add({ ...artist, id: artistId, slug: "" });
   }
+  const rosterById = new Map(lineup.map((row) => [row.artistId, row]));
   for (const { artistId, billingText, identitySha256 } of selected.values()) {
-    if (identityById.get(artistId)?.identitySha256 !== identitySha256) {
+    if (identitySha256 === null) {
+      const row = rosterById.get(artistId);
+      if (!allowRosterProof || row?.status !== "ANNOUNCED" || row.billing !== "LINEUP")
+        return blocked("rosterIdentityNotEstablished");
+    } else if (identityById.get(artistId)?.identitySha256 !== identitySha256) {
       return blocked("artistIdentityChanged");
     }
     const owners = aliases(billingText);

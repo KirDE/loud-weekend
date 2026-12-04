@@ -82,6 +82,24 @@ const htmlReader = z.strictObject({
       );
     })
     .optional(),
+  cardProof: z
+    .strictObject({
+      container: selector,
+      label: selector,
+      link: selector,
+      labelAttribute: z.string().regex(/^data-[a-z][a-z0-9-]{0,40}$/),
+      hrefPrefix: path.refine((value) => value.endsWith("/")),
+      minCards: z.number().int().min(1).max(MAX_FIELD_VALUES),
+      maxCards: z.number().int().min(1).max(MAX_FIELD_VALUES),
+    })
+    .refine(({ minCards, maxCards }) => minCards <= maxCards)
+    .optional(),
+  datedTitle: z
+    .strictObject({
+      before: yearAffix.min(1).refine((value) => Boolean(value.trim())),
+      dayCount: z.number().int().min(2).max(7),
+    })
+    .optional(),
   // Match a whole, normalized heading using literal affixes, never arbitrary regex.
   yearAffixes: z
     .strictObject({ before: yearAffix, after: yearAffix })
@@ -169,6 +187,42 @@ export const importerRecipe = z
             message: `${label} evidence requires a required HTML step with a unique section`,
           });
         }
+      }
+      if (
+        (item.edition.kind === "html" &&
+          item.edition.datedTitle &&
+          (item.edition.selector !== "head > title" ||
+            item.edition.yearAffixes ||
+            item.format !== "html" ||
+            item.section ||
+            item.required === false)) ||
+        (item.fields.lineup?.kind === "html" && item.fields.lineup.datedTitle) ||
+        (item.fields.organizerName?.kind === "html" && item.fields.organizerName.datedTitle)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["steps", index],
+          message:
+            "Date-bearing title proof requires a required HTML document title as edition evidence",
+        });
+      }
+      const cardReader = item.fields.lineup?.kind === "html" ? item.fields.lineup : undefined;
+      if (
+        (item.edition.kind === "html" && item.edition.cardProof) ||
+        (item.fields.organizerName?.kind === "html" && item.fields.organizerName.cardProof) ||
+        (cardReader?.cardProof &&
+          (item.format !== "html" ||
+            item.required === false ||
+            item.section ||
+            cardReader.attribute ||
+            cardReader.assetPins ||
+            cardReader.yearAffixes))
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["steps", index, "fields", "lineup"],
+          message: "Card proof requires a standalone lineup reader on a required HTML document",
+        });
       }
       const readers = [item.edition, item.fields.lineup, item.fields.organizerName];
       const titleReader = (reader: z.infer<typeof valueReader> | undefined) =>

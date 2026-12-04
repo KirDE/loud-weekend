@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { z } from "zod";
+import { artistAliasIndex } from "../../catalog/artist-aliases.ts";
 import { publishReviewedLineupAdditions } from "../../catalog/publication.ts";
 import {
   finalLineupBlocksAdditions,
@@ -12,12 +13,36 @@ import { requireRecipeAdministrator } from "./drafts.ts";
 import { lockCompletedRecipeCandidate, lockRecipeReviewAdministrator } from "./review-preflight.ts";
 import {
   lineupApprovalAction,
-  lineupApprovalIntent,
+  lineupDecisionIntent,
   lineupIdentitySelection,
   readRecipeApproval,
   recipeReviewPublicationKey,
   recordRecipeApproval,
 } from "./review-receipt.ts";
+
+const MAX_ROSTER_PROOF_ARTISTS = 10_000;
+
+async function verifyRosterOnlySelections(
+  tx: Prisma.TransactionClient,
+  entries: readonly { artistId: string; billingText: string }[],
+) {
+  // A roster-only mapping still needs a unique global owner. Fail closed if
+  // the snapshot cannot prove uniqueness within the bounded read.
+  const snapshot = await tx.artist.findMany({
+    orderBy: { id: "asc" },
+    take: MAX_ROSTER_PROOF_ARTISTS + 1,
+    select: { id: true, slug: true, name: true, aliases: true, identityState: true },
+  });
+  if (snapshot.length > MAX_ROSTER_PROOF_ARTISTS) return false;
+  const lookup = artistAliasIndex(snapshot);
+  const conflicted = new Set(
+    snapshot.filter((artist) => artist.identityState === "AMBIGUOUS").map(({ id }) => id),
+  );
+  return entries.every(({ artistId, billingText }) => {
+    const owners = lookup(billingText);
+    return !conflicted.has(artistId) && owners.length === 1 && owners[0].id === artistId;
+  });
+}
 
 /** Preview only: an administrator must deliberately select IDs and compare sealed billing evidence. */
 export function inspectRecipeLineupIdentities(
@@ -39,10 +64,10 @@ export function inspectRecipeLineupIdentities(
 /** Apply only explicitly mapped, sealed additive billings. No identity is inferred or created. */
 export function approveRecipeLineup(
   db: PrismaClient,
-  input: z.input<typeof lineupApprovalIntent> & { candidateId: string; actorId: string },
+  input: z.input<typeof lineupDecisionIntent> & { candidateId: string; actorId: string },
 ) {
   const { candidateId, actorId, ...rawIntent } = input;
-  const intent = lineupApprovalIntent.parse(rawIntent);
+  const intent = lineupDecisionIntent.parse(rawIntent);
   return db.$transaction(
     async (tx) => {
       await lockRecipeReviewAdministrator(tx, actorId);
@@ -68,8 +93,13 @@ export function approveRecipeLineup(
       const { ids } = prepared;
 
       const identities = await lockLinkedRecipeIdentities(tx, ids);
-      const plan = planLineupReview(prepared, baseline.lineup, identities);
+      const reader = preview.observations.lineup?.editionProof.valueReader;
+      const allowRosterProof = reader?.kind === "html" && Boolean(reader.cardProof);
+      const plan = planLineupReview(prepared, baseline.lineup, identities, { allowRosterProof });
       if (plan.status === "blocked") return plan;
+      const rosterOnly = intent.artists.filter(({ identitySha256 }) => identitySha256 === null);
+      if (rosterOnly.length && !(await verifyRosterOnlySelections(tx, rosterOnly)))
+        return blocked("rosterIdentityNotEstablished");
       const { additions, resolved } = plan;
       if (additions.length) {
         const edition = await tx.festivalEdition.findUniqueOrThrow({

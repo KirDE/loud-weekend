@@ -3938,6 +3938,190 @@ for (const name of ["required", "optional", "previously-staged"] as const) {
   });
 }
 
+test("dated cards allow roster proof but require linked proof for additions", async (t) => {
+  const { source, edition, scope, makeBinding } = await createFixture("dated-cards-review");
+  const where = { id: source.id };
+  t.after(() => db.festivalSource.update({ where, data: { enabled: false } }));
+  const makeArtist = (name: string, linked: boolean) =>
+    db.artist.create({
+      data: {
+        slug: `dated-cards-${name.toLowerCase()}`,
+        name,
+        identityState: linked ? "LINKED" : "UNRESOLVED",
+        genres: [],
+        topTracks: [],
+        recentSetlists: [],
+        freshness: {},
+        ...(linked && {
+          identities: { create: { provider: "spotify", externalId: `dated-cards-${name}` } },
+        }),
+      },
+    });
+  const retained = await makeArtist("Retained", false);
+  const added = await makeArtist("Added", true);
+  await db.lineupEntry.create({
+    data: { editionId: edition.id, artistId: retained.id, billing: "LINEUP", position: 4 },
+  });
+  const binding = { ...makeBinding(1), documentPaths: ["/edition"] };
+  const draft = {
+    version: 1,
+    recipeId: "dated-card-fixture",
+    revision: 1,
+    steps: [
+      {
+        id: "page",
+        access: { kind: "entry" },
+        format: "html",
+        edition: {
+          kind: "html",
+          selector: "head > title",
+          datedTitle: { before: "Showcase ", dayCount: 3 },
+        },
+        fields: {
+          lineup: {
+            kind: "html",
+            selector: ".card",
+            cardProof: {
+              container: "#grid",
+              label: "span",
+              link: "a",
+              labelAttribute: "data-name",
+              hrefPrefix: "/artists/",
+              minCards: 1,
+              maxCards: 3,
+            },
+          },
+        },
+      },
+    ],
+  };
+  const card = (name: string) =>
+    `<div class="card" data-name="${name.toLowerCase()}">` +
+    `<a title="${name}" href="/artists/${name.toLowerCase()}/"></a>` +
+    `<span>${name}</span></div>`;
+  const page = (...names: string[]) =>
+    '<title>Showcase 2027 - June 24-25-26</title><div id="grid">' +
+    names.map(card).join("") +
+    "</div>";
+  const capture = {
+    url: source.url,
+    body: page(retained.name),
+    format: "html" as const,
+    observedAt: new Date().toISOString(),
+  };
+  await registerRecipeDraft(db, scope, binding, draft);
+  const selection = await changeRecipeActivation(db, {
+    ...scope,
+    expectedGeneration: 0,
+    reason: "Test dated card lane",
+    target: { revision: 1, captures: [capture] },
+  });
+  await db.festivalSource.update({
+    where,
+    data: {
+      parserKey: "manual_review",
+      cadenceSeconds: 86400,
+      configurationBackfilledAt: new Date(),
+    },
+  });
+  const run = async (body: string) => {
+    await db.festivalSource.update({ where, data: { nextRunAt: new Date(Date.now() - 10_000) } });
+    const claim = await claimRecipeSourceLease(db, {
+      ...scope,
+      owner: randomUUID(),
+      ttlMs: 120_000,
+    });
+    assert(claim);
+    const result = await runClaimedRecipe(
+      db,
+      claim,
+      { trigger: "MANUAL", sourceCommit: "a".repeat(40) },
+      () => async (url) => {
+        assert.equal(url, source.url);
+        return new Response(Buffer.from(body));
+      },
+    );
+    const completed = await executeDueRecipe(
+      db,
+      claim,
+      { trigger: "MANUAL", sourceCommit: "a".repeat(40) },
+      () => () => assert.fail("Stored response must not be reacquired"),
+    );
+    if (result.status !== "staged") return completed;
+    assert.equal(completed.status, "reviewPending");
+    const reviewed = await inspectStagedRecipeReview(db, {
+      candidateId: result.candidateId,
+      actorId: scope.actorId,
+    });
+    assert(reviewed.status === "pendingMatch");
+    return {
+      status: "pending" as const,
+      candidateId: result.candidateId,
+      captureId: reviewed.captureId,
+      manifestSha256: reviewed.manifestSha256,
+    };
+  };
+  assert.deepEqual(await run(page(retained.name).replace('title="Retained"', 'title="Conflict"')), {
+    status: "failed",
+    reason: "parser_error",
+  });
+  const noop = await run(page(retained.name));
+  assert(noop.status === "pending");
+  const { status: _noop, ...noChange } = noop;
+  const existingProof = { artistId: retained.id, billingText: retained.name, identitySha256: null };
+  const confirmation = { ...noChange, actorId: scope.actorId, artists: [existingProof] };
+  const ambiguous = await makeArtist("Collision", false);
+  await db.artist.update({ where: { id: ambiguous.id }, data: { aliases: [retained.name] } });
+  assert.deepEqual(await approveRecipeLineup(db, confirmation), {
+    status: "blocked",
+    reason: "rosterIdentityNotEstablished",
+  });
+  await db.artist.update({ where: { id: ambiguous.id }, data: { aliases: [] } });
+  await db.artist.update({ where: { id: retained.id }, data: { identityState: "AMBIGUOUS" } });
+  assert.deepEqual(await approveRecipeLineup(db, confirmation), {
+    status: "blocked",
+    reason: "rosterIdentityNotEstablished",
+  });
+  await db.artist.update({ where: { id: retained.id }, data: { identityState: "UNRESOLVED" } });
+  const accepted = await approveRecipeLineup(db, confirmation);
+  assert(accepted.status === "approved" && accepted.publicationId === null);
+  assert.deepEqual(await approveRecipeLineup(db, confirmation), accepted);
+  const change = await run(page(retained.name, added.name));
+  assert(change.status === "pending");
+  const { status: _changed, ...candidate } = change;
+  const input = { ...candidate, actorId: scope.actorId };
+  const newcomer = { artistId: added.id, billingText: added.name };
+  assert.deepEqual(
+    await approveRecipeLineup(db, {
+      ...input,
+      artists: [existingProof, { ...newcomer, identitySha256: null }],
+    }),
+    { status: "blocked", reason: "rosterIdentityNotEstablished" },
+  );
+  const [proof] = await inspectRecipeLineupIdentities(db, scope.actorId, [added.id]);
+  const published = await approveRecipeLineup(db, {
+    ...input,
+    artists: [existingProof, { ...newcomer, identitySha256: proof.identitySha256 }],
+  });
+  assert(published.status === "approved" && published.publicationId);
+  const lineup = (await readRecipeCatalogueContext(db, edition.id)).lineup;
+  assert.deepEqual(
+    lineup.map(({ artistId, position }) => [artistId, position]),
+    [
+      [retained.id, 4],
+      [added.id, 5],
+    ],
+  );
+  const rollback = await changeRecipeActivation(db, {
+    ...scope,
+    expectedGeneration: selection.generation,
+    reason: "Rehearse protected rollback",
+    target: null,
+  });
+  assert.equal(rollback.generation, selection.generation + 1);
+  assert.deepEqual((await readRecipeCatalogueContext(db, edition.id)).lineup, lineup);
+});
+
 async function seedCompletedScopedCandidate(
   t: TestContext,
   observation:
