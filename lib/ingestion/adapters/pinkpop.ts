@@ -64,6 +64,8 @@ export function pinkpop(html: string) {
     excerpt: date[0],
   };
   const artists = new Map<string, { name: string; headliner: boolean }>();
+  const topCardsByDate = new Map<string, Set<string>>();
+  let hasIntermediateTier = false;
   let malformed = false;
   for (const match of (main ?? "").matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
     let url: URL;
@@ -92,27 +94,41 @@ export function pinkpop(html: string) {
     // Pre-opening shows share the artist-card layout, but are outside the dated main bill.
     const dayLabel = match[2].match(/<h5\b[^>]*>([\s\S]*?)<\/h5>/i)?.[1];
     const day = dayLabel && text(dayLabel).match(/\b(\d{1,2})\s+([a-z]+)\b/i);
-    if (day && months[day[2].toLowerCase()]) {
-      const performanceDate = `${date[5]}-${months[day[2].toLowerCase()]}-${pad(day[1])}`;
-      if (performanceDate < result.startDate || performanceDate > result.endDate) continue;
-    }
+    const month = day ? months[day[2].toLowerCase()] : undefined;
+    const performanceDate = day && month ? `${date[5]}-${month}-${pad(day[1])}` : undefined;
+    if (performanceDate && (performanceDate < result.startDate || performanceDate > result.endDate))
+      continue;
     const key = name.toLocaleLowerCase();
+    const headliner = classes.includes("headliner");
+    hasIntermediateTier ||= classes.includes("pre-headliner") || classes.includes("sub");
+    if (headliner && performanceDate) {
+      const topCards = topCardsByDate.get(performanceDate) ?? new Set<string>();
+      topCards.add(key);
+      topCardsByDate.set(performanceDate, topCards);
+    }
     const prior = artists.get(key);
     artists.set(key, {
       name: prior?.name ?? name,
-      headliner: !!prior?.headliner || classes.includes("headliner"),
+      headliner: !!prior?.headliner || headliner,
     });
   }
   const warnings = malformed
     ? ["Pinkpop artist card markup changed; review the incomplete extraction"]
     : [];
   if (!artists.size) return { ...result, warnings };
+  // The merged promo tier uses headline styling for multiple acts on a day
+  // without the earlier intermediate tiers. Do not infer rank from card order.
+  const unranked =
+    !hasIntermediateTier &&
+    /\bclass=["'][^"']*\bacts-group--headliner\b[^"']*["']/i.test(page) &&
+    [...topCardsByDate.values()].some((cards) => cards.size > 1);
+  const acts = [...artists.values()];
   // A homepage announcement is not a complete bill and must not erase reviewed acts.
   return {
     ...result,
-    excerpt: `${date[0]}: ${[...artists.values()].map((a) => a.name).join(", ")}`,
-    headliners: [...artists.values()].filter((a) => a.headliner).map((a) => a.name),
-    lineup: [...artists.values()].filter((a) => !a.headliner).map((a) => a.name),
+    excerpt: `${date[0]}: ${acts.map((a) => a.name).join(", ")}`,
+    ...(unranked ? {} : { headliners: acts.filter((a) => a.headliner).map((a) => a.name) }),
+    lineup: acts.filter((a) => unranked || !a.headliner).map((a) => a.name),
     status: "partial" as FestivalCandidate["status"],
     artistListMode: "additive" as const,
     lineupScope: "announcement" as const,
