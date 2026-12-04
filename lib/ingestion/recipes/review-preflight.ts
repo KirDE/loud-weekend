@@ -60,7 +60,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
   const { attempt, preview, acquisitionFailures } = replay;
   const baseline = attempt?.catalogueContext;
   // Version 1 lacks artist aliases. Do not silently fill that gap with current data.
-  if (!attempt || !baseline || baseline.version === 1 || (application && baseline.version !== 3))
+  if (!attempt || !baseline || baseline.version === 1 || (application && baseline.version === 2))
     return blocked("missingBaseline");
   if (worker && worker.updatedAt.toISOString() !== attempt.claimedAt)
     return blocked("attemptNotCurrent");
@@ -141,7 +141,11 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     source.reviewPinId === attempt.id &&
     source.leaseExpiresAt === null &&
     source.lastAttemptAt?.getTime() === source.updatedAt.getTime();
-  const current = await readRecipeCatalogueContext(tx, attempt.editionId);
+  const current = await readRecipeCatalogueContext(
+    tx,
+    attempt.editionId,
+    baseline.version === 4 ? 4 : 3,
+  );
   if (!catalogueContextMatches(current, baseline)) return blocked("catalogueChanged");
   const { expiresAt, manifestSha256 } = await tx.importerRecipeCaptureRun.findUniqueOrThrow({
     where: { id: request.id },

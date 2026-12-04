@@ -75,6 +75,66 @@ pair; the binding and recipe each keep their own revision. Within a source,
 reusing a component ID and revision requires identical content. Changing a
 selector can reuse the binding, and changing a binding can reuse the recipe.
 
+### Recover one source without replaying external effects
+
+For [#890](https://github.com/KirDE/loud-weekend/issues/890), record the exact
+source, edition, selection generation, attempt and affected candidate or
+publication before taking action. Keep unrelated source and provider work out
+of the recovery.
+
+- **Future runs:** use the protected selection action and its expected
+  generation. During migration, return to a validated recipe revision or the
+  still-supported legacy selection. After legacy retirement, recover to a
+  validated prior recipe; do not assume legacy execution is available.
+- **Unpublished work:** an old attempt or decision must not be resumed under
+  the new selection. Keep the historical candidate and audit. Use protected
+  rejection when the candidate is still eligible; otherwise leave stale
+  evidence fenced and restage against the current context as needed.
+- **Committed publication:** do not edit or delete the original publication.
+  Reconcile the exact approval receipt after a lost response. If facts were
+  wrong, stage new edition-scoped evidence, compare the current catalogue and
+  separately approve the smallest correction. A historical replay with
+  expired, missing or unsupported inputs is unavailable, not a pass.
+- **Pending outbox:** keep the original dedupe key and publication link; let
+  the existing transactional ingestion outbox drain recover it. Its receipt
+  means the notification intent was recorded, not that an email was sent.
+- **Sent or uncertain effects:** selection rollback does not recall a
+  notification or reverse a provider write. Read existing delivery receipts or
+  [provider checkpoints](playlist-provider-checkpoints.md) for the original
+  identity and operation. If verified, retain the receipt and do not resend;
+  if uncertain, leave it unresolved and use that subsystem's reconciliation
+  path, not a new job, changed target or blind retry. A needed external
+  correction is a separate authorized operation.
+
+#### Recovery rehearsal evidence
+
+These exercises use a disposable database. See the [recipe draft integration
+suite](../tests/importer-recipe-drafts.e2e.test.ts) for the selection and review
+cases; the fixtures do not establish recovery for a production source.
+
+| Exercise | Isolated evidence |
+| --- | --- |
+| Roll back with a worker still running | Generation and lease fences block the old worker; it cannot complete newer work or clear a replacement lease. |
+| Keep old candidates auditable | Stale generations cannot stage or apply the old evidence. Protected rejection retains one exact-intent receipt. |
+| Reject a changed baseline | Approval checks the current catalogue; a changed baseline blocks the stale candidate. |
+| Reconcile a lost acknowledgement | Repeating the exact intent after a commit returns the original receipt without another publication. |
+| Recover pending and uncertain effects | Rollback preserves the pending outbox link and key. A failed drain retries that same entry, and an existing sent receipt remains unchanged. The [simulated provider test](../tests/youtube-playlist-publication.e2e.test.ts) separately reconciles lost create and insert responses from the original checkpoints. |
+| Correct a committed error | A separate reviewed correction retains the original publication and independent newer data; a retry returns its original receipt. |
+| Preserve scheduling | Switching away and back keeps cadence, next run, and failure/backoff history. |
+
+For recipe-to-recipe recovery, pin the previous validated binding and recipe
+revision with fresh replay proof and the expected selection generation. The
+suite rehearses revision 2 → revision 1 without routing through legacy.
+This does not simulate removal of legacy code. If an old execution path
+has been retired, retain the readable receipt and classify its executable
+replay as unavailable; don't run an unrelated recipe against those bytes
+and count it as equivalent.
+
+Before #881, select an admitted source, record its deployed rollback target
+and receipts, then rehearse that source's protected configuration rollback
+without synthetic production publications or provider writes. A local
+rehearsal does not substitute for the source-specific check.
+
 ### Administrator recipe API
 
 Use `POST /api/admin/importer-recipes` with a current administrator session,
@@ -155,6 +215,73 @@ match. Choose selectors for the relevant edition boundary: markup alone
 does not establish that the chosen container is authoritative. Document-wide
 readers remain available for existing previews, but do not produce section
 proof. Neither preview is permission to publish.
+
+Offline migration diagnostics may read a section-scoped HTML heading using
+literal `yearAffixes` around one four-digit year, and read lineup labels from
+the selected elements' `title` attributes. Missing or ambiguous edition
+evidence, missing titles, and explicitly hidden matches fail closed. These
+readers do not establish canonical artist identity or reproduce legacy
+markup and publication guards. For selected titles, optional `assetPins`
+require one exact caption, an anchor URL and exactly one direct visible
+image with the matching URL. Pins are literal same-origin paths; replay
+matches the captured attributes without fetching assets or reinterpreting
+the caption. Only explicitly pinned captions are checked. This is parsed
+HTML evidence, not proof of raw tag integrity, image content or alias
+approval. Stored operational drafts reject these extensions; existing
+recipes and retained manifests are unchanged.
+
+The offline `headliners` field uses an explicit selector in a unique edition
+section of a required HTML document. It retains the matched labels and their
+locations separately from ordinary lineup observations. The edition and
+labels must be visible text; incomplete required collection suppresses the
+headliner observation. The selector is part of the sealed recipe, not a
+heuristic based on card order. This does not resolve artist identities,
+reclassify existing entries, or authorize publication; operational drafts
+reject the field.
+
+Internal headliner-only and combined roster decisions require a completed
+pending candidate and match its sealed capture, pinned attempt, claim-time
+roster and current finality. Reviewed labels must map exactly to distinct,
+linked artists. The combined decision checks both billing groups against
+the same locked identity snapshot; it refuses cross-role conflicts,
+reclassification, cancelled entries and additions to a final roster.
+The identity scope is the reviewed selection and the pinned roster,
+not the global artist index required by source parity.
+
+Approval recomputes the exact decision in a serializable administrator
+transaction. It preserves existing positions, appends in evidence order,
+and records one publication with only the changed billing fields, their
+individual provenance, and an audit receipt. A no-op records only the
+receipt; an exact retry returns it, and an overlapping headliner-only
+or combined decision conflicts. Notifications retain the common
+publication ID; this path does not request playlist refreshes. Neither
+decision has an operational route, and the fixtures do not establish
+retained-source parity or pilot admission.
+
+The offline-only `ordinaryAdmission` diagnostic matches an exact product
+label and one of two distinct explicit stock statements. Its bounded selectors
+and literals belong to the immutable recipe. A single section in one required
+HTML document must supply the edition, product label and stock text. Missing,
+ambiguous, hidden or unrecognized evidence produces no ticket observation.
+A link alone is not stock evidence. Sealed replay retains the source URL,
+capture time, document digest, and edition, product and stock locators.
+The URL identifies the evidence page, not a verified checkout destination.
+Operational drafts reject the reader and the existing lineup/organizer review
+does not consume its output; this diagnostic grants no publication authority.
+
+The separate internal ticket-status planner requires a completed pending
+candidate, its exact sealed replay and an unchanged v4 baseline. The
+serializable guard verifies the administrator and original attempt. The
+plan binds the proposed status and source evidence to the candidate,
+capture, manifest and baseline. Matching stock can produce a no-op;
+missing proof blocks instead. It never proposes a ticket URL from the
+evidence page or writes catalogue data.
+A separate internal administrator approval recomputes the exact decision
+and records an immutable receipt in the same transaction as any status
+publication. A changed status writes only the ticket status, its provenance
+and the observation clock. An unchanged decision records only the receipt.
+An exact retry returns the original receipt instead of publishing again.
+This path is not routed or admitted for operational drafts.
 
 Offline diagnostics report a collected, failed or not-attempted outcome for
 each graph step. Linked steps are required unless the pinned recipe marks
@@ -276,7 +403,16 @@ catalogue name and aliases of each artist already on that edition's roster,
 so later catalogue edits cannot change those historical comparison inputs.
 Version 3 also pins the organizer publication ID, even when its dates differ
 from the current edition. This detects a provenance-only change before apply.
-This is roster-scoped evidence only: it cannot establish global alias
+Version 4 adds ticket status, URL and a digest over the ordered provenance
+rows for those two fields (up to 2,048 rows and 256 KiB serialized). The
+claim code selects version 4 only for a recipe that declares ordinary
+admission evidence. That reader is not admitted for operational drafts, so
+ordinary claims still write version 3. Preflight compares the same version
+as the original pin and does not add ticket data to earlier pins. A changed
+ticket value or ticket provenance invalidates the version 4 baseline; unrelated
+provenance does not. This comparison alone does not grant ticket approval.
+
+Artist identity evidence is roster-scoped: it cannot establish global alias
 uniqueness, resolve new artists, or authorize publication. The baseline
 does not snapshot credentials, source bodies or private user data. The exact claim fails without taking a lease if the baseline exceeds
 2,048 roster entries or 256 KiB of serialized JSON. The ordered due worker

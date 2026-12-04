@@ -1,0 +1,94 @@
+import { artistAliasIndex, type AliasArtist } from "../../catalog/artist-aliases.ts";
+import {
+  previewAnnouncementRoster,
+  reconcileRecipeObservations,
+} from "../recipe-reconciliation.ts";
+import type { RecipeCatalogueContext } from "./catalogue-context.ts";
+import type { reconcileSealedRecipeReview } from "./review-observations.ts";
+
+type Batch = ReturnType<typeof reconcileSealedRecipeReview>["batch"];
+type Selection = { billingText: string; artistId: string; identitySha256: string };
+export type LineupPlanningBaseline = {
+  lineup: Extract<RecipeCatalogueContext, { version: 3 }>["lineup"];
+  completeness: RecipeCatalogueContext["completeness"];
+  finalLineupFingerprint: string | null;
+};
+export type LineupPlanningIdentity = AliasArtist & { identitySha256: string };
+
+const blocked = <T extends string>(reason: T) => ({ status: "blocked" as const, reason });
+
+/** Validate the exact sealed intent before even acquiring locks on selected artists. */
+export function prepareLineupReview(batch: Batch, artists: readonly Selection[]) {
+  const announcements = batch.observations.filter((claim) => claim.kind === "artist");
+  if (
+    announcements.length === 0 ||
+    announcements.length !== batch.observations.length ||
+    announcements.some(
+      ({ assertion, value }) => assertion !== "announced" || value.billingClaim !== "unspecified",
+    )
+  ) {
+    return blocked("unsupportedClaims");
+  }
+  const billingNames = new Set(announcements.map(({ value }) => value.billingText));
+  const selected = new Map(artists.map((entry) => [entry.billingText, entry]));
+  const ids = [...new Set(artists.map(({ artistId }) => artistId))];
+  if (
+    artists.length !== selected.size ||
+    ids.length !== selected.size ||
+    selected.size !== billingNames.size ||
+    [...selected.keys()].some((name) => !billingNames.has(name))
+  ) {
+    return blocked("intentMismatch");
+  }
+
+  return { status: "prepared" as const, batch, announcements, selected, ids };
+}
+
+/** Shared pure planning step. A plan is not permission to publish. */
+export function planLineupReview(
+  prepared: Extract<ReturnType<typeof prepareLineupReview>, { status: "prepared" }>,
+  lineup: LineupPlanningBaseline["lineup"],
+  identities: readonly LineupPlanningIdentity[],
+) {
+  const { batch, announcements, selected, ids } = prepared;
+  const identityById = new Map(identities.map((identity) => [identity.id, identity]));
+  const aliases = artistAliasIndex([...identities]);
+  for (const { artistId, artist } of lineup) {
+    if (!identityById.has(artistId)) aliases.add({ ...artist, id: artistId, slug: "" });
+  }
+  for (const { artistId, billingText, identitySha256 } of selected.values()) {
+    if (identityById.get(artistId)?.identitySha256 !== identitySha256) {
+      return blocked("artistIdentityChanged");
+    }
+    const owners = aliases(billingText);
+    if (owners.length !== 1 || owners[0].id !== artistId) return blocked("artistBillingConflict");
+  }
+
+  const resolved = reconcileRecipeObservations({
+    ...batch,
+    observations: announcements.map((claim) => ({
+      ...claim,
+      value: {
+        ...claim.value,
+        identity: {
+          status: "resolved",
+          artistId: selected.get(claim.value.billingText)!.artistId,
+        },
+      },
+    })),
+  });
+  if (!resolved.requiredCollectionComplete || resolved.review.length)
+    return blocked("unsupportedClaims");
+  const existing = lineup.map(({ artistId }) => artistId);
+  if (lineup.some(({ artistId, status }) => status === "CANCELLED" && ids.includes(artistId))) {
+    return blocked("cancelledArtist");
+  }
+  const additions = previewAnnouncementRoster(existing, resolved).slice(existing.length);
+  return { status: "planned" as const, additions, resolved };
+}
+
+export function finalLineupBlocksAdditions(
+  baseline: Pick<LineupPlanningBaseline, "completeness" | "finalLineupFingerprint">,
+) {
+  return baseline.completeness === "COMPLETE" || baseline.finalLineupFingerprint !== null;
+}

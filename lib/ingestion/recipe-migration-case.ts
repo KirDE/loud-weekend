@@ -1,0 +1,387 @@
+import { artistAliasIndex, type AliasArtist } from "../catalog/artist-aliases.ts";
+import type { Festival } from "../domain/festival.ts";
+import { extractFestivalCandidate } from "./extract.ts";
+import { evaluateCandidate } from "./policy.ts";
+import {
+  finalLineupBlocksAdditions,
+  planLineupReview,
+  prepareLineupReview,
+  type LineupPlanningBaseline,
+  type LineupPlanningIdentity,
+} from "./recipes/review-lineup-plan.ts";
+import { planHeadlinerAdditions } from "./recipes/review-headliner-additions.ts";
+import { lineupApprovalIntent } from "./recipes/review-receipt.ts";
+import { reconcileSealedRecipeReview } from "./recipes/review-observations.ts";
+import { prepareRecipeCaptureSet, replaySealedRecipe } from "./recipes/sealed-replay.ts";
+import { validateRecipePair } from "./recipes/schema.ts";
+import type { Capture } from "./recipes/capture.ts";
+import {
+  compareMigrationProjections,
+  migrationDigest,
+  type MigrationDisposition,
+  type MigrationSnapshot,
+} from "./recipe-migration-parity.ts";
+import type { FestivalSource } from "./types.ts";
+
+type Case = {
+  sourceId: string;
+  editionId: string;
+  source: FestivalSource;
+  baseline: Festival;
+  artists: AliasArtist[];
+  binding: unknown;
+  recipe: unknown;
+  captures: readonly Capture[];
+  expiresAt: string;
+  replayAt: string;
+  reviewedLineup?: LineupPlanningBaseline & {
+    identities: LineupPlanningIdentity[];
+    selection: Parameters<typeof prepareLineupReview>[1];
+  };
+};
+
+function validateLineupIdentities(
+  pilot: NonNullable<Case["reviewedLineup"]>,
+  artists: AliasArtist[],
+) {
+  const global = new Map(artists.map((artist) => [artist.id, artist]));
+  if (
+    global.size !== artists.length ||
+    new Set(pilot.identities.map(({ id }) => id)).size !== pilot.identities.length
+  )
+    throw new Error("Offline lineup pilot requires unique frozen artist IDs");
+  for (const { identitySha256: _digest, ...artist } of pilot.identities) {
+    const pinned = global.get(artist.id);
+    if (!pinned || migrationDigest(artist) !== migrationDigest(pinned))
+      throw new Error("Offline lineup pilot must share the same frozen artist identities");
+  }
+  for (const { artistId, artist } of pilot.lineup) {
+    const pinned = global.get(artistId);
+    if (
+      !pinned ||
+      pinned.name !== artist.name ||
+      migrationDigest(pinned.aliases) !== migrationDigest(artist.aliases)
+    )
+      throw new Error("Offline lineup pilot roster identities must match the frozen artist index");
+  }
+}
+
+/** Diagnostic only: a unique label owner is not a reviewed billing or an approval. */
+export function resolveMigrationLineupLabels(labels: readonly string[], artists: AliasArtist[]) {
+  const lookup = artistAliasIndex(artists);
+  return labels.map((label) => {
+    const ownerIds = lookup(label)
+      .map(({ id }) => id)
+      .sort();
+    return { label, ownerIds, artistId: ownerIds.length === 1 ? ownerIds[0] : null };
+  });
+}
+
+function projectReviewedLineup(
+  input: Case,
+  batch: Parameters<typeof prepareLineupReview>[0],
+  sha256: string,
+) {
+  const pilot = input.reviewedLineup;
+  if (!pilot) return null;
+  validateLineupIdentities(pilot, input.artists);
+  const roster = pilot.lineup.filter(({ status }) => status === "ANNOUNCED");
+  for (const [billing, expected] of [
+    ["HEADLINER", input.baseline.headliners],
+    ["LINEUP", input.baseline.lineup],
+  ] as const) {
+    const names = roster
+      .filter((entry) => entry.billing === billing)
+      .map(({ artist }) => artist.name);
+    if (migrationDigest(names) !== migrationDigest(expected))
+      throw new Error("Offline lineup pilot must share the same frozen roster");
+  }
+  if (
+    input.baseline.completeness !== pilot.completeness.toLowerCase() ||
+    Boolean(input.baseline.finalLineup) !== Boolean(pilot.finalLineupFingerprint)
+  ) {
+    throw new Error("Offline lineup pilot must share the same completeness and finality");
+  }
+  const intent = lineupApprovalIntent.parse({
+    captureId: sha256,
+    manifestSha256: sha256,
+    artists: pilot.selection,
+  });
+  const prepared = prepareLineupReview(batch, intent.artists);
+  if (prepared.status === "blocked") return prepared;
+  // Match the protected reader: only selected linked identities, not the global search index.
+  const selectedIds = new Set(prepared.ids);
+  const plan = planLineupReview(
+    prepared,
+    pilot.lineup,
+    pilot.identities.filter(({ id }) => selectedIds.has(id)),
+  );
+  if (plan.status === "blocked") return plan;
+  if (plan.additions.length && finalLineupBlocksAdditions(pilot))
+    return { status: "blocked" as const, reason: "finalLineupRequiresReview" };
+  return {
+    status: plan.additions.length ? ("additions" as const) : ("noChanges" as const),
+    additions: plan.additions,
+    artistClaims: plan.resolved.batch.observations,
+  };
+}
+
+/** Proposed additions only. The existing operational review never consumes this result. */
+function projectHeadliners(
+  input: Case,
+  {
+    headliners,
+    lineup,
+  }: Extract<
+    ReturnType<typeof replaySealedRecipe>,
+    { status: "replayed" }
+  >["preview"]["observations"],
+) {
+  const blocked = <T extends string>(reason: T) => ({ status: "blocked" as const, reason });
+  if (!headliners) return blocked("headlinerEvidenceUnavailable");
+  const pilot = input.reviewedLineup;
+  if (!pilot) return blocked("frozenRosterUnavailable");
+  // The caller has evaluated projectReviewedLineup, including the shared frozen baseline checks.
+  return planHeadlinerAdditions(
+    headliners.items,
+    lineup?.value ?? [],
+    pilot,
+    artistAliasIndex(input.artists),
+  );
+}
+
+/** Read-only fixture entry point for the legacy single-document catalogue lane. */
+export function replaySingleDocumentMigrationCase(input: Case) {
+  const { sourceId, editionId, source, baseline, binding, recipe, replayAt } = input;
+  if (
+    !sourceId ||
+    !editionId ||
+    baseline.slug !== source.festivalSlug ||
+    baseline.editionYear !== source.editionYear
+  ) {
+    throw new Error("Migration fixture must pin one source and edition");
+  }
+
+  const pair = validateRecipePair(binding, recipe);
+  const primaryUrl = pair.binding.origin + pair.binding.entryPath;
+  if (primaryUrl !== (source.fetchUrl ?? source.url)) {
+    throw new Error("Recipe and legacy entry URLs differ");
+  }
+  const prepared = prepareRecipeCaptureSet(
+    pair.binding,
+    pair.recipe,
+    input.captures,
+    input.expiresAt,
+  );
+  const documents = prepared.captures;
+  const entry = documents.find(({ url }) => url === (source.fetchUrl ?? source.url));
+  if (!entry || entry.format !== "html" || documents.length !== 1 || source.followLinkPattern) {
+    throw new Error("Legacy fixture requires a single captured HTML entry without discovery");
+  }
+  const replay = replaySealedRecipe(
+    binding,
+    recipe,
+    prepared.sha256,
+    prepared.manifest,
+    documents,
+    replayAt,
+  );
+  if (replay.status !== "replayed")
+    throw new Error("Migration recipe fixture could not be replayed");
+  if (replay.preview.editionYear !== source.editionYear)
+    throw new Error("Mismatched recipe fixture edition");
+
+  const extraction = extractFestivalCandidate(entry.body, source, entry.observedAt);
+  const decision = evaluateCandidate(
+    structuredClone(baseline),
+    extraction,
+    structuredClone(input.artists),
+  );
+  const preview = reconcileSealedRecipeReview({
+    captureId: prepared.sha256,
+    attempt: { sourceId, editionId },
+    preview: replay.preview,
+  });
+  const lineupPlan = projectReviewedLineup(input, preview.batch, prepared.sha256);
+  const headlinerPlan = pair.recipe.steps.some(({ fields }) => fields.headliners)
+    ? projectHeadliners(input, replay.preview.observations)
+    : null;
+  return {
+    sourceId,
+    editionId,
+    snapshot: {
+      sourceId,
+      editionId,
+      editionYear: source.editionYear,
+      inputDigest: migrationDigest({
+        documents: prepared.manifest.documents,
+        expiresAt: prepared.manifest.expiresAt,
+        replayAt,
+        runtime: process.version,
+      }),
+      baselineDigest: migrationDigest({
+        baseline,
+        artists: input.artists,
+        source,
+        reviewedLineup: input.reviewedLineup ?? null,
+      }),
+    } satisfies MigrationSnapshot,
+    pairSha256: prepared.manifest.pairSha256,
+    entry: {
+      url: entry.url,
+      observedAt: entry.observedAt,
+      sha256: prepared.manifest.documents[0].sha256,
+    },
+    legacy: { extraction, decision },
+    recipe: {
+      replay: replay.preview,
+      preview,
+      lineupPlan,
+      headlinerPlan,
+    },
+  };
+}
+
+/**
+ * Compare what the two real paths can currently prove, not a synthetic
+ * application of legacy publication policy to a recipe preview.
+ */
+export function reportSingleDocumentMigrationCase(
+  input: Case,
+  revisions: { legacy: string; recipe: string },
+  dispositions: readonly MigrationDisposition[] = [],
+) {
+  if (![revisions.legacy, revisions.recipe].every((rev) => /^[0-9a-f]{40}$/u.test(rev))) {
+    throw new Error("Migration report requires exact implementation commits");
+  }
+  const { snapshot, pairSha256, legacy, recipe } = replaySingleDocumentMigrationCase(input);
+  const { warnings, evidence, observedEditionYears, fieldEditionYears, ...candidate } =
+    legacy.extraction;
+  const {
+    schemaVersion: _schemaVersion,
+    festivalSlug: _festivalSlug,
+    sourceUrl: _sourceUrl,
+    fetchedAt: _fetchedAt,
+    lineupScope,
+    artistListMode,
+    ...legacyFacts
+  } = candidate;
+  const { lineup, headliners, organizerName } = recipe.replay.observations;
+  const plan = recipe.lineupPlan;
+  const identities = input.reviewedLineup
+    ? {
+        legacy: resolveMigrationLineupLabels(
+          [...(legacyFacts.headliners ?? []), ...(legacyFacts.lineup ?? [])],
+          input.artists,
+        ),
+        recipe: resolveMigrationLineupLabels(lineup?.value ?? [], input.artists),
+      }
+    : null;
+  const missingIdentity =
+    identities &&
+    [...identities.legacy, ...identities.recipe].some(({ artistId }) => artistId === null);
+  const recipeFacts = {
+    ...(lineup && { lineup: lineup.value }),
+    ...(headliners && { headliners: headliners.value }),
+    ...(plan && plan.status !== "blocked" && { reviewedArtistClaims: plan.artistClaims }),
+    ...(organizerName && { organizerName: organizerName.value }),
+  };
+  const comparison = compareMigrationProjections(
+    {
+      snapshot,
+      implementation: { adapter: "legacyDispatcher", revision: revisions.legacy },
+      extraction: {
+        facts: {
+          ...legacyFacts,
+          ...(identities && { lineupArtistIds: identities.legacy.map(({ artistId }) => artistId) }),
+        },
+        evidence: {
+          fields: evidence,
+          observedEditionYears,
+          fieldEditionYears: fieldEditionYears ?? {},
+        },
+        assertionScope: {
+          lineupScope: lineupScope ?? null,
+          artistListMode: artistListMode ?? null,
+        },
+        completeness: { roster: "notEstablished" },
+        conflicts: warnings,
+        omissions: Object.keys(recipeFacts).filter((field) => !Object.hasOwn(legacyFacts, field)),
+      },
+      decision: {
+        changes: legacy.decision.changes,
+        reviewReasons: legacy.decision.reviewReasons,
+        publicationEligibility: legacy.decision.publishable,
+        proposedDownstreamWork: "notEvaluated",
+      },
+    },
+    {
+      snapshot,
+      implementation: {
+        adapter: "sealedRecipeReplay",
+        revision: revisions.recipe + ":" + pairSha256,
+      },
+      extraction: {
+        facts: {
+          ...recipeFacts,
+          ...(identities && { lineupArtistIds: identities.recipe.map(({ artistId }) => artistId) }),
+        },
+        evidence: {
+          observations: recipe.replay.observations,
+          steps: recipe.replay.steps,
+          reconciled: recipe.preview.batch.observations,
+        },
+        assertionScope: recipe.preview.batch.observations.flatMap((item) =>
+          item.kind === "artist"
+            ? [{ assertion: item.assertion, billing: item.value.billingClaim }]
+            : [],
+        ),
+        completeness: {
+          collection: recipe.preview.requiredCollectionComplete,
+          roster: "notEstablished",
+        },
+        conflicts: recipe.preview.review,
+        omissions: Object.keys(legacyFacts).filter((field) => !Object.hasOwn(recipeFacts, field)),
+      },
+      decision: {
+        changes: recipe.headlinerPlan
+          ? {
+              ordinaryLineup: plan && plan.status !== "blocked" ? plan.additions : [],
+              headliners: recipe.headlinerPlan,
+            }
+          : plan && plan.status !== "blocked"
+            ? plan.additions
+            : plan
+              ? []
+              : "notEvaluated",
+        reviewReasons: plan
+          ? plan.status === "blocked"
+            ? [plan.reason]
+            : []
+          : recipe.preview.review.map(({ reason }) => reason),
+        publicationEligibility: plan ? plan.status : "notEvaluated",
+        proposedDownstreamWork: "notEvaluated",
+      },
+    },
+    dispositions,
+  );
+  return {
+    comparison,
+    migrationStatus: "blocked" as const,
+    runtime: process.version,
+    observedFields: {
+      legacy: Object.keys(legacyFacts).sort(),
+      recipe: Object.keys(recipeFacts).sort(),
+    },
+    inventoryFamily: "singleDocumentCatalogue",
+    recipeLineupDecision: plan?.status ?? "notEvaluated",
+    ...(recipe.headlinerPlan && { recipeHeadlinerPlan: recipe.headlinerPlan }),
+    lineupIdentities: identities,
+    evidenceGaps: [
+      "sourceWideCoverageNotEstablished",
+      ...(missingIdentity ? ["lineupIdentityNotEstablished"] : []),
+      ...(plan ? ["recipeApplicationNotEvaluated"] : ["recipePublicationDecisionNotEvaluated"]),
+      "downstreamProposalNotEvaluated",
+    ],
+  };
+}

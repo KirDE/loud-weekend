@@ -62,8 +62,34 @@ export const recipeBinding = z
       binding.documentPaths.includes(binding.entryPath),
   );
 
+const yearAffix = z
+  .string()
+  .max(80)
+  .regex(/^[^\p{N}\p{C}]*$/u);
+const htmlReader = z.strictObject({
+  kind: z.literal("html"),
+  selector,
+  attribute: z.literal("title").optional(),
+  assetPins: z
+    .array(z.strictObject({ caption: z.string().min(1).max(200), hrefPath: path, imagePath: path }))
+    .min(1)
+    .max(MAX_FIELD_VALUES)
+    .refine((pins) => {
+      const paths = pins.flatMap(({ hrefPath, imagePath }) => [hrefPath, imagePath]);
+      return (
+        new Set(pins.map(({ caption }) => caption)).size === pins.length &&
+        new Set(paths).size === paths.length
+      );
+    })
+    .optional(),
+  // Match a whole, normalized heading using literal affixes, never arbitrary regex.
+  yearAffixes: z
+    .strictObject({ before: yearAffix, after: yearAffix })
+    .refine(({ before, after }) => Boolean((before + after).trim()))
+    .optional(),
+});
 const valueReader = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("html"), selector }),
+  htmlReader,
   z.strictObject({ kind: z.literal("json"), path: jsonPath }),
   z.strictObject({ kind: z.literal("jsonLd"), path: jsonPath }),
 ]);
@@ -71,6 +97,18 @@ const access = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("entry") }),
   z.strictObject({ kind: z.literal("link"), from: id, selector, targetPath: path }),
 ]);
+const proofText = z
+  .string()
+  .min(1)
+  .max(200)
+  .regex(/^[^\p{Cc}]+$/u);
+const ordinaryAdmission = z.strictObject({
+  productSelector: selector,
+  productLabel: proofText,
+  stockSelector: selector,
+  availableText: proofText,
+  soldOutText: proofText,
+});
 const step = z.strictObject({
   id,
   access,
@@ -78,7 +116,12 @@ const step = z.strictObject({
   required: z.boolean().optional(),
   section: selector.optional(),
   edition: valueReader,
-  fields: z.strictObject({ lineup: valueReader.optional(), organizerName: valueReader.optional() }),
+  fields: z.strictObject({
+    lineup: valueReader.optional(),
+    headliners: z.strictObject({ kind: z.literal("html"), selector }).optional(),
+    organizerName: valueReader.optional(),
+    ordinaryAdmission: ordinaryAdmission.optional(),
+  }),
 });
 
 export const importerRecipe = z
@@ -109,7 +152,51 @@ export const importerRecipe = z
         }
         fields.add(field);
       }
-      const readers = [item.edition, ...Object.values(item.fields)];
+      for (const [field, label] of [
+        ["ordinaryAdmission", "Ordinary-admission"],
+        ["headliners", "Headliner"],
+      ] as const) {
+        if (
+          item.fields[field] &&
+          (item.format !== "html" ||
+            item.edition.kind !== "html" ||
+            !item.section ||
+            item.required === false)
+        ) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["steps", index, "fields", field],
+            message: `${label} evidence requires a required HTML step with a unique section`,
+          });
+        }
+      }
+      const readers = [item.edition, item.fields.lineup, item.fields.organizerName];
+      const titleReader = (reader: z.infer<typeof valueReader> | undefined) =>
+        reader?.kind === "html" && reader.attribute === "title";
+      const headingReader = (reader: z.infer<typeof valueReader> | undefined) =>
+        reader?.kind === "html" && Boolean(reader.yearAffixes);
+      if (
+        readers.some((reader) => reader?.kind === "html" && reader.assetPins && !reader.attribute)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["steps", index],
+          message: "Asset pins require a scoped lineup title reader",
+        });
+      }
+      if (
+        titleReader(item.edition) ||
+        titleReader(item.fields.organizerName) ||
+        headingReader(item.fields.lineup) ||
+        headingReader(item.fields.organizerName) ||
+        (!item.section && (titleReader(item.fields.lineup) || headingReader(item.edition)))
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["steps", index],
+          message: "Extended evidence requires HTML section scope; title is lineup-only",
+        });
+      }
       if (
         item.section &&
         (item.format !== "html" || readers.some((reader) => reader && reader.kind !== "html"))

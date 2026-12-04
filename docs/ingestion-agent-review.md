@@ -303,8 +303,12 @@ location but authorize at most one addition per artist.
 Approved additions append in source order without moving or rebilling existing
 entries. The audit retains capture locations, digests and observed times; a
 no-op has no publication. Retrying the identical decision reconciles its
-receipt. This phase deliberately defers playlist generation/refresh, does not
-enqueue notifications and does not change source freshness or completeness.
+receipt. Eligible additions use the existing artist-follow event and delivery
+records in the same transaction as the publication. The catalogue records
+lineup provenance from the sealed document URL and observation time, never
+the approval time or a ticket capture. A no-op or exact retry adds no
+provenance. Playlist generation and refresh stay deferred; source health,
+the edition source-update clock, ticket facts and completeness are unchanged.
 
 ### Administrator recipe review API
 

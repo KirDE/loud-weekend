@@ -1,0 +1,407 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  replaySingleDocumentMigrationCase,
+  reportSingleDocumentMigrationCase,
+  resolveMigrationLineupLabels,
+} from "../lib/ingestion/recipe-migration-case.ts";
+
+import { buildSingleDocumentMigrationLedger } from "../lib/ingestion/recipe-migration-ledger.ts";
+
+const url = "https://festival.example/edition";
+const at = "2026-12-01T10:00:00.000Z";
+const baseline = {
+  slug: "fixture",
+  name: "Fixture Festival",
+  country: "Germany",
+  countryCode: "DE",
+  headliners: [],
+  lineup: ["Original Act"],
+  officialUrl: url,
+  status: "confirmed",
+  editionYear: 2027,
+  ticketStatus: "unknown",
+  updatedAt: at,
+  genres: [],
+};
+const binding = {
+  version: 1,
+  bindingId: "fixture",
+  revision: 1,
+  editionYear: 2027,
+  origin: "https://festival.example",
+  entryPath: "/edition",
+  documentPaths: ["/edition"],
+};
+const recipe = {
+  version: 1,
+  recipeId: "fixture",
+  revision: 1,
+  steps: [
+    {
+      id: "home",
+      access: { kind: "entry" },
+      format: "html",
+      edition: { kind: "html", selector: "#year" },
+      fields: { lineup: { kind: "html", selector: ".artist" } },
+    },
+  ],
+};
+
+function scenario(year, names) {
+  const html =
+    `<h1 id="year">${year}</h1><time class="festival-start" datetime="${year}-06-01"></time>` +
+    names.map((name) => `<p class="artist" data-artist="${name}">${name}</p>`).join("");
+  return {
+    sourceId: "fixture-source",
+    editionId: "fixture-edition",
+    baseline,
+    artists: [],
+    source: {
+      festivalSlug: "fixture",
+      url,
+      strategies: ["html_fallback"],
+      refreshPolicy: "daily",
+      enabled: true,
+      editionYear: 2027,
+    },
+    binding,
+    recipe,
+    captures: [{ format: "html", body: html, url, observedAt: at }],
+    expiresAt: "2026-12-03T10:00:00.000Z",
+    replayAt: "2026-12-02T10:00:00.000Z",
+  };
+}
+
+function run(year, names) {
+  return replaySingleDocumentMigrationCase(scenario(year, names));
+}
+
+test("actual legacy extraction and recipe replay share the fixture, preserving evidence and catalogue", () => {
+  const names = ["Original Act", "New Act", "Third Act", "Fourth Act"];
+  const result = run(2027, names);
+  assert.deepEqual(result, run(2027, names));
+  assert.deepEqual(result.legacy.extraction.lineup, names);
+  assert.deepEqual(result.recipe.replay.observations.lineup.value, names);
+  assert.equal(result.legacy.extraction.fetchedAt, result.entry.observedAt);
+  assert.equal(
+    result.recipe.replay.observations.lineup.evidence.documentSha256,
+    result.entry.sha256,
+  );
+  assert.deepEqual(baseline.lineup, ["Original Act"]);
+});
+
+test("wrong edition is not filled from the configured year", () => {
+  const result = run(2026, ["Archive Act", "Old Act", "Former Act", "Last Act"]);
+  assert.deepEqual(result.legacy.extraction.observedEditionYears, [2026]);
+  assert.equal(result.legacy.decision.publishable, false);
+  assert.equal(result.recipe.replay.observations.lineup, undefined);
+  assert.equal(result.recipe.preview.requiredCollectionComplete, false);
+});
+
+const revisions = { legacy: "a".repeat(40), recipe: "b".repeat(40) };
+
+test("offline sealed billing distinguishes a new headliner, no-op, and rejected role changes", () => {
+  const names = ["Original Act", "Featured Act"];
+  const artists = names.map((name, i) => ({
+    id: `artist-${i}`,
+    slug: `act-${i}`,
+    name,
+    aliases: [],
+  }));
+  const identities = artists.map((artist, i) => ({
+    ...artist,
+    identitySha256: String(i).repeat(64),
+  }));
+  const fixture = (billing, status = "ANNOUNCED") => {
+    const input = scenario(2027, [names[0]]);
+    input.recipe = structuredClone(recipe);
+    input.recipe.steps[0].section = "#current";
+    input.recipe.steps[0].fields.headliners = { kind: "html", selector: ".featured" };
+    const featured = `<p class="featured">${names[1]}</p>`;
+    input.captures[0].body = `<section id="current">${input.captures[0].body}${featured}</section>`;
+    input.artists = structuredClone(artists);
+    const roster = [
+      {
+        artistId: artists[0].id,
+        artist: artists[0],
+        position: 0,
+        billing: "LINEUP",
+        status: "ANNOUNCED",
+      },
+    ];
+    if (billing) {
+      roster.push({ artistId: artists[1].id, artist: artists[1], position: 1, billing, status });
+    }
+    input.baseline = {
+      ...baseline,
+      lineup: roster
+        .filter((row) => row.billing === "LINEUP" && row.status === "ANNOUNCED")
+        .map(({ artist }) => artist.name),
+      headliners: billing === "HEADLINER" && status === "ANNOUNCED" ? [names[1]] : [],
+      completeness: "partial",
+    };
+    input.reviewedLineup = {
+      lineup: roster.map(({ artist: { name, aliases }, ...row }) => ({
+        ...row,
+        artist: { name, aliases },
+      })),
+      completeness: "PARTIAL",
+      finalLineupFingerprint: null,
+      identities,
+      selection: [
+        {
+          artistId: artists[0].id,
+          billingText: names[0],
+          identitySha256: identities[0].identitySha256,
+        },
+      ],
+    };
+    return input;
+  };
+  const plan = (input) => replaySingleDocumentMigrationCase(input).recipe.headlinerPlan;
+  const blocked = (reason) => ({ status: "blocked", reason });
+  const changed = fixture();
+  const report = reportSingleDocumentMigrationCase(changed, revisions);
+  assert.equal(report.migrationStatus, "blocked");
+  assert.equal(report.recipeLineupDecision, "noChanges");
+  assert.deepEqual(report.recipeHeadlinerPlan, { status: "additions", additions: [artists[1].id] });
+  assert.deepEqual(plan(fixture("HEADLINER")), { status: "noChanges", additions: [] });
+  assert.deepEqual(plan(fixture("LINEUP")), blocked("headlinerChangeRequiresReview"));
+  assert.deepEqual(
+    plan(fixture("HEADLINER", "CANCELLED")),
+    blocked("headlinerChangeRequiresReview"),
+  );
+
+  const ambiguous = fixture();
+  ambiguous.artists.push({ id: "other", slug: "other", name: "Other Act", aliases: [names[1]] });
+  assert.deepEqual(plan(ambiguous), blocked("headlinerIdentityNotEstablished"));
+  const bothRoles = fixture();
+  bothRoles.captures[0].body = bothRoles.captures[0].body.replace(
+    'class="featured"',
+    'class="featured artist"',
+  );
+  assert.deepEqual(plan(bothRoles), blocked("ambiguousHeadlinerBilling"));
+  const wrongEdition = fixture();
+  wrongEdition.captures[0].body = wrongEdition.captures[0].body.replace("2027", "2026");
+  assert.deepEqual(plan(wrongEdition), blocked("headlinerEvidenceUnavailable"));
+  const noRoster = fixture();
+  delete noRoster.reviewedLineup;
+  assert.deepEqual(plan(noRoster), blocked("frozenRosterUnavailable"));
+});
+
+test("source report retains decision gaps even with receipts for every measured difference", () => {
+  const input = scenario(2027, ["Original Act", "New Act", "Third Act", "Fourth Act"]);
+  const report = reportSingleDocumentMigrationCase(input, revisions);
+  assert.deepEqual(report, reportSingleDocumentMigrationCase(structuredClone(input), revisions));
+  assert.deepEqual(report.observedFields.recipe, ["lineup"]);
+  assert.ok(report.observedFields.legacy.includes("startDate"));
+  assert.equal(report.comparison.status, "unresolvedDifference");
+  assert.ok(report.comparison.differences.some(({ key }) => key === "publicationEligibility"));
+  const receipts = report.comparison.differences.map(({ differenceId }) => ({
+    category: "verifiedCorrection",
+    differenceId,
+    evidenceRef: "fixture:evidence",
+    approvalRef: "fixture:approval",
+  }));
+  const withReceipts = reportSingleDocumentMigrationCase(input, revisions, receipts);
+  assert.equal(withReceipts.comparison.status, "approvedDifferences");
+  assert.equal(withReceipts.migrationStatus, "blocked");
+  assert.ok(withReceipts.evidenceGaps.includes("recipePublicationDecisionNotEvaluated"));
+});
+
+test("capture failure and catalogue drift retain different reproducible evidence", () => {
+  const unchanged = scenario(2027, ["Original Act", "Second Act", "Third Act", "Fourth Act"]);
+  unchanged.baseline = {
+    ...baseline,
+    lineup: ["Original Act", "Second Act", "Third Act", "Fourth Act"],
+    startDate: "2027-06-01",
+  };
+  const failed = { ...unchanged, captures: scenario(2026, ["Archive Act"]).captures };
+  const drift = {
+    ...unchanged,
+    artists: [{ id: "artist-1", slug: "act", name: "Original Act", aliases: [] }],
+  };
+  const original = reportSingleDocumentMigrationCase(unchanged, revisions).comparison.context
+    .legacy;
+  const failedReport = reportSingleDocumentMigrationCase(failed, revisions);
+  const changedBaseline = reportSingleDocumentMigrationCase(drift, revisions).comparison.context
+    .legacy;
+  assert.notEqual(failedReport.comparison.context.legacy.inputDigest, original.inputDigest);
+  assert.equal(failedReport.comparison.context.legacy.baselineDigest, original.baselineDigest);
+  assert.deepEqual(failedReport.observedFields.recipe, []);
+  assert.equal(changedBaseline.inputDigest, original.inputDigest);
+  assert.notEqual(changedBaseline.baselineDigest, original.baselineDigest);
+});
+
+test("single-document lineup pilot runs the protected review planner offline", () => {
+  const names = ["Original Act", "New Act", "Third Act", "Fourth Act"];
+  const identities = names.map((name, index) => ({
+    id: `artist-${index}`,
+    name,
+    slug: `artist-${index}`,
+    aliases: [],
+    identitySha256: String(index).repeat(64),
+  }));
+  const roster = (artists) =>
+    artists.map(({ id, name, aliases }, position) => ({
+      artistId: id,
+      position,
+      billing: "LINEUP",
+      status: "ANNOUNCED",
+      artist: { name, aliases },
+    }));
+  const fixture = (year, existing) => ({
+    ...scenario(year, names),
+    artists: identities.map(({ identitySha256: _digest, ...artist }) => artist),
+    baseline: {
+      ...baseline,
+      completeness: "partial",
+      lineup: existing.map(({ name }) => name),
+      startDate: "2027-06-01",
+    },
+    reviewedLineup: {
+      lineup: roster(existing),
+      completeness: "PARTIAL",
+      finalLineupFingerprint: null,
+      identities,
+      selection: identities.map(({ name, id, identitySha256 }) => ({
+        billingText: name,
+        artistId: id,
+        identitySha256,
+      })),
+    },
+  });
+  const ledgerBinding = {
+    sourceId: "fixture-source",
+    editionId: "fixture-edition",
+    lane: "singleDocumentCatalogue",
+  };
+  function retained(input) {
+    const { inputDigest, baselineDigest } = replaySingleDocumentMigrationCase(input).snapshot;
+    return { input, inputDigest, baselineDigest };
+  }
+  const cases = {
+    unchanged: retained(fixture(2027, identities)),
+    changed: retained(fixture(2027, identities.slice(0, 1))),
+    failure: retained(fixture(2026, identities)),
+  };
+  const makeLedger = (retainedCases) =>
+    buildSingleDocumentMigrationLedger(ledgerBinding, revisions, retainedCases);
+  const ledger = makeLedger(cases);
+  assert.deepEqual(ledger, JSON.parse(JSON.stringify(ledger)));
+  assert.deepEqual(ledger, makeLedger(structuredClone(cases)));
+  assert.equal(ledger.status, "blocked");
+  assert.deepEqual(
+    ledger.cases.map(({ report }) => report.recipeLineupDecision),
+    ["noChanges", "additions", "blocked"],
+  );
+  const incomplete = makeLedger({ changed: cases.unchanged });
+  assert.deepEqual(
+    incomplete.cases.map(({ blocker }) => blocker),
+    ["missingRetainedCase", "unexpectedRecipeDecision", "missingRetainedCase"],
+  );
+  const tampered = structuredClone(cases);
+  tampered.changed.input.captures[0].body += "<!-- byte drift -->";
+  assert.equal(makeLedger(tampered).cases[1].blocker, "retainedPinMismatch");
+  const mismatched = structuredClone(cases);
+  mismatched.unchanged.input.editionId = "other-edition";
+  assert.equal(makeLedger(mismatched).cases[0].blocker, "sourceEditionMismatch");
+  const unsupported = buildSingleDocumentMigrationLedger(
+    { ...ledgerBinding, lane: "unsupported" },
+    revisions,
+    cases,
+  );
+  assert.equal(unsupported.status, "unsupported");
+  assert.deepEqual(unsupported.cases, []);
+
+  const changed = fixture(2027, identities.slice(0, 1));
+  assert.deepEqual(replaySingleDocumentMigrationCase(changed).recipe.lineupPlan.additions, [
+    "artist-1",
+    "artist-2",
+    "artist-3",
+  ]);
+  assert.equal(
+    reportSingleDocumentMigrationCase(changed, revisions).recipeLineupDecision,
+    "additions",
+  );
+  const expectedIds = identities.map(({ id }) => id);
+  const mapped = reportSingleDocumentMigrationCase(changed, revisions);
+  for (const side of ["legacy", "recipe"]) {
+    assert.deepEqual(
+      mapped.lineupIdentities[side].map(({ artistId }) => artistId),
+      expectedIds,
+    );
+  }
+  assert.ok(!mapped.evidenceGaps.includes("lineupIdentityNotEstablished"));
+
+  const splitBaseline = structuredClone(changed);
+  splitBaseline.artists[1].aliases = ["Only In The Legacy Snapshot"];
+  assert.throws(
+    () => reportSingleDocumentMigrationCase(splitBaseline, revisions),
+    /same frozen artist identities/,
+  );
+  const splitRoster = structuredClone(changed);
+  splitRoster.reviewedLineup.lineup[0].artist.aliases = ["Only In The Roster"];
+  assert.throws(
+    () => reportSingleDocumentMigrationCase(splitRoster, revisions),
+    /roster identities must match/,
+  );
+
+  const ambiguous = structuredClone(changed);
+  ambiguous.artists.push({
+    id: "artist-unselected",
+    slug: "unselected",
+    name: "Other Act",
+    aliases: ["New Act"],
+  });
+  const held = reportSingleDocumentMigrationCase(ambiguous, revisions);
+  assert.equal(
+    held.recipeLineupDecision,
+    "additions",
+    "the protected planner only reads selected IDs",
+  );
+  assert.deepEqual(held.lineupIdentities.recipe[1], {
+    label: "New Act",
+    ownerIds: ["artist-1", "artist-unselected"],
+    artistId: null,
+  });
+  assert.ok(held.evidenceGaps.includes("lineupIdentityNotEstablished"));
+  assert.equal(held.migrationStatus, "blocked");
+  const unchanged = reportSingleDocumentMigrationCase(fixture(2027, identities), revisions);
+  assert.equal(unchanged.recipeLineupDecision, "noChanges");
+  assert.equal(unchanged.migrationStatus, "blocked");
+  assert.ok(unchanged.evidenceGaps.includes("recipeApplicationNotEvaluated"));
+  assert.equal(
+    reportSingleDocumentMigrationCase(fixture(2026, identities), revisions).recipeLineupDecision,
+    "blocked",
+  );
+  assert.throws(
+    () =>
+      reportSingleDocumentMigrationCase(
+        { ...changed, baseline: { ...changed.baseline, lineup: [] } },
+        revisions,
+      ),
+    /same frozen roster/,
+  );
+  const stale = structuredClone(changed);
+  stale.reviewedLineup.identities[1].identitySha256 = "f".repeat(64);
+  assert.deepEqual(replaySingleDocumentMigrationCase(stale).recipe.lineupPlan, {
+    status: "blocked",
+    reason: "artistIdentityChanged",
+  });
+});
+
+test("lineup label diagnostics require an exact canonical spelling or a frozen alias", () => {
+  const roster = [{ id: "id-1", slug: "fixture-act", name: "Fïxture Act", aliases: [] }];
+  const labels = ["Fïxture Act", "Fixture Act"];
+  assert.deepEqual(
+    resolveMigrationLineupLabels(labels, roster).map(({ artistId }) => artistId),
+    ["id-1", null],
+  );
+  roster[0].aliases.push("Fixture Act");
+  assert.deepEqual(
+    resolveMigrationLineupLabels(labels, roster).map(({ artistId }) => artistId),
+    ["id-1", "id-1"],
+  );
+});

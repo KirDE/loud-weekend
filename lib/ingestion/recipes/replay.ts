@@ -80,7 +80,16 @@ type StepOutcome = StepContext &
 type LineupObservation = Observation<string[]> & {
   items: { value: string; matchIndex: number }[];
 };
-type Observations = { lineup?: LineupObservation; organizerName?: Observation<string> };
+type OrdinaryAdmissionObservation = Observation<"available" | "soldOut"> & {
+  product: { selector: string; label: string };
+  excerpt: string;
+};
+type Observations = {
+  lineup?: LineupObservation;
+  headliners?: LineupObservation;
+  organizerName?: Observation<string>;
+  ordinaryAdmission?: OrdinaryAdmissionObservation;
+};
 
 export class RecipeReplayError extends Error {}
 
@@ -159,7 +168,54 @@ function readPath(root: unknown, path: (string | number)[]): unknown {
   return root;
 }
 
-function readValues(doc: Document, reader: Reader, section?: string): unknown[] {
+const hidden = (attrs: Record<string, string>) =>
+  Object.hasOwn(attrs, "hidden") ||
+  Object.hasOwn(attrs, "inert") ||
+  attrs["aria-hidden"]?.trim().toLowerCase() === "true" ||
+  /(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:[;\s!]|$))/i.test(
+    attrs.style ?? "",
+  );
+
+function verifyAssetPins(
+  html: ReturnType<typeof load>,
+  origin: string,
+  matches: ReturnType<ReturnType<typeof load>>,
+  pins: NonNullable<HtmlReader["assetPins"]>,
+) {
+  const allowRelative = !html("base[href]").length;
+  const matchesPath = (value: string | undefined, path: string) =>
+    value === origin + path || (allowRelative && value === path);
+  const expected = new Map(pins.map((pin) => [pin.caption, pin]));
+  const seen = new Set<string>();
+  for (const node of matches.toArray()) {
+    const element = html(node);
+    const caption = element.attr("title");
+    if (caption === undefined) continue;
+    const pin = expected.get(normalizeRecipeText(caption));
+    if (!pin) continue;
+    const image = element.children("img");
+    if (
+      seen.has(pin.caption) ||
+      caption !== pin.caption ||
+      !element.is("a") ||
+      image.length !== 1 ||
+      hidden(image.attr() ?? {}) ||
+      !matchesPath(element.attr("href"), pin.hrefPath) ||
+      !matchesPath(image.attr("src"), pin.imagePath)
+    ) {
+      throw new EvidenceError("Mismatched or ambiguous lineup asset evidence");
+    }
+    seen.add(pin.caption);
+  }
+  if (seen.size !== pins.length) throw new EvidenceError("Missing lineup asset evidence");
+}
+
+function readValues(
+  doc: Document,
+  reader: Reader,
+  section?: string,
+  strictText = false,
+): unknown[] {
   if (reader.kind === "html") {
     const html = doc.html;
     if (!html) throw new EvidenceError("Missing HTML");
@@ -172,7 +228,32 @@ function readValues(doc: Document, reader: Reader, section?: string): unknown[] 
       matches = html(reader.selector);
     }
     if (matches.length > MAX_FIELD_VALUES) throw new EvidenceError("Too many field matches");
-    return matches.toArray().map((node) => html(node).text());
+    if (reader.assetPins)
+      verifyAssetPins(html, new URL(doc.capture.url).origin, matches, reader.assetPins);
+    return matches.toArray().map((node) => {
+      const element = html(node);
+      if (strictText) {
+        const nonText = "script, style, template, noscript";
+        if (
+          [...element.parents().toArray(), node, ...element.find("*").toArray()].some(
+            (part) => hidden(html(part).attr() ?? {}) || html(part).is(nonText),
+          )
+        ) {
+          throw new EvidenceError("Hidden or non-content field evidence");
+        }
+      } else if (reader.attribute || reader.yearAffixes) {
+        if (
+          hidden(element.attr() ?? {}) ||
+          element
+            .parents()
+            .toArray()
+            .some((parent) => hidden(parent.attribs))
+        ) {
+          throw new EvidenceError("Hidden field evidence");
+        }
+      }
+      return reader.attribute ? element.attr(reader.attribute) : element.text();
+    });
   }
   let root = doc.json;
   if (reader.kind === "jsonLd") {
@@ -188,8 +269,14 @@ export function normalizeRecipeText(value: string) {
   return value.normalize("NFC").replace(/\s+/gu, " ").trim();
 }
 
-function textValues(doc: Document, reader: Reader, limit: number, section?: string): string[] {
-  const raw = readValues(doc, reader, section);
+function textValues(
+  doc: Document,
+  reader: Reader,
+  limit: number,
+  section?: string,
+  strictText = false,
+): string[] {
+  const raw = readValues(doc, reader, section, strictText);
   if (!raw.length || raw.length > limit)
     throw new EvidenceError("Missing or ambiguous field evidence");
   return raw.map((value) => {
@@ -249,15 +336,27 @@ function verifyEdition(
   const context = { locator, evidence, expectedYear };
   let marker: string;
   try {
-    [marker] = textValues(doc, step.edition, 1, step.section);
+    [marker] = textValues(
+      doc,
+      step.edition,
+      1,
+      step.section,
+      Boolean(step.fields.ordinaryAdmission || step.fields.headliners),
+    );
   } catch (error) {
     if (!(error instanceof EvidenceError)) throw error;
     throw new EditionEvidenceError(error.message, { ...context, kind: "unproven" });
   }
-  if (!/^[1-9][0-9]{3}$/.test(marker)) {
+  const affixes = step.edition.kind === "html" ? step.edition.yearAffixes : undefined;
+  const year = affixes
+    ? marker.startsWith(affixes.before) && marker.endsWith(affixes.after)
+      ? marker.slice(affixes.before.length, marker.length - affixes.after.length)
+      : ""
+    : marker;
+  if (!/^[1-9][0-9]{3}$/.test(year)) {
     throw new EditionEvidenceError("Invalid edition evidence", { ...context, kind: "unproven" });
   }
-  const observedYear = Number(marker);
+  const observedYear = Number(year);
   if (observedYear !== expectedYear) {
     throw new EditionEvidenceError("Wrong edition evidence", {
       ...context,
@@ -327,9 +426,14 @@ function collectStep(
       },
     };
   }
-  function collectField(field: FieldFailure["field"], reader: Reader, limit: number) {
+  function collectField(
+    field: FieldFailure["field"],
+    reader: Reader,
+    limit: number,
+    strictText = false,
+  ) {
     try {
-      return textValues(doc, reader, limit, step.section);
+      return textValues(doc, reader, limit, step.section, strictText);
     } catch (error) {
       if (!(error instanceof EvidenceError)) throw error;
       const edition = { ...locator, observedYear };
@@ -337,16 +441,49 @@ function collectStep(
     }
   }
   const observations: Observations = {};
-  if (step.fields.lineup) {
-    const values = collectField("lineup", step.fields.lineup, MAX_FIELD_VALUES);
-    observations.lineup = {
-      ...observe([...new Set(values)], step.fields.lineup),
+  for (const field of ["lineup", "headliners"] as const) {
+    const reader = step.fields[field];
+    if (!reader) continue;
+    const values = collectField(field, reader, MAX_FIELD_VALUES, field === "headliners");
+    observations[field] = {
+      ...observe([...new Set(values)], reader),
       items: values.map((value, matchIndex) => ({ value, matchIndex })),
     };
   }
   if (step.fields.organizerName) {
     const [value] = collectField("organizerName", step.fields.organizerName, 1);
     observations.organizerName = observe(value, step.fields.organizerName);
+  }
+  const admission = step.fields.ordinaryAdmission;
+  if (admission) {
+    const reader = { kind: "html", selector: admission.stockSelector } as const;
+    try {
+      const productReader = { kind: "html", selector: admission.productSelector } as const;
+      const [label] = textValues(doc, productReader, 1, step.section, true);
+      const [excerpt] = textValues(doc, reader, 1, step.section, true);
+      const available = normalizeRecipeText(admission.availableText);
+      const soldOut = normalizeRecipeText(admission.soldOutText);
+      if (
+        label !== normalizeRecipeText(admission.productLabel) ||
+        new Set([label, available, soldOut]).size !== 3 ||
+        (excerpt !== available && excerpt !== soldOut)
+      ) {
+        throw new EvidenceError("Unproven ordinary-admission stock");
+      }
+      observations.ordinaryAdmission = {
+        ...observe(excerpt === available ? "available" : "soldOut", reader),
+        product: { selector: admission.productSelector, label },
+        excerpt,
+      };
+    } catch (error) {
+      if (!(error instanceof EvidenceError)) throw error;
+      throw new FieldEvidenceError(error.message, {
+        field: "ordinaryAdmission",
+        reader,
+        evidence,
+        edition: { ...locator, observedYear },
+      });
+    }
   }
   return { doc, evidence, observations };
 }
@@ -465,6 +602,10 @@ export function diagnoseRecipeReplay(
   const requiredCollectionComplete = steps.every(
     ({ required, outcome }) => !required || outcome === "collected",
   );
+  if (!requiredCollectionComplete) {
+    delete preview.observations.headliners;
+    delete preview.observations.ordinaryAdmission;
+  }
   return { ...preview, steps, requiredCollectionComplete };
 }
 

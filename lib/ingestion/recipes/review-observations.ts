@@ -13,7 +13,10 @@ type Proof = NonNullable<ReplayPreview["observations"]["organizerName"]>;
 type Reader = Proof["editionProof"]["editionReader"];
 
 function location(reader: Reader, registeredField: string, matchIndex?: number) {
-  const part = reader.kind === "html" ? reader.selector : JSON.stringify(reader.path);
+  const part =
+    reader.kind === "html"
+      ? reader.selector + (reader.attribute ? `@${reader.attribute}` : "")
+      : JSON.stringify(reader.path);
   const suffix = matchIndex === undefined ? "" : `[${matchIndex}]`;
   const locator = `${reader.kind}:${part}${suffix}`;
   // Long JSON paths are recoverable from the same immutable recipe step and field;

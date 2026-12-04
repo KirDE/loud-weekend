@@ -165,3 +165,43 @@ its last field assignment to win. It must declare required/optional steps in the
 pinned graph and record each outcome before reconciliation. Keep strict draft
 replay separate until that integration supplies the step outcomes and
 section-specific proof itself.
+
+## Offline comparison reports
+
+The [single-document catalogue runner](../../lib/ingestion/recipe-migration-case.ts)
+is the first [#889](https://github.com/KirDE/loud-weekend/issues/889) comparison
+lane. It passes identical saved HTML and its observation time to the legacy
+dispatcher and sealed recipe replay. The report pins the source configuration,
+edition, catalogue and artist baseline, replay clock, runtime, commits and recipe
+pair. Use approved retained inputs and keep reports in the protected ledger; no
+production reads, writes or network acquisition take place inside the runner.
+
+Reports separate extraction from decisions and record which fields were observed.
+For the lineup-only lane, supply the frozen roster, finality, selected linked
+identity records and exact billing-to-identity review intent. The offline pilot
+runs the same lineup planner as protected approval and distinguishes additions,
+no changes and a blocked decision. Selected and roster identities must agree
+with the same frozen artist index used by legacy evaluation. The report lists
+raw labels and their exact canonical or alias owners on each path. A missing
+or ambiguous owner remains an evidence gap even if the scoped review planner
+can propose additions. This does not exercise authorization,
+database locks, application or downstream proposals. The fixtures are synthetic;
+a report does not certify source-wide coverage or cutover readiness even with an
+approved receipt for every measured difference. Discovery, multi-page legacy
+transport and other inventory families still need paired cases.
+
+The [single-document ledger](../../lib/ingestion/recipe-migration-ledger.ts) ties
+each report to an inventoried source and edition and lists unchanged, changed and
+failure cases separately. Supply the expected digests from the approved retained
+case and catalogue baseline independently of the replay payload. A missing case,
+context or digest mismatch, unexpected decision, or unreconciled difference is
+recorded as a blocker. Manual and unsupported lanes do not enter the runner.
+The ledger remains diagnostic; it does not authorize cutover.
+
+The [organizer discovery runner](../../lib/ingestion/recipe-migration-organizer.ts)
+compares the registered direct terms parser with recipe link discovery over the
+same retained document set. A direct terms observation does not make missing
+discovery evidence equivalent. Equal organizer names do not erase differences
+in edition proof, dates or document provenance. With an explicit review intent
+it can exercise the shared organizer approval planner. A plan does not exercise
+authorization, database fences, publication or downstream effects.
