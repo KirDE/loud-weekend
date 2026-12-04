@@ -194,6 +194,14 @@ export function evaluateCandidate(
   const billingAdditions = changes.filter(
     ({ kind }) => kind === "artist_added" || kind === "headliner_added",
   );
+  if (
+    current.slug === "pinkpop" &&
+    candidate.festivalSlug === current.slug &&
+    candidate.lineupScope === "announcement" &&
+    candidate.headliners === undefined &&
+    billingAdditions.length
+  )
+    reviewReasons.add("New artists in an unranked Pinkpop announcement require protected review");
   if (billingAdditions.length) {
     const lookup = artistAliasIndex(artists, { orthography: true });
     const billingKey = (name: string) => {

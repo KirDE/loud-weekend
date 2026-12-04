@@ -208,3 +208,43 @@ test("Pinkpop actual November opening-show card is not a main-edition artist", a
   assert.equal(result.startDate, "2027-06-18");
   assert.equal(result.endDate, "2027-06-20");
 });
+
+test("Pinkpop consolidated promo tier preserves existing billing and reviews real additions", () => {
+  // The live programme now uses the same top-tier class for several acts on each day.
+  const cards =
+    '<div class="acts-group acts-group--headliner">' +
+    card("Established Headliner", { billing: "headliner" }) +
+    card("Established Support", { billing: "headliner" }) +
+    '</div><div class="acts-group acts-group--else">' +
+    card("Another Support") +
+    "</div>";
+  const baseline = {
+    ...current,
+    status: "confirmed",
+    headliners: ["Established Headliner"],
+    lineup: ["Established Support", "Another Support", "Absent From This Announcement"],
+  };
+  const result = parse(page(cards));
+  assert.equal(result.headliners, undefined);
+  assert.deepEqual(result.lineup, [
+    "Established Headliner",
+    "Established Support",
+    "Another Support",
+  ]);
+  const repeat = evaluateCandidate(baseline, result);
+  assert.deepEqual(repeat.changes, []);
+  assert.deepEqual(repeat.reviewReasons, []);
+  assert.equal(repeat.publishable, false);
+
+  const incoming = evaluateCandidate(baseline, parse(page(cards + card("Fresh Act"))));
+  assert.deepEqual(
+    incoming.changes.map(({ kind, after }) => [kind, after]),
+    [["artist_added", "Fresh Act"]],
+  );
+  assert.match(incoming.reviewReasons.join(" "), /unranked Pinkpop announcement/i);
+  assert.equal(incoming.publishable, false);
+  assert.equal(
+    evaluateCandidate(baseline, parse(page(cards).replaceAll("2027", "2026"))).publishable,
+    false,
+  );
+});
