@@ -50,6 +50,17 @@ import {
   approveRecipeTicketStatus,
   recipeTicketApprovalAction,
 } from "../lib/ingestion/recipes/review-ticket-approval.ts";
+import {
+  approveRecipeHeadlinerAdditions,
+  approveRecipeRosterAdditions,
+  recipeHeadlinerApprovalAction,
+  recipeRosterApprovalAction,
+} from "../lib/ingestion/recipes/review-roster-approval.ts";
+import {
+  lockRecipeHeadlinerEvidence,
+  lockRecipeHeadlinerPlan,
+} from "../lib/ingestion/recipes/review-headliner-plan.ts";
+import { lockRecipeRosterPlan } from "../lib/ingestion/recipes/review-roster-plan.ts";
 import { lockRecipeTicketPlan } from "../lib/ingestion/recipes/review-ticket-plan.ts";
 import { drainIngestionNotificationOutbox } from "../lib/ingestion/notification-outbox.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
@@ -71,7 +82,11 @@ import { rejectRecipeReview } from "../lib/ingestion/recipes/review-rejection.ts
 import { readReviewQueue } from "../lib/ingestion/review-queue.mjs";
 import { ingestionQueries } from "../lib/ingestion/repository.ts";
 import { claimAgentIssue, inspectSource, listAgentIssues } from "../lib/ingestion/agent-issues.ts";
-import { publishIngestionResult } from "../lib/catalog/publication.ts";
+import {
+  publishIngestionResult,
+  publishReviewedHeadlinerAdditions,
+  publishReviewedRosterAdditions,
+} from "../lib/catalog/publication.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import {
   diffRecipeDrafts,
@@ -3111,7 +3126,9 @@ test("sealed single-page lineup review appends only the exact approved existing 
     });
   const featured = await artist("recipe-test-featured", "Featured Fixture");
   const regular = await artist("recipe-test-regular", "Existing Fixture");
+  const cancelled = await artist("recipe-test-cancelled", "Cancelled Fixture");
   const added = await artist("recipe-test-append", "New Fixture");
+  const second = await artist("recipe-test-second", "Earlier Alphabetic Fixture");
   await db.festivalEdition.update({
     where: { id: edition.id },
     data: { status: "CONFIRMED" },
@@ -3122,12 +3139,20 @@ test("sealed single-page lineup review appends only the exact approved existing 
   const events = () =>
     db.notificationEvent.findMany({
       where: { festivalId: `${source.festivalSlug}:${edition.year}` },
+      orderBy: { dedupeKey: "asc" },
       include: { deliveries: { select: { userId: true, channel: true, status: true } } },
     });
   await db.lineupEntry.createMany({
     data: [
       { editionId: edition.id, artistId: featured.id, billing: "HEADLINER", position: 0 },
       { editionId: edition.id, artistId: regular.id, billing: "LINEUP", position: 4 },
+      {
+        editionId: edition.id,
+        artistId: cancelled.id,
+        billing: "LINEUP",
+        position: 8,
+        status: "CANCELLED",
+      },
     ],
   });
   const roster = () =>
@@ -3153,6 +3178,7 @@ test("sealed single-page lineup review appends only the exact approved existing 
   const body =
     '<h1 id="year">2027</h1><p class="artist">Featured Fixture</p>' +
     '<p class="artist">New Fixture</p><p class="artist">New Fixture</p>' +
+    '<p class="artist">Earlier Alphabetic Fixture</p>' +
     '<section id="ticket-card"><h2>General admission</h2>' +
     '<p id="stock">available</p><a href="/tickets">Buy tickets</a></section>';
   await assert.rejects(
@@ -3210,7 +3236,7 @@ test("sealed single-page lineup review appends only the exact approved existing 
       actorId: scope.actorId,
     });
     assert(pending.status === "pendingMatch");
-    assert.equal(pending.observationPreview.review.length, 3);
+    assert.equal(pending.observationPreview.review.length, 4);
     const step = pending.observationPreview.batch.steps[0];
     assert(step.outcome === "collected");
     return {
@@ -3229,6 +3255,7 @@ test("sealed single-page lineup review appends only the exact approved existing 
   };
   const artists = [
     await identity(featured.id, "Featured Fixture"),
+    await identity(second.id, "Earlier Alphabetic Fixture"),
     await identity(added.id, "New Fixture"),
   ];
   const { observedAt, keys: pending } = await stage();
@@ -3242,7 +3269,7 @@ test("sealed single-page lineup review appends only the exact approved existing 
     assert.fail("Expected the exact completed candidate");
   assert.deepEqual(
     preflight.observationPreview.batch.observations.map(({ kind }) => kind),
-    ["artist", "artist", "artist"],
+    ["artist", "artist", "artist", "artist"],
   );
   const planTickets = (keys: typeof pending, actorId = scope.actorId) =>
     db.$transaction((tx) => lockRecipeTicketPlan(tx, { ...keys, actorId }), {
@@ -3281,7 +3308,7 @@ test("sealed single-page lineup review appends only the exact approved existing 
   );
   const wrongArtist = await identity(regular.id, "New Fixture");
   assert.deepEqual(
-    await approveRecipeLineup(db, { ...input, artists: [artists[0], wrongArtist] }),
+    await approveRecipeLineup(db, { ...input, artists: [artists[0], artists[1], wrongArtist] }),
     blocked("artistBillingConflict"),
   );
   const identityKey = { artistId_provider: { artistId: added.id, provider: "spotify" } };
@@ -3339,15 +3366,25 @@ test("sealed single-page lineup review appends only the exact approved existing 
     publicationId: committed.publicationId,
   };
   const after = await roster();
-  assert.deepEqual(after.slice(0, -1), initialRoster);
-  assert.equal(after.at(-1)?.artistId, added.id);
-  assert.equal(after.at(-1)?.position, 5);
-  assert.equal(after.at(-1)?.billing, "LINEUP");
+  assert.deepEqual(after.slice(0, initialRoster.length), initialRoster);
+  assert.deepEqual(
+    after.slice(initialRoster.length).map(({ artistId, billing, position, status }) => ({
+      artistId,
+      billing,
+      position,
+      status,
+    })),
+    [
+      { artistId: added.id, billing: "LINEUP", position: 9, status: "ANNOUNCED" },
+      { artistId: second.id, billing: "LINEUP", position: 10, status: "ANNOUNCED" },
+    ],
+  );
   const publication = await db.catalogPublication.findUniqueOrThrow({
     where: { id: applied.publicationId },
   });
   assert.deepEqual(publication.fields, ["lineup"]);
-  assert.deepEqual(publication.affectedArtistIds, [added.id]);
+  assert.equal(publication.lineupChanged, true);
+  assert.deepEqual(publication.affectedArtistIds, [added.id, second.id].sort());
   const recordedProvenance = await provenance();
   assert.equal(recordedProvenance.length, 1);
   assert.equal(recordedProvenance[0].field, "lineup");
@@ -3355,20 +3392,24 @@ test("sealed single-page lineup review appends only the exact approved existing 
   assert.equal(recordedProvenance[0].checkedAt.toISOString(), observedAt);
   assert.deepEqual(await unrelatedFacts(), initialFacts);
   const recorded = await events();
-  assert.equal(recorded.length, 1);
-  assert.equal(recorded[0].type, "ARTIST_ADDED");
-  assert.equal(
-    recorded[0].dedupeKey,
-    `artist-lineup:${source.festivalSlug}:${edition.year}:${added.id}`,
-  );
-  assert.deepEqual(recorded[0].payload, {
-    publicationId: publication.id,
-    editionId: edition.id,
-    artistId: added.id,
-  });
-  assert.deepEqual(recorded[0].deliveries, [
-    { userId: user.id, channel: "TELEGRAM", status: "PENDING" },
-  ]);
+  assert.equal(recorded.length, 2);
+  for (const artistId of [added.id, second.id]) {
+    const event = recorded.find(
+      ({ dedupeKey }) =>
+        dedupeKey === `artist-lineup:${source.festivalSlug}:${edition.year}:${artistId}`,
+    );
+    assert(event);
+    assert.equal(event.type, "ARTIST_ADDED");
+    assert.deepEqual(event.payload, {
+      publicationId: publication.id,
+      editionId: edition.id,
+      artistId,
+    });
+    assert.deepEqual(
+      event.deliveries,
+      artistId === added.id ? [{ userId: user.id, channel: "TELEGRAM", status: "PENDING" }] : [],
+    );
+  }
   assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), health);
 
   const repeated = { ...input, ...(await stage()).keys };
@@ -3376,17 +3417,21 @@ test("sealed single-page lineup review appends only the exact approved existing 
   assert(noop.status === "approved" && noop.publicationId === null);
   assert.deepEqual(await approveRecipeLineup(db, repeated), noop);
   assert.deepEqual(
-    await approveRecipeLineup(db, { ...repeated, artists: [artists[1], artists[0]] }),
+    await approveRecipeLineup(db, { ...repeated, artists: [artists[0], artists[2], artists[1]] }),
     blocked("decisionConflict"),
   );
   assert.deepEqual(await roster(), after);
   const audit = await db.adminAuditEntry.findUniqueOrThrow({ where: { id: noop.auditId } });
   const receipt = audit.metadata as { lineup: { evidence: { valueLocation: string } }[] };
-  assert.equal(new Set(receipt.lineup.map(({ evidence }) => evidence.valueLocation)).size, 3);
+  assert.equal(new Set(receipt.lineup.map(({ evidence }) => evidence.valueLocation)).size, 4);
   assert.deepEqual(await jobs(), beforeJobs);
   assert.deepEqual(await provenance(), recordedProvenance);
 
   const stale = { ...input, ...(await stage()).keys };
+  const featuredRow = { editionId_artistId: { editionId: edition.id, artistId: featured.id } };
+  await db.lineupEntry.update({ where: featuredRow, data: { position: 2 } });
+  assert.deepEqual(await approveRecipeLineup(db, stale), blocked("catalogueChanged"));
+  await db.lineupEntry.update({ where: featuredRow, data: { position: 0 } });
   await db.lineupEntry.update({
     where: { editionId_artistId: { editionId: edition.id, artistId: added.id } },
     data: { status: "CANCELLED" },
@@ -3893,17 +3938,22 @@ for (const name of ["required", "optional", "previously-staged"] as const) {
   });
 }
 
-async function seedCompletedTicketCandidate(
+async function seedCompletedScopedCandidate(
   t: TestContext,
-  initialStatus: "UNKNOWN" | "AVAILABLE",
+  observation:
+    | { ticketStatus: "UNKNOWN" | "AVAILABLE" }
+    | { headliners: true; key?: string; existingIds?: string[]; existingLineup?: string[] },
 ) {
+  const headliners = "headliners" in observation;
   const { edition, origin, source, scope, makeBinding, makeRecipe } = await createFixture(
-    `completed-ticket-plan-${initialStatus.toLowerCase()}`,
+    headliners
+      ? (observation.key ?? "completed-headliner-evidence")
+      : `completed-ticket-plan-${observation.ticketStatus.toLowerCase()}`,
   );
   const sourceWhere = { id: source.id };
   t.after(() => db.festivalSource.update({ where: sourceWhere, data: { enabled: false } }));
 
-  const route = "/passes";
+  const route = headliners ? "/featured" : "/passes";
   const revision = 1;
   const generation = 1;
   const binding = makeBinding(revision, route);
@@ -3911,19 +3961,23 @@ async function seedCompletedTicketCandidate(
   const recipe = {
     ...base,
     steps: [
-      base.steps[0],
+      headliners
+        ? { ...base.steps[0], fields: { lineup: { kind: "html" as const, selector: ".regular" } } }
+        : base.steps[0],
       {
         ...base.steps[1],
-        section: "#standard",
-        fields: {
-          ordinaryAdmission: {
-            productSelector: "h3",
-            productLabel: "Standard pass",
-            stockSelector: ".stock",
-            availableText: "On sale",
-            soldOutText: "Sold out",
-          },
-        },
+        section: headliners ? "#featured" : "#standard",
+        fields: headliners
+          ? { headliners: { kind: "html" as const, selector: ".artist" } }
+          : {
+              ordinaryAdmission: {
+                productSelector: "h3",
+                productLabel: "Standard pass",
+                stockSelector: ".stock",
+                availableText: "On sale",
+                soldOutText: "Sold out",
+              },
+            },
       },
     ],
   };
@@ -3935,13 +3989,17 @@ async function seedCompletedTicketCandidate(
   const captures = [
     {
       url: source.url,
-      body: '<h1 id="year">2027</h1><a id="lineup-link" href="/passes">Passes</a>',
+      body:
+        `<h1 id="year">2027</h1><a id="lineup-link" href="${route}">Details</a>` +
+        (headliners ? '<p class="regular">Ordinary Artist</p>' : ""),
     },
     {
       url: origin + route,
-      body:
-        '<section id="standard"><h2 id="year">2027</h2>' +
-        '<h3>Standard pass</h3><p class="stock">On sale</p></section>',
+      body: headliners
+        ? '<section id="featured"><h2 id="year">2027</h2>' +
+          '<p class="artist">Featured Artist</p><p class="artist">Another Artist</p></section>'
+        : '<section id="standard"><h2 id="year">2027</h2>' +
+          '<h3>Standard pass</h3><p class="stock">On sale</p></section>',
     },
   ].map((page) => ({ ...page, format: "html" as const, observedAt: observed.toISOString() }));
   const { manifest, sha256 } = sealRecipeCaptures(
@@ -3961,10 +4019,34 @@ async function seedCompletedTicketCandidate(
         data: { sourceId, revision, editionId: edition.id, binding, recipe },
       });
       await tx.importerRecipeActivation.create({ data: { sourceId, revision, generation } });
-      await tx.festivalEdition.update({
-        where: { id: edition.id },
-        data: { ticketStatus: initialStatus, ticketsUrl: origin + "/ticket-information" },
-      });
+      if (!headliners)
+        await tx.festivalEdition.update({
+          where: { id: edition.id },
+          data: {
+            ticketStatus: observation.ticketStatus,
+            ticketsUrl: origin + "/ticket-information",
+          },
+        });
+      if (headliners && observation.existingIds?.length) {
+        await tx.lineupEntry.createMany({
+          data: observation.existingIds.map((artistId, position) => ({
+            editionId: edition.id,
+            artistId,
+            billing: "HEADLINER",
+            position,
+          })),
+        });
+      }
+      if (headliners && observation.existingLineup?.length) {
+        await tx.lineupEntry.createMany({
+          data: observation.existingLineup.map((artistId, position) => ({
+            editionId: edition.id,
+            artistId,
+            billing: "LINEUP",
+            position,
+          })),
+        });
+      }
       await tx.recipeAttemptPin.create({
         data: {
           id: pinId,
@@ -3972,7 +4054,7 @@ async function seedCompletedTicketCandidate(
           revision,
           generation,
           claimedAt: observed,
-          catalogueContext: await readRecipeCatalogueContext(tx, edition.id, 4),
+          catalogueContext: await readRecipeCatalogueContext(tx, edition.id, headliners ? 3 : 4),
         },
       });
       const capture = await tx.importerRecipeCaptureRun.create({
@@ -4029,7 +4111,9 @@ async function seedCompletedTicketCandidate(
           festivalSlug: source.festivalSlug,
           schemaVersion: 1,
           sourceYear: edition.year,
-          normalized: { ticketStatus: "SOLD_OUT" },
+          normalized: headliners
+            ? { headliners: ["Unsealed Label"] }
+            : { ticketStatus: "SOLD_OUT" },
           warnings: [],
           publishable: false,
         },
@@ -4058,22 +4142,429 @@ async function seedCompletedTicketCandidate(
       db.ingestionNotificationOutbox.count(),
       db.catalogPlaylistRefresh.count(),
     ]);
+  const key = {
+    candidateId: seeded.candidate.id,
+    captureId: seeded.capture.id,
+    manifestSha256: sha256,
+    actorId: scope.actorId,
+  };
+  return { edition, origin, source, scope, route, observed, manifest, seeded, snapshot, key };
+}
+
+async function seedCompletedTicketCandidate(t: TestContext, ticketStatus: "UNKNOWN" | "AVAILABLE") {
+  const fixture = await seedCompletedScopedCandidate(t, { ticketStatus });
   const plan = (intent?: unknown) =>
+    db.$transaction((tx) => lockRecipeTicketPlan(tx, fixture.key, intent), {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+    });
+  return { ...fixture, plan };
+}
+
+test("completed headliner evidence pins the sealed labels and roster without writes", async (t) => {
+  const { edition, origin, route, manifest, seeded, snapshot, key } =
+    await seedCompletedScopedCandidate(t, { headliners: true });
+  const plan = (intent?: unknown, request = key) =>
+    db.$transaction((tx) => lockRecipeHeadlinerEvidence(tx, request, intent), {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+    });
+  const before = await snapshot();
+  const result = await plan();
+  assert(result.status === "planned");
+  assert.deepEqual(result.proof.headliners.items, [
+    { value: "Featured Artist", matchIndex: 0 },
+    { value: "Another Artist", matchIndex: 1 },
+  ]);
+  assert.equal(result.proof.headliners.evidence.documentSha256, manifest.documents[1].sha256);
+  assert.equal(result.proof.discovery?.targetUrl, origin + route);
+  assert.equal(result.intent.pinId, seeded.pinId);
+  assert.equal(result.intent.editionId, edition.id);
+  const again = await plan(result.intent);
+  assert.deepEqual({ ...again, checkedAt: result.checkedAt }, result);
+  const blocked = (reason: string) => ({ status: "blocked", reason });
+  assert.deepEqual(
+    await plan({ ...result.intent, evidenceSha256: "0".repeat(64) }),
+    blocked("intentMismatch"),
+  );
+  assert.deepEqual(
+    await plan(undefined, { ...key, manifestSha256: "0".repeat(64) }),
+    blocked("captureMismatch"),
+  );
+  assert.deepEqual(
+    await plan(undefined, { ...key, candidateId: randomUUID() }),
+    blocked("candidateNotPending"),
+  );
+  assert.deepEqual(await snapshot(), before);
+  const artist = (slug: string, name: string) =>
+    db.artist.create({
+      data: {
+        slug,
+        name,
+        genres: [],
+        identityState: "LINKED",
+        topTracks: [],
+        recentSetlists: [],
+        freshness: {},
+        identities: { create: { provider: "spotify", externalId: slug } },
+      },
+    });
+  const featured = await artist("fixture-sealed-featured", "Featured Artist");
+  const second = await artist("fixture-sealed-another", "Another Artist");
+  const rows = await inspectRecipeLineupIdentities(db, key.actorId, [second.id, featured.id]);
+  const artists = [second, featured].map(({ id, name }) => ({
+    artistId: id,
+    billingText: name,
+    identitySha256: rows.find((row) => row.id === id)!.identitySha256,
+  }));
+  const mapped = (selection: unknown, evidenceIntent: unknown = result.intent) =>
     db.$transaction(
-      (tx) =>
-        lockRecipeTicketPlan(
-          tx,
-          {
-            candidateId: seeded.candidate.id,
-            captureId: seeded.capture.id,
-            manifestSha256: sha256,
-            actorId: scope.actorId,
-          },
-          intent,
-        ),
+      (tx) => lockRecipeHeadlinerPlan(tx, key, { evidenceIntent, artists: selection }),
+      {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      },
+    );
+  const mappedPlan = await mapped(artists);
+  assert(mappedPlan.status === "additions");
+  assert.deepEqual(mappedPlan.additions, [featured.id, second.id]);
+  assert.deepEqual(mappedPlan.intent.artists, [...artists].reverse());
+  assert.deepEqual(await mapped([...artists].reverse()), mappedPlan);
+  assert.deepEqual(await mapped(artists.slice(1)), blocked("intentMismatch"));
+  assert.deepEqual(await mapped(artists, null), blocked("intentMismatch"));
+  assert.deepEqual(
+    await mapped([artists[0], { ...artists[1], identitySha256: "0".repeat(64) }]),
+    blocked("artistIdentityChanged"),
+  );
+  assert.deepEqual(
+    await mapped(
+      artists.map((entry, i) => ({ ...entry, billingText: artists[1 - i].billingText })),
+    ),
+    blocked("artistBillingConflict"),
+  );
+  await db.artist.update({ where: { id: featured.id }, data: { aliases: ["Ordinary Artist"] } });
+  assert.deepEqual(await mapped(artists), blocked("artistIdentityChanged"));
+  const [changed] = await inspectRecipeLineupIdentities(db, key.actorId, [featured.id]);
+  assert.deepEqual(
+    await mapped([artists[0], { ...artists[1], identitySha256: changed.identitySha256 }]),
+    blocked("ambiguousHeadlinerBilling"),
+  );
+  await db.artist.update({ where: { id: featured.id }, data: { aliases: [] } });
+  const regular = await artist("fixture-sealed-regular", "Ordinary Artist");
+  const [regularIdentity] = await inspectRecipeLineupIdentities(db, key.actorId, [regular.id]);
+  const regularSelection = {
+    artistId: regular.id,
+    billingText: regular.name,
+    identitySha256: regularIdentity.identitySha256,
+  };
+  const full = (headliners = artists, lineup = [regularSelection]) =>
+    db.$transaction(
+      (tx) => lockRecipeRosterPlan(tx, key, { evidenceIntent: result.intent, headliners, lineup }),
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
-  return { edition, origin, source, scope, route, observed, manifest, seeded, snapshot, plan };
+  const combined = await full();
+  assert(combined.status === "planned");
+  assert.deepEqual(combined.intent.headliners.additions, [featured.id, second.id]);
+  assert.deepEqual(combined.intent.lineup.additions, [regular.id]);
+  assert.equal(combined.proof.ordinaryLineup.evidence.documentSha256, manifest.documents[0].sha256);
+  assert.equal(combined.proof.headliners.evidence.documentSha256, manifest.documents[1].sha256);
+  assert.deepEqual(await full([...artists].reverse()), combined);
+  assert.deepEqual(await full(artists, []), blocked("intentMismatch"));
+  assert.deepEqual(
+    await full(artists, [{ ...regularSelection, artistId: featured.id }]),
+    blocked("ambiguousRosterBilling"),
+  );
+  assert.deepEqual(
+    await full(artists, [{ ...regularSelection, identitySha256: "0".repeat(64) }]),
+    blocked("artistIdentityChanged"),
+  );
+  await db.artist.update({ where: { id: regular.id }, data: { aliases: ["Featured Artist"] } });
+  const [withAlias] = await inspectRecipeLineupIdentities(db, key.actorId, [regular.id]);
+  assert.deepEqual(
+    await full(artists, [{ ...regularSelection, identitySha256: withAlias.identitySha256 }]),
+    blocked("artistBillingConflict"),
+  );
+  await db.artist.update({ where: { id: regular.id }, data: { aliases: [] } });
+  const rollback = new Error("Roll back finality drift probe");
+  await assert.rejects(
+    db.$transaction(
+      async (tx) => {
+        await tx.festivalEdition.update({
+          where: { id: edition.id },
+          data: { finalLineupFingerprint: "a".repeat(64) },
+        });
+        assert.deepEqual(
+          await lockRecipeHeadlinerEvidence(tx, key, result.intent),
+          blocked("intentMismatch"),
+        );
+        const fresh = await lockRecipeHeadlinerEvidence(tx, key);
+        assert(fresh.status === "planned");
+        assert.deepEqual(
+          await lockRecipeHeadlinerPlan(tx, key, { evidenceIntent: fresh.intent, artists }),
+          blocked("finalLineupRequiresReview"),
+        );
+        throw rollback;
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    ),
+    (error) => error === rollback,
+  );
+  assert.deepEqual(await snapshot(), before);
+});
+
+for (const noChange of [false, true]) {
+  const name = noChange ? "records a repeatable no-op" : "publishes exact additions atomically";
+  test(`completed headliner approval ${name}`, async (t) => {
+    const prefix = noChange ? "headliner-noop" : "headliner-add";
+    const labels = ["Featured Artist", "Another Artist"];
+    const artists = await Promise.all(
+      labels.map((name, i) =>
+        db.artist.create({
+          data: {
+            slug: `${prefix}-${i}`,
+            name,
+            genres: [],
+            identityState: "LINKED",
+            topTracks: [],
+            recentSetlists: [],
+            freshness: {},
+            identities: { create: { provider: "spotify", externalId: `${prefix}-${i}` } },
+          },
+        }),
+      ),
+    );
+    const ids = artists.map(({ id }) => id);
+    const { edition, origin, route, key, snapshot } = await seedCompletedScopedCandidate(t, {
+      headliners: true,
+      key: prefix,
+      existingIds: noChange ? ids : [ids[1]],
+    });
+    const selections = await inspectRecipeLineupIdentities(db, key.actorId, ids);
+    const plan = await db.$transaction(
+      async (tx) => {
+        const evidence = await lockRecipeHeadlinerEvidence(tx, key);
+        assert(evidence.status === "planned");
+        return lockRecipeHeadlinerPlan(tx, key, {
+          evidenceIntent: evidence.intent,
+          artists: selections.map(({ id, name, identitySha256 }) => ({
+            artistId: id,
+            billingText: name,
+            identitySha256,
+          })),
+        });
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+    assert(plan.status !== "blocked");
+    assert.deepEqual(plan.additions, noChange ? [] : ids.slice(0, 1));
+    const readRoster = () => readRecipeCatalogueContext(db, edition.id);
+    const before = await snapshot();
+    const roster = await readRoster();
+    const approve = (intent: unknown = plan.intent) =>
+      approveRecipeHeadlinerAdditions(db, key.actorId, intent);
+    if (!noChange) {
+      const nonadmin = await db.user.create({ data: { email: "headliner-viewer@example.test" } });
+      await assert.rejects(
+        approveRecipeHeadlinerAdditions(db, nonadmin.id, plan.intent),
+        /administrator/,
+      );
+      assert.deepEqual(await approve({ ...plan.intent, additions: [] }), {
+        status: "blocked",
+        reason: "intentMismatch",
+      });
+      await db.$executeRaw`
+        ALTER TABLE "AdminAuditEntry" ADD CONSTRAINT fixture_reject_headliner_receipt
+        CHECK (action <> 'ingestion.recipe.approve-headliner-additions') NOT VALID
+      `;
+      try {
+        await assert.rejects(approve(), /fixture_reject_headliner_receipt/);
+        assert.deepEqual(await snapshot(), before);
+        assert.deepEqual(await readRoster(), roster);
+      } finally {
+        await db.$executeRaw`
+          ALTER TABLE "AdminAuditEntry" DROP CONSTRAINT fixture_reject_headliner_receipt
+        `;
+      }
+    }
+    const approvals = noChange ? await Promise.allSettled([approve(), approve()]) : [];
+    const result = await approve();
+    assert(result.status === "approved");
+    for (const attempt of approvals) {
+      if (attempt.status === "fulfilled") assert.deepEqual(attempt.value, result);
+      else
+        assert.equal(isPrismaSerializationConflict(attempt.reason), true, String(attempt.reason));
+    }
+    const after = await snapshot();
+    const receipts = await db.adminAuditEntry.findMany({
+      where: { action: recipeHeadlinerApprovalAction, target: key.candidateId },
+    });
+    assert.equal(receipts.length, 1);
+    assert.equal(receipts[0].id, result.auditId);
+    assert.deepEqual(receipts[0].metadata, {
+      version: 1,
+      intent: plan.intent,
+      publicationId: result.publicationId,
+    });
+    assert.deepEqual(await approve(), result);
+    assert.deepEqual(
+      await approve({ ...plan.intent, artists: [...plan.intent.artists].reverse() }),
+      {
+        status: "blocked",
+        reason: "decisionConflict",
+      },
+    );
+    assert.deepEqual(await snapshot(), after);
+    assert.deepEqual(after[2], before[2]);
+    assert.deepEqual(after.slice(5), before.slice(5));
+    assert.equal(after[4], before[4] + 1);
+    if (noChange) {
+      assert.equal(result.publicationId, null);
+      assert.deepEqual(after.slice(0, 4), before.slice(0, 4));
+      assert.deepEqual(await readRoster(), roster);
+    } else {
+      assert(result.publicationId);
+      const publication = await db.catalogPublication.findUniqueOrThrow({
+        where: { id: result.publicationId },
+      });
+      assert.deepEqual(publication.fields, ["headliners"]);
+      assert.deepEqual(publication.affectedArtistIds, plan.additions);
+      const added = (await readRoster()).lineup;
+      assert.deepEqual(added.slice(0, 1), roster.lineup);
+      assert.equal(added[1].artistId, ids[0]);
+      assert.equal(added[1].billing, "HEADLINER");
+      assert.equal(added[1].position, 1);
+      assert.equal(after[1].length, 1);
+      assert.equal(after[1][0].field, "headliners");
+      assert.equal(after[1][0].url, origin + route);
+      assert.equal(after[3], before[3] + 1);
+    }
+  });
+}
+
+for (const noChange of [false, true]) {
+  const name = noChange ? "records only a receipt" : "publishes both groups or rolls both back";
+  test(`combined sealed roster approval ${name}`, async (t) => {
+    const prefix = noChange ? "roster-noop" : "roster-add";
+    const labels = ["Featured Artist", "Another Artist", "Ordinary Artist"];
+    const [featured, second, ordinary] = await Promise.all(
+      labels.map((name, i) =>
+        db.artist.create({
+          data: {
+            slug: `${prefix}-${i}`,
+            name,
+            genres: [],
+            identityState: "LINKED",
+            topTracks: [],
+            recentSetlists: [],
+            freshness: {},
+            identities: { create: { provider: "spotify", externalId: `${prefix}-${i}` } },
+          },
+        }),
+      ),
+    );
+    const ids = [featured.id, second.id, ordinary.id];
+    const { edition, origin, route, key, snapshot, source } = await seedCompletedScopedCandidate(
+      t,
+      {
+        headliners: true,
+        key: prefix,
+        existingIds: noChange ? ids.slice(0, 2) : [second.id],
+        existingLineup: noChange ? [ordinary.id] : [],
+      },
+    );
+    const selections = await inspectRecipeLineupIdentities(db, key.actorId, ids);
+    const artists = selections.map(({ id, name, identitySha256 }) => ({
+      artistId: id,
+      billingText: name,
+      identitySha256,
+    }));
+    const headliners = artists.filter(({ artistId }) => artistId !== ordinary.id);
+    const lineup = artists.filter(({ artistId }) => artistId === ordinary.id);
+    const [plan, partial] = await db.$transaction(
+      async (tx) => {
+        const evidence = await lockRecipeHeadlinerEvidence(tx, key);
+        assert(evidence.status === "planned");
+        const evidenceIntent = evidence.intent;
+        return [
+          await lockRecipeRosterPlan(tx, key, { evidenceIntent, headliners, lineup }),
+          await lockRecipeHeadlinerPlan(tx, key, { evidenceIntent, artists: headliners }),
+        ] as const;
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+    assert(plan.status === "planned" && partial.status !== "blocked");
+    const approve = (intent: unknown = plan.intent) =>
+      approveRecipeRosterAdditions(db, key.actorId, intent);
+    const roster = () => readRecipeCatalogueContext(db, edition.id);
+    const before = await snapshot();
+    const beforeRoster = await roster();
+    const blocked = (reason: string) => ({ status: "blocked", reason });
+    assert.deepEqual(
+      await approve({ ...plan.intent, proofSha256: "0".repeat(64) }),
+      blocked("intentMismatch"),
+    );
+    if (!noChange) {
+      await db.$executeRaw`
+        ALTER TABLE "AdminAuditEntry" ADD CONSTRAINT fixture_reject_roster_receipt
+        CHECK (action <> 'ingestion.recipe.approve-roster-additions') NOT VALID
+      `;
+      try {
+        await assert.rejects(approve(), /fixture_reject_roster_receipt/);
+        assert.deepEqual(await snapshot(), before);
+        assert.deepEqual(await roster(), beforeRoster);
+      } finally {
+        await db.$executeRaw`ALTER TABLE "AdminAuditEntry" DROP CONSTRAINT fixture_reject_roster_receipt`;
+      }
+    }
+    const result = await approve();
+    assert(result.status === "approved");
+    const after = await snapshot();
+    assert.deepEqual(await approve(), result);
+    assert.deepEqual(
+      await approve({ ...plan.intent, proofSha256: "0".repeat(64) }),
+      blocked("decisionConflict"),
+    );
+    assert.deepEqual(
+      await approveRecipeHeadlinerAdditions(db, key.actorId, partial.intent),
+      blocked("decisionConflict"),
+    );
+    assert.deepEqual(await snapshot(), after);
+    const receipts = await db.adminAuditEntry.findMany({
+      where: { action: recipeRosterApprovalAction, target: key.candidateId },
+    });
+    assert.equal(receipts.length, 1);
+    assert.equal(receipts[0].id, result.auditId);
+    assert.deepEqual(after[2], before[2]);
+    assert.deepEqual(after.slice(5), before.slice(5));
+    assert.equal(after[4], before[4] + 1);
+    if (noChange) {
+      assert.equal(result.publicationId, null);
+      assert.deepEqual(after.slice(0, 4), before.slice(0, 4));
+      assert.deepEqual(await roster(), beforeRoster);
+    } else {
+      assert(result.publicationId);
+      const publication = await db.catalogPublication.findUniqueOrThrow({
+        where: { id: result.publicationId },
+      });
+      assert.deepEqual(publication.fields, ["headliners", "lineup"]);
+      assert.deepEqual(publication.affectedArtistIds, [featured.id, ordinary.id].sort());
+      assert.equal(after[3], before[3] + 1);
+      const updated = (await roster()).lineup;
+      assert.deepEqual(
+        updated.filter(({ artistId }) => artistId === second.id),
+        beforeRoster.lineup,
+      );
+      for (const [artistId, billing, position] of [
+        [featured.id, "HEADLINER", 1],
+        [ordinary.id, "LINEUP", 0],
+      ] as const) {
+        const row = updated.find((entry) => entry.artistId === artistId);
+        assert(row);
+        assert.deepEqual([row.billing, row.position], [billing, position]);
+      }
+      assert.deepEqual(after[1].map(({ field, url }) => [field, url]).sort(), [
+        ["headliners", origin + route],
+        ["lineup", source.url],
+      ]);
+    }
+  });
 }
 
 test("exact completed v4 candidate plans without writes and approves status atomically", async (t) => {
@@ -4194,6 +4685,250 @@ test("concurrent unchanged ticket approvals record one receipt and no catalogue 
     after,
     baseline.map((value, index) => (index === 4 ? baseline[4] + 1 : value)),
   );
+});
+
+test("isolated headliner publication appends without rebilling or queueing provider work", async () => {
+  const { edition, source } = await createFixture("headliner-publication");
+  await db.festivalEdition.update({ where: { id: edition.id }, data: { status: "CONFIRMED" } });
+  const rolledBack = new Error("Discard fixture publication");
+  const context = await readRecipeCatalogueContext(db, edition.id);
+  const provenanceWhere = { editionId: edition.id };
+  const publicationKey = "fixture-reviewed-headliner-publication";
+  const queueSizes = (
+    tx: Pick<Prisma.TransactionClient, "catalogPlaylistRefresh" | "ingestionNotificationOutbox">,
+  ) => Promise.all([tx.catalogPlaylistRefresh.count(), tx.ingestionNotificationOutbox.count()]);
+  const queues = await queueSizes(db);
+  await assert.rejects(
+    db.$transaction(
+      async (tx) => {
+        const makeArtist = (name: string) =>
+          tx.artist.create({
+            data: {
+              slug: `fixture-headliner-${name}`,
+              name,
+              identityState: "LINKED",
+              genres: [],
+              topTracks: [],
+              recentSetlists: [],
+              freshness: {},
+            },
+          });
+        const [existing, cancelled, regular, added] = await Promise.all(
+          ["existing", "cancelled", "regular", "added"].map(makeArtist),
+        );
+        await tx.lineupEntry.createMany({
+          data: [
+            { editionId: edition.id, artistId: existing.id, billing: "HEADLINER", position: 2 },
+            {
+              editionId: edition.id,
+              artistId: cancelled.id,
+              billing: "HEADLINER",
+              position: 5,
+              status: "CANCELLED",
+            },
+            { editionId: edition.id, artistId: regular.id, billing: "LINEUP", position: 10 },
+          ],
+        });
+        const before = await readRecipeCatalogueContext(tx, edition.id);
+        const observedAt = "2026-12-01T10:00:00.000Z";
+        const request = {
+          editionId: edition.id,
+          editionYear: edition.year,
+          festivalSlug: source.festivalSlug,
+          sourceId: publicationKey,
+          artistIds: [],
+          lineupSource: { url: source.url, observedAt },
+          evidence: { fixture: true },
+        };
+        assert.equal(await publishReviewedHeadlinerAdditions(tx, request), null);
+        assert.deepEqual(await readRecipeCatalogueContext(tx, edition.id), before);
+        const publication = await publishReviewedHeadlinerAdditions(tx, {
+          ...request,
+          artistIds: [added.id],
+        });
+        assert(publication);
+        assert.deepEqual(publication.fields, ["headliners"]);
+        assert.deepEqual(publication.affectedArtistIds, [added.id]);
+        assert.equal(publication.lineupChanged, true);
+        assert.equal(publication.playlistRefreshRequested, false);
+        const after = await readRecipeCatalogueContext(tx, edition.id);
+        assert.deepEqual(
+          { ...after, lineup: after.lineup.filter(({ artistId }) => artistId !== added.id) },
+          before,
+        );
+        assert.deepEqual(
+          after.lineup.find(({ artistId }) => artistId === added.id),
+          {
+            artistId: added.id,
+            billing: "HEADLINER",
+            position: 6,
+            status: "ANNOUNCED",
+            artist: { name: added.name, aliases: [] },
+          },
+        );
+        const [provenance, ...others] = await tx.editionProvenance.findMany({
+          where: provenanceWhere,
+        });
+        assert.deepEqual(others, []);
+        assert.equal(provenance.field, "headliners");
+        assert.equal(provenance.url, source.url);
+        assert.equal(provenance.checkedAt.toISOString(), observedAt);
+        assert.deepEqual(await queueSizes(tx), queues);
+        throw rolledBack;
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    ),
+    (error) => error === rolledBack,
+  );
+  assert.deepEqual(await readRecipeCatalogueContext(db, edition.id), context);
+  assert.equal(await db.editionProvenance.count({ where: provenanceWhere }), 0);
+  assert.equal(await db.catalogPublication.count({ where: { sourceId: publicationKey } }), 0);
+  assert.deepEqual(await queueSizes(db), queues);
+});
+
+test("combined reviewed roster additions share one publication and exact notifications", async () => {
+  const { edition, source, user, origin } = await createFixture("combined-roster-publication");
+  const rollback = new Error("Discard combined roster fixture");
+  const key = "fixture-reviewed-combined-roster";
+  const festivalId = `${source.festivalSlug}:${edition.year}`;
+  await assert.rejects(
+    db.$transaction(
+      async (tx) => {
+        await tx.festivalEdition.update({
+          where: { id: edition.id },
+          data: { status: "CONFIRMED" },
+        });
+        const names = [
+          "Original Featured",
+          "Original Regular",
+          "New Featured",
+          "Zulu Regular",
+          "Alpha Regular",
+        ];
+        const ids: string[] = [];
+        for (const [i, name] of names.entries()) {
+          const { id } = await tx.artist.create({
+            data: {
+              slug: `fixture-combined-roster-${i}`,
+              name,
+              identityState: "LINKED",
+              genres: [],
+              topTracks: [],
+              recentSetlists: [],
+              freshness: {},
+            },
+          });
+          ids.push(id);
+        }
+        const [oldHeadliner, oldRegular, newHeadliner, regularFirst, regularSecond] = ids;
+        await tx.lineupEntry.createMany({
+          data: [
+            { editionId: edition.id, artistId: oldHeadliner, billing: "HEADLINER", position: 2 },
+            {
+              editionId: edition.id,
+              artistId: oldRegular,
+              billing: "LINEUP",
+              position: 5,
+              status: "CANCELLED",
+            },
+          ],
+        });
+        await tx.artistWatch.create({
+          data: { userId: user.id, artistId: newHeadliner, channel: "TELEGRAM" },
+        });
+        const baseline = await readRecipeCatalogueContext(tx, edition.id);
+        const headliners = {
+          artistIds: [newHeadliner],
+          lineupSource: { url: origin + "/featured", observedAt: "2026-12-01T10:00:00.000Z" },
+        };
+        const lineup = {
+          artistIds: [regularFirst, regularSecond],
+          lineupSource: { url: origin + "/regular", observedAt: "2026-12-01T10:01:00.000Z" },
+        };
+        const input = {
+          sourceId: key,
+          editionId: edition.id,
+          festivalSlug: source.festivalSlug,
+          editionYear: edition.year,
+          headliners,
+          lineup,
+          evidence: { fixture: true },
+        };
+        await assert.rejects(
+          publishReviewedRosterAdditions(tx, {
+            ...input,
+            lineup: { ...lineup, artistIds: [newHeadliner] },
+          }),
+          /distinct artist IDs/,
+        );
+        assert.deepEqual(await readRecipeCatalogueContext(tx, edition.id), baseline);
+        const result = await publishReviewedRosterAdditions(tx, input);
+        assert(result);
+        assert.deepEqual(result.fields, ["headliners", "lineup"]);
+        assert.deepEqual(result.affectedArtistIds, ids.slice(2).sort());
+        assert.equal(result.playlistRefreshRequested, false);
+        const current = await readRecipeCatalogueContext(tx, edition.id);
+        assert.deepEqual(
+          current.lineup.filter(({ artistId }) => ids.slice(0, 2).includes(artistId)),
+          baseline.lineup,
+        );
+        for (const [billing, expected] of [
+          ["HEADLINER", [[newHeadliner, 3]]],
+          [
+            "LINEUP",
+            [
+              [regularFirst, 6],
+              [regularSecond, 7],
+            ],
+          ],
+        ] as const) {
+          assert.deepEqual(
+            current.lineup
+              .filter((entry) => entry.billing === billing && ids.slice(2).includes(entry.artistId))
+              .map(({ artistId, position }) => [artistId, position]),
+            expected,
+          );
+        }
+        const provenance = await tx.editionProvenance.findMany({
+          where: { editionId: edition.id },
+          orderBy: { field: "asc" },
+        });
+        assert.deepEqual(
+          provenance.map(({ field, url, checkedAt }) => [field, url, checkedAt.toISOString()]),
+          [
+            ["headliners", headliners.lineupSource.url, headliners.lineupSource.observedAt],
+            ["lineup", lineup.lineupSource.url, lineup.lineupSource.observedAt],
+          ],
+        );
+        const events = await tx.notificationEvent.findMany({
+          where: { festivalId },
+          include: { deliveries: { select: { userId: true, channel: true, status: true } } },
+        });
+        assert.deepEqual(events.map(({ artistId }) => artistId).sort(), result.affectedArtistIds);
+        for (const event of events) {
+          assert.equal(event.type, "ARTIST_ADDED");
+          assert.deepEqual(event.payload, {
+            artistId: event.artistId,
+            editionId: edition.id,
+            publicationId: result.id,
+          });
+          assert.deepEqual(
+            event.deliveries,
+            event.artistId === newHeadliner
+              ? [{ userId: user.id, channel: "TELEGRAM", status: "PENDING" }]
+              : [],
+          );
+        }
+        throw rollback;
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    ),
+    (error) => error === rollback,
+  );
+  assert.equal(await db.catalogPublication.count({ where: { sourceId: key } }), 0);
+  assert.equal(await db.notificationEvent.count({ where: { festivalId } }), 0);
+  assert.equal(await db.editionProvenance.count({ where: { editionId: edition.id } }), 0);
+  assert.deepEqual((await readRecipeCatalogueContext(db, edition.id)).lineup, []);
 });
 
 test("ticket baselines compare exact claim-time values and bounded field provenance", async () => {

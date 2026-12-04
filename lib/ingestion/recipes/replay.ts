@@ -86,6 +86,7 @@ type OrdinaryAdmissionObservation = Observation<"available" | "soldOut"> & {
 };
 type Observations = {
   lineup?: LineupObservation;
+  headliners?: LineupObservation;
   organizerName?: Observation<string>;
   ordinaryAdmission?: OrdinaryAdmissionObservation;
 };
@@ -238,7 +239,7 @@ function readValues(
             (part) => hidden(html(part).attr() ?? {}) || html(part).is(nonText),
           )
         ) {
-          throw new EvidenceError("Hidden or non-content ticket evidence");
+          throw new EvidenceError("Hidden or non-content field evidence");
         }
       } else if (reader.attribute || reader.yearAffixes) {
         if (
@@ -340,7 +341,7 @@ function verifyEdition(
       step.edition,
       1,
       step.section,
-      Boolean(step.fields.ordinaryAdmission),
+      Boolean(step.fields.ordinaryAdmission || step.fields.headliners),
     );
   } catch (error) {
     if (!(error instanceof EvidenceError)) throw error;
@@ -425,9 +426,14 @@ function collectStep(
       },
     };
   }
-  function collectField(field: FieldFailure["field"], reader: Reader, limit: number) {
+  function collectField(
+    field: FieldFailure["field"],
+    reader: Reader,
+    limit: number,
+    strictText = false,
+  ) {
     try {
-      return textValues(doc, reader, limit, step.section);
+      return textValues(doc, reader, limit, step.section, strictText);
     } catch (error) {
       if (!(error instanceof EvidenceError)) throw error;
       const edition = { ...locator, observedYear };
@@ -435,10 +441,12 @@ function collectStep(
     }
   }
   const observations: Observations = {};
-  if (step.fields.lineup) {
-    const values = collectField("lineup", step.fields.lineup, MAX_FIELD_VALUES);
-    observations.lineup = {
-      ...observe([...new Set(values)], step.fields.lineup),
+  for (const field of ["lineup", "headliners"] as const) {
+    const reader = step.fields[field];
+    if (!reader) continue;
+    const values = collectField(field, reader, MAX_FIELD_VALUES, field === "headliners");
+    observations[field] = {
+      ...observe([...new Set(values)], reader),
       items: values.map((value, matchIndex) => ({ value, matchIndex })),
     };
   }
@@ -594,7 +602,10 @@ export function diagnoseRecipeReplay(
   const requiredCollectionComplete = steps.every(
     ({ required, outcome }) => !required || outcome === "collected",
   );
-  if (!requiredCollectionComplete) delete preview.observations.ordinaryAdmission;
+  if (!requiredCollectionComplete) {
+    delete preview.observations.headliners;
+    delete preview.observations.ordinaryAdmission;
+  }
   return { ...preview, steps, requiredCollectionComplete };
 }
 

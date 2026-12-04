@@ -1394,45 +1394,83 @@ export async function publishAdminFestivalChange(
   });
 }
 
-/**
- * Apply an already fenced and reviewed additive announcement. The caller owns the
- * serializable candidate decision and has verified exact catalogue identities.
- */
-export async function publishReviewedLineupAdditions(
+type ReviewedRosterPublication = {
+  sourceId: string;
+  editionId: string;
+  festivalSlug: string;
+  editionYear: number;
+  evidence: unknown;
+};
+
+type ReviewedRosterGroup = {
+  artistIds: string[];
+  lineupSource: { url: string; observedAt: string };
+};
+
+type ReviewedRosterAdditions = ReviewedRosterPublication & ReviewedRosterGroup;
+
+/** Callers own the serializable candidate decision and verify exact catalogue identities. */
+export function publishReviewedLineupAdditions(
   db: Prisma.TransactionClient,
-  input: {
-    sourceId: string;
-    editionId: string;
-    festivalSlug: string;
-    editionYear: number;
-    artistIds: string[];
-    lineupSource: { url: string; observedAt: string };
-    evidence: unknown;
+  input: ReviewedRosterAdditions,
+) {
+  return publishReviewedRosterAdditions(db, { ...input, lineup: input });
+}
+
+/** Inner operation only; an explicit, fenced headliner decision must precede it. */
+export function publishReviewedHeadlinerAdditions(
+  db: Prisma.TransactionClient,
+  input: ReviewedRosterAdditions,
+) {
+  return publishReviewedRosterAdditions(db, { ...input, headliners: input });
+}
+
+/** Publish one exact, already-reviewed roster delta with its per-field evidence. */
+export async function publishReviewedRosterAdditions(
+  db: Prisma.TransactionClient,
+  input: ReviewedRosterPublication & {
+    headliners?: ReviewedRosterGroup;
+    lineup?: ReviewedRosterGroup;
   },
 ) {
-  if (!input.artistIds.length) return null;
+  const groups = [
+    { field: "headliners", billing: LineupBilling.HEADLINER, group: input.headliners },
+    { field: "lineup", billing: LineupBilling.LINEUP, group: input.lineup },
+  ] as const;
+  const affectedArtistIds = groups.flatMap(({ group }) => group?.artistIds ?? []);
+  if (!affectedArtistIds.length) return null;
+  if (new Set(affectedArtistIds).size !== affectedArtistIds.length)
+    throw new Error("Reviewed roster additions require distinct artist IDs");
   const previous = await db.lineupEntry.findMany({
     where: { editionId: input.editionId },
     select: { artistId: true },
   });
-  await appendLineupArtists(db, input.editionId, LineupBilling.LINEUP, input.artistIds);
-  await db.editionProvenance.create({
-    data: {
-      editionId: input.editionId,
-      field: "lineup",
-      url: input.lineupSource.url,
-      checkedAt: new Date(input.lineupSource.observedAt),
-      note: "Reviewed official lineup additions",
-    },
-  });
+  const fields: string[] = [];
+  for (const { field, billing, group } of groups) {
+    if (!group?.artistIds.length) continue;
+    await appendLineupArtists(db, input.editionId, billing, group.artistIds);
+    await db.editionProvenance.create({
+      data: {
+        editionId: input.editionId,
+        field,
+        url: group.lineupSource.url,
+        checkedAt: new Date(group.lineupSource.observedAt),
+        note:
+          billing === LineupBilling.HEADLINER
+            ? "Reviewed official headliner additions"
+            : "Reviewed official lineup additions",
+      },
+    });
+    fields.push(field);
+  }
   return createPublication(db, {
     source: CatalogPublicationSource.INGESTION,
     sourceId: input.sourceId,
     festivalSlug: input.festivalSlug,
     editionYear: input.editionYear,
     actorLabel: "administrator",
-    fields: ["lineup"],
-    affectedArtistIds: input.artistIds,
+    fields,
+    affectedArtistIds,
     previousArtistIds: previous.map(({ artistId }) => artistId),
     evidence: input.evidence,
     playlistRefreshDeferral: {

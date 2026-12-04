@@ -118,6 +118,7 @@ const step = z.strictObject({
   edition: valueReader,
   fields: z.strictObject({
     lineup: valueReader.optional(),
+    headliners: z.strictObject({ kind: z.literal("html"), selector }).optional(),
     organizerName: valueReader.optional(),
     ordinaryAdmission: ordinaryAdmission.optional(),
   }),
@@ -151,19 +152,23 @@ export const importerRecipe = z
         }
         fields.add(field);
       }
-      if (
-        item.fields.ordinaryAdmission &&
-        (item.format !== "html" ||
-          item.edition.kind !== "html" ||
-          !item.section ||
-          item.required === false)
-      ) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["steps", index, "fields", "ordinaryAdmission"],
-          message:
-            "Ordinary-admission evidence requires a required HTML step with a unique section",
-        });
+      for (const [field, label] of [
+        ["ordinaryAdmission", "Ordinary-admission"],
+        ["headliners", "Headliner"],
+      ] as const) {
+        if (
+          item.fields[field] &&
+          (item.format !== "html" ||
+            item.edition.kind !== "html" ||
+            !item.section ||
+            item.required === false)
+        ) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["steps", index, "fields", field],
+            message: `${label} evidence requires a required HTML step with a unique section`,
+          });
+        }
       }
       const readers = [item.edition, item.fields.lineup, item.fields.organizerName];
       const titleReader = (reader: z.infer<typeof valueReader> | undefined) =>

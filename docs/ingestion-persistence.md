@@ -230,6 +230,34 @@ HTML evidence, not proof of raw tag integrity, image content or alias
 approval. Stored operational drafts reject these extensions; existing
 recipes and retained manifests are unchanged.
 
+The offline `headliners` field uses an explicit selector in a unique edition
+section of a required HTML document. It retains the matched labels and their
+locations separately from ordinary lineup observations. The edition and
+labels must be visible text; incomplete required collection suppresses the
+headliner observation. The selector is part of the sealed recipe, not a
+heuristic based on card order. This does not resolve artist identities,
+reclassify existing entries, or authorize publication; operational drafts
+reject the field.
+
+Internal headliner-only and combined roster decisions require a completed
+pending candidate and match its sealed capture, pinned attempt, claim-time
+roster and current finality. Reviewed labels must map exactly to distinct,
+linked artists. The combined decision checks both billing groups against
+the same locked identity snapshot; it refuses cross-role conflicts,
+reclassification, cancelled entries and additions to a final roster.
+The identity scope is the reviewed selection and the pinned roster,
+not the global artist index required by source parity.
+
+Approval recomputes the exact decision in a serializable administrator
+transaction. It preserves existing positions, appends in evidence order,
+and records one publication with only the changed billing fields, their
+individual provenance, and an audit receipt. A no-op records only the
+receipt; an exact retry returns it, and an overlapping headliner-only
+or combined decision conflicts. Notifications retain the common
+publication ID; this path does not request playlist refreshes. Neither
+decision has an operational route, and the fixtures do not establish
+retained-source parity or pilot admission.
+
 The offline-only `ordinaryAdmission` diagnostic matches an exact product
 label and one of two distinct explicit stock statements. Its bounded selectors
 and literals belong to the immutable recipe. A single section in one required

@@ -9,6 +9,7 @@ import {
   type LineupPlanningBaseline,
   type LineupPlanningIdentity,
 } from "./recipes/review-lineup-plan.ts";
+import { planHeadlinerAdditions } from "./recipes/review-headliner-additions.ts";
 import { lineupApprovalIntent } from "./recipes/review-receipt.ts";
 import { reconcileSealedRecipeReview } from "./recipes/review-observations.ts";
 import { prepareRecipeCaptureSet, replaySealedRecipe } from "./recipes/sealed-replay.ts";
@@ -125,6 +126,30 @@ function projectReviewedLineup(
   };
 }
 
+/** Proposed additions only. The existing operational review never consumes this result. */
+function projectHeadliners(
+  input: Case,
+  {
+    headliners,
+    lineup,
+  }: Extract<
+    ReturnType<typeof replaySealedRecipe>,
+    { status: "replayed" }
+  >["preview"]["observations"],
+) {
+  const blocked = <T extends string>(reason: T) => ({ status: "blocked" as const, reason });
+  if (!headliners) return blocked("headlinerEvidenceUnavailable");
+  const pilot = input.reviewedLineup;
+  if (!pilot) return blocked("frozenRosterUnavailable");
+  // The caller has evaluated projectReviewedLineup, including the shared frozen baseline checks.
+  return planHeadlinerAdditions(
+    headliners.items,
+    lineup?.value ?? [],
+    pilot,
+    artistAliasIndex(input.artists),
+  );
+}
+
 /** Read-only fixture entry point for the legacy single-document catalogue lane. */
 export function replaySingleDocumentMigrationCase(input: Case) {
   const { sourceId, editionId, source, baseline, binding, recipe, replayAt } = input;
@@ -177,6 +202,10 @@ export function replaySingleDocumentMigrationCase(input: Case) {
     attempt: { sourceId, editionId },
     preview: replay.preview,
   });
+  const lineupPlan = projectReviewedLineup(input, preview.batch, prepared.sha256);
+  const headlinerPlan = pair.recipe.steps.some(({ fields }) => fields.headliners)
+    ? projectHeadliners(input, replay.preview.observations)
+    : null;
   return {
     sourceId,
     editionId,
@@ -207,7 +236,8 @@ export function replaySingleDocumentMigrationCase(input: Case) {
     recipe: {
       replay: replay.preview,
       preview,
-      lineupPlan: projectReviewedLineup(input, preview.batch, prepared.sha256),
+      lineupPlan,
+      headlinerPlan,
     },
   };
 }
@@ -236,7 +266,7 @@ export function reportSingleDocumentMigrationCase(
     artistListMode,
     ...legacyFacts
   } = candidate;
-  const { lineup, organizerName } = recipe.replay.observations;
+  const { lineup, headliners, organizerName } = recipe.replay.observations;
   const plan = recipe.lineupPlan;
   const identities = input.reviewedLineup
     ? {
@@ -252,6 +282,7 @@ export function reportSingleDocumentMigrationCase(
     [...identities.legacy, ...identities.recipe].some(({ artistId }) => artistId === null);
   const recipeFacts = {
     ...(lineup && { lineup: lineup.value }),
+    ...(headliners && { headliners: headliners.value }),
     ...(plan && plan.status !== "blocked" && { reviewedArtistClaims: plan.artistClaims }),
     ...(organizerName && { organizerName: organizerName.value }),
   };
@@ -313,7 +344,16 @@ export function reportSingleDocumentMigrationCase(
         omissions: Object.keys(legacyFacts).filter((field) => !Object.hasOwn(recipeFacts, field)),
       },
       decision: {
-        changes: plan && plan.status !== "blocked" ? plan.additions : plan ? [] : "notEvaluated",
+        changes: recipe.headlinerPlan
+          ? {
+              ordinaryLineup: plan && plan.status !== "blocked" ? plan.additions : [],
+              headliners: recipe.headlinerPlan,
+            }
+          : plan && plan.status !== "blocked"
+            ? plan.additions
+            : plan
+              ? []
+              : "notEvaluated",
         reviewReasons: plan
           ? plan.status === "blocked"
             ? [plan.reason]
@@ -335,6 +375,7 @@ export function reportSingleDocumentMigrationCase(
     },
     inventoryFamily: "singleDocumentCatalogue",
     recipeLineupDecision: plan?.status ?? "notEvaluated",
+    ...(recipe.headlinerPlan && { recipeHeadlinerPlan: recipe.headlinerPlan }),
     lineupIdentities: identities,
     evidenceGaps: [
       "sourceWideCoverageNotEstablished",

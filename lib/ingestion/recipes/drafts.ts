@@ -64,8 +64,9 @@ export function validateRecipeDraft(
 function assertOperationalReaders(recipe: ReturnType<typeof validateRecipePair>["recipe"]) {
   if (
     recipe.steps.some(
-      ({ edition, fields: { lineup, ordinaryAdmission } }) =>
+      ({ edition, fields: { lineup, headliners, ordinaryAdmission } }) =>
         ordinaryAdmission ||
+        headliners ||
         (edition.kind === "html" && edition.yearAffixes) ||
         (lineup?.kind === "html" && lineup.attribute),
     )

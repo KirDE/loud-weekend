@@ -7,7 +7,7 @@ import {
   planLineupReview,
   prepareLineupReview,
 } from "./review-lineup-plan.ts";
-import { sha256Text } from "./capture.ts";
+import { lockLinkedRecipeIdentities, readLinkedRecipeIdentities } from "./review-identities.ts";
 import { requireRecipeAdministrator } from "./drafts.ts";
 import { lockCompletedRecipeCandidate, lockRecipeReviewAdministrator } from "./review-preflight.ts";
 import {
@@ -18,39 +18,6 @@ import {
   recipeReviewPublicationKey,
   recordRecipeApproval,
 } from "./review-receipt.ts";
-
-async function readIdentities(tx: Prisma.TransactionClient, ids: string[]) {
-  const artists = await tx.artist.findMany({
-    where: { id: { in: ids }, identityState: "LINKED" },
-    select: {
-      id: true,
-      slug: true,
-      name: true,
-      aliases: true,
-      identities: {
-        orderBy: { provider: "asc" },
-        select: { provider: true, externalId: true },
-      },
-    },
-  });
-  return artists
-    .filter(({ identities }) => identities.length > 0)
-    .map((artist) => ({
-      id: artist.id,
-      slug: artist.slug,
-      name: artist.name,
-      aliases: artist.aliases,
-      identitySha256: sha256Text(
-        JSON.stringify([
-          artist.id,
-          artist.slug,
-          artist.name,
-          artist.aliases,
-          artist.identities.map(({ provider, externalId }) => [provider, externalId]),
-        ]),
-      ),
-    }));
-}
 
 /** Preview only: an administrator must deliberately select IDs and compare sealed billing evidence. */
 export function inspectRecipeLineupIdentities(
@@ -63,7 +30,7 @@ export function inspectRecipeLineupIdentities(
     async (tx) => {
       await tx.$executeRaw`SET TRANSACTION READ ONLY`;
       await requireRecipeAdministrator(tx, actorId);
-      return readIdentities(tx, ids);
+      return readLinkedRecipeIdentities(tx, ids);
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
   );
@@ -100,14 +67,7 @@ export function approveRecipeLineup(
       if (prepared.status === "blocked") return prepared;
       const { ids } = prepared;
 
-      // Fence mutable global identities as well as the edition roster locked by preflight.
-      await tx.$queryRaw`
-      SELECT id FROM "Artist" WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR UPDATE
-    `;
-      await tx.$queryRaw`
-      SELECT id FROM "ArtistIdentity" WHERE "artistId" IN (${Prisma.join(ids)}) ORDER BY id FOR SHARE
-    `;
-      const identities = await readIdentities(tx, ids);
+      const identities = await lockLinkedRecipeIdentities(tx, ids);
       const plan = planLineupReview(prepared, baseline.lineup, identities);
       if (plan.status === "blocked") return plan;
       const { additions, resolved } = plan;

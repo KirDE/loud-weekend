@@ -32,6 +32,71 @@ const lineupRecipe = structuredClone(recipe);
 lineupRecipe.steps[0].fields.lineup = reader(".artist");
 const lineup = html("/edition", '<h1 id="year">2027</h1><p class="artist">A &amp; B</p>');
 
+test("sealed explicit headliner evidence is edition-scoped and offline only", () => {
+  const draft = structuredClone(lineupRecipe);
+  draft.steps[0].section = "#current";
+  draft.steps[0].fields.headliners = reader(".featured");
+  const official = '<h1 id="year">2027</h1><p class="featured">Featured Act</p>';
+  const body =
+    '<section id="archive"><p class="featured">Former Act</p></section>' +
+    `<section id="current">${official}<p class="artist">Another Act</p></section>`;
+  const input = html("/edition", body);
+  const { manifest, sha256 } = sealRecipeCaptures(
+    binding,
+    draft,
+    [input],
+    "2026-12-02T00:00:00.000Z",
+  );
+  const result = replaySealedRecipe(binding, draft, sha256, manifest, [input], observedAt);
+  assert.equal(result.status, "replayed");
+  const { headliners, lineup: regular } = result.preview.observations;
+  assert.deepEqual(headliners.value, ["Featured Act"]);
+  assert.deepEqual(regular.value, ["Another Act"]);
+  assert.equal(headliners.evidence.documentSha256, manifest.documents[0].sha256);
+  assert.deepEqual(headliners.sectionProof, {
+    sectionSelector: "#current",
+    editionSelector: "#year",
+    fieldSelector: ".featured",
+    observedYear: 2027,
+  });
+  const { batch } = reconcileSealedRecipeReview({
+    captureId: sha256,
+    attempt: { sourceId: "example-source", editionId: "example-edition" },
+    preview: result.preview,
+  });
+  assert.deepEqual(
+    batch.observations.map(({ value }) => value.billingText),
+    ["Another Act"],
+  );
+  assert.throws(() => validateRecipeDraft(binding, draft), /offline parity only/);
+
+  for (const invalidBody of [
+    body.replace("2027", "2026"),
+    body.replace(official, official + official),
+    body.replace(official, official.replace('class="featured"', 'class="featured" hidden')),
+    body.replace("Featured Act", "<span hidden>Featured Act</span>"),
+    body.replace(official, '<h1 id="year">2027</h1>'),
+  ]) {
+    const invalid = diagnoseRecipeReplay(binding, draft, [html("/edition", invalidBody)]);
+    assert.equal(invalid.requiredCollectionComplete, false);
+    assert.equal(invalid.observations.headliners, undefined);
+  }
+  const incomplete = structuredClone(draft);
+  incomplete.steps.push({
+    id: "about",
+    format: "html",
+    access: { kind: "link", from: "home", selector: "#next", targetPath: "/about" },
+    edition: reader("#year"),
+    fields: {},
+  });
+  const noChild = diagnoseRecipeReplay(binding, incomplete, [
+    html("/edition", body + '<a id="next" href="/about">About</a>'),
+  ]);
+  assert.equal(noChild.steps[0].outcome, "collected");
+  assert.equal(noChild.steps[1].reason, "captureUnavailable");
+  assert.equal(noChild.observations.headliners, undefined);
+});
+
 test("offline replay reads a literal edition heading and scoped lineup titles, but drafts refuse them", () => {
   const scoped = structuredClone(lineupRecipe);
   const step = scoped.steps[0];

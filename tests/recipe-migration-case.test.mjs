@@ -101,6 +101,95 @@ test("wrong edition is not filled from the configured year", () => {
 
 const revisions = { legacy: "a".repeat(40), recipe: "b".repeat(40) };
 
+test("offline sealed billing distinguishes a new headliner, no-op, and rejected role changes", () => {
+  const names = ["Original Act", "Featured Act"];
+  const artists = names.map((name, i) => ({
+    id: `artist-${i}`,
+    slug: `act-${i}`,
+    name,
+    aliases: [],
+  }));
+  const identities = artists.map((artist, i) => ({
+    ...artist,
+    identitySha256: String(i).repeat(64),
+  }));
+  const fixture = (billing, status = "ANNOUNCED") => {
+    const input = scenario(2027, [names[0]]);
+    input.recipe = structuredClone(recipe);
+    input.recipe.steps[0].section = "#current";
+    input.recipe.steps[0].fields.headliners = { kind: "html", selector: ".featured" };
+    const featured = `<p class="featured">${names[1]}</p>`;
+    input.captures[0].body = `<section id="current">${input.captures[0].body}${featured}</section>`;
+    input.artists = structuredClone(artists);
+    const roster = [
+      {
+        artistId: artists[0].id,
+        artist: artists[0],
+        position: 0,
+        billing: "LINEUP",
+        status: "ANNOUNCED",
+      },
+    ];
+    if (billing) {
+      roster.push({ artistId: artists[1].id, artist: artists[1], position: 1, billing, status });
+    }
+    input.baseline = {
+      ...baseline,
+      lineup: roster
+        .filter((row) => row.billing === "LINEUP" && row.status === "ANNOUNCED")
+        .map(({ artist }) => artist.name),
+      headliners: billing === "HEADLINER" && status === "ANNOUNCED" ? [names[1]] : [],
+      completeness: "partial",
+    };
+    input.reviewedLineup = {
+      lineup: roster.map(({ artist: { name, aliases }, ...row }) => ({
+        ...row,
+        artist: { name, aliases },
+      })),
+      completeness: "PARTIAL",
+      finalLineupFingerprint: null,
+      identities,
+      selection: [
+        {
+          artistId: artists[0].id,
+          billingText: names[0],
+          identitySha256: identities[0].identitySha256,
+        },
+      ],
+    };
+    return input;
+  };
+  const plan = (input) => replaySingleDocumentMigrationCase(input).recipe.headlinerPlan;
+  const blocked = (reason) => ({ status: "blocked", reason });
+  const changed = fixture();
+  const report = reportSingleDocumentMigrationCase(changed, revisions);
+  assert.equal(report.migrationStatus, "blocked");
+  assert.equal(report.recipeLineupDecision, "noChanges");
+  assert.deepEqual(report.recipeHeadlinerPlan, { status: "additions", additions: [artists[1].id] });
+  assert.deepEqual(plan(fixture("HEADLINER")), { status: "noChanges", additions: [] });
+  assert.deepEqual(plan(fixture("LINEUP")), blocked("headlinerChangeRequiresReview"));
+  assert.deepEqual(
+    plan(fixture("HEADLINER", "CANCELLED")),
+    blocked("headlinerChangeRequiresReview"),
+  );
+
+  const ambiguous = fixture();
+  ambiguous.artists.push({ id: "other", slug: "other", name: "Other Act", aliases: [names[1]] });
+  assert.deepEqual(plan(ambiguous), blocked("headlinerIdentityNotEstablished"));
+  const bothRoles = fixture();
+  bothRoles.captures[0].body = bothRoles.captures[0].body.replace(
+    'class="featured"',
+    'class="featured artist"',
+  );
+  assert.deepEqual(plan(bothRoles), blocked("ambiguousHeadlinerBilling"));
+  const wrongEdition = fixture();
+  wrongEdition.captures[0].body = wrongEdition.captures[0].body.replace("2027", "2026");
+  assert.deepEqual(plan(wrongEdition), blocked("headlinerEvidenceUnavailable"));
+  const noRoster = fixture();
+  delete noRoster.reviewedLineup;
+  assert.deepEqual(plan(noRoster), blocked("frozenRosterUnavailable"));
+});
+
 test("source report retains decision gaps even with receipts for every measured difference", () => {
   const input = scenario(2027, ["Original Act", "New Act", "Third Act", "Fourth Act"]);
   const report = reportSingleDocumentMigrationCase(input, revisions);
