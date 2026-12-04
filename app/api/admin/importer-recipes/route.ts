@@ -26,7 +26,7 @@ import {
 import { approveRecipeOrganizer } from "@/lib/ingestion/recipes/review-organizer";
 import { inspectStagedRecipeReview } from "@/lib/ingestion/recipes/review-preflight";
 import {
-  lineupApprovalIntent,
+  lineupDecisionIntent,
   lineupIdentitySelection,
   organizerApprovalIntent,
   recipeRejectionReason,
@@ -73,7 +73,7 @@ const input = z.discriminatedUnion("operation", [
   z.strictObject({
     operation: z.literal("approveLineup"),
     candidateId: id,
-    intent: lineupApprovalIntent,
+    intent: lineupDecisionIntent,
   }),
   z.strictObject({
     operation: z.literal("reject"),

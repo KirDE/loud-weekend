@@ -97,6 +97,104 @@ test("sealed explicit headliner evidence is edition-scoped and offline only", ()
   assert.equal(noChild.observations.headliners, undefined);
 });
 
+test("sealed lineup cards require agreeing labels and bounded direct artist paths", () => {
+  const draft = structuredClone(lineupRecipe);
+  draft.steps[0].fields.lineup = {
+    ...reader(".card"),
+    cardProof: {
+      container: "#grid",
+      label: ".caption > span",
+      link: "a",
+      labelAttribute: "data-name",
+      hrefPrefix: "/artists/",
+      minCards: 2,
+      maxCards: 3,
+    },
+  };
+  const makeCard = (name, slug) =>
+    `<div class="card" data-name="${name.toLowerCase()}"><a title="${name}" href="/artists/${slug}/"></a>` +
+    `<div class="caption"><span>${name}</span></div></div>`;
+  const z = makeCard("Zebra", "zebra");
+  const a = makeCard("Antelope", "antelope");
+  const grid = `<div id="grid">${z}${a}</div>`;
+  const page = (content) => html("/edition", '<h1 id="year">2027</h1>' + content);
+  const input = page(grid);
+  const { manifest, sha256 } = sealRecipeCaptures(
+    binding,
+    draft,
+    [input],
+    "2026-12-02T00:00:00.000Z",
+  );
+  const restored = replaySealedRecipe(binding, draft, sha256, manifest, [input], observedAt);
+  assert.equal(restored.status, "replayed");
+  assert.deepEqual(restored.preview.observations.lineup.value, ["Zebra", "Antelope"]);
+  assert.deepEqual(
+    restored.preview.observations.lineup.editionProof.valueReader,
+    draft.steps[0].fields.lineup,
+  );
+  for (const invalid of [
+    grid.replace('data-name="zebra"', 'data-name="other"'),
+    grid.replace('title="Zebra"', 'title="Other"'),
+    grid.replace("/artists/zebra/", "https://festival.example/artists/zebra/"),
+    grid.replace("/artists/zebra/", "/artists/zebra/?ref=x"),
+    grid.replace("/artists/zebra/", "/artists/antelope/"),
+    grid.replace("<span>Zebra", "<span hidden>Zebra"),
+    grid.replace(a, ""),
+    grid.replace(a, z),
+    grid + grid,
+    '<base href="https://festival.example/">' + grid,
+  ]) {
+    const preview = diagnoseRecipeReplay(binding, draft, [page(invalid)]);
+    assert.equal(preview.steps[0].reason, "fieldEvidence");
+    assert.equal(preview.observations.lineup, undefined);
+  }
+  assert.throws(() => validateRecipeDraft(binding, draft), /offline parity only/);
+});
+
+test("offline title proof requires one exact edition and a real consecutive calendar range", () => {
+  const draft = structuredClone(lineupRecipe);
+  draft.steps[0].edition = {
+    ...reader("head > title"),
+    datedTitle: { before: "Roster Preview ", dayCount: 3 },
+  };
+  const page = (title, extra = "") =>
+    html(
+      "/edition",
+      `<head><title>${title}</title>${extra}</head><body><p class="artist">Sample Act</p></body>`,
+    );
+  const title = "Roster Preview 2027 - June 24-25-26";
+  const input = page(title);
+  const { manifest, sha256 } = sealRecipeCaptures(
+    binding,
+    draft,
+    [input],
+    "2026-12-02T00:00:00.000Z",
+  );
+  const restored = replaySealedRecipe(binding, draft, sha256, manifest, [input], observedAt);
+  assert.equal(restored.status, "replayed");
+  assert.equal(restored.preview.observations.lineup.editionProof.observedYear, 2027);
+  assert.deepEqual(
+    restored.preview.observations.lineup.editionProof.editionReader,
+    draft.steps[0].edition,
+  );
+  for (const invalid of [
+    page(title.replace("2027", "2026")),
+    page(title.replace("2027", "2027/2028")),
+    page(title.replace("24-25-26", "24-26-27")),
+    page(title.replace("24-25-26", "29-30-31")),
+    page(title.replace("24-25-26", "24-25")),
+    page(title.replace("June", "Jun")),
+    page(title + " archive"),
+    page(title, `<title>${title}</title>`),
+    html("/edition", "<svg><title>Roster Preview 2027 - June 24-25-26</title></svg>"),
+  ]) {
+    const preview = diagnoseRecipeReplay(binding, draft, [invalid]);
+    assert.equal(preview.steps[0].reason, "editionEvidence");
+    assert.equal(preview.observations.lineup, undefined);
+  }
+  assert.throws(() => validateRecipeDraft(binding, draft), /offline parity only/);
+});
+
 test("offline replay reads a literal edition heading and scoped lineup titles, but drafts refuse them", () => {
   const scoped = structuredClone(lineupRecipe);
   const step = scoped.steps[0];

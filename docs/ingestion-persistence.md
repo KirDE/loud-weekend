@@ -230,6 +230,21 @@ HTML evidence, not proof of raw tag integrity, image content or alias
 approval. Stored operational drafts reject these extensions; existing
 recipes and retained manifests are unchanged.
 
+A single-document ordinary lineup draft may pair a dated document title
+with corroborated roster cards. The title must assert the exact edition
+and consecutive valid calendar days. Each card needs a visible caption,
+matching link title and card metadata, and a distinct root-relative artist
+path; the engine does not navigate to those paths. The draft gate allows
+these readers only together on this one-field path.
+
+Review still requires an explicit mapping for every observed label.
+On this path, an administrator may submit a null linked-identity digest
+only for an already-announced ordinary roster member. The exact frozen
+roster and unique global alias ownership must agree; ambiguous identities,
+cancelled entries and wrong billing fail closed. An artist not on that
+roster needs the existing linked-identity digest and reviewed addition.
+An unchanged review produces a receipt but no catalogue publication.
+
 The offline `headliners` field uses an explicit selector in a unique edition
 section of a required HTML document. It retains the matched labels and their
 locations separately from ordinary lineup observations. The edition and
