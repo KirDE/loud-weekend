@@ -162,10 +162,16 @@ shape using synthetic organization names.
 The immutable recipe pins the selectors. Replay derives both ISO endpoints
 and their selector from the same sealed document as the organizer name.
 Staging and approval compare both dates with the claim-time edition interval.
-The approval audit retains the interval alongside the document hash and the
-organizer locator. A same-year date mismatch blocks staging and leaves
-canonical facts untouched. Recipes that omit the optional reader retain their
-stored hashes and historical behavior.
+A same-year date mismatch blocks staging and leaves canonical facts untouched.
+Approval retains the normalized role clause from the verified paragraph with
+its locator, observed interval and document hash. The audit keeps this bounded
+excerpt after capture cleanup, including for no-op approvals. If the approval
+changes the organizer, its publication keeps the same evidence.
+The approved candidate read checks that the retained evidence agrees with the
+sealed manifest, draft and claim-time edition interval before returning it.
+Recipe hashes, previews and approval intents retain their existing formats.
+Earlier receipts remain readable and contain an excerpt only if it was
+recorded when the decision was made.
 
 ### Administrator recipe API
 

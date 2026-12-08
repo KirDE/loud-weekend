@@ -7,7 +7,7 @@ const text = z.string().trim().min(1).max(500);
 const year = z.number().int().min(1900).max(9999);
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 
-const observationEvidence = z.strictObject({
+export const observationEvidence = z.strictObject({
   stepId: id,
   // Both locators are within this capture and its declared section.
   section: text,

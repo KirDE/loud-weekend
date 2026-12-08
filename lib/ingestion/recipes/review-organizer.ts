@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { z } from "zod";
 import { publishReviewedEditionOrganizer } from "../../catalog/publication.ts";
+import { readOrganizerDefinitionExcerpt } from "./replay.ts";
 import { planOrganizerReview } from "./review-organizer-plan.ts";
 import { lockCompletedRecipeCandidate, lockRecipeReviewAdministrator } from "./review-preflight.ts";
 import {
@@ -54,6 +55,10 @@ export function approveRecipeOrganizer(
       });
       if (plan.status === "blocked") return plan;
       const { organizer, location } = plan;
+      const observation = preview.observations.organizerName;
+      const interval = observation?.interval;
+      const excerpt = observation && interval ? readOrganizerDefinitionExcerpt(observation) : null;
+      if (interval && !excerpt) return { status: "blocked" as const, reason: "unsupportedClaims" };
 
       const evidence = {
         candidateId,
@@ -65,9 +70,7 @@ export function approveRecipeOrganizer(
           observedAt: organizer.observedAt,
           documentSha256: organizer.contentHash,
           location,
-          ...(preview.observations.organizerName?.interval && {
-            interval: preview.observations.organizerName.interval,
-          }),
+          ...(interval && excerpt && { interval, excerpt }),
         },
       };
       const publication = await publishReviewedEditionOrganizer(tx, {

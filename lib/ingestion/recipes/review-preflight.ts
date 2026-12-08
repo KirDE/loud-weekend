@@ -214,9 +214,11 @@ export async function inspectStagedRecipeReview(
     if (!candidate || !capture) return { status: "notFound" as const };
     const { id: captureId, manifestSha256 } = capture;
     if (candidate.reviewState === "APPROVED" || candidate.reviewState === "PUBLISHED") {
-      const approval = await readRecipeApproval(tx, candidateId);
+      const approval = await readRecipeApproval(tx, candidateId, {
+        includeOrganizerEvidence: true,
+      });
       if (approval.status !== "approved") return { status: "invalid" as const };
-      const { auditId, publicationId, reviewedAt, intent } = approval;
+      const { auditId, publicationId, reviewedAt, intent, organizerEvidence } = approval;
       return {
         status: "approved" as const,
         captureId,
@@ -225,6 +227,7 @@ export async function inspectStagedRecipeReview(
         publicationId,
         reviewedAt,
         ...("name" in intent ? { name: intent.name } : { artists: intent.artists }),
+        ...(organizerEvidence && { organizerEvidence }),
       };
     }
     if (candidate.publishable || candidate.publishedAt) return { status: "invalid" as const };

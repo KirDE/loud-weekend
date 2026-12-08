@@ -173,6 +173,15 @@ export function readSealedRecipeManifest(storedManifest: unknown, expectedSha256
     : null;
 }
 
+export function readSealedRecipePair(binding: unknown, recipe: unknown, pairSha256: string) {
+  try {
+    const pair = validateRecipePair(binding, recipe);
+    return pairSha256 === sha256Text(JSON.stringify(pair)) ? pair : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The expected digest must come from the trusted run record, never from the restored payload. */
 export function replaySealedRecipe(
   binding: unknown,
@@ -188,13 +197,8 @@ export function replaySealedRecipe(
   if (storedManifest === null) return { status: "unavailable", reason: "missingManifest" };
   const manifest = readSealedRecipeManifest(storedManifest, expectedSha256);
   if (!manifest) return { status: "invalid" };
-  let pair: Pair;
-  try {
-    pair = validateRecipePair(binding, recipe);
-  } catch {
-    return { status: "invalid" };
-  }
-  if (manifest.pairSha256 !== sha256Text(JSON.stringify(pair))) return { status: "invalid" };
+  const pair = readSealedRecipePair(binding, recipe, manifest.pairSha256);
+  if (!pair) return { status: "invalid" };
 
   const { documents, expiresAt } = manifest;
   if (now >= expiresAt) return { status: "unavailable", reason: "expired" };

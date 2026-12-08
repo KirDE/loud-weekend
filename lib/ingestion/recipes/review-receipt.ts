@@ -1,6 +1,13 @@
+import { isDeepStrictEqual } from "node:util";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
+import { observationEvidence } from "../recipe-observations.ts";
+import { decodeRecipeCatalogueContext } from "./catalogue-context.ts";
+import { captureIdentity, captureTimestamp } from "./capture.ts";
+import { readOrganizerDefinitionName } from "./replay.ts";
+import { recipeEvidenceLocation } from "./review-observations.ts";
 import { MAX_FIELD_VALUES } from "./schema.ts";
+import { readSealedRecipeManifest, readSealedRecipePair } from "./sealed-replay.ts";
 
 export const rejectionAction = "ingestion.recipe.reject";
 export const recipeRejectionReason = z.enum([
@@ -51,8 +58,12 @@ export function readStagedRecipeDecisionCandidate(
       publishedAt: true,
       reviewActor: true,
       reviewedAt: true,
+      sourceYear: true,
       attempt: {
-        select: { recipeCapture: { select: { id: true, pinId: true, manifestSha256: true } } },
+        select: {
+          requestedUrl: true,
+          recipeCapture: { select: { id: true, pinId: true, manifestSha256: true } },
+        },
       },
     },
   });
@@ -124,10 +135,89 @@ const approvalMetadata = z.object({
   publicationId: z.string().min(1).nullable(),
   reviewedAt: z.iso.datetime(),
 });
+const retainedOrganizerEvidence = z.object({
+  organizer: z.object({
+    sourceUrl: captureIdentity.shape.url,
+    observedAt: captureTimestamp,
+    documentSha256: approvalEvidence.manifestSha256,
+    location: observationEvidence.omit({ rawValue: true }),
+    interval: z
+      .object({ startDate: z.iso.date(), endDate: z.iso.date(), selector: z.string() })
+      .refine(({ startDate, endDate }) => startDate < endDate),
+    excerpt: z.string().min(1).max(1024),
+  }),
+});
+
+async function readRetainedOrganizerEvidence(
+  tx: Prisma.TransactionClient,
+  metadata: Prisma.JsonValue,
+  intent: z.infer<typeof organizerApprovalIntent>,
+  candidate: NonNullable<Awaited<ReturnType<typeof readStagedRecipeDecisionCandidate>>>,
+) {
+  const parsed = retainedOrganizerEvidence.safeParse(metadata);
+  if (!parsed.success) return null;
+  const evidence = parsed.data.organizer;
+  const { sourceUrl, observedAt, documentSha256, location, interval, excerpt } = evidence;
+  if (sourceUrl !== candidate.attempt.requestedUrl) return null;
+
+  const capture = await tx.importerRecipeCaptureRun.findUnique({
+    where: { id: intent.captureId },
+    select: {
+      manifest: true,
+      draft: { select: { binding: true, recipe: true, editionId: true } },
+      pin: { select: { catalogueContext: true } },
+    },
+  });
+  if (!capture?.pin?.catalogueContext) return null;
+  const manifest = readSealedRecipeManifest(capture.manifest, intent.manifestSha256);
+  if (!manifest || manifest.documents.length !== 1) return null;
+  const [document] = manifest.documents;
+  if (
+    document.format !== "html" ||
+    document.url !== sourceUrl ||
+    document.observedAt !== observedAt ||
+    document.sha256 !== documentSha256
+  ) {
+    return null;
+  }
+
+  const { binding, recipe, editionId } = capture.draft;
+  const pair = readSealedRecipePair(binding, recipe, manifest.pairSha256);
+  const baseline = decodeRecipeCatalogueContext(capture.pin.catalogueContext, editionId);
+  if (!pair || !baseline) return null;
+  const [step] = pair.recipe.steps;
+  const reader = step.fields.organizerName;
+  const config = step.organizerInterval;
+  if (
+    !reader ||
+    !config ||
+    sourceUrl !== pair.binding.origin + pair.binding.entryPath ||
+    baseline.year !== pair.binding.editionYear ||
+    baseline.year !== candidate.sourceYear ||
+    interval.startDate !== baseline.startDate ||
+    interval.endDate !== baseline.endDate ||
+    interval.selector !== config.selector ||
+    readOrganizerDefinitionName(excerpt, config.nameDefinition) !== intent.name ||
+    !isDeepStrictEqual(location, {
+      stepId: step.id,
+      section: step.section ?? "document",
+      valueLocation: recipeEvidenceLocation(reader, "fields.organizerName"),
+      editionLocation: recipeEvidenceLocation(step.edition, "edition"),
+      observedYears: [baseline.year],
+    })
+  ) {
+    return null;
+  }
+  return evidence;
+}
 
 export const recipeReviewPublicationKey = (candidateId: string) => `recipe-review:${candidateId}`;
 
-export async function readRecipeApproval(tx: Prisma.TransactionClient, candidateId: string) {
+export async function readRecipeApproval(
+  tx: Prisma.TransactionClient,
+  candidateId: string,
+  { includeOrganizerEvidence = false } = {},
+) {
   const [receipt, duplicate] = await tx.adminAuditEntry.findMany({
     where: { action: { in: [organizerApprovalAction, lineupApprovalAction] }, target: candidateId },
     select: { id: true, action: true, actorId: true, metadata: true },
@@ -172,6 +262,11 @@ export async function readRecipeApproval(tx: Prisma.TransactionClient, candidate
   ) {
     return { status: "invalid" as const };
   }
+  // The supplement is optional for historical receipts and decision retries.
+  const organizerEvidence =
+    includeOrganizerEvidence && "name" in intent
+      ? await readRetainedOrganizerEvidence(tx, receipt.metadata, intent, candidate)
+      : null;
   return {
     status: "approved" as const,
     actorId: receipt.actorId,
@@ -179,6 +274,7 @@ export async function readRecipeApproval(tx: Prisma.TransactionClient, candidate
     auditId: receipt.id,
     publicationId,
     reviewedAt,
+    ...(organizerEvidence && { organizerEvidence }),
   };
 }
 
