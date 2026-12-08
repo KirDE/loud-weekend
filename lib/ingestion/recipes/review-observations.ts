@@ -12,7 +12,11 @@ type ReplayPreview = ReturnType<typeof diagnoseRecipeReplay>;
 type Proof = NonNullable<ReplayPreview["observations"]["organizerName"]>;
 type Reader = Proof["editionProof"]["editionReader"];
 
-function location(reader: Reader, registeredField: string, matchIndex?: number) {
+export function recipeEvidenceLocation(
+  reader: Reader,
+  registeredField: string,
+  matchIndex?: number,
+) {
   const part =
     reader.kind === "html"
       ? reader.selector + (reader.attribute ? `@${reader.attribute}` : "")
@@ -32,8 +36,8 @@ function observationEvidence(
   return {
     stepId: evidence.stepId,
     section: editionProof.scope === "document" ? "document" : editionProof.sectionSelector,
-    valueLocation: location(editionProof.valueReader, `fields.${field}`, matchIndex),
-    editionLocation: location(editionProof.editionReader, "edition"),
+    valueLocation: recipeEvidenceLocation(editionProof.valueReader, `fields.${field}`, matchIndex),
+    editionLocation: recipeEvidenceLocation(editionProof.editionReader, "edition"),
     observedYears: [editionProof.observedYear],
   };
 }

@@ -386,14 +386,9 @@ function organizerDefinition(
   doc: Document,
   reader: Reader,
   section: string | undefined,
-  {
-    prefix,
-    separator,
-    containerAttribute,
-    mainHeading,
-    sectionHeading,
-  }: OrganizerInterval["nameDefinition"],
+  definition: OrganizerInterval["nameDefinition"],
 ) {
+  const { prefix, containerAttribute, mainHeading, sectionHeading } = definition;
   const html = doc.html;
   if (!html || reader.kind !== "html") throw new EvidenceError("Missing organizer HTML");
   const label = normalizeRecipeText(prefix);
@@ -433,6 +428,17 @@ function organizerDefinition(
   for (const node of [clauseNode, title.get(0)!, heading.get(0)!])
     requireVisibleText(html, node, true);
 
+  const name = readOrganizerDefinitionName(clauseText, definition);
+  if (!name) throw new EvidenceError("Invalid organizer definition");
+  return { name, excerpt: clauseText };
+}
+
+export function readOrganizerDefinitionName(
+  clauseText: string,
+  { prefix, separator }: Pick<OrganizerInterval["nameDefinition"], "prefix" | "separator">,
+) {
+  const marker = normalizeRecipeText(prefix) + " ";
+  if (!clauseText.startsWith(marker) || normalizeRecipeText(clauseText) !== clauseText) return null;
   const clause = clauseText.slice(marker.length);
   const delimiter = ` ${separator} `;
   const boundary = clause.indexOf(delimiter);
@@ -444,8 +450,8 @@ function organizerDefinition(
     !details.isWellFormed() ||
     /\p{Cc}/u.test(details)
   )
-    throw new EvidenceError("Invalid organizer definition");
-  return { name, excerpt: clauseText };
+    return null;
+  return name;
 }
 
 function linkForm(parent: Document, locator: LinkLocator): DiscoveryProof["linkForm"] {

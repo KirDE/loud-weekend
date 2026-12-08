@@ -77,6 +77,10 @@ import {
   inspectRecipeLineupIdentities,
 } from "../lib/ingestion/recipes/review-lineup.ts";
 import { approveRecipeOrganizer } from "../lib/ingestion/recipes/review-organizer.ts";
+import {
+  organizerApprovalAction,
+  recordRecipeApproval,
+} from "../lib/ingestion/recipes/review-receipt.ts";
 import { rejectRecipeReview } from "../lib/ingestion/recipes/review-rejection.ts";
 // @ts-expect-error Legacy review queue CLI is implemented as an untyped ES module.
 import { readReviewQueue } from "../lib/ingestion/review-queue.mjs";
@@ -2905,7 +2909,7 @@ test("direct organizer review retains exact source evidence after capture expiry
       where: { id: result.captureId },
     });
     const manifest = readSealedRecipeManifest(runRecord.manifest, candidate.manifestSha256);
-    assert(manifest);
+    assert(manifest && runRecord.pinId);
     return {
       intent: {
         ...key,
@@ -2913,6 +2917,7 @@ test("direct organizer review retains exact source evidence after capture expiry
         manifestSha256: candidate.manifestSha256,
         name,
       },
+      attemptPinId: runRecord.pinId,
       expiresAt: runRecord.expiresAt.toISOString(),
       evidence: {
         sourceUrl: organizerTermsUrl,
@@ -2997,6 +3002,47 @@ test("direct organizer review retains exact source evidence after capture expiry
     assert.deepEqual(inspected.organizerEvidence, expected);
     assert.deepEqual(await approveRecipeOrganizer(db, intent), decision);
   }
+
+  const expected = unchangedReview.evidence;
+  const inconsistentProofs = [
+    { sourceUrl: "https://events.example/other-terms" },
+    { documentSha256: "f".repeat(64) },
+    { observedAt: new Date(Date.parse(expected.observedAt) - 1_000).toISOString() },
+    { interval: { ...proof, startDate: "2027-07-02", endDate: "2027-07-05" } },
+    { interval: { ...proof, startDate: dates.endDate, endDate: dates.startDate } },
+    { interval: { ...proof, selector: "#other-dates" } },
+    { location: { ...expected.location, valueLocation: "html:#other-organizer" } },
+    { excerpt: "   " },
+    { excerpt: expected.excerpt.replace(changedName, "Other Festivals SA/NV") },
+  ];
+  for (const inconsistent of inconsistentProofs) {
+    const staged = await review(changedName);
+    const { candidateId, actorId, ...intent } = staged.intent;
+    // Insert through the normal receipt writer to represent a tolerated historical row
+    // with an inconsistent supplement. The append-only triggers stay enabled.
+    const decision = await db.$transaction((tx) =>
+      recordRecipeApproval(tx, {
+        candidateId,
+        actorId,
+        checkedAt: new Date().toISOString(),
+        publicationId: null,
+        action: organizerApprovalAction,
+        metadata: {
+          intent,
+          attemptPinId: staged.attemptPinId,
+          organizer: { ...staged.evidence, ...inconsistent },
+        },
+      }),
+    );
+    const capture = { id: intent.captureId, actorId };
+    assert.equal((await purgeExpiredRecipeCaptureBodies(db, capture, staged.expiresAt)).count, 1);
+    const inspected = await inspectStagedRecipeReview(db, { candidateId, actorId });
+    assert(inspected.status === "approved");
+    assert.equal(inspected.auditId, decision.auditId);
+    assert(!Object.hasOwn(inspected, "organizerEvidence"), JSON.stringify(inconsistent));
+    assert.deepEqual(await approveRecipeOrganizer(db, staged.intent), decision);
+  }
+
   assert.deepEqual(
     await db.festivalEdition.findUniqueOrThrow({ where: { id: edition.id } }),
     baselineEdition,

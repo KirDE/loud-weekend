@@ -167,6 +167,8 @@ Approval retains the normalized role clause from the verified paragraph with
 its locator, observed interval and document hash. The audit keeps this bounded
 excerpt after capture cleanup, including for no-op approvals. If the approval
 changes the organizer, its publication keeps the same evidence.
+The approved candidate read checks that the retained evidence agrees with the
+sealed manifest, draft and claim-time edition interval before returning it.
 Recipe hashes, previews and approval intents retain their existing formats.
 Earlier receipts remain readable and contain an excerpt only if it was
 recorded when the decision was made.

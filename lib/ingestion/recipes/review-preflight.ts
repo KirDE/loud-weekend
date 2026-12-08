@@ -214,7 +214,9 @@ export async function inspectStagedRecipeReview(
     if (!candidate || !capture) return { status: "notFound" as const };
     const { id: captureId, manifestSha256 } = capture;
     if (candidate.reviewState === "APPROVED" || candidate.reviewState === "PUBLISHED") {
-      const approval = await readRecipeApproval(tx, candidateId);
+      const approval = await readRecipeApproval(tx, candidateId, {
+        includeOrganizerEvidence: true,
+      });
       if (approval.status !== "approved") return { status: "invalid" as const };
       const { auditId, publicationId, reviewedAt, intent, organizerEvidence } = approval;
       return {
