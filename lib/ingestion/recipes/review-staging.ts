@@ -4,6 +4,7 @@ import { createIngestionRun, finishIngestionRun } from "../repository.ts";
 import { INGESTION_SCHEMA_VERSION } from "../types.ts";
 import { RECIPE_WORKER_LABEL, type CaptureAttempt } from "./capture-store.ts";
 import { findSharedOriginDenial } from "./capture.ts";
+import { queueRecipeImportEvent } from "./import-event.ts";
 import { recipeCollectionOutcome } from "./replay.ts";
 import { lockRecipeReviewInput } from "./review-preflight.ts";
 
@@ -134,6 +135,7 @@ export function completeStagedRecipeReview(
       const match = await lockRecipeReviewInput(tx, { id: captureId, worker });
       if (match.status !== "stagingMatch") return match;
       const { attempt, checkedAt, preview } = match;
+      const now = new Date(checkedAt);
       // Required collection is checked by preflight. An optional failure can leave
       // usable evidence but does not refresh the source or reset native backoff.
       const outcome = recipeCollectionOutcome(preview.steps);
@@ -143,7 +145,7 @@ export function completeStagedRecipeReview(
           id: attempt.sourceId,
           owner: worker.owner,
           updatedAt: worker.updatedAt,
-          now: new Date(checkedAt),
+          now,
           outcome,
         },
         {
@@ -154,9 +156,16 @@ export function completeStagedRecipeReview(
         },
         candidateId,
       );
-      return acknowledged
-        ? { status: "completed" as const, outcome }
-        : { status: "blocked" as const, reason: "candidateNotPending" as const };
+      if (!acknowledged)
+        return { status: "blocked" as const, reason: "candidateNotPending" as const };
+      if (preview.observations.organizerName?.interval) {
+        await queueRecipeImportEvent(
+          tx,
+          { sourceId: attempt.sourceId, attemptId: attempt.id, notice: "review", candidateId },
+          now,
+        );
+      }
+      return { status: "completed" as const, outcome };
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
   );

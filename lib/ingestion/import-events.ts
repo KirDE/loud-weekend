@@ -3,9 +3,16 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { inspectSource } from "./agent-issues.ts";
 import { fingerprint } from "./agent-contract.ts";
 import { repairRetryIdentity, type ImportEvent } from "./import-event-queue.ts";
+import { legacyRepairIsCurrent, legacyRepairSourceSelect } from "./parser-repairs.ts";
+import {
+  prepareRecipeImportEvent,
+  readRecipeImportEvent,
+  type RecipeDispatchEvent,
+} from "./recipes/import-event.ts";
 export type DispatchEvent =
   | { eventId: string; kind: "source"; sourceId: string; issueId: string }
-  | { eventId: string; kind: "repair"; repairId: string };
+  | { eventId: string; kind: "repair"; repairId: string }
+  | RecipeDispatchEvent;
 
 export async function prepareImportEvent(
   db: PrismaClient,
@@ -13,12 +20,20 @@ export async function prepareImportEvent(
   now = new Date(),
   expected: { outboxKey?: string; dispatchId?: string } = {},
 ): Promise<{ event?: DispatchEvent; defer?: Date }> {
+  if (event.kind === "recipe") return prepareRecipeImportEvent(db, event, now, expected);
   if (event.kind === "repair") {
     const row = await db.operationalState.findUnique({
       where: { key: "parser-repair-" + event.repairId },
     });
     const p = row?.payload as any;
     if (!p || p.status === "completed") return {};
+    if (typeof p.sourceId === "string") {
+      const source = await db.festivalSource.findUnique({
+        where: { id: p.sourceId },
+        select: legacyRepairSourceSelect,
+      });
+      if (!legacyRepairIsCurrent(source, p.requestedAt)) return {};
+    }
     const retryAt = p.retryAt ?? null;
     const eventId = fingerprint({ repairId: event.repairId, retryAt });
     const identity = retryAt
@@ -77,14 +92,14 @@ export async function prepareImportEvent(
 }
 
 export async function verifyDispatchEvent(db: PrismaClient, event: DispatchEvent) {
-  const input: ImportEvent =
-    event.kind === "repair"
-      ? event
-      : {
-          kind: "source",
-          sourceId: event.sourceId,
-          attemptId: (await inspectSource(db, event.sourceId))?.attempt?.id ?? "",
-        };
+  let input: ImportEvent | null = event.kind === "repair" ? event : null;
+  if (event.kind === "source") {
+    const issue = await inspectSource(db, event.sourceId);
+    if (issue?.attempt)
+      input = { kind: "source", sourceId: event.sourceId, attemptId: issue.attempt.id };
+  }
+  if (event.kind === "recipe") input = await readRecipeImportEvent(db, event.attemptId);
+  if (!input) return { ready: false, obsolete: true };
   const current = await prepareImportEvent(db, input, new Date(), { dispatchId: event.eventId });
   return {
     ready: Boolean(current.event && fingerprint(current.event) === fingerprint(event)),
@@ -96,7 +111,7 @@ export async function verifyDispatchEvent(db: PrismaClient, event: DispatchEvent
 
 export async function drainImportEvents(
   db: PrismaClient,
-  send: (event: DispatchEvent) => Promise<void>,
+  send: (event: DispatchEvent) => Promise<void | "obsolete">,
   limit = 10,
 ) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 10)
@@ -127,8 +142,7 @@ key,payload
         if (prepared.event) {
           const receiptKey = "import-dispatch-" + prepared.event.eventId;
           const receipt = await db.operationalState.findUnique({ where: { key: receiptKey } });
-          if (!receipt) {
-            await send(prepared.event);
+          if (!receipt && (await send(prepared.event)) !== "obsolete") {
             await db.operationalState.upsert({
               where: { key: receiptKey },
               create: { key: receiptKey, payload: { acceptedAt: new Date().toISOString() } },

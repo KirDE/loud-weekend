@@ -7,6 +7,28 @@ import { fingerprint, ImportAgentError, decisionSchema } from "./agent-contract.
 const prefix = "parser-repair-";
 type Database = PrismaClient | Prisma.TransactionClient;
 
+export const legacyRepairSourceSelect = {
+  legacyReviewAfter: true,
+  recipeActivation: { select: { revision: true } },
+} satisfies Prisma.FestivalSourceSelect;
+
+type LegacyRepairSource = Prisma.FestivalSourceGetPayload<{
+  select: typeof legacyRepairSourceSelect;
+}>;
+
+/** A selection and its rollback both bar older legacy evidence. */
+export function legacyRepairIsCurrent(
+  source: LegacyRepairSource | null | undefined,
+  requestedAt: unknown,
+) {
+  if (source?.recipeActivation?.revision != null) return false;
+  const fence = source?.legacyReviewAfter;
+  if (!fence) return true;
+  if (typeof requestedAt !== "string") return false;
+  const requested = Date.parse(requestedAt);
+  return requested > fence.getTime() && requestedAt === new Date(requested).toISOString();
+}
+
 export async function enqueueParserRepair(db: Database, context: Record<string, unknown>) {
   const id = fingerprint({ sourceId: context.sourceId, issueId: context.issueId });
   await db.operationalState.upsert({
@@ -35,10 +57,27 @@ export async function listParserRepairs(db: Database, now = new Date()) {
     take: 1001,
   });
   if (rows.length > 1000) throw new ImportAgentError("invalid");
-  const ready = rows.filter((row) => {
+  const sourceIds = rows.flatMap(({ payload }) => {
+    const sourceId = (payload as { sourceId?: unknown }).sourceId;
+    return typeof sourceId === "string" ? [sourceId] : [];
+  });
+  const sources = new Map(
+    (
+      await db.festivalSource.findMany({
+        where: { id: { in: sourceIds } },
+        select: { id: true, ...legacyRepairSourceSelect },
+      })
+    ).map((source) => [source.id, source]),
+  );
+  const current = rows.filter((row) => {
     const p = row.payload as any;
     return (
-      p.status !== "completed" &&
+      p.status !== "completed" && legacyRepairIsCurrent(sources.get(p.sourceId), p.requestedAt)
+    );
+  });
+  const ready = current.filter((row) => {
+    const p = row.payload as any;
+    return (
       (!p.retryAt || new Date(p.retryAt) <= now) &&
       (!row.leaseOwner || !row.leaseExpiresAt || row.leaseExpiresAt <= now)
     );
@@ -46,7 +85,7 @@ export async function listParserRepairs(db: Database, now = new Date()) {
   return {
     complete: true,
     ready: ready.length,
-    total: rows.length,
+    total: current.length,
     revision: fingerprint(ready.map((r) => [r.key, r.updatedAt])),
     issues: ready.slice(0, 10).map((r) => {
       const { leaseDigest: _d, ...p } = r.payload as any;
@@ -56,9 +95,11 @@ export async function listParserRepairs(db: Database, now = new Date()) {
 }
 export async function claimParserRepair(db: PrismaClient, id: string) {
   const token = randomUUID();
-  const rows = await db.$queryRaw<
-    { payload: Record<string, unknown> }[]
-  >`UPDATE "OperationalState" SET "leaseOwner"=${token},
+  return db.$transaction(
+    async (tx) => {
+      const rows = await tx.$queryRaw<
+        { payload: Record<string, unknown> }[]
+      >`UPDATE "OperationalState" SET "leaseOwner"=${token},
     "leaseExpiresAt"=(clock_timestamp() AT TIME ZONE 'UTC')+interval '2 hours',
 "updatedAt"=(clock_timestamp() AT TIME ZONE 'UTC')
     WHERE key=${prefix + id} AND payload->>'status' <> 'completed'
@@ -66,8 +107,22 @@ export async function claimParserRepair(db: PrismaClient, id: string) {
 <= clock_timestamp())
     AND ("leaseExpiresAt" IS NULL OR "leaseExpiresAt" <= (clock_timestamp()
 AT TIME ZONE 'UTC')) RETURNING payload`;
-  if (rows.length !== 1) throw new ImportAgentError("busy");
-  return { ...rows[0].payload, repairId: id, leaseToken: token };
+      if (rows.length !== 1) throw new ImportAgentError("busy");
+      const { sourceId, requestedAt } = rows[0].payload;
+      if (typeof sourceId === "string") {
+        // Activation writes the same source row, including when there was no
+        // selection yet. Serialize the legacy claim against that version barrier.
+        await tx.$queryRaw`SELECT id FROM "FestivalSource" WHERE id=${sourceId} FOR SHARE`;
+        const source = await tx.festivalSource.findUnique({
+          where: { id: sourceId },
+          select: legacyRepairSourceSelect,
+        });
+        if (!legacyRepairIsCurrent(source, requestedAt)) throw new ImportAgentError("stale");
+      }
+      return { ...rows[0].payload, repairId: id, leaseToken: token };
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+  );
 }
 export async function finishParserRepair(
   db: PrismaClient,
@@ -160,9 +215,14 @@ export async function configureParserRepair(
       if (locked.length !== 1) throw new ImportAgentError("busy");
       const source = await tx.festivalSource.findUniqueOrThrow({
         where: { id: context.sourceId },
-        include: { festival: true, edition: true },
+        include: {
+          festival: true,
+          edition: true,
+          recipeActivation: legacyRepairSourceSelect.recipeActivation,
+        },
       });
       if (
+        !legacyRepairIsCurrent(source, context.requestedAt) ||
         !source.enabled ||
         source.deprecatedAt ||
         !source.festival ||
@@ -263,10 +323,14 @@ export async function configureParserRepairSource(
       await tx.$queryRaw`SELECT id FROM "FestivalSource" WHERE id=${sourceId} FOR UPDATE`;
       const s = await tx.festivalSource.findUnique({
         where: { id: sourceId },
-        include: { edition: { select: { festivalId: true, year: true, recordState: true } } },
+        include: {
+          edition: { select: { festivalId: true, year: true, recordState: true } },
+          recipeActivation: legacyRepairSourceSelect.recipeActivation,
+        },
       });
       if (
         !s ||
+        !legacyRepairIsCurrent(s, p.requestedAt) ||
         !s.enabled ||
         s.festivalSlug !== p.festivalSlug ||
         s.editionYear !== p.year ||

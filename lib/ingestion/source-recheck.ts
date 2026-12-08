@@ -28,10 +28,11 @@ export async function requestSourceRecheck(db: PrismaClient, value: unknown) {
       await tx.$queryRaw`SELECT id FROM "FestivalSource" WHERE id=${input.sourceId} FOR UPDATE`;
       const source = await tx.festivalSource.findUnique({
         where: { id: input.sourceId },
-        include: { edition: true },
+        include: { edition: true, recipeActivation: { select: { revision: true } } },
       });
       if (
         !source ||
+        source.recipeActivation?.revision != null ||
         !source.enabled ||
         source.deprecatedAt ||
         !source.configurationBackfilledAt ||

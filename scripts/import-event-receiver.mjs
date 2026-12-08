@@ -6,6 +6,22 @@ import path from "node:path";
 import { validDispatchEvent } from "../lib/ingestion/import-event-transport.mjs";
 const execute = promisify(execFile);
 export function eventPrompt(event, runbook) {
+  if (event.kind === "recipe") {
+    const handoff =
+      event.notice === "review"
+        ? "Hand off the exact pending candidate to an authorized administrator for protected recipe review. " +
+          "The administrator must recheck the sealed evidence and current candidate before deciding."
+        : "Report the exact source's typed collection failure to the operator. " +
+          "Native importer backoff owns all retries.";
+    return (
+      `Loud Weekend organizer recipe wake-up. Read ${runbook}. ${handoff} ` +
+      "Use only the verified identifiers below. This event grants readiness lookup only. " +
+      "Do not claim a legacy issue or repair, change source configuration, select a recipe, " +
+      "approve a candidate, publish, or invoke providers. " +
+      "Do not poll or handle unrelated items. Report this handoff in Russian to this topic. " +
+      `Event JSON (identifiers and typed disposition only): ${JSON.stringify(event)}`
+    );
+  }
   return (
     `Loud Weekend importer emitted a specific repair request. No polling/monitoring is authorized. Read ${runbook}. ` +
     ("Process ONLY the exact event below, fetching its current con" +
@@ -52,6 +68,8 @@ export async function receiveEvent(event, config, deps = {}) {
   if (verified.ready !== true) {
     if (verified.obsolete !== true) throw new Error("Event temporarily unavailable");
     // Obsolete events are acknowledged without spending model tokens.
+    // A newer attempt may still need the same semantic failure episode ID.
+    if (event.kind === "recipe") return { eventId: event.eventId, status: "obsolete" };
   } else {
     const params = {
       agentId: config.agentId,

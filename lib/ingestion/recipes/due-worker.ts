@@ -1,5 +1,6 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { completeRecipeSourceLease, releaseOwnedSourceLease } from "../lease.ts";
+import { queueRecipeImportEvent } from "./import-event.ts";
 import { completeStagedRecipeReview } from "./review-staging.ts";
 import { runClaimedRecipe } from "./run-claimed-recipe.ts";
 
@@ -54,8 +55,24 @@ export async function executeDueRecipe(
           : null;
     // Stale inputs or a changed review fence are not failures of the source.
     if (!outcome) throw new Error("Recipe review staging is no longer applicable");
-    if (!(await completeRecipeSourceLease(db, { ...lease, now, outcome }, pin)))
-      throw new Error("Recipe failure lost its lease");
+    const acknowledgeFailure = async (tx: Prisma.TransactionClient) => {
+      if (!(await completeRecipeSourceLease(tx, { ...lease, now, outcome }, pin)))
+        throw new Error("Recipe failure lost its lease");
+    };
+    if ("organizerInterval" in result && result.organizerInterval) {
+      const notice =
+        result.status === "blocked" && result.reason === "recipeEditionDatesMismatch"
+          ? result.reason
+          : outcome;
+      await db.$transaction(async (tx) => {
+        await acknowledgeFailure(tx);
+        await queueRecipeImportEvent(
+          tx,
+          { sourceId: pin.sourceId, attemptId: pin.attemptId, notice },
+          now,
+        );
+      });
+    } else await acknowledgeFailure(db);
     return { status: "failed" as const, reason: outcome };
   } catch (error) {
     // Unexpected infrastructure errors aren't source observations; release

@@ -24,6 +24,7 @@ export async function runClaimedRecipe(
   const worker = { id: pin.attemptId, owner: lease.owner, updatedAt: lease.updatedAt };
   const scope = { sourceId: pin.sourceId, revision: pin.revision };
   const { binding, recipe } = await readWorkerRecipeDraft(db, scope, worker);
+  const organizerFailure = recipe.steps[0].organizerInterval ? { organizerInterval: true } : {};
   async function reconcileCapture(captureId: string, failures: CaptureFailure[], resumed = false) {
     const denial = findSharedOriginDenial(failures);
     if (denial && !resumed) return { status: "deferred" as const, denial, captureId, failures };
@@ -32,7 +33,7 @@ export async function runClaimedRecipe(
     const staging = await stageWorkerRecipeReview(db, { ...input, captureId, worker });
     return denial && staging.status !== "staged"
       ? { status: "deferred" as const, denial, captureId, failures }
-      : { ...staging, captureId, failures };
+      : { ...staging, ...(staging.status === "blocked" && organizerFailure), captureId, failures };
   }
   // Capture storage commits before the pending candidate. Resume that exact
   // sealed input after an interrupted handoff instead of fetching a second copy.
@@ -56,7 +57,7 @@ export async function runClaimedRecipe(
     const denial = findSharedOriginDenial(failures);
     return denial
       ? { status: "deferred" as const, denial, failures }
-      : { status: "noCapture" as const, failures };
+      : { status: "noCapture" as const, ...organizerFailure, failures };
   }
 
   const capture = await storeWorkerRecipeCaptures(
