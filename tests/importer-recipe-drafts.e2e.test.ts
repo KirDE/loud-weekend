@@ -3097,6 +3097,37 @@ test("direct organizer review fences observed dates and retains their sealed loc
   const outboxKey = (attemptId: string) => "import-event-recipe-" + attemptId;
   const readOutbox = (attemptId: string) =>
     db.operationalState.findUnique({ where: { key: outboxKey(attemptId) } });
+  const drainAttempt = async (attemptId: string, send: Parameters<typeof drainImportEvents>[1]) => {
+    const row = await readOutbox(attemptId);
+    assert(row);
+    const payload = row.payload as Prisma.JsonObject;
+    assert.equal(payload.status, "pending");
+    assert.equal(payload.attemptId, attemptId);
+    assert.ok(
+      typeof payload.notBefore === "string" && Number.isFinite(Date.parse(payload.notBefore)),
+    );
+    // CI shares this database with earlier suites. Select the intended row
+    // without waiting for wall-clock eligibility or draining unrelated work.
+    const first = new Date(0);
+    await db.operationalState.update({
+      where: { key: row.key },
+      data: { updatedAt: first, payload: { ...payload, notBefore: first.toISOString() } },
+    });
+    const sent: DispatchEvent[] = [];
+    const outcome = await drainImportEvents(
+      db,
+      async (event) => {
+        sent.push(event);
+        return send(event);
+      },
+      1,
+    );
+    for (const event of sent) {
+      assert(event.kind === "recipe");
+      assert.equal(event.attemptId, attemptId);
+    }
+    return { outcome, sent };
+  };
 
   const run = async (body: string | null, onClaim?: () => Promise<void>) => {
     await db.festivalSource.update({ where, data: { nextRunAt: new Date(Date.now() - 10_000) } });
@@ -3124,21 +3155,41 @@ test("direct organizer review fences observed dates and retains their sealed loc
     });
     return { result, completed, attemptId: claim.pin.attemptId };
   };
-  const drain = async () => {
-    const events: DispatchEvent[] = [];
-    const outcome = await drainImportEvents(db, async (event) => {
-      events.push(event);
-    });
+  const drain = async (attemptId: string) => {
+    const { outcome, sent } = await drainAttempt(attemptId, async () => {});
     assert.equal(outcome.failed, 0);
-    assert.ok(
-      events.every(({ kind }) => kind === "recipe"),
-      "selected sources skip legacy repair",
-    );
-    return events;
+    const finished = await readOutbox(attemptId);
+    assert(finished);
+    assert.equal((finished.payload as Prisma.JsonObject).status, "done");
+    return sent;
+  };
+  const drainReview = async ({ captureId }: { captureId: string }) => {
+    const capture = await db.importerRecipeCaptureRun.findUniqueOrThrow({
+      where: { id: captureId },
+      select: { pinId: true },
+    });
+    assert(capture.pinId);
+    return drain(capture.pinId);
   };
   const effects = () =>
     Promise.all([db.catalogPlaylistRefresh.count(), db.ingestionNotificationOutbox.count()]);
   const originalEffects = await effects();
+  const olderRows = Array.from({ length: 11 }, () => {
+    const repairId = createHash("sha256").update(randomUUID()).digest("hex");
+    return {
+      key: "import-event-" + repairId,
+      updatedAt: lastSuccessAt,
+      payload: {
+        kind: "repair",
+        repairId,
+        status: "pending",
+        notBefore: lastSuccessAt.toISOString(),
+      },
+    };
+  });
+  const olderWhere = { key: { in: olderRows.map(({ key }) => key) } };
+  await db.operationalState.createMany({ data: olderRows });
+  t.after(() => db.operationalState.deleteMany({ where: olderWhere }));
   const wrong = await run(organizerTermsHtml("2-3-4-5 July 2027"));
   assert(wrong.result.status === "blocked");
   assert.equal(wrong.result.reason, "recipeEditionDatesMismatch");
@@ -3153,33 +3204,31 @@ test("direct organizer review fences observed dates and retains their sealed loc
   );
   assert.equal(await db.editionOrganizer.count({ where: { editionId: edition.id } }), 0);
 
-  const failedDelivery = await drainImportEvents(db, async (event) => {
-    assert.equal(event.kind, "recipe");
+  const failedDelivery = await drainAttempt(wrong.attemptId, async () => {
     throw new Error("simulate old receiver or transport outage");
   });
-  assert.deepEqual(failedDelivery, { delivered: 0, failed: 1 });
+  assert.deepEqual(failedDelivery.outcome, { delivered: 0, failed: 1 });
+  assert.equal(failedDelivery.sent.length, 1);
   const pending = await readOutbox(wrong.attemptId);
   const retry = pending?.payload as { status: string; notBefore: string };
   assert.equal(retry.status, "pending");
   assert.equal(pending?.leaseOwner, null);
   assert.ok(Date.parse(retry.notBefore) > Date.now());
-  await db.operationalState.update({
-    where: { key: outboxKey(wrong.attemptId) },
-    data: { payload: { ...retry, notBefore: new Date(0).toISOString() } },
-  });
-  const superseded = new Array<DispatchEvent>();
-  const race = await drainImportEvents(
-    db,
-    async (event) => {
-      superseded.push(event);
-      await run(organizerTermsHtml("2-3-4-5 July 2027"), async () => {
-        assert.deepEqual(await readiness(event), { ready: false, obsolete: false });
-      });
-      assert.deepEqual(await readiness(event), obsolete);
-      return "obsolete";
-    },
-    1,
+  assert.equal(
+    await db.operationalState.count({
+      where: { ...olderWhere, payload: { path: ["status"], equals: "pending" } },
+    }),
+    olderRows.length,
   );
+  let replacementAttemptId: string | undefined;
+  const { outcome: race, sent: superseded } = await drainAttempt(wrong.attemptId, async (event) => {
+    const replacement = await run(organizerTermsHtml("2-3-4-5 July 2027"), async () => {
+      assert.deepEqual(await readiness(event), { ready: false, obsolete: false });
+    });
+    replacementAttemptId = replacement.attemptId;
+    assert.deepEqual(await readiness(event), obsolete);
+    return "obsolete";
+  });
   assert.deepEqual(race, { delivered: 0, failed: 0 });
   assert.equal(superseded.length, 1);
   assert.equal(
@@ -3189,7 +3238,8 @@ test("direct organizer review fences observed dates and retains their sealed loc
     null,
     "an obsolete acknowledgement must not consume the failure episode receipt",
   );
-  const [mismatch] = await drain();
+  assert(replacementAttemptId);
+  const [mismatch] = await drain(replacementAttemptId);
   assert(mismatch?.kind === "recipe");
   assert.equal(mismatch.notice, "recipeEditionDatesMismatch");
   assert.equal(mismatch.eventId, superseded[0].eventId);
@@ -3201,15 +3251,19 @@ test("direct organizer review fences observed dates and retains their sealed loc
   const nextClaim = await run(organizerTermsHtml("2-3-4-5 July 2027"));
   assert.notEqual(nextClaim.attemptId, wrong.attemptId);
   assert.deepEqual(await readiness(mismatch), obsolete);
-  assert.deepEqual(await drain(), [], "same typed failure episode stays deduplicated");
+  assert.deepEqual(
+    await drain(nextClaim.attemptId),
+    [],
+    "same typed failure episode stays deduplicated",
+  );
   const incomplete = await run(organizerTermsHtml("unknown dates"));
   assert.deepEqual(incomplete.completed, { status: "failed", reason: "parser_error" });
-  const [parserFailure] = await drain();
+  const [parserFailure] = await drain(incomplete.attemptId);
   assert(parserFailure?.kind === "recipe");
   assert.equal(parserFailure.notice, "parser_error");
   const inaccessible = await run(null);
   assert.deepEqual(inaccessible.completed, { status: "failed", reason: "fetch_error" });
-  const [fetchFailure] = await drain();
+  const [fetchFailure] = await drain(inaccessible.attemptId);
   assert(fetchFailure?.kind === "recipe");
   assert.equal(fetchFailure.notice, "fetch_error");
   assert.deepEqual(await readiness(parserFailure), obsolete);
@@ -3226,7 +3280,7 @@ test("direct organizer review fences observed dates and retains their sealed loc
   }
   const first = await review(organizerFixtureName);
   assert.deepEqual(await readiness(fetchFailure), obsolete);
-  const [handoff] = await drain();
+  const [handoff] = await drainReview(first);
   assert(handoff?.kind === "recipe" && handoff.notice === "review");
   assert.equal(handoff.candidateId, first.candidateId);
   assert.deepEqual(await readiness(handoff), ready);
@@ -3317,8 +3371,8 @@ test("direct organizer review fences observed dates and retains their sealed loc
   const unchanged = await approveRecipeOrganizer(db, await review(changedName));
   assert(unchanged.status === "approved" && unchanged.publicationId === null);
   assert.deepEqual(await effects(), originalEffects);
-  await review("Pending Rollback Fixture SA");
-  const [rollbackEvent] = await drain();
+  const pendingRollback = await review("Pending Rollback Fixture SA");
+  const [rollbackEvent] = await drainReview(pendingRollback);
   assert(rollbackEvent?.kind === "recipe" && rollbackEvent.notice === "review");
   assert.deepEqual(await readiness(rollbackEvent), ready);
   await changeRecipeActivation(db, {
