@@ -3,12 +3,15 @@ import { extractEurockeennesCandidate } from "./adapters/eurockeennes.ts";
 import type { FestivalCandidate, FestivalSource } from "./types.ts";
 import type { TicketObservation } from "./ticket-supplements.ts";
 
+const EUROCK_TICKET_SUMMARY = "https://www.eurockeennes.fr/billetterie/";
+export const EUROCK_TICKET_CHECKOUT = "https://www.eurockeennes.fr/achat/";
+
 /** Fixed organizer routes, not edition facts or provider product identifiers. */
 export function remainingTicketUrl(source: FestivalSource): string | undefined {
   if (source.festivalSlug === "pinkpop" && source.url === "https://www.pinkpop.nl/")
     return "https://www.pinkpop.nl/tickets/";
   if (source.festivalSlug === "eurockeennes" && source.url === "https://www.eurockeennes.fr/")
-    return "https://www.eurockeennes.fr/achat/";
+    return EUROCK_TICKET_SUMMARY;
 }
 
 const text = (value: string) => value.replace(/\s+/g, " ").trim();
@@ -96,40 +99,42 @@ export function observeRemainingTicket(
     };
   }
 
-  if (!title.startsWith("Billetterie | Les Eurockéennes de Belfort"))
+  if (
+    !title.startsWith("Billetterie | Les Eurockéennes de Belfort") ||
+    text($("h1.entry-title").text()) !== "Billetterie" ||
+    $("link[rel=canonical]").length !== 1 ||
+    $("link[rel=canonical]").attr("href") !== EUROCK_TICKET_SUMMARY
+  )
     return fail("ticket page identity absent");
   const edition = extractEurockeennesCandidate($.html(), source, "");
   if (edition.startDate !== dates.startDate || edition.endDate !== dates.endDate)
     return fail("ticket page dates disagree with the organizer edition");
-  // Cheerio text() merges words separated by a line break.
-  $("br").replaceWith(" ");
-  const cards = $(`a.lkbill${String(year).slice(-2)}`).filter(
-    (_, element) => text($(element).find("#titblocarr").text()) === "FORFAIT 4 JOURS",
-  );
-  const widget = $("a.weezevent-widget-integration");
-  const route = widget.attr("href") ?? "";
-  if (
-    cards.length !== 1 ||
-    widget.length !== 1 ||
-    !enabled($, widget) ||
-    widget.attr("data-src") !== route ||
-    !/^https:\/\/widget\.weezevent\.com\/ticket\/[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\?locale=fr-FR$/i.test(
-      route,
-    )
-  )
-    return fail("ordinary four-day pass or official widget absent or ambiguous");
+
+  const section = $(`[id='sectionbilletjour'].secpass${String(year).slice(-2)}`);
+  const cards = section
+    .find("div.unbilletjour")
+    .filter((_, element) => text($(element).find(".datebilletjour").text()) === "4 JOURS");
+  if (section.length !== 1 || cards.length !== 1)
+    return fail("ordinary four-day pass absent or ambiguous");
   const card = cards.first();
-  const price = text(card.find("#desccarr").text());
+  const purchase = card.children("a");
+  const href = purchase.attr("href");
+  const price = text(purchase.find(".prixbill").text());
+  const availability = purchase.find("#blocdispomin .spandispo");
   if (
-    !enabled($, card) ||
-    card.attr("href") !== "/achat/" ||
-    negative.test(text(card.text())) ||
+    !card.hasClass("disponible") ||
+    purchase.length !== 1 ||
+    !enabled($, purchase) ||
+    (href !== EUROCK_TICKET_CHECKOUT && href !== EUROCK_TICKET_CHECKOUT.slice(0, -1)) ||
+    negative.test(text(purchase.text())) ||
     !/^\d+\s*€$/.test(price) ||
-    !/^Disponible(?: OFFRE LIMITÉE)?$/.test(text(card.find("#mentionfinbill").text()))
+    availability.length !== 1 ||
+    text(availability.text()) !== "Disponible"
   )
     return fail("ordinary pass availability/control missing or conflicting");
   return {
     status: "available",
-    excerpt: `${title}; FORFAIT 4 JOURS; ${price}; Disponible; ${route}`,
+    ticketsUrl: EUROCK_TICKET_CHECKOUT,
+    excerpt: `${title}; 4 JOURS; ${price}; Disponible; ${href}`,
   };
 }

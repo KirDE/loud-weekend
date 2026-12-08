@@ -1379,15 +1379,15 @@ test("attempt captures belong to one live claim and remain readable after rollba
     owner: started.lease.owner,
     updatedAt: started.lease.updatedAt,
   };
+  const now = attempt.updatedAt.toISOString();
+  const expiresAt = new Date(attempt.updatedAt.getTime() + 60_000).toISOString();
   const acquired = inputs.map((input) => ({
     ...input,
-    observedAt: attempt.updatedAt.toISOString(),
+    observedAt: now,
     body: input.url.endsWith("/lineup")
       ? input.body + '<p class="old">Shared</p><p class="old">Unknown</p>'
       : input.body,
   }));
-  const now = new Date().toISOString();
-  const expiresAt = new Date(Date.parse(now) + 60_000).toISOString();
   const key = { sourceId: source.id, revision: 1, actorId: scope.actorId };
   const before = await db.festivalSource.findUniqueOrThrow({ where });
   await assert.rejects(
@@ -1404,8 +1404,10 @@ test("attempt captures belong to one live claim and remain readable after rollba
       /no longer active/,
     );
   }
+  const preClaimObservedAt = new Date(attempt.updatedAt.getTime() - 1).toISOString();
+  const beforeClaim = inputs.map((input) => ({ ...input, observedAt: preClaimObservedAt }));
   await assert.rejects(
-    storeRecipeCaptures(db, key, inputs, { now, expiresAt }, attempt),
+    storeRecipeCaptures(db, key, beforeClaim, { now, expiresAt }, attempt),
     /predate the recipe claim/,
   );
   assert.equal(await db.importerRecipeCaptureRun.count({ where: { sourceId: source.id } }), 0);

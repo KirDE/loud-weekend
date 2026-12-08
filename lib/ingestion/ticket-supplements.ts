@@ -44,7 +44,11 @@ import {
   observeAlcatrazStock,
 } from "./alcatraz-ticket-stock.ts";
 
-import { observeRemainingTicket, remainingTicketUrl } from "./remaining-ticket-stock.ts";
+import {
+  EUROCK_TICKET_CHECKOUT,
+  observeRemainingTicket,
+  remainingTicketUrl,
+} from "./remaining-ticket-stock.ts";
 
 export const TICKET_SUPPLEMENT = "official-ticket-supplement-v1";
 type TicketState = NonNullable<FestivalCandidate["ticketStatus"]>;
@@ -207,6 +211,7 @@ export function ticketSupplementPurchaseUrl(source: FestivalSource): string | un
   if (stockUrl === HEAVY_STOCK) return HEAVY_PURCHASE;
   if (stockUrl === ALCATRAZ_STOCK) return ALCATRAZ_PURCHASE;
   if (stockUrl === RFP_STOCK) return RFP_PURCHASE;
+  if (source.festivalSlug === "eurockeennes") return EUROCK_TICKET_CHECKOUT;
   return source.festivalSlug === "full-rewind"
     ? `https://full-rewind.de/collections/tickets-${source.editionYear}`
     : stockUrl;
