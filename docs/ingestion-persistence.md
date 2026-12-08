@@ -21,7 +21,7 @@ see [Agent-owned ingestion review queue](ingestion-agent-review.md).
 
 ## Register an official organizer guidance source
 
-Operators can register a missing camping, overview, admission or rail-shuttle source without inserting catalogue facts.
+Operators can register a missing camping, overview, admission, rail-shuttle or organizer-terms source.
 Use the deployed runtime's DB capability; this is not a new public endpoint or an agent role grant.
 The exact URL must already be registered in the relevant adapter. Festival identity, official host and current edition
 must match; camping and overview also check location. Arbitrary URLs, archive editions and caller facts are rejected.
@@ -32,6 +32,10 @@ For Graspop rail transfers, use `--kind=rail-shuttle` with the adapter's exact
 `manual_review` source; it does not replace the festival essentials binding.
 The operator timetable is corroborating evidence, not a registrable source.
 The collector requires a verified edition date interval and will not publish guidance automatically.
+For edition organizer evidence, use `--kind=organizer-terms` with the exact terms URL from the
+[edition organizer adapter](../lib/ingestion/adapters/edition-organizer.ts). This adds a separate weekly
+`manual_review` binding for the current edition without fetch overrides. The native worker checks the
+terms against the edition dates and stages evidence for [protected review](ingestion-agent-review.md#edition-organizer-decisions).
 
 Run a read-only plan with the real slug, edition ID/year, adapter URL and deployed commit:
 
