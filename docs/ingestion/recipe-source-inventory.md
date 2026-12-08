@@ -205,7 +205,7 @@ The [organizer runner](../../lib/ingestion/recipe-migration-organizer.ts)
 compares the registered terms parser with sealed recipe observations over the
 same retained documents. Discovery remains useful for diagnosis, but the
 configured entry and organizer evidence must each match the registered terms
-URL for this binding. The recipe currently observes the edition year without
-the edition dates. Even a matching organizer from the registered terms page
-cannot support a positive migration decision until the recipe can prove its
-own interval and compare it with the frozen catalogue dates.
+URL for this binding. A direct organizer recipe can prove its own interval
+with the [organizer interval reader](../ingestion-persistence.md#direct-organizer-interval-proof).
+Both captured dates must match the frozen catalogue interval. A year-only
+observation still blocks a positive migration decision.

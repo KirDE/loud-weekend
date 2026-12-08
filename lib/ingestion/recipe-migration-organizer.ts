@@ -7,6 +7,7 @@ import {
 } from "./recipe-migration-parity.ts";
 import type { Capture } from "./recipes/capture.ts";
 import { reconcileSealedRecipeReview } from "./recipes/review-observations.ts";
+import { organizerIntervalBlocker, planOrganizerReview } from "./recipes/review-organizer-plan.ts";
 import { recipeBinding } from "./recipes/schema.ts";
 import { prepareRecipeCaptureSet, replaySealedRecipe } from "./recipes/sealed-replay.ts";
 
@@ -54,7 +55,10 @@ export function reportOrganizerMigrationCase(
   const proof = terms
     ? parseEditionOrganizer(terms.body, source.festivalSlug, source.editionYear, terms.url)
     : null;
-  const legacyFacts = { organizerName: proof?.name ?? null };
+  const legacyFacts = {
+    organizerName: proof?.name ?? null,
+    interval: proof ? { startDate: proof.startDate, endDate: proof.endDate } : null,
+  };
   const legacyDatesMatch =
     !!proof && proof.startDate === baseline.startDate && proof.endDate === baseline.endDate;
   const { organizerName, lineup } = replay.preview.observations;
@@ -69,7 +73,11 @@ export function reportOrganizerMigrationCase(
       : recipeEntryUrl !== source.url
         ? "recipeEntryDoesNotMatchRegisteredSource"
         : null;
-  const recipeFacts = { organizerName: organizerName?.value ?? null };
+  const interval = organizerName?.interval;
+  const recipeFacts = {
+    organizerName: organizerName?.value ?? null,
+    interval: interval ? { startDate: interval.startDate, endDate: interval.endDate } : null,
+  };
   const snapshot = {
     sourceId: source.id,
     editionId: source.editionId,
@@ -91,23 +99,27 @@ export function reportOrganizerMigrationCase(
       reviewedName: input.reviewedName ?? null,
     }),
   };
-  // Sealed organizer observations prove a year only. The catalogue interval
-  // is a comparison baseline and cannot stand in for observed dates.
-  const supportedOrganizer =
-    organizerName &&
-    !lineup &&
-    !reconciliation.review.length &&
-    reconciliation.requiredCollectionComplete;
-  const recipeOrganizerBlocker =
+  const intervalBlocker = organizerName
+    ? organizerIntervalBlocker(organizerName, source.url, baseline.startDate, baseline.endDate)
+    : null;
+  const plan =
     input.reviewedName === undefined
       ? null
-      : !supportedOrganizer
-        ? "unsupportedClaims"
-        : (provenanceBlocker ??
-          (organizerName.value === input.reviewedName
-            ? "recipeEditionDatesUnproven"
-            : "intentMismatch"));
-  const recipeOrganizerDecision = recipeOrganizerBlocker ? "blocked" : "notEvaluated";
+      : organizerName && provenanceBlocker
+        ? { status: "blocked" as const, reason: provenanceBlocker }
+        : planOrganizerReview({
+            preview: replay.preview,
+            observationPreview: reconciliation,
+            sourceId: source.id,
+            editionId: source.editionId,
+            festivalSlug: source.festivalSlug,
+            editionYear: source.editionYear,
+            sourceUrl: source.url,
+            startDate: baseline.startDate,
+            endDate: baseline.endDate,
+            name: input.reviewedName,
+            requireObservedInterval: true,
+          });
   const comparableDecision = {
     changes: "applicationNotEvaluated",
     proposedDownstreamWork: "notEvaluated",
@@ -146,14 +158,20 @@ export function reportOrganizerMigrationCase(
         conflicts: [
           ...reconciliation.review.map(({ reason }) => reason),
           ...(provenanceBlocker ? [provenanceBlocker] : []),
-          ...(organizerName ? ["recipeEditionDatesUnproven"] : []),
+          ...(intervalBlocker && intervalBlocker !== provenanceBlocker ? [intervalBlocker] : []),
         ],
         omissions: organizerName ? [] : ["organizerName"],
       },
       decision: {
         ...comparableDecision,
-        reviewReasons: recipeOrganizerBlocker ? [recipeOrganizerBlocker] : [],
-        publicationEligibility: recipeOrganizerDecision,
+        reviewReasons:
+          plan?.status === "planned"
+            ? ["organizerRequiresProtectedReview"]
+            : plan
+              ? [plan.reason]
+              : [],
+        publicationEligibility:
+          plan?.status === "planned" ? "reviewOnly" : (plan?.status ?? "notEvaluated"),
       },
     },
     dispositions,
@@ -164,14 +182,17 @@ export function reportOrganizerMigrationCase(
     inventoryFamily: "organizerDiscovery",
     evidenceGaps: [
       "sourceWideCoverageNotEstablished",
-      "protectedDecisionNotEvaluated",
+      plan?.status === "planned"
+        ? "protectedApplicationNotEvaluated"
+        : "protectedDecisionNotEvaluated",
       "downstreamProposalNotEvaluated",
     ],
     observed: { legacy: proof?.name ?? null, recipe: organizerName?.value ?? null },
     recipeEntryUrl,
     recipeOrganizerEvidence: organizerName?.evidence ?? null,
-    recipeOrganizerDecision,
-    recipeOrganizerBlocker,
+    recipeOrganizerInterval: interval ?? null,
+    recipeOrganizerDecision: plan?.status ?? "notEvaluated",
+    recipeOrganizerBlocker: plan?.status === "blocked" ? plan.reason : null,
     recipeDiscoveryComplete: reconciliation.requiredCollectionComplete,
   };
 }

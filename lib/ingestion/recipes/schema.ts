@@ -66,6 +66,7 @@ const yearAffix = z
   .string()
   .max(80)
   .regex(/^[^\p{N}\p{C}]*$/u);
+const dataAttribute = z.string().regex(/^data-[a-z][a-z0-9-]{0,40}$/);
 const htmlReader = z.strictObject({
   kind: z.literal("html"),
   selector,
@@ -87,7 +88,7 @@ const htmlReader = z.strictObject({
       container: selector,
       label: selector,
       link: selector,
-      labelAttribute: z.string().regex(/^data-[a-z][a-z0-9-]{0,40}$/),
+      labelAttribute: dataAttribute,
       hrefPrefix: path.refine((value) => value.endsWith("/")),
       minCards: z.number().int().min(1).max(MAX_FIELD_VALUES),
       maxCards: z.number().int().min(1).max(MAX_FIELD_VALUES),
@@ -127,6 +128,20 @@ const ordinaryAdmission = z.strictObject({
   availableText: proofText,
   soldOutText: proofText,
 });
+const organizerInterval = z.strictObject({
+  selector,
+  dayCount: z.number().int().min(2).max(7),
+  nameDefinition: z.strictObject({
+    prefix: proofText.max(80).refine((text) => text.trim() === text),
+    separator: z.enum(["-", "–"]),
+    containerAttribute: dataAttribute,
+    mainHeading: proofText.max(80),
+    sectionHeading: z.strictObject({
+      tag: z.enum(["h2", "h3", "h4", "h5", "h6"]),
+      text: proofText.max(80),
+    }),
+  }),
+});
 const step = z.strictObject({
   id,
   access,
@@ -134,6 +149,7 @@ const step = z.strictObject({
   required: z.boolean().optional(),
   section: selector.optional(),
   edition: valueReader,
+  organizerInterval: organizerInterval.optional(),
   fields: z.strictObject({
     lineup: valueReader.optional(),
     headliners: z.strictObject({ kind: z.literal("html"), selector }).optional(),
@@ -159,6 +175,24 @@ export const importerRecipe = z
         ctx.addIssue({ code: "custom", path: ["steps", index], message: "Invalid document graph" });
       }
       prior.set(item.id, item.format);
+      if (
+        item.organizerInterval &&
+        (steps.length !== 1 ||
+          item.access.kind !== "entry" ||
+          item.required === false ||
+          item.format !== "html" ||
+          item.edition.kind !== "html" ||
+          item.edition.datedTitle ||
+          item.fields.organizerName?.kind !== "html" ||
+          Object.keys(item.fields).length !== 1)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["steps", index, "organizerInterval"],
+          message:
+            "Organizer interval requires a single direct HTML step with organizer-only output",
+        });
+      }
       for (const [field, reader] of Object.entries(item.fields)) {
         if (!reader) continue;
         if (fields.has(field)) {
@@ -229,6 +263,10 @@ export const importerRecipe = z
         reader?.kind === "html" && reader.attribute === "title";
       const headingReader = (reader: z.infer<typeof valueReader> | undefined) =>
         reader?.kind === "html" && Boolean(reader.yearAffixes);
+      const organizerTitle =
+        item.organizerInterval &&
+        item.edition.kind === "html" &&
+        item.edition.selector === "head > title";
       if (
         readers.some((reader) => reader?.kind === "html" && reader.assetPins && !reader.attribute)
       ) {
@@ -243,7 +281,8 @@ export const importerRecipe = z
         titleReader(item.fields.organizerName) ||
         headingReader(item.fields.lineup) ||
         headingReader(item.fields.organizerName) ||
-        (!item.section && (titleReader(item.fields.lineup) || headingReader(item.edition)))
+        (!item.section &&
+          (titleReader(item.fields.lineup) || (headingReader(item.edition) && !organizerTitle)))
       ) {
         ctx.addIssue({
           code: "custom",
@@ -284,6 +323,8 @@ export class RecipeTargetError extends Error {}
 export function validateRecipePair(bindingInput: unknown, recipeInput: unknown) {
   const binding = recipeBinding.parse(bindingInput);
   const recipe = importerRecipe.parse(recipeInput);
+  if (recipe.steps[0].organizerInterval && binding.documentPaths.length !== 1)
+    throw new RecipeTargetError("Organizer interval requires a single authorized entry document");
   const paths = new Set([binding.entryPath]);
   for (const { access } of recipe.steps) {
     if (access.kind !== "link") continue;

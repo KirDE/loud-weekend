@@ -1,4 +1,5 @@
-import { load } from "cheerio";
+import { load, type CheerioAPI } from "cheerio";
+import type { AnyNode } from "domhandler";
 import { isCalendarDate } from "../../domain/edition-dates.ts";
 import { captureInput, sha256Text } from "./capture.ts";
 import type { Capture } from "./capture.ts";
@@ -81,6 +82,10 @@ type StepOutcome = StepContext &
 type LineupObservation = Observation<string[]> & {
   items: { value: string; matchIndex: number }[];
 };
+type OrganizerInterval = NonNullable<RecipeStep["organizerInterval"]>;
+type OrganizerObservation = Observation<string> & {
+  interval?: { startDate: string; endDate: string; selector: string };
+};
 type OrdinaryAdmissionObservation = Observation<"available" | "soldOut"> & {
   product: { selector: string; label: string };
   excerpt: string;
@@ -88,7 +93,7 @@ type OrdinaryAdmissionObservation = Observation<"available" | "soldOut"> & {
 type Observations = {
   lineup?: LineupObservation;
   headliners?: LineupObservation;
-  organizerName?: Observation<string>;
+  organizerName?: OrganizerObservation;
   ordinaryAdmission?: OrdinaryAdmissionObservation;
 };
 
@@ -176,6 +181,32 @@ const hidden = (attrs: Record<string, string>) =>
   /(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:[;\s!]|$))/i.test(
     attrs.style ?? "",
   );
+
+type TextVisibility = boolean | "organizer";
+
+const organizerHiddenStyle =
+  /visibility\s*:\s*collapse|(?:^|;)\s*opacity\s*:\s*(?:0(?:\.0*)?|\.0+)%?\s*(?:!\s*important\s*)?(?:;|$)/i;
+
+function excludedTextNode(html: CheerioAPI, node: AnyNode, organizer: boolean) {
+  const element = html(node);
+  const attrs = element.attr() ?? {};
+  return (
+    hidden(attrs) ||
+    element.is("script, style, template, noscript") ||
+    (organizer && (element.is("footer, nav") || organizerHiddenStyle.test(attrs.style ?? "")))
+  );
+}
+
+function requireVisibleText(html: CheerioAPI, node: AnyNode, organizer = false) {
+  const element = html(node);
+  if (
+    [...element.parents().toArray(), node, ...element.find("*").toArray()].some((part) =>
+      excludedTextNode(html, part, organizer),
+    )
+  ) {
+    throw new EvidenceError("Hidden or non-content field evidence");
+  }
+}
 
 function verifyAssetPins(
   html: ReturnType<typeof load>,
@@ -266,38 +297,33 @@ function readCorroboratedCards(html: ReturnType<typeof load>, reader: HtmlReader
   });
 }
 
+function selectHtmlMatches(html: CheerioAPI, selector: string, section?: string) {
+  let matches = html(section ?? selector);
+  if (section) {
+    if (matches.length !== 1) throw new EvidenceError("Missing or ambiguous edition section");
+    for (const part of selector.split(" > ")) matches = matches.children(part);
+  }
+  if (matches.length > MAX_FIELD_VALUES) throw new EvidenceError("Too many field matches");
+  return matches;
+}
+
 function readValues(
   doc: Document,
   reader: Reader,
   section?: string,
-  strictText = false,
+  strictText: TextVisibility = false,
 ): unknown[] {
   if (reader.kind === "html") {
     const html = doc.html;
     if (!html) throw new EvidenceError("Missing HTML");
     if (reader.cardProof) return readCorroboratedCards(html, reader);
-    let matches;
-    if (section) {
-      matches = html(section);
-      if (matches.length !== 1) throw new EvidenceError("Missing or ambiguous edition section");
-      for (const part of reader.selector.split(" > ")) matches = matches.children(part);
-    } else {
-      matches = html(reader.selector);
-    }
-    if (matches.length > MAX_FIELD_VALUES) throw new EvidenceError("Too many field matches");
+    const matches = selectHtmlMatches(html, reader.selector, section);
     if (reader.assetPins)
       verifyAssetPins(html, new URL(doc.capture.url).origin, matches, reader.assetPins);
     return matches.toArray().map((node) => {
       const element = html(node);
       if (strictText) {
-        const nonText = "script, style, template, noscript";
-        if (
-          [...element.parents().toArray(), node, ...element.find("*").toArray()].some(
-            (part) => hidden(html(part).attr() ?? {}) || html(part).is(nonText),
-          )
-        ) {
-          throw new EvidenceError("Hidden or non-content field evidence");
-        }
+        requireVisibleText(html, node, strictText === "organizer");
       } else if (reader.attribute || reader.yearAffixes) {
         if (
           hidden(element.attr() ?? {}) ||
@@ -331,7 +357,7 @@ function textValues(
   reader: Reader,
   limit: number,
   section?: string,
-  strictText = false,
+  strictText: TextVisibility = false,
 ): string[] {
   const raw = readValues(doc, reader, section, strictText);
   if (!raw.length || raw.length > limit)
@@ -347,6 +373,72 @@ function textValues(
     }
     return normalized;
   });
+}
+
+function organizerDefinition(
+  doc: Document,
+  reader: Reader,
+  section: string | undefined,
+  {
+    prefix,
+    separator,
+    containerAttribute,
+    mainHeading,
+    sectionHeading,
+  }: OrganizerInterval["nameDefinition"],
+) {
+  const html = doc.html;
+  if (!html || reader.kind !== "html") throw new EvidenceError("Missing organizer HTML");
+  const label = normalizeRecipeText(prefix);
+  const marker = label + " ";
+  const foldedLabel = label.toLowerCase();
+  const main = html("main");
+  const title = main.find("h1");
+  if (main.length !== 1 || title.length !== 1)
+    throw new EvidenceError("Missing or ambiguous organizer terms");
+  const clauses = main.find("p").filter((_, node) => {
+    const paragraph = html(node);
+    if ([node, ...paragraph.parents().toArray()].some((part) => excludedTextNode(html, part, true)))
+      return false;
+    const visible = paragraph.clone();
+    visible
+      .find("*")
+      .filter((_, part) => excludedTextNode(html, part, true))
+      .remove();
+    const text = normalizeRecipeText(visible.text()).toLowerCase();
+    const boundary = text[foldedLabel.length];
+    return text.startsWith(foldedLabel) && (boundary === undefined || !/\w/u.test(boundary));
+  });
+  if (clauses.length !== 1) throw new EvidenceError("Missing or ambiguous organizer definition");
+  const clauseNode = clauses.get(0)!;
+  const clauseText = normalizeRecipeText(clauses.text());
+  const heading = clauses.prevAll("h1,h2,h3,h4,h5,h6").first();
+  if (
+    !selectHtmlMatches(html, reader.selector, section).toArray().includes(clauseNode) ||
+    !clauseText.startsWith(marker) ||
+    !Object.hasOwn(clauses.parent().attr() ?? {}, containerAttribute) ||
+    !heading.is(sectionHeading.tag) ||
+    normalizeRecipeText(title.text()) !== normalizeRecipeText(mainHeading) ||
+    normalizeRecipeText(heading.text()) !== normalizeRecipeText(sectionHeading.text)
+  ) {
+    throw new EvidenceError("Organizer definition is outside the contracted heading scope");
+  }
+  for (const node of [clauseNode, title.get(0)!, heading.get(0)!])
+    requireVisibleText(html, node, true);
+
+  const clause = clauseText.slice(marker.length);
+  const delimiter = ` ${separator} `;
+  const boundary = clause.indexOf(delimiter);
+  const name = clause.slice(0, Math.max(boundary, 0));
+  const details = clause.slice(boundary + delimiter.length);
+  if (
+    !/^[\p{L}\p{N}][\p{L}\p{N} &'./()]{1,149}$/u.test(name) ||
+    !/^\S.{0,200}$/u.test(details) ||
+    !details.isWellFormed() ||
+    /\p{Cc}/u.test(details)
+  )
+    throw new EvidenceError("Invalid organizer definition");
+  return name;
 }
 
 function linkForm(parent: Document, locator: LinkLocator): DiscoveryProof["linkForm"] {
@@ -398,16 +490,10 @@ const englishMonths = [
   "december",
 ];
 
-function datedTitleYear(marker: string, rule: NonNullable<HtmlReader["datedTitle"]>) {
-  if (!marker.startsWith(rule.before)) return "";
-  const parts = /^([1-9][0-9]{3}) - ([A-Za-z]+) ([0-9]{1,2}(?:-[0-9]{1,2}){1,6})$/.exec(
-    marker.slice(rule.before.length),
-  );
-  if (!parts) return "";
-  const [, year, monthName, span] = parts;
+function consecutiveDateInterval(year: string, monthName: string, span: string, dayCount: number) {
   const month = englishMonths.indexOf(monthName.toLowerCase()) + 1;
   const days = span.split("-").map(Number);
-  if (!month || days.length !== rule.dayCount) return "";
+  if (!month || days.length !== dayCount) return undefined;
   const monthText = String(month).padStart(2, "0");
   if (
     days.some(
@@ -416,8 +502,19 @@ function datedTitleYear(marker: string, rule: NonNullable<HtmlReader["datedTitle
         !isCalendarDate(`${year}-${monthText}-${String(day).padStart(2, "0")}`),
     )
   )
-    return "";
-  return year;
+    return undefined;
+  const iso = (day: number) => `${year}-${monthText}-${String(day).padStart(2, "0")}`;
+  return { startDate: iso(days[0]), endDate: iso(days.at(-1)!) };
+}
+
+function datedTitleYear(marker: string, rule: NonNullable<HtmlReader["datedTitle"]>) {
+  if (!marker.startsWith(rule.before)) return "";
+  const parts = /^([1-9][0-9]{3}) - ([A-Za-z]+) ([0-9]{1,2}(?:-[0-9]{1,2}){1,6})$/.exec(
+    marker.slice(rule.before.length),
+  );
+  if (!parts) return "";
+  const [, year, monthName, span] = parts;
+  return consecutiveDateInterval(year, monthName, span, rule.dayCount) ? year : "";
 }
 
 function verifyEdition(
@@ -435,11 +532,13 @@ function verifyEdition(
       step.edition,
       1,
       step.section,
-      Boolean(
-        step.fields.ordinaryAdmission ||
-        step.fields.headliners ||
-        (step.edition.kind === "html" && step.edition.datedTitle),
-      ),
+      step.organizerInterval
+        ? "organizer"
+        : Boolean(
+            step.fields.ordinaryAdmission ||
+            step.fields.headliners ||
+            (step.edition.kind === "html" && step.edition.datedTitle),
+          ),
     );
   } catch (error) {
     if (!(error instanceof EvidenceError)) throw error;
@@ -531,9 +630,11 @@ function collectStep(
     field: FieldFailure["field"],
     reader: Reader,
     limit: number,
-    strictText = false,
+    strictText: TextVisibility = false,
+    definition?: OrganizerInterval["nameDefinition"],
   ) {
     try {
+      if (definition) return [organizerDefinition(doc, reader, step.section, definition)];
       return textValues(doc, reader, limit, step.section, strictText);
     } catch (error) {
       if (!(error instanceof EvidenceError)) throw error;
@@ -552,8 +653,43 @@ function collectStep(
     };
   }
   if (step.fields.organizerName) {
-    const [value] = collectField("organizerName", step.fields.organizerName, 1);
-    observations.organizerName = observe(value, step.fields.organizerName);
+    const config = step.organizerInterval;
+    const [value] = collectField(
+      "organizerName",
+      step.fields.organizerName,
+      1,
+      false,
+      config?.nameDefinition,
+    );
+    const organizer = observe(value, step.fields.organizerName);
+    if (config) {
+      const reader = { kind: "html", selector: config.selector } as const;
+      const [text] = collectField("organizerName", reader, 1, "organizer");
+      const canonical = doc.html?.('link[rel~="canonical" i]');
+      const parts = /^([0-9]{1,2}(?:-[0-9]{1,2}){1,6}) ([A-Za-z]+) ([1-9][0-9]{3})$/.exec(text);
+      const interval =
+        parts && Number(parts[3]) === observedYear
+          ? consecutiveDateInterval(parts[3], parts[2], parts[1], config.dayCount)
+          : undefined;
+      if (
+        !interval ||
+        canonical?.length !== 1 ||
+        !canonical.parent().is("head") ||
+        canonical.attr("href") !== url
+      )
+        throw new FieldEvidenceError("Unproven organizer edition interval or document identity", {
+          field: "organizerName",
+          reader,
+          evidence,
+          edition: { ...locator, observedYear },
+        });
+      observations.organizerName = {
+        ...organizer,
+        interval: { ...interval, selector: config.selector },
+      };
+    } else {
+      observations.organizerName = organizer;
+    }
   }
   const admission = step.fields.ordinaryAdmission;
   if (admission) {

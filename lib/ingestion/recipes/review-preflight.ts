@@ -9,6 +9,7 @@ import {
 import { RecipeAdministratorRequiredError, requireRecipeAdministrator } from "./drafts.ts";
 import { recipeCollectionOutcome } from "./replay.ts";
 import { reconcileSealedRecipeReview } from "./review-observations.ts";
+import { organizerIntervalBlocker } from "./review-organizer-plan.ts";
 import {
   matchRecipeRejectionReceipt,
   readRecipeApproval,
@@ -22,6 +23,9 @@ type ReviewBlocker =
   | "incompleteCollection"
   | "attemptNotCurrent"
   | "catalogueChanged"
+  | "organizerPageMismatch"
+  | "recipeEditionDatesUnproven"
+  | "recipeEditionDatesMismatch"
   | "captureExpired";
 
 async function databaseTime(tx: Prisma.TransactionClient) {
@@ -147,6 +151,16 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     baseline.version === 4 ? 4 : 3,
   );
   if (!catalogueContextMatches(current, baseline)) return blocked("catalogueChanged");
+  const organizer = preview.observations.organizerName;
+  if (organizer?.interval) {
+    const reason = organizerIntervalBlocker(
+      organizer,
+      entry.url,
+      baseline.startDate,
+      baseline.endDate,
+    );
+    if (reason) return { ...blocked(reason), collectionOutcome: "parser_error" as const };
+  }
   const { expiresAt, manifestSha256 } = await tx.importerRecipeCaptureRun.findUniqueOrThrow({
     where: { id: request.id },
     select: { expiresAt: true, manifestSha256: true },
@@ -241,6 +255,9 @@ export async function inspectStagedRecipeReview(
           manifestSha256: match.manifestSha256,
           observationPreview: reconcileSealedRecipeReview(match),
           collectionOutcome: recipeCollectionOutcome(match.preview.steps),
+          ...(match.preview.observations.organizerName?.interval && {
+            organizerInterval: match.preview.observations.organizerName.interval,
+          }),
           ...(match.acquisitionFailures && { acquisitionFailures: match.acquisitionFailures }),
         };
   });

@@ -139,6 +139,34 @@ and receipts, then rehearse that source's protected configuration rollback
 without synthetic production publications or provider writes. A local
 rehearsal does not substitute for the source-specific check.
 
+### Direct organizer interval proof
+
+A version-1, organizer-only recipe can opt in to an `organizerInterval` reader
+on its single required direct HTML entry. The entry and the document's unique
+canonical URL must match the registered source. The date selector reads one
+visible English date list such as `1-2-3-4 July 2027`. The recipe declares the
+expected number of consecutive days. The calendar validates every day, and
+the list's observed year must agree with the step's edition observation.
+Both readers operate in the same scope as the organizer name.
+
+The `nameDefinition` specifies the terms heading, the marked definition
+container, the preceding section heading, and the paragraph's literal prefix
+and dash separator. The organizer selector may match other paragraphs.
+The terms must contain just one visible paragraph with the role label across
+the whole main section, regardless of capitalization. That paragraph must
+match the configured selector and heading scope. The separator distinguishes
+the name from the rest of the definition.
+The [direct terms fixture](../tests/support/recipe-organizer.ts) shows the
+shape using synthetic organization names.
+
+The immutable recipe pins the selectors. Replay derives both ISO endpoints
+and their selector from the same sealed document as the organizer name.
+Staging and approval compare both dates with the claim-time edition interval.
+The approval audit retains the interval alongside the document hash and the
+organizer locator. A same-year date mismatch blocks staging and leaves
+canonical facts untouched. Recipes that omit the optional reader retain their
+stored hashes and historical behavior.
+
 ### Administrator recipe API
 
 Use `POST /api/admin/importer-recipes` with a current administrator session,

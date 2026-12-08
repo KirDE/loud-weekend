@@ -38,7 +38,8 @@ export function approveRecipeOrganizer(
 
       const match = await lockCompletedRecipeCandidate(tx, { candidateId, actorId, ...intent });
       if (match.status !== "applicationMatch") return match;
-      const { attempt, baseline, checkedAt, preview, festivalSlug, observationPreview } = match;
+      const { attempt, baseline, checkedAt, preview, festivalSlug, observationPreview, entryUrl } =
+        match;
       const plan = planOrganizerReview({
         preview,
         observationPreview,
@@ -46,6 +47,7 @@ export function approveRecipeOrganizer(
         editionId: attempt.editionId,
         festivalSlug,
         editionYear: baseline.year,
+        sourceUrl: entryUrl,
         startDate: baseline.startDate,
         endDate: baseline.endDate,
         name: intent.name,
@@ -63,6 +65,9 @@ export function approveRecipeOrganizer(
           observedAt: organizer.observedAt,
           documentSha256: organizer.contentHash,
           location,
+          ...(preview.observations.organizerName?.interval && {
+            interval: preview.observations.organizerName.interval,
+          }),
         },
       };
       const publication = await publishReviewedEditionOrganizer(tx, {

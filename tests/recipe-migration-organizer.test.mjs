@@ -1,8 +1,17 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { ROCK_WERCHTER_TERMS as terms } from "../lib/ingestion/adapters/edition-organizer.ts";
 import { buildOrganizerMigrationLedger } from "../lib/ingestion/recipe-migration-ledger.ts";
 import { reportOrganizerMigrationCase } from "../lib/ingestion/recipe-migration-organizer.ts";
+import { replaySealedRecipe, sealRecipeCaptures } from "../lib/ingestion/recipes/sealed-replay.ts";
+import { validateRecipePair } from "../lib/ingestion/recipes/schema.ts";
+import {
+  organizerFixtureBinding,
+  organizerFixtureName,
+  organizerFixtureRecipe,
+  organizerTermsHtml,
+} from "./support/recipe-organizer.ts";
 
 const { origin, pathname: termsPath } = new URL(terms);
 const observedAt = "2026-12-01T10:00:00.000Z";
@@ -80,6 +89,152 @@ const directTerms = {
   captures: [input.captures[1]],
   reviewedName: organizer,
 };
+
+function intervalTerms(body = organizerTermsHtml()) {
+  return {
+    ...directTerms,
+    binding: organizerFixtureBinding,
+    recipe: organizerFixtureRecipe,
+    reviewedName: organizerFixtureName,
+    captures: [html(termsPath, body)],
+  };
+}
+
+test("the registered direct terms recipe plans from the captured dates in the plain organizer clause", () => {
+  const report = reportOrganizerMigrationCase(intervalTerms(), revisions);
+  assert.deepEqual(report.observed, { legacy: organizerFixtureName, recipe: organizerFixtureName });
+  assert.equal(report.recipeOrganizerDecision, "planned");
+  assert.equal(report.recipeOrganizerEvidence.url, terms);
+  assert.deepEqual(report.recipeOrganizerInterval, {
+    startDate: "2027-07-01",
+    endDate: "2027-07-04",
+    selector: "body > header > .header__content > time",
+  });
+  const shifted = reportOrganizerMigrationCase(
+    intervalTerms(organizerTermsHtml("2-3-4-5 July 2027")),
+    revisions,
+  );
+  assert.equal(shifted.recipeOrganizerDecision, "blocked");
+  assert.equal(shifted.recipeOrganizerBlocker, "recipeEditionDatesMismatch");
+  assert.equal(shifted.recipeOrganizerInterval.startDate, "2027-07-02");
+  const differentEnd = reportOrganizerMigrationCase(
+    { ...intervalTerms(), baseline: { ...baseline, endDate: "2027-07-05" } },
+    revisions,
+  );
+  assert.equal(differentEnd.recipeOrganizerBlocker, "recipeEditionDatesMismatch");
+});
+
+test("the direct organizer step rejects missing, mixed, ambiguous and foreign evidence", () => {
+  const body = organizerTermsHtml();
+  for (const [label, invalid] of [
+    ["missing interval", body.replace(/<time>.*?<\/time>/u, "")],
+    ["hidden interval", body.replace("<time>", "<time aria-hidden='true'>")],
+    ["collapsed interval", body.replace("<time>", '<time style="visibility: collapse">')],
+    ["zero opacity percent", body.replace("<time>", '<time style="opacity: 0%">')],
+    ["duplicate interval", body.replace("</time>", "</time><time>1-2-3-4 July 2027</time>")],
+    ["invalid calendar", organizerTermsHtml("29-30-31-32 July 2027")],
+    ["nonconsecutive days", organizerTermsHtml("1-2-4-5 July 2027")],
+    ["different edition", organizerTermsHtml("1-2-3-4 July 2026")],
+    ["foreign canonical", body.replace(terms, "https://foreign.example/terms")],
+    ["missing canonical", body.replace(/<link rel="canonical"[^>]+>/u, "")],
+    [
+      "duplicate canonical",
+      body.replace("</head>", `<link rel="canonical" href="${terms}"></head>`),
+    ],
+    [
+      "contradictory body canonical",
+      body.replace("</body>", '<link rel="canonical" href="https://foreign.example/"></body>'),
+    ],
+    ["hidden organizer", body.replace("<p>ORGANISER", "<p hidden>ORGANISER")],
+    ["wrong definition section", body.replace("1. Preamble", "8. Ticket Refunds")],
+    ["wrong main heading", body.replace("<h1>Conditions of sale", "<h1>Ticket details")],
+    ["unmarked definition container", body.replace("<div data-cb-wysiwyg>", "<div>")],
+    ["invalid company name", organizerTermsHtml(undefined, "@@@ invalid company")],
+    ["seller only", body.replace("<p>ORGANISER", "<p>SELLER")],
+    [
+      "duplicate organizer",
+      body.replace("<h3>2. Tickets", "<p>ORGANISER refers to Other SA - City.</p><h3>2. Tickets"),
+    ],
+    [
+      "competing organizer outside the selected row",
+      body.replace("</main>", "<aside><p>ORGANISER refers to Other SA - City.</p></aside></main>"),
+    ],
+    [
+      "competing organizer with a different case",
+      body.replace("<h3>2. Tickets", "<p>Organiser refers to Other SA - City.</p><h3>2. Tickets"),
+    ],
+  ]) {
+    const report = reportOrganizerMigrationCase(intervalTerms(invalid), revisions);
+    assert.equal(report.recipeOrganizerDecision, "blocked", label);
+    assert.equal(report.recipeOrganizerInterval, null, label);
+    assert.equal(report.observed.recipe, null, label);
+  }
+  const scoped = intervalTerms(
+    body.replace('class="row__inner">', 'class="row__inner"><p id="year">2027</p>'),
+  );
+  scoped.recipe = structuredClone(scoped.recipe);
+  const [step] = scoped.recipe.steps;
+  step.section = ".row__inner";
+  step.edition = reader("#year");
+  step.fields.organizerName.selector = "div > p";
+  step.organizerInterval.selector = "time";
+  const report = reportOrganizerMigrationCase(scoped, revisions);
+  assert.equal(report.recipeOrganizerDecision, "blocked");
+  assert.equal(report.recipeOrganizerInterval, null);
+  const foreign = intervalTerms();
+  foreign.captures[0].url = "https://foreign.example/conditions-of-sale";
+  assert.throws(
+    () => reportOrganizerMigrationCase(foreign, revisions),
+    /Invalid captured documents/,
+  );
+});
+
+test("the sealed organizer selector keeps its preamble clause and ignores hidden duplicates", () => {
+  const body = organizerTermsHtml().replace(
+    "<h3>2. Tickets",
+    '<p style="opacity: .0% !important">Organiser refers to Other SA - City.</p><h3>2. Tickets',
+  );
+  const report = reportOrganizerMigrationCase(intervalTerms(body), revisions);
+  assert.deepEqual(report.observed, { legacy: organizerFixtureName, recipe: organizerFixtureName });
+  assert.equal(report.recipeOrganizerDecision, "planned");
+});
+
+test("an interval recipe admits only one authorized organizer document", () => {
+  for (const alter of [
+    (fixture) => fixture.binding.documentPaths.push("/elsewhere"),
+    ({ recipe }) => recipe.steps.push(input.recipe.steps[1]),
+    ({ recipe }) => (recipe.steps[0].fields.lineup = reader(".artist")),
+    ({ recipe }) => (recipe.steps[0].organizerInterval.dayCount = 8),
+  ]) {
+    const fixture = structuredClone(intervalTerms());
+    alter(fixture);
+    assert.throws(() => validateRecipePair(fixture.binding, fixture.recipe));
+  }
+});
+
+test("an omitted interval keeps the stored v1 pair hash and the historical year-only preview", () => {
+  const digest = createHash("sha256")
+    .update(JSON.stringify({ binding: directTerms.binding, recipe: directTerms.recipe }))
+    .digest("hex");
+  const { manifest, sha256 } = sealRecipeCaptures(
+    directTerms.binding,
+    directTerms.recipe,
+    directTerms.captures,
+    directTerms.expiresAt,
+  );
+  assert.equal(manifest.pairSha256, digest);
+  const restored = replaySealedRecipe(
+    directTerms.binding,
+    directTerms.recipe,
+    sha256,
+    manifest,
+    directTerms.captures,
+    directTerms.replayAt,
+  );
+  assert.equal(restored.status, "replayed");
+  assert.equal(restored.preview.observations.organizerName.value, organizer);
+  assert.ok(!Object.hasOwn(restored.preview.observations.organizerName, "interval"));
+});
 
 test("registered terms with a year marker cannot prove an organizer edition interval", () => {
   const report = reportOrganizerMigrationCase(directTerms, revisions);
