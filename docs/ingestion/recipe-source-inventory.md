@@ -201,10 +201,11 @@ context or digest mismatch, unexpected decision, or unreconciled difference is
 recorded as a blocker. Manual and unsupported lanes do not enter the runner.
 The ledger remains diagnostic; it does not authorize cutover.
 
-The [organizer discovery runner](../../lib/ingestion/recipe-migration-organizer.ts)
-compares the registered direct terms parser with recipe link discovery over the
-same retained document set. A direct terms observation does not make missing
-discovery evidence equivalent. Equal organizer names do not erase differences
-in edition proof, dates or document provenance. With an explicit review intent
-it can exercise the shared organizer approval planner. A plan does not exercise
-authorization, database fences, publication or downstream effects.
+The [organizer runner](../../lib/ingestion/recipe-migration-organizer.ts)
+compares the registered terms parser with sealed recipe observations over the
+same retained documents. Discovery remains useful for diagnosis, but the
+configured entry and organizer evidence must each match the registered terms
+URL for this binding. The recipe currently observes the edition year without
+the edition dates. Even a matching organizer from the registered terms page
+cannot support a positive migration decision until the recipe can prove its
+own interval and compare it with the frozen catalogue dates.
