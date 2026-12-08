@@ -3,6 +3,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import {
   observeTicketSupplement,
+  ticketSupplementPurchaseUrl,
   ticketSupplementUrl,
   TICKET_SUPPLEMENT,
 } from "../lib/ingestion/ticket-supplements.ts";
@@ -24,8 +25,8 @@ for (const [slug, url, primaryPath, strategy, providerId, replacement, dates] of
     "https://www.eurockeennes.fr/",
     "ticket-status/eurockeennes-primary.html",
     "html_fallback",
-    "91a253ee-12da-4261-ba09-4270b6d7108c",
-    "cd7b45e9-6dd8-4c72-a146-983b4b82ae7f",
+    "https://www.eurockeennes.fr/achat",
+    "https://www.eurockeennes.fr/achat/",
     { startDate: "2027-07-02", endDate: "2027-07-05" },
   ],
 ]) {
@@ -44,18 +45,18 @@ for (const [slug, url, primaryPath, strategy, providerId, replacement, dates] of
       "2026-11-22T12:25:00Z",
     );
 
-  test(`${slug}: reads changed provider IDs and price from the current source`, () => {
+  test(`${slug}: reads the purchase control and current price`, () => {
     const changed = stock
       .replaceAll(providerId, replacement)
       .replace(slug === "pinkpop" ? "€ 315" : "219€", slug === "pinkpop" ? "€ 267" : "267€");
     const candidate = extract(primary, changed);
     assert.equal(candidate.ticketStatus, "available", candidate.warnings.join("; "));
-    assert.equal(candidate.ticketsUrl, stockUrl);
+    assert.equal(candidate.ticketsUrl, ticketSupplementPurchaseUrl(source));
     const proof = candidate.evidence.find((item) => item.field === "ticketStatus");
     assert.equal(proof.sourceUrl, stockUrl);
     assert.ok(proof.excerpt.includes(replacement));
     assert.ok(proof.excerpt.includes("267"));
-    assert.ok(!proof.excerpt.includes(providerId));
+    if (slug === "pinkpop") assert.ok(!proof.excerpt.includes(providerId));
   });
 
   for (const [label, change] of [
@@ -76,14 +77,17 @@ for (const [slug, url, primaryPath, strategy, providerId, replacement, dates] of
     [
       "missing provider",
       (html) =>
-        html.replaceAll(/(?:www\.ticketmaster\.nl|widget\.weezevent\.com)/g, "foreign.test"),
+        html.replaceAll(
+          /(?:www\.ticketmaster\.nl|www\.eurockeennes\.fr(?=\/achat))/g,
+          "foreign.test",
+        ),
     ],
     [
       "sold out",
       (html) =>
         slug === "pinkpop"
           ? html.replace("Regulier</h3>", "Regulier</h3><span>Uitverkocht</span>")
-          : html.replace("Disponible<br/>", "Épuisé Disponible<br/>"),
+          : html.replaceAll('spandispo">Disponible', 'spandispo">Épuisé'),
     ],
   ])
     test(`${slug}: ${label} never establishes availability`, () => {
@@ -117,10 +121,31 @@ for (const [slug, url, primaryPath, strategy, providerId, replacement, dates] of
     }
   });
 
-  if (slug === "eurockeennes")
-    test("Eurockéennes rejects different date ranges within the same year", () => {
-      assert.equal(observe(stock.replace("2, 3, 4 et 5", "3, 4, 5 et 6")).status, undefined);
+  if (slug === "eurockeennes") {
+    test("Eurockéennes keeps checkout separate from the exact stock evidence route", () => {
+      assert.equal(stockUrl, "https://www.eurockeennes.fr/billetterie/");
+      assert.equal(ticketSupplementPurchaseUrl(source), "https://www.eurockeennes.fr/achat/");
+      assert.equal(
+        observeTicketSupplement(stock, source, ticketSupplementPurchaseUrl(source), dates).status,
+        undefined,
+      );
     });
+
+    for (const [label, html] of [
+      ["different dates in the same year", stock.replace("2, 3, 4 et 5", "3, 4, 5 et 6")],
+      [
+        "foreign canonical URL",
+        stock.replace("https://www.eurockeennes.fr/billetterie/", "https://foreign.test/"),
+      ],
+      ["only shorter passes available", stock.replace("4 JOURS", "5 JOURS")],
+      ["duplicate four-day passes", stock.replace("3 JOURS", "4 JOURS")],
+      ["only commented-out four-day card", stock.replace("4 JOURS", "<!-- 4 JOURS -->")],
+    ]) {
+      test(`Eurockéennes rejects ${label}`, () => {
+        assert.equal(observe(html).status, undefined);
+      });
+    }
+  }
 }
 
 test("Pinkpop weekend benefits may include an extra opening show without losing stock evidence", () => {
