@@ -1,0 +1,22 @@
+import { cookies } from "next/headers";
+import { db } from "@/lib/db";
+import {
+  isOperatorIdentity,
+  OPERATOR_COOKIE,
+  OPERATOR_SESSION_MS,
+  operatorTokenHash,
+} from "@/lib/admin-operator-identity";
+
+export async function currentOperatorAdmin() {
+  const token = (await cookies()).get(OPERATOR_COOKIE)?.value;
+  if (!token || !/^[\w-]{43}$/.test(token)) return null;
+  const session = await db.session.findUnique({
+    where: { tokenHash: operatorTokenHash(token) },
+    include: { user: true },
+  });
+  if (!session || session.expiresAt <= new Date()) return null;
+  if (session.expiresAt.getTime() - session.createdAt.getTime() > OPERATOR_SESSION_MS) return null;
+  const { user } = session;
+  if (!isOperatorIdentity(user) || user.role !== "ADMIN") return null;
+  return { id: user.id, email: user.email, role: user.role, emailVerified: false };
+}

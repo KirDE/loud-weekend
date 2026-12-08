@@ -20,7 +20,7 @@ cp scripts/add-artist-aliases.mjs scripts/ingest-festivals.mjs\
  scripts/drain-ingestion-notifications.mjs scripts/export-ingestion-review-queue.mjs "$stage/app/scripts/"
 cp scripts/configure-spotify-repertoire.ts scripts/configure-artist-track-policy.ts "$stage/app/scripts/"
 cp scripts/import-event-receiver.mjs "$stage/app/scripts/"
-cp scripts/register-organizer-guidance.mjs "$stage/app/scripts/"
+cp scripts/register-organizer-guidance.mjs scripts/admin-operator.mjs "$stage/app/scripts/"
 cp scripts/import-venue.mjs "$stage/app/scripts/"
 cp scripts/db-due-tick.mjs scripts/report-db-due-health.mjs scripts/report-db-due-run.mjs "$stage/app/scripts/"
 cp scripts/bootstrap-parser-repairs.mjs scripts/import-agent-client.mjs\
@@ -95,6 +95,7 @@ grep -Fxq 'app/scripts/deploy/check-python-release.sh' "$archive_contents"
 
 grep -Fxq 'app/scripts/add-artist-aliases.mjs' "$archive_contents"
 grep -Fxq 'app/scripts/register-organizer-guidance.mjs' "$archive_contents"
+grep -Fxq 'app/scripts/admin-operator.mjs' "$archive_contents"
 grep -Fxq 'app/scripts/import-venue.mjs' "$archive_contents"
 grep -Fxq 'app/lib/catalog/venue-import.ts' "$archive_contents"
 grep -Fxq 'app/lib/catalog/festival-overview-import.ts' "$archive_contents"

@@ -1,6 +1,7 @@
 import { generateRegistrationOptions } from "@simplewebauthn/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
+import { isOperatorEmail } from "@/lib/admin-operator-identity";
 import { error } from "@/lib/api";
 import { PASSKEY_ALGORITHMS, passkeyConfig, setPasskeyCeremony } from "@/lib/passkeys";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
@@ -13,7 +14,10 @@ export async function POST(request: Request) {
   const parsed = input.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return error("A valid email is required.");
   const email = parsed.data.email.trim().toLowerCase();
-  if (await db.user.findUnique({ where: { email }, select: { id: true } })) {
+  if (
+    isOperatorEmail(email) ||
+    (await db.user.findUnique({ where: { email }, select: { id: true } }))
+  ) {
     return error("This email is already registered.", 409);
   }
 

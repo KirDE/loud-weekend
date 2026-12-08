@@ -1,10 +1,15 @@
 import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { isOperatorEmail } from "../lib/admin-operator-identity.ts";
 
 const [emailArg, roleArg, confirmation] = process.argv.slice(2);
 const email = emailArg?.trim().toLowerCase();
 const role = roleArg?.toUpperCase();
 if (!email || !["USER", "EDITOR", "ADMIN"].includes(role) || confirmation !== "--confirm") {
   console.error("Usage: npm run admin:assign-role -- user@example.com USER|EDITOR|ADMIN --confirm");
+  process.exit(2);
+}
+if (isOperatorEmail(email)) {
+  console.error("Use admin-operator.mjs to manage the automation identity.");
   process.exit(2);
 }
 const db = createPrismaClient();

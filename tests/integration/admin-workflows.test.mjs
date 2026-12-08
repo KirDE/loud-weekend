@@ -1,6 +1,13 @@
 import { claimRecipeSourceLease } from "../../lib/ingestion/lease.ts";
 import { executeDueRecipe } from "../../lib/ingestion/recipes/due-worker.ts";
 import { readCatalog } from "../../lib/catalog/repository.ts";
+import {
+  OPERATOR_COOKIE,
+  OPERATOR_EMAIL,
+  OPERATOR_ID,
+  operatorTokenHash,
+} from "../../lib/admin-operator-identity.ts";
+import { newSessionToken, SESSION_COOKIE, sessionTokenHash } from "../../lib/session-token.ts";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
@@ -225,6 +232,125 @@ test.after(async () => {
   sourceServer.close();
   await once(sourceServer, "close");
   await db.$disconnect();
+});
+
+async function operator(args, body, env) {
+  const child = spawn(process.execPath, ["scripts/admin-operator.mjs", ...args], {
+    env: {
+      ...process.env,
+      APP_URL: origin,
+      PORT: String(port),
+      DEPLOYED_COMMIT: "development",
+      ...env,
+    },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (chunk) => (stdout += chunk));
+  child.stderr.on("data", (chunk) => (stderr += chunk));
+  child.stdin.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body));
+  const [code] = await once(child, "close");
+  return { code, stdout, stderr };
+}
+
+test("the on-host automation administrator can operate without a browser account session", async () => {
+  const request = ["GET", "/api/admin"];
+  const anonymous = new Client();
+  assert.equal((await anonymous.json("/api/admin")).status, 403);
+  assert.equal((await operator(request)).code, 1);
+  assert.equal(
+    (
+      await anonymous.json("/api/auth/register", "POST", {
+        email: OPERATOR_EMAIL.toUpperCase(),
+        password: "Unused long test password",
+      })
+    ).status,
+    409,
+  );
+  assert.equal(
+    (await anonymous.json("/api/auth/passkey/register/options", "POST", { email: OPERATOR_EMAIL }))
+      .status,
+    409,
+  );
+  assert.equal((await operator(["enable"])).code, 0);
+  assert.equal((await operator(["enable"])).code, 0);
+  assert.equal((await operator(["enable"], undefined, { NODE_ENV: "production" })).code, 1);
+  assert.equal((await operator(request, undefined, { DEPLOYED_COMMIT: "0".repeat(40) })).code, 1);
+  assert.equal(await db.adminAuditEntry.count({ where: { action: "admin.operator.enabled" } }), 1);
+  assert.equal((await operator(["GET", "/api/admin/%2e%2e/auth/me"])).code, 1);
+  const read = await operator(request);
+  assert.equal(read.code, 0, read.stderr);
+  assert.ok(Array.isArray(JSON.parse(read.stdout).drafts));
+  const page = await operator(["GET", "/admin/corrections"]);
+  assert.equal(page.code, 0, page.stderr);
+  const write = { action: "festival.refresh", target: "disposable-operator-case" };
+  const result = await operator(["POST", "/api/admin/actions"], write);
+  assert.equal(result.code, 0, result.stderr);
+  const entry = await db.adminAuditEntry.findUniqueOrThrow({
+    where: { id: JSON.parse(result.stdout).auditId },
+  });
+  assert.equal(entry.actorId, OPERATOR_ID);
+  assert.equal(entry.actorLabel, OPERATOR_EMAIL);
+  assert.equal(await db.session.count({ where: { userId: OPERATOR_ID } }), 0);
+  const source = await db.festivalSource.findFirstOrThrow({
+    where: { festivalSlug: "wacken-open-air" },
+  });
+  const selection = await operator(
+    ["POST", "/api/admin/importer-recipes"],
+    " ".repeat(1_100_000) + JSON.stringify({ operation: "selection", sourceId: source.id }),
+  );
+  assert.equal(selection.code, 0, selection.stderr);
+  assert.equal(JSON.parse(selection.stdout).selection.generation, 0);
+  const invalid = Buffer.from('{"action":"festival.refresh","target":"\u00ff"}', "latin1");
+  assert.equal((await operator(["POST", "/api/admin/actions"], invalid)).code, 1);
+  assert.equal(await db.session.count({ where: { userId: OPERATOR_ID } }), 0);
+
+  const token = newSessionToken();
+  const browserToken = newSessionToken();
+  const now = new Date();
+  await db.session.createMany({
+    data: [
+      {
+        userId: OPERATOR_ID,
+        tokenHash: operatorTokenHash(token),
+        expiresAt: new Date(+now + 30_000),
+      },
+      {
+        userId: OPERATOR_ID,
+        tokenHash: sessionTokenHash(browserToken),
+        expiresAt: new Date(+now + 30_000),
+      },
+    ],
+  });
+  const client = new Client();
+  client.cookies.set(SESSION_COOKIE, token);
+  assert.equal((await client.json("/api/admin")).status, 403);
+  client.cookies.set(SESSION_COOKIE, browserToken);
+  assert.equal((await client.json("/api/auth/me")).status, 401);
+  client.cookies.clear();
+  client.cookies.set(OPERATOR_COOKIE, token);
+  assert.equal((await client.json("/api/auth/me")).status, 401);
+  assert.equal((await client.json("/api/admin")).status, 200);
+  assert.equal(
+    (await client.json("/api/admin/actions", "POST", write, { origin: "https://foreign.test" }))
+      .status,
+    403,
+  );
+  await db.session.update({
+    where: { tokenHash: operatorTokenHash(token) },
+    data: { expiresAt: new Date(+now - 1000) },
+  });
+  assert.equal((await client.json("/api/admin")).status, 403);
+  await db.session.update({
+    where: { tokenHash: operatorTokenHash(token) },
+    data: { expiresAt: new Date(+now + 30_000) },
+  });
+  assert.equal((await operator(["disable"])).code, 0);
+  assert.equal(await db.session.count({ where: { userId: OPERATOR_ID } }), 0);
+  assert.equal((await client.json("/api/admin")).status, 403);
+  assert.equal((await operator(request)).code, 1);
+  assert.equal(await db.adminAuditEntry.count({ where: { action: "admin.operator.disabled" } }), 1);
 });
 
 test("persisted admin drafts, decisions, conflicts, authorization and audit invariants", async () => {

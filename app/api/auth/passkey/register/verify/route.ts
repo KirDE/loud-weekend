@@ -3,6 +3,7 @@ import { verifyRegistrationResponse, type RegistrationResponseJSON } from "@simp
 import { z } from "zod";
 import { createSession } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { isOperatorEmail } from "@/lib/admin-operator-identity";
 import { error } from "@/lib/api";
 import { consumePasskeyCeremony, PASSKEY_ALGORITHMS, passkeyConfig } from "@/lib/passkeys";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
@@ -16,6 +17,7 @@ export async function POST(request: Request) {
   if (!parsed.success) return error("Invalid passkey response.");
   const ceremony = await consumePasskeyCeremony("registration");
   if (!ceremony) return error("Passkey registration expired. Please try again.", 400);
+  if (isOperatorEmail(ceremony.email)) return error("This email is already registered.", 409);
 
   try {
     const response = parsed.data as unknown as RegistrationResponseJSON;
