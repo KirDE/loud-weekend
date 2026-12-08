@@ -1,10 +1,11 @@
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { z } from "zod";
-import { artistAliasIndex } from "../../catalog/artist-aliases.ts";
 import { publishReviewedLineupAdditions } from "../../catalog/publication.ts";
 import {
   finalLineupBlocksAdditions,
+  hasRosterOnlyIdentityProof,
+  MAX_ROSTER_PROOF_ARTISTS,
   planLineupReview,
   prepareLineupReview,
 } from "./review-lineup-plan.ts";
@@ -20,8 +21,6 @@ import {
   recordRecipeApproval,
 } from "./review-receipt.ts";
 
-const MAX_ROSTER_PROOF_ARTISTS = 10_000;
-
 async function verifyRosterOnlySelections(
   tx: Prisma.TransactionClient,
   entries: readonly { artistId: string; billingText: string }[],
@@ -33,15 +32,7 @@ async function verifyRosterOnlySelections(
     take: MAX_ROSTER_PROOF_ARTISTS + 1,
     select: { id: true, slug: true, name: true, aliases: true, identityState: true },
   });
-  if (snapshot.length > MAX_ROSTER_PROOF_ARTISTS) return false;
-  const lookup = artistAliasIndex(snapshot);
-  const conflicted = new Set(
-    snapshot.filter((artist) => artist.identityState === "AMBIGUOUS").map(({ id }) => id),
-  );
-  return entries.every(({ artistId, billingText }) => {
-    const owners = lookup(billingText);
-    return !conflicted.has(artistId) && owners.length === 1 && owners[0].id === artistId;
-  });
+  return hasRosterOnlyIdentityProof(entries, snapshot);
 }
 
 /** Preview only: an administrator must deliberately select IDs and compare sealed billing evidence. */
@@ -93,9 +84,12 @@ export function approveRecipeLineup(
       const { ids } = prepared;
 
       const identities = await lockLinkedRecipeIdentities(tx, ids);
-      const reader = preview.observations.lineup?.editionProof.valueReader;
-      const allowRosterProof = reader?.kind === "html" && Boolean(reader.cardProof);
-      const plan = planLineupReview(prepared, baseline.lineup, identities, { allowRosterProof });
+      const plan = planLineupReview(
+        prepared,
+        baseline.lineup,
+        identities,
+        preview.observations.lineup,
+      );
       if (plan.status === "blocked") return plan;
       const rosterOnly = intent.artists.filter(({ identitySha256 }) => identitySha256 === null);
       if (rosterOnly.length && !(await verifyRosterOnlySelections(tx, rosterOnly)))

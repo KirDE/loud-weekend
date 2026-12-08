@@ -392,6 +392,132 @@ test("single-document lineup pilot runs the protected review planner offline", (
   });
 });
 
+test("offline lineup review requires the same sealed card and global artist proof as approval", () => {
+  const retained = {
+    id: "retained",
+    slug: "original-act",
+    name: "Original Act",
+    aliases: [],
+    identityState: "UNRESOLVED",
+  };
+  const added = {
+    id: "added",
+    slug: "new-act",
+    name: "New Act",
+    aliases: [],
+    identityState: "LINKED",
+  };
+  const linkedDigest = "a".repeat(64);
+  const fixture = (artists) => {
+    const input = scenario(2027, []);
+    const draft = structuredClone(recipe);
+    draft.steps[0].edition = {
+      kind: "html",
+      selector: "head > title",
+      datedTitle: { before: "Showcase ", dayCount: 3 },
+    };
+    draft.steps[0].fields.lineup = {
+      kind: "html",
+      selector: ".card",
+      cardProof: {
+        container: "#grid",
+        label: "span",
+        link: "a",
+        labelAttribute: "data-name",
+        hrefPrefix: "/artists/",
+        minCards: 1,
+        maxCards: 3,
+      },
+    };
+    const cards = artists.map(
+      ({ name, slug }) =>
+        `<div class="card" data-name="${name.toLowerCase()}">` +
+        `<a title="${name}" href="/artists/${slug}/"></a><span>${name}</span></div>`,
+    );
+    input.recipe = draft;
+    input.captures[0].body =
+      '<title>Showcase 2027 - June 24-25-26</title><div id="grid">' + cards.join("") + "</div>";
+    input.baseline = { ...baseline, completeness: "partial" };
+    input.artists = structuredClone([retained, added]);
+    const { identityState: _state, ...linked } = added;
+    input.reviewedLineup = {
+      lineup: [
+        {
+          artistId: retained.id,
+          artist: { name: retained.name, aliases: [] },
+          billing: "LINEUP",
+          status: "ANNOUNCED",
+          position: 0,
+        },
+      ],
+      completeness: "PARTIAL",
+      finalLineupFingerprint: null,
+      identities: artists.includes(added) ? [{ ...linked, identitySha256: linkedDigest }] : [],
+      selection: artists.map(({ id, name }) => ({
+        artistId: id,
+        billingText: name,
+        identitySha256: id === added.id ? linkedDigest : null,
+      })),
+    };
+    return input;
+  };
+  const unchanged = fixture([retained]);
+  const additions = fixture([retained, added]);
+  assert.equal(replaySingleDocumentMigrationCase(unchanged).recipe.lineupPlan.status, "noChanges");
+  assert.deepEqual(replaySingleDocumentMigrationCase(additions).recipe.lineupPlan.additions, [
+    added.id,
+  ]);
+  const contradictoryLinkedProof = structuredClone(additions);
+  contradictoryLinkedProof.artists[1].identityState = "AMBIGUOUS";
+  assert.throws(
+    () => replaySingleDocumentMigrationCase(contradictoryLinkedProof),
+    /linked proof disagrees with the frozen artist state/,
+  );
+  additions.reviewedLineup.selection[1].identitySha256 = null;
+  const blocked = { status: "blocked", reason: "rosterIdentityNotEstablished" };
+  assert.deepEqual(replaySingleDocumentMigrationCase(additions).recipe.lineupPlan, blocked);
+
+  const missingCardProof = scenario(2027, [retained.name]);
+  const withoutProof = {
+    ...unchanged,
+    recipe: missingCardProof.recipe,
+    captures: missingCardProof.captures,
+  };
+  assert.deepEqual(replaySingleDocumentMigrationCase(withoutProof).recipe.lineupPlan, blocked);
+
+  const ambiguous = structuredClone(unchanged);
+  ambiguous.artists[0].identityState = "AMBIGUOUS";
+  const firstReplay = replaySingleDocumentMigrationCase(unchanged);
+  const changedState = replaySingleDocumentMigrationCase(ambiguous);
+  assert.notEqual(changedState.snapshot.baselineDigest, firstReplay.snapshot.baselineDigest);
+  assert.deepEqual(changedState.recipe.lineupPlan, blocked);
+
+  const missingIdentityState = structuredClone(unchanged);
+  delete missingIdentityState.artists[0].identityState;
+  assert.deepEqual(
+    replaySingleDocumentMigrationCase(missingIdentityState).recipe.lineupPlan,
+    blocked,
+  );
+
+  const aliasCollision = structuredClone(unchanged);
+  aliasCollision.artists[1].aliases.push(retained.name);
+  assert.deepEqual(replaySingleDocumentMigrationCase(aliasCollision).recipe.lineupPlan, blocked);
+
+  const headliner = structuredClone(unchanged);
+  headliner.baseline = {
+    ...baseline,
+    completeness: "partial",
+    lineup: [],
+    headliners: [retained.name],
+  };
+  headliner.reviewedLineup.lineup[0].billing = "HEADLINER";
+  assert.deepEqual(replaySingleDocumentMigrationCase(headliner).recipe.lineupPlan, blocked);
+  const cancelled = structuredClone(unchanged);
+  cancelled.baseline.lineup = [];
+  cancelled.reviewedLineup.lineup[0].status = "CANCELLED";
+  assert.deepEqual(replaySingleDocumentMigrationCase(cancelled).recipe.lineupPlan, blocked);
+});
+
 test("lineup label diagnostics require an exact canonical spelling or a frozen alias", () => {
   const roster = [{ id: "id-1", slug: "fixture-act", name: "Fïxture Act", aliases: [] }];
   const labels = ["Fïxture Act", "Fixture Act"];
