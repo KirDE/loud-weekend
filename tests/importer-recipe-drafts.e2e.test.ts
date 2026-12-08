@@ -2796,8 +2796,8 @@ for (const [partial, deprecateAfter] of [
   });
 }
 
-test("direct organizer review fences observed dates and retains their sealed location", async () => {
-  const { edition, source, scope } = await createFixture("direct-organizer-dates");
+test("direct organizer review retains exact source evidence after capture expiry", async () => {
+  const { edition, source, scope, user } = await createFixture("direct-organizer-dates");
   const dates = { startDate: "2027-07-01", endDate: "2027-07-04" };
   const dateLocator = organizerFixtureRecipe.steps[0].organizerInterval.selector;
   const proof = { ...dates, selector: dateLocator };
@@ -2871,21 +2871,77 @@ test("direct organizer review fences observed dates and retains their sealed loc
   );
   assert.equal(await db.editionOrganizer.count({ where: { editionId: edition.id } }), 0);
 
-  async function review(name: string) {
-    const { result, completed } = await run(organizerTermsHtml(undefined, name));
+  const ambiguous = await run(
+    organizerTermsHtml().replace(
+      "</main>",
+      "<p>Organiser refers to Other Festivals SA/NV - Example Street.</p></main>",
+    ),
+  );
+  assert(ambiguous.result.status === "blocked");
+  assert.equal(ambiguous.result.reason, "incompleteCollection");
+  assert.deepEqual(ambiguous.completed, { status: "failed", reason: "parser_error" });
+  assert.equal(
+    await db.ingestionAttempt.count({ where: { recipeCaptureId: ambiguous.result.captureId } }),
+    0,
+  );
+
+  async function review(name: string, body = organizerTermsHtml(undefined, name)) {
+    const { result, completed } = await run(body);
     assert(result.status === "staged");
     assert.deepEqual(completed, { status: "reviewPending" });
     const key = { candidateId: result.candidateId, actorId: scope.actorId };
     const candidate = await inspectStagedRecipeReview(db, key);
     assert(candidate.status === "pendingMatch");
     assert.deepEqual(candidate.organizerInterval, proof);
-    return { ...key, captureId: result.captureId, manifestSha256: candidate.manifestSha256, name };
+    assert(!Object.hasOwn(candidate, "organizerEvidence"));
+    const replay = await replayStoredRecipeCaptures(
+      db,
+      { id: result.captureId, actorId: scope.actorId },
+      new Date().toISOString(),
+    );
+    assert(replay.status === "replayed" && replay.preview.observations.organizerName);
+    assert(!Object.hasOwn(replay.preview.observations.organizerName, "excerpt"));
+    const runRecord = await db.importerRecipeCaptureRun.findUniqueOrThrow({
+      where: { id: result.captureId },
+    });
+    const manifest = readSealedRecipeManifest(runRecord.manifest, candidate.manifestSha256);
+    assert(manifest);
+    return {
+      intent: {
+        ...key,
+        captureId: result.captureId,
+        manifestSha256: candidate.manifestSha256,
+        name,
+      },
+      expiresAt: runRecord.expiresAt.toISOString(),
+      evidence: {
+        sourceUrl: organizerTermsUrl,
+        observedAt: manifest.documents[0].observedAt,
+        documentSha256: createHash("sha256").update(body).digest("hex"),
+        location: {
+          stepId: "terms",
+          section: "document",
+          valueLocation: "html:.row__inner > div > p",
+          editionLocation: "html:head > title",
+          observedYears: [2027],
+        },
+        interval: proof,
+        excerpt: `ORGANISER refers to ${name} - Example Street - MECHELEN.`,
+      },
+    };
   }
-  const first = await review(organizerFixtureName);
+  const { intent: first } = await review(organizerFixtureName);
   const firstApproval = await approveRecipeOrganizer(db, first);
   assert(firstApproval.status === "approved" && firstApproval.publicationId);
   const changedName = "Changed Festivals SA/NV";
-  const changed = await review(changedName);
+  const changedBody = organizerTermsHtml(undefined, changedName).replace(
+    " - Example Street - MECHELEN.",
+    " -  Example Street\n -  MECHELEN.",
+  );
+  const changedReview = await review(changedName, changedBody);
+  const { intent: changed } = changedReview;
+  const forged = { ...changed, excerpt: "An operator cannot substitute source evidence." };
+  await assert.rejects(async () => approveRecipeOrganizer(db, forged), /Unrecognized key/);
   await db.festivalEdition.update({
     where: { id: edition.id },
     data: { endDate: new Date("2027-07-05") },
@@ -2898,6 +2954,7 @@ test("direct organizer review fences observed dates and retains their sealed loc
     where: { id: edition.id },
     data: { endDate: new Date(dates.endDate) },
   });
+  const baselineEdition = await db.festivalEdition.findUniqueOrThrow({ where: { id: edition.id } });
   const approval = await approveRecipeOrganizer(db, changed);
   assert(approval.status === "approved" && approval.publicationId);
   assert.notEqual(approval.publicationId, firstApproval.publicationId);
@@ -2912,11 +2969,38 @@ test("direct organizer review fences observed dates and retains their sealed loc
   assert.equal(canonical.startDate.toISOString().slice(0, 10), dates.startDate);
   assert.equal(canonical.endDate.toISOString().slice(0, 10), dates.endDate);
   assert.deepEqual(canonical.publication.fields, ["organizer"]);
-  const evidence = canonical.publication.evidence as { organizer: { interval: unknown } };
-  assert.deepEqual(evidence.organizer.interval, proof);
+  const evidence = canonical.publication.evidence as { organizer: unknown };
+  assert.deepEqual(evidence.organizer, changedReview.evidence);
 
-  const unchanged = await approveRecipeOrganizer(db, await review(changedName));
+  const unchangedReview = await review(changedName);
+  const unchanged = await approveRecipeOrganizer(db, unchangedReview.intent);
   assert(unchanged.status === "approved" && unchanged.publicationId === null);
+  for (const [{ intent, expiresAt, evidence: expected }, decision] of [
+    [changedReview, approval],
+    [unchangedReview, unchanged],
+  ] as const) {
+    const capture = { id: intent.captureId, actorId: scope.actorId };
+    assert.equal((await purgeExpiredRecipeCaptureBodies(db, capture, expiresAt)).count, 1);
+    assert.deepEqual(await replayStoredRecipeCaptures(db, capture, expiresAt), {
+      status: "unavailable",
+      reason: "expired",
+    });
+    const key = { candidateId: intent.candidateId, actorId: scope.actorId };
+    await assert.rejects(
+      inspectStagedRecipeReview(db, { ...key, actorId: user.id }),
+      /administrator/,
+    );
+    const inspected = await inspectStagedRecipeReview(db, key);
+    assert(inspected.status === "approved");
+    assert.equal(inspected.auditId, decision.auditId);
+    assert.equal(inspected.publicationId, decision.publicationId);
+    assert.deepEqual(inspected.organizerEvidence, expected);
+    assert.deepEqual(await approveRecipeOrganizer(db, intent), decision);
+  }
+  assert.deepEqual(
+    await db.festivalEdition.findUniqueOrThrow({ where: { id: edition.id } }),
+    baselineEdition,
+  );
   assert.deepEqual(await effects(), originalEffects);
 });
 
@@ -3107,7 +3191,9 @@ test("exact organizer approval publishes once, then records an observed no-op wi
     status: "blocked",
     reason: "decisionConflict",
   });
-  assert.equal((await inspectStagedRecipeReview(db, key)).status, "approved");
+  const historicalShape = await inspectStagedRecipeReview(db, key);
+  assert.equal(historicalShape.status, "approved");
+  assert(!Object.hasOwn(historicalShape, "organizerEvidence"));
   const canonical = await db.editionOrganizer.findUniqueOrThrow({
     where: { editionId: edition.id },
     include: { publication: true },

@@ -1,5 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
+import { observationEvidence } from "../recipe-observations.ts";
+import { captureIdentity, captureTimestamp } from "./capture.ts";
 import { MAX_FIELD_VALUES } from "./schema.ts";
 
 export const rejectionAction = "ingestion.recipe.reject";
@@ -124,6 +126,16 @@ const approvalMetadata = z.object({
   publicationId: z.string().min(1).nullable(),
   reviewedAt: z.iso.datetime(),
 });
+const retainedOrganizerEvidence = z.object({
+  organizer: z.object({
+    sourceUrl: captureIdentity.shape.url,
+    observedAt: captureTimestamp,
+    documentSha256: approvalEvidence.manifestSha256,
+    location: observationEvidence.omit({ rawValue: true }),
+    interval: z.object({ startDate: z.iso.date(), endDate: z.iso.date(), selector: z.string() }),
+    excerpt: z.string().min(1).max(1024),
+  }),
+});
 
 export const recipeReviewPublicationKey = (candidateId: string) => `recipe-review:${candidateId}`;
 
@@ -172,6 +184,9 @@ export async function readRecipeApproval(tx: Prisma.TransactionClient, candidate
   ) {
     return { status: "invalid" as const };
   }
+  // The earlier receipt format and its integrity checks do not depend on an excerpt.
+  const proof =
+    field === "organizer" ? retainedOrganizerEvidence.safeParse(receipt.metadata) : null;
   return {
     status: "approved" as const,
     actorId: receipt.actorId,
@@ -179,6 +194,7 @@ export async function readRecipeApproval(tx: Prisma.TransactionClient, candidate
     auditId: receipt.id,
     publicationId,
     reviewedAt,
+    ...(proof?.success && { organizerEvidence: proof.data.organizer }),
   };
 }
 

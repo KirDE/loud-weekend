@@ -86,6 +86,13 @@ type OrganizerInterval = NonNullable<RecipeStep["organizerInterval"]>;
 type OrganizerObservation = Observation<string> & {
   interval?: { startDate: string; endDate: string; selector: string };
 };
+// Approved evidence can use the original clause without adding it to replay previews or manifests.
+const organizerDefinitionExcerpts = new WeakMap<OrganizerObservation, string>();
+
+export function readOrganizerDefinitionExcerpt(observation: OrganizerObservation) {
+  return organizerDefinitionExcerpts.get(observation);
+}
+
 type OrdinaryAdmissionObservation = Observation<"available" | "soldOut"> & {
   product: { selector: string; label: string };
   excerpt: string;
@@ -438,7 +445,7 @@ function organizerDefinition(
     /\p{Cc}/u.test(details)
   )
     throw new EvidenceError("Invalid organizer definition");
-  return name;
+  return { name, excerpt: clauseText };
 }
 
 function linkForm(parent: Document, locator: LinkLocator): DiscoveryProof["linkForm"] {
@@ -626,21 +633,22 @@ function collectStep(
       },
     };
   }
-  function collectField(
-    field: FieldFailure["field"],
-    reader: Reader,
-    limit: number,
-    strictText: TextVisibility = false,
-    definition?: OrganizerInterval["nameDefinition"],
-  ) {
+  function readField<T>(field: FieldFailure["field"], reader: Reader, read: () => T) {
     try {
-      if (definition) return [organizerDefinition(doc, reader, step.section, definition)];
-      return textValues(doc, reader, limit, step.section, strictText);
+      return read();
     } catch (error) {
       if (!(error instanceof EvidenceError)) throw error;
       const edition = { ...locator, observedYear };
       throw new FieldEvidenceError(error.message, { field, reader, evidence, edition });
     }
+  }
+  function collectField(
+    field: FieldFailure["field"],
+    reader: Reader,
+    limit: number,
+    strictText: TextVisibility = false,
+  ) {
+    return readField(field, reader, () => textValues(doc, reader, limit, step.section, strictText));
   }
   const observations: Observations = {};
   for (const field of ["lineup", "headliners"] as const) {
@@ -652,17 +660,13 @@ function collectStep(
       items: values.map((value, matchIndex) => ({ value, matchIndex })),
     };
   }
-  if (step.fields.organizerName) {
+  const organizerReader = step.fields.organizerName;
+  if (organizerReader) {
     const config = step.organizerInterval;
-    const [value] = collectField(
-      "organizerName",
-      step.fields.organizerName,
-      1,
-      false,
-      config?.nameDefinition,
-    );
-    const organizer = observe(value, step.fields.organizerName);
     if (config) {
+      const { name, excerpt } = readField("organizerName", organizerReader, () =>
+        organizerDefinition(doc, organizerReader, step.section, config.nameDefinition),
+      );
       const reader = { kind: "html", selector: config.selector } as const;
       const [text] = collectField("organizerName", reader, 1, "organizer");
       const canonical = doc.html?.('link[rel~="canonical" i]');
@@ -683,12 +687,15 @@ function collectStep(
           evidence,
           edition: { ...locator, observedYear },
         });
-      observations.organizerName = {
-        ...organizer,
+      const organizer = {
+        ...observe(name, organizerReader),
         interval: { ...interval, selector: config.selector },
       };
-    } else {
+      organizerDefinitionExcerpts.set(organizer, excerpt);
       observations.organizerName = organizer;
+    } else {
+      const [name] = collectField("organizerName", organizerReader, 1);
+      observations.organizerName = observe(name, organizerReader);
     }
   }
   const admission = step.fields.ordinaryAdmission;
