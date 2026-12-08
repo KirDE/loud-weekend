@@ -84,7 +84,8 @@ deferred. An obsolete acknowledgement does not consume the newer attempt's
 failure episode receipt. The import-agent bearer only checks readiness for these events. Review
 and decisions remain in the protected administrator workflow. A selected recipe
 source is ineligible for legacy source claims, parser repair source changes or
-legacy source rechecks.
+legacy source rechecks. Rollback restores the legacy lane for fresh observations.
+It does not restore pending or leased repairs from before that transition.
 
 Deploy the matching receiver and its imported `lib/ingestion/import-event-transport.mjs`
 on the OpenClaw host before selecting a pilot source. Verify both installed file

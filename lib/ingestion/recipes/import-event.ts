@@ -138,18 +138,35 @@ export async function prepareRecipeImportEvent(
           },
           select: { id: true },
         });
-        if (!candidate) return {};
-      } else if (source.reviewPinId !== null) return {};
-
-      const baseline = decodeRecipeCatalogueContext(pin.catalogueContext, selection.editionId);
-      if (
-        baseline?.version !== 3 ||
-        !catalogueContextMatches(
-          await readRecipeCatalogueContext(tx, selection.editionId),
-          baseline,
+        const baseline = decodeRecipeCatalogueContext(pin.catalogueContext, selection.editionId);
+        if (
+          !candidate ||
+          baseline?.version !== 3 ||
+          !catalogueContextMatches(
+            await readRecipeCatalogueContext(tx, selection.editionId),
+            baseline,
+          )
         )
-      )
-        return {};
+          return {};
+      } else {
+        if (source.reviewPinId !== null) return {};
+        // A date mismatch is bound to the compared interval. Other typed
+        // failures are tied to the acknowledged source attempt and health.
+        if (notice === "recipeEditionDatesMismatch") {
+          const baseline = decodeRecipeCatalogueContext(pin.catalogueContext, selection.editionId);
+          const edition = await tx.festivalEdition.findUnique({
+            where: { id: selection.editionId, recordState: "CURRENT" },
+            select: { startDate: true, endDate: true },
+          });
+          if (
+            baseline?.version !== 3 ||
+            !edition ||
+            (edition.startDate?.toISOString().slice(0, 10) ?? null) !== baseline.startDate ||
+            (edition.endDate?.toISOString().slice(0, 10) ?? null) !== baseline.endDate
+          )
+            return {};
+        }
+      }
       if (source.leaseExpiresAt && source.leaseExpiresAt > now)
         return { defer: source.leaseExpiresAt };
       if (

@@ -7,6 +7,28 @@ import { fingerprint, ImportAgentError, decisionSchema } from "./agent-contract.
 const prefix = "parser-repair-";
 type Database = PrismaClient | Prisma.TransactionClient;
 
+export const legacyRepairSourceSelect = {
+  legacyReviewAfter: true,
+  recipeActivation: { select: { revision: true } },
+} satisfies Prisma.FestivalSourceSelect;
+
+type LegacyRepairSource = Prisma.FestivalSourceGetPayload<{
+  select: typeof legacyRepairSourceSelect;
+}>;
+
+/** A selection and its rollback both bar older legacy evidence. */
+export function legacyRepairIsCurrent(
+  source: LegacyRepairSource | null | undefined,
+  requestedAt: unknown,
+) {
+  if (source?.recipeActivation?.revision != null) return false;
+  const fence = source?.legacyReviewAfter;
+  if (!fence) return true;
+  if (typeof requestedAt !== "string") return false;
+  const requested = Date.parse(requestedAt);
+  return requested > fence.getTime() && requestedAt === new Date(requested).toISOString();
+}
+
 export async function enqueueParserRepair(db: Database, context: Record<string, unknown>) {
   const id = fingerprint({ sourceId: context.sourceId, issueId: context.issueId });
   await db.operationalState.upsert({
@@ -39,19 +61,23 @@ export async function listParserRepairs(db: Database, now = new Date()) {
     const sourceId = (payload as { sourceId?: unknown }).sourceId;
     return typeof sourceId === "string" ? [sourceId] : [];
   });
-  const selected = new Set(
+  const sources = new Map(
     (
-      await db.importerRecipeActivation.findMany({
-        where: { sourceId: { in: sourceIds }, revision: { not: null } },
-        select: { sourceId: true },
+      await db.festivalSource.findMany({
+        where: { id: { in: sourceIds } },
+        select: { id: true, ...legacyRepairSourceSelect },
       })
-    ).map(({ sourceId }) => sourceId),
+    ).map((source) => [source.id, source]),
   );
-  const ready = rows.filter((row) => {
+  const current = rows.filter((row) => {
     const p = row.payload as any;
     return (
-      p.status !== "completed" &&
-      !selected.has(p.sourceId) &&
+      p.status !== "completed" && legacyRepairIsCurrent(sources.get(p.sourceId), p.requestedAt)
+    );
+  });
+  const ready = current.filter((row) => {
+    const p = row.payload as any;
+    return (
       (!p.retryAt || new Date(p.retryAt) <= now) &&
       (!row.leaseOwner || !row.leaseExpiresAt || row.leaseExpiresAt <= now)
     );
@@ -59,7 +85,7 @@ export async function listParserRepairs(db: Database, now = new Date()) {
   return {
     complete: true,
     ready: ready.length,
-    total: rows.length,
+    total: current.length,
     revision: fingerprint(ready.map((r) => [r.key, r.updatedAt])),
     issues: ready.slice(0, 10).map((r) => {
       const { leaseDigest: _d, ...p } = r.payload as any;
@@ -82,16 +108,16 @@ export async function claimParserRepair(db: PrismaClient, id: string) {
     AND ("leaseExpiresAt" IS NULL OR "leaseExpiresAt" <= (clock_timestamp()
 AT TIME ZONE 'UTC')) RETURNING payload`;
       if (rows.length !== 1) throw new ImportAgentError("busy");
-      const { sourceId } = rows[0].payload;
+      const { sourceId, requestedAt } = rows[0].payload;
       if (typeof sourceId === "string") {
         // Activation writes the same source row, including when there was no
         // selection yet. Serialize the legacy claim against that version barrier.
         await tx.$queryRaw`SELECT id FROM "FestivalSource" WHERE id=${sourceId} FOR SHARE`;
-        const selected = await tx.importerRecipeActivation.findUnique({
-          where: { sourceId, revision: { not: null } },
-          select: { sourceId: true },
+        const source = await tx.festivalSource.findUnique({
+          where: { id: sourceId },
+          select: legacyRepairSourceSelect,
         });
-        if (selected) throw new ImportAgentError("stale");
+        if (!legacyRepairIsCurrent(source, requestedAt)) throw new ImportAgentError("stale");
       }
       return { ...rows[0].payload, repairId: id, leaseToken: token };
     },
@@ -192,11 +218,11 @@ export async function configureParserRepair(
         include: {
           festival: true,
           edition: true,
-          recipeActivation: { select: { revision: true } },
+          recipeActivation: legacyRepairSourceSelect.recipeActivation,
         },
       });
       if (
-        source.recipeActivation?.revision != null ||
+        !legacyRepairIsCurrent(source, context.requestedAt) ||
         !source.enabled ||
         source.deprecatedAt ||
         !source.festival ||
@@ -299,12 +325,12 @@ export async function configureParserRepairSource(
         where: { id: sourceId },
         include: {
           edition: { select: { festivalId: true, year: true, recordState: true } },
-          recipeActivation: { select: { revision: true } },
+          recipeActivation: legacyRepairSourceSelect.recipeActivation,
         },
       });
       if (
         !s ||
-        s.recipeActivation?.revision != null ||
+        !legacyRepairIsCurrent(s, p.requestedAt) ||
         !s.enabled ||
         s.festivalSlug !== p.festivalSlug ||
         s.editionYear !== p.year ||

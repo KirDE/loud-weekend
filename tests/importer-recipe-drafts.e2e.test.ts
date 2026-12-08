@@ -67,9 +67,21 @@ import {
 import { lockRecipeRosterPlan } from "../lib/ingestion/recipes/review-roster-plan.ts";
 import { lockRecipeTicketPlan } from "../lib/ingestion/recipes/review-ticket-plan.ts";
 import { drainIngestionNotificationOutbox } from "../lib/ingestion/notification-outbox.ts";
-import { drainImportEvents, type DispatchEvent } from "../lib/ingestion/import-events.ts";
-import { claimParserRepair, enqueueParserRepair } from "../lib/ingestion/parser-repairs.ts";
+import {
+  drainImportEvents,
+  prepareImportEvent,
+  verifyDispatchEvent,
+  type DispatchEvent,
+} from "../lib/ingestion/import-events.ts";
+import {
+  claimParserRepair,
+  configureParserRepair,
+  configureParserRepairSource,
+  enqueueParserRepair,
+  listParserRepairs,
+} from "../lib/ingestion/parser-repairs.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
+import { readRecipeImportEvent } from "../lib/ingestion/recipes/import-event.ts";
 import { inspectRecipeShadow } from "../lib/ingestion/recipes/shadow.ts";
 import { runClaimedRecipe } from "../lib/ingestion/recipes/run-claimed-recipe.ts";
 import { createPostgresRecipeOriginBudget } from "../lib/ingestion/recipes/postgres-origin-budget.ts";
@@ -2474,7 +2486,107 @@ test("due claims use the original time, owner, lease duration and manual scope",
   assert.equal(await releaseOwnedSourceLease(db, { ...where, owner }), true);
 });
 
-test("recipe health and old legacy capabilities do not reappear after rollback", async () => {
+test("organizer failure wake-ups only fence relevant catalogue evidence", async (t) => {
+  const { edition, source, scope } = await createFixture("organizer-failure-wakeup");
+  const where = { id: source.id };
+  const editionWhere = { id: edition.id };
+  const dates = { startDate: new Date("2027-07-01"), endDate: new Date("2027-07-04") };
+  await db.festivalEdition.update({ where: editionWhere, data: dates });
+  await db.festivalSource.update({
+    where,
+    data: {
+      url: organizerTermsUrl,
+      parserKey: "manual_review",
+      cadenceSeconds: 86400,
+      configurationBackfilledAt: new Date(),
+    },
+  });
+  await registerRecipeDraft(db, scope, organizerFixtureBinding, organizerFixtureRecipe);
+  await changeRecipeActivation(db, {
+    ...scope,
+    expectedGeneration: 0,
+    reason: "Exercise the organizer failure wake-up fence",
+    target: {
+      revision: 1,
+      captures: [
+        {
+          format: "html",
+          observedAt: new Date().toISOString(),
+          url: organizerTermsUrl,
+          body: organizerTermsHtml(),
+        },
+      ],
+    },
+  });
+  const artist = await db.artist.create({
+    data: {
+      name: "Synthetic unrelated lineup artist",
+      slug: "recipe-organizer-unrelated-lineup",
+      identityState: "UNRESOLVED",
+      topTracks: [],
+      recentSetlists: [],
+      freshness: {},
+      genres: [],
+    },
+  });
+  const entry = await db.lineupEntry.create({
+    data: { editionId: edition.id, artistId: artist.id, billing: "LINEUP", position: 0 },
+  });
+  const cases = [
+    { body: null, notice: "fetch_error" },
+    { body: organizerTermsHtml("unknown dates"), notice: "parser_error" },
+    { body: organizerTermsHtml("2-3-4-5 July 2027"), notice: "recipeEditionDatesMismatch" },
+    { body: organizerTermsHtml(), notice: "review" },
+  ] as const;
+  const outboxKeys: string[] = [];
+  t.after(() => db.operationalState.deleteMany({ where: { key: { in: outboxKeys } } }));
+  const ready = { ready: true, obsolete: false };
+  const obsolete = { ready: false, obsolete: true };
+  for (const [index, { body, notice }] of cases.entries()) {
+    await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
+    const claim = await claimRecipeSourceLease(db, {
+      ...scope,
+      owner: randomUUID(),
+      ttlMs: 120_000,
+    });
+    assert(claim);
+    await executeDueRecipe(
+      db,
+      claim,
+      { trigger: "MANUAL", sourceCommit: "a".repeat(40) },
+      () => async () =>
+        body === null
+          ? new Response(null, { status: 404 })
+          : new Response(body, { headers: { "content-type": "text/html" } }),
+    );
+    const { attemptId } = claim.pin;
+    outboxKeys.push("import-event-recipe-" + attemptId);
+    const queued = await readRecipeImportEvent(db, attemptId);
+    assert(queued);
+    const { event } = await prepareImportEvent(db, queued);
+    assert(event?.kind === "recipe");
+    assert.equal(event.notice, notice);
+    assert.deepEqual(await verifyDispatchEvent(db, event), ready);
+    await db.lineupEntry.update({
+      where: { id: entry.id },
+      data: { position: index + 1 },
+    });
+    assert.deepEqual(await verifyDispatchEvent(db, event), notice === "review" ? obsolete : ready);
+    if (notice === "recipeEditionDatesMismatch") {
+      for (const [field, changed] of [
+        ["startDate", new Date("2027-07-02")],
+        ["endDate", new Date("2027-07-05")],
+      ] as const) {
+        await db.festivalEdition.update({ where: editionWhere, data: { [field]: changed } });
+        assert.deepEqual(await verifyDispatchEvent(db, event), obsolete);
+        await db.festivalEdition.update({ where: editionWhere, data: dates });
+        assert.deepEqual(await verifyDispatchEvent(db, event), ready);
+      }
+    }
+  }
+});
+
+test("recipe health and old legacy capabilities do not reappear after rollback", async (t) => {
   const { origin, source, scope, makeBinding, makeRecipe } = await createFixture("health-fence");
   const where = { id: source.id };
   const time = new Date(Date.now() - 10_000);
@@ -2505,6 +2617,37 @@ test("recipe health and old legacy capabilities do not reappear after rollback",
   });
   const old = await inspectSource(db, source.id);
   assert(old?.attempt);
+  const repairContext = {
+    sourceId: source.id,
+    festivalSlug: source.festivalSlug,
+    sourceUrl: source.url,
+    year: source.editionYear,
+    parserKey: "manual_review",
+  };
+  const repairs: string[] = [];
+  t.after(() =>
+    db.operationalState.deleteMany({
+      where: {
+        key: { in: repairs.flatMap((id) => ["parser-repair-" + id, "import-event-" + id]) },
+      },
+    }),
+  );
+  async function queueRepair(context: Record<string, unknown>, issueId: string) {
+    const id = await enqueueParserRepair(db, { ...context, issueId });
+    repairs.push(id);
+    return id;
+  }
+  const leasedId = await queueRepair(repairContext, "a".repeat(64));
+  const pendingId = await queueRepair(repairContext, old.issueId);
+  const unrelated = (await createFixture("legacy-repair-unrelated")).source;
+  const unrelatedId = await queueRepair({ sourceId: unrelated.id }, "b".repeat(64));
+  const leasedRepair = await claimParserRepair(db, leasedId);
+  const pending = { kind: "repair", repairId: pendingId } as const;
+  const oldEvent = (await prepareImportEvent(db, pending)).event;
+  assert(oldEvent);
+  const repairRow = (id: string) =>
+    db.operationalState.findUniqueOrThrow({ where: { key: "parser-repair-" + id } });
+  const repairHistory = await Promise.all(repairs.map(repairRow));
   await registerRecipeDraft(db, scope, makeBinding(1), makeRecipe(1, ".old"));
   const change = (expectedGeneration: number, active: boolean) =>
     changeRecipeActivation(db, {
@@ -2515,6 +2658,7 @@ test("recipe health and old legacy capabilities do not reappear after rollback",
     });
   await change(0, true);
   assert.equal(await inspectSource(db, source.id), null);
+  assert.equal((await prepareImportEvent(db, pending)).event, undefined);
   const recipe = await claimRecipeSourceLease(db, {
     ...scope,
     owner: randomUUID(),
@@ -2534,6 +2678,47 @@ test("recipe health and old legacy capabilities do not reappear after rollback",
   await change(1, false);
   assert.equal(await inspectSource(db, source.id), null);
   await assert.rejects(claimAgentIssue(db, source.id, old.issueId), { code: "stale" });
+  assert.deepEqual(await verifyDispatchEvent(db, oldEvent), { ready: false, obsolete: true });
+  assert.deepEqual(await prepareImportEvent(db, { kind: "repair", repairId: leasedId }), {});
+  const listed = (await listParserRepairs(db)).issues.map((issue) => issue.repairId);
+  assert.ok(!listed.includes(leasedId) && !listed.includes(pendingId));
+  assert.ok(listed.includes(unrelatedId));
+  await assert.rejects(claimParserRepair(db, pendingId), { code: "stale" });
+  await assert.rejects(
+    configureParserRepair(db, {
+      repairId: leasedId,
+      leaseToken: leasedRepair.leaseToken,
+      expectedParserKey: repairContext.parserKey,
+      followLinkPattern: null,
+    }),
+    { code: "stale" },
+  );
+  const commit = "b".repeat(40);
+  const originalCommit = process.env.DEPLOYED_COMMIT;
+  process.env.DEPLOYED_COMMIT = commit;
+  t.after(() => {
+    if (originalCommit === undefined) delete process.env.DEPLOYED_COMMIT;
+    else process.env.DEPLOYED_COMMIT = originalCommit;
+  });
+  const decision = {
+    action: "apply",
+    reason: "Synthetic evidence for a legacy source retarget",
+    source: { url: source.url, strategies: ["json_ld_event"], refreshPolicy: "weekly" },
+    evidence: [
+      {
+        field: "source",
+        url: source.url,
+        checkedAt: new Date().toISOString(),
+        contentHash: "a".repeat(64),
+        excerpt: "Synthetic source evidence.",
+      },
+    ],
+  };
+  await assert.rejects(
+    configureParserRepairSource(db, leasedId, leasedRepair.leaseToken, decision, commit),
+    { code: "stale" },
+  );
+  assert.deepEqual(await Promise.all(repairs.map(repairRow)), repairHistory);
 
   const row = await db.festivalSource.findUniqueOrThrow({ where });
   assert(row.nextRunAt);
@@ -2560,6 +2745,24 @@ test("recipe health and old legacy capabilities do not reappear after rollback",
   assert.notEqual(current.issueId, old.issueId);
   assert.equal(current.attempt, null, "legacy health cannot reuse a pre-transition attempt");
   await assert.rejects(claimAgentIssue(db, source.id, old.issueId), { code: "stale" });
+  const fresh = await db.ingestionAttempt.create({
+    data: {
+      festivalSlug: source.festivalSlug,
+      requestedUrl: source.url,
+      runId: run.id,
+      durationMs: 0,
+      parserVersions: {},
+      startedAt: legacy.updatedAt,
+      endedAt: legacy.updatedAt,
+      status: "FAILED",
+    },
+  });
+  const freshIssue = await inspectSource(db, source.id);
+  assert.equal(freshIssue?.attempt?.id, fresh.id);
+  assert.notEqual(freshIssue.issueId, old.issueId);
+  const freshRepairId = await queueRepair(repairContext, freshIssue.issueId);
+  assert.ok((await prepareImportEvent(db, { kind: "repair", repairId: freshRepairId })).event);
+  assert.equal((await claimParserRepair(db, freshRepairId)).repairId, freshRepairId);
 });
 
 for (const [partial, deprecateAfter] of [

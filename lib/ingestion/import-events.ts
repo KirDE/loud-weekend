@@ -3,6 +3,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { inspectSource } from "./agent-issues.ts";
 import { fingerprint } from "./agent-contract.ts";
 import { repairRetryIdentity, type ImportEvent } from "./import-event-queue.ts";
+import { legacyRepairIsCurrent, legacyRepairSourceSelect } from "./parser-repairs.ts";
 import {
   prepareRecipeImportEvent,
   readRecipeImportEvent,
@@ -26,14 +27,13 @@ export async function prepareImportEvent(
     });
     const p = row?.payload as any;
     if (!p || p.status === "completed") return {};
-    if (
-      typeof p.sourceId === "string" &&
-      (await db.importerRecipeActivation.findUnique({
-        where: { sourceId: p.sourceId, revision: { not: null } },
-        select: { sourceId: true },
-      }))
-    )
-      return {};
+    if (typeof p.sourceId === "string") {
+      const source = await db.festivalSource.findUnique({
+        where: { id: p.sourceId },
+        select: legacyRepairSourceSelect,
+      });
+      if (!legacyRepairIsCurrent(source, p.requestedAt)) return {};
+    }
     const retryAt = p.retryAt ?? null;
     const eventId = fingerprint({ repairId: event.repairId, retryAt });
     const identity = retryAt
