@@ -35,10 +35,23 @@ export async function listParserRepairs(db: Database, now = new Date()) {
     take: 1001,
   });
   if (rows.length > 1000) throw new ImportAgentError("invalid");
+  const sourceIds = rows.flatMap(({ payload }) => {
+    const sourceId = (payload as { sourceId?: unknown }).sourceId;
+    return typeof sourceId === "string" ? [sourceId] : [];
+  });
+  const selected = new Set(
+    (
+      await db.importerRecipeActivation.findMany({
+        where: { sourceId: { in: sourceIds }, revision: { not: null } },
+        select: { sourceId: true },
+      })
+    ).map(({ sourceId }) => sourceId),
+  );
   const ready = rows.filter((row) => {
     const p = row.payload as any;
     return (
       p.status !== "completed" &&
+      !selected.has(p.sourceId) &&
       (!p.retryAt || new Date(p.retryAt) <= now) &&
       (!row.leaseOwner || !row.leaseExpiresAt || row.leaseExpiresAt <= now)
     );
@@ -56,9 +69,11 @@ export async function listParserRepairs(db: Database, now = new Date()) {
 }
 export async function claimParserRepair(db: PrismaClient, id: string) {
   const token = randomUUID();
-  const rows = await db.$queryRaw<
-    { payload: Record<string, unknown> }[]
-  >`UPDATE "OperationalState" SET "leaseOwner"=${token},
+  return db.$transaction(
+    async (tx) => {
+      const rows = await tx.$queryRaw<
+        { payload: Record<string, unknown> }[]
+      >`UPDATE "OperationalState" SET "leaseOwner"=${token},
     "leaseExpiresAt"=(clock_timestamp() AT TIME ZONE 'UTC')+interval '2 hours',
 "updatedAt"=(clock_timestamp() AT TIME ZONE 'UTC')
     WHERE key=${prefix + id} AND payload->>'status' <> 'completed'
@@ -66,8 +81,22 @@ export async function claimParserRepair(db: PrismaClient, id: string) {
 <= clock_timestamp())
     AND ("leaseExpiresAt" IS NULL OR "leaseExpiresAt" <= (clock_timestamp()
 AT TIME ZONE 'UTC')) RETURNING payload`;
-  if (rows.length !== 1) throw new ImportAgentError("busy");
-  return { ...rows[0].payload, repairId: id, leaseToken: token };
+      if (rows.length !== 1) throw new ImportAgentError("busy");
+      const { sourceId } = rows[0].payload;
+      if (typeof sourceId === "string") {
+        // Activation writes the same source row, including when there was no
+        // selection yet. Serialize the legacy claim against that version barrier.
+        await tx.$queryRaw`SELECT id FROM "FestivalSource" WHERE id=${sourceId} FOR SHARE`;
+        const selected = await tx.importerRecipeActivation.findUnique({
+          where: { sourceId, revision: { not: null } },
+          select: { sourceId: true },
+        });
+        if (selected) throw new ImportAgentError("stale");
+      }
+      return { ...rows[0].payload, repairId: id, leaseToken: token };
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+  );
 }
 export async function finishParserRepair(
   db: PrismaClient,
@@ -160,9 +189,14 @@ export async function configureParserRepair(
       if (locked.length !== 1) throw new ImportAgentError("busy");
       const source = await tx.festivalSource.findUniqueOrThrow({
         where: { id: context.sourceId },
-        include: { festival: true, edition: true },
+        include: {
+          festival: true,
+          edition: true,
+          recipeActivation: { select: { revision: true } },
+        },
       });
       if (
+        source.recipeActivation?.revision != null ||
         !source.enabled ||
         source.deprecatedAt ||
         !source.festival ||
@@ -263,10 +297,14 @@ export async function configureParserRepairSource(
       await tx.$queryRaw`SELECT id FROM "FestivalSource" WHERE id=${sourceId} FOR UPDATE`;
       const s = await tx.festivalSource.findUnique({
         where: { id: sourceId },
-        include: { edition: { select: { festivalId: true, year: true, recordState: true } } },
+        include: {
+          edition: { select: { festivalId: true, year: true, recordState: true } },
+          recipeActivation: { select: { revision: true } },
+        },
       });
       if (
         !s ||
+        s.recipeActivation?.revision != null ||
         !s.enabled ||
         s.festivalSlug !== p.festivalSlug ||
         s.editionYear !== p.year ||

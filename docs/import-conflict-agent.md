@@ -68,6 +68,31 @@ Bearer secret and exposes only readiness/obsolescence, not case details. A recei
 acknowledgement means accepted by Gateway, not that the repair is complete; existing
 claim, resolution, deployment and audit requirements still apply.
 
+### Direct organizer recipes
+
+The bounded organizer interval worker adds a `recipe` outbox row as part of the
+same transaction that completes its fenced lease. A completed pending candidate
+gets a review handoff for an administrator. A failed acquisition or replay gets a
+typed failure notice, with a separate code for an observed edition date mismatch.
+The source's native backoff still schedules the next attempt. An identical
+failure code within the same selection and failure episode shares one delivery ID.
+
+The receiver rechecks the exact stored attempt, current binding and edition,
+active generation and pending candidate or latest recorded failure. Superseded
+or resolved work is dropped. A still-current failure with a live worker lease is
+deferred. An obsolete acknowledgement does not consume the newer attempt's
+failure episode receipt. The import-agent bearer only checks readiness for these events. Review
+and decisions remain in the protected administrator workflow. A selected recipe
+source is ineligible for legacy source claims, parser repair source changes or
+legacy source rechecks.
+
+Deploy the matching receiver and its imported `lib/ingestion/import-event-transport.mjs`
+on the OpenClaw host before selecting a pilot source. Verify both installed file
+hashes against the release SHA and run the existing connectivity probe. The probe
+only covers SSH and the restricted command. Validate the new event contract in
+disposable or mocked transport so the check cannot invoke Gateway on live work.
+An older receiver rejects recipe events and the outbox retains them for retry.
+
 POST operations:
 
 - `claim`: `sourceId`, `issueId`; returns a random, two-hour lease capability.

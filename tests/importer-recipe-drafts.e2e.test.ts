@@ -7,6 +7,10 @@ import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { Prisma } from "@prisma/client";
+import {
+  GET as importAgentGet,
+  POST as importAgentPost,
+} from "../app/api/ingestion/agent/route.ts";
 import { isPrismaSerializationConflict } from "../lib/prisma-errors.ts";
 import {
   changeRecipeActivation,
@@ -63,6 +67,8 @@ import {
 import { lockRecipeRosterPlan } from "../lib/ingestion/recipes/review-roster-plan.ts";
 import { lockRecipeTicketPlan } from "../lib/ingestion/recipes/review-ticket-plan.ts";
 import { drainIngestionNotificationOutbox } from "../lib/ingestion/notification-outbox.ts";
+import { drainImportEvents, type DispatchEvent } from "../lib/ingestion/import-events.ts";
+import { claimParserRepair, enqueueParserRepair } from "../lib/ingestion/parser-repairs.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 import { inspectRecipeShadow } from "../lib/ingestion/recipes/shadow.ts";
 import { runClaimedRecipe } from "../lib/ingestion/recipes/run-claimed-recipe.ts";
@@ -2796,12 +2802,48 @@ for (const [partial, deprecateAfter] of [
   });
 }
 
-test("direct organizer review fences observed dates and retains their sealed location", async () => {
+test("direct organizer review fences observed dates and retains their sealed location", async (t) => {
   const { edition, source, scope } = await createFixture("direct-organizer-dates");
   const dates = { startDate: "2027-07-01", endDate: "2027-07-04" };
   const dateLocator = organizerFixtureRecipe.steps[0].organizerInterval.selector;
   const proof = { ...dates, selector: dateLocator };
   const where = { id: source.id };
+  const sourceCommit = "a".repeat(40);
+  const authorization = "Bearer " + "synthetic-organizer-event-secret".repeat(2);
+  const previous = {
+    IMPORT_AGENT_SECRET: process.env.IMPORT_AGENT_SECRET,
+    DEPLOYED_COMMIT: process.env.DEPLOYED_COMMIT,
+  };
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  process.env.IMPORT_AGENT_SECRET = authorization.slice(7);
+  process.env.DEPLOYED_COMMIT = sourceCommit;
+  const eventEndpoint = "https://example.test/api/ingestion/agent/";
+  const readiness = async (event: DispatchEvent, authenticated = true) => {
+    const url = new URL(eventEndpoint);
+    url.searchParams.set("mode", "event");
+    url.searchParams.set("event", JSON.stringify(event));
+    const response = await importAgentGet(
+      new Request(url, {
+        headers: authenticated ? { authorization } : {},
+      }),
+    );
+    return authenticated ? response.json() : response.status;
+  };
+  const post = (body: object) =>
+    importAgentPost(
+      new Request(eventEndpoint, {
+        method: "POST",
+        headers: { authorization },
+        body: JSON.stringify(body),
+      }),
+    );
+  const obsolete = { ready: false, obsolete: true };
+  const ready = { ready: true, obsolete: false };
   const lastSuccessAt = new Date("2026-01-01");
   await db.festivalEdition.update({
     where: { id: edition.id },
@@ -2818,8 +2860,21 @@ test("direct organizer review fences observed dates and retains their sealed loc
       lastSuccessAt,
     },
   });
+  const priorRepair = {
+    sourceId: source.id,
+    festivalSlug: source.festivalSlug,
+    year: 2027,
+    sourceUrl: organizerTermsUrl,
+    parserKey: "manual_review",
+  };
+  const heldRepairId = await enqueueParserRepair(db, { ...priorRepair, issueId: "a".repeat(64) });
+  const heldRepair = await claimParserRepair(db, heldRepairId);
+  const pendingRepairId = await enqueueParserRepair(db, {
+    ...priorRepair,
+    issueId: "b".repeat(64),
+  });
   await registerRecipeDraft(db, scope, organizerFixtureBinding, organizerFixtureRecipe);
-  await changeRecipeActivation(db, {
+  const activation = {
     ...scope,
     expectedGeneration: 0,
     reason: "Exercise direct organizer interval review in a disposable database",
@@ -2827,16 +2882,20 @@ test("direct organizer review fences observed dates and retains their sealed loc
       revision: 1,
       captures: [
         {
-          format: "html",
+          format: "html" as const,
           observedAt: new Date().toISOString(),
           url: organizerTermsUrl,
           body: organizerTermsHtml(),
         },
       ],
     },
-  });
+  };
+  await changeRecipeActivation(db, activation);
+  const outboxKey = (attemptId: string) => "import-event-recipe-" + attemptId;
+  const readOutbox = (attemptId: string) =>
+    db.operationalState.findUnique({ where: { key: outboxKey(attemptId) } });
 
-  const run = async (body: string) => {
+  const run = async (body: string | null, onClaim?: () => Promise<void>) => {
     await db.festivalSource.update({ where, data: { nextRunAt: new Date(Date.now() - 10_000) } });
     const claim = await claimRecipeSourceLease(db, {
       ...scope,
@@ -2844,15 +2903,35 @@ test("direct organizer review fences observed dates and retains their sealed loc
       ttlMs: 120_000,
     });
     assert(claim);
-    const context = { trigger: "MANUAL", sourceCommit: "a".repeat(40) } as const;
+    await onClaim?.();
+    const context = { trigger: "MANUAL", sourceCommit } as const;
     const result = await runClaimedRecipe(db, claim, context, () => async (url) => {
       assert.equal(url, organizerTermsUrl);
+      if (body === null) return new Response(null, { status: 404 });
       return new Response(body, { headers: { "content-type": "text/html" } });
     });
-    const completed = await executeDueRecipe(db, claim, context, () => {
-      assert.fail("sealed terms must not be fetched again");
+    assert.equal(
+      await readOutbox(claim.pin.attemptId),
+      null,
+      "staging alone does not wake the receiver",
+    );
+    const completed = await executeDueRecipe(db, claim, context, () => async () => {
+      assert.equal(body, null, "sealed terms must not be fetched again");
+      return new Response(null, { status: 404 });
     });
-    return { result, completed };
+    return { result, completed, attemptId: claim.pin.attemptId };
+  };
+  const drain = async () => {
+    const events: DispatchEvent[] = [];
+    const outcome = await drainImportEvents(db, async (event) => {
+      events.push(event);
+    });
+    assert.equal(outcome.failed, 0);
+    assert.ok(
+      events.every(({ kind }) => kind === "recipe"),
+      "selected sources skip legacy repair",
+    );
+    return events;
   };
   const effects = () =>
     Promise.all([db.catalogPlaylistRefresh.count(), db.ingestionNotificationOutbox.count()]);
@@ -2871,6 +2950,67 @@ test("direct organizer review fences observed dates and retains their sealed loc
   );
   assert.equal(await db.editionOrganizer.count({ where: { editionId: edition.id } }), 0);
 
+  const failedDelivery = await drainImportEvents(db, async (event) => {
+    assert.equal(event.kind, "recipe");
+    throw new Error("simulate old receiver or transport outage");
+  });
+  assert.deepEqual(failedDelivery, { delivered: 0, failed: 1 });
+  const pending = await readOutbox(wrong.attemptId);
+  const retry = pending?.payload as { status: string; notBefore: string };
+  assert.equal(retry.status, "pending");
+  assert.equal(pending?.leaseOwner, null);
+  assert.ok(Date.parse(retry.notBefore) > Date.now());
+  await db.operationalState.update({
+    where: { key: outboxKey(wrong.attemptId) },
+    data: { payload: { ...retry, notBefore: new Date(0).toISOString() } },
+  });
+  const superseded = new Array<DispatchEvent>();
+  const race = await drainImportEvents(
+    db,
+    async (event) => {
+      superseded.push(event);
+      await run(organizerTermsHtml("2-3-4-5 July 2027"), async () => {
+        assert.deepEqual(await readiness(event), { ready: false, obsolete: false });
+      });
+      assert.deepEqual(await readiness(event), obsolete);
+      return "obsolete";
+    },
+    1,
+  );
+  assert.deepEqual(race, { delivered: 0, failed: 0 });
+  assert.equal(superseded.length, 1);
+  assert.equal(
+    await db.operationalState.findUnique({
+      where: { key: "import-dispatch-" + superseded[0].eventId },
+    }),
+    null,
+    "an obsolete acknowledgement must not consume the failure episode receipt",
+  );
+  const [mismatch] = await drain();
+  assert(mismatch?.kind === "recipe");
+  assert.equal(mismatch.notice, "recipeEditionDatesMismatch");
+  assert.equal(mismatch.eventId, superseded[0].eventId);
+  assert.notEqual(mismatch.attemptId, wrong.attemptId);
+  assert.equal(await readiness(mismatch, false), 401);
+  assert.deepEqual(await readiness(mismatch), ready);
+  assert.deepEqual(await readiness({ ...mismatch, sourceId: "unrelated" }), obsolete);
+  assert.deepEqual(await readiness({ ...mismatch, notice: "parser_error" }), obsolete);
+  const nextClaim = await run(organizerTermsHtml("2-3-4-5 July 2027"));
+  assert.notEqual(nextClaim.attemptId, wrong.attemptId);
+  assert.deepEqual(await readiness(mismatch), obsolete);
+  assert.deepEqual(await drain(), [], "same typed failure episode stays deduplicated");
+  const incomplete = await run(organizerTermsHtml("unknown dates"));
+  assert.deepEqual(incomplete.completed, { status: "failed", reason: "parser_error" });
+  const [parserFailure] = await drain();
+  assert(parserFailure?.kind === "recipe");
+  assert.equal(parserFailure.notice, "parser_error");
+  const inaccessible = await run(null);
+  assert.deepEqual(inaccessible.completed, { status: "failed", reason: "fetch_error" });
+  const [fetchFailure] = await drain();
+  assert(fetchFailure?.kind === "recipe");
+  assert.equal(fetchFailure.notice, "fetch_error");
+  assert.deepEqual(await readiness(parserFailure), obsolete);
+
   async function review(name: string) {
     const { result, completed } = await run(organizerTermsHtml(undefined, name));
     assert(result.status === "staged");
@@ -2882,8 +3022,64 @@ test("direct organizer review fences observed dates and retains their sealed loc
     return { ...key, captureId: result.captureId, manifestSha256: candidate.manifestSha256, name };
   }
   const first = await review(organizerFixtureName);
+  assert.deepEqual(await readiness(fetchFailure), obsolete);
+  const [handoff] = await drain();
+  assert(handoff?.kind === "recipe" && handoff.notice === "review");
+  assert.equal(handoff.candidateId, first.candidateId);
+  assert.deepEqual(await readiness(handoff), ready);
+  assert.deepEqual(await readiness({ ...handoff, candidateId: "unrelated" }), obsolete);
+  const sourceBefore = await db.festivalSource.findUniqueOrThrow({ where });
+  for (const body of [
+    { operation: "claim", sourceId: source.id, issueId: handoff.eventId },
+    { operation: "repair_claim", repairId: pendingRepairId },
+    {
+      operation: "repair_configure",
+      repairId: heldRepairId,
+      leaseToken: heldRepair.leaseToken,
+      expectedParserKey: "manual_review",
+      followLinkPattern: null,
+    },
+    {
+      operation: "repair_retarget",
+      repairId: heldRepairId,
+      leaseToken: heldRepair.leaseToken,
+      commit: sourceCommit,
+      decision: {
+        action: "apply",
+        reason: "Synthetic evidence for a legacy source retarget",
+        source: { url: organizerTermsUrl, strategies: ["json_ld_event"], refreshPolicy: "weekly" },
+        evidence: [
+          {
+            field: "source",
+            url: organizerTermsUrl,
+            checkedAt: new Date().toISOString(),
+            contentHash: "a".repeat(64),
+            excerpt: "Synthetic source evidence.",
+          },
+        ],
+      },
+    },
+    {
+      operation: "source_recheck",
+      sourceId: source.id,
+      editionId: edition.id,
+      editionYear: 2027,
+      sourceUrl: organizerTermsUrl,
+      parserKey: "manual_review",
+      commit: sourceCommit,
+    },
+  ])
+    assert.equal((await post(body)).status, 409);
+  assert.equal(
+    (await post({ operation: "approveOrganizer", candidateId: first.candidateId })).status,
+    400,
+  );
+  assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), sourceBefore);
+  assert.equal(await db.editionOrganizer.count({ where: { editionId: edition.id } }), 0);
+  assert.deepEqual(await effects(), originalEffects);
   const firstApproval = await approveRecipeOrganizer(db, first);
   assert(firstApproval.status === "approved" && firstApproval.publicationId);
+  assert.deepEqual(await readiness(handoff), obsolete);
   const changedName = "Changed Festivals SA/NV";
   const changed = await review(changedName);
   await db.festivalEdition.update({
@@ -2918,6 +3114,23 @@ test("direct organizer review fences observed dates and retains their sealed loc
   const unchanged = await approveRecipeOrganizer(db, await review(changedName));
   assert(unchanged.status === "approved" && unchanged.publicationId === null);
   assert.deepEqual(await effects(), originalEffects);
+  await review("Pending Rollback Fixture SA");
+  const [rollbackEvent] = await drain();
+  assert(rollbackEvent?.kind === "recipe" && rollbackEvent.notice === "review");
+  assert.deepEqual(await readiness(rollbackEvent), ready);
+  await changeRecipeActivation(db, {
+    ...scope,
+    expectedGeneration: 1,
+    reason: "Rehearse legacy rollback with pending organizer review",
+    target: null,
+  });
+  assert.deepEqual(await readiness(rollbackEvent), obsolete);
+  await changeRecipeActivation(db, { ...activation, expectedGeneration: 2 });
+  assert.deepEqual(
+    await readiness(rollbackEvent),
+    obsolete,
+    "a new selection cannot revive an earlier attempt",
+  );
 });
 
 test("exact organizer approval publishes once, then records an observed no-op without effects", async () => {

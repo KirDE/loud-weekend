@@ -104,6 +104,97 @@ test("known-host pin separators survive shell-escaped deployment env without wea
   );
 });
 
+test("recipe notifications recheck readiness and hand off only bounded dispositions", async () => {
+  const review = {
+    kind: "recipe",
+    eventId: "a".repeat(64),
+    sourceId: "source_1",
+    attemptId: "34b1ab24-1d97-4cc7-9724-0318cc2e723a",
+    notice: "review",
+    candidateId: "candidate_1",
+  };
+  const failure = {
+    kind: "recipe",
+    eventId: "b".repeat(64),
+    sourceId: review.sourceId,
+    attemptId: review.attemptId,
+    notice: "recipeEditionDatesMismatch",
+  };
+  for (const payload of [
+    review,
+    failure,
+    { ...failure, notice: "fetch_error" },
+    {
+      ...failure,
+      notice: "parser_error",
+    },
+  ])
+    assert.equal(validDispatchEvent(payload), true);
+  for (const payload of [
+    { ...review, candidateId: undefined },
+    { ...review, attemptId: "arbitrary" },
+    { ...review, eventId: [review.eventId] },
+    { ...review, sourceId: [review.sourceId] },
+    { ...failure, notice: "unknown" },
+    { ...failure, candidateId: review.candidateId },
+    { ...failure, reason: "untrusted extracted text" },
+  ])
+    assert.equal(validDispatchEvent(payload), false);
+
+  const dir = await mkdtemp(path.join(tmpdir(), "recipe-event-test-"));
+  const config = {
+    stateDir: path.join(dir, "state"),
+    apiConfig: path.join(dir, "api.json"),
+    agentId: "fixed",
+    runbook: "/fixed/runbook",
+  };
+  await writeFile(
+    config.apiConfig,
+    JSON.stringify({ baseUrl: "https://example.test", token: "test" }),
+  );
+  const sent = [];
+  const submit = async (params) => {
+    sent.push(params);
+    return { runId: "fixture", status: "accepted" };
+  };
+  const receive = (payload, disposition) =>
+    receiveEvent(payload, config, {
+      fetch: async (url, options) => {
+        assert.equal(url.pathname, "/api/ingestion/agent/");
+        assert.equal(url.searchParams.get("mode"), "event");
+        assert.deepEqual(JSON.parse(url.searchParams.get("event")), payload);
+        assert.equal(options.headers.authorization, "Bearer test");
+        assert.equal(options.redirect, "error");
+        return Response.json(disposition);
+      },
+      submit,
+    });
+  try {
+    await assert.rejects(receive(review, { ready: false, obsolete: false }));
+    const obsolete = await receive(
+      { ...review, attemptId: "34b1ab24-1d97-4cc7-9724-0318cc2e723b" },
+      { ready: false, obsolete: true },
+    );
+    assert.deepEqual(obsolete, { eventId: review.eventId, status: "obsolete" });
+    assert.equal(sent.length, 0);
+    await receive(review, { ready: true });
+    await receive(review, { ready: true });
+    await receive(failure, { ready: true });
+    assert.equal(sent.length, 2);
+    assert.equal(sent[0].idempotencyKey, "festival-import-" + review.eventId);
+    assert.match(sent[0].message, /exact pending candidate to an authorized administrator/);
+    assert.match(sent[1].message, /typed collection failure to the operator/);
+    assert.match(sent[1].message, /recipeEditionDatesMismatch/);
+    for (const { message } of sent) {
+      assert.match(message, /grants readiness lookup only/);
+      assert.match(message, /Do not claim a legacy issue or repair/);
+      assert.doesNotMatch(message, /claiming its existing capability/);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("deployment roundtrips multiline, hashed and metacharacter pins through Node env-file", async () => {
   const workflow = await readFile(
     new URL("../.github/workflows/deploy.yml", import.meta.url),
