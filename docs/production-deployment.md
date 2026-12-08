@@ -20,6 +20,53 @@ reject the missing deployment inputs. Roll back by restoring the previous author
 and root-owned wrapper files from the server backup. Remove obsolete root key
 authorization only after a successful deployment and external health checks.
 
+## Administrator automation on the host
+
+Background tasks can use the site's administrator routes through the existing
+authorized operator SSH connection. The production deployment account retains
+its release-only grant. Each command runs as `www-data`, uses the current
+release's environment and contacts the same app on loopback.
+
+Run this in the authorized root shell. The port is the web service's configured
+loopback port (3100 for a standard installation).
+
+```bash
+operator() {
+  local app=/opt/festival-radar release
+  release=$(readlink -e -- "$app/current") || return
+  systemd-run --quiet --pipe --wait --collect \
+    --property=User=www-data --property=Group=www-data --property=NoNewPrivileges=yes \
+    --property=EnvironmentFile="$app/shared/production.env" --property=WorkingDirectory="$release" \
+    --setenv=NODE_ENV=production --setenv=PORT=3100 \
+    "$release/.runtime/node" scripts/admin-operator.mjs "$@"
+}
+
+operator enable
+operator GET /api/admin/
+```
+
+`enable` provisions or re-enables the reserved `loud-weekend-automation` actor
+with site `ADMIN` privileges. Use `GET` on administrative pages and APIs, or pass
+JSON over stdin to the existing admin API for writes. For example, an exact
+source selection read uses the existing importer route with
+`operator POST /api/admin/importer-recipes/` and a JSON object containing
+`operation: "selection"` and the authorized `sourceId`. Commands return the
+route body and exit with code 3 for a rejected HTTP request. Keep responses
+inside the authorized workflow because administrative reads can include
+private data. Reconcile a timed-out write using the route's receipt.
+
+The credential is generated on the host for each command. It authorizes
+only administrative routes, expires within one minute and is removed when
+the command finishes. The host checks the live release first. Existing route
+authorization, origin checks, publication safeguards and audit receipts apply.
+The operator additionally records dispatch and HTTP status under its own actor
+ID. Query strings, request bodies and credentials are excluded from that audit.
+
+Run `operator disable` to revoke outstanding sessions and stop issuing new ones
+while retaining the actor in history. Finish or reconcile in-flight operations
+before interpreting their outcome. Releases predating this feature cannot read
+operator credentials.
+
 ## Notification scheduler
 
 Deployments install `festival-radar-notifications.timer` on the production host.

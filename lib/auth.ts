@@ -1,16 +1,16 @@
-import { createHash, randomBytes } from "node:crypto";
 import { cookies } from "next/headers";
 import { db } from "@/lib/db";
+import { OPERATOR_ID } from "@/lib/admin-operator-identity";
+import { newSessionToken, SESSION_COOKIE, sessionTokenHash } from "@/lib/session-token";
 
-export const SESSION_COOKIE = "festival_radar_session";
+export { SESSION_COOKIE };
 const SESSION_DAYS = 30;
 
-const digest = (value: string) => createHash("sha256").update(value).digest("hex");
-
 export async function createSession(userId: string) {
-  const token = randomBytes(32).toString("base64url");
+  if (userId === OPERATOR_ID) throw new Error("Operator identity requires an operator session.");
+  const token = newSessionToken();
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 86_400_000);
-  await db.session.create({ data: { userId, tokenHash: digest(token), expiresAt } });
+  await db.session.create({ data: { userId, tokenHash: sessionTokenHash(token), expiresAt } });
   (await cookies()).set(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
@@ -24,10 +24,10 @@ export async function currentSession() {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!token) return null;
   const session = await db.session.findUnique({
-    where: { tokenHash: digest(token) },
+    where: { tokenHash: sessionTokenHash(token) },
     include: { user: true },
   });
-  if (!session || session.expiresAt <= new Date()) return null;
+  if (!session || session.expiresAt <= new Date() || session.userId === OPERATOR_ID) return null;
   return session;
 }
 
@@ -45,6 +45,6 @@ export async function currentUser() {
 export async function destroySession() {
   const jar = await cookies();
   const token = jar.get(SESSION_COOKIE)?.value;
-  if (token) await db.session.deleteMany({ where: { tokenHash: digest(token) } });
+  if (token) await db.session.deleteMany({ where: { tokenHash: sessionTokenHash(token) } });
   jar.delete(SESSION_COOKIE);
 }

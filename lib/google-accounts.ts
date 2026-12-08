@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { isOperatorEmail, OPERATOR_ID } from "./admin-operator-identity.ts";
 
 type GoogleClaims = { subject: string; email: string };
 
@@ -17,12 +18,14 @@ function translateConflict(error: unknown): never {
 
 // The Google subject, never its email address, controls access to a linked account.
 export async function googleLoginAccount(db: PrismaClient, identity: GoogleClaims) {
+  if (isOperatorEmail(identity.email)) throw new GoogleAccountConflict();
   try {
     return await db.$transaction(async (tx) => {
       const existing = await tx.googleIdentity.findUnique({
         where: { subject: identity.subject },
         select: { userId: true },
       });
+      if (existing?.userId === OPERATOR_ID) throw new GoogleAccountConflict();
       if (existing) return existing.userId;
       const user = await tx.user.create({
         data: { email: identity.email, googleIdentity: { create: { subject: identity.subject } } },
@@ -42,6 +45,7 @@ export async function linkGoogleAccount(
   userId: string,
   subject: string,
 ) {
+  if (userId === OPERATOR_ID) throw new GoogleAccountConflict();
   try {
     return await db.$transaction(async (tx) => {
       const session = await tx.$queryRaw<{ id: string }[]>`
