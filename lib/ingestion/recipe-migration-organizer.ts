@@ -7,7 +7,7 @@ import {
 } from "./recipe-migration-parity.ts";
 import type { Capture } from "./recipes/capture.ts";
 import { reconcileSealedRecipeReview } from "./recipes/review-observations.ts";
-import { planOrganizerReview } from "./recipes/review-organizer-plan.ts";
+import { recipeBinding } from "./recipes/schema.ts";
 import { prepareRecipeCaptureSet, replaySealedRecipe } from "./recipes/sealed-replay.ts";
 
 type OrganizerBinding = Parameters<typeof registeredEditionOrganizerSource>[0] & {
@@ -16,7 +16,7 @@ type OrganizerBinding = Parameters<typeof registeredEditionOrganizerSource>[0] &
   editionYear: number;
 };
 
-/** Compare a registered direct terms reader with recipe discovery over one retained document set. */
+/** Compare the registered terms reader with sealed recipe observations on the same captured bytes. */
 export function reportOrganizerMigrationCase(
   input: {
     source: OrganizerBinding;
@@ -36,9 +36,11 @@ export function reportOrganizerMigrationCase(
     throw new Error("Unbound organizer evidence source");
   if (![revisions.legacy, revisions.recipe].every((rev) => /^[0-9a-f]{40}$/u.test(rev)))
     throw new Error("Migration report requires exact implementation commits");
-  const sealed = prepareRecipeCaptureSet(binding, recipe, captures, expiresAt);
+  const parsedBinding = recipeBinding.parse(binding);
+  const recipeEntryUrl = parsedBinding.origin + parsedBinding.entryPath;
+  const sealed = prepareRecipeCaptureSet(parsedBinding, recipe, captures, expiresAt);
   const replay = replaySealedRecipe(
-    binding,
+    parsedBinding,
     recipe,
     sealed.sha256,
     sealed.manifest,
@@ -61,7 +63,12 @@ export function reportOrganizerMigrationCase(
     attempt: { sourceId: source.id, editionId: source.editionId },
     preview: replay.preview,
   });
-  const organizerFromSamePage = organizerName?.evidence.url === source.url;
+  const provenanceBlocker =
+    organizerName && organizerName.evidence.url !== source.url
+      ? "organizerPageMismatch"
+      : recipeEntryUrl !== source.url
+        ? "recipeEntryDoesNotMatchRegisteredSource"
+        : null;
   const recipeFacts = { organizerName: organizerName?.value ?? null };
   const snapshot = {
     sourceId: source.id,
@@ -84,20 +91,23 @@ export function reportOrganizerMigrationCase(
       reviewedName: input.reviewedName ?? null,
     }),
   };
-  const plan =
+  // Sealed organizer observations prove a year only. The catalogue interval
+  // is a comparison baseline and cannot stand in for observed dates.
+  const supportedOrganizer =
+    organizerName &&
+    !lineup &&
+    !reconciliation.review.length &&
+    reconciliation.requiredCollectionComplete;
+  const recipeOrganizerBlocker =
     input.reviewedName === undefined
       ? null
-      : planOrganizerReview({
-          preview: replay.preview,
-          observationPreview: reconciliation,
-          sourceId: source.id,
-          editionId: source.editionId,
-          festivalSlug: source.festivalSlug,
-          editionYear: source.editionYear,
-          startDate: baseline.startDate,
-          endDate: baseline.endDate,
-          name: input.reviewedName,
-        });
+      : !supportedOrganizer
+        ? "unsupportedClaims"
+        : (provenanceBlocker ??
+          (organizerName.value === input.reviewedName
+            ? "recipeEditionDatesUnproven"
+            : "intentMismatch"));
+  const recipeOrganizerDecision = recipeOrganizerBlocker ? "blocked" : "notEvaluated";
   const comparableDecision = {
     changes: "applicationNotEvaluated",
     proposedDownstreamWork: "notEvaluated",
@@ -135,14 +145,15 @@ export function reportOrganizerMigrationCase(
         completeness: reconciliation.requiredCollectionComplete,
         conflicts: [
           ...reconciliation.review.map(({ reason }) => reason),
-          ...(organizerName && !organizerFromSamePage ? ["organizerPageMismatch"] : []),
+          ...(provenanceBlocker ? [provenanceBlocker] : []),
+          ...(organizerName ? ["recipeEditionDatesUnproven"] : []),
         ],
         omissions: organizerName ? [] : ["organizerName"],
       },
       decision: {
         ...comparableDecision,
-        reviewReasons: plan?.status === "blocked" ? [plan.reason] : [],
-        publicationEligibility: plan?.status ?? "notEvaluated",
+        reviewReasons: recipeOrganizerBlocker ? [recipeOrganizerBlocker] : [],
+        publicationEligibility: recipeOrganizerDecision,
       },
     },
     dispositions,
@@ -153,12 +164,14 @@ export function reportOrganizerMigrationCase(
     inventoryFamily: "organizerDiscovery",
     evidenceGaps: [
       "sourceWideCoverageNotEstablished",
-      plan ? "protectedApplicationNotEvaluated" : "protectedDecisionNotEvaluated",
+      "protectedDecisionNotEvaluated",
       "downstreamProposalNotEvaluated",
     ],
     observed: { legacy: proof?.name ?? null, recipe: organizerName?.value ?? null },
-    recipeOrganizerDecision: plan?.status ?? "notEvaluated",
-    recipeOrganizerBlocker: plan?.status === "blocked" ? plan.reason : null,
+    recipeEntryUrl,
+    recipeOrganizerEvidence: organizerName?.evidence ?? null,
+    recipeOrganizerDecision,
+    recipeOrganizerBlocker,
     recipeDiscoveryComplete: reconciliation.requiredCollectionComplete,
   };
 }

@@ -111,13 +111,10 @@ export function buildOrganizerMigrationLedger(
     cases,
     ({ source }) => ({ sourceId: source.id, editionId: source.editionId }),
     (input, dispositions) => reportOrganizerMigrationCase(input, revisions, dispositions),
-    (report, input, scenario) => {
-      if (!("recipeOrganizerDecision" in report)) return false;
-      if (scenario === "failure") return report.recipeOrganizerDecision === "blocked";
-      return (
-        report.recipeOrganizerDecision === "planned" &&
-        (report.observed.recipe === input.baseline.organizerName) === (scenario === "unchanged")
-      );
-    },
+    // The recipe lane cannot yet observe the interval needed for a positive decision.
+    (report, _, scenario) =>
+      "recipeOrganizerDecision" in report &&
+      scenario === "failure" &&
+      report.recipeOrganizerDecision === "blocked",
   );
 }
