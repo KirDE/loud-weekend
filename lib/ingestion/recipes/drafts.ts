@@ -63,6 +63,8 @@ export function validateRecipeDraft(
 
 function assertOperationalReaders(recipe: ReturnType<typeof validateRecipePair>["recipe"]) {
   const [entry] = recipe.steps;
+  // Schema validation admits this proof only on an organizer-only direct HTML step.
+  if (entry.organizerInterval) return;
   if (
     recipe.steps.length === 1 &&
     entry.edition.kind === "html" &&

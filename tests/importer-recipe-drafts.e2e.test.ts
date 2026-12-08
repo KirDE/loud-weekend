@@ -94,6 +94,13 @@ import {
   replayRecipeDraft,
 } from "../lib/ingestion/recipes/drafts.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import {
+  organizerFixtureBinding,
+  organizerFixtureName,
+  organizerFixtureRecipe,
+  organizerTermsHtml,
+  organizerTermsUrl,
+} from "./support/recipe-organizer.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 // The immutable fixture is the last suite before CI discards its disposable database.
@@ -2788,6 +2795,130 @@ for (const [partial, deprecateAfter] of [
     }
   });
 }
+
+test("direct organizer review fences observed dates and retains their sealed location", async () => {
+  const { edition, source, scope } = await createFixture("direct-organizer-dates");
+  const dates = { startDate: "2027-07-01", endDate: "2027-07-04" };
+  const dateLocator = organizerFixtureRecipe.steps[0].organizerInterval.selector;
+  const proof = { ...dates, selector: dateLocator };
+  const where = { id: source.id };
+  const lastSuccessAt = new Date("2026-01-01");
+  await db.festivalEdition.update({
+    where: { id: edition.id },
+    data: { startDate: new Date(dates.startDate), endDate: new Date(dates.endDate) },
+  });
+  await db.festivalSource.update({
+    where,
+    data: {
+      url: organizerTermsUrl,
+      enabled: true,
+      parserKey: "manual_review",
+      cadenceSeconds: 86400,
+      configurationBackfilledAt: new Date(),
+      lastSuccessAt,
+    },
+  });
+  await registerRecipeDraft(db, scope, organizerFixtureBinding, organizerFixtureRecipe);
+  await changeRecipeActivation(db, {
+    ...scope,
+    expectedGeneration: 0,
+    reason: "Exercise direct organizer interval review in a disposable database",
+    target: {
+      revision: 1,
+      captures: [
+        {
+          format: "html",
+          observedAt: new Date().toISOString(),
+          url: organizerTermsUrl,
+          body: organizerTermsHtml(),
+        },
+      ],
+    },
+  });
+
+  const run = async (body: string) => {
+    await db.festivalSource.update({ where, data: { nextRunAt: new Date(Date.now() - 10_000) } });
+    const claim = await claimRecipeSourceLease(db, {
+      ...scope,
+      owner: randomUUID(),
+      ttlMs: 120_000,
+    });
+    assert(claim);
+    const context = { trigger: "MANUAL", sourceCommit: "a".repeat(40) } as const;
+    const result = await runClaimedRecipe(db, claim, context, () => async (url) => {
+      assert.equal(url, organizerTermsUrl);
+      return new Response(body, { headers: { "content-type": "text/html" } });
+    });
+    const completed = await executeDueRecipe(db, claim, context, () => {
+      assert.fail("sealed terms must not be fetched again");
+    });
+    return { result, completed };
+  };
+  const effects = () =>
+    Promise.all([db.catalogPlaylistRefresh.count(), db.ingestionNotificationOutbox.count()]);
+  const originalEffects = await effects();
+  const wrong = await run(organizerTermsHtml("2-3-4-5 July 2027"));
+  assert(wrong.result.status === "blocked");
+  assert.equal(wrong.result.reason, "recipeEditionDatesMismatch");
+  assert.deepEqual(wrong.completed, { status: "failed", reason: "parser_error" });
+  assert.deepEqual(
+    (await db.festivalSource.findUniqueOrThrow({ where })).lastSuccessAt,
+    lastSuccessAt,
+  );
+  assert.equal(
+    await db.ingestionAttempt.count({ where: { recipeCaptureId: wrong.result.captureId } }),
+    0,
+  );
+  assert.equal(await db.editionOrganizer.count({ where: { editionId: edition.id } }), 0);
+
+  async function review(name: string) {
+    const { result, completed } = await run(organizerTermsHtml(undefined, name));
+    assert(result.status === "staged");
+    assert.deepEqual(completed, { status: "reviewPending" });
+    const key = { candidateId: result.candidateId, actorId: scope.actorId };
+    const candidate = await inspectStagedRecipeReview(db, key);
+    assert(candidate.status === "pendingMatch");
+    assert.deepEqual(candidate.organizerInterval, proof);
+    return { ...key, captureId: result.captureId, manifestSha256: candidate.manifestSha256, name };
+  }
+  const first = await review(organizerFixtureName);
+  const firstApproval = await approveRecipeOrganizer(db, first);
+  assert(firstApproval.status === "approved" && firstApproval.publicationId);
+  const changedName = "Changed Festivals SA/NV";
+  const changed = await review(changedName);
+  await db.festivalEdition.update({
+    where: { id: edition.id },
+    data: { endDate: new Date("2027-07-05") },
+  });
+  assert.deepEqual(await approveRecipeOrganizer(db, changed), {
+    status: "blocked",
+    reason: "catalogueChanged",
+  });
+  await db.festivalEdition.update({
+    where: { id: edition.id },
+    data: { endDate: new Date(dates.endDate) },
+  });
+  const approval = await approveRecipeOrganizer(db, changed);
+  assert(approval.status === "approved" && approval.publicationId);
+  assert.notEqual(approval.publicationId, firstApproval.publicationId);
+  assert.deepEqual(await approveRecipeOrganizer(db, changed), approval);
+  const canonical = await db.editionOrganizer.findUniqueOrThrow({
+    where: { editionId: edition.id },
+    include: { publication: true },
+  });
+  assert.equal(canonical.name, changedName);
+  assert.equal(canonical.sourceUrl, organizerTermsUrl);
+  assert.equal(canonical.publicationId, approval.publicationId);
+  assert.equal(canonical.startDate.toISOString().slice(0, 10), dates.startDate);
+  assert.equal(canonical.endDate.toISOString().slice(0, 10), dates.endDate);
+  assert.deepEqual(canonical.publication.fields, ["organizer"]);
+  const evidence = canonical.publication.evidence as { organizer: { interval: unknown } };
+  assert.deepEqual(evidence.organizer.interval, proof);
+
+  const unchanged = await approveRecipeOrganizer(db, await review(changedName));
+  assert(unchanged.status === "approved" && unchanged.publicationId === null);
+  assert.deepEqual(await effects(), originalEffects);
+});
 
 test("exact organizer approval publishes once, then records an observed no-op without effects", async () => {
   const { source, scope, user, edition, makeBinding, makeRecipe } =
