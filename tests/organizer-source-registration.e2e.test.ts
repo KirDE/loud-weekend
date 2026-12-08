@@ -2,6 +2,8 @@ import type { Prisma } from "@prisma/client";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { execFileSync, spawnSync } from "node:child_process";
+import { ROCK_WERCHTER_TERMS } from "../lib/ingestion/adapters/edition-organizer.ts";
+import { registeredEditionOrganizerSource } from "../lib/ingestion/edition-organizer-collector.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { registerOrganizerGuidance } from "../lib/sources/register-organizer-guidance.ts";
@@ -184,7 +186,7 @@ test("native registration CLI preflights, atomically creates, replays and refuse
   }
 });
 async function assertIndependentRegistration(fixture: {
-  kind: "admission" | "rail-shuttle";
+  kind: "admission" | "rail-shuttle" | "organizer-terms";
   slug: string;
   countryCode: string;
   officialUrl: string;
@@ -225,6 +227,23 @@ async function assertIndependentRegistration(fixture: {
     commit,
   };
   const where = { festivalId: festival.id };
+  const cli = (apply?: string) =>
+    JSON.parse(
+      execFileSync(
+        process.execPath,
+        [
+          "scripts/register-organizer-guidance.mjs",
+          `--kind=${input.kind}`,
+          `--slug=${input.festivalSlug}`,
+          `--edition=${input.editionId}`,
+          `--year=${input.editionYear}`,
+          `--source=${input.sourceUrl}`,
+          `--commit=${input.commit}`,
+          ...(apply ? [`--apply=${apply}`] : []),
+        ],
+        { encoding: "utf8" },
+      ),
+    );
   try {
     const roster = await db.festivalSource.create({
       data: {
@@ -242,7 +261,7 @@ async function assertIndependentRegistration(fixture: {
         nextRunAt: new Date(Date.now() + 86400000),
       },
     });
-    const plan = await registerOrganizerGuidance(db, input);
+    const plan = cli();
     assert.equal(plan.applied, false);
     assert.equal(plan.sourceId, null);
     assert.deepEqual(await db.festivalSource.findMany({ where }), [roster]);
@@ -250,6 +269,7 @@ async function assertIndependentRegistration(fixture: {
       registerOrganizerGuidance(db, { ...input, editionYear: edition.year + 1 }),
       /exact edition/,
     );
+    await assert.rejects(registerOrganizerGuidance(db, input, "b".repeat(64)), /plan changed/);
     await db.festival.update({
       where: { id: festival.id },
       data: { officialUrl: "https://unrelated.example/" },
@@ -259,7 +279,7 @@ async function assertIndependentRegistration(fixture: {
       where: { id: festival.id },
       data: { officialUrl: festival.officialUrl },
     });
-    const applied = await registerOrganizerGuidance(db, input, plan.fingerprint);
+    const applied = cli(plan.fingerprint);
     assert.equal(applied.applied, true);
     assert.ok(applied.sourceId);
     const source = await db.festivalSource.findUniqueOrThrow({ where: { id: applied.sourceId } });
@@ -277,13 +297,30 @@ async function assertIndependentRegistration(fixture: {
     for (const field of ["fetchUrl", "followLinkPattern", "requestHeaders"] as const) {
       assert.equal(source[field], null);
     }
-    const replay = await registerOrganizerGuidance(db, input, plan.fingerprint);
+    if (fixture.kind === "organizer-terms") assert.ok(registeredEditionOrganizerSource(source));
+    const scheduled = await db.festivalSource.update({
+      where: { id: source.id },
+      data: { nextRunAt: new Date(Date.now() + 86400000), lastAttemptAt: new Date() },
+    });
+    const replay = cli(plan.fingerprint);
     assert.equal(replay.applied, false);
+    assert.equal(replay.alreadyConfigured, true);
     assert.equal(replay.sourceId, source.id);
     assert.equal(await db.festivalSource.count({ where }), 2);
     assert.deepEqual(await db.festivalSource.findUnique({ where: { id: roster.id } }), roster);
-    assert.deepEqual(await db.festivalSource.findUnique({ where: { id: source.id } }), source);
+    assert.deepEqual(await db.festivalSource.findUnique({ where: { id: source.id } }), scheduled);
     assert.deepEqual(await db.festivalEdition.findUnique({ where: { id: edition.id } }), edition);
+    const conflicting = await db.festivalSource.update({
+      where: { id: source.id },
+      data: { fetchUrl: fixture.existingUrl },
+    });
+    await assert.rejects(registerOrganizerGuidance(db, input, plan.fingerprint), /not replaced/);
+    assert.deepEqual(await db.festivalSource.findUnique({ where: { id: source.id } }), conflicting);
+    await db.festivalEdition.update({
+      where: { id: edition.id },
+      data: { recordState: "ARCHIVED" },
+    });
+    await assert.rejects(registerOrganizerGuidance(db, input, plan.fingerprint), /exact edition/);
     assert.deepEqual(
       await db.adminAuditEntry.findMany({
         where: {
@@ -295,6 +332,12 @@ async function assertIndependentRegistration(fixture: {
       [{ metadata: { ...applied, published: false, providerJobs: 0 } }],
     );
     assert.equal(await db.catalogPublication.count({ where: { festivalSlug: festival.slug } }), 0);
+    assert.equal(await db.editionOrganizer.count({ where: { editionId: edition.id } }), 0);
+    assert.equal(await db.ingestionAttempt.count({ where: { festivalSlug: festival.slug } }), 0);
+    assert.equal(
+      await db.catalogPlaylistRefresh.count({ where: { festivalSlug: festival.slug } }),
+      0,
+    );
   } finally {
     await db.festivalSource.deleteMany({ where });
     await db.festival.delete({ where: { id: festival.id } });
@@ -318,6 +361,15 @@ for (const fixture of [
     officialUrl: "https://www.graspop.be/",
     existingUrl: "https://www.graspop.be/en/info/festival-essentials",
     sourceUrl: "https://www.graspop.be/en/info/shuttles",
+    strategy: "manual_review",
+  },
+  {
+    kind: "organizer-terms",
+    slug: "rock-werchter",
+    countryCode: "BE",
+    officialUrl: "https://rockwerchter.be/",
+    existingUrl: "https://www.rockwerchter.be/en/",
+    sourceUrl: ROCK_WERCHTER_TERMS,
     strategy: "manual_review",
   },
 ] as const) {

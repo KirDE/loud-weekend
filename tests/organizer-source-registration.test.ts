@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { spawnSync } from "node:child_process";
+import { ROCK_WERCHTER_TERMS } from "../lib/ingestion/adapters/edition-organizer.ts";
 import {
   organizerRegistrationInput,
   organizerRegistrationIdentity,
@@ -95,4 +96,27 @@ test("rail registration accepts only the adapter's Graspop organizer page, not t
     { sourceUrl: rail.sourceUrl + "?edition=2027" },
   ])
     assert.throws(() => organizerRegistrationIdentity({ ...rail, ...change }), /Unregistered/);
+});
+
+test("organizer terms registration requires the adapter's exact URL for the festival", () => {
+  const terms = {
+    ...input,
+    kind: "organizer-terms" as const,
+    festivalSlug: "rock-werchter",
+    sourceUrl: ROCK_WERCHTER_TERMS,
+  };
+  assert.deepEqual(organizerRegistrationIdentity(organizerRegistrationInput.parse(terms)), {
+    organizerHost: "rockwerchter.be",
+    url: ROCK_WERCHTER_TERMS,
+  });
+  for (const change of [
+    { festivalSlug: "rock-am-ring" },
+    { sourceUrl: "https://www.rockwerchter.be/en/" },
+    { sourceUrl: "https://rockwerchter.be/en/conditions-of-sale" },
+    { sourceUrl: ROCK_WERCHTER_TERMS + "/" },
+    { sourceUrl: ROCK_WERCHTER_TERMS + "?year=2027" },
+    { sourceUrl: "https://rockwerchter.be.foreign.test/en/conditions-of-sale" },
+  ]) {
+    assert.throws(() => organizerRegistrationIdentity({ ...terms, ...change }), /Unregistered/);
+  }
 });
