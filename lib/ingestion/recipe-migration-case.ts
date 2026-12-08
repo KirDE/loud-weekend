@@ -4,13 +4,15 @@ import { extractFestivalCandidate } from "./extract.ts";
 import { evaluateCandidate } from "./policy.ts";
 import {
   finalLineupBlocksAdditions,
+  hasRosterOnlyIdentityProof,
   planLineupReview,
   prepareLineupReview,
   type LineupPlanningBaseline,
   type LineupPlanningIdentity,
+  type RosterProofArtist,
 } from "./recipes/review-lineup-plan.ts";
 import { planHeadlinerAdditions } from "./recipes/review-headliner-additions.ts";
-import { lineupApprovalIntent } from "./recipes/review-receipt.ts";
+import { lineupDecisionIntent } from "./recipes/review-receipt.ts";
 import { reconcileSealedRecipeReview } from "./recipes/review-observations.ts";
 import { prepareRecipeCaptureSet, replaySealedRecipe } from "./recipes/sealed-replay.ts";
 import { validateRecipePair } from "./recipes/schema.ts";
@@ -23,12 +25,17 @@ import {
 } from "./recipe-migration-parity.ts";
 import type { FestivalSource } from "./types.ts";
 
+type ReplayObservations = Extract<
+  ReturnType<typeof replaySealedRecipe>,
+  { status: "replayed" }
+>["preview"]["observations"];
+
 type Case = {
   sourceId: string;
   editionId: string;
   source: FestivalSource;
   baseline: Festival;
-  artists: AliasArtist[];
+  artists: RosterProofArtist[];
   binding: unknown;
   recipe: unknown;
   captures: readonly Capture[];
@@ -42,7 +49,7 @@ type Case = {
 
 function validateLineupIdentities(
   pilot: NonNullable<Case["reviewedLineup"]>,
-  artists: AliasArtist[],
+  artists: RosterProofArtist[],
 ) {
   const global = new Map(artists.map((artist) => [artist.id, artist]));
   if (
@@ -52,8 +59,13 @@ function validateLineupIdentities(
     throw new Error("Offline lineup pilot requires unique frozen artist IDs");
   for (const { identitySha256: _digest, ...artist } of pilot.identities) {
     const pinned = global.get(artist.id);
-    if (!pinned || migrationDigest(artist) !== migrationDigest(pinned))
+    if (!pinned)
       throw new Error("Offline lineup pilot must share the same frozen artist identities");
+    const { identityState, ...pinnedArtist } = pinned;
+    if (migrationDigest(artist) !== migrationDigest(pinnedArtist))
+      throw new Error("Offline lineup pilot must share the same frozen artist identities");
+    if (identityState !== undefined && identityState !== "LINKED")
+      throw new Error("Offline lineup pilot linked proof disagrees with the frozen artist state");
   }
   for (const { artistId, artist } of pilot.lineup) {
     const pinned = global.get(artistId);
@@ -81,6 +93,7 @@ function projectReviewedLineup(
   input: Case,
   batch: Parameters<typeof prepareLineupReview>[0],
   sha256: string,
+  observation: ReplayObservations["lineup"],
 ) {
   const pilot = input.reviewedLineup;
   if (!pilot) return null;
@@ -102,7 +115,7 @@ function projectReviewedLineup(
   ) {
     throw new Error("Offline lineup pilot must share the same completeness and finality");
   }
-  const intent = lineupApprovalIntent.parse({
+  const intent = lineupDecisionIntent.parse({
     captureId: sha256,
     manifestSha256: sha256,
     artists: pilot.selection,
@@ -115,8 +128,12 @@ function projectReviewedLineup(
     prepared,
     pilot.lineup,
     pilot.identities.filter(({ id }) => selectedIds.has(id)),
+    observation,
   );
   if (plan.status === "blocked") return plan;
+  const rosterOnly = intent.artists.filter(({ identitySha256 }) => identitySha256 === null);
+  if (rosterOnly.length && !hasRosterOnlyIdentityProof(rosterOnly, input.artists))
+    return { status: "blocked" as const, reason: "rosterIdentityNotEstablished" };
   if (plan.additions.length && finalLineupBlocksAdditions(pilot))
     return { status: "blocked" as const, reason: "finalLineupRequiresReview" };
   return {
@@ -127,16 +144,7 @@ function projectReviewedLineup(
 }
 
 /** Proposed additions only. The existing operational review never consumes this result. */
-function projectHeadliners(
-  input: Case,
-  {
-    headliners,
-    lineup,
-  }: Extract<
-    ReturnType<typeof replaySealedRecipe>,
-    { status: "replayed" }
-  >["preview"]["observations"],
-) {
+function projectHeadliners(input: Case, { headliners, lineup }: ReplayObservations) {
   const blocked = <T extends string>(reason: T) => ({ status: "blocked" as const, reason });
   if (!headliners) return blocked("headlinerEvidenceUnavailable");
   const pilot = input.reviewedLineup;
@@ -202,7 +210,12 @@ export function replaySingleDocumentMigrationCase(input: Case) {
     attempt: { sourceId, editionId },
     preview: replay.preview,
   });
-  const lineupPlan = projectReviewedLineup(input, preview.batch, prepared.sha256);
+  const lineupPlan = projectReviewedLineup(
+    input,
+    preview.batch,
+    prepared.sha256,
+    replay.preview.observations.lineup,
+  );
   const headlinerPlan = pair.recipe.steps.some(({ fields }) => fields.headliners)
     ? projectHeadliners(input, replay.preview.observations)
     : null;
