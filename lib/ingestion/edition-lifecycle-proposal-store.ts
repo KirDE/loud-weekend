@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { PrismaClient, Prisma } from "@prisma/client";
 import { z } from "zod";
+import { proposalReviewerAllowed } from "../admin-policy.ts";
 import {
   lifecycleProposalSchema as schema,
   publicEditionLifecycleSchema,
@@ -206,15 +207,7 @@ export async function decideEditionLifecycle(
     // Shared lock prevents concurrent role revocation from crossing this decision.
     await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${input.actorId} FOR SHARE`;
     const actor = await tx.user.findUnique({ where: { id: input.actorId } });
-    const allowed = (process.env.ADMIN_EMAILS ?? "")
-      .split(",")
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean);
-    if (
-      !actor ||
-      !["ADMIN", "EDITOR"].includes(actor.role) ||
-      !allowed.includes(actor.email.toLowerCase())
-    ) {
+    if (!proposalReviewerAllowed(actor)) {
       throw new Error("Authorized lifecycle reviewer required");
     }
     const initial = await tx.editionLifecycleProposalSnapshot.findUniqueOrThrow({

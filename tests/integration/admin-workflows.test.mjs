@@ -1,6 +1,8 @@
 import { claimRecipeSourceLease } from "../../lib/ingestion/lease.ts";
 import { executeDueRecipe } from "../../lib/ingestion/recipes/due-worker.ts";
 import { readCatalog } from "../../lib/catalog/repository.ts";
+import { stageEditionLifecycle } from "../../lib/ingestion/edition-lifecycle-proposal-store.ts";
+import { stageHellfestOffers } from "../../lib/ingestion/ticket-offer-proposal-store.ts";
 import {
   OPERATOR_COOKIE,
   OPERATOR_EMAIL,
@@ -12,6 +14,7 @@ import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import sharp from "sharp";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -254,7 +257,74 @@ async function operator(args, body, env) {
   return { code, stdout, stderr };
 }
 
-test("the on-host automation administrator can operate without a browser account session", async () => {
+async function checkProposalDecisions(t) {
+  const cases = [
+    {
+      slug: "rock-en-seine",
+      url: "https://www.rockenseine.com/",
+      fixture: "rock-en-seine/hiatus.html",
+      parserVersion: "rock-en-seine-hiatus-v1",
+      route: "edition-lifecycle",
+      stage: stageEditionLifecycle,
+      decisions: db.editionLifecycleReviewDecision,
+    },
+    {
+      slug: "hellfest",
+      url: "https://hellfest.fr/",
+      fixture: "hellfest/offer-cards.html",
+      route: "ticket-offers",
+      stage: stageHellfestOffers,
+      decisions: db.ticketOfferReviewDecision,
+    },
+  ];
+  for (const { slug, url, fixture, parserVersion, route, stage, decisions } of cases) {
+    const festival = await db.festival.create({
+      data: {
+        slug,
+        officialUrl: url,
+        name: "Synthetic " + slug,
+        country: "France",
+        countryCode: "FR",
+      },
+    });
+    let proposalId;
+    t.after(async () => {
+      if (proposalId) await decisions.deleteMany({ where: { snapshotId: proposalId } });
+      await db.festival.delete({ where: { id: festival.id } });
+    });
+    const edition = await db.festivalEdition.create({
+      data: {
+        festivalId: festival.id,
+        year: 2027,
+        status: "CONFIRMED",
+        ticketStatus: "UNKNOWN",
+        recordState: "CURRENT",
+        completeness: "COMPLETE",
+        sourceUpdatedAt: new Date(),
+      },
+    });
+    const proposal = await stage(db, {
+      editionId: edition.id,
+      parserVersion,
+      html: await readFile(new URL(`../fixtures/${fixture}`, import.meta.url), "utf8"),
+      requestedUrl: url,
+      finalUrl: url,
+      status: 200,
+      observedAt: new Date().toISOString(),
+    });
+    proposalId = proposal.id;
+    const result = await operator(["POST", `/api/admin/${route}/snapshots/${proposal.id}`], {
+      decision: "reject",
+      expectedContentHash: proposal.contentHash,
+    });
+    assert.equal(result.code, 0, result.stdout || result.stderr);
+    const stored = await decisions.findUniqueOrThrow({ where: { snapshotId: proposal.id } });
+    assert.equal(stored.actorId, OPERATOR_ID);
+    assert.equal(stored.decision, "reject");
+  }
+}
+
+test("the on-host automation administrator can operate without a browser account session", async (t) => {
   const request = ["GET", "/api/admin"];
   const anonymous = new Client();
   assert.equal((await anonymous.json("/api/admin")).status, 403);
@@ -292,6 +362,7 @@ test("the on-host automation administrator can operate without a browser account
   });
   assert.equal(entry.actorId, OPERATOR_ID);
   assert.equal(entry.actorLabel, OPERATOR_EMAIL);
+  await checkProposalDecisions(t);
   assert.equal(await db.session.count({ where: { userId: OPERATOR_ID } }), 0);
   const source = await db.festivalSource.findFirstOrThrow({
     where: { festivalSlug: "wacken-open-air" },

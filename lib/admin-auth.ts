@@ -1,15 +1,12 @@
 import type { UserRole } from "@prisma/client";
 import { currentUser } from "@/lib/auth";
 import { currentOperatorAdmin } from "@/lib/admin-operator-access";
+import { ADMIN_ROLES, roleAllowed } from "@/lib/admin-policy";
 import { error } from "@/lib/api";
 export { rejectUntrustedOrigin, requestHasTrustedOrigin } from "@/lib/request-origin";
+export { ADMIN_ROLES, roleAllowed };
 
 export type AdminActor = { id: string; email: string; role: UserRole };
-export const ADMIN_ROLES: readonly UserRole[] = ["EDITOR", "ADMIN"];
-
-export function roleAllowed(role: UserRole, allowed: readonly UserRole[] = ADMIN_ROLES) {
-  return allowed.includes(role);
-}
 
 export function accessStatus(role: UserRole | null, allowed: readonly UserRole[] = ADMIN_ROLES) {
   if (!role) return 401;

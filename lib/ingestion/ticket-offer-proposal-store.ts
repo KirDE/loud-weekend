@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { PrismaClient, Prisma } from "@prisma/client";
 import { z } from "zod";
+import { proposalReviewerAllowed } from "../admin-policy.ts";
 import { ticketOfferProposalSchema as schema } from "../domain/ticket-offer-review.ts";
 import {
   extractHellfestOfferProposals,
@@ -213,16 +214,9 @@ export async function decideHellfestOffers(
 ) {
   if (!["approve", "reject"].includes(input.decision)) throw new Error("Invalid tier decision");
   return db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${input.actorId} FOR SHARE`;
     const actor = await tx.user.findUnique({ where: { id: input.actorId } });
-    const allowed = (process.env.ADMIN_EMAILS ?? "")
-      .split(",")
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean);
-    if (
-      !actor ||
-      !["ADMIN", "EDITOR"].includes(actor.role) ||
-      !allowed.includes(actor.email.toLowerCase())
-    ) {
+    if (!proposalReviewerAllowed(actor)) {
       throw new Error("Authorized tier reviewer required");
     }
     const initial = await tx.ticketOfferProposalSnapshot.findUniqueOrThrow({
