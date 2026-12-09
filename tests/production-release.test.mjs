@@ -87,6 +87,9 @@ printf '%s' '# synthetic wheel' > "$1/requests/__init__.py"
       "scripts/register-organizer-guidance.mjs",
       "scripts/playlist-provider-worker.ts",
       "scripts/audit-catalog.ts",
+      "scripts/admission-review-command.mjs",
+      "scripts/admission-review-relay.mjs",
+      "scripts/deploy/admission-review-ssh",
     ]) {
       assert.ok(contents.split("\n").includes("app/" + file), file);
     }

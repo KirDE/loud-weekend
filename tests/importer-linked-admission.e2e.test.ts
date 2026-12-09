@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
+import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
+import { validDispatchEvent } from "../lib/ingestion/import-event-transport.mjs";
+import {
+  drainImportEvents,
+  prepareImportEvent,
+  verifyDispatchEvent,
+} from "../lib/ingestion/import-events.ts";
 import { claimRecipeSourceLease, releaseOwnedSourceLease } from "../lib/ingestion/lease.ts";
 import { drainIngestionNotificationOutbox } from "../lib/ingestion/notification-outbox.ts";
 import { changeRecipeActivation } from "../lib/ingestion/recipes/activation.ts";
@@ -13,10 +20,14 @@ import {
 } from "../lib/ingestion/recipes/capture-store.ts";
 import { registerRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
-import { readRecipeImportEvent } from "../lib/ingestion/recipes/import-event.ts";
+import {
+  admissionReviewEvent,
+  readRecipeImportEvent,
+} from "../lib/ingestion/recipes/import-event.ts";
 import {
   approveLinkedAdmissionReview,
   inspectLinkedAdmissionReview,
+  reviewLinkedAdmissionEvent,
 } from "../lib/ingestion/recipes/review-linked-admission.ts";
 import {
   inspectStagedRecipeReview,
@@ -146,6 +157,12 @@ async function admissionFixture(t: TestContext) {
   t.after(() =>
     db.$transaction(async (tx) => {
       // The Quality workflow resets immutable fixture history after these suites.
+      await tx.operationalState.deleteMany({
+        where: {
+          key: { startsWith: "import-event-recipe-" },
+          payload: { path: ["sourceId"], equals: source.id },
+        },
+      });
       await tx.importerRecipeCaptureBody.deleteMany({ where: { run: { sourceId: source.id } } });
       await tx.importerRecipeOriginBudget.deleteMany({ where: { origin } });
       await tx.festivalSource.update({ where, data: { enabled: false } });
@@ -299,7 +316,11 @@ test("linked admission registers narrowly, pins version 4, seals exact evidence 
   assert.equal(observed.candidate.reviewState, "PENDING");
   assert.equal(observed.candidate.publishable, false);
   assert.deepEqual(observed.candidate.normalized, {});
-  assert.equal(await readRecipeImportEvent(db, observed.attempt.pin.attemptId), null);
+  const queued = await readRecipeImportEvent(db, observed.attempt.pin.attemptId);
+  assert(queued?.profile === "admission");
+  assert.equal(queued.candidateId, observed.candidate.id);
+  assert.equal(queued.captureId, observed.run.id);
+  assert.equal(queued.manifestSha256, observed.run.manifestSha256);
   assert.deepEqual(
     observed.manifest.documents.map(({ acquisition }) => [
       acquisition.requestedUrl,
@@ -455,6 +476,232 @@ test("native admission preserves dates-only, unknown stock, failure and deferral
   assert.equal(deferred.state.lastError, unavailable.state.lastError);
   assert.equal(deferred.state.reviewPinId, null);
   assert.equal(deferred.candidate, undefined);
+  assert.equal(await readRecipeImportEvent(db, unavailable.attempt.pin.attemptId), null);
+});
+
+async function exactAdmissionEvent(
+  staged: Awaited<ReturnType<Awaited<ReturnType<typeof admissionFixture>>["fetchAndStage"]>>,
+) {
+  const queued = await readRecipeImportEvent(db, staged.attempt.pin.attemptId);
+  assert(queued?.profile === "admission");
+  const { event } = await prepareImportEvent(db, queued);
+  assert(validDispatchEvent(event));
+  return { event: admissionReviewEvent.parse(event), queued };
+}
+
+function installFixtureOperator() {
+  return db.user.upsert({
+    where: { id: OPERATOR_ID },
+    create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
+    update: {},
+  });
+}
+
+test("the exact admission event applies through the operator and replays its stamped receipt", async (t) => {
+  const fixture = await admissionFixture(t);
+  await installFixtureOperator();
+  await fixture.register();
+  await fixture.selectFixture();
+  await db.notificationPreference.create({
+    data: {
+      userId: fixture.scope.actorId,
+      festivalId: `${fixture.source.festivalSlug}:${fixture.edition.year}`,
+      channel: "WEB_PUSH",
+      eventType: "TICKETS_ON_SALE",
+    },
+  });
+  const staged = await fixture.fetchAndStage();
+  const { event, queued } = await exactAdmissionEvent(staged);
+  const inspect = { operation: "inspectAdmissionEvent" as const, actorId: OPERATOR_ID, event };
+  await assert.rejects(
+    reviewLinkedAdmissionEvent(db, { ...inspect, actorId: fixture.scope.actorId }),
+    /require the operator/,
+  );
+  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: true, obsolete: false });
+  assert.deepEqual(
+    await prepareImportEvent(db, queued, new Date(staged.run.expiresAt.getTime() + 1)),
+    {},
+  );
+  for (const tampered of [
+    { ...event, generation: event.generation + 1 },
+    { ...event, captureId: randomUUID() },
+    { ...event, editionId: "foreign-edition" },
+    { ...event, manifestSha256: "1".repeat(64) },
+  ]) {
+    assert.deepEqual(await verifyDispatchEvent(db, tampered), { ready: false, obsolete: true });
+    assert.deepEqual(await reviewLinkedAdmissionEvent(db, { ...inspect, event: tampered }), {
+      status: "blocked",
+      reason: "eventMismatch",
+    });
+  }
+  const outboxKey = "import-event-recipe-" + event.attemptId;
+  await db.operationalState.update({ where: { key: outboxKey }, data: { updatedAt: new Date(0) } });
+  const dispatchKey = "import-dispatch-" + event.eventId;
+  t.after(() => db.operationalState.deleteMany({ where: { key: dispatchKey } }));
+  const sent: unknown[] = [];
+  assert.deepEqual(
+    await drainImportEvents(
+      db,
+      async (value) => {
+        sent.push(value);
+      },
+      1,
+    ),
+    { delivered: 1, failed: 0 },
+  );
+  assert.deepEqual(sent, [event]);
+  const ready = await reviewLinkedAdmissionEvent(db, inspect);
+  assert(ready.status === "ready");
+  assert.equal(ready.observation.child?.stock, "available");
+  assert.equal(ready.products[0].offer?.price, "£120.00");
+  assert.deepEqual(ready.changes, [
+    { field: "ticketStatus", before: "sold_out", after: "available" },
+  ]);
+  const approve = {
+    operation: "approveAdmissionEvent" as const,
+    actorId: OPERATOR_ID,
+    event,
+    decisionSha256: ready.decisionSha256,
+  };
+  assert.deepEqual(
+    await reviewLinkedAdmissionEvent(db, { ...approve, decisionSha256: "0".repeat(64) }),
+    {
+      status: "blocked",
+      reason: "intentMismatch",
+    },
+  );
+  const receipt = await reviewLinkedAdmissionEvent(db, approve);
+  assert(receipt.status === "approved" && receipt.publicationId);
+  assert.equal(receipt.decisionSource, "admissionEvent");
+  const publication = await db.catalogPublication.findUniqueOrThrow({
+    where: { id: receipt.publicationId },
+    include: { playlistRefresh: true, notificationOutbox: true },
+  });
+  assert.equal(publication.playlistRefresh, null);
+  assert.equal(publication.notificationOutbox.length, 1);
+  assert.equal(
+    (await db.festivalEdition.findUniqueOrThrow({ where: { id: event.editionId } })).ticketStatus,
+    "AVAILABLE",
+  );
+  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: false, obsolete: true });
+  await purgeExpiredRecipeCaptureBodies(
+    db,
+    { id: event.captureId, actorId: fixture.scope.actorId },
+    staged.run.expiresAt.toISOString(),
+  );
+  assert.deepEqual(await reviewLinkedAdmissionEvent(db, approve), receipt);
+  assert.deepEqual(await reviewLinkedAdmissionEvent(db, inspect), receipt);
+  const next = await exactAdmissionEvent(await fixture.fetchAndStage());
+  const unchanged = await reviewLinkedAdmissionEvent(db, { ...inspect, event: next.event });
+  assert(unchanged.status === "ready");
+  assert.deepEqual(unchanged.changes, []);
+  const noOp = await reviewLinkedAdmissionEvent(db, {
+    ...approve,
+    event: next.event,
+    decisionSha256: unchanged.decisionSha256,
+  });
+  assert(noOp.status === "approved");
+  assert.equal(noOp.decisionSource, "admissionEvent");
+  assert.equal(noOp.publicationId, null);
+  assert.equal(
+    await db.catalogPublication.count({ where: { festivalSlug: fixture.source.festivalSlug } }),
+    1,
+  );
+});
+
+test("one durable admission hold stops automatic decisions and preserves administrator review", async (t) => {
+  const fixture = await admissionFixture(t);
+  await installFixtureOperator();
+  await fixture.register();
+  await fixture.selectFixture();
+  const staged = await fixture.fetchAndStage({ entryHtml: dates });
+  const { event } = await exactAdmissionEvent(staged);
+  const inspect = { operation: "inspectAdmissionEvent" as const, actorId: OPERATOR_ID, event };
+  const ready = await reviewLinkedAdmissionEvent(db, inspect);
+  assert(ready.status === "ready");
+  assert.equal(ready.observation.link?.outcome, "absent");
+  const hold = {
+    operation: "holdAdmissionEvent" as const,
+    actorId: OPERATOR_ID,
+    event,
+    decisionSha256: ready.decisionSha256,
+  };
+  const racing = await Promise.allSettled([
+    reviewLinkedAdmissionEvent(db, hold),
+    reviewLinkedAdmissionEvent(db, hold),
+  ]);
+  const receipt = await reviewLinkedAdmissionEvent(db, hold);
+  assert(receipt.status === "blocked" && receipt.reason === "evidenceUncertain" && receipt.auditId);
+  assert(racing.some(({ status }) => status === "fulfilled"));
+  for (const result of racing)
+    if (result.status === "fulfilled") assert.deepEqual(result.value, receipt);
+  assert.equal(
+    await db.adminAuditEntry.count({
+      where: { action: "ingestion.recipe.hold-admission-event", target: event.candidateId },
+    }),
+    1,
+  );
+  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: false, obsolete: true });
+  assert.deepEqual(
+    await reviewLinkedAdmissionEvent(db, { ...hold, operation: "approveAdmissionEvent" }),
+    receipt,
+  );
+  const candidate = await db.ingestionCandidate.findUniqueOrThrow({
+    where: { id: event.candidateId },
+  });
+  assert.equal(candidate.reviewState, "PENDING");
+  assert.equal(
+    await db.catalogPublication.count({ where: { festivalSlug: fixture.source.festivalSlug } }),
+    0,
+  );
+
+  const { approval } = await admissionReview(fixture, staged);
+  const manual = await approveLinkedAdmissionReview(db, approval);
+  assert(manual.status === "approved");
+  assert.deepEqual(await reviewLinkedAdmissionEvent(db, inspect), {
+    ...manual,
+    decisionSource: "administrator",
+  });
+});
+
+test("the admission operator cannot change known dates or decide a superseded generation", async (t) => {
+  const fixture = await admissionFixture(t);
+  await installFixtureOperator();
+  await fixture.register();
+  await fixture.selectFixture();
+  const moved = await fixture.fetchAndStage({
+    entryHtml: home.replace("26-29", "25-29"),
+    childHtml: tickets.replace("26-29", "25-29"),
+  });
+  const { event } = await exactAdmissionEvent(moved);
+  const inspect = { operation: "inspectAdmissionEvent" as const, actorId: OPERATOR_ID, event };
+  assert.deepEqual(await reviewLinkedAdmissionEvent(db, inspect), {
+    status: "blocked",
+    reason: "dateCorrectionConfirmationRequired",
+  });
+  await db.importerRecipeActivation.update({
+    where: { sourceId: fixture.source.id },
+    data: { generation: { increment: 1 } },
+  });
+  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: false, obsolete: true });
+  assert.deepEqual(await reviewLinkedAdmissionEvent(db, inspect), {
+    status: "blocked",
+    reason: "attemptNotCurrent",
+  });
+  assert.equal(
+    await db.catalogPublication.count({ where: { festivalSlug: fixture.source.festivalSlug } }),
+    0,
+  );
+  const current = await exactAdmissionEvent(await fixture.fetchAndStage());
+  const retained = await db.importerRecipeCaptureRun.findUniqueOrThrow({
+    where: { id: current.event.captureId },
+  });
+  await purgeExpiredRecipeCaptureBodies(
+    db,
+    { id: current.event.captureId, actorId: fixture.scope.actorId },
+    retained.expiresAt.toISOString(),
+  );
+  assert.deepEqual(await verifyDispatchEvent(db, current.event), { ready: false, obsolete: true });
 });
 
 type Fixture = Awaited<ReturnType<typeof admissionFixture>>;

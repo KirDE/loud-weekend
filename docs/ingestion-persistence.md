@@ -453,8 +453,10 @@ admission is available.
 Changed admission does not enqueue playlist work. No-op approval records a
 receipt without extending catalogue freshness or creating effects.
 
-Production activation remains gated on exact reviewed migration differences,
-the scoped Clawdbie operator path and the live acceptance in #881.
+The [scoped Clawdbie operator path](openclaw-admission-review.md) uses the
+same protected decision transaction for an exact persisted importer event.
+Production activation remains gated on reviewed migration differences and
+the live acceptance in #881.
 
 Offline diagnostics report a collected, failed or not-attempted outcome for
 each graph step. Linked steps are required unless the pinned recipe marks

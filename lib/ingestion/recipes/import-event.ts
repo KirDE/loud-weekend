@@ -3,6 +3,7 @@ import { z } from "zod";
 import { fingerprint } from "../agent-contract.ts";
 import { queueImportEvent } from "../import-event-queue.ts";
 import { readActiveRecipe } from "./activation.ts";
+import { readAdmissionEventHold } from "./admission-event-hold.ts";
 import { RECIPE_WORKER_LABEL } from "./capture-store.ts";
 import {
   catalogueContextMatches,
@@ -14,15 +15,17 @@ import { matchesRecipeStagingAudit } from "./review-receipt.ts";
 import { readSealedRecipeManifest, readSealedRecipePair } from "./sealed-replay.ts";
 import type { ImporterRecipe } from "./schema.ts";
 
+const id = z.string().regex(/^[a-zA-Z0-9_-]{1,160}$/);
+const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const identifiers = {
   kind: z.literal("recipe"),
-  sourceId: z.string().regex(/^[a-zA-Z0-9_-]{1,160}$/),
+  sourceId: id,
   attemptId: z.uuidv4(),
 };
 const review = z.object({
   ...identifiers,
   notice: z.literal("review"),
-  candidateId: z.string().regex(/^[a-zA-Z0-9_-]{1,160}$/),
+  candidateId: id,
 });
 const failure = z.object({
   ...identifiers,
@@ -32,25 +35,38 @@ const lineupProfile = z.literal("lineup");
 const profile = { profile: lineupProfile.optional() };
 const reviewDispatch = review.extend(profile);
 const failureDispatch = failure.extend(profile);
+const admissionDispatch = review.extend({
+  profile: z.literal("admission"),
+  editionId: id,
+  captureId: z.uuidv4(),
+  generation: z.int().positive(),
+  manifestSha256: digest,
+});
 const completion = { completedAt: z.iso.datetime() };
-const outbox = z.discriminatedUnion("notice", [
+const admissionOutbox = admissionDispatch.extend(completion);
+const outbox = z.union([
   reviewDispatch.extend(completion),
   failureDispatch.extend(completion),
+  admissionOutbox,
 ]);
 
 export type RecipeImportEvent = z.infer<typeof outbox>;
 export type RecipeDispatchEvent = (
-  z.infer<typeof reviewDispatch> | z.infer<typeof failureDispatch>
+  | z.infer<typeof reviewDispatch>
+  | z.infer<typeof failureDispatch>
+  | z.infer<typeof admissionDispatch>
 ) & {
   eventId: string;
 };
 export const organizerReviewEvent = z.strictObject({
   ...review.shape,
-  eventId: z.string().regex(/^[0-9a-f]{64}$/),
+  eventId: digest,
 });
 export const lineupReviewEvent = organizerReviewEvent.extend({ profile: lineupProfile });
+export const admissionReviewEvent = z.strictObject({ ...admissionDispatch.shape, eventId: digest });
 export type OrganizerReviewEvent = z.infer<typeof organizerReviewEvent>;
 export type LineupReviewEvent = z.infer<typeof lineupReviewEvent>;
+export type AdmissionReviewEvent = z.infer<typeof admissionReviewEvent>;
 
 /** Capabilities come from the immutable operational recipe, even when acquisition fails. */
 export function recipeImportEventProfile(recipe: ImporterRecipe) {
@@ -66,11 +82,15 @@ const dispatchIdentity = (
   generation: number,
   episode: string | Date,
 ) => fingerprint({ kind, sourceId, generation, notice, episode, ...(profile && { profile }) });
+const admissionIdentity = (row: z.infer<typeof admissionOutbox>) =>
+  fingerprint({ version: 1, ...row });
 
 export function queueRecipeImportEvent(
   tx: Prisma.TransactionClient,
   event:
-    Omit<z.infer<typeof reviewDispatch>, "kind"> | Omit<z.infer<typeof failureDispatch>, "kind">,
+    | Omit<z.infer<typeof reviewDispatch>, "kind">
+    | Omit<z.infer<typeof failureDispatch>, "kind">
+    | Omit<z.infer<typeof admissionDispatch>, "kind">,
   completedAt: Date,
 ) {
   return queueImportEvent(
@@ -127,7 +147,23 @@ export async function readLineupReviewEvent(
   return parsed.success ? readRecipeReviewEvent(tx, parsed.data, generation) : null;
 }
 
-async function hasLineupReviewCapture(
+export async function readAdmissionReviewEvent(
+  tx: Prisma.TransactionClient,
+  event: AdmissionReviewEvent,
+) {
+  const parsed = admissionReviewEvent.safeParse(event);
+  if (!parsed.success) return null;
+  const row = await tx.operationalState.findUnique({ where: { key: outboxKey(event.attemptId) } });
+  const envelope = admissionOutbox
+    .extend({ status: z.enum(["pending", "done"]) })
+    .safeParse(row?.payload);
+  if (!envelope.success) return null;
+  const { status: _status, completedAt, ...dispatch } = envelope.data;
+  const eventId = admissionIdentity({ ...dispatch, completedAt });
+  return fingerprint({ ...dispatch, eventId }) === fingerprint(parsed.data) ? completedAt : null;
+}
+
+async function hasScopedReviewCapture(
   tx: Prisma.TransactionClient,
   input: {
     candidateId: string;
@@ -135,6 +171,7 @@ async function hasLineupReviewCapture(
     sourceUrl: string;
     completedAt: string;
     selection: NonNullable<Awaited<ReturnType<typeof readActiveRecipe>>>;
+    admission?: Omit<AdmissionReviewEvent, "eventId">;
     capture: {
       id: string;
       recordedAt: Date;
@@ -144,19 +181,41 @@ async function hasLineupReviewCapture(
     } | null;
   },
 ) {
-  const { candidateId, attemptId, sourceUrl, completedAt, selection, capture } = input;
+  const { candidateId, attemptId, sourceUrl, completedAt, selection, capture, admission } = input;
   const completed = new Date(completedAt);
   if (!capture || capture.recordedAt > completed || capture.expiresAt <= completed) return false;
   const manifest = readSealedRecipeManifest(capture.manifest, capture.manifestSha256);
   if (
     manifest?.version !== 2 ||
     manifest.expiresAt !== capture.expiresAt.toISOString() ||
-    manifest.documents.length !== 1 ||
-    manifest.documents[0].format !== "html" ||
-    manifest.documents[0].url !== sourceUrl ||
+    manifest.documents[0]?.format !== "html" ||
+    manifest.documents[0]?.url !== sourceUrl ||
     !readSealedRecipePair(selection.binding, selection.recipe, manifest.pairSha256)
   )
     return false;
+  if (admission) {
+    const { linkedAdmission: evidence, documents } = manifest;
+    if (
+      capture.id !== admission.captureId ||
+      capture.manifestSha256 !== admission.manifestSha256 ||
+      !evidence?.homepage ||
+      evidence.homepage.documentSha256 !== documents[0].sha256 ||
+      !evidence.link ||
+      evidence.link.parentDocumentSha256 !== documents[0].sha256 ||
+      (evidence.link.outcome === "approved"
+        ? documents.length !== 2 ||
+          documents[1].url !== evidence.link.targetUrl ||
+          documents[1].format !== "html" ||
+          documents[1].sha256 !== evidence.child?.documentSha256
+        : evidence.link.outcome !== "absent" || documents.length !== 1 || evidence.child)
+    )
+      return false;
+    if (
+      (await tx.importerRecipeCaptureBody.count({ where: { runId: capture.id } })) !==
+      documents.length
+    )
+      return false;
+  } else if (manifest.documents.length !== 1) return false;
   return matchesRecipeStagingAudit(tx, candidateId, {
     captureId: capture.id,
     manifestSha256: capture.manifestSha256,
@@ -189,7 +248,11 @@ export async function prepareRecipeImportEvent(
       if (
         selection?.revision !== pin.revision ||
         selection.generation !== pin.generation ||
-        recipeImportEventProfile(selection.recipe) !== (profile ?? "organizer")
+        (profile === "admission"
+          ? !selection.recipe.linkedAdmission ||
+            dispatch.editionId !== selection.editionId ||
+            dispatch.generation !== pin.generation
+          : recipeImportEventProfile(selection.recipe) !== (profile ?? "organizer"))
       )
         return {};
       const source = await tx.festivalSource.findUnique({
@@ -208,7 +271,10 @@ export async function prepareRecipeImportEvent(
         (notice !== "review" && (source.lastError !== error || source.consecutiveFailures === 0))
       )
         return {};
-      const eventId = dispatchIdentity(parsed.data, pin.generation, episode);
+      const eventId =
+        parsed.data.profile === "admission"
+          ? admissionIdentity(parsed.data)
+          : dispatchIdentity(parsed.data, pin.generation, episode);
       if (expected.dispatchId && expected.dispatchId !== eventId) return {};
 
       if (notice === "review") {
@@ -228,7 +294,10 @@ export async function prepareRecipeImportEvent(
               festivalSlug: source.festivalSlug,
               requestedUrl: source.url,
               recipeCapture: {
-                ...(profile === "lineup" && { sourceId, revision: pin.revision }),
+                ...((profile === "lineup" || profile === "admission") && {
+                  sourceId,
+                  revision: pin.revision,
+                }),
                 pinId: attemptId,
                 recordedBy: RECIPE_WORKER_LABEL,
                 expiresAt: { gt: now },
@@ -253,25 +322,33 @@ export async function prepareRecipeImportEvent(
           },
         });
         const baseline = decodeRecipeCatalogueContext(pin.catalogueContext, selection.editionId);
+        const baselineVersion = profile === "admission" ? 4 : 3;
         if (
           !candidate ||
-          baseline?.version !== 3 ||
+          baseline?.version !== baselineVersion ||
           !catalogueContextMatches(
-            await readRecipeCatalogueContext(tx, selection.editionId),
+            await readRecipeCatalogueContext(tx, selection.editionId, baselineVersion),
             baseline,
           )
         )
           return {};
         if (
-          profile === "lineup" &&
-          !(await hasLineupReviewCapture(tx, {
+          (profile === "lineup" || profile === "admission") &&
+          !(await hasScopedReviewCapture(tx, {
             candidateId: candidate.id,
             attemptId,
             sourceUrl: source.url,
             completedAt,
             selection,
             capture: candidate.attempt.recipeCapture,
+            ...(dispatch.profile === "admission" && { admission: dispatch }),
           }))
+        )
+          return {};
+        if (
+          dispatch.profile === "admission" &&
+          (await readAdmissionEventHold(tx, { ...dispatch, eventId }, completedAt)).status !==
+            "missing"
         )
           return {};
       } else {
