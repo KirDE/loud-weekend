@@ -4,7 +4,6 @@ import {
   verifyProgramLineupEvidence,
   type ProgramLineupAuthority,
 } from "../recipe-program/evidence.ts";
-import { readProgramResult } from "../recipe-program/protocol.ts";
 import { runRecipeProgram } from "../recipe-program/runner.ts";
 import { createProgramAcquirer } from "./acquisition.ts";
 import {
@@ -68,13 +67,7 @@ export async function runClaimedProgram(
     return { status: "captureInvalid" as const, captureId: capture.id, failure: captured.status };
   if (captured.programSha256 !== draft.programSha256)
     throw new Error("Retained executable program differs from the native draft");
-  const result = captured.programResult && readProgramResult(captured.programResult);
-  if (!result)
-    return {
-      status: "captureInvalid" as const,
-      captureId: capture.id,
-      failure: "missingProgramResult",
-    };
+  const result = captured.programResult;
   if (result.status !== "parsed")
     return {
       status: "programFailed" as const,

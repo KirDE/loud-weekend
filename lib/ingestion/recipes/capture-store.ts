@@ -1,5 +1,5 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
-import type { RecipeProgramResult } from "../recipe-program/protocol.ts";
+import { readProgramResult, type RecipeProgramResult } from "../recipe-program/protocol.ts";
 import { compareRecipeCatalogue } from "./catalogue-comparison.ts";
 import { decodeRecipeCatalogueContext, type RecipeCatalogueContext } from "./catalogue-context.ts";
 import {
@@ -304,7 +304,20 @@ export async function readWorkerProgramCaptures(
   worker: CaptureAttempt,
   now: string,
 ) {
-  const stored = await loadCaptureEnvelope(tx, workerCaptures(id, worker, now), now);
+  return readProgramCaptureEvidence(tx, { id, worker }, now);
+}
+
+export async function readProgramCaptureEvidence(
+  tx: Prisma.TransactionClient,
+  key: { id: string } & ({ worker: CaptureAttempt } | { actorId: string }),
+  now: string,
+) {
+  if ("actorId" in key) await requireRecipeAdministrator(tx, key.actorId);
+  const where =
+    "worker" in key
+      ? workerCaptures(key.id, key.worker, now)
+      : { id: key.id, recordedBy: RECIPE_WORKER_LABEL };
+  const stored = await loadCaptureEnvelope(tx, where, now);
   if (stored.status !== "loaded") return stored;
   const { run, manifest, captures, catalogueContext } = stored;
   const verified = verifySealedProgramCaptures(
@@ -316,11 +329,21 @@ export async function readWorkerProgramCaptures(
     now,
   );
   if (verified.status !== "verified") return verified;
+  const programResult = verified.programResult && readProgramResult(verified.programResult);
+  if (!programResult || !run.pin) return { status: "invalid" as const };
   return {
     ...verified,
+    programResult,
     draft: run.draft,
     manifestSha256: run.manifestSha256,
+    expiresAt: run.expiresAt,
     catalogueContext,
+    attempt: {
+      ...run.pin,
+      editionId: run.draft.editionId,
+      claimedAt: run.pin.claimedAt.toISOString(),
+      catalogueContext,
+    },
   };
 }
 
