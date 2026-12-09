@@ -78,6 +78,12 @@ const envelope = z.strictObject({
   }),
 });
 
+/** Locate the interval of a sealed, worker-staged result, including after body cleanup. */
+export function programLineupDateSelector(value: unknown) {
+  const parsed = envelope.safeParse(value);
+  return parsed.success ? parsed.data.sourceProof.interval.selector : undefined;
+}
+
 type Reason = "programCandidateOutOfScope" | "programCaptureMismatch" | "programLineupUnproven";
 const blocked = (reason: Reason) => ({ status: "blocked" as const, reason });
 const normalize = (text: string) => text.normalize("NFC").replace(/\s+/gu, " ").trim();

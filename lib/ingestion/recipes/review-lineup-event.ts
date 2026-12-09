@@ -16,8 +16,9 @@ import {
   readStagedRecipeDecisionCandidate,
   type readRecipeApproval,
 } from "./review-receipt.ts";
-import { MAX_DOCUMENT_URL_LENGTH, MAX_FIELD_VALUES, scopedLineupProfile } from "./schema.ts";
-import { readSealedRecipeManifest, readSealedRecipePair } from "./sealed-replay.ts";
+import { MAX_DOCUMENT_URL_LENGTH, MAX_FIELD_VALUES } from "./schema.ts";
+import { readSealedLineupBinding } from "./sealed-lineup-binding.ts";
+import { readSealedRecipeManifest } from "./sealed-replay.ts";
 
 export const lineupEventProofSha256 = z.string().regex(/^[0-9a-f]{64}$/u);
 
@@ -96,20 +97,24 @@ export async function readLineupEventBinding(
   }
   const manifest = readSealedRecipeManifest(capture.manifest, capture.manifestSha256);
   if (
-    manifest?.version !== 2 ||
+    !manifest ||
     manifest.documents.length !== 1 ||
     manifest.expiresAt !== capture.expiresAt.toISOString()
   ) {
     return null;
   }
-  const pair = readSealedRecipePair(draft.binding, draft.recipe, manifest.pairSha256);
-  const interval = pair && scopedLineupProfile(pair.recipe.steps[0]);
-  if (!pair || interval?.reviewPolicy !== "additive" || draft.revision !== pin.revision)
-    return null;
-  const sourceUrl = pair.binding.origin + pair.binding.entryPath;
+  const interval = await readSealedLineupBinding(
+    tx,
+    event.sourceId,
+    draft,
+    pin.generation,
+    manifest,
+  );
+  if (!interval || draft.revision !== pin.revision) return null;
+  const sourceUrl = interval.binding.origin + interval.binding.entryPath;
   const [document] = manifest.documents;
   const baseline = decodeRecipeCatalogueContext(pin.catalogueContext, draft.editionId);
-  const partial = "coverage" in interval && interval.coverage === "partial";
+  const partial = interval.coverage === "partial";
   if (
     !baseline ||
     baseline.version < 3 ||
@@ -117,7 +122,7 @@ export async function readLineupEventBinding(
     !baseline.startDate ||
     !baseline.endDate ||
     baseline.year !== candidate.sourceYear ||
-    baseline.year !== pair.binding.editionYear ||
+    baseline.year !== interval.binding.editionYear ||
     sourceUrl !== candidate.attempt.requestedUrl ||
     document.url !== sourceUrl ||
     document.format !== "html"

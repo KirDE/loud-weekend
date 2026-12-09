@@ -2,7 +2,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { fingerprint } from "../agent-contract.ts";
 import { queueImportEvent } from "../import-event-queue.ts";
-import { readActiveRecipe } from "./activation.ts";
+import { readActiveStoredRecipe } from "./activation.ts";
 import { readAdmissionEventHold } from "./admission-event-hold.ts";
 import { readArchiveEventHold } from "./archive-event-hold.ts";
 import {
@@ -18,6 +18,7 @@ import {
 } from "./catalogue-context.ts";
 import { isArchiveWatchSource, RecipeNotApplicableError } from "./drafts.ts";
 import { matchesRecipeStagingAudit } from "./review-receipt.ts";
+import { readSealedLineupBinding } from "./sealed-lineup-binding.ts";
 import { readSealedRecipeManifest, readSealedRecipePair } from "./sealed-replay.ts";
 import { scopedLineupProfile, type ImporterRecipe } from "./schema.ts";
 
@@ -175,7 +176,7 @@ async function hasScopedReviewCapture(
     attemptId: string;
     sourceUrl: string;
     completedAt: string;
-    selection: NonNullable<Awaited<ReturnType<typeof readActiveRecipe>>>;
+    selection: NonNullable<Awaited<ReturnType<typeof readActiveStoredRecipe>>>;
     admission?: Omit<AdmissionReviewEvent, "eventId">;
     archiveEpisode?: NonNullable<Awaited<ReturnType<typeof readArchiveReviewEpisode>>>;
     capture: {
@@ -201,10 +202,36 @@ async function hasScopedReviewCapture(
   if (!capture || capture.recordedAt > completed || capture.expiresAt <= completed) return false;
   const manifest = readSealedRecipeManifest(capture.manifest, capture.manifestSha256);
   if (
-    manifest?.version !== 2 ||
+    !manifest ||
     manifest.expiresAt !== capture.expiresAt.toISOString() ||
     manifest.documents[0]?.format !== "html" ||
-    manifest.documents[0]?.url !== sourceUrl ||
+    manifest.documents[0]?.url !== sourceUrl
+  )
+    return false;
+  const stage = {
+    captureId: capture.id,
+    manifestSha256: capture.manifestSha256,
+    attemptPinId: attemptId,
+  };
+  if (selection.kind === "program") {
+    if (manifest.version !== 3 || manifest.documents.length !== 1 || admission || archiveEpisode)
+      return false;
+    return (
+      Boolean(
+        await readSealedLineupBinding(
+          tx,
+          selection.sourceId,
+          selection,
+          selection.generation,
+          manifest,
+        ),
+      ) &&
+      (await tx.importerRecipeCaptureBody.count({ where: { runId: capture.id } })) === 1 &&
+      matchesRecipeStagingAudit(tx, candidateId, stage)
+    );
+  }
+  if (
+    manifest.version !== 2 ||
     !readSealedRecipePair(selection.binding, selection.recipe, manifest.pairSha256)
   )
     return false;
@@ -239,11 +266,7 @@ async function hasScopedReviewCapture(
       (await tx.importerRecipeCaptureBody.count({ where: { runId: capture.id } })) !== 1)
   )
     return false;
-  return matchesRecipeStagingAudit(tx, candidateId, {
-    captureId: capture.id,
-    manifestSha256: capture.manifestSha256,
-    attemptPinId: attemptId,
-  });
+  return matchesRecipeStagingAudit(tx, candidateId, stage);
 }
 
 export async function prepareRecipeImportEvent(
@@ -264,20 +287,24 @@ export async function prepareRecipeImportEvent(
 
       // Protected review repeats its own sealed replay and authorization before
       // any decision can be applied. This read only determines wake-up readiness.
-      const selection = await readActiveRecipe(tx, sourceId, "preview").catch((error: unknown) => {
-        if (error instanceof RecipeNotApplicableError) return null;
-        throw error;
-      });
+      const selection = await readActiveStoredRecipe(tx, sourceId, "preview").catch(
+        (error: unknown) => {
+          if (error instanceof RecipeNotApplicableError) return null;
+          throw error;
+        },
+      );
+      if (selection?.revision !== pin.revision || selection.generation !== pin.generation)
+        return {};
       if (
-        selection?.revision !== pin.revision ||
-        selection.generation !== pin.generation ||
-        (profile === "admission"
-          ? !selection.recipe.linkedAdmission ||
-            dispatch.editionId !== selection.editionId ||
-            dispatch.generation !== pin.generation
-          : profile === "archive"
-            ? !selection.recipe.steps[0].archiveWatch
-            : recipeImportEventProfile(selection.recipe) !== (profile ?? "organizer"))
+        selection.kind === "program"
+          ? profile !== "lineup" || notice !== "review"
+          : profile === "admission"
+            ? !selection.recipe.linkedAdmission ||
+              dispatch.editionId !== selection.editionId ||
+              dispatch.generation !== pin.generation
+            : profile === "archive"
+              ? !selection.recipe.steps[0].archiveWatch
+              : recipeImportEventProfile(selection.recipe) !== (profile ?? "organizer")
       )
         return {};
       const source = await tx.festivalSource.findUnique({
