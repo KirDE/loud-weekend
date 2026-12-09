@@ -106,6 +106,7 @@ const htmlReader = z.strictObject({
     .optional(),
   // Match a whole, normalized heading using literal affixes, never arbitrary regex.
   yearAffixes: yearAffixes.optional(),
+  dateRange: z.literal("englishMonthDayRange").optional(),
 });
 const valueReader = z.discriminatedUnion("kind", [
   htmlReader,
@@ -121,13 +122,41 @@ const proofText = z
   .min(1)
   .max(200)
   .regex(/^[^\p{Cc}]+$/u);
-const ordinaryAdmission = z.strictObject({
+const literalOrdinaryAdmission = z.strictObject({
   productSelector: selector,
   productLabel: proofText,
   stockSelector: selector,
   availableText: proofText,
   soldOutText: proofText,
 });
+const pricedOrdinaryAdmission = z
+  .strictObject({
+    kind: z.literal("pricedProducts"),
+    cardSection: selector.optional(),
+    cardSelector: selector,
+    productSelector: selector,
+    productLabels: z.array(proofText).min(1).max(4),
+    productDateSelector: selector,
+    stockSelector: selector,
+    soldOutText: proofText,
+    offerSelector: selector,
+    priceSelector: selector,
+    fullPriceLabels: z.array(proofText).min(1).max(4),
+    buySelector: selector,
+    buyText: proofText,
+    currency: z.literal("GBP"),
+    sellerOrigin: origin,
+    sellerPathPrefix: path.refine((value) => value !== "/" && value.endsWith("/")),
+    hiddenClasses: z
+      .array(z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,49}$/))
+      .max(4)
+      .optional(),
+  })
+  .refine(
+    ({ productLabels }) =>
+      new Set(productLabels.map((label) => label.toLowerCase())).size === productLabels.length,
+  );
+const ordinaryAdmission = z.union([literalOrdinaryAdmission, pricedOrdinaryAdmission]);
 const organizerInterval = z.strictObject({
   selector,
   dayCount: z.number().int().min(2).max(7),
@@ -255,6 +284,27 @@ export const importerRecipe = z
         });
       }
       const cardReader = item.fields.lineup?.kind === "html" ? item.fields.lineup : undefined;
+      const admission = item.fields.ordinaryAdmission;
+      const htmlEdition = item.edition.kind === "html" ? item.edition : undefined;
+      const hasRange = htmlEdition?.dateRange;
+      const pricedAdmission = admission && "kind" in admission;
+      const stockOnly =
+        steps.length <= 2 &&
+        steps.every(({ fields }) =>
+          Object.keys(fields).every((field) => field === "ordinaryAdmission"),
+        );
+      if (
+        (hasRange && (!stockOnly || htmlEdition.yearAffixes || htmlEdition.datedTitle)) ||
+        (pricedAdmission && !hasRange) ||
+        cardReader?.dateRange ||
+        (item.fields.organizerName?.kind === "html" && item.fields.organizerName.dateRange)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["steps", index],
+          message: "Named date ranges require a bounded admission-only recipe",
+        });
+      }
       if (
         item.lineupCardInterval &&
         (steps.length !== 1 ||

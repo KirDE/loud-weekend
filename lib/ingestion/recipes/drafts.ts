@@ -88,7 +88,8 @@ function assertOperationalReaders(recipe: ReturnType<typeof validateRecipePair>[
       ({ edition, fields: { lineup, headliners, ordinaryAdmission } }) =>
         ordinaryAdmission ||
         headliners ||
-        (edition.kind === "html" && (edition.yearAffixes || edition.datedTitle)) ||
+        (edition.kind === "html" &&
+          (edition.yearAffixes || edition.datedTitle || edition.dateRange)) ||
         (lineup?.kind === "html" && (lineup.attribute || lineup.cardProof)),
     )
   ) {

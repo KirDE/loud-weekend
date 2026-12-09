@@ -224,3 +224,28 @@ URL for this binding. A direct organizer recipe can prove its own interval
 with the [organizer interval reader](../ingestion-persistence.md#direct-organizer-interval-proof).
 Both captured dates must match the frozen catalogue interval. A year-only
 observation still blocks a positive migration decision.
+
+The [linked admission comparison](../../lib/ingestion/recipe-migration-admission.ts)
+starts with Reading's homepage binding. It tests the existing conditional fetch
+and sealed recipe replay with the same in-memory responses and frozen edition.
+Both documents must establish the same visible edition interval for a stock
+plan. The captured ticket page supplies current weekend product evidence.
+Reading and Leeds can use the same operations with independent binding, selector
+and seller data. Their comparison records and eventual decisions remain separate.
+
+The [Reading tests](../../tests/recipe-migration-admission.test.mjs) use the
+retained [ticket-page fixture](../../tests/fixtures/reading-tickets-2027.html)
+and a small fixture homepage for the link proof. The digest includes the
+homepage evidence grade. Use an official homepage captured at an eligible time
+for cutover evidence. The fixtures cover all four unchanged facts,
+a change to sold out, dates only when the link is missing, a required child
+HTTP failure, and competing or unproven evidence.
+
+The report keeps the legacy response when a home link is absent and shows
+the current recipe worker's different completion outcome. It also exposes
+legacy ticket notifications beside the proposed status review and zero
+playlist jobs on both sides. Admission draft eligibility, operational
+review and receipt, date and ticket-link drift, conditional completion and
+durable notification parity must be accepted before selecting the binding.
+The comparator does not fetch official or checkout pages, write an edition
+or change a native retry.
