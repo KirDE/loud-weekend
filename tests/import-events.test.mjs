@@ -104,7 +104,7 @@ test("known-host pin separators survive shell-escaped deployment env without wea
   );
 });
 
-test("recipe notifications recheck readiness and hand off only bounded dispositions", async () => {
+test("recipe notifications recheck readiness, hand off failures and scope organizer decisions", async () => {
   const review = {
     kind: "recipe",
     eventId: "a".repeat(64),
@@ -157,7 +157,8 @@ test("recipe notifications recheck readiness and hand off only bounded dispositi
     sent.push(params);
     return { runId: "fixture", status: "accepted" };
   };
-  const receive = (payload, disposition) =>
+  let toolChecks = 0;
+  const receive = (payload, disposition, organizerAvailable = false) =>
     receiveEvent(payload, config, {
       fetch: async (url, options) => {
         assert.equal(url.pathname, "/api/ingestion/agent/");
@@ -166,6 +167,10 @@ test("recipe notifications recheck readiness and hand off only bounded dispositi
         assert.equal(options.headers.authorization, "Bearer test");
         assert.equal(options.redirect, "error");
         return Response.json(disposition);
+      },
+      organizerToolAvailable: async () => {
+        toolChecks++;
+        return organizerAvailable;
       },
       submit,
     });
@@ -183,8 +188,30 @@ test("recipe notifications recheck readiness and hand off only bounded dispositi
     assert.equal(sent.length, 2);
     assert.equal(sent[0].idempotencyKey, "festival-import-" + review.eventId);
     assert.match(sent[0].message, /exact pending candidate to an authorized administrator/);
+    assert.match(sent[0].message, /tool is not configured for this receiver/);
+    assert.match(sent[0].message, /approve a candidate, publish/);
     assert.match(sent[1].message, /typed collection failure to the operator/);
     assert.match(sent[1].message, /recipeEditionDatesMismatch/);
+    assert.equal(toolChecks, 0);
+
+    config.organizerReviewTool = true;
+    await receive({ ...review, eventId: "c".repeat(64) }, { ready: true });
+    const scoped = { ...review, eventId: "d".repeat(64) };
+    await receive(scoped, { ready: true }, true);
+    await receive(scoped, { ready: true }, true);
+    assert.equal(toolChecks, 2);
+    assert.equal(sent.length, 4);
+    assert.match(sent[2].message, /tool is not configured for this receiver/);
+    const commandArgs = [scoped.eventId, scoped.sourceId, scoped.attemptId, scoped.candidateId];
+    assert.ok(
+      sent[3].message.includes("organizer-review-client.mjs inspect " + commandArgs.join(" ")),
+    );
+    assert.match(sent[3].message, /captureId and manifestSha256/);
+    assert.match(sent[3].message, /Skip progress updates and administrator handoffs/);
+    assert.match(sent[3].message, /NO_REPLY/);
+    assert.match(sent[3].message, /publicationId null/);
+    assert.match(sent[3].message, /new organizerEvent publication.*auditId and publicationId/);
+    assert.doesNotMatch(sent[3].message, /approve a candidate, publish/);
     for (const { message } of sent) {
       assert.match(message, /grants readiness lookup only/);
       assert.match(message, /Do not claim a legacy issue or repair/);

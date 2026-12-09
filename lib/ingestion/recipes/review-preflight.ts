@@ -172,6 +172,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
   return {
     status: matched,
     checkedAt: checkedAt.toISOString(),
+    completedAt: completed ? source.lastAttemptAt?.toISOString() : undefined,
     captureId: request.id,
     festivalSlug: source.festivalSlug,
     entryUrl: entry.url,

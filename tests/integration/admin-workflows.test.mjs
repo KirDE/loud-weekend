@@ -403,6 +403,42 @@ test("the on-host automation administrator can operate without a browser account
   client.cookies.set(OPERATOR_COOKIE, token);
   assert.equal((await client.json("/api/auth/me")).status, 401);
   assert.equal((await client.json("/api/admin")).status, 200);
+  const eventRequest = {
+    operation: "inspectOrganizerEvent",
+    event: {
+      kind: "recipe",
+      notice: "review",
+      eventId: "a".repeat(64),
+      sourceId: "unknown-source",
+      attemptId: randomUUID(),
+      candidateId: "unknown-candidate",
+    },
+  };
+  const organizerEventPath = "/api/admin/importer-recipes";
+  const unknownEvent = await client.json(organizerEventPath, "POST", eventRequest);
+  assert.equal(unknownEvent.status, 409);
+  assert.deepEqual(await unknownEvent.json(), { status: "blocked", reason: "eventMismatch" });
+  assert.equal(
+    (await client.json(organizerEventPath, "POST", { ...eventRequest, capture: {} })).status,
+    400,
+  );
+  assert.equal(
+    (
+      await client.json(organizerEventPath, "POST", {
+        ...eventRequest,
+        event: { ...eventRequest.event, notice: "parser_error" },
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (
+      await client.json(organizerEventPath, "POST", eventRequest, {
+        origin: "https://foreign.test",
+      })
+    ).status,
+    403,
+  );
   assert.equal(
     (await client.json("/api/admin/actions", "POST", write, { origin: "https://foreign.test" }))
       .status,
@@ -1777,14 +1813,37 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
     generation: 1,
     reason: "Synthetic early observation",
   };
+  const event = {
+    kind: "recipe",
+    notice: "review",
+    eventId: "a".repeat(64),
+    sourceId: "unknown-source",
+    attemptId: randomUUID(),
+    candidateId: "unknown-candidate",
+  };
+  const inspectEvent = { operation: "inspectOrganizerEvent", event };
+  const approveEvent = {
+    operation: "approveOrganizerEvent",
+    event,
+    intent: { captureId: "unknown-capture", manifestSha256: "b".repeat(64), name: "Organizer" },
+  };
   assert.equal((await post(anonymous, shadow)).status, 401);
   assert.equal((await post(anonymous, early, { authorization: "Bearer fixture" })).status, 401);
+  assert.equal(
+    (await post(anonymous, inspectEvent, { authorization: "Bearer fixture" })).status,
+    401,
+  );
+  assert.equal((await post(anonymous, approveEvent)).status, 401);
   for (const role of ["USER", "EDITOR"]) {
     await db.user.update({ where: { id: authUser.id }, data: { role } });
     assert.equal((await post(admin, shadow)).status, 403);
     assert.equal((await post(admin, early)).status, 403);
+    assert.equal((await post(admin, inspectEvent)).status, 403);
+    assert.equal((await post(admin, approveEvent)).status, 403);
   }
   await db.user.update({ where: { id: authUser.id }, data: { role: "ADMIN" } });
+  assert.equal((await post(admin, inspectEvent)).status, 403);
+  assert.equal((await post(admin, approveEvent)).status, 403);
   assert.equal((await post(admin, shadow, { origin: "https://foreign.example.test" })).status, 403);
   assert.equal((await post(admin, early, { origin: "https://foreign.example.test" })).status, 403);
   assert.equal((await post(admin, { ...early, captures: [] })).status, 400);
