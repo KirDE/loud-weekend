@@ -2230,6 +2230,17 @@ test("protected lineup events approve the due proof only through the automation 
   const path = "/api/admin/importer-recipes";
   const reviewer = new Client();
   const suffix = randomUUID();
+  const fixtureOrigin = "https://lineup-review.example.test";
+  const entryPath = "/artistes-2027/" + suffix + "/";
+  const fixtureUrl = fixtureOrigin + entryPath;
+  const fixtureBinding = {
+    ...datedLineupFixtureBinding,
+    origin: fixtureOrigin,
+    entryPath,
+    documentPaths: [entryPath],
+  };
+  const captureHtml = (cards) =>
+    datedLineupFixtureHtml(cards).replace(datedLineupFixtureUrl, fixtureUrl);
   const email = `lineup-event-${suffix}@example.test`;
   assert.equal(
     (
@@ -2255,7 +2266,7 @@ test("protected lineup events approve the due proof only through the automation 
       name: "Scoped Lineup Event Fixture",
       country: "Switzerland",
       countryCode: "CH",
-      officialUrl: datedLineupFixtureBinding.origin,
+      officialUrl: fixtureOrigin,
       genres: [],
     },
   });
@@ -2280,7 +2291,7 @@ test("protected lineup events approve the due proof only through the automation 
       festivalSlug: festival.slug,
       editionId: edition.id,
       editionYear: edition.year,
-      url: datedLineupFixtureUrl,
+      url: fixtureUrl,
       strategies: ["official_markup"],
       parserKey: "official_markup",
       refreshPolicy: "weekly",
@@ -2289,9 +2300,21 @@ test("protected lineup events approve the due proof only through the automation 
       configurationBackfilledAt: new Date(),
     },
   });
-  t.after(() =>
-    db.importerRecipeCaptureBody.deleteMany({ where: { run: { sourceId: source.id } } }),
-  );
+  const ownedBodies = { run: { sourceId: source.id } };
+  const ownedWork = { publication: { festivalSlug: festival.slug, editionYear: edition.year } };
+  t.after(async () => {
+    // Keep immutable history and remove this fixture's work before later tests drain shared queues.
+    await db.$transaction([
+      db.importerRecipeCaptureBody.deleteMany({ where: ownedBodies }),
+      db.ingestionNotificationOutbox.deleteMany({ where: ownedWork }),
+      db.catalogPlaylistRefresh.deleteMany({ where: ownedWork }),
+      db.festivalSource.update({ where: { id: source.id }, data: { enabled: false } }),
+      db.festivalEdition.update({ where: { id: edition.id }, data: { recordState: "ARCHIVED" } }),
+    ]);
+    assert.equal(await db.importerRecipeCaptureBody.count({ where: ownedBodies }), 0);
+    assert.equal(await db.ingestionNotificationOutbox.count({ where: ownedWork }), 0);
+    assert.equal(await db.catalogPlaylistRefresh.count({ where: ownedWork }), 0);
+  });
 
   const artist = (role, linked = false) =>
     db.artist.create({
@@ -2324,7 +2347,7 @@ test("protected lineup events approve the due proof only through the automation 
 
   const scope = { sourceId: source.id, editionId: edition.id, actorId: OPERATOR_ID };
   const [step] = datedLineupFixtureRecipe.steps;
-  await registerRecipeDraft(db, scope, datedLineupFixtureBinding, {
+  await registerRecipeDraft(db, scope, fixtureBinding, {
     ...datedLineupFixtureRecipe,
     steps: [
       { ...step, lineupCardInterval: { ...step.lineupCardInterval, reviewPolicy: "additive" } },
@@ -2342,7 +2365,7 @@ test("protected lineup events approve the due proof only through the automation 
         {
           format: "html",
           url: source.url,
-          body: datedLineupFixtureHtml(retained),
+          body: captureHtml(retained),
           observedAt: new Date().toISOString(),
         },
       ],
@@ -2362,7 +2385,7 @@ test("protected lineup events approve the due proof only through the automation 
       { trigger: "SCHEDULE", sourceCommit: "a".repeat(40) },
       () => async (target) => {
         assert.equal(target, source.url);
-        const response = new Response(datedLineupFixtureHtml(cards), {
+        const response = new Response(captureHtml(cards), {
           headers: { "content-type": "text/html" },
         });
         return Object.defineProperty(response, "url", { value: source.url });
@@ -2580,7 +2603,8 @@ test("protected lineup events approve the due proof only through the automation 
     reason: "Roll back the approved fixture selection",
     target: null,
   });
-  await db.importerRecipeCaptureBody.deleteMany({ where: { run: { sourceId: source.id } } });
+  await db.importerRecipeCaptureBody.deleteMany({ where: ownedBodies });
+  assert.equal(await db.importerRecipeCaptureBody.count({ where: ownedBodies }), 0);
   assert.deepEqual(await command(approveChanged), published);
   assert.deepEqual(await command(inspectChanged), published);
   assert.deepEqual(await command(postApprove(changedEvent, "a".repeat(64)), 3), {
