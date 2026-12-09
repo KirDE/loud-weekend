@@ -32,20 +32,19 @@ export async function readSealedLineupBinding(
   if (result?.status !== "parsed") return null;
   const dateSelector = programLineupDateSelector(result.value);
   if (!dateSelector) return null;
+  let decoded;
   try {
-    const decoded = validateStoredRecipeDraft(draft.binding, draft.recipe, draft.revision);
-    if (decoded.kind !== "program") return null;
-    const program = { ...decoded, editionId: draft.editionId };
-    if (
-      program.programSha256 !== manifest.programSha256 ||
-      programPairSha256(program) !== manifest.pairSha256
-    )
-      return null;
-    const approval = await readProgramSelectionProof(tx, sourceId, program, generation);
-    return approval
-      ? { binding: program.binding, dateSelector, coverage: "partial" as const }
-      : null;
+    decoded = validateStoredRecipeDraft(draft.binding, draft.recipe, draft.revision);
   } catch {
     return null;
   }
+  if (decoded.kind !== "program") return null;
+  const program = { ...decoded, editionId: draft.editionId };
+  if (
+    program.programSha256 !== manifest.programSha256 ||
+    programPairSha256(program) !== manifest.pairSha256
+  )
+    return null;
+  const approval = await readProgramSelectionProof(tx, sourceId, program, generation);
+  return approval ? { binding: program.binding, dateSelector, coverage: "partial" as const } : null;
 }
