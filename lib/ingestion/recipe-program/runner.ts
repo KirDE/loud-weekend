@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import { z } from "zod";
 import {
-  MAX_RECIPE_PROGRAM_BYTES,
+  isRecipeProgramSource,
   programFailure,
   type RecipeProgramInput,
   type RecipeProgramResult,
@@ -42,15 +42,7 @@ export async function runRecipeProgram(
   source: string,
   input: RecipeProgramInput,
 ): Promise<RecipeProgramResult> {
-  if (
-    typeof source !== "string" ||
-    source.length > MAX_RECIPE_PROGRAM_BYTES ||
-    Buffer.byteLength(source) > MAX_RECIPE_PROGRAM_BYTES ||
-    !source.isWellFormed() ||
-    source.includes("\0") ||
-    !source.trim()
-  )
-    return programFailure("invalidProgram");
+  if (!isRecipeProgramSource(source)) return programFailure("invalidProgram");
   if (!Array.isArray(input?.documents) || input.documents.length > 4)
     return programFailure("invalidInput");
   const parsed = programInput.safeParse(input);
