@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
+import type { RecipeProgramResult } from "../recipe-program/protocol.ts";
 import { compareRecipeCatalogue } from "./catalogue-comparison.ts";
 import { decodeRecipeCatalogueContext, type RecipeCatalogueContext } from "./catalogue-context.ts";
 import {
@@ -151,6 +152,7 @@ export async function storeWorkerRecipeCaptures(
   attempt: CaptureAttempt,
   acquisition: readonly CaptureAcquisition[],
   failures?: readonly CaptureFailure[],
+  programResult?: RecipeProgramResult,
 ) {
   const now = new Date();
   const expiresAt = new Date(now.getTime() + MAX_RECIPE_CAPTURE_RETENTION_MS - 60 * 60_000);
@@ -162,6 +164,7 @@ export async function storeWorkerRecipeCaptures(
     { worker: attempt },
     acquisition,
     failures,
+    programResult,
   );
 }
 
@@ -173,6 +176,7 @@ async function persistCaptures(
   authority: CaptureAuthority,
   acquisition?: readonly CaptureAcquisition[],
   failures?: readonly CaptureFailure[],
+  programResult?: RecipeProgramResult,
 ) {
   const receipts = acquisition && captureAcquisition.array().parse(acquisition);
   const failedSteps = failures && acquisitionFailureList.parse(failures);
@@ -198,13 +202,22 @@ async function persistCaptures(
       });
       if (draft.kind === "program" && ("actorId" in authority || !receipts || failedSteps?.length))
         throw new Error("Executable capture requires a completed direct native acquisition");
+      if (draft.kind !== "program" && programResult !== undefined)
+        throw new Error("Only executable captures can include a program result");
       const { binding, recipe, editionId } = draft;
       const {
         manifest,
         sha256,
         captures: validated,
       } = draft.kind === "program" && receipts
-        ? prepareProgramCaptureSet(binding, recipe, captures, expiry, receipts)
+        ? prepareProgramCaptureSet(
+            binding,
+            recipe,
+            captures,
+            expiry,
+            receipts,
+            programResult && JSON.stringify(programResult),
+          )
         : prepareRecipeCaptureSet(binding, recipe, captures, expiry, receipts, failedSteps);
       if (
         manifest.documents.length === 0 ||

@@ -241,7 +241,7 @@ export async function registerRecipeDraft(
         },
         select: { sourceId: true, revision: true },
       });
-      await tx.adminAuditEntry.create({
+      const audit = await tx.adminAuditEntry.create({
         data: {
           actorId,
           actorLabel: "importer-recipe-operator",
@@ -253,8 +253,9 @@ export async function registerRecipeDraft(
             ...(pair.kind === "program" && { programSha256: pair.programSha256 }),
           },
         },
+        select: { id: true },
       });
-      return draft;
+      return pair.kind === "program" ? { ...draft, auditId: audit.id } : draft;
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
   );

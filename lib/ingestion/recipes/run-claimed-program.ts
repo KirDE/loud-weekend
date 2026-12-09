@@ -4,6 +4,7 @@ import {
   verifyProgramLineupEvidence,
   type ProgramLineupAuthority,
 } from "../recipe-program/evidence.ts";
+import { readProgramResult } from "../recipe-program/protocol.ts";
 import { runRecipeProgram } from "../recipe-program/runner.ts";
 import { createProgramAcquirer } from "./acquisition.ts";
 import {
@@ -47,12 +48,16 @@ export async function runClaimedProgram(
     const collected = await acquire(draft.binding);
     if (!collected.captures.length)
       return { status: "captureUnavailable" as const, failures: collected.failures };
+    const input = programCaptureInput(draft.binding, collected.captures);
+    const result = await runRecipeProgram(draft.recipe.source, input);
     capture = await storeWorkerRecipeCaptures(
       db,
       scope,
       collected.captures,
       worker,
       collected.acquisition,
+      undefined,
+      result,
     );
   }
 
@@ -63,10 +68,20 @@ export async function runClaimedProgram(
     return { status: "captureInvalid" as const, captureId: capture.id, failure: captured.status };
   if (captured.programSha256 !== draft.programSha256)
     throw new Error("Retained executable program differs from the native draft");
-  const input = programCaptureInput(draft.binding, captured.captures);
-  const result = await runRecipeProgram(draft.recipe.source, input);
+  const result = captured.programResult && readProgramResult(captured.programResult);
+  if (!result)
+    return {
+      status: "captureInvalid" as const,
+      captureId: capture.id,
+      failure: "missingProgramResult",
+    };
   if (result.status !== "parsed")
-    return { status: "programFailed" as const, captureId: capture.id, reason: result.reason };
+    return {
+      status: "programFailed" as const,
+      captureId: capture.id,
+      reason: result.reason,
+    };
+  const input = programCaptureInput(draft.binding, captured.captures);
   const observation = verifyProgramLineupEvidence(result.value, input.documents[0], authority);
   const evidence = {
     captureId: capture.id,

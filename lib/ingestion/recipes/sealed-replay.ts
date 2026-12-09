@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { RECIPE_PROGRAM_ENGINE } from "../recipe-program/protocol.ts";
+import { readProgramResult, RECIPE_PROGRAM_ENGINE } from "../recipe-program/protocol.ts";
 import { archiveWatchProof } from "./archive-watch.ts";
 import {
   captureAcquisition,
@@ -99,6 +99,10 @@ const programManifest = manifestV1
     version: z.literal(3),
     engine: z.literal(RECIPE_PROGRAM_ENGINE),
     programSha256: digest,
+    programResult: z
+      .string()
+      .refine((value) => readProgramResult(value) !== null)
+      .optional(),
     documents: z.array(acquiredDocument).min(1).max(MAX_DOCUMENTS),
   })
   .refine(({ documents }) => documents.every(({ maxBytes }) => maxBytes === undefined));
@@ -326,6 +330,7 @@ export function prepareProgramCaptureSet(
   captures: readonly Capture[],
   expiresAt: string,
   acquisition: readonly CaptureAcquisition[],
+  programResult?: string,
 ) {
   const binding = recipeBinding.parse(bindingInput);
   const recipe = recipeProgram.parse(recipeInput);
@@ -341,6 +346,7 @@ export function prepareProgramCaptureSet(
     engine: recipe.engine,
     pairSha256: sha256Text(JSON.stringify({ binding, recipe })),
     programSha256: sha256Text(recipe.source),
+    programResult,
     expiresAt,
     documents: describeAcquisition(ordered, acquisition),
   });
@@ -411,12 +417,14 @@ export function verifySealedProgramCaptures(
       [...actual.values()],
       manifest.expiresAt,
       manifest.documents.map(({ acquisition }) => acquisition),
+      manifest.programResult,
     );
     return expectedSha256 === replay.sha256
       ? {
           status: "verified" as const,
           programSha256: manifest.programSha256,
           captures: replay.captures,
+          ...(manifest.programResult !== undefined && { programResult: manifest.programResult }),
         }
       : { status: "invalid" as const };
   } catch {

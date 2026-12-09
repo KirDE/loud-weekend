@@ -139,6 +139,34 @@ test("native program captures seal exact code, binding and body before any progr
   assert.deepEqual(verify([], now, { ...recipe, source: recipe.source + " " }), {
     status: "invalid",
   });
+  const failure = JSON.stringify({ status: "failed", reason: "executionFailed" });
+  const failedRun = prepareProgramCaptureSet(
+    binding,
+    recipe,
+    [capture],
+    expiresAt,
+    [acquired],
+    failure,
+  );
+  assert.deepEqual(
+    verifySealedProgramCaptures(
+      binding,
+      recipe,
+      failedRun.sha256,
+      failedRun.manifest,
+      [capture],
+      now,
+    ),
+    {
+      status: "verified",
+      programSha256: sealed.manifest.programSha256,
+      programResult: failure,
+      captures: [capture],
+    },
+  );
+  assert.throws(() =>
+    prepareProgramCaptureSet(binding, recipe, [capture], expiresAt, [acquired], "not JSON"),
+  );
   assert.throws(() =>
     prepareProgramCaptureSet(binding, recipe, [capture], expiresAt, [
       { ...acquired, finalUrl: capture.url + "different" },
