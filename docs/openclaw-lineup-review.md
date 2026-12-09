@@ -121,5 +121,7 @@ with those IDs and the returned case ID. The service replays both captures
 before selecting a new version of that one parser in PostgreSQL. The
 service keeps the original retry time and uses the existing lineup review
 for subsequent observations. The agent reports the terminal receipt in
-the configured topic. Remove closed local case directories through the
+the configured topic. A successfully extracted interval that differs from
+the catalogue is reported through the existing lineup date notice for a
+separate catalogue review. Remove closed local case directories through the
 host's maintenance process when the working copies are no longer needed.

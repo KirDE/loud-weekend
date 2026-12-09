@@ -45,7 +45,10 @@ export async function runClaimedRecipe(
         programFailure: { captureId, reason: result.reason },
       };
     }
-    return { ...(await stageWorkerRecipeReview(db, { ...input, captureId, worker })), captureId };
+    const staging = await stageWorkerRecipeReview(db, { ...input, captureId, worker });
+    const dateDrift =
+      staging.status === "blocked" && staging.reason === "recipeEditionDatesMismatch";
+    return { ...staging, captureId, ...(dateDrift && { importEventProfile: "lineup" as const }) };
   }
   const scope = { sourceId: pin.sourceId, revision: pin.revision };
   const { binding, recipe } = await readWorkerRecipeDraft(db, scope, worker);

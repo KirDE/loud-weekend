@@ -430,7 +430,7 @@ test("only a current sealed native parser failure emits its exact repair event",
     target: await f.target(),
     reason: "Select the executable lineup",
   });
-  const attempt = async (result: "parser" | "runtime" | "fetch") => {
+  const attempt = async (result: "parser" | "runtime" | "fetch" | "date") => {
     await db.festivalSource.update({
       where: { id: f.source.id },
       data: { nextRunAt: new Date(0) },
@@ -444,7 +444,10 @@ test("only a current sealed native parser failure emits its exact repair event",
     const body =
       result === "parser"
         ? f.body.replace(continuationText, "The lineup is final.")
-        : f.body.replace("7 - 10 July 2027", "Unknown dates");
+        : f.body.replace(
+            "7 - 10 July 2027",
+            result === "date" ? "8 - 11 July 2027" : "Unknown dates",
+          );
     const response =
       result === "fetch"
         ? new Response(null, { status: 404 })
@@ -532,13 +535,22 @@ test("only a current sealed native parser failure emits its exact repair event",
   const current = programRepairEvent.parse((await prepareImportEvent(db, replacement)).event);
   assert.deepEqual(await verifyDispatchEvent(db, event), obsolete);
   assert.deepEqual(await verifyDispatchEvent(db, current), ready);
+  const dateAttemptId = await attempt("date");
+  const dateNotice = await readRecipeImportEvent(db, dateAttemptId);
+  assert(dateNotice);
+  const { event: dateEvent } = await prepareImportEvent(db, dateNotice);
+  assert(dateEvent?.kind === "recipe" && "profile" in dateEvent);
+  assert.equal(dateEvent.profile, "lineup");
+  assert.equal(dateEvent.notice, "recipeEditionDatesMismatch");
+  assert.deepEqual(await verifyDispatchEvent(db, dateEvent), ready);
+  assert.deepEqual(await verifyDispatchEvent(db, current), obsolete);
   await changeRecipeActivation(db, {
     ...f.scope,
     expectedGeneration: 2,
     target: null,
     reason: "Restore the legacy source",
   });
-  assert.deepEqual(await verifyDispatchEvent(db, current), obsolete);
+  assert.deepEqual(await verifyDispatchEvent(db, dateEvent), obsolete);
   assert.equal(await db.catalogPublication.count({ where: { festivalSlug: f.festival.slug } }), 0);
 });
 

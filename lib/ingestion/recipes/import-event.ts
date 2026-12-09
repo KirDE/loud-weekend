@@ -344,7 +344,7 @@ export async function prepareRecipeImportEvent(
       }
       if (
         selection.kind === "program"
-          ? profile !== "lineup" || notice !== "review"
+          ? profile !== "lineup" || !["review", "recipeEditionDatesMismatch"].includes(notice)
           : profile === "admission"
             ? !selection.recipe.linkedAdmission ||
               dispatch.editionId !== selection.editionId ||
