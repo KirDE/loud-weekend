@@ -123,9 +123,8 @@ export function executeProgramRepair(command, args, request, launch, blockedExit
       revision: body.revision,
       generation: body.generation,
       programSha256: body.programSha256,
-      ...(request.operation === inspectProgramRepair
-        ? { noReply: true }
-        : { terminalMessage: body.terminalMessage }),
+      terminalMessage: body.terminalMessage,
+      ...(request.operation === inspectProgramRepair && { noReply: true }),
     };
   throw new Error("Unexpected program repair response");
 }

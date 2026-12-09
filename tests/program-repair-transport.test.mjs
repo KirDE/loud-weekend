@@ -8,6 +8,7 @@ import { runProgramRepairClient } from "../scripts/lineup-review-client.mjs";
 import { relayLineupRequest } from "../scripts/lineup-review-relay.mjs";
 import {
   applyProgramRepair,
+  executeProgramRepair,
   inspectProgramRepair,
   textSha256,
   validProgramRepairRequest,
@@ -78,6 +79,15 @@ test("the existing relay accepts only the exact restricted repair commands", () 
     relayLineupRequest(inspect, () => ({ status: 0, stdout: JSON.stringify(applied) })).noReply,
     true,
   );
+  const inspectAfterApply = () => ({ status: 0, stdout: JSON.stringify(applied) });
+  const transportedInspection = () => ({
+    status: 0,
+    stdout: JSON.stringify(relayLineupRequest(inspect, inspectAfterApply)),
+  });
+  assert.deepEqual(executeProgramRepair("/usr/bin/ssh", [], inspect, transportedInspection), {
+    ...applied,
+    noReply: true,
+  });
   const message = eventPrompt(event, "/runbooks/importer");
   assert(message.includes("repair-inspect " + args.join(" ")));
   assert(message.includes("repair-apply " + args.join(" ")));
