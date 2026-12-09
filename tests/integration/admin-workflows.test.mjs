@@ -1768,13 +1768,27 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
   assert.equal((await admin.json("/api/auth/register", "POST", credentials)).status, 201);
   const authUser = await db.user.findUniqueOrThrow({ where: { email: credentials.email } });
   const shadow = { operation: "shadow", sourceId: "missing", revision: 1 };
+  const early = {
+    operation: "observeEarly",
+    requestId: randomUUID(),
+    sourceId: "missing",
+    editionId: "missing",
+    revision: 1,
+    generation: 1,
+    reason: "Synthetic early observation",
+  };
   assert.equal((await post(anonymous, shadow)).status, 401);
+  assert.equal((await post(anonymous, early, { authorization: "Bearer fixture" })).status, 401);
   for (const role of ["USER", "EDITOR"]) {
     await db.user.update({ where: { id: authUser.id }, data: { role } });
     assert.equal((await post(admin, shadow)).status, 403);
+    assert.equal((await post(admin, early)).status, 403);
   }
   await db.user.update({ where: { id: authUser.id }, data: { role: "ADMIN" } });
   assert.equal((await post(admin, shadow, { origin: "https://foreign.example.test" })).status, 403);
+  assert.equal((await post(admin, early, { origin: "https://foreign.example.test" })).status, 403);
+  assert.equal((await post(admin, { ...early, captures: [] })).status, 400);
+  assert.equal((await post(admin, early)).status, 409);
   assert.equal(
     (await post(admin, { ...shadow, url: "https://unregistered.example.test" })).status,
     400,

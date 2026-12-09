@@ -87,6 +87,10 @@ source is ineligible for legacy source claims, parser repair source changes or
 legacy source rechecks. Rollback restores the legacy lane for fresh observations.
 It does not restore pending or leased repairs from before that transition.
 
+An administrator can request a [bounded early organizer observation](ingestion-persistence.md#administrator-recipe-api)
+through the recipe API. Its candidate uses the same durable wake-up and the
+existing receiver. A successful early observation keeps the weekly slot.
+
 Deploy the matching receiver and its imported `lib/ingestion/import-event-transport.mjs`
 on the OpenClaw host before selecting a pilot source. Verify both installed file
 hashes against the release SHA and run the existing connectivity probe. The probe

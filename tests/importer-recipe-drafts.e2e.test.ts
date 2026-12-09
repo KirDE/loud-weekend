@@ -81,6 +81,8 @@ import {
   listParserRepairs,
 } from "../lib/ingestion/parser-repairs.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
+import { observeRecipeEarly } from "../lib/ingestion/recipes/early-observation.ts";
+import { earlyObservationPauseKey } from "../lib/ingestion/recipes/early-observation-receipt.ts";
 import { readRecipeImportEvent } from "../lib/ingestion/recipes/import-event.ts";
 import { inspectRecipeShadow } from "../lib/ingestion/recipes/shadow.ts";
 import { runClaimedRecipe } from "../lib/ingestion/recipes/run-claimed-recipe.ts";
@@ -6018,5 +6020,323 @@ test("revision rollback preserves a committed notification and its original retr
   assert.equal(
     await db.catalogPlaylistRefresh.count({ where: { festivalSlug: festival.slug } }),
     0,
+  );
+});
+
+async function earlyOrganizerFixture(key: string, dueInMs = 6 * 86400_000) {
+  const { source, edition, scope, user } = await createFixture(key);
+  const where = { id: source.id };
+  const cadence = 7 * 86400_000;
+  const nextRunAt = new Date(Date.now() + dueInMs);
+  const lastSuccessAt = new Date(nextRunAt.getTime() - cadence);
+  await db.festivalEdition.update({
+    where: { id: edition.id },
+    data: { startDate: new Date("2027-07-01"), endDate: new Date("2027-07-04") },
+  });
+  await db.festivalSource.update({
+    where,
+    data: {
+      url: organizerTermsUrl,
+      parserKey: "manual_review",
+      configurationBackfilledAt: new Date(),
+      cadenceSeconds: cadence / 1000,
+      nextRunAt,
+      lastSuccessAt,
+      lastAttemptAt: lastSuccessAt,
+    },
+  });
+  await registerRecipeDraft(db, scope, organizerFixtureBinding, organizerFixtureRecipe);
+  const target = {
+    revision: 1,
+    captures: [
+      {
+        url: organizerTermsUrl,
+        observedAt: new Date().toISOString(),
+        format: "html" as const,
+        body: organizerTermsHtml(),
+      },
+    ],
+  };
+  await changeRecipeActivation(db, {
+    ...scope,
+    expectedGeneration: 0,
+    target,
+    reason: "Exercise the exact early organizer observation",
+  });
+  const command = {
+    operation: "observeEarly" as const,
+    requestId: randomUUID(),
+    sourceId: source.id,
+    editionId: edition.id,
+    revision: 1,
+    generation: 1,
+    reason: "Rehearse early review delivery",
+  };
+  const getSource = () => db.festivalSource.findUniqueOrThrow({ where });
+  const observe = (
+    request = command,
+    transport: NonNullable<Parameters<typeof observeRecipeEarly>[3]> = () => async () =>
+      assert.fail("This early request must not fetch"),
+  ) => observeRecipeEarly(db, request, scope.actorId, transport);
+  return { source, scope, user, command, target, getSource, observe, nextRunAt, lastSuccessAt };
+}
+
+const earlyTerms = (body = organizerTermsHtml()) =>
+  new Response(body, { headers: { "content-type": "text/html" } });
+
+test("early organizer observation replays the exact request and preserves its weekly slot", async () => {
+  const { command, nextRunAt, source, scope, user, observe, getSource } =
+    await earlyOrganizerFixture("early-organizer-review");
+  const counts = () =>
+    Promise.all([
+      db.catalogPublication.count(),
+      db.catalogPlaylistRefresh.count(),
+      db.ingestionNotificationOutbox.count(),
+    ]);
+  const before = await counts();
+  await assert.rejects(
+    observeRecipeEarly(
+      db,
+      command,
+      user.id,
+      () => async () => assert.fail("Untrusted actor fetched"),
+    ),
+    /administrator/u,
+  );
+  await assert.rejects(observe({ ...command, generation: 2 }), /exact active organizer/u);
+  await assert.rejects(observe({ ...command, editionId: "foreign" }), /exact active organizer/u);
+  const where = { id: source.id };
+  await db.festivalSource.update({ where, data: { enabled: false } });
+  assert.deepEqual(await observe(), { status: "blocked", reason: "sourceNotReady" });
+  await db.festivalSource.update({ where, data: { enabled: true } });
+  await db.festivalEdition.update({
+    where: { id: scope.editionId },
+    data: { recordState: "ARCHIVED" },
+  });
+  await assert.rejects(observe(), /registered source and edition/u);
+  await db.festivalEdition.update({
+    where: { id: scope.editionId },
+    data: { recordState: "CURRENT" },
+  });
+
+  const entered = Promise.withResolvers<void>();
+  const proceed = Promise.withResolvers<void>();
+  let fetches = 0;
+  const mockedFetch: NonNullable<Parameters<typeof observeRecipeEarly>[3]> =
+    () => async (url, options) => {
+      assert.equal(url, organizerTermsUrl);
+      assert.equal(options.redirect, "manual");
+      fetches++;
+      entered.resolve();
+      await proceed.promise;
+      return earlyTerms();
+    };
+  const first = observe(command, mockedFetch);
+  const duplicate = observe(command, mockedFetch);
+  const both = Promise.all([first, duplicate]);
+  try {
+    await Promise.race([
+      entered.promise,
+      both.then(() => assert.fail("No source request was made")),
+    ]);
+    const simultaneous = await Promise.race([first, duplicate]);
+    assert.equal(simultaneous.status, "running");
+    const already = await observe();
+    assert(already.status === "running" && "attemptId" in already);
+    assert.deepEqual(simultaneous, already);
+    assert.equal((await getSource()).leaseRecipeAttemptId, already.attemptId);
+    assert.equal(already.originalNextRunAt, nextRunAt.toISOString());
+    await assert.rejects(observe({ ...command, reason: "Different intent" }), /already used/u);
+    assert.deepEqual(await observe({ ...command, requestId: randomUUID() }), {
+      status: "blocked",
+      reason: "sourceNotReady",
+    });
+  } finally {
+    proceed.resolve();
+  }
+  const result = (await both).find((receipt) => receipt.status === "reviewPending");
+  assert(result && "attemptId" in result && result.candidateId);
+  assert.equal(fetches, 1);
+  assert.deepEqual(await observe(), result);
+  const after = await getSource();
+  assert.deepEqual(after.nextRunAt, nextRunAt);
+  assert.equal(after.reviewPinId, result.attemptId);
+  assert.deepEqual(after.updatedAt, after.lastAttemptAt);
+  assert.equal(after.leaseOwner, null);
+  assert.equal(
+    (
+      await inspectStagedRecipeReview(db, {
+        candidateId: result.candidateId,
+        actorId: scope.actorId,
+      })
+    ).status,
+    "pendingMatch",
+  );
+  assert.deepEqual(await observe({ ...command, requestId: randomUUID() }), {
+    status: "blocked",
+    reason: "sourceNotReady",
+  });
+
+  const queued = await readRecipeImportEvent(db, result.attemptId);
+  assert(queued);
+  const { event } = await prepareImportEvent(db, queued);
+  assert(event?.kind === "recipe" && event.notice === "review");
+  assert.equal(event.candidateId, result.candidateId);
+  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: true, obsolete: false });
+  const outboxKey = "import-event-recipe-" + result.attemptId;
+  const outbox = await db.operationalState.findUniqueOrThrow({ where: { key: outboxKey } });
+  const readyAt = new Date(0);
+  await db.operationalState.update({
+    where: { key: outboxKey },
+    data: {
+      updatedAt: readyAt,
+      payload: { ...(outbox.payload as Prisma.JsonObject), notBefore: readyAt.toISOString() },
+    },
+  });
+  const sent: DispatchEvent[] = [];
+  assert.deepEqual(
+    await drainImportEvents(
+      db,
+      async (notice) => {
+        sent.push(notice);
+      },
+      1,
+    ),
+    {
+      delivered: 1,
+      failed: 0,
+    },
+  );
+  assert.deepEqual(sent, [event]);
+  assert.equal(await db.recipeAttemptPin.count({ where: { sourceId: source.id } }), 1);
+  assert.equal(
+    await db.adminAuditEntry.count({
+      where: {
+        action: "ingestion.recipe.observe-early",
+        actorId: scope.actorId,
+        target: source.id,
+      },
+    }),
+    1,
+  );
+  assert.deepEqual(await counts(), before);
+});
+
+test("early organizer denial respects the shared origin and receipt retry window", async () => {
+  const { command, observe, nextRunAt, lastSuccessAt, getSource } = await earlyOrganizerFixture(
+    "early-organizer-deferred",
+    3 * 60_000,
+  );
+  const origin = organizerFixtureBinding.origin;
+  const budget = createPostgresRecipeOriginBudget(db);
+  const hold = await budget(origin);
+  assert(!("reason" in hold));
+  try {
+    const deferred = await observe();
+    assert(deferred.status === "deferred" && "retryAt" in deferred && deferred.retryAt);
+    assert.equal(deferred.reason, "originBusy");
+    assert.deepEqual(await observe(), deferred);
+    const source = await getSource();
+    assert.equal(source.nextRunAt?.toISOString(), deferred.retryAt);
+    assert(source.nextRunAt && source.nextRunAt < nextRunAt);
+    assert.deepEqual(await observe({ ...command, requestId: randomUUID() }), {
+      status: "blocked",
+      reason: "deferred",
+      retryAt: deferred.retryAt,
+    });
+    assert.equal(await readRecipeImportEvent(db, deferred.attemptId), null);
+  } finally {
+    await hold.finish(undefined);
+  }
+
+  await db.operationalState.update({
+    where: { key: earlyObservationPauseKey(command.sourceId) },
+    data: { payload: { retryAt: new Date(0).toISOString() } },
+  });
+  const pause = await budget(origin);
+  assert(!("reason" in pause));
+  try {
+    assert(await pause.finish("300"));
+    const longer = await observe({ ...command, requestId: randomUUID() });
+    assert(longer.status === "deferred" && "retryAt" in longer && longer.retryAt);
+    assert.equal(longer.reason, "originPaused");
+    const row = await getSource();
+    assert.equal(row.nextRunAt?.toISOString(), longer.retryAt);
+    assert(row.nextRunAt && row.nextRunAt > nextRunAt);
+    assert.deepEqual(row.lastSuccessAt, lastSuccessAt);
+    assert.equal(row.consecutiveFailures, 0);
+  } finally {
+    await db.importerRecipeOriginBudget.update({
+      where: { origin },
+      data: { retryAtMs: BigInt(0) },
+    });
+  }
+});
+
+test("early organizer failures enter native backoff and rollback interrupts a running attempt", async () => {
+  const failed = await earlyOrganizerFixture("early-organizer-failure");
+  const failure = await failed.observe(
+    failed.command,
+    () => async () => earlyTerms(organizerTermsHtml("2-3-4-5 July 2027")),
+  );
+  assert(failure.status === "failed" && "attemptId" in failure);
+  assert.equal(failure.reason, "recipeEditionDatesMismatch");
+  const health = await failed.getSource();
+  assert.deepEqual(health.lastSuccessAt, failed.lastSuccessAt);
+  assert.equal(health.consecutiveFailures, 1);
+  assert.equal(health.lastError, "parser_error");
+  assert.equal(health.nextRunAt!.getTime() - health.lastAttemptAt!.getTime(), 3600_000);
+  assert.equal(failure.retryAt, health.nextRunAt?.toISOString());
+  assert.deepEqual(await failed.observe(), failure);
+  assert.deepEqual(await failed.observe({ ...failed.command, requestId: randomUUID() }), {
+    status: "blocked",
+    reason: "sourceNotReady",
+  });
+  const queued = await readRecipeImportEvent(db, failure.attemptId);
+  assert(queued?.notice === "recipeEditionDatesMismatch");
+  assert.equal(health.reviewPinId, null);
+
+  const stale = await earlyOrganizerFixture("early-organizer-rollback");
+  const entered = Promise.withResolvers<void>();
+  const proceed = Promise.withResolvers<void>();
+  const run = stale.observe(stale.command, () => async () => {
+    entered.resolve();
+    await proceed.promise;
+    return earlyTerms();
+  });
+  const interrupted = assert.rejects(run, /recipe|capture|lease/u);
+  try {
+    await Promise.race([entered.promise, run.then(() => assert.fail("Expected a live attempt"))]);
+    const active = await stale.observe();
+    assert(active.status === "running" && "claimedAt" in active);
+    await db.festivalSource.update({
+      where: { id: stale.source.id },
+      data: { updatedAt: new Date(Date.parse(active.claimedAt) + 1) },
+    });
+    assert.equal((await stale.observe()).status, "interrupted");
+    await changeRecipeActivation(db, {
+      ...stale.scope,
+      expectedGeneration: 1,
+      target: null,
+      reason: "Rehearse rollback during acquisition",
+    });
+  } finally {
+    proceed.resolve();
+  }
+  await interrupted;
+  const original = await stale.observe();
+  assert(original.status === "interrupted" && "attemptId" in original);
+  assert.equal(await readRecipeImportEvent(db, original.attemptId), null);
+  assert.deepEqual((await stale.getSource()).nextRunAt, stale.nextRunAt);
+  await changeRecipeActivation(db, {
+    ...stale.scope,
+    expectedGeneration: 2,
+    target: stale.target,
+    reason: "Reselect same immutable draft",
+  });
+  assert.deepEqual(await stale.observe(), original);
+  await assert.rejects(
+    stale.observe({ ...stale.command, requestId: randomUUID() }),
+    /exact active organizer/u,
   );
 });
