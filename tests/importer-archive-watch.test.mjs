@@ -128,6 +128,52 @@ test("exact direct authorization and event-brace recovery are immutable and opt 
   const tampered = structuredClone(archiveFixtureRecipe);
   tampered.steps[0].fields.organizerName = { kind: "html", selector: "p" };
   assert.throws(() => validateRecipeDraft(binding, tampered));
+  const duplicateField = structuredClone(archiveFixtureRecipe);
+  const fields = duplicateField.steps[0].archiveWatch.embeddedFields;
+  fields.endDate = fields.startDate;
+  assert.throws(() => validateRecipeDraft(binding, duplicateField), /distinct/i);
+});
+
+test("decoded current-year claims and inert marker scripts require manual review", () => {
+  for (const claim of [
+    "<h2>Full Force &#50;027 first artists</h2>",
+    "<h2>Full Force 20&#x32;7 first artists</h2>",
+    "<h2>Full Force 20<strong>27</strong> first artists</h2>",
+    '<a href="/news/20&#50;8/">Advance news</a>',
+  ]) {
+    const body = german.replace("</body>", claim + "</body>");
+    assert.deepEqual(extractFestivalCandidate(body, source, at).warnings, []);
+    assert.deepEqual(
+      diagnoseRecipeReplay(binding, archiveFixtureRecipe, [capture(body)]).archiveWatch,
+      {
+        outcome: "review",
+        reason: "currentOrFutureMarker",
+      },
+    );
+  }
+  for (const [script, reason] of [
+    [/<script\b[^>]*id="__NEXT_DATA__"[^>]*>[\s\S]*?<\/script>/, "embeddedEditionUnproven"],
+    [
+      /<script\b[^>]*type="application\/ld\+json"[^>]*>[\s\S]*?<\/script>/,
+      "structuredEditionUnproven",
+    ],
+  ]) {
+    for (const [open, close] of [
+      ["<template>", "</template>"],
+      ["<div inert>", "</div>"],
+      ["<noscript>", "</noscript>"],
+    ]) {
+      const body = german.replace(script, (marker) => open + marker + close);
+      assert.notEqual(body, german);
+      assert.deepEqual(
+        diagnoseRecipeReplay(binding, archiveFixtureRecipe, [capture(body)]).archiveWatch,
+        {
+          outcome: "review",
+          reason,
+        },
+      );
+    }
+  }
 });
 
 test("the retained archive proof is derived again and review delivery is a manual handoff only", () => {

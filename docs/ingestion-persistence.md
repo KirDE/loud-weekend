@@ -462,20 +462,24 @@ the live acceptance in #881.
 
 The `archiveWatch` recipe accepts one exact HTTPS homepage for a current
 manual-review binding without fetch overrides. The visible dated hero and its
-adjacent location, published embedded edition object and structured festival
-event must agree on one year older than the registered edition. The rule keeps
-the existing check for newer year markers anywhere in the document. An
-explicitly configured repair can restore one missing outer structured-event
-brace only when the parsed object satisfies the complete event proof. Replay
-retains the older year without treating the individual dates as current facts.
+adjacent location, published embedded edition object and structured event must
+agree on one year older than the registered edition. The recipe declares its
+source-specific selectors, embedded property names, displayed names and
+structured event type. The reader scans the raw document for current and future
+year markers and also checks decoded markup and rendered text. Embedded or
+structured scripts inside templates, noscript or an inert subtree cannot prove
+the archive. An explicitly configured repair can restore one missing outer
+structured-event brace only when the parsed object satisfies the complete event
+proof. Replay retains the older year without treating the individual dates as
+current facts.
 
 A confirmed archive completes the native schedule as successful `UNCHANGED`
 and records the sealed observation and acknowledgement. The recipe skips the
-empty pending candidate written by the old archive adapter. It also requires
-visible hero evidence where the old adapter accepted hidden matching markup.
-An uncertain page
-with HTTP 200 keeps the same healthy cadence, stages one `REVIEW` candidate
-and emits the [manual handoff](import-conflict-agent.md#homepage-archive-observations).
+empty pending candidate written by the old archive adapter. Hidden hero
+markup, inert marker scripts and encoded current-year claims may now trigger
+manual review under the stricter proof. An uncertain page with HTTP 200 keeps
+the same healthy cadence, stages one `REVIEW` candidate and emits the
+[manual handoff](import-conflict-agent.md#homepage-archive-observations).
 A required fetch failure records the native failed attempt and backoff.
 Neither branch writes catalogue facts, subscription notifications or playlists.
 Production selection stays closed pending exact comparison and a verified

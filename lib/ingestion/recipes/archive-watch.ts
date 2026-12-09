@@ -1,6 +1,8 @@
 import type { CheerioAPI } from "cheerio";
+import type { AnyNode } from "domhandler";
 import { z } from "zod";
 import { isCalendarDate } from "../../domain/edition-dates.ts";
+import { renderedTicketText } from "../rendered-ticket-text.ts";
 import { admissionVisible } from "./admission-evidence.ts";
 import type { RecipeStep } from "./schema.ts";
 
@@ -25,12 +27,12 @@ const sameMonth = [
 const archivedState = z.object({
   published: z.literal(true),
   name: z.string().max(250),
-  start_date: z.string(),
-  end_date: z.string(),
+  startDate: z.string(),
+  endDate: z.string(),
 });
 const structuredEvent = z.object({
   "@context": z.enum(["https://schema.org", "https://schema.org/"]),
-  "@type": z.literal("Festival"),
+  "@type": z.string(),
   name: z.string().max(250),
   startDate: z.string(),
   endDate: z.string(),
@@ -70,6 +72,21 @@ function parseMarker(value: string, allowMissingBrace = false) {
       return;
     }
   }
+}
+
+function activeScript(html: CheerioAPI, marker: ReturnType<CheerioAPI>, selector: string) {
+  if (marker.length !== 1 || !marker.is(selector)) return false;
+  for (let ancestor: AnyNode | null = marker[0]; ancestor; ancestor = ancestor.parent) {
+    if (html(ancestor).is("template,noscript,[inert]")) return false;
+  }
+  return true;
+}
+
+function containsNewYear(text: string, expectedYear: number) {
+  for (const marker of text.matchAll(/\b(20\d{2}|2100)\b/g)) {
+    if (Number(marker[1]) >= expectedYear) return true;
+  }
+  return false;
 }
 
 function readPath(root: unknown, path: Rule["embeddedPath"]) {
@@ -118,10 +135,13 @@ export function readArchiveWatch(
 ): ArchiveWatchProof {
   const review = (reason: Extract<ArchiveWatchProof, { outcome: "review" }>["reason"]) =>
     ({ outcome: "review", reason }) as const;
-  // Match the native archive gate, including new announcements in scripts and links.
-  for (const marker of source.matchAll(/\b(20\d{2})\b/g)) {
-    if (Number(marker[1]) >= expectedYear) return review("currentOrFutureMarker");
-  }
+  // Keep the raw scan for scripts and links, then catch entities and inline text in parsed HTML.
+  if (
+    containsNewYear(source, expectedYear) ||
+    containsNewYear(html.html(), expectedYear) ||
+    containsNewYear(renderedTicketText(html("body")), expectedYear)
+  )
+    return review("currentOrFutureMarker");
   const scope = html(scopeSelector);
   if (scope.length !== 1 || !admissionVisible(html, scope)) return review("heroUnproven");
   const heroes = scope
@@ -141,26 +161,39 @@ export function readArchiveWatch(
     });
   if (heroes.length !== 1 || !heroes[0]) return review("heroUnproven");
   const embedded = html(`[id="${rule.embeddedId}"]`);
-  const marker =
-    embedded.length === 1 && embedded.is('script[type="application/json"]')
-      ? parseMarker(embedded.text())
-      : undefined;
-  const parsedState = archivedState.safeParse(readPath(marker?.value, rule.embeddedPath));
+  const marker = activeScript(html, embedded, 'script[type="application/json"]')
+    ? parseMarker(embedded.text())
+    : undefined;
+  const embeddedEdition = readPath(marker?.value, rule.embeddedPath);
+  const parsedState = archivedState.safeParse(
+    Object.fromEntries(
+      Object.entries(rule.embeddedFields).map(([field, key]) => [
+        field,
+        readPath(embeddedEdition, [key]),
+      ]),
+    ),
+  );
   if (!parsedState.success) return review("embeddedEditionUnproven");
   const state = parsedState.data;
-  const stateYear = timestampYear(state.start_date);
+  const stateYear = timestampYear(state.startDate);
   if (
     !stateYear ||
-    timestampYear(state.end_date) !== stateYear ||
+    timestampYear(state.endDate) !== stateYear ||
     !equal(state.name, `${rule.embeddedName} ${stateYear}`)
   )
     return review("embeddedEditionUnproven");
 
   const eventMarker = html('script[type="application/ld+json"]');
   const parsedMarker =
-    eventMarker.length === 1 && parseMarker(eventMarker.text(), rule.recoverMissingEventBrace);
+    activeScript(html, eventMarker, "script") &&
+    parseMarker(eventMarker.text(), rule.recoverMissingEventBrace);
   const parsedEvent = structuredEvent.safeParse(parsedMarker ? parsedMarker.value : undefined);
-  if (!parsedMarker || !parsedEvent.success || !equal(parsedEvent.data.name, rule.eventName))
+  if (
+    !parsedMarker ||
+    !parsedEvent.success ||
+    parsedEvent.data["@type"] !== rule.eventType ||
+    !equal(parsedEvent.data.name, rule.eventName)
+  )
     return review("structuredEditionUnproven");
   const eventYear = timestampYear(parsedEvent.data.startDate);
   if (!eventYear || timestampYear(parsedEvent.data.endDate) !== eventYear)

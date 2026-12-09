@@ -196,13 +196,38 @@ test("ambiguous 200 stays healthy for exact protected disposition while 404 keep
   const fixture = await archiveFixture(t);
   await fixture.register();
   await fixture.selectDisposable();
-  for (const body of [
-    currentFixture.replaceAll("2024", "2027"),
-    currentFixture.replaceAll("2024", "2028"),
-    "<main>Current format unavailable</main>",
-    currentFixture.replace('"name": "FULL FORCE Festival"', '"name": "Unrelated Festival"'),
-    currentFixture.replace('id="__NEXT_DATA__"', 'id="unknown"'),
-    currentFixture.replace("21. - 23. Juni 2024", "21. - 23. Juni 2025"),
+  for (const [body, reason] of [
+    [currentFixture.replaceAll("2024", "2027"), "currentOrFutureMarker"],
+    [currentFixture.replaceAll("2024", "2028"), "currentOrFutureMarker"],
+    ["<main>Current format unavailable</main>", "heroUnproven"],
+    [
+      currentFixture.replace('"name": "FULL FORCE Festival"', '"name": "Unrelated Festival"'),
+      "structuredEditionUnproven",
+    ],
+    [currentFixture.replace('id="__NEXT_DATA__"', 'id="unknown"'), "embeddedEditionUnproven"],
+    [currentFixture.replace("21. - 23. Juni 2024", "21. - 23. Juni 2025"), "editionYearsDisagree"],
+    [
+      currentFixture.replace("</body>", "<h2>Full Force &#50;027 first artists</h2></body>"),
+      "currentOrFutureMarker",
+    ],
+    [
+      currentFixture.replace("</body>", "<h2>Full Force 20&#x32;7 first artists</h2></body>"),
+      "currentOrFutureMarker",
+    ],
+    [
+      currentFixture.replace(
+        /<script\b[^>]*id="__NEXT_DATA__"[^>]*>[\s\S]*?<\/script>/,
+        (marker) => "<template>" + marker + "</template>",
+      ),
+      "embeddedEditionUnproven",
+    ],
+    [
+      currentFixture.replace(
+        /<script\b[^>]*type="application\/ld\+json"[^>]*>[\s\S]*?<\/script>/,
+        (marker) => "<template>" + marker + "</template>",
+      ),
+      "structuredEditionUnproven",
+    ],
   ]) {
     const observed = await fixture.observe(body);
     assert.deepEqual(observed.outcome, { status: "reviewPending" });
@@ -226,7 +251,7 @@ test("ambiguous 200 stays healthy for exact protected disposition while 404 keep
     };
     const inspected = await inspectStagedRecipeReview(db, decision);
     assert(inspected.status === "pendingMatch");
-    assert.equal(inspected.archiveWatch?.outcome, "review");
+    assert.deepEqual(inspected.archiveWatch, { outcome: "review", reason });
     const saved = await readRecipeImportEvent(db, observed.claim.pin.attemptId);
     assert(saved?.profile === "archive" && saved.notice === "review");
     assert.equal(saved.candidateId, decision.candidateId);

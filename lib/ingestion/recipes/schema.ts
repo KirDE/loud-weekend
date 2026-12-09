@@ -14,14 +14,8 @@ const selector = z
   .string()
   .max(120)
   .regex(new RegExp(`^(?:${simple})(?: > (?:${simple})){0,3}$`));
-const jsonPath = z
-  .array(
-    z.union([
-      z.string().regex(/^[A-Za-z@][A-Za-z0-9_@-]{0,63}$/),
-      z.number().int().min(0).max(149),
-    ]),
-  )
-  .max(8);
+const jsonProperty = z.string().regex(/^[A-Za-z@][A-Za-z0-9_@-]{0,63}$/);
+const jsonPath = z.array(z.union([jsonProperty, z.number().int().min(0).max(149)])).max(8);
 const id = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
 const path = z
   .string()
@@ -163,8 +157,19 @@ const archiveWatch = z.strictObject({
   venueText: proofText,
   embeddedId: z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/),
   embeddedPath: jsonPath.min(1),
+  embeddedFields: z
+    .strictObject({
+      published: jsonProperty,
+      name: jsonProperty,
+      startDate: jsonProperty,
+      endDate: jsonProperty,
+    })
+    .refine((fields) => new Set(Object.values(fields)).size === 4, {
+      message: "Archive embedded field keys must be distinct",
+    }),
   embeddedName: proofText,
   eventName: proofText,
+  eventType: z.enum(["Festival", "Event", "MusicEvent"]),
   recoverMissingEventBrace: z.literal(true).optional(),
 });
 const organizerInterval = z.strictObject({
