@@ -8,6 +8,7 @@ import { recordFailedArchiveCheck } from "./archive-watch-attempts.ts";
 import { RECIPE_WORKER_LABEL } from "./capture-store.ts";
 import { completeEarlyObservation } from "./early-observation-receipt.ts";
 import { queueRecipeImportEvent } from "./import-event.ts";
+import { nativeProgramFailureAction } from "./program-repair-event.ts";
 import { completeStagedRecipeReview } from "./review-staging.ts";
 import { runClaimedRecipe } from "./run-claimed-recipe.ts";
 
@@ -99,11 +100,12 @@ export async function executeDueRecipe(
       const failure = result.programFailure;
       await db.$transaction(async (tx) => {
         await acknowledgeFailure(tx);
-        await tx.adminAuditEntry.create({
+        const audit = await tx.adminAuditEntry.create({
           data: {
             actorLabel: RECIPE_WORKER_LABEL,
-            action: "ingestion.recipe.program-failed",
+            action: nativeProgramFailureAction,
             resourceKey: pin.sourceId,
+            createdAt: now,
             metadata: {
               attemptPinId: pin.attemptId,
               generation: pin.generation,
@@ -111,7 +113,19 @@ export async function executeDueRecipe(
               ...failure,
             },
           },
+          select: { id: true },
         });
+        await queueRecipeImportEvent(
+          tx,
+          {
+            profile: "program-repair",
+            notice: "parser_error",
+            sourceId: pin.sourceId,
+            attemptId: pin.attemptId,
+            failureAuditId: audit.id,
+          },
+          now,
+        );
       });
     } else if ("importEventProfile" in result && result.importEventProfile) {
       await db.$transaction(async (tx) => {

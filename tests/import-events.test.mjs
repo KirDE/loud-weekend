@@ -104,6 +104,28 @@ test("known-host pin separators survive shell-escaped deployment env without wea
   );
 });
 
+test("program repair dispatch only carries the native failure identity", () => {
+  const event = {
+    kind: "recipe",
+    profile: "program-repair",
+    notice: "parser_error",
+    sourceId: "source-1",
+    attemptId: "34b1ab24-1d97-4cc7-9724-0318cc2e723a",
+    failureAuditId: "failure-audit-1",
+    eventId: "a".repeat(64),
+  };
+  assert.equal(validDispatchEvent(event), true);
+  for (const changed of [
+    { ...event, notice: "fetch_error" },
+    { ...event, notice: "review" },
+    { ...event, failureAuditId: [event.failureAuditId] },
+    { ...event, candidateId: "foreign-candidate" },
+    { ...event, body: "private fixture bytes" },
+    { ...event, profile: "lineup" },
+  ])
+    assert.equal(validDispatchEvent(changed), false);
+});
+
 test("recipe notifications recheck readiness, hand off failures and scope organizer decisions", async () => {
   const review = {
     kind: "recipe",
