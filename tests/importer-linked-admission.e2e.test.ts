@@ -3,21 +3,36 @@ import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
+import { isPrismaSerializationConflict } from "../lib/prisma-errors.ts";
 import { validDispatchEvent } from "../lib/ingestion/import-event-transport.mjs";
 import {
   drainImportEvents,
   prepareImportEvent,
   verifyDispatchEvent,
 } from "../lib/ingestion/import-events.ts";
-import { claimRecipeSourceLease, releaseOwnedSourceLease } from "../lib/ingestion/lease.ts";
+import {
+  claimDueSources,
+  claimRecipeSourceLease,
+  releaseOwnedSourceLease,
+} from "../lib/ingestion/lease.ts";
 import { drainIngestionNotificationOutbox } from "../lib/ingestion/notification-outbox.ts";
-import { changeRecipeActivation } from "../lib/ingestion/recipes/activation.ts";
-import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
+import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
+import {
+  changeRecipeActivation,
+  findRecipeActivationReceipt,
+  pinActiveRecipe,
+} from "../lib/ingestion/recipes/activation.ts";
+import {
+  sha256Text,
+  type Capture,
+  type CaptureAcquisition,
+} from "../lib/ingestion/recipes/capture.ts";
 import {
   purgeExpiredRecipeCaptureBodies,
   replayStoredRecipeCaptures,
   storeRecipeCaptures,
 } from "../lib/ingestion/recipes/capture-store.ts";
+import { readRecipeCatalogueContext } from "../lib/ingestion/recipes/catalogue-context.ts";
 import { registerRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 import {
@@ -38,6 +53,7 @@ import { rejectRecipeReview } from "../lib/ingestion/recipes/review-rejection.ts
 import {
   readSealedRecipeManifest,
   replaySealedRecipe,
+  sealRecipeCaptures,
 } from "../lib/ingestion/recipes/sealed-replay.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 
@@ -249,6 +265,327 @@ async function admissionFixture(t: TestContext) {
   };
 }
 
+async function admissionSelectionInput(
+  fixture: Awaited<ReturnType<typeof admissionFixture>>,
+  {
+    captures = fixture.bodies(new Date().toISOString()),
+    expiresAt = new Date(Date.now() + 3_600_000).toISOString(),
+    acquisition = captures.map(({ url }): CaptureAcquisition => ({
+      requestedUrl: url,
+      finalUrl: url,
+      redirects: [],
+      status: 200,
+      contentType: "text/html",
+    })),
+  }: { captures?: Capture[]; expiresAt?: string; acquisition?: CaptureAcquisition[] } = {},
+) {
+  const baseline = await readRecipeCatalogueContext(db, fixture.edition.id, 4);
+  const { sha256 } = sealRecipeCaptures(fixture.binding, recipe, captures, expiresAt, acquisition);
+  return {
+    ...fixture.scope,
+    expectedGeneration: 0,
+    reason: "Select the exact verified linked-admission no-change case",
+    target: {
+      revision,
+      captures,
+      admissionEvidence: {
+        version: 1 as const,
+        manifestSha256: sha256,
+        baselineSha256: migrationDigest(baseline),
+        expiresAt,
+        acquisition,
+      },
+    },
+  };
+}
+
+test("linked selection uses direct no-change proof without changing the source schedule", async (t) => {
+  const fixture = await admissionFixture(t);
+  const where = { id: fixture.source.id };
+  await fixture.register();
+  await db.festivalEdition.update({
+    where: { id: fixture.edition.id },
+    data: { ticketStatus: "AVAILABLE" },
+  });
+  const change = await admissionSelectionInput(fixture);
+  const owner = randomUUID();
+  const manual = () =>
+    claimDueSources(db, {
+      owner,
+      now: new Date(),
+      ttlMs: 120_000,
+      limit: 1,
+      manualSource: fixture.scope,
+    });
+  const [legacy] = await manual();
+  assert(legacy);
+  await assert.rejects(changeRecipeActivation(db, change), /live legacy lease/);
+  assert.equal(await pinActiveRecipe(db, fixture.source.id), null);
+  assert.equal(await findRecipeActivationReceipt(db, change), null);
+  assert.equal(await releaseOwnedSourceLease(db, { id: legacy.id, owner }), true);
+
+  const scheduled = await db.festivalSource.update({
+    where,
+    data: {
+      refreshPolicy: "daily",
+      cadenceSeconds: 86400,
+      nextRunAt: new Date(Date.now() + 3_600_000),
+      lastAttemptAt: new Date(Date.now() - 3_600_000),
+      lastSuccessAt: new Date(Date.now() - 86_400_000),
+      lastError: "fetch_error",
+      consecutiveFailures: 1,
+      failureStartedAt: new Date(Date.now() - 3_600_000),
+      httpEtag: '"before-selection"',
+      httpLastModified: "Wed, 09 Dec 2026 10:00:00 GMT",
+    },
+  });
+  const currentEdition = await db.festivalEdition.findUniqueOrThrow({
+    where: { id: fixture.edition.id },
+  });
+  const selected = await changeRecipeActivation(db, change);
+  assert.equal(selected.generation, 1);
+  assert.equal(selected.revision, revision);
+  const active = await pinActiveRecipe(db, fixture.source.id);
+  assert.equal(active?.recipe.linkedAdmission, true);
+  const after = await db.festivalSource.findUniqueOrThrow({ where });
+  assert(after.legacyReviewAfter);
+  assert.deepEqual({ ...after, legacyReviewAfter: scheduled.legacyReviewAfter }, scheduled);
+  assert.deepEqual(
+    await db.festivalEdition.findUnique({ where: { id: fixture.edition.id } }),
+    currentEdition,
+  );
+  assert.equal(
+    await db.catalogPublication.count({ where: { festivalSlug: fixture.source.festivalSlug } }),
+    0,
+  );
+  assert.equal(await db.recipeAttemptPin.count({ where: { sourceId: fixture.source.id } }), 0);
+  assert.equal(
+    await claimRecipeSourceLease(db, { ...fixture.scope, owner: randomUUID(), ttlMs: 120_000 }),
+    null,
+  );
+  const receipt = await findRecipeActivationReceipt(db, change);
+  assert(receipt);
+  assert.equal(receipt.generation, selected.generation);
+  const audit = await db.adminAuditEntry.findUniqueOrThrow({ where: { id: receipt.id } });
+  const { admissionProof: audited } = audit.afterValue as {
+    admissionProof: { version: number; manifestSha256: string; baselineSha256: string };
+  };
+  assert.equal(audited.version, 1);
+  assert.equal(audited.manifestSha256, change.target.admissionEvidence.manifestSha256);
+  assert.equal(audited.baselineSha256, change.target.admissionEvidence.baselineSha256);
+  assert(!JSON.stringify(audit.afterValue).includes(tickets));
+  assert.deepEqual(
+    await findRecipeActivationReceipt(db, {
+      ...change,
+      target: {
+        ...change.target,
+        captures: [...change.target.captures].reverse(),
+        admissionEvidence: {
+          ...change.target.admissionEvidence,
+          acquisition: [...change.target.admissionEvidence.acquisition].reverse(),
+        },
+      },
+    }),
+    receipt,
+  );
+
+  const staged = await fixture.fetchAndStage();
+  assert.deepEqual(staged.result, { status: "reviewPending" });
+  assert.equal(staged.attempt.pin.generation, selected.generation);
+  const protectedReview = await admissionReview(fixture, staged);
+  assert.deepEqual(protectedReview.plan.changes, []);
+  await changeRecipeActivation(db, {
+    ...change,
+    expectedGeneration: selected.generation,
+    reason: "Restore the prior legacy route",
+    target: null,
+  });
+  assert.equal(await pinActiveRecipe(db, fixture.source.id), null);
+  assert.deepEqual(await findRecipeActivationReceipt(db, change), receipt);
+  const { admissionEvidence: omitted, ...withoutEvidence } = change.target;
+  assert.equal(await findRecipeActivationReceipt(db, { ...change, target: withoutEvidence }), null);
+  assert.equal(omitted.version, 1);
+});
+
+test("linked selection and a concurrent legacy claim cannot both commit", async (t) => {
+  const fixture = await admissionFixture(t);
+  await fixture.register();
+  await db.festivalEdition.update({
+    where: { id: fixture.edition.id },
+    data: { ticketStatus: "AVAILABLE" },
+  });
+  const change = await admissionSelectionInput(fixture);
+  const owner = randomUUID();
+  const [selection, claim] = await Promise.allSettled([
+    changeRecipeActivation(db, change),
+    claimDueSources(db, {
+      owner,
+      now: new Date(),
+      ttlMs: 120_000,
+      limit: 1,
+      manualSource: fixture.scope,
+    }),
+  ]);
+  const legacyLease = claim.status === "fulfilled" ? claim.value[0] : undefined;
+  assert.equal(Boolean(legacyLease), selection.status === "rejected");
+  if (selection.status === "fulfilled") {
+    assert.equal(
+      (await pinActiveRecipe(db, fixture.source.id))?.generation,
+      selection.value.generation,
+    );
+    assert(await findRecipeActivationReceipt(db, change));
+    if (claim.status === "rejected") assert(isPrismaSerializationConflict(claim.reason));
+  } else {
+    assert(legacyLease);
+    assert(
+      isPrismaSerializationConflict(selection.reason) ||
+        /cannot replace a live legacy lease/.test(String(selection.reason)),
+    );
+    assert.equal(await pinActiveRecipe(db, fixture.source.id), null);
+    assert.equal(await findRecipeActivationReceipt(db, change), null);
+    assert.equal(await releaseOwnedSourceLease(db, { id: legacyLease.id, owner }), true);
+  }
+});
+
+test("linked selection rejects unreviewable direct proof and stale v4 baselines", async (t) => {
+  const fixture = await admissionFixture(t);
+  await fixture.register();
+  await db.festivalEdition.update({
+    where: { id: fixture.edition.id },
+    data: { ticketStatus: "AVAILABLE" },
+  });
+  const change = await admissionSelectionInput(fixture);
+  const { captures, admissionEvidence } = change.target;
+  const [entry, child] = captures;
+  const [entryAuthority, childAuthority] = admissionEvidence.acquisition;
+  const noReceipt = async (rejected: typeof change, message: RegExp) => {
+    await assert.rejects(changeRecipeActivation(db, rejected), message);
+    assert.equal(await findRecipeActivationReceipt(db, rejected), null);
+    assert.equal(await pinActiveRecipe(db, fixture.source.id), null);
+  };
+  await noReceipt(
+    {
+      ...change,
+      target: {
+        ...change.target,
+        admissionEvidence: { ...admissionEvidence, manifestSha256: "0".repeat(64) },
+      },
+    },
+    /Invalid linked admission selection manifest/,
+  );
+  await noReceipt(
+    {
+      ...change,
+      target: {
+        ...change.target,
+        captures: [entry, { ...child, body: child.body + "<!-- forged retained bytes -->" }],
+      },
+    },
+    /Invalid linked admission selection manifest/,
+  );
+  await noReceipt(
+    {
+      ...change,
+      target: { ...change.target, captures: [entry, { ...child, url: fixture.origin + "/wrong" }] },
+    },
+    /Invalid linked admission capture authority/,
+  );
+  await noReceipt(
+    {
+      ...change,
+      target: {
+        ...change.target,
+        admissionEvidence: {
+          ...admissionEvidence,
+          acquisition: [entryAuthority, { ...childAuthority, finalUrl: fixture.origin + "/wrong" }],
+        },
+      },
+    },
+    /Invalid linked admission capture authority/,
+  );
+  await assert.rejects(
+    changeRecipeActivation(
+      db,
+      await admissionSelectionInput(fixture, {
+        acquisition: [entryAuthority, { ...childAuthority, contentType: "application/json" }],
+      }),
+    ),
+    /Invalid linked admission selection evidence/,
+  );
+  await noReceipt(
+    await admissionSelectionInput(fixture, {
+      captures: [{ ...entry, body: dates }, child],
+    }),
+    /requires complete entry and child evidence/,
+  );
+  await noReceipt(
+    await admissionSelectionInput(fixture, {
+      captures: [entry, { ...child, body: tickets.replace("26-29 Aug 2027", "26-29 Aug 2026") }],
+    }),
+    /requires complete entry and child evidence/,
+  );
+  await noReceipt(
+    await admissionSelectionInput(fixture, {
+      captures: [
+        entry,
+        {
+          ...child,
+          body: tickets.replace(
+            'href="https://seller',
+            'aria-disabled="true" href="https://seller',
+          ),
+        },
+      ],
+    }),
+    /requires complete entry and child evidence/,
+  );
+  await noReceipt(
+    await admissionSelectionInput(fixture, {
+      captures: [entry, child].map((capture) => ({
+        ...capture,
+        body: capture.body.replace("26-29", "25-29"),
+      })),
+    }),
+    /needs a verified no-change case/,
+  );
+  await noReceipt(
+    await admissionSelectionInput(fixture, {
+      captures: fixture.bodies(new Date(Date.now() - 3_600_000).toISOString()),
+      expiresAt: new Date(Date.now() - 1_800_000).toISOString(),
+    }),
+    /selection evidence expired/,
+  );
+  await noReceipt(
+    await admissionSelectionInput(fixture, {
+      captures: fixture.bodies(new Date(Date.now() + 1_800_000).toISOString()),
+    }),
+    /cannot be observed after activation/,
+  );
+
+  await db.editionProvenance.create({
+    data: {
+      editionId: fixture.edition.id,
+      field: "ticketStatus",
+      url: fixture.childUrl,
+      checkedAt: new Date(),
+      note: "The retained catalogue proof was superseded",
+    },
+  });
+  await noReceipt(change, /catalogue baseline changed/);
+  const withCurrentProvenance = await admissionSelectionInput(fixture);
+  await db.festivalEdition.update({
+    where: { id: fixture.edition.id },
+    data: { ticketStatus: "SOLD_OUT" },
+  });
+  await noReceipt(withCurrentProvenance, /catalogue baseline changed/);
+  await noReceipt(await admissionSelectionInput(fixture), /needs a verified no-change case/);
+  await db.festivalSource.update({
+    where: { id: fixture.source.id },
+    data: { followLinkPattern: "/unreviewed-route" },
+  });
+  await noReceipt(change, /exact direct current source/);
+});
+
 test("linked admission registers narrowly, pins version 4, seals exact evidence and stages a review", async (t) => {
   const fixture = await admissionFixture(t);
   const { scope, binding, source, edition, url, childUrl } = fixture;
@@ -279,7 +616,7 @@ test("linked admission registers narrowly, pins version 4, seals exact evidence 
       reason: "Exercise the protected selection fence",
       target: { revision, captures: fixture.bodies(now.toISOString()) },
     }),
-    /requires verified publication effects/,
+    /requires direct selection evidence/,
   );
   await fixture.selectFixture();
 
