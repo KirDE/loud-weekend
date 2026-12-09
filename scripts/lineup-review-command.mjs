@@ -49,9 +49,17 @@ function inspectionProof(body) {
     action,
     additions,
     proofSha256,
+    coverage,
   } = body.proof ?? {};
   const agreesWithEdition = (date) =>
     matches(date, /^\d{4}-\d{2}-\d{2}$/) && Number(date.slice(0, 4)) === editionYear;
+  const validAddition = (row) =>
+    matches(row?.billingText, /^[^\p{Cc}]{1,500}$/u) &&
+    ((hasKeys(row, "artistId,billingText") && matches(row.artistId, identifier)) ||
+      (coverage === "partial" &&
+        hasKeys(row, "billingText,officialActPath,ownerCount") &&
+        row.ownerCount === 0 &&
+        matches(row.officialActPath, /^\/(?!\/)[^\s?#\\]{1,2047}$/u)));
   if (
     !matches(editionId, identifier) ||
     ![editionYear, revision, generation, creditCount].every(positiveInt) ||
@@ -64,15 +72,12 @@ function inspectionProof(body) {
     !agreesWithEdition(endDate) ||
     startDate > endDate ||
     !["noChanges", "additions"].includes(action) ||
+    (coverage !== undefined && coverage !== "partial") ||
     !Array.isArray(additions) ||
     additions.length > creditCount ||
     (action === "additions") !== additions.length > 0 ||
-    additions.some(
-      (row) =>
-        !hasKeys(row, "artistId,billingText") ||
-        !matches(row.artistId, identifier) ||
-        !matches(row.billingText, /^[^\p{Cc}]{1,500}$/u),
-    )
+    additions.some((row) => !validAddition(row)) ||
+    new Set(additions.map(({ billingText }) => billingText)).size !== additions.length
   )
     throw new Error("Invalid lineup review proof");
   return {
@@ -90,6 +95,7 @@ function inspectionProof(body) {
       action,
       additions,
       proofSha256,
+      ...(coverage && { coverage }),
     },
   };
 }

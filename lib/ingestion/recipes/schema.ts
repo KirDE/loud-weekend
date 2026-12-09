@@ -184,6 +184,23 @@ const lineupCardInterval = z.strictObject({
   dayCount: z.number().int().min(2).max(7),
   reviewPolicy: z.literal("additive").optional(),
 });
+const lineupLinkInterval = z.strictObject({
+  dateSelector: selector,
+  dateLabel: z.strictObject({
+    daySeparator: proofText.max(12),
+    monthPrefix: proofText.max(12),
+    monthName: z
+      .string()
+      .max(40)
+      .regex(/^\p{L}+$/u),
+    monthNumber: z.number().int().min(1).max(12),
+    afterYear: proofText.max(120).optional(),
+  }),
+  linkContainer: selector,
+  artistPathPrefix: path.refine((value) => value !== "/" && value.endsWith("/")),
+  continuationSelector: selector,
+  continuationText: proofText,
+});
 const linkedLineup = z
   .strictObject({
     scope: selector,
@@ -211,6 +228,7 @@ const step = z.strictObject({
   edition: valueReader,
   organizerInterval: organizerInterval.optional(),
   lineupCardInterval: lineupCardInterval.optional(),
+  lineupLinkInterval: lineupLinkInterval.optional(),
   linkedLineup: linkedLineup.optional(),
   fields: z.strictObject({
     lineup: valueReader.optional(),
@@ -343,6 +361,7 @@ export const importerRecipe = z
           item.section ||
           item.organizerInterval ||
           item.lineupCardInterval ||
+          item.lineupLinkInterval ||
           htmlEdition?.selector !== "head > title" ||
           !htmlEdition.yearAffixes ||
           htmlEdition.attribute ||
@@ -375,6 +394,27 @@ export const importerRecipe = z
           code: "custom",
           path: ["steps", index],
           message: "Named date ranges require a bounded admission-only recipe",
+        });
+      }
+      if (
+        item.lineupLinkInterval &&
+        (steps.length !== 1 ||
+          item.access.kind !== "entry" ||
+          item.format !== "html" ||
+          !item.section ||
+          !htmlEdition?.yearAffixes ||
+          Object.keys(htmlEdition).length !== 3 ||
+          item.organizerInterval ||
+          item.lineupCardInterval ||
+          item.linkedLineup ||
+          cardReader?.selector !== "a" ||
+          Object.keys(cardReader).length !== 2 ||
+          Object.keys(item.fields).length !== 1)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["steps", index, "lineupLinkInterval"],
+          message: "Additive links require one scoped direct HTML document and an edition heading",
         });
       }
       if (
@@ -479,6 +519,16 @@ export type RecipeBinding = z.infer<typeof recipeBinding>;
 export type ImporterRecipe = z.infer<typeof importerRecipe>;
 export type RecipeStep = ImporterRecipe["steps"][number];
 
+export function scopedLineupProfile(step: RecipeStep) {
+  return step.lineupLinkInterval
+    ? {
+        reviewPolicy: "additive" as const,
+        coverage: "partial" as const,
+        dateSelector: step.lineupLinkInterval.dateSelector,
+      }
+    : step.lineupCardInterval;
+}
+
 export class RecipeTargetError extends Error {}
 
 export function validateRecipePair(bindingInput: unknown, recipeInput: unknown) {
@@ -488,6 +538,8 @@ export function validateRecipePair(bindingInput: unknown, recipeInput: unknown) 
     throw new RecipeTargetError("Organizer interval requires a single authorized entry document");
   if (recipe.steps[0].lineupCardInterval && binding.documentPaths.length !== 1)
     throw new RecipeTargetError("Lineup card interval requires a single authorized entry document");
+  if (recipe.steps[0].lineupLinkInterval && binding.documentPaths.length !== 1)
+    throw new RecipeTargetError("Lineup links require a single authorized entry document");
   if (recipe.linkedAdmission && binding.documentPaths.length !== 2)
     throw new RecipeTargetError("Linked admission requires exactly two authorized documents");
   if (recipe.steps[0].linkedLineup && binding.documentPaths.length !== 1)

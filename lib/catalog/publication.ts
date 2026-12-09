@@ -22,6 +22,7 @@ import {
 } from "../ingestion/ticket-supplements.ts";
 import { assertAdminArtistReviewAllowed } from "./admin-artist-review.ts";
 import { artistAliasIndex } from "./artist-aliases.ts";
+import { artistOrthographyKey } from "./artist-orthography.ts";
 import { isDownloadAnnouncement } from "../ingestion/adapters/download.ts";
 import {
   AdminRunStatus,
@@ -88,6 +89,23 @@ function artistSlug(name: string) {
   );
 }
 
+export function canCreateReviewedLineupNames(
+  names: readonly string[],
+  artists: Parameters<typeof artistAliasIndex>[0],
+) {
+  const lookup = artistAliasIndex(artists, { orthography: true });
+  const slugs = new Set(artists.map(({ slug }) => slug));
+  const approvedNames = new Set<string>();
+  return names.every((name) => {
+    const slug = artistSlug(name);
+    const key = artistOrthographyKey(name.normalize("NFC"));
+    if (!slug || slugs.has(slug) || approvedNames.has(key) || lookup(name).length) return false;
+    slugs.add(slug);
+    approvedNames.add(key);
+    return true;
+  });
+}
+
 function stringList(value: unknown, field: string) {
   // A structured roster is a full replacement, so dropping an invalid slot
   // could silently remove existing artists. Only text accepts blank separators.
@@ -120,13 +138,16 @@ function artistResolver(db: Database, observedAt: Date) {
   };
   let snapshot: ReturnType<typeof load> | undefined;
   const index = () => (snapshot ??= load());
-  const ensure = async (name: string) => {
+  const ensure = async (name: string, requireNew = false) => {
     const { lookup, bySlug } = await index();
     const slug = artistSlug(name);
     const matches = lookup(name);
     if (matches.length > 1) throw new Error(`Ambiguous artist identity for ${name}`);
     const matched = matches[0];
-    if (matched) return matched;
+    if (matched) {
+      if (requireNew) throw new Error("Reviewed lineup artist already has a canonical owner");
+      return matched;
+    }
     const collision = bySlug.get(slug);
     if (collision) throw new Error(`Artist slug collision: ${slug} (${collision.name} / ${name})`);
     if (!slug) throw new Error(`Cannot derive artist slug for ${name}`);
@@ -1420,11 +1441,31 @@ type ReviewedRosterGroups = ReviewedRosterPublication & {
   headliners?: ReviewedRosterGroup;
   lineup?: ReviewedRosterGroup;
 };
+const reviewedArtistCreation = Symbol("reviewedArtistCreation");
+
+/** Only for an exact, serializable reviewed candidate with verified official name evidence. */
+export async function createReviewedLineupArtists(
+  db: Prisma.TransactionClient,
+  names: readonly string[],
+  observedAt: string,
+) {
+  const ensure = artistResolver(db, new Date(observedAt));
+  const artists = [];
+  for (const name of names) {
+    const artist = await ensure(name, true);
+    artists.push({ ...artist, identityState: ArtistIdentityState.UNRESOLVED });
+  }
+  return { artists, [reviewedArtistCreation]: db };
+}
+
+type ScopedLineupEffects = {
+  created?: Awaited<ReturnType<typeof createReviewedLineupArtists>>;
+};
 
 /** Callers own the serializable candidate decision and verify exact catalogue identities. */
 export function publishReviewedLineupAdditions(
   db: Prisma.TransactionClient,
-  { effects, ...input }: ReviewedRosterAdditions & { effects?: "scopedAdditiveLineup" },
+  { effects, ...input }: ReviewedRosterAdditions & { effects?: ScopedLineupEffects },
 ) {
   return publishReviewedRoster(db, { ...input, lineup: input }, effects);
 }
@@ -1449,6 +1490,7 @@ async function scopedLineupPublicationEffects(
   db: Prisma.TransactionClient,
   input: ReviewedRosterPublication,
   { artistIds, lineupSource }: ReviewedRosterGroup,
+  { created }: ScopedLineupEffects,
 ) {
   const observedAt = new Date(lineupSource.observedAt);
   if (!Number.isFinite(observedAt.getTime()))
@@ -1462,11 +1504,24 @@ async function scopedLineupPublicationEffects(
     },
     select: { ticketStatus: true, festival: { select: { slug: true, name: true } } },
   });
+  const createdNames = new Map(created?.artists.map(({ id, name }) => [id, name]));
+  if (
+    (created && created[reviewedArtistCreation] !== db) ||
+    [...createdNames.keys()].some((id) => !artistIds.includes(id))
+  )
+    throw new Error("Reviewed lineup creation belongs to a different publication");
   const artists = await db.artist.findMany({
-    where: { id: { in: artistIds }, identityState: "LINKED" },
-    select: { id: true, name: true },
+    where: { id: { in: artistIds } },
+    select: { id: true, name: true, identityState: true },
   });
-  if (artists.length !== artistIds.length)
+  if (
+    artists.length !== artistIds.length ||
+    artists.some(({ id, name, identityState }) =>
+      createdNames.has(id)
+        ? createdNames.get(id) !== name || identityState !== "UNRESOLVED"
+        : identityState !== "LINKED",
+    )
+  )
     throw new Error("Reviewed lineup addition identity changed");
   const names = new Map(artists.map(({ id, name }) => [id, name]));
   return {
@@ -1491,7 +1546,7 @@ async function scopedLineupPublicationEffects(
 async function publishReviewedRoster(
   db: Prisma.TransactionClient,
   input: ReviewedRosterGroups,
-  effects?: "scopedAdditiveLineup",
+  effects?: ScopedLineupEffects,
 ) {
   const groups = [
     { field: "headliners", billing: LineupBilling.HEADLINER, group: input.headliners },
@@ -1502,8 +1557,8 @@ async function publishReviewedRoster(
   if (new Set(affectedArtistIds).size !== affectedArtistIds.length)
     throw new Error("Reviewed roster additions require distinct artist IDs");
   const scopedEffects =
-    effects === "scopedAdditiveLineup" && input.lineup
-      ? await scopedLineupPublicationEffects(db, input, input.lineup)
+    effects && input.lineup
+      ? await scopedLineupPublicationEffects(db, input, input.lineup, effects)
       : null;
   const previous = await db.lineupEntry.findMany({
     where: { editionId: input.editionId },

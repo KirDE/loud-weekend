@@ -11,6 +11,7 @@ import {
 import { captureInput, sha256Text } from "./capture.ts";
 import type { Capture } from "./capture.ts";
 import { readLinkedLineup } from "./linked-lineup-evidence.ts";
+import { readScopedLineupLinks, readVisibleLineupText } from "./scoped-lineup-links.ts";
 import { MAX_FIELD_VALUES, validateRecipePair } from "./schema.ts";
 import type { RecipeStep } from "./schema.ts";
 
@@ -106,6 +107,7 @@ type LineupObservation = Observation<string[]> & {
   items: { value: string; matchIndex: number }[];
   interval?: { startDate: string; endDate: string; cardCount: number; selector: string };
   linkedAnnouncement?: NonNullable<ReturnType<typeof readLinkedLineup>>;
+  scopedLinks?: Omit<NonNullable<ReturnType<typeof readScopedLineupLinks>>, "interval">;
 };
 type OrganizerInterval = NonNullable<RecipeStep["organizerInterval"]>;
 type OrganizerObservation = Observation<string> & {
@@ -732,20 +734,38 @@ function verifyEdition(
   }
   let marker: string;
   try {
-    [marker] = textValues(
-      doc,
-      step.edition,
-      1,
-      step.section,
-      step.organizerInterval
-        ? "organizer"
-        : Boolean(
-            step.fields.ordinaryAdmission ||
-            step.fields.headliners ||
-            step.linkedLineup ||
-            (step.edition.kind === "html" && step.edition.datedTitle),
-          ),
-    );
+    if (step.lineupLinkInterval) {
+      const { html } = doc;
+      if (!html || !step.section || step.edition.kind !== "html") {
+        throw new EvidenceError("Missing linked lineup section");
+      }
+      const section = html(step.section);
+      const heading = readVisibleLineupText(html, section.find(step.edition.selector));
+      if (
+        section.length !== 1 ||
+        !heading ||
+        html("base[href]").length ||
+        !exactCanonical(html, doc.capture.url)
+      ) {
+        throw new EvidenceError("Unproven linked lineup edition or document identity");
+      }
+      marker = heading;
+    } else {
+      [marker] = textValues(
+        doc,
+        step.edition,
+        1,
+        step.section,
+        step.organizerInterval
+          ? "organizer"
+          : Boolean(
+              step.fields.ordinaryAdmission ||
+              step.fields.headliners ||
+              step.linkedLineup ||
+              (step.edition.kind === "html" && step.edition.datedTitle),
+            ),
+      );
+    }
   } catch (error) {
     if (!(error instanceof EvidenceError)) throw error;
     throw new EditionEvidenceError(error.message, { ...context, kind: "unproven" });
@@ -890,8 +910,20 @@ function collectStep(
           return announcement;
         })
       : undefined;
+    const scopedRule = field === "lineup" ? step.lineupLinkInterval : undefined;
+    const scoped = scopedRule
+      ? readField(field, reader, () => {
+          const proof =
+            doc.html &&
+            step.section &&
+            readScopedLineupLinks(doc.html, step.section, url, observedYear, scopedRule);
+          if (!proof) throw new EvidenceError("Unproven scoped additive lineup links");
+          return proof;
+        })
+      : undefined;
     const values =
       dated?.values ??
+      scoped?.items.map(({ value }) => value) ??
       linked?.items.map(({ value }) => value) ??
       collectField(field, reader, MAX_FIELD_VALUES, field === "headliners");
     observations[field] = {
@@ -899,6 +931,14 @@ function collectStep(
       items: values.map((value, matchIndex) => ({ value, matchIndex })),
       ...(dated && { interval: dated.interval }),
       ...(linked && { linkedAnnouncement: linked }),
+      ...(scoped && {
+        interval: scoped.interval,
+        scopedLinks: {
+          scope: scoped.scope,
+          continuation: scoped.continuation,
+          items: scoped.items,
+        },
+      }),
     };
   }
   const organizerReader = step.fields.organizerName;

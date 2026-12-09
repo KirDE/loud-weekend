@@ -7,6 +7,7 @@ import { RECIPE_WORKER_LABEL } from "./capture-store.ts";
 import { decodeRecipeCatalogueContext } from "./catalogue-context.ts";
 import { RecipeAdministratorRequiredError } from "./drafts.ts";
 import { readLineupReviewEvent, type LineupReviewEvent } from "./import-event.ts";
+import { scopedLineupOrderEvidence } from "./review-lineup-plan.ts";
 import {
   lineupDecisionIntent,
   matchesRecipeStagingAudit,
@@ -15,7 +16,7 @@ import {
   readStagedRecipeDecisionCandidate,
   type readRecipeApproval,
 } from "./review-receipt.ts";
-import { MAX_FIELD_VALUES } from "./schema.ts";
+import { MAX_DOCUMENT_URL_LENGTH, MAX_FIELD_VALUES, scopedLineupProfile } from "./schema.ts";
 import { readSealedRecipeManifest, readSealedRecipePair } from "./sealed-replay.ts";
 
 export const lineupEventProofSha256 = z.string().regex(/^[0-9a-f]{64}$/u);
@@ -102,15 +103,17 @@ export async function readLineupEventBinding(
     return null;
   }
   const pair = readSealedRecipePair(draft.binding, draft.recipe, manifest.pairSha256);
-  const interval = pair?.recipe.steps[0].lineupCardInterval;
+  const interval = pair && scopedLineupProfile(pair.recipe.steps[0]);
   if (!pair || interval?.reviewPolicy !== "additive" || draft.revision !== pin.revision)
     return null;
   const sourceUrl = pair.binding.origin + pair.binding.entryPath;
   const [document] = manifest.documents;
   const baseline = decodeRecipeCatalogueContext(pin.catalogueContext, draft.editionId);
+  const partial = "coverage" in interval && interval.coverage === "partial";
   if (
     !baseline ||
     baseline.version < 3 ||
+    (partial && baseline.version !== 3) ||
     !baseline.startDate ||
     !baseline.endDate ||
     baseline.year !== candidate.sourceYear ||
@@ -137,6 +140,13 @@ export async function readLineupEventBinding(
     startDate: baseline.startDate,
     endDate: baseline.endDate,
     dateSelector: interval.dateSelector,
+    ...(partial && {
+      coverage: "partial" as const,
+      retainedArtistIds: baseline.lineup
+        .filter(({ billing, status }) => billing === "LINEUP" && status === "ANNOUNCED")
+        .sort((left, right) => left.position - right.position)
+        .map(({ artistId }) => artistId),
+    }),
   };
 }
 
@@ -145,11 +155,21 @@ type LineupIntent = z.infer<typeof lineupDecisionIntent>;
 type Approval = Extract<Awaited<ReturnType<typeof readRecipeApproval>>, { status: "approved" }>;
 
 const credits = lineupDecisionIntent.shape.artists.element.omit({ identitySha256: true });
+const nameOnlyCredit = z.strictObject({
+  billingText: credits.shape.billingText,
+  officialActPath: z
+    .string()
+    .max(MAX_DOCUMENT_URL_LENGTH)
+    .regex(/^\/(?!\/)[^\s?#\\]+$/u),
+  ownerCount: z.literal(0),
+});
+export type NewLineupCredit = z.infer<typeof nameOnlyCredit>;
 const eventStamp = z.strictObject({
   eventId: lineupEventProofSha256,
   completedAt: captureTimestamp,
   proofSha256: lineupEventProofSha256,
   additions: z.array(credits).max(MAX_FIELD_VALUES),
+  newArtists: z.array(nameOnlyCredit).min(1).max(MAX_FIELD_VALUES).optional(),
 });
 export type LineupEventStamp = z.infer<typeof eventStamp>;
 
@@ -157,18 +177,33 @@ export function projectLineupEventProof(
   event: LineupReviewEvent,
   binding: EventBinding,
   intent: LineupIntent,
-  additions: LineupEventStamp["additions"],
+  additions: (LineupEventStamp["additions"][number] | NewLineupCredit)[],
 ) {
-  const { decisionBinding, completedAt, dateSelector: _dateSelector, ...evidence } = binding;
+  const {
+    decisionBinding,
+    completedAt,
+    dateSelector: _dateSelector,
+    retainedArtistIds,
+    ...evidence
+  } = binding;
+  const pendingCount = additions.filter((credit) => "officialActPath" in credit).length;
   const proof = {
     ...evidence,
-    creditCount: intent.artists.length,
+    creditCount: intent.artists.length + pendingCount,
     action: additions.length ? ("additions" as const) : ("noChanges" as const),
     additions,
   };
   return {
     ...proof,
-    proofSha256: fingerprint({ version: 1, event, decisionBinding, completedAt, proof, intent }),
+    proofSha256: fingerprint({
+      version: 1,
+      event,
+      decisionBinding,
+      completedAt,
+      proof,
+      intent,
+      ...(retainedArtistIds && { retainedArtistIds }),
+    }),
   };
 }
 
@@ -178,6 +213,8 @@ const approvalMetadata = z.object({
   expectedYear: z.int(),
   generation: z.int(),
   reviewScope: z.literal("scopedLineupAdditions"),
+  lineupCoverage: z.literal("partial").optional(),
+  scopedLineupOrder: scopedLineupOrderEvidence.optional(),
   lineupInterval: z.object({
     startDate: z.iso.date(),
     endDate: z.iso.date(),
@@ -207,8 +244,16 @@ export async function readLineupEventDecision(
   });
   const retained = approvalMetadata.safeParse(audit?.metadata);
   if (!retained.success) return null;
-  const { sourceId, editionId, expectedYear, generation, lineupInterval, lineupEvent } =
-    retained.data;
+  const {
+    sourceId,
+    editionId,
+    expectedYear,
+    generation,
+    lineupInterval,
+    lineupEvent,
+    lineupCoverage,
+    scopedLineupOrder,
+  } = retained.data;
   if (
     sourceId !== event.sourceId ||
     editionId !== binding.decisionBinding.editionId ||
@@ -217,6 +262,7 @@ export async function readLineupEventDecision(
     lineupInterval.startDate !== binding.startDate ||
     lineupInterval.endDate !== binding.endDate ||
     lineupInterval.cardCount !== intent.artists.length ||
+    lineupCoverage !== binding.coverage ||
     lineupInterval.selector !== binding.dateSelector
   ) {
     return null;
@@ -225,6 +271,13 @@ export async function readLineupEventDecision(
   const parsed = eventStamp.safeParse(lineupEvent);
   if (!parsed.success) return null;
   const stamp = parsed.data;
+  const creations = new Map(stamp.newArtists?.map((row) => [row.billingText, row]));
+  if (
+    (creations.size > 0 && binding.coverage !== "partial") ||
+    creations.size !== (stamp.newArtists?.length ?? 0) ||
+    new Set(stamp.newArtists?.map(({ officialActPath }) => officialActPath)).size !== creations.size
+  )
+    return null;
   const additionsById = new Map(
     stamp.additions.map(({ artistId, billingText }) => [artistId, billingText]),
   );
@@ -236,9 +289,26 @@ export async function readLineupEventDecision(
     stamp.completedAt !== binding.completedAt ||
     Boolean(publicationId) !== Boolean(stamp.additions.length) ||
     additionsById.size !== stamp.additions.length ||
+    (binding.coverage === "partial" &&
+      publicationId &&
+      (scopedLineupOrder?.coverage !== "partial" ||
+        fingerprint(scopedLineupOrder.canonicalOrder) !==
+          fingerprint([
+            ...binding.retainedArtistIds!,
+            ...ordered.map(({ artistId }) => artistId),
+          ]))) ||
     fingerprint(ordered) !== fingerprint(stamp.additions) ||
-    projectLineupEventProof(event, binding, intent, stamp.additions).proofSha256 !==
-      stamp.proofSha256
+    fingerprint(ordered.flatMap(({ billingText }) => creations.get(billingText) ?? [])) !==
+      fingerprint(stamp.newArtists ?? []) ||
+    projectLineupEventProof(
+      event,
+      binding,
+      {
+        ...intent,
+        artists: intent.artists.filter(({ billingText }) => !creations.has(billingText)),
+      },
+      ordered.map((credit) => creations.get(credit.billingText) ?? credit),
+    ).proofSha256 !== stamp.proofSha256
   ) {
     return null;
   }

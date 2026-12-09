@@ -4,7 +4,7 @@ import { readRecipeCatalogueContext } from "./catalogue-context.ts";
 import { loadApplicableRecipeDraft, requireRecipeAdministrator, type Captures } from "./drafts.ts";
 import { replayRecipe } from "./replay.ts";
 import { verifyScopedLineupInterval } from "./review-lineup-scope.ts";
-import { MAX_DOCUMENT_BYTES, MAX_DOCUMENTS } from "./schema.ts";
+import { MAX_DOCUMENT_BYTES, MAX_DOCUMENTS, scopedLineupProfile } from "./schema.ts";
 
 export class RecipeSelectionConflictError extends Error {}
 export class RecipeSelectionInputError extends Error {}
@@ -122,7 +122,7 @@ export async function changeRecipeActivation(db: PrismaClient, input: Activation
           );
         }
         documents = replay.documents;
-        if (pair.recipe.steps[0].lineupCardInterval) {
+        if (scopedLineupProfile(pair.recipe.steps[0])) {
           scopedLineup = {
             editionId: pair.editionId,
             year: pair.binding.editionYear,

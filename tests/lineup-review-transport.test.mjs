@@ -135,6 +135,32 @@ test("the lineup relay rejects cross-lane and arbitrary requests and projects tr
   );
 });
 
+test("the relay and client preserve sealed partial additions without inventing identities", () => {
+  const proposed = { billingText: "New & Loud", officialActPath: "/acts/new-loud/", ownerCount: 0 };
+  const ready = {
+    status: "ready",
+    binding,
+    proof: { ...proof, coverage: "partial", additions: [...proof.additions, proposed] },
+  };
+  assert.deepEqual(
+    relayLineupRequest(inspect, () => reply(ready)),
+    ready,
+  );
+  assert.deepEqual(
+    runLineupClient(["inspect", ...eventArgs], config, () => reply(ready)),
+    ready,
+  );
+  for (const invalid of [
+    { ...ready.proof, coverage: undefined },
+    { ...ready.proof, additions: [{ ...proposed, artistId: "invented" }] },
+    { ...ready.proof, additions: [{ ...proposed, ownerCount: 1 }] },
+    { ...ready.proof, additions: [{ ...proposed, officialActPath: "//foreign.test/act" }] },
+    { ...ready.proof, additions: [proposed, proposed] },
+  ]) {
+    assert.throws(() => relayLineupRequest(inspect, () => reply({ ...ready, proof: invalid })));
+  }
+});
+
 test("lineup admission checks readiness, suppresses replays and separates failures", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "lineup-event-test-"));
   t.after(() => rm(dir, { recursive: true, force: true }));

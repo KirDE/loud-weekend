@@ -25,7 +25,7 @@ import {
   readStagedRecipeDecisionCandidate,
   recipeCandidateLineage,
 } from "./review-receipt.ts";
-import { importerRecipe } from "./schema.ts";
+import { importerRecipe, scopedLineupProfile } from "./schema.ts";
 import { readSealedRecipeManifest } from "./sealed-replay.ts";
 
 type ReviewBlocker =
@@ -104,7 +104,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
   });
   const recipe = importerRecipe.safeParse(run.draft.recipe);
   if (!recipe.success) return blocked("replayUnavailable");
-  const scopedLineup = recipe.data.steps[0].lineupCardInterval;
+  const scopedLineup = scopedLineupProfile(recipe.data.steps[0]);
   const linkedAdmission = recipe.data.linkedAdmission;
   if (scope === "admissionApplication" && !linkedAdmission)
     return blocked("admissionAcquisitionUnproven");
@@ -241,6 +241,10 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
           ? ("scopedLineupAdditions" as const)
           : ("scopedLineupNoChange" as const),
       lineupInterval: pinned.interval,
+      lineupCoverage:
+        "coverage" in scopedLineup && scopedLineup.coverage === "partial"
+          ? ("partial" as const)
+          : undefined,
     };
   }
   if (!catalogueContextMatches(current, baseline)) return blocked("catalogueChanged");
