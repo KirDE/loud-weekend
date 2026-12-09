@@ -38,7 +38,7 @@ import {
   uniqueNotificationEvents,
   type PublishedNotificationEvent,
 } from "../ingestion/notification-events.ts";
-import type { FestivalCandidate, IngestionResult } from "../ingestion/types.ts";
+import type { FestivalCandidate, FestivalChange, IngestionResult } from "../ingestion/types.ts";
 import type { AgentDecision } from "../ingestion/agent-contract.ts";
 import { isIdaysAnnouncement } from "../ingestion/adapters/idays.ts";
 import { isGraspopAnnouncement, GRASPOP_FAQ } from "../ingestion/adapters/graspop.ts";
@@ -543,6 +543,7 @@ async function applyFestivalChanges(
   }
   return {
     edition,
+    festivalName: festival.name,
     resultingDates: {
       startDate: proposed.has("startDate")
         ? isoDate(dateOnly(proposed.get("startDate")))
@@ -1603,6 +1604,115 @@ export async function publishReviewedTicketStatus(
     fields: ["ticketStatus"],
     evidence: input.evidence,
   });
+}
+
+export type ReviewedAdmissionChange = FestivalChange & {
+  field: "startDate" | "endDate" | "ticketsUrl" | "ticketStatus";
+  after: string;
+  evidence: { url: string; observedAt: string; excerpt: string };
+};
+
+/** Apply only the fields established by a locked, completed admission review. */
+export async function publishReviewedLinkedAdmission(
+  db: Prisma.TransactionClient,
+  input: {
+    sourceId: string;
+    editionId: string;
+    festivalSlug: string;
+    editionYear: number;
+    changes: ReviewedAdmissionChange[];
+    observedAt: string;
+    reviewedAt: string;
+    evidence: unknown;
+  },
+) {
+  const { changes, editionId, festivalSlug, editionYear } = input;
+  if (!changes.length) return { status: "unchanged" as const };
+  const reviewedAt = Date.parse(input.reviewedAt);
+  const observedAt = Date.parse(input.observedAt);
+  const fields = changes.map(({ field }) => field);
+  if (
+    new Set(fields).size !== fields.length ||
+    fields.some(
+      (field) => !["startDate", "endDate", "ticketsUrl", "ticketStatus"].includes(field),
+    ) ||
+    !Number.isFinite(observedAt) ||
+    !Number.isFinite(reviewedAt) ||
+    observedAt > reviewedAt
+  )
+    throw new Error("Invalid reviewed admission change");
+  const sourceProof = changes.map(({ field, evidence }) => ({
+    field,
+    url: evidence.url,
+    checkedAt: new Date(evidence.observedAt),
+    note: evidence.excerpt,
+  }));
+  if (
+    sourceProof.some(
+      ({ checkedAt }) => !Number.isFinite(checkedAt.getTime()) || checkedAt.getTime() > observedAt,
+    )
+  )
+    throw new Error("Invalid reviewed admission field observation");
+  const latest = await db.editionProvenance.groupBy({
+    by: ["field"],
+    where: { editionId, field: { in: fields } },
+    _max: { checkedAt: true },
+  });
+  if (
+    sourceProof.some(({ field, checkedAt }) =>
+      latest.some(
+        (entry) =>
+          entry.field === field && entry._max.checkedAt && entry._max.checkedAt > checkedAt,
+      ),
+    )
+  )
+    return { status: "blocked" as const, reason: "admissionFreshnessStale" as const };
+
+  const effects = changes.map(({ evidence: _evidence, ...change }) => change);
+  const applied = await applyFestivalChanges(
+    db,
+    {
+      festivalSlug,
+      expectedYear: editionYear,
+      expectedEditionId: editionId,
+      changes: effects,
+      strictBefore: true,
+    },
+    artistResolver(db, new Date(observedAt)),
+  );
+  if (applied.changedFields.length !== fields.length)
+    throw new Error("Reviewed admission fields changed since the locked decision");
+  await db.editionProvenance.createMany({
+    data: sourceProof.map((proof) => ({ editionId, ...proof })),
+  });
+  const newestField = Math.max(...sourceProof.map(({ checkedAt }) => checkedAt.getTime()));
+  await advanceEditionSourceClock(db, editionId, new Date(newestField));
+  const publication = await createPublication(db, {
+    source: CatalogPublicationSource.INGESTION,
+    sourceId: input.sourceId,
+    festivalSlug,
+    editionYear,
+    actorLabel: "administrator",
+    fields,
+    evidence: input.evidence,
+  });
+  if (!publication) throw new Error("Reviewed admission publication missing");
+  await stagePublicationNotifications(
+    db,
+    publication,
+    notificationEventsForChanges(
+      {
+        slug: festivalSlug,
+        name: applied.festivalName,
+        editionYear,
+        startDate: isoDate(applied.edition.startDate) ?? undefined,
+        ticketStatus: applied.edition.ticketStatus.toLowerCase() as Lowercase<TicketStatus>,
+      },
+      effects,
+      input.observedAt,
+    ),
+  );
+  return { status: "published" as const, publicationId: publication.id };
 }
 
 export async function publishReviewedEditionOrganizer(
