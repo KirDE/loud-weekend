@@ -9,6 +9,17 @@ import {
   publishAdminArtistChange,
 } from "@/lib/catalog/admin-artist-publication";
 import { assertAdminArtistReviewAllowed } from "@/lib/catalog/admin-artist-review";
+import { proposalReviewerAllowed } from "@/lib/admin-policy";
+import {
+  assertFreshReviewedSpotifyIdentityEvidence,
+  parseReviewedSpotifyIdentityEvidence,
+  parseReviewedSpotifyIdentityProposal,
+  prepareReviewedSpotifyIdentityEvidence,
+  publishReviewedSpotifyIdentity,
+  readReviewedSpotifyIdentityBaseline,
+  reviewedSpotifyIdentityEvidenceSha256,
+} from "@/lib/catalog/reviewed-spotify-identity";
+import { spotifyIdentityField } from "@/lib/catalog/spotify-identity-publication";
 import {
   type AdminChange,
   AdminChangeStatus,
@@ -18,6 +29,7 @@ import {
   Prisma,
 } from "@prisma/client";
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { mapSource } from "@/lib/sources/repository";
 import {
   claimDueSources,
@@ -35,6 +47,62 @@ import { extractFestivalCandidate } from "@/lib/ingestion/extract";
 const json = (value: unknown) => value as Prisma.InputJsonValue;
 const kind = (value: string) =>
   AdminResourceKind[value.toUpperCase() as keyof typeof AdminResourceKind];
+const spotifyIdentityEvidenceKind = "spotify-identity-draft";
+type SpotifyIdentityProof = Awaited<ReturnType<typeof prepareReviewedSpotifyIdentityEvidence>>;
+type AdminActor = { id: string; email: string };
+
+function spotifyIdentityStage(
+  change: Pick<AdminChange, "id" | "draftId" | "beforeValue" | "afterValue">,
+  proof: SpotifyIdentityProof,
+) {
+  return {
+    changeId: change.id,
+    draftId: change.draftId,
+    artistId: proof.artistId,
+    proofSha256: reviewedSpotifyIdentityEvidenceSha256(proof),
+    beforeValue: change.beforeValue,
+    afterValue: change.afterValue,
+  };
+}
+
+export class SpotifyIdentityReviewForbiddenError extends Error {
+  constructor() {
+    super("Spotify identity review requires an administrator");
+  }
+}
+
+function isSpotifyIdentityChange(change: Pick<AdminChange, "resourceKind" | "field">) {
+  return change.resourceKind === AdminResourceKind.ARTIST && change.field === spotifyIdentityField;
+}
+
+async function requireSpotifyIdentityAdmin(
+  client: Pick<Prisma.TransactionClient, "user">,
+  actor: AdminActor,
+) {
+  const user = await client.user.findUnique({
+    where: { id: actor.id },
+    select: { id: true, email: true, role: true, passwordHash: true, emailVerifiedAt: true },
+  });
+  if (user?.role !== "ADMIN" || user.email !== actor.email || !proposalReviewerAllowed(user))
+    throw new SpotifyIdentityReviewForbiddenError();
+}
+
+async function lockSpotifyIdentityAdmin(tx: Prisma.TransactionClient, actor: AdminActor) {
+  await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${actor.id} FOR SHARE`;
+  await requireSpotifyIdentityAdmin(tx, actor);
+}
+
+async function verifySpotifyIdentityDraft(
+  resourceKey: string,
+  submitted: unknown,
+  actor: AdminActor,
+) {
+  await requireSpotifyIdentityAdmin(db, actor);
+  const proposal = parseReviewedSpotifyIdentityProposal(submitted);
+  const artist = await db.artist.findUnique({ where: { slug: resourceKey }, select: { id: true } });
+  if (artist?.id !== proposal.artistId) throw new Error("Select the exact canonical artist");
+  return prepareReviewedSpotifyIdentityEvidence(proposal);
+}
 
 export async function adminSnapshot() {
   const [drafts, resources, changes, runs, audit, submissions, sourceHealth] = await Promise.all([
@@ -127,11 +195,15 @@ async function draftChanges(
   draft: { id: string; resourceKind: AdminResourceKind; resourceKey: string; baseRevision: number },
   values: Record<string, unknown>,
   before: Record<string, unknown>,
+  spotifyProof?: SpotifyIdentityProof,
 ) {
   const { resourceKind, resourceKey, baseRevision } = draft;
+  const artistValues = spotifyProof
+    ? Object.fromEntries(Object.entries(values).filter(([field]) => field !== spotifyIdentityField))
+    : values;
   const artistDraft =
     resourceKind === AdminResourceKind.ARTIST
-      ? await prepareArtistDraft(tx, resourceKey, values)
+      ? await prepareArtistDraft(tx, resourceKey, artistValues)
       : null;
   const logoDraft =
     resourceKind === AdminResourceKind.ASSET
@@ -150,6 +222,22 @@ async function draftChanges(
       beforeValue: before[field] ?? null,
       afterValue: afterValue ?? null,
     }));
+  const queuedChanges: { field: string; beforeValue: unknown; afterValue: unknown }[] = [
+    ...changes,
+  ];
+  if (spotifyProof) {
+    if (artistDraft?.artistId !== spotifyProof.artistId)
+      throw new CanonicalReviewConflict("The reviewed artist identity has changed");
+    queuedChanges.push({
+      field: spotifyIdentityField,
+      beforeValue: await readReviewedSpotifyIdentityBaseline(
+        tx,
+        artistDraft.artistId,
+        spotifyProof,
+      ),
+      afterValue: { spotifyId: spotifyProof.spotifyId },
+    });
+  }
   const sourceEvidence = {
     kind: "operator-draft",
     draftId: draft.id,
@@ -161,19 +249,37 @@ async function draftChanges(
           ? { kind: "playlist-draft", editionId: playlistDraft.editionId }
           : {}),
   };
-  await tx.adminChange.createMany({
-    data: changes.map(({ field, beforeValue, afterValue }) => ({
-      field,
-      resourceKind,
-      resourceKey,
-      baseRevision,
-      beforeValue: beforeValue === null ? Prisma.JsonNull : json(beforeValue),
-      afterValue: afterValue === null ? Prisma.JsonNull : json(afterValue),
-      sourceEvidence,
-      confidence: 100,
-      draftId: draft.id,
-    })),
+  const data = queuedChanges.map(({ field, beforeValue, afterValue }) => ({
+    field,
+    resourceKind,
+    resourceKey,
+    baseRevision,
+    beforeValue: beforeValue === null ? Prisma.JsonNull : json(beforeValue),
+    afterValue: afterValue === null ? Prisma.JsonNull : json(afterValue),
+    sourceEvidence:
+      field === spotifyIdentityField && spotifyProof
+        ? {
+            kind: spotifyIdentityEvidenceKind,
+            draftId: draft.id,
+            artistId: spotifyProof.artistId,
+            proof: spotifyProof,
+            proofSha256: reviewedSpotifyIdentityEvidenceSha256(spotifyProof),
+          }
+        : sourceEvidence,
+    confidence: 100,
+    draftId: draft.id,
+  }));
+  if (!spotifyProof) {
+    await tx.adminChange.createMany({ data });
+    return null;
+  }
+  const queued = await tx.adminChange.createManyAndReturn({
+    data,
+    select: { id: true, draftId: true, field: true, beforeValue: true, afterValue: true },
   });
+  const spotifyChange = queued.find(({ field }) => field === spotifyIdentityField);
+  if (!spotifyChange) throw new Error("Spotify identity draft could not be staged");
+  return spotifyIdentityStage(spotifyChange, spotifyProof);
 }
 
 export async function saveDraft(
@@ -190,16 +296,21 @@ export async function saveDraft(
     Array.isArray(input.values)
   )
     throw new Error("Invalid draft");
+  const values = input.values as Record<string, unknown>;
+  if (!Object.keys(values).length) throw new Error("Draft has no fields");
+  const spotifyProof =
+    resourceKind === AdminResourceKind.ARTIST && Object.hasOwn(values, spotifyIdentityField)
+      ? await verifySpotifyIdentityDraft(input.resourceKey, values[spotifyIdentityField], actor)
+      : undefined;
   return db.$transaction(
     async (tx) => {
+      if (spotifyProof) await lockSpotifyIdentityAdmin(tx, actor);
       const resource = await tx.adminResourceState.findUnique({
         where: { resourceKind_resourceKey: { resourceKind, resourceKey: input.resourceKey } },
       });
       const currentRevision = resource?.revision ?? 0;
       if (input.baseRevision !== currentRevision)
         throw new Error(`Revision conflict: expected ${currentRevision}`);
-      const values = input.values as Record<string, unknown>;
-      if (!Object.keys(values).length) throw new Error("Draft has no fields");
       const latestDraft = await tx.adminDraft.findFirst({
         where: { resourceKind, resourceKey: input.resourceKey },
         orderBy: { revision: "desc" },
@@ -223,7 +334,7 @@ export async function saveDraft(
         resource?.values && typeof resource.values === "object" && !Array.isArray(resource.values)
           ? (resource.values as Record<string, unknown>)
           : {};
-      await draftChanges(tx, draft, values, before);
+      const spotifyStage = await draftChanges(tx, draft, values, before, spotifyProof);
       await tx.adminAuditEntry.create({
         data: {
           actorId: actor.id,
@@ -232,7 +343,10 @@ export async function saveDraft(
           resourceKind,
           resourceKey: input.resourceKey,
           afterValue: json(input.values),
-          metadata: json({ revision: draft.revision }),
+          metadata: json({
+            revision: draft.revision,
+            ...(spotifyStage && { spotifyIdentityStage: spotifyStage }),
+          }),
         },
       });
       return draft;
@@ -253,6 +367,21 @@ export async function updateDraft(
     !Object.keys(valuesInput).length
   )
     throw new Error("Draft has no fields");
+  const values = valuesInput as Record<string, unknown>;
+  let spotifyProof: SpotifyIdentityProof | undefined;
+  if (Object.hasOwn(values, spotifyIdentityField)) {
+    const target = await db.adminDraft.findUnique({
+      where: { id },
+      select: { createdById: true, resourceKind: true, resourceKey: true },
+    });
+    if (!target || target.createdById !== actor.id) throw new Error("Draft not found");
+    if (target.resourceKind === AdminResourceKind.ARTIST)
+      spotifyProof = await verifySpotifyIdentityDraft(
+        target.resourceKey,
+        values[spotifyIdentityField],
+        actor,
+      );
+  }
   return db.$transaction(
     async (tx) => {
       const draft = await tx.adminDraft.findUnique({
@@ -262,6 +391,8 @@ export async function updateDraft(
       if (!draft || draft.createdById !== actor.id) throw new Error("Draft not found");
       if (draft.queuedChanges.some((change) => change.status !== AdminChangeStatus.PENDING))
         throw new Error("Decided drafts cannot be edited");
+      if (spotifyProof || draft.queuedChanges.some(isSpotifyIdentityChange))
+        await lockSpotifyIdentityAdmin(tx, actor);
       const resource = await tx.adminResourceState.findUnique({
         where: {
           resourceKind_resourceKey: {
@@ -272,13 +403,12 @@ export async function updateDraft(
       });
       if ((resource?.revision ?? 0) !== draft.baseRevision)
         throw new Error(`Revision conflict: expected ${resource?.revision ?? 0}`);
-      const values = valuesInput as Record<string, unknown>;
       const before =
         resource?.values && typeof resource.values === "object" && !Array.isArray(resource.values)
           ? (resource.values as Record<string, unknown>)
           : {};
       await tx.adminChange.deleteMany({ where: { draftId: id } });
-      await draftChanges(tx, draft, values, before);
+      const spotifyStage = await draftChanges(tx, draft, values, before, spotifyProof);
       const updated = await tx.adminDraft.update({
         where: { id },
         data: {
@@ -294,7 +424,10 @@ export async function updateDraft(
           resourceKind: draft.resourceKind,
           resourceKey: draft.resourceKey,
           afterValue: json(values),
-          metadata: json({ draftId: id }),
+          metadata: json({
+            draftId: id,
+            ...(spotifyStage && { spotifyIdentityStage: spotifyStage }),
+          }),
         },
       });
       return updated;
@@ -378,12 +511,159 @@ async function recordReviewConflict(
   return { conflict: { status, error } };
 }
 
+function storedSpotifyIdentityProof(change: AdminChange) {
+  const evidence = change.sourceEvidence as {
+    kind?: string;
+    draftId?: string;
+    artistId?: string;
+    proof?: unknown;
+    proofSha256?: string;
+  } | null;
+  if (
+    evidence?.kind !== spotifyIdentityEvidenceKind ||
+    !change.draftId ||
+    change.parserRunId !== null ||
+    evidence.draftId !== change.draftId
+  )
+    throw new Error("Spotify identity draft evidence is unavailable");
+  const proof = parseReviewedSpotifyIdentityEvidence(evidence.proof);
+  if (
+    evidence.artistId !== proof.artistId ||
+    evidence.proofSha256 !== reviewedSpotifyIdentityEvidenceSha256(proof) ||
+    !isDeepStrictEqual(change.afterValue, { spotifyId: proof.spotifyId })
+  )
+    throw new Error("Spotify identity draft evidence no longer matches the change");
+  return proof;
+}
+
+async function assertSpotifyIdentityStage(
+  client: Pick<Prisma.TransactionClient, "adminDraft" | "adminAuditEntry">,
+  change: AdminChange,
+  proof: SpotifyIdentityProof,
+) {
+  const draft = change.draftId
+    ? await client.adminDraft.findUnique({
+        where: {
+          id: change.draftId,
+          resourceKind: change.resourceKind,
+          resourceKey: change.resourceKey,
+        },
+        select: { createdById: true },
+      })
+    : null;
+  const audits = draft
+    ? await client.adminAuditEntry.findMany({
+        where: {
+          action: { in: ["DRAFT_SAVED", "DRAFT_UPDATED"] },
+          actorId: draft.createdById,
+          resourceKind: change.resourceKind,
+          resourceKey: change.resourceKey,
+          metadata: { path: ["spotifyIdentityStage", "changeId"], equals: change.id },
+        },
+        select: { metadata: true },
+        take: 2,
+      })
+    : [];
+  const metadata = audits[0]?.metadata as { spotifyIdentityStage?: unknown } | null;
+  if (
+    audits.length !== 1 ||
+    !isDeepStrictEqual(metadata?.spotifyIdentityStage, spotifyIdentityStage(change, proof))
+  )
+    throw new CanonicalReviewConflict("The Spotify identity change does not match its draft audit");
+}
+
+async function verifySpotifyIdentityApproval(change: AdminChange, actor: AdminActor) {
+  await requireSpotifyIdentityAdmin(db, actor);
+  const proof = storedSpotifyIdentityProof(change);
+  await assertSpotifyIdentityStage(db, change, proof);
+  assertFreshReviewedSpotifyIdentityEvidence(proof);
+  const { provider, ...proposal } = proof;
+  const fresh = await prepareReviewedSpotifyIdentityEvidence(proposal);
+  if (
+    fresh.provider.id !== provider.id ||
+    fresh.provider.type !== provider.type ||
+    fresh.provider.name !== provider.name
+  )
+    throw new CanonicalReviewConflict(
+      "The Spotify artist profile has changed since review was queued",
+    );
+  return { change, proof };
+}
+
+async function replaySpotifyIdentityDecision(
+  tx: Prisma.TransactionClient,
+  change: AdminChange,
+  decision: "approve" | "reject",
+  actor: AdminActor,
+) {
+  const approved = decision === "approve";
+  const status = approved ? AdminChangeStatus.APPROVED : AdminChangeStatus.REJECTED;
+  if (change.status !== status || change.decidedById !== actor.id)
+    throw new Error("Change is no longer pending");
+  const [receipt, duplicate] = await tx.adminAuditEntry.findMany({
+    where: {
+      action: approved ? "CHANGE_APPROVED" : "CHANGE_REJECTED",
+      resourceKind: change.resourceKind,
+      resourceKey: change.resourceKey,
+      metadata: { path: ["changeId"], equals: change.id },
+    },
+    select: {
+      id: true,
+      actorId: true,
+      beforeValue: true,
+      afterValue: true,
+      evidence: true,
+      metadata: true,
+    },
+    take: 2,
+  });
+  const metadata = receipt?.metadata as { field?: string; artistPublication?: unknown } | null;
+  const artistPublication = metadata?.artistPublication;
+  if (
+    !receipt ||
+    duplicate ||
+    receipt.actorId !== actor.id ||
+    metadata?.field !== spotifyIdentityField ||
+    (approved
+      ? artistPublication !== "published" && artistPublication !== "unchanged"
+      : artistPublication !== null) ||
+    !isDeepStrictEqual(receipt.beforeValue, change.beforeValue) ||
+    !isDeepStrictEqual(receipt.afterValue, change.afterValue) ||
+    !isDeepStrictEqual(receipt.evidence, change.sourceEvidence)
+  )
+    throw new Error("Spotify identity decision receipt is unavailable");
+
+  return {
+    decided: {
+      ...change,
+      auditId: receipt.id,
+      playlistPublication: null,
+      artistPublication: artistPublication as "published" | "unchanged" | null,
+      logoPublication: null,
+      catalogPublicationId: null,
+      playlistRefreshRequested: false,
+    },
+  };
+}
+
 async function publishReviewedResource(
   tx: Prisma.TransactionClient,
   change: AdminChange,
   decision: "approve" | "reject",
+  spotifyProof?: SpotifyIdentityProof,
 ) {
   const approve = decision === "approve";
+  if (approve && isSpotifyIdentityChange(change)) {
+    if (!spotifyProof) throw new Error("Spotify identity verification is required");
+    await assertSpotifyIdentityStage(tx, change, spotifyProof);
+    const artistPublication = await publishReviewedSpotifyIdentity(tx, {
+      artistId: spotifyProof.artistId,
+      slug: change.resourceKey,
+      before: change.beforeValue,
+      proof: spotifyProof,
+    });
+    return { playlistPublication: null, artistPublication, logoPublication: null };
+  }
   return {
     playlistPublication:
       approve && change.resourceKind === AdminResourceKind.PLAYLIST
@@ -405,11 +685,36 @@ export async function decideChange(
   decision: "approve" | "reject",
   actor: { id: string; email: string },
 ) {
+  const pendingSpotifyChange =
+    decision === "approve"
+      ? await db.adminChange.findUnique({
+          where: {
+            id,
+            resourceKind: AdminResourceKind.ARTIST,
+            field: spotifyIdentityField,
+            status: AdminChangeStatus.PENDING,
+          },
+        })
+      : null;
+  const spotifyApproval = pendingSpotifyChange
+    ? await verifySpotifyIdentityApproval(pendingSpotifyChange, actor)
+    : undefined;
   return db.$transaction(
     async (tx) => {
       const change = await tx.adminChange.findUnique({ where: { id } });
-      if (!change || change.status !== AdminChangeStatus.PENDING)
+      if (!change) throw new Error("Change is no longer pending");
+      const spotifyReview = isSpotifyIdentityChange(change);
+      if (spotifyReview) {
+        await lockSpotifyIdentityAdmin(tx, actor);
+        if (change.status !== AdminChangeStatus.PENDING)
+          return replaySpotifyIdentityDecision(tx, change, decision, actor);
+        if (decision === "approve" && !isDeepStrictEqual(spotifyApproval?.change, change))
+          throw new CanonicalReviewConflict(
+            "The Spotify identity draft changed during verification",
+          );
+      } else if (change.status !== AdminChangeStatus.PENDING) {
         throw new Error("Change is no longer pending");
+      }
       const resource = await tx.adminResourceState.findUnique({
         where: {
           resourceKind_resourceKey: {
@@ -431,7 +736,7 @@ export async function decideChange(
 
       let publication: Awaited<ReturnType<typeof publishReviewedResource>>;
       try {
-        publication = await publishReviewedResource(tx, change, decision);
+        publication = await publishReviewedResource(tx, change, decision, spotifyApproval?.proof);
       } catch (cause) {
         if (!(cause instanceof CanonicalReviewConflict)) throw cause;
         return recordReviewConflict(
@@ -524,7 +829,7 @@ export async function decideChange(
       if (change.draftId) {
         await finishReviewedDraft(tx, change.draftId);
       }
-      await tx.adminAuditEntry.create({
+      const audit = await tx.adminAuditEntry.create({
         data: {
           actorId: actor.id,
           actorLabel: actor.email,
@@ -548,6 +853,7 @@ export async function decideChange(
         decided: {
           ...decided,
           ...publication,
+          ...(spotifyReview && { auditId: audit.id }),
           catalogPublicationId: catalogPublication?.id ?? null,
           playlistRefreshRequested: catalogPublication?.playlistRefreshRequested ?? false,
         },

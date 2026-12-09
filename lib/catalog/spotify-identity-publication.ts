@@ -1,4 +1,47 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
+
+export const spotifyIdentityField = "spotifyIdentity";
+
+/** Callers establish identity, ownership and applicable authorization in their transaction. */
+export async function writeCanonicalSpotifyIdentity(
+  tx: Prisma.TransactionClient,
+  input: {
+    artistId: string;
+    spotifyId: string;
+    url: string;
+    hasIdentity: boolean;
+    identityPosition: number;
+    linkPosition: number;
+    provenance: { source: string; url: string; checkedAt: Date; position?: number };
+  },
+) {
+  const { artistId, spotifyId, url } = input;
+  if (!input.hasIdentity)
+    await tx.artistIdentity.create({
+      data: {
+        artistId,
+        provider: "spotify",
+        externalId: spotifyId,
+        position: input.identityPosition,
+      },
+    });
+  await tx.artistLink.upsert({
+    where: { artistId_url: { artistId, url } },
+    create: {
+      artistId,
+      label: "Spotify",
+      source: "spotify",
+      url,
+      verified: true,
+      position: input.linkPosition,
+    },
+    update: { source: "spotify", verified: true },
+  });
+  await tx.artist.update({ where: { id: artistId }, data: { identityState: "LINKED" } });
+  await tx.artistProvenance.create({
+    data: { artistId, field: spotifyIdentityField, ...input.provenance },
+  });
+}
 
 const normalized = (value: unknown) =>
   typeof value === "string" ? value.normalize("NFKC").trim().toLowerCase() : "";
@@ -91,38 +134,24 @@ export async function publishSpotifyIdentity(
         ...Object.keys((resource?.values as object) ?? {}),
         ...decisions.map((d) => d.field),
       ]);
-      if (["identity", "identities", "identityState", "links"].some((f) => fields.has(f)))
+      if (
+        ["identity", "identities", "identityState", "links", spotifyIdentityField].some((f) =>
+          fields.has(f),
+        )
+      )
         return "conflict";
       const owner = await tx.artistIdentity.findUnique({
         where: { provider_externalId: { provider: "spotify", externalId: proof.spotifyId } },
       });
       if (owner && owner.artistId !== artist.id) return "conflict";
-      if (!existing)
-        await tx.artistIdentity.create({
-          data: {
-            artistId: artist.id,
-            provider: "spotify",
-            externalId: proof.spotifyId,
-            position: artist.identities.length,
-          },
-        });
-      await tx.artistLink.upsert({
-        where: { artistId_url: { artistId: artist.id, url: proof.url } },
-        create: {
-          artistId: artist.id,
-          label: "Spotify",
-          source: "spotify",
-          url: proof.url,
-          verified: true,
-          position: artist.links.length,
-        },
-        update: { source: "spotify", verified: true },
-      });
-      await tx.artist.update({ where: { id: artist.id }, data: { identityState: "LINKED" } });
-      await tx.artistProvenance.create({
-        data: {
-          artistId: artist.id,
-          field: "spotifyIdentity",
+      await writeCanonicalSpotifyIdentity(tx, {
+        artistId: artist.id,
+        spotifyId: proof.spotifyId,
+        url: proof.url,
+        hasIdentity: Boolean(existing),
+        identityPosition: artist.identities.length,
+        linkPosition: artist.links.length,
+        provenance: {
           source: "musicbrainz",
           url: proof.sourceUrl,
           checkedAt: new Date(),

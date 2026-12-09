@@ -1,6 +1,6 @@
 import { after, NextResponse } from "next/server";
 import { currentAdmin } from "@/lib/admin-access";
-import { decideChange } from "@/lib/admin-store";
+import { decideChange, SpotifyIdentityReviewForbiddenError } from "@/lib/admin-store";
 import { error } from "@/lib/api";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
 
@@ -42,6 +42,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     }
     return NextResponse.json(result);
   } catch (cause) {
+    if (cause instanceof SpotifyIdentityReviewForbiddenError) return error("Forbidden", 403);
     return error(cause instanceof Error ? cause.message : "Decision failed", 409);
   }
 }
