@@ -8,7 +8,11 @@ type Rule = NonNullable<RecipeStep["lineupLinkInterval"]>;
 type Selection = ReturnType<CheerioAPI>;
 const text = (value: string) => value.normalize("NFC").replace(/\s+/gu, " ").trim();
 
-export function readVisibleLineupText(html: CheerioAPI, selected: Selection) {
+export function readVisibleLineupText(
+  html: CheerioAPI,
+  selected: Selection,
+  render: (selected: Selection) => string = (scope) => scope.text(),
+) {
   if (
     selected.length !== 1 ||
     !admissionVisible(html, selected) ||
@@ -19,7 +23,7 @@ export function readVisibleLineupText(html: CheerioAPI, selected: Selection) {
   ) {
     return;
   }
-  return text(selected.text());
+  return text(render(selected));
 }
 
 function readInterval(label: string, year: number, rule: Rule["dateLabel"]) {

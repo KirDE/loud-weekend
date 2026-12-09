@@ -148,6 +148,11 @@ test("sealed localized days retain explicit billing, logo witnesses and unchange
     },
   });
   assert.deepEqual({ canonical, artists }, prior);
+  const matchingLogoAria = html.replace(
+    'class="logo"',
+    'class="logo" aria-label="Feature Billing"',
+  );
+  assert.equal(compare(diagnose(matchingLogoAria)).status, "noChanges");
   assert.throws(() => validateRecipeDraft(binding, recipe), /Grouped lineup.*offline parity only/);
 });
 
@@ -193,6 +198,8 @@ test("a missing or contradictory day, role, act route or label blocks both billi
     queryRoute: html.replace("/artists/opening", "/artists/opening?share=true"),
     conflictingLogo: html.replace('alt="Logo Feature Billing"', 'alt="Logo Another Artist"'),
     noLogoAlt: html.replace('alt="Logo Feature Billing"', ""),
+    conflictingLogoAria: html.replace('class="logo"', 'class="logo" aria-label="Different Artist"'),
+    alternativeLogoLabel: html.replace('class="logo"', 'class="logo" aria-labelledby="unknown"'),
     mixedLogo: html.replace(
       'alt="Logo Feature Billing">',
       'alt="Logo Feature Billing"><span>Feature Billing</span>',
@@ -213,6 +220,32 @@ test("a missing or contradictory day, role, act route or label blocks both billi
     assert.equal(preview.steps[0].reason, "fieldEvidence", label);
     assert.deepEqual(preview.observations, {}, label);
   }
+});
+
+test("rendered billing preserves line-break spaces without splitting inline words", () => {
+  for (const [markup, expected, status] of [
+    ["Opening<br>Act", "Opening Act", "noChanges"],
+    ["Open<em>ing</em> Act", "Opening Act", "noChanges"],
+    ["Open<br>ing Act", "Open ing Act", "blocked"],
+  ]) {
+    const preview = diagnose(html.replace("Opening Act", markup));
+    assert.equal(preview.observations.lineup.value[0], expected);
+    assert.equal(compare(preview).status, status);
+  }
+});
+
+test("a billed artist route must be covered by the configured visual selector", () => {
+  for (const suffix of ["", "?ref=lineup"]) {
+    const omitted = `<a href="/artists/extra${suffix}"><span>New addition</span></a>`;
+    const preview = diagnose(html.replace(opening, opening + omitted));
+    assert.equal(preview.requiredCollectionComplete, false);
+    assert.equal(preview.steps[0].reason, "fieldEvidence");
+    assert.deepEqual(preview.observations, {});
+  }
+  const links =
+    '<a href="/schedule">Schedule</a><a href="/artists/hidden" hidden>Hidden layout</a>' +
+    '<a href="https://elsewhere.example.test/artists/foreign">News link</a>';
+  assert.equal(compare(diagnose(html.replace(opening, opening + links))).status, "noChanges");
 });
 
 test("offline no-op requires unique exact aliases, unchanged membership and unchanged billing", () => {
