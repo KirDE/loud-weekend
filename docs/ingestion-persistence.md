@@ -297,6 +297,22 @@ cancelled entries and wrong billing fail closed. An artist not on that
 roster needs the existing linked-identity digest and reviewed addition.
 An unchanged review produces a receipt but no catalogue publication.
 
+The offline `lineupCardInterval` reader handles one required HTML entry
+document with a unique scoped edition heading and an exact canonical URL.
+The document title corroborates the edition. Within that section, bounded
+child selectors resolve one group, its card slots and one visible credit and
+date per card. All cards must report the same consecutive, valid interval.
+The diagnostic retains the dates, card count and evidence locator with the
+ordered ordinary lineup credits. Collection completeness describes the
+captured cards. Catalogue completeness and artist identity remain under
+their existing review rules.
+
+The #889 comparison includes both observed interval endpoints and the
+frozen catalogue dates. A coherent date shift remains visible in offline
+evidence and blocks the scoped decision. Missing or contradictory interval
+evidence also blocks it. This profile stays in offline replay while source
+decision and downstream parity are reviewed.
+
 The offline `headliners` field uses an explicit selector in a unique edition
 section of a required HTML document. It retains the matched labels and their
 locations separately from ordinary lineup observations. The edition and

@@ -188,10 +188,21 @@ artist's identity state. Additions still require reviewed linked identities.
 The report lists raw labels and their exact canonical or alias owners on each
 path. A missing or ambiguous owner remains an evidence gap even if the scoped
 review planner can propose additions. This does not exercise authorization,
-database locks, application or downstream proposals. The fixtures are synthetic;
+database locks, application or actual downstream effects. The fixtures are synthetic;
 a report does not certify source-wide coverage or cutover readiness even with an
 approved receipt for every measured difference. Discovery, multi-page legacy
 transport and other inventory families still need paired cases.
+
+A single-document lineup-card recipe with explicit interval evidence compares
+both observed endpoints to the frozen edition dates before proposing any lineup
+publication. The report retains coherent shifted dates as a mismatch. A mixed
+bill or an unproven edition remains blocked without inventing an interval.
+The comparison preserves the native legacy policy decision for review and
+records why the frozen-date check withholds scoped eligibility. A planned
+recipe addition records the protected publication policy's playlist deferral.
+Legacy downstream proposals and actual effects still require separate evidence.
+These dates scope the additive announcement and do not establish roster
+completeness or authorize a date change.
 
 The [single-document ledger](../../lib/ingestion/recipe-migration-ledger.ts) ties
 each report to an inventoried source and edition and lists unchanged, changed and
