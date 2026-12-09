@@ -233,8 +233,18 @@ Registration records its digest. For each executable revision, `preview`
 runs the stored program on captures matching its registered binding, in
 binding order with the entry first. It returns the parsed JSON or a bounded
 failure code and the program digest. Registration and preview leave source
-scheduling and activation untouched. Native executable selection has a
-separate rollout in #963.
+scheduling and activation untouched.
+
+Native executable selection starts with a single direct HTML source and
+dated additive lineup output. The selection binds the registered program
+digest, reviewed output, capture manifest and frozen catalogue baseline.
+The ordinary worker pins the selected revision, acquires the approved
+document and runs the same stored parser. It retains the output and its
+source evidence with the capture. The existing lineup review and
+publication verify the exact edition, official links and allowed fields.
+Execution failures preserve the sealed attempt and use ordinary source
+backoff. Previous reviewed revisions remain available through selection
+rollback.
 
 Deploying this API does not change any selection. Default-mode release checks
 must read status only; exercise acquisition, selection and rollback on a disposable DB with mocked transport.

@@ -83,6 +83,12 @@ jobs:
       - run: npx prisma migrate deploy
       - name: Verify disposable backup restore
         run: bash tests/disposable-restore.sh
+      - name: Verify native parser program selection
+        run: |
+          printf 'CREATE DATABASE festival_integration_program;' | npx prisma db execute --stdin
+          export DATABASE_URL="${DATABASE_URL}_program"
+          npx prisma migrate deploy
+          node --import tsx --test tests/importer-program-selection.e2e.test.ts
       - run: node --import tsx --test tests/prisma-adapter.e2e.test.mjs
       - run: ARTIST_ENRICHMENT_TEST_DATABASE_URL="$DATABASE_URL" npm run test:artist-enrichment-db
       - run: >-

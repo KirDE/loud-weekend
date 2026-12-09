@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import type { Prisma } from "@prisma/client";
+import { OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
+import { prepareImportEvent } from "../lib/ingestion/import-events.ts";
 import {
   claimDueSources,
   claimNextDueSource,
@@ -18,12 +20,15 @@ import {
 import type { CaptureAcquisition } from "../lib/ingestion/recipes/capture.ts";
 import { readRecipeCatalogueContext } from "../lib/ingestion/recipes/catalogue-context.ts";
 import { registerRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
+import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
+import { lineupReviewEvent, readRecipeImportEvent } from "../lib/ingestion/recipes/import-event.ts";
 import { programCaptureInput } from "../lib/ingestion/recipes/program-captures.ts";
 import {
   type ProgramSelectionEvidence,
   programSelectionReceiptKey,
   recipeSelectionAction,
 } from "../lib/ingestion/recipes/program-selection.ts";
+import { reviewRecipeLineupEvent } from "../lib/ingestion/recipes/review-lineup.ts";
 import { recipeBinding } from "../lib/ingestion/recipes/schema.ts";
 import { prepareProgramCaptureSet } from "../lib/ingestion/recipes/sealed-replay.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
@@ -262,6 +267,70 @@ test("the verified direct program selects and claims V3 without mutating schedul
     }),
     null,
   );
+});
+
+test("the ordinary program attempt can publish and replay its exact lineup event", async (t) => {
+  const f = await fixture(t);
+  await db.user.create({
+    data: { id: OPERATOR_ID, email: "program-operator@example.test", role: "ADMIN" },
+  });
+  const target = await f.target();
+  await changeRecipeActivation(db, {
+    ...f.scope,
+    expectedGeneration: 0,
+    target,
+    reason: "Select the reviewed lineup program",
+  });
+  await db.festivalSource.update({ where: { id: f.source.id }, data: { nextRunAt: new Date(0) } });
+  const claim = await claimNextDueSource(db, {
+    owner: randomUUID(),
+    ttlMs: 120000,
+    now: new Date(),
+  });
+  assert(claim?.kind === "recipe" && claim.lease.id === f.source.id && claim.pin.program);
+  const requests: string[] = [];
+  const result = await executeDueRecipe(
+    db,
+    claim,
+    { trigger: "SCHEDULE", sourceCommit: "a".repeat(40) },
+    () => async (url, options) => {
+      requests.push(url);
+      assert.equal(options.redirect, "manual");
+      const response = new Response(f.body, { headers: { "content-type": "text/html" } });
+      return Object.defineProperty(response, "url", { value: url });
+    },
+  );
+  assert.deepEqual(result, { status: "reviewPending" });
+  assert.deepEqual(requests, [f.source.url]);
+  const outbox = await readRecipeImportEvent(db, claim.pin.attemptId);
+  assert(outbox);
+  const event = lineupReviewEvent.parse((await prepareImportEvent(db, outbox)).event);
+  const inspected = await reviewRecipeLineupEvent(db, {
+    actorId: OPERATOR_ID,
+    operation: "inspectLineupEvent",
+    event,
+  });
+  assert(inspected.status === "ready", JSON.stringify(inspected));
+  assert.equal(inspected.proof.additions.length, 2);
+  const command = {
+    actorId: OPERATOR_ID,
+    operation: "approveLineupEvent" as const,
+    event,
+    proofSha256: inspected.proof.proofSha256,
+  };
+  const approved = await reviewRecipeLineupEvent(db, command);
+  assert(approved.status === "approved" && approved.publicationId);
+  assert.deepEqual(await reviewRecipeLineupEvent(db, command), approved);
+  const lineup = await db.lineupEntry.findMany({
+    where: { editionId: f.edition.id },
+    orderBy: { position: "asc" },
+    select: { artist: { select: { name: true } } },
+  });
+  assert.deepEqual(
+    lineup.map(({ artist }) => artist.name),
+    ["First Artist", "Second Artist"],
+  );
+  assert.equal(await db.catalogPublication.count({ where: { festivalSlug: f.festival.slug } }), 1);
 });
 
 test("selection requires exact code, review, source evidence and the current V3 snapshot", async (t) => {
