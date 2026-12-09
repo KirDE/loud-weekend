@@ -1,5 +1,6 @@
-import { access, lstat, readFile, writeFile, rename, mkdir, stat } from "node:fs/promises";
+import { access, lstat, mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
 import { constants } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
@@ -283,17 +284,35 @@ export async function receiveEvent(event, config, deps = {}) {
       admissionRunId = result.runId;
     }
   }
-  const tmp = receipt + ".tmp";
-  await writeFile(
-    tmp,
-    JSON.stringify({
-      status: "accepted",
-      at: new Date().toISOString(),
-      ...(admissionRunId && { gatewayRunId: admissionRunId }),
-    }),
-    { mode: 0o600 },
-  );
-  await rename(tmp, receipt);
+  const tmp = `${receipt}.${randomUUID()}.tmp`;
+  const file = await open(tmp, "wx", 0o600);
+  try {
+    try {
+      await file.writeFile(
+        JSON.stringify({
+          status: "accepted",
+          at: new Date().toISOString(),
+          ...(admissionRunId && { gatewayRunId: admissionRunId }),
+        }),
+      );
+    } finally {
+      await file.close();
+    }
+    await rename(tmp, receipt);
+  } catch (error) {
+    await rm(tmp, { force: true });
+    // A concurrent replacement can deny rename on some filesystems. It counts only
+    // if the sibling has already committed the same accepted receipt.
+    if (!["EACCES", "EEXIST", "EPERM"].includes(error.code)) throw error;
+    const existing = await readFile(receipt, "utf8")
+      .then(JSON.parse)
+      .catch(() => null);
+    if (
+      existing?.status !== "accepted" ||
+      (admissionRunId && existing.gatewayRunId !== admissionRunId)
+    )
+      throw error;
+  }
   return { eventId: event.eventId, status: "accepted" };
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

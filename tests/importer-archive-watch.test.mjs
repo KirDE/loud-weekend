@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -224,7 +224,7 @@ test("the retained archive proof is derived again and review delivery is a manua
   );
 });
 
-test("the scoped archive receiver ignores obsolete work and hands off a live event once", async (t) => {
+async function archiveReceiverFixture(t) {
   const scratch = await mkdtemp(path.join(tmpdir(), "archive-receiver-test-"));
   t.after(() => rm(scratch, { recursive: true, force: true }));
   const apiConfig = path.join(scratch, "api-config.json");
@@ -232,7 +232,7 @@ test("the scoped archive receiver ignores obsolete work and hands off a live eve
     apiConfig,
     JSON.stringify({ baseUrl: "https://example.test/", token: "fixture" }),
   );
-  const config = {
+  return {
     stateDir: path.join(scratch, "event-receipts"),
     apiConfig,
     agentId: "fixture",
@@ -241,6 +241,10 @@ test("the scoped archive receiver ignores obsolete work and hands off a live eve
     threadId: "fixture-topic",
     accountId: "fixture-account",
   };
+}
+
+test("the scoped archive receiver ignores obsolete work and hands off a live event once", async (t) => {
+  const config = await archiveReceiverFixture(t);
   const event = {
     kind: "recipe",
     profile: "archive",
@@ -277,4 +281,70 @@ test("the scoped archive receiver ignores obsolete work and hands off a live eve
   assert.deepEqual(await receiveEvent(event, config, deps), accepted);
   assert.deepEqual(await receiveEvent(event, config, deps), accepted);
   assert.equal(submitted, 1);
+});
+
+test("parallel archive receiver calls persist valid receipts under the same Gateway key", async (t) => {
+  const config = await archiveReceiverFixture(t);
+  const common = { kind: "recipe", profile: "archive", notice: "review", sourceId: "source" };
+  const eventId = "6".repeat(64);
+  const events = Array.from({ length: 6 }, (_, index) => ({
+    ...common,
+    eventId,
+    candidateId: `candidate-${index}`,
+    attemptId: randomUUID(),
+  }));
+  const expected = new Map(events.map((event) => [event.attemptId, event]));
+  const gate = Promise.withResolvers();
+  const submissions = [];
+  const deps = {
+    fetch: async (target) => {
+      const event = JSON.parse(target.searchParams.get("event"));
+      assert.deepEqual(event, expected.get(event.attemptId));
+      return Response.json({ ready: true });
+    },
+    submit: async (params) => {
+      submissions.push(params);
+      if (submissions.length === events.length) gate.resolve();
+      await gate.promise;
+      return { status: "accepted", runId: "same-episode-run" };
+    },
+  };
+  const accepted = { eventId, status: "accepted" };
+  assert.deepEqual(
+    await Promise.all(events.map((event) => receiveEvent(event, config, deps))),
+    events.map(() => accepted),
+  );
+  assert.equal(submissions.length, events.length);
+  assert(submissions.every((params) => params.idempotencyKey === `festival-import-${eventId}`));
+  assert(submissions.every((params) => params.message === submissions[0].message));
+  const receipt = path.join(config.stateDir, eventId + ".json");
+  assert.equal(JSON.parse(await readFile(receipt, "utf8")).status, "accepted");
+  if (process.platform !== "win32") assert.equal((await stat(receipt)).mode & 0o777, 0o600);
+  assert.deepEqual(await readdir(config.stateDir), [eventId + ".json"]);
+  assert.deepEqual(await receiveEvent(events[0], config, deps), accepted);
+  assert.equal(submissions.length, events.length);
+});
+
+test("archive receiver removes its sibling temporary file if receipt rename fails", async (t) => {
+  const config = await archiveReceiverFixture(t);
+  const event = {
+    kind: "recipe",
+    profile: "archive",
+    notice: "review",
+    sourceId: "source",
+    eventId: "8".repeat(64),
+    candidateId: "candidate",
+    attemptId: randomUUID(),
+  };
+  const obstruction = event.eventId + ".json";
+  await assert.rejects(
+    receiveEvent(event, config, {
+      fetch: async () => Response.json({ ready: true }),
+      submit: async () => {
+        await mkdir(path.join(config.stateDir, obstruction), { mode: 0o700 });
+        return { status: "accepted", runId: "same-episode-run" };
+      },
+    }),
+  );
+  assert.deepEqual(await readdir(config.stateDir), [obstruction]);
 });
