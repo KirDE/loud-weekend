@@ -211,7 +211,29 @@ const mediaArchiveWatch = z
     const brand = terminalBrand?.filenamePrefix.toLowerCase();
     return !brand?.startsWith(poster) || !/^\d{2}-/.test(brand.slice(poster.length));
   }, "Brand and edition poster paths must have distinct filename patterns");
-const archiveWatch = z.union([structuredArchiveWatch, mediaArchiveWatch]);
+const reviewedRecapWatch = z
+  .strictObject({
+    kind: z.literal("reviewedRecap"),
+    badgeSelector: selector,
+    badgePrefix: z.string().regex(/^#[A-Za-z][A-Za-z0-9_-]{0,39}$/),
+    bannerText: proofText,
+    artworkScope: selector,
+    slideSelector: selector,
+    artworkPaths: z
+      .array(path.refine((value) => /\.(?:avif|jpe?g|png|webp)$/i.test(value)))
+      .min(1)
+      .max(8),
+    newsScope: selector,
+    newsHeading: selector,
+    newsDate: selector,
+    recapPath: path.refine((value) => value !== "/" && !value.endsWith("/")),
+    recapTitle: proofText,
+    newsCount: z.number().int().min(2).max(12),
+  })
+  .refine(({ artworkPaths }) => new Set(artworkPaths).size === artworkPaths.length, {
+    message: "Reviewed recap artwork paths must be distinct",
+  });
+const archiveWatch = z.union([structuredArchiveWatch, mediaArchiveWatch, reviewedRecapWatch]);
 const organizerInterval = z.strictObject({
   selector,
   dayCount: z.number().int().min(2).max(7),

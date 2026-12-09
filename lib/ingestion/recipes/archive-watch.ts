@@ -6,6 +6,7 @@ import { renderedTicketText } from "../rendered-ticket-text.ts";
 import { admissionVisible } from "./admission-evidence.ts";
 import { supportsCaptureFormat } from "./capture.ts";
 import { containsNewMediaYear, mediaArchiveScanText, readMediaArchive } from "./media-archive.ts";
+import { readReviewedRecap } from "./reviewed-recap.ts";
 import type { RecipeStep } from "./schema.ts";
 
 const MAX_INLINE_MARKER_BYTES = 64 * 1024;
@@ -63,7 +64,7 @@ export const archiveWatchProof = z.discriminatedUnion("outcome", [
 
 export type ArchiveWatchProof = z.infer<typeof archiveWatchProof>;
 type Rule = NonNullable<RecipeStep["archiveWatch"]>;
-type StructuredRule = Exclude<Rule, { kind: "mediaCohort" }>;
+type StructuredRule = Exclude<Rule, { kind: string }>;
 
 function parseMarker(
   value: string,
@@ -169,13 +170,19 @@ export function readArchiveWatch(
   const rendered = () => renderedTicketText(html("body"));
   if ("kind" in rule) {
     const hasCurrentYear = (text: string) =>
-      containsNewYear(text, expectedYear) ||
-      containsNewMediaYear(text, rule.filenamePrefix, expectedYear);
+      rule.kind === "mediaCohort"
+        ? containsNewYear(text, expectedYear) ||
+          containsNewMediaYear(text, rule.filenamePrefix, expectedYear)
+        : [...text.matchAll(/(?<!\d)(20\d{2}|2100)(?!\d)/g)].some(
+            ([, year]) => Number(year) >= expectedYear,
+          );
     const markers = [mediaArchiveScanText(source), mediaArchiveScanText(html.html()), rendered()];
     if (markers.some(hasCurrentYear)) return review("currentOrFutureMarker");
     const jsonReview = mediaJsonReview(html, hasCurrentYear);
     if (jsonReview) return review(jsonReview);
-    return readMediaArchive(html, route, scopeSelector, heroSelector, rule, expectedYear);
+    return rule.kind === "mediaCohort"
+      ? readMediaArchive(html, route, scopeSelector, heroSelector, rule, expectedYear)
+      : readReviewedRecap(html, route, scopeSelector, heroSelector, rule, expectedYear);
   }
   if (
     containsNewYear(source, expectedYear) ||
