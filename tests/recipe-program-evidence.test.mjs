@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { verifyProgramLineupEvidence } from "../lib/ingestion/recipe-program/evidence.ts";
+import { programReviewPreview } from "../lib/ingestion/recipes/program-review-preview.ts";
 
 const sourceUrl = "https://festival.example.test/edition/";
 const observedAt = "2026-12-09T14:00:00.000Z";
@@ -114,6 +115,64 @@ test("a bounded proposal preserves exact capture provenance, visible billing and
     interval: { startDate, endDate, cardCount: 2, selector: proof.interval.selector },
     scopedLinks: { scope: proof.scope, continuation: proof.continuation, items: proof.items },
   });
+});
+
+test("the protected program projection retains only the verified lineup and source evidence", () => {
+  const { stepId: _stepId, ...capture } = document;
+  const draft = {
+    binding: {
+      bindingId: "fixture-binding",
+      revision: 3,
+      editionYear,
+      origin: new URL(sourceUrl).origin,
+      entryPath: "/edition/",
+      documentPaths: ["/edition/"],
+    },
+    recipe: { recipeId: "fixture-recipe", revision: 2 },
+  };
+  const proposed = { status: "parsed", value: output };
+  const { observation } = verify();
+  assert.deepEqual(programReviewPreview(draft, [capture], proposed, authority), {
+    status: "projected",
+    preview: {
+      bindingId: draft.binding.bindingId,
+      bindingRevision: draft.binding.revision,
+      recipeId: draft.recipe.recipeId,
+      recipeRevision: draft.recipe.revision,
+      editionYear,
+      documents: [observation.evidence],
+      observations: { lineup: observation },
+      steps: [
+        { stepId: "entry", required: true, outcome: "collected", evidence: observation.evidence },
+      ],
+      requiredCollectionComplete: true,
+    },
+  });
+  assert.deepEqual(
+    programReviewPreview(draft, [capture, capture], proposed, authority),
+    blocked("programCaptureMismatch"),
+  );
+  assert.deepEqual(
+    programReviewPreview(draft, [{ ...capture, url: sourceUrl + "?alias" }], proposed, authority),
+    blocked("programCaptureMismatch"),
+  );
+  const otherFields = {
+    status: "parsed",
+    value: { ...output, candidate: { ...candidate, city: "North Park" } },
+  };
+  assert.deepEqual(
+    programReviewPreview(draft, [capture], otherFields, authority),
+    blocked("programCandidateOutOfScope"),
+  );
+  assert.deepEqual(
+    programReviewPreview(
+      draft,
+      [capture],
+      { status: "failed", reason: "resourceLimit" },
+      authority,
+    ),
+    blocked("replayUnavailable"),
+  );
 });
 
 test("a program cannot authorize publication fields or override the caller's authority", () => {
