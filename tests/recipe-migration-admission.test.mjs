@@ -6,6 +6,10 @@ import { reportAdmissionMigrationCase } from "../lib/ingestion/recipe-migration-
 import { createRecipeAcquirer } from "../lib/ingestion/recipes/acquisition.ts";
 import { validateRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
 import { diagnoseRecipeReplay, recipeCollectionOutcome } from "../lib/ingestion/recipes/replay.ts";
+import {
+  prepareRecipeCaptureSet,
+  replaySealedRecipe,
+} from "../lib/ingestion/recipes/sealed-replay.ts";
 
 const origin = "https://www.readingfestival.com";
 const root = origin + "/";
@@ -222,6 +226,116 @@ test("protected acquisition preserves dates when no approved link opens and fail
   assert.equal(unauthorizedBody.requiredCollectionComplete, false);
   assert.equal(unauthorizedBody.observations.ordinaryAdmission, undefined);
   assert.equal(unauthorizedBody.steps[1].reason, "linkEvidence");
+});
+
+test("linked admission may require an exact bounded set of agreeing anchors", async () => {
+  const linked = structuredClone({ ...recipe, linkedAdmission: true });
+  const [entry, child] = linked.steps;
+  const selector = ".offered-tickets";
+  child.access = { ...child.access, selector, matchCount: 2 };
+  assert.equal(validateRecipeDraft(binding, linked).recipe.steps[1].access.matchCount, 2);
+  for (const matchCount of [1, 5, 2.5]) {
+    assert.throws(() =>
+      validateRecipeDraft(binding, {
+        ...linked,
+        steps: [entry, { ...child, access: { ...child.access, matchCount } }],
+      }),
+    );
+  }
+  assert.throws(() => diagnoseRecipeReplay(binding, { ...linked, linkedAdmission: undefined }, []));
+
+  const anchor = '<a class="offered-tickets" href="/tickets">Tickets</a>';
+  const home = homepage.replace(
+    '<a id="official-tickets" href="/tickets">Tickets</a>',
+    anchor + anchor,
+  );
+  const success = await compare({ home, selected: linked });
+  assert.deepEqual(success.requests, [root, ticketUrl]);
+  assert.equal(success.acquired.replay.requiredCollectionComplete, true);
+  assert.equal(success.acquired.replay.observations.ordinaryAdmission.value, "available");
+  assert.deepEqual(success.proofPlan.changes, []);
+  const absolute = await compare({
+    home: home.replaceAll('href="/tickets"', 'href="' + ticketUrl + '"'),
+    selected: linked,
+  });
+  assert.deepEqual(absolute.requests, [root, ticketUrl]);
+  assert.equal(absolute.acquired.replay.steps[1].discovery.linkForm, "absolute");
+  const expired = "2026-10-11T13:17:00.000Z";
+  const { captures, acquisition } = success.acquired;
+  const sealed = prepareRecipeCaptureSet(binding, linked, captures, expired, acquisition);
+  assert.deepEqual(sealed.manifest.linkedAdmission.link, {
+    parentStepId: "homepage",
+    parentDocumentSha256: sealed.manifest.documents[0].sha256,
+    linkSelector: selector,
+    targetUrl: ticketUrl,
+    outcome: "approved",
+    form: "rootRelative",
+  });
+  const exact = replaySealedRecipe(
+    binding,
+    linked,
+    sealed.sha256,
+    sealed.manifest,
+    captures,
+    observedAt,
+  );
+  assert.equal(exact.status, "replayed");
+  assert.equal(exact.preview.requiredCollectionComplete, true);
+
+  for (const [label, body] of [
+    ["one remaining", home.replace(anchor, "")],
+    ["three anchors", home + anchor],
+    ["mixed routes", home.replace('href="/tickets"', 'href="/elsewhere"')],
+    ["mixed forms", home.replace('href="/tickets"', 'href="' + ticketUrl + '"')],
+    [
+      "foreign anchors",
+      home.replaceAll('href="/tickets"', 'href="https://elsewhere.example.test/tickets"'),
+    ],
+    ["hidden anchor", home.replace(anchor, "<div hidden>" + anchor + "</div>")],
+    ["inert anchor", home.replace(anchor, "<div inert>" + anchor + "</div>")],
+    ["disabled anchor", home.replace(anchor, '<div aria-disabled="true">' + anchor + "</div>")],
+    ["not an anchor", home.replace(anchor, '<span class="offered-tickets">Tickets</span>')],
+    ["alternate base", '<base href="https://elsewhere.example.test/">' + home],
+    [
+      "absolute with base",
+      '<base href="https://elsewhere.example.test/">' +
+        home.replaceAll('href="/tickets"', 'href="' + ticketUrl + '"'),
+    ],
+  ]) {
+    const invalid = await compare({ home: body, selected: linked });
+    assert.deepEqual(invalid.requests, [root], label);
+    assert.equal(invalid.acquired.replay.requiredCollectionComplete, false, label);
+    assert.equal(invalid.acquired.replay.steps[1].reason, "linkEvidence", label);
+    const unapproved = [{ ...captures[0], body }, captures[1]];
+    const record = prepareRecipeCaptureSet(binding, linked, unapproved, expired, acquisition);
+    assert.equal(record.manifest.linkedAdmission.link.outcome, "rejected", label);
+    const replay = replaySealedRecipe(
+      binding,
+      linked,
+      record.sha256,
+      record.manifest,
+      unapproved,
+      observedAt,
+    );
+    assert.equal(replay.status, "replayed", label);
+    assert.equal(replay.preview.requiredCollectionComplete, false, label);
+    assert.equal(replay.preview.observations.ordinaryAdmission, undefined, label);
+  }
+
+  const datesOnly = await compare({ home: home.replaceAll(anchor, ""), selected: linked });
+  assert.deepEqual(datesOnly.requests, [root]);
+  assert.equal(datesOnly.acquired.replay.steps[1].outcome, "notApplicable");
+  assert.equal(datesOnly.acquired.replay.requiredCollectionComplete, true);
+  const forbidden = await compare({ home, childStatus: 403, selected: linked });
+  assert.deepEqual(forbidden.requests, [root, ticketUrl]);
+  assert.equal(recipeCollectionOutcome(forbidden.acquired.replay.steps), "fetch_error");
+  assert.deepEqual(forbidden.acquired.failures, [
+    { reason: "http", status: 403, stepId: child.id },
+  ]);
+  delete child.access.matchCount;
+  const legacyDefault = await compare({ home, selected: linked });
+  assert.deepEqual(legacyDefault.requests, [root]);
+  assert.equal(legacyDefault.acquired.replay.steps[1].linkFailure.kind, "ambiguousMatch");
 });
 
 test("the protected profile stages a dated child with no visible stock section as unknown", async () => {

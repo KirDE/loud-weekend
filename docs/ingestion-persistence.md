@@ -403,9 +403,12 @@ from an existing date can stage without a parser failure. Its correction
 remains blocked until both documents establish the same interval.
 
 The worker requests only the declared child route when one visible, enabled
-anchor proves that route within the entry scope. An absent approved link leaves
-a successful entry-only dates observation. Multiple matches or unusable
-anchors fail closed. An approved child remains required, and a failed fetch
+anchor proves that route within the entry scope by default. A linked admission
+recipe can instead declare an exact `matchCount` of two to four anchors. Each
+must be visible, enabled and use the same literal authorized URL. A supplied
+document base, a partial set, differing targets or different URL forms block
+this proof. Where the expected anchors are absent, the entry can still prove
+dates by itself. An approved child remains required, and a failed fetch
 uses native failure and backoff. Shared-origin denial defers the source without
 a failure increment. A date-matched child with incomplete stock proof retains
 its interval and unknown stock.
