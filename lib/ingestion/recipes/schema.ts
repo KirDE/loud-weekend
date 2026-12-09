@@ -153,6 +153,7 @@ const lineupCardInterval = z.strictObject({
   dateSelector: selector,
   daySeparator: z.enum(["●", "-"]),
   dayCount: z.number().int().min(2).max(7),
+  reviewPolicy: z.literal("additive").optional(),
 });
 const step = z.strictObject({
   id,

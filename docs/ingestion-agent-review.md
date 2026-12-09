@@ -316,18 +316,18 @@ roster aliases, stale identities, cancelled entries, mixed claims and additions
 to a final roster stay pending. Exact repeated billings keep each evidence
 location but authorize at most one addition per artist.
 
-For direct cards with an explicit interval, use the [unchanged-roster review](ingestion-persistence.md#administrator-recipe-api). The preview supplies
-the protected review scope and captured interval.
+For direct cards with an explicit interval, use the [scoped lineup review](ingestion-persistence.md#administrator-recipe-api).
+The preview supplies the protected review scope and captured interval. An
+additive revision authorizes only the explicitly reviewed roster delta.
 
 Approved additions append in source order without moving or rebilling existing
-entries. The audit retains capture locations, digests and observed times; a
-no-op has no publication. Retrying the identical decision reconciles its
-receipt. Eligible additions use the existing artist-follow event and delivery
-records in the same transaction as the publication. The catalogue records
-lineup provenance from the sealed document URL and observation time, never
-the approval time or a ticket capture. A no-op or exact retry adds no
-provenance. Playlist generation and refresh stay deferred; source health,
-the edition source-update clock, ticket facts and completeness are unchanged.
+entries. The audit retains capture locations, digests and observation times.
+A no-op records the audit receipt. Retrying the identical decision returns
+its original result. Eligible additions use the existing artist-follow event
+and delivery records in the same transaction as the publication. Provenance
+comes from the sealed document URL and observation time. For a dated-card
+revision with additive review, an actual addition also advances edition
+freshness and records the standard playlist refresh and festival-follow work.
 
 ### Administrator recipe review API
 
@@ -357,5 +357,5 @@ These operations do not use or change the legacy agent queue or privileges.
 
 A blocked decision returns 409. Inspect current status before editing a stale
 intent. Use the same actor and exact intent to recover an approved/rejected
-receipt if its response was lost. Decisions advance neither source freshness
-nor provider queues. Do not exercise writes on live sources for release checks.
+receipt if its response was lost. Test publication and queue behavior in a
+disposable database for release checks.

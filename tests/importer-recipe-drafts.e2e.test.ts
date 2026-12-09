@@ -4063,7 +4063,7 @@ test("exact organizer approval publishes once, then records an observed no-op wi
   assert.deepEqual(await jobs(), beforeJobs);
 });
 
-test("direct scoped lineup requires exact current dates and an unchanged reviewed roster", async (t) => {
+test("direct scoped lineup reviews unchanged and explicitly enabled additive rosters", async (t) => {
   const { edition, source, scope, user } = await createFixture("scoped-lineup-no-change");
   const sourceWhere = { id: source.id };
   const editionWhere = { id: edition.id };
@@ -4367,6 +4367,221 @@ test("direct scoped lineup requires exact current dates and an unchanged reviewe
   );
   assert.deepEqual(await readRoster(), roster);
   assert.deepEqual(await readEffects(), effects);
+
+  // An immutable additive revision extends this same direct binding explicitly.
+  await db.festivalEdition.update({
+    where: editionWhere,
+    data: { status: "PARTIAL", completeness: "PARTIAL" },
+  });
+  const alias = "Scoped Extra Card Alias";
+  await db.artist.update({ where: { id: extra.id }, data: { aliases: [alias] } });
+  await db.user.update({ where: { id: user.id }, data: { emailVerifiedAt: new Date() } });
+  const festivalId = `${source.festivalSlug}:${edition.year}`;
+  await db.notificationPreference.create({
+    data: {
+      userId: user.id,
+      festivalId,
+      eventType: "ARTIST_ADDED",
+      channel: "EMAIL",
+      frequency: "IMMEDIATE",
+    },
+  });
+  const [step] = datedLineupFixtureRecipe.steps;
+  const additiveRecipe = {
+    ...datedLineupFixtureRecipe,
+    revision: 2,
+    steps: [
+      { ...step, lineupCardInterval: { ...step.lineupCardInterval, reviewPolicy: "additive" } },
+    ],
+  };
+  await registerRecipeDraft(
+    db,
+    scope,
+    { ...datedLineupFixtureBinding, revision: 2 },
+    additiveRecipe,
+  );
+  await changeRecipeActivation(db, {
+    ...scope,
+    expectedGeneration: 1,
+    reason: "Exercise the explicit additive review policy",
+    target: { revision: 2, captures: [evidence(unchangedBody)] },
+  });
+
+  // An earlier source position for a new card must not shift existing catalogue positions.
+  const interleaved = datedLineupFixtureHtml([{ name: alias }, unresolved, linked]);
+  const pending = await stage(interleaved);
+  const proof = await inspectRecipeLineupIdentities(db, scope.actorId, [linked.id, extra.id]);
+  const selection = [
+    {
+      ...reviewedArtist(extra),
+      billingText: alias,
+      identitySha256: proof.find(({ id }) => id === extra.id)!.identitySha256,
+    },
+    reviewedArtist(unresolved),
+    reviewedArtist(linked),
+  ];
+  const addition = { ...pending, artists: selection };
+  const pendingInspection = await inspectStagedRecipeReview(db, pending);
+  assert(pendingInspection.status === "pendingMatch");
+  assert.equal(pendingInspection.reviewScope, "scopedLineupAdditions");
+  assert.deepEqual(
+    await approveRecipeLineup(db, {
+      ...addition,
+      artists: [{ ...selection[0], identitySha256: null }, ...selection.slice(1)],
+    }),
+    { status: "blocked", reason: "rosterIdentityNotEstablished" },
+  );
+
+  const previousClock = await db.festivalEdition.findUniqueOrThrow({
+    where: editionWhere,
+    select: { sourceUpdatedAt: true },
+  });
+  await db.$executeRaw`
+    CREATE FUNCTION fail_fixture_scoped_addition_audit() RETURNS trigger LANGUAGE plpgsql
+    AS $$ BEGIN RAISE EXCEPTION 'fixture scoped addition audit failure'; END; $$
+  `;
+  try {
+    await db.$executeRaw`
+      CREATE TRIGGER fail_fixture_scoped_addition_audit BEFORE INSERT ON "AdminAuditEntry"
+      FOR EACH ROW WHEN (NEW.action = 'ingestion.recipe.approve-lineup')
+      EXECUTE FUNCTION fail_fixture_scoped_addition_audit()
+    `;
+    await assert.rejects(
+      approveRecipeLineup(db, addition),
+      /fixture scoped addition audit failure/,
+    );
+  } finally {
+    await db.$executeRaw`DROP TRIGGER IF EXISTS fail_fixture_scoped_addition_audit ON "AdminAuditEntry"`;
+    await db.$executeRaw`DROP FUNCTION fail_fixture_scoped_addition_audit()`;
+  }
+  assert.deepEqual(await readRoster(), roster);
+  assert.deepEqual(await readEffects(), effects);
+  assert.deepEqual(
+    await db.festivalEdition.findUniqueOrThrow({
+      where: editionWhere,
+      select: { sourceUpdatedAt: true },
+    }),
+    previousClock,
+  );
+
+  const changed = await approveRecipeLineup(db, addition);
+  assert(changed.status === "approved" && changed.publicationId);
+  assert.deepEqual(await approveRecipeLineup(db, addition), changed);
+  const changedRoster = await readRoster();
+  assert.deepEqual(changedRoster.slice(0, 2), roster);
+  assert.equal(changedRoster[2].artistId, extra.id);
+  assert.equal(changedRoster[2].position, 2);
+  assert.equal(changedRoster[2].billing, "LINEUP");
+  const publication = await db.catalogPublication.findUniqueOrThrow({
+    where: { id: changed.publicationId },
+    include: { playlistRefresh: true, notificationOutbox: true },
+  });
+  assert.deepEqual(publication.fields, ["lineup"]);
+  assert.deepEqual(publication.affectedArtistIds, [extra.id]);
+  assert.equal(publication.playlistRefresh?.status, "PENDING");
+  assert.equal(publication.playlistRefresh?.attempts, 0);
+  assert.equal(publication.notificationOutbox.length, 1);
+  const [{ dedupeKey }] = publication.notificationOutbox;
+  assert.equal(
+    dedupeKey,
+    `festival:${festivalId}:ARTIST_ADDED:${encodeURIComponent(extra.name.toLowerCase())}`,
+  );
+  const provenance = await db.editionProvenance.findFirstOrThrow({
+    where: { editionId: edition.id, field: "lineup" },
+  });
+  const advanced = await db.festivalEdition.findUniqueOrThrow({
+    where: editionWhere,
+    select: { sourceUpdatedAt: true },
+  });
+  assert.deepEqual(advanced.sourceUpdatedAt, provenance.checkedAt);
+  assert(advanced.sourceUpdatedAt > previousClock.sourceUpdatedAt);
+  const artistEventKey = `artist-lineup:${festivalId}:${extra.id}`;
+  assert.equal(await db.notificationEvent.count({ where: { dedupeKey: artistEventKey } }), 1);
+  await drainIngestionNotificationOutbox(db);
+  await drainIngestionNotificationOutbox(db);
+  for (const key of [artistEventKey, dedupeKey]) {
+    const deliveries = await db.notificationDelivery.findMany({
+      where: { userId: user.id, event: { dedupeKey: key } },
+    });
+    assert.equal(deliveries.length, 1);
+    assert.equal(deliveries[0].status, "PENDING");
+  }
+  const afterEffects = await readEffects();
+  assert.deepEqual(afterEffects, {
+    publications: effects.publications + 1,
+    providerJobs: effects.providerJobs + 1,
+    notificationWork: effects.notificationWork + 1,
+    notifications: effects.notifications + 2,
+    identities: effects.identities,
+  });
+
+  // The terminal order receipt survives body retention and an independent fresh worker claim.
+  const purged = await db.importerRecipeCaptureBody.deleteMany({
+    where: { runId: pending.captureId },
+  });
+  assert.equal(purged.count, 1);
+  const fresh = await stage(interleaved);
+  const freshIntent = { ...fresh, artists: selection };
+  const acceptedEvidence = publication.evidence as Prisma.JsonObject;
+  const order = acceptedEvidence.scopedLineupOrder as Prisma.JsonObject;
+  assert.deepEqual(order.sourceOrder, [extra.id, unresolved.id, linked.id]);
+  assert.deepEqual(order.canonicalOrder, [unresolved.id, linked.id, extra.id]);
+  await assert.rejects(
+    db.catalogPublication.update({
+      where: { id: publication.id },
+      data: { evidence: {} },
+    }),
+    /CatalogPublication is append-only/,
+  );
+  const repeated = await approveRecipeLineup(db, freshIntent);
+  assert(repeated.status === "approved" && repeated.publicationId === null);
+  assert.notEqual(repeated.auditId, changed.auditId);
+  assert.deepEqual(await readRoster(), changedRoster);
+  assert.deepEqual(await readEffects(), afterEffects);
+  assert.deepEqual(
+    await db.festivalEdition.findUniqueOrThrow({
+      where: editionWhere,
+      select: { sourceUpdatedAt: true },
+    }),
+    advanced,
+  );
+
+  // Even an appended scoped row is insufficient without its exact terminal audit.
+  const unapproved = await stage(interleaved);
+  await db.catalogPublication.create({
+    data: {
+      source: "INGESTION",
+      sourceId: `recipe-review:${unapproved.candidateId}`,
+      festivalSlug: source.festivalSlug,
+      editionYear: edition.year,
+      actorLabel: "administrator",
+      fields: ["lineup"],
+      createdAt: new Date(publication.createdAt.getTime() + 1),
+      evidence: {
+        ...acceptedEvidence,
+        scopedLineupOrder: { ...order, sourceOrder: [unresolved.id, linked.id, extra.id] },
+      } as Prisma.InputJsonObject,
+    },
+  });
+  const tamperedEffects = await readEffects();
+  assert.deepEqual(tamperedEffects, {
+    ...afterEffects,
+    publications: afterEffects.publications + 1,
+  });
+  assert.deepEqual(await approveRecipeLineup(db, { ...unapproved, artists: selection }), {
+    status: "blocked",
+    reason: "scopedLineupOrderEvidenceInvalid",
+  });
+  await changeRecipeActivation(db, {
+    ...scope,
+    expectedGeneration: 2,
+    reason: "Rehearse returning this fixture to the legacy parser",
+    target: null,
+  });
+  assert.equal(await pinActiveRecipe(db, source.id), null);
+  assert.deepEqual(await approveRecipeLineup(db, addition), changed);
+  assert.deepEqual(await readRoster(), changedRoster);
+  assert.deepEqual(await readEffects(), tamperedEffects);
 });
 
 test("sealed single-page lineup review appends only the exact approved existing artist IDs", async (t) => {

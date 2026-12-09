@@ -31,7 +31,7 @@ const stablePart = (value?: string) =>
   encodeURIComponent((value || "none").normalize("NFKC").trim().toLocaleLowerCase("en-US"));
 
 export function notificationEventsForChanges(
-  festival: Festival,
+  festival: Pick<Festival, "slug" | "name" | "editionYear" | "startDate" | "ticketStatus">,
   changes: FestivalChange[],
   occurredAt: string,
 ): PublishedNotificationEvent[] {

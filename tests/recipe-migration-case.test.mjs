@@ -658,6 +658,81 @@ test("scoped card comparison proves partial no-change and records the blocked li
   assert.deepEqual(changed.baseline.lineup, ["Original Act"]);
 });
 
+test("additive review matches the existing lineage after appending an interleaved linked card", () => {
+  const [retained, extra] = scopedArtists;
+  const input = scopedLineupCase([extra, retained]);
+  input.recipe = structuredClone(input.recipe);
+  input.recipe.steps[0].lineupCardInterval.reviewPolicy = "additive";
+  input.reviewedLineup.selection[0].identitySha256 = null;
+  input.artists[0].identityState = "UNRESOLVED";
+  input.reviewedLineup.identities = input.reviewedLineup.identities.slice(1);
+
+  const changed = replaySingleDocumentMigrationCase(input);
+  const plan = changed.recipe.lineupPlan;
+  assert.equal(plan.status, "additions");
+  assert.deepEqual(plan.additions, [extra.id]);
+  assert.deepEqual(plan.scopedLineupOrder.sourceOrder, [extra.id, retained.id]);
+  assert.deepEqual(plan.scopedLineupOrder.canonicalOrder, [retained.id, extra.id]);
+  const report = reportSingleDocumentMigrationCase(input, revisions);
+  assert.deepEqual(report.lineupEdition.downstreamWork, {
+    legacy: "notEvaluated",
+    recipe: "scopedLineupAdditionPolicy",
+  });
+  assert.ok(report.evidenceGaps.includes("downstreamProposalNotEvaluated"));
+  assert.ok(!report.comparison.differences.some(({ key }) => key === "changes"));
+  assert.ok(report.comparison.differences.some(({ key }) => key === "proposedDownstreamWork"));
+
+  const missingProof = structuredClone(input);
+  missingProof.reviewedLineup.selection[1].identitySha256 = null;
+  assert.equal(
+    replaySingleDocumentMigrationCase(missingProof).recipe.lineupPlan.reason,
+    "rosterIdentityNotEstablished",
+  );
+
+  const finalRoster = structuredClone(input);
+  finalRoster.baseline.completeness = "complete";
+  finalRoster.reviewedLineup.completeness = "COMPLETE";
+  assert.equal(
+    replaySingleDocumentMigrationCase(finalRoster).recipe.lineupPlan.reason,
+    "finalLineupRequiresReview",
+  );
+
+  const unannounced = structuredClone(input);
+  unannounced.baseline.status = "tba";
+  assert.equal(
+    replaySingleDocumentMigrationCase(unannounced).recipe.lineupPlan.reason,
+    "scopedLineupEditionNotPublished",
+  );
+
+  const fresh = structuredClone(input);
+  fresh.baseline.lineup.push(extra.name);
+  fresh.reviewedLineup.lineup.push({
+    artistId: extra.id,
+    artist: { name: extra.name, aliases: [] },
+    billing: "LINEUP",
+    status: "ANNOUNCED",
+    position: 1,
+  });
+  assert.equal(
+    replaySingleDocumentMigrationCase(fresh).recipe.lineupPlan.reason,
+    "scopedLineupRosterChanged",
+  );
+  fresh.reviewedLineup.priorOrder = plan.scopedLineupOrder;
+  assert.equal(replaySingleDocumentMigrationCase(fresh).recipe.lineupPlan.status, "noChanges");
+  for (const damaged of [
+    { ...plan.scopedLineupOrder, editionId: "foreign-edition" },
+    { ...plan.scopedLineupOrder, sourceUrl: "https://foreign.example/lineup" },
+    { ...plan.scopedLineupOrder, sourceOrder: [extra.id, extra.id] },
+    { ...plan.scopedLineupOrder, canonicalOrder: [extra.id, retained.id] },
+  ]) {
+    fresh.reviewedLineup.priorOrder = damaged;
+    assert.equal(
+      replaySingleDocumentMigrationCase(fresh).recipe.lineupPlan.reason,
+      "scopedLineupRosterChanged",
+    );
+  }
+});
+
 function scopedNoChangeFixture() {
   const input = scopedLineupCase(scopedArtists);
   const { identities, selection } = input.reviewedLineup;
