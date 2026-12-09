@@ -111,7 +111,7 @@ function mediaJsonReview(html: CheerioAPI, hasCurrentYear: (text: string) => boo
     const raw = html(node).text();
     if (!parseMarker(raw)) return "embeddedEditionUnproven";
     // Scan validated strings individually so repeated JSON keys cannot hide an earlier marker.
-    for (const [literal] of raw.matchAll(/"(?:[^"\\]|\\.)*"/gs)) {
+    for (const [literal] of raw.matchAll(/"(?:[^"\\]|\\.)*"/g)) {
       if (literal.includes("\\u") && hasCurrentYear(JSON.parse(literal)))
         return "currentOrFutureMarker";
     }
