@@ -13,6 +13,13 @@ const officialTickets = readFileSync(
   new URL("./fixtures/reading-tickets-2027.html", import.meta.url),
   "utf8",
 );
+const soldOutTicketPage = (body) =>
+  body
+    .replaceAll("1st release", "Sold Out")
+    .replaceAll(
+      'href="https://www.ticketmaster',
+      'aria-disabled="true" href="https://www.ticketmaster',
+    );
 // Only the ticket document was retained. This HTML isolates the tested conditional link.
 const homepage =
   '<header><div class="action-bar_cta"><div>26-29 Aug 2027</div></div></header>' +
@@ -107,6 +114,7 @@ const recipe = {
           soldOutText: "Sold Out",
           offerSelector: ".tickets_card-pricing-wrapper-new > .tickets_card-pricing-item",
           priceSelector: ".tickets_card-pricing-content > div",
+          fullPriceLabels: ["1 payment of", "1 payment off"],
           buySelector: "a",
           buyText: "Buy",
           currency: "GBP",
@@ -186,7 +194,7 @@ test("retained ticket document and fixed homepage discovery give the same four n
 });
 
 test("a real-shape stock change reaches the protected planner but exposes delivery and authority gaps", async () => {
-  const report = await compare({ tickets: officialTickets.replaceAll("1st release", "Sold Out") });
+  const report = await compare({ tickets: soldOutTicketPage(officialTickets) });
   assert.deepEqual(report.recipeFacts, report.legacyFacts);
   assert.equal(report.recipeFacts.ticketStatus, "sold_out");
   assert.equal(report.proofPlan.status, "planned");
@@ -202,6 +210,17 @@ test("a real-shape stock change reaches the protected planner but exposes delive
   );
   assert.deepEqual(report.decisions.recipe.proposedDownstreamWork.notifications, []);
   assert(report.blockers.includes("ticketReviewAuthorityAndNotificationParityPending"));
+});
+
+test("a sold-out label and a visible trusted Buy on the same product leave its stock unknown", async () => {
+  const report = await compare({ tickets: officialTickets.replaceAll("1st release", "Sold Out") });
+  assert.equal(report.legacyFacts.ticketStatus, "sold_out");
+  assert.equal(report.recipeFacts.ticketStatus, null);
+  assert.equal(report.proofPlan.status, "stockUnknown");
+  assert.deepEqual(
+    report.evidence.recipe.steps[1].pricedAdmission.products.map((item) => item.state),
+    ["unknown", "unknown"],
+  );
 });
 
 test("homepage with no approved link retains dates and differs from a failed required ticket request", async () => {
@@ -266,7 +285,7 @@ test("price and purchase intent agree within one offer and missing products do n
   assert.equal(mixed.recipeFacts.ticketStatus, null);
   assert.equal(mixed.proofPlan.status, "stockUnknown");
 
-  const missingProduct = load(officialTickets.replaceAll("1st release", "Sold Out"));
+  const missingProduct = load(soldOutTicketPage(officialTickets));
   missingProduct(".tickets_card")
     .filter((_, node) => missingProduct(node).find("h3").text().trim() === "Weekend Non-Camping")
     .remove();
@@ -305,6 +324,29 @@ test("one visible scoped card container holds nested rows and rejects disabled a
 
   markup("body").append('<main class="test-cards"></main>');
   assert.equal((await compare({ tickets: markup.html(), selected })).recipeOutcome, "parser_error");
+});
+
+test("deposit Buy controls and contradictory full prices cannot establish an ordinary offer", async () => {
+  const depositOnly = load(officialTickets);
+  for (const card of depositOnly(".tickets_card").toArray()) {
+    depositOnly(card).find(".tickets_card-pricing-item").first().children("a").remove();
+  }
+  const unpriced = await compare({ tickets: depositOnly.html() });
+  assert.equal(unpriced.legacyFacts.ticketStatus, "available");
+  assert.equal(unpriced.recipeFacts.ticketStatus, null);
+  assert.equal(unpriced.proofPlan.status, "stockUnknown");
+
+  const duplicate = load(officialTickets);
+  const fullRows = duplicate(".tickets_card")
+    .toArray()
+    .map((card) => duplicate(card).find(".tickets_card-pricing-item").first());
+  for (const row of fullRows) row.after(row.clone());
+  assert.equal(
+    (await compare({ tickets: duplicate.html() })).recipeFacts.ticketStatus,
+    "available",
+  );
+  for (const row of fullRows) row.find(".tickets_card-price-text").text("£999");
+  assert.equal((await compare({ tickets: duplicate.html() })).recipeFacts.ticketStatus, null);
 });
 
 test("the same year and facts cannot substitute for the exact frozen edition and festival", async () => {

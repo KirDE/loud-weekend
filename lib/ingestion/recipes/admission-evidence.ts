@@ -136,6 +136,7 @@ export function readPricedProducts(
   const labels = new Map(
     rule.productLabels.map((label) => [text(label).toLowerCase(), text(label)]),
   );
+  const fullPriceLabels = new Set(rule.fullPriceLabels.map((label) => text(label).toLowerCase()));
   const cardSection = rule.cardSection ? section.find(rule.cardSection) : section;
   if (cardSection.length !== 1 || !admissionVisible(html, cardSection, classes)) return;
   const cards = rule.cardSection
@@ -145,6 +146,10 @@ export function readPricedProducts(
   const visible = (_: number, element: Parameters<CheerioAPI>[0]) =>
     admissionVisible(html, html(element), classes);
   const field = (root: Selection, selector: string) => htmlChildren(root, selector).filter(visible);
+  const checkout = (control: Selection) =>
+    visibleText(html, control, classes).toLowerCase() === rule.buyText.toLowerCase()
+      ? trustedPurchase(html, control, rule)
+      : undefined;
   const dateMarker = new RegExp(`\\b${englishMonths[interval.month - 1]} ${interval.year}\\b`, "i");
   for (const [cardIndex, node] of cards.toArray().entries()) {
     const card = html(node);
@@ -164,28 +169,40 @@ export function readPricedProducts(
       continue;
     const stock = field(card, rule.stockSelector);
     if (stock.length !== 1) continue;
-    if (visibleText(html, stock, classes).toLowerCase() === rule.soldOutText.toLowerCase()) {
-      product.state = "soldOut";
-      continue;
-    }
     const rows = field(card, rule.offerSelector);
     if (rows.length > 8) return;
+    if (visibleText(html, stock, classes).toLowerCase() === rule.soldOutText.toLowerCase()) {
+      const activePurchase = rows.toArray().some((row) =>
+        field(html(row), rule.buySelector)
+          .toArray()
+          .some((node) => checkout(html(node))),
+      );
+      if (!activePurchase) product.state = "soldOut";
+      continue;
+    }
+    let offer: Product["offer"];
     for (const [rowIndex, node] of rows.toArray().entries()) {
       const row = html(node);
-      const prices = field(row, rule.priceSelector)
+      const amounts = field(row, rule.priceSelector)
         .toArray()
-        .map((node) => visibleText(html, html(node), classes))
-        .filter((value) => /^£\s*[1-9]\d{0,6}(?:\.\d{2})?$/.test(value));
+        .map((node) => visibleText(html, html(node), classes));
+      if (amounts.filter((value) => fullPriceLabels.has(value.toLowerCase())).length !== 1)
+        continue;
+      const prices = amounts.filter((value) => /^£\s*[1-9]\d{0,6}(?:\.\d{2})?$/.test(value));
       const controls = field(row, rule.buySelector);
       if (prices.length !== 1 || controls.length !== 1) continue;
       const [price] = prices;
-      if (visibleText(html, controls, classes).toLowerCase() !== rule.buyText.toLowerCase())
-        continue;
-      const seller = trustedPurchase(html, controls, rule);
+      const seller = checkout(controls);
       if (!seller) continue;
+      if (offer && (offer.price !== price || offer.seller !== seller)) {
+        offer = undefined;
+        break;
+      }
+      offer ??= { rowIndex, price, seller };
+    }
+    if (offer) {
       product.state = "available";
-      product.offer = { rowIndex, price, seller };
-      break;
+      product.offer = offer;
     }
   }
   const observed = new Set(products.map(({ label }) => label));

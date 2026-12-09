@@ -141,6 +141,7 @@ const pricedOrdinaryAdmission = z
     soldOutText: proofText,
     offerSelector: selector,
     priceSelector: selector,
+    fullPriceLabels: z.array(proofText).min(1).max(4),
     buySelector: selector,
     buyText: proofText,
     currency: z.literal("GBP"),
