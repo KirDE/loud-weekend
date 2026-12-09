@@ -68,6 +68,14 @@ test("the reviewed responsive artwork and coherent recap prove only the older ed
 });
 
 test("changed or mismatched recap evidence stays healthy and requires review", () => {
+  const additionalNews = [
+    "/noticia/new-post",
+    "/noticia/new-post?utm_source=homepage",
+    "/noticia/new-post#announcement",
+  ].map((path) => [
+    fixture.replace("</body>", `<a href="${path}">New announcement</a></body>`),
+    "newsEditionUnproven",
+  ]);
   const cases = [
     [
       fixture.replace(artworkPaths[0], artworkPaths[0].replace(".jpg", "-changed.jpg")),
@@ -128,10 +136,7 @@ test("changed or mismatched recap evidence stays healthy and requires review", (
       fixture.replace("</head>", '<link rel="canonical" href="https://elsewhere.example/"></head>'),
       "heroUnproven",
     ],
-    [
-      fixture.replace("</body>", '<a href="/noticia/new-post">New announcement</a></body>'),
-      "newsEditionUnproven",
-    ],
+    ...additionalNews,
     [
       fixture.replace(
         'class="video-yt-container w-100">',

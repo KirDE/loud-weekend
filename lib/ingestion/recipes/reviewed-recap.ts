@@ -36,15 +36,19 @@ function repeatsBanner(text: string | undefined, expected: string) {
   );
 }
 
-function directPath(href: string | undefined, origin: string) {
+function sameOriginUrl(href: string | undefined, origin: string) {
   if (!href || href.length > MAX_DOCUMENT_URL_LENGTH) return;
   try {
     const url = new URL(href, origin);
-    if (url.origin === origin && (href === url.pathname || href === origin + url.pathname))
-      return url.pathname;
+    if (url.origin === origin) return url;
   } catch {
     return;
   }
+}
+
+function directPath(href: string | undefined, origin: string) {
+  const url = sameOriginUrl(href, origin);
+  if (url && (href === url.pathname || href === origin + url.pathname)) return url.pathname;
 }
 
 function exactArtwork(html: CheerioAPI, root: Selection, rule: Rule, origin: string) {
@@ -97,8 +101,8 @@ function recapNewsYear(html: CheerioAPI, root: Selection, rule: Rule, origin: st
   const cards = news.find("a[href]").toArray();
   const newsPrefixes = rule.newsCards.map(({ path }) => path.slice(0, path.lastIndexOf("/") + 1));
   const newsLinks = root.find("a[href]").filter((_, node) => {
-    const path = directPath(html(node).attr("href"), origin);
-    return path !== undefined && newsPrefixes.some((prefix) => path.startsWith(prefix));
+    const url = sameOriginUrl(html(node).attr("href"), origin);
+    return url !== undefined && newsPrefixes.some((prefix) => url.pathname.startsWith(prefix));
   });
   if (
     news.length !== 1 ||
