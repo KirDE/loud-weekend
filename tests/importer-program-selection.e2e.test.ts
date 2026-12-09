@@ -257,7 +257,19 @@ async function fixture(t: TestContext, variant?: "extraOutput") {
       target: { revision: 1, captures: (await target()).captures },
     });
   };
-  return { scope, festival, edition, source, editor, body, baseline, target, binding, recipe, selectPredecessor };
+  return {
+    scope,
+    festival,
+    edition,
+    source,
+    editor,
+    body,
+    baseline,
+    target,
+    binding,
+    recipe,
+    selectPredecessor,
+  };
 }
 
 test("the verified direct program selects and claims V3 without mutating schedule or catalogue", async (t) => {
@@ -411,9 +423,10 @@ test("the ordinary program attempt can publish and replay its exact lineup event
 
 test("only a current sealed native parser failure emits its exact repair event", async (t) => {
   const f = await fixture(t);
+  await f.selectPredecessor();
   await changeRecipeActivation(db, {
     ...f.scope,
-    expectedGeneration: 0,
+    expectedGeneration: 1,
     target: await f.target(),
     reason: "Select the executable lineup",
   });
@@ -521,7 +534,7 @@ test("only a current sealed native parser failure emits its exact repair event",
   assert.deepEqual(await verifyDispatchEvent(db, current), ready);
   await changeRecipeActivation(db, {
     ...f.scope,
-    expectedGeneration: 1,
+    expectedGeneration: 2,
     target: null,
     reason: "Restore the legacy source",
   });
@@ -717,9 +730,10 @@ async function observeProgram(f: Awaited<ReturnType<typeof fixture>>, body: stri
 
 async function programRepairFixture(t: TestContext, withHealthy = true) {
   const f = await fixture(t);
+  await f.selectPredecessor();
   await changeRecipeActivation(db, {
     ...f.scope,
-    expectedGeneration: 0,
+    expectedGeneration: 1,
     target: await f.target(),
     reason: "Approve executable lineup evidence",
   });
@@ -782,10 +796,10 @@ test("repair reproduces the failure and healthy control, yielding an exact selec
   assert.equal(inspection.healthy.documentSha256, sha256Text(f.body));
   assert.equal(inspection.failed.body, f.failedBody);
   assert.equal(inspection.failed.documentSha256, sha256Text(f.failedBody));
-  const input = { ...(await f.register(2, f.corrected)), caseId: opened.caseId };
+  const input = { ...(await f.register(3, f.corrected)), caseId: opened.caseId };
   const prepared = await prepareProgramRepair(db, input);
   assert.equal(prepared.status, "prepared", JSON.stringify(prepared));
-  assert.equal(prepared.expectedGeneration, 1);
+  assert.equal(prepared.expectedGeneration, 2);
   assert.equal(prepared.target.captures[0].body, f.failedBody);
   assert.equal(prepared.target.programEvidence.allowedFields.join(), "lineup");
   assert.deepEqual(await prepareProgramRepair(db, input), prepared);
@@ -839,7 +853,7 @@ test("repair reproduces the failure and healthy control, yielding an exact selec
         where: { sourceId: f.source.id },
       })
       .then(({ generation }) => generation),
-    1,
+    2,
   );
 });
 
@@ -847,7 +861,7 @@ test("the prepared target works through protected selection and a removed body c
   const f = await programRepairFixture(t);
   const opened = await openProgramRepairCase(db, f.key);
   assert.equal(opened.status, "opened", JSON.stringify(opened));
-  const input = { ...(await f.register(2, f.corrected)), caseId: opened.caseId };
+  const input = { ...(await f.register(3, f.corrected)), caseId: opened.caseId };
   const prepared = await prepareProgramRepair(db, input);
   assert.equal(prepared.status, "prepared", JSON.stringify(prepared));
   const sourceBefore = await db.festivalSource.findUniqueOrThrow({ where: { id: f.source.id } });
@@ -858,7 +872,7 @@ test("the prepared target works through protected selection and a removed body c
       expectedGeneration: prepared.expectedGeneration,
       target: prepared.target,
     }),
-    { sourceId: f.source.id, revision: 2, generation: 2 },
+    { sourceId: f.source.id, revision: 3, generation: 3 },
   );
   const { legacyReviewAfter: _changed, ...scheduleAfter } =
     await db.festivalSource.findUniqueOrThrow({ where: { id: f.source.id } });
@@ -882,7 +896,7 @@ test("the prepared target works through protected selection and a removed body c
       },
       expireCase.healthy.expiresAt,
     ),
-    { count: 1 },
+    { count: 2 },
   );
   assert.deepEqual(
     await readProgramRepairCase(db, { ...expired.scope, caseId: expireCase.caseId }),
@@ -974,7 +988,7 @@ test("repair blocks missing healthy evidence, foreign authority, and changed or 
     "field, sourceUrl:doc.url, observedAt:doc.observedAt",
     'field, sourceUrl:doc.url, observedAt:doc.observedAt, excerpt:"different"',
   );
-  assert.deepEqual(await inspect(2, changesHealthy), {
+  assert.deepEqual(await inspect(3, changesHealthy), {
     status: "blocked",
     reason: "healthyOutputChanged",
   });
@@ -982,7 +996,7 @@ test("repair blocks missing healthy evidence, foreign authority, and changed or 
     "schemaVersion: 1, festivalSlug",
     '...(dateSelector === ".range-now" ? {ticketStatus:"available"} : {}), schemaVersion: 1, festivalSlug',
   );
-  assert.deepEqual(await inspect(3, addsTicket), {
+  assert.deepEqual(await inspect(4, addsTicket), {
     status: "blocked",
     reason: "replacementUnproven",
   });
@@ -990,7 +1004,7 @@ test("repair blocks missing healthy evidence, foreign authority, and changed or 
     "const startDate = day(first);",
     'const startDate = day(dateSelector === ".range-now" ? "8" : first);',
   );
-  assert.deepEqual(await inspect(4, liesAboutDate), {
+  assert.deepEqual(await inspect(5, liesAboutDate), {
     status: "blocked",
     reason: "replacementUnproven",
   });

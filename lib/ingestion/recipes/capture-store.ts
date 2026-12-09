@@ -451,6 +451,15 @@ async function loadCaptureEnvelope(
     where: { runId: id },
     select: { position: true, body: true },
   });
+  const payload = decodeRecipeCapturePayload(manifest, rows);
+  if (!payload) return { status: "invalid" as const };
+  return { status: "loaded" as const, run, manifest, catalogueContext, ...payload };
+}
+
+export function decodeRecipeCapturePayload(
+  manifest: NonNullable<ReturnType<typeof readSealedRecipeManifest>>,
+  rows: readonly { position: number; body: Uint8Array }[],
+) {
   const captures: Capture[] = [];
   let programPayload: string | undefined;
   for (const { position, body } of rows) {
@@ -464,7 +473,7 @@ async function loadCaptureEnvelope(
         continue;
       }
       const doc = manifest.documents[position];
-      if (!doc) return { status: "invalid" as const };
+      if (!doc) return null;
       captures.push({
         url: doc.url,
         format: doc.format,
@@ -472,11 +481,11 @@ async function loadCaptureEnvelope(
         body: utf8.decode(body),
       });
     } catch {
-      return { status: "invalid" as const };
+      return null;
     }
   }
 
-  return { status: "loaded" as const, run, manifest, captures, catalogueContext, programPayload };
+  return { captures, programPayload };
 }
 
 /** Remove only expired payloads; the run manifest and pinned draft remain available for audit. */

@@ -15,6 +15,7 @@ import {
 import { RecipeNotApplicableError, loadApplicableStoredRecipeDraft } from "../recipes/drafts.ts";
 import { readRecipeImportEvent } from "../recipes/import-event.ts";
 import { programCaptureInput } from "../recipes/program-captures.ts";
+import { readProgramFailureAudit } from "../recipes/program-repair-event.ts";
 import {
   programPairSha256,
   readProgramSelectionProof,
@@ -28,16 +29,8 @@ import { verifyProgramLineupEvidence, type ProgramLineupAuthority } from "./evid
 import type { RecipeProgramResult } from "./protocol.ts";
 
 const caseAction = "ingestion.recipe.program-repair.opened";
-const failureAction = "ingestion.recipe.program-failed";
 export const repairActorLabel = "importer-recipe-operator";
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
-const failure = z.strictObject({
-  attemptPinId: z.uuidv4(),
-  generation: z.int().positive(),
-  revision: z.int().positive(),
-  captureId: z.uuidv4(),
-  reason: z.string().min(1).max(80),
-});
 const evidenceRef = z.strictObject({
   attemptPinId: z.uuidv4(),
   captureId: z.uuidv4(),
@@ -53,7 +46,7 @@ const caseMetadata = z.strictObject({
   programSha256: sha256,
   pairSha256: sha256,
   failureAuditId: z.string().min(1),
-  reason: failure.shape.reason,
+  reason: z.string().min(1).max(80),
   failed: evidenceRef,
   healthy: evidenceRef,
   sourceSha256: sha256,
@@ -240,20 +233,10 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
     source.reviewPinId
   )
     return repairBlocked("failureNotCurrent");
-  const audit = await tx.adminAuditEntry.findUnique({
-    where: {
-      id: failureAuditId,
-      resourceKey: sourceId,
-      action: failureAction,
-      actorId: null,
-      actorLabel: RECIPE_WORKER_LABEL,
-    },
-    select: { metadata: true, createdAt: true },
-  });
-  const decoded = failure.safeParse(audit?.metadata);
-  if (!audit || !decoded.success || audit.createdAt < lastAttemptAt)
+  const audit = await readProgramFailureAudit(tx, { sourceId, failureAuditId });
+  if (!audit || audit.createdAt.getTime() !== lastAttemptAt.getTime())
     return repairBlocked("invalidFailureAudit");
-  const { revision, generation, attemptPinId, captureId, reason } = decoded.data;
+  const { revision, generation, attemptPinId, captureId, reason } = audit;
   if (revision !== selection.revision || generation !== selection.generation)
     return repairBlocked("selectionChanged");
   const [latest, other] = await tx.recipeAttemptPin.findMany({

@@ -1,9 +1,8 @@
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { verifyProgramLineupEvidence } from "../recipe-program/evidence.ts";
-import { readProgramResult } from "../recipe-program/protocol.ts";
 import type { readActiveStoredRecipe } from "./activation.ts";
-import { RECIPE_WORKER_LABEL } from "./capture-store.ts";
+import { decodeRecipeCapturePayload, RECIPE_WORKER_LABEL } from "./capture-store.ts";
 import { programCaptureInput } from "./program-captures.ts";
 import { readSealedRecipeManifest, verifySealedProgramCaptures } from "./sealed-replay.ts";
 
@@ -122,10 +121,10 @@ export async function programRepairFailureIsCurrent(
       manifest: true,
       manifestSha256: true,
       expiresAt: true,
-      bodies: { select: { position: true, body: true }, take: 2 },
+      bodies: { select: { position: true, body: true }, take: 3 },
     },
   });
-  if (!capture || capture.bodies.length !== 1 || capture.bodies[0].position !== 0) return false;
+  if (!capture || capture.bodies.length !== 2) return false;
   const manifest = readSealedRecipeManifest(capture.manifest, capture.manifestSha256);
   if (manifest?.version !== 3 || manifest.documents.length !== 1) return false;
   const [{ url, format, observedAt }] = manifest.documents;
@@ -137,31 +136,27 @@ export async function programRepairFailureIsCurrent(
     manifest.expiresAt !== capture.expiresAt.toISOString()
   )
     return false;
-  let body: string;
-  try {
-    body = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
-      capture.bodies[0].body,
-    );
-  } catch {
-    return false;
-  }
+  const payload = decodeRecipeCapturePayload(manifest, capture.bodies);
+  if (!payload) return false;
   const { binding, recipe, programSha256 } = selection;
   const verified = verifySealedProgramCaptures(
     binding,
     recipe,
     capture.manifestSha256,
     manifest,
-    [{ url, format, observedAt, body }],
+    payload.captures,
     now.toISOString(),
+    payload.programPayload,
   );
   if (
     verified.status !== "verified" ||
     verified.programSha256 !== programSha256 ||
-    !verified.programResult
+    !verified.programResult ||
+    verified.programOutcome?.status !== "failed" ||
+    verified.programOutcome.reason !== audit.reason
   )
     return false;
-  const result = readProgramResult(verified.programResult);
-  if (!result) return false;
+  const result = verified.programResult;
   if (result.status === "failed") return result.reason === audit.reason;
   const input = programCaptureInput(binding, verified.captures);
   const evidence = verifyProgramLineupEvidence(result.value, input.documents[0], programAuthority);
