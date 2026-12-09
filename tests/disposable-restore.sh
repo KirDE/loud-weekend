@@ -54,3 +54,80 @@ if "$script" "$tmp/synthetic.dump" "$tmp/expected.json" 'postgresql://production
   echo 'target URL argument was accepted' >&2; exit 1
 fi
 echo 'synthetic restore, wrong count, wrong checksum and target rejection passed'
+
+docker exec -i -u postgres "$container" psql -X -v ON_ERROR_STOP=1 -U postgres <<'SQL' >/dev/null
+CREATE TABLE "ImporterRecipeDraft" (
+  "sourceId" int, revision int, "editionId" text, binding jsonb, recipe jsonb,
+  PRIMARY KEY ("sourceId", revision)
+);
+CREATE TABLE "ImporterRecipeActivation" ("sourceId" int PRIMARY KEY, revision int, generation int);
+CREATE TABLE "RecipeAttemptPin" (id text PRIMARY KEY, "sourceId" int, revision int, generation int);
+CREATE TABLE "ImporterRecipeCaptureRun" (
+  id text PRIMARY KEY, "attemptPinId" text, "expiresAt" timestamptz, manifest jsonb, "manifestSha256" text
+);
+CREATE TABLE "ImporterRecipeCaptureBody" ("runId" text, position int, body bytea, PRIMARY KEY ("runId", position));
+CREATE TABLE "IngestionRun" (id text PRIMARY KEY, "sourceCommit" text);
+CREATE TABLE "IngestionAttempt" (id text PRIMARY KEY, "runId" text, "recipeCaptureId" text);
+CREATE TABLE "IngestionCandidate" (id text PRIMARY KEY, "attemptId" text, "reviewState" text);
+CREATE TABLE "AdminAuditEntry" (id text PRIMARY KEY, target text, action text, metadata jsonb);
+CREATE TABLE "CatalogPublication" (id text PRIMARY KEY, "sourceId" text, evidence jsonb);
+CREATE TABLE "CatalogPlaylistRefresh" (id text PRIMARY KEY, "publicationId" text, status text);
+CREATE TABLE "IngestionNotificationOutbox" (id text PRIMARY KEY, "publicationId" text, "dedupeKey" text);
+CREATE TABLE "OperationalState" (key text PRIMARY KEY, payload jsonb);
+
+INSERT INTO "FestivalSource" VALUES (1);
+INSERT INTO "ImporterRecipeDraft" VALUES (1, 2, 'edition', '{"entryPath":"/"}', '{"revision":2}');
+INSERT INTO "ImporterRecipeActivation" VALUES (1, 2, 3);
+INSERT INTO "RecipeAttemptPin" VALUES ('pin', 1, 2, 3);
+INSERT INTO "ImporterRecipeCaptureRun" VALUES ('capture', 'pin', '2027-01-02T03:04:05Z', '{}', repeat('a', 64));
+INSERT INTO "ImporterRecipeCaptureBody" VALUES ('capture', 0, decode('616263', 'hex'));
+INSERT INTO "IngestionRun" VALUES ('run', repeat('b', 40));
+INSERT INTO "IngestionAttempt" VALUES ('attempt', 'run', 'capture');
+INSERT INTO "IngestionCandidate" VALUES ('candidate', 'attempt', 'APPROVED');
+INSERT INTO "AdminAuditEntry" VALUES ('audit', 'candidate', 'ingestion.recipe.approve-organizer', '{"pin":"pin"}');
+INSERT INTO "CatalogPublication" VALUES ('publication', 'recipe-review:candidate', '{"capture":"capture"}');
+INSERT INTO "CatalogPlaylistRefresh" VALUES ('refresh', 'publication', 'PENDING');
+INSERT INTO "IngestionNotificationOutbox" VALUES ('notification', 'publication', 'event');
+INSERT INTO "OperationalState" VALUES ('import-event-recipe-pin', '{"candidateId":"candidate"}');
+INSERT INTO "OperationalState" VALUES ('import-dispatch-fixture', '{"accepted":true}');
+INSERT INTO "OperationalState" VALUES ('unrelated-provider-state', '{}');
+SQL
+docker exec -i -u postgres "$container" psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -f - \
+  < "$root/scripts/backup/recipe-recovery-fingerprints.sql" > "$tmp/recipe-fingerprints.json"
+docker exec -u postgres "$container" pg_dump -Fc -U postgres postgres > "$tmp/recipe.dump"
+docker exec -u postgres "$container" psql -X -v ON_ERROR_STOP=1 -U postgres \
+  -c "UPDATE \"ImporterRecipeCaptureBody\" SET body = decode('646566', 'hex')" >/dev/null
+docker exec -u postgres "$container" pg_dump -Fc -U postgres postgres > "$tmp/changed-body.dump"
+chmod 0600 "$tmp/recipe.dump" "$tmp/changed-body.dump"
+python3 - "$tmp" <<'PY'
+import hashlib, json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+manifest = json.loads((root / 'expected.json').read_text())
+manifest['counts']['FestivalSource'] = 1
+recipe = json.loads((root / 'recipe-fingerprints.json').read_text())
+assert recipe['version'] == 1
+assert set(item['rows'] for item in recipe['fingerprints'].values()) == {1, 2}
+assert recipe['fingerprints']['OperationalState']['rows'] == 2
+manifest['recipeRecovery'] = recipe
+for label, archive in [('recipe', 'recipe.dump'), ('changed-body', 'changed-body.dump')]:
+    manifest['sha256'] = hashlib.sha256((root / archive).read_bytes()).hexdigest()
+    (root / f'{label}.json').write_text(json.dumps(manifest))
+manifest['sha256'] = hashlib.sha256((root / 'recipe.dump').read_bytes()).hexdigest()
+recipe['version'] = 2
+(root / 'unsupported-version.json').write_text(json.dumps(manifest))
+recipe['version'] = 1
+recipe['fingerprints'].pop('ImporterRecipeCaptureBody')
+(root / 'missing-scope.json').write_text(json.dumps(manifest))
+PY
+"$script" "$tmp/recipe.dump" "$tmp/recipe.json"
+if "$script" "$tmp/changed-body.dump" "$tmp/changed-body.json" > "$tmp/recipe-error" 2>&1 ||
+   ! grep -Fq 'restore recipe recovery fingerprint parity failed' "$tmp/recipe-error"; then
+  echo 'same-count body substitution was not detected' >&2; exit 1
+fi
+for invalid in missing-scope unsupported-version; do
+  if PYTHONOPTIMIZE=1 "$script" "$tmp/recipe.dump" "$tmp/$invalid.json" > "$tmp/recipe-error" 2>&1 ||
+     ! grep -Fq 'invalid manifest or checksum mismatch; no restore attempted' "$tmp/recipe-error"; then
+    echo 'invalid recipe recovery manifest was not rejected before restore' >&2; exit 1
+  fi
+done
+echo 'recipe recovery fingerprints matched; same-count payload drift and invalid version rejected'
