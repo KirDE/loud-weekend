@@ -61,6 +61,9 @@ CREATE TABLE "ImporterRecipeDraft" (
   PRIMARY KEY ("sourceId", revision)
 );
 CREATE TABLE "ImporterRecipeActivation" ("sourceId" int PRIMARY KEY, revision int, generation int);
+CREATE TABLE "ImporterRecipeOriginBudget" (
+  origin text PRIMARY KEY, owner text, "expiresAt" timestamptz, "retryAtMs" bigint
+);
 CREATE TABLE "RecipeAttemptPin" (id text PRIMARY KEY, "sourceId" int, revision int, generation int);
 CREATE TABLE "ImporterRecipeCaptureRun" (
   id text PRIMARY KEY, "attemptPinId" text, "expiresAt" timestamptz, manifest jsonb, "manifestSha256" text
@@ -78,6 +81,8 @@ CREATE TABLE "OperationalState" (key text PRIMARY KEY, payload jsonb);
 INSERT INTO "FestivalSource" VALUES (1);
 INSERT INTO "ImporterRecipeDraft" VALUES (1, 2, 'edition', '{"entryPath":"/"}', '{"revision":2}');
 INSERT INTO "ImporterRecipeActivation" VALUES (1, 2, 3);
+INSERT INTO "ImporterRecipeOriginBudget"
+VALUES ('https://source.example.test', 'fixture-lease', '2027-01-02T03:04:05Z', 1798859050000);
 INSERT INTO "RecipeAttemptPin" VALUES ('pin', 1, 2, 3);
 INSERT INTO "ImporterRecipeCaptureRun" VALUES ('capture', 'pin', '2027-01-02T03:04:05Z', '{}', repeat('a', 64));
 INSERT INTO "ImporterRecipeCaptureBody" VALUES ('capture', 0, decode('616263', 'hex'));
@@ -98,7 +103,12 @@ docker exec -u postgres "$container" pg_dump -Fc -U postgres postgres > "$tmp/re
 docker exec -u postgres "$container" psql -X -v ON_ERROR_STOP=1 -U postgres \
   -c "UPDATE \"ImporterRecipeCaptureBody\" SET body = decode('646566', 'hex')" >/dev/null
 docker exec -u postgres "$container" pg_dump -Fc -U postgres postgres > "$tmp/changed-body.dump"
-chmod 0600 "$tmp/recipe.dump" "$tmp/changed-body.dump"
+docker exec -i -u postgres "$container" psql -X -v ON_ERROR_STOP=1 -U postgres <<'SQL' >/dev/null
+UPDATE "ImporterRecipeCaptureBody" SET body = decode('616263', 'hex');
+UPDATE "ImporterRecipeOriginBudget" SET "retryAtMs" = "retryAtMs" + 60000;
+SQL
+docker exec -u postgres "$container" pg_dump -Fc -U postgres postgres > "$tmp/changed-pause.dump"
+chmod 0600 "$tmp/recipe.dump" "$tmp/changed-body.dump" "$tmp/changed-pause.dump"
 python3 - "$tmp" <<'PY'
 import hashlib, json, pathlib, sys
 root = pathlib.Path(sys.argv[1])
@@ -109,8 +119,8 @@ assert recipe['version'] == 1
 assert set(item['rows'] for item in recipe['fingerprints'].values()) == {1, 2}
 assert recipe['fingerprints']['OperationalState']['rows'] == 2
 manifest['recipeRecovery'] = recipe
-for label, archive in [('recipe', 'recipe.dump'), ('changed-body', 'changed-body.dump')]:
-    manifest['sha256'] = hashlib.sha256((root / archive).read_bytes()).hexdigest()
+for label in ['recipe', 'changed-body', 'changed-pause']:
+    manifest['sha256'] = hashlib.sha256((root / f'{label}.dump').read_bytes()).hexdigest()
     (root / f'{label}.json').write_text(json.dumps(manifest))
 manifest['sha256'] = hashlib.sha256((root / 'recipe.dump').read_bytes()).hexdigest()
 recipe['version'] = 2
@@ -120,14 +130,16 @@ recipe['fingerprints'].pop('ImporterRecipeCaptureBody')
 (root / 'missing-scope.json').write_text(json.dumps(manifest))
 PY
 "$script" "$tmp/recipe.dump" "$tmp/recipe.json"
-if "$script" "$tmp/changed-body.dump" "$tmp/changed-body.json" > "$tmp/recipe-error" 2>&1 ||
-   ! grep -Fq 'restore recipe recovery fingerprint parity failed' "$tmp/recipe-error"; then
-  echo 'same-count body substitution was not detected' >&2; exit 1
-fi
+for changed in changed-body changed-pause; do
+  if "$script" "$tmp/$changed.dump" "$tmp/$changed.json" > "$tmp/recipe-error" 2>&1 ||
+     ! grep -Fq 'restore recipe recovery fingerprint parity failed' "$tmp/recipe-error"; then
+    echo "same-count recovery drift was not detected: $changed" >&2; exit 1
+  fi
+done
 for invalid in missing-scope unsupported-version; do
   if PYTHONOPTIMIZE=1 "$script" "$tmp/recipe.dump" "$tmp/$invalid.json" > "$tmp/recipe-error" 2>&1 ||
      ! grep -Fq 'invalid manifest or checksum mismatch; no restore attempted' "$tmp/recipe-error"; then
     echo 'invalid recipe recovery manifest was not rejected before restore' >&2; exit 1
   fi
 done
-echo 'recipe recovery fingerprints matched; same-count payload drift and invalid version rejected'
+echo 'recipe recovery fingerprints matched; same-count body and pause drift and invalid version rejected'

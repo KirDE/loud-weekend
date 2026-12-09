@@ -16,7 +16,7 @@ recipe_scopes = {
     'FestivalSource', 'ImporterRecipeDraft', 'ImporterRecipeActivation', 'RecipeAttemptPin',
     'ImporterRecipeCaptureRun', 'ImporterRecipeCaptureBody', 'IngestionRun', 'IngestionAttempt',
     'IngestionCandidate', 'AdminAuditEntry', 'CatalogPublication', 'CatalogPlaylistRefresh',
-    'IngestionNotificationOutbox', 'OperationalState',
+    'IngestionNotificationOutbox', 'OperationalState', 'ImporterRecipeOriginBudget',
 }
 def require(condition):
     if not condition:

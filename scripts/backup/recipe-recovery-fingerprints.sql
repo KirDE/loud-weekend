@@ -27,7 +27,7 @@ scopes(scope) AS (
   VALUES ('FestivalSource'), ('ImporterRecipeDraft'), ('ImporterRecipeActivation'), ('RecipeAttemptPin'),
          ('ImporterRecipeCaptureRun'), ('ImporterRecipeCaptureBody'), ('IngestionRun'), ('IngestionAttempt'),
          ('IngestionCandidate'), ('AdminAuditEntry'), ('CatalogPublication'), ('CatalogPlaylistRefresh'),
-         ('IngestionNotificationOutbox'), ('OperationalState')
+         ('IngestionNotificationOutbox'), ('OperationalState'), ('ImporterRecipeOriginBudget')
 ),
 records(scope, payload) AS (
   SELECT 'FestivalSource', to_jsonb(row) FROM public."FestivalSource" AS row
@@ -36,6 +36,8 @@ records(scope, payload) AS (
   SELECT 'ImporterRecipeDraft', to_jsonb(row) FROM public."ImporterRecipeDraft" AS row
   UNION ALL
   SELECT 'ImporterRecipeActivation', to_jsonb(row) FROM public."ImporterRecipeActivation" AS row
+  UNION ALL
+  SELECT 'ImporterRecipeOriginBudget', to_jsonb(row) FROM public."ImporterRecipeOriginBudget" AS row
   UNION ALL
   SELECT 'RecipeAttemptPin', to_jsonb(row) FROM public."RecipeAttemptPin" AS row
   UNION ALL

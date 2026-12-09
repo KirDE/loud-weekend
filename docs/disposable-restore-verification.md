@@ -29,7 +29,8 @@ transaction. The SQL emits one JSON object. Preserve that object alongside the
 original dump digest and independently measured counts. A fingerprint produced
 only from the restored copy cannot establish parity with the source.
 
-The fingerprints include the recipe-bound sources and leases, immutable
+The fingerprints include the recipe-bound sources and leases, the shared origin
+budget with its current owner, lease expiry and native retry time, immutable
 binding and recipe revisions, active and deactivated generations, attempt pins,
 capture manifests with expiry, the exact retained body bytes, linked ingestion
 history, protected recipe audits, recipe catalogue publications, and their
@@ -50,5 +51,5 @@ already purged at backup time. It does not extend retention, execute replay,
 prove delivery to providers or replace authorization to use an actual backup.
 The count-only manifest remains supported for the basic rehearsal. Run
 `bash tests/disposable-restore.sh` on an isolated Linux Docker host for the
-synthetic custom-archive rehearsal, including detection of a changed payload
-with unchanged table counts.
+synthetic custom-archive rehearsal, including detection of a changed payload or
+origin pause with unchanged table counts.
