@@ -246,6 +246,55 @@ const linkedLineup = z
     ticketsPath: path.refine((value) => value !== "/"),
   })
   .refine(({ ticketsPath, artistPathPrefix }) => !ticketsPath.startsWith(artistPathPrefix));
+const groupedLineup = z.strictObject({
+  date: z.strictObject({
+    order: z.enum(["dayFirst", "monthFirst"]),
+    before: yearAffix,
+    after: yearAffix,
+    month: z.strictObject({
+      name: z
+        .string()
+        .max(40)
+        .regex(/^\p{L}+$/u),
+      number: z.int().min(1).max(12),
+    }),
+    daySeparator: z
+      .string()
+      .max(5)
+      .regex(/^ *[-–—] *$/u),
+  }),
+  daySelector: selector,
+  dayHeadingSelector: selector,
+  weekdays: z
+    .array(
+      z
+        .string()
+        .max(32)
+        .regex(/^\p{L}+$/u),
+    )
+    .length(7)
+    .refine((labels) => new Set(labels).size === labels.length),
+  anchorSelector: selector,
+  labelSelector: selector,
+  artistPathPrefix: path.refine((value) => value !== "/" && value.endsWith("/")),
+  logo: z
+    .strictObject({
+      selector,
+      altPrefix: proofText.max(40).refine((value) => /\S $/u.test(value)),
+    })
+    .optional(),
+  billingLabels: z
+    .strictObject({
+      headliners: z.array(proofText.max(64)).min(1).max(8),
+      lineup: z.array(proofText.max(64)).min(1).max(8),
+    })
+    .refine(({ headliners, lineup }) => {
+      const labels = [...headliners, ...lineup].map((label) =>
+        label.normalize("NFC").trim().replace(/\s+/gu, " "),
+      );
+      return labels.every(Boolean) && new Set(labels).size === labels.length;
+    }),
+});
 const step = z.strictObject({
   id,
   access,
@@ -258,6 +307,7 @@ const step = z.strictObject({
   lineupLinkInterval: lineupLinkInterval.optional(),
   linkedLineup: linkedLineup.optional(),
   archiveWatch: archiveWatch.optional(),
+  groupedLineup: groupedLineup.optional(),
   fields: z.strictObject({
     lineup: valueReader.optional(),
     headliners: z.strictObject({ kind: z.literal("html"), selector }).optional(),
@@ -339,6 +389,31 @@ export const importerRecipe = z
           path: ["steps", index, "archiveWatch", "embeddedMaxBytes"],
           message: "An extended archive marker requires a matching entry bound",
         });
+      }
+      if (item.groupedLineup) {
+        if (
+          steps.length !== 1 ||
+          item.access.kind !== "entry" ||
+          item.format !== "html" ||
+          !item.section ||
+          item.edition.kind !== "html" ||
+          item.edition.selector !== "head > title" ||
+          Object.keys(item.edition).length !== 2 ||
+          Object.keys(item.fields).length ||
+          item.archiveWatch ||
+          item.organizerInterval ||
+          item.lineupCardInterval ||
+          item.lineupLinkInterval ||
+          item.linkedLineup
+        )
+          ctx.addIssue({
+            code: "custom",
+            path: ["steps", index, "groupedLineup"],
+            message:
+              "Grouped lineup requires one scoped HTML entry with a document title and no other fields",
+          });
+        fields.add("headliners");
+        fields.add("lineup");
       }
       if (
         item.archiveWatch &&
@@ -626,6 +701,8 @@ export function validateRecipePair(bindingInput: unknown, recipeInput: unknown) 
     throw new RecipeTargetError("Lineup links require a single authorized entry document");
   if (recipe.steps[0].archiveWatch && binding.documentPaths.length !== 1)
     throw new RecipeTargetError("Archive observation requires a single authorized homepage");
+  if (recipe.steps[0].groupedLineup && binding.documentPaths.length !== 1)
+    throw new RecipeTargetError("Grouped lineup requires a single authorized entry document");
   if (recipe.linkedAdmission && binding.documentPaths.length !== 2)
     throw new RecipeTargetError("Linked admission requires exactly two authorized documents");
   if (recipe.steps[0].linkedLineup && binding.documentPaths.length !== 1)

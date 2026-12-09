@@ -1,7 +1,7 @@
 import type { CheerioAPI } from "cheerio";
-import { isCalendarDate } from "../../domain/edition-dates.ts";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
 import { admissionVisible } from "./admission-evidence.ts";
+import { calendarInterval } from "./closed-date-range.ts";
 import { MAX_DOCUMENT_URL_LENGTH, MAX_FIELD_VALUES, type RecipeStep } from "./schema.ts";
 
 type Rule = NonNullable<RecipeStep["lineupLinkInterval"]>;
@@ -27,20 +27,8 @@ function readInterval(label: string, year: number, rule: Rule["dateLabel"]) {
   if (!label.endsWith(suffix)) return;
   const days = label.slice(0, -suffix.length).split(rule.daySeparator);
   if (days.length !== 2 || days.some((day) => !/^\d{1,2}$/.test(day))) return;
-  const [first, last] = days;
-  const month = String(rule.monthNumber).padStart(2, "0");
-  const date = (day: string) => [year, month, day.padStart(2, "0")].join("-");
-  const startDate = date(first);
-  const endDate = date(last);
-  if (
-    startDate > endDate ||
-    Number(last) - Number(first) > 7 ||
-    !isCalendarDate(startDate) ||
-    !isCalendarDate(endDate)
-  ) {
-    return;
-  }
-  return { startDate, endDate };
+  const interval = calendarInterval(year, rule.monthNumber, Number(days[0]), Number(days[1]));
+  if (interval) return { startDate: interval.startDate, endDate: interval.endDate };
 }
 
 export function readScopedLineupLinks(
