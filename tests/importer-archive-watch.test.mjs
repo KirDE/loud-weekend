@@ -1,13 +1,19 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import { extractFestivalCandidate } from "../lib/ingestion/extract.ts";
+import { validDispatchEvent } from "../lib/ingestion/import-event-transport.mjs";
+import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
 import { validateRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
 import { diagnoseRecipeReplay, recipeCollectionOutcome } from "../lib/ingestion/recipes/replay.ts";
 import {
   prepareRecipeCaptureSet,
   replaySealedRecipe,
 } from "../lib/ingestion/recipes/sealed-replay.ts";
+import { eventPrompt, receiveEvent } from "../scripts/import-event-receiver.mjs";
 import {
   archiveFixtureBinding,
   archiveFixtureBodies,
@@ -87,11 +93,22 @@ test("new, changed, foreign or broken homepage markers keep healthy manual revie
     english.replace('"name": "FULL FORCE Festival",', '"name":'),
     "<main>Current page has a new layout</main>",
   ]) {
+    assert.match(extractFestivalCandidate(body, source, at).warnings[0], /Manual review only/);
     const replay = diagnoseRecipeReplay(binding, archiveFixtureRecipe, [capture(body)]);
     assert.equal(replay.archiveWatch.outcome, "review");
     assert.equal(recipeCollectionOutcome(replay.steps), "success");
     assert.deepEqual(replay.observations, {});
   }
+  const hidden = german.replace("<p>21.", "<p hidden>21.");
+  assert.notEqual(hidden, german);
+  assert.deepEqual(extractFestivalCandidate(hidden, source, at).warnings, []);
+  assert.deepEqual(
+    diagnoseRecipeReplay(binding, archiveFixtureRecipe, [capture(hidden)]).archiveWatch,
+    {
+      outcome: "review",
+      reason: "heroUnproven",
+    },
+  );
 });
 
 test("exact direct authorization and event-brace recovery are immutable and opt in", () => {
@@ -111,4 +128,101 @@ test("exact direct authorization and event-brace recovery are immutable and opt 
   const tampered = structuredClone(archiveFixtureRecipe);
   tampered.steps[0].fields.organizerName = { kind: "html", selector: "p" };
   assert.throws(() => validateRecipeDraft(binding, tampered));
+});
+
+test("the retained archive proof is derived again and review delivery is a manual handoff only", () => {
+  const sealed = prepareRecipeCaptureSet(
+    binding,
+    archiveFixtureRecipe,
+    [capture(german)],
+    expiry,
+    acquisition,
+  );
+  const manifest = {
+    ...sealed.manifest,
+    archiveWatch: { outcome: "review", reason: "heroUnproven" },
+  };
+  assert.deepEqual(
+    replaySealedRecipe(
+      binding,
+      archiveFixtureRecipe,
+      sha256Text(JSON.stringify(manifest)),
+      manifest,
+      sealed.captures,
+      at,
+    ),
+    { status: "invalid" },
+  );
+
+  const event = {
+    kind: "recipe",
+    profile: "archive",
+    notice: "review",
+    candidateId: "candidate",
+    sourceId: "source",
+    attemptId: randomUUID(),
+    eventId: "4".repeat(64),
+  };
+  assert(validDispatchEvent(event));
+  assert(!validDispatchEvent({ ...event, notice: "fetch_error" }));
+  assert(!validDispatchEvent({ ...event, added: "unbounded" }));
+  const prompt = eventPrompt(event, "unused", true, true, true);
+  assert.match(prompt, /authorized administrator for protected recipe review/);
+  assert.match(prompt, /Make no tool calls or decisions/);
+  assert.match(prompt, /"candidateId":"candidate"/);
+});
+
+test("the scoped archive receiver ignores obsolete work and hands off a live event once", async (t) => {
+  const scratch = await mkdtemp(path.join(tmpdir(), "archive-receiver-test-"));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const apiConfig = path.join(scratch, "api-config.json");
+  await writeFile(
+    apiConfig,
+    JSON.stringify({ baseUrl: "https://example.test/", token: "fixture" }),
+  );
+  const config = {
+    stateDir: path.join(scratch, "event-receipts"),
+    apiConfig,
+    agentId: "fixture",
+    sessionKey: "fixture-session",
+    to: "fixture-destination",
+    threadId: "fixture-topic",
+    accountId: "fixture-account",
+  };
+  const event = {
+    kind: "recipe",
+    profile: "archive",
+    notice: "review",
+    candidateId: "candidate",
+    sourceId: "source",
+    attemptId: randomUUID(),
+    eventId: "4".repeat(64),
+  };
+  let live = false;
+  let submitted = 0;
+  const deps = {
+    fetch: async (target) => {
+      assert.equal(target.pathname, "/api/ingestion/agent/");
+      assert.equal(target.searchParams.get("mode"), "event");
+      assert.deepEqual(JSON.parse(target.searchParams.get("event")), event);
+      return Response.json(live ? { ready: true } : { ready: false, obsolete: true });
+    },
+    submit: async (message) => {
+      assert.equal(message.threadId, config.threadId);
+      assert.equal(message.idempotencyKey, "festival-import-" + event.eventId);
+      assert.match(message.message, /Make no tool calls or decisions/);
+      submitted++;
+      return { status: "accepted", runId: "archive-test" };
+    },
+  };
+  assert.deepEqual(await receiveEvent(event, config, deps), {
+    eventId: event.eventId,
+    status: "obsolete",
+  });
+  assert.equal(submitted, 0);
+  live = true;
+  const accepted = { eventId: event.eventId, status: "accepted" };
+  assert.deepEqual(await receiveEvent(event, config, deps), accepted);
+  assert.deepEqual(await receiveEvent(event, config, deps), accepted);
+  assert.equal(submitted, 1);
 });

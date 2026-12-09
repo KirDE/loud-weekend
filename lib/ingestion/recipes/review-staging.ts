@@ -217,7 +217,8 @@ export function completeStagedRecipeReview(
       }
       const lineup = match.reviewScope === "scopedLineupAdditions";
       const admission = outcome === "success" && match.admissionObservation;
-      if (admission || preview.observations.organizerName?.interval || lineup) {
+      const archive = outcome === "success" && match.archiveWatch?.outcome === "review";
+      if (archive || admission || preview.observations.organizerName?.interval || lineup) {
         await queueRecipeImportEvent(
           tx,
           {
@@ -233,7 +234,9 @@ export function completeStagedRecipeReview(
                   generation: attempt.generation,
                   manifestSha256: match.manifestSha256,
                 }
-              : lineup && { profile: "lineup" as const }),
+              : archive
+                ? { profile: "archive" as const }
+                : lineup && { profile: "lineup" as const }),
           },
           now,
         );

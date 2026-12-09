@@ -216,7 +216,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
       OR:
         scope === "staging"
           ? [liveClaim]
-          : application
+          : application || archiveRecipe
             ? [completedClaim]
             : [liveClaim, completedClaim],
       recipeActivation: { is: { revision: attempt.revision, generation: attempt.generation } },
@@ -245,32 +245,34 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     source.reviewPinId === attempt.id &&
     source.leaseExpiresAt === null &&
     source.lastAttemptAt?.getTime() === source.updatedAt.getTime();
-  const current = await readRecipeCatalogueContext(
-    tx,
-    attempt.editionId,
-    baseline.version === 4 ? 4 : 3,
-  );
   let scopedLineupMatch;
-  if (scopedLineup) {
-    const pinned = verifyScopedLineupInterval(lineup, entry.url, baseline);
-    if (pinned.status === "blocked") {
-      return { ...blocked(pinned.reason), collectionOutcome: "parser_error" as const };
+  if (!archiveRecipe) {
+    const current = await readRecipeCatalogueContext(
+      tx,
+      attempt.editionId,
+      baseline.version === 4 ? 4 : 3,
+    );
+    if (scopedLineup) {
+      const pinned = verifyScopedLineupInterval(lineup, entry.url, baseline);
+      if (pinned.status === "blocked") {
+        return { ...blocked(pinned.reason), collectionOutcome: "parser_error" as const };
+      }
+      const live = verifyScopedLineupInterval(lineup, entry.url, current);
+      if (live.status === "blocked") return blocked(live.reason);
+      scopedLineupMatch = {
+        reviewScope:
+          scopedLineup.reviewPolicy === "additive"
+            ? ("scopedLineupAdditions" as const)
+            : ("scopedLineupNoChange" as const),
+        lineupInterval: pinned.interval,
+        lineupCoverage:
+          "coverage" in scopedLineup && scopedLineup.coverage === "partial"
+            ? ("partial" as const)
+            : undefined,
+      };
     }
-    const live = verifyScopedLineupInterval(lineup, entry.url, current);
-    if (live.status === "blocked") return blocked(live.reason);
-    scopedLineupMatch = {
-      reviewScope:
-        scopedLineup.reviewPolicy === "additive"
-          ? ("scopedLineupAdditions" as const)
-          : ("scopedLineupNoChange" as const),
-      lineupInterval: pinned.interval,
-      lineupCoverage:
-        "coverage" in scopedLineup && scopedLineup.coverage === "partial"
-          ? ("partial" as const)
-          : undefined,
-    };
+    if (!catalogueContextMatches(current, baseline)) return blocked("catalogueChanged");
   }
-  if (!catalogueContextMatches(current, baseline)) return blocked("catalogueChanged");
   const organizer = preview.observations.organizerName;
   if (organizer?.interval) {
     const reason = organizerIntervalBlocker(

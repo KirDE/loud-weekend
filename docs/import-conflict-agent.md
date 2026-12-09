@@ -88,6 +88,21 @@ lets the agent review the exact proof and submit its digest for approval. The
 same profile also carries typed acquisition or date failures. The importer
 retains its native retry and failure-episode deduplication.
 
+### Homepage archive observations
+
+An ambiguous successful archive check queues one `archive` review event when
+its exact candidate and worker lease complete. The restricted receiver checks
+that the case is still pending and backed by the sealed native evidence. It
+hands the exact candidate ID to an administrator in the configured topic.
+That handoff gives the receiver no tool or decision capability. Known older
+archives and transport failures do not use this review event.
+
+The administrator uses `candidate` on the protected importer recipe route to
+inspect the bounded proof. The existing `reject` operation records an exact
+terminal decision with `candidateId`, `captureId`, `manifestSha256` and the
+applicable rejection reason. An exact repeated decision returns its original
+receipt. There is no publication operation for an archive observation.
+
 ### Shared recipe dispatch
 
 The [linked admission review](openclaw-admission-review.md) emits an

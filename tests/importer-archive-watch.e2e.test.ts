@@ -7,8 +7,14 @@ import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { changeRecipeActivation } from "../lib/ingestion/recipes/activation.ts";
 import { registerRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
-import { readRecipeImportEvent } from "../lib/ingestion/recipes/import-event.ts";
-import { inspectStagedRecipeReview } from "../lib/ingestion/recipes/review-preflight.ts";
+import {
+  prepareRecipeImportEvent,
+  readRecipeImportEvent,
+} from "../lib/ingestion/recipes/import-event.ts";
+import {
+  inspectStagedRecipeReview,
+  lockCompletedRecipeCandidate,
+} from "../lib/ingestion/recipes/review-preflight.ts";
 import { rejectRecipeReview } from "../lib/ingestion/recipes/review-rejection.ts";
 import { readSealedRecipeManifest } from "../lib/ingestion/recipes/sealed-replay.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
@@ -82,7 +88,7 @@ async function archiveFixture(t: TestContext) {
     db.importerRecipeActivation.create({
       data: { sourceId: source.id, revision: 1, generation: 1 },
     });
-  const observe = async (body: string, status = 200) => {
+  const observe = async (body: string, status = 200, duringFetch?: () => Promise<void>) => {
     await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
     const claim = await claimRecipeSourceLease(db, {
       ...scope,
@@ -99,6 +105,7 @@ async function archiveFixture(t: TestContext) {
         assert.equal(target, url);
         assert.equal(options?.redirect, "manual");
         requests.push(target);
+        await duringFetch?.();
         const response = new Response(body, { status, headers: { "content-type": "text/html" } });
         Object.defineProperty(response, "url", { value: url });
         return response;
@@ -125,7 +132,7 @@ async function archiveFixture(t: TestContext) {
       0,
     );
   };
-  return { where, register, selectDisposable, scope, url, observe, noEffects };
+  return { where, register, selectDisposable, scope, url, observe, noEffects, edition };
 }
 
 test("native known archives acknowledge daily success without candidates or review events", async (t) => {
@@ -191,7 +198,11 @@ test("ambiguous 200 stays healthy for exact protected disposition while 404 keep
   await fixture.selectDisposable();
   for (const body of [
     currentFixture.replaceAll("2024", "2027"),
+    currentFixture.replaceAll("2024", "2028"),
     "<main>Current format unavailable</main>",
+    currentFixture.replace('"name": "FULL FORCE Festival"', '"name": "Unrelated Festival"'),
+    currentFixture.replace('id="__NEXT_DATA__"', 'id="unknown"'),
+    currentFixture.replace("21. - 23. Juni 2024", "21. - 23. Juni 2025"),
   ]) {
     const observed = await fixture.observe(body);
     assert.deepEqual(observed.outcome, { status: "reviewPending" });
@@ -216,6 +227,25 @@ test("ambiguous 200 stays healthy for exact protected disposition while 404 keep
     const inspected = await inspectStagedRecipeReview(db, decision);
     assert(inspected.status === "pendingMatch");
     assert.equal(inspected.archiveWatch?.outcome, "review");
+    const saved = await readRecipeImportEvent(db, observed.claim.pin.attemptId);
+    assert(saved?.profile === "archive" && saved.notice === "review");
+    assert.equal(saved.candidateId, decision.candidateId);
+    const ready = await prepareRecipeImportEvent(db, saved, new Date(), {});
+    assert(ready.event?.kind === "recipe" && ready.event.profile === "archive");
+    assert.deepEqual(
+      await prepareRecipeImportEvent(db, saved, new Date(), { dispatchId: ready.event.eventId }),
+      ready,
+    );
+    assert.deepEqual(
+      await prepareRecipeImportEvent(db, saved, new Date(), { dispatchId: "2".repeat(64) }),
+      {},
+    );
+    assert.deepEqual(
+      await db.$transaction((tx) => lockCompletedRecipeCandidate(tx, decision), {
+        isolationLevel: "Serializable",
+      }),
+      { status: "blocked", reason: "archiveObservationOnly" },
+    );
     assert.deepEqual(
       await rejectRecipeReview(db, { ...decision, manifestSha256: "1".repeat(64) }),
       {
@@ -227,6 +257,7 @@ test("ambiguous 200 stays healthy for exact protected disposition while 404 keep
     assert.equal(rejected.status, "rejected");
     assert.deepEqual(await rejectRecipeReview(db, decision), rejected);
     assert.equal((await inspectStagedRecipeReview(db, decision)).status, "rejected");
+    assert.deepEqual(await prepareRecipeImportEvent(db, saved, new Date(), {}), {});
   }
   const privateState = await db.festivalSource.findUniqueOrThrow({ where: fixture.where });
   const failed = await fixture.observe("Not found", 404);
@@ -237,5 +268,37 @@ test("ambiguous 200 stays healthy for exact protected disposition while 404 keep
   assert.equal(failed.state.consecutiveFailures, 1);
   assert.deepEqual(failed.state.lastSuccessAt, privateState.lastSuccessAt);
   assert.equal(failed.state.nextRunAt?.getTime(), failed.state.lastAttemptAt!.getTime() + 3600_000);
+  assert.equal(await readRecipeImportEvent(db, failed.claim.pin.attemptId), null);
   await fixture.noEffects();
+});
+
+test("unrelated catalogue edits cannot turn a successful archive check or handoff into a failure", async (t) => {
+  const fixture = await archiveFixture(t);
+  await fixture.register();
+  await fixture.selectDisposable();
+  const where = { id: fixture.edition.id };
+  const confirmed = await fixture.observe(currentFixture, 200, async () => {
+    await db.festivalEdition.update({ where, data: { ticketStatus: "AVAILABLE" } });
+  });
+  assert.deepEqual(confirmed.outcome, { status: "unchanged" });
+  const pending = await fixture.observe(
+    "<main>Current format unavailable</main>",
+    200,
+    async () => {
+      await db.festivalEdition.update({ where, data: { ticketStatus: "SOLD_OUT" } });
+    },
+  );
+  assert.deepEqual(pending.outcome, { status: "reviewPending" });
+  assert.equal(pending.state.consecutiveFailures, 0);
+  const saved = await readRecipeImportEvent(db, pending.claim.pin.attemptId);
+  assert(saved);
+  const ready = await prepareRecipeImportEvent(db, saved, new Date(), {});
+  assert.equal(ready.event?.profile, "archive");
+  const catalogue = await db.festivalEdition.findUniqueOrThrow({ where });
+  assert.equal(catalogue.ticketStatus, "SOLD_OUT");
+  assert.deepEqual(catalogue.sourceUpdatedAt, fixture.edition.sourceUpdatedAt);
+  assert.equal(
+    await db.catalogPublication.count({ where: { festivalSlug: pending.stored.festivalSlug } }),
+    0,
+  );
 });

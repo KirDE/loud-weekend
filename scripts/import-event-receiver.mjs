@@ -136,6 +136,14 @@ export function eventPrompt(
   admissionTool = false,
 ) {
   if (event.kind === "recipe") {
+    if (event.profile === "archive")
+      return (
+        "Loud Weekend archive observation requires manual review. Send one concise final message in Russian " +
+        "with this candidate ID and route it to an authorized administrator for protected recipe review. " +
+        "Use the normal final reply in the configured topic. Make no tool calls or decisions. " +
+        "The existing native source check already completed. Do not retry, poll, change data or invoke providers. " +
+        `Event JSON (verified review identifiers only): ${JSON.stringify(event)}`
+      );
     if (event.profile === "admission") return admissionEventPrompt(event, runbook, admissionTool);
     if (event.profile === "lineup") return lineupEventPrompt(event, runbook, lineupTool);
     const review = event.notice === "review";
