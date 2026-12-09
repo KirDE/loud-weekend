@@ -1,6 +1,15 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { sha256Text } from "./capture.ts";
+import { programCaptureInput } from "./program-captures.ts";
 import { replayRecipe } from "./replay.ts";
-import { RecipeTargetError, scopedLineupProfile, validateRecipePair } from "./schema.ts";
+import {
+  RecipeTargetError,
+  recipeBinding,
+  recipeProgram,
+  scopedLineupProfile,
+  validateRecipePair,
+  type RecipeBinding,
+} from "./schema.ts";
 import { ZodError } from "zod";
 
 export class RecipeNotApplicableError extends Error {}
@@ -43,9 +52,9 @@ export function isArchiveWatchSource(
   );
 }
 
-function assertSource(
+function assertBoundSource(
   source: Awaited<ReturnType<typeof registeredSource>>,
-  { binding, recipe }: ReturnType<typeof validateRecipePair>,
+  binding: RecipeBinding,
   editionId: string,
 ) {
   if (
@@ -58,9 +67,19 @@ function assertSource(
     source.url !== binding.origin + binding.entryPath
   )
     throw new RecipeNotApplicableError("Recipe does not match the registered source and edition");
+  return source;
+}
+
+function assertSource(
+  input: Awaited<ReturnType<typeof registeredSource>>,
+  { binding, recipe }: ReturnType<typeof validateRecipePair>,
+  editionId: string,
+) {
+  const source = assertBoundSource(input, binding, editionId);
+  const edition = source.edition;
   if (
     scopedLineupProfile(recipe.steps[0]) &&
-    (source.edition.recordState !== "CURRENT" || !isDirectRecipeSource(source))
+    (edition?.recordState !== "CURRENT" || !isDirectRecipeSource(source))
   ) {
     throw new RecipeNotApplicableError(
       "Scoped lineup recipe requires the exact direct source without overrides",
@@ -68,13 +87,13 @@ function assertSource(
   }
   if (
     recipe.linkedAdmission &&
-    (source.edition.recordState !== "CURRENT" || !isDirectRecipeSource(source))
+    (edition?.recordState !== "CURRENT" || !isDirectRecipeSource(source))
   ) {
     throw new RecipeNotApplicableError("Linked admission requires the exact direct current source");
   }
   if (
     recipe.steps[0].archiveWatch &&
-    (source.edition.recordState !== "CURRENT" || !isArchiveWatchSource(source))
+    (edition?.recordState !== "CURRENT" || !isArchiveWatchSource(source))
   ) {
     throw new RecipeNotApplicableError(
       "Archive observation requires the exact direct current manual source",
@@ -99,12 +118,48 @@ export function validateRecipeDraft(
 ) {
   const { binding, recipe } = validateRecipePair(bindingInput, recipeInput);
   assertOperationalReaders(recipe);
+  return { binding, recipe, revision: resolveDraftRevision(binding, recipe, draftRevision) };
+}
+
+function resolveDraftRevision(
+  binding: RecipeBinding,
+  recipe: { revision: number },
+  draftRevision: number | undefined,
+) {
   if (draftRevision === undefined && binding.revision !== recipe.revision)
     throw new RecipeTargetError("Different component revisions require an explicit draft revision");
   const revision = draftRevision ?? recipe.revision;
   if (!Number.isInteger(revision) || revision < 1 || revision > 2_147_483_647)
     throw new RecipeTargetError("Invalid draft revision");
-  return { binding, recipe, revision };
+  return revision;
+}
+
+export function validateStoredRecipeDraft(
+  bindingInput: unknown,
+  recipeInput: unknown,
+  draftRevision?: number,
+) {
+  if (
+    typeof recipeInput !== "object" ||
+    recipeInput === null ||
+    !("version" in recipeInput) ||
+    recipeInput.version !== 2
+  )
+    return {
+      kind: "declarative" as const,
+      ...validateRecipeDraft(bindingInput, recipeInput, draftRevision),
+    };
+
+  const binding = recipeBinding.parse(bindingInput);
+  const recipe = recipeProgram.parse(recipeInput);
+  const revision = resolveDraftRevision(binding, recipe, draftRevision);
+  return {
+    kind: "program" as const,
+    binding,
+    recipe,
+    revision,
+    programSha256: sha256Text(recipe.source),
+  };
 }
 
 function assertOperationalReaders(recipe: ReturnType<typeof validateRecipePair>["recipe"]) {
@@ -150,16 +205,14 @@ export async function registerRecipeDraft(
   bindingInput: unknown,
   recipeInput: unknown,
 ) {
-  const { binding, recipe, revision } = validateRecipeDraft(
-    bindingInput,
-    recipeInput,
-    draftRevision,
-  );
+  const pair = validateStoredRecipeDraft(bindingInput, recipeInput, draftRevision);
+  const { binding, recipe, revision } = pair;
   return db.$transaction(
     async (tx) => {
       await requireRecipeAdministrator(tx, actorId);
       const source = await registeredSource(tx, sourceId);
-      assertSource(source, { binding, recipe }, editionId);
+      if (pair.kind === "program") assertBoundSource(source, binding, editionId);
+      else assertSource(source, pair, editionId);
       // Reusing a component is safe only when its source-local identity keeps the same content.
       // Keep this predicate read and the insert in the same serializable transaction.
       const conflicting = await tx.$queryRaw<{ revision: number }[]>`
@@ -194,7 +247,11 @@ export async function registerRecipeDraft(
           actorLabel: "importer-recipe-operator",
           action: "importer.recipe.draft.registered",
           resourceKey: draft.sourceId,
-          afterValue: { revision: draft.revision, editionId },
+          afterValue: {
+            revision: draft.revision,
+            editionId,
+            ...(pair.kind === "program" && { programSha256: pair.programSha256 }),
+          },
         },
       });
       return draft;
@@ -206,18 +263,26 @@ export async function registerRecipeDraft(
 type DraftKey = { sourceId: string; revision: number };
 
 // Historical reads use the immutable authorization captured at registration.
-async function loadRecipeDraft(db: Pick<PrismaClient, "importerRecipeDraft">, key: DraftKey) {
+async function loadStoredRecipeDraft(db: Pick<PrismaClient, "importerRecipeDraft">, key: DraftKey) {
   const draft = await db.importerRecipeDraft.findUnique({ where: { sourceId_revision: key } });
   if (!draft) throw new RecipeNotApplicableError("Stored recipe revision is missing");
   try {
-    const { binding, recipe } = validateRecipePair(draft.binding, draft.recipe);
-    assertOperationalReaders(recipe);
-    return { binding, recipe, editionId: draft.editionId };
+    const pair = validateStoredRecipeDraft(draft.binding, draft.recipe, draft.revision);
+    return { ...pair, editionId: draft.editionId };
   } catch (error) {
     if (error instanceof ZodError || error instanceof RecipeTargetError)
       throw new RecipeNotApplicableError("Stored recipe revision is invalid", { cause: error });
     throw error;
   }
+}
+
+async function loadRecipeDraft(db: Pick<PrismaClient, "importerRecipeDraft">, key: DraftKey) {
+  const draft = await loadStoredRecipeDraft(db, key);
+  if (draft.kind === "program")
+    throw new RecipeNotApplicableError(
+      "Executable recipe is not available on the declarative path",
+    );
+  return draft;
 }
 
 // A retained historical route is not permission to use it for new work.
@@ -234,6 +299,19 @@ export async function replayRecipeDraft(
 ) {
   const { binding, recipe } = await loadRecipeDraft(db, key);
   return replayRecipe(binding, recipe, captures);
+}
+
+export async function previewRecipeDraft(
+  db: Pick<PrismaClient, "importerRecipeDraft">,
+  key: DraftKey,
+  captures: Captures,
+) {
+  const draft = await loadStoredRecipeDraft(db, key);
+  if (draft.kind === "declarative") return replayRecipe(draft.binding, draft.recipe, captures);
+  const input = programCaptureInput(draft.binding, captures);
+  const { runRecipeProgram } = await import("../recipe-program/runner.ts");
+  const result = await runRecipeProgram(draft.recipe.source, input);
+  return { ...result, programSha256: draft.programSha256 };
 }
 
 export async function diffRecipeDrafts(

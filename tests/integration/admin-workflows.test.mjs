@@ -1997,6 +1997,43 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
     assert.equal((await post(admin, registration)).status, 201);
     assert.equal((await post(admin, registration)).status, 409);
   }
+  const program = {
+    version: 2,
+    recipeId: "fixture-program",
+    revision: 1,
+    engine: "quickjs-wasm-v1",
+    source: `function parse(input) {
+      return { year: input.editionYear, text: input.documents[0].body.includes("First Crew") };
+    }`,
+  };
+  const savedProgram = await post(admin, {
+    operation: "register",
+    sourceId: source.id,
+    editionId: edition.id,
+    draftRevision: 3,
+    binding: {
+      version: 1,
+      bindingId: "fixture",
+      revision: 1,
+      editionYear: edition.year,
+      origin: new URL(source.url).origin,
+      entryPath: "/edition",
+      documentPaths: ["/edition"],
+    },
+    recipe: program,
+  });
+  assert.equal(savedProgram.status, 201);
+  const programPreview = { operation: "preview", sourceId: source.id, revision: 3, captures };
+  assert.equal((await post(anonymous, programPreview)).status, 401);
+  const programResult = await post(admin, programPreview);
+  assert.equal(programResult.status, 200);
+  assert.deepEqual(await programResult.json(), {
+    status: "parsed",
+    programSha256: createHash("sha256").update(program.source).digest("hex"),
+    value: { year: 2027, text: true },
+  });
+  const foreignProgram = { ...captures[0], url: "https://foreign.example.test/edition" };
+  assert.equal((await post(admin, { ...programPreview, captures: [foreignProgram] })).status, 422);
   const readSelection = async () => {
     const response = await post(admin, { operation: "selection", sourceId: source.id });
     assert.equal(response.status, 200);

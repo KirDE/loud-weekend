@@ -1,0 +1,251 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { build, transform } from "esbuild";
+import { parseBrutalAssaultVenue } from "../lib/ingestion/adapters/brutal-assault-venue.ts";
+import {
+  MAX_RECIPE_PROGRAM_BYTES,
+  MAX_RECIPE_PROGRAM_OUTPUT_BYTES,
+  RECIPE_PROGRAM_ENGINE,
+  runRecipeProgram,
+} from "../lib/ingestion/recipe-program/runner.ts";
+
+const editionYear = 2027;
+const document = {
+  stepId: "main",
+  url: "https://festival.example.test/edition/",
+  format: "html",
+  observedAt: "2026-12-09T14:00:00.000Z",
+  body: "<article>Opening act</article>",
+};
+const input = { editionYear, documents: [document] };
+const failed = (reason) => ({ status: "failed", reason });
+const parsed = (value) => ({ status: "parsed", value });
+
+test("the same engine runs independent script revisions against exact retained document input", async () => {
+  assert.equal(RECIPE_PROGRAM_ENGINE, "quickjs-wasm-v1");
+  const source = `
+    function parse(input) {
+      const [html, json] = input.documents;
+      return {
+        observedEditionYears: [input.editionYear],
+        lineup: [/<article>([^<]+)<\\/article>/.exec(html.body)[1]],
+        title: JSON.parse(json.body).title,
+        evidence: [{field: "lineup", sourceUrl: html.url, observedAt: html.observedAt}]
+      };
+    }
+  `;
+  const documents = [
+    document,
+    { ...document, stepId: "details", format: "json", body: '{"title":"Official announcement"}' },
+  ];
+  assert.deepEqual(
+    await runRecipeProgram(source, { editionYear, documents }),
+    parsed({
+      observedEditionYears: [editionYear],
+      lineup: ["Opening act"],
+      title: "Official announcement",
+      evidence: [{ field: "lineup", sourceUrl: document.url, observedAt: document.observedAt }],
+    }),
+  );
+  assert.deepEqual(
+    await runRecipeProgram(source.replace("lineup: [", 'lineup: ["New act", '), {
+      editionYear,
+      documents,
+    }),
+    parsed({
+      observedEditionYears: [editionYear],
+      lineup: ["New act", "Opening act"],
+      title: "Official announcement",
+      evidence: [{ field: "lineup", sourceUrl: document.url, observedAt: document.observedAt }],
+    }),
+  );
+});
+
+test("guest globals have no Node, system clock, network, or inherited host state", async () => {
+  const code = `
+    function parse() {
+      const state = typeof previous;
+      globalThis.previous = true;
+      return {
+        state,
+        host: [typeof process, typeof fetch, typeof require, typeof Buffer, typeof Deno,
+          typeof readFile, typeof XMLHttpRequest, typeof WebAssembly, typeof Math.random,
+          typeof setTimeout],
+      };
+    }
+  `;
+  const expected = parsed({ state: "undefined", host: Array(10).fill("undefined") });
+  assert.deepEqual(await runRecipeProgram(code, input), expected);
+  assert.deepEqual(await runRecipeProgram(code, input), expected);
+  assert.deepEqual(
+    await runRecipeProgram("async function parse() { return {value: 1}; }", input),
+    failed("invalidOutput"),
+  );
+});
+
+test("native guest date operations use the first capture clock instead of real wall time", async () => {
+  const source = `
+    function parse() {
+      class CalendarDate extends Date {}
+      return {
+        start: new Date().toISOString(),
+        now: Date.now(),
+        defaultCall: Date() === new Date().toString(),
+        prototypeClock: new Date.prototype.constructor().toISOString(),
+        typed: new CalendarDate("2027-07-07T10:00:00Z").getUTCFullYear(),
+        localOffset: new Date().getTimezoneOffset(),
+        utc: Date.UTC(2027, 6, 8),
+        parsed: Date.parse("2027-07-08T00:00:00Z")
+      };
+    }
+  `;
+  assert.deepEqual(
+    await runRecipeProgram(source, input),
+    parsed({
+      start: document.observedAt,
+      now: Date.parse(document.observedAt),
+      defaultCall: true,
+      prototypeClock: document.observedAt,
+      typed: editionYear,
+      localOffset: 0,
+      utc: Date.UTC(2027, 6, 8),
+      parsed: Date.UTC(2027, 6, 8),
+    }),
+  );
+});
+
+test("no result, unsafe object shapes and oversized Unicode output are rejected without guest errors", async () => {
+  for (const expression of [
+    "undefined",
+    "[1, 2]",
+    "({detail: undefined})",
+    "({detail: Infinity})",
+    "({detail: [, 1]})",
+    "({get detail() { return 1; }})",
+    "({detail: String.fromCharCode(0)})",
+    "({[String.fromCharCode(0xd800)]: true})",
+    '({["__proto__"]: {flag: true}})',
+  ]) {
+    assert.deepEqual(
+      await runRecipeProgram(`function parse() { return ${expression}; }`, input),
+      failed("invalidOutput"),
+    );
+  }
+  assert.deepEqual(
+    await runRecipeProgram(
+      `function parse() { return { text: "é".repeat(${MAX_RECIPE_PROGRAM_OUTPUT_BYTES / 2}) }; }`,
+      input,
+    ),
+    failed("outputTooLarge"),
+  );
+  assert.deepEqual(
+    await runRecipeProgram('function parse() { return {"🎸": "🎵"}; }', input),
+    parsed({ "🎸": "🎵" }),
+  );
+  assert.deepEqual(
+    await runRecipeProgram('function parse() { throw new Error("private fixture data"); }', input),
+    failed("executionFailed"),
+  );
+  assert.deepEqual(await runRecipeProgram("function parse( {", input), failed("invalidProgram"));
+});
+
+test("oversized inputs and exhausted runtime resources fail closed without losing the next result", async () => {
+  const normal = "function parse() { return { ok: true }; }";
+  assert.deepEqual(
+    await runRecipeProgram(" ".repeat(MAX_RECIPE_PROGRAM_BYTES + 1), input),
+    failed("invalidProgram"),
+  );
+  assert.deepEqual(
+    await runRecipeProgram(normal, { editionYear, documents: [document, document] }),
+    failed("invalidInput"),
+  );
+  assert.deepEqual(
+    await runRecipeProgram(normal, {
+      editionYear,
+      documents: [{ ...document, body: "é".repeat(1024 * 1024) }],
+    }),
+    failed("invalidInput"),
+  );
+  assert.deepEqual(
+    await runRecipeProgram("function parse() { while (true) {} }", input),
+    failed("resourceLimit"),
+  );
+  const memory = "function parse() { return { size: new Uint8Array(64 * 1024 * 1024).length }; }";
+  assert.deepEqual(await runRecipeProgram(memory, input), failed("executionFailed"));
+  assert.deepEqual(await runRecipeProgram(normal, input), parsed({ ok: true }));
+});
+
+test("an existing browser-compatible Cheerio parser can be bundled verbatim into a DB version", async () => {
+  const body = await readFile(
+    new URL("./fixtures/brutal-assault/about-venue.html", import.meta.url),
+    "utf8",
+  );
+  const expected = parseBrutalAssaultVenue(body, editionYear);
+  assert(expected);
+  const { outputFiles } = await build({
+    stdin: {
+      contents: `
+        import { parseBrutalAssaultVenue } from "./lib/ingestion/adapters/brutal-assault-venue.ts";
+        globalThis.parse = (input) => parseBrutalAssaultVenue(input.documents[0].body, input.editionYear);
+      `,
+      resolveDir: fileURLToPath(new URL("../", import.meta.url)),
+    },
+    bundle: true,
+    minify: true,
+    write: false,
+    platform: "browser",
+    format: "iife",
+    tsconfigRaw: {},
+  });
+  const bundle = outputFiles[0].text;
+  assert(Buffer.byteLength(bundle) < MAX_RECIPE_PROGRAM_BYTES);
+  assert.deepEqual(
+    await runRecipeProgram(bundle, { editionYear, documents: [{ ...document, body }] }),
+    parsed(expected),
+  );
+});
+
+test("the pinned browser preload runs readable adapter source with DOM and standard URL support", async () => {
+  const body = await readFile(
+    new URL("./fixtures/brutal-assault/about-venue.html", import.meta.url),
+    "utf8",
+  );
+  const adapter = await readFile(
+    new URL("../lib/ingestion/adapters/brutal-assault-venue.ts", import.meta.url),
+    "utf8",
+  );
+  const { code } = await transform(
+    adapter
+      .replace('import { load } from "cheerio";', "const { load } = cheerio;")
+      .replaceAll("export ", ""),
+    { loader: "ts" },
+  );
+  const program =
+    code +
+    `
+    function parse(input) {
+      const doc = input.documents[0];
+      const relative = new URL("../artists/act?edition=2027", doc.url);
+      return {
+        ...parseBrutalAssaultVenue(doc.body, input.editionYear),
+        relative: relative.pathname,
+        year: relative.searchParams.get("edition"),
+        host: new URL("https://música.example.test/").hostname,
+        network: typeof fetch
+      };
+    }
+  `;
+  assert(Buffer.byteLength(program) < 4000);
+  assert.deepEqual(
+    await runRecipeProgram(program, { editionYear, documents: [{ ...document, body }] }),
+    parsed({
+      ...parseBrutalAssaultVenue(body, editionYear),
+      relative: "/artists/act",
+      year: "2027",
+      host: "xn--msica-7ua.example.test",
+      network: "undefined",
+    }),
+  );
+});

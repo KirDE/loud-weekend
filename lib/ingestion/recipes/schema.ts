@@ -1,5 +1,6 @@
 import { isIP } from "node:net";
 import { z } from "zod";
+import { isRecipeProgramSource, RECIPE_PROGRAM_ENGINE } from "../recipe-program/protocol.ts";
 
 export const MAX_DOCUMENTS = 4;
 export const MAX_DOCUMENT_BYTES = 512 * 1024;
@@ -57,6 +58,19 @@ export const recipeBinding = z
       new Set(binding.documentPaths).size === binding.documentPaths.length &&
       binding.documentPaths.includes(binding.entryPath),
   );
+
+export const recipeProgram = z.strictObject({
+  version: z.literal(2),
+  recipeId: id,
+  revision: z.number().int().positive().max(2147483647),
+  engine: z.literal(RECIPE_PROGRAM_ENGINE),
+  source: z
+    .string()
+    .refine(
+      isRecipeProgramSource,
+      "Parser program must be nonempty UTF-8 without NUL and within the program size limit",
+    ),
+});
 
 const yearAffix = z
   .string()

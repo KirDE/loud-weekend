@@ -226,6 +226,16 @@ wire limit. Submit only public-source captures, not credentials or private data.
   `selectionReceipt` with the same fields instead of resubmitting the write.
 - To inspect or decide a staged candidate, use the [recipe review API](ingestion-agent-review.md#administrator-recipe-review-api).
 
+Executable drafts use `recipe: { version: 2, recipeId, revision, engine:
+"quickjs-wasm-v1", source }`. The `source` is the complete JavaScript parser
+function `parse(input)`, stored as UTF-8 in the existing immutable revision.
+Registration records its digest. For each executable revision, `preview`
+runs the stored program on captures matching its registered binding, in
+binding order with the entry first. It returns the parsed JSON or a bounded
+failure code and the program digest. Registration and preview leave source
+scheduling and activation untouched. Native executable selection has a
+separate rollout in #963.
+
 Deploying this API does not change any selection. Default-mode release checks
 must read status only; exercise acquisition, selection and rollback on a disposable DB with mocked transport.
 
