@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import type { Prisma } from "@prisma/client";
-import { OPERATOR_ID } from "../lib/admin-operator-identity.ts";
+import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
 import {
   drainImportEvents,
@@ -19,6 +19,7 @@ import {
   openProgramRepairCase,
   readProgramRepairCase,
 } from "../lib/ingestion/recipe-program/repair-case.ts";
+import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
 import {
   checkPreparedProgramRepair,
   prepareProgramRepair,
@@ -41,7 +42,10 @@ import {
   readProgramRepairEvent,
   readRecipeImportEvent,
 } from "../lib/ingestion/recipes/import-event.ts";
-import { nativeProgramFailureAction } from "../lib/ingestion/recipes/program-repair-event.ts";
+import {
+  nativeProgramFailureAction,
+  readProgramFailureAudit,
+} from "../lib/ingestion/recipes/program-repair-event.ts";
 import { programCaptureInput } from "../lib/ingestion/recipes/program-captures.ts";
 import {
   type ProgramSelectionEvidence,
@@ -888,6 +892,58 @@ test("the prepared target works through protected selection and a removed body c
     await db.importerRecipeCaptureRun.count({ where: { id: expireCase.healthy.captureId } }),
     1,
   );
+});
+
+test("the restricted repair event selects one corrected revision and preserves the native retry", async (t) => {
+  const f = await programRepairFixture(t);
+  await db.user.upsert({
+    where: { id: OPERATOR_ID },
+    create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
+    update: {},
+  });
+  const failure = await db.$transaction((tx) => readProgramFailureAudit(tx, f.key));
+  assert(failure);
+  const outbox = await readRecipeImportEvent(db, failure.attemptPinId);
+  assert(outbox);
+  const event = programRepairEvent.parse((await prepareImportEvent(db, outbox)).event);
+  const inspect = { actorId: OPERATOR_ID, operation: "inspectProgramRepairEvent" as const, event };
+  await assert.rejects(
+    reviewProgramRepairEvent(db, { ...inspect, actorId: f.scope.actorId }),
+    /require the operator/,
+  );
+  assert.deepEqual(
+    await reviewProgramRepairEvent(db, {
+      ...inspect,
+      event: { ...event, eventId: "a".repeat(64) },
+    }),
+    { status: "blocked", reason: "eventNotCurrent", noReply: true },
+  );
+  const ready = await reviewProgramRepairEvent(db, inspect);
+  assert(ready.status === "ready", JSON.stringify(ready));
+  assert.deepEqual(ready.healthy, { sha256: sha256Text(f.body), text: f.body });
+  assert.deepEqual(ready.failed, { sha256: sha256Text(f.failedBody), text: f.failedBody });
+  const before = await db.festivalSource.findUniqueOrThrow({ where: { id: f.source.id } });
+  const apply = {
+    actorId: OPERATOR_ID,
+    operation: "applyProgramRepairEvent" as const,
+    event,
+    caseId: ready.caseId,
+    source: f.corrected,
+  };
+  const receipt = await reviewProgramRepairEvent(db, apply);
+  assert(receipt.status === "applied", JSON.stringify(receipt));
+  assert.equal(receipt.generation, ready.generation + 1);
+  assert.equal(receipt.programSha256, sha256Text(f.corrected));
+  assert.deepEqual(await reviewProgramRepairEvent(db, apply), receipt);
+  assert.deepEqual(await reviewProgramRepairEvent(db, { ...apply, source: f.corrected + "\n" }), {
+    status: "blocked",
+    reason: "repairAlreadyApplied",
+    noReply: true,
+  });
+  const after = await db.festivalSource.findUniqueOrThrow({ where: { id: f.source.id } });
+  assert.deepEqual({ ...after, legacyReviewAfter: before.legacyReviewAfter }, before);
+  assert.deepEqual(await readRecipeCatalogueContext(db, f.edition.id, 3), f.baseline);
+  assert.deepEqual(await observeProgram(f, f.failedBody), { status: "reviewPending" });
 });
 
 test("repair blocks missing healthy evidence, foreign authority, and changed or broadened output", async (t) => {

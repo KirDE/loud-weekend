@@ -2,6 +2,8 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { rejectUntrustedOrigin, requireAdminActor } from "@/lib/admin-auth";
 import { db } from "@/lib/db";
+import { isRecipeProgramSource } from "@/lib/ingestion/recipe-program/protocol";
+import { reviewProgramRepairEvent } from "@/lib/ingestion/recipe-program/repair-event";
 import { isPrismaSerializationConflict } from "@/lib/prisma-errors";
 import {
   changeRecipeActivation,
@@ -30,6 +32,7 @@ import {
   admissionReviewEvent,
   lineupReviewEvent,
   organizerReviewEvent,
+  programRepairEvent,
 } from "@/lib/ingestion/recipes/import-event";
 import { programSelectionEvidence } from "@/lib/ingestion/recipes/program-selection";
 import { RecipeReplayError } from "@/lib/ingestion/recipes/replay";
@@ -159,6 +162,16 @@ const input = z.discriminatedUnion("operation", [
     operation: z.literal("approveLineupEvent"),
     event: lineupReviewEvent,
     proofSha256: lineupEventProofSha256,
+  }),
+  z.strictObject({
+    operation: z.literal("inspectProgramRepairEvent"),
+    event: programRepairEvent,
+  }),
+  z.strictObject({
+    operation: z.literal("applyProgramRepairEvent"),
+    event: programRepairEvent,
+    caseId: id,
+    source: z.string().refine(isRecipeProgramSource),
   }),
   z.strictObject({ operation: z.literal("inspectAdmissionEvent"), event: admissionReviewEvent }),
   z.strictObject({
@@ -332,6 +345,9 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
     case "inspectLineupEvent":
     case "approveLineupEvent":
       return decision(await reviewRecipeLineupEvent(db, { ...command, actorId }));
+    case "inspectProgramRepairEvent":
+    case "applyProgramRepairEvent":
+      return decision(await reviewProgramRepairEvent(db, { ...command, actorId }));
     case "inspectAdmissionEvent":
     case "approveAdmissionEvent":
     case "holdAdmissionEvent":

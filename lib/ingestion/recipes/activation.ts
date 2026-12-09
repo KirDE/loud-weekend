@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { checkPreparedProgramRepair } from "../recipe-program/repair-proposal.ts";
 import { migrationDigest } from "../recipe-migration-parity.ts";
 import {
   admissionSelectionEvidence,
@@ -59,10 +60,11 @@ type ActivationChange = {
   reason: string;
   expectedGeneration: number;
   target: ActivationTarget;
+  programRepair?: { preparationId: string; caseId: string; eventId: string };
 };
 
 function prepareActivationIntent(input: ActivationChange) {
-  const { sourceId, actorId, expectedGeneration, reason: rawReason, target } = input;
+  const { sourceId, actorId, expectedGeneration, reason: rawReason, target, programRepair } = input;
   const revision = target?.revision ?? null;
   if (
     !Number.isSafeInteger(expectedGeneration) ||
@@ -117,6 +119,8 @@ function prepareActivationIntent(input: ActivationChange) {
   if (!parsedProgram.success)
     throw new RecipeSelectionInputError("Invalid executable recipe selection evidence");
   const programEvidence = parsedProgram.data;
+  if (programRepair && !programEvidence)
+    throw new RecipeSelectionInputError("Program repair requires executable selection evidence");
   if ([archiveEvidence, admissionEvidence, programEvidence].filter(Boolean).length > 1)
     throw new RecipeSelectionInputError("Selection evidence must match one recipe profile");
   const intentVersion = archiveEvidence
@@ -146,6 +150,7 @@ function prepareActivationIntent(input: ActivationChange) {
       : []),
     ...(archiveEvidence ? [archiveEvidence] : []),
     ...(programEvidence ? [programEvidence] : []),
+    ...(programRepair ? [programRepair] : []),
   ];
   return {
     sourceId,
@@ -156,6 +161,7 @@ function prepareActivationIntent(input: ActivationChange) {
     admissionEvidence,
     archiveEvidence,
     programEvidence,
+    programRepair,
     receiptKey: archiveEvidence
       ? "selectionIntentArchiveV1"
       : admissionEvidence
@@ -280,6 +286,17 @@ export async function changeRecipeActivation(
     async (tx) => {
       if (expectedProgram) await lockRecipeReviewAdministrator(tx, intent.actorId);
       else await requireRecipeAdministrator(tx, intent.actorId);
+      if (intent.programRepair) {
+        const repair = await checkPreparedProgramRepair(tx, {
+          ...intent,
+          preparationId: intent.programRepair.preparationId,
+          target: input.target,
+        });
+        if (repair.status === "blocked" || repair.caseId !== intent.programRepair.caseId)
+          throw new RecipeSelectionConflictError(
+            repair.status === "blocked" ? repair.reason : "Program repair case changed",
+          );
+      }
       const where = { sourceId: intent.sourceId };
       const current = await tx.importerRecipeActivation.findUnique({ where });
       if ((current?.generation ?? 0) !== intent.expectedGeneration)
@@ -517,7 +534,11 @@ export async function changeRecipeActivation(
             ...(archiveProof && { archiveProof }),
             ...(programProof && { programProof }),
           },
-          metadata: { reason: intent.reason, [intent.receiptKey]: intent.digest },
+          metadata: {
+            reason: intent.reason,
+            [intent.receiptKey]: intent.digest,
+            ...(intent.programRepair && { programRepair: intent.programRepair }),
+          },
         },
       });
       return next;
