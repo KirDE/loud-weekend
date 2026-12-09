@@ -4,6 +4,7 @@ import { decodeRecipeCatalogueContext, type RecipeCatalogueContext } from "./cat
 import {
   captureAcquisition,
   captureTimestamp,
+  MAX_RECIPE_CAPTURE_RETENTION_MS,
   type Capture,
   type CaptureAcquisition,
   type CaptureFailure,
@@ -17,7 +18,6 @@ import {
   type SealedRecipeReplayResult,
 } from "./sealed-replay.ts";
 
-const MAX_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const PAYLOAD_QUOTA_BYTES = 16 * 1024 * 1024;
 const MIN_DOCUMENT_CHARGE_BYTES = 32 * 1024;
 const MAX_PURGE_DOCUMENTS = 32;
@@ -131,7 +131,7 @@ export async function storeWorkerRecipeCaptures(
   failures?: readonly CaptureFailure[],
 ) {
   const now = new Date();
-  const expiresAt = new Date(now.getTime() + MAX_RETENTION_MS - 60 * 60_000);
+  const expiresAt = new Date(now.getTime() + MAX_RECIPE_CAPTURE_RETENTION_MS - 60 * 60_000);
   return persistCaptures(
     db,
     scope,
@@ -183,7 +183,8 @@ async function persistCaptures(
         manifest.documents.length === 0 ||
         manifest.documents.some(
           ({ observedAt }) =>
-            observedAt > now || expiresAt.getTime() - Date.parse(observedAt) > MAX_RETENTION_MS,
+            observedAt > now ||
+            expiresAt.getTime() - Date.parse(observedAt) > MAX_RECIPE_CAPTURE_RETENTION_MS,
         )
       ) {
         throw new Error("Capture timestamps are outside the retention window");

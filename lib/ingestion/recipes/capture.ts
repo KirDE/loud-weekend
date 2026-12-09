@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { MAX_DOCUMENT_BYTES, MAX_DOCUMENT_URL_LENGTH } from "./schema.ts";
 
+export const MAX_RECIPE_CAPTURE_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+
 export const captureTimestamp = z
   .string()
   .length(24)
@@ -37,6 +39,13 @@ export const captureAcquisition = z.strictObject({
 });
 
 export type CaptureAcquisition = z.infer<typeof captureAcquisition>;
+
+export function supportsCaptureFormat(contentType: string, format: Capture["format"]) {
+  return format === "html"
+    ? contentType === "text/html" || contentType === "application/xhtml+xml"
+    : contentType === "application/json" ||
+        (contentType.startsWith("application/") && contentType.endsWith("+json"));
+}
 
 const acquisitionFailure = z.discriminatedUnion("reason", [
   z.strictObject({

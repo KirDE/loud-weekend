@@ -55,19 +55,18 @@ export function linkedAdmissionDecisionDigest(input: {
   return migrationDigest(input);
 }
 
-/** Plan the narrow policy from the server-verified replay and its frozen catalogue snapshot. */
-export function projectLinkedAdmissionPlan(input: {
-  candidateId: string;
-  sourceId: string;
-  attemptPinId: string;
-  generation: number;
-  captureId: string;
-  manifestSha256: string;
+type AdmissionProofInput = {
   baseline: Baseline;
   observation: SealedAdmission;
   preview: Preview;
-}) {
-  const { baseline, observation, preview, captureId, manifestSha256 } = input;
+};
+
+/** Reuse the same interpretation for selection checks and protected application. */
+export function projectLinkedAdmissionChanges({
+  baseline,
+  observation,
+  preview,
+}: AdmissionProofInput) {
   const { homepage, link, child } = observation;
   const [entryStep, childStep] = preview.steps;
   const homeDocument = entryStep?.outcome === "collected" ? entryStep.evidence : undefined;
@@ -178,9 +177,43 @@ export function projectLinkedAdmissionPlan(input: {
   if (!linkedAdmissionChanges.safeParse(changes).success)
     return blocked("admissionEvidenceUnproven");
 
-  const { candidateId, sourceId, attemptPinId, generation } = input;
   return {
     status: "planned" as const,
+    editionId: baseline.editionId,
+    editionYear: baseline.year,
+    observedAt: [homeDocument.observedAt, childDocument?.observedAt ?? ""].sort()[1],
+    requiresDateCorrection,
+    observation,
+    changes,
+  };
+}
+
+/** Bind the interpreted changes to a completed candidate's exact protected decision. */
+export function projectLinkedAdmissionPlan(
+  input: AdmissionProofInput & {
+    candidateId: string;
+    sourceId: string;
+    attemptPinId: string;
+    generation: number;
+    captureId: string;
+    manifestSha256: string;
+  },
+) {
+  const projected = projectLinkedAdmissionChanges(input);
+  if (projected.status !== "planned") return projected;
+  const { status, ...proof } = projected;
+  const {
+    candidateId,
+    sourceId,
+    attemptPinId,
+    generation,
+    captureId,
+    manifestSha256,
+    baseline,
+    observation,
+  } = input;
+  return {
+    status,
     intent: {
       captureId,
       manifestSha256,
@@ -191,14 +224,9 @@ export function projectLinkedAdmissionPlan(input: {
         generation,
         baseline,
         observation,
-        changes,
+        changes: projected.changes,
       }),
     },
-    editionId: baseline.editionId,
-    editionYear: baseline.year,
-    observedAt: [homeDocument.observedAt, childDocument?.observedAt ?? ""].sort()[1],
-    requiresDateCorrection,
-    observation,
-    changes,
+    ...proof,
   };
 }

@@ -1,5 +1,6 @@
 import {
   captureContentType,
+  supportsCaptureFormat,
   type AcquisitionFailure as Failure,
   type Capture,
   type CaptureAcquisition,
@@ -61,13 +62,6 @@ async function readBody(
   }
 }
 
-function supportsFormat(contentType: string, format: Capture["format"]) {
-  return format === "html"
-    ? contentType === "text/html" || contentType === "application/xhtml+xml"
-    : contentType === "application/json" ||
-        (contentType.startsWith("application/") && contentType.endsWith("+json"));
-}
-
 /** Native callers must supply the shared database budget; the default is for offline fixtures. */
 export function createRecipeAcquirer(
   request: RequestDocument,
@@ -100,7 +94,10 @@ export function createRecipeAcquirer(
       const declaredType = response.headers.get("content-type");
       const contentType = captureContentType(declaredType);
       // The pinned recipe still chooses the parser; an explicit contradictory header cannot authorize input.
-      if (declaredType !== null && (contentType === null || !supportsFormat(contentType, format))) {
+      if (
+        declaredType !== null &&
+        (contentType === null || !supportsCaptureFormat(contentType, format))
+      ) {
         await response.body?.cancel();
         return { reason: "unexpectedContentType" };
       }

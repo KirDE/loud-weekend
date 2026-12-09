@@ -550,6 +550,23 @@ advances even after deactivation, so delayed operators cannot overwrite a
 newer selection. A selection snapshot binds one immutable pair for a future
 attempt even if the pointer changes later.
 
+Linked admission selection also requires `target.admissionEvidence` from the
+reviewed retained acquisition. Supply `version: 1`, the retained v2
+`manifestSha256`, its `expiresAt`, the two direct `acquisition` receipts,
+and `baselineSha256` computed with `migrationDigest` over the frozen
+version 4 catalogue context. The service rebuilds the exact manifest from the
+submitted homepage and approved child bytes. It checks capture age, edition
+dates, direct routes and verified ordinary stock under the current edition
+lock. The existing protected admission planner must produce an unchanged
+case against that same baseline. A missing child, unknown stock, expired
+capture or changed baseline leaves the selection and its audit untouched.
+
+The selection receipt binds the complete evidence identity and records the
+verified observation without storing page bodies. Use the same evidence in
+`selectionReceipt` to reconcile a lost response after expiry or rollback.
+Production selection also requires the deployed and verified Clawdbie
+receiver and the cutover controls in #881.
+
 When an activation response is lost, the internal read-only receipt lookup
 requires the original administrator, source, expected generation, target,
 reason and complete capture inputs. It matches a versioned intent digest in

@@ -9,6 +9,7 @@ import {
   RecipeSelectionConflictError,
   RecipeSelectionInputError,
 } from "@/lib/ingestion/recipes/activation";
+import { admissionSelectionEvidence } from "@/lib/ingestion/recipes/admission-selection";
 import { captureInput } from "@/lib/ingestion/recipes/capture";
 import {
   diffRecipeDrafts,
@@ -65,7 +66,9 @@ const selection = {
   sourceId: id,
   expectedGeneration: z.int().min(0).max(2147483646),
   reason: z.string().max(300),
-  target: z.strictObject({ revision, captures }).nullable(),
+  target: z
+    .strictObject({ revision, captures, admissionEvidence: admissionSelectionEvidence.optional() })
+    .nullable(),
 };
 const pair = { binding: z.unknown(), recipe: z.unknown(), draftRevision: revision.optional() };
 const input = z.discriminatedUnion("operation", [
