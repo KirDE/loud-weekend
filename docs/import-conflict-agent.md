@@ -73,7 +73,9 @@ claim, resolution, deployment and audit requirements still apply.
 The bounded organizer interval worker adds a `recipe` outbox row as part of the
 same transaction that completes its fenced lease. A completed pending candidate
 gets a [scoped organizer review](openclaw-organizer-review.md) where provisioned,
-or an administrator handoff. A failed acquisition or replay gets a
+or an administrator handoff. The scoped review sends one final result to the
+configured topic for a fresh approval, including an unchanged organizer.
+A failed acquisition or replay gets a
 typed failure notice, with a separate code for an observed edition date mismatch.
 The source's native backoff still schedules the next attempt. An identical
 failure code within the same selection and failure episode shares one delivery ID.

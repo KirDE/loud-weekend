@@ -147,6 +147,10 @@ test("recipe notifications recheck readiness, hand off failures and scope organi
     apiConfig: path.join(dir, "api.json"),
     agentId: "fixed",
     runbook: "/fixed/runbook",
+    sessionKey: "fixed-topic",
+    to: "fixture-chat",
+    threadId: "17",
+    accountId: "default",
   };
   await writeFile(
     config.apiConfig,
@@ -202,15 +206,49 @@ test("recipe notifications recheck readiness, hand off failures and scope organi
     assert.equal(toolChecks, 2);
     assert.equal(sent.length, 4);
     assert.match(sent[2].message, /tool is not configured for this receiver/);
+    assert.equal(sent[3].deliver, true);
+    assert.equal(sent[3].channel, "telegram");
+    assert.equal(sent[3].to, config.to);
+    assert.equal(sent[3].threadId, config.threadId);
+    assert.equal(sent[3].idempotencyKey, "festival-import-" + scoped.eventId);
     const commandArgs = [scoped.eventId, scoped.sourceId, scoped.attemptId, scoped.candidateId];
     assert.ok(
       sent[3].message.includes("organizer-review-client.mjs inspect " + commandArgs.join(" ")),
     );
     assert.match(sent[3].message, /captureId and manifestSha256/);
     assert.match(sent[3].message, /Skip progress updates and administrator handoffs/);
-    assert.match(sent[3].message, /NO_REPLY/);
-    assert.match(sent[3].message, /publicationId null/);
-    assert.match(sent[3].message, /new organizerEvent publication.*auditId and publicationId/);
+    assert.match(sent[3].message, /Do not narrate tool calls or use a separate messaging tool/);
+    assert.match(sent[3].message, /Use only this run's normal final reply/);
+    assert.match(
+      sent[3].message,
+      /initial inspection is already approved or obsolete .*reply NO_REPLY/,
+    );
+    assert.match(sent[3].message, /repeat that exact approve command once in this run/);
+    assert.match(
+      sent[3].message,
+      /After a ready inspection, report one concise final result in Russian/,
+    );
+    assert.match(
+      sent[3].message,
+      /status approved and decisionSource organizerEvent, including one recovered by that exact retry/,
+    );
+    assert.match(sent[3].message, /Include the event or candidate ID and auditId/);
+    assert.match(
+      sent[3].message,
+      /With publicationId null, say «Организатор подтверждён без изменений» and omit the publication ID/,
+    );
+    assert.match(
+      sent[3].message,
+      /With a publicationId, say «Данные об организаторе обновлены» and include that publication ID/,
+    );
+    assert.match(
+      sent[3].message,
+      /Reply NO_REPLY for an obsolete attempt or a historical receipt with decisionSource administrator/,
+    );
+    assert.match(
+      sent[3].message,
+      /Report one precise unresolved blocker in Russian as the final reply/,
+    );
     assert.doesNotMatch(sent[3].message, /approve a candidate, publish/);
     for (const { message } of sent) {
       assert.match(message, /grants readiness lookup only/);
