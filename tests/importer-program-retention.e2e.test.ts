@@ -1,0 +1,357 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test, { type TestContext } from "node:test";
+import { OPERATOR_ID } from "../lib/admin-operator-identity.ts";
+import { db } from "../lib/db.ts";
+import { prepareImportEvent } from "../lib/ingestion/import-events.ts";
+import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
+import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
+import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
+import { changeRecipeActivation } from "../lib/ingestion/recipes/activation.ts";
+import {
+  purgeExpiredRecipeCaptureBodies,
+  readProgramCaptureEvidence,
+} from "../lib/ingestion/recipes/capture-store.ts";
+import type { CaptureAcquisition } from "../lib/ingestion/recipes/capture.ts";
+import { readRecipeCatalogueContext } from "../lib/ingestion/recipes/catalogue-context.ts";
+import { registerRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
+import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
+import { lineupReviewEvent, readRecipeImportEvent } from "../lib/ingestion/recipes/import-event.ts";
+import { programCaptureInput } from "../lib/ingestion/recipes/program-captures.ts";
+import { reviewRecipeLineupEvent } from "../lib/ingestion/recipes/review-lineup.ts";
+import { MAX_DOCUMENT_BYTES, recipeBinding } from "../lib/ingestion/recipes/schema.ts";
+import {
+  prepareProgramCaptureSet,
+  readSealedRecipeManifest,
+} from "../lib/ingestion/recipes/sealed-replay.ts";
+import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+
+requireLocalDisposableDatabase(process.env.DATABASE_URL);
+test.after(() => db.$disconnect());
+
+const rawCaptureMarker = "UNREVIEWED_GUEST_DEBUG_HTML";
+const editionYear = 2027;
+const startDate = "2027-07-07";
+const endDate = "2027-07-10";
+const continuationText = "More artists will be announced.";
+const artistPathPrefix = "/acts/";
+
+async function selectedFixture(t: TestContext) {
+  const key = randomUUID();
+  const origin = `https://retention-${key}.example.test`;
+  const url = origin + "/";
+  const admin = await db.user.create({ data: { email: key + "@example.test", role: "ADMIN" } });
+  const festival = await db.festival.create({
+    data: {
+      name: "Program retention",
+      slug: key,
+      country: "Germany",
+      countryCode: "DE",
+      genres: [],
+      officialUrl: url,
+    },
+  });
+  const edition = await db.festivalEdition.create({
+    data: {
+      festivalId: festival.id,
+      year: editionYear,
+      startDate: new Date(startDate),
+      endDate: new Date(endDate),
+      status: "PARTIAL",
+      completeness: "PARTIAL",
+      recordState: "CURRENT",
+      ticketStatus: "AVAILABLE",
+      sourceUpdatedAt: new Date(0),
+    },
+  });
+  const source = await db.festivalSource.create({
+    data: {
+      festivalId: festival.id,
+      festivalSlug: festival.slug,
+      editionId: edition.id,
+      editionYear,
+      url,
+      enabled: true,
+      strategies: ["official_markup"],
+      parserKey: "official_markup",
+      configurationBackfilledAt: new Date(),
+      refreshPolicy: "daily",
+      cadenceSeconds: 86400,
+      nextRunAt: new Date(Date.now() + 3600000),
+    },
+  });
+  const scope = { sourceId: source.id, editionId: edition.id, actorId: admin.id };
+  t.after(() => db.festivalSource.update({ where: { id: source.id }, data: { enabled: false } }));
+  const artistName = `Fixture Act ${key.slice(0, 8).replaceAll(/[0-9]/g, "x")}`;
+  const body = `<!doctype html><head><link rel="canonical" href="${url}"></head><body>
+    <p class="dates">7 - 10 July 2027</p><main><h1>Festival 2027</h1>
+    <p class="note">${continuationText}</p><div class="acts">
+    <a href="/acts/fixture">${artistName}</a></div></main></body>`;
+  const binding = recipeBinding.parse({
+    version: 1,
+    revision: 1,
+    bindingId: "retained-lineup",
+    editionYear,
+    origin,
+    entryPath: "/",
+    documentPaths: ["/"],
+  });
+  const captures = [
+    { body, url, format: "html" as const, observedAt: new Date(Date.now() - 1000).toISOString() },
+  ];
+  const prior = {
+    version: 1,
+    revision: 1,
+    recipeId: "retention-prior",
+    steps: [
+      {
+        id: "entry",
+        access: { kind: "entry" },
+        format: "html",
+        section: "main",
+        edition: { kind: "html", selector: "h1", yearAffixes: { before: "Festival ", after: "" } },
+        fields: { lineup: { kind: "html", selector: "a" } },
+        lineupLinkInterval: {
+          dateSelector: ".dates",
+          dateLabel: { daySeparator: " - ", monthPrefix: " ", monthName: "July", monthNumber: 7 },
+          linkContainer: ".acts",
+          artistPathPrefix,
+          continuationSelector: ".note",
+          continuationText,
+        },
+      },
+    ],
+  };
+  await registerRecipeDraft(db, scope, binding, prior);
+  await changeRecipeActivation(db, {
+    ...scope,
+    expectedGeneration: 0,
+    target: { revision: 1, captures },
+    reason: "Select equivalent prior lineup",
+  });
+  const recipe = {
+    version: 2,
+    revision: 2,
+    recipeId: "retained-program",
+    engine: RECIPE_PROGRAM_ENGINE,
+    source: `
+      function parse(input) {
+        const [doc] = input.documents;
+        const $ = cheerio.load(doc.body);
+        const anchor = $("main a");
+        const href = anchor.attr("href");
+        const label = anchor.text();
+        const startDate = "${startDate}";
+        const endDate = "${endDate}";
+        return {
+          ...(doc.body.includes("${rawCaptureMarker}") ? {debug: doc.body} : {}),
+          candidate: {
+            schemaVersion: 1, festivalSlug: "${festival.slug}", sourceUrl:doc.url, fetchedAt:doc.observedAt,
+            evidence: ["startDate","endDate","lineup"].map((field) => ({
+              field, sourceUrl:doc.url, observedAt:doc.observedAt
+            })), warnings:[], observedEditionYears:[2027], startDate, endDate,
+            lineup:[label], artistListMode:"additive", lineupScope:"announcement",
+          },
+          sourceProof: {
+            document: doc.stepId, scope: "main", heading: {selector:"h1", text:$("h1").text()},
+            continuation: {selector:".note", text:$(".note").text()},
+            interval:{selector:".dates", startDate, endDate, cardCount:1, rangeText:$(".dates").text()},
+            items:[{value:label, href, url:new URL(href,doc.url).href}]
+          }
+        };
+      }
+    `,
+  };
+  const registered = await registerRecipeDraft(db, { ...scope, draftRevision: 2 }, binding, recipe);
+  assert("auditId" in registered);
+  const baseline = await readRecipeCatalogueContext(db, edition.id, 3);
+  const acquisition: [CaptureAcquisition] = [
+    {
+      requestedUrl: url,
+      finalUrl: url,
+      status: 200,
+      redirects: [],
+      contentType: "text/html",
+    },
+  ];
+  const expiresAt = new Date(Date.now() + 3600000).toISOString();
+  const seal = prepareProgramCaptureSet(binding, recipe, captures, expiresAt, acquisition);
+  const projected = await runRecipeProgram(recipe.source, programCaptureInput(binding, captures));
+  assert(projected.status === "parsed");
+  await changeRecipeActivation(db, {
+    ...scope,
+    expectedGeneration: 1,
+    reason: "Select verified executable lineup",
+    target: {
+      revision: 2,
+      captures,
+      programEvidence: {
+        version: 1,
+        registrationAuditId: registered.auditId,
+        programSha256: seal.manifest.programSha256,
+        outputSha256: migrationDigest(projected.value),
+        baselineSha256: migrationDigest(baseline),
+        manifestSha256: seal.sha256,
+        acquisition,
+        expiresAt,
+        allowedFields: ["lineup"],
+        artistPathPrefix,
+        continuationText,
+      },
+    },
+  });
+
+  const claim = async () => {
+    await db.festivalSource.update({ where: { id: source.id }, data: { nextRunAt: new Date(0) } });
+    const active = await claimRecipeSourceLease(db, {
+      ...scope,
+      owner: randomUUID(),
+      ttlMs: 120000,
+    });
+    assert(active?.pin.program);
+    return active;
+  };
+  const run = (active: Awaited<ReturnType<typeof claim>>, html = body) =>
+    executeDueRecipe(
+      db,
+      active,
+      { trigger: "SCHEDULE", sourceCommit: "a".repeat(40) },
+      () => async (requested) => {
+        assert.equal(requested, url);
+        return Object.defineProperty(
+          new Response(html, { headers: { "content-type": "text/html" } }),
+          "url",
+          { value: url },
+        );
+      },
+    );
+  return { body, scope, artistName, claim, run };
+}
+
+test("rejected raw output and its source body expire, leaving the typed repair failure", async (t) => {
+  const f = await selectedFixture(t);
+  const claim = await f.claim();
+  const body = f.body + `<!-- ${rawCaptureMarker} -->`;
+  assert.deepEqual(await f.run(claim, body), { status: "failed", reason: "parser_error" });
+  const run = await db.importerRecipeCaptureRun.findUniqueOrThrow({
+    where: { pinId: claim.pin.attemptId },
+  });
+  assert(!JSON.stringify(run.manifest).includes(rawCaptureMarker));
+  const manifest = readSealedRecipeManifest(run.manifest, run.manifestSha256);
+  assert(manifest?.version === 3);
+  assert.deepEqual(manifest.programResult?.outcome, {
+    status: "failed",
+    reason: "programCandidateOutOfScope",
+  });
+
+  const key = { id: run.id, actorId: f.scope.actorId };
+  const retained = await db.$transaction((tx) =>
+    readProgramCaptureEvidence(tx, key, new Date().toISOString()),
+  );
+  assert(retained.status === "verified" && retained.programResult.status === "parsed");
+  assert.equal(retained.captures[0].body, body);
+  assert.equal(retained.programResult.value.debug, body);
+  const expiresAt = run.expiresAt.toISOString();
+  assert.deepEqual(await purgeExpiredRecipeCaptureBodies(db, key, expiresAt), { count: 2 });
+  assert.equal(await db.importerRecipeCaptureBody.count({ where: { runId: run.id } }), 0);
+  assert.deepEqual(await db.importerRecipeCaptureRun.findUnique({ where: { id: run.id } }), run);
+  assert.deepEqual(await db.$transaction((tx) => readProgramCaptureEvidence(tx, key, expiresAt)), {
+    status: "unavailable",
+    reason: "expired",
+  });
+  const failed = await db.adminAuditEntry.findMany({
+    where: { resourceKey: f.scope.sourceId, action: "ingestion.recipe.program-failed" },
+  });
+  assert.equal(failed.length, 1);
+  assert(!JSON.stringify(failed).includes(rawCaptureMarker));
+  assert.equal(await db.ingestionAttempt.count({ where: { recipeCaptureId: run.id } }), 0);
+});
+
+test("the approved lineup receipt replays exactly after both capture payloads are purged", async (t) => {
+  const f = await selectedFixture(t);
+  await db.user.upsert({
+    where: { id: OPERATOR_ID },
+    update: {},
+    create: { id: OPERATOR_ID, email: "retention-operator@example.test", role: "ADMIN" },
+  });
+  const claim = await f.claim();
+  assert.deepEqual(await f.run(claim), { status: "reviewPending" });
+  const stored = await db.importerRecipeCaptureRun.findUniqueOrThrow({
+    where: { pinId: claim.pin.attemptId },
+  });
+  const manifest = readSealedRecipeManifest(stored.manifest, stored.manifestSha256);
+  assert(manifest?.version === 3);
+  assert.deepEqual(manifest.programResult?.outcome, { status: "lineup", dateSelector: ".dates" });
+  assert(!JSON.stringify(stored.manifest).includes(f.artistName));
+  const queued = await readRecipeImportEvent(db, claim.pin.attemptId);
+  assert(queued);
+  const event = lineupReviewEvent.parse((await prepareImportEvent(db, queued)).event);
+  const inspected = await reviewRecipeLineupEvent(db, {
+    actorId: OPERATOR_ID,
+    operation: "inspectLineupEvent",
+    event,
+  });
+  assert(inspected.status === "ready");
+  const command = {
+    actorId: OPERATOR_ID,
+    operation: "approveLineupEvent" as const,
+    event,
+    proofSha256: inspected.proof.proofSha256,
+  };
+  const receipt = await reviewRecipeLineupEvent(db, command);
+  assert(receipt.status === "approved" && receipt.publicationId);
+  const key = { id: stored.id, actorId: f.scope.actorId };
+  assert.deepEqual(await purgeExpiredRecipeCaptureBodies(db, key, stored.expiresAt.toISOString()), {
+    count: 2,
+  });
+  assert.equal(await db.importerRecipeCaptureBody.count({ where: { runId: stored.id } }), 0);
+  assert.deepEqual(await reviewRecipeLineupEvent(db, command), receipt);
+  assert.equal(await db.catalogPublication.count({ where: { id: receipt.publicationId } }), 1);
+});
+
+test("an executable result consumes the same atomic capture quota as input bodies", async (t) => {
+  const f = await selectedFixture(t);
+  const minimum = 32 * 1024;
+  const quota = 16 * 1024 * 1024;
+  const [usage] = await db.$queryRaw<{ charged: bigint }[]>`
+    SELECT COALESCE(SUM(GREATEST(octet_length("body"), ${minimum}::integer)), 0) AS charged
+    FROM "ImporterRecipeCaptureBody"
+  `;
+  let room = quota - Number(usage.charged) - minimum;
+  const rows = [];
+  while (room >= minimum) {
+    const length = Math.min(room, MAX_DOCUMENT_BYTES);
+    rows.push({ id: randomUUID(), body: Buffer.alloc(length) });
+    room -= length;
+  }
+  assert(rows.length > 0);
+  const now = new Date();
+  const ids = rows.map(({ id }) => id);
+  await db.$transaction([
+    db.importerRecipeCaptureRun.createMany({
+      data: ids.map((id) => ({
+        id,
+        sourceId: f.scope.sourceId,
+        revision: 2,
+        recordedBy: f.scope.actorId,
+        recordedAt: new Date(now.getTime() - 1000),
+        expiresAt: now,
+        manifest: {},
+        manifestSha256: "0".repeat(64),
+      })),
+    }),
+    db.importerRecipeCaptureBody.createMany({
+      data: rows.map(({ id, body }) => ({ runId: id, position: 0, body })),
+    }),
+  ]);
+  t.after(async () => {
+    await db.importerRecipeCaptureBody.deleteMany({ where: { runId: { in: ids } } });
+  });
+  const claim = await f.claim();
+  await assert.rejects(f.run(claim), /capture storage quota exceeded/);
+  assert.equal(
+    await db.importerRecipeCaptureRun.count({ where: { pinId: claim.pin.attemptId } }),
+    0,
+  );
+  assert.equal(await readRecipeImportEvent(db, claim.pin.attemptId), null);
+});

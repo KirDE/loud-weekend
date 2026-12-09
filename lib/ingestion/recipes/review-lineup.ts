@@ -38,8 +38,9 @@ import {
   recipeReviewPublicationKey,
   recordRecipeApproval,
 } from "./review-receipt.ts";
-import { MAX_FIELD_VALUES, scopedLineupProfile } from "./schema.ts";
-import { readSealedRecipeManifest, readSealedRecipePair } from "./sealed-replay.ts";
+import { MAX_FIELD_VALUES } from "./schema.ts";
+import { readSealedLineupBinding } from "./sealed-lineup-binding.ts";
+import { readSealedRecipeManifest } from "./sealed-replay.ts";
 
 function readRosterIdentityIndex(tx: Prisma.TransactionClient) {
   // A roster-only mapping still needs a unique global owner. Fail closed if
@@ -89,7 +90,8 @@ async function matchesScopedLineupCapture(
       recordedBy: true,
       manifestSha256: true,
       manifest: true,
-      draft: { select: { editionId: true, binding: true, recipe: true } },
+      draft: { select: { editionId: true, binding: true, recipe: true, revision: true } },
+      pin: { select: { generation: true } },
     },
   });
   const { scopedLineupOrder: order } = evidence;
@@ -102,16 +104,23 @@ async function matchesScopedLineupCapture(
   )
     return false;
   const manifest = readSealedRecipeManifest(run.manifest, intent.manifestSha256);
-  if (manifest?.version !== 2 || manifest.documents.length !== 1) return false;
+  if (!manifest || manifest.documents.length !== 1) return false;
   const [document] = manifest.documents;
-  const pair = readSealedRecipePair(run.draft.binding, run.draft.recipe, manifest.pairSha256);
-  const profile = pair && scopedLineupProfile(pair.recipe.steps[0]);
+  const profile =
+    manifest.version === 3 && !run.pin
+      ? null
+      : await readSealedLineupBinding(
+          tx,
+          run.sourceId,
+          run.draft,
+          run.pin?.generation ?? 0,
+          manifest,
+        );
   return (
-    !!pair &&
-    profile?.reviewPolicy === "additive" &&
-    ("coverage" in profile ? profile.coverage : undefined) === order.coverage &&
-    pair.binding.editionYear === evidence.expectedYear &&
-    pair.binding.origin + pair.binding.entryPath === order.sourceUrl &&
+    !!profile &&
+    profile.coverage === order.coverage &&
+    profile.binding.editionYear === evidence.expectedYear &&
+    profile.binding.origin + profile.binding.entryPath === order.sourceUrl &&
     document.format === "html" &&
     document.url === order.sourceUrl
   );

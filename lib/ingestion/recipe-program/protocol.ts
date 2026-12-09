@@ -30,19 +30,38 @@ export type RecipeProgramValue =
   null | boolean | number | string | RecipeProgramValue[] | RecipeProgramObject;
 export type RecipeProgramObject = { [key: string]: RecipeProgramValue };
 
-export type RecipeProgramFailure =
-  | "invalidProgram"
-  | "invalidInput"
-  | "executionFailed"
-  | "resourceLimit"
-  | "invalidOutput"
-  | "outputTooLarge";
+export const programFailureReason = z.enum([
+  "invalidProgram",
+  "invalidInput",
+  "executionFailed",
+  "resourceLimit",
+  "invalidOutput",
+  "outputTooLarge",
+]);
+const programResult = z.discriminatedUnion("status", [
+  z.strictObject({ status: z.literal("parsed"), value: z.record(z.string(), z.json()) }),
+  z.strictObject({ status: z.literal("failed"), reason: programFailureReason }),
+]);
+export type RecipeProgramFailure = z.infer<typeof programFailureReason>;
+export type RecipeProgramResult = z.infer<typeof programResult>;
 
-export type RecipeProgramResult =
-  | { status: "parsed"; value: RecipeProgramObject }
-  | { status: "failed"; reason: RecipeProgramFailure };
+export const MAX_SERIALIZED_RESULT_BYTES = MAX_RECIPE_PROGRAM_OUTPUT_BYTES + 128;
+export function readProgramResult(serialized: string): RecipeProgramResult | null {
+  if (
+    serialized.length > MAX_SERIALIZED_RESULT_BYTES ||
+    Buffer.byteLength(serialized, "utf8") > MAX_SERIALIZED_RESULT_BYTES
+  )
+    return null;
+  try {
+    const result = programResult.safeParse(JSON.parse(serialized));
+    return result.success ? result.data : null;
+  } catch {
+    return null;
+  }
+}
 
 export const programFailure = (reason: RecipeProgramFailure): RecipeProgramResult => ({
   status: "failed",
   reason,
 });
+import { z } from "zod";

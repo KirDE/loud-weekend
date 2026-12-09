@@ -4,9 +4,9 @@ import type { RecipeBinding } from "./schema.ts";
 
 /** Match parser input against the immutable registered binding. */
 export function programCaptureInput(binding: RecipeBinding, captures: readonly Capture[]) {
-  const { entryPath, documentPaths, origin, editionYear } = binding;
-  const paths = [entryPath, ...documentPaths.filter((path) => path !== entryPath)];
-  const allowed = new Set(paths.map((path) => origin + path));
+  const { editionYear } = binding;
+  const routes = programDocumentRoutes(binding);
+  const allowed = new Set(routes.map(({ url }) => url));
   const byUrl = new Map<string, Capture>();
   for (const capture of captures) {
     const { success, data } = captureInput.safeParse(capture);
@@ -16,11 +16,19 @@ export function programCaptureInput(binding: RecipeBinding, captures: readonly C
       );
     byUrl.set(data.url, data);
   }
-  if (!byUrl.has(origin + entryPath))
+  if (!byUrl.has(routes[0].url))
     throw new RecipeReplayError("Executable recipe needs the exact entry capture");
-  const documents = paths.flatMap((path, index) => {
-    const capture = byUrl.get(origin + path);
-    return capture ? [{ ...capture, stepId: index === 0 ? "entry" : `document-${index}` }] : [];
+  const documents = routes.flatMap(({ url, stepId }) => {
+    const capture = byUrl.get(url);
+    return capture ? [{ ...capture, stepId }] : [];
   });
   return { editionYear, documents };
+}
+
+export function programDocumentRoutes({ origin, entryPath, documentPaths }: RecipeBinding) {
+  const paths = [entryPath, ...documentPaths.filter((path) => path !== entryPath)];
+  return paths.map((path, index) => ({
+    url: origin + path,
+    stepId: index === 0 ? "entry" : `document-${index}`,
+  }));
 }

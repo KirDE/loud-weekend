@@ -6,9 +6,11 @@ import {
   readArchiveEpisodeCandidate,
   readArchiveReviewEpisode,
 } from "./archive-review-episode.ts";
+import { compareRecipeCatalogue } from "./catalogue-comparison.ts";
 import { catalogueContextMatches, readRecipeCatalogueContext } from "./catalogue-context.ts";
 import {
   RECIPE_WORKER_LABEL,
+  readProgramCaptureEvidence,
   readWorkerRecipeCaptures,
   replayStoredRecipeCaptures,
   type CaptureAttempt,
@@ -18,7 +20,10 @@ import {
   isDirectRecipeSource,
   RecipeAdministratorRequiredError,
   requireRecipeAdministrator,
+  validateStoredRecipeDraft,
 } from "./drafts.ts";
+import { programReviewPreview } from "./program-review-preview.ts";
+import { readProgramSelectionProof } from "./program-selection.ts";
 import { recipeCollectionOutcome } from "./replay.ts";
 import { verifyScopedLineupInterval } from "./review-lineup-scope.ts";
 import { readLinkedAdmissionApproval } from "./review-linked-admission-receipt.ts";
@@ -45,6 +50,9 @@ type ReviewBlocker =
   | "organizerPageMismatch"
   | "lineupPageMismatch"
   | "lineupAcquisitionUnproven"
+  | "programCandidateOutOfScope"
+  | "programCaptureMismatch"
+  | "programLineupUnproven"
   | "admissionAcquisitionUnproven"
   | "admissionSourceMismatch"
   | "admissionApplicationPending"
@@ -67,6 +75,44 @@ type ReviewKey = { id: string; actorId: string };
 type WorkerReviewKey = { id: string; worker: CaptureAttempt };
 type ReviewScope = "staging" | "decision" | "application" | "admissionApplication";
 
+async function replayProgramReview(
+  tx: Prisma.TransactionClient,
+  request: ReviewKey | WorkerReviewKey,
+  now: string,
+) {
+  const capture = await readProgramCaptureEvidence(tx, request, now);
+  if (capture.status !== "verified") return capture;
+  const { attempt } = capture;
+  const { binding, recipe, editionId } = capture.draft;
+  const draft = validateStoredRecipeDraft(binding, recipe, attempt.revision);
+  if (draft.kind !== "program" || draft.programSha256 !== capture.programSha256)
+    return { status: "invalid" as const };
+
+  const selection = await readProgramSelectionProof(
+    tx,
+    attempt.sourceId,
+    { ...draft, editionId },
+    attempt.generation,
+  );
+  if (!selection) return { status: "blocked" as const, reason: "attemptNotCurrent" as const };
+  const { authority } = selection;
+  const projected = programReviewPreview(draft, capture.captures, capture.programResult, authority);
+  if (projected.status === "blocked") return projected;
+  const { preview } = projected;
+  const baseline = attempt.catalogueContext;
+  if (baseline && baseline.year !== preview.editionYear) return { status: "invalid" as const };
+  return {
+    status: "replayed" as const,
+    preview,
+    authority,
+    acquisitionFailures: undefined,
+    attempt: {
+      ...attempt,
+      comparison: baseline ? compareRecipeCatalogue(preview.observations, baseline) : null,
+    },
+  };
+}
+
 async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMatch">(
   tx: Prisma.TransactionClient,
   request: ReviewKey | WorkerReviewKey,
@@ -78,11 +124,29 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
   const blocked = (reason: ReviewBlocker) => ({ status: "blocked" as const, reason });
   const now = await databaseTime(tx);
   const worker = "worker" in request ? request.worker : null;
+  const run = await tx.importerRecipeCaptureRun.findUnique({
+    where: { id: request.id },
+    select: {
+      expiresAt: true,
+      manifestSha256: true,
+      manifest: true,
+      recordedBy: true,
+      draft: { select: { recipe: true } },
+    },
+  });
+  const manifest = run?.manifest;
+  const isProgram =
+    !!manifest && typeof manifest === "object" && "version" in manifest && manifest.version === 3;
+  const programReplay = isProgram
+    ? await replayProgramReview(tx, request, now.toISOString())
+    : undefined;
   const replay =
-    "worker" in request
+    programReplay ??
+    ("worker" in request
       ? await readWorkerRecipeCaptures(tx, request.id, request.worker, now.toISOString())
-      : await replayStoredRecipeCaptures(tx, request, now.toISOString());
-  if (replay.status !== "replayed") {
+      : await replayStoredRecipeCaptures(tx, request, now.toISOString()));
+  if (replay.status === "blocked") return replay;
+  if (replay.status !== "replayed" || !run) {
     return blocked(
       replay.status === "unavailable" && replay.reason === "expired"
         ? "captureExpired"
@@ -103,20 +167,15 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
       collectionOutcome: recipeCollectionOutcome(preview.steps),
     };
   }
-  const run = await tx.importerRecipeCaptureRun.findUniqueOrThrow({
-    where: { id: request.id },
-    select: {
-      expiresAt: true,
-      manifestSha256: true,
-      manifest: true,
-      recordedBy: true,
-      draft: { select: { recipe: true } },
-    },
-  });
   const recipe = importerRecipe.safeParse(run.draft.recipe);
-  if (!recipe.success) return blocked("replayUnavailable");
-  const scopedLineup = scopedLineupProfile(recipe.data.steps[0]);
-  const archiveRecipe = recipe.data.steps[0].archiveWatch;
+  const authority = programReplay?.status === "replayed" ? programReplay.authority : undefined;
+  if (!recipe.success && !authority) return blocked("replayUnavailable");
+  const scopedLineup = authority
+    ? { reviewPolicy: "additive" as const, coverage: "partial" as const }
+    : recipe.success
+      ? scopedLineupProfile(recipe.data.steps[0])
+      : undefined;
+  const archiveRecipe = recipe.data?.steps[0].archiveWatch;
   let archiveWatch;
   let archiveEvidenceSha256;
   if (archiveRecipe) {
@@ -136,7 +195,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     if (archiveWatch.outcome === "review" && !archiveEvidenceSha256)
       return blocked("archiveAcquisitionUnproven");
   }
-  const linkedAdmission = recipe.data.linkedAdmission;
+  const linkedAdmission = recipe.data?.linkedAdmission;
   if (scope === "admissionApplication" && !linkedAdmission)
     return blocked("admissionAcquisitionUnproven");
   let admissionObservation;
@@ -160,8 +219,9 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     if (baseline.version !== 3) return blocked("missingBaseline");
     const manifest = readSealedRecipeManifest(run.manifest, run.manifestSha256);
     if (
-      manifest?.version !== 2 ||
+      manifest?.version !== (authority ? 3 : 2) ||
       run.recordedBy !== RECIPE_WORKER_LABEL ||
+      (authority && lock && scope === "staging" && !worker) ||
       manifest.documents.length !== 1 ||
       preview.documents.length !== 1
     ) {
@@ -219,6 +279,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
       editionId: attempt.editionId,
       editionYear: baseline.year,
       festivalId: baseline.festivalId,
+      ...(authority && { festivalSlug: authority.festivalSlug }),
       edition: { is: { recordState: "CURRENT", year: baseline.year } },
       enabled: true,
       configurationBackfilledAt: { not: null },

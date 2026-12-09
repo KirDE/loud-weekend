@@ -11,12 +11,14 @@ import {
   createLocalRecipeOriginBudget,
   type RecipeOriginBudget,
 } from "./origin-budget.ts";
+import { programDocumentRoutes } from "./program-captures.ts";
 import { diagnoseRecipeReplay } from "./replay.ts";
 import {
+  MAX_DOCUMENT_BYTES,
+  recipeBinding,
   recipeStepByteLimit,
   recipeStepPath,
   validateRecipePair,
-  type RecipeStep,
 } from "./schema.ts";
 
 /** Trusted capability: one policy-checked GET; no redirects, retries, or fallback. No default live adapter. */
@@ -24,7 +26,7 @@ type RequestDocument = (
   url: string,
   options: { redirect: "manual"; signal: AbortSignal },
 ) => Promise<Response>;
-type AcquiredDocument = { body: string; observedAt: string; receipt: CaptureAcquisition };
+type AcquiredDocument = Omit<Capture, "url"> & { receipt: CaptureAcquisition };
 
 async function readBody(
   response: Response,
@@ -68,15 +70,15 @@ async function readBody(
   }
 }
 
-/** Native callers must supply the shared database budget; the default is for offline fixtures. */
-export function createRecipeAcquirer(
+function createBoundedRecipeRequest(
   request: RequestDocument,
-  now: () => number = Date.now,
-  claimOrigin: RecipeOriginBudget = createLocalRecipeOriginBudget(now),
+  now: () => number,
+  claimOrigin: RecipeOriginBudget,
 ) {
   async function fetchDocument(
     url: string,
-    step: RecipeStep,
+    expectedFormat: Capture["format"] | undefined,
+    maxBytes: number,
     signal: AbortSignal,
     pause: (value: string | null) => void,
   ): Promise<AcquiredDocument | Failure> {
@@ -99,19 +101,29 @@ export function createRecipeAcquirer(
       }
       const declaredType = response.headers.get("content-type");
       const contentType = captureContentType(declaredType);
+      const format =
+        expectedFormat ??
+        (contentType &&
+          (supportsCaptureFormat(contentType, "html")
+            ? "html"
+            : supportsCaptureFormat(contentType, "json")
+              ? "json"
+              : undefined));
       // The pinned recipe still chooses the parser; an explicit contradictory header cannot authorize input.
       if (
-        declaredType !== null &&
-        (contentType === null || !supportsCaptureFormat(contentType, step.format))
+        !format ||
+        (declaredType !== null &&
+          (contentType === null || !supportsCaptureFormat(contentType, format)))
       ) {
         await response.body?.cancel();
         return { reason: "unexpectedContentType" };
       }
-      const result = await readBody(response, signal, recipeStepByteLimit(step));
+      const result = await readBody(response, signal, maxBytes);
       signal.throwIfAborted();
       if (!("body" in result)) return result;
       return {
         ...result,
+        format,
         observedAt: new Date(now()).toISOString(),
         receipt: {
           requestedUrl: url,
@@ -126,10 +138,11 @@ export function createRecipeAcquirer(
     }
   }
 
-  async function acquireOne(
+  return async function acquireOne(
     origin: string,
     url: string,
-    step: RecipeStep,
+    expectedFormat: Capture["format"] | undefined,
+    maxBytes: number,
     signal: AbortSignal,
     deadline: number,
   ): Promise<AcquiredDocument | Failure> {
@@ -143,7 +156,7 @@ export function createRecipeAcquirer(
       result =
         performance.now() >= deadline
           ? { reason: "deadline" }
-          : await fetchDocument(url, step, signal, (value) => {
+          : await fetchDocument(url, expectedFormat, maxBytes, signal, (value) => {
               retryAfter = value;
             });
     } finally {
@@ -153,8 +166,16 @@ export function createRecipeAcquirer(
     return owned && !signal.aborted && performance.now() < deadline
       ? result
       : { reason: "deadline" };
-  }
+  };
+}
 
+/** Native callers must supply the shared database budget; the default is for offline fixtures. */
+export function createRecipeAcquirer(
+  request: RequestDocument,
+  now: () => number = Date.now,
+  claimOrigin: RecipeOriginBudget = createLocalRecipeOriginBudget(now),
+) {
+  const acquireOne = createBoundedRecipeRequest(request, now, claimOrigin);
   return async (bindingInput: unknown, recipeInput: unknown) => {
     const { binding, recipe } = validateRecipePair(bindingInput, recipeInput);
     const deadline = performance.now() + RECIPE_ACQUISITION_MS;
@@ -168,16 +189,52 @@ export function createRecipeAcquirer(
       const candidate = replay.steps[index];
       if (candidate.outcome !== "failed" || candidate.reason !== "captureUnavailable") continue;
       const url = binding.origin + recipeStepPath(binding, step);
-      const result = await acquireOne(binding.origin, url, step, signal, deadline);
+      const result = await acquireOne(
+        binding.origin,
+        url,
+        step.format,
+        recipeStepByteLimit(step),
+        signal,
+        deadline,
+      );
       if ("reason" in result) {
         failures.push({ ...result, stepId: step.id });
         continue;
       }
       const { receipt, ...input } = result;
-      captures.push({ ...input, url, format: step.format });
+      captures.push({ ...input, url });
       acquisition.push(receipt);
       replay = diagnoseRecipeReplay(binding, recipe, captures);
     }
     return { captures, acquisition, failures, replay };
+  };
+}
+
+/** Acquire one direct document authorized by the already registered executable binding. */
+export function createProgramAcquirer(
+  request: RequestDocument,
+  claimOrigin: RecipeOriginBudget,
+  now: () => number = Date.now,
+) {
+  const acquireOne = createBoundedRecipeRequest(request, now, claimOrigin);
+  return async (bindingInput: unknown, requestedUrl?: string) => {
+    const binding = recipeBinding.parse(bindingInput);
+    const routes = programDocumentRoutes(binding);
+    const route =
+      requestedUrl === undefined ? routes[0] : routes.find(({ url }) => url === requestedUrl);
+    if (!route) throw new Error("Program requested a document outside its bound public routes");
+    const signal = AbortSignal.timeout(RECIPE_ACQUISITION_MS);
+    const result = await acquireOne(
+      binding.origin,
+      route.url,
+      undefined,
+      MAX_DOCUMENT_BYTES,
+      signal,
+      performance.now() + RECIPE_ACQUISITION_MS,
+    );
+    if ("reason" in result)
+      return { captures: [], acquisition: [], failures: [{ ...result, stepId: route.stepId }] };
+    const { receipt, ...capture } = result;
+    return { captures: [{ ...capture, url: route.url }], acquisition: [receipt], failures: [] };
   };
 }

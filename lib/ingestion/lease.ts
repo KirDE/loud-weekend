@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { isPrismaSerializationConflict } from "../prisma-errors.ts";
+import type { ProgramLineupAuthority } from "./recipe-program/evidence.ts";
+import type { readActiveStoredRecipe } from "./recipes/activation.ts";
 import {
   readRecipeCatalogueContext,
   RecipeCatalogueContextError,
 } from "./recipes/catalogue-context.ts";
-import type { ImporterRecipe } from "./recipes/schema.ts";
+import type { z } from "zod";
+import type { ImporterRecipe, recipeProgram } from "./recipes/schema.ts";
 import { RecipeNotApplicableError } from "./recipes/drafts.ts";
 
 type SourceScope = { editionId: string; sourceId: string };
@@ -32,7 +35,10 @@ export type SourceLeaseCompletion = {
 type Completion = SourceLeaseCompletion;
 
 type RecipeSelectionPin = { sourceId: string; revision: number; generation: number };
-export type RecipeAttemptPin = RecipeSelectionPin & { attemptId: string };
+export type RecipeAttemptPin = RecipeSelectionPin & {
+  attemptId: string;
+  program?: { programSha256: string; authority: ProgramLineupAuthority };
+};
 type LeaseWriteClient = Pick<PrismaClient, "$queryRaw">;
 
 function validateOwner(owner: string) {
@@ -108,11 +114,11 @@ async function recordRecipeAttempt(
   lease: LeaseIdentity,
   pin: RecipeAttemptPin,
   editionId: string,
-  recipe: ImporterRecipe,
+  recipe: ImporterRecipe | z.infer<typeof recipeProgram>,
 ) {
-  const hasTicketEvidence = recipe.steps.some(
-    ({ fields }) => fields.ordinaryAdmission !== undefined,
-  );
+  const hasTicketEvidence =
+    recipe.version === 1 &&
+    recipe.steps.some(({ fields }) => fields.ordinaryAdmission !== undefined);
   const catalogueContext = await readRecipeCatalogueContext(
     tx,
     editionId,
@@ -131,19 +137,37 @@ async function recordRecipeAttempt(
   return { lease, pin, catalogueContext };
 }
 
+function attemptPin(
+  selection: NonNullable<Awaited<ReturnType<typeof readActiveStoredRecipe>>>,
+): RecipeAttemptPin {
+  const { sourceId, revision, generation } = selection;
+  return {
+    sourceId,
+    revision,
+    generation,
+    attemptId: randomUUID(),
+    ...(selection.kind === "program" && {
+      program: { programSha256: selection.programSha256, authority: selection.programAuthority },
+    }),
+  };
+}
+
 /** Internal exact recipe claim, without jumping a source's normal cadence/backoff. */
 export async function claimRecipeSourceLease(
   db: PrismaClient,
   { sourceId, editionId, owner, ttlMs }: SourceScope & Pick<ClaimOptions, "owner" | "ttlMs">,
 ) {
-  const { readActiveRecipe } = await import("./recipes/activation.ts");
+  const { readActiveStoredRecipe } = await import("./recipes/activation.ts");
   return claimInSnapshot(db, async (tx) => {
-    const selection = await readActiveRecipe(tx, sourceId, "lease-claim");
+    const selection = await readActiveStoredRecipe(tx, sourceId, "lease-claim");
     if (!selection || selection.editionId !== editionId) return null;
-    const pin = { ...selection, attemptId: randomUUID() };
+    const pin =
+      selection.kind === "program"
+        ? attemptPin(selection)
+        : { ...selection, attemptId: randomUUID() };
     const options = { owner, ttlMs, now: new Date(), limit: 1 };
     validateClaimOptions(options);
-    const [lease] = await claimSources(tx, options, pin);
+    const [lease] = await claimSources(tx, options, { ...pin, editionId });
     if (!lease) return null;
     const { id, updatedAt } = lease;
     return recordRecipeAttempt(tx, { id, updatedAt, owner }, pin, editionId, selection.recipe);
@@ -186,7 +210,7 @@ export async function claimNextDueSource(
 ) {
   const { owner, now, ttlMs } = options;
   const bounded = snapshotClaimOptions({ owner, now, ttlMs, limit: 1 });
-  const { readActiveRecipe } = await import("./recipes/activation.ts");
+  const { readActiveStoredRecipe } = await import("./recipes/activation.ts");
   await markDeprecatedSources(db, bounded.now);
   return claimInSnapshot(db, async (tx) => {
     const [due] = await claimSources(tx, bounded, "scheduled");
@@ -198,16 +222,11 @@ export async function claimNextDueSource(
     // cannot claim it, even when the selection was just inserted for the first time.
     const attempt = await (async () => {
       try {
-        const selection = await readActiveRecipe(tx, id, "preview");
+        const selection = await readActiveStoredRecipe(tx, id, "preview");
         if (!selection) return null;
         if (selection.editionId !== editionId)
           throw new RecipeNotApplicableError("Recipe does not match claimed source");
-        const pin = {
-          sourceId: id,
-          revision: selection.revision,
-          generation: selection.generation,
-          attemptId: randomUUID(),
-        };
+        const pin = attemptPin(selection);
         return await recordRecipeAttempt(tx, lease, pin, editionId, selection.recipe);
       } catch (error) {
         const reason =
