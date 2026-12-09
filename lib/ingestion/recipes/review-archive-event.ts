@@ -15,15 +15,19 @@ type ArchiveCommand = { actorId: string; case: ArchiveEventCase } & (
   { operation: "inspectArchiveEvent" } | { operation: "holdArchiveEvent"; proofSha256: string }
 );
 const blocked = <T extends string>(reason: T) => ({ status: "blocked" as const, reason });
+const MAX_HOLD_ATTEMPTS = 4;
 
 function archiveHoldSerializationAbort(error: unknown) {
-  // The driver can throw directly when the serializable commit, rather than a query, aborts.
-  return (
-    isPrismaSerializationConflict(error) ||
-    (error instanceof Error &&
-      error.name === "DriverAdapterError" &&
-      (error.cause as { originalCode?: string } | undefined)?.originalCode === "40001")
-  );
+  if (isPrismaSerializationConflict(error)) return true;
+  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2010") {
+    const adapter = error.meta?.driverAdapterError as
+      { cause?: { originalCode?: string } } | undefined;
+    return (adapter?.cause?.originalCode ?? error.meta?.code) === "40P01";
+  }
+  // The driver can throw directly when a serializable commit aborts.
+  if (!(error instanceof Error) || error.name !== "DriverAdapterError") return false;
+  const code = (error.cause as { originalCode?: string } | undefined)?.originalCode;
+  return code === "40001" || code === "40P01";
 }
 
 /** The archive operator can leave a case for human review and cannot apply a decision. */
@@ -84,10 +88,13 @@ export async function reviewArchiveEvent(db: PrismaClient, command: ArchiveComma
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
-  try {
-    return await run();
-  } catch (error) {
-    if (!hold || !archiveHoldSerializationAbort(error)) throw error;
-    return run();
+  if (!hold) return run();
+  for (let attempt = 1; attempt < MAX_HOLD_ATTEMPTS; attempt++) {
+    try {
+      return await run();
+    } catch (error) {
+      if (!archiveHoldSerializationAbort(error)) throw error;
+    }
   }
+  return run();
 }

@@ -1114,3 +1114,130 @@ test("archive operator binds an audited hold to the current exact proof while ke
   assert.deepEqual(await verifyDispatchEvent(db, newNotice), { ready: false, obsolete: true });
   await fixture.noEffects();
 });
+
+test("archive hold retries two PostgreSQL aborts and bounds retries without duplicating audit receipts", async (t) => {
+  const fixture = await archiveFixture(t);
+  await db.user.upsert({
+    where: { id: OPERATOR_ID },
+    create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
+    update: {},
+  });
+  await fixture.register();
+  const firstBody = "<main>Unknown archive page</main>";
+  await fixture.select(firstBody, { outcome: "review", reason: "heroUnproven" });
+  async function prepareHold(body: string) {
+    const observed = await fixture.observe(body);
+    const notice = await exactArchiveEvent(observed.claim.pin.attemptId);
+    const event = { sourceId: notice.sourceId, eventId: notice.eventId };
+    const proof = await reviewArchiveEvent(db, {
+      operation: "inspectArchiveEvent",
+      case: event,
+      actorId: OPERATOR_ID,
+    });
+    assert(proof.status === "ready");
+    const command = {
+      operation: "holdArchiveEvent" as const,
+      case: event,
+      actorId: OPERATOR_ID,
+      proofSha256: proof.proofSha256,
+    };
+    return { command, proof, state: observed.state };
+  }
+  const first = await prepareHold(firstBody);
+
+  t.after(async () => {
+    await db.$executeRaw`DROP TRIGGER IF EXISTS archive_hold_retry_fixture_fault ON "AdminAuditEntry"`;
+    await db.$executeRaw`DROP FUNCTION IF EXISTS archive_hold_retry_fixture_fault()`;
+    await db.$executeRaw`DROP TABLE IF EXISTS archive_hold_retry_fixture_config`;
+    await db.$executeRaw`DROP SEQUENCE IF EXISTS archive_hold_retry_fixture_attempts`;
+  });
+  await db.$executeRaw`CREATE SEQUENCE archive_hold_retry_fixture_attempts`;
+  await db.$executeRaw`
+    CREATE TABLE archive_hold_retry_fixture_config (event_id text, max_failed integer, error_code text)
+  `;
+  await db.$executeRaw`
+    CREATE FUNCTION archive_hold_retry_fixture_fault() RETURNS trigger LANGUAGE plpgsql AS $$
+    DECLARE
+      fault archive_hold_retry_fixture_config%ROWTYPE;
+    BEGIN
+      SELECT * INTO fault FROM archive_hold_retry_fixture_config WHERE event_id = NEW.target;
+      IF FOUND AND nextval('archive_hold_retry_fixture_attempts') <= fault.max_failed THEN
+        RAISE EXCEPTION 'fixture archive hold audit failure' USING ERRCODE = fault.error_code;
+      END IF;
+      RETURN NEW;
+    END;
+    $$
+  `;
+  await db.$executeRaw`
+    CREATE TRIGGER archive_hold_retry_fixture_fault BEFORE INSERT ON "AdminAuditEntry"
+    FOR EACH ROW WHEN (NEW.action = 'ingestion.recipe.hold-archive-event')
+    EXECUTE FUNCTION archive_hold_retry_fixture_fault()
+  `;
+  async function inject(eventId: string, failures: number, sqlState: string) {
+    await db.$executeRaw`DELETE FROM archive_hold_retry_fixture_config`;
+    await db.$executeRaw`ALTER SEQUENCE archive_hold_retry_fixture_attempts RESTART WITH 1`;
+    await db.$executeRaw`
+      INSERT INTO archive_hold_retry_fixture_config VALUES (${eventId}, ${failures}, ${sqlState})
+    `;
+  }
+  async function attempts() {
+    const [row] = await db.$queryRaw<{ count: number }[]>`
+      SELECT CAST(CASE WHEN is_called THEN last_value ELSE 0 END AS integer) AS count
+      FROM archive_hold_retry_fixture_attempts
+    `;
+    return row.count;
+  }
+  const audits = (target: string) =>
+    db.adminAuditEntry.count({
+      where: {
+        action: "ingestion.recipe.hold-archive-event",
+        target,
+        resourceKey: fixture.scope.sourceId,
+      },
+    });
+  const candidate = (id: string) => db.ingestionCandidate.findUniqueOrThrow({ where: { id } });
+
+  await inject(first.command.case.eventId, 2, "40001");
+  const originalCandidate = await candidate(first.proof.candidateId);
+  const receipt = await reviewArchiveEvent(db, first.command);
+  assert(receipt.status === "held");
+  assert.equal(receipt.candidateId, first.proof.candidateId);
+  assert.equal(await attempts(), 3);
+  assert.equal(await audits(first.command.case.eventId), 1);
+  assert.deepEqual(await reviewArchiveEvent(db, first.command), receipt);
+  assert.equal(await attempts(), 3);
+  assert.deepEqual(await candidate(first.proof.candidateId), originalCandidate);
+  assert.deepEqual(
+    await db.festivalSource.findUniqueOrThrow({ where: fixture.where }),
+    first.state,
+  );
+
+  const second = await prepareHold("<main>Another undated archive page</main>");
+  const target = second.command.case.eventId;
+  const nextCandidate = await candidate(second.proof.candidateId);
+  await inject(target, 8, "22023");
+  await assert.rejects(
+    reviewArchiveEvent(db, second.command),
+    /fixture archive hold audit failure/,
+  );
+  assert.equal(await attempts(), 1);
+  assert.equal(await audits(target), 0);
+  await inject(target, 8, "40001");
+  await assert.rejects(reviewArchiveEvent(db, second.command), /write conflict or a deadlock/);
+  assert.equal(await attempts(), 4);
+  assert.equal(await audits(target), 0);
+  assert.deepEqual(await candidate(second.proof.candidateId), nextCandidate);
+  assert.deepEqual(
+    await db.festivalSource.findUniqueOrThrow({ where: fixture.where }),
+    second.state,
+  );
+
+  await inject(target, 1, "40P01");
+  const recovered = await reviewArchiveEvent(db, second.command);
+  assert(recovered.status === "held");
+  assert.equal(await attempts(), 2);
+  assert.equal(await audits(target), 1);
+  assert.deepEqual(await reviewArchiveEvent(db, second.command), recovered);
+  assert.deepEqual(await candidate(second.proof.candidateId), nextCandidate);
+  await fixture.noEffects();
+});
