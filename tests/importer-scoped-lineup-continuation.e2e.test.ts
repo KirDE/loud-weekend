@@ -365,7 +365,7 @@ test("a native partial announcement appends new canonical names once and keeps o
   await drainIngestionNotificationOutbox(db);
   const notifications = await db.notificationEvent.findMany({
     where: { festivalId: fixture.festivalKey },
-    include: { deliveries: true },
+    include: { deliveries: { where: { userId: fixture.actor.id } } },
   });
   assert.equal(notifications.length, 2);
   for (const notification of notifications) {
