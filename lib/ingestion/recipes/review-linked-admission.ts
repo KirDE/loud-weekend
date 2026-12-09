@@ -190,6 +190,18 @@ export async function reviewLinkedAdmissionEvent(db: PrismaClient, command: Admi
     )
       return blocked("eventMismatch");
 
+    const hold = await readAdmissionEventHold(tx, event, completedAt);
+    const matchingHold =
+      hold.status === "recorded" &&
+      (requestedDigest === null || requestedDigest === hold.decisionSha256);
+    const heldDisposition = matchingHold
+      ? { status: "blocked" as const, reason: "evidenceUncertain", auditId: hold.auditId }
+      : hold.status === "missing"
+        ? null
+        : decisionConflict;
+    // An exact hold retry recovers its own receipt even if an administrator later decides the candidate.
+    if (command.operation === "holdAdmissionEvent" && heldDisposition) return heldDisposition;
+
     const stamp = { eventId: event.eventId, completedAt };
     const previous = await readLinkedAdmissionApproval(tx, candidateId);
     if (previous.status !== "missing") {
@@ -221,13 +233,7 @@ export async function reviewLinkedAdmissionEvent(db: PrismaClient, command: Admi
         ? blocked("candidateRejected")
         : decisionConflict;
     }
-    const hold = await readAdmissionEventHold(tx, event, completedAt);
-    if (hold.status === "invalid") return decisionConflict;
-    if (hold.status === "recorded") {
-      if (requestedDigest !== null && requestedDigest !== hold.decisionSha256)
-        return decisionConflict;
-      return { status: "blocked" as const, reason: "evidenceUncertain", auditId: hold.auditId };
-    }
+    if (heldDisposition) return heldDisposition;
     const locked = await lockLinkedAdmissionPlan(tx, key);
     if (locked.status !== "matched") return locked;
     const { plan, match } = locked;

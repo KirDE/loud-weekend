@@ -91,11 +91,13 @@ Update the installed runbook to allow the exact scoped client, then set
 
 The client returns a bounded plan, exact evidence, and decision digest. After
 checking the existing source, homepage dates, child route and stock evidence,
-the agent submits that same digest when the plan agrees. An uncertain reply can
-be reconciled by one identical approval. A replay returns the original audit
-and publication IDs. A recorded hold returns its original audit ID and
-stops automatic decisions for that event. An initial terminal receipt or
-obsolete event stays quiet. The agent reports an unresolved blocker once.
+the agent submits that same digest when the plan agrees. If the approval or
+hold response is lost, the agent can retry that exact command once to recover
+its original audit ID and the publication ID when applicable. A later
+administrator decision leaves the original hold receipt readable. A recorded hold
+stops automatic decisions for that event. If the first inspection finds an
+approval, an administrator rejection, a recorded hold, or an obsolete event,
+the client requests no reply. A genuine blocker on a pending case is reported once.
 
 For a verified new decision, the client renders one Russian terminal message
 from the audited outcome. The receiver requests the normal final reply in its

@@ -2,7 +2,7 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-  admissionTerminalMessage,
+  admissionReplyDisposition,
   approveOperation,
   executeAdmissionRequest,
   holdOperation,
@@ -66,8 +66,7 @@ export function runAdmissionClient(args, config, launch) {
     request,
     launch,
   );
-  const terminalMessage = admissionTerminalMessage(event, result);
-  return { ...result, ...(terminalMessage && { terminalMessage }) };
+  return { ...result, ...admissionReplyDisposition(event, request.operation, result) };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

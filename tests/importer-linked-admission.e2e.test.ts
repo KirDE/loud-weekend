@@ -662,6 +662,34 @@ test("one durable admission hold stops automatic decisions and preserves adminis
     ...manual,
     decisionSource: "administrator",
   });
+  assert.deepEqual(await reviewLinkedAdmissionEvent(db, hold), receipt);
+});
+
+test("admission inspection sees a verified rejection that landed after dispatch readiness", async (t) => {
+  const fixture = await admissionFixture(t);
+  await installFixtureOperator();
+  await fixture.register();
+  await fixture.selectFixture();
+  const staged = await fixture.fetchAndStage();
+  const { event } = await exactAdmissionEvent(staged);
+  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: true, obsolete: false });
+  const rejected = await rejectRecipeReview(db, {
+    actorId: fixture.scope.actorId,
+    candidateId: event.candidateId,
+    captureId: event.captureId,
+    manifestSha256: event.manifestSha256,
+    reason: "insufficientEvidence",
+  });
+  assert.equal(rejected.status, "rejected");
+  assert.deepEqual(
+    await reviewLinkedAdmissionEvent(db, {
+      operation: "inspectAdmissionEvent",
+      actorId: OPERATOR_ID,
+      event,
+    }),
+    { status: "blocked", reason: "candidateRejected" },
+  );
+  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: false, obsolete: true });
 });
 
 test("the admission operator cannot change known dates or decide a superseded generation", async (t) => {

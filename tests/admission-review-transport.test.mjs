@@ -65,6 +65,51 @@ test("admission dispatch wire requires the full exact review scope", () => {
   }
 });
 
+test("an already concluded event stays quiet on first inspection without losing exact retry receipts", () => {
+  const held = { status: "blocked", reason: "evidenceUncertain", auditId: "hold_1" };
+  const normalized = (action, result) =>
+    runAdmissionClient(
+      [action, ...eventArgs, ...(action === "inspect" ? [] : [decisionSha256])],
+      client,
+      () => reply(result),
+    );
+  const rejection = { status: "blocked", reason: "candidateRejected" };
+  const administrator = { ...approved, decisionSource: "administrator" };
+  for (const [action, result] of [
+    ["inspect", rejection],
+    ["inspect", held],
+    ["inspect", approved],
+    ["inspect", { ...approved, publicationId: null }],
+    ["inspect", administrator],
+    ["approve", rejection],
+    ["approve", held],
+    ["approve", administrator],
+    ["hold", approved],
+  ]) {
+    const observed = normalized(action, result);
+    assert.deepEqual(
+      observed,
+      { ...result, noReply: true },
+      `${action} ${result.reason ?? result.status}`,
+    );
+  }
+  const hold = normalized("hold", held);
+  assert.match(hold.terminalMessage, /Причина evidenceUncertain\. Аудит hold_1\./);
+  assert.deepEqual(normalized("hold", held), hold);
+  const approval = normalized("approve", approved);
+  assert.match(approval.terminalMessage, /Публикация pub_1.*Аудит audit_1/);
+  assert.deepEqual(normalized("approve", approved), approval);
+  assert.match(
+    normalized("inspect", { status: "blocked", reason: "dateCorrectionConfirmationRequired" })
+      .terminalMessage,
+    /Причина dateCorrectionConfirmationRequired/,
+  );
+  assert.throws(
+    () => normalized("hold", { status: "blocked", reason: "evidenceUncertain" }),
+    /Invalid admission review response/,
+  );
+});
+
 test("the admission command carries only the exact event and decision through the fixed relay", async () => {
   const document = {
     stepId: "home",
@@ -159,6 +204,7 @@ test("the receiver routes one verified terminal result to its configured Telegra
     assert.equal(params.idempotencyKey, "festival-import-" + event.eventId);
     assert(params.message.includes("admission-review-client.mjs inspect " + eventArgs.join(" ")));
     assert.match(params.message, /decisionSha256/);
+    assert.match(params.message, /noReply: true, reply NO_REPLY and send nothing else/);
     assert.match(params.message, /copy terminalMessage exactly as the normal final reply/);
     assert.doesNotMatch(params.message, /lineup-review-client|organizer-review-client/);
     assert.equal(params.deliver, true);

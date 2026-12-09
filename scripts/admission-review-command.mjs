@@ -82,13 +82,12 @@ export function executeAdmissionRequest(command, args, request, launch, blockedE
     status === blockedExit &&
     body?.status === "blocked" &&
     matches(body.reason, /^[A-Za-z]{1,64}$/)
-  )
-    return {
-      status: "blocked",
-      reason: body.reason,
-      ...(body.reason === "evidenceUncertain" &&
-        matches(body.auditId, identifier) && { auditId: body.auditId }),
-    };
+  ) {
+    const result = { status: "blocked", reason: body.reason };
+    if (body.reason !== "evidenceUncertain") return result;
+    if (matches(body.auditId, identifier)) return { ...result, auditId: body.auditId };
+    throw new Error("Invalid admission review response");
+  }
   if (status === 0 && body?.status === "approved") {
     const { auditId, publicationId, decisionSource } = body;
     if (
@@ -108,20 +107,28 @@ export function executeAdmissionRequest(command, args, request, launch, blockedE
   throw new Error("Invalid admission review response");
 }
 
-export function admissionTerminalMessage(event, result) {
+export function admissionReplyDisposition(event, operation, result) {
+  if (result.status === "ready") return {};
   const reference = `Кандидат ${event.candidateId}`;
-  if (result.status === "approved" && result.decisionSource === "admissionEvent") {
+  if (result.status === "approved") {
+    if (operation !== approveOperation || result.decisionSource !== "admissionEvent")
+      return { noReply: true };
     const disposition = result.publicationId
       ? `Данные о билетах обновлены. Публикация ${result.publicationId}.`
       : "Проверка данных о билетах завершена без изменений.";
-    return `${disposition} ${reference}. Аудит ${result.auditId}.`;
+    return { terminalMessage: `${disposition} ${reference}. Аудит ${result.auditId}.` };
   }
   if (
-    result.status === "blocked" &&
-    !["attemptNotCurrent", "eventMismatch", "captureExpired"].includes(result.reason)
-  )
-    return (
+    ["attemptNotCurrent", "eventMismatch", "captureExpired", "candidateRejected"].includes(
+      result.reason,
+    ) ||
+    (result.reason === "evidenceUncertain" && operation !== holdOperation)
+  ) {
+    return { noReply: true };
+  }
+  return {
+    terminalMessage:
       `Проверка данных о билетах остановлена. ${reference}. Причина ${result.reason}.` +
-      (result.auditId ? ` Аудит ${result.auditId}.` : "")
-    );
+      (result.auditId ? ` Аудит ${result.auditId}.` : ""),
+  };
 }
