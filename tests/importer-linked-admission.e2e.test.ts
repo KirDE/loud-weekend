@@ -1,0 +1,450 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test, { type TestContext } from "node:test";
+import { db } from "../lib/db.ts";
+import { claimRecipeSourceLease, releaseOwnedSourceLease } from "../lib/ingestion/lease.ts";
+import { changeRecipeActivation } from "../lib/ingestion/recipes/activation.ts";
+import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
+import {
+  replayStoredRecipeCaptures,
+  storeRecipeCaptures,
+} from "../lib/ingestion/recipes/capture-store.ts";
+import { registerRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
+import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
+import { readRecipeImportEvent } from "../lib/ingestion/recipes/import-event.ts";
+import {
+  inspectStagedRecipeReview,
+  lockCompletedRecipeCandidate,
+} from "../lib/ingestion/recipes/review-preflight.ts";
+import { stageRecipeReview } from "../lib/ingestion/recipes/review-staging.ts";
+import {
+  readSealedRecipeManifest,
+  replaySealedRecipe,
+} from "../lib/ingestion/recipes/sealed-replay.ts";
+import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+
+requireLocalDisposableDatabase(process.env.DATABASE_URL);
+test.after(() => db.$disconnect());
+
+const dates = '<p class="dates">26-29 Aug 2027</p>';
+const link = '<a id="admission" href="/admission">Tickets</a>';
+const home = dates + link;
+const tickets =
+  dates +
+  '<article><h2>Ordinary Admission</h2><p class="when">August 2027</p>' +
+  '<p class="stock">On sale</p><div class="offer">' +
+  "<span>Full Price</span><span>£120.00</span>" +
+  '<a href="https://seller.example.test/event/AB12">Buy</a></div></article>';
+const revision = 1;
+const marker = { kind: "html", selector: ".dates", dateRange: "englishMonthDayRange" };
+const recipe = {
+  version: 1,
+  recipeId: "linked-admission-fixture",
+  revision,
+  linkedAdmission: true,
+  steps: [
+    {
+      id: "home",
+      access: { kind: "entry" },
+      format: "html",
+      section: "body",
+      edition: marker,
+      fields: {},
+    },
+    {
+      id: "admission",
+      access: { kind: "link", from: "home", selector: "#admission", targetPath: "/admission" },
+      format: "html",
+      section: "body",
+      edition: marker,
+      fields: {
+        ordinaryAdmission: {
+          kind: "pricedProducts",
+          cardSelector: "article",
+          productSelector: "h2",
+          productLabels: ["Ordinary Admission"],
+          productDateSelector: ".when",
+          stockSelector: ".stock",
+          soldOutText: "Sold Out",
+          offerSelector: ".offer",
+          priceSelector: "span",
+          fullPriceLabels: ["Full Price"],
+          buySelector: "a",
+          buyText: "Buy",
+          currency: "GBP",
+          sellerOrigin: "https://seller.example.test",
+          sellerPathPrefix: "/event/",
+        },
+      },
+    },
+  ],
+};
+
+async function admissionFixture(t: TestContext) {
+  const slug = "linked-admission-" + randomUUID();
+  const origin = `https://${slug}.example.test`;
+  const url = origin + "/";
+  const childUrl = origin + "/admission";
+  const binding = {
+    version: 1,
+    bindingId: "linked-admission-fixture",
+    revision,
+    origin,
+    editionYear: 2027,
+    entryPath: "/",
+    documentPaths: ["/", "/admission"],
+  };
+  const actor = await db.user.create({ data: { email: slug + "@example.test", role: "ADMIN" } });
+  const festival = await db.festival.create({
+    data: {
+      slug,
+      name: "Ordinary admission fixture",
+      country: "United Kingdom",
+      countryCode: "GB",
+      officialUrl: origin,
+      genres: [],
+    },
+  });
+  const edition = await db.festivalEdition.create({
+    data: {
+      festivalId: festival.id,
+      year: binding.editionYear,
+      recordState: "CURRENT",
+      startDate: new Date("2027-08-26"),
+      endDate: new Date("2027-08-29"),
+      ticketsUrl: childUrl,
+      ticketStatus: "SOLD_OUT",
+      completeness: "PARTIAL",
+      status: "PARTIAL",
+      sourceUpdatedAt: new Date(),
+    },
+  });
+  const source = await db.festivalSource.create({
+    data: {
+      festivalId: festival.id,
+      festivalSlug: slug,
+      editionId: edition.id,
+      editionYear: edition.year,
+      url,
+      strategies: ["official_markup"],
+      parserKey: "manual_review",
+      refreshPolicy: "weekly",
+      cadenceSeconds: 604800,
+      enabled: true,
+      configurationBackfilledAt: new Date(),
+    },
+  });
+  const scope = { sourceId: source.id, editionId: edition.id, actorId: actor.id };
+  const where = { id: source.id };
+  t.after(() =>
+    db.$transaction(async (tx) => {
+      // The Quality workflow resets immutable fixture history after these suites.
+      await tx.importerRecipeCaptureBody.deleteMany({ where: { run: { sourceId: source.id } } });
+      await tx.importerRecipeOriginBudget.deleteMany({ where: { origin } });
+      await tx.festivalSource.update({ where, data: { enabled: false } });
+    }),
+  );
+  const bodies = (observedAt: string) => [
+    { url, body: home, observedAt, format: "html" as const },
+    { url: childUrl, body: tickets, observedAt, format: "html" as const },
+  ];
+  const selectFixture = () =>
+    // Install only in this disposable fixture. Protected selection is still unavailable.
+    db.importerRecipeActivation.create({ data: { sourceId: source.id, generation: 1, revision } });
+  const register = () => registerRecipeDraft(db, scope, binding, recipe);
+  const claim = async () => {
+    await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
+    const lease = await claimRecipeSourceLease(db, {
+      ...scope,
+      owner: randomUUID(),
+      ttlMs: 120_000,
+    });
+    assert(lease);
+    return lease;
+  };
+  const fetchAndStage = async ({
+    entryHtml = home,
+    childHtml = tickets,
+    childStatus = 200,
+    childFinal = childUrl,
+    pauseAfterEntry = false,
+  } = {}) => {
+    const attempt = await claim();
+    const requests: string[] = [];
+    const result = await executeDueRecipe(
+      db,
+      attempt,
+      { trigger: "SCHEDULE", sourceCommit: "a".repeat(40) },
+      () => async (target, options) => {
+        assert.equal(options?.redirect, "manual");
+        assert([url, childUrl].includes(target));
+        requests.push(target);
+        const entry = target === url;
+        if (entry && pauseAfterEntry)
+          await db.importerRecipeOriginBudget.update({
+            where: { origin },
+            data: { retryAtMs: BigInt(Date.now() + 60_000) },
+          });
+        const response = new Response(entry ? entryHtml : childHtml, {
+          status: entry ? 200 : childStatus,
+          headers: { "content-type": "text/html" },
+        });
+        return Object.defineProperty(response, "url", { value: entry ? url : childFinal });
+      },
+    );
+    const run = await db.importerRecipeCaptureRun.findUniqueOrThrow({
+      where: { pinId: attempt.pin.attemptId },
+      include: { stagedAttempt: { include: { candidate: true } } },
+    });
+    const manifest = readSealedRecipeManifest(run.manifest, run.manifestSha256);
+    assert(manifest?.version === 2);
+    const state = await db.festivalSource.findUniqueOrThrow({ where });
+    return {
+      attempt,
+      result,
+      requests,
+      run,
+      manifest,
+      state,
+      candidate: run.stagedAttempt?.candidate,
+    };
+  };
+  return {
+    scope,
+    binding,
+    source,
+    edition,
+    origin,
+    url,
+    childUrl,
+    bodies,
+    register,
+    selectFixture,
+    claim,
+    fetchAndStage,
+  };
+}
+
+test("linked admission registers narrowly, pins version 4, seals exact evidence and stages a review", async (t) => {
+  const fixture = await admissionFixture(t);
+  const { scope, binding, source, edition, url, childUrl } = fixture;
+  const where = { id: source.id };
+  await assert.rejects(
+    registerRecipeDraft(db, { ...scope, actorId: "missing" }, binding, recipe),
+    /administrator/,
+  );
+  await assert.rejects(
+    registerRecipeDraft(db, { ...scope, editionId: "elsewhere" }, binding, recipe),
+    /edition/,
+  );
+  await db.festivalSource.update({ where, data: { fetchUrl: fixture.origin + "/other" } });
+  await assert.rejects(fixture.register(), /exact direct current source/);
+  await db.festivalSource.update({ where, data: { fetchUrl: null } });
+  await db.festivalEdition.update({ where: { id: edition.id }, data: { recordState: "TRACKING" } });
+  await assert.rejects(fixture.register(), /exact direct current source/);
+  const currentEdition = await db.festivalEdition.update({
+    where: { id: edition.id },
+    data: { recordState: "CURRENT" },
+  });
+  await fixture.register();
+  const now = new Date();
+  await assert.rejects(
+    changeRecipeActivation(db, {
+      ...scope,
+      expectedGeneration: 0,
+      reason: "Exercise the protected selection fence",
+      target: { revision, captures: fixture.bodies(now.toISOString()) },
+    }),
+    /requires verified publication effects/,
+  );
+  await fixture.selectFixture();
+
+  const legacyLease = await fixture.claim();
+  const clock = new Date();
+  const manual = await storeRecipeCaptures(
+    db,
+    { ...scope, revision },
+    fixture.bodies(clock.toISOString()),
+    { now: clock.toISOString(), expiresAt: new Date(clock.getTime() + 3600000).toISOString() },
+    {
+      id: legacyLease.pin.attemptId,
+      owner: legacyLease.lease.owner,
+      updatedAt: legacyLease.lease.updatedAt,
+    },
+  );
+  assert.deepEqual(
+    await stageRecipeReview(db, {
+      captureId: manual.id,
+      sourceCommit: "a".repeat(40),
+      actorId: scope.actorId,
+    }),
+    { status: "blocked", reason: "admissionAcquisitionUnproven" },
+  );
+  await releaseOwnedSourceLease(db, legacyLease.lease);
+
+  const observed = await fixture.fetchAndStage();
+  assert.deepEqual(observed.requests, [url, childUrl]);
+  assert.deepEqual(observed.result, { status: "reviewPending" });
+  assert.equal(observed.attempt.catalogueContext.version, 4);
+  assert.equal(observed.state.reviewPinId, observed.attempt.pin.attemptId);
+  assert.equal(observed.state.consecutiveFailures, 0);
+  assert(observed.candidate);
+  assert.equal(observed.candidate.reviewState, "PENDING");
+  assert.equal(observed.candidate.publishable, false);
+  assert.deepEqual(observed.candidate.normalized, {});
+  assert.equal(await readRecipeImportEvent(db, observed.attempt.pin.attemptId), null);
+  assert.deepEqual(
+    observed.manifest.documents.map(({ acquisition }) => [
+      acquisition.requestedUrl,
+      acquisition.finalUrl,
+    ]),
+    [
+      [url, url],
+      [childUrl, childUrl],
+    ],
+  );
+  const proof = observed.manifest.linkedAdmission;
+  assert.equal(proof?.link?.parentDocumentSha256, observed.manifest.documents[0].sha256);
+  assert.equal(proof?.link?.form, "rootRelative");
+  assert.equal(proof?.link?.targetUrl, childUrl);
+  assert.equal(proof?.homepage?.startDate, "2027-08-26");
+  assert.equal(proof?.child?.endDate, "2027-08-29");
+  assert.equal(proof?.child?.stock, "available");
+
+  const capture = { id: observed.run.id, actorId: scope.actorId };
+  const replay = await replayStoredRecipeCaptures(db, capture, new Date().toISOString());
+  assert.equal(replay.status, "replayed");
+  assert(replay.status === "replayed");
+  assert.equal(replay.preview.observations.ordinaryAdmission?.value, "available");
+  assert.equal(replay.preview.steps[1].discovery?.targetUrl, childUrl);
+  const altered = structuredClone(observed.manifest);
+  assert(altered.linkedAdmission?.child);
+  altered.linkedAdmission.child.stock = "soldOut";
+  const inputs = observed.manifest.documents.map(({ observedAt, url, format }, index) => ({
+    url,
+    observedAt,
+    format,
+    body: [home, tickets][index],
+  }));
+  assert.deepEqual(
+    replaySealedRecipe(
+      binding,
+      recipe,
+      sha256Text(JSON.stringify(altered)),
+      altered,
+      inputs,
+      new Date().toISOString(),
+    ),
+    { status: "invalid" },
+  );
+  const assertion = { candidateId: observed.candidate.id, actorId: scope.actorId };
+  const pending = await inspectStagedRecipeReview(db, assertion);
+  assert(pending?.status === "pendingMatch");
+  assert.deepEqual(pending.admissionObservation, proof);
+  assert.deepEqual(
+    await db.$transaction(
+      (tx) =>
+        lockCompletedRecipeCandidate(tx, {
+          ...assertion,
+          captureId: observed.run.id,
+          manifestSha256: observed.run.manifestSha256,
+        }),
+      { isolationLevel: "Serializable" },
+    ),
+    { status: "blocked", reason: "admissionApplicationPending" },
+  );
+  assert.deepEqual(
+    await db.festivalEdition.findUnique({ where: { id: edition.id } }),
+    currentEdition,
+  );
+
+  await db.importerRecipeActivation.update({
+    where: { sourceId: source.id },
+    data: { generation: { increment: 1 } },
+  });
+  const stale = await inspectStagedRecipeReview(db, assertion);
+  assert(stale?.status === "pendingBlocked");
+  assert.equal(stale.reason, "attemptNotCurrent");
+});
+
+test("native admission preserves dates-only, unknown stock, failure and deferral", async (t) => {
+  const fixture = await admissionFixture(t);
+  await fixture.register();
+  await fixture.selectFixture();
+
+  const absent = await fixture.fetchAndStage({ entryHtml: dates });
+  assert.deepEqual(absent.requests, [fixture.url]);
+  assert.deepEqual(absent.result, { status: "reviewPending" });
+  assert.equal(absent.manifest.linkedAdmission?.link?.outcome, "absent");
+  assert.equal(absent.manifest.linkedAdmission?.child, undefined);
+  assert.equal(absent.state.consecutiveFailures, 0);
+  assert(absent.candidate);
+  const datesOnly = await inspectStagedRecipeReview(db, {
+    candidateId: absent.candidate.id,
+    actorId: fixture.scope.actorId,
+  });
+  assert(datesOnly?.status === "pendingMatch");
+  assert.equal(datesOnly.observationPreview.batch.steps.length, 1);
+
+  const unknown = await fixture.fetchAndStage({
+    childHtml: tickets.replace("<a href=", '<a aria-disabled="true" href='),
+  });
+  assert.deepEqual(unknown.result, { status: "reviewPending" });
+  assert.equal(unknown.manifest.linkedAdmission?.child?.stock, "unknown");
+  const replay = await replayStoredRecipeCaptures(
+    db,
+    { id: unknown.run.id, actorId: fixture.scope.actorId },
+    new Date().toISOString(),
+  );
+  assert(replay.status === "replayed");
+  assert.equal(replay.preview.observations.ordinaryAdmission, undefined);
+
+  const ambiguous = await fixture.fetchAndStage({ entryHtml: home + link });
+  assert.deepEqual(ambiguous.requests, [fixture.url]);
+  assert.deepEqual(ambiguous.result, { status: "failed", reason: "parser_error" });
+  assert.equal(ambiguous.manifest.linkedAdmission?.link?.outcome, "rejected");
+  assert.equal(ambiguous.candidate, undefined);
+  assert.equal(ambiguous.state.consecutiveFailures, 1);
+
+  const wrongInterval = await fixture.fetchAndStage({
+    childHtml: tickets.replace("26-29", "25-29"),
+  });
+  assert.deepEqual(wrongInterval.requests, [fixture.url, fixture.childUrl]);
+  assert.deepEqual(wrongInterval.result, { status: "failed", reason: "parser_error" });
+  assert.equal(wrongInterval.manifest.linkedAdmission?.child, undefined);
+  assert.equal(wrongInterval.candidate, undefined);
+
+  const noncanonicalInterval = await fixture.fetchAndStage({
+    entryHtml: home.replace("26-29", "25-29"),
+    childHtml: tickets.replace("26-29", "25-29"),
+  });
+  assert.deepEqual(noncanonicalInterval.result, { status: "failed", reason: "parser_error" });
+  assert.equal(noncanonicalInterval.manifest.linkedAdmission?.child?.startDate, "2027-08-25");
+  assert.equal(noncanonicalInterval.candidate, undefined);
+
+  const wrongDestination = await fixture.fetchAndStage({
+    childFinal: fixture.origin + "/elsewhere",
+  });
+  assert.deepEqual(wrongDestination.result, { status: "failed", reason: "fetch_error" });
+  assert.deepEqual(wrongDestination.manifest.acquisitionFailures, [
+    { reason: "destinationChanged", stepId: "admission" },
+  ]);
+  const unavailable = await fixture.fetchAndStage({ childStatus: 503 });
+  assert.deepEqual(unavailable.result, { status: "failed", reason: "fetch_error" });
+  assert.deepEqual(unavailable.manifest.acquisitionFailures, [
+    { reason: "http", status: 503, stepId: "admission" },
+  ]);
+  assert.equal(unavailable.manifest.linkedAdmission?.link?.outcome, "approved");
+  assert.equal(unavailable.candidate, undefined);
+  assert.equal(unavailable.state.reviewPinId, null);
+  assert.equal(unavailable.state.consecutiveFailures, 5);
+  assert(unavailable.state.nextRunAt && unavailable.state.nextRunAt.getTime() > Date.now());
+  const deferred = await fixture.fetchAndStage({ pauseAfterEntry: true });
+  assert.deepEqual(deferred.requests, [fixture.url]);
+  assert.deepEqual(deferred.result, { status: "deferred", reason: "originPaused" });
+  assert.equal(deferred.manifest.acquisitionFailures?.[0].reason, "originPaused");
+  assert.equal(deferred.state.consecutiveFailures, unavailable.state.consecutiveFailures);
+  assert.equal(deferred.state.lastError, unavailable.state.lastError);
+  assert.equal(deferred.state.reviewPinId, null);
+  assert.equal(deferred.candidate, undefined);
+});

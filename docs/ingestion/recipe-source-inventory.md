@@ -241,11 +241,14 @@ for cutover evidence. The fixtures cover all four unchanged facts,
 a change to sold out, dates only when the link is missing, a required child
 HTTP failure, and competing or unproven evidence.
 
-The report keeps the legacy response when a home link is absent and shows
-the current recipe worker's different completion outcome. It also exposes
-legacy ticket notifications beside the proposed status review and zero
-playlist jobs on both sides. Admission draft eligibility, operational
-review and receipt, date and ticket-link drift, conditional completion and
-durable notification parity must be accepted before selecting the binding.
+The comparison exposes legacy ticket notifications beside the proposed status
+review and zero playlist jobs on both sides. The protected
+[linked admission profile](../ingestion-persistence.md#protected-linked-admission-observation)
+can register and stage the worker's entry and conditional child evidence on
+a disposable database. The report retains the same homepage dates for the
+legacy and opted-in captures when the approved link is absent. Protected
+decision and receipt handling, date and
+ticket-link drift, and durable notification parity must be accepted before
+selecting the production binding.
 The comparator does not fetch official or checkout pages, write an edition
 or change a native retry.

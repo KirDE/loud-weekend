@@ -162,11 +162,13 @@ export async function reportAdmissionMigrationCase(input: Case) {
     target,
     child.id,
   );
-  const absentLink =
+  const offlineMissingLink =
+    !recipe.linkedAdmission &&
     ticketPage.outcome === "failed" &&
     ticketPage.reason === "linkEvidence" &&
     (ticketPage.linkFailure.kind === "missingMatch" ||
       ticketPage.linkFailure.kind === "differentTarget");
+  const absentLink = ticketPage.outcome === "notApplicable" || offlineMissingLink;
   const homepageDates = homepage.outcome === "collected" ? homepage.dateRange : undefined;
   const ticketDates = ticketPage.outcome === "collected" ? ticketPage.dateRange : undefined;
   const chosenDates = ticketDates ?? (absentLink ? homepageDates : undefined);
@@ -253,7 +255,7 @@ export async function reportAdmissionMigrationCase(input: Case) {
   const recipeDecision = {
     changes: recipeChanges,
     reviewReasons: proofPlan.status === "blocked" ? [proofPlan.reason] : [],
-    publicationEligibility: "offlineOnly",
+    publicationEligibility: recipe.linkedAdmission ? "protectedApplicationPending" : "offlineOnly",
     proposedDownstreamWork: { notifications: [], playlistJobs: 0 },
   };
   const evidence = {
@@ -307,10 +309,10 @@ export async function reportAdmissionMigrationCase(input: Case) {
     recipeOutcome,
     legacyRequests: legacy.requests,
     blockers: [
-      "operationalAdmissionUnavailable",
+      ...(recipe.linkedAdmission ? [] : ["operationalAdmissionUnavailable"]),
       "ticketReviewAuthorityAndNotificationParityPending",
       ...(input.homepageEvidence === "fixture" ? ["officialHomepageCaptureMissing"] : []),
-      ...(absentLink ? ["nativeMissingLinkDispositionDiffers"] : []),
+      ...(offlineMissingLink ? ["nativeMissingLinkDispositionDiffers"] : []),
     ],
   };
 }

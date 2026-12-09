@@ -130,7 +130,8 @@ jobs:
       - run: >-
           node --import tsx --test --test-concurrency=1 tests/importer-recipe-drafts.e2e.test.ts
           tests/importer-recipe-origin-budget.e2e.test.ts
-          && node --import tsx --test tests/importer-lineup-events.e2e.test.ts
+          && node --import tsx --test --test-concurrency=1 tests/importer-lineup-events.e2e.test.ts
+          tests/importer-linked-admission.e2e.test.ts
         env:
           TEST_DB_TIMEZONE: Europe/Berlin
       - run: printf "ALTER DATABASE festival_integration SET TimeZone TO 'UTC';" | npx prisma db execute --stdin

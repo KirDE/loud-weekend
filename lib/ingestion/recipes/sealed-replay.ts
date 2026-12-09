@@ -37,10 +37,34 @@ export const acquisitionFailureList = z
   .array(z.unknown())
   .max(MAX_DOCUMENTS)
   .pipe(z.array(captureFailure));
+const calendarDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const admissionInterval = z.strictObject({
+  stepId: z.string().max(64),
+  documentSha256: digest,
+  startDate: calendarDay,
+  endDate: calendarDay,
+});
+const linkedAdmissionEvidence = z.strictObject({
+  homepage: admissionInterval.optional(),
+  link: z
+    .strictObject({
+      parentStepId: z.string().max(64),
+      parentDocumentSha256: digest,
+      linkSelector: z.string().max(500),
+      targetUrl: captureIdentity.shape.url,
+      outcome: z.enum(["approved", "absent", "rejected"]),
+      form: z.enum(["absolute", "rootRelative"]).optional(),
+    })
+    .optional(),
+  child: admissionInterval
+    .extend({ stock: z.enum(["available", "soldOut", "unknown"]) })
+    .optional(),
+});
 const manifestV2 = manifestV1.extend({
   version: z.literal(2),
   documents: z.array(z.unknown()).max(MAX_DOCUMENTS).pipe(z.array(acquiredDocument)),
   acquisitionFailures: acquisitionFailureList.optional(),
+  linkedAdmission: linkedAdmissionEvidence.optional(),
 });
 const manifestSchema = z.discriminatedUnion("version", [manifestV1, manifestV2]);
 
@@ -99,6 +123,44 @@ function matchesFailedSteps(failures: CaptureFailure[], preview: Preview) {
   return failures.every(({ stepId }) => eligible.delete(stepId));
 }
 
+function admissionIntervalProof(step: Preview["steps"][number]) {
+  if (step.outcome !== "collected" || !step.dateRange) return;
+  return {
+    stepId: step.stepId,
+    documentSha256: step.evidence.documentSha256,
+    startDate: step.dateRange.startDate,
+    endDate: step.dateRange.endDate,
+  };
+}
+
+function describeLinkedAdmission({ steps: [entry, child] }: Preview) {
+  const homepage = admissionIntervalProof(entry);
+  const childInterval = admissionIntervalProof(child);
+  const failedLink = "linkFailure" in child ? child.linkFailure : undefined;
+  const proof = child.discovery ?? failedLink;
+  const link = proof && {
+    parentStepId: proof.parentStepId,
+    parentDocumentSha256: proof.parentDocumentSha256,
+    linkSelector: proof.linkSelector,
+    targetUrl: proof.targetUrl,
+    outcome: child.discovery
+      ? "approved"
+      : child.outcome === "notApplicable"
+        ? "absent"
+        : "rejected",
+    ...(child.discovery && { form: child.discovery.linkForm }),
+  };
+  return {
+    ...(homepage && { homepage }),
+    ...(link && { link }),
+    ...(childInterval &&
+      child.outcome === "collected" &&
+      child.pricedAdmission && {
+        child: { ...childInterval, stock: child.pricedAdmission.state },
+      }),
+  };
+}
+
 /** Call only with public parser inputs from the approved acquisition boundary. Does not parse or store them. */
 export function prepareRecipeCaptureSet(
   binding: unknown,
@@ -118,13 +180,11 @@ export function prepareRecipeCaptureSet(
   });
   if (failures?.length && !acquisition) throw new Error("Missing capture acquisition receipts");
   const acquisitionFailures = failures?.length ? acquisitionFailureList.parse(failures) : undefined;
-  if (
-    acquisitionFailures &&
-    !matchesFailedSteps(
-      acquisitionFailures,
-      diagnoseRecipeReplay(pair.binding, pair.recipe, ordered),
-    )
-  )
+  const preview =
+    acquisitionFailures || (acquisition !== undefined && pair.recipe.linkedAdmission)
+      ? diagnoseRecipeReplay(pair.binding, pair.recipe, ordered)
+      : undefined;
+  if (acquisitionFailures && preview && !matchesFailedSteps(acquisitionFailures, preview))
     throw new Error("Invalid acquisition failures");
   const shared = {
     engine: RECIPE_DIAGNOSTICS_ENGINE,
@@ -139,6 +199,10 @@ export function prepareRecipeCaptureSet(
           ...shared,
           documents: describeAcquisition(ordered, acquisition),
           ...(acquisitionFailures && { acquisitionFailures }),
+          ...(preview &&
+            pair.recipe.linkedAdmission && {
+              linkedAdmission: describeLinkedAdmission(preview),
+            }),
         });
   if (manifest.documents.some((doc) => doc.observedAt >= manifest.expiresAt)) {
     throw new Error("Capture must precede expiry");
@@ -230,6 +294,11 @@ export function replaySealedRecipe(
   const acquisitionFailures = manifest.version === 2 ? manifest.acquisitionFailures : undefined;
   if (acquisitionFailures && !matchesFailedSteps(acquisitionFailures, preview)) {
     return { status: "invalid" };
+  }
+  if (manifest.version === 2) {
+    const linked = pair.recipe.linkedAdmission ? describeLinkedAdmission(preview) : undefined;
+    if (JSON.stringify(manifest.linkedAdmission) !== JSON.stringify(linked))
+      return { status: "invalid" };
   }
   return { status: "replayed", preview, ...(acquisitionFailures && { acquisitionFailures }) };
 }

@@ -376,7 +376,7 @@ The URL identifies the evidence page, not a verified checkout destination.
 Operational drafts reject the reader and the existing lineup/organizer review
 does not consume its output; this diagnostic grants no publication authority.
 
-A separate offline admission diagnostic reads a bounded English day range
+A separate priced admission reader uses a bounded English day range
 from visible HTML. Multiple selected ranges must agree on both endpoints.
 The priced-product reader uses fixed selectors and literal product labels
 within that document. One of the configured literal full-payment labels,
@@ -391,6 +391,30 @@ Buy control leaves that product unknown. A group is sold out only when every
 configured ordinary product independently proves sold out.
 Existing literal-text admission diagnostics retain their original format.
 
+### Protected linked admission observation
+
+Administrators can register the priced profile with `linkedAdmission: true`.
+It authorizes exactly a dated HTML entry and one HTML child on the same origin
+whose visible interval independently matches both entry dates. The exact
+registered source must bind to the current edition without fetch overrides.
+For staging, the entry interval also has to match the claim's pinned edition
+dates and the version 4 catalogue baseline must still match.
+
+The worker requests only the declared child route when one visible, enabled
+anchor proves that route within the entry scope. An absent approved link leaves
+a successful entry-only dates observation. Multiple matches or unusable
+anchors fail closed. An approved child remains required, and a failed fetch
+uses native failure and backoff. Shared-origin denial defers the source without
+a failure increment. A date-matched child with incomplete stock proof retains
+its interval and unknown stock.
+
+The native v2 manifest binds exact request and final URLs and retains the
+homepage digest and interval, the link selector and its outcome, and the child
+digest, interval and stock state when captured. Replay derives and verifies
+those facts from the same immutable bytes; the administrator can inspect them
+on the pending candidate. Only the exact native worker capture can stage a
+linked admission candidate.
+
 The separate internal ticket-status planner requires a completed pending
 candidate, its exact sealed replay and an unchanged v4 baseline. The
 serializable guard verifies the administrator and original attempt. The
@@ -403,7 +427,8 @@ and records an immutable receipt in the same transaction as any status
 publication. A changed status writes only the ticket status, its provenance
 and the observation clock. An unchanged decision records only the receipt.
 An exact retry returns the original receipt instead of publishing again.
-This path is not routed or admitted for operational drafts.
+Linked admission application and production activation remain gated pending
+protected receipts and verified publication effects.
 
 Offline diagnostics report a collected, failed or not-attempted outcome for
 each graph step. Linked steps are required unless the pinned recipe marks
@@ -417,8 +442,8 @@ the parent step and digest, exact selector, authorized destination, and the
 failure category. They never return the rejected link or base URL, or count
 the failed attempt as discovery evidence. Required collection completeness
 does not prove roster completeness, section-local edition evidence or publication
-eligibility. Diagnostics are not accepted as activation receipts: revision
-comparison and activation still require every step to succeed.
+eligibility. Diagnostics are not accepted as activation receipts. Strict replay
+requires every applicable step to succeed.
 
 The offline sealed-replay helper verifies restored inputs against a manifest
 digest obtained separately from a trusted run record. The v1 manifest binds the
@@ -527,9 +552,8 @@ Version 3 also pins the organizer publication ID, even when its dates differ
 from the current edition. This detects a provenance-only change before apply.
 Version 4 adds ticket status, URL and a digest over the ordered provenance
 rows for those two fields (up to 2,048 rows and 256 KiB serialized). The
-claim code selects version 4 only for a recipe that declares ordinary
-admission evidence. That reader is not admitted for operational drafts, so
-ordinary claims still write version 3. Preflight compares the same version
+claim code selects version 4 for registered linked admission. Other native
+profiles still write version 3. Preflight compares the same version
 as the original pin and does not add ticket data to earlier pins. A changed
 ticket value or ticket provenance invalidates the version 4 baseline; unrelated
 provenance does not. This comparison alone does not grant ticket approval.

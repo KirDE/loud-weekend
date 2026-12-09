@@ -1,6 +1,5 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { replayRecipe } from "./replay.ts";
-import { isDirectLineupSource } from "./review-lineup-scope.ts";
 import { RecipeTargetError, validateRecipePair } from "./schema.ts";
 import { ZodError } from "zod";
 
@@ -20,6 +19,16 @@ function registeredSource(db: Pick<Prisma.TransactionClient, "festivalSource">, 
   });
 }
 
+export function isDirectRecipeSource(source: {
+  fetchUrl: string | null;
+  followLinkPattern: string | null;
+  requestHeaders: unknown;
+}) {
+  return (
+    source.fetchUrl === null && source.followLinkPattern === null && source.requestHeaders === null
+  );
+}
+
 function assertSource(
   source: Awaited<ReturnType<typeof registeredSource>>,
   { binding, recipe }: ReturnType<typeof validateRecipePair>,
@@ -37,11 +46,17 @@ function assertSource(
     throw new RecipeNotApplicableError("Recipe does not match the registered source and edition");
   if (
     recipe.steps[0].lineupCardInterval &&
-    (source.edition.recordState !== "CURRENT" || !isDirectLineupSource(source))
+    (source.edition.recordState !== "CURRENT" || !isDirectRecipeSource(source))
   ) {
     throw new RecipeNotApplicableError(
       "Scoped lineup recipe requires the exact direct source without overrides",
     );
+  }
+  if (
+    recipe.linkedAdmission &&
+    (source.edition.recordState !== "CURRENT" || !isDirectRecipeSource(source))
+  ) {
+    throw new RecipeNotApplicableError("Linked admission requires the exact direct current source");
   }
 }
 
@@ -72,7 +87,8 @@ export function validateRecipeDraft(
 
 function assertOperationalReaders(recipe: ReturnType<typeof validateRecipePair>["recipe"]) {
   const [entry] = recipe.steps;
-  // Schema validation limits these profiles to one direct document and one review field.
+  if (recipe.linkedAdmission) return;
+  // Schema validation limits these two profiles to one direct document and one review field.
   if (entry.organizerInterval || entry.lineupCardInterval) return;
   if (
     recipe.steps.length === 1 &&

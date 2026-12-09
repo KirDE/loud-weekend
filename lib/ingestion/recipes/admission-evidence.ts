@@ -45,6 +45,15 @@ export function admissionVisible(
   });
 }
 
+export function admissionEnabled(html: CheerioAPI, selection: Selection) {
+  return [...selection.parents().toArray(), ...selection.toArray()].every((node) => {
+    const element = html(node);
+    return (
+      !element.is("[disabled]") && element.attr("aria-disabled")?.trim().toLowerCase() !== "true"
+    );
+  });
+}
+
 function visibleText(html: CheerioAPI, selection: Selection, hiddenClasses: string[] = []) {
   const copy = selection.clone();
   copy
@@ -96,19 +105,7 @@ type Product = {
 };
 
 function trustedPurchase(html: CheerioAPI, anchor: Selection, rule: PricedProducts) {
-  if (
-    !anchor.is("a[href]") ||
-    anchor
-      .parents()
-      .add(anchor)
-      .toArray()
-      .some(
-        (node) =>
-          html(node).is("[disabled]") ||
-          html(node).attr("aria-disabled")?.trim().toLowerCase() === "true",
-      )
-  )
-    return;
+  if (!anchor.is("a[href]") || !admissionEnabled(html, anchor)) return;
   try {
     const href = new URL(anchor.attr("href") ?? "");
     if (
@@ -137,6 +134,7 @@ export function readPricedProducts(
   section: Selection,
   rule: PricedProducts,
   interval: NonNullable<ReturnType<typeof readNamedDateRange>>,
+  keepMissingSectionAsUnknown = false,
 ) {
   const classes = rule.hiddenClasses ?? [];
   const products: Product[] = [];
@@ -145,7 +143,12 @@ export function readPricedProducts(
   );
   const fullPriceLabels = new Set(rule.fullPriceLabels.map((label) => text(label).toLowerCase()));
   const cardSection = rule.cardSection ? section.find(rule.cardSection) : section;
-  if (cardSection.length !== 1 || !admissionVisible(html, cardSection, classes)) return;
+  if (cardSection.length > 1) return;
+  if (!cardSection.length || !admissionVisible(html, cardSection, classes)) {
+    if (keepMissingSectionAsUnknown)
+      return { state: "unknown", products, missingLabels: [...labels.values()] } as const;
+    return;
+  }
   const cards = rule.cardSection
     ? cardSection.find(rule.cardSelector)
     : htmlChildren(cardSection, rule.cardSelector);

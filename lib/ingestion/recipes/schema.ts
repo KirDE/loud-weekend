@@ -206,9 +206,39 @@ export const importerRecipe = z
     version: z.literal(1),
     recipeId: id,
     revision: z.number().int().positive().max(2147483647),
+    linkedAdmission: z.literal(true).optional(),
     steps: z.array(step).min(1).max(MAX_DOCUMENTS),
   })
-  .superRefine(({ steps }, ctx) => {
+  .superRefine(({ linkedAdmission, steps }, ctx) => {
+    if (linkedAdmission) {
+      const [entry, child] = steps;
+      const admission = child?.fields.ordinaryAdmission;
+      if (
+        steps.length !== 2 ||
+        child.access.kind !== "link" ||
+        child.access.from !== entry.id ||
+        Object.keys(entry.fields).length !== 0 ||
+        Object.keys(child.fields).length !== 1 ||
+        !admission ||
+        !("kind" in admission) ||
+        steps.some(
+          ({ required, format, section, edition }) =>
+            required === false ||
+            format !== "html" ||
+            !section ||
+            edition.kind !== "html" ||
+            edition.attribute !== undefined ||
+            !edition.dateRange,
+        )
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["linkedAdmission"],
+          message:
+            "Linked admission requires a dated HTML entry and one dated priced-admission child",
+        });
+      }
+    }
     const prior = new Map<string, "html" | "json">();
     const fields = new Set<string>();
     for (const [index, item] of steps.entries()) {
@@ -415,6 +445,8 @@ export function validateRecipePair(bindingInput: unknown, recipeInput: unknown) 
     throw new RecipeTargetError("Organizer interval requires a single authorized entry document");
   if (recipe.steps[0].lineupCardInterval && binding.documentPaths.length !== 1)
     throw new RecipeTargetError("Lineup card interval requires a single authorized entry document");
+  if (recipe.linkedAdmission && binding.documentPaths.length !== 2)
+    throw new RecipeTargetError("Linked admission requires exactly two authorized documents");
   const paths = new Set([binding.entryPath]);
   for (const { access } of recipe.steps) {
     if (access.kind !== "link") continue;
