@@ -274,8 +274,9 @@ test("reviewed recap preserves quiet and actionable native attempts with unchang
   const quiet = await fixture.observe(archived);
   assert.deepEqual(quiet.outcome, { status: "unchanged" });
   assert.equal(quiet.stored.candidate, null);
+  assert(quiet.stored.recipeCapture);
   assert.deepEqual(
-    (quiet.stored.recipeCapture?.manifest as { archiveWatch: ArchiveWatchProof }).archiveWatch,
+    (quiet.stored.recipeCapture.manifest as { archiveWatch: ArchiveWatchProof }).archiveWatch,
     reviewedPrevious,
   );
   const reviewing = await fixture.observe(current);
@@ -285,8 +286,9 @@ test("reviewed recap preserves quiet and actionable native attempts with unchang
   const queued = await exactArchiveEvent(reviewing.claim.pin.attemptId);
   assert.equal(queued.candidateId, reviewing.stored.candidate?.id);
   assert.equal(queued.attemptId, reviewing.claim.pin.attemptId);
+  assert(reviewing.stored.recipeCapture);
   assert.deepEqual(
-    (reviewing.stored.recipeCapture?.manifest as { archiveWatch: ArchiveWatchProof }).archiveWatch,
+    (reviewing.stored.recipeCapture.manifest as { archiveWatch: ArchiveWatchProof }).archiveWatch,
     { outcome: "review", reason: "currentOrFutureMarker" },
   );
   assert.equal(reviewing.state.cadenceSeconds, cadenceSeconds);
