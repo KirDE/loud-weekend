@@ -1,17 +1,20 @@
 -- Bound large retained bodies to the exact sealed, opted-in archive entry.
 BEGIN;
 
-ALTER TABLE public."ImporterRecipeCaptureBody"
+-- Prisma selects the migration schema. Capture it for the trigger, with temporary tables searched last.
+SELECT pg_catalog.set_config('search_path', pg_catalog.format('%I, pg_temp', pg_catalog.current_schema()), true);
+
+ALTER TABLE "ImporterRecipeCaptureBody"
     DROP CONSTRAINT "ImporterRecipeCaptureBody_body_check",
     ADD CONSTRAINT "ImporterRecipeCaptureBody_body_check" CHECK (octet_length("body") <= 1048576);
 
-CREATE FUNCTION public.check_importer_archive_entry_body() RETURNS trigger
-LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
+CREATE FUNCTION check_importer_archive_entry_body() RETURNS trigger
+LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
 BEGIN
     IF octet_length(NEW."body") > 1048576 OR NEW."position" <> 0 OR NOT EXISTS (
         SELECT 1
-        FROM public."ImporterRecipeCaptureRun" run
-        JOIN public."ImporterRecipeDraft" draft USING ("sourceId", "revision")
+        FROM "ImporterRecipeCaptureRun" run
+        JOIN "ImporterRecipeDraft" draft USING ("sourceId", "revision")
         CROSS JOIN LATERAL (SELECT run."manifest" #> '{documents,0}' AS document) proof
         WHERE run."id" = NEW."runId"
             AND draft."recipe" #>> '{steps,0,access,kind}' = 'entry'
@@ -33,8 +36,8 @@ END;
 $$;
 
 CREATE TRIGGER "ImporterRecipeCaptureBody_archive_bound"
-    BEFORE INSERT ON public."ImporterRecipeCaptureBody"
+    BEFORE INSERT ON "ImporterRecipeCaptureBody"
     FOR EACH ROW WHEN (octet_length(NEW."body") > 524288)
-    EXECUTE FUNCTION public.check_importer_archive_entry_body();
+    EXECUTE FUNCTION check_importer_archive_entry_body();
 
 COMMIT;
