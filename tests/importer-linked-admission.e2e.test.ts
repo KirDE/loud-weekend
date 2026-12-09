@@ -268,6 +268,7 @@ async function admissionFixture(t: TestContext) {
 async function admissionSelectionInput(
   fixture: Awaited<ReturnType<typeof admissionFixture>>,
   {
+    selectedRecipe = recipe,
     captures = fixture.bodies(new Date().toISOString()),
     expiresAt = new Date(Date.now() + 3_600_000).toISOString(),
     acquisition = captures.map(({ url }): CaptureAcquisition => ({
@@ -277,10 +278,21 @@ async function admissionSelectionInput(
       status: 200,
       contentType: "text/html",
     })),
-  }: { captures?: Capture[]; expiresAt?: string; acquisition?: CaptureAcquisition[] } = {},
+  }: {
+    selectedRecipe?: unknown;
+    captures?: Capture[];
+    expiresAt?: string;
+    acquisition?: CaptureAcquisition[];
+  } = {},
 ) {
   const baseline = await readRecipeCatalogueContext(db, fixture.edition.id, 4);
-  const { sha256 } = sealRecipeCaptures(fixture.binding, recipe, captures, expiresAt, acquisition);
+  const { sha256 } = sealRecipeCaptures(
+    fixture.binding,
+    selectedRecipe,
+    captures,
+    expiresAt,
+    acquisition,
+  );
   return {
     ...fixture.scope,
     expectedGeneration: 0,
@@ -405,6 +417,62 @@ test("linked selection uses direct no-change proof without changing the source s
   const { admissionEvidence: omitted, ...withoutEvidence } = change.target;
   assert.equal(await findRecipeActivationReceipt(db, { ...change, target: withoutEvidence }), null);
   assert.equal(omitted.version, 1);
+});
+
+test("native linked admission selects and seals an explicitly agreed route", async (t) => {
+  const fixture = await admissionFixture(t);
+  const [entry, child] = recipe.steps;
+  const selectedRecipe = {
+    ...recipe,
+    steps: [
+      entry,
+      {
+        ...child,
+        access: {
+          kind: "link",
+          from: "home",
+          selector: ".offered-admission",
+          targetPath: "/admission",
+          matchCount: 2,
+        },
+      },
+    ],
+  };
+  const copied = link.replace('id="admission"', 'class="offered-admission"');
+  const entryHtml = dates + copied + copied;
+  await registerRecipeDraft(db, fixture.scope, fixture.binding, selectedRecipe);
+  const current = await db.festivalEdition.update({
+    where: { id: fixture.edition.id },
+    data: { ticketStatus: "AVAILABLE" },
+  });
+  const captures = fixture
+    .bodies(new Date().toISOString())
+    .map((capture, i) => (i === 0 ? { ...capture, body: entryHtml } : capture));
+  const intent = await admissionSelectionInput(fixture, { captures, selectedRecipe });
+  assert.equal((await changeRecipeActivation(db, intent)).generation, 1);
+  const active = await pinActiveRecipe(db, fixture.source.id);
+  assert(active);
+  const access = active.recipe.steps[1].access;
+  assert(access.kind === "link");
+  assert.equal(access.matchCount, 2);
+
+  const staged = await fixture.fetchAndStage({ entryHtml });
+  assert.deepEqual(staged.requests, [fixture.url, fixture.childUrl]);
+  assert.deepEqual(staged.result, { status: "reviewPending" });
+  assert.equal(staged.manifest.linkedAdmission?.link?.outcome, "approved");
+  assert.equal(staged.manifest.linkedAdmission?.link?.form, "rootRelative");
+  assert.deepEqual((await admissionReview(fixture, staged)).plan.changes, []);
+  const refused = await fixture.fetchAndStage({
+    entryHtml: entryHtml.replace('/admission"', '/elsewhere"'),
+  });
+  assert.deepEqual(refused.requests, [fixture.url]);
+  assert.deepEqual(refused.result, { status: "failed", reason: "parser_error" });
+  assert.equal(refused.manifest.linkedAdmission?.link?.outcome, "rejected");
+  assert.equal(refused.candidate, undefined);
+  assert.deepEqual(
+    await db.festivalEdition.findUnique({ where: { id: fixture.edition.id } }),
+    current,
+  );
 });
 
 test("linked selection and a concurrent legacy claim cannot both commit", async (t) => {

@@ -504,19 +504,27 @@ function linkForm(
   parent: Document,
   locator: LinkLocator,
   scope?: LinkScope,
+  matchCount?: number,
 ): DiscoveryProof["linkForm"] {
   const { linkSelector, targetUrl } = locator;
   const html = parent.html;
   const matches = html && (scope ? html(scope.section).find(linkSelector) : html(linkSelector));
+  if (matchCount !== undefined && html?.("base[href]").length)
+    throw new LinkEvidenceError({ ...locator, kind: "explicitBase" });
   if (!html || !matches?.length) throw new LinkEvidenceError({ ...locator, kind: "missingMatch" });
-  if (matches.length !== 1) throw new LinkEvidenceError({ ...locator, kind: "ambiguousMatch" });
-  if (!matches.is("a[href]")) throw new LinkEvidenceError({ ...locator, kind: "notAnchor" });
+  if (matches.length !== (matchCount ?? 1))
+    throw new LinkEvidenceError({ ...locator, kind: "ambiguousMatch" });
+  const anchors = matches.toArray().map((node) => html(node));
+  if (anchors.some((anchor) => !anchor.is("a[href]")))
+    throw new LinkEvidenceError({ ...locator, kind: "notAnchor" });
   if (
     scope &&
     (!admissionVisible(html, matches, scope.hiddenClasses) || !admissionEnabled(html, matches))
   )
     throw new LinkEvidenceError({ ...locator, kind: "inactive" });
   const href = matches.attr("href");
+  if (anchors.some((anchor) => anchor.attr("href") !== href))
+    throw new LinkEvidenceError({ ...locator, kind: "ambiguousMatch" });
   if (href === targetUrl) return "absolute";
   if (href !== new URL(targetUrl).pathname) {
     throw new LinkEvidenceError({ ...locator, kind: "differentTarget" });
@@ -542,7 +550,7 @@ function discoverStep(
     linkSelector: access.selector,
     targetUrl: binding.origin + access.targetPath,
   };
-  return { ...locator, linkForm: linkForm(parent, locator, scope) };
+  return { ...locator, linkForm: linkForm(parent, locator, scope, access.matchCount) };
 }
 
 const englishMonths = [
@@ -1193,7 +1201,9 @@ function executeReplay(
         linkScope &&
         error instanceof LinkEvidenceError &&
         (error.linkFailure.kind === "missingMatch" ||
-          error.linkFailure.kind === "differentTarget") &&
+          (error.linkFailure.kind === "differentTarget" &&
+            step.access.kind === "link" &&
+            step.access.matchCount === undefined)) &&
         !input.has(error.linkFailure.targetUrl)
       ) {
         steps.push({

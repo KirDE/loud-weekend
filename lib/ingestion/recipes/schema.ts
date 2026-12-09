@@ -114,7 +114,13 @@ const access = z.discriminatedUnion("kind", [
     kind: z.literal("entry"),
     maxBytes: z.literal(MAX_DECLARED_DOCUMENT_BYTES).optional(),
   }),
-  z.strictObject({ kind: z.literal("link"), from: id, selector, targetPath: path }),
+  z.strictObject({
+    kind: z.literal("link"),
+    from: id,
+    selector,
+    targetPath: path,
+    matchCount: z.int().min(2).max(4).optional(),
+  }),
   z.strictObject({
     kind: z.literal("declared"),
     from: id,
@@ -383,6 +389,13 @@ export const importerRecipe = z
         item.access.kind === "entry" ? index === 0 : prior.get(item.access.from) === "html";
       if (!validAccess || prior.has(item.id) || (index === 0 && item.required === false)) {
         ctx.addIssue({ code: "custom", path: ["steps", index], message: "Invalid document graph" });
+      }
+      if (item.access.kind === "link" && item.access.matchCount !== undefined && !linkedAdmission) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["steps", index, "access", "matchCount"],
+          message: "Multiple matching anchors require the protected linked admission profile",
+        });
       }
       if (
         item.access.kind === "declared" &&
