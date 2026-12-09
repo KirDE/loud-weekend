@@ -353,7 +353,9 @@ export const importerRecipe = z
         });
       }
       if (
-        item.archiveWatch?.embeddedMaxBytes &&
+        item.archiveWatch &&
+        "embeddedMaxBytes" in item.archiveWatch &&
+        item.archiveWatch.embeddedMaxBytes &&
         (item.access.kind !== "entry" || !item.access.maxBytes)
       ) {
         ctx.addIssue({
