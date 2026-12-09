@@ -187,16 +187,23 @@ test("protected admission explicitly opts in to exactly two authorized HTML docu
 
 test("protected acquisition preserves dates when no approved link opens and fails a required fetch", async () => {
   const linked = { ...recipe, linkedAdmission: true };
-  const { acquired: absent, requests } = await compare({
+  const report = await compare({
     home: homepage.replace('href="/tickets"', 'href="/merchandise"'),
     selected: linked,
   });
+  const { acquired: absent, requests } = report;
   assert.deepEqual(requests, [root]);
   assert.equal(absent.replay.steps[0].dateRange.startDate, current.startDate);
   assert.equal(absent.replay.steps[1].outcome, "notApplicable");
   assert.equal(absent.replay.requiredCollectionComplete, true);
   assert.equal(absent.replay.observations.ordinaryAdmission, undefined);
   assert.equal(recipeCollectionOutcome(absent.replay.steps), "success");
+  assert.deepEqual(report.recipeFacts, report.legacyFacts);
+  assert.deepEqual(report.proofPlan, { status: "datesOnly" });
+  assert(!report.blockers.includes("operationalAdmissionUnavailable"));
+  assert(!report.blockers.includes("nativeMissingLinkDispositionDiffers"));
+  assert(report.blockers.includes("ticketReviewAuthorityAndNotificationParityPending"));
+  assert.equal(report.decisions.recipe.publicationEligibility, "protectedApplicationPending");
 
   const { acquired: unavailable } = await compare({ selected: linked, childStatus: 503 });
   assert.equal(recipeCollectionOutcome(unavailable.replay.steps), "fetch_error");
@@ -289,6 +296,8 @@ test("homepage with no approved link retains dates and differs from a failed req
   assert.deepEqual(absent.legacyRequests, [root]);
   assert.deepEqual(absent.recipeFacts, absent.legacyFacts);
   assert.equal(absent.proofPlan.status, "datesOnly");
+  assert.equal(absent.decisions.recipe.publicationEligibility, "offlineOnly");
+  assert(absent.blockers.includes("operationalAdmissionUnavailable"));
   assert(absent.blockers.includes("nativeMissingLinkDispositionDiffers"));
   const failed = await compare({ childStatus: 403 });
   assert.deepEqual(failed.requests, [root, ticketUrl]);

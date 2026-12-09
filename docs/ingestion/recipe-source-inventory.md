@@ -245,7 +245,9 @@ The comparison exposes legacy ticket notifications beside the proposed status
 review and zero playlist jobs on both sides. The protected
 [linked admission profile](../ingestion-persistence.md#protected-linked-admission-observation)
 can register and stage the worker's entry and conditional child evidence on
-a disposable database. Protected decision and receipt handling, date and
+a disposable database. The report retains the same homepage dates for the
+legacy and opted-in captures when the approved link is absent. Protected
+decision and receipt handling, date and
 ticket-link drift, and durable notification parity must be accepted before
 selecting the production binding.
 The comparator does not fetch official or checkout pages, write an edition
