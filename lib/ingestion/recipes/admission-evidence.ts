@@ -1,6 +1,6 @@
 import type { CheerioAPI } from "cheerio";
-import { isCalendarDate } from "../../domain/edition-dates.ts";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
+import { calendarInterval } from "./closed-date-range.ts";
 import type { RecipeStep } from "./schema.ts";
 
 type Selection = ReturnType<CheerioAPI>;
@@ -72,19 +72,7 @@ export function readNamedDateRange(markers: string[]) {
     const month =
       englishMonths.findIndex((month) => [month, month.slice(0, 3)].includes(name.toLowerCase())) +
       1;
-    const date = (day: string) =>
-      `${year}-${String(month).padStart(2, "0")}-${day.padStart(2, "0")}`;
-    const startDate = date(first);
-    const endDate = date(last);
-    if (
-      !month ||
-      +last < +first ||
-      +last - +first > 7 ||
-      !isCalendarDate(startDate) ||
-      !isCalendarDate(endDate)
-    )
-      return;
-    return { startDate, endDate, year: Number(year), month };
+    return calendarInterval(Number(year), month, Number(first), Number(last));
   });
   const [first] = intervals;
   if (

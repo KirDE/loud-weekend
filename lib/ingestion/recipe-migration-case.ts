@@ -14,6 +14,7 @@ import {
   type RosterProofArtist,
 } from "./recipes/review-lineup-plan.ts";
 import { planHeadlinerAdditions } from "./recipes/review-headliner-additions.ts";
+import { compareGroupedLineup } from "./recipes/grouped-lineup-comparison.ts";
 import { lineupDecisionIntent } from "./recipes/review-receipt.ts";
 import { reconcileSealedRecipeReview } from "./recipes/review-observations.ts";
 import { prepareRecipeCaptureSet, replaySealedRecipe } from "./recipes/sealed-replay.ts";
@@ -230,14 +231,16 @@ export function replaySingleDocumentMigrationCase(input: Case) {
   const pair = validateRecipePair(binding, recipe);
   const primaryUrl = pair.binding.origin + pair.binding.entryPath;
   const linkedLineup = pair.recipe.steps[0].linkedLineup;
+  const groupedLineup = pair.recipe.steps[0].groupedLineup;
   if (
-    linkedLineup &&
+    (linkedLineup || groupedLineup) &&
     (primaryUrl !== source.url ||
       source.fetchUrl != null ||
       source.followLinkPattern != null ||
       source.headers != null)
   ) {
-    throw new Error("Linked lineup comparison requires the exact direct registered source");
+    const profile = groupedLineup ? "Grouped" : "Linked";
+    throw new Error(profile + " lineup comparison requires the exact direct registered source");
   }
   if (primaryUrl !== (source.fetchUrl ?? source.url)) {
     throw new Error("Recipe and legacy entry URLs differ");
@@ -296,14 +299,28 @@ export function replaySingleDocumentMigrationCase(input: Case) {
     preview: replay.preview,
   });
   const lineup = replay.preview.observations.lineup;
-  const lineupEdition = scopedStep
-    ? projectScopedLineupEdition(input, extraction, replay.preview, scopedStep.id)
+  const editionStep = groupedLineup ? pair.recipe.steps[0] : scopedStep;
+  const lineupEdition = editionStep
+    ? projectScopedLineupEdition(input, extraction, replay.preview, editionStep.id)
     : null;
-  const lineupPlan = linkedLineup
-    ? null
-    : lineupEdition?.recipe.blocker
-      ? { status: "blocked" as const, reason: lineupEdition.recipe.blocker }
-      : projectReviewedLineup(input, preview.batch, prepared.sha256, lineup, reviewScope, coverage);
+  const groupedLineupPlan = groupedLineup
+    ? input.reviewedLineup
+      ? compareGroupedLineup(replay.preview, baseline, input.reviewedLineup.lineup, input.artists)
+      : { status: "blocked" as const, reason: "groupedLineupBaselineUnavailable" }
+    : null;
+  const lineupPlan =
+    linkedLineup || groupedLineup
+      ? null
+      : lineupEdition?.recipe.blocker
+        ? { status: "blocked" as const, reason: lineupEdition.recipe.blocker }
+        : projectReviewedLineup(
+            input,
+            preview.batch,
+            prepared.sha256,
+            lineup,
+            reviewScope,
+            coverage,
+          );
   const headlinerPlan = pair.recipe.steps.some(({ fields }) => fields.headliners)
     ? projectHeadliners(input, replay.preview.observations)
     : null;
@@ -341,6 +358,7 @@ export function replaySingleDocumentMigrationCase(input: Case) {
       preview,
       lineupPlan,
       headlinerPlan,
+      ...(groupedLineupPlan && { groupedLineupPlan }),
     },
   };
 }
@@ -399,12 +417,14 @@ export function reportSingleDocumentMigrationCase(
   } = candidate;
   const { lineup, headliners, organizerName } = recipe.replay.observations;
   const plan = recipe.lineupPlan;
+  const groupedPlan = "groupedLineupPlan" in recipe ? recipe.groupedLineupPlan : undefined;
   const legacyEditionBlocker = lineupEdition?.legacy.blocker;
   const legacyPublicationEligible = legacy.decision.publishable && !legacyEditionBlocker;
   const legacyDownstreamWork =
     lineupEdition && !legacy.decision.publishable ? "noEligiblePublication" : "notEvaluated";
-  const recipeDownstreamWork =
-    additiveReview && plan?.status === "additions"
+  const recipeDownstreamWork = groupedPlan
+    ? "noEligiblePublication"
+    : additiveReview && plan?.status === "additions"
       ? "scopedLineupAdditionPolicy"
       : lineupEdition && plan
         ? "noEligiblePublication"
@@ -420,7 +440,10 @@ export function reportSingleDocumentMigrationCase(
           [...(legacyFacts.headliners ?? []), ...(legacyFacts.lineup ?? [])],
           input.artists,
         ),
-        recipe: resolveMigrationLineupLabels(lineup?.value ?? [], input.artists),
+        recipe: resolveMigrationLineupLabels(
+          [...(groupedPlan ? (headliners?.value ?? []) : []), ...(lineup?.value ?? [])],
+          input.artists,
+        ),
       }
     : null;
   const missingIdentity =
@@ -502,18 +525,24 @@ export function reportSingleDocumentMigrationCase(
         omissions: Object.keys(legacyFacts).filter((field) => !Object.hasOwn(recipeFacts, field)),
       },
       decision: {
-        changes: recipe.headlinerPlan
-          ? {
-              ordinaryLineup: plan && plan.status !== "blocked" ? plan.additions : [],
-              headliners: recipe.headlinerPlan,
-            }
-          : comparedRecipeChanges,
-        reviewReasons: plan
-          ? plan.status === "blocked"
-            ? [plan.reason]
+        changes: groupedPlan
+          ? []
+          : recipe.headlinerPlan
+            ? {
+                ordinaryLineup: plan && plan.status !== "blocked" ? plan.additions : [],
+                headliners: recipe.headlinerPlan,
+              }
+            : comparedRecipeChanges,
+        reviewReasons: groupedPlan
+          ? groupedPlan.status === "blocked"
+            ? [groupedPlan.reason]
             : []
-          : recipe.preview.review.map(({ reason }) => reason),
-        publicationEligibility: plan ? plan.status : "notEvaluated",
+          : plan
+            ? plan.status === "blocked"
+              ? [plan.reason]
+              : []
+            : recipe.preview.review.map(({ reason }) => reason),
+        publicationEligibility: groupedPlan ? false : plan ? plan.status : "notEvaluated",
         proposedDownstreamWork: recipeDownstreamWork,
       },
     },
@@ -540,12 +569,15 @@ export function reportSingleDocumentMigrationCase(
       },
     }),
     recipeLineupDecision: plan?.status ?? "notEvaluated",
+    ...(groupedPlan && { recipeGroupedLineupDecision: groupedPlan }),
     ...(recipe.headlinerPlan && { recipeHeadlinerPlan: recipe.headlinerPlan }),
     lineupIdentities: identities,
     evidenceGaps: [
       "sourceWideCoverageNotEstablished",
       ...(missingIdentity ? ["lineupIdentityNotEstablished"] : []),
-      ...(plan ? ["recipeApplicationNotEvaluated"] : ["recipePublicationDecisionNotEvaluated"]),
+      ...(plan || groupedPlan
+        ? ["recipeApplicationNotEvaluated"]
+        : ["recipePublicationDecisionNotEvaluated"]),
       "downstreamProposalNotEvaluated",
     ],
   };

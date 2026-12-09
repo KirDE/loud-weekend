@@ -11,6 +11,8 @@ import {
 import { readArchiveWatch, type ArchiveWatchProof } from "./archive-watch.ts";
 import { captureInputFor, sha256Text } from "./capture.ts";
 import type { Capture } from "./capture.ts";
+import { readClosedDateRange } from "./closed-date-range.ts";
+import { readGroupedLineup } from "./grouped-lineup-evidence.ts";
 import { readLinkedLineup } from "./linked-lineup-evidence.ts";
 import { readScopedLineupLinks, readVisibleLineupText } from "./scoped-lineup-links.ts";
 import {
@@ -114,6 +116,10 @@ type LineupObservation = Observation<string[]> & {
   interval?: { startDate: string; endDate: string; cardCount: number; selector: string };
   linkedAnnouncement?: NonNullable<ReturnType<typeof readLinkedLineup>>;
   scopedLinks?: Omit<NonNullable<ReturnType<typeof readScopedLineupLinks>>, "interval">;
+  groupedLineup?: {
+    days: string[];
+    items: NonNullable<ReturnType<typeof readGroupedLineup>>["lineup"];
+  };
 };
 type OrganizerInterval = NonNullable<RecipeStep["organizerInterval"]>;
 type OrganizerObservation = Observation<string> & {
@@ -696,6 +702,29 @@ function verifyEdition(
   linked?: { entryRange?: DateRange; hiddenClasses?: string[] },
 ) {
   const context = { locator, evidence, expectedYear };
+  if (step.groupedLineup && step.edition.kind === "html") {
+    const { html } = doc;
+    const title = html && readVisibleLineupText(html, html(step.edition.selector));
+    const dateRange =
+      html &&
+      title &&
+      html("title").length === 1 &&
+      exactCanonical(html, evidence.url) &&
+      !html("base[href]").length &&
+      readClosedDateRange(title, step.groupedLineup.date);
+    if (!dateRange)
+      throw new EditionEvidenceError("Unproven grouped lineup edition interval", {
+        ...context,
+        kind: "unproven",
+      });
+    if (dateRange.year !== expectedYear)
+      throw new EditionEvidenceError("Wrong edition evidence", {
+        ...context,
+        kind: "yearMismatch",
+        observedYear: dateRange.year,
+      });
+    return { observedYear: dateRange.year, dateRange };
+  }
   if (step.edition.kind === "html" && step.edition.dateRange && doc.html) {
     const html = doc.html;
     let dateRange: DateRange | undefined;
@@ -847,7 +876,7 @@ function collectStep(
     };
   }
   const locator: EditionLocator =
-    step.section && step.edition.kind === "html"
+    !step.groupedLineup && step.section && step.edition.kind === "html"
       ? { scope: "htmlSection", sectionSelector: step.section, reader: step.edition }
       : { scope: "document", reader: step.edition };
   const { observedYear, dateRange } = verifyEdition(
@@ -907,6 +936,37 @@ function collectStep(
     return readField(field, reader, () => textValues(doc, reader, limit, step.section, strictText));
   }
   const observations: Observations = {};
+  const { groupedLineup, section, edition } = step;
+  if (groupedLineup && edition.kind === "html") {
+    const reader = { kind: "html" as const, selector: groupedLineup.anchorSelector };
+    const grouped = readField("lineup", reader, () => {
+      const proof =
+        doc.html &&
+        dateRange &&
+        section &&
+        readGroupedLineup(doc.html, section, url, dateRange, groupedLineup);
+      if (!proof || !dateRange) throw new EvidenceError("Unproven grouped lineup billing");
+      return { proof, dates: dateRange };
+    });
+    for (const field of ["headliners", "lineup"] as const) {
+      const items = grouped.proof[field];
+      observations[field] = {
+        ...observe(
+          items.map(({ value }) => value),
+          reader,
+        ),
+        items: items.map(({ value }, matchIndex) => ({ value, matchIndex })),
+        interval: {
+          startDate: grouped.dates.startDate,
+          endDate: grouped.dates.endDate,
+          cardCount: items.length,
+          selector: edition.selector,
+        },
+        groupedLineup: { days: grouped.proof.days, items },
+      };
+    }
+    return { doc, evidence, observations, dateRange };
+  }
   for (const field of ["lineup", "headliners"] as const) {
     const reader = step.fields[field];
     if (!reader) continue;

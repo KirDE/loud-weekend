@@ -111,6 +111,8 @@ function assertOperationalReaders(recipe: ReturnType<typeof validateRecipePair>[
   const [entry] = recipe.steps;
   if (recipe.steps.some(({ access }) => access.kind === "declared"))
     throw new RecipeTargetError("Declared document transport is available for offline parity only");
+  if (entry.groupedLineup)
+    throw new RecipeTargetError("Grouped lineup evidence is available for offline parity only");
   if (recipe.linkedAdmission) return;
   // Schema validation limits these profiles to one direct document and one review field.
   if (entry.organizerInterval || scopedLineupProfile(entry) || entry.archiveWatch) return;

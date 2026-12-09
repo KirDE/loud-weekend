@@ -365,6 +365,25 @@ publication ID; this path does not request playlist refreshes. Neither
 decision has an operational route, and the fixtures do not establish
 retained-source parity or pilot admission.
 
+The offline `groupedLineup` profile compares a single direct, registered HTML
+entry with a frozen edition and roster. Its recipe declares the exact title
+date grammar, weekday labels, day and act selectors, official act path prefix,
+and explicit billing labels. The canonical document must prove one closed
+edition interval. Every calendar day needs one visible group with a matching
+weekday. Each visible same-origin act route in that group must match the
+configured act selector. Each selected act needs one known billing owner and
+one unique same-origin act route.
+An act's label comes from its visible text or one image whose title and
+configured alternative-text label agree. Failure of any witness suppresses both
+billing observations.
+
+The comparison requires the frozen dates and the same announced artist IDs in
+each billing group. It resolves whole labels by exact canonical names or
+stored aliases and reports source and canonical order separately. The preview
+leaves canonical order, identities, publication and downstream work untouched.
+Operational drafts reject the profile. A combined date, billing and ticket
+recipe requires its own parity and protected publication path.
+
 The offline-only `ordinaryAdmission` diagnostic matches an exact product
 label and one of two distinct explicit stock statements. Its bounded selectors
 and literals belong to the immutable recipe. A single section in one required
