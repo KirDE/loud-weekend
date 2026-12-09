@@ -7,6 +7,7 @@ import {
 } from "./schema.ts";
 
 export const MAX_RECIPE_CAPTURE_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+export const MAX_VERIFIED_PROGRAM_CAPTURE_RETENTION_MS = 8 * 24 * 60 * 60 * 1000;
 
 export const captureTimestamp = z
   .string()
