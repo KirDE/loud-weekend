@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { sha256Text } from "./capture.ts";
+import { programCaptureInput } from "./program-captures.ts";
 import { replayRecipe } from "./replay.ts";
 import {
   RecipeTargetError,
@@ -262,18 +263,26 @@ export async function registerRecipeDraft(
 type DraftKey = { sourceId: string; revision: number };
 
 // Historical reads use the immutable authorization captured at registration.
-async function loadRecipeDraft(db: Pick<PrismaClient, "importerRecipeDraft">, key: DraftKey) {
+async function loadStoredRecipeDraft(db: Pick<PrismaClient, "importerRecipeDraft">, key: DraftKey) {
   const draft = await db.importerRecipeDraft.findUnique({ where: { sourceId_revision: key } });
   if (!draft) throw new RecipeNotApplicableError("Stored recipe revision is missing");
   try {
-    const { binding, recipe } = validateRecipePair(draft.binding, draft.recipe);
-    assertOperationalReaders(recipe);
-    return { binding, recipe, editionId: draft.editionId };
+    const pair = validateStoredRecipeDraft(draft.binding, draft.recipe, draft.revision);
+    return { ...pair, editionId: draft.editionId };
   } catch (error) {
     if (error instanceof ZodError || error instanceof RecipeTargetError)
       throw new RecipeNotApplicableError("Stored recipe revision is invalid", { cause: error });
     throw error;
   }
+}
+
+async function loadRecipeDraft(db: Pick<PrismaClient, "importerRecipeDraft">, key: DraftKey) {
+  const draft = await loadStoredRecipeDraft(db, key);
+  if (draft.kind === "program")
+    throw new RecipeNotApplicableError(
+      "Executable recipe is not available on the declarative path",
+    );
+  return draft;
 }
 
 // A retained historical route is not permission to use it for new work.
@@ -290,6 +299,19 @@ export async function replayRecipeDraft(
 ) {
   const { binding, recipe } = await loadRecipeDraft(db, key);
   return replayRecipe(binding, recipe, captures);
+}
+
+export async function previewRecipeDraft(
+  db: Pick<PrismaClient, "importerRecipeDraft">,
+  key: DraftKey,
+  captures: Captures,
+) {
+  const draft = await loadStoredRecipeDraft(db, key);
+  if (draft.kind === "declarative") return replayRecipe(draft.binding, draft.recipe, captures);
+  const input = programCaptureInput(draft.binding, captures);
+  const { runRecipeProgram } = await import("../recipe-program/runner.ts");
+  const result = await runRecipeProgram(draft.recipe.source, input);
+  return { ...result, programSha256: draft.programSha256 };
 }
 
 export async function diffRecipeDrafts(

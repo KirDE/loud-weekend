@@ -119,6 +119,7 @@ import {
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import {
   diffRecipeDrafts,
+  previewRecipeDraft,
   registerRecipeDraft,
   replayRecipeDraft,
   validateStoredRecipeDraft,
@@ -251,7 +252,7 @@ function lineupCaptures(origin: string, url: string) {
 }
 
 test("parser programs keep exact code in immutable database recipe revisions", async () => {
-  const { source, scope, user, makeBinding } = await createFixture("parser-program");
+  const { origin, source, scope, user, makeBinding } = await createFixture("parser-program");
   const binding = makeBinding(1);
   const first = {
     version: 2,
@@ -299,6 +300,22 @@ test("parser programs keep exact code in immutable database recipe revisions", a
   assert.deepEqual(
     rows.map(({ recipe }) => recipe),
     [first, second],
+  );
+  const captures = lineupCaptures(origin, source.url);
+  const before = await previewRecipeDraft(db, { ...where, revision: 1 }, captures);
+  const after = await previewRecipeDraft(db, { ...where, revision: 2 }, [...captures].reverse());
+  assert("value" in before && "value" in after);
+  assert.deepEqual(before.value, { lineup: ["First"] });
+  assert.deepEqual(after.value, { lineup: ["Second"] });
+  assert.notEqual(before.programSha256, after.programSha256);
+  const foreign = { ...captures[0], url: "https://foreign.example.test/edition" };
+  await assert.rejects(
+    previewRecipeDraft(db, { ...where, revision: 1 }, [captures[0], foreign]),
+    /unauthorized or duplicate capture/,
+  );
+  await assert.rejects(
+    previewRecipeDraft(db, { ...where, revision: 1 }, [captures[1]]),
+    /needs the exact entry capture/,
   );
   await assert.rejects(
     db.importerRecipeDraft.updateMany({

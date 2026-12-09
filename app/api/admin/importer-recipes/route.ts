@@ -19,7 +19,7 @@ import {
   RecipeAdministratorRequiredError,
   RecipeNotApplicableError,
   registerRecipeDraft,
-  replayRecipeDraft,
+  previewRecipeDraft,
   validateStoredRecipeDraft,
 } from "@/lib/ingestion/recipes/drafts";
 import {
@@ -232,7 +232,7 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       );
     case "preview":
       return reply(
-        await replayRecipeDraft(
+        await previewRecipeDraft(
           db,
           { sourceId: command.sourceId, revision: command.revision },
           command.captures,
