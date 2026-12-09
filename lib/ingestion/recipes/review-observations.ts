@@ -47,7 +47,7 @@ function lineupEvidence(
   matchIndex: number,
 ) {
   const evidence = observationEvidence(lineup, "lineup", matchIndex);
-  const links = lineup.linkedAnnouncement;
+  const links = lineup.scopedLinks ?? lineup.linkedAnnouncement;
   return links
     ? {
         ...evidence,
