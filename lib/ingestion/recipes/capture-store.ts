@@ -470,7 +470,7 @@ export async function readApprovedProgramControl(
       id,
       sourceId,
       revision: draft.revision,
-      pinId: null,
+      pin: { is: null },
       manifestSha256,
       expiresAt: new Date(expiresAt),
     },

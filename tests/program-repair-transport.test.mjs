@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { eventPrompt } from "../scripts/import-event-receiver.mjs";
+import { eventPrompt, receiveEvent } from "../scripts/import-event-receiver.mjs";
 import { runProgramRepairClient } from "../scripts/lineup-review-client.mjs";
 import { relayLineupRequest } from "../scripts/lineup-review-relay.mjs";
 import {
@@ -78,13 +78,46 @@ test("the existing relay accepts only the exact restricted repair commands", () 
     relayLineupRequest(inspect, () => ({ status: 0, stdout: JSON.stringify(applied) })).noReply,
     true,
   );
-  const message = eventPrompt(event, "/runbooks/importer", false, false, false, false, true);
+  const message = eventPrompt(event, "/runbooks/importer");
   assert(message.includes("repair-inspect " + args.join(" ")));
   assert(message.includes("repair-apply " + args.join(" ")));
   assert(!message.includes("healthy original"));
-  const unavailable = eventPrompt(event, "/runbooks/importer");
-  assert(unavailable.includes("programRepairToolUnavailable"));
-  assert(!unavailable.includes("repair-apply"));
+});
+
+test("the receiver keeps the event retryable while its repair tool is unavailable", async () => {
+  const root = await mkdtemp(join(tmpdir(), "program-receiver-"));
+  try {
+    const apiConfig = join(root, "fixture.json");
+    await writeFile(
+      apiConfig,
+      JSON.stringify({ baseUrl: "https://example.test", token: "fixture" }),
+    );
+    const receiver = { apiConfig, stateDir: join(root, "state"), runbook: "/runbooks/importer" };
+    const submitted = [];
+    const deps = {
+      fetch: async () => Response.json({ ready: true }),
+      lineupToolAvailable: async () => false,
+      submit: async (job) => {
+        submitted.push(job);
+        return { status: "accepted", runId: "fixture-run" };
+      },
+    };
+    const reject = { message: "Program repair client temporarily unavailable" };
+    await assert.rejects(receiveEvent(event, receiver, deps), reject);
+    await assert.rejects(
+      receiveEvent(event, { ...receiver, programRepairTool: true }, deps),
+      reject,
+    );
+    assert.deepEqual(submitted, []);
+    const active = { ...receiver, programRepairTool: true };
+    const installed = { ...deps, lineupToolAvailable: async () => true };
+    assert.equal((await receiveEvent(event, active, installed)).status, "accepted");
+    assert.equal((await receiveEvent(event, active, installed)).status, "accepted");
+    assert.equal(submitted.length, 1);
+    assert(submitted[0].message.includes("repair-inspect"));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test(
