@@ -1,8 +1,19 @@
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
+import { artistAliasIndex } from "../../catalog/artist-aliases.ts";
 import { publishReviewedLineupAdditions } from "../../catalog/publication.ts";
 import { RECIPE_WORKER_LABEL } from "./capture-store.ts";
+import { RecipeNotApplicableError, requireRecipeAdministrator } from "./drafts.ts";
+import type { LineupReviewEvent } from "./import-event.ts";
+import {
+  projectLineupEventProof,
+  readLineupEventBinding,
+  readLineupEventDecision,
+  readLineupEventRejection,
+  requireLineupEventOperator,
+  type LineupEventStamp,
+} from "./review-lineup-event.ts";
 import {
   finalLineupBlocksAdditions,
   hasRosterOnlyIdentityProof,
@@ -13,7 +24,6 @@ import {
   type ScopedLineupReviewPolicy,
 } from "./review-lineup-plan.ts";
 import { lockLinkedRecipeIdentities, readLinkedRecipeIdentities } from "./review-identities.ts";
-import { requireRecipeAdministrator } from "./drafts.ts";
 import { lockCompletedRecipeCandidate, lockRecipeReviewAdministrator } from "./review-preflight.ts";
 import {
   lineupApprovalAction,
@@ -198,6 +208,145 @@ export function inspectRecipeLineupIdentities(
   );
 }
 
+type LineupIntent = z.infer<typeof lineupDecisionIntent>;
+type CompletedLineupCandidate = Extract<
+  Awaited<ReturnType<typeof lockCompletedRecipeCandidate>>,
+  { status: "applicationMatch" }
+>;
+type LineupPlan = Extract<ReturnType<typeof planLineupReview>, { status: "planned" }>;
+type LinkedIdentities = Awaited<ReturnType<typeof readLinkedRecipeIdentities>>;
+type GlobalArtists = Awaited<ReturnType<typeof readRosterIdentityIndex>>;
+
+const blocked = <Reason extends string>(reason: Reason) => ({ status: "blocked" as const, reason });
+const approved = (auditId: string, publicationId: string | null) => ({
+  status: "approved" as const,
+  auditId,
+  publicationId,
+});
+const transaction = { isolationLevel: Prisma.TransactionIsolationLevel.Serializable };
+
+async function readLineupPlan(
+  tx: Prisma.TransactionClient,
+  match: CompletedLineupCandidate,
+  artists: LineupIntent["artists"],
+  established?: { globalArtists: GlobalArtists; identities: LinkedIdentities },
+) {
+  const { attempt, baseline, observationPreview, festivalSlug, preview, reviewScope } = match;
+  const { batch } = observationPreview;
+  const prepared = prepareLineupReview(batch, artists);
+  if (prepared.status === "blocked") return prepared;
+
+  const identities =
+    established?.identities ?? (await lockLinkedRecipeIdentities(tx, prepared.ids));
+  let policy: ScopedLineupReviewPolicy | undefined;
+  if (reviewScope) {
+    const globalArtists = established?.globalArtists ?? (await readRosterIdentityIndex(tx));
+    if (reviewScope === "scopedLineupAdditions") {
+      const prior = await readScopedLineupOrder(tx, {
+        sourceId: attempt.sourceId,
+        editionId: attempt.editionId,
+        festivalSlug,
+        editionYear: baseline.year,
+      });
+      if (prior.status === "invalid") return blocked("scopedLineupOrderEvidenceInvalid");
+      policy = {
+        scope: reviewScope,
+        globalArtists,
+        editionStatus: baseline.status,
+        finality: {
+          completeness: baseline.completeness,
+          ...(await readLineupFinality(tx, attempt.editionId)),
+        },
+        priorOrder: prior.status === "verified" ? prior.order : undefined,
+      };
+    } else policy = { scope: reviewScope, globalArtists };
+  }
+  const plan = planLineupReview(
+    prepared,
+    baseline.lineup,
+    identities,
+    preview.observations.lineup,
+    policy,
+  );
+  if (plan.status === "blocked") return plan;
+  const rosterOnly = artists.filter(({ identitySha256 }) => identitySha256 === null);
+  if (
+    !policy &&
+    rosterOnly.length &&
+    !hasRosterOnlyIdentityProof(rosterOnly, await readRosterIdentityIndex(tx))
+  )
+    return blocked("rosterIdentityNotEstablished");
+  if (!policy && plan.additions.length) {
+    const edition = await readLineupFinality(tx, attempt.editionId);
+    if (finalLineupBlocksAdditions({ ...baseline, ...edition }))
+      return blocked("finalLineupRequiresReview");
+  }
+  return plan;
+}
+
+async function applyLineupPlan(
+  tx: Prisma.TransactionClient,
+  actorId: string,
+  match: CompletedLineupCandidate,
+  intent: LineupIntent,
+  plan: LineupPlan,
+  lineupEvent?: LineupEventStamp,
+) {
+  const {
+    candidateId,
+    attempt,
+    baseline,
+    checkedAt,
+    observationPreview,
+    festivalSlug,
+    preview,
+    reviewScope,
+  } = match;
+  const { batch } = observationPreview;
+  const { additions, resolved } = plan;
+  const evidence = {
+    candidateId,
+    attemptPinId: attempt.id,
+    generation: attempt.generation,
+    ...batch.context,
+    lineup: resolved.batch.observations,
+    captures: batch.steps,
+    ...(reviewScope && {
+      reviewScope,
+      lineupInterval: match.lineupInterval,
+    }),
+    ...(plan.scopedLineupOrder && { scopedLineupOrder: plan.scopedLineupOrder }),
+    ...(lineupEvent && { lineupEvent }),
+  };
+  const lineupSource = preview.observations.lineup?.evidence;
+  if (!lineupSource) return blocked("unsupportedClaims");
+  const publication =
+    reviewScope && !additions.length
+      ? null
+      : await publishReviewedLineupAdditions(tx, {
+          sourceId: recipeReviewPublicationKey(candidateId),
+          editionId: attempt.editionId,
+          festivalSlug,
+          editionYear: baseline.year,
+          artistIds: additions,
+          lineupSource,
+          evidence,
+          ...(reviewScope === "scopedLineupAdditions" && {
+            effects: "scopedAdditiveLineup" as const,
+          }),
+        });
+  if (lineupEvent && additions.length && !publication)
+    throw new RecipeNotApplicableError("Lineup event addition did not create its publication");
+  return recordRecipeApproval(tx, {
+    candidateId,
+    actorId,
+    checkedAt,
+    publicationId: publication?.id ?? null,
+    action: lineupApprovalAction,
+    metadata: { intent, ...evidence },
+  });
+}
+
 /** Apply only explicitly mapped, sealed additive billings. No identity is inferred or created. */
 export function approveRecipeLineup(
   db: PrismaClient,
@@ -205,116 +354,137 @@ export function approveRecipeLineup(
 ) {
   const { candidateId, actorId, ...rawIntent } = input;
   const intent = lineupDecisionIntent.parse(rawIntent);
-  return db.$transaction(
-    async (tx) => {
-      await lockRecipeReviewAdministrator(tx, actorId);
-      const blocked = (reason: string) => ({ status: "blocked" as const, reason });
-      const previous = await readRecipeApproval(tx, candidateId);
-      if (previous.status !== "missing") {
-        return previous.status === "approved" &&
-          previous.actorId === actorId &&
-          isDeepStrictEqual(previous.intent, intent)
-          ? {
-              status: "approved" as const,
-              auditId: previous.auditId,
-              publicationId: previous.publicationId,
-            }
-          : blocked("decisionConflict");
-      }
-      const match = await lockCompletedRecipeCandidate(tx, { candidateId, actorId, ...intent });
-      if (match.status !== "applicationMatch") return match;
-      const { attempt, baseline, checkedAt, observationPreview, festivalSlug, preview } = match;
-      const { batch } = observationPreview;
-      const prepared = prepareLineupReview(batch, intent.artists);
-      if (prepared.status === "blocked") return prepared;
-      const { ids } = prepared;
+  return db.$transaction(async (tx) => {
+    await lockRecipeReviewAdministrator(tx, actorId);
+    const previous = await readRecipeApproval(tx, candidateId);
+    if (previous.status !== "missing") {
+      return previous.status === "approved" &&
+        previous.actorId === actorId &&
+        isDeepStrictEqual(previous.intent, intent)
+        ? approved(previous.auditId, previous.publicationId)
+        : blocked("decisionConflict");
+    }
+    const match = await lockCompletedRecipeCandidate(tx, { candidateId, actorId, ...intent });
+    if (match.status !== "applicationMatch") return match;
+    const plan = await readLineupPlan(tx, match, intent.artists);
+    return plan.status === "blocked" ? plan : applyLineupPlan(tx, actorId, match, intent, plan);
+  }, transaction);
+}
 
-      const identities = await lockLinkedRecipeIdentities(tx, ids);
-      const { reviewScope } = match;
-      let policy: ScopedLineupReviewPolicy | undefined;
-      if (reviewScope) {
-        const globalArtists = await readRosterIdentityIndex(tx);
-        if (reviewScope === "scopedLineupAdditions") {
-          const prior = await readScopedLineupOrder(tx, {
-            sourceId: attempt.sourceId,
-            editionId: attempt.editionId,
-            festivalSlug,
-            editionYear: baseline.year,
-          });
-          if (prior.status === "invalid") return blocked("scopedLineupOrderEvidenceInvalid");
-          policy = {
-            scope: reviewScope,
-            globalArtists,
-            editionStatus: baseline.status,
-            finality: {
-              completeness: baseline.completeness,
-              ...(await readLineupFinality(tx, attempt.editionId)),
-            },
-            priorOrder: prior.status === "verified" ? prior.order : undefined,
-          };
-        } else policy = { scope: reviewScope, globalArtists };
+async function resolveEventLineupIntent(
+  tx: Prisma.TransactionClient,
+  { preview, captureId, manifestSha256 }: CompletedLineupCandidate,
+) {
+  const lineup = preview.observations.lineup;
+  if (!lineup) return blocked("unsupportedClaims");
+  const globalArtists = await readRosterIdentityIndex(tx);
+  if (globalArtists.length > MAX_ROSTER_PROOF_ARTISTS)
+    return blocked("rosterIdentityNotEstablished");
+
+  const lookup = artistAliasIndex(globalArtists);
+  const owners = lineup.value.map((billingText) => ({ billingText, owners: lookup(billingText) }));
+  if (owners.some((item) => item.owners.length !== 1))
+    return blocked("rosterIdentityNotEstablished");
+  const selections = owners.map(({ billingText, owners: [artist] }) => ({
+    billingText,
+    artistId: artist.id,
+  }));
+  const ids = [...new Set(selections.map(({ artistId }) => artistId))];
+  if (!ids.length || ids.length !== selections.length) return blocked("intentMismatch");
+  const identities = await lockLinkedRecipeIdentities(tx, ids);
+  const digests = new Map(identities.map(({ id, identitySha256 }) => [id, identitySha256]));
+  const intent = lineupDecisionIntent.safeParse({
+    captureId,
+    manifestSha256,
+    artists: selections.map((entry) => ({
+      ...entry,
+      identitySha256: digests.get(entry.artistId) ?? null,
+    })),
+  });
+  return intent.success
+    ? { status: "resolved" as const, intent: intent.data, globalArtists, identities }
+    : blocked("intentMismatch");
+}
+
+type LineupEventCommand = { actorId: string; event: LineupReviewEvent } & (
+  { operation: "inspectLineupEvent" } | { operation: "approveLineupEvent"; proofSha256: string }
+);
+
+/** The same locked evidence supplies the inspection proof and any subsequent approval. */
+export function reviewRecipeLineupEvent(db: PrismaClient, command: LineupEventCommand) {
+  const { actorId, event } = command;
+  const { candidateId } = event;
+  requireLineupEventOperator(actorId);
+  return db.$transaction(async (tx) => {
+    await lockRecipeReviewAdministrator(tx, actorId);
+    const binding = await readLineupEventBinding(tx, event);
+    if (!binding) return blocked("eventMismatch");
+
+    const previous = await readRecipeApproval(tx, candidateId);
+    if (previous.status !== "missing") {
+      if (previous.status !== "approved") return blocked("decisionConflict");
+      const decision = await readLineupEventDecision(tx, event, binding, previous);
+      if (!decision) return blocked("decisionConflict");
+      const { decisionSource } = decision;
+      if (decisionSource === "administrator") {
+        return command.operation === "approveLineupEvent"
+          ? blocked("attemptNotCurrent")
+          : { ...approved(previous.auditId, previous.publicationId), decisionSource };
       }
-      const plan = planLineupReview(
-        prepared,
-        baseline.lineup,
-        identities,
-        preview.observations.lineup,
-        policy,
-      );
-      if (plan.status === "blocked") return plan;
-      const rosterOnly = intent.artists.filter(({ identitySha256 }) => identitySha256 === null);
       if (
-        !policy &&
-        rosterOnly.length &&
-        !hasRosterOnlyIdentityProof(rosterOnly, await readRosterIdentityIndex(tx))
-      )
-        return blocked("rosterIdentityNotEstablished");
-      const { additions, resolved } = plan;
-      if (!policy && additions.length) {
-        const edition = await readLineupFinality(tx, attempt.editionId);
-        if (finalLineupBlocksAdditions({ ...baseline, ...edition })) {
-          return blocked("finalLineupRequiresReview");
-        }
+        previous.actorId !== actorId ||
+        (command.operation === "approveLineupEvent" && decision.proofSha256 !== command.proofSha256)
+      ) {
+        return blocked("decisionConflict");
       }
-      const evidence = {
-        candidateId,
-        attemptPinId: attempt.id,
-        generation: attempt.generation,
-        ...batch.context,
-        lineup: resolved.batch.observations,
-        captures: batch.steps,
-        ...(reviewScope && {
-          reviewScope,
-          lineupInterval: match.lineupInterval,
-        }),
-        ...(plan.scopedLineupOrder && { scopedLineupOrder: plan.scopedLineupOrder }),
-      };
-      const lineupSource = preview.observations.lineup?.evidence;
-      if (!lineupSource) return blocked("unsupportedClaims");
-      const publication =
-        reviewScope && !additions.length
-          ? null
-          : await publishReviewedLineupAdditions(tx, {
-              sourceId: recipeReviewPublicationKey(candidateId),
-              editionId: attempt.editionId,
-              festivalSlug,
-              editionYear: baseline.year,
-              artistIds: additions,
-              lineupSource,
-              evidence,
-              ...(reviewScope === "scopedLineupAdditions" && {
-                effects: "scopedAdditiveLineup" as const,
-              }),
-            });
-      return recordRecipeApproval(tx, {
-        candidateId,
-        actorId,
-        checkedAt,
-        publicationId: publication?.id ?? null,
-        action: lineupApprovalAction,
-        metadata: { intent, ...evidence },
-      });
-    },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
-  );
+      return { ...approved(previous.auditId, previous.publicationId), decisionSource };
+    }
+    const rejection = await readLineupEventRejection(tx, event, binding);
+    if (rejection)
+      return blocked(rejection === "verified" ? "attemptNotCurrent" : "decisionConflict");
+
+    const { captureId, manifestSha256, completedAt, decisionBinding } = binding;
+    const match = await lockCompletedRecipeCandidate(tx, {
+      candidateId,
+      actorId,
+      captureId,
+      manifestSha256,
+    });
+    if (match.status !== "applicationMatch") return blocked(match.reason);
+    if (
+      match.reviewScope !== "scopedLineupAdditions" ||
+      match.completedAt !== completedAt ||
+      match.attempt.id !== event.attemptId ||
+      match.attempt.sourceId !== event.sourceId ||
+      match.attempt.editionId !== decisionBinding.editionId ||
+      match.attempt.revision !== decisionBinding.revision ||
+      match.attempt.generation !== decisionBinding.generation
+    ) {
+      return blocked("eventMismatch");
+    }
+
+    const resolved = await resolveEventLineupIntent(tx, match);
+    if (resolved.status === "blocked") return resolved;
+    const { intent } = resolved;
+    const plan = await readLineupPlan(tx, match, intent.artists, resolved);
+    if (plan.status === "blocked") return plan;
+    const added = new Set(plan.additions);
+    const additions = intent.artists
+      .filter(({ artistId }) => added.has(artistId))
+      .map(({ artistId, billingText }) => ({ artistId, billingText }));
+    const proof = projectLineupEventProof(event, binding, intent, additions);
+    if (command.operation === "inspectLineupEvent") {
+      return { status: "ready" as const, binding: decisionBinding, proof };
+    }
+    if (proof.proofSha256 !== command.proofSha256) return blocked("lineupProofChanged");
+    const result = await applyLineupPlan(tx, actorId, match, intent, plan, {
+      eventId: event.eventId,
+      completedAt,
+      proofSha256: proof.proofSha256,
+      additions,
+    });
+    return result.status === "approved"
+      ? { ...result, decisionSource: "lineupEvent" as const }
+      : result;
+  }, transaction);
 }

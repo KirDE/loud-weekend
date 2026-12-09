@@ -77,12 +77,17 @@ export async function executeDueRecipe(
         : await completeRecipeSourceLease(tx, completion, pin);
       if (!acknowledged) throw new Error("Recipe failure lost its lease");
     };
-    if ("organizerInterval" in result && result.organizerInterval) {
+    if ("importEventProfile" in result && result.importEventProfile) {
       await db.$transaction(async (tx) => {
         await acknowledgeFailure(tx);
         await queueRecipeImportEvent(
           tx,
-          { sourceId: pin.sourceId, attemptId: pin.attemptId, notice },
+          {
+            sourceId: pin.sourceId,
+            attemptId: pin.attemptId,
+            notice,
+            ...(result.importEventProfile === "lineup" && { profile: "lineup" as const }),
+          },
           now,
         );
       });

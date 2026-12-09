@@ -1,0 +1,18 @@
+#!/bin/bash
+set -euo pipefail
+
+[[ $# = 0 ]] || exit 2
+if [[ $EUID != 0 ]]; then
+  [[ ${SSH_ORIGINAL_COMMAND:-} = festival-lineup-review ]] || exit 2
+  exec /usr/bin/sudo -n /usr/local/libexec/festival-radar/lineup-review-ssh
+fi
+
+[[ ${SUDO_USER:-} = festival-radar-lineup ]] || exit 2
+app=/opt/festival-radar
+release=$(/usr/bin/readlink -e -- "$app/current")
+[[ $release =~ ^/opt/festival-radar/releases/[0-9a-f]{40}$ ]] || exit 2
+exec /usr/bin/systemd-run --quiet --pipe --wait --collect \
+  --property=User=www-data --property=Group=www-data --property=NoNewPrivileges=yes \
+  --property=TimeoutStartSec=65s --property=WorkingDirectory="$release" \
+  --property=EnvironmentFile="$app/shared/production.env" --setenv=NODE_ENV=production --setenv=PORT=3100 \
+  "$release/.runtime/node" "$release/scripts/lineup-review-relay.mjs"

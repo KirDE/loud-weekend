@@ -1,5 +1,12 @@
 import { claimRecipeSourceLease } from "../../lib/ingestion/lease.ts";
+import { prepareImportEvent } from "../../lib/ingestion/import-events.ts";
+import { changeRecipeActivation } from "../../lib/ingestion/recipes/activation.ts";
+import { registerRecipeDraft } from "../../lib/ingestion/recipes/drafts.ts";
 import { executeDueRecipe } from "../../lib/ingestion/recipes/due-worker.ts";
+import {
+  lineupReviewEvent,
+  readRecipeImportEvent,
+} from "../../lib/ingestion/recipes/import-event.ts";
 import { readCatalog } from "../../lib/catalog/repository.ts";
 import { stageEditionLifecycle } from "../../lib/ingestion/edition-lifecycle-proposal-store.ts";
 import { stageHellfestOffers } from "../../lib/ingestion/ticket-offer-proposal-store.ts";
@@ -11,6 +18,12 @@ import {
 } from "../../lib/admin-operator-identity.ts";
 import { newSessionToken, SESSION_COOKIE, sessionTokenHash } from "../../lib/session-token.ts";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
+import {
+  datedLineupFixtureBinding,
+  datedLineupFixtureHtml,
+  datedLineupFixtureRecipe,
+  datedLineupFixtureUrl,
+} from "../support/recipe-lineup-cards.ts";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
@@ -2211,6 +2224,410 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
   assert.equal((await (await post(admin, readStale)).json()).auditId, supersessionReceipt.auditId);
   assert.deepEqual(await (await post(admin, approval)).json(), approvedReceipt);
   assert.equal(await db.catalogPlaylistRefresh.count(), providerJobsBefore);
+});
+
+test("protected lineup events approve the due proof only through the automation administrator", async (t) => {
+  const path = "/api/admin/importer-recipes";
+  const reviewer = new Client();
+  const suffix = randomUUID();
+  const fixtureOrigin = "https://lineup-review.example.test";
+  const entryPath = "/artistes-2027/" + suffix + "/";
+  const fixtureUrl = fixtureOrigin + entryPath;
+  const fixtureBinding = {
+    ...datedLineupFixtureBinding,
+    origin: fixtureOrigin,
+    entryPath,
+    documentPaths: [entryPath],
+  };
+  const captureHtml = (cards) =>
+    datedLineupFixtureHtml(cards).replace(datedLineupFixtureUrl, fixtureUrl);
+  const email = `lineup-event-${suffix}@example.test`;
+  assert.equal(
+    (
+      await reviewer.json("/api/auth/register", "POST", {
+        email,
+        password: "correct horse battery staple",
+      })
+    ).status,
+    201,
+  );
+  const reviewUser = await db.user.findUniqueOrThrow({ where: { email } });
+
+  assert.equal((await operator(["enable"])).code, 0);
+  t.after(async () => assert.equal((await operator(["disable"])).code, 0));
+  const command = async (input, code = 0) => {
+    const response = await operator(["POST", path], input);
+    assert.equal(response.code, code, response.stdout || response.stderr);
+    return JSON.parse(response.stdout);
+  };
+  const festival = await db.festival.create({
+    data: {
+      slug: "lineup-event-" + suffix,
+      name: "Scoped Lineup Event Fixture",
+      country: "Switzerland",
+      countryCode: "CH",
+      officialUrl: fixtureOrigin,
+      genres: [],
+    },
+  });
+  const startDate = "2027-08-20";
+  const endDate = "2027-08-22";
+  const edition = await db.festivalEdition.create({
+    data: {
+      festivalId: festival.id,
+      year: 2027,
+      recordState: "CURRENT",
+      startDate: new Date(startDate),
+      endDate: new Date(endDate),
+      completeness: "PARTIAL",
+      status: "PARTIAL",
+      ticketStatus: "UNKNOWN",
+      sourceUpdatedAt: new Date("2026-01-01T00:00:00.000Z"),
+    },
+  });
+  const source = await db.festivalSource.create({
+    data: {
+      festivalId: festival.id,
+      festivalSlug: festival.slug,
+      editionId: edition.id,
+      editionYear: edition.year,
+      url: fixtureUrl,
+      strategies: ["official_markup"],
+      parserKey: "official_markup",
+      refreshPolicy: "weekly",
+      cadenceSeconds: 604800,
+      enabled: true,
+      configurationBackfilledAt: new Date(),
+    },
+  });
+  const ownedBodies = { run: { sourceId: source.id } };
+  const ownedWork = { publication: { festivalSlug: festival.slug, editionYear: edition.year } };
+  t.after(async () => {
+    // Keep immutable history and remove this fixture's work before later tests drain shared queues.
+    await db.$transaction([
+      db.importerRecipeCaptureBody.deleteMany({ where: ownedBodies }),
+      db.ingestionNotificationOutbox.deleteMany({ where: ownedWork }),
+      db.catalogPlaylistRefresh.deleteMany({ where: ownedWork }),
+      db.festivalSource.update({ where: { id: source.id }, data: { enabled: false } }),
+      db.festivalEdition.update({ where: { id: edition.id }, data: { recordState: "ARCHIVED" } }),
+    ]);
+    assert.equal(await db.importerRecipeCaptureBody.count({ where: ownedBodies }), 0);
+    assert.equal(await db.ingestionNotificationOutbox.count({ where: ownedWork }), 0);
+    assert.equal(await db.catalogPlaylistRefresh.count({ where: ownedWork }), 0);
+  });
+
+  const artist = (role, linked = false) =>
+    db.artist.create({
+      data: {
+        slug: role + "-" + suffix,
+        name: role + " " + suffix,
+        aliases: [],
+        genres: [],
+        topTracks: [],
+        recentSetlists: [],
+        freshness: {},
+        identityState: linked ? "LINKED" : "UNRESOLVED",
+        ...(linked && {
+          identities: { create: { provider: "spotify", externalId: role + "-" + suffix } },
+        }),
+      },
+    });
+  const existing = await artist("existing");
+  const addition = await artist("addition", true);
+  const replacement = await artist("replacement", true);
+  await db.lineupEntry.create({
+    data: {
+      editionId: edition.id,
+      artistId: existing.id,
+      billing: "LINEUP",
+      status: "ANNOUNCED",
+      position: 0,
+    },
+  });
+
+  const scope = { sourceId: source.id, editionId: edition.id, actorId: OPERATOR_ID };
+  const [step] = datedLineupFixtureRecipe.steps;
+  await registerRecipeDraft(db, scope, fixtureBinding, {
+    ...datedLineupFixtureRecipe,
+    steps: [
+      { ...step, lineupCardInterval: { ...step.lineupCardInterval, reviewPolicy: "additive" } },
+    ],
+  });
+  const retained = [existing];
+  const expanded = [addition, existing];
+  const activation = await changeRecipeActivation(db, {
+    ...scope,
+    expectedGeneration: 0,
+    reason: "Exercise the protected lineup event route",
+    target: {
+      revision: 1,
+      captures: [
+        {
+          format: "html",
+          url: source.url,
+          body: captureHtml(retained),
+          observedAt: new Date().toISOString(),
+        },
+      ],
+    },
+  });
+  const run = async (cards) => {
+    await db.festivalSource.update({ where: { id: source.id }, data: { nextRunAt: new Date(0) } });
+    const claim = await claimRecipeSourceLease(db, {
+      ...scope,
+      owner: randomUUID(),
+      ttlMs: 120_000,
+    });
+    assert(claim);
+    const result = await executeDueRecipe(
+      db,
+      claim,
+      { trigger: "SCHEDULE", sourceCommit: "a".repeat(40) },
+      () => async (target) => {
+        assert.equal(target, source.url);
+        const response = new Response(captureHtml(cards), {
+          headers: { "content-type": "text/html" },
+        });
+        return Object.defineProperty(response, "url", { value: source.url });
+      },
+    );
+    assert.deepEqual(result, { status: "reviewPending" });
+    const outbox = await readRecipeImportEvent(db, claim.pin.attemptId);
+    assert(outbox);
+    return lineupReviewEvent.parse((await prepareImportEvent(db, outbox)).event);
+  };
+  const postInspect = (event) => ({ operation: "inspectLineupEvent", event });
+  const postApprove = (event, proofSha256) => ({
+    operation: "approveLineupEvent",
+    event,
+    proofSha256,
+  });
+  const roster = () =>
+    db.lineupEntry.findMany({
+      where: { editionId: edition.id },
+      orderBy: { position: "asc" },
+      select: { artistId: true, billing: true, status: true, position: true },
+    });
+  const publicationCount = () =>
+    db.catalogPublication.count({ where: { festivalSlug: festival.slug } });
+  const readAudit = (id) => db.adminAuditEntry.findUniqueOrThrow({ where: { id } });
+
+  const unchangedEvent = await run(retained);
+  const inspectUnchanged = postInspect(unchangedEvent);
+  assert.equal((await new Client().json(path, "POST", inspectUnchanged)).status, 401);
+  for (const role of ["EDITOR", "ADMIN"]) {
+    await db.user.update({ where: { id: reviewUser.id }, data: { role } });
+    assert.equal((await reviewer.json(path, "POST", inspectUnchanged)).status, 403);
+    assert.equal(
+      (await reviewer.json(path, "POST", postApprove(unchangedEvent, "a".repeat(64)))).status,
+      403,
+    );
+  }
+  assert.deepEqual(
+    await command(
+      {
+        ...inspectUnchanged,
+        event: { ...unchangedEvent, eventId: "a".repeat(64) },
+      },
+      3,
+    ),
+    { status: "blocked", reason: "eventMismatch" },
+  );
+  assert.equal(
+    (await command({ operation: "approveLineupEvent", event: unchangedEvent }, 3)).error,
+    "Invalid recipe request.",
+  );
+
+  const ready = await command(inspectUnchanged);
+  assert.equal(ready.status, "ready");
+  assert.deepEqual(ready.binding, {
+    editionId: edition.id,
+    editionYear: edition.year,
+    revision: 1,
+    generation: activation.generation,
+  });
+  const { proof } = ready;
+  assert.equal(proof.sourceUrl, source.url);
+  assert.match(proof.proofSha256, /^[a-f0-9]{64}$/u);
+  assert.deepEqual(
+    [proof.startDate, proof.endDate, proof.creditCount, proof.action, proof.additions],
+    [startDate, endDate, 1, "noChanges", []],
+  );
+  const approveUnchanged = postApprove(unchangedEvent, proof.proofSha256);
+  const unchanged = await command(approveUnchanged);
+  assert.deepEqual(unchanged, {
+    status: "approved",
+    auditId: unchanged.auditId,
+    publicationId: null,
+    decisionSource: "lineupEvent",
+  });
+  assert.deepEqual(await command(approveUnchanged), unchanged);
+  assert.equal(
+    (await readAudit(unchanged.auditId)).metadata.lineupEvent.proofSha256,
+    proof.proofSha256,
+  );
+  assert.equal(await publicationCount(), 0);
+
+  const changedEvent = await run(expanded);
+  const inspectChanged = postInspect(changedEvent);
+  const changedReady = await command(inspectChanged);
+  assert.equal(changedReady.status, "ready");
+  assert.deepEqual(changedReady.proof.additions, [
+    { artistId: addition.id, billingText: addition.name },
+  ]);
+  assert.equal(changedReady.proof.action, "additions");
+  assert.equal(changedReady.proof.creditCount, 2);
+  const approveChanged = postApprove(changedEvent, changedReady.proof.proofSha256);
+
+  // The same sealed billing now has a different unique canonical owner.
+  await db.artist.update({ where: { id: addition.id }, data: { name: "hidden " + suffix } });
+  await db.artist.update({ where: { id: replacement.id }, data: { name: addition.name } });
+  assert.deepEqual(await command(approveChanged, 3), {
+    status: "blocked",
+    reason: "lineupProofChanged",
+  });
+  assert.equal(await publicationCount(), 0);
+  await db.artist.update({ where: { id: replacement.id }, data: { name: replacement.name } });
+  await db.artist.update({ where: { id: addition.id }, data: { name: addition.name } });
+  const before = await roster();
+  const published = await command(approveChanged);
+  assert.equal(published.status, "approved");
+  assert.equal(published.decisionSource, "lineupEvent");
+  assert(published.publicationId);
+  assert.deepEqual(await roster(), [
+    ...before,
+    { artistId: addition.id, billing: "LINEUP", status: "ANNOUNCED", position: 1 },
+  ]);
+  assert.equal(await publicationCount(), 1);
+  assert.equal(
+    await db.catalogPlaylistRefresh.count({ where: { publicationId: published.publicationId } }),
+    1,
+  );
+  assert.equal(
+    await db.ingestionNotificationOutbox.count({
+      where: { publicationId: published.publicationId },
+    }),
+    1,
+  );
+  const catalogue = await readCatalog({ database: db });
+  const publicEdition = catalogue.festivals.find(({ slug }) => slug === festival.slug);
+  assert.ok(publicEdition);
+  assert.deepEqual(publicEdition.lineup, [existing.name, addition.name]);
+  assert.deepEqual([publicEdition.startDate, publicEdition.endDate], [startDate, endDate]);
+  const actualEdition = await db.festivalEdition.findUniqueOrThrow({ where: { id: edition.id } });
+  assert.deepEqual(
+    [actualEdition.startDate, actualEdition.endDate],
+    [edition.startDate, edition.endDate],
+  );
+
+  const historicalEvent = await run(expanded);
+  const historical = await command(postInspect(historicalEvent));
+  const [identity] = await command({ operation: "identities", artistIds: [addition.id] });
+  const manual = await reviewer.json(path, "POST", {
+    operation: "approveLineup",
+    candidateId: historicalEvent.candidateId,
+    intent: {
+      captureId: historical.proof.captureId,
+      manifestSha256: historical.proof.manifestSha256,
+      artists: [
+        {
+          billingText: addition.name,
+          artistId: addition.id,
+          identitySha256: identity.identitySha256,
+        },
+        { billingText: existing.name, artistId: existing.id, identitySha256: null },
+      ],
+    },
+  });
+  assert.equal(manual.status, 200);
+  const oldDecision = await manual.json();
+  assert.equal((await readAudit(oldDecision.auditId)).actorId, reviewUser.id);
+  assert.deepEqual(await command(postInspect(historicalEvent)), {
+    ...oldDecision,
+    decisionSource: "administrator",
+  });
+  assert.deepEqual(await command(postApprove(historicalEvent, historical.proof.proofSha256), 3), {
+    status: "blocked",
+    reason: "attemptNotCurrent",
+  });
+
+  const rejectedEvent = await run(expanded);
+  const rejectedInspection = await command(postInspect(rejectedEvent));
+  const rejected = await reviewer.json(path, "POST", {
+    operation: "reject",
+    candidateId: rejectedEvent.candidateId,
+    captureId: rejectedInspection.proof.captureId,
+    manifestSha256: rejectedInspection.proof.manifestSha256,
+    reason: "insufficientEvidence",
+  });
+  assert.equal(rejected.status, 200);
+  assert.equal((await rejected.json()).status, "rejected");
+  const obsolete = { status: "blocked", reason: "attemptNotCurrent" };
+  assert.deepEqual(await command(postInspect(rejectedEvent), 3), obsolete);
+  assert.deepEqual(
+    await command(postApprove(rejectedEvent, rejectedInspection.proof.proofSha256), 3),
+    obsolete,
+  );
+
+  const staleEvent = await run(expanded);
+  const staleInspection = await command(postInspect(staleEvent));
+  const missingEvent = await run(expanded);
+  const missingInspection = await command(postInspect(missingEvent));
+  assert.deepEqual(await command(postApprove(staleEvent, staleInspection.proof.proofSha256), 3), {
+    status: "blocked",
+    reason: "attemptNotCurrent",
+  });
+  await db.importerRecipeCaptureBody.deleteMany({
+    where: { runId: missingInspection.proof.captureId },
+  });
+  assert.deepEqual(
+    await command(postApprove(missingEvent, missingInspection.proof.proofSha256), 3),
+    {
+      status: "blocked",
+      reason: "replayUnavailable",
+    },
+  );
+  assert.equal(
+    await db.adminAuditEntry.count({
+      where: {
+        target: { in: [missingEvent.candidateId, staleEvent.candidateId] },
+        action: "ingestion.recipe.approve-lineup",
+      },
+    }),
+    0,
+  );
+
+  await changeRecipeActivation(db, {
+    ...scope,
+    expectedGeneration: activation.generation,
+    reason: "Roll back the approved fixture selection",
+    target: null,
+  });
+  await db.importerRecipeCaptureBody.deleteMany({ where: ownedBodies });
+  assert.equal(await db.importerRecipeCaptureBody.count({ where: ownedBodies }), 0);
+  assert.deepEqual(await command(approveChanged), published);
+  assert.deepEqual(await command(inspectChanged), published);
+  assert.deepEqual(await command(postApprove(changedEvent, "a".repeat(64)), 3), {
+    status: "blocked",
+    reason: "decisionConflict",
+  });
+  assert.equal(await publicationCount(), 1);
+  assert.equal(
+    await db.adminAuditEntry.count({
+      where: { target: changedEvent.candidateId, action: "ingestion.recipe.approve-lineup" },
+    }),
+    1,
+  );
+  assert.equal(
+    await db.catalogPlaylistRefresh.count({ where: { publicationId: published.publicationId } }),
+    1,
+  );
+  assert.equal(
+    await db.ingestionNotificationOutbox.count({
+      where: { publicationId: published.publicationId },
+    }),
+    1,
+  );
 });
 
 test("reviewed Spotify identities are protected, atomic and replayable", async (t) => {

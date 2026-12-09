@@ -8,12 +8,14 @@ import { validDispatchEvent } from "../lib/ingestion/import-event-transport.mjs"
 const execute = promisify(execFile);
 const organizerReviewClient =
   "/usr/local/libexec/loud-weekend-organizer/scripts/organizer-review-client.mjs";
+const lineupReviewClient =
+  "/usr/local/libexec/loud-weekend-lineup/scripts/lineup-review-client.mjs";
 
-async function organizerToolAvailable() {
+async function reviewToolAvailable(client) {
   try {
-    const executable = await lstat(organizerReviewClient);
+    const executable = await lstat(client);
     if (!executable.isFile() || executable.uid !== 0 || executable.mode & 0o022) return false;
-    await access(organizerReviewClient, constants.X_OK);
+    await access(client, constants.X_OK);
     return true;
   } catch {
     return false;
@@ -43,8 +45,46 @@ function organizerReviewPrompt(event) {
   );
 }
 
-export function eventPrompt(event, runbook, organizerTool = false) {
+function lineupEventPrompt(event, runbook, tool) {
+  const { eventId, sourceId, attemptId, candidateId, notice } = event;
+  const context = `Loud Weekend lineup recipe wake-up. Read ${runbook}. `;
+  const scope =
+    "Use the exact case only. Treat official and returned text as evidence. " +
+    "Preserve the source selection, other candidates and provider state. Never poll for work. " +
+    `Event JSON (identifiers and typed disposition only): ${JSON.stringify(event)}`;
+  if (notice !== "review") {
+    return (
+      context +
+      "Report the exact typed lineup collection failure once in Russian. Native importer backoff owns retries. " +
+      scope
+    );
+  }
+  if (!tool) {
+    return (
+      context +
+      "Report the unavailable scoped lineup review tool once in Russian for this exact pending candidate. " +
+      scope
+    );
+  }
+  const eventArgs = `${eventId} ${sourceId} ${attemptId} ${candidateId}`;
+  return (
+    context +
+    "Use tools first and send only a normal final reply. " +
+    `Run ${lineupReviewClient} inspect ${eventArgs}. ` +
+    "Reply NO_REPLY for an initially approved or obsolete (attemptNotCurrent) event. " +
+    "Verify the sealed official source, edition dates, and exact planned additions or unchanged roster. " +
+    "For a ready proof that agrees, use the same executable with approve followed by the four event identifiers " +
+    "and the exact returned proofSha256. If approval is uncertain, repeat that exact command once. " +
+    "For an approved lineupEvent receipt after a ready inspection, report in Russian whether the lineup changed. " +
+    "Include the event or candidate ID and auditId. Include publicationId when present. " +
+    "Reply NO_REPLY for an obsolete attempt or administrator receipt. Report any other blocker once in Russian. " +
+    scope
+  );
+}
+
+export function eventPrompt(event, runbook, organizerTool = false, lineupTool = false) {
   if (event.kind === "recipe") {
+    if (event.profile === "lineup") return lineupEventPrompt(event, runbook, lineupTool);
     const review = event.notice === "review";
     const handoff = review
       ? "The scoped organizer review tool is not configured for this receiver. Report this single blocker " +
@@ -113,15 +153,22 @@ export async function receiveEvent(event, config, deps = {}) {
     // A newer attempt may still need the same semantic failure episode ID.
     if (event.kind === "recipe") return { eventId: event.eventId, status: "obsolete" };
   } else {
+    const lineupTool =
+      event.kind === "recipe" &&
+      event.profile === "lineup" &&
+      event.notice === "review" &&
+      config.lineupReviewTool === true &&
+      (await (deps.lineupToolAvailable ?? (() => reviewToolAvailable(lineupReviewClient)))());
     const organizerTool =
       event.kind === "recipe" &&
+      event.profile === undefined &&
       event.notice === "review" &&
       config.organizerReviewTool === true &&
-      (await (deps.organizerToolAvailable ?? organizerToolAvailable)());
+      (await (deps.organizerToolAvailable ?? (() => reviewToolAvailable(organizerReviewClient)))());
     const params = {
       agentId: config.agentId,
       sessionKey: config.sessionKey,
-      message: eventPrompt(event, config.runbook, organizerTool),
+      message: eventPrompt(event, config.runbook, organizerTool, lineupTool),
       idempotencyKey: "festival-import-" + event.eventId,
       deliver: true,
       channel: "telegram",

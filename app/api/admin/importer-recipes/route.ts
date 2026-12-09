@@ -22,12 +22,14 @@ import {
   earlyObservationInput,
   observeRecipeEarly,
 } from "@/lib/ingestion/recipes/early-observation";
-import { organizerReviewEvent } from "@/lib/ingestion/recipes/import-event";
+import { lineupReviewEvent, organizerReviewEvent } from "@/lib/ingestion/recipes/import-event";
 import { RecipeReplayError } from "@/lib/ingestion/recipes/replay";
 import {
   approveRecipeLineup,
   inspectRecipeLineupIdentities,
+  reviewRecipeLineupEvent,
 } from "@/lib/ingestion/recipes/review-lineup";
+import { lineupEventProofSha256 } from "@/lib/ingestion/recipes/review-lineup-event";
 import {
   approveRecipeOrganizer,
   inspectRecipeOrganizerEvent,
@@ -91,6 +93,12 @@ const input = z.discriminatedUnion("operation", [
     operation: z.literal("approveLineup"),
     candidateId: id,
     intent: lineupDecisionIntent,
+  }),
+  z.strictObject({ operation: z.literal("inspectLineupEvent"), event: lineupReviewEvent }),
+  z.strictObject({
+    operation: z.literal("approveLineupEvent"),
+    event: lineupReviewEvent,
+    proofSha256: lineupEventProofSha256,
   }),
   z.strictObject({
     operation: z.literal("reject"),
@@ -239,6 +247,9 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
           actorId,
         }),
       );
+    case "inspectLineupEvent":
+    case "approveLineupEvent":
+      return decision(await reviewRecipeLineupEvent(db, { ...command, actorId }));
     case "reject":
       return decision(await rejectRecipeReview(db, { ...command, actorId }));
     case "supersede":

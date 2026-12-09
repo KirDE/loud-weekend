@@ -1,0 +1,31 @@
+import { resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { executeLineupRequest, readLineupRequest } from "./lineup-review-command.mjs";
+
+export function relayLineupRequest(request, launch) {
+  return executeLineupRequest(
+    process.execPath,
+    [
+      fileURLToPath(new URL("./admin-operator.mjs", import.meta.url)),
+      "POST",
+      "/api/admin/importer-recipes/",
+    ],
+    request,
+    launch,
+    3,
+  );
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  try {
+    if (process.argv.length !== 2) throw new Error("Unexpected lineup relay arguments");
+    const timer = setTimeout(() => {
+      process.stdin.destroy(new Error("Lineup review input timed out"));
+    }, 5_000);
+    const request = await readLineupRequest(process.stdin).finally(() => clearTimeout(timer));
+    console.log(JSON.stringify(relayLineupRequest(request)));
+  } catch {
+    console.error("Lineup review request rejected or temporarily unavailable");
+    process.exitCode = 1;
+  }
+}

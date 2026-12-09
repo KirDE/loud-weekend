@@ -10,6 +10,9 @@ import {
   readRecipeCatalogueContext,
 } from "./catalogue-context.ts";
 import { RecipeNotApplicableError } from "./drafts.ts";
+import { matchesRecipeStagingAudit } from "./review-receipt.ts";
+import { readSealedRecipeManifest, readSealedRecipePair } from "./sealed-replay.ts";
+import type { ImporterRecipe } from "./schema.ts";
 
 const identifiers = {
   kind: z.literal("recipe"),
@@ -25,33 +28,49 @@ const failure = z.object({
   ...identifiers,
   notice: z.enum(["fetch_error", "parser_error", "recipeEditionDatesMismatch"]),
 });
+const lineupProfile = z.literal("lineup");
+const profile = { profile: lineupProfile.optional() };
+const reviewDispatch = review.extend(profile);
+const failureDispatch = failure.extend(profile);
 const completion = { completedAt: z.iso.datetime() };
 const outbox = z.discriminatedUnion("notice", [
-  review.extend(completion),
-  failure.extend(completion),
+  reviewDispatch.extend(completion),
+  failureDispatch.extend(completion),
 ]);
 
 export type RecipeImportEvent = z.infer<typeof outbox>;
-export type RecipeDispatchEvent = (z.infer<typeof review> | z.infer<typeof failure>) & {
+export type RecipeDispatchEvent = (
+  z.infer<typeof reviewDispatch> | z.infer<typeof failureDispatch>
+) & {
   eventId: string;
 };
 export const organizerReviewEvent = z.strictObject({
   ...review.shape,
   eventId: z.string().regex(/^[0-9a-f]{64}$/),
 });
+export const lineupReviewEvent = organizerReviewEvent.extend({ profile: lineupProfile });
 export type OrganizerReviewEvent = z.infer<typeof organizerReviewEvent>;
+export type LineupReviewEvent = z.infer<typeof lineupReviewEvent>;
+
+/** Capabilities come from the immutable operational recipe, even when acquisition fails. */
+export function recipeImportEventProfile(recipe: ImporterRecipe) {
+  const [step] = recipe.steps;
+  if (step.lineupCardInterval?.reviewPolicy === "additive") return "lineup" as const;
+  return step.organizerInterval ? ("organizer" as const) : null;
+}
 
 const eventIdentity = (attemptId: string) => "recipe-" + attemptId;
 const outboxKey = (attemptId: string) => "import-event-" + eventIdentity(attemptId);
 const dispatchIdentity = (
-  { kind, sourceId, notice }: RecipeImportEvent,
+  { kind, sourceId, notice, profile }: RecipeImportEvent,
   generation: number,
   episode: string | Date,
-) => fingerprint({ kind, sourceId, generation, notice, episode });
+) => fingerprint({ kind, sourceId, generation, notice, episode, ...(profile && { profile }) });
 
 export function queueRecipeImportEvent(
   tx: Prisma.TransactionClient,
-  event: Omit<z.infer<typeof review>, "kind"> | Omit<z.infer<typeof failure>, "kind">,
+  event:
+    Omit<z.infer<typeof reviewDispatch>, "kind"> | Omit<z.infer<typeof failureDispatch>, "kind">,
   completedAt: Date,
 ) {
   return queueImportEvent(
@@ -70,9 +89,9 @@ export async function readRecipeImportEvent(db: PrismaClient, attemptId: string)
   return parsed.success && parsed.data.attemptId === attemptId ? parsed.data : null;
 }
 
-export async function readOrganizerReviewEvent(
+async function readRecipeReviewEvent(
   tx: Prisma.TransactionClient,
-  event: OrganizerReviewEvent,
+  event: OrganizerReviewEvent | LineupReviewEvent,
   generation: number,
 ) {
   const row = await tx.operationalState.findUnique({ where: { key: outboxKey(event.attemptId) } });
@@ -81,12 +100,68 @@ export async function readOrganizerReviewEvent(
   if (!envelope.success || !parsed.success) return null;
   const { data } = parsed;
   return data.notice === "review" &&
+    data.profile === ("profile" in event ? event.profile : undefined) &&
     data.sourceId === event.sourceId &&
     data.attemptId === event.attemptId &&
     data.candidateId === event.candidateId &&
     dispatchIdentity(data, generation, data.candidateId) === event.eventId
     ? data
     : null;
+}
+
+export async function readOrganizerReviewEvent(
+  tx: Prisma.TransactionClient,
+  event: OrganizerReviewEvent,
+  generation: number,
+) {
+  const parsed = organizerReviewEvent.safeParse(event);
+  return parsed.success ? readRecipeReviewEvent(tx, parsed.data, generation) : null;
+}
+
+export async function readLineupReviewEvent(
+  tx: Prisma.TransactionClient,
+  event: LineupReviewEvent,
+  generation: number,
+) {
+  const parsed = lineupReviewEvent.safeParse(event);
+  return parsed.success ? readRecipeReviewEvent(tx, parsed.data, generation) : null;
+}
+
+async function hasLineupReviewCapture(
+  tx: Prisma.TransactionClient,
+  input: {
+    candidateId: string;
+    attemptId: string;
+    sourceUrl: string;
+    completedAt: string;
+    selection: NonNullable<Awaited<ReturnType<typeof readActiveRecipe>>>;
+    capture: {
+      id: string;
+      recordedAt: Date;
+      expiresAt: Date;
+      manifestSha256: string;
+      manifest: Prisma.JsonValue;
+    } | null;
+  },
+) {
+  const { candidateId, attemptId, sourceUrl, completedAt, selection, capture } = input;
+  const completed = new Date(completedAt);
+  if (!capture || capture.recordedAt > completed || capture.expiresAt <= completed) return false;
+  const manifest = readSealedRecipeManifest(capture.manifest, capture.manifestSha256);
+  if (
+    manifest?.version !== 2 ||
+    manifest.expiresAt !== capture.expiresAt.toISOString() ||
+    manifest.documents.length !== 1 ||
+    manifest.documents[0].format !== "html" ||
+    manifest.documents[0].url !== sourceUrl ||
+    !readSealedRecipePair(selection.binding, selection.recipe, manifest.pairSha256)
+  )
+    return false;
+  return matchesRecipeStagingAudit(tx, candidateId, {
+    captureId: capture.id,
+    manifestSha256: capture.manifestSha256,
+    attemptPinId: attemptId,
+  });
 }
 
 export async function prepareRecipeImportEvent(
@@ -98,7 +173,7 @@ export async function prepareRecipeImportEvent(
   const parsed = outbox.safeParse(value);
   if (!parsed.success) return {};
   const { completedAt, ...dispatch } = parsed.data;
-  const { sourceId, attemptId, notice } = dispatch;
+  const { sourceId, attemptId, notice, profile } = dispatch;
   if (expected.outboxKey && expected.outboxKey !== outboxKey(attemptId)) return {};
   return db.$transaction(
     async (tx) => {
@@ -114,7 +189,7 @@ export async function prepareRecipeImportEvent(
       if (
         selection?.revision !== pin.revision ||
         selection.generation !== pin.generation ||
-        !selection.recipe.steps[0].organizerInterval
+        recipeImportEventProfile(selection.recipe) !== (profile ?? "organizer")
       )
         return {};
       const source = await tx.festivalSource.findUnique({
@@ -153,13 +228,29 @@ export async function prepareRecipeImportEvent(
               festivalSlug: source.festivalSlug,
               requestedUrl: source.url,
               recipeCapture: {
+                ...(profile === "lineup" && { sourceId, revision: pin.revision }),
                 pinId: attemptId,
                 recordedBy: RECIPE_WORKER_LABEL,
                 expiresAt: { gt: now },
               },
             },
           },
-          select: { id: true },
+          select: {
+            id: true,
+            attempt: {
+              select: {
+                recipeCapture: {
+                  select: {
+                    id: true,
+                    recordedAt: true,
+                    expiresAt: true,
+                    manifestSha256: true,
+                    manifest: true,
+                  },
+                },
+              },
+            },
+          },
         });
         const baseline = decodeRecipeCatalogueContext(pin.catalogueContext, selection.editionId);
         if (
@@ -169,6 +260,18 @@ export async function prepareRecipeImportEvent(
             await readRecipeCatalogueContext(tx, selection.editionId),
             baseline,
           )
+        )
+          return {};
+        if (
+          profile === "lineup" &&
+          !(await hasLineupReviewCapture(tx, {
+            candidateId: candidate.id,
+            attemptId,
+            sourceUrl: source.url,
+            completedAt,
+            selection,
+            capture: candidate.attempt.recipeCapture,
+          }))
         )
           return {};
       } else {
