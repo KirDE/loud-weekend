@@ -254,6 +254,8 @@ matching home and child evidence plus explicit confirmation. A ticket-link
 update requires the exact configured child and verified discovery. The ledger
 retains that difference if legacy can read a changed child date without matching
 homepage dates, or if the verified child does not repeat a link to itself.
+It also retains any legacy sale notice suppressed by the protected policy
+when an updated URL has no affirmative stock evidence.
 Resolve the exact differences in #889 and verify the terminal receipts and
 durable notifications before selecting the production binding.
 The comparator does not fetch official or checkout pages, write an edition

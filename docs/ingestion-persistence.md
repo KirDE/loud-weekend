@@ -448,6 +448,8 @@ status alone. Any actual change writes only the applicable dates, ticket URL
 or status with their sealed provenance and advances edition freshness only
 when newer. The existing durable notification outbox records qualifying date
 moves, sale and sold-out work in the same commit as the terminal receipt.
+A URL change sends a sale notice only when the sealed child proves ordinary
+admission is available.
 Changed admission does not enqueue playlist work. No-op approval records a
 receipt without extending catalogue freshness or creating effects.
 

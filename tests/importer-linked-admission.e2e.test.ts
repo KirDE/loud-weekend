@@ -771,13 +771,17 @@ test("linked admission preserves newer field evidence and stages exactly one sol
   const soldOut = tickets
     .replace("On sale", "Sold Out")
     .replace("<a href=", '<a aria-disabled="true" href=');
+  await db.festivalEdition.update({
+    where: { id: editionId },
+    data: { ticketsUrl: fixture.origin + "/previous-tickets" },
+  });
   const terminal = await admissionReview(
     fixture,
     await fixture.fetchAndStage({ childHtml: soldOut }),
   );
   assert.deepEqual(
     terminal.plan.changes.map(({ field }) => field),
-    ["ticketStatus"],
+    ["ticketsUrl", "ticketStatus"],
   );
   const approved = await approveLinkedAdmissionReview(db, terminal.approval);
   assert(approved.status === "approved" && approved.publicationId);

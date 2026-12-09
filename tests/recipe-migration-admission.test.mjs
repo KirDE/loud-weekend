@@ -499,6 +499,18 @@ test("the native comparison retains the raw date decision beside the protected c
     ),
   );
 
+  const sameDay = await compare({
+    selected: linked,
+    home: datesOnly.replace("26-29", "26-26"),
+    catalogue: { ...current, startDate: undefined, endDate: undefined },
+    frozen: { ...baseline, startDate: null, endDate: null },
+  });
+  assert.equal(sameDay.decisions.legacy.changes.length, 2);
+  assert.equal(sameDay.decisions.recipe.changes.length, 2);
+  assert.equal(sameDay.decisions.legacy.proposedDownstreamWork.notifications.length, 1);
+  assert.equal(sameDay.decisions.recipe.proposedDownstreamWork.notifications.length, 1);
+  assert(!sameDay.comparison.differences.some(({ key }) => key === "proposedDownstreamWork"));
+
   const drift = await compare({ selected: linked, home: datesOnly.replace("26-29", "27-30") });
   assert.equal(drift.recipeOutcome, "success");
   assert.deepEqual(drift.proofPlan, {
@@ -564,5 +576,44 @@ test("the native plan stays independent of legacy discovery and retains the meas
   assert.equal(
     result.decisions.recipe.proposedDownstreamWork.notifications[0].type,
     "TICKETS_ON_SALE",
+  );
+});
+
+test("an admitted URL change announces sales only with affirmative ordinary stock evidence", async () => {
+  const oldUrl = origin + "/previous-tickets";
+  const previous = {
+    catalogue: { ...current, ticketsUrl: oldUrl },
+    frozen: { ...baseline, tickets: { ...baseline.tickets, ticketsUrl: oldUrl } },
+  };
+  const unproven = structuredClone({ ...recipe, linkedAdmission: true });
+  unproven.steps[1].fields.ordinaryAdmission.cardSection = ".unavailable-stock";
+  const unknown = await compare({ ...previous, selected: unproven });
+  assert.deepEqual(
+    unknown.proofPlan.changes.map(({ field }) => field),
+    ["ticketsUrl"],
+  );
+  assert.equal(unknown.proofPlan.observation.child.stock, "unknown");
+  assert.deepEqual(unknown.decisions.recipe.proposedDownstreamWork.notifications, []);
+  assert.equal(
+    unknown.decisions.legacy.proposedDownstreamWork.notifications[0].type,
+    "TICKETS_ON_SALE",
+  );
+
+  const soldOut = await compare({
+    ...previous,
+    selected: { ...recipe, linkedAdmission: true },
+    tickets: soldOutTicketPage(officialTickets),
+  });
+  assert.deepEqual(
+    soldOut.proofPlan.changes.map(({ field }) => field),
+    ["ticketsUrl", "ticketStatus"],
+  );
+  assert.deepEqual(
+    soldOut.decisions.recipe.proposedDownstreamWork.notifications.map(({ type }) => type),
+    ["TICKETS_SOLD_OUT"],
+  );
+  assert.deepEqual(
+    soldOut.decisions.legacy.proposedDownstreamWork.notifications.map(({ type }) => type),
+    ["TICKETS_ON_SALE", "TICKETS_SOLD_OUT"],
   );
 });

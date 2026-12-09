@@ -86,10 +86,15 @@ export function reviewedAdmissionEffects(
   festival: Parameters<typeof notificationEventsForChanges>[0],
   reviewedChanges: (FestivalChange & { evidence: unknown })[],
   observedAt: string,
+  observedStock: "available" | "soldOut" | "unknown" | undefined,
 ) {
   const changes = reviewedChanges.map(({ evidence: _evidence, ...change }) => change);
+  const notificationChanges =
+    observedStock === "available"
+      ? changes
+      : changes.filter(({ kind }) => kind !== "tickets_changed");
   const notifications = uniqueNotificationEvents(
-    notificationEventsForChanges(festival, changes, observedAt),
+    notificationEventsForChanges(festival, notificationChanges, observedAt),
   );
   return { changes, notifications, playlistJobs: 0 };
 }

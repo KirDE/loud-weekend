@@ -1623,6 +1623,7 @@ export async function publishReviewedLinkedAdmission(
     editionYear: number;
     changes: ReviewedAdmissionChange[];
     observedAt: string;
+    observedStock: "available" | "soldOut" | "unknown" | undefined;
     reviewedAt: string;
     evidence: unknown;
   },
@@ -1710,6 +1711,7 @@ export async function publishReviewedLinkedAdmission(
       },
       changes,
       input.observedAt,
+      input.observedStock,
     ).notifications,
   );
   return { status: "published" as const, publicationId: publication.id };

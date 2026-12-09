@@ -1,7 +1,11 @@
 import type { Festival } from "../domain/festival.ts";
 import { extractFestivalCandidate } from "./extract.ts";
 import { fetchSource } from "./fetch.ts";
-import { notificationEventsForChanges, reviewedAdmissionEffects } from "./notification-events.ts";
+import {
+  notificationEventsForChanges,
+  reviewedAdmissionEffects,
+  uniqueNotificationEvents,
+} from "./notification-events.ts";
 import { evaluateCandidate } from "./policy.ts";
 import type { Capture, CaptureAcquisition, CaptureFailure } from "./recipes/capture.ts";
 import type { RecipeCatalogueContext } from "./recipes/catalogue-context.ts";
@@ -245,7 +249,12 @@ export async function reportAdmissionMigrationCase(input: Case) {
     : [];
   const protectedEffects =
     protectedPlan &&
-    reviewedAdmissionEffects(current, protectedPlan.changes, protectedPlan.observedAt);
+    reviewedAdmissionEffects(
+      current,
+      protectedPlan.changes,
+      protectedPlan.observedAt,
+      protectedPlan.observation.child?.stock,
+    );
   const offlineChanges =
     proofPlan.status === "planned" && "changed" in proofPlan && proofPlan.changed
       ? [
@@ -274,7 +283,12 @@ export async function reportAdmissionMigrationCase(input: Case) {
     changes: legacyChanges,
     reviewReasons: legacy.error ? [legacy.error] : (legacy.result?.reviewReasons ?? []),
     publicationEligibility: legacy.result?.publishable ? "publishable" : "blockedOrUnchanged",
-    proposedDownstreamWork: { notifications: legacyNotifications, playlistJobs: 0 },
+    proposedDownstreamWork: {
+      notifications: recipe.linkedAdmission
+        ? uniqueNotificationEvents(legacyNotifications)
+        : legacyNotifications,
+      playlistJobs: 0,
+    },
   };
   const recipeDecision = {
     changes: protectedEffects?.changes ?? offlineChanges,
