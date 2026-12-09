@@ -57,6 +57,7 @@ import {
   mediaArchiveFixtureHome,
   mediaArchiveFixtureRecipe,
 } from "./support/recipe-media-archive.ts";
+import { reviewedRecapFixtureRecipe } from "./support/recipe-reviewed-recap.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());
@@ -254,6 +255,45 @@ async function exactArchiveEvent(attemptId: string) {
   assert(event?.notice === "review" && event.profile === "archive");
   return event;
 }
+
+test("reviewed recap preserves quiet and actionable native attempts with unchanged effects", async (t) => {
+  const fixture = await archiveFixture(t, reviewedRecapFixtureRecipe);
+  const historical = await readFile(
+    new URL("./fixtures/official-markup/mad-cool-archive-home.html", import.meta.url),
+    "utf8",
+  );
+  const archived = historical.replaceAll("https://madcoolfestival.es", new URL(fixture.url).origin);
+  const current = archived.replace("</body>", "<h2>Programme &#50;027</h2></body>");
+  const reviewedPrevious = {
+    outcome: "archive",
+    observedYear: 2026,
+    recoveredEventBrace: false,
+  } as const;
+  await fixture.register();
+  await fixture.select(archived, reviewedPrevious);
+  const quiet = await fixture.observe(archived);
+  assert.deepEqual(quiet.outcome, { status: "unchanged" });
+  assert.equal(quiet.stored.candidate, null);
+  assert(quiet.stored.recipeCapture);
+  assert.deepEqual(
+    (quiet.stored.recipeCapture.manifest as { archiveWatch: ArchiveWatchProof }).archiveWatch,
+    reviewedPrevious,
+  );
+  const reviewing = await fixture.observe(current);
+  assert.deepEqual(reviewing.outcome, { status: "reviewPending" });
+  assert.equal(reviewing.stored.candidate?.reviewState, "PENDING");
+  assert.deepEqual(reviewing.stored.candidate?.normalized, {});
+  const queued = await exactArchiveEvent(reviewing.claim.pin.attemptId);
+  assert.equal(queued.candidateId, reviewing.stored.candidate?.id);
+  assert.equal(queued.attemptId, reviewing.claim.pin.attemptId);
+  assert(reviewing.stored.recipeCapture);
+  assert.deepEqual(
+    (reviewing.stored.recipeCapture.manifest as { archiveWatch: ArchiveWatchProof }).archiveWatch,
+    { outcome: "review", reason: "currentOrFutureMarker" },
+  );
+  assert.equal(reviewing.state.cadenceSeconds, cadenceSeconds);
+  await fixture.noEffects();
+});
 
 test("archive selection preserves native cadence, exact receipts, and legacy lease fencing", async (t) => {
   const fixture = await archiveFixture(t);
