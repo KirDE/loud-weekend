@@ -125,11 +125,14 @@ const serializeJson = String.raw`
 })()
 `;
 
-async function run(
-  source: string,
-  input: string,
-  observedAt: number,
-): Promise<RecipeProgramResult> {
+type Request = { source: string; compatibility: string; input: string; observedAt: number };
+
+async function run({
+  source,
+  compatibility,
+  input,
+  observedAt,
+}: Request): Promise<RecipeProgramResult> {
   const module = await newQuickJSWASMModuleFromVariant(QUICKJS_RELEASE);
   let interrupted = false;
   try {
@@ -166,6 +169,12 @@ async function run(
         return programFailure(interrupted ? "resourceLimit" : "executionFailed");
       }
       const value = scope.manage(guestInput.value);
+      const browser = vm.evalCode(compatibility, "parser-browser.js", { type: "global" });
+      if (browser.error) {
+        scope.manage(browser.error);
+        return programFailure(interrupted ? "resourceLimit" : "executionFailed");
+      }
+      scope.manage(browser.value);
       const script = vm.evalCode('"use strict";\n' + source, "parser-program.js", {
         type: "global",
       });
@@ -201,21 +210,8 @@ async function run(
 }
 
 if (process.send) {
-  process.once(
-    "message",
-    async ({
-      source,
-      input,
-      observedAt,
-    }: {
-      source: string;
-      input: string;
-      observedAt: number;
-    }) => {
-      const result = await run(source, input, observedAt).catch(() =>
-        programFailure("executionFailed"),
-      );
-      process.send?.(result, () => process.disconnect?.());
-    },
-  );
+  process.once("message", async (input: Request) => {
+    const result = await run(input).catch(() => programFailure("executionFailed"));
+    process.send?.(result, () => process.disconnect?.());
+  });
 }

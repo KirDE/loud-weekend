@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { build } from "esbuild";
+import { build, transform } from "esbuild";
 import { parseBrutalAssaultVenue } from "../lib/ingestion/adapters/brutal-assault-venue.ts";
 import {
   MAX_RECIPE_PROGRAM_BYTES,
@@ -204,5 +204,48 @@ test("an existing browser-compatible Cheerio parser can be bundled verbatim into
   assert.deepEqual(
     await runRecipeProgram(bundle, { editionYear, documents: [{ ...document, body }] }),
     parsed(expected),
+  );
+});
+
+test("the pinned browser preload runs readable adapter source with DOM and standard URL support", async () => {
+  const body = await readFile(
+    new URL("./fixtures/brutal-assault/about-venue.html", import.meta.url),
+    "utf8",
+  );
+  const adapter = await readFile(
+    new URL("../lib/ingestion/adapters/brutal-assault-venue.ts", import.meta.url),
+    "utf8",
+  );
+  const { code } = await transform(
+    adapter
+      .replace('import { load } from "cheerio";', "const { load } = cheerio;")
+      .replaceAll("export ", ""),
+    { loader: "ts" },
+  );
+  const program =
+    code +
+    `
+    function parse(input) {
+      const doc = input.documents[0];
+      const relative = new URL("../artists/act?edition=2027", doc.url);
+      return {
+        ...parseBrutalAssaultVenue(doc.body, input.editionYear),
+        relative: relative.pathname,
+        year: relative.searchParams.get("edition"),
+        host: new URL("https://música.example.test/").hostname,
+        network: typeof fetch
+      };
+    }
+  `;
+  assert(Buffer.byteLength(program) < 4000);
+  assert.deepEqual(
+    await runRecipeProgram(program, { editionYear, documents: [{ ...document, body }] }),
+    parsed({
+      ...parseBrutalAssaultVenue(body, editionYear),
+      relative: "/artists/act",
+      year: "2027",
+      host: "xn--msica-7ua.example.test",
+      network: "undefined",
+    }),
   );
 });

@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import { z } from "zod";
+import { browserPreload } from "./browser-preload.ts";
 import {
   isRecipeProgramSource,
   programFailure,
@@ -62,9 +63,12 @@ export async function runRecipeProgram(
   try {
     return await execute(
       source,
+      await browserPreload(),
       JSON.stringify(parsed.data),
       Date.parse(parsed.data.documents[0].observedAt),
     );
+  } catch {
+    return programFailure("executionFailed");
   } finally {
     activePrograms--;
   }
@@ -72,6 +76,7 @@ export async function runRecipeProgram(
 
 async function execute(
   source: string,
+  compatibility: string,
   input: string,
   observedAt: number,
 ): Promise<RecipeProgramResult> {
@@ -95,7 +100,7 @@ async function execute(
       child.once("message", (result: RecipeProgramResult) => resolve(result));
       child.once("error", () => resolve(programFailure("executionFailed")));
       child.once("exit", () => resolve(programFailure("executionFailed")));
-      child.send({ source, input, observedAt }, (error) => {
+      child.send({ source, compatibility, input, observedAt }, (error) => {
         if (error) resolve(programFailure("executionFailed"));
       });
     });

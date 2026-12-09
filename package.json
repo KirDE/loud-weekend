@@ -59,6 +59,7 @@
     "lint:format": "prettier --check \"**/*.{js,mjs,cjs,ts,tsx,jsx,mts,cts,css}\""
   },
   "dependencies": {
+    "@exodus/bytes": "1.16.0",
     "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
@@ -70,6 +71,7 @@
     "bcryptjs": "^3.0.3",
     "cheerio": "1.2.0",
     "dotenv": "^18.0.10",
+    "esbuild": "0.28.2",
     "jose": "^6.2.19",
     "maplibre-gl": "6.20.0",
     "next": "^16.5.0",
@@ -83,6 +85,7 @@
     "topojson-client": "3.1.0",
     "tough-cookie": "6.1.0",
     "typescript": "^7.0.2",
+    "whatwg-url": "17.3.1",
     "world-atlas": "2.0.2",
     "zod": "^4.6.7"
   },
@@ -91,7 +94,6 @@
     "@playwright/test": "^1.65.2",
     "@types/supercluster": "7.1.3",
     "@types/topojson-client": "3.1.5",
-    "esbuild": "^0.28.2",
     "oxlint": "1.96.0",
     "postcss": "8.5.34",
     "prettier": "3.10.2",
