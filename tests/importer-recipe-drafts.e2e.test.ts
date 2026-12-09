@@ -258,11 +258,14 @@ test("parser programs keep exact code in immutable database recipe revisions", a
     recipeId: "existing-parser",
     revision: 1,
     engine: "quickjs-wasm-v1",
-    source: 'function parse(input) { return { lineup: ["First"] }; }\n',
+    source: 'function parse(input) { return { lineup: ["First"] }; } /* \\u0000 */\n',
   };
   const second = { ...first, revision: 2, source: first.source.replace("First", "Second") };
   const validated = validateStoredRecipeDraft(binding, first);
   assert.equal(validated.kind, "program");
+  const withNul = { ...first, source: first.source + "\u0000" };
+  assert.throws(() => validateStoredRecipeDraft(binding, withNul), /without NUL/);
+  await assert.rejects(registerRecipeDraft(db, scope, binding, withNul), /without NUL/);
   const original = await db.festivalSource.findUniqueOrThrow({ where: { id: source.id } });
 
   await assert.rejects(

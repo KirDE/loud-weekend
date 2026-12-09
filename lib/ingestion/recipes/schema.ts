@@ -72,8 +72,9 @@ export const recipeProgram = z.strictObject({
       (source) =>
         Boolean(source.trim()) &&
         source.isWellFormed() &&
+        !source.includes("\u0000") &&
         Buffer.byteLength(source, "utf8") <= MAX_RECIPE_PROGRAM_BYTES,
-      "Parser program must be nonempty UTF-8 within the program size limit",
+      "Parser program must be nonempty UTF-8 without NUL and within the program size limit",
     ),
 });
 
