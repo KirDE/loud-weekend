@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
+import { OPERATOR_ID } from "../../admin-operator-identity.ts";
 import { captureTimestamp } from "./capture.ts";
 import { RECIPE_WORKER_LABEL } from "./capture-store.ts";
 import { decodeRecipeCatalogueContext } from "./catalogue-context.ts";
@@ -19,6 +20,12 @@ import {
 } from "./review-receipt.ts";
 import { readSealedRecipeManifest, readSealedRecipePair } from "./sealed-replay.ts";
 
+const admissionEventStamp = z.strictObject({
+  eventId: z.string().regex(/^[0-9a-f]{64}$/),
+  completedAt: captureTimestamp,
+});
+export type AdmissionEventStamp = z.infer<typeof admissionEventStamp>;
+
 const linkedAdmissionReceipt = z.strictObject({
   version: z.literal(1),
   intent: linkedAdmissionIntent,
@@ -27,6 +34,7 @@ const linkedAdmissionReceipt = z.strictObject({
   changes: linkedAdmissionChanges,
   reviewedAt: captureTimestamp,
   publicationId: z.string().min(1).nullable(),
+  admissionEvent: admissionEventStamp.optional(),
 });
 
 /** Recover an immutable terminal decision with its sealed lineage after capture body expiry. */
@@ -43,8 +51,15 @@ export async function readLinkedAdmissionApproval(
   const invalid = { status: "invalid" as const };
   const receipt = linkedAdmissionReceipt.safeParse(audit.metadata);
   if (duplicate || !receipt.success || !audit.actorId) return invalid;
-  const { intent, attemptPinId, confirmedDateCorrection, changes, reviewedAt, publicationId } =
-    receipt.data;
+  const {
+    intent,
+    attemptPinId,
+    confirmedDateCorrection,
+    changes,
+    reviewedAt,
+    publicationId,
+    admissionEvent,
+  } = receipt.data;
   const candidate = await readStagedRecipeDecisionCandidate(tx, candidateId);
   const lineage = recipeCandidateLineage(candidate);
   if (
@@ -56,6 +71,10 @@ export async function readLinkedAdmissionApproval(
     (candidate.publishedAt?.toISOString() ?? null) !== (publicationId ? reviewedAt : null) ||
     candidate.reviewedAt?.toISOString() !== reviewedAt ||
     candidate.reviewActor !== audit.actorId ||
+    (admissionEvent &&
+      (audit.actorId !== OPERATOR_ID ||
+        confirmedDateCorrection ||
+        admissionEvent.completedAt > reviewedAt)) ||
     lineage.captureId !== intent.captureId ||
     lineage.manifestSha256 !== intent.manifestSha256 ||
     lineage.attemptPinId !== attemptPinId ||
@@ -136,5 +155,6 @@ export async function readLinkedAdmissionApproval(
     confirmedDateCorrection,
     observation,
     changes,
+    ...(admissionEvent && { admissionEvent }),
   };
 }

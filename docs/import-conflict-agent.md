@@ -90,6 +90,13 @@ retains its native retry and failure-episode deduplication.
 
 ### Shared recipe dispatch
 
+The [linked admission review](openclaw-admission-review.md) emits an
+`admission` event after successful native staging. It carries the exact
+capture, manifest and edition for the current candidate. A separate bounded
+operator command verifies the plan and returns the terminal receipt used for
+the configured Telegram topic. Native collection failures stay on the
+source's retry schedule.
+
 The receiver rechecks the exact stored attempt, current binding and edition,
 active generation and pending candidate or latest recorded failure. Superseded
 or resolved work is dropped. A still-current failure with a live worker lease is

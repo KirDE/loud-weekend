@@ -22,7 +22,11 @@ import {
   earlyObservationInput,
   observeRecipeEarly,
 } from "@/lib/ingestion/recipes/early-observation";
-import { lineupReviewEvent, organizerReviewEvent } from "@/lib/ingestion/recipes/import-event";
+import {
+  admissionReviewEvent,
+  lineupReviewEvent,
+  organizerReviewEvent,
+} from "@/lib/ingestion/recipes/import-event";
 import { RecipeReplayError } from "@/lib/ingestion/recipes/replay";
 import {
   approveRecipeLineup,
@@ -34,6 +38,7 @@ import {
   approveLinkedAdmissionReview,
   inspectLinkedAdmissionReview,
   linkedAdmissionKey,
+  reviewLinkedAdmissionEvent,
 } from "@/lib/ingestion/recipes/review-linked-admission";
 import { linkedAdmissionIntent } from "@/lib/ingestion/recipes/review-linked-admission-plan";
 import {
@@ -116,6 +121,17 @@ const input = z.discriminatedUnion("operation", [
     operation: z.literal("approveLineupEvent"),
     event: lineupReviewEvent,
     proofSha256: lineupEventProofSha256,
+  }),
+  z.strictObject({ operation: z.literal("inspectAdmissionEvent"), event: admissionReviewEvent }),
+  z.strictObject({
+    operation: z.literal("approveAdmissionEvent"),
+    event: admissionReviewEvent,
+    decisionSha256: linkedAdmissionIntent.shape.decisionSha256,
+  }),
+  z.strictObject({
+    operation: z.literal("holdAdmissionEvent"),
+    event: admissionReviewEvent,
+    decisionSha256: linkedAdmissionIntent.shape.decisionSha256,
   }),
   z.strictObject({
     operation: z.literal("reject"),
@@ -271,6 +287,10 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
     case "inspectLineupEvent":
     case "approveLineupEvent":
       return decision(await reviewRecipeLineupEvent(db, { ...command, actorId }));
+    case "inspectAdmissionEvent":
+    case "approveAdmissionEvent":
+    case "holdAdmissionEvent":
+      return decision(await reviewLinkedAdmissionEvent(db, { ...command, actorId }));
     case "reject":
       return decision(await rejectRecipeReview(db, { ...command, actorId }));
     case "supersede":

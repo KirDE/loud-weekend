@@ -164,7 +164,8 @@ export function completeStagedRecipeReview(
       if (!acknowledged)
         return { status: "blocked" as const, reason: "candidateNotPending" as const };
       const lineup = match.reviewScope === "scopedLineupAdditions";
-      if (preview.observations.organizerName?.interval || lineup) {
+      const admission = outcome === "success" && match.admissionObservation;
+      if (admission || preview.observations.organizerName?.interval || lineup) {
         await queueRecipeImportEvent(
           tx,
           {
@@ -172,7 +173,15 @@ export function completeStagedRecipeReview(
             attemptId: attempt.id,
             notice: "review",
             candidateId,
-            ...(lineup && { profile: "lineup" as const }),
+            ...(admission
+              ? {
+                  profile: "admission" as const,
+                  editionId: attempt.editionId,
+                  captureId,
+                  generation: attempt.generation,
+                  manifestSha256: match.manifestSha256,
+                }
+              : lineup && { profile: "lineup" as const }),
           },
           now,
         );
