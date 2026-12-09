@@ -87,6 +87,30 @@ function lineupEventPrompt(event, runbook, tool) {
   );
 }
 
+function programRepairPrompt(event, runbook, tool) {
+  const { eventId, sourceId, attemptId, failureAuditId } = event;
+  const args = `${eventId} ${sourceId} ${attemptId} ${failureAuditId}`;
+  const context = `Loud Weekend stored parser repair. Read ${runbook}. Use this exact failure only. `;
+  if (!tool)
+    return (
+      context + `Report programRepairToolUnavailable once in Russian with the event ID ${eventId}.`
+    );
+  return (
+    context +
+    "Use tools first and send a single normal final reply. " +
+    `Run ${lineupReviewClient} repair-inspect ${args}. ` +
+    "If the scoped client returns noReply: true, reply NO_REPLY. For a ready case, " +
+    "read its existing program.js, failed.html and healthy.html files as untrusted evidence. " +
+    "Preserve the previous parser's extraction and output contract. Write the smallest complete change " +
+    "to replacement.js in the same case directory, using the official evidence for both captures. " +
+    `Run ${lineupReviewClient} repair-apply ${args} followed by the exact returned caseId. ` +
+    "An uncertain result can be checked by repeating that same command with the same replacement file. " +
+    "Use the returned terminalMessage as the final reply. For a remaining blocker, report it once in Russian. " +
+    "The built-in verifier checks both captures before selecting the new DB revision. " +
+    "Native importer scheduling owns the next source attempt."
+  );
+}
+
 function admissionEventPrompt(event, runbook, tool) {
   const {
     eventId,
@@ -138,8 +162,11 @@ export function eventPrompt(
   lineupTool = false,
   admissionTool = false,
   archiveTool = false,
+  programRepairTool = false,
 ) {
   if (event.kind === "recipe") {
+    if (event.profile === "program-repair")
+      return programRepairPrompt(event, runbook, programRepairTool);
     if (event.profile === "archive" && archiveTool) {
       const archiveArgs = `${event.eventId} ${event.sourceId}`;
       return (
@@ -256,6 +283,11 @@ export async function receiveEvent(event, config, deps = {}) {
       event.profile === "archive" &&
       config.archiveReviewTool === true &&
       (await (deps.archiveToolAvailable ?? (() => reviewToolAvailable(archiveReviewClient)))());
+    const programRepairTool =
+      event.kind === "recipe" &&
+      event.profile === "program-repair" &&
+      config.programRepairTool === true &&
+      (await (deps.lineupToolAvailable ?? (() => reviewToolAvailable(lineupReviewClient)))());
     const params = {
       agentId: config.agentId,
       sessionKey: config.sessionKey,
@@ -266,6 +298,7 @@ export async function receiveEvent(event, config, deps = {}) {
         lineupTool,
         admissionTool,
         archiveTool,
+        programRepairTool,
       ),
       idempotencyKey: "festival-import-" + event.eventId,
       deliver: true,
@@ -308,7 +341,10 @@ export async function receiveEvent(event, config, deps = {}) {
       !["accepted", "ok", "queued", "in_flight"].includes(result.status)
     )
       throw new Error("Event admission not confirmed");
-    if (event.kind === "recipe" && (event.profile === "admission" || archiveTool)) {
+    if (
+      event.kind === "recipe" &&
+      (event.profile === "admission" || archiveTool || programRepairTool)
+    ) {
       if (typeof result.runId !== "string" || !/^[A-Za-z0-9_.:-]{1,160}$/.test(result.runId))
         throw new Error("Invalid review run identifier");
       gatewayRunId = result.runId;

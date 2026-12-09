@@ -64,15 +64,19 @@ export function reviewSshArgs(config, command) {
   ];
 }
 
-export async function readReviewEnvelope(source) {
+export async function readReviewText(source, limit) {
   const chunks = [];
   let bytes = 0;
   for await (const chunk of source) {
     bytes += chunk.length;
-    if (bytes > 2048) throw new Error("Recipe review request too large");
+    if (bytes > limit) throw new Error("Recipe review request too large");
     chunks.push(chunk);
   }
-  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
+  return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
+}
+
+export async function readReviewEnvelope(source, limit = 2048) {
+  return JSON.parse(await readReviewText(source, limit));
 }
 
 export function runReviewProcess(

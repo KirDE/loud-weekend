@@ -1,0 +1,76 @@
+import { constants } from "node:fs";
+import { lstat, mkdir, open, rename, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { programRepairSourceLimit } from "./program-repair-command.mjs";
+import { readReviewText } from "./recipe-review-io.mjs";
+
+const caseRoot = "/var/lib/loud-weekend-program-repair";
+
+async function privateDirectory(path, allowCreate) {
+  if (allowCreate)
+    await mkdir(path, { mode: 0o700 }).catch((error) => {
+      if (error.code !== "EEXIST") throw error;
+    });
+  const stat = await lstat(path);
+  if (!stat.isDirectory() || stat.uid !== process.getuid() || stat.mode & 0o077)
+    throw new Error("Untrusted program repair directory");
+}
+
+async function caseDirectory(root, eventId, allowCreate) {
+  if (!/^[a-f0-9]{64}$/u.test(eventId)) throw new Error("Invalid repair event ID");
+  await privateDirectory(root, false);
+  const directory = join(root, eventId);
+  await privateDirectory(directory, allowCreate);
+  return directory;
+}
+
+async function replaceArtifact(directory, name, text) {
+  const temporary = join(directory, randomUUID());
+  try {
+    await writeFile(temporary, text, { flag: "wx", mode: 0o600 });
+    await rename(temporary, join(directory, name));
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
+export async function saveRepairCase(result, root = caseRoot) {
+  const { eventId, program, healthy, failed, ...proof } = result;
+  const directory = await caseDirectory(root, eventId, true);
+  await Promise.all([
+    replaceArtifact(directory, "program.js", program.text),
+    replaceArtifact(directory, "healthy.html", healthy.text),
+    replaceArtifact(directory, "failed.html", failed.text),
+  ]);
+  return {
+    ...proof,
+    eventId,
+    directory,
+    programSha256: program.sha256,
+    healthyDocumentSha256: healthy.sha256,
+    failedDocumentSha256: failed.sha256,
+  };
+}
+
+export async function readRepairReplacement(eventId, root = caseRoot) {
+  const directory = await caseDirectory(root, eventId, false);
+  const input = await open(
+    join(directory, "replacement.js"),
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  try {
+    const info = await input.stat();
+    if (
+      !info.isFile() ||
+      info.uid !== process.getuid() ||
+      info.mode & 0o022 ||
+      info.size > programRepairSourceLimit
+    )
+      throw new Error("Untrusted program repair file");
+    const stream = input.createReadStream({ autoClose: false, end: programRepairSourceLimit });
+    return await readReviewText(stream, programRepairSourceLimit);
+  } finally {
+    await input.close();
+  }
+}
