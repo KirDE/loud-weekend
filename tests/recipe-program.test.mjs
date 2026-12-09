@@ -10,6 +10,8 @@ import {
   RECIPE_PROGRAM_ENGINE,
   runRecipeProgram,
 } from "../lib/ingestion/recipe-program/runner.ts";
+import { createProgramAcquirer } from "../lib/ingestion/recipes/acquisition.ts";
+import { createLocalRecipeOriginBudget } from "../lib/ingestion/recipes/origin-budget.ts";
 import {
   prepareProgramCaptureSet,
   verifySealedProgramCaptures,
@@ -26,6 +28,64 @@ const document = {
 const input = { editionYear, documents: [document] };
 const failed = (reason) => ({ status: "failed", reason });
 const parsed = (value) => ({ status: "parsed", value });
+
+test("native program acquisition reuses the bounded origin lease and exact registered routes", async () => {
+  const origin = "https://festival.example.test";
+  const binding = {
+    version: 1,
+    bindingId: "fixture",
+    revision: 1,
+    editionYear,
+    origin,
+    entryPath: "/edition/",
+    documentPaths: ["/edition/", "/lineup.json"],
+  };
+  const now = () => Date.parse(document.observedAt);
+  const budget = createLocalRecipeOriginBudget(now);
+  const requests = [];
+  const acquire = createProgramAcquirer(
+    async (url, { redirect }) => {
+      assert.equal(redirect, "manual");
+      requests.push(url);
+      if (url.endsWith(".json")) return Response.json({ title: "Opening act" });
+      return new Response(document.body, {
+        headers: { "content-type": "text/html;charset=UTF-8" },
+      });
+    },
+    budget,
+    now,
+  );
+  await assert.rejects(acquire(binding, origin + "/unapproved/"), /outside.*bound/);
+  assert.deepEqual(requests, []);
+  const entry = await acquire(binding);
+  assert.equal(entry.captures[0].format, "html");
+  assert.equal(entry.captures[0].observedAt, document.observedAt);
+  assert.deepEqual(entry.acquisition[0].redirects, []);
+  const child = await acquire(binding, origin + "/lineup.json");
+  assert.equal(child.captures[0].format, "json");
+  assert.deepEqual(requests, [origin + "/edition/", origin + "/lineup.json"]);
+  const redirect = createProgramAcquirer(
+    async () =>
+      new Response(null, {
+        status: 302,
+        headers: { location: origin + "/lineup.json" },
+      }),
+    budget,
+    now,
+  );
+  assert.deepEqual((await redirect(binding)).failures, [
+    { reason: "http", status: 302, stepId: "entry" },
+  ]);
+  const claim = await budget(origin);
+  assert("finish" in claim);
+  try {
+    assert.deepEqual((await acquire(binding)).failures, [
+      { reason: "originBusy", stepId: "entry" },
+    ]);
+  } finally {
+    await claim.finish();
+  }
+});
 
 test("native program captures seal exact code, binding and body before any program runs", () => {
   const { stepId, ...capture } = document;

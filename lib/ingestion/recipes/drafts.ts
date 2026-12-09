@@ -286,9 +286,23 @@ async function loadRecipeDraft(db: Pick<PrismaClient, "importerRecipeDraft">, ke
 }
 
 // A retained historical route is not permission to use it for new work.
+export async function loadApplicableStoredRecipeDraft(tx: Prisma.TransactionClient, key: DraftKey) {
+  const draft = await loadStoredRecipeDraft(tx, key);
+  const source = await registeredSource(tx, key.sourceId);
+  if (draft.kind === "program") {
+    const bound = assertBoundSource(source, draft.binding, draft.editionId);
+    if (bound.edition?.recordState !== "CURRENT" || !isDirectRecipeSource(bound))
+      throw new RecipeNotApplicableError("Executable recipe needs the exact direct current source");
+  } else assertSource(source, draft, draft.editionId);
+  return draft;
+}
+
 export async function loadApplicableRecipeDraft(tx: Prisma.TransactionClient, key: DraftKey) {
-  const draft = await loadRecipeDraft(tx, key);
-  assertSource(await registeredSource(tx, key.sourceId), draft, draft.editionId);
+  const draft = await loadApplicableStoredRecipeDraft(tx, key);
+  if (draft.kind === "program")
+    throw new RecipeNotApplicableError(
+      "Executable recipe is not available on the declarative path",
+    );
   return draft;
 }
 

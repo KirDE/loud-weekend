@@ -9,12 +9,18 @@ import {
   type CaptureAcquisition,
   type CaptureFailure,
 } from "./capture.ts";
-import { loadApplicableRecipeDraft, requireRecipeAdministrator } from "./drafts.ts";
+import {
+  loadApplicableRecipeDraft,
+  loadApplicableStoredRecipeDraft,
+  requireRecipeAdministrator,
+} from "./drafts.ts";
 import {
   acquisitionFailureList,
   readSealedRecipeManifest,
   replaySealedRecipe,
+  prepareProgramCaptureSet,
   prepareRecipeCaptureSet,
+  verifySealedProgramCaptures,
   type SealedRecipeReplayResult,
 } from "./sealed-replay.ts";
 
@@ -170,15 +176,20 @@ async function persistCaptures(
     async (tx) => {
       if ("actorId" in authority) await requireRecipeAdministrator(tx, authority.actorId);
       else if (!lease) throw new Error("Recipe worker capture requires a claim");
-      const { binding, recipe, editionId } = await loadApplicableRecipeDraft(tx, {
+      const draft = await loadApplicableStoredRecipeDraft(tx, {
         sourceId,
         revision,
       });
+      if (draft.kind === "program" && ("actorId" in authority || !receipts || failedSteps?.length))
+        throw new Error("Executable capture requires a completed direct native acquisition");
+      const { binding, recipe, editionId } = draft;
       const {
         manifest,
         sha256,
         captures: validated,
-      } = prepareRecipeCaptureSet(binding, recipe, captures, expiry, receipts, failedSteps);
+      } = draft.kind === "program" && receipts
+        ? prepareProgramCaptureSet(binding, recipe, captures, expiry, receipts)
+        : prepareRecipeCaptureSet(binding, recipe, captures, expiry, receipts, failedSteps);
       if (
         manifest.documents.length === 0 ||
         manifest.documents.some(
@@ -254,25 +265,53 @@ export async function readWorkerRecipeCaptures(
   worker: CaptureAttempt,
   now: string,
 ) {
+  return readRecipeCaptures(tx, workerCaptures(id, worker, now), now);
+}
+
+/** Read the worker's immutable input for executable replay outside the transaction. */
+export async function readWorkerProgramCaptures(
+  tx: Prisma.TransactionClient,
+  id: string,
+  worker: CaptureAttempt,
+  now: string,
+) {
+  const stored = await loadCaptureEnvelope(tx, workerCaptures(id, worker, now), now);
+  if (stored.status !== "loaded") return stored;
+  const { run, manifest, captures, catalogueContext } = stored;
+  const verified = verifySealedProgramCaptures(
+    run.draft.binding,
+    run.draft.recipe,
+    run.manifestSha256,
+    manifest,
+    captures,
+    now,
+  );
+  return {
+    ...verified,
+    ...(verified.status === "verified" && {
+      draft: run.draft,
+      manifestSha256: run.manifestSha256,
+      catalogueContext,
+    }),
+  };
+}
+
+function workerCaptures(id: string, worker: CaptureAttempt, now: string) {
   if (!worker.id || !worker.owner) throw new Error("Recipe worker replay requires a claim");
-  return readRecipeCaptures(
-    tx,
-    {
-      id,
-      pinId: worker.id,
-      recordedBy: RECIPE_WORKER_LABEL,
-      pin: {
-        liveLease: {
-          is: {
-            leaseOwner: worker.owner,
-            updatedAt: worker.updatedAt,
-            leaseExpiresAt: { gt: new Date(now) },
-          },
+  return {
+    id,
+    pinId: worker.id,
+    recordedBy: RECIPE_WORKER_LABEL,
+    pin: {
+      liveLease: {
+        is: {
+          leaseOwner: worker.owner,
+          updatedAt: worker.updatedAt,
+          leaseExpiresAt: { gt: new Date(now) },
         },
       },
     },
-    now,
-  );
+  };
 }
 
 async function readRecipeCaptures(
@@ -280,6 +319,40 @@ async function readRecipeCaptures(
   where: Prisma.ImporterRecipeCaptureRunWhereUniqueInput,
   now: string,
 ): Promise<StoredRecipeReplayResult> {
+  const stored = await loadCaptureEnvelope(db, where, now);
+  if (stored.status !== "loaded") return stored;
+  const { run, manifest, captures, catalogueContext } = stored;
+  const replay = replaySealedRecipe(
+    run.draft.binding,
+    run.draft.recipe,
+    run.manifestSha256,
+    manifest,
+    captures,
+    now,
+  );
+  if (replay.status !== "replayed" || !run.pin) return replay;
+  if (catalogueContext && catalogueContext.year !== replay.preview.editionYear) {
+    return { status: "invalid" };
+  }
+  return {
+    ...replay,
+    attempt: {
+      ...run.pin,
+      editionId: run.draft.editionId,
+      claimedAt: run.pin.claimedAt.toISOString(),
+      catalogueContext,
+      comparison: catalogueContext
+        ? compareRecipeCatalogue(replay.preview.observations, catalogueContext)
+        : null,
+    },
+  };
+}
+
+async function loadCaptureEnvelope(
+  db: ReplayReader,
+  where: Prisma.ImporterRecipeCaptureRunWhereUniqueInput,
+  now: string,
+) {
   const readAt = new Date(captureTimestamp.parse(now));
   const { id } = where;
   if (!id) throw new Error("Recipe replay requires a capture ID");
@@ -303,18 +376,19 @@ async function readRecipeCaptures(
       },
     },
   });
-  if (!run) return { status: "unavailable", reason: "missingManifest" };
+  if (!run) return { status: "unavailable" as const, reason: "missingManifest" as const };
   const manifest = readSealedRecipeManifest(run.manifest, run.manifestSha256);
   if (!manifest || manifest.expiresAt !== run.expiresAt.toISOString() || readAt < run.recordedAt) {
-    return { status: "invalid" };
+    return { status: "invalid" as const };
   }
-  if (readAt >= run.expiresAt) return { status: "unavailable", reason: "expired" };
+  if (readAt >= run.expiresAt)
+    return { status: "unavailable" as const, reason: "expired" as const };
 
   const editionId = run.draft.editionId;
   const context = run.pin?.catalogueContext ?? null;
   const catalogueContext =
     context === null ? null : decodeRecipeCatalogueContext(context, editionId);
-  if (context !== null && catalogueContext === null) return { status: "invalid" };
+  if (context !== null && catalogueContext === null) return { status: "invalid" as const };
 
   const rows = await db.importerRecipeCaptureBody.findMany({
     where: { runId: id },
@@ -323,7 +397,7 @@ async function readRecipeCaptures(
   const captures: Capture[] = [];
   for (const { position, body } of rows) {
     const doc = manifest.documents[position];
-    if (!doc) return { status: "invalid" };
+    if (!doc) return { status: "invalid" as const };
     try {
       captures.push({
         url: doc.url,
@@ -332,34 +406,11 @@ async function readRecipeCaptures(
         body: utf8.decode(body),
       });
     } catch {
-      return { status: "invalid" };
+      return { status: "invalid" as const };
     }
   }
 
-  const replay = replaySealedRecipe(
-    run.draft.binding,
-    run.draft.recipe,
-    run.manifestSha256,
-    manifest,
-    captures,
-    now,
-  );
-  if (replay.status !== "replayed" || !run.pin) return replay;
-  if (catalogueContext && catalogueContext.year !== replay.preview.editionYear) {
-    return { status: "invalid" };
-  }
-  return {
-    ...replay,
-    attempt: {
-      ...run.pin,
-      editionId,
-      claimedAt: run.pin.claimedAt.toISOString(),
-      catalogueContext,
-      comparison: catalogueContext
-        ? compareRecipeCatalogue(replay.preview.observations, catalogueContext)
-        : null,
-    },
-  };
+  return { status: "loaded" as const, run, manifest, captures, catalogueContext };
 }
 
 /** Remove only expired payloads; the run manifest and pinned draft remain available for audit. */
