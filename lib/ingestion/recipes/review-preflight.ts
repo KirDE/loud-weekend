@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { readArchiveEventHold, type ArchiveEventCase } from "./archive-event-hold.ts";
 import {
   archiveEpisodeEventId,
   archiveReviewEvidence,
@@ -339,48 +340,81 @@ export async function inspectRecipeReviewInput(db: PrismaClient, key: ReviewKey)
 /** Resolve a notice to the latest exact candidate for that same archived-evidence episode. */
 export function inspectArchiveCase(
   db: PrismaClient,
-  { sourceId, eventId, actorId }: { sourceId: string; eventId: string; actorId: string },
+  request: ArchiveEventCase & { actorId: string },
 ) {
   return inReviewSnapshot(db, async (tx) => {
-    await requireRecipeAdministrator(tx, actorId);
-    const episode = await readArchiveReviewEpisode(tx, sourceId);
-    const missing = { status: "notFound" as const };
-    if (!episode || archiveEpisodeEventId(episode) !== eventId) return missing;
-    const source = await tx.festivalSource.findFirst({
-      where: {
-        id: sourceId,
-        enabled: true,
-        configurationBackfilledAt: { not: null },
-        editionId: episode.editionId,
-        edition: { recordState: "CURRENT" },
-        recipeActivation: { is: { generation: episode.generation, revision: episode.revision } },
-      },
+    await requireRecipeAdministrator(tx, request.actorId);
+    const result = await readArchiveCaseSnapshot(tx, request);
+    if (result.status !== "pendingMatch") return result;
+    const { episode: _episode, match: _match, ...identity } = result;
+    const hold = await readArchiveEventHold(tx, {
+      sourceId: request.sourceId,
+      eventId: request.eventId,
     });
-    if (!source || !isArchiveWatchSource(source)) return missing;
-    const candidate = await readArchiveEpisodeCandidate(tx, episode);
-    if (!candidate || candidate.attempt.requestedUrl !== source.url) return missing;
-    const { candidateId, captureId, manifestSha256 } = episode;
-    const identity = { sourceId, eventId, candidateId, captureId, manifestSha256 };
-    if (candidate.reviewState === "REJECTED") {
-      const receipt = await readRecipeRejectionReceipt(tx, candidateId);
-      const rejection = matchRecipeRejectionReceipt(candidate, receipt);
-      return rejection ? { status: "rejected" as const, ...identity, ...rejection } : missing;
-    }
-    if (candidate.reviewedAt || candidate.reviewActor !== null) return missing;
-    const match = await checkRecipeReviewInput(
-      tx,
-      { id: captureId, actorId },
-      "apparentMatch",
-      "decision",
-    );
-    if (match.status === "blocked") {
-      return { status: "pendingBlocked" as const, reason: match.reason };
-    }
-    return match.archiveWatch?.outcome === "review" &&
-      match.archiveEvidenceSha256 === episode.evidenceSha256
-      ? { status: "pendingMatch" as const, ...identity, archiveWatch: match.archiveWatch }
-      : missing;
+    return {
+      ...identity,
+      ...(hold.status === "recorded" && { operatorHoldAuditId: hold.receipt.auditId }),
+    };
   });
+}
+
+export async function readArchiveCaseSnapshot(
+  tx: Prisma.TransactionClient,
+  { sourceId, eventId, actorId }: ArchiveEventCase & { actorId: string },
+  lock = false,
+) {
+  const episode = await readArchiveReviewEpisode(tx, sourceId);
+  const missing = { status: "notFound" as const };
+  if (!episode || archiveEpisodeEventId(episode) !== eventId) return missing;
+  const source = await tx.festivalSource.findFirst({
+    where: {
+      id: sourceId,
+      enabled: true,
+      configurationBackfilledAt: { not: null },
+      editionId: episode.editionId,
+      edition: { recordState: "CURRENT" },
+      recipeActivation: { is: { generation: episode.generation, revision: episode.revision } },
+    },
+  });
+  if (!source || !isArchiveWatchSource(source)) return missing;
+  const candidate = await readArchiveEpisodeCandidate(tx, episode);
+  if (!candidate || candidate.attempt.requestedUrl !== source.url) return missing;
+  const { candidateId, captureId, manifestSha256 } = episode;
+  const identity = { sourceId, eventId, candidateId, captureId, manifestSha256 };
+  if (candidate.reviewState === "REJECTED") {
+    const receipt = await readRecipeRejectionReceipt(tx, candidateId);
+    const rejection = matchRecipeRejectionReceipt(candidate, receipt);
+    return rejection ? { status: "rejected" as const, ...identity, ...rejection } : missing;
+  }
+  const review = { id: captureId, actorId };
+  const match = lock
+    ? await lockRecipeReviewInput(tx, review, "decision")
+    : await checkRecipeReviewInput(tx, review, "apparentMatch", "decision");
+  if (match.status === "blocked") {
+    return { status: "pendingBlocked" as const, reason: match.reason };
+  }
+  if (lock) {
+    const [pending] = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM "IngestionCandidate"
+      WHERE id = ${candidateId} AND "reviewState" = 'PENDING' AND publishable = false
+      AND "reviewedAt" IS NULL AND "reviewActor" IS NULL AND "publishedAt" IS NULL FOR SHARE
+    `;
+    if (!pending)
+      return { status: "pendingBlocked" as const, reason: "candidateNotPending" as const };
+  }
+  return match.archiveWatch?.outcome === "review" &&
+    match.archiveEvidenceSha256 === episode.evidenceSha256 &&
+    match.completedAt &&
+    match.attempt.id === episode.attemptPinId &&
+    match.attempt.generation === episode.generation
+    ? {
+        status: "pendingMatch" as const,
+        ...identity,
+        archiveWatch: match.archiveWatch,
+        episode,
+        match,
+      }
+    : missing;
 }
 
 /** Read the disposition of one staged recipe candidate without returning captured documents. */

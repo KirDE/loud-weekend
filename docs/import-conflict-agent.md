@@ -96,14 +96,16 @@ that exact attempt and candidate against the current sealed evidence. The
 message in the configured topic gives a stable case ID and source ID. Further
 checks with the same sealed evidence keep that case ID and use the latest
 completed candidate. Each attempt keeps its own outbox record so a failed or
-obsolete send can be recovered from the current attempt. The receiver receives
-no tool or decision capability. Known older archives and transport failures
-produce no archive review event.
+obsolete send can be recovered from the current attempt. The
+[scoped archive tool](openclaw-archive-review.md) can inspect and leave one
+audited hold for the project lead, where provisioned. Known older archives
+and transport failures produce no archive review event.
 
 An administrator sends `{"operation":"archiveCase","sourceId":"…","eventId":"…"}`
 to the protected importer recipe route to inspect the current bounded proof.
 The response carries the current `candidateId`, `captureId` and
-`manifestSha256` when the case is ready. Submit all three to the existing
+`manifestSha256` when the case is ready, along with any `operatorHoldAuditId`.
+Submit the candidate, capture and manifest to the existing
 `reject` operation with the applicable rejection reason. Reload the case if a
 native observation has started or replaced the candidate. A terminal receipt
 remains readable after capture body cleanup. An exact repeated decision returns

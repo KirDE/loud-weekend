@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { test, type TestContext } from "node:test";
+import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
 import {
   drainImportEvents,
@@ -16,6 +17,7 @@ import {
   prepareRecipeImportEvent,
   readRecipeImportEvent,
 } from "../lib/ingestion/recipes/import-event.ts";
+import { reviewArchiveEvent } from "../lib/ingestion/recipes/review-archive-event.ts";
 import {
   inspectArchiveCase,
   inspectStagedRecipeReview,
@@ -623,5 +625,137 @@ test("overlapping archive drains share a Gateway idempotency key before acknowle
     await db.operationalState.count({ where: { key: "import-dispatch-" + firstNotice.eventId } }),
     1,
   );
+  await fixture.noEffects();
+});
+
+test("archive operator binds an audited hold to the current exact proof while keeping human review open", async (t) => {
+  const fixture = await archiveFixture(t);
+  await db.user.upsert({
+    where: { id: OPERATOR_ID },
+    create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
+    update: {},
+  });
+  await fixture.register();
+  await fixture.selectDisposable();
+  const body = "<main>Unknown archive page</main>";
+  const first = await fixture.observe(body);
+  const firstNotice = await exactArchiveEvent(first.claim.pin.attemptId);
+  const reference = { sourceId: firstNotice.sourceId, eventId: firstNotice.eventId };
+  const inspect = {
+    operation: "inspectArchiveEvent" as const,
+    case: reference,
+    actorId: OPERATOR_ID,
+  };
+  const count = () =>
+    db.adminAuditEntry.count({
+      where: { action: "ingestion.recipe.hold-archive-event", target: reference.eventId },
+    });
+  await assert.rejects(
+    reviewArchiveEvent(db, { ...inspect, actorId: fixture.scope.actorId }),
+    /require the operator/,
+  );
+  assert.deepEqual(
+    await reviewArchiveEvent(db, { ...inspect, case: { ...reference, sourceId: randomUUID() } }),
+    { status: "blocked", reason: "eventMismatch" },
+  );
+  const firstProof = await reviewArchiveEvent(db, inspect);
+  assert(firstProof.status === "ready");
+  assert.equal(firstProof.candidateId, firstNotice.candidateId);
+  assert.equal(await count(), 0);
+
+  const same = await fixture.observe(body, 200, async () => {
+    assert.deepEqual(await reviewArchiveEvent(db, inspect), {
+      status: "blocked",
+      reason: "attemptNotCurrent",
+    });
+  });
+  const latestNotice = await exactArchiveEvent(same.claim.pin.attemptId);
+  assert.equal(latestNotice.eventId, firstNotice.eventId);
+  const heldCommand = {
+    ...inspect,
+    operation: "holdArchiveEvent" as const,
+    proofSha256: firstProof.proofSha256,
+  };
+  assert.deepEqual(await reviewArchiveEvent(db, heldCommand), {
+    status: "blocked",
+    reason: "archiveProofChanged",
+  });
+  assert.equal(await count(), 0);
+  const latest = await reviewArchiveEvent(db, inspect);
+  assert(latest.status === "ready");
+  assert.equal(latest.candidateId, latestNotice.candidateId);
+  assert.equal(latest.captureId, same.stored.recipeCapture?.id);
+  assert.equal(latest.attemptId, same.claim.pin.attemptId);
+  assert.equal(latest.manifestSha256, same.stored.recipeCapture?.manifestSha256);
+  assert.equal(latest.editionId, fixture.edition.id);
+  assert.equal(latest.generation, same.claim.pin.generation);
+  assert.equal(latest.sourceUrl, fixture.url);
+  const exact = { ...heldCommand, proofSha256: latest.proofSha256 };
+  const [receipt, retry] = await Promise.all([
+    reviewArchiveEvent(db, exact),
+    reviewArchiveEvent(db, exact),
+  ]);
+  assert(receipt.status === "held");
+  assert.equal(receipt.candidateId, latest.candidateId);
+  assert.deepEqual(retry, receipt);
+  assert.equal(await count(), 1);
+  assert.deepEqual(await reviewArchiveEvent(db, inspect), receipt);
+  assert.deepEqual(await verifyDispatchEvent(db, latestNotice), { ready: false, obsolete: true });
+  const lead = { ...reference, actorId: fixture.scope.actorId };
+  const current = await inspectArchiveCase(db, lead);
+  assert(current.status === "pendingMatch");
+  assert.equal(current.operatorHoldAuditId, receipt.auditId);
+  assert.equal(
+    (await db.ingestionCandidate.findUniqueOrThrow({ where: { id: latest.candidateId } }))
+      .reviewState,
+    "PENDING",
+  );
+  assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where: fixture.where }), same.state);
+
+  assert.equal(
+    (await db.importerRecipeCaptureBody.deleteMany({ where: { runId: latest.captureId } })).count,
+    1,
+  );
+  assert.deepEqual(await reviewArchiveEvent(db, exact), receipt);
+  assert.deepEqual(await reviewArchiveEvent(db, heldCommand), {
+    status: "blocked",
+    reason: "decisionConflict",
+  });
+
+  const refreshed = await fixture.observe(body);
+  const pendingEvent = await readRecipeImportEvent(db, refreshed.claim.pin.attemptId);
+  assert(pendingEvent?.profile === "archive");
+  assert.deepEqual(await prepareRecipeImportEvent(db, pendingEvent, new Date(), {}), {});
+  const stillPending = await inspectArchiveCase(db, lead);
+  assert(stillPending.status === "pendingMatch");
+  assert.notEqual(stillPending.candidateId, latest.candidateId);
+  assert.equal(stillPending.operatorHoldAuditId, receipt.auditId);
+  assert.deepEqual(await reviewArchiveEvent(db, exact), receipt);
+  assert.equal(
+    refreshed.state.nextRunAt?.getTime(),
+    refreshed.state.lastSuccessAt!.getTime() + cadenceSeconds * 1000,
+  );
+  const rejected = await rejectRecipeReview(db, {
+    actorId: lead.actorId,
+    candidateId: stillPending.candidateId,
+    captureId: stillPending.captureId,
+    manifestSha256: stillPending.manifestSha256,
+    reason: "insufficientEvidence",
+  });
+  assert(rejected.status === "rejected");
+  assert.deepEqual(await reviewArchiveEvent(db, exact), receipt);
+  const changed = await fixture.observe(body.replace("Unknown", "Changed"));
+  const newNotice = await exactArchiveEvent(changed.claim.pin.attemptId);
+  assert.notEqual(newNotice.eventId, reference.eventId);
+  assert.equal(
+    (
+      await reviewArchiveEvent(db, {
+        ...inspect,
+        case: { sourceId: newNotice.sourceId, eventId: newNotice.eventId },
+      })
+    ).status,
+    "ready",
+  );
+  assert.equal(await count(), 1);
   await fixture.noEffects();
 });

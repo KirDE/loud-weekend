@@ -4,6 +4,7 @@ import { fingerprint } from "../agent-contract.ts";
 import { queueImportEvent } from "../import-event-queue.ts";
 import { readActiveRecipe } from "./activation.ts";
 import { readAdmissionEventHold } from "./admission-event-hold.ts";
+import { readArchiveEventHold } from "./archive-event-hold.ts";
 import {
   archiveEpisodeEventId,
   archiveReviewEvidence,
@@ -105,7 +106,7 @@ export function queueRecipeImportEvent(
   );
 }
 
-export async function readRecipeImportEvent(db: PrismaClient, attemptId: string) {
+export async function readRecipeImportEvent(db: Prisma.TransactionClient, attemptId: string) {
   const row = await db.operationalState.findUnique({
     where: { key: outboxKey(attemptId) },
   });
@@ -389,6 +390,11 @@ export async function prepareRecipeImportEvent(
           dispatch.profile === "admission" &&
           (await readAdmissionEventHold(tx, { ...dispatch, eventId }, completedAt)).status !==
             "missing"
+        )
+          return {};
+        if (
+          archiveEpisode &&
+          (await readArchiveEventHold(tx, { sourceId, eventId })).status === "recorded"
         )
           return {};
       } else {

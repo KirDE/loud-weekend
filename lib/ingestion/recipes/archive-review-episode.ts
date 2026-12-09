@@ -20,7 +20,7 @@ const scope = z.strictObject({
   generation: z.int().positive(),
   evidenceSha256: archiveEpisodeId,
 });
-const episode = scope.extend({
+export const archiveReviewEpisode = scope.extend({
   version: z.literal(1),
   firstAttemptPinId: z.uuidv4(),
   attemptPinId: z.uuidv4(),
@@ -28,7 +28,7 @@ const episode = scope.extend({
   captureId: z.uuidv4(),
   manifestSha256: archiveEpisodeId,
 });
-type ArchiveEpisode = z.infer<typeof episode>;
+export type ArchiveEpisode = z.infer<typeof archiveReviewEpisode>;
 type ArchiveScope = z.infer<typeof scope>;
 type CurrentReview = Pick<
   ArchiveEpisode,
@@ -73,7 +73,7 @@ export function archiveEpisodeEventId(episode: ArchiveEpisode) {
 
 export async function readArchiveReviewEpisode(tx: Prisma.TransactionClient, sourceId: string) {
   const row = await tx.operationalState.findUnique({ where: { key: episodeKey(sourceId) } });
-  const parsed = episode.safeParse(row?.payload);
+  const parsed = archiveReviewEpisode.safeParse(row?.payload);
   return parsed.success && parsed.data.sourceId === sourceId ? parsed.data : null;
 }
 
@@ -94,7 +94,7 @@ export async function advanceArchiveReviewEpisode(
   const retained =
     prior && sameEvidence(prior, scope) ? await readArchiveEpisodeCandidate(tx, prior) : null;
   const key = episodeKey(scope.sourceId);
-  const payload = episode.parse({
+  const payload = archiveReviewEpisode.parse({
     ...scope,
     ...current,
     version: 1,
