@@ -45,6 +45,15 @@ export function admissionVisible(
   });
 }
 
+export function admissionEnabled(html: CheerioAPI, selection: Selection) {
+  return [...selection.parents().toArray(), ...selection.toArray()].every((node) => {
+    const element = html(node);
+    return (
+      !element.is("[disabled]") && element.attr("aria-disabled")?.trim().toLowerCase() !== "true"
+    );
+  });
+}
+
 function visibleText(html: CheerioAPI, selection: Selection, hiddenClasses: string[] = []) {
   const copy = selection.clone();
   copy
@@ -96,19 +105,7 @@ type Product = {
 };
 
 function trustedPurchase(html: CheerioAPI, anchor: Selection, rule: PricedProducts) {
-  if (
-    !anchor.is("a[href]") ||
-    anchor
-      .parents()
-      .add(anchor)
-      .toArray()
-      .some(
-        (node) =>
-          html(node).is("[disabled]") ||
-          html(node).attr("aria-disabled")?.trim().toLowerCase() === "true",
-      )
-  )
-    return;
+  if (!anchor.is("a[href]") || !admissionEnabled(html, anchor)) return;
   try {
     const href = new URL(anchor.attr("href") ?? "");
     if (

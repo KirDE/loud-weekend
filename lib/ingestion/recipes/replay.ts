@@ -2,6 +2,7 @@ import { load, type CheerioAPI } from "cheerio";
 import type { AnyNode } from "domhandler";
 import { isCalendarDate } from "../../domain/edition-dates.ts";
 import {
+  admissionEnabled,
   admissionVisible,
   htmlChildren,
   readNamedDateRange,
@@ -49,11 +50,16 @@ type FormatFailure = { format: Capture["format"]; evidence: Evidence };
 type EditionLocator =
   | { scope: "document"; reader: Reader }
   | { scope: "htmlSection"; sectionSelector: string; reader: HtmlReader };
+type DateRange = NonNullable<ReturnType<typeof readNamedDateRange>>;
 type EditionFailure = {
   locator: EditionLocator;
   expectedYear: number;
   evidence: Evidence;
-} & ({ kind: "unproven" } | { kind: "yearMismatch"; observedYear: number });
+} & (
+  | { kind: "unproven" }
+  | { kind: "yearMismatch"; observedYear: number }
+  | { kind: "intervalMismatch"; entryRange: DateRange; observedRange: DateRange }
+);
 type FieldFailure = {
   field: keyof RecipeStep["fields"];
   reader: Reader;
@@ -73,10 +79,11 @@ const linkFailureMessages = {
   notAnchor: "Missing or ambiguous document link",
   differentTarget: "Document link differs from authorized destination",
   explicitBase: "Relative links with an explicit document base are unsupported",
+  inactive: "Inactive document link",
 } as const;
 type LinkFailure = LinkLocator & { kind: keyof typeof linkFailureMessages };
+type LinkScope = { section: string; hiddenClasses?: string[] };
 type StepContext = { stepId: string; required: boolean; discovery?: DiscoveryProof };
-type DateRange = NonNullable<ReturnType<typeof readNamedDateRange>>;
 type PricedAdmission = NonNullable<ReturnType<typeof readPricedProducts>>;
 type StepOutcome = StepContext &
   (
@@ -91,6 +98,7 @@ type StepOutcome = StepContext &
     | { outcome: "failed"; reason: "documentFormat"; formatFailure: FormatFailure }
     | { outcome: "failed"; reason: "editionEvidence"; editionFailure: EditionFailure }
     | { outcome: "failed"; reason: "fieldEvidence"; fieldFailure: FieldFailure }
+    | { outcome: "notApplicable"; reason: "approvedAdmissionLinkMissing"; linkFailure: LinkFailure }
     | { outcome: "notAttempted"; reason: "dependencyUnavailable" }
   );
 type LineupObservation = Observation<string[]> & {
@@ -476,13 +484,22 @@ export function readOrganizerDefinitionName(
   return name;
 }
 
-function linkForm(parent: Document, locator: LinkLocator): DiscoveryProof["linkForm"] {
+function linkForm(
+  parent: Document,
+  locator: LinkLocator,
+  scope?: LinkScope,
+): DiscoveryProof["linkForm"] {
   const { linkSelector, targetUrl } = locator;
   const html = parent.html;
-  const matches = html?.(linkSelector);
+  const matches = html && (scope ? html(scope.section).find(linkSelector) : html(linkSelector));
   if (!html || !matches?.length) throw new LinkEvidenceError({ ...locator, kind: "missingMatch" });
   if (matches.length !== 1) throw new LinkEvidenceError({ ...locator, kind: "ambiguousMatch" });
   if (!matches.is("a[href]")) throw new LinkEvidenceError({ ...locator, kind: "notAnchor" });
+  if (
+    scope &&
+    (!admissionVisible(html, matches, scope.hiddenClasses) || !admissionEnabled(html, matches))
+  )
+    throw new LinkEvidenceError({ ...locator, kind: "inactive" });
   const href = matches.attr("href");
   if (href === targetUrl) return "absolute";
   if (href !== new URL(targetUrl).pathname) {
@@ -497,6 +514,7 @@ function discoverStep(
   { access }: RecipeStep,
   binding: ReturnType<typeof validateRecipePair>["binding"],
   docs: ReadonlyMap<string, Document>,
+  scope?: LinkScope,
 ): DiscoveryProof | undefined {
   if (access.kind === "entry") return undefined;
   const parent = docs.get(access.from);
@@ -507,7 +525,7 @@ function discoverStep(
     linkSelector: access.selector,
     targetUrl: binding.origin + access.targetPath,
   };
-  return { ...locator, linkForm: linkForm(parent, locator) };
+  return { ...locator, linkForm: linkForm(parent, locator, scope) };
 }
 
 const englishMonths = [
@@ -664,6 +682,7 @@ function verifyEdition(
   evidence: Evidence,
   expectedYear: number,
   locator: EditionLocator,
+  linked?: { entryRange?: DateRange; hiddenClasses?: string[] },
 ) {
   const context = { locator, evidence, expectedYear };
   if (step.edition.kind === "html" && step.edition.dateRange && doc.html) {
@@ -674,7 +693,7 @@ function verifyEdition(
       dateRange = readNamedDateRange(
         markers
           .toArray()
-          .filter((node) => admissionVisible(html, html(node)))
+          .filter((node) => admissionVisible(html, html(node), linked?.hiddenClasses))
           .map((node) => {
             requireVisibleText(html, node);
             return evidenceText(html(node).text());
@@ -695,6 +714,18 @@ function verifyEdition(
         kind: "yearMismatch",
         observedYear: dateRange.year,
       });
+    const entryRange = linked?.entryRange;
+    if (
+      entryRange &&
+      (entryRange.startDate !== dateRange.startDate || entryRange.endDate !== dateRange.endDate)
+    ) {
+      throw new EditionEvidenceError("Linked admission interval differs from entry evidence", {
+        ...context,
+        kind: "intervalMismatch",
+        entryRange,
+        observedRange: dateRange,
+      });
+    }
     return { observedYear: dateRange.year, dateRange };
   }
   let marker: string;
@@ -750,6 +781,7 @@ function collectStep(
   expectedYear: number,
   url: string,
   input: ReadonlyMap<string, Capture>,
+  linked?: { entryRange?: DateRange; hiddenClasses?: string[] },
 ) {
   const capture = input.get(url);
   if (!capture || capture.format !== step.format)
@@ -772,7 +804,14 @@ function collectStep(
     step.section && step.edition.kind === "html"
       ? { scope: "htmlSection", sectionSelector: step.section, reader: step.edition }
       : { scope: "document", reader: step.edition };
-  const { observedYear, dateRange } = verifyEdition(step, doc, evidence, expectedYear, locator);
+  const { observedYear, dateRange } = verifyEdition(
+    step,
+    doc,
+    evidence,
+    expectedYear,
+    locator,
+    linked,
+  );
   function observe<T>(value: T, reader: Reader): Observation<T> {
     if (!step.section || step.edition.kind !== "html" || reader.kind !== "html") {
       return {
@@ -949,7 +988,7 @@ function executeReplay(
     (strict ? binding.documentPaths : routes).map((path) => binding.origin + path),
   );
   if (
-    (strict && captures.length !== recipe.steps.length) ||
+    (strict && !recipe.linkedAdmission && captures.length !== recipe.steps.length) ||
     captures.length > recipe.steps.length
   ) {
     throw new RecipeReplayError("Unexpected captured document count");
@@ -966,13 +1005,27 @@ function executeReplay(
   const documents: Evidence[] = [];
   const observations: Observations = {};
   const steps: StepOutcome[] = [];
+  const [entry, child] = recipe.steps;
+  const admission = child?.fields.ordinaryAdmission;
+  const linkScope =
+    recipe.linkedAdmission && entry.section && admission && "kind" in admission
+      ? { section: entry.section, hiddenClasses: admission.hiddenClasses }
+      : undefined;
+  let entryRange: DateRange | undefined;
   for (const step of recipe.steps) {
     const context: StepContext = { stepId: step.id, required: step.required !== false };
     try {
-      const discovery = discoverStep(step, binding, docs);
+      const discovery = discoverStep(step, binding, docs, linkScope);
       if (discovery) context.discovery = discovery;
       const url = discovery?.targetUrl ?? binding.origin + binding.entryPath;
-      const collected = collectStep(step, binding.editionYear, url, input);
+      const collected = collectStep(
+        step,
+        binding.editionYear,
+        url,
+        input,
+        linkScope && { entryRange, hiddenClasses: linkScope.hiddenClasses },
+      );
+      if (linkScope && step === entry) entryRange = collected.dateRange;
       docs.set(step.id, collected.doc);
       documents.push(collected.evidence);
       Object.assign(observations, collected.observations);
@@ -984,6 +1037,21 @@ function executeReplay(
         ...(collected.pricedAdmission && { pricedAdmission: collected.pricedAdmission }),
       });
     } catch (error) {
+      if (
+        linkScope &&
+        error instanceof LinkEvidenceError &&
+        (error.linkFailure.kind === "missingMatch" ||
+          error.linkFailure.kind === "differentTarget") &&
+        !input.has(error.linkFailure.targetUrl)
+      ) {
+        steps.push({
+          ...context,
+          outcome: "notApplicable",
+          reason: "approvedAdmissionLinkMissing",
+          linkFailure: error.linkFailure,
+        });
+        continue;
+      }
       if (strict) throw error;
       if (error instanceof DocumentFormatError) {
         steps.push({
@@ -1036,7 +1104,7 @@ function executeReplay(
   };
 }
 
-/** Strict preview for revision comparison and activation: every step must succeed. */
+/** Strict preview for revision comparison and activation. Conditional admission may end after the entry. */
 export function replayRecipe(
   bindingInput: unknown,
   recipeInput: unknown,
@@ -1045,7 +1113,7 @@ export function replayRecipe(
   return executeReplay(bindingInput, recipeInput, captures, true).preview;
 }
 
-/** Offline diagnostics only. A complete collection does not certify roster completeness or permission. */
+/** Evidence diagnostics. A complete collection alone grants no permission to publish. */
 export function diagnoseRecipeReplay(
   bindingInput: unknown,
   recipeInput: unknown,
@@ -1053,7 +1121,7 @@ export function diagnoseRecipeReplay(
 ) {
   const { preview, steps } = executeReplay(bindingInput, recipeInput, captures, false);
   const requiredCollectionComplete = steps.every(
-    ({ required, outcome }) => !required || outcome === "collected",
+    ({ required, outcome }) => !required || outcome === "collected" || outcome === "notApplicable",
   );
   if (!requiredCollectionComplete) {
     const lineupReader = preview.observations.lineup?.editionProof.valueReader;
@@ -1066,7 +1134,8 @@ export function diagnoseRecipeReplay(
 
 /** Diagnose from sealed inputs on both first dispatch and interrupted handoff. */
 export function recipeCollectionOutcome(steps: readonly StepOutcome[]) {
-  if (steps.every(({ outcome }) => outcome === "collected")) return "success";
+  if (steps.every(({ outcome }) => outcome === "collected" || outcome === "notApplicable"))
+    return "success";
   // A missing eligible capture is acquisition; an unattempted descendant is not
   // a separate failure. In mixed failures report the earlier pipeline stage.
   return steps.some((step) => step.outcome === "failed" && step.reason === "captureUnavailable")

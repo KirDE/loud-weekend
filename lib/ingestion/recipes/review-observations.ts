@@ -90,9 +90,13 @@ export function reconcileSealedRecipeReview({
       ),
       engineVersion: RECIPE_DIAGNOSTICS_ENGINE,
     },
-    steps: preview.steps.map(({ stepId, required, ...step }) =>
-      step.outcome === "collected"
-        ? {
+    // Conditional admission has no child observation when the approved link is missing.
+    steps: preview.steps.flatMap<RecipeObservationBatch["steps"][number]>(
+      ({ stepId, required, ...step }) => {
+        if (step.outcome === "notApplicable") return [];
+        if (step.outcome !== "collected") return [{ stepId, required, outcome: step.outcome }];
+        return [
+          {
             stepId,
             required,
             outcome: step.outcome,
@@ -101,8 +105,9 @@ export function reconcileSealedRecipeReview({
               documentSha256: step.evidence.documentSha256,
               observedAt: step.evidence.observedAt,
             },
-          }
-        : { stepId, required, outcome: step.outcome },
+          },
+        ];
+      },
     ),
     observations,
   };

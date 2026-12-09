@@ -5,6 +5,7 @@ import { load } from "cheerio";
 import { reportAdmissionMigrationCase } from "../lib/ingestion/recipe-migration-admission.ts";
 import { createRecipeAcquirer } from "../lib/ingestion/recipes/acquisition.ts";
 import { validateRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
+import { diagnoseRecipeReplay, recipeCollectionOutcome } from "../lib/ingestion/recipes/replay.ts";
 
 const origin = "https://www.readingfestival.com";
 const root = origin + "/";
@@ -166,6 +167,52 @@ async function compare({
   });
   return { ...report, acquired, requests };
 }
+
+test("protected admission explicitly opts in to exactly two authorized HTML documents", () => {
+  const linked = { ...recipe, linkedAdmission: true };
+  assert.equal(validateRecipeDraft(binding, linked).recipe.linkedAdmission, true);
+  assert.throws(() =>
+    validateRecipeDraft({ ...binding, documentPaths: ["/", "/tickets", "/else"] }, linked),
+  );
+  const [entry, child] = recipe.steps;
+  for (const steps of [
+    [child],
+    [entry, { ...child, required: false }],
+    [entry, { ...child, edition: { kind: "html", selector: "time" } }],
+    [entry, { ...child, access: { ...child.access, targetPath: "/other" } }],
+  ]) {
+    assert.throws(() => validateRecipeDraft(binding, { ...linked, steps }));
+  }
+});
+
+test("protected acquisition preserves dates when no approved link opens and fails a required fetch", async () => {
+  const linked = { ...recipe, linkedAdmission: true };
+  const { acquired: absent, requests } = await compare({
+    home: homepage.replace('href="/tickets"', 'href="/merchandise"'),
+    selected: linked,
+  });
+  assert.deepEqual(requests, [root]);
+  assert.equal(absent.replay.steps[0].dateRange.startDate, current.startDate);
+  assert.equal(absent.replay.steps[1].outcome, "notApplicable");
+  assert.equal(absent.replay.requiredCollectionComplete, true);
+  assert.equal(absent.replay.observations.ordinaryAdmission, undefined);
+  assert.equal(recipeCollectionOutcome(absent.replay.steps), "success");
+
+  const { acquired: unavailable } = await compare({ selected: linked, childStatus: 503 });
+  assert.equal(recipeCollectionOutcome(unavailable.replay.steps), "fetch_error");
+  assert.equal(unavailable.replay.steps[1].discovery.targetUrl, ticketUrl);
+  assert.equal(unavailable.replay.requiredCollectionComplete, false);
+
+  const { acquired: complete } = await compare({ selected: linked });
+  const [entry, child] = complete.captures;
+  const unauthorizedBody = diagnoseRecipeReplay(binding, linked, [
+    { ...entry, body: homepage.replace('<a id="official-tickets"', '<a id="unapproved"') },
+    child,
+  ]);
+  assert.equal(unauthorizedBody.requiredCollectionComplete, false);
+  assert.equal(unauthorizedBody.observations.ordinaryAdmission, undefined);
+  assert.equal(unauthorizedBody.steps[1].reason, "linkEvidence");
+});
 
 test("retained ticket document and fixed homepage discovery give the same four no-op facts", async () => {
   const { legacyFacts, recipeFacts, proofPlan, legacyRequests, requests, comparison } =

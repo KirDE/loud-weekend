@@ -109,6 +109,10 @@ export async function changeRecipeActivation(db: PrismaClient, input: Activation
           ...where,
           revision,
         });
+        if (pair.recipe.linkedAdmission)
+          throw new RecipeSelectionConflictError(
+            "Linked admission requires verified publication effects",
+          );
         editionId = pair.editionId;
         const checkedAt = Date.now();
         const replay = replayRecipe(pair.binding, pair.recipe, intent.captures);

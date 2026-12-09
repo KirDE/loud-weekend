@@ -6,9 +6,13 @@ import {
   replayStoredRecipeCaptures,
   type CaptureAttempt,
 } from "./capture-store.ts";
-import { RecipeAdministratorRequiredError, requireRecipeAdministrator } from "./drafts.ts";
+import {
+  isDirectRecipeSource,
+  RecipeAdministratorRequiredError,
+  requireRecipeAdministrator,
+} from "./drafts.ts";
 import { recipeCollectionOutcome } from "./replay.ts";
-import { isDirectLineupSource, verifyScopedLineupInterval } from "./review-lineup-scope.ts";
+import { verifyScopedLineupInterval } from "./review-lineup-scope.ts";
 import { reconcileSealedRecipeReview } from "./review-observations.ts";
 import { organizerIntervalBlocker } from "./review-organizer-plan.ts";
 import {
@@ -32,6 +36,9 @@ type ReviewBlocker =
   | "organizerPageMismatch"
   | "lineupPageMismatch"
   | "lineupAcquisitionUnproven"
+  | "admissionAcquisitionUnproven"
+  | "admissionSourceMismatch"
+  | "admissionApplicationPending"
   | "recipeEditionDatesUnproven"
   | "recipeEditionDatesMismatch"
   | "captureExpired";
@@ -96,6 +103,34 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
   const recipe = importerRecipe.safeParse(run.draft.recipe);
   if (!recipe.success) return blocked("replayUnavailable");
   const scopedLineup = recipe.data.steps[0].lineupCardInterval;
+  const linkedAdmission = recipe.data.linkedAdmission;
+  let admissionObservation;
+  if (linkedAdmission) {
+    if (application) return blocked("admissionApplicationPending");
+    if (baseline.version !== 4) return blocked("missingBaseline");
+    const manifest = readSealedRecipeManifest(run.manifest, run.manifestSha256);
+    admissionObservation = manifest?.version === 2 ? manifest.linkedAdmission : undefined;
+    if (
+      run.recordedBy !== RECIPE_WORKER_LABEL ||
+      (scope === "staging" && !worker) ||
+      !admissionObservation?.homepage ||
+      !admissionObservation.link ||
+      manifest?.documents.length !== preview.documents.length
+    ) {
+      return blocked("admissionAcquisitionUnproven");
+    }
+    if (!baseline.startDate || !baseline.endDate)
+      return {
+        ...blocked("recipeEditionDatesUnproven"),
+        collectionOutcome: "parser_error" as const,
+      };
+    const { startDate, endDate } = admissionObservation.homepage;
+    if (startDate !== baseline.startDate || endDate !== baseline.endDate)
+      return {
+        ...blocked("recipeEditionDatesMismatch"),
+        collectionOutcome: "parser_error" as const,
+      };
+  }
   const lineup = preview.observations.lineup;
   if (scopedLineup) {
     if (baseline.version !== 3) return blocked("missingBaseline");
@@ -186,7 +221,8 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     },
   });
   if (!source) return blocked("attemptNotCurrent");
-  if (scopedLineup && !isDirectLineupSource(source)) return blocked("lineupPageMismatch");
+  if (scopedLineup && !isDirectRecipeSource(source)) return blocked("lineupPageMismatch");
+  if (linkedAdmission && !isDirectRecipeSource(source)) return blocked("admissionSourceMismatch");
   const completed =
     scope !== "staging" &&
     source.leaseOwner === null &&
@@ -242,6 +278,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     baseline,
     preview,
     acquisitionFailures,
+    admissionObservation,
     ...scopedLineupMatch,
   };
 }
@@ -345,6 +382,7 @@ export async function inspectStagedRecipeReview(
           manifestSha256: match.manifestSha256,
           observationPreview: reconcileSealedRecipeReview(match),
           collectionOutcome: recipeCollectionOutcome(match.preview.steps),
+          ...(match.admissionObservation && { admissionObservation: match.admissionObservation }),
           ...(match.preview.observations.organizerName?.interval && {
             organizerInterval: match.preview.observations.organizerName.interval,
           }),

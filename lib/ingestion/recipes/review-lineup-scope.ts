@@ -2,16 +2,6 @@ import type { replayRecipe } from "./replay.ts";
 
 type Lineup = ReturnType<typeof replayRecipe>["observations"]["lineup"];
 
-export function isDirectLineupSource(source: {
-  fetchUrl: string | null;
-  followLinkPattern: string | null;
-  requestHeaders: unknown;
-}) {
-  return (
-    source.fetchUrl === null && source.followLinkPattern === null && source.requestHeaders === null
-  );
-}
-
 export function verifyScopedLineupInterval(
   lineup: Lineup,
   entryUrl: string,
