@@ -1,0 +1,202 @@
+import type { CheerioAPI } from "cheerio";
+import { isCalendarDate } from "../../domain/edition-dates.ts";
+import { renderedTicketText } from "../rendered-ticket-text.ts";
+import type { RecipeStep } from "./schema.ts";
+
+type Selection = ReturnType<CheerioAPI>;
+type Admission = NonNullable<RecipeStep["fields"]["ordinaryAdmission"]>;
+type PricedProducts = Extract<Admission, { kind: "pricedProducts" }>;
+
+const englishMonths = [
+  "january",
+  "february",
+  "march",
+  "april",
+  "may",
+  "june",
+  "july",
+  "august",
+  "september",
+  "october",
+  "november",
+  "december",
+];
+const text = (value: string) => value.normalize("NFC").replace(/\s+/gu, " ").trim();
+
+export function htmlChildren(root: Selection, path: string) {
+  return path.split(" > ").reduce((matches, part) => matches.children(part), root);
+}
+
+export function admissionVisible(
+  html: CheerioAPI,
+  selection: Selection,
+  hiddenClasses: string[] = [],
+) {
+  return [...selection.parents().toArray(), ...selection.toArray()].every((node) => {
+    const element = html(node);
+    return (
+      !element.is("script,style,template,noscript,[hidden],[inert]") &&
+      element.attr("aria-hidden")?.trim().toLowerCase() !== "true" &&
+      !hiddenClasses.some((className) => element.hasClass(className)) &&
+      !/(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)|opacity\s*:\s*0(?:\.0*)?%?\s*(?:;|!|$))/i.test(
+        element.attr("style") ?? "",
+      )
+    );
+  });
+}
+
+function visibleText(html: CheerioAPI, selection: Selection, hiddenClasses: string[] = []) {
+  const copy = selection.clone();
+  copy
+    .find("*")
+    .filter((_, node) => !admissionVisible(html, html(node), hiddenClasses))
+    .remove();
+  return text(renderedTicketText(copy));
+}
+
+export function readNamedDateRange(markers: string[]) {
+  if (!markers.length || markers.length > 8) return;
+  const intervals = markers.map((marker) => {
+    const match = /^(\d{1,2})\s*[-–—]\s*(\d{1,2})\s+([A-Za-z]+)\s+(20\d{2})$/.exec(marker);
+    if (!match) return;
+    const [, first, last, name, year] = match;
+    const month =
+      englishMonths.findIndex((month) => [month, month.slice(0, 3)].includes(name.toLowerCase())) +
+      1;
+    const date = (day: string) =>
+      `${year}-${String(month).padStart(2, "0")}-${day.padStart(2, "0")}`;
+    const startDate = date(first);
+    const endDate = date(last);
+    if (
+      !month ||
+      +last < +first ||
+      +last - +first > 7 ||
+      !isCalendarDate(startDate) ||
+      !isCalendarDate(endDate)
+    )
+      return;
+    return { startDate, endDate, year: Number(year), month };
+  });
+  const [first] = intervals;
+  if (
+    !first ||
+    intervals.some(
+      (range) => range?.startDate !== first.startDate || range.endDate !== first.endDate,
+    )
+  )
+    return;
+  return first;
+}
+
+type Product = {
+  label: string;
+  cardIndex: number;
+  state: "available" | "soldOut" | "unknown";
+  offer?: { rowIndex: number; price: string; seller: string };
+};
+
+function trustedPurchase(html: CheerioAPI, anchor: Selection, rule: PricedProducts) {
+  if (
+    !anchor.is("a[href]") ||
+    anchor
+      .parents()
+      .add(anchor)
+      .toArray()
+      .some(
+        (node) =>
+          html(node).is("[disabled]") ||
+          html(node).attr("aria-disabled")?.trim().toLowerCase() === "true",
+      )
+  )
+    return;
+  try {
+    const href = new URL(anchor.attr("href") ?? "");
+    if (
+      href.origin === rule.sellerOrigin &&
+      !href.username &&
+      !href.password &&
+      !href.hash &&
+      href.pathname.startsWith(rule.sellerPathPrefix) &&
+      /^[A-Za-z0-9]+\/?$/.test(href.pathname.slice(rule.sellerPathPrefix.length))
+    )
+      return href.origin + href.pathname;
+  } catch {
+    return;
+  }
+}
+
+export function readPricedProducts(
+  html: CheerioAPI,
+  section: Selection,
+  rule: PricedProducts,
+  interval: NonNullable<ReturnType<typeof readNamedDateRange>>,
+) {
+  const classes = rule.hiddenClasses ?? [];
+  const products: Product[] = [];
+  const labels = new Map(
+    rule.productLabels.map((label) => [text(label).toLowerCase(), text(label)]),
+  );
+  const cardSection = rule.cardSection ? section.find(rule.cardSection) : section;
+  if (cardSection.length !== 1 || !admissionVisible(html, cardSection, classes)) return;
+  const cards = rule.cardSection
+    ? cardSection.find(rule.cardSelector)
+    : htmlChildren(cardSection, rule.cardSelector);
+  if (cards.length > 32) return;
+  const visible = (_: number, element: Parameters<CheerioAPI>[0]) =>
+    admissionVisible(html, html(element), classes);
+  const field = (root: Selection, selector: string) => htmlChildren(root, selector).filter(visible);
+  const dateMarker = new RegExp(`\\b${englishMonths[interval.month - 1]} ${interval.year}\\b`, "i");
+  for (const [cardIndex, node] of cards.toArray().entries()) {
+    const card = html(node);
+    if (!admissionVisible(html, card, classes)) continue;
+    const names = field(card, rule.productSelector);
+    const label =
+      names.length === 1 ? labels.get(visibleText(html, names, classes).toLowerCase()) : undefined;
+    if (!label) continue;
+    const product: Product = { label, cardIndex, state: "unknown" };
+    products.push(product);
+    const dates = field(card, rule.productDateSelector);
+    const description = dates.length === 1 ? visibleText(html, dates, classes) : "";
+    if (
+      !dateMarker.test(description) ||
+      /\b20\d{2}\b/.test(description.replaceAll(String(interval.year), ""))
+    )
+      continue;
+    const stock = field(card, rule.stockSelector);
+    if (stock.length !== 1) continue;
+    if (visibleText(html, stock, classes).toLowerCase() === rule.soldOutText.toLowerCase()) {
+      product.state = "soldOut";
+      continue;
+    }
+    const rows = field(card, rule.offerSelector);
+    if (rows.length > 8) return;
+    for (const [rowIndex, node] of rows.toArray().entries()) {
+      const row = html(node);
+      const prices = field(row, rule.priceSelector)
+        .toArray()
+        .map((node) => visibleText(html, html(node), classes))
+        .filter((value) => /^£\s*[1-9]\d{0,6}(?:\.\d{2})?$/.test(value));
+      const controls = field(row, rule.buySelector);
+      if (prices.length !== 1 || controls.length !== 1) continue;
+      const [price] = prices;
+      if (visibleText(html, controls, classes).toLowerCase() !== rule.buyText.toLowerCase())
+        continue;
+      const seller = trustedPurchase(html, controls, rule);
+      if (!seller) continue;
+      product.state = "available";
+      product.offer = { rowIndex, price, seller };
+      break;
+    }
+  }
+  const observed = new Set(products.map(({ label }) => label));
+  const missingLabels = [...labels.values()].filter((label) => !observed.has(label));
+  const state =
+    products.length !== observed.size
+      ? "unknown"
+      : products.some(({ state }) => state === "available")
+        ? "available"
+        : missingLabels.length === 0 && products.every(({ state }) => state === "soldOut")
+          ? "soldOut"
+          : "unknown";
+  return { state, products, missingLabels } as const;
+}

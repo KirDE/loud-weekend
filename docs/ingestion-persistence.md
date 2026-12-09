@@ -376,6 +376,20 @@ The URL identifies the evidence page, not a verified checkout destination.
 Operational drafts reject the reader and the existing lineup/organizer review
 does not consume its output; this diagnostic grants no publication authority.
 
+A separate offline admission diagnostic reads a bounded English day range
+from visible HTML. Multiple selected ranges must agree on both endpoints.
+The priced-product reader uses fixed selectors and literal product labels
+within that document. A price and an enabled Buy anchor on the configured
+seller route must appear within the same visible offer row. An optional card
+section must select one visible container within the edition section before
+the bounded card search. A disabled control or enclosing element cannot prove
+availability. The recipe preserves the seller route without a query and never
+requests it. It keeps
+unrecognized or unproven stock unknown, requires explicit sold-out evidence
+for every configured ordinary product before declaring the group sold out,
+and does not treat an instalment amount as the canonical product price.
+Existing literal-text admission diagnostics retain their original format.
+
 The separate internal ticket-status planner requires a completed pending
 candidate, its exact sealed replay and an unchanged v4 baseline. The
 serializable guard verifies the administrator and original attempt. The

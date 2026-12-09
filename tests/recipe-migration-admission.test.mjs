@@ -1,0 +1,317 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { load } from "cheerio";
+import { reportAdmissionMigrationCase } from "../lib/ingestion/recipe-migration-admission.ts";
+import { createRecipeAcquirer } from "../lib/ingestion/recipes/acquisition.ts";
+import { validateRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
+
+const origin = "https://www.readingfestival.com";
+const root = origin + "/";
+const ticketUrl = origin + "/tickets";
+const officialTickets = readFileSync(
+  new URL("./fixtures/reading-tickets-2027.html", import.meta.url),
+  "utf8",
+);
+// Only the ticket document was retained. This HTML isolates the tested conditional link.
+const homepage =
+  '<header><div class="action-bar_cta"><div>26-29 Aug 2027</div></div></header>' +
+  '<a id="official-tickets" href="/tickets">Tickets</a>';
+const observedAt = "2026-10-10T13:17:00.000Z";
+const source = {
+  id: "reading-admission-fixture",
+  editionId: "reading-edition-fixture",
+  festivalId: "reading-festival-fixture",
+  festivalSlug: "reading",
+  editionYear: 2027,
+  url: root,
+  strategies: ["json_ld_event", "html_fallback"],
+  refreshPolicy: "every_3_days",
+  enabled: true,
+};
+const current = {
+  slug: source.festivalSlug,
+  editionYear: source.editionYear,
+  name: "Reading Festival",
+  startDate: "2027-08-26",
+  endDate: "2027-08-29",
+  ticketsUrl: ticketUrl,
+  ticketStatus: "available",
+  status: "tba",
+  lineup: [],
+  headliners: [],
+  country: "United Kingdom",
+  countryCode: "GB",
+  officialUrl: root,
+};
+const baseline = {
+  version: 4,
+  editionId: source.editionId,
+  festivalId: source.festivalId,
+  year: source.editionYear,
+  startDate: current.startDate,
+  endDate: current.endDate,
+  status: "TBA",
+  completeness: "TBA",
+  organizerName: null,
+  organizerPublicationId: null,
+  lineup: [],
+  tickets: { ticketStatus: "AVAILABLE", ticketsUrl: ticketUrl, provenanceSha256: "2".repeat(64) },
+};
+const binding = {
+  version: 1,
+  bindingId: "fixture-admission",
+  revision: 1,
+  origin,
+  entryPath: "/",
+  documentPaths: ["/", "/tickets"],
+  editionYear: 2027,
+};
+const edition = {
+  kind: "html",
+  selector: ".action-bar_cta > div",
+  dateRange: "englishMonthDayRange",
+};
+const recipe = {
+  version: 1,
+  recipeId: "fixture-admission",
+  revision: 1,
+  steps: [
+    {
+      id: "homepage",
+      access: { kind: "entry" },
+      format: "html",
+      section: "body",
+      edition: { ...edition, selector: "header > .action-bar_cta > div" },
+      fields: {},
+    },
+    {
+      id: "tickets",
+      access: {
+        kind: "link",
+        from: "homepage",
+        selector: "#official-tickets",
+        targetPath: "/tickets",
+      },
+      format: "html",
+      section: "body",
+      edition,
+      fields: {
+        ordinaryAdmission: {
+          kind: "pricedProducts",
+          cardSelector: ".tickets_card",
+          productSelector: ".tickets_card-content-wrapper-new > h3",
+          productLabels: ["Weekend Camping", "Weekend Non-Camping"],
+          productDateSelector: ".tickets_card-content-wrapper-new > .tickets_info-dropdown > nav",
+          stockSelector: ".tickets_card-content-wrapper-new > .text-weight-semibold",
+          soldOutText: "Sold Out",
+          offerSelector: ".tickets_card-pricing-wrapper-new > .tickets_card-pricing-item",
+          priceSelector: ".tickets_card-pricing-content > div",
+          buySelector: "a",
+          buyText: "Buy",
+          currency: "GBP",
+          sellerOrigin: "https://www.ticketmaster.co.uk",
+          sellerPathPrefix: "/event/",
+          hiddenClasses: ["hide", "w-condition-invisible"],
+        },
+      },
+    },
+  ],
+};
+
+async function compare({
+  home = homepage,
+  tickets = officialTickets,
+  childStatus = 200,
+  selected = recipe,
+  frozen = baseline,
+} = {}) {
+  const requests = [];
+  const acquire = createRecipeAcquirer(
+    async (url, options) => {
+      requests.push(url);
+      assert.equal(options.redirect, "manual");
+      assert(
+        [root, ticketUrl].includes(url),
+        "only the two fixed document routes may be requested",
+      );
+      const response = new Response(url === root ? home : tickets, {
+        status: url === root ? 200 : childStatus,
+        headers: { "content-type": "text/html" },
+      });
+      return Object.defineProperty(response, "url", { value: url });
+    },
+    () => Date.parse(observedAt),
+  );
+  const acquired = await acquire(binding, selected);
+  const report = await reportAdmissionMigrationCase({
+    source,
+    current,
+    baseline: frozen,
+    binding,
+    recipe: selected,
+    ...acquired,
+    homepageEvidence: "fixture",
+    replayAt: observedAt,
+    expiresAt: "2026-10-11T13:17:00.000Z",
+    revisions: { legacy: "f8cfb37263c67041327308a078ebc2ac11508ef7", recipe: "2".repeat(40) },
+  });
+  return { ...report, acquired, requests };
+}
+
+test("retained ticket document and fixed homepage discovery give the same four no-op facts", async () => {
+  const { legacyFacts, recipeFacts, proofPlan, legacyRequests, requests, comparison } =
+    await compare();
+  assert.deepEqual(requests, [root, ticketUrl]);
+  assert.deepEqual(legacyRequests, requests);
+  assert.deepEqual(recipeFacts, legacyFacts);
+  assert.deepEqual(recipeFacts, {
+    startDate: current.startDate,
+    endDate: current.endDate,
+    ticketsUrl: ticketUrl,
+    ticketStatus: "available",
+  });
+  assert.equal(proofPlan.status, "planned");
+  assert.equal(proofPlan.changed, false);
+  assert.deepEqual(
+    proofPlan.proof.stock.pricedAdmission.products.map(({ label, state }) => [label, state]),
+    [
+      ["Weekend Camping", "available"],
+      ["Weekend Non-Camping", "available"],
+    ],
+  );
+  assert.equal(proofPlan.proof.discovery.targetUrl, ticketUrl);
+  assert.equal(comparison.context.legacy.inputDigest, comparison.context.recipe.inputDigest);
+  assert.throws(() => validateRecipeDraft(binding, recipe), /offline parity only/);
+});
+
+test("a real-shape stock change reaches the protected planner but exposes delivery and authority gaps", async () => {
+  const report = await compare({ tickets: officialTickets.replaceAll("1st release", "Sold Out") });
+  assert.deepEqual(report.recipeFacts, report.legacyFacts);
+  assert.equal(report.recipeFacts.ticketStatus, "sold_out");
+  assert.equal(report.proofPlan.status, "planned");
+  assert.equal(report.proofPlan.changed, true);
+  assert(
+    report.comparison.differences.some(
+      ({ section, key }) => section === "decision" && key === "proposedDownstreamWork",
+    ),
+  );
+  assert.equal(
+    report.decisions.legacy.proposedDownstreamWork.notifications[0].type,
+    "TICKETS_SOLD_OUT",
+  );
+  assert.deepEqual(report.decisions.recipe.proposedDownstreamWork.notifications, []);
+  assert(report.blockers.includes("ticketReviewAuthorityAndNotificationParityPending"));
+});
+
+test("homepage with no approved link retains dates and differs from a failed required ticket request", async () => {
+  const absent = await compare({
+    home: homepage.replace('href="/tickets"', 'href="https://invalid.example/tickets"'),
+  });
+  assert.deepEqual(absent.requests, [root]);
+  assert.deepEqual(absent.legacyRequests, [root]);
+  assert.deepEqual(absent.recipeFacts, absent.legacyFacts);
+  assert.equal(absent.proofPlan.status, "datesOnly");
+  assert(absent.blockers.includes("nativeMissingLinkDispositionDiffers"));
+  const failed = await compare({ childStatus: 403 });
+  assert.deepEqual(failed.requests, [root, ticketUrl]);
+  assert.deepEqual(failed.legacyRequests, failed.requests);
+  assert.deepEqual(failed.acquired.failures, [{ stepId: "tickets", reason: "http", status: 403 }]);
+  assert.deepEqual(failed.recipeFacts, failed.legacyFacts);
+  assert.deepEqual(failed.proofPlan, { status: "blocked", reason: "fetchError" });
+  assert.equal(failed.recipeOutcome, "fetch_error");
+});
+
+test("ambiguous dates and untrusted, hidden or disabled purchase controls cannot plan a status", async () => {
+  for (const tickets of [
+    officialTickets.replaceAll("www.ticketmaster.co.uk", "invalid.example"),
+    officialTickets.replaceAll(">Buy<", ">Coming Soon<"),
+    officialTickets.replaceAll(
+      'class="button is-small w-inline-block"',
+      'class="button hide is-small w-inline-block"',
+    ),
+    officialTickets.replaceAll(
+      'href="https://www.ticketmaster',
+      'aria-disabled="true" href="https://www.ticketmaster',
+    ),
+    officialTickets.replaceAll("August 2027", "August 2026"),
+  ]) {
+    const report = await compare({ tickets });
+    assert.equal(report.recipeFacts.ticketStatus, null);
+    assert.equal(report.proofPlan.status, "stockUnknown");
+  }
+  const shifted = await compare({
+    tickets: officialTickets.replaceAll("26-29 Aug 2027", "27-30 Aug 2027"),
+  });
+  assert.deepEqual(shifted.proofPlan, {
+    status: "blocked",
+    reason: "editionDatesMismatchOrUnproven",
+  });
+  const conflicting = await compare({
+    tickets: officialTickets + '<div class="action-bar_cta"><div>27-30 Aug 2027</div></div>',
+  });
+  assert.equal(conflicting.recipeFacts.ticketStatus, null);
+  assert.equal(conflicting.recipeOutcome, "parser_error");
+});
+
+test("price and purchase intent agree within one offer and missing products do not establish sold-out", async () => {
+  const wrongRow = load(officialTickets);
+  for (const card of wrongRow(".tickets_card").toArray()) {
+    const offers = wrongRow(card).find(".tickets_card-pricing-item");
+    offers.eq(0).children("a").attr("aria-disabled", "true");
+    offers.eq(1).find(".heading-style-h3").text("Installments");
+  }
+  const mixed = await compare({ tickets: wrongRow.html() });
+  assert.equal(mixed.legacyFacts.ticketStatus, "available");
+  assert.equal(mixed.recipeFacts.ticketStatus, null);
+  assert.equal(mixed.proofPlan.status, "stockUnknown");
+
+  const missingProduct = load(officialTickets.replaceAll("1st release", "Sold Out"));
+  missingProduct(".tickets_card")
+    .filter((_, node) => missingProduct(node).find("h3").text().trim() === "Weekend Non-Camping")
+    .remove();
+  const absent = await compare({ tickets: missingProduct.html() });
+  assert.equal(absent.legacyFacts.ticketStatus, "sold_out");
+  assert.equal(absent.recipeFacts.ticketStatus, null);
+  assert.deepEqual(absent.evidence.recipe.steps[1].pricedAdmission.missingLabels, [
+    "Weekend Non-Camping",
+  ]);
+  assert.equal(absent.comparison.status, "unresolvedDifference");
+});
+
+test("one visible scoped card container holds nested rows and rejects disabled ancestors", async () => {
+  const markup = load(officialTickets);
+  const group = markup('<main class="test-cards"></main>');
+  markup(".tickets_card")
+    .toArray()
+    .forEach((node) => {
+      const card = markup(node);
+      card.find("nav").html("<p>This edition is August 2027</p><p>Read the festival advice.</p>");
+      group.append(markup("<section></section>").append(card));
+    });
+  markup("body").append(group);
+  const selected = structuredClone(recipe);
+  selected.steps[1].fields.ordinaryAdmission.cardSection = ".test-cards";
+  assert.equal(
+    (await compare({ tickets: markup.html(), selected })).recipeFacts.ticketStatus,
+    "available",
+  );
+
+  markup(".tickets_card-pricing-wrapper-new").attr("aria-disabled", " true ");
+  assert.equal(
+    (await compare({ tickets: markup.html(), selected })).recipeFacts.ticketStatus,
+    null,
+  );
+
+  markup("body").append('<main class="test-cards"></main>');
+  assert.equal((await compare({ tickets: markup.html(), selected })).recipeOutcome, "parser_error");
+});
+
+test("the same year and facts cannot substitute for the exact frozen edition and festival", async () => {
+  for (const field of ["editionId", "festivalId"]) {
+    await assert.rejects(
+      compare({ frozen: { ...baseline, [field]: "different-owner" } }),
+      /exact source, frozen edition and two-page proof/,
+    );
+  }
+});

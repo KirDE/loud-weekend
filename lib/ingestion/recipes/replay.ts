@@ -1,6 +1,12 @@
 import { load, type CheerioAPI } from "cheerio";
 import type { AnyNode } from "domhandler";
 import { isCalendarDate } from "../../domain/edition-dates.ts";
+import {
+  admissionVisible,
+  htmlChildren,
+  readNamedDateRange,
+  readPricedProducts,
+} from "./admission-evidence.ts";
 import { captureInput, sha256Text } from "./capture.ts";
 import type { Capture } from "./capture.ts";
 import { MAX_FIELD_VALUES, validateRecipePair } from "./schema.ts";
@@ -70,9 +76,16 @@ const linkFailureMessages = {
 } as const;
 type LinkFailure = LinkLocator & { kind: keyof typeof linkFailureMessages };
 type StepContext = { stepId: string; required: boolean; discovery?: DiscoveryProof };
+type DateRange = NonNullable<ReturnType<typeof readNamedDateRange>>;
+type PricedAdmission = NonNullable<ReturnType<typeof readPricedProducts>>;
 type StepOutcome = StepContext &
   (
-    | { outcome: "collected"; evidence: Evidence }
+    | {
+        outcome: "collected";
+        evidence: Evidence;
+        dateRange?: DateRange;
+        pricedAdmission?: PricedAdmission;
+      }
     | { outcome: "failed"; reason: "captureUnavailable" }
     | { outcome: "failed"; reason: "linkEvidence"; linkFailure: LinkFailure }
     | { outcome: "failed"; reason: "documentFormat"; formatFailure: FormatFailure }
@@ -98,6 +111,8 @@ export function readOrganizerDefinitionExcerpt(observation: OrganizerObservation
 type OrdinaryAdmissionObservation = Observation<"available" | "soldOut"> & {
   product: { selector: string; label: string };
   excerpt: string;
+  interval?: DateRange;
+  pricedAdmission?: PricedAdmission;
 };
 type Observations = {
   lineup?: LineupObservation;
@@ -215,10 +230,6 @@ function requireVisibleText(html: CheerioAPI, node: AnyNode, organizer = false) 
   ) {
     throw new EvidenceError("Hidden or non-content field evidence");
   }
-}
-
-function htmlChildren(root: HtmlSelection, path: string) {
-  return path.split(" > ").reduce((matches, part) => matches.children(part), root);
 }
 
 function exactCanonical(html: CheerioAPI, url: string) {
@@ -653,8 +664,39 @@ function verifyEdition(
   evidence: Evidence,
   expectedYear: number,
   locator: EditionLocator,
-): number {
+) {
   const context = { locator, evidence, expectedYear };
+  if (step.edition.kind === "html" && step.edition.dateRange && doc.html) {
+    const html = doc.html;
+    let dateRange: DateRange | undefined;
+    try {
+      const markers = selectHtmlMatches(html, step.edition.selector, step.section);
+      dateRange = readNamedDateRange(
+        markers
+          .toArray()
+          .filter((node) => admissionVisible(html, html(node)))
+          .map((node) => {
+            requireVisibleText(html, node);
+            return evidenceText(html(node).text());
+          }),
+      );
+    } catch (error) {
+      if (!(error instanceof EvidenceError)) throw error;
+      throw new EditionEvidenceError(error.message, { ...context, kind: "unproven" });
+    }
+    if (!dateRange)
+      throw new EditionEvidenceError("Invalid or conflicting visible date ranges", {
+        ...context,
+        kind: "unproven",
+      });
+    if (dateRange.year !== expectedYear)
+      throw new EditionEvidenceError("Wrong edition evidence", {
+        ...context,
+        kind: "yearMismatch",
+        observedYear: dateRange.year,
+      });
+    return { observedYear: dateRange.year, dateRange };
+  }
   let marker: string;
   try {
     [marker] = textValues(
@@ -700,7 +742,7 @@ function verifyEdition(
       throw new EditionEvidenceError(error.message, { ...context, kind: "unproven" });
     }
   }
-  return observedYear;
+  return { observedYear };
 }
 
 function collectStep(
@@ -730,7 +772,7 @@ function collectStep(
     step.section && step.edition.kind === "html"
       ? { scope: "htmlSection", sectionSelector: step.section, reader: step.edition }
       : { scope: "document", reader: step.edition };
-  const observedYear = verifyEdition(step, doc, evidence, expectedYear, locator);
+  const { observedYear, dateRange } = verifyEdition(step, doc, evidence, expectedYear, locator);
   function observe<T>(value: T, reader: Reader): Observation<T> {
     if (!step.section || step.edition.kind !== "html" || reader.kind !== "html") {
       return {
@@ -838,37 +880,59 @@ function collectStep(
     }
   }
   const admission = step.fields.ordinaryAdmission;
+  let pricedAdmission: PricedAdmission | undefined;
   if (admission) {
     const reader = { kind: "html", selector: admission.stockSelector } as const;
-    try {
-      const productReader = { kind: "html", selector: admission.productSelector } as const;
-      const [label] = textValues(doc, productReader, 1, step.section, true);
-      const [excerpt] = textValues(doc, reader, 1, step.section, true);
-      const available = normalizeRecipeText(admission.availableText);
-      const soldOut = normalizeRecipeText(admission.soldOutText);
-      if (
-        label !== normalizeRecipeText(admission.productLabel) ||
-        new Set([label, available, soldOut]).size !== 3 ||
-        (excerpt !== available && excerpt !== soldOut)
-      ) {
-        throw new EvidenceError("Unproven ordinary-admission stock");
-      }
-      observations.ordinaryAdmission = {
-        ...observe(excerpt === available ? "available" : "soldOut", reader),
-        product: { selector: admission.productSelector, label },
-        excerpt,
-      };
-    } catch (error) {
-      if (!(error instanceof EvidenceError)) throw error;
-      throw new FieldEvidenceError(error.message, {
-        field: "ordinaryAdmission",
-        reader,
-        evidence,
-        edition: { ...locator, observedYear },
+    if ("kind" in admission) {
+      pricedAdmission = readField("ordinaryAdmission", reader, () => {
+        if (!doc.html || !step.section || !dateRange)
+          throw new EvidenceError("Unproven admission scope");
+        const proof = readPricedProducts(doc.html, doc.html(step.section), admission, dateRange);
+        if (!proof) throw new EvidenceError("Admission observation exceeds evidence bounds");
+        return proof;
       });
-    }
+      if (pricedAdmission.state !== "unknown") {
+        const product = pricedAdmission.products.find(
+          ({ state }) => state === pricedAdmission!.state,
+        )!;
+        observations.ordinaryAdmission = {
+          ...observe(pricedAdmission.state, reader),
+          product: { selector: admission.productSelector, label: product.label },
+          excerpt: `${product.label}; ${pricedAdmission.state}`,
+          interval: dateRange,
+          pricedAdmission,
+        };
+      }
+    } else
+      try {
+        const productReader = { kind: "html", selector: admission.productSelector } as const;
+        const [label] = textValues(doc, productReader, 1, step.section, true);
+        const [excerpt] = textValues(doc, reader, 1, step.section, true);
+        const available = normalizeRecipeText(admission.availableText);
+        const soldOut = normalizeRecipeText(admission.soldOutText);
+        if (
+          label !== normalizeRecipeText(admission.productLabel) ||
+          new Set([label, available, soldOut]).size !== 3 ||
+          (excerpt !== available && excerpt !== soldOut)
+        ) {
+          throw new EvidenceError("Unproven ordinary-admission stock");
+        }
+        observations.ordinaryAdmission = {
+          ...observe(excerpt === available ? "available" : "soldOut", reader),
+          product: { selector: admission.productSelector, label },
+          excerpt,
+        };
+      } catch (error) {
+        if (!(error instanceof EvidenceError)) throw error;
+        throw new FieldEvidenceError(error.message, {
+          field: "ordinaryAdmission",
+          reader,
+          evidence,
+          edition: { ...locator, observedYear },
+        });
+      }
   }
-  return { doc, evidence, observations };
+  return { doc, evidence, observations, dateRange, pricedAdmission };
 }
 
 function executeReplay(
@@ -912,7 +976,13 @@ function executeReplay(
       docs.set(step.id, collected.doc);
       documents.push(collected.evidence);
       Object.assign(observations, collected.observations);
-      steps.push({ ...context, outcome: "collected", evidence: collected.evidence });
+      steps.push({
+        ...context,
+        outcome: "collected",
+        evidence: collected.evidence,
+        ...(collected.dateRange && { dateRange: collected.dateRange }),
+        ...(collected.pricedAdmission && { pricedAdmission: collected.pricedAdmission }),
+      });
     } catch (error) {
       if (strict) throw error;
       if (error instanceof DocumentFormatError) {
