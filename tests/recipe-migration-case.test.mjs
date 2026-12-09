@@ -7,6 +7,13 @@ import {
 } from "../lib/ingestion/recipe-migration-case.ts";
 
 import { buildSingleDocumentMigrationLedger } from "../lib/ingestion/recipe-migration-ledger.ts";
+import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
+import {
+  datedLineupFixtureBinding,
+  datedLineupFixtureHtml,
+  datedLineupFixtureRecipe,
+  datedLineupFixtureUrl,
+} from "./support/recipe-lineup-cards.ts";
 
 const url = "https://festival.example/edition";
 const at = "2026-12-01T10:00:00.000Z";
@@ -529,5 +536,195 @@ test("lineup label diagnostics require an exact canonical spelling or a frozen a
   assert.deepEqual(
     resolveMigrationLineupLabels(labels, roster).map(({ artistId }) => artistId),
     ["id-1", "id-1"],
+  );
+});
+
+const scopedDates = { startDate: "2027-08-20", endDate: "2027-08-22" };
+const scopedArtists = ["Original Act", "New Act"].map((name, i) => ({
+  name,
+  id: `scoped-artist-${i}`,
+  slug: `scoped-artist-${i}`,
+  aliases: [],
+  identityState: "LINKED",
+}));
+
+function scopedLineupCase(cards) {
+  const [retained] = scopedArtists;
+  const identities = scopedArtists.map(({ identityState: _state, ...artist }, i) => ({
+    ...artist,
+    identitySha256: String(i + 1).repeat(64),
+  }));
+  return {
+    ...scenario(2027, []),
+    source: {
+      festivalSlug: "rock-the-lakes",
+      url: datedLineupFixtureUrl,
+      strategies: ["official_markup"],
+      refreshPolicy: "weekly",
+      enabled: true,
+      editionYear: 2027,
+    },
+    baseline: {
+      ...baseline,
+      ...scopedDates,
+      slug: "rock-the-lakes",
+      officialUrl: datedLineupFixtureUrl,
+      status: "partial",
+      completeness: "partial",
+      lineup: [retained.name],
+    },
+    artists: structuredClone(scopedArtists),
+    binding: datedLineupFixtureBinding,
+    recipe: datedLineupFixtureRecipe,
+    captures: [
+      {
+        format: "html",
+        body: datedLineupFixtureHtml(cards),
+        url: datedLineupFixtureUrl,
+        observedAt: at,
+      },
+    ],
+    reviewedLineup: {
+      lineup: [
+        {
+          artistId: retained.id,
+          artist: { name: retained.name, aliases: [] },
+          billing: "LINEUP",
+          status: "ANNOUNCED",
+          position: 0,
+        },
+      ],
+      completeness: "PARTIAL",
+      finalLineupFingerprint: null,
+      identities,
+      selection: identities
+        .filter(({ name }) => cards.some((card) => card.name === name))
+        .map(({ id, name, identitySha256 }) => ({
+          artistId: id,
+          billingText: name,
+          identitySha256,
+        })),
+    },
+  };
+}
+
+test("scoped card comparison retains the frozen interval, additive order and reviewed identity", () => {
+  const unchanged = scopedLineupCase(scopedArtists.slice(0, 1));
+  const changed = scopedLineupCase(scopedArtists);
+  const retained = reportSingleDocumentMigrationCase(unchanged, revisions);
+  const addition = reportSingleDocumentMigrationCase(changed, revisions);
+  assert.equal(retained.recipeLineupDecision, "noChanges");
+  assert.deepEqual(retained.lineupEdition.downstreamWork, {
+    legacy: "noEligiblePublication",
+    recipe: "noEligiblePublication",
+  });
+  assert.equal(addition.recipeLineupDecision, "additions");
+  assert.deepEqual(addition.lineupEdition.expected, scopedDates);
+  assert.deepEqual(addition.lineupEdition.legacy, { observed: scopedDates, blocker: null });
+  assert.deepEqual(addition.lineupEdition.recipe, { observed: scopedDates, blocker: null });
+  assert.equal(addition.lineupEdition.downstreamWork.recipe, "playlistRefreshDeferred");
+  assert.ok(addition.evidenceGaps.includes("downstreamProposalNotEvaluated"));
+  assert.equal(addition.comparison.status, "unresolvedDifference");
+  assert.ok(addition.comparison.differences.some(({ key }) => key === "publicationEligibility"));
+  assert.ok(addition.comparison.differences.some(({ key }) => key === "proposedDownstreamWork"));
+  assert.deepEqual(addition.observedFields.recipe, [
+    "endDate",
+    "lineup",
+    "reviewedArtistClaims",
+    "startDate",
+  ]);
+  const comparison = replaySingleDocumentMigrationCase(changed);
+  assert.deepEqual(
+    comparison.legacy.extraction.lineup,
+    scopedArtists.map(({ name }) => name),
+  );
+  assert.deepEqual(comparison.recipe.replay.observations.lineup.value, ["Original Act", "New Act"]);
+  assert.equal(comparison.legacy.extraction.artistListMode, "additive");
+  assert.equal(comparison.legacy.extraction.lineupScope, "announcement");
+  assert.deepEqual(comparison.recipe.lineupPlan.additions, [scopedArtists[1].id]);
+
+  const missingLinkedProof = structuredClone(changed);
+  missingLinkedProof.reviewedLineup.selection[1].identitySha256 = null;
+  assert.equal(
+    replaySingleDocumentMigrationCase(missingLinkedProof).recipe.lineupPlan.reason,
+    "rosterIdentityNotEstablished",
+  );
+  const finalRoster = structuredClone(changed);
+  finalRoster.baseline.completeness = "complete";
+  finalRoster.reviewedLineup.completeness = "COMPLETE";
+  assert.equal(
+    replaySingleDocumentMigrationCase(finalRoster).recipe.lineupPlan.reason,
+    "finalLineupRequiresReview",
+  );
+  assert.deepEqual(changed.baseline.lineup, ["Original Act"]);
+});
+
+test("scoped lineup compares coherent drift separately from contradictory or wrong-edition cards", () => {
+  const shifted = scopedLineupCase(
+    scopedArtists.map(({ name }) => ({ name, date: "13 ● 14 ● 15 August" })),
+  );
+  const contradictory = scopedLineupCase([
+    scopedArtists[0],
+    { ...scopedArtists[1], date: "13 ● 14 ● 15 August" },
+  ]);
+  const wrongEdition = scopedLineupCase(scopedArtists);
+  wrongEdition.captures[0].body = wrongEdition.captures[0].body
+    .replace("Artistes 2027", "Artistes 2026")
+    .replace("Lineup 2027", "Lineup 2026");
+  const badFrozenEnd = scopedLineupCase(scopedArtists);
+  badFrozenEnd.baseline.endDate = "2027-08-23";
+  const missingFrozenEnd = scopedLineupCase(scopedArtists);
+  delete missingFrozenEnd.baseline.endDate;
+  const knownShift = { startDate: "2027-08-13", endDate: "2027-08-15" };
+
+  for (const [input, observed, reason] of [
+    [shifted, knownShift, "lineupEditionDatesMismatch"],
+    [contradictory, null, "lineupEditionDatesUnproven"],
+    [wrongEdition, null, "lineupEditionEvidenceUnproven"],
+    [badFrozenEnd, scopedDates, "lineupEditionDatesMismatch"],
+    [missingFrozenEnd, scopedDates, "frozenLineupEditionDatesUnavailable"],
+  ]) {
+    const report = reportSingleDocumentMigrationCase(input, revisions);
+    assert.equal(report.recipeLineupDecision, "blocked");
+    assert.deepEqual(report.lineupEdition.recipe, { observed, blocker: reason });
+    assert.deepEqual(report.lineupEdition.legacy.observed, observed);
+    assert.equal(report.lineupEdition.legacyPublicationEligible, false);
+    assert.deepEqual(report.lineupEdition.downstreamWork, {
+      legacy: "noEligiblePublication",
+      recipe: "noEligiblePublication",
+    });
+    const replay = replaySingleDocumentMigrationCase(input);
+    assert.deepEqual(replay.recipe.lineupPlan, { status: "blocked", reason });
+    assert.equal(report.lineupEdition.legacyPolicyPublishable, replay.legacy.decision.publishable);
+    const nativeEligibility = report.comparison.differences.find(
+      ({ key }) => key === "publicationEligibility",
+    );
+    assert.equal(
+      nativeEligibility.beforeDigest,
+      migrationDigest(replay.legacy.decision.publishable),
+    );
+    assert.equal(nativeEligibility.afterDigest, migrationDigest("blocked"));
+    const nativeReview = report.comparison.differences.find(({ key }) => key === "reviewReasons");
+    const legacyReasons = migrationDigest(replay.legacy.decision.reviewReasons);
+    assert.equal(nativeReview?.beforeDigest ?? legacyReasons, legacyReasons);
+    assert.equal(nativeReview?.afterDigest ?? legacyReasons, migrationDigest([reason]));
+  }
+  const pin = (input) => ({ input, ...replaySingleDocumentMigrationCase(input).snapshot });
+  const ledger = buildSingleDocumentMigrationLedger(
+    { sourceId: shifted.sourceId, editionId: shifted.editionId, lane: "singleDocumentCatalogue" },
+    revisions,
+    {
+      unchanged: pin(scopedLineupCase(scopedArtists.slice(0, 1))),
+      changed: pin(scopedLineupCase(scopedArtists)),
+      failure: pin(shifted),
+    },
+  );
+  assert.deepEqual(
+    ledger.cases.map(({ report }) => report.recipeLineupDecision),
+    ["noChanges", "additions", "blocked"],
+  );
+  assert.deepEqual(
+    ledger.cases.map(({ blocker }) => blocker),
+    ["unresolvedDifference", "unresolvedDifference", "unresolvedDifference"],
   );
 });

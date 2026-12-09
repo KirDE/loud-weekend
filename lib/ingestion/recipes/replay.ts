@@ -22,6 +22,7 @@ type SectionProof = {
 };
 type Reader = RecipeStep["edition"];
 type HtmlReader = Extract<Reader, { kind: "html" }>;
+type HtmlSelection = ReturnType<CheerioAPI>;
 type EditionProof = { observedYear: number } & (
   | { scope: "document"; editionReader: Reader; valueReader: Reader }
   | {
@@ -81,6 +82,7 @@ type StepOutcome = StepContext &
   );
 type LineupObservation = Observation<string[]> & {
   items: { value: string; matchIndex: number }[];
+  interval?: { startDate: string; endDate: string; cardCount: number; selector: string };
 };
 type OrganizerInterval = NonNullable<RecipeStep["organizerInterval"]>;
 type OrganizerObservation = Observation<string> & {
@@ -215,6 +217,15 @@ function requireVisibleText(html: CheerioAPI, node: AnyNode, organizer = false) 
   }
 }
 
+function htmlChildren(root: HtmlSelection, path: string) {
+  return path.split(" > ").reduce((matches, part) => matches.children(part), root);
+}
+
+function exactCanonical(html: CheerioAPI, url: string) {
+  const canonical = html('link[rel~="canonical" i]');
+  return canonical.length === 1 && canonical.parent().is("head") && canonical.attr("href") === url;
+}
+
 function verifyAssetPins(
   html: ReturnType<typeof load>,
   origin: string,
@@ -252,9 +263,7 @@ function verifyAssetPins(
 function readCorroboratedCards(html: ReturnType<typeof load>, reader: HtmlReader) {
   const proof = reader.cardProof!;
   const container = html(proof.container);
-  const descendants = (root: ReturnType<ReturnType<typeof load>>, path: string) =>
-    path.split(" > ").reduce((matches, part) => matches.children(part), root);
-  const cards = descendants(container, reader.selector);
+  const cards = htmlChildren(container, reader.selector);
   if (
     container.length !== 1 ||
     html("base[href]").length ||
@@ -276,8 +285,8 @@ function readCorroboratedCards(html: ReturnType<typeof load>, reader: HtmlReader
   const targets = new Set<string>();
   return cards.toArray().map((node) => {
     const card = html(node);
-    const caption = descendants(card, proof.label);
-    const link = descendants(card, proof.link);
+    const caption = htmlChildren(card, proof.label);
+    const link = htmlChildren(card, proof.link);
     const label = normalizeRecipeText(caption.text());
     const key = label.toLowerCase();
     const href = link.attr("href") ?? "";
@@ -308,7 +317,7 @@ function selectHtmlMatches(html: CheerioAPI, selector: string, section?: string)
   let matches = html(section ?? selector);
   if (section) {
     if (matches.length !== 1) throw new EvidenceError("Missing or ambiguous edition section");
-    for (const part of selector.split(" > ")) matches = matches.children(part);
+    matches = htmlChildren(matches, selector);
   }
   if (matches.length > MAX_FIELD_VALUES) throw new EvidenceError("Too many field matches");
   return matches;
@@ -369,17 +378,19 @@ function textValues(
   const raw = readValues(doc, reader, section, strictText);
   if (!raw.length || raw.length > limit)
     throw new EvidenceError("Missing or ambiguous field evidence");
-  return raw.map((value) => {
-    const text = typeof value === "number" && Number.isFinite(value) ? String(value) : value;
-    if (typeof text !== "string" || !text.isWellFormed()) {
-      throw new EvidenceError("Invalid field evidence");
-    }
-    const normalized = normalizeRecipeText(text);
-    if (!normalized || normalized.length > 200 || /\p{Cc}/u.test(normalized)) {
-      throw new EvidenceError("Invalid field evidence");
-    }
-    return normalized;
-  });
+  return raw.map(evidenceText);
+}
+
+function evidenceText(value: unknown) {
+  const text = typeof value === "number" && Number.isFinite(value) ? String(value) : value;
+  if (typeof text !== "string" || !text.isWellFormed()) {
+    throw new EvidenceError("Invalid field evidence");
+  }
+  const normalized = normalizeRecipeText(text);
+  if (!normalized || normalized.length > 200 || /\p{Cc}/u.test(normalized)) {
+    throw new EvidenceError("Invalid field evidence");
+  }
+  return normalized;
 }
 
 function organizerDefinition(
@@ -530,6 +541,112 @@ function datedTitleYear(marker: string, rule: NonNullable<HtmlReader["datedTitle
   return consecutiveDateInterval(year, monthName, span, rule.dayCount) ? year : "";
 }
 
+function affixedYear(marker: string, { before, after }: NonNullable<HtmlReader["yearAffixes"]>) {
+  return marker.startsWith(before) && marker.endsWith(after)
+    ? marker.slice(before.length, marker.length - after.length)
+    : "";
+}
+
+function verifyLineupCardDocument(step: RecipeStep, doc: Document, year: number) {
+  const { html } = doc;
+  const config = step.lineupCardInterval!;
+  if (!html || !step.section || step.edition.kind !== "html" || !step.edition.yearAffixes) {
+    throw new EvidenceError("Missing lineup HTML scope");
+  }
+  const main = html("main");
+  const section = html(step.section);
+  const titles = html("title");
+  const heading = selectHtmlMatches(html, step.edition.selector, step.section);
+  const headingAffixes = {
+    before: step.edition.yearAffixes.before.toLowerCase(),
+    after: step.edition.yearAffixes.after.toLowerCase(),
+  };
+  // The unscoped read can only reject competing edition headings.
+  const editionHeadings = main
+    .find("h1,h2,h3,h4,h5,h6")
+    .filter((_, node) =>
+      /^[1-9][0-9]{3}$/.test(
+        affixedYear(normalizeRecipeText(html(node).text()).toLowerCase(), headingAffixes),
+      ),
+    );
+  if (
+    main.length !== 1 ||
+    section.closest("main").get(0) !== main.get(0) ||
+    !exactCanonical(html, doc.capture.url) ||
+    html("base[href]").length ||
+    titles.length !== 1 ||
+    !titles.parent().is("head") ||
+    affixedYear(evidenceText(titles.text()), config.titleAffixes) !== String(year) ||
+    editionHeadings.length !== 1 ||
+    editionHeadings.get(0) !== heading.get(0)
+  ) {
+    throw new EvidenceError("Unproven lineup edition or document identity");
+  }
+  requireVisibleText(html, titles.get(0)!, true);
+  requireVisibleText(html, heading.get(0)!, true);
+}
+
+function readDatedLineupCards(
+  html: CheerioAPI,
+  section: HtmlSelection,
+  slotSelector: string,
+  rule: NonNullable<RecipeStep["lineupCardInterval"]>,
+  year: number,
+) {
+  const group = htmlChildren(section, rule.groupSelector);
+  const slots = htmlChildren(group, slotSelector);
+  if (group.length !== 1 || !slots.length || slots.length > MAX_FIELD_VALUES) {
+    throw new EvidenceError("Missing or ambiguous lineup card group");
+  }
+  const cards = slots.toArray().map((slot) => html(slot).children(rule.cardSelector));
+  const cardTag = cards[0].prop("tagName");
+  // Off-path markers are only contradiction checks, not sources of new cards.
+  const mainCards = section.closest("main").find(rule.cardSelector);
+  if (
+    cards.some((card) => card.length !== 1 || card.prop("tagName") !== cardTag) ||
+    section.find(rule.cardSelector).length !== cards.length ||
+    mainCards.filter((_, card) => html(card).prop("tagName") === cardTag).length !== cards.length
+  ) {
+    throw new EvidenceError("Missing or misplaced lineup card");
+  }
+  const readCardText = (card: HtmlSelection, path: string) => {
+    const selected = htmlChildren(card, path);
+    if (selected.length !== 1 || card.find(path.split(" > ").at(-1)!).length !== 1) {
+      throw new EvidenceError("Missing or ambiguous lineup card field");
+    }
+    requireVisibleText(html, selected.get(0)!, true);
+    return evidenceText(selected.text());
+  };
+  const labels = new Set<string>();
+  const observed = cards.map((card) => {
+    const value = readCardText(card, rule.labelSelector);
+    const key = value.toLowerCase();
+    if (labels.has(key)) throw new EvidenceError("Repeated lineup card label");
+    labels.add(key);
+    const date = readCardText(card, rule.dateSelector);
+    const parts = /^([0-9]{1,2}(?:\s*[-●]\s*[0-9]{1,2}){1,6}) ([A-Za-z]+)$/.exec(date);
+    const days = parts?.[1].split(rule.daySeparator).map((day) => day.trim());
+    const interval =
+      parts && days?.every((day) => /^[0-9]{1,2}$/.test(day))
+        ? consecutiveDateInterval(String(year), parts[2], days.join("-"), rule.dayCount)
+        : undefined;
+    if (!interval) throw new EvidenceError("Invalid lineup card dates");
+    return { value, interval };
+  });
+  const { startDate, endDate } = observed[0].interval;
+  if (
+    observed.some(
+      ({ interval }) => interval.startDate !== startDate || interval.endDate !== endDate,
+    )
+  ) {
+    throw new EvidenceError("Conflicting lineup card intervals");
+  }
+  return {
+    values: observed.map(({ value }) => value),
+    interval: { startDate, endDate, cardCount: cards.length, selector: rule.dateSelector },
+  };
+}
+
 function verifyEdition(
   step: RecipeStep,
   doc: Document,
@@ -562,9 +679,7 @@ function verifyEdition(
   const year = datedTitle
     ? datedTitleYear(marker, datedTitle)
     : affixes
-      ? marker.startsWith(affixes.before) && marker.endsWith(affixes.after)
-        ? marker.slice(affixes.before.length, marker.length - affixes.after.length)
-        : ""
+      ? affixedYear(marker, affixes)
       : marker;
   if (!/^[1-9][0-9]{3}$/.test(year)) {
     throw new EditionEvidenceError("Invalid edition evidence", { ...context, kind: "unproven" });
@@ -576,6 +691,14 @@ function verifyEdition(
       kind: "yearMismatch",
       observedYear,
     });
+  }
+  if (step.lineupCardInterval) {
+    try {
+      verifyLineupCardDocument(step, doc, observedYear);
+    } catch (error) {
+      if (!(error instanceof EvidenceError)) throw error;
+      throw new EditionEvidenceError(error.message, { ...context, kind: "unproven" });
+    }
   }
   return observedYear;
 }
@@ -660,10 +783,26 @@ function collectStep(
   for (const field of ["lineup", "headliners"] as const) {
     const reader = step.fields[field];
     if (!reader) continue;
-    const values = collectField(field, reader, MAX_FIELD_VALUES, field === "headliners");
+    const dated =
+      field === "lineup" && step.lineupCardInterval
+        ? readField(field, reader, () => {
+            if (!doc.html || !step.section || reader.kind !== "html")
+              throw new EvidenceError("Missing lineup HTML scope");
+            return readDatedLineupCards(
+              doc.html,
+              doc.html(step.section),
+              reader.selector,
+              step.lineupCardInterval!,
+              observedYear,
+            );
+          })
+        : null;
+    const values =
+      dated?.values ?? collectField(field, reader, MAX_FIELD_VALUES, field === "headliners");
     observations[field] = {
       ...observe([...new Set(values)], reader),
       items: values.map((value, matchIndex) => ({ value, matchIndex })),
+      ...(dated && { interval: dated.interval }),
     };
   }
   const organizerReader = step.fields.organizerName;
@@ -675,18 +814,12 @@ function collectStep(
       );
       const reader = { kind: "html", selector: config.selector } as const;
       const [text] = collectField("organizerName", reader, 1, "organizer");
-      const canonical = doc.html?.('link[rel~="canonical" i]');
       const parts = /^([0-9]{1,2}(?:-[0-9]{1,2}){1,6}) ([A-Za-z]+) ([1-9][0-9]{3})$/.exec(text);
       const interval =
         parts && Number(parts[3]) === observedYear
           ? consecutiveDateInterval(parts[3], parts[2], parts[1], config.dayCount)
           : undefined;
-      if (
-        !interval ||
-        canonical?.length !== 1 ||
-        !canonical.parent().is("head") ||
-        canonical.attr("href") !== url
-      )
+      if (!interval || !doc.html || !exactCanonical(doc.html, url))
         throw new FieldEvidenceError("Unproven organizer edition interval or document identity", {
           field: "organizerName",
           reader,

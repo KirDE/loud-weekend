@@ -66,6 +66,9 @@ const yearAffix = z
   .string()
   .max(80)
   .regex(/^[^\p{N}\p{C}]*$/u);
+const yearAffixes = z
+  .strictObject({ before: yearAffix, after: yearAffix })
+  .refine(({ before, after }) => Boolean((before + after).trim()));
 const dataAttribute = z.string().regex(/^data-[a-z][a-z0-9-]{0,40}$/);
 const htmlReader = z.strictObject({
   kind: z.literal("html"),
@@ -102,10 +105,7 @@ const htmlReader = z.strictObject({
     })
     .optional(),
   // Match a whole, normalized heading using literal affixes, never arbitrary regex.
-  yearAffixes: z
-    .strictObject({ before: yearAffix, after: yearAffix })
-    .refine(({ before, after }) => Boolean((before + after).trim()))
-    .optional(),
+  yearAffixes: yearAffixes.optional(),
 });
 const valueReader = z.discriminatedUnion("kind", [
   htmlReader,
@@ -142,6 +142,18 @@ const organizerInterval = z.strictObject({
     }),
   }),
 });
+const lineupCardInterval = z.strictObject({
+  titleAffixes: yearAffixes,
+  groupSelector: selector,
+  cardSelector: z
+    .string()
+    .max(120)
+    .regex(new RegExp(`^(?:${simple})$`)),
+  labelSelector: selector,
+  dateSelector: selector,
+  daySeparator: z.enum(["●", "-"]),
+  dayCount: z.number().int().min(2).max(7),
+});
 const step = z.strictObject({
   id,
   access,
@@ -150,6 +162,7 @@ const step = z.strictObject({
   section: selector.optional(),
   edition: valueReader,
   organizerInterval: organizerInterval.optional(),
+  lineupCardInterval: lineupCardInterval.optional(),
   fields: z.strictObject({
     lineup: valueReader.optional(),
     headliners: z.strictObject({ kind: z.literal("html"), selector }).optional(),
@@ -242,6 +255,30 @@ export const importerRecipe = z
       }
       const cardReader = item.fields.lineup?.kind === "html" ? item.fields.lineup : undefined;
       if (
+        item.lineupCardInterval &&
+        (steps.length !== 1 ||
+          item.access.kind !== "entry" ||
+          item.required === false ||
+          item.format !== "html" ||
+          !item.section ||
+          item.edition.kind !== "html" ||
+          !item.edition.yearAffixes ||
+          item.edition.datedTitle ||
+          item.organizerInterval ||
+          !cardReader ||
+          cardReader.attribute ||
+          cardReader.assetPins ||
+          cardReader.cardProof ||
+          Object.keys(item.fields).length !== 1)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["steps", index, "lineupCardInterval"],
+          message:
+            "Lineup card interval requires one scoped entry HTML step with lineup-only output",
+        });
+      }
+      if (
         (item.edition.kind === "html" && item.edition.cardProof) ||
         (item.fields.organizerName?.kind === "html" && item.fields.organizerName.cardProof) ||
         (cardReader?.cardProof &&
@@ -325,6 +362,8 @@ export function validateRecipePair(bindingInput: unknown, recipeInput: unknown) 
   const recipe = importerRecipe.parse(recipeInput);
   if (recipe.steps[0].organizerInterval && binding.documentPaths.length !== 1)
     throw new RecipeTargetError("Organizer interval requires a single authorized entry document");
+  if (recipe.steps[0].lineupCardInterval && binding.documentPaths.length !== 1)
+    throw new RecipeTargetError("Lineup card interval requires a single authorized entry document");
   const paths = new Set([binding.entryPath]);
   for (const { access } of recipe.steps) {
     if (access.kind !== "link") continue;

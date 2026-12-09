@@ -1,4 +1,5 @@
 import { artistAliasIndex, type AliasArtist } from "../catalog/artist-aliases.ts";
+import { editionDateProblem, isCalendarDate } from "../domain/edition-dates.ts";
 import type { Festival } from "../domain/festival.ts";
 import { extractFestivalCandidate } from "./extract.ts";
 import { evaluateCandidate } from "./policy.ts";
@@ -46,6 +47,32 @@ type Case = {
     selection: Parameters<typeof prepareLineupReview>[1];
   };
 };
+
+function compareLineupInterval(
+  expected: { startDate: string | null; endDate: string | null },
+  interval: { startDate?: string; endDate?: string } | undefined,
+  editionYear: number,
+  editionUnproven: boolean,
+) {
+  const { startDate, endDate } = interval ?? {};
+  const observed =
+    isCalendarDate(startDate) && isCalendarDate(endDate) && startDate <= endDate
+      ? { startDate, endDate }
+      : null;
+  const blocker =
+    !expected.startDate ||
+    !expected.endDate ||
+    editionDateProblem(editionYear, expected.startDate, expected.endDate)
+      ? ("frozenLineupEditionDatesUnavailable" as const)
+      : editionUnproven || (observed && editionDateProblem(editionYear, startDate, endDate))
+        ? ("lineupEditionEvidenceUnproven" as const)
+        : !observed
+          ? ("lineupEditionDatesUnproven" as const)
+          : startDate !== expected.startDate || endDate !== expected.endDate
+            ? ("lineupEditionDatesMismatch" as const)
+            : null;
+  return { observed, blocker };
+}
 
 function validateLineupIdentities(
   pilot: NonNullable<Case["reviewedLineup"]>,
@@ -175,6 +202,10 @@ export function replaySingleDocumentMigrationCase(input: Case) {
   if (primaryUrl !== (source.fetchUrl ?? source.url)) {
     throw new Error("Recipe and legacy entry URLs differ");
   }
+  const scopedStep = pair.recipe.steps.find(({ lineupCardInterval }) => lineupCardInterval);
+  if (scopedStep && primaryUrl !== source.url) {
+    throw new Error("Scoped lineup comparison requires the registered source URL");
+  }
   const prepared = prepareRecipeCaptureSet(
     pair.binding,
     pair.recipe,
@@ -210,12 +241,13 @@ export function replaySingleDocumentMigrationCase(input: Case) {
     attempt: { sourceId, editionId },
     preview: replay.preview,
   });
-  const lineupPlan = projectReviewedLineup(
-    input,
-    preview.batch,
-    prepared.sha256,
-    replay.preview.observations.lineup,
-  );
+  const lineup = replay.preview.observations.lineup;
+  const lineupEdition = scopedStep
+    ? projectScopedLineupEdition(input, extraction, replay.preview, scopedStep.id)
+    : null;
+  const lineupPlan = lineupEdition?.recipe.blocker
+    ? { status: "blocked" as const, reason: lineupEdition.recipe.blocker }
+    : projectReviewedLineup(input, preview.batch, prepared.sha256, lineup);
   const headlinerPlan = pair.recipe.steps.some(({ fields }) => fields.headliners)
     ? projectHeadliners(input, replay.preview.observations)
     : null;
@@ -245,6 +277,7 @@ export function replaySingleDocumentMigrationCase(input: Case) {
       observedAt: entry.observedAt,
       sha256: prepared.manifest.documents[0].sha256,
     },
+    ...(lineupEdition && { lineupEdition }),
     legacy: { extraction, decision },
     recipe: {
       replay: replay.preview,
@@ -252,6 +285,33 @@ export function replaySingleDocumentMigrationCase(input: Case) {
       lineupPlan,
       headlinerPlan,
     },
+  };
+}
+
+function projectScopedLineupEdition(
+  { baseline, source }: Case,
+  legacy: ReturnType<typeof extractFestivalCandidate>,
+  recipe: Extract<ReturnType<typeof replaySealedRecipe>, { status: "replayed" }>["preview"],
+  stepId: string,
+) {
+  const expected = { startDate: baseline.startDate ?? null, endDate: baseline.endDate ?? null };
+  const step = recipe.steps.find((step) => step.stepId === stepId);
+  const recipeEditionUnproven = step?.outcome === "failed" && step.reason === "editionEvidence";
+  return {
+    expected,
+    legacy: compareLineupInterval(
+      expected,
+      legacy,
+      source.editionYear,
+      legacy.observedEditionYears.some((year) => year !== source.editionYear) ||
+        (Boolean(legacy.startDate || legacy.endDate) && legacy.observedEditionYears.length !== 1),
+    ),
+    recipe: compareLineupInterval(
+      expected,
+      recipe.observations.lineup?.interval,
+      source.editionYear,
+      recipeEditionUnproven,
+    ),
   };
 }
 
@@ -267,7 +327,8 @@ export function reportSingleDocumentMigrationCase(
   if (![revisions.legacy, revisions.recipe].every((rev) => /^[0-9a-f]{40}$/u.test(rev))) {
     throw new Error("Migration report requires exact implementation commits");
   }
-  const { snapshot, pairSha256, legacy, recipe } = replaySingleDocumentMigrationCase(input);
+  const { snapshot, pairSha256, legacy, recipe, lineupEdition } =
+    replaySingleDocumentMigrationCase(input);
   const { warnings, evidence, observedEditionYears, fieldEditionYears, ...candidate } =
     legacy.extraction;
   const {
@@ -281,6 +342,17 @@ export function reportSingleDocumentMigrationCase(
   } = candidate;
   const { lineup, headliners, organizerName } = recipe.replay.observations;
   const plan = recipe.lineupPlan;
+  const legacyEditionBlocker = lineupEdition?.legacy.blocker;
+  const legacyPublicationEligible = legacy.decision.publishable && !legacyEditionBlocker;
+  const legacyDownstreamWork =
+    lineupEdition && !legacy.decision.publishable ? "noEligiblePublication" : "notEvaluated";
+  // The protected additive publication policy defers playlists. This projection runs no publication.
+  const recipeDownstreamWork =
+    !lineupEdition || !plan
+      ? "notEvaluated"
+      : plan.status === "additions"
+        ? "playlistRefreshDeferred"
+        : "noEligiblePublication";
   const identities = input.reviewedLineup
     ? {
         legacy: resolveMigrationLineupLabels(
@@ -294,6 +366,7 @@ export function reportSingleDocumentMigrationCase(
     identities &&
     [...identities.legacy, ...identities.recipe].some(({ artistId }) => artistId === null);
   const recipeFacts = {
+    ...lineupEdition?.recipe.observed,
     ...(lineup && { lineup: lineup.value }),
     ...(headliners && { headliners: headliners.value }),
     ...(plan && plan.status !== "blocked" && { reviewedArtistClaims: plan.artistClaims }),
@@ -325,7 +398,7 @@ export function reportSingleDocumentMigrationCase(
         changes: legacy.decision.changes,
         reviewReasons: legacy.decision.reviewReasons,
         publicationEligibility: legacy.decision.publishable,
-        proposedDownstreamWork: "notEvaluated",
+        proposedDownstreamWork: legacyDownstreamWork,
       },
     },
     {
@@ -373,7 +446,7 @@ export function reportSingleDocumentMigrationCase(
             : []
           : recipe.preview.review.map(({ reason }) => reason),
         publicationEligibility: plan ? plan.status : "notEvaluated",
-        proposedDownstreamWork: "notEvaluated",
+        proposedDownstreamWork: recipeDownstreamWork,
       },
     },
     dispositions,
@@ -387,6 +460,17 @@ export function reportSingleDocumentMigrationCase(
       recipe: Object.keys(recipeFacts).sort(),
     },
     inventoryFamily: "singleDocumentCatalogue",
+    ...(lineupEdition && {
+      lineupEdition: {
+        ...lineupEdition,
+        legacyPolicyPublishable: legacy.decision.publishable,
+        legacyPublicationEligible,
+        downstreamWork: {
+          legacy: legacyPublicationEligible ? legacyDownstreamWork : "noEligiblePublication",
+          recipe: recipeDownstreamWork,
+        },
+      },
+    }),
     recipeLineupDecision: plan?.status ?? "notEvaluated",
     ...(recipe.headlinerPlan && { recipeHeadlinerPlan: recipe.headlinerPlan }),
     lineupIdentities: identities,

@@ -7,6 +7,12 @@ import { reconcileSealedRecipeReview } from "../lib/ingestion/recipes/review-obs
 import { projectRecipeTicketPlan } from "../lib/ingestion/recipes/review-ticket-plan.ts";
 import { diagnoseRecipeReplay, replayRecipe } from "../lib/ingestion/recipes/replay.ts";
 import { replaySealedRecipe, sealRecipeCaptures } from "../lib/ingestion/recipes/sealed-replay.ts";
+import {
+  datedLineupFixtureBinding,
+  datedLineupFixtureHtml,
+  datedLineupFixtureRecipe,
+  datedLineupFixtureUrl,
+} from "./support/recipe-lineup-cards.ts";
 
 const origin = "https://festival.example";
 const observedAt = "2026-12-01T10:00:00.000Z";
@@ -31,6 +37,209 @@ const recipe = {
 const lineupRecipe = structuredClone(recipe);
 lineupRecipe.steps[0].fields.lineup = reader(".artist");
 const lineup = html("/edition", '<h1 id="year">2027</h1><p class="artist">A &amp; B</p>');
+
+const captureDatedLineup = (body = datedLineupFixtureHtml()) => ({
+  url: datedLineupFixtureUrl,
+  observedAt,
+  format: "html",
+  body,
+});
+
+test("direct lineup cards retain one sealed edition interval and ordered additive announcements", () => {
+  const capture = captureDatedLineup();
+  const args = [datedLineupFixtureBinding, datedLineupFixtureRecipe];
+  const { manifest, sha256 } = sealRecipeCaptures(...args, [capture], "2026-12-02T00:00:00.000Z");
+  const restored = replaySealedRecipe(...args, sha256, manifest, [capture], observedAt);
+  assert.equal(restored.status, "replayed");
+  assert.equal(restored.preview.requiredCollectionComplete, true);
+  const { lineup: observation } = restored.preview.observations;
+  assert.deepEqual(observation.value, ["Zebra", "Antelope"]);
+  assert.deepEqual(observation.items, [
+    { value: "Zebra", matchIndex: 0 },
+    { value: "Antelope", matchIndex: 1 },
+  ]);
+  assert.deepEqual(observation.interval, {
+    startDate: "2027-08-20",
+    endDate: "2027-08-22",
+    cardCount: 2,
+    selector: ".uk-padding-small > .el-content > h5",
+  });
+  assert.deepEqual(observation.evidence, {
+    url: datedLineupFixtureUrl,
+    observedAt,
+    documentSha256: manifest.documents[0].sha256,
+    stepId: "artists",
+  });
+  assert.equal(observation.sectionProof.observedYear, 2027);
+  assert.equal(observation.editionProof.valueReader.cardProof, undefined);
+  const { batch } = reconcileSealedRecipeReview({
+    captureId: sha256,
+    attempt: { sourceId: "example-source", editionId: "example-edition" },
+    preview: restored.preview,
+  });
+  assert.deepEqual(
+    batch.observations.map(({ kind, assertion, value }) => [kind, assertion, value]),
+    [
+      [
+        "artist",
+        "announced",
+        {
+          billingText: "Zebra",
+          identity: { status: "unresolved" },
+          billingClaim: "unspecified",
+        },
+      ],
+      [
+        "artist",
+        "announced",
+        {
+          billingText: "Antelope",
+          identity: { status: "unresolved" },
+          billingClaim: "unspecified",
+        },
+      ],
+    ],
+  );
+
+  const shifted = captureDatedLineup(
+    datedLineupFixtureHtml(
+      ["Zebra", "1914", "Antelope"].map((name) => ({ name, date: "13 ● 14 ● 15 August" })),
+    ),
+  );
+  const updated = diagnoseRecipeReplay(...args, [shifted]).observations.lineup;
+  assert.deepEqual(updated.value, ["Zebra", "1914", "Antelope"]);
+  assert.deepEqual(updated.interval, {
+    ...observation.interval,
+    startDate: "2027-08-13",
+    endDate: "2027-08-15",
+    cardCount: 3,
+  });
+  assert.throws(() => validateRecipeDraft(...args), /offline parity only/);
+});
+
+test("direct lineup cards reject ambiguous document identity, partial bills and inconsistent dates", () => {
+  const body = datedLineupFixtureHtml();
+  const args = [datedLineupFixtureBinding, datedLineupFixtureRecipe];
+  const editionCases = [
+    body.replace("Lineup 2027", "Program"),
+    body.replace("Lineup 2027", "Lineup 2026"),
+    body.replace("Artistes 2027", "Artistes 2026"),
+    body.replace("<h1>Promotion</h1>", "<h1>lineup 2026</h1>"),
+    body.replace("</title>", "</title><title>Artistes 2027 | Rock The Lakes</title>"),
+    body.replace("<h1>Lineup 2027", '<h1 style="opacity: 0%">Lineup 2027'),
+    body.replace(/<link rel="canonical"[^>]+>/, ""),
+    body.replace(datedLineupFixtureUrl, "https://different.example/artistes-2027/"),
+    body.replace(datedLineupFixtureUrl, datedLineupFixtureUrl.slice(0, -1)),
+    body.replace("</body>", '<link rel="canonical" href="https://different.example/"></body>'),
+    body.replace("</head>", '<base href="https://different.example/"></head>'),
+  ];
+  const fieldCases = [
+    body.replace("20 ● 21 ● 22 August", "13 ● 14 ● 15 August"),
+    body.replace("20 ● 21 ● 22 August", "20 ● 22 ● 23 August"),
+    body.replace("20 ● 21 ● 22 August", "20 ● 21 ● 22 August 2026"),
+    body.replaceAll("20 ● 21 ● 22 August", "28 ● 29 ● 30 February"),
+    body.replaceAll("20 ● 21 ● 22 August", "20-21-22 August"),
+    body.replace(/<h5>[^<]*<span>[^<]*<\/span><\/h5>/, ""),
+    body.replace("</h5>", "</h5><h5>20 ● 21 ● 22 August</h5>"),
+    body.replace("<h5>", '<h5 style="opacity: 0%">'),
+    body.replace("<h5>", "<div><h5>").replace("</h5>", "</h5></div>"),
+    body.replace(
+      'class="el-item"><a href="https://artist.example/"',
+      'class="off-path"><a href="https://artist.example/"',
+    ),
+    body.replace("</main>", '<div class="el-item"><h3>Other Act</h3></div></main>'),
+    body.replace("Antelope", "zebra"),
+    body.replace("Zebra", " "),
+    datedLineupFixtureHtml([]),
+    datedLineupFixtureHtml(Array.from({ length: 151 }, (_, index) => ({ name: `Act ${index}` }))),
+  ];
+  for (const [cases, reason] of [
+    [editionCases, "editionEvidence"],
+    [fieldCases, "fieldEvidence"],
+  ]) {
+    for (const invalid of cases) {
+      assert.notEqual(invalid, body);
+      const replay = diagnoseRecipeReplay(...args, [captureDatedLineup(invalid)]);
+      assert.equal(replay.requiredCollectionComplete, false);
+      assert.equal(replay.steps[0].reason, reason);
+      assert.equal(replay.observations.lineup, undefined);
+    }
+  }
+  assert.throws(
+    () =>
+      diagnoseRecipeReplay(...args, [
+        {
+          ...captureDatedLineup(),
+          url: "https://www.rockthelakes.ch/artistes-2026/",
+        },
+      ]),
+    /Invalid captured document/,
+  );
+});
+
+test("direct lineup interval configuration stays bounded and old stored recipe digests stay readable", () => {
+  for (const invalid of [
+    (step) => {
+      delete step.section;
+    },
+    (step) => {
+      delete step.edition.yearAffixes;
+    },
+    (step) => {
+      step.required = false;
+    },
+    (step) => {
+      step.fields.headliners = reader("h2");
+    },
+    (step) => {
+      step.lineupCardInterval.groupSelector = "div .bill";
+    },
+    (step) => {
+      step.lineupCardInterval.groupSelector = "a > b > c > d > e";
+    },
+    (step) => {
+      step.lineupCardInterval.cardSelector = ".slot > .card";
+    },
+    (step) => {
+      step.lineupCardInterval.dayCount = 8;
+    },
+  ]) {
+    const invalidRecipe = structuredClone(datedLineupFixtureRecipe);
+    invalid(invalidRecipe.steps[0]);
+    assert.throws(() => diagnoseRecipeReplay(datedLineupFixtureBinding, invalidRecipe, []));
+  }
+  assert.throws(
+    () =>
+      diagnoseRecipeReplay(
+        { ...datedLineupFixtureBinding, documentPaths: ["/artistes-2027/", "/other/"] },
+        datedLineupFixtureRecipe,
+        [],
+      ),
+    /single authorized entry document/,
+  );
+  const { manifest, sha256 } = sealRecipeCaptures(
+    binding,
+    lineupRecipe,
+    [lineup],
+    "2026-12-02T00:00:00.000Z",
+  );
+  assert.equal(
+    manifest.pairSha256,
+    "f2c19e54d7d55a837c4f14224cadf6772b21d8be1d23cc0989d855bba903d059",
+  );
+  assert.equal(sha256, "9900351bbb02e82b76af23e897f92a0c5f214d070e13a9d266b9137a1dade914");
+  const restored = replaySealedRecipe(
+    binding,
+    lineupRecipe,
+    sha256,
+    manifest,
+    [lineup],
+    observedAt,
+  );
+  assert.equal(restored.status, "replayed");
+  assert.deepEqual(restored.preview.observations.lineup.value, ["A & B"]);
+  assert.equal(Object.hasOwn(restored.preview.observations.lineup, "interval"), false);
+});
 
 test("sealed explicit headliner evidence is edition-scoped and offline only", () => {
   const draft = structuredClone(lineupRecipe);
