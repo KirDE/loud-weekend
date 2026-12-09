@@ -147,6 +147,7 @@ export function matchRecipeRejectionReceipt(
 
 export const organizerApprovalAction = "ingestion.recipe.approve-organizer";
 export const lineupApprovalAction = "ingestion.recipe.approve-lineup";
+export const linkedAdmissionApprovalAction = "ingestion.recipe.approve-linked-admission";
 const approvalEvidence = {
   captureId: z.string().min(1),
   manifestSha256: z.string().regex(/^[0-9a-f]{64}$/),
@@ -435,7 +436,10 @@ export async function recordRecipeApproval(
     actorId: string;
     checkedAt: string;
     publicationId: string | null;
-    action: typeof organizerApprovalAction | typeof lineupApprovalAction;
+    action:
+      | typeof organizerApprovalAction
+      | typeof lineupApprovalAction
+      | typeof linkedAdmissionApprovalAction;
     metadata: Prisma.InputJsonObject;
   },
 ) {

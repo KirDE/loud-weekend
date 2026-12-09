@@ -31,6 +31,12 @@ import {
 } from "@/lib/ingestion/recipes/review-lineup";
 import { lineupEventProofSha256 } from "@/lib/ingestion/recipes/review-lineup-event";
 import {
+  approveLinkedAdmissionReview,
+  inspectLinkedAdmissionReview,
+  linkedAdmissionKey,
+} from "@/lib/ingestion/recipes/review-linked-admission";
+import { linkedAdmissionIntent } from "@/lib/ingestion/recipes/review-linked-admission-plan";
+import {
   approveRecipeOrganizer,
   inspectRecipeOrganizerEvent,
 } from "@/lib/ingestion/recipes/review-organizer";
@@ -78,6 +84,17 @@ const input = z.discriminatedUnion("operation", [
   z.strictObject({ operation: z.literal("pending"), sourceId: id }),
   z.strictObject({ operation: z.literal("candidate"), candidateId: id }),
   z.strictObject({ operation: z.literal("identities"), artistIds: lineupIdentitySelection }),
+  z.strictObject({
+    operation: z.literal("inspectLinkedAdmission"),
+    candidateId: id,
+    ...linkedAdmissionKey.shape,
+  }),
+  z.strictObject({
+    operation: z.literal("approveLinkedAdmission"),
+    candidateId: id,
+    intent: linkedAdmissionIntent,
+    confirmDateCorrection: z.boolean(),
+  }),
   z.strictObject({
     operation: z.literal("approveOrganizer"),
     candidateId: id,
@@ -221,6 +238,10 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
     }
     case "identities":
       return reply(await inspectRecipeLineupIdentities(db, actorId, command.artistIds));
+    case "inspectLinkedAdmission":
+      return decision(await inspectLinkedAdmissionReview(db, { ...command, actorId }));
+    case "approveLinkedAdmission":
+      return decision(await approveLinkedAdmissionReview(db, { ...command, actorId }));
     case "approveOrganizer":
       return decision(
         await approveRecipeOrganizer(db, {
