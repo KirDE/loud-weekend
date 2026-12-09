@@ -1,6 +1,11 @@
+import { isDeepStrictEqual } from "node:util";
 import type { PrismaClient } from "@prisma/client";
 import type { claimRecipeSourceLease } from "../lease.ts";
-import { verifyProgramLineupEvidence } from "../recipe-program/evidence.ts";
+import {
+  verifyProgramLineupEvidence,
+  type ProgramLineupAuthority,
+} from "../recipe-program/evidence.ts";
+import type { RecipeProgramDocument, RecipeProgramResult } from "../recipe-program/protocol.ts";
 import { runRecipeProgram } from "../recipe-program/runner.ts";
 import { createProgramAcquirer } from "./acquisition.ts";
 import {
@@ -14,6 +19,23 @@ import { createPostgresRecipeOriginBudget } from "./postgres-origin-budget.ts";
 import { programCaptureInput } from "./program-captures.ts";
 
 type Claim = NonNullable<Awaited<ReturnType<typeof claimRecipeSourceLease>>>;
+
+function inspectOutcome(
+  result: RecipeProgramResult,
+  document: RecipeProgramDocument,
+  authority: ProgramLineupAuthority,
+) {
+  const proof =
+    result.status === "failed"
+      ? { status: "programFailed" as const, reason: result.reason }
+      : verifyProgramLineupEvidence(result.value, document, authority);
+  if (proof.status !== "verified") {
+    return { proof, outcome: { status: "failed" as const, reason: proof.reason } };
+  }
+  const { interval } = proof.observation;
+  if (!interval) throw new Error("Verified executable lineup lacks its interval");
+  return { proof, outcome: { status: "lineup" as const, dateSelector: interval.selector } };
+}
 
 /** Reproduce an observation from the worker's own sealed input. Stage it only under the current review fence. */
 export async function runClaimedProgram(
@@ -48,6 +70,7 @@ export async function runClaimedProgram(
       return { status: "captureUnavailable" as const, failures: collected.failures };
     const input = programCaptureInput(draft.binding, collected.captures);
     const result = await runRecipeProgram(draft.recipe.source, input);
+    const { outcome } = inspectOutcome(result, input.documents[0], authority);
     capture = await storeWorkerRecipeCaptures(
       db,
       scope,
@@ -55,7 +78,7 @@ export async function runClaimedProgram(
       worker,
       collected.acquisition,
       undefined,
-      result,
+      { result, outcome },
     );
   }
 
@@ -66,19 +89,19 @@ export async function runClaimedProgram(
     return { status: "captureInvalid" as const, captureId: capture.id, failure: captured.status };
   if (captured.programSha256 !== draft.programSha256)
     throw new Error("Retained executable program differs from the native draft");
-  const result = captured.programResult;
-  if (result.status !== "parsed")
-    return {
-      status: "programFailed" as const,
-      captureId: capture.id,
-      reason: result.reason,
-    };
   const input = programCaptureInput(draft.binding, captured.captures);
-  const observation = verifyProgramLineupEvidence(result.value, input.documents[0], authority);
+  const { proof, outcome } = inspectOutcome(captured.programResult, input.documents[0], authority);
+  if (!isDeepStrictEqual(outcome, captured.programOutcome)) {
+    return {
+      status: "captureInvalid" as const,
+      captureId: capture.id,
+      failure: "outcomeMismatch" as const,
+    };
+  }
   const evidence = {
     captureId: capture.id,
     manifestSha256: captured.manifestSha256,
     catalogueContext: captured.catalogueContext,
   };
-  return { ...observation, ...evidence };
+  return { ...proof, ...evidence };
 }

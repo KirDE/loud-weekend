@@ -1,5 +1,15 @@
 import { z } from "zod";
-import { readProgramResult, RECIPE_PROGRAM_ENGINE } from "../recipe-program/protocol.ts";
+import {
+  programEvidenceLocator,
+  programLineupDateSelector,
+  programLineupFailureReason,
+} from "../recipe-program/evidence.ts";
+import {
+  MAX_SERIALIZED_RESULT_BYTES,
+  programFailureReason,
+  readProgramResult,
+  RECIPE_PROGRAM_ENGINE,
+} from "../recipe-program/protocol.ts";
 import { archiveWatchProof } from "./archive-watch.ts";
 import {
   captureAcquisition,
@@ -94,18 +104,32 @@ const manifestV2 = manifestV1
       documents.filter(({ maxBytes }) => maxBytes !== undefined).length <= 1 &&
       documents.reduce((sum, { bytes }) => sum + bytes, 0) <= MAX_DOCUMENTS * MAX_DOCUMENT_BYTES,
   );
+const programOutcome = z.discriminatedUnion("status", [
+  z.strictObject({ status: z.literal("lineup"), dateSelector: programEvidenceLocator }),
+  z.strictObject({
+    status: z.literal("failed"),
+    reason: z.union([programFailureReason, programLineupFailureReason]),
+  }),
+]);
+export type ProgramCaptureOutcome = z.infer<typeof programOutcome>;
+const programResultDescriptor = z.strictObject({
+  bytes: z.int().positive().max(MAX_SERIALIZED_RESULT_BYTES),
+  sha256: digest,
+  outcome: programOutcome,
+});
 const programManifest = manifestV1
   .extend({
     version: z.literal(3),
     engine: z.literal(RECIPE_PROGRAM_ENGINE),
     programSha256: digest,
-    programResult: z
-      .string()
-      .refine((value) => readProgramResult(value) !== null)
-      .optional(),
+    programResult: programResultDescriptor.optional(),
     documents: z.array(acquiredDocument).min(1).max(MAX_DOCUMENTS),
   })
-  .refine(({ documents }) => documents.every(({ maxBytes }) => maxBytes === undefined));
+  .refine(
+    ({ documents, programResult }) =>
+      (!programResult || documents.length < MAX_DOCUMENTS) &&
+      documents.every(({ maxBytes }) => maxBytes === undefined),
+  );
 const manifestSchema = z.discriminatedUnion("version", [manifestV1, manifestV2, programManifest]);
 
 function directTransportMatches(manifest: z.infer<typeof manifestSchema>) {
@@ -324,13 +348,29 @@ export function sealRecipeCaptures(
 }
 
 /** Bind the executable revision to the exact direct inputs even when the program fails. */
+function prepareProgramResult(payload: string, outcome: ProgramCaptureOutcome) {
+  const result = readProgramResult(payload);
+  const matches =
+    result?.status === "failed"
+      ? outcome.status === "failed" && outcome.reason === result.reason
+      : result?.status === "parsed" &&
+        (outcome.status === "lineup"
+          ? outcome.dateSelector === programLineupDateSelector(result.value)
+          : programLineupFailureReason.safeParse(outcome.reason).success);
+  if (!matches) throw new Error("Invalid executable recipe result or outcome");
+  return {
+    result,
+    descriptor: { bytes: Buffer.byteLength(payload, "utf8"), sha256: sha256Text(payload), outcome },
+  };
+}
+
 export function prepareProgramCaptureSet(
   bindingInput: unknown,
   recipeInput: unknown,
   captures: readonly Capture[],
   expiresAt: string,
   acquisition: readonly CaptureAcquisition[],
-  programResult?: string,
+  program?: { payload: string; outcome: ProgramCaptureOutcome },
 ) {
   const binding = recipeBinding.parse(bindingInput);
   const recipe = recipeProgram.parse(recipeInput);
@@ -341,12 +381,13 @@ export function prepareProgramCaptureSet(
     observedAt,
     body,
   }));
+  const preparedResult = program && prepareProgramResult(program.payload, program.outcome);
   const manifest = programManifest.parse({
     version: 3,
     engine: recipe.engine,
     pairSha256: sha256Text(JSON.stringify({ binding, recipe })),
     programSha256: sha256Text(recipe.source),
-    programResult,
+    programResult: preparedResult?.descriptor,
     expiresAt,
     documents: describeAcquisition(ordered, acquisition),
   });
@@ -355,7 +396,12 @@ export function prepareProgramCaptureSet(
     manifest.documents.some((doc) => doc.observedAt >= expiresAt)
   )
     throw new Error("Invalid executable recipe transport or capture expiry");
-  return { manifest, sha256: sha256Text(JSON.stringify(manifest)), captures: ordered };
+  return {
+    manifest,
+    sha256: sha256Text(JSON.stringify(manifest)),
+    captures: ordered,
+    programResult: preparedResult?.result,
+  };
 }
 
 export function verifySealedProgramCaptures(
@@ -365,6 +411,7 @@ export function verifySealedProgramCaptures(
   storedManifest: unknown,
   storedCaptures: readonly unknown[],
   now: string,
+  storedProgramResult?: string,
 ) {
   if (!digest.safeParse(expectedSha256).success || !captureTimestamp.safeParse(now).success)
     return { status: "invalid" as const };
@@ -410,6 +457,10 @@ export function verifySealedProgramCaptures(
   }
   if (actual.size !== expected.size)
     return { status: "unavailable" as const, reason: "missingDocument" as const };
+  const expectedResult = manifest.programResult;
+  if (expectedResult && storedProgramResult === undefined)
+    return { status: "unavailable" as const, reason: "missingDocument" as const };
+  if (!expectedResult && storedProgramResult !== undefined) return { status: "invalid" as const };
   try {
     const replay = prepareProgramCaptureSet(
       binding.data,
@@ -417,14 +468,20 @@ export function verifySealedProgramCaptures(
       [...actual.values()],
       manifest.expiresAt,
       manifest.documents.map(({ acquisition }) => acquisition),
-      manifest.programResult,
+      expectedResult && storedProgramResult !== undefined
+        ? { payload: storedProgramResult, outcome: expectedResult.outcome }
+        : undefined,
     );
     return expectedSha256 === replay.sha256
       ? {
           status: "verified" as const,
           programSha256: manifest.programSha256,
           captures: replay.captures,
-          ...(manifest.programResult !== undefined && { programResult: manifest.programResult }),
+          ...(expectedResult &&
+            replay.programResult && {
+              programResult: replay.programResult,
+              programOutcome: expectedResult.outcome,
+            }),
         }
       : { status: "invalid" as const };
   } catch {

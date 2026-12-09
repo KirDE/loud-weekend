@@ -1,5 +1,5 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { readProgramResult, type RecipeProgramResult } from "../recipe-program/protocol.ts";
+import type { RecipeProgramResult } from "../recipe-program/protocol.ts";
 import { compareRecipeCatalogue } from "./catalogue-comparison.ts";
 import { decodeRecipeCatalogueContext, type RecipeCatalogueContext } from "./catalogue-context.ts";
 import {
@@ -18,6 +18,7 @@ import {
   prepareProgramCaptureSet,
   prepareRecipeCaptureSet,
   verifySealedProgramCaptures,
+  type ProgramCaptureOutcome,
   type SealedRecipeReplayResult,
 } from "./sealed-replay.ts";
 
@@ -25,6 +26,7 @@ const PAYLOAD_QUOTA_BYTES = 16 * 1024 * 1024;
 const MIN_DOCUMENT_CHARGE_BYTES = 32 * 1024;
 const MAX_PURGE_DOCUMENTS = 32;
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+type ProgramCapture = { result: RecipeProgramResult; outcome: ProgramCaptureOutcome };
 
 type ReplayReader = Pick<
   Prisma.TransactionClient,
@@ -152,7 +154,7 @@ export async function storeWorkerRecipeCaptures(
   attempt: CaptureAttempt,
   acquisition: readonly CaptureAcquisition[],
   failures?: readonly CaptureFailure[],
-  programResult?: RecipeProgramResult,
+  program?: ProgramCapture,
 ) {
   const now = new Date();
   const expiresAt = new Date(now.getTime() + MAX_RECIPE_CAPTURE_RETENTION_MS - 60 * 60_000);
@@ -164,7 +166,7 @@ export async function storeWorkerRecipeCaptures(
     { worker: attempt },
     acquisition,
     failures,
-    programResult,
+    program,
   );
 }
 
@@ -176,7 +178,7 @@ async function persistCaptures(
   authority: CaptureAuthority,
   acquisition?: readonly CaptureAcquisition[],
   failures?: readonly CaptureFailure[],
-  programResult?: RecipeProgramResult,
+  program?: ProgramCapture,
 ) {
   const receipts = acquisition && captureAcquisition.array().parse(acquisition);
   const failedSteps = failures && acquisitionFailureList.parse(failures);
@@ -200,24 +202,24 @@ async function persistCaptures(
         sourceId,
         revision,
       });
-      if (draft.kind === "program" && ("actorId" in authority || !receipts || failedSteps?.length))
+      if (
+        draft.kind === "program" &&
+        ("actorId" in authority || !receipts || failedSteps?.length || !program)
+      )
         throw new Error("Executable capture requires a completed direct native acquisition");
-      if (draft.kind !== "program" && programResult !== undefined)
+      if (draft.kind !== "program" && program)
         throw new Error("Only executable captures can include a program result");
       const { binding, recipe, editionId } = draft;
+      const payload = program && {
+        payload: JSON.stringify(program.result),
+        outcome: program.outcome,
+      };
       const {
         manifest,
         sha256,
         captures: validated,
-      } = draft.kind === "program" && receipts
-        ? prepareProgramCaptureSet(
-            binding,
-            recipe,
-            captures,
-            expiry,
-            receipts,
-            programResult && JSON.stringify(programResult),
-          )
+      } = draft.kind === "program" && receipts && payload
+        ? prepareProgramCaptureSet(binding, recipe, captures, expiry, receipts, payload)
         : prepareRecipeCaptureSet(binding, recipe, captures, expiry, receipts, failedSteps);
       if (
         manifest.documents.length === 0 ||
@@ -231,12 +233,19 @@ async function persistCaptures(
       }
       // Count all retained payloads, including expired rows not yet purged. The read and
       // insert must share the serializable transaction so concurrent stores cannot oversubscribe.
+      const bodies = validated.map(({ body }, position) => ({
+        position,
+        body: Buffer.from(body, "utf8"),
+      }));
+      // The result is a payload beside the input documents and expires in the same purge.
+      if (payload)
+        bodies.push({ position: validated.length, body: Buffer.from(payload.payload, "utf8") });
       const [usage] = await tx.$queryRaw<{ charged: bigint }[]>`
         SELECT COALESCE(SUM(GREATEST(octet_length("body"), ${MIN_DOCUMENT_CHARGE_BYTES}::integer)), 0) AS charged
         FROM "ImporterRecipeCaptureBody"
       `;
-      const charge = manifest.documents.reduce(
-        (sum, { bytes }) => sum + Math.max(bytes, MIN_DOCUMENT_CHARGE_BYTES),
+      const charge = bodies.reduce(
+        (sum, { body }) => sum + Math.max(body.byteLength, MIN_DOCUMENT_CHARGE_BYTES),
         0,
       );
       if (!usage || usage.charged + BigInt(charge) > BigInt(PAYLOAD_QUOTA_BYTES)) {
@@ -263,12 +272,7 @@ async function persistCaptures(
           expiresAt,
           manifest,
           manifestSha256: sha256,
-          bodies: {
-            create: validated.map(({ body }, position) => ({
-              position,
-              body: Buffer.from(body, "utf8"),
-            })),
-          },
+          bodies: { create: bodies },
         },
         select: { id: true, manifestSha256: true, expiresAt: true },
       });
@@ -319,7 +323,7 @@ export async function readProgramCaptureEvidence(
       : { id: key.id, recordedBy: RECIPE_WORKER_LABEL };
   const stored = await loadCaptureEnvelope(tx, where, now);
   if (stored.status !== "loaded") return stored;
-  const { run, manifest, captures, catalogueContext } = stored;
+  const { run, manifest, captures, catalogueContext, programPayload } = stored;
   const verified = verifySealedProgramCaptures(
     run.draft.binding,
     run.draft.recipe,
@@ -327,13 +331,15 @@ export async function readProgramCaptureEvidence(
     manifest,
     captures,
     now,
+    programPayload,
   );
   if (verified.status !== "verified") return verified;
-  const programResult = verified.programResult && readProgramResult(verified.programResult);
-  if (!programResult || !run.pin) return { status: "invalid" as const };
+  const { programResult, programOutcome } = verified;
+  if (!programResult || !programOutcome || !run.pin) return { status: "invalid" as const };
   return {
     ...verified,
     programResult,
+    programOutcome,
     draft: run.draft,
     manifestSha256: run.manifestSha256,
     expiresAt: run.expiresAt,
@@ -446,10 +452,19 @@ async function loadCaptureEnvelope(
     select: { position: true, body: true },
   });
   const captures: Capture[] = [];
+  let programPayload: string | undefined;
   for (const { position, body } of rows) {
-    const doc = manifest.documents[position];
-    if (!doc) return { status: "invalid" as const };
     try {
+      if (
+        manifest.version === 3 &&
+        manifest.programResult &&
+        position === manifest.documents.length
+      ) {
+        programPayload = utf8.decode(body);
+        continue;
+      }
+      const doc = manifest.documents[position];
+      if (!doc) return { status: "invalid" as const };
       captures.push({
         url: doc.url,
         format: doc.format,
@@ -461,7 +476,7 @@ async function loadCaptureEnvelope(
     }
   }
 
-  return { status: "loaded" as const, run, manifest, captures, catalogueContext };
+  return { status: "loaded" as const, run, manifest, captures, catalogueContext, programPayload };
 }
 
 /** Remove only expired payloads; the run manifest and pinned draft remain available for audit. */

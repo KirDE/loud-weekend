@@ -226,7 +226,8 @@ async function hasScopedReviewCapture(
           manifest,
         ),
       ) &&
-      (await tx.importerRecipeCaptureBody.count({ where: { runId: capture.id } })) === 1 &&
+      (await tx.importerRecipeCaptureBody.count({ where: { runId: capture.id } })) ===
+        manifest.documents.length + 1 &&
       matchesRecipeStagingAudit(tx, candidateId, stage)
     );
   }

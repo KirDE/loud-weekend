@@ -30,7 +30,7 @@ export type RecipeProgramValue =
   null | boolean | number | string | RecipeProgramValue[] | RecipeProgramObject;
 export type RecipeProgramObject = { [key: string]: RecipeProgramValue };
 
-const programFailureReason = z.enum([
+export const programFailureReason = z.enum([
   "invalidProgram",
   "invalidInput",
   "executionFailed",
@@ -45,7 +45,7 @@ const programResult = z.discriminatedUnion("status", [
 export type RecipeProgramFailure = z.infer<typeof programFailureReason>;
 export type RecipeProgramResult = z.infer<typeof programResult>;
 
-const MAX_SERIALIZED_RESULT_BYTES = MAX_RECIPE_PROGRAM_OUTPUT_BYTES + 128;
+export const MAX_SERIALIZED_RESULT_BYTES = MAX_RECIPE_PROGRAM_OUTPUT_BYTES + 128;
 export function readProgramResult(serialized: string): RecipeProgramResult | null {
   if (
     serialized.length > MAX_SERIALIZED_RESULT_BYTES ||

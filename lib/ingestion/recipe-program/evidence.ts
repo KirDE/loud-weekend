@@ -54,23 +54,26 @@ const lineupCandidate = z.strictObject({
 
 // These locators identify supplied witnesses. The approved program still chooses the markup and extracts the proposal.
 const locatorPart = "(?:[a-z][a-z0-9-]*|[.#][a-zA-Z_][a-zA-Z0-9_-]*)";
-const locator = z
+export const programEvidenceLocator = z
   .string()
   .max(120)
   .regex(new RegExp(`^${locatorPart}(?: > ${locatorPart}){0,3}$`));
-const marker = z.strictObject({ selector: locator, text: z.string().min(1).max(200) });
+const marker = z.strictObject({
+  selector: programEvidenceLocator,
+  text: z.string().min(1).max(200),
+});
 const item = z.strictObject({ value: name, url, href: url });
 const envelope = z.strictObject({
   candidate: lineupCandidate,
   sourceProof: z.strictObject({
     document: z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/),
-    scope: locator,
+    scope: programEvidenceLocator,
     heading: marker,
     continuation: marker,
     interval: z.strictObject({
       startDate: isoDate,
       endDate: isoDate,
-      selector: locator,
+      selector: programEvidenceLocator,
       cardCount: z.number().int().min(1).max(MAX_FIELD_VALUES),
       rangeText: z.string().min(1).max(80),
     }),
@@ -78,13 +81,18 @@ const envelope = z.strictObject({
   }),
 });
 
-/** Locate the interval of a sealed, worker-staged result, including after body cleanup. */
+/** Locate the interval in a parsed result before sealing or replaying its payload. */
 export function programLineupDateSelector(value: unknown) {
   const parsed = envelope.safeParse(value);
   return parsed.success ? parsed.data.sourceProof.interval.selector : undefined;
 }
 
-type Reason = "programCandidateOutOfScope" | "programCaptureMismatch" | "programLineupUnproven";
+export const programLineupFailureReason = z.enum([
+  "programCandidateOutOfScope",
+  "programCaptureMismatch",
+  "programLineupUnproven",
+]);
+type Reason = z.infer<typeof programLineupFailureReason>;
 const blocked = (reason: Reason) => ({ status: "blocked" as const, reason });
 const normalize = (text: string) => text.normalize("NFC").replace(/\s+/gu, " ").trim();
 const identity = (text: string) => normalize(text).toLowerCase();

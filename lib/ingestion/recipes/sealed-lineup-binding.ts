@@ -1,6 +1,4 @@
 import type { Prisma } from "@prisma/client";
-import { programLineupDateSelector } from "../recipe-program/evidence.ts";
-import { readProgramResult } from "../recipe-program/protocol.ts";
 import { validateStoredRecipeDraft } from "./drafts.ts";
 import { programPairSha256, readProgramSelectionProof } from "./program-selection.ts";
 import { scopedLineupProfile } from "./schema.ts";
@@ -27,11 +25,8 @@ export async function readSealedLineupBinding(
       coverage: "coverage" in profile ? profile.coverage : undefined,
     };
   }
-  if (manifest.version !== 3 || !manifest.programResult) return null;
-  const result = readProgramResult(manifest.programResult);
-  if (result?.status !== "parsed") return null;
-  const dateSelector = programLineupDateSelector(result.value);
-  if (!dateSelector) return null;
+  if (manifest.version !== 3 || manifest.programResult?.outcome.status !== "lineup") return null;
+  const { dateSelector } = manifest.programResult.outcome;
   let decoded;
   try {
     decoded = validateStoredRecipeDraft(draft.binding, draft.recipe, draft.revision);

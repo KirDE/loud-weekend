@@ -11,6 +11,7 @@ import {
   runRecipeProgram,
 } from "../lib/ingestion/recipe-program/runner.ts";
 import { createProgramAcquirer } from "../lib/ingestion/recipes/acquisition.ts";
+import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
 import { createLocalRecipeOriginBudget } from "../lib/ingestion/recipes/origin-budget.ts";
 import {
   prepareProgramCaptureSet,
@@ -139,33 +140,50 @@ test("native program captures seal exact code, binding and body before any progr
   assert.deepEqual(verify([], now, { ...recipe, source: recipe.source + " " }), {
     status: "invalid",
   });
-  const failure = JSON.stringify({ status: "failed", reason: "executionFailed" });
-  const failedRun = prepareProgramCaptureSet(
-    binding,
-    recipe,
-    [capture],
-    expiresAt,
-    [acquired],
-    failure,
-  );
-  assert.deepEqual(
+  const failure = { status: "failed", reason: "executionFailed" };
+  const payload = JSON.stringify(failure);
+  const failedRun = prepareProgramCaptureSet(binding, recipe, [capture], expiresAt, [acquired], {
+    payload,
+    outcome: failure,
+  });
+  assert.deepEqual(failedRun.manifest.programResult, {
+    bytes: Buffer.byteLength(payload, "utf8"),
+    sha256: sha256Text(payload),
+    outcome: failure,
+  });
+  const replayFailure = (serialized, at = now) =>
     verifySealedProgramCaptures(
       binding,
       recipe,
       failedRun.sha256,
       failedRun.manifest,
       [capture],
-      now,
-    ),
-    {
-      status: "verified",
-      programSha256: sealed.manifest.programSha256,
-      programResult: failure,
-      captures: [capture],
-    },
+      at,
+      serialized,
+    );
+  assert.deepEqual(replayFailure(payload), {
+    status: "verified",
+    programSha256: sealed.manifest.programSha256,
+    programResult: failure,
+    programOutcome: failure,
+    captures: [capture],
+  });
+  assert.deepEqual(replayFailure(payload.replace("executionFailed", "outputTooLarge")), {
+    status: "invalid",
+  });
+  assert.deepEqual(replayFailure(undefined), { status: "unavailable", reason: "missingDocument" });
+  assert.deepEqual(replayFailure(payload, expiresAt), { status: "unavailable", reason: "expired" });
+  assert.throws(() =>
+    prepareProgramCaptureSet(binding, recipe, [capture], expiresAt, [acquired], {
+      payload: "not JSON",
+      outcome: failure,
+    }),
   );
   assert.throws(() =>
-    prepareProgramCaptureSet(binding, recipe, [capture], expiresAt, [acquired], "not JSON"),
+    prepareProgramCaptureSet(binding, recipe, [capture], expiresAt, [acquired], {
+      payload,
+      outcome: { status: "lineup", dateSelector: "html" },
+    }),
   );
   assert.throws(() =>
     prepareProgramCaptureSet(binding, recipe, [capture], expiresAt, [
