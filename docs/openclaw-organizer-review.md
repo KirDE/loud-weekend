@@ -95,21 +95,27 @@ for organizer events otherwise conflict with the new receiver prompt. Enable
    of the correct format. Confirm the web route blocks the request. This check
    issues no model turn or publication. Confirm that the reverse key rejects
    any other SSH command.
-3. Use a single authorized real event to verify the exact sealed proof,
-   decision audit, public readback and replay. An already approved decision
-   by the same service actor can be inspected and reconciled with the original
-   receipt. Gateway admission is recorded separately from candidate approval.
+3. Use a single authorized fresh event to verify the exact sealed proof,
+   decision audit, public readback, replay and final message delivery receipt
+   in the configured Telegram topic. Gateway admission, candidate approval
+   and final message delivery are separate receipts.
 
 The agent inspects the exact event, verifies the bounded organizer clause and
 both dates, and requests approval only when the evidence agrees. The decision
-repeats the protected checks in the application. For an organizer publication,
-report one verified result with its audit and publication IDs. Already approved
-or obsolete events and no-op decisions stay quiet. Missing service configuration
-or unresolved proof gets one precise escalation. Native source retry behavior
-and the legacy import and provider paths keep their own routing.
+repeats the protected checks in the application. After a ready inspection and
+a verified `organizerEvent` approval, use the normal final reply to send one
+concise Russian result with the event or candidate ID and audit ID. Say whether
+the organizer changed. Include the publication ID only when there is one.
+If the approval response is uncertain, retry the same exact approval once
+in that run and use the reconciled receipt for the single final reply.
 
-An `organizerEvent` receipt is stamped by this workflow. An `administrator`
-receipt reconciles a previous exact decision by the same service actor.
+An event that is already decided at initial inspection or has become obsolete
+stays quiet. An `administrator` receipt identifies a previous exact decision
+by the same service actor and stays quiet as well. The receiver suppresses
+duplicate admissions. Skip progress updates and separate messaging tools.
+Missing service configuration or unresolved proof gets one precise escalation.
+Native source retry behavior and the legacy import and provider paths keep
+their own routing.
 
 To disable this lane, remove the receiver's opt-in or set it to false, then
 remove the agent's exact executable allowlist entry and the reverse key and
