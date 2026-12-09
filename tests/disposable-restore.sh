@@ -13,8 +13,9 @@ cleanup() {
 trap cleanup EXIT
 container=$(docker run --rm -d --network none --security-opt no-new-privileges \
   --pids-limit 128 --memory 512m -e POSTGRES_PASSWORD=disposable-only postgres:16-alpine)
+# The initialization server is socket-only. Wait for the final server on container loopback.
 for ((i=0; i<30; i++)); do
-  if docker exec -u postgres "$container" pg_isready -q -U postgres 2>/dev/null; then break; fi
+  if docker exec -u postgres "$container" pg_isready -q -h 127.0.0.1 -U postgres 2>/dev/null; then break; fi
   if (( i == 29 )); then exit 1; fi
   sleep 1
 done
