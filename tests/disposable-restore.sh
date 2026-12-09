@@ -90,12 +90,29 @@ INSERT INTO "IngestionRun" VALUES ('run', repeat('b', 40));
 INSERT INTO "IngestionAttempt" VALUES ('attempt', 'run', 'capture');
 INSERT INTO "IngestionCandidate" VALUES ('candidate', 'attempt', 'APPROVED');
 INSERT INTO "AdminAuditEntry" VALUES ('audit', 'candidate', 'ingestion.recipe.approve-organizer', '{"pin":"pin"}');
-INSERT INTO "CatalogPublication" VALUES ('publication', 'recipe-review:candidate', '{"capture":"capture"}');
-INSERT INTO "CatalogPlaylistRefresh" VALUES ('refresh', 'publication', 'PENDING');
-INSERT INTO "IngestionNotificationOutbox" VALUES ('notification', 'publication', 'event');
+INSERT INTO "CatalogPublication" VALUES
+  ('publication', 'recipe-review:candidate', '{"capture":"capture"}'),
+  ('ticket-publication', 'recipe-review-ticket-status:ticket-candidate', '{}'),
+  ('roster-publication', 'recipe-review-headliners:roster-candidate', '{}'),
+  ('other-publication', 'recipe-review-headliners-old:other-candidate', '{}');
+INSERT INTO "CatalogPlaylistRefresh" VALUES
+  ('refresh', 'publication', 'PENDING'),
+  ('roster-refresh', 'roster-publication', 'PENDING'),
+  ('other-refresh', 'other-publication', 'PENDING');
+INSERT INTO "IngestionNotificationOutbox" VALUES
+  ('notification', 'publication', 'event'),
+  ('ticket-notification', 'ticket-publication', 'ticket-event'),
+  ('other-notification', 'other-publication', 'other-event');
 INSERT INTO "OperationalState" VALUES ('import-event-recipe-pin', '{"candidateId":"candidate"}');
 INSERT INTO "OperationalState" VALUES ('import-dispatch-fixture', '{"accepted":true}');
-INSERT INTO "OperationalState" VALUES ('unrelated-provider-state', '{}');
+INSERT INTO "OperationalState" VALUES
+  ('playlist-provider:v1:spotify:roster-refresh', '{"status":"PENDING"}'),
+  ('playlist-provider:v1:youtube_music:roster-refresh', '{"status":"BLOCKED"}'),
+  ('playlist-discovery:spotify:v1:roster-refresh', '{"checkpoint":"fixture"}'),
+  ('playlist-provider:v1:spotify:other-refresh', '{}'),
+  ('playlist-provider:v1:unknown:roster-refresh', '{}'),
+  ('playlist-discovery:spotify:v1:other-refresh', '{}'),
+  ('unrelated-provider-state', '{}');
 SQL
 docker exec -i -u postgres "$container" psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -f - \
   < "$root/scripts/backup/recipe-recovery-fingerprints.sql" > "$tmp/recipe-fingerprints.json"
@@ -108,7 +125,13 @@ UPDATE "ImporterRecipeCaptureBody" SET body = decode('616263', 'hex');
 UPDATE "ImporterRecipeOriginBudget" SET "retryAtMs" = "retryAtMs" + 60000;
 SQL
 docker exec -u postgres "$container" pg_dump -Fc -U postgres postgres > "$tmp/changed-pause.dump"
-chmod 0600 "$tmp/recipe.dump" "$tmp/changed-body.dump" "$tmp/changed-pause.dump"
+docker exec -i -u postgres "$container" psql -X -v ON_ERROR_STOP=1 -U postgres <<'SQL' >/dev/null
+UPDATE "ImporterRecipeOriginBudget" SET "retryAtMs" = "retryAtMs" - 60000;
+UPDATE "OperationalState" SET payload = '{"status":"PENDING"}'
+WHERE key = 'playlist-provider:v1:youtube_music:roster-refresh';
+SQL
+docker exec -u postgres "$container" pg_dump -Fc -U postgres postgres > "$tmp/changed-checkpoint.dump"
+chmod 0600 "$tmp/"*.dump
 python3 - "$tmp" <<'PY'
 import hashlib, json, pathlib, sys
 root = pathlib.Path(sys.argv[1])
@@ -116,10 +139,13 @@ manifest = json.loads((root / 'expected.json').read_text())
 manifest['counts']['FestivalSource'] = 1
 recipe = json.loads((root / 'recipe-fingerprints.json').read_text())
 assert recipe['version'] == 1
-assert set(item['rows'] for item in recipe['fingerprints'].values()) == {1, 2}
-assert recipe['fingerprints']['OperationalState']['rows'] == 2
+expected_rows = dict.fromkeys(recipe['fingerprints'], 1)
+expected_rows.update(
+    CatalogPublication=3, CatalogPlaylistRefresh=2, IngestionNotificationOutbox=2, OperationalState=5,
+)
+assert {scope: item['rows'] for scope, item in recipe['fingerprints'].items()} == expected_rows
 manifest['recipeRecovery'] = recipe
-for label in ['recipe', 'changed-body', 'changed-pause']:
+for label in ['recipe', 'changed-body', 'changed-pause', 'changed-checkpoint']:
     manifest['sha256'] = hashlib.sha256((root / f'{label}.dump').read_bytes()).hexdigest()
     (root / f'{label}.json').write_text(json.dumps(manifest))
 manifest['sha256'] = hashlib.sha256((root / 'recipe.dump').read_bytes()).hexdigest()
@@ -130,7 +156,7 @@ recipe['fingerprints'].pop('ImporterRecipeCaptureBody')
 (root / 'missing-scope.json').write_text(json.dumps(manifest))
 PY
 "$script" "$tmp/recipe.dump" "$tmp/recipe.json"
-for changed in changed-body changed-pause; do
+for changed in changed-body changed-pause changed-checkpoint; do
   if "$script" "$tmp/$changed.dump" "$tmp/$changed.json" > "$tmp/recipe-error" 2>&1 ||
      ! grep -Fq 'restore recipe recovery fingerprint parity failed' "$tmp/recipe-error"; then
     echo "same-count recovery drift was not detected: $changed" >&2; exit 1
@@ -142,4 +168,4 @@ for invalid in missing-scope unsupported-version; do
     echo 'invalid recipe recovery manifest was not rejected before restore' >&2; exit 1
   fi
 done
-echo 'recipe recovery fingerprints matched; same-count body and pause drift and invalid version rejected'
+echo 'recipe recovery fingerprints matched; same-count body, pause and provider drift and invalid version rejected'

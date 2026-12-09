@@ -21,7 +21,12 @@ recipe_attempts AS (
      OR attempt.id IN (SELECT target FROM recipe_audits WHERE action = 'ingestion.recipe.archive-fetch-failed')
 ),
 recipe_publications AS (
-  SELECT * FROM public."CatalogPublication" WHERE "sourceId" LIKE 'recipe-review:%'
+  SELECT * FROM public."CatalogPublication"
+  WHERE "sourceId" LIKE ANY (ARRAY['recipe-review:%', 'recipe-review-ticket-status:%', 'recipe-review-headliners:%'])
+),
+recipe_playlist_refreshes AS (
+  SELECT * FROM public."CatalogPlaylistRefresh"
+  WHERE "publicationId" IN (SELECT id FROM recipe_publications)
 ),
 scopes(scope) AS (
   VALUES ('FestivalSource'), ('ImporterRecipeDraft'), ('ImporterRecipeActivation'), ('RecipeAttemptPin'),
@@ -59,8 +64,7 @@ records(scope, payload) AS (
   UNION ALL
   SELECT 'CatalogPublication', to_jsonb(row) FROM recipe_publications AS row
   UNION ALL
-  SELECT 'CatalogPlaylistRefresh', to_jsonb(row) FROM public."CatalogPlaylistRefresh" AS row
-  WHERE row."publicationId" IN (SELECT id FROM recipe_publications)
+  SELECT 'CatalogPlaylistRefresh', to_jsonb(row) FROM recipe_playlist_refreshes AS row
   UNION ALL
   SELECT 'IngestionNotificationOutbox', to_jsonb(row) FROM public."IngestionNotificationOutbox" AS row
   WHERE row."publicationId" IN (SELECT id FROM recipe_publications)
@@ -70,6 +74,14 @@ records(scope, payload) AS (
      OR key LIKE 'recipe-early-observation-%'
      OR key LIKE 'recipe-archive-episode-%'
      OR key LIKE 'import-dispatch-%'
+     OR key IN (
+       SELECT prefix || refresh.id FROM recipe_playlist_refreshes AS refresh
+       CROSS JOIN (VALUES
+         ('playlist-provider:v1:spotify:'),
+         ('playlist-provider:v1:youtube_music:'),
+         ('playlist-discovery:spotify:v1:')
+       ) AS checkpoint(prefix)
+     )
 ),
 digests AS (
   SELECT scope, encode(sha256(convert_to(payload::text, 'UTF8')), 'hex') AS digest FROM records
