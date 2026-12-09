@@ -470,14 +470,14 @@ export async function readApprovedProgramControl(
       id,
       sourceId,
       revision: draft.revision,
-      pin: { is: null },
       manifestSha256,
-      expiresAt: new Date(expiresAt),
     },
     now,
   );
   if (
     stored.status !== "loaded" ||
+    stored.run.pin !== null ||
+    stored.run.expiresAt.toISOString() !== expiresAt ||
     stored.manifest.version !== 3 ||
     stored.manifest.programResult ||
     stored.manifest.documents.length !== 1
