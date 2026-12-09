@@ -9,11 +9,7 @@ import {
   type CaptureAcquisition,
   type CaptureFailure,
 } from "./capture.ts";
-import {
-  loadApplicableRecipeDraft,
-  loadApplicableStoredRecipeDraft,
-  requireRecipeAdministrator,
-} from "./drafts.ts";
+import { loadApplicableStoredRecipeDraft, requireRecipeAdministrator } from "./drafts.ts";
 import {
   acquisitionFailureList,
   readSealedRecipeManifest,
@@ -96,10 +92,30 @@ export async function readWorkerRecipeDraft(
   scope: { sourceId: string; revision: number },
   attempt: CaptureAttempt,
 ) {
+  const draft = await readClaimedStoredRecipeDraft(db, scope, attempt);
+  if (draft.kind !== "declarative") throw new Error("Claim does not authorize a declarative draft");
+  return draft;
+}
+
+export async function readWorkerProgramDraft(
+  db: PrismaClient,
+  scope: { sourceId: string; revision: number },
+  attempt: CaptureAttempt,
+) {
+  const draft = await readClaimedStoredRecipeDraft(db, scope, attempt);
+  if (draft.kind !== "program") throw new Error("Claim does not authorize an executable draft");
+  return draft;
+}
+
+async function readClaimedStoredRecipeDraft(
+  db: PrismaClient,
+  scope: { sourceId: string; revision: number },
+  attempt: CaptureAttempt,
+) {
   const identity = { ...attempt, updatedAt: attempt.updatedAt.toISOString() };
   return db.$transaction(
     async (tx) => {
-      const draft = await loadApplicableRecipeDraft(tx, scope);
+      const draft = await loadApplicableStoredRecipeDraft(tx, scope);
       await lockCaptureAttempt(
         tx,
         { ...scope, editionId: draft.editionId },
@@ -286,13 +302,12 @@ export async function readWorkerProgramCaptures(
     captures,
     now,
   );
+  if (verified.status !== "verified") return verified;
   return {
     ...verified,
-    ...(verified.status === "verified" && {
-      draft: run.draft,
-      manifestSha256: run.manifestSha256,
-      catalogueContext,
-    }),
+    draft: run.draft,
+    manifestSha256: run.manifestSha256,
+    catalogueContext,
   };
 }
 
