@@ -518,15 +518,16 @@ The normal protected archive selection requires exact direct evidence for
 this profile. Select a registered source only after its retained-source
 comparison and operator destination are verified.
 
-  The `reviewedRecap` archive profile covers a page whose responsive recap
-  images have immutable reviewed paths but do not encode an edition year.
-  The recipe identifies the pinned artwork group, complete visible recap
-  banner, edition badge and scoped dated news cards. The first news card
-  must match the reviewed recap route and title, the news dates must descend
-  within one older year, and the badge must agree. Changed media, unscoped
-  news, unreadable dates and current markers remain in review. The evidence
-  recognizes a past recap without interpreting any image as a roster or
-  proposing current catalogue fields.
+The `reviewedRecap` archive profile covers a page whose responsive recap
+images have immutable reviewed paths but do not encode an edition year.
+The recipe identifies the pinned artwork group, complete visible recap
+banner, edition badge and ordered news cards with their routes, titles and
+publication dates. The artwork contains visible images in static wrappers
+with only padding declarations. The complete visible text of each news
+card must agree with the reviewed title and date. The dates must descend
+within one older year, and the badge must agree. Changed media or news,
+unreadable dates and current markers remain in review. A matching recap
+proves only the past year and supplies no catalogue facts.
 
 A confirmed archive completes the native schedule as successful `UNCHANGED`
 and records the sealed observation and acknowledgement. The recipe skips the

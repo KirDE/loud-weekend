@@ -8,6 +8,8 @@ import { MAX_DOCUMENT_URL_LENGTH, type RecipeStep } from "./schema.ts";
 type Rule = Extract<NonNullable<RecipeStep["archiveWatch"]>, { kind: "reviewedRecap" }>;
 type Selection = ReturnType<CheerioAPI>;
 const semanticHeading = 'h1,h2,h3,h4,h5,h6,[role~="heading" i]';
+const staticArtworkTags = "div,section,figure,span,img";
+const paddingDeclaration = /^padding(?:-(?:top|right|bottom|left))?\s*:\s*(?:0|\d{1,3}px)$/i;
 const normalize = (value: string) => value.normalize("NFC").trim().replace(/\s+/gu, " ");
 const review = (
   reason: Extract<ArchiveWatchProof, { outcome: "review" }>["reason"],
@@ -48,19 +50,25 @@ function directPath(href: string | undefined, origin: string) {
 function exactArtwork(html: CheerioAPI, root: Selection, rule: Rule, origin: string) {
   const media = root.find(rule.artworkScope);
   const slide = media.find(rule.slideSelector);
-  const alternateMedia =
-    "picture,video,iframe,source,object,embed,canvas,svg,script,a[href]," +
-    "img[srcset],img[data-src],img[data-srcset]";
+  const mediaElements = media.add(media.find("*"));
+  const unusualStyle = mediaElements
+    .filter("[style]")
+    .toArray()
+    .some((node) =>
+      (html(node).attr("style") ?? "")
+        .split(";")
+        .map((declaration) => declaration.trim())
+        .filter(Boolean)
+        .some((declaration) => !paddingDeclaration.test(declaration)),
+    );
   if (
     media.length !== 1 ||
     slide.length !== 1 ||
     !admissionVisible(html, slide) ||
-    media.find(alternateMedia).length ||
+    mediaElements.not(staticArtworkTags).length ||
+    mediaElements.filter("img[srcset],img[data-src],img[data-srcset]").length ||
     normalize(renderedTicketText(media)) ||
-    media
-      .add(media.find("[style]"))
-      .toArray()
-      .some((node) => /background(?:-image)?\s*:/i.test(html(node).attr("style") ?? ""))
+    unusualStyle
   )
     return false;
   const images = media.find("img");
@@ -87,19 +95,19 @@ function publishedDate(label: string | undefined) {
 function recapNewsYear(html: CheerioAPI, root: Selection, rule: Rule, origin: string) {
   const news = root.find(rule.newsScope);
   const cards = news.find("a[href]").toArray();
-  const prefix = rule.recapPath.slice(0, rule.recapPath.lastIndexOf("/") + 1);
-  const newsLinks = root
-    .find("a[href]")
-    .filter((_, node) => directPath(html(node).attr("href"), origin)?.startsWith(prefix) ?? false);
+  const newsPrefixes = rule.newsCards.map(({ path }) => path.slice(0, path.lastIndexOf("/") + 1));
+  const newsLinks = root.find("a[href]").filter((_, node) => {
+    const path = directPath(html(node).attr("href"), origin);
+    return path !== undefined && newsPrefixes.some((prefix) => path.startsWith(prefix));
+  });
   if (
     news.length !== 1 ||
     !admissionVisible(html, news) ||
-    cards.length !== rule.newsCount ||
+    cards.length !== rule.newsCards.length ||
     newsLinks.length !== cards.length ||
     news.find(semanticHeading).length !== cards.length
   )
     return;
-  const paths = new Set<string>();
   const dates: string[] = [];
   const statements: string[] = [];
   for (const [index, node] of cards.entries()) {
@@ -109,21 +117,17 @@ function recapNewsYear(html: CheerioAPI, root: Selection, rule: Rule, origin: st
     const title = visibleText(html, heading);
     const dateLabel = visibleText(html, card.find(rule.newsDate));
     const date = publishedDate(dateLabel);
+    const expected = rule.newsCards[index];
+    const accessibleTitle = card.attr("aria-label");
     if (
-      !path ||
-      !path.startsWith(prefix) ||
-      paths.has(path) ||
-      !title ||
-      !date ||
+      path !== expected.path ||
+      title !== expected.title ||
+      date !== expected.date ||
+      (accessibleTitle !== undefined && normalize(accessibleTitle) !== title) ||
       normalize(renderedTicketText(card)) !== `${title} ${dateLabel}` ||
-      !heading.is(semanticHeading) ||
-      (index === 0 &&
-        (path !== rule.recapPath ||
-          title !== rule.recapTitle ||
-          normalize(card.attr("aria-label") ?? "") !== title))
+      !heading.is(semanticHeading)
     )
       return;
-    paths.add(path);
     dates.push(date);
     statements.push(`${title} ${dateLabel}`);
   }

@@ -103,6 +103,10 @@ test("changed or mismatched recap evidence stays healthy and requires review", (
     [fixture.replace("02·07·2026", "04·09·2026"), "newsEditionUnproven"],
     [fixture.replaceAll(recapTitle, "New announcement"), "newsEditionUnproven"],
     [
+      fixture.replaceAll("Discover Mad Cool Food Court", "New edition tickets are available now"),
+      "newsEditionUnproven",
+    ],
+    [
       fixture.replace(
         'class="row g--news__column">',
         'class="row g--news__column"><p>New dates soon</p>',
@@ -147,6 +151,18 @@ test("changed or mismatched recap evidence stays healthy and requires review", (
         `<img src="${origin + artworkPaths[0]}"`,
         `<img data-src="/another.jpg" src="${origin + artworkPaths[0]}"`,
       ),
+      "mediaCohortUnproven",
+    ],
+    [
+      fixture.replace(
+        'class="video-yt-container w-100">',
+        'class="video-yt-container w-100"><input type="image" src="/new.jpg">',
+      ),
+      "mediaCohortUnproven",
+    ],
+    [fixture.replace("padding-top: 30px;", "content:url(/new.jpg)"), "mediaCohortUnproven"],
+    [
+      fixture.replace("padding-top: 30px;", "background-image/**/:url(/new.jpg)"),
       "mediaCohortUnproven",
     ],
     [fixture.replace("</body>", "<p>Programme &#50;027</p></body>"), "currentOrFutureMarker"],

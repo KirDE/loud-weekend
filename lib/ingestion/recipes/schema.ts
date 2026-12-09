@@ -226,13 +226,26 @@ const reviewedRecapWatch = z
     newsScope: selector,
     newsHeading: selector,
     newsDate: selector,
-    recapPath: path.refine((value) => value !== "/" && !value.endsWith("/")),
-    recapTitle: proofText,
-    newsCount: z.number().int().min(2).max(12),
+    newsCards: z
+      .array(
+        z.strictObject({
+          path: path.refine((value) => value !== "/" && !value.endsWith("/")),
+          title: proofText,
+          date: z.string().regex(/^20\d{2}-\d{2}-\d{2}$/),
+        }),
+      )
+      .min(2)
+      .max(12),
   })
   .refine(({ artworkPaths }) => new Set(artworkPaths).size === artworkPaths.length, {
     message: "Reviewed recap artwork paths must be distinct",
-  });
+  })
+  .refine(
+    ({ newsCards }) => new Set(newsCards.map((card) => card.path)).size === newsCards.length,
+    {
+      message: "Reviewed recap news paths must be distinct",
+    },
+  );
 const archiveWatch = z.union([structuredArchiveWatch, mediaArchiveWatch, reviewedRecapWatch]);
 const organizerInterval = z.strictObject({
   selector,

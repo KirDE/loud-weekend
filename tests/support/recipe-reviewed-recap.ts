@@ -27,9 +27,23 @@ export const reviewedRecapFixtureRecipe = {
         newsScope: ".g--news__column",
         newsHeading: ".g--main-card__title",
         newsDate: ".g--main-card__date",
-        recapPath: "/noticia/mad-cool-festival-2026-tenth-anniversary",
-        recapTitle,
-        newsCount: 3,
+        newsCards: [
+          {
+            path: "/noticia/mad-cool-festival-2026-tenth-anniversary",
+            title: recapTitle,
+            date: "2026-08-03",
+          },
+          {
+            path: "/noticia/discover-mad-cool-food-court",
+            title: "Discover Mad Cool Food Court",
+            date: "2026-07-02",
+          },
+          {
+            path: "/noticia/your-vip-experience-at-mad-cool-2026-starts-here",
+            title: "Your VIP experience at Mad Cool 2026 starts here",
+            date: "2026-06-29",
+          },
+        ],
       },
     },
   ],
