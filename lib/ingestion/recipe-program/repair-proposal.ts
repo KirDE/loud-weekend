@@ -1,0 +1,293 @@
+import { isDeepStrictEqual } from "node:util";
+import type { Prisma, PrismaClient } from "@prisma/client";
+import { z } from "zod";
+import { migrationDigest } from "../recipe-migration-parity.ts";
+import { captureIdentity, captureInput, sha256Text } from "../recipes/capture.ts";
+import { loadApplicableStoredRecipeDraft, RecipeNotApplicableError } from "../recipes/drafts.ts";
+import { programCaptureInput } from "../recipes/program-captures.ts";
+import {
+  matchesProgramRegistration,
+  programPairSha256,
+  programSelectionEvidence,
+} from "../recipes/program-selection.ts";
+import { lockRecipeReviewAdministrator } from "../recipes/review-preflight.ts";
+import { verifyScopedLineupInterval } from "../recipes/review-lineup-scope.ts";
+import { prepareProgramCaptureSet } from "../recipes/sealed-replay.ts";
+import type { RecipeProgramResult } from "./protocol.ts";
+import {
+  readBoundProgramRepairCase,
+  repairActorLabel,
+  repairBlocked,
+  repairTransaction,
+  verifyRepairResult,
+} from "./repair-case.ts";
+import { runRecipeProgram } from "./runner.ts";
+
+const preparedAction = "ingestion.recipe.program-repair.prepared";
+const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
+const targetSchema = z.strictObject({
+  revision: z.int().positive(),
+  captures: z.tuple([captureInput]),
+  programEvidence: programSelectionEvidence,
+});
+const preparation = z.strictObject({
+  version: z.literal(1),
+  caseId: z.string().min(1),
+  caseSha256: sha256,
+  sourceId: z.string().min(1),
+  editionId: z.string().min(1),
+  generation: z.int().positive(),
+  previousRevision: z.int().positive(),
+  revision: z.int().positive(),
+  pairSha256: sha256,
+  baselineSha256: sha256,
+  targetSha256: sha256,
+  healthyOutputSha256: sha256,
+  registrationAuditId: z.string().min(1),
+});
+
+type RepairTarget = z.infer<typeof targetSchema>;
+type CaseKey = { actorId: string; sourceId: string; caseId: string };
+type Proposal = CaseKey & { revision: number; registrationAuditId: string };
+type RepairCase = Extract<
+  Awaited<ReturnType<typeof readBoundProgramRepairCase>>,
+  { status: "current" }
+>;
+
+function selectionTargetDigest({ revision, captures, programEvidence }: RepairTarget) {
+  return migrationDigest({
+    revision,
+    captures: captures.map(({ body, ...identity }) => ({
+      ...captureIdentity.parse(identity),
+      sha256: sha256Text(body),
+    })),
+    programEvidence,
+  });
+}
+
+async function loadReplacement(
+  tx: Prisma.TransactionClient,
+  current: RepairCase,
+  { sourceId, revision, registrationAuditId }: Proposal,
+) {
+  try {
+    const replacement = await loadApplicableStoredRecipeDraft(tx, { sourceId, revision });
+    const { draft } = current;
+    if (
+      replacement.kind !== "program" ||
+      replacement.editionId !== draft.editionId ||
+      replacement.revision <= draft.revision ||
+      replacement.recipe.revision <= draft.recipe.revision ||
+      replacement.recipe.recipeId !== draft.recipe.recipeId ||
+      replacement.programSha256 === draft.programSha256 ||
+      !isDeepStrictEqual(replacement.binding, draft.binding) ||
+      !(await matchesProgramRegistration(tx, sourceId, replacement, registrationAuditId))
+    )
+      return null;
+    return replacement;
+  } catch (error) {
+    if (error instanceof RecipeNotApplicableError) return null;
+    throw error;
+  }
+}
+
+async function readProposal(tx: Prisma.TransactionClient, input: Proposal) {
+  const current = await readBoundProgramRepairCase(tx, input);
+  if (current.status === "blocked") return current;
+  const replacement = await loadReplacement(tx, current, input);
+  if (!replacement) return repairBlocked("invalidReplacement");
+  return { ...current, replacement };
+}
+
+function resultDigest(result: RecipeProgramResult) {
+  return migrationDigest(result);
+}
+
+/** Rehearse the registered replacement with retained official inputs and seal its selection target. */
+export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
+  const snapshot = await repairTransaction(db, (tx) => readProposal(tx, input));
+  if (snapshot.status === "blocked") return snapshot;
+  const { failed, healthy, draft, replacement, authority, baseline, metadata } = snapshot;
+  const failedInput = programCaptureInput(draft.binding, failed.captures);
+  const healthyInput = programCaptureInput(draft.binding, healthy.captures);
+
+  // Replay outside source/edition locks. Both inputs and recorded results were independently sealed by the worker.
+  const oldFailed = await runRecipeProgram(draft.recipe.source, failedInput);
+  const oldHealthy = await runRecipeProgram(draft.recipe.source, healthyInput);
+  if (
+    resultDigest(oldFailed) !== resultDigest(failed.programResult) ||
+    oldHealthy.status !== "parsed" ||
+    resultDigest(oldHealthy) !== resultDigest(healthy.programResult)
+  )
+    return repairBlocked("originalReplayChanged");
+  const newHealthy = await runRecipeProgram(replacement.recipe.source, healthyInput);
+  if (resultDigest(newHealthy) !== resultDigest(oldHealthy))
+    return repairBlocked("healthyOutputChanged");
+  const newFailed = await runRecipeProgram(replacement.recipe.source, failedInput);
+  const fixed = verifyRepairResult(replacement, failed, newFailed, authority);
+  const control = verifyRepairResult(replacement, healthy, newHealthy, authority);
+  if (newFailed.status !== "parsed" || fixed.status !== "verified" || control.status !== "verified")
+    return repairBlocked("replacementUnproven");
+  if (
+    verifyScopedLineupInterval(fixed.observation, authority.sourceUrl, failed.baseline).status !==
+      "matched" ||
+    verifyScopedLineupInterval(fixed.observation, authority.sourceUrl, baseline).status !==
+      "matched" ||
+    verifyScopedLineupInterval(control.observation, authority.sourceUrl, healthy.baseline)
+      .status !== "matched" ||
+    verifyScopedLineupInterval(control.observation, authority.sourceUrl, baseline).status !==
+      "matched"
+  )
+    return repairBlocked("editionIntervalChanged");
+
+  const { registrationAuditId, caseId, sourceId, actorId } = input;
+  const expiresAt =
+    metadata.failed.expiresAt < metadata.healthy.expiresAt
+      ? metadata.failed.expiresAt
+      : metadata.healthy.expiresAt;
+  const acquisition = [failed.document.acquisition];
+  const sealed = prepareProgramCaptureSet(
+    replacement.binding,
+    replacement.recipe,
+    failed.captures,
+    expiresAt,
+    acquisition,
+  );
+  const baselineSha256 = migrationDigest(baseline);
+  const { allowedFields, artistPathPrefix, continuationText } = authority;
+  const target = targetSchema.parse({
+    revision: replacement.revision,
+    captures: sealed.captures,
+    programEvidence: {
+      version: 1,
+      registrationAuditId,
+      acquisition,
+      expiresAt,
+      programSha256: replacement.programSha256,
+      manifestSha256: sealed.sha256,
+      baselineSha256,
+      outputSha256: migrationDigest(newFailed.value),
+      allowedFields,
+      artistPathPrefix,
+      continuationText,
+    },
+  });
+  const afterValue = {
+    version: 1,
+    caseId,
+    sourceId,
+    editionId: metadata.editionId,
+    generation: metadata.generation,
+    previousRevision: metadata.revision,
+    revision: replacement.revision,
+    pairSha256: programPairSha256(replacement),
+    caseSha256: migrationDigest(metadata),
+    baselineSha256,
+    targetSha256: selectionTargetDigest(target),
+    healthyOutputSha256: migrationDigest(oldHealthy.value),
+    registrationAuditId,
+  };
+  return repairTransaction(db, async (tx) => {
+    const current = await readProposal(tx, input);
+    if (current.status === "blocked") return current;
+    if (
+      !isDeepStrictEqual(current.metadata, metadata) ||
+      migrationDigest(current.baseline) !== baselineSha256 ||
+      programPairSha256(current.replacement) !== afterValue.pairSha256
+    )
+      return repairBlocked("caseChanged");
+    const where = {
+      action: preparedAction,
+      resourceKey: sourceId,
+      target: caseId,
+      actorId,
+      actorLabel: repairActorLabel,
+    };
+    const [existing, duplicate] = await tx.adminAuditEntry.findMany({
+      where: { ...where, afterValue: { path: ["revision"], equals: target.revision } },
+      take: 2,
+      select: { id: true, afterValue: true },
+    });
+    if (duplicate || (existing && !isDeepStrictEqual(existing.afterValue, afterValue)))
+      return repairBlocked("preparationChanged");
+    const audit =
+      existing ??
+      (await tx.adminAuditEntry.create({
+        data: { ...where, afterValue },
+        select: { id: true },
+      }));
+    return {
+      status: "prepared" as const,
+      caseId,
+      preparationId: audit.id,
+      sourceId,
+      expectedGeneration: metadata.generation,
+      verificationSha256: migrationDigest(afterValue),
+      target,
+    };
+  });
+}
+
+/** Invoke in the activation transaction before changing its pointer, using the same repair target. */
+export async function checkPreparedProgramRepair(
+  tx: Prisma.TransactionClient,
+  {
+    actorId,
+    sourceId,
+    preparationId,
+    expectedGeneration,
+    target: submitted,
+  }: {
+    actorId: string;
+    sourceId: string;
+    preparationId: string;
+    expectedGeneration: number;
+    target: unknown;
+  },
+) {
+  await lockRecipeReviewAdministrator(tx, actorId);
+  const audit = await tx.adminAuditEntry.findUnique({
+    where: {
+      id: preparationId,
+      resourceKey: sourceId,
+      action: preparedAction,
+      actorId,
+      actorLabel: repairActorLabel,
+    },
+    select: { target: true, afterValue: true },
+  });
+  const parsed = preparation.safeParse(audit?.afterValue);
+  const target = targetSchema.safeParse(submitted);
+  if (!audit || !parsed.success || !target.success) return repairBlocked("invalidPreparation");
+  const proof = parsed.data;
+  if (
+    audit.target !== proof.caseId ||
+    proof.sourceId !== sourceId ||
+    proof.generation !== expectedGeneration ||
+    proof.revision !== target.data.revision ||
+    proof.targetSha256 !== selectionTargetDigest(target.data)
+  )
+    return repairBlocked("invalidPreparation");
+  const current = await readProposal(tx, {
+    actorId,
+    sourceId,
+    caseId: proof.caseId,
+    revision: proof.revision,
+    registrationAuditId: proof.registrationAuditId,
+  });
+  if (current.status === "blocked") return current;
+  if (
+    proof.generation !== current.metadata.generation ||
+    proof.editionId !== current.metadata.editionId ||
+    proof.previousRevision !== current.metadata.revision ||
+    proof.caseSha256 !== migrationDigest(current.metadata) ||
+    proof.baselineSha256 !== migrationDigest(current.baseline) ||
+    proof.pairSha256 !== programPairSha256(current.replacement)
+  )
+    return repairBlocked("preparationChanged");
+  return {
+    status: "verified" as const,
+    caseId: proof.caseId,
+    verificationSha256: migrationDigest(proof),
+  };
+}
