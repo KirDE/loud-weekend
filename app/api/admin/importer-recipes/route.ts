@@ -20,7 +20,7 @@ import {
   RecipeNotApplicableError,
   registerRecipeDraft,
   replayRecipeDraft,
-  validateRecipeDraft,
+  validateStoredRecipeDraft,
 } from "@/lib/ingestion/recipes/drafts";
 import {
   earlyObservationInput,
@@ -218,7 +218,7 @@ async function parse(request: Request) {
 async function execute(command: z.infer<typeof input>, actorId: string): Promise<Response> {
   switch (command.operation) {
     case "validate": {
-      const { revision } = validateRecipeDraft(
+      const { revision } = validateStoredRecipeDraft(
         command.binding,
         command.recipe,
         command.draftRevision,

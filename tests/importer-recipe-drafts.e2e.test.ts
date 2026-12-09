@@ -121,6 +121,7 @@ import {
   diffRecipeDrafts,
   registerRecipeDraft,
   replayRecipeDraft,
+  validateStoredRecipeDraft,
 } from "../lib/ingestion/recipes/drafts.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import {
@@ -248,6 +249,78 @@ function lineupCaptures(origin: string, url: string) {
     },
   ];
 }
+
+test("parser programs keep exact code in immutable database recipe revisions", async () => {
+  const { source, scope, user, makeBinding } = await createFixture("parser-program");
+  const binding = makeBinding(1);
+  const first = {
+    version: 2,
+    recipeId: "existing-parser",
+    revision: 1,
+    engine: "quickjs-wasm-v1",
+    source: 'function parse(input) { return { lineup: ["First"] }; }\n',
+  };
+  const second = { ...first, revision: 2, source: first.source.replace("First", "Second") };
+  const validated = validateStoredRecipeDraft(binding, first);
+  assert.equal(validated.kind, "program");
+  const original = await db.festivalSource.findUniqueOrThrow({ where: { id: source.id } });
+
+  await assert.rejects(
+    registerRecipeDraft(db, { ...scope, actorId: user.id }, binding, first),
+    /requires an administrator/,
+  );
+  await assert.rejects(
+    registerRecipeDraft(
+      db,
+      scope,
+      { ...binding, documentPaths: ["/wrong"], entryPath: "/wrong" },
+      first,
+    ),
+    /registered source and edition/,
+  );
+  assert.equal((await registerRecipeDraft(db, scope, binding, first)).revision, 1);
+  assert.equal(
+    (await registerRecipeDraft(db, { ...scope, draftRevision: 2 }, binding, second)).revision,
+    2,
+  );
+  await assert.rejects(
+    registerRecipeDraft(db, { ...scope, draftRevision: 3 }, binding, {
+      ...second,
+      source: first.source,
+    }),
+    /already identifies different/i,
+  );
+
+  const where = { sourceId: source.id };
+  const rows = await db.importerRecipeDraft.findMany({ where, orderBy: { revision: "asc" } });
+  assert.deepEqual(
+    rows.map(({ recipe }) => recipe),
+    [first, second],
+  );
+  await assert.rejects(
+    db.importerRecipeDraft.updateMany({
+      where: { ...where, revision: 1 },
+      data: { recipe: second },
+    }),
+    /immutable/,
+  );
+  const audit = await db.adminAuditEntry.findMany({
+    where: { resourceKey: source.id, action: "importer.recipe.draft.registered" },
+  });
+  assert.deepEqual(
+    audit.find(
+      ({ afterValue }) =>
+        typeof afterValue === "object" &&
+        afterValue &&
+        "revision" in afterValue &&
+        afterValue.revision === 1,
+    )?.afterValue,
+    { editionId: scope.editionId, revision: 1, programSha256: validated.programSha256 },
+  );
+  assert.deepEqual(await db.festivalSource.findUnique({ where: { id: source.id } }), original);
+  assert.equal(await db.importerRecipeActivation.count({ where }), 0);
+  assert.equal(await db.recipeAttemptPin.count({ where }), 0);
+});
 
 test("drafts pin independent immutable component revisions through activation and rollback", async () => {
   const { origin, source, scope, makeBinding, makeRecipe } =

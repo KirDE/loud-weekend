@@ -4,6 +4,8 @@ import { z } from "zod";
 export const MAX_DOCUMENTS = 4;
 export const MAX_DOCUMENT_BYTES = 512 * 1024;
 export const MAX_DECLARED_DOCUMENT_BYTES = 1024 * 1024;
+export const MAX_RECIPE_PROGRAM_BYTES = 512 * 1024;
+export const RECIPE_PROGRAM_ENGINE = "quickjs-wasm-v1";
 const MAX_DECLARED_EMBEDDED_ARCHIVE_BYTES = 768 * 1024;
 export const MAX_FIELD_VALUES = 150;
 const MAX_ORIGIN_LENGTH = 255;
@@ -57,6 +59,23 @@ export const recipeBinding = z
       new Set(binding.documentPaths).size === binding.documentPaths.length &&
       binding.documentPaths.includes(binding.entryPath),
   );
+
+export const recipeProgram = z.strictObject({
+  version: z.literal(2),
+  recipeId: id,
+  revision: z.number().int().positive().max(2147483647),
+  engine: z.literal(RECIPE_PROGRAM_ENGINE),
+  source: z
+    .string()
+    .max(MAX_RECIPE_PROGRAM_BYTES)
+    .refine(
+      (source) =>
+        Boolean(source.trim()) &&
+        source.isWellFormed() &&
+        Buffer.byteLength(source, "utf8") <= MAX_RECIPE_PROGRAM_BYTES,
+      "Parser program must be nonempty UTF-8 within the program size limit",
+    ),
+});
 
 const yearAffix = z
   .string()
