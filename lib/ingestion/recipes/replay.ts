@@ -842,6 +842,7 @@ function collectStep(
         step.edition.selector,
         step.archiveWatch,
         expectedYear,
+        { url, exactCanonical: exactCanonical(doc.html, url) },
       ),
     };
   }

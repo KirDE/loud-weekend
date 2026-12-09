@@ -162,7 +162,7 @@ const pricedOrdinaryAdmission = z
       new Set(productLabels.map((label) => label.toLowerCase())).size === productLabels.length,
   );
 const ordinaryAdmission = z.union([literalOrdinaryAdmission, pricedOrdinaryAdmission]);
-const archiveWatch = z.strictObject({
+const structuredArchiveWatch = z.strictObject({
   heroFormat: z.enum(["englishMonthFirst", "germanDayFirst"]).array().min(1).max(2),
   adjacentVenueSelector: selector,
   venueText: proofText,
@@ -184,6 +184,28 @@ const archiveWatch = z.strictObject({
   eventType: z.enum(["Festival", "Event", "MusicEvent"]),
   recoverMissingEventBrace: z.literal(true).optional(),
 });
+const mediaArchiveWatch = z
+  .strictObject({
+    kind: z.literal("mediaCohort"),
+    mediaScope: selector,
+    mediaLink: selector,
+    newsScope: selector,
+    mediaPathPrefix: path.refine((value) => value !== "/" && value.endsWith("/")),
+    filenamePrefix: z.string().regex(/^[A-Za-z][A-Za-z_-]{0,31}$/),
+    extension: z.enum(["jpg", "jpeg", "png", "webp"]),
+    terminalBrand: z
+      .strictObject({
+        filenamePrefix: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,47}-$/),
+        label: proofText.refine((value) => Boolean(value.trim())),
+      })
+      .optional(),
+  })
+  .refine(({ filenamePrefix, terminalBrand }) => {
+    const poster = filenamePrefix.toLowerCase();
+    const brand = terminalBrand?.filenamePrefix.toLowerCase();
+    return !brand?.startsWith(poster) || !/^\d{2}-/.test(brand.slice(poster.length));
+  }, "Brand and edition poster paths must have distinct filename patterns");
+const archiveWatch = z.union([structuredArchiveWatch, mediaArchiveWatch]);
 const organizerInterval = z.strictObject({
   selector,
   dayCount: z.number().int().min(2).max(7),
@@ -331,7 +353,9 @@ export const importerRecipe = z
         });
       }
       if (
-        item.archiveWatch?.embeddedMaxBytes &&
+        item.archiveWatch &&
+        "embeddedMaxBytes" in item.archiveWatch &&
+        item.archiveWatch.embeddedMaxBytes &&
         (item.access.kind !== "entry" || !item.access.maxBytes)
       ) {
         ctx.addIssue({

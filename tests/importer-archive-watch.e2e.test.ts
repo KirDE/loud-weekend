@@ -53,6 +53,10 @@ import {
   boundedArchiveFixtureRecipe,
   padArchiveFixtureMarker,
 } from "./support/recipe-archive-watch.ts";
+import {
+  mediaArchiveFixtureHome,
+  mediaArchiveFixtureRecipe,
+} from "./support/recipe-media-archive.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());
@@ -62,7 +66,7 @@ const englishFixture = await readFile(archiveFixtureBodies("english"), "utf8");
 const commit = "1".repeat(40);
 const cadenceSeconds = 86400;
 
-async function archiveFixture(t: TestContext, recipe = archiveFixtureRecipe) {
+async function archiveFixture(t: TestContext, recipe: { revision: number } = archiveFixtureRecipe) {
   const slug = "recipe-archive-" + randomUUID();
   const origin = `https://${slug}.example.test`;
   const url = origin + "/";
@@ -563,6 +567,127 @@ test("native archive entry retains large exact bodies under the sealed database 
     }),
     /Oversized recipe capture requires its exact sealed archive entry/,
   );
+});
+
+test("protected media archive selection preserves cadence, quiet checks, exact holds and rollback", async (t) => {
+  const fixture = await archiveFixture(t, mediaArchiveFixtureRecipe);
+  const { where, scope, url } = fixture;
+  const { html, firstNews } = mediaArchiveFixtureHome(url);
+  const ambiguous = html.replace(firstNews, "<h3>New undated announcement</h3>");
+  const archive = { outcome: "archive", observedYear: 2026, recoveredEventBrace: false } as const;
+  const review = { outcome: "review", reason: "newsEditionUnproven" } as const;
+  const before = await db.festivalSource.update({
+    where,
+    data: {
+      nextRunAt: new Date(Date.now() + cadenceSeconds * 1_000),
+      httpEtag: '"media-archive-fixture"',
+      lastAttemptAt: new Date(Date.now() - 3_600_000),
+    },
+  });
+  await fixture.register();
+  await assert.rejects(fixture.select(html, review), /differs from the reviewed outcome/);
+  assert.equal(await pinActiveRecipe(db, scope.sourceId), null);
+  const intent = fixture.selection(html, archive);
+  assert.equal((await changeRecipeActivation(db, intent)).generation, 1);
+  const receipt = await findRecipeActivationReceipt(db, intent);
+  assert(receipt);
+  assert.equal((await pinActiveRecipe(db, scope.sourceId))?.revision, 1);
+  const selected = await db.festivalSource.findUniqueOrThrow({ where });
+  assert.deepEqual({ ...selected, legacyReviewAfter: before.legacyReviewAfter }, before);
+  assert.equal(await db.recipeAttemptPin.count({ where: { sourceId: scope.sourceId } }), 0);
+
+  const quiet = await fixture.observe(html);
+  assert.deepEqual(quiet.outcome, { status: "unchanged" });
+  assert.equal(quiet.stored.status, "UNCHANGED");
+  assert.equal(quiet.stored.httpStatus, 200);
+  assert.equal(quiet.stored.candidate, null);
+  const capture = quiet.stored.recipeCapture;
+  assert(capture);
+  const manifest = readSealedRecipeManifest(capture.manifest, capture.manifestSha256);
+  assert(manifest?.version === 2);
+  assert.deepEqual(manifest.archiveWatch, archive);
+  assert.equal(await readRecipeImportEvent(db, quiet.claim.pin.attemptId), null);
+  const acknowledgement = await db.adminAuditEntry.findFirst({
+    where: { target: quiet.stored.id, action: "ingestion.recipe.acknowledge-archive" },
+  });
+  assert(acknowledgement);
+  assert.equal(
+    quiet.state.nextRunAt?.getTime(),
+    quiet.stored.endedAt.getTime() + cadenceSeconds * 1000,
+  );
+
+  await db.user.upsert({
+    where: { id: OPERATOR_ID },
+    create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
+    update: {},
+  });
+  const pending = await fixture.observe(ambiguous);
+  assert.deepEqual(pending.outcome, { status: "reviewPending" });
+  assert.equal(pending.stored.status, "REVIEW");
+  assert.equal(pending.state.consecutiveFailures, 0);
+  assert(pending.state.lastSuccessAt);
+  assert.deepEqual(pending.state.lastSuccessAt, pending.state.lastAttemptAt);
+  assert.equal(
+    pending.state.nextRunAt?.getTime(),
+    pending.state.lastSuccessAt.getTime() + cadenceSeconds * 1000,
+  );
+  assert.deepEqual(pending.stored.candidate?.normalized, {});
+  assert.equal(pending.stored.candidate?.publishable, false);
+  const event = await exactArchiveEvent(pending.claim.pin.attemptId);
+  const reference = { sourceId: event.sourceId, eventId: event.eventId };
+  const inspect = {
+    operation: "inspectArchiveEvent",
+    case: reference,
+    actorId: OPERATOR_ID,
+  } as const;
+  const proof = await reviewArchiveEvent(db, inspect);
+  assert(proof.status === "ready");
+  assert.equal(proof.reason, review.reason);
+  assert.equal(proof.candidateId, pending.stored.candidate?.id);
+  const hold = {
+    ...inspect,
+    operation: "holdArchiveEvent",
+    proofSha256: proof.proofSha256,
+  } as const;
+  const held = await reviewArchiveEvent(db, hold);
+  assert(held.status === "held");
+  assert.deepEqual(await reviewArchiveEvent(db, hold), held);
+  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: false, obsolete: true });
+
+  const same = await fixture.observe(ambiguous);
+  const repeated = await readRecipeImportEvent(db, same.claim.pin.attemptId);
+  assert(repeated?.profile === "archive");
+  assert.deepEqual(await prepareRecipeImportEvent(db, repeated, new Date(), {}), {});
+  assert.equal(same.stored.candidate?.reviewState, "PENDING");
+  const failed = await fixture.observe("Not found", 404);
+  assert.deepEqual(failed.outcome, { status: "failed", reason: "fetch_error" });
+  assert.equal(failed.stored.status, "FAILED");
+  assert.equal(failed.stored.httpStatus, 404);
+  assert.equal(failed.state.consecutiveFailures, 1);
+  assert.deepEqual(failed.state.lastSuccessAt, same.state.lastSuccessAt);
+  assert(failed.state.lastAttemptAt);
+  assert.equal(failed.state.nextRunAt?.getTime(), failed.state.lastAttemptAt.getTime() + 3600_000);
+  assert.equal(failed.stored.candidate, null);
+  assert.equal(await readRecipeImportEvent(db, failed.claim.pin.attemptId), null);
+
+  const rollback = {
+    ...scope,
+    expectedGeneration: 1,
+    reason: "Restore manual observation",
+    target: null,
+  };
+  assert.equal((await changeRecipeActivation(db, rollback)).generation, 2);
+  assert.equal(await pinActiveRecipe(db, scope.sourceId), null);
+  assert.deepEqual(await findRecipeActivationReceipt(db, intent), receipt);
+  const rollbackReceipt = await findRecipeActivationReceipt(db, rollback);
+  assert(rollbackReceipt);
+  assert.equal(rollbackReceipt.generation, 2);
+  const restored = await db.festivalSource.findUniqueOrThrow({ where });
+  assert.deepEqual(
+    { ...restored, legacyReviewAfter: failed.state.legacyReviewAfter },
+    failed.state,
+  );
+  await fixture.noEffects();
 });
 
 test("ambiguous 200 stays healthy for exact protected disposition while 404 keeps native backoff", async (t) => {

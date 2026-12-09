@@ -474,10 +474,27 @@ proof. Replay retains the older year without treating the individual dates as
 current facts.
 
 A single required archive entry can explicitly set `access.maxBytes` to
-1048576. Its archive rule can also set `embeddedMaxBytes` to 786432 for the
-one active embedded JSON script. Omitting either opt-in keeps the respective
+1048576. The structured archive rule can also set `embeddedMaxBytes` to
+786432 for one active embedded JSON script. Omitting either opt-in keeps the respective
 512 KiB or 64 KiB limit. Structured event JSON-LD keeps the 64 KiB limit,
 and the full acquired page still supplies the current and future year veto.
+
+The `mediaCohort` archive profile uses the exact canonical homepage.
+Its recipe declares separate media and news sections, a dated same-origin
+media path, and the marker that ties each poster filename to an edition.
+At least three distinct poster paths with the same older edition year must
+agree with the first visible semantic heading in the scoped news section.
+An optional final brand image needs its own declared filename prefix and
+visible label. This image contributes no edition year.
+For this profile, structural HTML IDs and classes are ignored
+when scanning for future years. Text, links, scripts and abbreviated poster
+year markers still veto a quiet archive if they indicate a current or future
+edition. The reader decodes bounded active JSON strings and routes unreadable
+JSON, contradictions and missing evidence to review. The sealed proof uses
+the existing archive outcome and supplies no catalogue facts.
+The normal protected archive selection requires exact direct evidence for
+this profile. Select a registered source only after its retained-source
+comparison and operator destination are verified.
 
 A confirmed archive completes the native schedule as successful `UNCHANGED`
 and records the sealed observation and acknowledgement. The recipe skips the
