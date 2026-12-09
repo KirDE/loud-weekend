@@ -49,7 +49,7 @@ async function fixture(t: TestContext, variant?: "extraOutput") {
   const binding = recipeBinding.parse({
     version: 1,
     bindingId: "program-selection",
-    revision: 1,
+    revision: 2,
     editionYear,
     origin,
     entryPath: "/",
@@ -109,7 +109,7 @@ async function fixture(t: TestContext, variant?: "extraOutput") {
   const recipe = {
     version: 2,
     recipeId: "program-selection",
-    revision: 1,
+    revision: 2,
     engine: RECIPE_PROGRAM_ENGINE,
     source: `
       function parse(input) {
@@ -142,14 +142,14 @@ async function fixture(t: TestContext, variant?: "extraOutput") {
       }
     `,
   };
-  await registerRecipeDraft(db, scope, binding, recipe);
-  const filed = await db.adminAuditEntry.findFirstOrThrow({
-    where: { resourceKey: source.id, action: "importer.recipe.draft.registered" },
-  });
+  const registered = await registerRecipeDraft(db, { ...scope, draftRevision: 2 }, binding, recipe);
+  assert("auditId" in registered);
   const body = `<head><link rel="canonical" href="${sourceUrl}"></head><body>
-    <p class="range">7 - 10 July 2027</p>
+    <p class="range">7 - 10 July 2027</p><p class="edition-year">2027</p>
     <main><h1>Festival 2027</h1><p class="note">${continuationText}</p>
-    <a href="/artists/first">First Artist</a><a href="/artists/second">Second Artist</a></main>
+    <p class="organizer">Fixture Organizer</p><div class="acts">
+    <div class="only-first"><a href="/artists/first">First Artist</a></div>
+    <a href="/artists/second">Second Artist</a></div></main>
     </body>`;
   const baseline = await readRecipeCatalogueContext(db, edition.id, 3);
   const target = async (archive = body) => {
@@ -175,25 +175,76 @@ async function fixture(t: TestContext, variant?: "extraOutput") {
       programSha256: sealed.manifest.programSha256,
       baselineSha256: migrationDigest(baseline),
       manifestSha256: sealed.sha256,
-      registrationAuditId: filed.id,
+      registrationAuditId: registered.auditId,
       outputSha256: migrationDigest(result.value),
       allowedFields: ["lineup"],
       artistPathPrefix,
       continuationText,
     };
-    return { revision: 1, captures, programEvidence };
+    return { revision: 2, captures, programEvidence };
   };
-  return { scope, festival, edition, source, editor, body, baseline, target };
+  const selectPredecessor = async (
+    profile: "lineup" | "smallerLineup" | "organizer" = "lineup",
+  ) => {
+    const predecessor = {
+      version: 1,
+      recipeId: "program-predecessor",
+      revision: 1,
+      steps: [
+        {
+          id: "entry",
+          access: { kind: "entry" },
+          format: "html",
+          ...(profile === "organizer"
+            ? {
+                edition: { kind: "html", selector: ".edition-year" },
+                fields: { organizerName: { kind: "html", selector: ".organizer" } },
+              }
+            : {
+                section: "main",
+                edition: {
+                  kind: "html",
+                  selector: "h1",
+                  yearAffixes: { before: "Festival ", after: "" },
+                },
+                fields: { lineup: { kind: "html", selector: "a" } },
+                lineupLinkInterval: {
+                  dateSelector: ".range",
+                  dateLabel: {
+                    daySeparator: " - ",
+                    monthPrefix: " ",
+                    monthName: "July",
+                    monthNumber: 7,
+                  },
+                  linkContainer: profile === "lineup" ? ".acts" : ".only-first",
+                  artistPathPrefix,
+                  continuationSelector: ".note",
+                  continuationText,
+                },
+              }),
+        },
+      ],
+    };
+    await registerRecipeDraft(db, scope, { ...binding, revision: 1 }, predecessor);
+    return changeRecipeActivation(db, {
+      ...scope,
+      expectedGeneration: 0,
+      reason: "Select the fixture predecessor",
+      target: { revision: 1, captures: (await target()).captures },
+    });
+  };
+  return { scope, festival, edition, source, editor, body, baseline, target, selectPredecessor };
 }
 
 test("the verified direct program selects and claims V3 without mutating schedule or catalogue", async (t) => {
   const f = await fixture(t);
+  await f.selectPredecessor();
   const target = await f.target();
-  const command = { ...f.scope, expectedGeneration: 0, target, reason: "Review executable lineup" };
+  const command = { ...f.scope, expectedGeneration: 1, target, reason: "Review executable lineup" };
   assert.deepEqual(await changeRecipeActivation(db, command), {
     sourceId: f.source.id,
-    revision: 1,
-    generation: 1,
+    revision: 2,
+    generation: 2,
   });
   const source = await db.festivalSource.findUniqueOrThrow({ where: { id: f.source.id } });
   assert.deepEqual({ ...source, legacyReviewAfter: null }, f.source);
@@ -238,7 +289,7 @@ test("the verified direct program selects and claims V3 without mutating schedul
     where: { id: claimed.pin.attemptId },
   });
   assert.deepEqual(pinned.catalogueContext, f.baseline);
-  assert.equal(pinned.generation, 1);
+  assert.equal(pinned.generation, 2);
   assert.equal(await db.catalogPublication.count({ where: { festivalSlug: f.festival.slug } }), 0);
   assert.equal(
     await db.catalogPlaylistRefresh.count({ where: { festivalSlug: f.festival.slug } }),
@@ -249,12 +300,12 @@ test("the verified direct program selects and claims V3 without mutating schedul
     (
       await changeRecipeActivation(db, {
         ...f.scope,
-        expectedGeneration: 1,
-        target: null,
+        expectedGeneration: 2,
+        target: { revision: 1, captures: target.captures },
         reason: "Exercise generation rollback",
       })
     ).generation,
-    2,
+    3,
   );
   assert.deepEqual(await findRecipeActivationReceipt(db, command), receipt);
   assert.equal(
@@ -271,13 +322,14 @@ test("the verified direct program selects and claims V3 without mutating schedul
 
 test("the ordinary program attempt can publish and replay its exact lineup event", async (t) => {
   const f = await fixture(t);
+  await f.selectPredecessor();
   await db.user.create({
     data: { id: OPERATOR_ID, email: "program-operator@example.test", role: "ADMIN" },
   });
   const target = await f.target();
   await changeRecipeActivation(db, {
     ...f.scope,
-    expectedGeneration: 0,
+    expectedGeneration: 1,
     target,
     reason: "Select the reviewed lineup program",
   });
@@ -335,10 +387,11 @@ test("the ordinary program attempt can publish and replay its exact lineup event
 
 test("selection requires exact code, review, source evidence and the current V3 snapshot", async (t) => {
   const f = await fixture(t);
+  await f.selectPredecessor();
   const target = await f.target();
   const command = {
     ...f.scope,
-    expectedGeneration: 0,
+    expectedGeneration: 1,
     target,
     reason: "Review native program scope",
   };
@@ -347,7 +400,7 @@ test("selection requires exact code, review, source evidence and the current V3 
     /administrator/,
   );
   await assert.rejects(
-    changeRecipeActivation(db, { ...command, target: { revision: 1, captures: target.captures } }),
+    changeRecipeActivation(db, { ...command, target: { revision: 2, captures: target.captures } }),
     /exact reviewed direct evidence/,
   );
   for (const [changes, error] of [
@@ -408,16 +461,16 @@ test("selection requires exact code, review, source evidence and the current V3 
     /selection evidence is no longer current/,
   );
   assert(baselineChanged);
-  assert.equal(await db.importerRecipeActivation.count({ where: { sourceId: f.source.id } }), 0);
+  assert.equal(await db.importerRecipeActivation.count({ where: { sourceId: f.source.id } }), 1);
   assert.equal(
     await db.adminAuditEntry.count({
       where: { action: recipeSelectionAction, resourceKey: f.source.id },
     }),
-    0,
+    1,
   );
 });
 
-test("a due legacy lease cannot be replaced by an executable selection", async (t) => {
+test("an executable lineup cannot enter the unverified legacy lane", async (t) => {
   const f = await fixture(t);
   const target = await f.target();
   await db.festivalSource.update({ where: { id: f.source.id }, data: { nextRunAt: new Date(0) } });
@@ -438,10 +491,36 @@ test("a due legacy lease cannot be replaced by an executable selection", async (
       target,
       reason: "Preserve the live lease",
     }),
-    /cannot replace a live legacy lease/,
+    /must preserve the current lineup authority/,
   );
   assert.deepEqual(await db.festivalSource.findUnique({ where: { id: f.source.id } }), locked);
   assert.equal(await db.importerRecipeActivation.count({ where: { sourceId: f.source.id } }), 0);
+});
+
+test("an executable lineup cannot replace other fields or change reviewed ordered coverage", async (t) => {
+  for (const [profile, reason] of [
+    ["organizer", /must preserve the current lineup authority/],
+    ["smallerLineup", /changed the reviewed lineup observation/],
+  ] as const) {
+    const f = await fixture(t);
+    await f.selectPredecessor(profile);
+    await assert.rejects(
+      changeRecipeActivation(db, {
+        ...f.scope,
+        expectedGeneration: 1,
+        target: await f.target(),
+        reason: "Verify executable recipe scope and parity",
+      }),
+      reason,
+    );
+    assert.deepEqual(
+      await db.importerRecipeActivation.findUnique({
+        where: { sourceId: f.source.id },
+        select: { revision: true, generation: true },
+      }),
+      { revision: 1, generation: 1 },
+    );
+  }
 });
 
 test("out-of-scope output and a stored pointer without an approval cannot gain native authority", async (t) => {
@@ -457,7 +536,7 @@ test("out-of-scope output and a stored pointer without an approval cannot gain n
   );
   const f = await fixture(t);
   await db.importerRecipeActivation.create({
-    data: { sourceId: f.source.id, revision: 1, generation: 1 },
+    data: { sourceId: f.source.id, revision: 2, generation: 1 },
   });
   await db.festivalSource.update({ where: { id: f.source.id }, data: { nextRunAt: new Date(0) } });
   assert.deepEqual(

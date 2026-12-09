@@ -222,6 +222,53 @@ async function readProgramSelectionReview(
   return proof;
 }
 
+async function requireEquivalentProgramPredecessor(
+  tx: Prisma.TransactionClient,
+  intent: NonNullable<ReturnType<typeof prepareActivationIntent>>,
+  current: { revision: number | null; generation: number } | null,
+  proof: NonNullable<Awaited<ReturnType<typeof readProgramSelectionReview>>>["programProof"],
+) {
+  const conflict = "Executable recipe must preserve the current lineup authority";
+  if (!current?.revision) throw new RecipeSelectionConflictError(conflict);
+  const previous = await loadApplicableStoredRecipeDraft(tx, {
+    sourceId: intent.sourceId,
+    revision: current.revision,
+  });
+  if (previous.kind === "program") {
+    const approved = await readProgramSelectionProof(
+      tx,
+      intent.sourceId,
+      previous,
+      current.generation,
+    );
+    if (!isDeepStrictEqual(approved?.authority, proof.authority))
+      throw new RecipeSelectionConflictError(conflict);
+    return;
+  }
+  const links = previous.recipe.steps[0].lineupLinkInterval;
+  if (
+    !links ||
+    previous.binding.origin + previous.binding.entryPath !== proof.authority.sourceUrl ||
+    links.artistPathPrefix !== proof.authority.artistPathPrefix ||
+    links.continuationText !== proof.authority.continuationText
+  )
+    throw new RecipeSelectionConflictError(conflict);
+  const before = replayRecipe(previous.binding, previous.recipe, intent.captures).observations
+    .lineup;
+  const { interval, scopedLinks } = proof.observation;
+  if (
+    !interval ||
+    !scopedLinks ||
+    !before?.interval ||
+    before.interval.startDate !== interval.startDate ||
+    before.interval.endDate !== interval.endDate ||
+    !isDeepStrictEqual(before.scopedLinks?.items, scopedLinks.items)
+  )
+    throw new RecipeSelectionConflictError(
+      "Executable recipe changed the reviewed lineup observation",
+    );
+}
+
 /** Internal control plane only; selecting a revision does not schedule an import. */
 export async function changeRecipeActivation(
   db: Pick<PrismaClient, "$transaction">,
@@ -268,6 +315,12 @@ export async function changeRecipeActivation(
             throw new RecipeSelectionConflictError(
               "Executable recipe requires exact reviewed direct evidence",
             );
+          await requireEquivalentProgramPredecessor(
+            tx,
+            intent,
+            current,
+            expectedProgram.programProof,
+          );
           programDraft = pair;
         } else {
           if (pair.recipe.linkedAdmission && !intent.admissionEvidence)
