@@ -107,7 +107,7 @@ function witnessText(html: CheerioAPI, selected: Selection) {
 }
 
 function overlaps(left: Selection, right: Selection) {
-  return left.is(right) || Boolean(left.has(right).length || right.has(left).length);
+  return left.is(right) || left.parents().is(right) || right.parents().is(left);
 }
 
 function visibleInterval(text: string | undefined, range: string) {
