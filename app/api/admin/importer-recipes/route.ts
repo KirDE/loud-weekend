@@ -31,6 +31,7 @@ import {
   lineupReviewEvent,
   organizerReviewEvent,
 } from "@/lib/ingestion/recipes/import-event";
+import { programSelectionEvidence } from "@/lib/ingestion/recipes/program-selection";
 import { RecipeReplayError } from "@/lib/ingestion/recipes/replay";
 import { reviewArchiveEvent } from "@/lib/ingestion/recipes/review-archive-event";
 import {
@@ -88,6 +89,11 @@ const selection = {
         revision,
         captures: z.array(captureInputFor(MAX_DECLARED_DOCUMENT_BYTES)).length(1),
         archiveEvidence: archiveSelectionEvidence,
+      }),
+      z.strictObject({
+        revision,
+        captures: z.tuple([captureInput]),
+        programEvidence: programSelectionEvidence,
       }),
     ])
     .nullable(),

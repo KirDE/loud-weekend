@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { migrationDigest } from "../recipe-migration-parity.ts";
 import {
   admissionSelectionEvidence,
   verifyAdmissionSelection,
@@ -11,7 +13,26 @@ import {
   type ArchiveSelectionEvidence,
 } from "./archive-selection.ts";
 import { readRecipeCatalogueContext } from "./catalogue-context.ts";
-import { loadApplicableRecipeDraft, requireRecipeAdministrator, type Captures } from "./drafts.ts";
+import {
+  loadApplicableRecipeDraft,
+  loadApplicableStoredRecipeDraft,
+  RecipeNotApplicableError,
+  requireRecipeAdministrator,
+  type Captures,
+} from "./drafts.ts";
+import {
+  matchesProgramRegistration,
+  prepareProgramSelection,
+  programPairSha256,
+  programSelectionEvidence,
+  programSelectionReceiptKey,
+  readProgramSelectionProof,
+  readProgramSelectionSource,
+  recipeSelectionAction,
+  type ProgramSelectionEvidence,
+  type StoredProgramDraft,
+} from "./program-selection.ts";
+import { lockRecipeReviewAdministrator } from "./review-preflight.ts";
 import { replayRecipe } from "./replay.ts";
 import { verifyScopedLineupInterval } from "./review-lineup-scope.ts";
 import {
@@ -24,13 +45,12 @@ import {
 export class RecipeSelectionConflictError extends Error {}
 export class RecipeSelectionInputError extends Error {}
 
-const selectionAction = "importer.recipe.selection.changed";
-
 type ActivationTarget = {
   revision: number;
   captures: Captures;
   admissionEvidence?: AdmissionSelectionEvidence;
   archiveEvidence?: ArchiveSelectionEvidence;
+  programEvidence?: ProgramSelectionEvidence;
 } | null;
 
 type ActivationChange = {
@@ -57,7 +77,8 @@ function prepareActivationIntent(input: ActivationChange) {
   }
   const submitted = target?.captures ?? [];
   const archive = target?.archiveEvidence !== undefined;
-  if (submitted.length > (archive ? 1 : MAX_DOCUMENTS))
+  const program = target?.programEvidence !== undefined;
+  if (submitted.length > (archive || program ? 1 : MAX_DOCUMENTS))
     throw new RecipeSelectionInputError("Unexpected captured document count");
   const captureLimit = archive ? MAX_DECLARED_DOCUMENT_BYTES : MAX_DOCUMENT_BYTES;
   const captures = submitted.map(({ url, format, observedAt, body }) => {
@@ -92,13 +113,19 @@ function prepareActivationIntent(input: ActivationChange) {
   if (!parsedArchive.success)
     throw new RecipeSelectionInputError("Invalid archive selection evidence");
   const archiveEvidence = parsedArchive.data;
-  if (archiveEvidence && admissionEvidence)
+  const parsedProgram = programSelectionEvidence.optional().safeParse(target?.programEvidence);
+  if (!parsedProgram.success)
+    throw new RecipeSelectionInputError("Invalid executable recipe selection evidence");
+  const programEvidence = parsedProgram.data;
+  if ([archiveEvidence, admissionEvidence, programEvidence].filter(Boolean).length > 1)
     throw new RecipeSelectionInputError("Selection evidence must match one recipe profile");
   const intentVersion = archiveEvidence
     ? "recipe-selection-archive-v1"
     : admissionEvidence
       ? "recipe-selection-admission-v1"
-      : "recipe-selection-v1";
+      : programEvidence
+        ? "recipe-selection-program-v1"
+        : "recipe-selection-v1";
   const intent = [
     intentVersion,
     sourceId,
@@ -118,6 +145,7 @@ function prepareActivationIntent(input: ActivationChange) {
         ]
       : []),
     ...(archiveEvidence ? [archiveEvidence] : []),
+    ...(programEvidence ? [programEvidence] : []),
   ];
   return {
     sourceId,
@@ -127,22 +155,84 @@ function prepareActivationIntent(input: ActivationChange) {
     captures,
     admissionEvidence,
     archiveEvidence,
+    programEvidence,
     receiptKey: archiveEvidence
       ? "selectionIntentArchiveV1"
       : admissionEvidence
         ? "selectionIntentAdmissionV1"
-        : "selectionIntentV1",
+        : programEvidence
+          ? programSelectionReceiptKey
+          : "selectionIntentV1",
     reason,
     digest: createHash("sha256").update(JSON.stringify(intent)).digest("hex"),
   };
 }
 
+async function selectionClock(tx: Prisma.TransactionClient) {
+  const [clock] = await tx.$queryRaw<[{ now: Date }]>`
+    SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now
+  `;
+  return clock.now.toISOString();
+}
+
+async function readProgramSelectionReview(
+  db: Pick<PrismaClient, "$transaction">,
+  intent: ReturnType<typeof prepareActivationIntent>,
+) {
+  const { sourceId, actorId, expectedGeneration, revision, programEvidence } = intent;
+  if (revision === null || !programEvidence) return;
+  const context = await db.$transaction(
+    async (tx) => {
+      await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+      await requireRecipeAdministrator(tx, actorId);
+      const active = await tx.importerRecipeActivation.findUnique({ where: { sourceId } });
+      if ((active?.generation ?? 0) !== expectedGeneration || active?.revision === revision)
+        throw new RecipeSelectionConflictError("Recipe activation has changed or is unchanged");
+      const draft = await loadApplicableStoredRecipeDraft(tx, { sourceId, revision });
+      if (draft.kind !== "program")
+        throw new RecipeSelectionInputError("Program evidence requires an executable revision");
+      const source = await readProgramSelectionSource(tx, sourceId, draft);
+      if (
+        !source ||
+        !(await matchesProgramRegistration(
+          tx,
+          sourceId,
+          draft,
+          programEvidence.registrationAuditId,
+        ))
+      )
+        throw new RecipeSelectionConflictError(
+          "Executable recipe registration or source did not match",
+        );
+      const baseline = await readRecipeCatalogueContext(tx, draft.editionId, 3);
+      return { draft, source, baseline, checkedAt: await selectionClock(tx) };
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+  );
+  const { draft, source, baseline, checkedAt } = context;
+  const proof = await prepareProgramSelection(
+    draft,
+    programEvidence,
+    source,
+    intent.captures,
+    baseline,
+    checkedAt,
+  );
+  if (proof.status === "blocked") throw new RecipeSelectionConflictError(proof.reason);
+  return proof;
+}
+
 /** Internal control plane only; selecting a revision does not schedule an import. */
-export async function changeRecipeActivation(db: PrismaClient, input: ActivationChange) {
+export async function changeRecipeActivation(
+  db: Pick<PrismaClient, "$transaction">,
+  input: ActivationChange,
+) {
   const intent = prepareActivationIntent(input);
+  const expectedProgram = await readProgramSelectionReview(db, intent);
   return db.$transaction(
     async (tx) => {
-      await requireRecipeAdministrator(tx, intent.actorId);
+      if (expectedProgram) await lockRecipeReviewAdministrator(tx, intent.actorId);
+      else await requireRecipeAdministrator(tx, intent.actorId);
       const where = { sourceId: intent.sourceId };
       const current = await tx.importerRecipeActivation.findUnique({ where });
       if ((current?.generation ?? 0) !== intent.expectedGeneration)
@@ -155,6 +245,7 @@ export async function changeRecipeActivation(db: PrismaClient, input: Activation
       let documents: Prisma.InputJsonValue = [];
       let linkedAdmission: Awaited<ReturnType<typeof loadApplicableRecipeDraft>> | undefined;
       let archiveWatch: Awaited<ReturnType<typeof loadApplicableRecipeDraft>> | undefined;
+      let programDraft: StoredProgramDraft | undefined;
       let scopedLineup:
         | {
             editionId: string;
@@ -164,46 +255,57 @@ export async function changeRecipeActivation(db: PrismaClient, input: Activation
           }
         | undefined;
       if (revision !== null) {
-        const pair = await loadApplicableRecipeDraft(tx, {
+        const pair = await loadApplicableStoredRecipeDraft(tx, {
           ...where,
           revision,
         });
-        if (pair.recipe.linkedAdmission && !intent.admissionEvidence)
-          throw new RecipeSelectionConflictError(
-            "Linked admission requires direct selection evidence",
-          );
-        if (!pair.recipe.linkedAdmission && intent.admissionEvidence)
-          throw new RecipeSelectionInputError(
-            "Admission evidence requires a linked admission revision",
-          );
-        const observesArchive = pair.recipe.steps[0].archiveWatch !== undefined;
-        if (observesArchive && !intent.archiveEvidence)
-          throw new RecipeSelectionConflictError(
-            "Archive observation requires direct selection evidence",
-          );
-        if (!observesArchive && intent.archiveEvidence)
-          throw new RecipeSelectionInputError(
-            "Archive evidence requires an archive observation revision",
-          );
         editionId = pair.editionId;
-        if (pair.recipe.linkedAdmission) linkedAdmission = pair;
-        else if (observesArchive) archiveWatch = pair;
-        else {
-          const checkedAt = Date.now();
-          const replay = replayRecipe(pair.binding, pair.recipe, intent.captures);
-          if (replay.documents.some((document) => Date.parse(document.observedAt) > checkedAt)) {
-            throw new RecipeSelectionInputError(
-              "Recipe evidence cannot be observed after activation",
+        if (pair.kind === "program") {
+          if (
+            !expectedProgram ||
+            expectedProgram.programProof.pairSha256 !== programPairSha256(pair)
+          )
+            throw new RecipeSelectionConflictError(
+              "Executable recipe requires exact reviewed direct evidence",
             );
-          }
-          documents = replay.documents;
-          if (scopedLineupProfile(pair.recipe.steps[0])) {
-            scopedLineup = {
-              editionId: pair.editionId,
-              year: pair.binding.editionYear,
-              entryUrl: pair.binding.origin + pair.binding.entryPath,
-              observation: replay.observations.lineup,
-            };
+          programDraft = pair;
+        } else {
+          if (pair.recipe.linkedAdmission && !intent.admissionEvidence)
+            throw new RecipeSelectionConflictError(
+              "Linked admission requires direct selection evidence",
+            );
+          if (!pair.recipe.linkedAdmission && intent.admissionEvidence)
+            throw new RecipeSelectionInputError(
+              "Admission evidence requires a linked admission revision",
+            );
+          const observesArchive = pair.recipe.steps[0].archiveWatch !== undefined;
+          if (observesArchive && !intent.archiveEvidence)
+            throw new RecipeSelectionConflictError(
+              "Archive observation requires direct selection evidence",
+            );
+          if (!observesArchive && intent.archiveEvidence)
+            throw new RecipeSelectionInputError(
+              "Archive evidence requires an archive observation revision",
+            );
+          if (pair.recipe.linkedAdmission) linkedAdmission = pair;
+          else if (observesArchive) archiveWatch = pair;
+          else {
+            const checkedAt = Date.now();
+            const replay = replayRecipe(pair.binding, pair.recipe, intent.captures);
+            if (replay.documents.some((document) => Date.parse(document.observedAt) > checkedAt)) {
+              throw new RecipeSelectionInputError(
+                "Recipe evidence cannot be observed after activation",
+              );
+            }
+            documents = replay.documents;
+            if (scopedLineupProfile(pair.recipe.steps[0])) {
+              scopedLineup = {
+                editionId: pair.editionId,
+                year: pair.binding.editionYear,
+                entryUrl: pair.binding.origin + pair.binding.entryPath,
+                observation: replay.observations.lineup,
+              };
+            }
           }
         }
       }
@@ -234,7 +336,8 @@ export async function changeRecipeActivation(db: PrismaClient, input: Activation
       let lineupInterval: Prisma.InputJsonValue | undefined;
       let admissionProof: Prisma.InputJsonValue | undefined;
       let archiveProof: Prisma.InputJsonValue | undefined;
-      const sealedScope = linkedAdmission ?? archiveWatch;
+      let programProof: Prisma.InputJsonValue | undefined;
+      const sealedScope = linkedAdmission ?? archiveWatch ?? programDraft;
       const currentScope =
         scopedLineup ??
         (sealedScope && {
@@ -316,13 +419,36 @@ export async function changeRecipeActivation(db: PrismaClient, input: Activation
           const { version, manifestSha256, expiresAt } = intent.archiveEvidence;
           archiveProof = { version, manifestSha256, expiresAt, observation: proof.observation };
         }
+        if (programDraft && expectedProgram) {
+          const proof = expectedProgram.programProof;
+          const source = await readProgramSelectionSource(tx, intent.sourceId, programDraft);
+          const { sourceUrl, festivalSlug, editionYear } = proof.authority;
+          const baseline = await readRecipeCatalogueContext(tx, edition.id, 3);
+          if (
+            !isDeepStrictEqual(source, { sourceUrl, festivalSlug, editionYear }) ||
+            !(await matchesProgramRegistration(
+              tx,
+              intent.sourceId,
+              programDraft,
+              proof.registrationAuditId,
+            )) ||
+            baseline.version !== 3 ||
+            migrationDigest(baseline) !== proof.baselineSha256 ||
+            proof.expiresAt <= (await selectionClock(tx))
+          )
+            throw new RecipeSelectionConflictError(
+              "Executable recipe selection evidence is no longer current",
+            );
+          documents = expectedProgram.documents;
+          programProof = proof;
+        }
       }
 
       await tx.adminAuditEntry.create({
         data: {
           actorId: intent.actorId,
           actorLabel: "importer-recipe-operator",
-          action: selectionAction,
+          action: recipeSelectionAction,
           resourceKey: intent.sourceId,
           beforeValue: {
             revision: current?.revision ?? null,
@@ -336,6 +462,7 @@ export async function changeRecipeActivation(db: PrismaClient, input: Activation
             ...(lineupInterval && { lineupInterval }),
             ...(admissionProof && { admissionProof }),
             ...(archiveProof && { archiveProof }),
+            ...(programProof && { programProof }),
           },
           metadata: { reason: intent.reason, [intent.receiptKey]: intent.digest },
         },
@@ -355,7 +482,7 @@ export async function findRecipeActivationReceipt(db: PrismaClient, input: Activ
       const matches = await tx.adminAuditEntry.findMany({
         where: {
           actorId: intent.actorId,
-          action: selectionAction,
+          action: recipeSelectionAction,
           resourceKey: intent.sourceId,
           metadata: { path: [intent.receiptKey], equals: intent.digest },
         },
@@ -378,7 +505,7 @@ export async function findRecipeActivationReceipt(db: PrismaClient, input: Activ
 }
 
 /** One DB snapshot for the selection and its exact, immutable pair. For a claim, lock the pointer until commit. */
-export async function readActiveRecipe(
+export async function readActiveStoredRecipe(
   tx: Prisma.TransactionClient,
   sourceId: string,
   mode: "preview" | "lease-claim",
@@ -393,8 +520,31 @@ export async function readActiveRecipe(
         )[0]
       : await tx.importerRecipeActivation.findUnique({ where: { sourceId } });
   if (selection?.revision == null) return null;
-  const pair = await loadApplicableRecipeDraft(tx, { sourceId, revision: selection.revision });
-  return { ...pair, sourceId, revision: selection.revision, generation: selection.generation };
+  const pair = await loadApplicableStoredRecipeDraft(tx, {
+    sourceId,
+    revision: selection.revision,
+  });
+  const active = { sourceId, revision: selection.revision, generation: selection.generation };
+  if (pair.kind === "declarative") return { ...pair, ...active };
+  const proof = await readProgramSelectionProof(tx, sourceId, pair, selection.generation);
+  const source = await readProgramSelectionSource(tx, sourceId, pair);
+  if (!proof || !source || source.festivalSlug !== proof.authority.festivalSlug)
+    throw new RecipeNotApplicableError("Executable recipe selection has no matching approval");
+  return { ...pair, ...active, programAuthority: proof.authority };
+}
+
+/** Existing declarative readers cannot consume an executable selection. */
+export async function readActiveRecipe(
+  tx: Prisma.TransactionClient,
+  sourceId: string,
+  mode: "preview" | "lease-claim",
+) {
+  const active = await readActiveStoredRecipe(tx, sourceId, mode);
+  if (active?.kind === "program")
+    throw new RecipeNotApplicableError(
+      "Executable recipe is not available on the declarative path",
+    );
+  return active;
 }
 
 /** Read-only preview; never use this to authorize an acknowledgement. */
