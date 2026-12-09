@@ -926,7 +926,13 @@ function collectStep(
       pricedAdmission = readField("ordinaryAdmission", reader, () => {
         if (!doc.html || !step.section || !dateRange)
           throw new EvidenceError("Unproven admission scope");
-        const proof = readPricedProducts(doc.html, doc.html(step.section), admission, dateRange);
+        const proof = readPricedProducts(
+          doc.html,
+          doc.html(step.section),
+          admission,
+          dateRange,
+          Boolean(linked),
+        );
         if (!proof) throw new EvidenceError("Admission observation exceeds evidence bounds");
         return proof;
       });

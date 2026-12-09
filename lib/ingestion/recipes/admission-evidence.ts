@@ -134,6 +134,7 @@ export function readPricedProducts(
   section: Selection,
   rule: PricedProducts,
   interval: NonNullable<ReturnType<typeof readNamedDateRange>>,
+  keepMissingSectionAsUnknown = false,
 ) {
   const classes = rule.hiddenClasses ?? [];
   const products: Product[] = [];
@@ -142,7 +143,12 @@ export function readPricedProducts(
   );
   const fullPriceLabels = new Set(rule.fullPriceLabels.map((label) => text(label).toLowerCase()));
   const cardSection = rule.cardSection ? section.find(rule.cardSection) : section;
-  if (cardSection.length !== 1 || !admissionVisible(html, cardSection, classes)) return;
+  if (cardSection.length > 1) return;
+  if (!cardSection.length || !admissionVisible(html, cardSection, classes)) {
+    if (keepMissingSectionAsUnknown)
+      return { state: "unknown", products, missingLabels: [...labels.values()] } as const;
+    return;
+  }
   const cards = rule.cardSection
     ? cardSection.find(rule.cardSelector)
     : htmlChildren(cardSection, rule.cardSelector);

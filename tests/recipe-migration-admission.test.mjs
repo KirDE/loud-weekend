@@ -214,6 +214,17 @@ test("protected acquisition preserves dates when no approved link opens and fail
   assert.equal(unauthorizedBody.steps[1].reason, "linkEvidence");
 });
 
+test("the protected profile stages a dated child with no visible stock section as unknown", async () => {
+  const linked = structuredClone({ ...recipe, linkedAdmission: true });
+  linked.steps[1].fields.ordinaryAdmission.cardSection = ".unavailable-stock";
+  const { acquired, requests } = await compare({ selected: linked });
+  assert.deepEqual(requests, [root, ticketUrl]);
+  assert.equal(acquired.replay.requiredCollectionComplete, true);
+  assert.equal(acquired.replay.steps[1].dateRange.endDate, current.endDate);
+  assert.equal(acquired.replay.steps[1].pricedAdmission.state, "unknown");
+  assert.equal(acquired.replay.observations.ordinaryAdmission, undefined);
+});
+
 test("retained ticket document and fixed homepage discovery give the same four no-op facts", async () => {
   const { legacyFacts, recipeFacts, proofPlan, legacyRequests, requests, comparison } =
     await compare();
