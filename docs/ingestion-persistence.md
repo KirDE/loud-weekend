@@ -314,15 +314,28 @@ endpoints with the frozen and current catalogue. The #889 comparison retains
 coherent date shifts for diagnosis. Missing or contradictory interval evidence
 blocks the decision.
 
-This path can record a no-change decision for the same ordered set of
-already-announced ordinary roster entries. A reviewer maps each sealed label
-to its one current canonical owner. The transaction verifies uniqueness in
-the bounded global name and alias registry and rechecks linked identity
-proofs when supplied. Missing linked proofs are eligible only under the
-existing roster-only identity state check. Additions, omissions, reordering,
-cancelled rows and other billing are ineligible on this path. An approval
-records an audit receipt without a catalogue publication or provider work.
-The selection of a production source remains a separate rollout decision.
+A reviewer maps each sealed label to its one current canonical owner. The
+transaction verifies uniqueness in the bounded global name and alias registry.
+An already-announced ordinary member can use the roster-only identity check.
+By default the review can only record an exact unchanged roster.
+
+For additions, register and select a distinct immutable recipe revision with
+`lineupCardInterval.reviewPolicy: "additive"`. This option requires verified
+linked identity proof for each new artist. Omissions, reordering of retained
+credits, cancelled entries, other billing and additions to a final roster are
+blocked. The edition must already be published as partial or confirmed before
+an addition can apply. New artists append in source order without moving
+existing catalogue rows. The publication and terminal audit retain both source
+and canonical order for this exact binding. A later review verifies that
+receipt and uses its stored source order while its canonical order still
+matches the locked roster.
+
+A changed approval records the lineup publication and observed freshness, the
+standard durable playlist refresh, artist-follow and festival-follow work, and
+the audit receipt in one transaction. Workers own delivery and provider calls.
+An unchanged review records only its audit. The original intent returns the
+same receipt on replay. Source selection and rollback use the existing
+generation and lease fences.
 
 The offline `headliners` field uses an explicit selector in a unique edition
 section of a required HTML document. It retains the matched labels and their

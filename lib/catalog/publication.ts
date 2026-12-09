@@ -34,6 +34,7 @@ import {
   type PrismaClient,
 } from "@prisma/client";
 import {
+  notificationEventsForChanges,
   uniqueNotificationEvents,
   type PublishedNotificationEvent,
 } from "../ingestion/notification-events.ts";
@@ -600,6 +601,24 @@ export async function createPublication(
       data: { publicationId: publication.id, festivalSlug: input.festivalSlug },
     });
   return { ...publication, playlistRefreshRequested };
+}
+
+async function stagePublicationNotifications(
+  db: Prisma.TransactionClient,
+  publication: { id: string; festivalSlug: string; editionYear: number },
+  events: PublishedNotificationEvent[],
+) {
+  if (!events.length) return;
+  const { id: publicationId, festivalSlug, editionYear } = publication;
+  if (events.some(({ festivalId }) => festivalId !== `${festivalSlug}:${editionYear}`))
+    throw new Error("Notification edition mismatch");
+  await db.ingestionNotificationOutbox.createMany({
+    data: uniqueNotificationEvents(events).map((event) => ({
+      publicationId,
+      dedupeKey: event.dedupeKey,
+      event: json(event),
+    })),
+  });
 }
 
 export async function publishIngestionResult(
@@ -1281,21 +1300,8 @@ export async function publishIngestionResult(
         playlistRefreshDeferral,
       });
       // The due-worker event batch is committed atomically with the catalogue.
-      if (publication && input.notificationEvents?.length) {
-        if (
-          input.notificationEvents.some(
-            (event) => event.festivalId !== input.result.festivalSlug + ":" + applied.edition.year,
-          )
-        )
-          throw new Error("Notification edition mismatch");
-        await db.ingestionNotificationOutbox.createMany({
-          data: uniqueNotificationEvents(input.notificationEvents).map((event) => ({
-            publicationId: publication.id,
-            dedupeKey: event.dedupeKey,
-            event: json(event),
-          })),
-        });
-      }
+      if (publication && input.notificationEvents)
+        await stagePublicationNotifications(db, publication, input.notificationEvents);
       await db.ingestionCandidate.update({
         where: { id: candidate.id },
         data: {
@@ -1408,13 +1414,17 @@ type ReviewedRosterGroup = {
 };
 
 type ReviewedRosterAdditions = ReviewedRosterPublication & ReviewedRosterGroup;
+type ReviewedRosterGroups = ReviewedRosterPublication & {
+  headliners?: ReviewedRosterGroup;
+  lineup?: ReviewedRosterGroup;
+};
 
 /** Callers own the serializable candidate decision and verify exact catalogue identities. */
 export function publishReviewedLineupAdditions(
   db: Prisma.TransactionClient,
-  input: ReviewedRosterAdditions,
+  { effects, ...input }: ReviewedRosterAdditions & { effects?: "scopedAdditiveLineup" },
 ) {
-  return publishReviewedRosterAdditions(db, { ...input, lineup: input });
+  return publishReviewedRoster(db, { ...input, lineup: input }, effects);
 }
 
 /** Inner operation only; an explicit, fenced headliner decision must precede it. */
@@ -1426,12 +1436,60 @@ export function publishReviewedHeadlinerAdditions(
 }
 
 /** Publish one exact, already-reviewed roster delta with its per-field evidence. */
-export async function publishReviewedRosterAdditions(
+export function publishReviewedRosterAdditions(
   db: Prisma.TransactionClient,
-  input: ReviewedRosterPublication & {
-    headliners?: ReviewedRosterGroup;
-    lineup?: ReviewedRosterGroup;
-  },
+  input: ReviewedRosterGroups,
+) {
+  return publishReviewedRoster(db, input);
+}
+
+async function scopedLineupPublicationEffects(
+  db: Prisma.TransactionClient,
+  input: ReviewedRosterPublication,
+  { artistIds, lineupSource }: ReviewedRosterGroup,
+) {
+  const observedAt = new Date(lineupSource.observedAt);
+  if (!Number.isFinite(observedAt.getTime()))
+    throw new Error("Invalid reviewed lineup observation time");
+  const edition = await db.festivalEdition.findUniqueOrThrow({
+    where: {
+      id: input.editionId,
+      year: input.editionYear,
+      recordState: "CURRENT",
+      festival: { slug: input.festivalSlug },
+    },
+    select: { ticketStatus: true, festival: { select: { slug: true, name: true } } },
+  });
+  const artists = await db.artist.findMany({
+    where: { id: { in: artistIds }, identityState: "LINKED" },
+    select: { id: true, name: true },
+  });
+  if (artists.length !== artistIds.length)
+    throw new Error("Reviewed lineup addition identity changed");
+  const names = new Map(artists.map(({ id, name }) => [id, name]));
+  return {
+    observedAt,
+    notificationEvents: notificationEventsForChanges(
+      {
+        ...edition.festival,
+        editionYear: input.editionYear,
+        ticketStatus: edition.ticketStatus.toLowerCase() as Lowercase<TicketStatus>,
+      },
+      artistIds.map((id) => ({
+        kind: "artist_added",
+        field: "lineup",
+        after: names.get(id)!,
+        reviewRequired: false,
+      })),
+      lineupSource.observedAt,
+    ),
+  };
+}
+
+async function publishReviewedRoster(
+  db: Prisma.TransactionClient,
+  input: ReviewedRosterGroups,
+  effects?: "scopedAdditiveLineup",
 ) {
   const groups = [
     { field: "headliners", billing: LineupBilling.HEADLINER, group: input.headliners },
@@ -1441,6 +1499,10 @@ export async function publishReviewedRosterAdditions(
   if (!affectedArtistIds.length) return null;
   if (new Set(affectedArtistIds).size !== affectedArtistIds.length)
     throw new Error("Reviewed roster additions require distinct artist IDs");
+  const scopedEffects =
+    effects === "scopedAdditiveLineup" && input.lineup
+      ? await scopedLineupPublicationEffects(db, input, input.lineup)
+      : null;
   const previous = await db.lineupEntry.findMany({
     where: { editionId: input.editionId },
     select: { artistId: true },
@@ -1463,7 +1525,8 @@ export async function publishReviewedRosterAdditions(
     });
     fields.push(field);
   }
-  return createPublication(db, {
+  if (scopedEffects) await advanceEditionSourceClock(db, input.editionId, scopedEffects.observedAt);
+  const publication = await createPublication(db, {
     source: CatalogPublicationSource.INGESTION,
     sourceId: input.sourceId,
     festivalSlug: input.festivalSlug,
@@ -1473,11 +1536,16 @@ export async function publishReviewedRosterAdditions(
     affectedArtistIds,
     previousArtistIds: previous.map(({ artistId }) => artistId),
     evidence: input.evidence,
-    playlistRefreshDeferral: {
-      policy: "recipe-phase-1",
-      reason: "Additive recipe review does not generate or refresh playlists",
-    },
+    playlistRefreshDeferral: scopedEffects
+      ? undefined
+      : {
+          policy: "recipe-phase-1",
+          reason: "Additive recipe review does not generate or refresh playlists",
+        },
   });
+  if (scopedEffects && publication)
+    await stagePublicationNotifications(db, publication, scopedEffects.notificationEvents);
+  return publication;
 }
 
 /** Caller owns the locked, serializable candidate decision and its receipt. */

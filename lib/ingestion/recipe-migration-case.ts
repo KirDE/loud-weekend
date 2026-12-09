@@ -22,6 +22,7 @@ import {
   compareMigrationProjections,
   migrationDigest,
   type MigrationDisposition,
+  type MigrationJson,
   type MigrationSnapshot,
 } from "./recipe-migration-parity.ts";
 import type { FestivalSource } from "./types.ts";
@@ -45,6 +46,7 @@ type Case = {
   reviewedLineup?: LineupPlanningBaseline & {
     identities: LineupPlanningIdentity[];
     selection: Parameters<typeof prepareLineupReview>[1];
+    priorOrder?: MigrationJson;
   };
 };
 
@@ -121,7 +123,7 @@ function projectReviewedLineup(
   batch: Parameters<typeof prepareLineupReview>[0],
   sha256: string,
   observation: ReplayObservations["lineup"],
-  scopedNoChange: boolean,
+  reviewScope?: "scopedLineupNoChange" | "scopedLineupAdditions",
 ) {
   const pilot = input.reviewedLineup;
   if (!pilot) return null;
@@ -157,15 +159,21 @@ function projectReviewedLineup(
     pilot.lineup,
     pilot.identities.filter(({ id }) => selectedIds.has(id)),
     observation,
-    scopedNoChange ? { scope: "scopedLineupNoChange", globalArtists: input.artists } : undefined,
+    reviewScope === "scopedLineupAdditions"
+      ? {
+          scope: reviewScope,
+          globalArtists: input.artists,
+          finality: pilot,
+          editionStatus: input.baseline.status.toUpperCase() as Uppercase<Festival["status"]>,
+          priorOrder: pilot.priorOrder,
+        }
+      : reviewScope
+        ? { scope: reviewScope, globalArtists: input.artists }
+        : undefined,
   );
   if (plan.status === "blocked") return plan;
   const rosterOnly = intent.artists.filter(({ identitySha256 }) => identitySha256 === null);
-  if (
-    !scopedNoChange &&
-    rosterOnly.length &&
-    !hasRosterOnlyIdentityProof(rosterOnly, input.artists)
-  )
+  if (!reviewScope && rosterOnly.length && !hasRosterOnlyIdentityProof(rosterOnly, input.artists))
     return { status: "blocked" as const, reason: "rosterIdentityNotEstablished" };
   if (plan.additions.length && finalLineupBlocksAdditions(pilot))
     return { status: "blocked" as const, reason: "finalLineupRequiresReview" };
@@ -173,6 +181,7 @@ function projectReviewedLineup(
     status: plan.additions.length ? ("additions" as const) : ("noChanges" as const),
     additions: plan.additions,
     artistClaims: plan.resolved.batch.observations,
+    ...(plan.scopedLineupOrder && { scopedLineupOrder: plan.scopedLineupOrder }),
   };
 }
 
@@ -209,6 +218,12 @@ export function replaySingleDocumentMigrationCase(input: Case) {
     throw new Error("Recipe and legacy entry URLs differ");
   }
   const scopedStep = pair.recipe.steps.find(({ lineupCardInterval }) => lineupCardInterval);
+  const reviewScope =
+    scopedStep?.lineupCardInterval?.reviewPolicy === "additive"
+      ? ("scopedLineupAdditions" as const)
+      : scopedStep
+        ? ("scopedLineupNoChange" as const)
+        : undefined;
   if (scopedStep && primaryUrl !== source.url) {
     throw new Error("Scoped lineup comparison requires the registered source URL");
   }
@@ -253,7 +268,7 @@ export function replaySingleDocumentMigrationCase(input: Case) {
     : null;
   const lineupPlan = lineupEdition?.recipe.blocker
     ? { status: "blocked" as const, reason: lineupEdition.recipe.blocker }
-    : projectReviewedLineup(input, preview.batch, prepared.sha256, lineup, !!scopedStep);
+    : projectReviewedLineup(input, preview.batch, prepared.sha256, lineup, reviewScope);
   const headlinerPlan = pair.recipe.steps.some(({ fields }) => fields.headliners)
     ? projectHeadliners(input, replay.preview.observations)
     : null;
@@ -284,6 +299,7 @@ export function replaySingleDocumentMigrationCase(input: Case) {
       sha256: prepared.manifest.documents[0].sha256,
     },
     ...(lineupEdition && { lineupEdition }),
+    ...(reviewScope === "scopedLineupAdditions" && { additiveReview: true as const }),
     legacy: { extraction, decision },
     recipe: {
       replay: replay.preview,
@@ -333,7 +349,7 @@ export function reportSingleDocumentMigrationCase(
   if (![revisions.legacy, revisions.recipe].every((rev) => /^[0-9a-f]{40}$/u.test(rev))) {
     throw new Error("Migration report requires exact implementation commits");
   }
-  const { snapshot, pairSha256, legacy, recipe, lineupEdition } =
+  const { snapshot, pairSha256, legacy, recipe, lineupEdition, additiveReview } =
     replaySingleDocumentMigrationCase(input);
   const { warnings, evidence, observedEditionYears, fieldEditionYears, ...candidate } =
     legacy.extraction;
@@ -352,7 +368,26 @@ export function reportSingleDocumentMigrationCase(
   const legacyPublicationEligible = legacy.decision.publishable && !legacyEditionBlocker;
   const legacyDownstreamWork =
     lineupEdition && !legacy.decision.publishable ? "noEligiblePublication" : "notEvaluated";
-  const recipeDownstreamWork = lineupEdition && plan ? "noEligiblePublication" : "notEvaluated";
+  const recipeDownstreamWork =
+    additiveReview && plan?.status === "additions"
+      ? "scopedLineupAdditionPolicy"
+      : lineupEdition && plan
+        ? "noEligiblePublication"
+        : "notEvaluated";
+  const recipeChanges = !plan ? "notEvaluated" : plan.status === "blocked" ? [] : plan.additions;
+  const comparedRecipeChanges =
+    additiveReview && plan?.status === "additions"
+      ? plan.additions.map((artistId) => {
+          const artist = input.artists.find(({ id }) => id === artistId);
+          if (!artist) throw new Error("Missing frozen artist for reviewed addition");
+          return {
+            kind: "artist_added",
+            field: "lineup",
+            after: artist.name,
+            reviewRequired: false,
+          };
+        })
+      : recipeChanges;
   const identities = input.reviewedLineup
     ? {
         legacy: resolveMigrationLineupLabels(
@@ -435,11 +470,7 @@ export function reportSingleDocumentMigrationCase(
               ordinaryLineup: plan && plan.status !== "blocked" ? plan.additions : [],
               headliners: recipe.headlinerPlan,
             }
-          : plan && plan.status !== "blocked"
-            ? plan.additions
-            : plan
-              ? []
-              : "notEvaluated",
+          : comparedRecipeChanges,
         reviewReasons: plan
           ? plan.status === "blocked"
             ? [plan.reason]

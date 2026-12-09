@@ -207,7 +207,10 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     const live = verifyScopedLineupInterval(lineup, entry.url, current);
     if (live.status === "blocked") return blocked(live.reason);
     scopedLineupMatch = {
-      reviewScope: "scopedLineupNoChange" as const,
+      reviewScope:
+        scopedLineup.reviewPolicy === "additive"
+          ? ("scopedLineupAdditions" as const)
+          : ("scopedLineupNoChange" as const),
       lineupInterval: pinned.interval,
     };
   }

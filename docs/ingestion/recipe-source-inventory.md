@@ -199,12 +199,14 @@ protected lineup decision. The report retains coherent shifted dates as a
 mismatch. A mixed bill or an unproven edition remains blocked without inventing
 an interval. The comparison preserves the native legacy policy decision for
 review and records why the scoped checks withhold eligibility. The protected
-scoped reader accepts only the exact existing ordinary roster in catalogue
-order. A meaningful addition stays blocked for the recipe even when the legacy
-policy permits it. The comparison records that difference and reports no
-eligible recipe effects. Legacy downstream proposals and actual effects
-require separate evidence. The card interval scopes the announcement and does
-not establish roster completeness or authorize a date change.
+scoped reader accepts exactly the existing ordinary roster by default. A
+recipe revision that opts into additive review can instead plan verified linked
+artists appended after the retained roster. Supply the frozen order receipt
+from the exact source's last accepted addition if the observed order differs
+from catalogue order. The report identifies the proposed scoped recipe
+policy. The legacy worker's per-source policy, and the actual publication,
+queue and notification effects on both paths, require a transactional replay. The card interval scopes the announcement.
+Roster completeness and date changes require their own evidence.
 
 The [single-document ledger](../../lib/ingestion/recipe-migration-ledger.ts) ties
 each report to an inventoried source and edition and lists unchanged, changed and
