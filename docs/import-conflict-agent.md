@@ -88,6 +88,31 @@ lets the agent review the exact proof and submit its digest for approval. The
 same profile also carries typed acquisition or date failures. The importer
 retains its native retry and failure-episode deduplication.
 
+### Homepage archive observations
+
+An ambiguous successful archive check queues an `archive` review event when
+its candidate and native worker lease complete. The restricted receiver verifies
+that exact attempt and candidate against the current sealed evidence. The
+message in the configured topic gives a stable case ID and source ID. Further
+checks with the same sealed evidence keep that case ID and use the latest
+completed candidate. Each attempt keeps its own outbox record so a failed or
+obsolete send can be recovered from the current attempt. The
+[scoped archive tool](openclaw-archive-review.md) can inspect and leave one
+audited hold for the project lead, where provisioned. Known older archives
+and transport failures produce no archive review event.
+
+An administrator sends `{"operation":"archiveCase","sourceId":"…","eventId":"…"}`
+to the protected importer recipe route to inspect the current bounded proof.
+The response carries the current `candidateId`, `captureId` and
+`manifestSha256` when the case is ready, along with any `operatorHoldAuditId`.
+Submit the candidate, capture and manifest to the existing
+`reject` operation with the applicable rejection reason. Reload the case if a
+native observation has started or replaced the candidate. A terminal receipt
+remains readable after capture body cleanup. An exact repeated decision returns
+the original receipt. An identical later observation reuses the recorded
+rejection. Changed evidence or a new ambiguous observation after a confirmed
+quiet archive starts a fresh case. Archive observations cannot publish.
+
 ### Shared recipe dispatch
 
 The [linked admission review](openclaw-admission-review.md) emits an

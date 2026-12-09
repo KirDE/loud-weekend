@@ -8,6 +8,7 @@ import {
   readNamedDateRange,
   readPricedProducts,
 } from "./admission-evidence.ts";
+import { readArchiveWatch, type ArchiveWatchProof } from "./archive-watch.ts";
 import { captureInput, sha256Text } from "./capture.ts";
 import type { Capture } from "./capture.ts";
 import { readLinkedLineup } from "./linked-lineup-evidence.ts";
@@ -823,6 +824,21 @@ function collectStep(
     if (!(error instanceof EvidenceError)) throw error;
     throw new DocumentFormatError(error.message, { format: capture.format, evidence });
   }
+  if (step.archiveWatch && doc.html && step.section && step.edition.kind === "html") {
+    return {
+      doc,
+      evidence,
+      observations: {},
+      archiveWatch: readArchiveWatch(
+        doc.html,
+        capture.body,
+        step.section,
+        step.edition.selector,
+        step.archiveWatch,
+        expectedYear,
+      ),
+    };
+  }
   const locator: EditionLocator =
     step.section && step.edition.kind === "html"
       ? { scope: "htmlSection", sectionSelector: step.section, reader: step.edition }
@@ -1073,6 +1089,7 @@ function executeReplay(
       ? { section: entry.section, hiddenClasses: admission.hiddenClasses }
       : undefined;
   let entryRange: DateRange | undefined;
+  let archiveWatch: ArchiveWatchProof | undefined;
   for (const step of recipe.steps) {
     const context: StepContext = { stepId: step.id, required: step.required !== false };
     try {
@@ -1087,6 +1104,7 @@ function executeReplay(
         linkScope && { entryRange, hiddenClasses: linkScope.hiddenClasses },
       );
       if (linkScope && step === entry) entryRange = collected.dateRange;
+      if (collected.archiveWatch) archiveWatch = collected.archiveWatch;
       docs.set(step.id, collected.doc);
       documents.push(collected.evidence);
       Object.assign(observations, collected.observations);
@@ -1160,6 +1178,7 @@ function executeReplay(
       editionYear: binding.editionYear,
       documents,
       observations,
+      ...(archiveWatch && { archiveWatch }),
     },
     steps,
   };

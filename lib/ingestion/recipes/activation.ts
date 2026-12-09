@@ -145,6 +145,10 @@ export async function changeRecipeActivation(db: PrismaClient, input: Activation
           throw new RecipeSelectionInputError(
             "Admission evidence requires a linked admission revision",
           );
+        if (pair.recipe.steps[0].archiveWatch)
+          throw new RecipeSelectionConflictError(
+            "Archive observation requires a verified protected review destination",
+          );
         editionId = pair.editionId;
         if (pair.recipe.linkedAdmission) linkedAdmission = pair;
         else {

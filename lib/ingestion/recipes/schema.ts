@@ -14,14 +14,8 @@ const selector = z
   .string()
   .max(120)
   .regex(new RegExp(`^(?:${simple})(?: > (?:${simple})){0,3}$`));
-const jsonPath = z
-  .array(
-    z.union([
-      z.string().regex(/^[A-Za-z@][A-Za-z0-9_@-]{0,63}$/),
-      z.number().int().min(0).max(149),
-    ]),
-  )
-  .max(8);
+const jsonProperty = z.string().regex(/^[A-Za-z@][A-Za-z0-9_@-]{0,63}$/);
+const jsonPath = z.array(z.union([jsonProperty, z.number().int().min(0).max(149)])).max(8);
 const id = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
 const path = z
   .string()
@@ -157,6 +151,27 @@ const pricedOrdinaryAdmission = z
       new Set(productLabels.map((label) => label.toLowerCase())).size === productLabels.length,
   );
 const ordinaryAdmission = z.union([literalOrdinaryAdmission, pricedOrdinaryAdmission]);
+const archiveWatch = z.strictObject({
+  heroFormat: z.enum(["englishMonthFirst", "germanDayFirst"]).array().min(1).max(2),
+  adjacentVenueSelector: selector,
+  venueText: proofText,
+  embeddedId: z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/),
+  embeddedPath: jsonPath.min(1),
+  embeddedFields: z
+    .strictObject({
+      published: jsonProperty,
+      name: jsonProperty,
+      startDate: jsonProperty,
+      endDate: jsonProperty,
+    })
+    .refine((fields) => new Set(Object.values(fields)).size === 4, {
+      message: "Archive embedded field keys must be distinct",
+    }),
+  embeddedName: proofText,
+  eventName: proofText,
+  eventType: z.enum(["Festival", "Event", "MusicEvent"]),
+  recoverMissingEventBrace: z.literal(true).optional(),
+});
 const organizerInterval = z.strictObject({
   selector,
   dayCount: z.number().int().min(2).max(7),
@@ -230,6 +245,7 @@ const step = z.strictObject({
   lineupCardInterval: lineupCardInterval.optional(),
   lineupLinkInterval: lineupLinkInterval.optional(),
   linkedLineup: linkedLineup.optional(),
+  archiveWatch: archiveWatch.optional(),
   fields: z.strictObject({
     lineup: valueReader.optional(),
     headliners: z.strictObject({ kind: z.literal("html"), selector }).optional(),
@@ -285,6 +301,27 @@ export const importerRecipe = z
         ctx.addIssue({ code: "custom", path: ["steps", index], message: "Invalid document graph" });
       }
       prior.set(item.id, item.format);
+      if (
+        item.archiveWatch &&
+        (steps.length !== 1 ||
+          item.access.kind !== "entry" ||
+          item.required === false ||
+          item.format !== "html" ||
+          !item.section ||
+          item.edition.kind !== "html" ||
+          Object.keys(item.edition).length !== 2 ||
+          Object.keys(item.fields).length !== 0 ||
+          item.organizerInterval ||
+          item.lineupCardInterval ||
+          item.linkedLineup)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["steps", index, "archiveWatch"],
+          message:
+            "Archive observation requires one scoped HTML homepage without catalogue readers",
+        });
+      }
       if (
         item.organizerInterval &&
         (steps.length !== 1 ||
@@ -511,7 +548,7 @@ export const importerRecipe = z
         }
       }
     }
-    if (!fields.size)
+    if (!fields.size && !steps[0].archiveWatch)
       ctx.addIssue({ code: "custom", path: ["steps"], message: "No output fields" });
   });
 
@@ -540,6 +577,8 @@ export function validateRecipePair(bindingInput: unknown, recipeInput: unknown) 
     throw new RecipeTargetError("Lineup card interval requires a single authorized entry document");
   if (recipe.steps[0].lineupLinkInterval && binding.documentPaths.length !== 1)
     throw new RecipeTargetError("Lineup links require a single authorized entry document");
+  if (recipe.steps[0].archiveWatch && binding.documentPaths.length !== 1)
+    throw new RecipeTargetError("Archive observation requires a single authorized homepage");
   if (recipe.linkedAdmission && binding.documentPaths.length !== 2)
     throw new RecipeTargetError("Linked admission requires exactly two authorized documents");
   if (recipe.steps[0].linkedLineup && binding.documentPaths.length !== 1)

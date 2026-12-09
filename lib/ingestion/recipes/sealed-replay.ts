@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { archiveWatchProof } from "./archive-watch.ts";
 import {
   captureAcquisition,
   captureFailure,
@@ -65,6 +66,7 @@ const manifestV2 = manifestV1.extend({
   documents: z.array(z.unknown()).max(MAX_DOCUMENTS).pipe(z.array(acquiredDocument)),
   acquisitionFailures: acquisitionFailureList.optional(),
   linkedAdmission: linkedAdmissionEvidence.optional(),
+  archiveWatch: archiveWatchProof.optional(),
 });
 const manifestSchema = z.discriminatedUnion("version", [manifestV1, manifestV2]);
 
@@ -181,7 +183,9 @@ export function prepareRecipeCaptureSet(
   if (failures?.length && !acquisition) throw new Error("Missing capture acquisition receipts");
   const acquisitionFailures = failures?.length ? acquisitionFailureList.parse(failures) : undefined;
   const preview =
-    acquisitionFailures || (acquisition !== undefined && pair.recipe.linkedAdmission)
+    acquisitionFailures ||
+    (acquisition !== undefined &&
+      (pair.recipe.linkedAdmission || pair.recipe.steps[0].archiveWatch))
       ? diagnoseRecipeReplay(pair.binding, pair.recipe, ordered)
       : undefined;
   if (acquisitionFailures && preview && !matchesFailedSteps(acquisitionFailures, preview))
@@ -203,6 +207,7 @@ export function prepareRecipeCaptureSet(
             pair.recipe.linkedAdmission && {
               linkedAdmission: describeLinkedAdmission(preview),
             }),
+          ...(preview?.archiveWatch && { archiveWatch: preview.archiveWatch }),
         });
   if (manifest.documents.some((doc) => doc.observedAt >= manifest.expiresAt)) {
     throw new Error("Capture must precede expiry");
@@ -298,6 +303,8 @@ export function replaySealedRecipe(
   if (manifest.version === 2) {
     const linked = pair.recipe.linkedAdmission ? describeLinkedAdmission(preview) : undefined;
     if (JSON.stringify(manifest.linkedAdmission) !== JSON.stringify(linked))
+      return { status: "invalid" };
+    if (JSON.stringify(manifest.archiveWatch) !== JSON.stringify(preview.archiveWatch))
       return { status: "invalid" };
   }
   return { status: "replayed", preview, ...(acquisitionFailures && { acquisitionFailures }) };

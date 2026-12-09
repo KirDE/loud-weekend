@@ -1,5 +1,6 @@
-import { access, lstat, readFile, writeFile, rename, mkdir, stat } from "node:fs/promises";
+import { access, lstat, mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
 import { constants } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
@@ -12,6 +13,8 @@ const lineupReviewClient =
   "/usr/local/libexec/loud-weekend-lineup/scripts/lineup-review-client.mjs";
 const admissionReviewClient =
   "/usr/local/libexec/loud-weekend-admission/scripts/admission-review-client.mjs";
+const archiveReviewClient =
+  "/usr/local/libexec/loud-weekend-archive/scripts/archive-review-client.mjs";
 
 async function reviewToolAvailable(client) {
   try {
@@ -134,8 +137,32 @@ export function eventPrompt(
   organizerTool = false,
   lineupTool = false,
   admissionTool = false,
+  archiveTool = false,
 ) {
   if (event.kind === "recipe") {
+    if (event.profile === "archive" && archiveTool) {
+      const archiveArgs = `${event.eventId} ${event.sourceId}`;
+      return (
+        `Loud Weekend archive review. Read ${runbook}. Send no preliminary updates. ` +
+        `Run ${archiveReviewClient} inspect ${archiveArgs}. ` +
+        "Check the stable source and case, current edition, and bounded sealed observation. " +
+        `For a ready case, run ${archiveReviewClient} hold ${archiveArgs} with the returned proofSha256. ` +
+        "If the hold response is uncertain, repeat that exact hold once. " +
+        "If the client returns inspectAgain, inspect once more and use only a newly returned ready proof. " +
+        "When provided, copy terminalMessage exactly as the normal final reply in the configured topic. " +
+        "For noReply: true, reply NO_REPLY and send nothing else. " +
+        "For a remaining blocker, report it once in Russian with the stable case ID. " +
+        "Do not reject the case, alter source selection or data, call providers, or send messages through other tools."
+      );
+    }
+    if (event.profile === "archive")
+      return (
+        "Loud Weekend archive observation requires manual review. Send one concise final message in Russian " +
+        "with the source ID and case ID for an authorized administrator doing protected recipe review. " +
+        "Use the normal final reply in the configured topic. Make no tool calls or decisions. " +
+        "The existing native source check already completed. Do not retry, poll, change data or invoke providers. " +
+        `Archive case (archiveCase): ${JSON.stringify({ sourceId: event.sourceId, eventId: event.eventId })}`
+      );
     if (event.profile === "admission") return admissionEventPrompt(event, runbook, admissionTool);
     if (event.profile === "lineup") return lineupEventPrompt(event, runbook, lineupTool);
     const review = event.notice === "review";
@@ -200,7 +227,7 @@ export async function receiveEvent(event, config, deps = {}) {
   });
   if (!response.ok) throw new Error("Event lookup unavailable");
   const verified = await response.json();
-  let admissionRunId;
+  let gatewayRunId;
   if (verified.ready !== true) {
     if (verified.obsolete !== true) throw new Error("Event temporarily unavailable");
     // Obsolete events are acknowledged without spending model tokens.
@@ -224,10 +251,22 @@ export async function receiveEvent(event, config, deps = {}) {
       event.profile === "admission" &&
       config.admissionReviewTool === true &&
       (await (deps.admissionToolAvailable ?? (() => reviewToolAvailable(admissionReviewClient)))());
+    const archiveTool =
+      event.kind === "recipe" &&
+      event.profile === "archive" &&
+      config.archiveReviewTool === true &&
+      (await (deps.archiveToolAvailable ?? (() => reviewToolAvailable(archiveReviewClient)))());
     const params = {
       agentId: config.agentId,
       sessionKey: config.sessionKey,
-      message: eventPrompt(event, config.runbook, organizerTool, lineupTool, admissionTool),
+      message: eventPrompt(
+        event,
+        config.runbook,
+        organizerTool,
+        lineupTool,
+        admissionTool,
+        archiveTool,
+      ),
       idempotencyKey: "festival-import-" + event.eventId,
       deliver: true,
       channel: "telegram",
@@ -269,23 +308,38 @@ export async function receiveEvent(event, config, deps = {}) {
       !["accepted", "ok", "queued", "in_flight"].includes(result.status)
     )
       throw new Error("Event admission not confirmed");
-    if (event.kind === "recipe" && event.profile === "admission") {
+    if (event.kind === "recipe" && (event.profile === "admission" || archiveTool)) {
       if (typeof result.runId !== "string" || !/^[A-Za-z0-9_.:-]{1,160}$/.test(result.runId))
-        throw new Error("Invalid admission run identifier");
-      admissionRunId = result.runId;
+        throw new Error("Invalid review run identifier");
+      gatewayRunId = result.runId;
     }
   }
-  const tmp = receipt + ".tmp";
-  await writeFile(
-    tmp,
-    JSON.stringify({
-      status: "accepted",
-      at: new Date().toISOString(),
-      ...(admissionRunId && { gatewayRunId: admissionRunId }),
-    }),
-    { mode: 0o600 },
-  );
-  await rename(tmp, receipt);
+  const tmp = `${receipt}.${randomUUID()}.tmp`;
+  const file = await open(tmp, "wx", 0o600);
+  try {
+    try {
+      await file.writeFile(
+        JSON.stringify({
+          status: "accepted",
+          at: new Date().toISOString(),
+          ...(gatewayRunId && { gatewayRunId }),
+        }),
+      );
+    } finally {
+      await file.close();
+    }
+    await rename(tmp, receipt);
+  } catch (error) {
+    await rm(tmp, { force: true });
+    // A concurrent replacement can deny rename on some filesystems. It counts only
+    // if the sibling has already committed the same accepted receipt.
+    if (!["EACCES", "EEXIST", "EPERM"].includes(error.code)) throw error;
+    const existing = await readFile(receipt, "utf8")
+      .then(JSON.parse)
+      .catch(() => null);
+    if (existing?.status !== "accepted" || (gatewayRunId && existing.gatewayRunId !== gatewayRunId))
+      throw error;
+  }
   return { eventId: event.eventId, status: "accepted" };
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

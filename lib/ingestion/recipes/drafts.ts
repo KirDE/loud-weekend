@@ -29,6 +29,20 @@ export function isDirectRecipeSource(source: {
   );
 }
 
+export function isArchiveWatchSource(
+  source: Parameters<typeof isDirectRecipeSource>[0] & {
+    strategies: string[];
+    parserKey: string | null;
+  },
+) {
+  return (
+    isDirectRecipeSource(source) &&
+    source.parserKey === "manual_review" &&
+    source.strategies.length === 1 &&
+    source.strategies[0] === "manual_review"
+  );
+}
+
 function assertSource(
   source: Awaited<ReturnType<typeof registeredSource>>,
   { binding, recipe }: ReturnType<typeof validateRecipePair>,
@@ -57,6 +71,14 @@ function assertSource(
     (source.edition.recordState !== "CURRENT" || !isDirectRecipeSource(source))
   ) {
     throw new RecipeNotApplicableError("Linked admission requires the exact direct current source");
+  }
+  if (
+    recipe.steps[0].archiveWatch &&
+    (source.edition.recordState !== "CURRENT" || !isArchiveWatchSource(source))
+  ) {
+    throw new RecipeNotApplicableError(
+      "Archive observation requires the exact direct current manual source",
+    );
   }
 }
 
@@ -89,7 +111,7 @@ function assertOperationalReaders(recipe: ReturnType<typeof validateRecipePair>[
   const [entry] = recipe.steps;
   if (recipe.linkedAdmission) return;
   // Schema validation limits these profiles to one direct document and one review field.
-  if (entry.organizerInterval || scopedLineupProfile(entry)) return;
+  if (entry.organizerInterval || scopedLineupProfile(entry) || entry.archiveWatch) return;
   if (
     recipe.steps.length === 1 &&
     entry.edition.kind === "html" &&

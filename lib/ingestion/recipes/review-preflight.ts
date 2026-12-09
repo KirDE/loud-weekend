@@ -1,4 +1,11 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { readArchiveEventHold, type ArchiveEventCase } from "./archive-event-hold.ts";
+import {
+  archiveEpisodeEventId,
+  archiveReviewEvidence,
+  readArchiveEpisodeCandidate,
+  readArchiveReviewEpisode,
+} from "./archive-review-episode.ts";
 import { catalogueContextMatches, readRecipeCatalogueContext } from "./catalogue-context.ts";
 import {
   RECIPE_WORKER_LABEL,
@@ -7,6 +14,7 @@ import {
   type CaptureAttempt,
 } from "./capture-store.ts";
 import {
+  isArchiveWatchSource,
   isDirectRecipeSource,
   RecipeAdministratorRequiredError,
   requireRecipeAdministrator,
@@ -40,6 +48,9 @@ type ReviewBlocker =
   | "admissionAcquisitionUnproven"
   | "admissionSourceMismatch"
   | "admissionApplicationPending"
+  | "archiveObservationOnly"
+  | "archiveAcquisitionUnproven"
+  | "archiveSourceMismatch"
   | "recipeEditionDatesUnproven"
   | "recipeEditionDatesMismatch"
   | "captureExpired";
@@ -105,6 +116,26 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
   const recipe = importerRecipe.safeParse(run.draft.recipe);
   if (!recipe.success) return blocked("replayUnavailable");
   const scopedLineup = scopedLineupProfile(recipe.data.steps[0]);
+  const archiveRecipe = recipe.data.steps[0].archiveWatch;
+  let archiveWatch;
+  let archiveEvidenceSha256;
+  if (archiveRecipe) {
+    if (application) return blocked("archiveObservationOnly");
+    const manifest = readSealedRecipeManifest(run.manifest, run.manifestSha256);
+    if (
+      manifest?.version !== 2 ||
+      !manifest.archiveWatch ||
+      manifest.documents.length !== 1 ||
+      manifest.documents[0].sha256 !== entry.documentSha256 ||
+      run.recordedBy !== RECIPE_WORKER_LABEL ||
+      (scope === "staging" && !worker)
+    )
+      return blocked("archiveAcquisitionUnproven");
+    archiveWatch = manifest.archiveWatch;
+    archiveEvidenceSha256 = archiveReviewEvidence(manifest, entry.url);
+    if (archiveWatch.outcome === "review" && !archiveEvidenceSha256)
+      return blocked("archiveAcquisitionUnproven");
+  }
   const linkedAdmission = recipe.data.linkedAdmission;
   if (scope === "admissionApplication" && !linkedAdmission)
     return blocked("admissionAcquisitionUnproven");
@@ -196,7 +227,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
       OR:
         scope === "staging"
           ? [liveClaim]
-          : application
+          : application || archiveRecipe
             ? [completedClaim]
             : [liveClaim, completedClaim],
       recipeActivation: { is: { revision: attempt.revision, generation: attempt.generation } },
@@ -211,9 +242,12 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
       fetchUrl: true,
       followLinkPattern: true,
       requestHeaders: true,
+      parserKey: true,
+      strategies: true,
     },
   });
   if (!source) return blocked("attemptNotCurrent");
+  if (archiveRecipe && !isArchiveWatchSource(source)) return blocked("archiveSourceMismatch");
   if (scopedLineup && !isDirectRecipeSource(source)) return blocked("lineupPageMismatch");
   if (linkedAdmission && !isDirectRecipeSource(source)) return blocked("admissionSourceMismatch");
   const completed =
@@ -222,32 +256,34 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     source.reviewPinId === attempt.id &&
     source.leaseExpiresAt === null &&
     source.lastAttemptAt?.getTime() === source.updatedAt.getTime();
-  const current = await readRecipeCatalogueContext(
-    tx,
-    attempt.editionId,
-    baseline.version === 4 ? 4 : 3,
-  );
   let scopedLineupMatch;
-  if (scopedLineup) {
-    const pinned = verifyScopedLineupInterval(lineup, entry.url, baseline);
-    if (pinned.status === "blocked") {
-      return { ...blocked(pinned.reason), collectionOutcome: "parser_error" as const };
+  if (!archiveRecipe) {
+    const current = await readRecipeCatalogueContext(
+      tx,
+      attempt.editionId,
+      baseline.version === 4 ? 4 : 3,
+    );
+    if (scopedLineup) {
+      const pinned = verifyScopedLineupInterval(lineup, entry.url, baseline);
+      if (pinned.status === "blocked") {
+        return { ...blocked(pinned.reason), collectionOutcome: "parser_error" as const };
+      }
+      const live = verifyScopedLineupInterval(lineup, entry.url, current);
+      if (live.status === "blocked") return blocked(live.reason);
+      scopedLineupMatch = {
+        reviewScope:
+          scopedLineup.reviewPolicy === "additive"
+            ? ("scopedLineupAdditions" as const)
+            : ("scopedLineupNoChange" as const),
+        lineupInterval: pinned.interval,
+        lineupCoverage:
+          "coverage" in scopedLineup && scopedLineup.coverage === "partial"
+            ? ("partial" as const)
+            : undefined,
+      };
     }
-    const live = verifyScopedLineupInterval(lineup, entry.url, current);
-    if (live.status === "blocked") return blocked(live.reason);
-    scopedLineupMatch = {
-      reviewScope:
-        scopedLineup.reviewPolicy === "additive"
-          ? ("scopedLineupAdditions" as const)
-          : ("scopedLineupNoChange" as const),
-      lineupInterval: pinned.interval,
-      lineupCoverage:
-        "coverage" in scopedLineup && scopedLineup.coverage === "partial"
-          ? ("partial" as const)
-          : undefined,
-    };
+    if (!catalogueContextMatches(current, baseline)) return blocked("catalogueChanged");
   }
-  if (!catalogueContextMatches(current, baseline)) return blocked("catalogueChanged");
   const organizer = preview.observations.organizerName;
   if (organizer?.interval) {
     const reason = organizerIntervalBlocker(
@@ -275,6 +311,8 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     baseline,
     preview,
     acquisitionFailures,
+    ...(archiveWatch && { archiveWatch }),
+    ...(archiveEvidenceSha256 && { archiveEvidenceSha256 }),
     admissionObservation,
     ...scopedLineupMatch,
   };
@@ -297,6 +335,86 @@ function inReviewSnapshot<T>(db: PrismaClient, read: (tx: Prisma.TransactionClie
 export async function inspectRecipeReviewInput(db: PrismaClient, key: ReviewKey) {
   const request = { id: key.id, actorId: key.actorId };
   return inReviewSnapshot(db, (tx) => checkRecipeReviewInput(tx, request, "apparentMatch"));
+}
+
+/** Resolve a notice to the latest exact candidate for that same archived-evidence episode. */
+export function inspectArchiveCase(
+  db: PrismaClient,
+  request: ArchiveEventCase & { actorId: string },
+) {
+  return inReviewSnapshot(db, async (tx) => {
+    await requireRecipeAdministrator(tx, request.actorId);
+    const result = await readArchiveCaseSnapshot(tx, request);
+    if (result.status !== "pendingMatch") return result;
+    const { episode: _episode, match: _match, ...identity } = result;
+    const hold = await readArchiveEventHold(tx, {
+      sourceId: request.sourceId,
+      eventId: request.eventId,
+    });
+    return {
+      ...identity,
+      ...(hold.status === "recorded" && { operatorHoldAuditId: hold.receipt.auditId }),
+    };
+  });
+}
+
+export async function readArchiveCaseSnapshot(
+  tx: Prisma.TransactionClient,
+  { sourceId, eventId, actorId }: ArchiveEventCase & { actorId: string },
+  lock = false,
+) {
+  const episode = await readArchiveReviewEpisode(tx, sourceId);
+  const missing = { status: "notFound" as const };
+  if (!episode || archiveEpisodeEventId(episode) !== eventId) return missing;
+  const source = await tx.festivalSource.findFirst({
+    where: {
+      id: sourceId,
+      enabled: true,
+      configurationBackfilledAt: { not: null },
+      editionId: episode.editionId,
+      edition: { recordState: "CURRENT" },
+      recipeActivation: { is: { generation: episode.generation, revision: episode.revision } },
+    },
+  });
+  if (!source || !isArchiveWatchSource(source)) return missing;
+  const candidate = await readArchiveEpisodeCandidate(tx, episode);
+  if (!candidate || candidate.attempt.requestedUrl !== source.url) return missing;
+  const { candidateId, captureId, manifestSha256 } = episode;
+  const identity = { sourceId, eventId, candidateId, captureId, manifestSha256 };
+  if (candidate.reviewState === "REJECTED") {
+    const receipt = await readRecipeRejectionReceipt(tx, candidateId);
+    const rejection = matchRecipeRejectionReceipt(candidate, receipt);
+    return rejection ? { status: "rejected" as const, ...identity, ...rejection } : missing;
+  }
+  const review = { id: captureId, actorId };
+  const match = lock
+    ? await lockRecipeReviewInput(tx, review, "decision")
+    : await checkRecipeReviewInput(tx, review, "apparentMatch", "decision");
+  if (match.status === "blocked") {
+    return { status: "pendingBlocked" as const, reason: match.reason };
+  }
+  if (lock) {
+    const [pending] = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM "IngestionCandidate"
+      WHERE id = ${candidateId} AND "reviewState" = 'PENDING' AND publishable = false
+      AND "reviewedAt" IS NULL AND "reviewActor" IS NULL AND "publishedAt" IS NULL FOR SHARE
+    `;
+    if (!pending)
+      return { status: "pendingBlocked" as const, reason: "candidateNotPending" as const };
+  }
+  return match.archiveWatch?.outcome === "review" &&
+    match.archiveEvidenceSha256 === episode.evidenceSha256 &&
+    match.completedAt &&
+    match.attempt.id === episode.attemptPinId &&
+    match.attempt.generation === episode.generation
+    ? {
+        status: "pendingMatch" as const,
+        ...identity,
+        archiveWatch: match.archiveWatch,
+        episode,
+        match,
+      }
+    : missing;
 }
 
 /** Read the disposition of one staged recipe candidate without returning captured documents. */
@@ -397,6 +515,7 @@ export async function inspectStagedRecipeReview(
           observationPreview: reconcileSealedRecipeReview(match),
           collectionOutcome: recipeCollectionOutcome(match.preview.steps),
           ...(match.admissionObservation && { admissionObservation: match.admissionObservation }),
+          ...(match.archiveWatch && { archiveWatch: match.archiveWatch }),
           ...(match.preview.observations.organizerName?.interval && {
             organizerInterval: match.preview.observations.organizerName.interval,
           }),
