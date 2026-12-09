@@ -3,9 +3,11 @@ import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import { db } from "../lib/db.ts";
 import { claimRecipeSourceLease, releaseOwnedSourceLease } from "../lib/ingestion/lease.ts";
+import { drainIngestionNotificationOutbox } from "../lib/ingestion/notification-outbox.ts";
 import { changeRecipeActivation } from "../lib/ingestion/recipes/activation.ts";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
 import {
+  purgeExpiredRecipeCaptureBodies,
   replayStoredRecipeCaptures,
   storeRecipeCaptures,
 } from "../lib/ingestion/recipes/capture-store.ts";
@@ -13,10 +15,15 @@ import { registerRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 import { readRecipeImportEvent } from "../lib/ingestion/recipes/import-event.ts";
 import {
+  approveLinkedAdmissionReview,
+  inspectLinkedAdmissionReview,
+} from "../lib/ingestion/recipes/review-linked-admission.ts";
+import {
   inspectStagedRecipeReview,
   lockCompletedRecipeCandidate,
 } from "../lib/ingestion/recipes/review-preflight.ts";
 import { stageRecipeReview } from "../lib/ingestion/recipes/review-staging.ts";
+import { rejectRecipeReview } from "../lib/ingestion/recipes/review-rejection.ts";
 import {
   readSealedRecipeManifest,
   replaySealedRecipe,
@@ -418,9 +425,10 @@ test("native admission preserves dates-only, unknown stock, failure and deferral
     entryHtml: home.replace("26-29", "25-29"),
     childHtml: tickets.replace("26-29", "25-29"),
   });
-  assert.deepEqual(noncanonicalInterval.result, { status: "failed", reason: "parser_error" });
+  assert.deepEqual(noncanonicalInterval.result, { status: "reviewPending" });
   assert.equal(noncanonicalInterval.manifest.linkedAdmission?.child?.startDate, "2027-08-25");
-  assert.equal(noncanonicalInterval.candidate, undefined);
+  assert.equal(noncanonicalInterval.candidate?.reviewState, "PENDING");
+  assert.equal(noncanonicalInterval.state.consecutiveFailures, 0);
 
   const wrongDestination = await fixture.fetchAndStage({
     childFinal: fixture.origin + "/elsewhere",
@@ -437,7 +445,7 @@ test("native admission preserves dates-only, unknown stock, failure and deferral
   assert.equal(unavailable.manifest.linkedAdmission?.link?.outcome, "approved");
   assert.equal(unavailable.candidate, undefined);
   assert.equal(unavailable.state.reviewPinId, null);
-  assert.equal(unavailable.state.consecutiveFailures, 5);
+  assert.equal(unavailable.state.consecutiveFailures, 2);
   assert(unavailable.state.nextRunAt && unavailable.state.nextRunAt.getTime() > Date.now());
   const deferred = await fixture.fetchAndStage({ pauseAfterEntry: true });
   assert.deepEqual(deferred.requests, [fixture.url]);
@@ -447,4 +455,341 @@ test("native admission preserves dates-only, unknown stock, failure and deferral
   assert.equal(deferred.state.lastError, unavailable.state.lastError);
   assert.equal(deferred.state.reviewPinId, null);
   assert.equal(deferred.candidate, undefined);
+});
+
+type Fixture = Awaited<ReturnType<typeof admissionFixture>>;
+type Staged = Awaited<ReturnType<Fixture["fetchAndStage"]>>;
+
+async function admissionReview(fixture: Fixture, staged: Staged) {
+  assert(staged.candidate);
+  const key = {
+    candidateId: staged.candidate.id,
+    actorId: fixture.scope.actorId,
+    captureId: staged.run.id,
+    manifestSha256: staged.run.manifestSha256,
+  };
+  const plan = await inspectLinkedAdmissionReview(db, key);
+  assert(plan.status === "planned", JSON.stringify(plan));
+  return { key, plan, approval: { ...key, intent: plan.intent, confirmDateCorrection: false } };
+}
+
+test("protected admission publishes status and URL atomically and replays after rollback", async (t) => {
+  const fixture = await admissionFixture(t);
+  const editionWhere = { id: fixture.edition.id };
+  const festivalKey = `${fixture.source.festivalSlug}:${fixture.edition.year}`;
+  const oldUrl = fixture.origin + "/previous-tickets";
+  await db.festivalEdition.update({
+    where: editionWhere,
+    data: {
+      ticketsUrl: oldUrl,
+      sourceUpdatedAt: new Date(0),
+    },
+  });
+  await fixture.register();
+  await fixture.selectFixture();
+  const staged = await fixture.fetchAndStage();
+  const { key, plan, approval } = await admissionReview(fixture, staged);
+  assert.deepEqual(
+    plan.changes.map(({ field }) => field),
+    ["ticketsUrl", "ticketStatus"],
+  );
+  const alternate = await db.user.create({
+    data: {
+      email: `${fixture.source.festivalSlug}-second-admin@example.test`,
+      role: "ADMIN",
+    },
+  });
+  await db.notificationPreference.create({
+    data: {
+      userId: alternate.id,
+      festivalId: festivalKey,
+      channel: "WEB_PUSH",
+      eventType: "TICKETS_ON_SALE",
+    },
+  });
+
+  const oldFacts = () =>
+    db.festivalEdition.findUniqueOrThrow({
+      where: editionWhere,
+      select: { ticketsUrl: true, ticketStatus: true, sourceUpdatedAt: true },
+    });
+  const publicationCount = () =>
+    db.catalogPublication.count({ where: { festivalSlug: fixture.source.festivalSlug } });
+  const counts = await oldFacts();
+  const assertUnchanged = async () => {
+    assert.deepEqual(await oldFacts(), counts);
+    assert.equal(await publicationCount(), 0);
+    assert.equal(await db.editionProvenance.count({ where: { editionId: fixture.edition.id } }), 0);
+    assert.equal(
+      await db.ingestionCandidate
+        .findUniqueOrThrow({ where: { id: key.candidateId } })
+        .then(({ reviewState }) => reviewState),
+      "PENDING",
+    );
+    assert.equal(
+      await db.adminAuditEntry.count({
+        where: { target: key.candidateId, action: "ingestion.recipe.approve-linked-admission" },
+      }),
+      0,
+    );
+  };
+
+  await db.$executeRaw`CREATE FUNCTION linked_admission_reject_effect() RETURNS trigger LANGUAGE plpgsql
+    AS $$ BEGIN RAISE EXCEPTION 'injected admission transaction failure'; END; $$`;
+  try {
+    await db.$executeRaw`CREATE TRIGGER linked_admission_reject_outbox BEFORE INSERT ON "IngestionNotificationOutbox"
+      FOR EACH ROW EXECUTE FUNCTION linked_admission_reject_effect()`;
+    try {
+      await assert.rejects(
+        approveLinkedAdmissionReview(db, approval),
+        /injected admission transaction failure/,
+      );
+      await assertUnchanged();
+    } finally {
+      await db.$executeRaw`DROP TRIGGER linked_admission_reject_outbox ON "IngestionNotificationOutbox"`;
+    }
+    await db.$executeRaw`CREATE TRIGGER linked_admission_reject_audit BEFORE INSERT ON "AdminAuditEntry"
+      FOR EACH ROW WHEN (NEW.action = 'ingestion.recipe.approve-linked-admission')
+      EXECUTE FUNCTION linked_admission_reject_effect()`;
+    try {
+      await assert.rejects(
+        approveLinkedAdmissionReview(db, approval),
+        /injected admission transaction failure/,
+      );
+      await assertUnchanged();
+    } finally {
+      await db.$executeRaw`DROP TRIGGER linked_admission_reject_audit ON "AdminAuditEntry"`;
+    }
+  } finally {
+    await db.$executeRaw`DROP FUNCTION linked_admission_reject_effect()`;
+  }
+
+  assert.deepEqual(
+    await approveLinkedAdmissionReview(db, {
+      ...approval,
+      intent: { ...approval.intent, decisionSha256: "b".repeat(64) },
+    }),
+    { status: "blocked", reason: "intentMismatch" },
+  );
+  const receipt = await approveLinkedAdmissionReview(db, approval);
+  assert(receipt.status === "approved" && receipt.publicationId);
+  assert.deepEqual(await approveLinkedAdmissionReview(db, approval), receipt);
+  assert.deepEqual(
+    await db.festivalSource.findUniqueOrThrow({ where: { id: fixture.source.id } }),
+    staged.state,
+  );
+  assert.deepEqual(await approveLinkedAdmissionReview(db, { ...approval, actorId: alternate.id }), {
+    status: "blocked",
+    reason: "decisionConflict",
+  });
+  const published = await db.catalogPublication.findUniqueOrThrow({
+    where: { id: receipt.publicationId },
+    include: { playlistRefresh: true, notificationOutbox: true },
+  });
+  assert.deepEqual(published.fields, ["ticketsUrl", "ticketStatus"]);
+  assert.equal(published.playlistRefresh, null);
+  assert.equal(published.notificationOutbox.length, 2);
+  assert.deepEqual(await oldFacts(), {
+    ticketsUrl: fixture.childUrl,
+    ticketStatus: "AVAILABLE",
+    sourceUpdatedAt: new Date(plan.observedAt),
+  });
+  await drainIngestionNotificationOutbox(db);
+  await drainIngestionNotificationOutbox(db);
+  const events = await db.notificationEvent.findMany({
+    where: { festivalId: festivalKey },
+    include: { deliveries: true },
+  });
+  assert.equal(events.length, 2);
+  for (const event of events) {
+    assert.equal(event.type, "TICKETS_ON_SALE");
+    assert.equal(event.deliveries.length, 1);
+    assert.equal(event.deliveries[0].userId, alternate.id);
+    assert.equal(event.deliveries[0].status, "PENDING");
+  }
+  await changeRecipeActivation(db, {
+    ...fixture.scope,
+    expectedGeneration: 1,
+    reason: "Exercise recovery after rollback",
+    target: null,
+  });
+  const purged = await purgeExpiredRecipeCaptureBodies(
+    db,
+    { id: staged.run.id, actorId: key.actorId },
+    new Date(staged.run.expiresAt.getTime() + 1).toISOString(),
+  );
+  assert.equal(purged.count, 2);
+  assert.deepEqual(await approveLinkedAdmissionReview(db, approval), receipt);
+  const recovered = await inspectLinkedAdmissionReview(db, key);
+  assert.equal(recovered.status, "approved");
+  if (recovered.status === "approved") assert.deepEqual(recovered.observation, plan.observation);
+  const normalRead = await inspectStagedRecipeReview(db, key);
+  assert(normalRead.status === "approved" && "admissionChanges" in normalRead);
+  assert.deepEqual(normalRead.admissionChanges, plan.changes);
+  assert.equal(await publicationCount(), 1);
+});
+
+test("admission fills missing dates from a dates-only run and fences a later correction", async (t) => {
+  const fixture = await admissionFixture(t);
+  const where = { id: fixture.edition.id };
+  await db.festivalEdition.update({ where, data: { startDate: null, endDate: null } });
+  await fixture.register();
+  await fixture.selectFixture();
+  const { plan: fill, approval: first } = await admissionReview(
+    fixture,
+    await fixture.fetchAndStage({ entryHtml: dates }),
+  );
+  assert.deepEqual(
+    fill.changes.map(({ field }) => field),
+    ["startDate", "endDate"],
+  );
+  assert.equal(fill.requiresDateCorrection, false);
+  const filled = await approveLinkedAdmissionReview(db, first);
+  assert(filled.status === "approved" && filled.publicationId);
+  assert.equal((await db.festivalEdition.findUniqueOrThrow({ where })).ticketStatus, "SOLD_OUT");
+  const shiftedHome = home.replace("26-29", "27-30");
+  const shiftedTickets = tickets.replace("26-29", "27-30");
+  const unproven = await fixture.fetchAndStage({ entryHtml: shiftedHome.replace(link, "") });
+  assert.deepEqual(unproven.result, { status: "reviewPending" });
+  assert(unproven.candidate);
+  assert.deepEqual(
+    await inspectLinkedAdmissionReview(db, {
+      candidateId: unproven.candidate.id,
+      actorId: fixture.scope.actorId,
+      captureId: unproven.run.id,
+      manifestSha256: unproven.run.manifestSha256,
+    }),
+    { status: "blocked", reason: "admissionDateCorrectionUnproven" },
+  );
+  assert.equal(unproven.state.consecutiveFailures, 0);
+  const next = await fixture.fetchAndStage({ entryHtml: shiftedHome, childHtml: shiftedTickets });
+  const { plan, approval } = await admissionReview(fixture, next);
+  assert.equal(plan.requiresDateCorrection, true);
+  assert.deepEqual(await approveLinkedAdmissionReview(db, approval), {
+    status: "blocked",
+    reason: "dateCorrectionConfirmationRequired",
+  });
+  await db.festivalEdition.update({ where, data: { ticketsUrl: fixture.origin + "/manual" } });
+  assert.deepEqual(
+    await approveLinkedAdmissionReview(db, { ...approval, confirmDateCorrection: true }),
+    {
+      status: "blocked",
+      reason: "catalogueChanged",
+    },
+  );
+  await db.festivalEdition.update({ where, data: { ticketsUrl: fixture.childUrl } });
+  const changed = await approveLinkedAdmissionReview(db, {
+    ...approval,
+    confirmDateCorrection: true,
+  });
+  assert(changed.status === "approved" && changed.publicationId);
+  const publication = await db.catalogPublication.findUniqueOrThrow({
+    where: { id: changed.publicationId },
+    include: { playlistRefresh: true, notificationOutbox: true },
+  });
+  assert.deepEqual(publication.fields, ["startDate", "endDate", "ticketStatus"]);
+  assert.equal(publication.playlistRefresh, null);
+  assert(
+    publication.notificationOutbox.some(({ dedupeKey }) =>
+      dedupeKey.includes(":FESTIVAL_DATE_MOVED:"),
+    ),
+  );
+});
+
+test("admission settles no-op once and a different manual decision blocks a pending intent", async (t) => {
+  const fixture = await admissionFixture(t);
+  await db.festivalEdition.update({
+    where: { id: fixture.edition.id },
+    data: { ticketStatus: "AVAILABLE" },
+  });
+  await fixture.register();
+  await fixture.selectFixture();
+  const { approval, plan } = await admissionReview(fixture, await fixture.fetchAndStage());
+  assert.deepEqual(plan.changes, []);
+  const receipt = await approveLinkedAdmissionReview(db, approval);
+  assert(receipt.status === "approved" && receipt.publicationId === null);
+  assert.deepEqual(await approveLinkedAdmissionReview(db, approval), receipt);
+  const second = await admissionReview(fixture, await fixture.fetchAndStage());
+  const rejection = await rejectRecipeReview(db, { ...second.key, reason: "insufficientEvidence" });
+  assert.equal(rejection.status, "rejected");
+  assert.deepEqual(await approveLinkedAdmissionReview(db, second.approval), {
+    status: "blocked",
+    reason: "candidateNotPending",
+  });
+  const stale = await admissionReview(fixture, await fixture.fetchAndStage());
+  await changeRecipeActivation(db, {
+    ...fixture.scope,
+    expectedGeneration: 1,
+    reason: "Fence an undecided candidate",
+    target: null,
+  });
+  assert.deepEqual(await approveLinkedAdmissionReview(db, stale.approval), {
+    status: "blocked",
+    reason: "attemptNotCurrent",
+  });
+  assert.equal(
+    await db.catalogPublication.count({ where: { festivalSlug: fixture.source.festivalSlug } }),
+    0,
+  );
+});
+
+test("linked admission preserves newer field evidence and stages exactly one sold-out notice", async (t) => {
+  const fixture = await admissionFixture(t);
+  const editionId = fixture.edition.id;
+  await db.festivalEdition.update({
+    where: { id: editionId },
+    data: { ticketStatus: "AVAILABLE" },
+  });
+  await fixture.register();
+  await fixture.selectFixture();
+  const correction = await fixture.fetchAndStage({
+    entryHtml: home.replace("26-29", "27-30"),
+    childHtml: tickets.replace("26-29", "27-30"),
+  });
+  const { plan, approval } = await admissionReview(fixture, correction);
+  await db.editionProvenance.create({
+    data: {
+      editionId,
+      field: "startDate",
+      url: fixture.url,
+      checkedAt: new Date(Date.parse(plan.observedAt) + 60_000),
+      note: "Later checked date evidence",
+    },
+  });
+  assert.deepEqual(
+    await approveLinkedAdmissionReview(db, { ...approval, confirmDateCorrection: true }),
+    {
+      status: "blocked",
+      reason: "admissionFreshnessStale",
+    },
+  );
+  assert.equal(
+    await db.catalogPublication.count({ where: { festivalSlug: fixture.source.festivalSlug } }),
+    0,
+  );
+
+  const soldOut = tickets
+    .replace("On sale", "Sold Out")
+    .replace("<a href=", '<a aria-disabled="true" href=');
+  const terminal = await admissionReview(
+    fixture,
+    await fixture.fetchAndStage({ childHtml: soldOut }),
+  );
+  assert.deepEqual(
+    terminal.plan.changes.map(({ field }) => field),
+    ["ticketStatus"],
+  );
+  const approved = await approveLinkedAdmissionReview(db, terminal.approval);
+  assert(approved.status === "approved" && approved.publicationId);
+  const outbox = await db.ingestionNotificationOutbox.findMany({
+    where: { publicationId: approved.publicationId },
+  });
+  assert.deepEqual(
+    outbox.map(({ dedupeKey }) => dedupeKey.split(":").at(-2)),
+    ["TICKETS_SOLD_OUT"],
+  );
+  assert.equal(
+    await db.catalogPlaylistRefresh.count({ where: { publicationId: approved.publicationId } }),
+    0,
+  );
 });

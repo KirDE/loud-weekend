@@ -13,6 +13,7 @@ import {
 } from "./drafts.ts";
 import { recipeCollectionOutcome } from "./replay.ts";
 import { verifyScopedLineupInterval } from "./review-lineup-scope.ts";
+import { readLinkedAdmissionApproval } from "./review-linked-admission-receipt.ts";
 import { reconcileSealedRecipeReview } from "./review-observations.ts";
 import { organizerIntervalBlocker } from "./review-organizer-plan.ts";
 import {
@@ -53,15 +54,16 @@ async function databaseTime(tx: Prisma.TransactionClient) {
 
 type ReviewKey = { id: string; actorId: string };
 type WorkerReviewKey = { id: string; worker: CaptureAttempt };
+type ReviewScope = "staging" | "decision" | "application" | "admissionApplication";
 
 async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMatch">(
   tx: Prisma.TransactionClient,
   request: ReviewKey | WorkerReviewKey,
   matched: Match,
-  scope: "staging" | "decision" | "application" = "staging",
+  scope: ReviewScope = "staging",
 ) {
   const lock = matched === "stagingMatch";
-  const application = scope === "application";
+  const application = scope === "application" || scope === "admissionApplication";
   const blocked = (reason: ReviewBlocker) => ({ status: "blocked" as const, reason });
   const now = await databaseTime(tx);
   const worker = "worker" in request ? request.worker : null;
@@ -104,9 +106,11 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
   if (!recipe.success) return blocked("replayUnavailable");
   const scopedLineup = recipe.data.steps[0].lineupCardInterval;
   const linkedAdmission = recipe.data.linkedAdmission;
+  if (scope === "admissionApplication" && !linkedAdmission)
+    return blocked("admissionAcquisitionUnproven");
   let admissionObservation;
   if (linkedAdmission) {
-    if (application) return blocked("admissionApplicationPending");
+    if (scope === "application") return blocked("admissionApplicationPending");
     if (baseline.version !== 4) return blocked("missingBaseline");
     const manifest = readSealedRecipeManifest(run.manifest, run.manifestSha256);
     admissionObservation = manifest?.version === 2 ? manifest.linkedAdmission : undefined;
@@ -119,17 +123,6 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     ) {
       return blocked("admissionAcquisitionUnproven");
     }
-    if (!baseline.startDate || !baseline.endDate)
-      return {
-        ...blocked("recipeEditionDatesUnproven"),
-        collectionOutcome: "parser_error" as const,
-      };
-    const { startDate, endDate } = admissionObservation.homepage;
-    if (startDate !== baseline.startDate || endDate !== baseline.endDate)
-      return {
-        ...blocked("recipeEditionDatesMismatch"),
-        collectionOutcome: "parser_error" as const,
-      };
   }
   const lineup = preview.observations.lineup;
   if (scopedLineup) {
@@ -317,6 +310,23 @@ export async function inspectStagedRecipeReview(
       const approval = await readRecipeApproval(tx, candidateId, {
         includeOrganizerEvidence: true,
       });
+      if (approval.status === "missing") {
+        const admission = await readLinkedAdmissionApproval(tx, candidateId);
+        if (admission.status === "approved") {
+          const { auditId, publicationId, reviewedAt, observation, changes } = admission;
+          return {
+            status: "approved" as const,
+            captureId,
+            manifestSha256,
+            auditId,
+            publicationId,
+            reviewedAt,
+            organizerEvidence: undefined,
+            admissionObservation: observation,
+            admissionChanges: changes,
+          };
+        }
+      }
       if (approval.status !== "approved") return { status: "invalid" as const };
       const { auditId, publicationId, reviewedAt, intent, organizerEvidence } = approval;
       return {
@@ -411,7 +421,7 @@ export async function lockRecipeReviewAdministrator(tx: Prisma.TransactionClient
 export async function lockRecipeReviewInput(
   tx: Prisma.TransactionClient,
   key: ReviewKey | WorkerReviewKey,
-  scope: "staging" | "decision" | "application" = "staging",
+  scope: ReviewScope = "staging",
 ) {
   const [settings] = await tx.$queryRaw<{ isolation: string }[]>`
     SELECT current_setting('transaction_isolation') AS isolation
@@ -435,14 +445,20 @@ export async function lockCompletedRecipeCandidate(
     captureId,
     manifestSha256,
     actorId,
+    profile,
   }: {
     candidateId: string;
     captureId: string;
     manifestSha256: string;
     actorId: string;
+    profile?: "linkedAdmission";
   },
 ) {
-  const match = await lockRecipeReviewInput(tx, { id: captureId, actorId }, "application");
+  const match = await lockRecipeReviewInput(
+    tx,
+    { id: captureId, actorId },
+    profile === "linkedAdmission" ? "admissionApplication" : "application",
+  );
   if (match.status !== "stagingMatch") return match;
   const blocked = (reason: "captureMismatch" | "candidateNotPending" | "stagingMismatch") => ({
     status: "blocked" as const,

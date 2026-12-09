@@ -397,8 +397,10 @@ Administrators can register the priced profile with `linkedAdmission: true`.
 It authorizes exactly a dated HTML entry and one HTML child on the same origin
 whose visible interval independently matches both entry dates. The exact
 registered source must bind to the current edition without fetch overrides.
-For staging, the entry interval also has to match the claim's pinned edition
-dates and the version 4 catalogue baseline must still match.
+The version 4 catalogue baseline must still match the locked current edition.
+An observation can fill missing dates. A dates-only observation that differs
+from an existing date can stage without a parser failure. Its correction
+remains blocked until both documents establish the same interval.
 
 The worker requests only the declared child route when one visible, enabled
 anchor proves that route within the entry scope. An absent approved link leaves
@@ -427,8 +429,30 @@ and records an immutable receipt in the same transaction as any status
 publication. A changed status writes only the ticket status, its provenance
 and the observation clock. An unchanged decision records only the receipt.
 An exact retry returns the original receipt instead of publishing again.
-Linked admission application and production activation remain gated pending
-protected receipts and verified publication effects.
+
+For `linkedAdmission`, use `inspectLinkedAdmission` with `candidateId`,
+`captureId` and `manifestSha256` after the native attempt has completed. It
+returns the bounded changes and exact intent. Send that intent and candidate
+ID to `approveLinkedAdmission`. Set `confirmDateCorrection` to `true` only
+when deliberately approving a plan that changes an existing date. Otherwise
+send `false`. Approval checks the active generation, completed attempt,
+immutable discovery and evidence, and current version 4 catalogue baseline
+again under the same locks and transaction. The exact intent, confirmation
+and approving administrator recover the original receipt after capture body
+expiry or rollback. The ordinary candidate read also retains that decision.
+
+A homepage without the approved link can fill blank dates. A correction
+requires corroboration from the exact declared child. Only a verified exact
+linked ticket page can update the public ticket URL. Unknown stock leaves the
+status alone. Any actual change writes only the applicable dates, ticket URL
+or status with their sealed provenance and advances edition freshness only
+when newer. The existing durable notification outbox records qualifying date
+moves, sale and sold-out work in the same commit as the terminal receipt.
+Changed admission does not enqueue playlist work. No-op approval records a
+receipt without extending catalogue freshness or creating effects.
+
+Production activation remains gated on exact reviewed migration differences,
+the scoped Clawdbie operator path and the live acceptance in #881.
 
 Offline diagnostics report a collected, failed or not-attempted outcome for
 each graph step. Linked steps are required unless the pinned recipe marks
