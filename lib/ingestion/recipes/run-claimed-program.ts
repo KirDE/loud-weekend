@@ -1,9 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import type { claimRecipeSourceLease } from "../lease.ts";
-import {
-  verifyProgramLineupEvidence,
-  type ProgramLineupAuthority,
-} from "../recipe-program/evidence.ts";
+import { verifyProgramLineupEvidence } from "../recipe-program/evidence.ts";
 import { runRecipeProgram } from "../recipe-program/runner.ts";
 import { createProgramAcquirer } from "./acquisition.ts";
 import {
@@ -22,12 +19,14 @@ type Claim = NonNullable<Awaited<ReturnType<typeof claimRecipeSourceLease>>>;
 export async function runClaimedProgram(
   db: PrismaClient,
   { lease, pin }: Claim,
-  authority: ProgramLineupAuthority,
   requestForBinding = createNativeRecipeRequest,
 ) {
   const worker = { id: pin.attemptId, owner: lease.owner, updatedAt: lease.updatedAt };
   const scope = { sourceId: pin.sourceId, revision: pin.revision };
   const draft = await readWorkerProgramDraft(db, scope, worker);
+  if (!pin.program || pin.program.programSha256 !== draft.programSha256)
+    throw new Error("Executable code differs from the native claim approval");
+  const { authority } = pin.program;
   if (
     draft.binding.origin + draft.binding.entryPath !== authority.sourceUrl ||
     draft.binding.editionYear !== authority.editionYear

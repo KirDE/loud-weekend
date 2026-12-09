@@ -5,6 +5,7 @@ import {
   type SourceLeaseCompletion,
 } from "../lease.ts";
 import { recordFailedArchiveCheck } from "./archive-watch-attempts.ts";
+import { RECIPE_WORKER_LABEL } from "./capture-store.ts";
 import { completeEarlyObservation } from "./early-observation-receipt.ts";
 import { queueRecipeImportEvent } from "./import-event.ts";
 import { completeStagedRecipeReview } from "./review-staging.ts";
@@ -62,11 +63,11 @@ export async function executeDueRecipe(
     const outcome =
       result.status === "noCapture"
         ? "fetch_error"
-        : "collectionOutcome" in result &&
-            (result.collectionOutcome === "fetch_error" ||
-              result.collectionOutcome === "parser_error")
-          ? result.collectionOutcome
-          : null;
+        : "collectionOutcome" in result
+          ? (["fetch_error", "parser_error"] as const).find(
+              (outcome) => outcome === result.collectionOutcome,
+            )
+          : undefined;
     // Stale inputs or a changed review fence are not failures of the source.
     if (!outcome) throw new Error("Recipe review staging is no longer applicable");
     const notice =
@@ -92,6 +93,24 @@ export async function executeDueRecipe(
           startedAt: lease.updatedAt,
           endedAt: now,
           failure: result.failures[0],
+        });
+      });
+    } else if ("programFailure" in result && result.programFailure) {
+      const failure = result.programFailure;
+      await db.$transaction(async (tx) => {
+        await acknowledgeFailure(tx);
+        await tx.adminAuditEntry.create({
+          data: {
+            actorLabel: RECIPE_WORKER_LABEL,
+            action: "ingestion.recipe.program-failed",
+            resourceKey: pin.sourceId,
+            metadata: {
+              attemptPinId: pin.attemptId,
+              generation: pin.generation,
+              revision: pin.revision,
+              ...failure,
+            },
+          },
         });
       });
     } else if ("importEventProfile" in result && result.importEventProfile) {

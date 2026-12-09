@@ -11,6 +11,7 @@ import { recipeImportEventProfile } from "./import-event.ts";
 import { createNativeRecipeRequest } from "./native-transport.ts";
 import { createPostgresRecipeOriginBudget } from "./postgres-origin-budget.ts";
 import { stageWorkerRecipeReview } from "./review-staging.ts";
+import { runClaimedProgram } from "./run-claimed-program.ts";
 import { readSealedRecipeManifest } from "./sealed-replay.ts";
 
 type Claim = NonNullable<Awaited<ReturnType<typeof claimRecipeSourceLease>>>;
@@ -18,11 +19,34 @@ type Claim = NonNullable<Awaited<ReturnType<typeof claimRecipeSourceLease>>>;
 /** Execute only the immutable pair returned by the native claim; never fall back to a legacy parser. */
 export async function runClaimedRecipe(
   db: PrismaClient,
-  { lease, pin }: Claim,
+  claim: Claim,
   input: { sourceCommit: string; trigger: "SCHEDULE" | "MANUAL" },
   requestForBinding = createNativeRecipeRequest,
 ) {
+  const { lease, pin } = claim;
   const worker = { id: pin.attemptId, owner: lease.owner, updatedAt: lease.updatedAt };
+  if (pin.program) {
+    const result = await runClaimedProgram(db, claim, requestForBinding);
+    if (result.status === "captureUnavailable") {
+      const { failures } = result;
+      const denial = findSharedOriginDenial(failures);
+      return denial
+        ? { status: "deferred" as const, denial, failures }
+        : { status: "noCapture" as const, failures };
+    }
+    if (result.status === "captureInvalid")
+      throw new Error("Sealed executable capture is no longer applicable");
+    const { captureId } = result;
+    if (result.status !== "verified") {
+      return {
+        status: "blocked" as const,
+        collectionOutcome: "parser_error" as const,
+        reason: result.reason,
+        programFailure: { captureId, reason: result.reason },
+      };
+    }
+    return { ...(await stageWorkerRecipeReview(db, { ...input, captureId, worker })), captureId };
+  }
   const scope = { sourceId: pin.sourceId, revision: pin.revision };
   const { binding, recipe } = await readWorkerRecipeDraft(db, scope, worker);
   const importEventProfile = recipeImportEventProfile(recipe);
