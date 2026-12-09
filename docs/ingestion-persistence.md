@@ -370,7 +370,9 @@ entry with a frozen edition and roster. Its recipe declares the exact title
 date grammar, weekday labels, day and act selectors, official act path prefix,
 and explicit billing labels. The canonical document must prove one closed
 edition interval. Every calendar day needs one visible group with a matching
-weekday. Each act needs one billing owner and one unique same-origin act route.
+weekday. Each visible same-origin act route in that group must match the
+configured act selector. Each selected act needs one known billing owner and
+one unique same-origin act route.
 An act's label comes from its visible text or one image whose title and
 configured alternative-text label agree. Failure of any witness suppresses both
 billing observations.

@@ -46,12 +46,12 @@ function readActLabel(html: CheerioAPI, anchor: Selection, rule: Rule) {
   return { value: title, labelProof: "logo" as const };
 }
 
-function readActTarget(href: string, origin: string, prefix: string) {
+function readActTarget(href: string, documentUrl: URL, prefix: string) {
   if (!href || href.length > MAX_DOCUMENT_URL_LENGTH) return;
   try {
-    const target = new URL(href, origin);
+    const target = new URL(href, documentUrl);
     if (
-      target.origin === origin &&
+      target.origin === documentUrl.origin &&
       target.pathname.startsWith(prefix) &&
       /^[a-z0-9-]+\/?$/i.test(target.pathname.slice(prefix.length))
     )
@@ -83,7 +83,7 @@ export function readGroupedLineup(
     ...rule.billingLabels.headliners.map((label) => [normalized(label), "headliners"] as const),
     ...rule.billingLabels.lineup.map((label) => [normalized(label), "lineup"] as const),
   ]);
-  const origin = new URL(url).origin;
+  const documentUrl = new URL(url);
   const groups: { headliners: Item[]; lineup: Item[] } = { headliners: [], lineup: [] };
   const dates = new Set<string>();
   const paths = new Set<string>();
@@ -103,24 +103,18 @@ export function readGroupedLineup(
     dates.add(day);
     const anchors = new Set(container.find(rule.anchorSelector).toArray());
     if (!anchors.size || labels.size + anchors.size > MAX_FIELD_VALUES) return;
-    const missedBilledLink = container
+    const missedActLink = container
       .find("a[href]")
       .toArray()
       .some((node) => {
         if (anchors.has(node)) return false;
         const link = html(node);
-        if (
-          !admissionVisible(html, link) ||
-          !readActTarget(link.attr("href") ?? "", origin, rule.artistPathPrefix)
-        )
-          return false;
-        return link
-          .parentsUntil(block)
-          .filter("[aria-label]")
-          .toArray()
-          .some((owner) => roles.has(normalized(html(owner).attr("aria-label") ?? "")));
+        return (
+          admissionVisible(html, link) &&
+          Boolean(readActTarget(link.attr("href") ?? "", documentUrl, rule.artistPathPrefix))
+        );
       });
-    if (missedBilledLink) return;
+    if (missedActLink) return;
     for (const node of anchors) {
       const anchor = html(node);
       if (!anchor.is("a[href]")) return;
@@ -128,10 +122,10 @@ export function readGroupedLineup(
       const roleLabel = normalized(owner.attr("aria-label") ?? "");
       const billing = roles.get(roleLabel);
       const href = anchor.attr("href") ?? "";
-      const target = readActTarget(href, origin, rule.artistPathPrefix);
+      const target = readActTarget(href, documentUrl, rule.artistPathPrefix);
       const label = readActLabel(html, anchor, rule);
       if (!billing || owner.length !== 1 || !target || !label) return;
-      if (href !== target.pathname && href !== origin + target.pathname) return;
+      if (href !== target.pathname && href !== documentUrl.origin + target.pathname) return;
       const path = target.pathname.replace(/\/$/, "").toLowerCase();
       const { value } = label;
       const key = value.toLowerCase();

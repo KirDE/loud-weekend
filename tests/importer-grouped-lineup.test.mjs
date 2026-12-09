@@ -248,6 +248,43 @@ test("a billed artist route must be covered by the configured visual selector", 
   assert.equal(compare(diagnose(html.replace(opening, opening + links))).status, "noChanges");
 });
 
+test("unknown billing wrappers cannot hide a visible artist route inside an accepted day", () => {
+  const endOfDay = ordinary + "</div></section>";
+  const newBilling =
+    '<div aria-label="Special Guests"><a href="/artists/newcomer">New addition</a></div>';
+  const altered = html.replace(endOfDay, ordinary + "</div>" + newBilling + "</section>");
+  assert.notEqual(altered, html);
+  const preview = diagnose(altered);
+  assert.equal(preview.requiredCollectionComplete, false);
+  assert.equal(preview.steps[0].reason, "fieldEvidence");
+  assert.deepEqual(preview.observations, {});
+});
+
+test("relative route coverage uses the exact canonical document path without admitting relative act proof", () => {
+  const pageUrl = url + "/";
+  const path = "/edition/";
+  const spec = structuredClone(recipe);
+  spec.steps[0].groupedLineup.artistPathPrefix = path + "artists/";
+  const page = html.replace(url, pageUrl).replaceAll('href="/artists/', 'href="/edition/artists/');
+  const read = (body) =>
+    diagnoseRecipeReplay({ ...binding, entryPath: path, documentPaths: [path] }, spec, [
+      { ...capture(body), url: pageUrl },
+    ]);
+  assert.equal(compare(read(page)).status, "noChanges");
+  for (const body of [
+    page.replace(
+      "<span>Opening Act</span></a>",
+      '<span>Opening Act</span></a><a href="artists/newcomer">New addition</a>',
+    ),
+    page.replace('href="/edition/artists/opening"', 'href="artists/opening"'),
+  ]) {
+    const preview = read(body);
+    assert.equal(preview.requiredCollectionComplete, false);
+    assert.equal(preview.steps[0].reason, "fieldEvidence");
+    assert.deepEqual(preview.observations, {});
+  }
+});
+
 test("offline no-op requires unique exact aliases, unchanged membership and unchanged billing", () => {
   const preview = diagnose(html);
   assert.deepEqual(
