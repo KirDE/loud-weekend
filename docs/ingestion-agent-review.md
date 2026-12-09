@@ -307,14 +307,17 @@ capture-body purge.
 
 For a lineup-only candidate, the internal administrator operation
 `approveRecipeLineup` takes the same capture and manifest fences and a complete
-mapping from distinct sealed billings to existing linked artist IDs. Use
-`inspectRecipeLineupIdentities` to pin the selected identities before review;
+mapping from distinct sealed billings to existing artist IDs. For additions,
+use `inspectRecipeLineupIdentities` to pin the selected identities before review;
 the identity digest binds the name, aliases and linked external identity
 records. It is not a name-based resolver. Approval rechecks those selections
 under locks against the sealed observations and unchanged edition. Competing
 roster aliases, stale identities, cancelled entries, mixed claims and additions
 to a final roster stay pending. Exact repeated billings keep each evidence
 location but authorize at most one addition per artist.
+
+For direct cards with an explicit interval, use the [unchanged-roster review](ingestion-persistence.md#administrator-recipe-api). The preview supplies
+the protected review scope and captured interval.
 
 Approved additions append in source order without moving or rebilling existing
 entries. The audit retains capture locations, digests and observed times; a

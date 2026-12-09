@@ -194,15 +194,17 @@ approved receipt for every measured difference. Discovery, multi-page legacy
 transport and other inventory families still need paired cases.
 
 A single-document lineup-card recipe with explicit interval evidence compares
-both observed endpoints to the frozen edition dates before proposing any lineup
-publication. The report retains coherent shifted dates as a mismatch. A mixed
-bill or an unproven edition remains blocked without inventing an interval.
-The comparison preserves the native legacy policy decision for review and
-records why the frozen-date check withholds scoped eligibility. A planned
-recipe addition records the protected publication policy's playlist deferral.
-Legacy downstream proposals and actual effects still require separate evidence.
-These dates scope the additive announcement and do not establish roster
-completeness or authorize a date change.
+both observed endpoints to the frozen edition dates before proposing a
+protected lineup decision. The report retains coherent shifted dates as a
+mismatch. A mixed bill or an unproven edition remains blocked without inventing
+an interval. The comparison preserves the native legacy policy decision for
+review and records why the scoped checks withhold eligibility. The protected
+scoped reader accepts only the exact existing ordinary roster in catalogue
+order. A meaningful addition stays blocked for the recipe even when the legacy
+policy permits it. The comparison records that difference and reports no
+eligible recipe effects. Legacy downstream proposals and actual effects
+require separate evidence. The card interval scopes the announcement and does
+not establish roster completeness or authorize a date change.
 
 The [single-document ledger](../../lib/ingestion/recipe-migration-ledger.ts) ties
 each report to an inventoried source and edition and lists unchanged, changed and

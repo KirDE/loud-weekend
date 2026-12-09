@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { replayRecipe } from "./replay.ts";
+import { isDirectLineupSource } from "./review-lineup-scope.ts";
 import { RecipeTargetError, validateRecipePair } from "./schema.ts";
 import { ZodError } from "zod";
 
@@ -21,7 +22,7 @@ function registeredSource(db: Pick<Prisma.TransactionClient, "festivalSource">, 
 
 function assertSource(
   source: Awaited<ReturnType<typeof registeredSource>>,
-  binding: ReturnType<typeof validateRecipePair>["binding"],
+  { binding, recipe }: ReturnType<typeof validateRecipePair>,
   editionId: string,
 ) {
   if (
@@ -34,6 +35,14 @@ function assertSource(
     source.url !== binding.origin + binding.entryPath
   )
     throw new RecipeNotApplicableError("Recipe does not match the registered source and edition");
+  if (
+    recipe.steps[0].lineupCardInterval &&
+    (source.edition.recordState !== "CURRENT" || !isDirectLineupSource(source))
+  ) {
+    throw new RecipeNotApplicableError(
+      "Scoped lineup recipe requires the exact direct source without overrides",
+    );
+  }
 }
 
 // Internal DB capability only. Not a route or an ingestion-agent grant.
@@ -63,8 +72,8 @@ export function validateRecipeDraft(
 
 function assertOperationalReaders(recipe: ReturnType<typeof validateRecipePair>["recipe"]) {
   const [entry] = recipe.steps;
-  // Schema validation admits this proof only on an organizer-only direct HTML step.
-  if (entry.organizerInterval) return;
+  // Schema validation limits these profiles to one direct document and one review field.
+  if (entry.organizerInterval || entry.lineupCardInterval) return;
   if (
     recipe.steps.length === 1 &&
     entry.edition.kind === "html" &&
@@ -76,8 +85,7 @@ function assertOperationalReaders(recipe: ReturnType<typeof validateRecipePair>[
     return;
   if (
     recipe.steps.some(
-      ({ edition, lineupCardInterval, fields: { lineup, headliners, ordinaryAdmission } }) =>
-        lineupCardInterval ||
+      ({ edition, fields: { lineup, headliners, ordinaryAdmission } }) =>
         ordinaryAdmission ||
         headliners ||
         (edition.kind === "html" && (edition.yearAffixes || edition.datedTitle)) ||
@@ -107,7 +115,7 @@ export async function registerRecipeDraft(
     async (tx) => {
       await requireRecipeAdministrator(tx, actorId);
       const source = await registeredSource(tx, sourceId);
-      assertSource(source, binding, editionId);
+      assertSource(source, { binding, recipe }, editionId);
       // Reusing a component is safe only when its source-local identity keeps the same content.
       // Keep this predicate read and the insert in the same serializable transaction.
       const conflicting = await tx.$queryRaw<{ revision: number }[]>`
@@ -171,7 +179,7 @@ async function loadRecipeDraft(db: Pick<PrismaClient, "importerRecipeDraft">, ke
 // A retained historical route is not permission to use it for new work.
 export async function loadApplicableRecipeDraft(tx: Prisma.TransactionClient, key: DraftKey) {
   const draft = await loadRecipeDraft(tx, key);
-  assertSource(await registeredSource(tx, key.sourceId), draft.binding, draft.editionId);
+  assertSource(await registeredSource(tx, key.sourceId), draft, draft.editionId);
   return draft;
 }
 

@@ -21,18 +21,14 @@ import {
   recordRecipeApproval,
 } from "./review-receipt.ts";
 
-async function verifyRosterOnlySelections(
-  tx: Prisma.TransactionClient,
-  entries: readonly { artistId: string; billingText: string }[],
-) {
+function readRosterIdentityIndex(tx: Prisma.TransactionClient) {
   // A roster-only mapping still needs a unique global owner. Fail closed if
   // the snapshot cannot prove uniqueness within the bounded read.
-  const snapshot = await tx.artist.findMany({
+  return tx.artist.findMany({
     orderBy: { id: "asc" },
     take: MAX_ROSTER_PROOF_ARTISTS + 1,
     select: { id: true, slug: true, name: true, aliases: true, identityState: true },
   });
-  return hasRosterOnlyIdentityProof(entries, snapshot);
 }
 
 /** Preview only: an administrator must deliberately select IDs and compare sealed billing evidence. */
@@ -84,15 +80,23 @@ export function approveRecipeLineup(
       const { ids } = prepared;
 
       const identities = await lockLinkedRecipeIdentities(tx, ids);
+      const scopedNoChange = match.reviewScope === "scopedLineupNoChange";
       const plan = planLineupReview(
         prepared,
         baseline.lineup,
         identities,
         preview.observations.lineup,
+        scopedNoChange
+          ? { scope: "scopedLineupNoChange", globalArtists: await readRosterIdentityIndex(tx) }
+          : undefined,
       );
       if (plan.status === "blocked") return plan;
       const rosterOnly = intent.artists.filter(({ identitySha256 }) => identitySha256 === null);
-      if (rosterOnly.length && !(await verifyRosterOnlySelections(tx, rosterOnly)))
+      if (
+        !scopedNoChange &&
+        rosterOnly.length &&
+        !hasRosterOnlyIdentityProof(rosterOnly, await readRosterIdentityIndex(tx))
+      )
         return blocked("rosterIdentityNotEstablished");
       const { additions, resolved } = plan;
       if (additions.length) {
@@ -111,18 +115,24 @@ export function approveRecipeLineup(
         ...batch.context,
         lineup: resolved.batch.observations,
         captures: batch.steps,
+        ...(scopedNoChange && {
+          reviewScope: "scopedLineupNoChange",
+          lineupInterval: match.lineupInterval,
+        }),
       };
       const lineupSource = preview.observations.lineup?.evidence;
       if (!lineupSource) return blocked("unsupportedClaims");
-      const publication = await publishReviewedLineupAdditions(tx, {
-        sourceId: recipeReviewPublicationKey(candidateId),
-        editionId: attempt.editionId,
-        festivalSlug,
-        editionYear: baseline.year,
-        artistIds: additions,
-        lineupSource,
-        evidence,
-      });
+      const publication = scopedNoChange
+        ? null
+        : await publishReviewedLineupAdditions(tx, {
+            sourceId: recipeReviewPublicationKey(candidateId),
+            editionId: attempt.editionId,
+            festivalSlug,
+            editionYear: baseline.year,
+            artistIds: additions,
+            lineupSource,
+            evidence,
+          });
       return recordRecipeApproval(tx, {
         candidateId,
         actorId,

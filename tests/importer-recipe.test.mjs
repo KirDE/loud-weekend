@@ -114,7 +114,7 @@ test("direct lineup cards retain one sealed edition interval and ordered additiv
     endDate: "2027-08-15",
     cardCount: 3,
   });
-  assert.throws(() => validateRecipeDraft(...args), /offline parity only/);
+  assert.equal(validateRecipeDraft(...args).revision, datedLineupFixtureRecipe.revision);
 });
 
 test("direct lineup cards reject ambiguous document identity, partial bills and inconsistent dates", () => {

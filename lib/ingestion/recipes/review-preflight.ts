@@ -1,12 +1,14 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { catalogueContextMatches, readRecipeCatalogueContext } from "./catalogue-context.ts";
 import {
+  RECIPE_WORKER_LABEL,
   readWorkerRecipeCaptures,
   replayStoredRecipeCaptures,
   type CaptureAttempt,
 } from "./capture-store.ts";
 import { RecipeAdministratorRequiredError, requireRecipeAdministrator } from "./drafts.ts";
 import { recipeCollectionOutcome } from "./replay.ts";
+import { isDirectLineupSource, verifyScopedLineupInterval } from "./review-lineup-scope.ts";
 import { reconcileSealedRecipeReview } from "./review-observations.ts";
 import { organizerIntervalBlocker } from "./review-organizer-plan.ts";
 import {
@@ -18,6 +20,8 @@ import {
   readStagedRecipeDecisionCandidate,
   recipeCandidateLineage,
 } from "./review-receipt.ts";
+import { importerRecipe } from "./schema.ts";
+import { readSealedRecipeManifest } from "./sealed-replay.ts";
 
 type ReviewBlocker =
   | "replayUnavailable"
@@ -26,6 +30,8 @@ type ReviewBlocker =
   | "attemptNotCurrent"
   | "catalogueChanged"
   | "organizerPageMismatch"
+  | "lineupPageMismatch"
+  | "lineupAcquisitionUnproven"
   | "recipeEditionDatesUnproven"
   | "recipeEditionDatesMismatch"
   | "captureExpired";
@@ -76,6 +82,42 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
       ...blocked("incompleteCollection"),
       collectionOutcome: recipeCollectionOutcome(preview.steps),
     };
+  }
+  const run = await tx.importerRecipeCaptureRun.findUniqueOrThrow({
+    where: { id: request.id },
+    select: {
+      expiresAt: true,
+      manifestSha256: true,
+      manifest: true,
+      recordedBy: true,
+      draft: { select: { recipe: true } },
+    },
+  });
+  const recipe = importerRecipe.safeParse(run.draft.recipe);
+  if (!recipe.success) return blocked("replayUnavailable");
+  const scopedLineup = recipe.data.steps[0].lineupCardInterval;
+  const lineup = preview.observations.lineup;
+  if (scopedLineup) {
+    if (baseline.version !== 3) return blocked("missingBaseline");
+    const manifest = readSealedRecipeManifest(run.manifest, run.manifestSha256);
+    if (
+      manifest?.version !== 2 ||
+      run.recordedBy !== RECIPE_WORKER_LABEL ||
+      manifest.documents.length !== 1 ||
+      preview.documents.length !== 1
+    ) {
+      return blocked("lineupAcquisitionUnproven");
+    }
+    // The sealed v2 parser requires both transport URLs to equal the document URL
+    // and rejects any redirect. This also ties the locator to the same body.
+    const [document] = manifest.documents;
+    if (
+      document.format !== "html" ||
+      document.url !== entry.url ||
+      document.sha256 !== lineup?.evidence.documentSha256 ||
+      document.observedAt !== lineup.evidence.observedAt
+    )
+      return blocked("lineupAcquisitionUnproven");
   }
   if (lock) {
     // Match activation and claim ordering. Concurrent selection or source changes
@@ -138,9 +180,13 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
       reviewPinId: true,
       updatedAt: true,
       lastAttemptAt: true,
+      fetchUrl: true,
+      followLinkPattern: true,
+      requestHeaders: true,
     },
   });
   if (!source) return blocked("attemptNotCurrent");
+  if (scopedLineup && !isDirectLineupSource(source)) return blocked("lineupPageMismatch");
   const completed =
     scope !== "staging" &&
     source.leaseOwner === null &&
@@ -152,6 +198,19 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     attempt.editionId,
     baseline.version === 4 ? 4 : 3,
   );
+  let scopedLineupMatch;
+  if (scopedLineup) {
+    const pinned = verifyScopedLineupInterval(lineup, entry.url, baseline);
+    if (pinned.status === "blocked") {
+      return { ...blocked(pinned.reason), collectionOutcome: "parser_error" as const };
+    }
+    const live = verifyScopedLineupInterval(lineup, entry.url, current);
+    if (live.status === "blocked") return blocked(live.reason);
+    scopedLineupMatch = {
+      reviewScope: "scopedLineupNoChange" as const,
+      lineupInterval: pinned.interval,
+    };
+  }
   if (!catalogueContextMatches(current, baseline)) return blocked("catalogueChanged");
   const organizer = preview.observations.organizerName;
   if (organizer?.interval) {
@@ -163,10 +222,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     );
     if (reason) return { ...blocked(reason), collectionOutcome: "parser_error" as const };
   }
-  const { expiresAt, manifestSha256 } = await tx.importerRecipeCaptureRun.findUniqueOrThrow({
-    where: { id: request.id },
-    select: { expiresAt: true, manifestSha256: true },
-  });
+  const { expiresAt, manifestSha256 } = run;
   const checkedAt = await databaseTime(tx);
   if (expiresAt <= checkedAt) return blocked("captureExpired");
   if (!completed && (application || !source.leaseExpiresAt || source.leaseExpiresAt <= checkedAt))
@@ -183,6 +239,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     baseline,
     preview,
     acquisitionFailures,
+    ...scopedLineupMatch,
   };
 }
 
@@ -287,6 +344,10 @@ export async function inspectStagedRecipeReview(
           collectionOutcome: recipeCollectionOutcome(match.preview.steps),
           ...(match.preview.observations.organizerName?.interval && {
             organizerInterval: match.preview.observations.organizerName.interval,
+          }),
+          ...(match.reviewScope && {
+            reviewScope: match.reviewScope,
+            lineupInterval: match.lineupInterval,
           }),
           ...(match.acquisitionFailures && { acquisitionFailures: match.acquisitionFailures }),
         };
