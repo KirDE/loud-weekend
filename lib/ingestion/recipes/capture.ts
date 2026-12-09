@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { MAX_DOCUMENT_BYTES, MAX_DOCUMENT_URL_LENGTH } from "./schema.ts";
+import {
+  MAX_DECLARED_DOCUMENT_BYTES,
+  MAX_DOCUMENT_BYTES,
+  MAX_DOCUMENT_URL_LENGTH,
+} from "./schema.ts";
 
 export const MAX_RECIPE_CAPTURE_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -14,16 +18,23 @@ export const captureIdentity = z.strictObject({
   format: z.enum(["html", "json"]),
   observedAt: captureTimestamp,
 });
-export const captureInput = captureIdentity.extend({
-  body: z
-    .string()
-    .refine(
-      (body) =>
-        body.length <= MAX_DOCUMENT_BYTES &&
-        body.isWellFormed() &&
-        Buffer.byteLength(body) <= MAX_DOCUMENT_BYTES,
-    ),
-});
+function captureAtLimit(maxBytes: number) {
+  return captureIdentity.extend({
+    body: z
+      .string()
+      .refine(
+        (body) =>
+          body.length <= maxBytes && body.isWellFormed() && Buffer.byteLength(body) <= maxBytes,
+      ),
+  });
+}
+
+export const captureInput = captureAtLimit(MAX_DOCUMENT_BYTES);
+const declaredCaptureInput = captureAtLimit(MAX_DECLARED_DOCUMENT_BYTES);
+
+export function captureInputFor(maxBytes: number | undefined) {
+  return maxBytes === MAX_DECLARED_DOCUMENT_BYTES ? declaredCaptureInput : captureInput;
+}
 
 // Live transport only permits a complete direct response. Do not retain raw header values.
 const mediaType = z

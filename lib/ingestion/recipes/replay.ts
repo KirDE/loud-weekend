@@ -9,11 +9,16 @@ import {
   readPricedProducts,
 } from "./admission-evidence.ts";
 import { readArchiveWatch, type ArchiveWatchProof } from "./archive-watch.ts";
-import { captureInput, sha256Text } from "./capture.ts";
+import { captureInputFor, sha256Text } from "./capture.ts";
 import type { Capture } from "./capture.ts";
 import { readLinkedLineup } from "./linked-lineup-evidence.ts";
 import { readScopedLineupLinks, readVisibleLineupText } from "./scoped-lineup-links.ts";
-import { MAX_FIELD_VALUES, validateRecipePair } from "./schema.ts";
+import {
+  MAX_FIELD_VALUES,
+  recipeStepByteLimit,
+  recipeStepPath,
+  validateRecipePair,
+} from "./schema.ts";
 import type { RecipeStep } from "./schema.ts";
 
 type Document = {
@@ -524,6 +529,7 @@ function discoverStep(
   if (access.kind === "entry") return undefined;
   const parent = docs.get(access.from);
   if (!parent) throw new StepError("dependencyUnavailable", "Missing discovery document");
+  if (access.kind === "declared") return undefined;
   const locator = {
     parentStepId: access.from,
     parentDocumentSha256: parent.hash,
@@ -1058,11 +1064,14 @@ function executeReplay(
   strict: boolean,
 ) {
   const { binding, recipe } = validateRecipePair(bindingInput, recipeInput);
-  const routes = recipe.steps.map(({ access }) =>
-    access.kind === "entry" ? binding.entryPath : access.targetPath,
+  const limits = new Map(
+    recipe.steps.map((step) => [
+      binding.origin + recipeStepPath(binding, step),
+      recipeStepByteLimit(step),
+    ]),
   );
   const allowed = new Set(
-    (strict ? binding.documentPaths : routes).map((path) => binding.origin + path),
+    strict ? binding.documentPaths.map((path) => binding.origin + path) : limits.keys(),
   );
   if (
     (strict && !recipe.linkedAdmission && captures.length !== recipe.steps.length) ||
@@ -1072,7 +1081,10 @@ function executeReplay(
   }
   const input = new Map<string, Capture>();
   for (const capture of captures) {
-    if (!captureInput.safeParse(capture).success || !allowed.has(capture.url)) {
+    if (
+      !captureInputFor(limits.get(capture?.url)).safeParse(capture).success ||
+      !allowed.has(capture.url)
+    ) {
       throw new RecipeReplayError("Invalid captured document");
     }
     if (input.has(capture.url)) throw new RecipeReplayError("Duplicate captured document");
@@ -1095,7 +1107,7 @@ function executeReplay(
     try {
       const discovery = discoverStep(step, binding, docs, linkScope);
       if (discovery) context.discovery = discovery;
-      const url = discovery?.targetUrl ?? binding.origin + binding.entryPath;
+      const url = binding.origin + recipeStepPath(binding, step);
       const collected = collectStep(
         step,
         binding.editionYear,

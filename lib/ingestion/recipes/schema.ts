@@ -3,6 +3,7 @@ import { z } from "zod";
 
 export const MAX_DOCUMENTS = 4;
 export const MAX_DOCUMENT_BYTES = 512 * 1024;
+export const MAX_DECLARED_DOCUMENT_BYTES = 1024 * 1024;
 export const MAX_FIELD_VALUES = 150;
 const MAX_ORIGIN_LENGTH = 255;
 const MAX_PATH_LENGTH = 200;
@@ -110,6 +111,12 @@ const valueReader = z.discriminatedUnion("kind", [
 const access = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("entry") }),
   z.strictObject({ kind: z.literal("link"), from: id, selector, targetPath: path }),
+  z.strictObject({
+    kind: z.literal("declared"),
+    from: id,
+    targetPath: path,
+    maxBytes: z.literal(MAX_DECLARED_DOCUMENT_BYTES).optional(),
+  }),
 ]);
 const proofText = z
   .string()
@@ -299,6 +306,16 @@ export const importerRecipe = z
         item.access.kind === "entry" ? index === 0 : prior.get(item.access.from) === "html";
       if (!validAccess || prior.has(item.id) || (index === 0 && item.required === false)) {
         ctx.addIssue({ code: "custom", path: ["steps", index], message: "Invalid document graph" });
+      }
+      if (
+        item.access.kind === "declared" &&
+        (steps.length !== 2 || index !== 1 || item.required === false || item.format !== "html")
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["steps", index, "access"],
+          message: "A declared document requires a single required HTML child of the entry",
+        });
       }
       prior.set(item.id, item.format);
       if (
@@ -556,6 +573,14 @@ export type RecipeBinding = z.infer<typeof recipeBinding>;
 export type ImporterRecipe = z.infer<typeof importerRecipe>;
 export type RecipeStep = ImporterRecipe["steps"][number];
 
+export function recipeStepPath(binding: RecipeBinding, { access }: RecipeStep) {
+  return access.kind === "entry" ? binding.entryPath : access.targetPath;
+}
+
+export function recipeStepByteLimit({ access }: RecipeStep) {
+  return access.kind === "declared" ? (access.maxBytes ?? MAX_DOCUMENT_BYTES) : MAX_DOCUMENT_BYTES;
+}
+
 export function scopedLineupProfile(step: RecipeStep) {
   return step.lineupLinkInterval
     ? {
@@ -585,9 +610,12 @@ export function validateRecipePair(bindingInput: unknown, recipeInput: unknown) 
     throw new RecipeTargetError("Linked lineup requires a single authorized entry document");
   const paths = new Set([binding.entryPath]);
   for (const { access } of recipe.steps) {
-    if (access.kind !== "link") continue;
+    if (access.kind === "entry") continue;
     if (!binding.documentPaths.includes(access.targetPath) || paths.has(access.targetPath)) {
       throw new RecipeTargetError("Recipe target is not a distinct authorized document");
+    }
+    if (access.kind === "declared" && binding.documentPaths.length !== 2) {
+      throw new RecipeTargetError("A declared document requires exactly two authorized paths");
     }
     paths.add(access.targetPath);
   }
