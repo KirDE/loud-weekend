@@ -4,6 +4,11 @@ import { fingerprint } from "../agent-contract.ts";
 import { queueImportEvent } from "../import-event-queue.ts";
 import { readActiveRecipe } from "./activation.ts";
 import { readAdmissionEventHold } from "./admission-event-hold.ts";
+import {
+  archiveEpisodeEventId,
+  archiveReviewEvidence,
+  readArchiveReviewEpisode,
+} from "./archive-review-episode.ts";
 import { RECIPE_WORKER_LABEL } from "./capture-store.ts";
 import {
   catalogueContextMatches,
@@ -171,7 +176,7 @@ async function hasScopedReviewCapture(
     completedAt: string;
     selection: NonNullable<Awaited<ReturnType<typeof readActiveRecipe>>>;
     admission?: Omit<AdmissionReviewEvent, "eventId">;
-    archive?: boolean;
+    archiveEpisode?: NonNullable<Awaited<ReturnType<typeof readArchiveReviewEpisode>>>;
     capture: {
       id: string;
       recordedAt: Date;
@@ -181,8 +186,16 @@ async function hasScopedReviewCapture(
     } | null;
   },
 ) {
-  const { candidateId, attemptId, sourceUrl, completedAt, selection, capture, admission, archive } =
-    input;
+  const {
+    candidateId,
+    attemptId,
+    sourceUrl,
+    completedAt,
+    selection,
+    capture,
+    admission,
+    archiveEpisode,
+  } = input;
   const completed = new Date(completedAt);
   if (!capture || capture.recordedAt > completed || capture.expiresAt <= completed) return false;
   const manifest = readSealedRecipeManifest(capture.manifest, capture.manifestSha256);
@@ -218,8 +231,10 @@ async function hasScopedReviewCapture(
       return false;
   } else if (manifest.documents.length !== 1) return false;
   if (
-    archive &&
-    (manifest.archiveWatch?.outcome !== "review" ||
+    archiveEpisode &&
+    (archiveEpisode.captureId !== capture.id ||
+      archiveEpisode.manifestSha256 !== capture.manifestSha256 ||
+      archiveReviewEvidence(manifest, sourceUrl) !== archiveEpisode.evidenceSha256 ||
       (await tx.importerRecipeCaptureBody.count({ where: { runId: capture.id } })) !== 1)
   )
     return false;
@@ -274,6 +289,18 @@ export async function prepareRecipeImportEvent(
       });
       if (source?.lastAttemptAt?.toISOString() !== completedAt) return {};
       if (profile === "archive" && !isArchiveWatchSource(source)) return {};
+      const archiveEpisode =
+        profile === "archive" ? await readArchiveReviewEpisode(tx, sourceId) : null;
+      if (
+        dispatch.profile === "archive" &&
+        (!archiveEpisode ||
+          archiveEpisode.editionId !== selection.editionId ||
+          archiveEpisode.revision !== pin.revision ||
+          archiveEpisode.generation !== pin.generation ||
+          archiveEpisode.attemptPinId !== attemptId ||
+          archiveEpisode.candidateId !== dispatch.candidateId)
+      )
+        return {};
       const error = notice === "recipeEditionDatesMismatch" ? "parser_error" : notice;
       const episode = notice === "review" ? dispatch.candidateId : source.failureStartedAt;
       if (
@@ -281,8 +308,9 @@ export async function prepareRecipeImportEvent(
         (notice !== "review" && (source.lastError !== error || source.consecutiveFailures === 0))
       )
         return {};
-      const eventId =
-        parsed.data.profile === "admission"
+      const eventId = archiveEpisode
+        ? archiveEpisodeEventId(archiveEpisode)
+        : parsed.data.profile === "admission"
           ? admissionIdentity(parsed.data)
           : dispatchIdentity(parsed.data, pin.generation, episode);
       if (expected.dispatchId && expected.dispatchId !== eventId) return {};
@@ -353,7 +381,7 @@ export async function prepareRecipeImportEvent(
             selection,
             capture: candidate.attempt.recipeCapture,
             ...(dispatch.profile === "admission" && { admission: dispatch }),
-            ...(profile === "archive" && { archive: true }),
+            ...(archiveEpisode && { archiveEpisode }),
           }))
         )
           return {};

@@ -6,6 +6,11 @@ import {
   recordSuccessfulIngestionCheck,
 } from "../repository.ts";
 import { INGESTION_SCHEMA_VERSION } from "../types.ts";
+import {
+  advanceArchiveReviewEpisode,
+  closeArchiveReviewEpisode,
+  readSettledArchiveReview,
+} from "./archive-review-episode.ts";
 import { RECIPE_WORKER_LABEL, type CaptureAttempt } from "./capture-store.ts";
 import { findSharedOriginDenial } from "./capture.ts";
 import { completeEarlyObservation } from "./early-observation-receipt.ts";
@@ -80,6 +85,16 @@ async function stageReview(
       const startedAt = new Date(attempt.claimedAt);
       const outcome = recipeCollectionOutcome(preview.steps);
       const archive = match.archiveWatch?.outcome === "archive" ? match.archiveWatch : undefined;
+      const archiveRejection =
+        outcome === "success" && match.archiveEvidenceSha256
+          ? await readSettledArchiveReview(tx, {
+              sourceId: attempt.sourceId,
+              editionId: attempt.editionId,
+              generation: attempt.generation,
+              revision: attempt.revision,
+              evidenceSha256: match.archiveEvidenceSha256,
+            })
+          : null;
       const run = await createIngestionRun(tx, {
         trigger,
         totalSources: 1,
@@ -101,7 +116,7 @@ async function stageReview(
           ...(match.archiveWatch && { finalUrl: entryUrl, httpStatus: 200 }),
         },
       });
-      if (archive) {
+      if (archive || archiveRejection) {
         if (!("worker" in authority))
           throw new Error("Archive observation requires a worker lease");
         const { worker } = authority;
@@ -122,23 +137,28 @@ async function stageReview(
           },
         );
         if (!acknowledged) throw new Error("Archive observation lost its lease");
+        if (archive) await closeArchiveReviewEpisode(tx, attempt.sourceId);
         await recordSuccessfulIngestionCheck(tx, festivalSlug, endedAt, stored.id);
         await finishIngestionRun(tx, run.id, endedAt);
         await tx.adminAuditEntry.create({
           data: {
             actorLabel: RECIPE_WORKER_LABEL,
-            action: "ingestion.recipe.acknowledge-archive",
+            action: archive
+              ? "ingestion.recipe.acknowledge-archive"
+              : "ingestion.recipe.reuse-archive-rejection",
             target: stored.id,
             metadata: {
               captureId: id,
               attemptPinId: attempt.id,
               manifestSha256,
               expectedYear: preview.editionYear,
-              archive,
+              ...(archive ? { archive } : { archiveRejection }),
             },
           },
         });
-        return { status: "archiveAcknowledged" as const };
+        return archive
+          ? { status: "archiveAcknowledged" as const }
+          : { status: "archiveReviewSettled" as const };
       }
       const candidate = await tx.ingestionCandidate.create({
         data: {
@@ -217,7 +237,25 @@ export function completeStagedRecipeReview(
       }
       const lineup = match.reviewScope === "scopedLineupAdditions";
       const admission = outcome === "success" && match.admissionObservation;
-      const archive = outcome === "success" && match.archiveWatch?.outcome === "review";
+      const archive = outcome === "success" && match.archiveEvidenceSha256;
+      if (archive) {
+        await advanceArchiveReviewEpisode(
+          tx,
+          {
+            sourceId: attempt.sourceId,
+            editionId: attempt.editionId,
+            generation: attempt.generation,
+            revision: attempt.revision,
+            evidenceSha256: archive,
+          },
+          {
+            attemptPinId: attempt.id,
+            candidateId,
+            captureId,
+            manifestSha256: match.manifestSha256,
+          },
+        );
+      }
       if (archive || admission || preview.observations.organizerName?.interval || lineup) {
         await queueRecipeImportEvent(
           tx,

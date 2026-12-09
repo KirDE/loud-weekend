@@ -10,6 +10,7 @@ import {
   RecipeSelectionInputError,
 } from "@/lib/ingestion/recipes/activation";
 import { admissionSelectionEvidence } from "@/lib/ingestion/recipes/admission-selection";
+import { archiveEpisodeId } from "@/lib/ingestion/recipes/archive-review-episode";
 import { captureInput } from "@/lib/ingestion/recipes/capture";
 import {
   diffRecipeDrafts,
@@ -46,7 +47,10 @@ import {
   approveRecipeOrganizer,
   inspectRecipeOrganizerEvent,
 } from "@/lib/ingestion/recipes/review-organizer";
-import { inspectStagedRecipeReview } from "@/lib/ingestion/recipes/review-preflight";
+import {
+  inspectArchiveCase,
+  inspectStagedRecipeReview,
+} from "@/lib/ingestion/recipes/review-preflight";
 import {
   lineupDecisionIntent,
   lineupIdentitySelection,
@@ -91,6 +95,7 @@ const input = z.discriminatedUnion("operation", [
   z.strictObject({ operation: z.literal("selectionReceipt"), ...selection }),
   z.strictObject({ operation: z.literal("pending"), sourceId: id }),
   z.strictObject({ operation: z.literal("candidate"), candidateId: id }),
+  z.strictObject({ operation: z.literal("archiveCase"), sourceId: id, eventId: archiveEpisodeId }),
   z.strictObject({ operation: z.literal("identities"), artistIds: lineupIdentitySelection }),
   z.strictObject({
     operation: z.literal("inspectLinkedAdmission"),
@@ -253,6 +258,10 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       });
     case "candidate": {
       const result = await inspectStagedRecipeReview(db, { ...command, actorId });
+      return reply(result, result.status === "notFound" ? 404 : 200);
+    }
+    case "archiveCase": {
+      const result = await inspectArchiveCase(db, { ...command, actorId });
       return reply(result, result.status === "notFound" ? 404 : 200);
     }
     case "identities":

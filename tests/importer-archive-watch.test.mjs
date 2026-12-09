@@ -213,9 +213,15 @@ test("the retained archive proof is derived again and review delivery is a manua
   assert(!validDispatchEvent({ ...event, notice: "fetch_error" }));
   assert(!validDispatchEvent({ ...event, added: "unbounded" }));
   const prompt = eventPrompt(event, "unused", true, true, true);
-  assert.match(prompt, /authorized administrator for protected recipe review/);
+  assert.match(prompt, /authorized administrator doing protected recipe review/);
   assert.match(prompt, /Make no tool calls or decisions/);
-  assert.match(prompt, /"candidateId":"candidate"/);
+  assert.match(prompt, /"sourceId":"source"/);
+  assert.match(prompt, new RegExp(event.eventId));
+  assert.doesNotMatch(prompt, /candidateId|attemptId/);
+  assert.equal(
+    prompt,
+    eventPrompt({ ...event, candidateId: "fresh-candidate", attemptId: randomUUID() }, "unused"),
+  );
 });
 
 test("the scoped archive receiver ignores obsolete work and hands off a live event once", async (t) => {

@@ -478,9 +478,15 @@ and records the sealed observation and acknowledgement. The recipe skips the
 empty pending candidate written by the old archive adapter. Hidden hero
 markup, inert marker scripts and encoded current-year claims may now trigger
 manual review under the stricter proof. An uncertain page with HTTP 200 keeps
-the same healthy cadence, stages one `REVIEW` candidate and emits the
-[manual handoff](import-conflict-agent.md#homepage-archive-observations).
-A required fetch failure records the native failed attempt and backoff.
+the same healthy cadence. Its exact source, immutable recipe and sealed
+document evidence identify a review case, with the latest completed `REVIEW`
+candidate behind the [manual handoff](import-conflict-agent.md#homepage-archive-observations).
+Identical unresolved observations update the candidate without repeating the
+accepted notice. Once a verified rejection exists, identical observations
+retain their own review attempt and link to that receipt without staging
+another candidate. Changed sealed evidence, a new generation or a confirmed
+quiet archive ends the previous case. A required fetch failure records the
+native failed attempt and backoff and cannot replace the last successful proof.
 Neither branch writes catalogue facts, subscription notifications or playlists.
 Production selection stays closed pending exact comparison and a verified
 review destination.

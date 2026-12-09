@@ -1,4 +1,10 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
+import {
+  archiveEpisodeEventId,
+  archiveReviewEvidence,
+  readArchiveEpisodeCandidate,
+  readArchiveReviewEpisode,
+} from "./archive-review-episode.ts";
 import { catalogueContextMatches, readRecipeCatalogueContext } from "./catalogue-context.ts";
 import {
   RECIPE_WORKER_LABEL,
@@ -111,6 +117,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
   const scopedLineup = scopedLineupProfile(recipe.data.steps[0]);
   const archiveRecipe = recipe.data.steps[0].archiveWatch;
   let archiveWatch;
+  let archiveEvidenceSha256;
   if (archiveRecipe) {
     if (application) return blocked("archiveObservationOnly");
     const manifest = readSealedRecipeManifest(run.manifest, run.manifestSha256);
@@ -124,6 +131,9 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     )
       return blocked("archiveAcquisitionUnproven");
     archiveWatch = manifest.archiveWatch;
+    archiveEvidenceSha256 = archiveReviewEvidence(manifest, entry.url);
+    if (archiveWatch.outcome === "review" && !archiveEvidenceSha256)
+      return blocked("archiveAcquisitionUnproven");
   }
   const linkedAdmission = recipe.data.linkedAdmission;
   if (scope === "admissionApplication" && !linkedAdmission)
@@ -301,6 +311,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     preview,
     acquisitionFailures,
     ...(archiveWatch && { archiveWatch }),
+    ...(archiveEvidenceSha256 && { archiveEvidenceSha256 }),
     admissionObservation,
     ...scopedLineupMatch,
   };
@@ -323,6 +334,53 @@ function inReviewSnapshot<T>(db: PrismaClient, read: (tx: Prisma.TransactionClie
 export async function inspectRecipeReviewInput(db: PrismaClient, key: ReviewKey) {
   const request = { id: key.id, actorId: key.actorId };
   return inReviewSnapshot(db, (tx) => checkRecipeReviewInput(tx, request, "apparentMatch"));
+}
+
+/** Resolve a notice to the latest exact candidate for that same archived-evidence episode. */
+export function inspectArchiveCase(
+  db: PrismaClient,
+  { sourceId, eventId, actorId }: { sourceId: string; eventId: string; actorId: string },
+) {
+  return inReviewSnapshot(db, async (tx) => {
+    await requireRecipeAdministrator(tx, actorId);
+    const episode = await readArchiveReviewEpisode(tx, sourceId);
+    const missing = { status: "notFound" as const };
+    if (!episode || archiveEpisodeEventId(episode) !== eventId) return missing;
+    const source = await tx.festivalSource.findFirst({
+      where: {
+        id: sourceId,
+        enabled: true,
+        configurationBackfilledAt: { not: null },
+        editionId: episode.editionId,
+        edition: { recordState: "CURRENT" },
+        recipeActivation: { is: { generation: episode.generation, revision: episode.revision } },
+      },
+    });
+    if (!source || !isArchiveWatchSource(source)) return missing;
+    const candidate = await readArchiveEpisodeCandidate(tx, episode);
+    if (!candidate || candidate.attempt.requestedUrl !== source.url) return missing;
+    const { candidateId, captureId, manifestSha256 } = episode;
+    const identity = { sourceId, eventId, candidateId, captureId, manifestSha256 };
+    if (candidate.reviewState === "REJECTED") {
+      const receipt = await readRecipeRejectionReceipt(tx, candidateId);
+      const rejection = matchRecipeRejectionReceipt(candidate, receipt);
+      return rejection ? { status: "rejected" as const, ...identity, ...rejection } : missing;
+    }
+    if (candidate.reviewedAt || candidate.reviewActor !== null) return missing;
+    const match = await checkRecipeReviewInput(
+      tx,
+      { id: captureId, actorId },
+      "apparentMatch",
+      "decision",
+    );
+    if (match.status === "blocked") {
+      return { status: "pendingBlocked" as const, reason: match.reason };
+    }
+    return match.archiveWatch?.outcome === "review" &&
+      match.archiveEvidenceSha256 === episode.evidenceSha256
+      ? { status: "pendingMatch" as const, ...identity, archiveWatch: match.archiveWatch }
+      : missing;
+  });
 }
 
 /** Read the disposition of one staged recipe candidate without returning captured documents. */

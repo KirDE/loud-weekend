@@ -198,7 +198,8 @@ if (dbDue) {
           : { status: "failed", reason: claim.reason };
       const deferred = result.status === "deferred";
       const review = result.status === "reviewPending" || result.status === "partialReview";
-      const processed = review || result.status === "unchanged";
+      const processed =
+        review || result.status === "unchanged" || result.status === "reviewSettled";
       const failed = result.status === "failed" || result.status === "partialReview";
       const summary = {
         status: deferred ? "RECIPE_DEFERRED" : failed ? "FAILED" : "COMPLETED",

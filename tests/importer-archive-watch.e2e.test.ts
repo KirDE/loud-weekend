@@ -3,6 +3,11 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { test, type TestContext } from "node:test";
 import { db } from "../lib/db.ts";
+import {
+  drainImportEvents,
+  verifyDispatchEvent,
+  type DispatchEvent,
+} from "../lib/ingestion/import-events.ts";
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { changeRecipeActivation } from "../lib/ingestion/recipes/activation.ts";
 import { registerRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
@@ -12,6 +17,7 @@ import {
   readRecipeImportEvent,
 } from "../lib/ingestion/recipes/import-event.ts";
 import {
+  inspectArchiveCase,
   inspectStagedRecipeReview,
   lockCompletedRecipeCandidate,
 } from "../lib/ingestion/recipes/review-preflight.ts";
@@ -76,10 +82,23 @@ async function archiveFixture(t: TestContext) {
   });
   const where = { id: source.id };
   const scope = { sourceId: source.id, editionId: edition.id, actorId: actor.id };
+  const dispatchKeys = new Set<string>();
   t.after(() =>
     db.$transaction(async (tx) => {
       await tx.importerRecipeCaptureBody.deleteMany({ where: { run: { sourceId: source.id } } });
       await tx.importerRecipeOriginBudget.deleteMany({ where: { origin } });
+      await tx.operationalState.deleteMany({
+        where: {
+          OR: [
+            { key: "recipe-archive-episode-" + source.id },
+            {
+              key: { startsWith: "import-event-recipe-" },
+              payload: { path: ["sourceId"], equals: source.id },
+            },
+            { key: { in: [...dispatchKeys] } },
+          ],
+        },
+      });
       await tx.festivalSource.update({ where, data: { enabled: false } });
     }),
   );
@@ -132,7 +151,36 @@ async function archiveFixture(t: TestContext) {
       0,
     );
   };
-  return { where, register, selectDisposable, scope, url, observe, noEffects, edition };
+  const drain = async (
+    attemptId: string,
+    send: (event: DispatchEvent) => Promise<void | "obsolete">,
+  ) => {
+    await db.operationalState.update({
+      where: {
+        key: "import-event-recipe-" + attemptId,
+        payload: { path: ["sourceId"], equals: source.id },
+      },
+      data: { updatedAt: new Date(0) },
+    });
+    return drainImportEvents(
+      db,
+      async (event) => {
+        assert(event.kind === "recipe" && event.sourceId === source.id);
+        dispatchKeys.add("import-dispatch-" + event.eventId);
+        return send(event);
+      },
+      1,
+    );
+  };
+  return { where, register, selectDisposable, scope, url, observe, noEffects, edition, drain };
+}
+
+async function exactArchiveEvent(attemptId: string) {
+  const queued = await readRecipeImportEvent(db, attemptId);
+  assert(queued?.profile === "archive");
+  const { event } = await prepareRecipeImportEvent(db, queued, new Date(), {});
+  assert(event?.notice === "review" && event.profile === "archive");
+  return event;
 }
 
 test("native known archives acknowledge daily success without candidates or review events", async (t) => {
@@ -326,4 +374,254 @@ test("unrelated catalogue edits cannot turn a successful archive check or handof
     await db.catalogPublication.count({ where: { festivalSlug: pending.stored.festivalSlug } }),
     0,
   );
+});
+
+test("one archive notice follows identical evidence to its latest exact candidate and terminal receipt", async (t) => {
+  const fixture = await archiveFixture(t);
+  await fixture.register();
+  await fixture.selectDisposable();
+  const body = "<main>Current format unavailable</main>";
+  const first = await fixture.observe(body);
+  const notice = await exactArchiveEvent(first.claim.pin.attemptId);
+  const key = {
+    sourceId: notice.sourceId,
+    eventId: notice.eventId,
+    actorId: fixture.scope.actorId,
+  };
+  const firstCase = await inspectArchiveCase(db, key);
+  assert(firstCase.status === "pendingMatch");
+  assert.equal(firstCase.candidateId, notice.candidateId);
+  const reader = await db.user.create({
+    data: { email: `${randomUUID()}@example.test`, role: "USER" },
+  });
+  await assert.rejects(inspectArchiveCase(db, { ...key, actorId: reader.id }), /administrator/);
+  assert.deepEqual(await inspectArchiveCase(db, { ...key, eventId: "7".repeat(64) }), {
+    status: "notFound",
+  });
+  assert.deepEqual(await inspectArchiveCase(db, { ...key, sourceId: randomUUID() }), {
+    status: "notFound",
+  });
+
+  const sent: DispatchEvent[] = [];
+  const send = async (value: DispatchEvent) => {
+    sent.push(value);
+  };
+  assert.deepEqual(await fixture.drain(notice.attemptId, send), { delivered: 1, failed: 0 });
+  const same = await fixture.observe(body, 200, async () => {
+    assert.deepEqual(await inspectArchiveCase(db, key), {
+      status: "pendingBlocked",
+      reason: "attemptNotCurrent",
+    });
+  });
+  const current = await exactArchiveEvent(same.claim.pin.attemptId);
+  assert.equal(current.eventId, notice.eventId);
+  assert.notEqual(current.candidateId, notice.candidateId);
+  assert.deepEqual(await verifyDispatchEvent(db, notice), { ready: false, obsolete: true });
+  assert.deepEqual(await verifyDispatchEvent(db, current), { ready: true, obsolete: false });
+  assert.deepEqual(await fixture.drain(current.attemptId, send), { delivered: 0, failed: 0 });
+  assert.deepEqual(sent, [notice]);
+  const latest = await inspectArchiveCase(db, key);
+  assert(latest.status === "pendingMatch");
+  assert.equal(latest.candidateId, current.candidateId);
+  assert.equal(latest.captureId, same.stored.recipeCapture?.id);
+  assert.notEqual(latest.manifestSha256, firstCase.manifestSha256);
+  const oldDecision = {
+    candidateId: firstCase.candidateId,
+    actorId: key.actorId,
+    captureId: firstCase.captureId,
+    manifestSha256: firstCase.manifestSha256,
+    reason: "insufficientEvidence" as const,
+  };
+  assert.deepEqual(await rejectRecipeReview(db, oldDecision), {
+    status: "blocked",
+    reason: "attemptNotCurrent",
+  });
+  const decision = {
+    ...oldDecision,
+    candidateId: latest.candidateId,
+    captureId: latest.captureId,
+    manifestSha256: latest.manifestSha256,
+  };
+  const receipt = await rejectRecipeReview(db, decision);
+  assert(receipt.status === "rejected");
+  assert.equal(
+    (await db.importerRecipeCaptureBody.deleteMany({ where: { runId: latest.captureId } })).count,
+    1,
+  );
+  const rejected = await inspectArchiveCase(db, key);
+  assert(rejected.status === "rejected");
+  assert.equal(rejected.auditId, receipt.auditId);
+  const failed = await fixture.observe("Not found", 404);
+  assert.deepEqual(failed.outcome, { status: "failed", reason: "fetch_error" });
+  assert.deepEqual(await inspectArchiveCase(db, key), rejected);
+  const repeated = await fixture.observe(body, 200, async () => {
+    assert.deepEqual(await inspectArchiveCase(db, key), rejected);
+  });
+  assert.deepEqual(repeated.outcome, { status: "reviewSettled" });
+  assert.equal(repeated.stored.status, "REVIEW");
+  assert.equal(repeated.stored.candidate, null);
+  assert.equal(repeated.state.reviewPinId, null);
+  assert.equal(repeated.state.consecutiveFailures, 0);
+  assert.equal(
+    repeated.state.nextRunAt?.getTime(),
+    repeated.state.lastSuccessAt!.getTime() + cadenceSeconds * 1000,
+  );
+  assert.equal(await readRecipeImportEvent(db, repeated.claim.pin.attemptId), null);
+  assert.deepEqual(await inspectArchiveCase(db, key), rejected);
+  assert.deepEqual(await rejectRecipeReview(db, decision), receipt);
+  const reuseAudit = await db.adminAuditEntry.findFirstOrThrow({
+    where: { action: "ingestion.recipe.reuse-archive-rejection", target: repeated.stored.id },
+  });
+  const auditMetadata = reuseAudit.metadata as { archiveRejection: unknown };
+  assert.deepEqual(auditMetadata.archiveRejection, {
+    eventId: key.eventId,
+    candidateId: latest.candidateId,
+    auditId: receipt.auditId,
+  });
+
+  const changed = await fixture.observe(body.replace("unavailable", "unknown"));
+  const changedNotice = await exactArchiveEvent(changed.claim.pin.attemptId);
+  assert.notEqual(changedNotice.eventId, notice.eventId);
+  assert.deepEqual(await inspectArchiveCase(db, key), { status: "notFound" });
+  const reopened = await fixture.observe(body);
+  const reopenedNotice = await exactArchiveEvent(reopened.claim.pin.attemptId);
+  assert.notEqual(reopenedNotice.eventId, notice.eventId);
+  assert.notEqual(reopenedNotice.eventId, changedNotice.eventId);
+
+  const quiet = await fixture.observe(currentFixture);
+  assert.deepEqual(quiet.outcome, { status: "unchanged" });
+  assert.deepEqual(await inspectArchiveCase(db, { ...key, eventId: reopenedNotice.eventId }), {
+    status: "notFound",
+  });
+  const postQuiet = await fixture.observe(body);
+  const postQuietNotice = await exactArchiveEvent(postQuiet.claim.pin.attemptId);
+  assert.notEqual(postQuietNotice.eventId, reopenedNotice.eventId);
+  await changeRecipeActivation(db, {
+    ...fixture.scope,
+    expectedGeneration: 1,
+    target: null,
+    reason: "Retire the exact fixture selection",
+  });
+  assert.deepEqual(await inspectArchiveCase(db, { ...key, eventId: postQuietNotice.eventId }), {
+    status: "notFound",
+  });
+  assert.deepEqual(await rejectRecipeReview(db, decision), receipt);
+  // The actual selector remains gated. Simulate a new generation only in this fixture.
+  await db.importerRecipeActivation.update({
+    where: { sourceId: fixture.scope.sourceId, generation: 2 },
+    data: { revision: 1, generation: 3 },
+  });
+  const afterRollback = await fixture.observe(body);
+  const newGeneration = await exactArchiveEvent(afterRollback.claim.pin.attemptId);
+  assert.notEqual(newGeneration.eventId, postQuietNotice.eventId);
+  await fixture.noEffects();
+});
+
+test("an archive case recovers a delayed or ambiguous handoff after a native fetch failure", async (t) => {
+  const fixture = await archiveFixture(t);
+  await fixture.register();
+  await fixture.selectDisposable();
+  const body = "<main>Unknown archive page</main>";
+  const first = await fixture.observe(body);
+  const firstNotice = await exactArchiveEvent(first.claim.pin.attemptId);
+  const key = {
+    sourceId: firstNotice.sourceId,
+    eventId: firstNotice.eventId,
+    actorId: fixture.scope.actorId,
+  };
+  let submissions = 0;
+  const acceptedByGateway = new Set<string>();
+  const send = async (value: DispatchEvent) => {
+    submissions++;
+    acceptedByGateway.add(value.eventId);
+    if (submissions === 1) throw new Error("Gateway acknowledgement lost after acceptance");
+  };
+  assert.deepEqual(await fixture.drain(firstNotice.attemptId, send), { delivered: 0, failed: 1 });
+  const oldOutbox = await db.operationalState.findUniqueOrThrow({
+    where: { key: "import-event-recipe-" + firstNotice.attemptId },
+  });
+  assert.equal((oldOutbox.payload as { status: string }).status, "pending");
+  assert.equal(
+    await db.operationalState.count({ where: { key: "import-dispatch-" + key.eventId } }),
+    0,
+  );
+
+  const failed = await fixture.observe("Not found", 404);
+  assert.deepEqual(failed.outcome, { status: "failed", reason: "fetch_error" });
+  assert.deepEqual(failed.state.lastSuccessAt, first.state.lastSuccessAt);
+  assert.equal(failed.state.nextRunAt?.getTime(), failed.state.lastAttemptAt!.getTime() + 3600_000);
+  assert.equal(await readRecipeImportEvent(db, failed.claim.pin.attemptId), null);
+  assert.deepEqual(await inspectArchiveCase(db, key), {
+    status: "pendingBlocked",
+    reason: "attemptNotCurrent",
+  });
+  const retaken = await fixture.observe(body);
+  const current = await exactArchiveEvent(retaken.claim.pin.attemptId);
+  assert.equal(current.eventId, firstNotice.eventId);
+  assert.deepEqual(await verifyDispatchEvent(db, firstNotice), { ready: false, obsolete: true });
+  const latest = await inspectArchiveCase(db, key);
+  assert(latest.status === "pendingMatch");
+  assert.equal(latest.candidateId, current.candidateId);
+  assert.equal(retaken.state.consecutiveFailures, 0);
+  assert.deepEqual(await fixture.drain(current.attemptId, send), { delivered: 1, failed: 0 });
+  assert.equal(submissions, 2);
+  assert.equal(acceptedByGateway.size, 1);
+  assert.equal(
+    await db.operationalState.count({ where: { key: "import-dispatch-" + key.eventId } }),
+    1,
+  );
+  const unprocessed = await fixture.observe(body.replace("Unknown", "Unclear"));
+  const unprocessedNotice = await exactArchiveEvent(unprocessed.claim.pin.attemptId);
+  const renewed = await fixture.observe(body.replace("Unknown", "Unclear"));
+  const renewedNotice = await exactArchiveEvent(renewed.claim.pin.attemptId);
+  assert.equal(renewedNotice.eventId, unprocessedNotice.eventId);
+  assert.deepEqual(await fixture.drain(unprocessedNotice.attemptId, send), {
+    delivered: 0,
+    failed: 0,
+  });
+  assert.deepEqual(await fixture.drain(renewedNotice.attemptId, send), { delivered: 1, failed: 0 });
+  assert.equal(submissions, 3);
+  assert.equal(acceptedByGateway.size, 2);
+  await fixture.noEffects();
+});
+
+test("overlapping archive drains share a Gateway idempotency key before acknowledgement", async (t) => {
+  const fixture = await archiveFixture(t);
+  await fixture.register();
+  await fixture.selectDisposable();
+  const body = "<main>Unknown archive page</main>";
+  const first = await fixture.observe(body);
+  const firstNotice = await exactArchiveEvent(first.claim.pin.attemptId);
+  const admitted = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const runsAtGateway = new Set<string>();
+  const firstDrain = fixture.drain(firstNotice.attemptId, async (event) => {
+    runsAtGateway.add("festival-import-" + event.eventId);
+    admitted.resolve();
+    await finish.promise;
+  });
+  try {
+    await Promise.race([
+      admitted.promise,
+      firstDrain.then(() => assert.fail("Expected the first send to reach the Gateway")),
+    ]);
+    const refreshed = await fixture.observe(body);
+    const newest = await exactArchiveEvent(refreshed.claim.pin.attemptId);
+    assert.equal(newest.eventId, firstNotice.eventId);
+    assert.deepEqual(
+      await fixture.drain(newest.attemptId, async (event) => {
+        runsAtGateway.add("festival-import-" + event.eventId);
+      }),
+      { delivered: 1, failed: 0 },
+    );
+    assert.equal(runsAtGateway.size, 1);
+  } finally {
+    finish.resolve();
+    await firstDrain;
+  }
+  assert.equal(
+    await db.operationalState.count({ where: { key: "import-dispatch-" + firstNotice.eventId } }),
+    1,
+  );
+  await fixture.noEffects();
 });
