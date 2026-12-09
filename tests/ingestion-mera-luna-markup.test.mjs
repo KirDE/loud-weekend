@@ -126,3 +126,43 @@ test("M'era Luna ignores TBA navigation outside the artist grid", () => {
   assert.equal(candidate.artistListMode, undefined);
   assert.equal(candidate.lineup.length, 3);
 });
+
+test("M'era Luna recognizes a visible continuation note in its active lineup section", () => {
+  const announced = markup.replace(/<h2\b[^>]*>Line-Up 2027<\/h2>/, "");
+  const continuation =
+    '<div class="m0121b_lineuphometext_v2__additional_text">und viele mehr!</div>';
+  const scope = (heading, footer) =>
+    '<section class="m0121b_lineuphometext_v2">' +
+    `<h2 class="m0121b_lineuphometext_v2__headline">${heading}</h2>` +
+    announced +
+    footer +
+    "</section>";
+
+  const fixture = scope("Line-Up 2027", continuation);
+  const candidate = parse(fixture);
+  assert.equal(candidate.artistListMode, "additive");
+  const known = {
+    ...current,
+    headliners: [],
+    lineup: ["VNV Nation", "The Sisters of Mercy", "Feuerschwanz", "Das Ich"],
+  };
+  assert.deepEqual(evaluateCandidate(known, candidate).changes, []);
+  const injected = fixture
+    .replace(
+      "</lineup-block>",
+      '<a href="https://other.example/line-up/act/foreign/">Foreign</a>' +
+        '<a hidden href="/line-up/act/hidden/">Hidden</a></lineup-block>',
+    )
+    .concat('<lineup-block><a href="/line-up/act/archived/">Archived</a></lineup-block>');
+  assert.deepEqual(parse(injected).lineup, candidate.lineup);
+  for (const html of [
+    "<h2>Line-Up 2027</h2>" + announced + continuation,
+    scope("Line-Up 2027", "") + continuation,
+    "<h2>Line-Up 2027</h2>" + scope("Line-Up 2026", continuation),
+    scope("Line-Up 2027", `<div aria-hidden="true">${continuation}</div>`),
+  ]) {
+    const candidate = parse(html);
+    assert.ok(candidate.lineup?.length);
+    assert.equal(candidate.artistListMode, undefined);
+  }
+});

@@ -1,3 +1,5 @@
+import { load } from "cheerio";
+import { admissionVisible } from "../recipes/admission-evidence.ts";
 import { NUMMIROCK_SLUG, nummirock } from "./nummirock.ts";
 import { RELOAD_SLUG, reload } from "./reload.ts";
 import { tolminator } from "./tolminator.ts";
@@ -262,6 +264,34 @@ function rockForPeople(html: string): AdapterResult | undefined {
   };
 }
 
+function meraLunaAnnouncement(html: string, year: string) {
+  const page = load(html);
+  const scope = page("section.m0121b_lineuphometext_v2");
+  const heading = scope.find("h2.m0121b_lineuphometext_v2__headline");
+  const note = scope.find(".m0121b_lineuphometext_v2__additional_text");
+  const continuation = decode(note.text());
+  if (
+    scope.length !== 1 ||
+    heading.length !== 1 ||
+    note.length !== 1 ||
+    !admissionVisible(page, heading) ||
+    !admissionVisible(page, note) ||
+    note
+      .find("*")
+      .toArray()
+      .some((element) => !admissionVisible(page, page(element))) ||
+    decode(heading.text()).toLowerCase() !== `line-up ${year}` ||
+    !/^und viele mehr!?$/i.test(continuation)
+  ) {
+    return;
+  }
+  scope
+    .find("*")
+    .filter((_, element) => !admissionVisible(page, page(element)))
+    .remove();
+  return { markup: scope.html() ?? "", continuation };
+}
+
 function meraLuna(html: string): AdapterResult | undefined {
   const edition = html.match(/\bLine-Up\s+(20\d{2})\b/i);
   if (!edition) return undefined;
@@ -272,22 +302,32 @@ function meraLuna(html: string): AdapterResult | undefined {
   ].find((candidate) => candidate[3] === edition[1]);
   if (!date) return undefined;
 
+  const announcement = meraLunaAnnouncement(html, edition[1]);
+  const markup = announcement?.markup ?? html;
+  const source = announcement ? "https://meraluna.de" : "https://festival.invalid";
   const lineup: string[] = [];
   let incomplete = false;
   let excerpt = edition[0];
-  for (const match of html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
+  for (const match of markup.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
     const href = attribute(match[1], "href");
     if (!href) continue;
-    let pathname: string;
+    let url: URL;
     try {
-      pathname = new URL(href, "https://festival.invalid/").pathname;
+      url = new URL(href, source);
     } catch {
       continue;
     }
+    const { pathname } = url;
     if (!/^\/line-up\/act\/[^/]+\/?$/i.test(pathname)) continue;
+    if (
+      announcement &&
+      (url.origin !== source || url.username || url.password || url.search || url.hash)
+    ) {
+      continue;
+    }
 
-    const blockStart = html.lastIndexOf("<lineup-block", match.index);
-    const blockEnd = html.lastIndexOf("</lineup-block>", match.index);
+    const blockStart = markup.lastIndexOf("<lineup-block", match.index);
+    const blockEnd = markup.lastIndexOf("</lineup-block>", match.index);
     if (blockStart < 0 || blockStart < blockEnd) continue;
 
     const label = decode(match[2].replace(/<[^>]+>/g, " "));
@@ -316,8 +356,8 @@ function meraLuna(html: string): AdapterResult | undefined {
     startDate: `${date[3]}-08-${pad(date[1])}`,
     endDate: `${date[3]}-08-${pad(date[2])}`,
     lineup,
-    ...(incomplete ? { artistListMode: "additive" as const } : {}),
-    excerpt,
+    ...(incomplete || announcement ? { artistListMode: "additive" as const } : {}),
+    excerpt: announcement ? `${excerpt} ${announcement.continuation}` : excerpt,
   };
 }
 
