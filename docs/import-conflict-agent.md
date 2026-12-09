@@ -80,6 +80,16 @@ typed failure notice, with a separate code for an observed edition date mismatch
 The source's native backoff still schedules the next attempt. An identical
 failure code within the same selection and failure episode shares one delivery ID.
 
+### Dated additive lineup recipes
+
+The scoped additive lineup worker emits the `lineup` review profile when it
+completes a pending candidate. A [separate protected lineup command](openclaw-lineup-review.md)
+lets the agent review the exact proof and submit its digest for approval. The
+same profile also carries typed acquisition or date failures. The importer
+retains its native retry and failure-episode deduplication.
+
+### Shared recipe dispatch
+
 The receiver rechecks the exact stored attempt, current binding and edition,
 active generation and pending candidate or latest recorded failure. Superseded
 or resolved work is dropped. A still-current failure with a live worker lease is
@@ -100,7 +110,7 @@ on the OpenClaw host before selecting a pilot source. Verify both installed file
 hashes against the release SHA and run the existing connectivity probe. The probe
 only covers SSH and the restricted command. Validate the new event contract in
 disposable or mocked transport so the check cannot invoke Gateway on live work.
-An older receiver rejects recipe events and the outbox retains them for retry.
+The outbox retains events with unsupported profiles for retry.
 
 POST operations:
 

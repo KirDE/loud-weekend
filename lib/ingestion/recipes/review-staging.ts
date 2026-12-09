@@ -163,10 +163,17 @@ export function completeStagedRecipeReview(
         : await completeRecipeSourceLease(tx, completion, pin, candidateId);
       if (!acknowledged)
         return { status: "blocked" as const, reason: "candidateNotPending" as const };
-      if (preview.observations.organizerName?.interval) {
+      const lineup = match.reviewScope === "scopedLineupAdditions";
+      if (preview.observations.organizerName?.interval || lineup) {
         await queueRecipeImportEvent(
           tx,
-          { sourceId: attempt.sourceId, attemptId: attempt.id, notice: "review", candidateId },
+          {
+            sourceId: attempt.sourceId,
+            attemptId: attempt.id,
+            notice: "review",
+            candidateId,
+            ...(lineup && { profile: "lineup" as const }),
+          },
           now,
         );
       }

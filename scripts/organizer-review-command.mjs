@@ -1,5 +1,5 @@
-import { spawnSync } from "node:child_process";
 import { validDispatchEvent } from "../lib/ingestion/import-event-transport.mjs";
+import { readReviewEnvelope, runReviewProcess } from "./recipe-review-io.mjs";
 
 export const inspectOperation = "inspectOrganizerEvent";
 export const approveOperation = "approveOrganizerEvent";
@@ -29,6 +29,7 @@ export function validOrganizerRequest(request) {
   if (
     !request ||
     request.event?.kind !== "recipe" ||
+    request.event.profile !== undefined ||
     request.event.notice !== "review" ||
     !validDispatchEvent(request.event)
   )
@@ -42,16 +43,7 @@ export function validOrganizerRequest(request) {
 }
 
 export async function readOrganizerRequest(source) {
-  const chunks = [];
-  let bytes = 0;
-  for await (const chunk of source) {
-    bytes += chunk.length;
-    if (bytes > 2048) throw new Error("Organizer review request too large");
-    chunks.push(chunk);
-  }
-  const request = JSON.parse(
-    new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)),
-  );
+  const request = await readReviewEnvelope(source);
   if (!validOrganizerRequest(request)) throw new Error("Invalid organizer review request");
   return request;
 }
@@ -104,26 +96,9 @@ function inspectionProof(body) {
   };
 }
 
-export function executeOrganizerRequest(
-  command,
-  args,
-  request,
-  launch = spawnSync,
-  blockedExit = 0,
-) {
+export function executeOrganizerRequest(command, args, request, launch, blockedExit = 0) {
   if (!validOrganizerRequest(request)) throw new Error("Invalid organizer review request");
-  const { status, stdout, error } = launch(command, args, {
-    input: JSON.stringify(request),
-    encoding: "utf8",
-    stdio: ["pipe", "pipe", "ignore"],
-    timeout: 55_000,
-    killSignal: "SIGKILL",
-    maxBuffer: 16_384,
-  });
-  if (error || (status !== 0 && status !== blockedExit)) {
-    throw new Error("Organizer review service unavailable");
-  }
-  const body = JSON.parse(stdout);
+  const { status, body } = runReviewProcess(command, args, request, launch, blockedExit);
   if (
     status === blockedExit &&
     body?.status === "blocked" &&

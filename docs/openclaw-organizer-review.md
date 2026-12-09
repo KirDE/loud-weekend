@@ -50,6 +50,7 @@ with root-owned directories and files. Only the client needs mode 0755.
 
 - `scripts/organizer-review-client.mjs`
 - `scripts/organizer-review-command.mjs`
+- `scripts/recipe-review-io.mjs`
 - `lib/ingestion/import-event-transport.mjs`
 
 Create a separate Ed25519 key as the OpenClaw service account and keep its

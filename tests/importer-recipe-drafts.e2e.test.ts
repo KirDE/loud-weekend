@@ -4297,7 +4297,15 @@ test("direct scoped lineup reviews unchanged and explicitly enabled additive ros
     });
     const candidateId = capture.stagedAttempt?.candidate?.id;
     assert(candidateId);
-    assert.equal(await readRecipeImportEvent(db, active.pin.attemptId), null);
+    const event = await readRecipeImportEvent(db, active.pin.attemptId);
+    if (active.pin.revision === 1) {
+      assert.equal(event, null);
+    } else {
+      assert(event?.notice === "review");
+      assert.equal(event.profile, "lineup");
+      assert.equal(event.candidateId, candidateId);
+      assert.equal(event.sourceId, scope.sourceId);
+    }
     return {
       candidateId,
       captureId: capture.id,
