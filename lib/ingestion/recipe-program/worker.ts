@@ -7,7 +7,7 @@ import {
   type RecipeProgramResult,
 } from "./protocol.ts";
 
-const MAX_CPU_TIME_MS = 600;
+const MAX_PROGRAM_CPU_MICROSECONDS = 600_000;
 const MAX_VM_MEMORY = 32 * 1024 * 1024;
 const MAX_VM_STACK = 512 * 1024;
 
@@ -140,8 +140,6 @@ async function run({
       const runtime = scope.manage(module.newRuntime());
       runtime.setMemoryLimit(MAX_VM_MEMORY);
       runtime.setMaxStackSize(MAX_VM_STACK);
-      const deadline = performance.now() + MAX_CPU_TIME_MS;
-      runtime.setInterruptHandler(() => (interrupted ||= performance.now() >= deadline));
       const vm = scope.manage(runtime.newContext());
       const bootstrap = vm.evalCode(
         deterministicDate + "(" + observedAt + ");\n" + guestBootstrap,
@@ -166,15 +164,23 @@ async function run({
       );
       if (guestInput.error) {
         scope.manage(guestInput.error);
-        return programFailure(interrupted ? "resourceLimit" : "executionFailed");
+        return programFailure("executionFailed");
       }
       const value = scope.manage(guestInput.value);
       const browser = vm.evalCode(compatibility, "parser-browser.js", { type: "global" });
       if (browser.error) {
         scope.manage(browser.error);
-        return programFailure(interrupted ? "resourceLimit" : "executionFailed");
+        return programFailure("executionFailed");
       }
       scope.manage(browser.value);
+
+      // The parent wall deadline covers preparation and process stalls. Charge the
+      // user-code budget only after the trusted runtime and input are installed.
+      const cpuStart = process.cpuUsage();
+      runtime.setInterruptHandler(() => {
+        const { user, system } = process.cpuUsage(cpuStart);
+        return (interrupted ||= user + system >= MAX_PROGRAM_CPU_MICROSECONDS);
+      });
       const script = vm.evalCode('"use strict";\n' + source, "parser-program.js", {
         type: "global",
       });
