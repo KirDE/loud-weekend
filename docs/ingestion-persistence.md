@@ -488,7 +488,7 @@ another candidate. Changed sealed evidence, a new generation or a confirmed
 quiet archive ends the previous case. A required fetch failure records the
 native failed attempt and backoff and cannot replace the last successful proof.
 Neither branch writes catalogue facts, subscription notifications or playlists.
-Production selection stays closed pending exact comparison and a verified
+Production cutover requires an accepted exact comparison and a verified
 review destination.
 
 Offline diagnostics report a collected, failed or not-attempted outcome for
@@ -620,6 +620,27 @@ verified observation without storing page bodies. Use the same evidence in
 `selectionReceipt` to reconcile a lost response after expiry or rollback.
 Production selection also requires the deployed and verified Clawdbie
 receiver and the cutover controls in #881.
+
+### Protected archive selection
+
+Archive selection uses the same protected `select` and `selectionReceipt`
+operations. Supply `target.archiveEvidence` with `version: 1`, the retained v2
+`manifestSha256`, its `expiresAt`, the single direct HTTP 200 proof in
+`acquisition`, and the reviewed `expectedOutcome`. For an older archive the
+outcome includes its observed year and whether the reader recovered the
+outer event brace. For a review case it includes the exact typed reason.
+Rebuild the manifest from the exact retained homepage bytes and capture
+timestamp through the approved acquisition boundary. The service replays
+those bytes against the immutable recipe for the enabled, current
+manual-review binding and checks the sealed outcome against the reviewed
+one. Empty, expired, failed, redirected or mismatched evidence cannot select.
+
+Selection records the document identity and verified archive proof without
+persisting the submitted body. It preserves the native due time and leaves
+existing review dispositions intact. The first ordinary claim decides
+whether there is a new archive case to deliver. Reconcile a lost selection
+response with the exact original input, including its evidence. Roll back
+with the current generation and `target: null`.
 
 When an activation response is lost, the internal read-only receipt lookup
 requires the original administrator, source, expected generation, target,

@@ -85,7 +85,9 @@ The receiver records the Gateway run ID. Verify the actual terminal message
 and delivery receipt from that run, including the case and audit ID. Verify
 native cadence and the absence of publication and provider effects.
 
-Production archive selection stays guarded until the separate rollout verifies
-the real capability and live destination. To disable the tool, remove the
-receiver opt-in, allowlist entry, reverse key and sudoers grant. The
-administrator case and decision route remains available.
+Before production archive selection, verify the released reverse client and
+configured Telegram destination. Use the reviewed retained evidence with the
+[protected selection operation](ingestion-persistence.md#protected-archive-selection).
+To disable the tool, remove the receiver opt-in, allowlist entry, reverse
+key and sudoers grant. The administrator case and decision route remains
+available.

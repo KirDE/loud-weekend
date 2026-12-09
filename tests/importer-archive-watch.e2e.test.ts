@@ -9,8 +9,19 @@ import {
   verifyDispatchEvent,
   type DispatchEvent,
 } from "../lib/ingestion/import-events.ts";
-import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
-import { changeRecipeActivation } from "../lib/ingestion/recipes/activation.ts";
+import {
+  claimDueSources,
+  claimRecipeSourceLease,
+  releaseOwnedSourceLease,
+} from "../lib/ingestion/lease.ts";
+import {
+  changeRecipeActivation,
+  findRecipeActivationReceipt,
+  pinActiveRecipe,
+} from "../lib/ingestion/recipes/activation.ts";
+import { verifyArchiveSelection } from "../lib/ingestion/recipes/archive-selection.ts";
+import type { ArchiveWatchProof } from "../lib/ingestion/recipes/archive-watch.ts";
+import type { Capture, CaptureAcquisition } from "../lib/ingestion/recipes/capture.ts";
 import { registerRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 import {
@@ -24,7 +35,11 @@ import {
   lockCompletedRecipeCandidate,
 } from "../lib/ingestion/recipes/review-preflight.ts";
 import { rejectRecipeReview } from "../lib/ingestion/recipes/review-rejection.ts";
-import { readSealedRecipeManifest } from "../lib/ingestion/recipes/sealed-replay.ts";
+import { validateRecipePair } from "../lib/ingestion/recipes/schema.ts";
+import {
+  prepareRecipeCaptureSet,
+  readSealedRecipeManifest,
+} from "../lib/ingestion/recipes/sealed-replay.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import {
   archiveFixtureBinding,
@@ -105,10 +120,48 @@ async function archiveFixture(t: TestContext) {
     }),
   );
   const register = () => registerRecipeDraft(db, scope, binding, archiveFixtureRecipe);
-  const selectDisposable = () =>
-    db.importerRecipeActivation.create({
-      data: { sourceId: source.id, revision: 1, generation: 1 },
-    });
+  const selection = (
+    body = currentFixture,
+    expectedOutcome: ArchiveWatchProof = {
+      outcome: "archive",
+      observedYear: 2024,
+      recoveredEventBrace: false,
+    },
+    observedAt = new Date(Date.now() - 1_000),
+    expiresAt = new Date(Date.now() + 3_600_000).toISOString(),
+  ) => {
+    const captures: Capture[] = [
+      { format: "html", url, body, observedAt: observedAt.toISOString() },
+    ];
+    const acquisition: CaptureAcquisition[] = [
+      { requestedUrl: url, finalUrl: url, redirects: [], status: 200, contentType: "text/html" },
+    ];
+    const { sha256 } = prepareRecipeCaptureSet(
+      binding,
+      archiveFixtureRecipe,
+      captures,
+      expiresAt,
+      acquisition,
+    );
+    return {
+      ...scope,
+      expectedGeneration: 0,
+      reason: "Select the exact verified archive observation fixture",
+      target: {
+        revision: 1,
+        captures,
+        archiveEvidence: {
+          version: 1 as const,
+          manifestSha256: sha256,
+          expiresAt,
+          acquisition,
+          expectedOutcome,
+        },
+      },
+    };
+  };
+  const select = (...args: Parameters<typeof selection>) =>
+    changeRecipeActivation(db, selection(...args));
   const observe = async (body: string, status = 200, duringFetch?: () => Promise<void>) => {
     await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
     const claim = await claimRecipeSourceLease(db, {
@@ -174,7 +227,19 @@ async function archiveFixture(t: TestContext) {
       1,
     );
   };
-  return { where, register, selectDisposable, scope, url, observe, noEffects, edition, drain };
+  return {
+    where,
+    register,
+    selection,
+    select,
+    binding,
+    scope,
+    url,
+    observe,
+    noEffects,
+    edition,
+    drain,
+  };
 }
 
 async function exactArchiveEvent(attemptId: string) {
@@ -185,28 +250,204 @@ async function exactArchiveEvent(attemptId: string) {
   return event;
 }
 
-test("native known archives acknowledge daily success without candidates or review events", async (t) => {
+test("archive selection preserves native cadence, exact receipts, and legacy lease fencing", async (t) => {
   const fixture = await archiveFixture(t);
   const { where, scope, url } = fixture;
   await db.festivalSource.update({ where, data: { fetchUrl: url + "alternate" } });
   await assert.rejects(fixture.register(), /exact direct current manual source/);
   await db.festivalSource.update({ where, data: { fetchUrl: null } });
   await fixture.register();
-  await assert.rejects(
-    changeRecipeActivation(db, {
-      ...scope,
-      expectedGeneration: 0,
-      reason: "Prove the archive rollout gate",
-      target: {
-        revision: 1,
-        captures: [
-          { format: "html", url, body: currentFixture, observedAt: new Date().toISOString() },
+  const change = fixture.selection();
+  const owner = randomUUID();
+  const [legacy] = await claimDueSources(db, {
+    owner,
+    now: new Date(),
+    ttlMs: 120_000,
+    limit: 1,
+    manualSource: scope,
+  });
+  assert(legacy);
+  await assert.rejects(changeRecipeActivation(db, change), /live legacy lease/);
+  assert.equal(await pinActiveRecipe(db, scope.sourceId), null);
+  assert.equal(await findRecipeActivationReceipt(db, change), null);
+  assert.equal(await releaseOwnedSourceLease(db, { id: legacy.id, owner }), true);
+  const before = await db.festivalSource.update({
+    where,
+    data: {
+      nextRunAt: new Date(Date.now() + cadenceSeconds * 1_000),
+      lastAttemptAt: new Date(Date.now() - 3_600_000),
+      httpEtag: '"before-selection"',
+    },
+  });
+  const selected = await changeRecipeActivation(db, change);
+  assert.equal(selected.generation, 1);
+  assert.equal((await pinActiveRecipe(db, scope.sourceId))?.revision, 1);
+  const after = await db.festivalSource.findUniqueOrThrow({ where });
+  assert(after.legacyReviewAfter);
+  assert.deepEqual({ ...after, legacyReviewAfter: before.legacyReviewAfter }, before);
+  assert.equal(await db.recipeAttemptPin.count({ where: { sourceId: scope.sourceId } }), 0);
+  assert.equal(
+    await db.operationalState.count({
+      where: {
+        OR: [
+          { key: "recipe-archive-episode-" + scope.sourceId },
+          {
+            key: { startsWith: "import-event-recipe-" },
+            payload: { path: ["sourceId"], equals: scope.sourceId },
+          },
         ],
       },
     }),
-    /verified protected review destination/,
+    0,
   );
-  await fixture.selectDisposable();
+  assert.equal(await claimRecipeSourceLease(db, { ...scope, owner, ttlMs: 120_000 }), null);
+  await fixture.noEffects();
+
+  const receipt = await findRecipeActivationReceipt(db, change);
+  assert(receipt);
+  assert.equal(receipt.generation, 1);
+  const audit = await db.adminAuditEntry.findUniqueOrThrow({ where: { id: receipt.id } });
+  assert.deepEqual((audit.afterValue as { archiveProof: unknown }).archiveProof, {
+    version: 1,
+    manifestSha256: change.target.archiveEvidence.manifestSha256,
+    expiresAt: change.target.archiveEvidence.expiresAt,
+    observation: change.target.archiveEvidence.expectedOutcome,
+  });
+  assert(!JSON.stringify(audit.afterValue).includes(currentFixture));
+  assert.equal(
+    await findRecipeActivationReceipt(db, {
+      ...change,
+      target: { revision: 1, captures: change.target.captures },
+    }),
+    null,
+  );
+  const rollback = {
+    ...scope,
+    expectedGeneration: 1,
+    reason: "Restore the prior manual route",
+    target: null,
+  };
+  assert.equal((await changeRecipeActivation(db, rollback)).generation, 2);
+  assert.equal(await pinActiveRecipe(db, scope.sourceId), null);
+  assert.deepEqual(await findRecipeActivationReceipt(db, change), receipt);
+  const rolledBack = await db.festivalSource.findUniqueOrThrow({ where });
+  assert.deepEqual({ ...rolledBack, legacyReviewAfter: before.legacyReviewAfter }, before);
+  const expiresAt = change.target.archiveEvidence.expiresAt;
+  assert.deepEqual(
+    verifyArchiveSelection(
+      validateRecipePair(fixture.binding, archiveFixtureRecipe),
+      change.target.captures,
+      change.target.archiveEvidence,
+      expiresAt,
+    ),
+    { status: "blocked", reason: "Archive selection evidence expired" },
+  );
+  await assert.rejects(changeRecipeActivation(db, change), /activation has changed/);
+});
+
+test("archive selection fails closed on unreviewed, stale, or mismatched direct proof", async (t) => {
+  const fixture = await archiveFixture(t);
+  await fixture.register();
+  const change = fixture.selection();
+  const { captures, archiveEvidence } = change.target;
+  const [capture] = captures;
+  const [authority] = archiveEvidence.acquisition;
+  const noReceipt = async (
+    target: Parameters<typeof changeRecipeActivation>[1]["target"],
+    message: RegExp,
+  ) => {
+    const attempt = { ...change, target };
+    await assert.rejects(changeRecipeActivation(db, attempt), message);
+    assert.equal(await pinActiveRecipe(db, fixture.scope.sourceId), null);
+    assert.equal(await findRecipeActivationReceipt(db, attempt), null);
+  };
+  await noReceipt({ revision: 1, captures }, /requires direct selection evidence/);
+  await noReceipt({ ...change.target, captures: [] }, /requires one non-empty direct capture/);
+  await noReceipt(
+    { ...change.target, archiveEvidence: { ...archiveEvidence, manifestSha256: "0".repeat(64) } },
+    /Invalid archive selection manifest/,
+  );
+  await noReceipt(
+    { ...change.target, captures: [{ ...capture, url: "https://foreign.example.test/" }] },
+    /Invalid archive selection capture authority/,
+  );
+  await noReceipt(
+    {
+      ...change.target,
+      archiveEvidence: {
+        ...archiveEvidence,
+        acquisition: [{ ...authority, finalUrl: fixture.url + "different-route" }],
+      },
+    },
+    /Invalid archive selection capture authority/,
+  );
+  await assert.rejects(
+    changeRecipeActivation(db, {
+      ...change,
+      target: {
+        ...change.target,
+        archiveEvidence: {
+          ...archiveEvidence,
+          acquisition: [{ ...authority, status: 404 as 200 }],
+        },
+      },
+    }),
+    /Invalid archive selection evidence/,
+  );
+  const uncertain = { outcome: "review", reason: "heroUnproven" } as const;
+  await noReceipt(
+    fixture.selection("   ", uncertain).target,
+    /requires one non-empty direct capture/,
+  );
+  await noReceipt(
+    fixture.selection(currentFixture, uncertain).target,
+    /differs from the reviewed outcome/,
+  );
+  await noReceipt(
+    fixture.selection(englishFixture, {
+      outcome: "archive",
+      observedYear: 2024,
+      recoveredEventBrace: false,
+    }).target,
+    /differs from the reviewed outcome/,
+  );
+  const now = Date.now();
+  await noReceipt(
+    fixture.selection(
+      currentFixture,
+      undefined,
+      new Date(now - 60_000),
+      new Date(now - 1).toISOString(),
+    ).target,
+    /selection evidence expired/,
+  );
+  await noReceipt(
+    fixture.selection(currentFixture, undefined, new Date(now + 600_000)).target,
+    /cannot be observed after activation/,
+  );
+  await noReceipt(
+    fixture.selection(currentFixture, undefined, new Date(now - 8 * cadenceSeconds * 1_000)).target,
+    /capture exceeds retention/,
+  );
+  await db.festivalSource.update({ where: fixture.where, data: { parserKey: "json_ld_event" } });
+  await noReceipt(change.target, /exact direct current manual source/);
+  await db.festivalSource.update({
+    where: fixture.where,
+    data: { parserKey: "manual_review", enabled: false },
+  });
+  await noReceipt(change.target, /source is not active/);
+  await db.festivalSource.update({ where: fixture.where, data: { enabled: true } });
+  await db.festivalEdition.update({
+    where: { id: fixture.edition.id },
+    data: { recordState: "ARCHIVED" },
+  });
+  await noReceipt(change.target, /does not match the registered source and edition/);
+});
+
+test("native known archives acknowledge daily success without candidates or review events", async (t) => {
+  const fixture = await archiveFixture(t);
+  await fixture.register();
+  await fixture.select();
   for (const [body, year] of [
     [currentFixture, 2024],
     [englishFixture, 2024],
@@ -245,7 +486,10 @@ test("native known archives acknowledge daily success without candidates or revi
 test("ambiguous 200 stays healthy for exact protected disposition while 404 keeps native backoff", async (t) => {
   const fixture = await archiveFixture(t);
   await fixture.register();
-  await fixture.selectDisposable();
+  await fixture.select(currentFixture.replaceAll("2024", "2027"), {
+    outcome: "review",
+    reason: "currentOrFutureMarker",
+  });
   for (const [body, reason] of [
     [currentFixture.replaceAll("2024", "2027"), "currentOrFutureMarker"],
     [currentFixture.replaceAll("2024", "2028"), "currentOrFutureMarker"],
@@ -350,7 +594,7 @@ test("ambiguous 200 stays healthy for exact protected disposition while 404 keep
 test("unrelated catalogue edits cannot turn a successful archive check or handoff into a failure", async (t) => {
   const fixture = await archiveFixture(t);
   await fixture.register();
-  await fixture.selectDisposable();
+  await fixture.select();
   const where = { id: fixture.edition.id };
   const confirmed = await fixture.observe(currentFixture, 200, async () => {
     await db.festivalEdition.update({ where, data: { ticketStatus: "AVAILABLE" } });
@@ -381,7 +625,7 @@ test("unrelated catalogue edits cannot turn a successful archive check or handof
 test("one archive notice follows identical evidence to its latest exact candidate and terminal receipt", async (t) => {
   const fixture = await archiveFixture(t);
   await fixture.register();
-  await fixture.selectDisposable();
+  await fixture.select();
   const body = "<main>Current format unavailable</main>";
   const first = await fixture.observe(body);
   const notice = await exactArchiveEvent(first.claim.pin.attemptId);
@@ -522,7 +766,7 @@ test("one archive notice follows identical evidence to its latest exact candidat
 test("an archive case recovers a delayed or ambiguous handoff after a native fetch failure", async (t) => {
   const fixture = await archiveFixture(t);
   await fixture.register();
-  await fixture.selectDisposable();
+  await fixture.select();
   const body = "<main>Unknown archive page</main>";
   const first = await fixture.observe(body);
   const firstNotice = await exactArchiveEvent(first.claim.pin.attemptId);
@@ -590,7 +834,7 @@ test("an archive case recovers a delayed or ambiguous handoff after a native fet
 test("overlapping archive drains share a Gateway idempotency key before acknowledgement", async (t) => {
   const fixture = await archiveFixture(t);
   await fixture.register();
-  await fixture.selectDisposable();
+  await fixture.select();
   const body = "<main>Unknown archive page</main>";
   const first = await fixture.observe(body);
   const firstNotice = await exactArchiveEvent(first.claim.pin.attemptId);
@@ -636,8 +880,11 @@ test("archive operator binds an audited hold to the current exact proof while ke
     update: {},
   });
   await fixture.register();
-  await fixture.selectDisposable();
   const body = "<main>Unknown archive page</main>";
+  const selection = fixture.selection(body, { outcome: "review", reason: "heroUnproven" });
+  const selected = await changeRecipeActivation(db, selection);
+  const selectionReceipt = await findRecipeActivationReceipt(db, selection);
+  assert(selectionReceipt);
   const first = await fixture.observe(body);
   const firstNotice = await exactArchiveEvent(first.claim.pin.attemptId);
   const reference = { sourceId: firstNotice.sourceId, eventId: firstNotice.eventId };
@@ -757,5 +1004,31 @@ test("archive operator binds an audited hold to the current exact proof while ke
     "ready",
   );
   assert.equal(await count(), 1);
+  const latestBeforeRollback = await db.festivalSource.findUniqueOrThrow({ where: fixture.where });
+  const deactivated = await changeRecipeActivation(db, {
+    ...fixture.scope,
+    expectedGeneration: selected.generation,
+    reason: "Restore the manual route after protected review",
+    target: null,
+  });
+  assert.equal(deactivated.generation, selected.generation + 1);
+  const latestAfterRollback = await db.festivalSource.findUniqueOrThrow({ where: fixture.where });
+  assert.deepEqual(
+    { ...latestAfterRollback, legacyReviewAfter: latestBeforeRollback.legacyReviewAfter },
+    latestBeforeRollback,
+  );
+  assert.deepEqual(await findRecipeActivationReceipt(db, selection), selectionReceipt);
+  assert.deepEqual(await reviewArchiveEvent(db, exact), receipt);
+  assert.deepEqual(
+    await rejectRecipeReview(db, {
+      actorId: lead.actorId,
+      candidateId: stillPending.candidateId,
+      captureId: stillPending.captureId,
+      manifestSha256: stillPending.manifestSha256,
+      reason: "insufficientEvidence",
+    }),
+    rejected,
+  );
+  assert.deepEqual(await verifyDispatchEvent(db, newNotice), { ready: false, obsolete: true });
   await fixture.noEffects();
 });

@@ -12,6 +12,7 @@ import {
 import { admissionSelectionEvidence } from "@/lib/ingestion/recipes/admission-selection";
 import { archiveEpisodeId } from "@/lib/ingestion/recipes/archive-review-episode";
 import { archiveEventCase } from "@/lib/ingestion/recipes/archive-event-hold";
+import { archiveSelectionEvidence } from "@/lib/ingestion/recipes/archive-selection";
 import { captureInput } from "@/lib/ingestion/recipes/capture";
 import {
   diffRecipeDrafts,
@@ -73,7 +74,12 @@ const selection = {
   expectedGeneration: z.int().min(0).max(2147483646),
   reason: z.string().max(300),
   target: z
-    .strictObject({ revision, captures, admissionEvidence: admissionSelectionEvidence.optional() })
+    .strictObject({
+      revision,
+      captures,
+      admissionEvidence: admissionSelectionEvidence.optional(),
+      archiveEvidence: archiveSelectionEvidence.optional(),
+    })
     .nullable(),
 };
 const pair = { binding: z.unknown(), recipe: z.unknown(), draftRevision: revision.optional() };
