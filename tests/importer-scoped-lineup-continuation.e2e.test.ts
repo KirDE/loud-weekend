@@ -60,7 +60,8 @@ function fixtureRecipe() {
 
 async function continuationFixture(t: TestContext, caseLabel: string) {
   t.mock.method(globalThis, "fetch", async () => assert.fail("Unexpected external request"));
-  const suffix = randomUUID();
+  // A hyphen-delimited UUID segment can look like an edition year in a billed name.
+  const suffix = randomUUID().replaceAll("-", "");
   const slug = `continuation-${caseLabel}-${suffix}`;
   const origin = `https://${slug}.example.test`;
   const url = origin + entryPath;
