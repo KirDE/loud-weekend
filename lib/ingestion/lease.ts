@@ -17,7 +17,7 @@ type ClaimOptions = {
   manualSource?: SourceScope;
 };
 type LeaseIdentity = { id: string; owner: string; updatedAt: Date };
-type Completion = {
+export type SourceLeaseCompletion = {
   id: string;
   owner: string;
   now: Date;
@@ -29,9 +29,10 @@ type Completion = {
     }
   | { outcome: "deferred"; retryAt: Date }
 );
+type Completion = SourceLeaseCompletion;
 
 type RecipeSelectionPin = { sourceId: string; revision: number; generation: number };
-type RecipeAttemptPin = RecipeSelectionPin & { attemptId: string };
+export type RecipeAttemptPin = RecipeSelectionPin & { attemptId: string };
 type LeaseWriteClient = Pick<PrismaClient, "$queryRaw">;
 
 function validateOwner(owner: string) {
@@ -71,7 +72,7 @@ ${now.toISOString()}
 }
 
 type SourceLease = { id: string; updatedAt: Date };
-type ClaimedSource = SourceLease & { editionId: string };
+type ClaimedSource = SourceLease & { editionId: string; nextRunAt: Date | null };
 
 async function claimInSnapshot<T>(
   db: PrismaClient,
@@ -147,6 +148,35 @@ export async function claimRecipeSourceLease(
     const { id, updatedAt } = lease;
     return recordRecipeAttempt(tx, { id, updatedAt, owner }, pin, editionId, selection.recipe);
   });
+}
+
+/** Admin admission and its request receipt must commit with this exact attempt. */
+export async function claimEarlyOrganizerLease(
+  tx: Prisma.TransactionClient,
+  request: SourceScope & RecipeSelectionPin & { owner: string; now: Date; ttlMs: number },
+) {
+  const { sourceId, editionId, revision, generation, owner, now, ttlMs } = request;
+  const { readActiveRecipe } = await import("./recipes/activation.ts");
+  const selection = await readActiveRecipe(tx, sourceId, "lease-claim");
+  if (
+    !selection ||
+    selection.editionId !== editionId ||
+    selection.revision !== revision ||
+    selection.generation !== generation ||
+    !selection.recipe.steps[0].organizerInterval
+  ) {
+    throw new RecipeNotApplicableError("An exact active organizer interval recipe is required");
+  }
+  const pin = { sourceId, revision, generation, attemptId: randomUUID() };
+  const options = { owner, ttlMs, now, limit: 1 };
+  validateClaimOptions(options);
+  const [claimed] = await claimSources(tx, options, { ...pin, editionId, earlyOrganizer: true });
+  if (!claimed?.nextRunAt) return null;
+  const lease = { id: claimed.id, updatedAt: claimed.updatedAt, owner };
+  return {
+    ...(await recordRecipeAttempt(tx, lease, pin, editionId, selection.recipe)),
+    nextRunAt: claimed.nextRunAt,
+  };
 }
 
 /** One bounded, ordered due claim. Selection, catalogue baseline and pin share one DB snapshot. */
@@ -242,7 +272,7 @@ function validateClaimOptions({ owner, now, limit, ttlMs }: ClaimOptions) {
 async function claimSources(
   db: LeaseWriteClient,
   { owner, now, limit, ttlMs, manualSource }: ClaimOptions,
-  mode: (RecipeAttemptPin & { editionId: string }) | "scheduled" | null,
+  mode: (RecipeAttemptPin & { editionId: string; earlyOrganizer?: true }) | "scheduled" | null,
 ): Promise<ClaimedSource[]> {
   const pin = typeof mode === "object" ? mode : null;
   const legacyOnly =
@@ -266,6 +296,29 @@ async function claimSources(
   const healthyManualSource = manualSource
     ? Prisma.sql`OR "consecutiveFailures" = 0`
     : Prisma.empty;
+  const clock = Prisma.sql`(${now.toISOString()}::timestamptz AT TIME ZONE 'UTC')`;
+  const timing = pin?.earlyOrganizer
+    ? Prisma.sql`
+      "nextRunAt" > ${clock}
+      AND "lastSuccessAt" IS NOT NULL AND "lastAttemptAt" = "lastSuccessAt"
+      AND "nextRunAt" <= "lastSuccessAt" + make_interval(secs => "cadenceSeconds")
+      AND "consecutiveFailures" = 0 AND "lastError" IS NULL AND "failureStartedAt" IS NULL
+      AND "deprecatedAt" IS NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM "RecipeAttemptPin" prior
+        JOIN "ImporterRecipeCaptureRun" capture ON capture."attemptPinId" = prior.id
+        JOIN "IngestionAttempt" attempt ON attempt."recipeCaptureId" = capture.id
+        JOIN "IngestionCandidate" candidate ON candidate."attemptId" = attempt.id
+        WHERE prior."sourceId" = "FestivalSource".id
+          AND prior.revision = ${pin.revision} AND prior.generation = ${pin.generation}
+          AND (prior.id = "FestivalSource"."reviewPinId"
+            OR prior.id = "FestivalSource"."leaseRecipeAttemptId"
+            OR prior."claimedAt" = "FestivalSource"."updatedAt")
+          AND capture."expiresAt" > ${clock}
+          AND attempt.status = 'REVIEW' AND candidate."reviewState" = 'PENDING'
+      )
+    `
+    : Prisma.sql`("nextRunAt" IS NULL OR "nextRunAt" <= ${clock} ${healthyManualSource})`;
   const expires = new Date(now.getTime() + ttlMs);
   const rows = await db.$queryRaw<ClaimedSource[]>`
     WITH due AS (
@@ -275,11 +328,11 @@ async function claimSources(
         AND "parserKey" IS NOT NULL AND "cadenceSeconds" > 0
         ${scope}
         ${legacyOnly}
-        AND ("nextRunAt" IS NULL OR "nextRunAt" <= (${now.toISOString()}::timestamptz AT TIME ZONE 'UTC')
-             ${healthyManualSource})
-        AND ("leaseExpiresAt" IS NULL OR "leaseExpiresAt" <= (${now.toISOString()}::timestamptz AT TIME ZONE 'UTC'))
+        AND ${timing}
+        AND ("leaseExpiresAt" IS NULL OR "leaseExpiresAt" <= ${clock})
       ORDER BY "nextRunAt" ASC NULLS FIRST, id ASC
-      FOR UPDATE SKIP LOCKED LIMIT ${limit}
+      ${pin?.earlyOrganizer ? Prisma.sql`FOR UPDATE` : Prisma.sql`FOR UPDATE SKIP LOCKED`}
+      LIMIT ${limit}
     )
     UPDATE "FestivalSource" AS source
     SET "leaseOwner" = ${owner},
@@ -290,7 +343,7 @@ async function claimSources(
         "leaseRecipeAttemptId" = ${pin?.attemptId ?? null},
         "reviewPinId" = NULL
     FROM due WHERE source.id = due.id
-    RETURNING source.id, source."updatedAt", source."editionId"
+    RETURNING source.id, source."updatedAt", source."editionId", source."nextRunAt"
   `;
   return rows;
 }
@@ -456,8 +509,10 @@ export async function completeRecipeSourceLease(
   completion: Completion,
   pin: RecipeAttemptPin,
   stagedCandidateId?: string,
+  earlyNextRunAt?: Date,
 ): Promise<boolean> {
   if (!matchesRecipeSource(completion.id, pin)) return false;
+  if (earlyNextRunAt) validateNow(earlyNextRunAt);
 
   // Serialize with activation/rollback through the selection row. A snapshot read alone
   // would allow an acknowledgement to observe the old generation during an uncommitted switch.
@@ -467,6 +522,11 @@ export async function completeRecipeSourceLease(
     Prisma.sql`
     AND "leaseRecipeAttemptId" = ${pin.attemptId}
     AND "leaseRecipeRevision" = ${pin.revision} AND "leaseRecipeGeneration" = ${pin.generation}
+    ${
+      earlyNextRunAt
+        ? Prisma.sql`AND "nextRunAt" = (${earlyNextRunAt.toISOString()}::timestamptz AT TIME ZONE 'UTC')`
+        : Prisma.empty
+    }
     AND EXISTS (
       SELECT 1 FROM "ImporterRecipeActivation"
       WHERE "sourceId" = ${pin.sourceId} AND "revision" = ${pin.revision} AND "generation" = ${pin.generation}
@@ -492,6 +552,7 @@ export async function completeRecipeSourceLease(
     }
   `,
     stagedCandidateId === undefined ? null : attemptReviewPin(pin, completion.outcome),
+    earlyNextRunAt !== undefined,
   );
 }
 
@@ -506,6 +567,7 @@ async function acknowledgeSourceLease(
   completion: Completion,
   selectionFence: Prisma.Sql,
   reviewPinId: string | null = null,
+  earlyObservation = false,
 ): Promise<boolean> {
   const { id, owner, now, updatedAt, outcome } = completion;
   validateOwner(owner);
@@ -519,7 +581,10 @@ async function acknowledgeSourceLease(
       UPDATE "FestivalSource"
       SET "leaseOwner" = NULL, "leaseExpiresAt" = NULL,
           "leaseRecipeRevision" = NULL, "leaseRecipeGeneration" = NULL, "leaseRecipeAttemptId" = NULL,
-          "nextRunAt" = greatest("nextRunAt", ${completion.retryAt.toISOString()}::timestamptz AT TIME ZONE 'UTC')
+          "nextRunAt" = CASE WHEN ${earlyObservation}
+            THEN (${completion.retryAt.toISOString()}::timestamptz AT TIME ZONE 'UTC')
+            ELSE greatest("nextRunAt", ${completion.retryAt.toISOString()}::timestamptz AT TIME ZONE 'UTC')
+          END
       WHERE id = ${id} AND "leaseOwner" = ${owner} AND enabled = true
         AND "configurationBackfilledAt" IS NOT NULL
         AND "updatedAt" = (${updatedAt.toISOString()}::timestamptz AT TIME ZONE 'UTC')
@@ -577,7 +642,7 @@ ${now.toISOString()}
         "consecutiveFailures" = CASE WHEN
 ${success}
  THEN 0 ELSE "consecutiveFailures" + 1 END,
-        "nextRunAt" = CASE WHEN
+        "nextRunAt" = CASE WHEN ${success && earlyObservation} THEN "nextRunAt" WHEN
 ${success}
 
           THEN (

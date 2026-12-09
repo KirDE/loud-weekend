@@ -18,6 +18,10 @@ import {
   replayRecipeDraft,
   validateRecipeDraft,
 } from "@/lib/ingestion/recipes/drafts";
+import {
+  earlyObservationInput,
+  observeRecipeEarly,
+} from "@/lib/ingestion/recipes/early-observation";
 import { RecipeReplayError } from "@/lib/ingestion/recipes/replay";
 import {
   approveRecipeLineup,
@@ -50,6 +54,7 @@ const input = z.discriminatedUnion("operation", [
   z.strictObject({ operation: z.literal("register"), sourceId: id, editionId: id, ...pair }),
   z.strictObject({ operation: z.literal("preview"), sourceId: id, revision, captures }),
   z.strictObject({ operation: z.literal("shadow"), sourceId: id, revision }),
+  earlyObservationInput,
   z.strictObject({
     operation: z.literal("compare"),
     sourceId: id,
@@ -145,6 +150,13 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       );
     case "shadow":
       return reply(await inspectRecipeShadow(db, { ...command, actorId }));
+    case "observeEarly": {
+      const result = await observeRecipeEarly(db, command, actorId);
+      return reply(
+        result,
+        result.status === "running" ? 202 : result.status === "blocked" ? 409 : 200,
+      );
+    }
     case "compare":
       return reply(await diffRecipeDrafts(db, command.sourceId, command.revisions, command.input));
     case "selection": {

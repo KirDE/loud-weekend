@@ -1,0 +1,120 @@
+import type { Prisma } from "@prisma/client";
+import { z } from "zod";
+import {
+  completeRecipeSourceLease,
+  type RecipeAttemptPin,
+  type SourceLeaseCompletion,
+} from "../lease.ts";
+import { captureTimestamp } from "./capture.ts";
+
+const requestPrefix = "recipe-early-observation-";
+export const earlyObservationKey = (requestId: string) => requestPrefix + requestId;
+export const earlyObservationPauseKey = (sourceId: string) => requestPrefix + "pause-" + sourceId;
+
+const receiptSchema = z.object({
+  requestId: z.uuidv4(),
+  intentSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  sourceId: z.string().min(1),
+  editionId: z.string().min(1),
+  revision: z.int().positive(),
+  generation: z.int().positive(),
+  attemptId: z.uuidv4(),
+  claimedAt: captureTimestamp,
+  originalNextRunAt: captureTimestamp,
+  status: z.enum(["running", "reviewPending", "partialReview", "deferred", "failed"]),
+  completedAt: captureTimestamp.optional(),
+  candidateId: z.string().min(1).optional(),
+  reason: z.string().min(1).optional(),
+  retryAt: captureTimestamp.optional(),
+});
+export type EarlyObservationReceipt = z.infer<typeof receiptSchema>;
+
+export async function readEarlyObservationReceipt(
+  tx: Pick<Prisma.TransactionClient, "operationalState">,
+  requestId: string,
+) {
+  const row = await tx.operationalState.findUnique({
+    where: { key: earlyObservationKey(requestId) },
+  });
+  if (!row) return null;
+  const parsed = receiptSchema.parse(row.payload);
+  if (parsed.requestId !== requestId)
+    throw new Error("Early observation receipt does not match request");
+  return parsed;
+}
+
+/** Complete only the lease owned by this durable request, together with its result. */
+export async function completeEarlyObservation(
+  tx: Prisma.TransactionClient,
+  requestId: string,
+  completion: SourceLeaseCompletion,
+  pin: RecipeAttemptPin,
+  { candidateId, reason }: { candidateId?: string; reason?: string } = {},
+) {
+  const receipt = await readEarlyObservationReceipt(tx, requestId);
+  if (
+    receipt?.status !== "running" ||
+    receipt.attemptId !== pin.attemptId ||
+    receipt.sourceId !== pin.sourceId ||
+    receipt.revision !== pin.revision ||
+    receipt.generation !== pin.generation ||
+    receipt.claimedAt !== completion.updatedAt.toISOString()
+  ) {
+    return false;
+  }
+  if (
+    !(await completeRecipeSourceLease(
+      tx,
+      completion,
+      pin,
+      candidateId,
+      new Date(receipt.originalNextRunAt),
+    ))
+  )
+    return false;
+
+  const { outcome, now } = completion;
+  const status =
+    outcome === "deferred"
+      ? "deferred"
+      : candidateId
+        ? outcome === "success"
+          ? "reviewPending"
+          : "partialReview"
+        : "failed";
+  const retryAt =
+    outcome === "deferred"
+      ? completion.retryAt.toISOString()
+      : outcome !== "success"
+        ? (
+            await tx.festivalSource.findUniqueOrThrow({
+              where: { id: pin.sourceId },
+              select: { nextRunAt: true },
+            })
+          ).nextRunAt?.toISOString()
+        : undefined;
+  await tx.operationalState.update({
+    where: { key: earlyObservationKey(requestId) },
+    data: {
+      payload: {
+        ...receipt,
+        status,
+        completedAt: now.toISOString(),
+        ...(candidateId && { candidateId }),
+        ...(reason && { reason }),
+        ...(retryAt && { retryAt }),
+      },
+    },
+  });
+  if (outcome === "deferred" && retryAt) {
+    // Future early requests must wait for the same native retry deadline.
+    const key = earlyObservationPauseKey(pin.sourceId);
+    const payload = { retryAt };
+    await tx.operationalState.upsert({
+      where: { key },
+      create: { key, payload },
+      update: { payload },
+    });
+  }
+  return true;
+}

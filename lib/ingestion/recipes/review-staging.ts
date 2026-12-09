@@ -1,9 +1,10 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { completeRecipeSourceLease } from "../lease.ts";
+import { completeRecipeSourceLease, type SourceLeaseCompletion } from "../lease.ts";
 import { createIngestionRun, finishIngestionRun } from "../repository.ts";
 import { INGESTION_SCHEMA_VERSION } from "../types.ts";
 import { RECIPE_WORKER_LABEL, type CaptureAttempt } from "./capture-store.ts";
 import { findSharedOriginDenial } from "./capture.ts";
+import { completeEarlyObservation } from "./early-observation-receipt.ts";
 import { queueRecipeImportEvent } from "./import-event.ts";
 import { recipeCollectionOutcome } from "./replay.ts";
 import { lockRecipeReviewInput } from "./review-preflight.ts";
@@ -126,9 +127,14 @@ async function stageReview(
 /** Hand an exact pending capture to human review without keeping an artificial live lease. */
 export function completeStagedRecipeReview(
   db: PrismaClient,
-  input: { captureId: string; candidateId: string; worker: CaptureAttempt },
+  input: {
+    captureId: string;
+    candidateId: string;
+    worker: CaptureAttempt;
+    earlyRequestId?: string;
+  },
 ) {
-  const { captureId, candidateId, worker: identity } = input;
+  const { captureId, candidateId, worker: identity, earlyRequestId } = input;
   const worker = { ...identity, updatedAt: new Date(identity.updatedAt) };
   return db.$transaction(
     async (tx) => {
@@ -139,23 +145,22 @@ export function completeStagedRecipeReview(
       // Required collection is checked by preflight. An optional failure can leave
       // usable evidence but does not refresh the source or reset native backoff.
       const outcome = recipeCollectionOutcome(preview.steps);
-      const acknowledged = await completeRecipeSourceLease(
-        tx,
-        {
-          id: attempt.sourceId,
-          owner: worker.owner,
-          updatedAt: worker.updatedAt,
-          now,
-          outcome,
-        },
-        {
-          sourceId: attempt.sourceId,
-          revision: attempt.revision,
-          generation: attempt.generation,
-          attemptId: attempt.id,
-        },
-        candidateId,
-      );
+      const completion: SourceLeaseCompletion = {
+        id: attempt.sourceId,
+        owner: worker.owner,
+        updatedAt: worker.updatedAt,
+        now,
+        outcome,
+      };
+      const pin = {
+        sourceId: attempt.sourceId,
+        revision: attempt.revision,
+        generation: attempt.generation,
+        attemptId: attempt.id,
+      };
+      const acknowledged = earlyRequestId
+        ? await completeEarlyObservation(tx, earlyRequestId, completion, pin, { candidateId })
+        : await completeRecipeSourceLease(tx, completion, pin, candidateId);
       if (!acknowledged)
         return { status: "blocked" as const, reason: "candidateNotPending" as const };
       if (preview.observations.organizerName?.interval) {

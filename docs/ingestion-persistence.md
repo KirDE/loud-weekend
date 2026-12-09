@@ -203,6 +203,19 @@ wire limit. Submit only public-source captures, not credentials or private data.
   worker. Only that limiter can change: a remote rate-limit response pauses
   the origin for the worker too. Shadow does not change source cadence,
   retry counters, freshness, selection, queues, captures or catalogue state.
+- `observeEarly` takes `requestId` (a UUID v4), `sourceId`, `editionId`,
+  selected `revision`, `generation` and a short `reason`. It can make one
+  real early attempt for a healthy direct organizer interval recipe with a
+  future cadence slot. It uses the native worker and sealed review flow.
+  A successful early observation keeps the existing next-run time and
+  stages a candidate with its normal import event. Review and publication
+  require their own authorized decision. After a failure or shared origin
+  deferral, the ordinary worker retries at the native deadline.
+  Repeat the exact request with the same administrator after an uncertain
+  response. The durable receipt returns the original attempt, its current
+  status and any completed candidate or retry time. An interrupted attempt
+  is never reissued by replaying the old request. A completed early attempt
+  is distinct from an observation made by the ordinary cadence.
 - `selection` takes `sourceId` and returns the edition ID, selected revision
   (or null for legacy) and generation. After reviewing the diff, `select`
   takes `sourceId`, `expectedGeneration`, `reason` and
