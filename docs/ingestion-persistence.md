@@ -473,6 +473,12 @@ structured-event brace only when the parsed object satisfies the complete event
 proof. Replay retains the older year without treating the individual dates as
 current facts.
 
+A single required archive entry can explicitly set `access.maxBytes` to
+1048576. Its archive rule can also set `embeddedMaxBytes` to 786432 for the
+one active embedded JSON script. Omitting either opt-in keeps the respective
+512 KiB or 64 KiB limit. Structured event JSON-LD keeps the 64 KiB limit,
+and the full acquired page still supplies the current and future year veto.
+
 A confirmed archive completes the native schedule as successful `UNCHANGED`
 and records the sealed observation and acknowledgement. The recipe skips the
 empty pending candidate written by the old archive adapter. Hidden hero
@@ -552,10 +558,10 @@ Declared-child replay requires v2 direct-response receipts. The sealed
 descriptor for a larger child carries its exact byte limit and replay
 checks it against the immutable pair. Existing pair and manifest digests
 keep their original format. Declared-child recipes remain offline-only
-until the protected composed review supports activation. The PostgreSQL
-body limit remains 512 KiB. Enabling larger native captures will require a
-structural migration and coordinated validation in the capture store,
-activation and replay before selection.
+until the protected composed review supports activation. The larger native
+archive entry instead uses the existing direct v2 descriptor with its explicit
+byte limit. PostgreSQL permits a body above 512 KiB only for that entry when
+the sealed descriptor identifies the exact route, position, length and SHA-256.
 
 The internal capture store can append an immutable run record for a registered
 recipe draft and store its exact UTF-8 parser inputs in separate PostgreSQL
@@ -568,7 +574,7 @@ store and stage only its own attempt-bound inputs. There is no public route.
 Use only inputs from an approved public acquisition;
 integrity verification does not screen content for private data or credentials.
 
-The storage boundary allows at most four 512 KiB inputs per run and requires a
+The storage boundary allows at most four inputs and 2 MiB per run and requires a
 future expiry at most seven days after **each** acquisition. The internal store
 shares a 16 MiB logical payload budget across all sources and revisions. Each
 document is charged its UTF-8 byte length or 32 KiB, whichever is greater, so
@@ -641,6 +647,10 @@ existing review dispositions intact. The first ordinary claim decides
 whether there is a new archive case to deliver. Reconcile a lost selection
 response with the exact original input, including its evidence. Roll back
 with the current generation and `target: null`.
+
+Before reverting to an application release that lacks the archive size opt-in,
+clear that active selection. Keep the additive storage migration and sealed
+history in place. The older application cannot replay the new revision.
 
 When an activation response is lost, the internal read-only receipt lookup
 requires the original administrator, source, expected generation, target,

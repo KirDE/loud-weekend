@@ -21,7 +21,12 @@ import {
 } from "../lib/ingestion/recipes/activation.ts";
 import { verifyArchiveSelection } from "../lib/ingestion/recipes/archive-selection.ts";
 import type { ArchiveWatchProof } from "../lib/ingestion/recipes/archive-watch.ts";
-import type { Capture, CaptureAcquisition } from "../lib/ingestion/recipes/capture.ts";
+import {
+  sha256Text,
+  type Capture,
+  type CaptureAcquisition,
+} from "../lib/ingestion/recipes/capture.ts";
+import { replayStoredRecipeCaptures } from "../lib/ingestion/recipes/capture-store.ts";
 import { registerRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 import {
@@ -45,6 +50,8 @@ import {
   archiveFixtureBinding,
   archiveFixtureBodies,
   archiveFixtureRecipe,
+  boundedArchiveFixtureRecipe,
+  padArchiveFixtureMarker,
 } from "./support/recipe-archive-watch.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
@@ -55,7 +62,7 @@ const englishFixture = await readFile(archiveFixtureBodies("english"), "utf8");
 const commit = "1".repeat(40);
 const cadenceSeconds = 86400;
 
-async function archiveFixture(t: TestContext) {
+async function archiveFixture(t: TestContext, recipe = archiveFixtureRecipe) {
   const slug = "recipe-archive-" + randomUUID();
   const origin = `https://${slug}.example.test`;
   const url = origin + "/";
@@ -119,7 +126,7 @@ async function archiveFixture(t: TestContext) {
       await tx.festivalSource.update({ where, data: { enabled: false } });
     }),
   );
-  const register = () => registerRecipeDraft(db, scope, binding, archiveFixtureRecipe);
+  const register = () => registerRecipeDraft(db, scope, binding, recipe);
   const selection = (
     body = currentFixture,
     expectedOutcome: ArchiveWatchProof = {
@@ -136,19 +143,13 @@ async function archiveFixture(t: TestContext) {
     const acquisition: CaptureAcquisition[] = [
       { requestedUrl: url, finalUrl: url, redirects: [], status: 200, contentType: "text/html" },
     ];
-    const { sha256 } = prepareRecipeCaptureSet(
-      binding,
-      archiveFixtureRecipe,
-      captures,
-      expiresAt,
-      acquisition,
-    );
+    const { sha256 } = prepareRecipeCaptureSet(binding, recipe, captures, expiresAt, acquisition);
     return {
       ...scope,
       expectedGeneration: 0,
       reason: "Select the exact verified archive observation fixture",
       target: {
-        revision: 1,
+        revision: recipe.revision,
         captures,
         archiveEvidence: {
           version: 1 as const,
@@ -481,6 +482,87 @@ test("native known archives acknowledge daily success without candidates or revi
     assert.equal(audit.actorId, null);
   }
   await fixture.noEffects();
+});
+
+test("native archive entry retains large exact bodies under the sealed database bound", async (t) => {
+  const fixture = await archiveFixture(t, boundedArchiveFixtureRecipe);
+  await fixture.register();
+  const body = padArchiveFixtureMarker(currentFixture, 570 * 1024);
+  const expectedBody = Buffer.from(body, "utf8");
+  const change = fixture.selection(body);
+  const selected = await changeRecipeActivation(db, change);
+  const receipt = await findRecipeActivationReceipt(db, change);
+  assert(receipt);
+
+  const observed = await fixture.observe(body);
+  assert.deepEqual(observed.outcome, { status: "unchanged" });
+  assert.equal(observed.stored.candidate, null);
+  assert.equal(await readRecipeImportEvent(db, observed.claim.pin.attemptId), null);
+  assert.equal(
+    observed.state.nextRunAt?.getTime(),
+    observed.stored.endedAt.getTime() + cadenceSeconds * 1_000,
+  );
+  const capture = observed.stored.recipeCapture;
+  assert(capture);
+  const runId = capture.id;
+  const position = 0;
+  const key = { runId_position: { runId, position } };
+  const saved = await db.importerRecipeCaptureBody.findUniqueOrThrow({ where: key });
+  assert.deepEqual(Buffer.from(saved.body), expectedBody);
+  const manifest = readSealedRecipeManifest(capture.manifest, capture.manifestSha256);
+  assert(manifest?.version === 2);
+  assert.equal(manifest.documents[0].bytes, expectedBody.byteLength);
+  assert.equal(manifest.documents[0].sha256, sha256Text(body));
+  assert.equal(manifest.documents[0].maxBytes, 1024 * 1024);
+
+  const { actorId } = fixture.scope;
+  await changeRecipeActivation(db, {
+    ...fixture.scope,
+    expectedGeneration: selected.generation,
+    reason: "Return the archive source to the previous native route",
+    target: null,
+  });
+  assert.deepEqual(await findRecipeActivationReceipt(db, change), receipt);
+  const replayed = await replayStoredRecipeCaptures(
+    db,
+    { id: runId, actorId },
+    new Date().toISOString(),
+  );
+  assert(replayed.status === "replayed");
+  assert.deepEqual(replayed.preview.archiveWatch, change.target.archiveEvidence.expectedOutcome);
+  assert.deepEqual(
+    await replayStoredRecipeCaptures(db, { id: runId, actorId }, capture.expiresAt.toISOString()),
+    { status: "unavailable", reason: "expired" },
+  );
+  await fixture.noEffects();
+
+  await assert.rejects(
+    db.importerRecipeCaptureBody.create({ data: { runId, position: 1, body: expectedBody } }),
+    /Oversized recipe capture requires its exact sealed archive entry/,
+  );
+  await db.importerRecipeCaptureBody.delete({ where: key });
+  const altered = Buffer.from(expectedBody);
+  altered[0] ^= 1;
+  await assert.rejects(
+    db.importerRecipeCaptureBody.create({ data: { runId, position, body: altered } }),
+    /Oversized recipe capture requires its exact sealed archive entry/,
+  );
+
+  const legacyBound = await archiveFixture(t);
+  await legacyBound.register();
+  await legacyBound.select();
+  const ordinary = await legacyBound.observe(currentFixture);
+  assert(ordinary.stored.recipeCapture);
+  const ordinaryRun = ordinary.stored.recipeCapture.id;
+  await db.importerRecipeCaptureBody.delete({
+    where: { runId_position: { runId: ordinaryRun, position } },
+  });
+  await assert.rejects(
+    db.importerRecipeCaptureBody.create({
+      data: { runId: ordinaryRun, position, body: expectedBody },
+    }),
+    /Oversized recipe capture requires its exact sealed archive entry/,
+  );
 });
 
 test("ambiguous 200 stays healthy for exact protected disposition while 404 keeps native backoff", async (t) => {

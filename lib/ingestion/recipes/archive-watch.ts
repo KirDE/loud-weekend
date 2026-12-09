@@ -59,9 +59,14 @@ export const archiveWatchProof = z.discriminatedUnion("outcome", [
 export type ArchiveWatchProof = z.infer<typeof archiveWatchProof>;
 type Rule = NonNullable<RecipeStep["archiveWatch"]>;
 
-function parseMarker(value: string, allowMissingBrace = false) {
+function parseMarker(
+  value: string,
+  { allowMissingBrace = false, maxBytes }: { allowMissingBrace?: boolean; maxBytes?: number } = {},
+) {
   const raw = value.trim();
-  if (!raw || Buffer.byteLength(raw, "utf8") > MAX_INLINE_MARKER_BYTES) return;
+  // Keep the original bounds for existing recipes. The opt-in bounds the entire embedded marker.
+  const measured = maxBytes === undefined ? raw : value;
+  if (!raw || Buffer.byteLength(measured, "utf8") > (maxBytes ?? MAX_INLINE_MARKER_BYTES)) return;
   try {
     return { value: JSON.parse(raw) as unknown, recovered: false };
   } catch {
@@ -162,7 +167,7 @@ export function readArchiveWatch(
   if (heroes.length !== 1 || !heroes[0]) return review("heroUnproven");
   const embedded = html(`[id="${rule.embeddedId}"]`);
   const marker = activeScript(html, embedded, 'script[type="application/json"]')
-    ? parseMarker(embedded.text())
+    ? parseMarker(embedded.text(), { maxBytes: rule.embeddedMaxBytes })
     : undefined;
   const embeddedEdition = readPath(marker?.value, rule.embeddedPath);
   const parsedState = archivedState.safeParse(
@@ -186,7 +191,7 @@ export function readArchiveWatch(
   const eventMarker = html('script[type="application/ld+json"]');
   const parsedMarker =
     activeScript(html, eventMarker, "script") &&
-    parseMarker(eventMarker.text(), rule.recoverMissingEventBrace);
+    parseMarker(eventMarker.text(), { allowMissingBrace: rule.recoverMissingEventBrace });
   const parsedEvent = structuredEvent.safeParse(parsedMarker ? parsedMarker.value : undefined);
   if (
     !parsedMarker ||
