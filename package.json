@@ -59,6 +59,7 @@
     "lint:format": "prettier --check \"**/*.{js,mjs,cjs,ts,tsx,jsx,mts,cts,css}\""
   },
   "dependencies": {
+    "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
     "@simplewebauthn/browser": "^14.0.0",
@@ -74,6 +75,7 @@
     "next": "^16.5.0",
     "pg": "^8.23.1",
     "prisma": "7.10.1",
+    "quickjs-emscripten-core": "0.32.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "sharp": "^0.35.5",
