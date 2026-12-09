@@ -242,8 +242,10 @@ predecessor on the same captured bytes. Later executable revisions keep
 the approved publication authority. The selection binds the registered
 program digest, reviewed output, capture manifest and frozen catalogue baseline.
 The ordinary worker pins the selected revision, acquires the approved
-document and runs the same stored parser. It retains the output and its
-source evidence with the capture. The existing lineup review and
+document and runs the same stored parser. The capture quota and retention
+apply to both the source bytes and the raw parser output. The durable
+manifest keeps their digests and the bounded observation metadata needed
+to verify an existing receipt. The existing lineup review and
 publication verify the exact edition, official links and allowed fields.
 Execution failures preserve the sealed attempt and use ordinary source
 backoff. Previous reviewed revisions remain available through selection
