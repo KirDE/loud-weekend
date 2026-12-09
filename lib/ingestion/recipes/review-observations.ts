@@ -42,6 +42,21 @@ function observationEvidence(
   };
 }
 
+function lineupEvidence(
+  lineup: NonNullable<ReplayPreview["observations"]["lineup"]>,
+  matchIndex: number,
+) {
+  const evidence = observationEvidence(lineup, "lineup", matchIndex);
+  const links = lineup.linkedAnnouncement;
+  return links
+    ? {
+        ...evidence,
+        section: links.scope,
+        valueLocation: `html:a[href=${JSON.stringify(links.items[matchIndex].href)}]`,
+      }
+    : evidence;
+}
+
 /** Internal preview: consume the exact sealed replay and its server-owned pin, never client-supplied claims. */
 export function reconcileSealedRecipeReview({
   captureId,
@@ -65,7 +80,7 @@ export function reconcileSealedRecipeReview({
         identity: { status: "unresolved" },
         billingClaim: "unspecified",
       },
-      evidence: observationEvidence(lineup, "lineup", matchIndex),
+      evidence: lineupEvidence(lineup, matchIndex),
     })) ?? [];
 
   if (organizerName) {

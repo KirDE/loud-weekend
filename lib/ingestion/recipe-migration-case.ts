@@ -214,6 +214,16 @@ export function replaySingleDocumentMigrationCase(input: Case) {
 
   const pair = validateRecipePair(binding, recipe);
   const primaryUrl = pair.binding.origin + pair.binding.entryPath;
+  const linkedLineup = pair.recipe.steps[0].linkedLineup;
+  if (
+    linkedLineup &&
+    (primaryUrl !== source.url ||
+      source.fetchUrl != null ||
+      source.followLinkPattern != null ||
+      source.headers != null)
+  ) {
+    throw new Error("Linked lineup comparison requires the exact direct registered source");
+  }
   if (primaryUrl !== (source.fetchUrl ?? source.url)) {
     throw new Error("Recipe and legacy entry URLs differ");
   }
@@ -266,9 +276,11 @@ export function replaySingleDocumentMigrationCase(input: Case) {
   const lineupEdition = scopedStep
     ? projectScopedLineupEdition(input, extraction, replay.preview, scopedStep.id)
     : null;
-  const lineupPlan = lineupEdition?.recipe.blocker
-    ? { status: "blocked" as const, reason: lineupEdition.recipe.blocker }
-    : projectReviewedLineup(input, preview.batch, prepared.sha256, lineup, reviewScope);
+  const lineupPlan = linkedLineup
+    ? null
+    : lineupEdition?.recipe.blocker
+      ? { status: "blocked" as const, reason: lineupEdition.recipe.blocker }
+      : projectReviewedLineup(input, preview.batch, prepared.sha256, lineup, reviewScope);
   const headlinerPlan = pair.recipe.steps.some(({ fields }) => fields.headliners)
     ? projectHeadliners(input, replay.preview.observations)
     : null;
@@ -400,8 +412,14 @@ export function reportSingleDocumentMigrationCase(
   const missingIdentity =
     identities &&
     [...identities.legacy, ...identities.recipe].some(({ artistId }) => artistId === null);
+  const linked = lineup?.linkedAnnouncement;
   const recipeFacts = {
     ...lineupEdition?.recipe.observed,
+    ...(linked && {
+      startDate: linked.startDate,
+      endDate: linked.endDate,
+      ticketsUrl: linked.ticketsUrl,
+    }),
     ...(lineup && { lineup: lineup.value }),
     ...(headliners && { headliners: headliners.value }),
     ...(plan && plan.status !== "blocked" && { reviewedArtistClaims: plan.artistClaims }),

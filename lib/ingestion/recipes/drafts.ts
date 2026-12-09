@@ -101,7 +101,8 @@ function assertOperationalReaders(recipe: ReturnType<typeof validateRecipePair>[
     return;
   if (
     recipe.steps.some(
-      ({ edition, fields: { lineup, headliners, ordinaryAdmission } }) =>
+      ({ linkedLineup, edition, fields: { lineup, headliners, ordinaryAdmission } }) =>
+        linkedLineup ||
         ordinaryAdmission ||
         headliners ||
         (edition.kind === "html" &&

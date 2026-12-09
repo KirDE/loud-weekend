@@ -10,6 +10,7 @@ import {
 } from "./admission-evidence.ts";
 import { captureInput, sha256Text } from "./capture.ts";
 import type { Capture } from "./capture.ts";
+import { readLinkedLineup } from "./linked-lineup-evidence.ts";
 import { MAX_FIELD_VALUES, validateRecipePair } from "./schema.ts";
 import type { RecipeStep } from "./schema.ts";
 
@@ -104,6 +105,7 @@ type StepOutcome = StepContext &
 type LineupObservation = Observation<string[]> & {
   items: { value: string; matchIndex: number }[];
   interval?: { startDate: string; endDate: string; cardCount: number; selector: string };
+  linkedAnnouncement?: NonNullable<ReturnType<typeof readLinkedLineup>>;
 };
 type OrganizerInterval = NonNullable<RecipeStep["organizerInterval"]>;
 type OrganizerObservation = Observation<string> & {
@@ -740,6 +742,7 @@ function verifyEdition(
         : Boolean(
             step.fields.ordinaryAdmission ||
             step.fields.headliners ||
+            step.linkedLineup ||
             (step.edition.kind === "html" && step.edition.datedTitle),
           ),
     );
@@ -878,12 +881,24 @@ function collectStep(
             );
           })
         : null;
+    const linkedRule = field === "lineup" ? step.linkedLineup : undefined;
+    const linked = linkedRule
+      ? readField(field, reader, () => {
+          const announcement =
+            doc.html && readLinkedLineup(doc.html, url, observedYear, linkedRule);
+          if (!announcement) throw new EvidenceError("Unproven linked artist announcement");
+          return announcement;
+        })
+      : undefined;
     const values =
-      dated?.values ?? collectField(field, reader, MAX_FIELD_VALUES, field === "headliners");
+      dated?.values ??
+      linked?.items.map(({ value }) => value) ??
+      collectField(field, reader, MAX_FIELD_VALUES, field === "headliners");
     observations[field] = {
       ...observe([...new Set(values)], reader),
       items: values.map((value, matchIndex) => ({ value, matchIndex })),
       ...(dated && { interval: dated.interval }),
+      ...(linked && { linkedAnnouncement: linked }),
     };
   }
   const organizerReader = step.fields.organizerName;

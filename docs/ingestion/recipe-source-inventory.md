@@ -59,6 +59,17 @@ boundaries until the corresponding evidence and effect have verified parity.
 | [Rock en Seine hiatus](../../scripts/collect-rock-en-seine-hiatus.ts) | Exact-edition pending lifecycle proposal, not a lineup withdrawal. | Retain current review; require explicit cancellation/hiatus evidence. |
 | [Timetable](../../scripts/import-timetable.mjs) and [lineup days](../../scripts/import-lineup-days.mjs) (two commands) | Reviewed documents; preview by default. Explicit application addresses distinct schedule and assignment records. | Retain reviewed imports; no implicit changes from lineup extraction. |
 
+### Corroborated artist links
+
+The offline single-document comparison can match an ordered current-edition announcement
+against the artist links in its own section. The binding supplies the heading/date locators
+and permitted link paths. The title, announcement and independent printed range establish
+the edition together. Day-bearing accessible link names must agree with the dates and
+weekday. Saved evidence includes the link, its original accessible label where present,
+and the capture digest. Missing or conflicting links, dates or labels withhold the observed
+lineup. This profile stays out of native registration until protected application and the
+source's independent ticket effects have verified parity in #889.
+
 ## V1 semantics for the shared observation boundary
 
 - **Context:** carry stable source and edition identities, immutable binding and
