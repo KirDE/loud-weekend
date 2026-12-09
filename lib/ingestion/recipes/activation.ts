@@ -5,6 +5,11 @@ import {
   verifyAdmissionSelection,
   type AdmissionSelectionEvidence,
 } from "./admission-selection.ts";
+import {
+  archiveSelectionEvidence,
+  verifyArchiveSelection,
+  type ArchiveSelectionEvidence,
+} from "./archive-selection.ts";
 import { readRecipeCatalogueContext } from "./catalogue-context.ts";
 import { loadApplicableRecipeDraft, requireRecipeAdministrator, type Captures } from "./drafts.ts";
 import { replayRecipe } from "./replay.ts";
@@ -20,6 +25,7 @@ type ActivationTarget = {
   revision: number;
   captures: Captures;
   admissionEvidence?: AdmissionSelectionEvidence;
+  archiveEvidence?: ArchiveSelectionEvidence;
 } | null;
 
 type ActivationChange = {
@@ -75,8 +81,19 @@ function prepareActivationIntent(input: ActivationChange) {
   if (!parsedAdmission.success)
     throw new RecipeSelectionInputError("Invalid linked admission selection evidence");
   const admissionEvidence = parsedAdmission.data;
+  const parsedArchive = archiveSelectionEvidence.optional().safeParse(target?.archiveEvidence);
+  if (!parsedArchive.success)
+    throw new RecipeSelectionInputError("Invalid archive selection evidence");
+  const archiveEvidence = parsedArchive.data;
+  if (archiveEvidence && admissionEvidence)
+    throw new RecipeSelectionInputError("Selection evidence must match one recipe profile");
+  const intentVersion = archiveEvidence
+    ? "recipe-selection-archive-v1"
+    : admissionEvidence
+      ? "recipe-selection-admission-v1"
+      : "recipe-selection-v1";
   const intent = [
-    admissionEvidence ? "recipe-selection-admission-v1" : "recipe-selection-v1",
+    intentVersion,
     sourceId,
     actorId,
     expectedGeneration,
@@ -93,6 +110,7 @@ function prepareActivationIntent(input: ActivationChange) {
           },
         ]
       : []),
+    ...(archiveEvidence ? [archiveEvidence] : []),
   ];
   return {
     sourceId,
@@ -101,7 +119,12 @@ function prepareActivationIntent(input: ActivationChange) {
     revision,
     captures,
     admissionEvidence,
-    receiptKey: admissionEvidence ? "selectionIntentAdmissionV1" : "selectionIntentV1",
+    archiveEvidence,
+    receiptKey: archiveEvidence
+      ? "selectionIntentArchiveV1"
+      : admissionEvidence
+        ? "selectionIntentAdmissionV1"
+        : "selectionIntentV1",
     reason,
     digest: createHash("sha256").update(JSON.stringify(intent)).digest("hex"),
   };
@@ -124,6 +147,7 @@ export async function changeRecipeActivation(db: PrismaClient, input: Activation
       let editionId: string | null = null;
       let documents: Prisma.InputJsonValue = [];
       let linkedAdmission: Awaited<ReturnType<typeof loadApplicableRecipeDraft>> | undefined;
+      let archiveWatch: Awaited<ReturnType<typeof loadApplicableRecipeDraft>> | undefined;
       let scopedLineup:
         | {
             editionId: string;
@@ -145,12 +169,18 @@ export async function changeRecipeActivation(db: PrismaClient, input: Activation
           throw new RecipeSelectionInputError(
             "Admission evidence requires a linked admission revision",
           );
-        if (pair.recipe.steps[0].archiveWatch)
+        const observesArchive = pair.recipe.steps[0].archiveWatch !== undefined;
+        if (observesArchive && !intent.archiveEvidence)
           throw new RecipeSelectionConflictError(
-            "Archive observation requires a verified protected review destination",
+            "Archive observation requires direct selection evidence",
+          );
+        if (!observesArchive && intent.archiveEvidence)
+          throw new RecipeSelectionInputError(
+            "Archive evidence requires an archive observation revision",
           );
         editionId = pair.editionId;
         if (pair.recipe.linkedAdmission) linkedAdmission = pair;
+        else if (observesArchive) archiveWatch = pair;
         else {
           const checkedAt = Date.now();
           const replay = replayRecipe(pair.binding, pair.recipe, intent.captures);
@@ -196,14 +226,16 @@ export async function changeRecipeActivation(db: PrismaClient, input: Activation
 
       let lineupInterval: Prisma.InputJsonValue | undefined;
       let admissionProof: Prisma.InputJsonValue | undefined;
+      let archiveProof: Prisma.InputJsonValue | undefined;
+      const sealedScope = linkedAdmission ?? archiveWatch;
       const currentScope =
         scopedLineup ??
-        (linkedAdmission && {
-          editionId: linkedAdmission.editionId,
-          year: linkedAdmission.binding.editionYear,
+        (sealedScope && {
+          editionId: sealedScope.editionId,
+          year: sealedScope.binding.editionYear,
         });
       if (currentScope) {
-        // Confirm dates after locking selection and source in the native claim order.
+        // Confirm the current edition after locking selection and source in the native claim order.
         // A failure here rolls back the pointer and the source version barrier.
         const [edition] = await tx.$queryRaw<{ id: string }[]>`
           SELECT id FROM "FestivalEdition"
@@ -251,6 +283,32 @@ export async function changeRecipeActivation(db: PrismaClient, input: Activation
             observation: proof.observation,
           };
         }
+        if (archiveWatch && intent.archiveEvidence) {
+          const source = await tx.festivalSource.findUnique({
+            where: {
+              id: intent.sourceId,
+              editionId: edition.id,
+              enabled: true,
+              configurationBackfilledAt: { not: null },
+            },
+            select: { id: true },
+          });
+          if (!source)
+            throw new RecipeSelectionConflictError("Archive observation source is not active");
+          const [clock] = await tx.$queryRaw<[{ now: Date }]>`
+            SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now
+          `;
+          const proof = verifyArchiveSelection(
+            archiveWatch,
+            intent.captures,
+            intent.archiveEvidence,
+            clock.now.toISOString(),
+          );
+          if (proof.status === "blocked") throw new RecipeSelectionConflictError(proof.reason);
+          documents = proof.documents;
+          const { version, manifestSha256, expiresAt } = intent.archiveEvidence;
+          archiveProof = { version, manifestSha256, expiresAt, observation: proof.observation };
+        }
       }
 
       await tx.adminAuditEntry.create({
@@ -270,6 +328,7 @@ export async function changeRecipeActivation(db: PrismaClient, input: Activation
             documents,
             ...(lineupInterval && { lineupInterval }),
             ...(admissionProof && { admissionProof }),
+            ...(archiveProof && { archiveProof }),
           },
           metadata: { reason: intent.reason, [intent.receiptKey]: intent.digest },
         },
