@@ -264,52 +264,89 @@ function rockForPeople(html: string): AdapterResult | undefined {
   };
 }
 
-function meraLunaAnnouncement(html: string, year: string) {
+const meraLunaDatePattern =
+  /\b(\d{1,2})\s*\.\s*(?:&amp;|&|[-–—])\s*(\d{1,2})\s*\.\s+August\s+(20\d{2})\b/i;
+
+function meraLunaAnnouncement(html: string) {
   const page = load(html);
   const scope = page("section.m0121b_lineuphometext_v2");
-  const heading = scope.find("h2.m0121b_lineuphometext_v2__headline");
-  const note = scope.find(".m0121b_lineuphometext_v2__additional_text");
-  const continuation = decode(note.text());
-  if (
-    scope.length !== 1 ||
-    heading.length !== 1 ||
-    note.length !== 1 ||
-    !admissionVisible(page, heading) ||
-    !admissionVisible(page, note) ||
-    note
+  if (!scope.length) return undefined;
+  if (scope.length !== 1 || page("base[href]").length) return null;
+
+  const visibleText = (selection: ReturnType<typeof page>) =>
+    admissionVisible(page, selection) &&
+    selection
       .find("*")
       .toArray()
-      .some((element) => !admissionVisible(page, page(element))) ||
-    decode(heading.text()).toLowerCase() !== `line-up ${year}` ||
-    !/^und viele mehr!?$/i.test(continuation)
+      .every((element) => admissionVisible(page, page(element)))
+      ? decode(selection.text())
+      : "";
+  const heading = scope.find("h2.m0121b_lineuphometext_v2__headline");
+  const edition = /^Line-Up\s+(20\d{2})$/i.exec(visibleText(heading));
+  if (heading.length !== 1 || !edition) return null;
+  const dates = page(".m0010_globalheader__logo-subline")
+    .toArray()
+    .flatMap((element) => {
+      const match = meraLunaDatePattern.exec(visibleText(page(element)));
+      return match ? [match] : [];
+    });
+  const [date] = dates;
+  if (
+    !date ||
+    date[3] !== edition[1] ||
+    dates.some((match) => match[1] !== date[1] || match[2] !== date[2] || match[3] !== date[3])
   ) {
-    return;
+    return null;
   }
+
+  const note = scope.find(".m0121b_lineuphometext_v2__additional_text");
+  const noteText = note.length === 1 ? visibleText(note) : "";
+  const continuation = /^und viele mehr!?$/i.test(noteText) ? noteText : null;
   scope
     .find("*")
     .filter((_, element) => !admissionVisible(page, page(element)))
     .remove();
-  return { markup: scope.html() ?? "", continuation };
+  const links = scope
+    .find(".m0121b_lineuphometext_v2__container lineup-block a[href]")
+    .toArray()
+    .map((element) => ({
+      href: page(element).attr("href"),
+      label: decode(page(element).text()),
+      excerpt: page.html(element),
+    }));
+  return { edition, date, links, continuation };
 }
 
 function meraLuna(html: string): AdapterResult | undefined {
-  const edition = html.match(/\bLine-Up\s+(20\d{2})\b/i);
+  const announcement = meraLunaAnnouncement(html);
+  if (announcement === null) return undefined;
+  const edition = announcement?.edition ?? html.match(/\bLine-Up\s+(20\d{2})\b/i);
   if (!edition) return undefined;
-  const date = [
-    ...html.matchAll(
-      /\b(\d{1,2})\s*\.\s*(?:&amp;|&|[-–—])\s*(\d{1,2})\s*\.\s+August\s+(20\d{2})\b/gi,
-    ),
-  ].find((candidate) => candidate[3] === edition[1]);
+  const date =
+    announcement?.date ??
+    [...html.matchAll(new RegExp(meraLunaDatePattern, "gi"))].find(
+      (candidate) => candidate[3] === edition[1],
+    );
   if (!date) return undefined;
 
-  const announcement = meraLunaAnnouncement(html, edition[1]);
-  const markup = announcement?.markup ?? html;
+  const links =
+    announcement?.links ??
+    [...html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)]
+      .filter((match) => {
+        const start = html.lastIndexOf("<lineup-block", match.index);
+        return start >= 0 && start > html.lastIndexOf("</lineup-block>", match.index);
+      })
+      .map((match) => ({
+        href: attribute(match[1], "href"),
+        label: decode(match[2].replace(/<[^>]+>/g, " ")),
+        excerpt: match[0],
+      }));
   const source = announcement ? "https://meraluna.de" : "https://festival.invalid";
   const lineup: string[] = [];
+  const targets = new Map<string, string>();
   let incomplete = false;
   let excerpt = edition[0];
-  for (const match of markup.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
-    const href = attribute(match[1], "href");
+  for (const { href, label, excerpt: anchor } of links) {
     if (!href) continue;
     let url: URL;
     try {
@@ -326,11 +363,6 @@ function meraLuna(html: string): AdapterResult | undefined {
       continue;
     }
 
-    const blockStart = markup.lastIndexOf("<lineup-block", match.index);
-    const blockEnd = markup.lastIndexOf("</lineup-block>", match.index);
-    if (blockStart < 0 || blockStart < blockEnd) continue;
-
-    const label = decode(match[2].replace(/<[^>]+>/g, " "));
     // The official act grid includes a linked TBA slot, not an artist. Its
     // unfinished bill is additive evidence, never confirmation of removals.
     if (
@@ -341,23 +373,29 @@ function meraLuna(html: string): AdapterResult | undefined {
       continue;
     }
     const name = fkpArtistName(label);
+    if (!name) continue;
+    if (announcement) {
+      const key = pathname.replace(/\/$/, "").toLowerCase();
+      const prior = targets.get(key);
+      if (prior && prior.localeCompare(name, undefined, { sensitivity: "base" }) !== 0) return;
+      targets.set(key, name);
+    }
     if (
-      !name ||
       lineup.some(
         (existing) => existing.localeCompare(name, undefined, { sensitivity: "base" }) === 0,
       )
     )
       continue;
     lineup.push(name);
-    if (excerpt === edition[0]) excerpt = `${edition[0]} ${match[0]}`;
+    if (excerpt === edition[0] && anchor) excerpt = `${edition[0]} ${anchor}`;
   }
   if (lineup.length === 0) return undefined;
   return {
     startDate: `${date[3]}-08-${pad(date[1])}`,
     endDate: `${date[3]}-08-${pad(date[2])}`,
     lineup,
-    ...(incomplete || announcement ? { artistListMode: "additive" as const } : {}),
-    excerpt: announcement ? `${excerpt} ${announcement.continuation}` : excerpt,
+    ...(incomplete || announcement?.continuation ? { artistListMode: "additive" as const } : {}),
+    excerpt: announcement?.continuation ? `${excerpt} ${announcement.continuation}` : excerpt,
   };
 }
 

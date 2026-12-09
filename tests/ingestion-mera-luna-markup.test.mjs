@@ -134,7 +134,9 @@ test("M'era Luna recognizes a visible continuation note in its active lineup sec
   const scope = (heading, footer) =>
     '<section class="m0121b_lineuphometext_v2">' +
     `<h2 class="m0121b_lineuphometext_v2__headline">${heading}</h2>` +
+    '<div class="m0121b_lineuphometext_v2__container">' +
     announced +
+    "</div>" +
     footer +
     "</section>";
 
@@ -153,16 +155,45 @@ test("M'era Luna recognizes a visible continuation note in its active lineup sec
       '<a href="https://other.example/line-up/act/foreign/">Foreign</a>' +
         '<a hidden href="/line-up/act/hidden/">Hidden</a></lineup-block>',
     )
+    .replace(
+      "</section>",
+      '<!--<lineup-block><a href="/line-up/act/comment/">Comment</a></lineup-block>--></section>',
+    )
     .concat('<lineup-block><a href="/line-up/act/archived/">Archived</a></lineup-block>');
   assert.deepEqual(parse(injected).lineup, candidate.lineup);
+  const outside =
+    '<lineup-block><a href="/line-up/act/tba/">- TBA -</a>' +
+    '<a href="https://other.example/line-up/act/foreign/">Foreign</a></lineup-block>';
+  const withoutNote = parse(scope("Line-Up 2027", "") + outside);
+  assert.deepEqual(withoutNote.lineup, candidate.lineup);
+  assert.equal(withoutNote.artistListMode, undefined);
+  assert.equal(evaluateCandidate(known, withoutNote).publishable, false);
+
+  const hiddenDate =
+    '<div hidden class="m0010_globalheader__logo-subline">01. &amp; 02. August 2027</div>';
+  const fromVisibleDate = parse(hiddenDate + fixture);
+  assert.equal(fromVisibleDate.startDate, candidate.startDate);
+  assert.equal(fromVisibleDate.endDate, candidate.endDate);
+  assert.equal(fromVisibleDate.artistListMode, "additive");
   for (const html of [
     "<h2>Line-Up 2027</h2>" + announced + continuation,
     scope("Line-Up 2027", "") + continuation,
-    "<h2>Line-Up 2027</h2>" + scope("Line-Up 2026", continuation),
     scope("Line-Up 2027", `<div aria-hidden="true">${continuation}</div>`),
   ]) {
     const candidate = parse(html);
     assert.ok(candidate.lineup?.length);
     assert.equal(candidate.artistListMode, undefined);
+  }
+
+  for (const html of [
+    "<h2>Line-Up 2027</h2>" + scope("Line-Up 2026", continuation),
+    scope("<span hidden>Line-Up 2027</span>", continuation),
+    '<base href="https://other.example/">' + fixture,
+    fixture.replace(
+      "</lineup-block>",
+      '<a href="/line-up/act/vnv-nation/">Conflicting name</a></lineup-block>',
+    ),
+  ]) {
+    assert.equal(parse(html).lineup, undefined);
   }
 });
