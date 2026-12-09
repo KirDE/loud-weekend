@@ -8,7 +8,11 @@ import {
   sshCommand,
   validLineupRequest,
 } from "./lineup-review-command.mjs";
-import { readRepairReplacement, saveRepairCase } from "./program-repair-cases.mjs";
+import {
+  readRepairReplacement,
+  removeRepairOriginals,
+  saveRepairCase,
+} from "./program-repair-cases.mjs";
 import {
   applyProgramRepair,
   executeProgramRepair,
@@ -78,7 +82,10 @@ export async function runProgramRepairClient(args, config, launch, root) {
     request,
     launch,
   );
-  return result.status === "ready" ? saveRepairCase(result, root) : result;
+  if (result.status === "ready") return saveRepairCase(result, root);
+  if (result.status === "applied")
+    await removeRepairOriginals(eventId, root).catch(() => undefined);
+  return result;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

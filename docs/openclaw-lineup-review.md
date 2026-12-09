@@ -108,8 +108,16 @@ case and returns the registered code plus the failed and last successful
 official captures. The client writes those files to a private per-event
 directory and returns their hashes and location.
 
-Create `/var/lib/loud-weekend-program-repair` on the OpenClaw host, with
-mode 0700 and the OpenClaw service account as its owner. Install the
+Create `/var/lib/loud-weekend-program-repair` with the OpenClaw service
+account as its owner. Use the existing systemd tmpfiles cleanup on that
+host to discard case files after a day. Set the account and group to the
+ones used by the provisioned receiver.
+
+```text
+d /var/lib/loud-weekend-program-repair 0700 openclaw openclaw 1d
+```
+
+Install the
 matching receiver, transport validator, review client and command modules
 and compare their hashes with the accepted release before setting
 `"programRepairTool": true` in the receiver config.
@@ -123,5 +131,6 @@ service keeps the original retry time and uses the existing lineup review
 for subsequent observations. The agent reports the terminal receipt in
 the configured topic. A successfully extracted interval that differs from
 the catalogue is reported through the existing lineup date notice for a
-separate catalogue review. Remove closed local case directories through the
-host's maintenance process when the working copies are no longer needed.
+separate catalogue review. The client removes the original working files
+after a confirmed repair. The submitted replacement stays available for
+an exact retry until the regular host cleanup.

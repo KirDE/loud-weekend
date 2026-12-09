@@ -6,6 +6,7 @@ import { programRepairSourceLimit } from "./program-repair-command.mjs";
 import { readReviewText } from "./recipe-review-io.mjs";
 
 const caseRoot = "/var/lib/loud-weekend-program-repair";
+const originals = ["program.js", "healthy.html", "failed.html"];
 
 async function privateDirectory(path, allowCreate) {
   if (allowCreate)
@@ -38,11 +39,10 @@ async function replaceArtifact(directory, name, text) {
 export async function saveRepairCase(result, root = caseRoot) {
   const { eventId, program, healthy, failed, ...proof } = result;
   const directory = await caseDirectory(root, eventId, true);
-  await Promise.all([
-    replaceArtifact(directory, "program.js", program.text),
-    replaceArtifact(directory, "healthy.html", healthy.text),
-    replaceArtifact(directory, "failed.html", failed.text),
-  ]);
+  const contents = [program.text, healthy.text, failed.text];
+  await Promise.all(
+    originals.map((name, position) => replaceArtifact(directory, name, contents[position])),
+  );
   return {
     ...proof,
     eventId,
@@ -51,6 +51,11 @@ export async function saveRepairCase(result, root = caseRoot) {
     healthyDocumentSha256: healthy.sha256,
     failedDocumentSha256: failed.sha256,
   };
+}
+
+export async function removeRepairOriginals(eventId, root = caseRoot) {
+  const directory = await caseDirectory(root, eventId, false);
+  await Promise.all(originals.map((name) => rm(join(directory, name), { force: true })));
 }
 
 export async function readRepairReplacement(eventId, root = caseRoot) {

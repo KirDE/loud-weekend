@@ -127,6 +127,10 @@ test(
       await rm(replacement);
       await writeFile(replacement, source, { mode: 0o600 });
       assert.deepEqual(await send(), applied);
+      for (const original of ["program.js", "healthy.html", "failed.html"])
+        await assert.rejects(readFile(join(opened.directory, original)), { code: "ENOENT" });
+      assert.equal(await readFile(replacement, "utf8"), source);
+      assert.deepEqual(await send(), applied);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
