@@ -4,6 +4,7 @@ import { z } from "zod";
 export const MAX_DOCUMENTS = 4;
 export const MAX_DOCUMENT_BYTES = 512 * 1024;
 export const MAX_DECLARED_DOCUMENT_BYTES = 1024 * 1024;
+const MAX_DECLARED_EMBEDDED_ARCHIVE_BYTES = 768 * 1024;
 export const MAX_FIELD_VALUES = 150;
 const MAX_ORIGIN_LENGTH = 255;
 const MAX_PATH_LENGTH = 200;
@@ -109,7 +110,10 @@ const valueReader = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("jsonLd"), path: jsonPath }),
 ]);
 const access = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("entry") }),
+  z.strictObject({
+    kind: z.literal("entry"),
+    maxBytes: z.literal(MAX_DECLARED_DOCUMENT_BYTES).optional(),
+  }),
   z.strictObject({ kind: z.literal("link"), from: id, selector, targetPath: path }),
   z.strictObject({
     kind: z.literal("declared"),
@@ -164,6 +168,7 @@ const archiveWatch = z.strictObject({
   venueText: proofText,
   embeddedId: z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/),
   embeddedPath: jsonPath.min(1),
+  embeddedMaxBytes: z.literal(MAX_DECLARED_EMBEDDED_ARCHIVE_BYTES).optional(),
   embeddedFields: z
     .strictObject({
       published: jsonProperty,
@@ -318,6 +323,23 @@ export const importerRecipe = z
         });
       }
       prior.set(item.id, item.format);
+      if (item.access.kind === "entry" && item.access.maxBytes && !item.archiveWatch) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["steps", index, "access", "maxBytes"],
+          message: "An extended entry requires an archive observation",
+        });
+      }
+      if (
+        item.archiveWatch?.embeddedMaxBytes &&
+        (item.access.kind !== "entry" || !item.access.maxBytes)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["steps", index, "archiveWatch", "embeddedMaxBytes"],
+          message: "An extended archive marker requires a matching entry bound",
+        });
+      }
       if (
         item.archiveWatch &&
         (steps.length !== 1 ||
@@ -578,7 +600,7 @@ export function recipeStepPath(binding: RecipeBinding, { access }: RecipeStep) {
 }
 
 export function recipeStepByteLimit({ access }: RecipeStep) {
-  return access.kind === "declared" ? (access.maxBytes ?? MAX_DOCUMENT_BYTES) : MAX_DOCUMENT_BYTES;
+  return access.kind === "link" ? MAX_DOCUMENT_BYTES : (access.maxBytes ?? MAX_DOCUMENT_BYTES);
 }
 
 export function scopedLineupProfile(step: RecipeStep) {

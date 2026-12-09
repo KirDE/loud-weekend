@@ -13,7 +13,7 @@ import { admissionSelectionEvidence } from "@/lib/ingestion/recipes/admission-se
 import { archiveEpisodeId } from "@/lib/ingestion/recipes/archive-review-episode";
 import { archiveEventCase } from "@/lib/ingestion/recipes/archive-event-hold";
 import { archiveSelectionEvidence } from "@/lib/ingestion/recipes/archive-selection";
-import { captureInput } from "@/lib/ingestion/recipes/capture";
+import { captureInput, captureInputFor } from "@/lib/ingestion/recipes/capture";
 import {
   diffRecipeDrafts,
   RecipeAdministratorRequiredError,
@@ -63,7 +63,11 @@ import {
 } from "@/lib/ingestion/recipes/review-receipt";
 import { rejectRecipeReview } from "@/lib/ingestion/recipes/review-rejection";
 import { supersedeRecipeReview } from "@/lib/ingestion/recipes/review-supersession";
-import { MAX_DOCUMENTS, RecipeTargetError } from "@/lib/ingestion/recipes/schema";
+import {
+  MAX_DECLARED_DOCUMENT_BYTES,
+  MAX_DOCUMENTS,
+  RecipeTargetError,
+} from "@/lib/ingestion/recipes/schema";
 import { inspectRecipeShadow } from "@/lib/ingestion/recipes/shadow";
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
@@ -74,12 +78,18 @@ const selection = {
   expectedGeneration: z.int().min(0).max(2147483646),
   reason: z.string().max(300),
   target: z
-    .strictObject({
-      revision,
-      captures,
-      admissionEvidence: admissionSelectionEvidence.optional(),
-      archiveEvidence: archiveSelectionEvidence.optional(),
-    })
+    .union([
+      z.strictObject({
+        revision,
+        captures,
+        admissionEvidence: admissionSelectionEvidence.optional(),
+      }),
+      z.strictObject({
+        revision,
+        captures: z.array(captureInputFor(MAX_DECLARED_DOCUMENT_BYTES)).length(1),
+        archiveEvidence: archiveSelectionEvidence,
+      }),
+    ])
     .nullable(),
 };
 const pair = { binding: z.unknown(), recipe: z.unknown(), draftRevision: revision.optional() };

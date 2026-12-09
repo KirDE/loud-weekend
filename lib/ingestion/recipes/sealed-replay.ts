@@ -91,7 +91,7 @@ const manifestV2 = manifestV1
   );
 const manifestSchema = z.discriminatedUnion("version", [manifestV1, manifestV2]);
 
-function declaredTransportMatches(manifest: z.infer<typeof manifestSchema>) {
+function directTransportMatches(manifest: z.infer<typeof manifestSchema>) {
   return (
     manifest.version === 2 &&
     manifest.documents.every(
@@ -241,7 +241,9 @@ export function prepareRecipeCaptureSet(
     return capture ? [capture] : [];
   });
   const declaredChild = pair.recipe.steps[1]?.access.kind === "declared";
-  if ((declaredChild || failures?.length) && !acquisition)
+  const extendedEntry = recipeStepByteLimit(pair.recipe.steps[0]) > MAX_DOCUMENT_BYTES;
+  const requiresDirectProof = declaredChild || extendedEntry;
+  if ((requiresDirectProof || failures?.length) && !acquisition)
     throw new Error("Missing capture acquisition receipts");
   const acquisitionFailures = failures?.length ? acquisitionFailureList.parse(failures) : undefined;
   const preview =
@@ -277,7 +279,7 @@ export function prepareRecipeCaptureSet(
             }),
           ...(preview?.archiveWatch && { archiveWatch: preview.archiveWatch }),
         });
-  if (declaredChild && !declaredTransportMatches(manifest))
+  if (requiresDirectProof && !directTransportMatches(manifest))
     throw new Error("Declared capture transport proof is invalid");
   if (manifest.documents.some((doc) => doc.observedAt >= manifest.expiresAt)) {
     throw new Error("Capture must precede expiry");
@@ -339,7 +341,9 @@ export function replaySealedRecipe(
   const pair = readSealedRecipePair(binding, recipe, manifest.pairSha256);
   if (!pair) return { status: "invalid" };
   const declaredChild = pair.recipe.steps[1]?.access.kind === "declared";
-  if (declaredChild && !declaredTransportMatches(manifest)) return { status: "invalid" };
+  const extendedEntry = recipeStepByteLimit(pair.recipe.steps[0]) > MAX_DOCUMENT_BYTES;
+  if ((declaredChild || extendedEntry) && !directTransportMatches(manifest))
+    return { status: "invalid" };
 
   const { documents, expiresAt } = manifest;
   if (now >= expiresAt) return { status: "unavailable", reason: "expired" };

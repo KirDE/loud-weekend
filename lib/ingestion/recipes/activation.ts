@@ -14,7 +14,12 @@ import { readRecipeCatalogueContext } from "./catalogue-context.ts";
 import { loadApplicableRecipeDraft, requireRecipeAdministrator, type Captures } from "./drafts.ts";
 import { replayRecipe } from "./replay.ts";
 import { verifyScopedLineupInterval } from "./review-lineup-scope.ts";
-import { MAX_DOCUMENT_BYTES, MAX_DOCUMENTS, scopedLineupProfile } from "./schema.ts";
+import {
+  MAX_DECLARED_DOCUMENT_BYTES,
+  MAX_DOCUMENT_BYTES,
+  MAX_DOCUMENTS,
+  scopedLineupProfile,
+} from "./schema.ts";
 
 export class RecipeSelectionConflictError extends Error {}
 export class RecipeSelectionInputError extends Error {}
@@ -51,12 +56,14 @@ function prepareActivationIntent(input: ActivationChange) {
     throw new RecipeSelectionInputError("Recipe activation requires a concise audit reason");
   }
   const submitted = target?.captures ?? [];
-  if (submitted.length > MAX_DOCUMENTS)
+  const archive = target?.archiveEvidence !== undefined;
+  if (submitted.length > (archive ? 1 : MAX_DOCUMENTS))
     throw new RecipeSelectionInputError("Unexpected captured document count");
+  const captureLimit = archive ? MAX_DECLARED_DOCUMENT_BYTES : MAX_DOCUMENT_BYTES;
   const captures = submitted.map(({ url, format, observedAt, body }) => {
     if (
       typeof body !== "string" ||
-      Buffer.byteLength(body) > MAX_DOCUMENT_BYTES ||
+      Buffer.byteLength(body) > captureLimit ||
       typeof url !== "string" ||
       url.length > 2048 ||
       !["html", "json"].includes(format) ||

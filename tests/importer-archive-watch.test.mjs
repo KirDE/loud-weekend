@@ -18,6 +18,8 @@ import {
   archiveFixtureBinding,
   archiveFixtureBodies,
   archiveFixtureRecipe,
+  boundedArchiveFixtureRecipe,
+  padArchiveFixtureMarker,
 } from "./support/recipe-archive-watch.ts";
 
 const origin = "https://full-force.de";
@@ -73,6 +75,100 @@ test("the retained archive locales and coherent recent rollover prove only the o
     assert.deepEqual(replay.preview.observations, {});
     assert.equal(recipeCollectionOutcome(replay.preview.steps), "success");
   }
+});
+
+test("the archive entry and its embedded JSON opt in independently of other capture bounds", () => {
+  const recipe = boundedArchiveFixtureRecipe;
+  const body = padArchiveFixtureMarker(german, 570 * 1024);
+  const captures = [capture(body)];
+  assert.throws(
+    () => diagnoseRecipeReplay(binding, archiveFixtureRecipe, captures),
+    /Invalid captured document/,
+  );
+  const entryOnly = structuredClone(recipe);
+  delete entryOnly.steps[0].archiveWatch.embeddedMaxBytes;
+  assert.deepEqual(diagnoseRecipeReplay(binding, entryOnly, captures).archiveWatch, {
+    outcome: "review",
+    reason: "embeddedEditionUnproven",
+  });
+  const markerOnly = structuredClone(recipe);
+  delete markerOnly.steps[0].access.maxBytes;
+  assert.throws(() => validateRecipeDraft(binding, markerOnly), /requires a matching entry bound/);
+  const unrelated = structuredClone(recipe);
+  delete unrelated.steps[0].archiveWatch;
+  unrelated.steps[0].fields.organizerName = { kind: "html", selector: "p" };
+  assert.throws(
+    () => validateRecipeDraft(binding, unrelated),
+    /extended entry requires an archive observation/,
+  );
+
+  assert.throws(
+    () => prepareRecipeCaptureSet(binding, recipe, captures, expiry),
+    /Missing capture acquisition/,
+  );
+  const inappropriateType = acquisition.map((receipt) => ({
+    ...receipt,
+    contentType: "application/json",
+  }));
+  assert.throws(
+    () => prepareRecipeCaptureSet(binding, recipe, captures, expiry, inappropriateType),
+    /capture transport proof is invalid/,
+  );
+  const sealed = prepareRecipeCaptureSet(binding, recipe, captures, expiry, acquisition);
+  const [document] = sealed.manifest.documents;
+  assert.equal(document.maxBytes, 1024 * 1024);
+  assert.equal(document.sha256, sha256Text(body));
+  assert.equal(document.bytes, Buffer.byteLength(body));
+  assert.deepEqual(sealed.manifest.archiveWatch, {
+    outcome: "archive",
+    observedYear: 2024,
+    recoveredEventBrace: false,
+  });
+  assert.deepEqual(sealed.captures, captures);
+  assert.equal(
+    replaySealedRecipe(binding, recipe, sealed.sha256, sealed.manifest, captures, at).status,
+    "replayed",
+  );
+  const alteredCap = structuredClone(sealed.manifest);
+  delete alteredCap.documents[0].maxBytes;
+  assert.equal(
+    replaySealedRecipe(
+      binding,
+      recipe,
+      sha256Text(JSON.stringify(alteredCap)),
+      alteredCap,
+      captures,
+      at,
+    ).status,
+    "invalid",
+  );
+
+  const oversizedMarker = padArchiveFixtureMarker(german, 768 * 1024);
+  assert.deepEqual(diagnoseRecipeReplay(binding, recipe, [capture(oversizedMarker)]).archiveWatch, {
+    outcome: "review",
+    reason: "embeddedEditionUnproven",
+  });
+  const oversizedStructured = body.replace(
+    /("startDate":\s*")/,
+    '"fixturePadding":"' + "x".repeat(64 * 1024) + '",$1',
+  );
+  assert.notEqual(oversizedStructured, body);
+  assert.deepEqual(
+    diagnoseRecipeReplay(binding, recipe, [capture(oversizedStructured)]).archiveWatch,
+    {
+      outcome: "review",
+      reason: "structuredEditionUnproven",
+    },
+  );
+  const lateClaim = body.replace("</body>", "<p>20&#x32;7</p></body>");
+  assert.deepEqual(diagnoseRecipeReplay(binding, recipe, [capture(lateClaim)]).archiveWatch, {
+    outcome: "review",
+    reason: "currentOrFutureMarker",
+  });
+  assert.throws(
+    () => diagnoseRecipeReplay(binding, recipe, [capture(body + "x".repeat(512 * 1024))]),
+    /Invalid captured document/,
+  );
 });
 
 test("new, changed, foreign or broken homepage markers keep healthy manual review", () => {
