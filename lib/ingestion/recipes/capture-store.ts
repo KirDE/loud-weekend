@@ -12,6 +12,7 @@ import {
   type CaptureFailure,
 } from "./capture.ts";
 import { loadApplicableStoredRecipeDraft, requireRecipeAdministrator } from "./drafts.ts";
+import type { StoredProgramDraft } from "./program-selection.ts";
 import {
   acquisitionFailureList,
   readSealedRecipeManifest,
@@ -275,26 +276,6 @@ async function persistCaptures(
       ) {
         throw new Error("Capture timestamps are outside the retention window");
       }
-      // Count all retained payloads, including expired rows not yet purged. The read and
-      // insert must share the serializable transaction so concurrent stores cannot oversubscribe.
-      const bodies = validated.map(({ body }, position) => ({
-        position,
-        body: Buffer.from(body, "utf8"),
-      }));
-      // The result is a payload beside the input documents and expires in the same purge.
-      if (payload)
-        bodies.push({ position: validated.length, body: Buffer.from(payload.payload, "utf8") });
-      const [usage] = await tx.$queryRaw<{ charged: bigint }[]>`
-        SELECT COALESCE(SUM(GREATEST(octet_length("body"), ${MIN_DOCUMENT_CHARGE_BYTES}::integer)), 0) AS charged
-        FROM "ImporterRecipeCaptureBody"
-      `;
-      const charge = bodies.reduce(
-        (sum, { body }) => sum + Math.max(body.byteLength, MIN_DOCUMENT_CHARGE_BYTES),
-        0,
-      );
-      if (!usage || usage.charged + BigInt(charge) > BigInt(PAYLOAD_QUOTA_BYTES)) {
-        throw new Error("Recipe capture storage quota exceeded");
-      }
       if (lease) {
         const claimedAt = await lockCaptureAttempt(
           tx,
@@ -306,8 +287,9 @@ async function persistCaptures(
           throw new Error("Capture inputs predate the recipe claim");
         }
       }
-      return tx.importerRecipeCaptureRun.create({
-        data: {
+      return insertCapturePayload(
+        tx,
+        {
           sourceId,
           revision,
           recordedAt,
@@ -316,12 +298,79 @@ async function persistCaptures(
           expiresAt,
           manifest,
           manifestSha256: sha256,
-          bodies: { create: bodies },
         },
-        select: { id: true, manifestSha256: true, expiresAt: true },
-      });
+        validated,
+        payload?.payload,
+      );
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+  );
+}
+
+async function insertCapturePayload(
+  tx: Prisma.TransactionClient,
+  run: Omit<Prisma.ImporterRecipeCaptureRunUncheckedCreateInput, "bodies">,
+  captures: readonly Capture[],
+  programPayload?: string,
+) {
+  const bodies = captures.map(({ body }, position) => ({
+    position,
+    body: Buffer.from(body, "utf8"),
+  }));
+  if (programPayload !== undefined)
+    bodies.push({ position: captures.length, body: Buffer.from(programPayload, "utf8") });
+  // Count every retained row inside the same serializable transaction as the insert.
+  const [usage] = await tx.$queryRaw<{ charged: bigint }[]>`
+    SELECT COALESCE(SUM(GREATEST(octet_length("body"), ${MIN_DOCUMENT_CHARGE_BYTES}::integer)), 0) AS charged
+    FROM "ImporterRecipeCaptureBody"
+  `;
+  const charge = bodies.reduce(
+    (sum, { body }) => sum + Math.max(body.byteLength, MIN_DOCUMENT_CHARGE_BYTES),
+    0,
+  );
+  if (!usage || usage.charged + BigInt(charge) > BigInt(PAYLOAD_QUOTA_BYTES))
+    throw new Error("Recipe capture storage quota exceeded");
+  return tx.importerRecipeCaptureRun.create({
+    data: { ...run, bodies: { create: bodies } },
+    select: { id: true, manifestSha256: true, expiresAt: true },
+  });
+}
+
+/** Retain the verified selection input within the activation transaction. */
+export async function storeApprovedProgramControl(
+  tx: Prisma.TransactionClient,
+  { sourceId, draft, actorId }: { sourceId: string; draft: StoredProgramDraft; actorId: string },
+  captures: readonly Capture[],
+  acquisition: readonly CaptureAcquisition[],
+  now: string,
+) {
+  const [input] = captures;
+  if (captures.length !== 1 || input.observedAt > now)
+    throw new Error("Approved program control is outside the retention window");
+  const expiresAt = new Date(
+    Date.parse(input.observedAt) + MAX_VERIFIED_PROGRAM_CAPTURE_RETENTION_MS,
+  );
+  if (expiresAt <= new Date(now))
+    throw new Error("Approved program control is outside the retention window");
+  const sealed = prepareProgramCaptureSet(
+    draft.binding,
+    draft.recipe,
+    captures,
+    expiresAt.toISOString(),
+    acquisition,
+  );
+  return insertCapturePayload(
+    tx,
+    {
+      sourceId,
+      revision: draft.revision,
+      recordedBy: actorId,
+      recordedAt: new Date(now),
+      expiresAt,
+      manifest: sealed.manifest,
+      manifestSha256: sealed.sha256,
+    },
+    sealed.captures,
   );
 }
 
@@ -395,6 +444,55 @@ export async function readProgramCaptureEvidence(
       catalogueContext,
     },
   };
+}
+
+/** Read the one initial control referenced by the exact selected program approval. */
+export async function readApprovedProgramControl(
+  tx: Prisma.TransactionClient,
+  {
+    id,
+    sourceId,
+    draft,
+    manifestSha256,
+    expiresAt,
+  }: {
+    id: string;
+    sourceId: string;
+    draft: StoredProgramDraft;
+    manifestSha256: string;
+    expiresAt: string;
+  },
+  now: string,
+) {
+  const stored = await loadCaptureEnvelope(
+    tx,
+    {
+      id,
+      sourceId,
+      revision: draft.revision,
+      pinId: null,
+      manifestSha256,
+      expiresAt: new Date(expiresAt),
+    },
+    now,
+  );
+  if (
+    stored.status !== "loaded" ||
+    stored.manifest.version !== 3 ||
+    stored.manifest.programResult ||
+    stored.manifest.documents.length !== 1
+  )
+    return null;
+  const verified = verifySealedProgramCaptures(
+    draft.binding,
+    draft.recipe,
+    manifestSha256,
+    stored.manifest,
+    stored.captures,
+    now,
+  );
+  if (verified.status !== "verified" || draft.programSha256 !== verified.programSha256) return null;
+  return { captures: verified.captures, document: stored.manifest.documents[0] };
 }
 
 function workerCaptures(id: string, worker: CaptureAttempt, now: string) {

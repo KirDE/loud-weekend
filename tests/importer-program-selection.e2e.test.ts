@@ -920,8 +920,8 @@ test("the prepared target works through protected selection and a removed body c
   );
 });
 
-test("the restricted repair event selects one corrected revision and preserves the native retry", async (t) => {
-  const f = await programRepairFixture(t);
+test("the restricted event can repair the first native failure while preserving its retry", async (t) => {
+  const f = await programRepairFixture(t, false);
   await db.user.upsert({
     where: { id: OPERATOR_ID },
     create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
@@ -974,6 +974,16 @@ test("the restricted repair event selects one corrected revision and preserves t
 
 test("repair blocks missing healthy evidence, foreign authority, and changed or broadened output", async (t) => {
   const unavailable = await programRepairFixture(t, false);
+  const selectedControl = await openProgramRepairCase(db, unavailable.key);
+  assert(selectedControl.status === "opened" && selectedControl.healthy.attemptPinId === null);
+  assert.deepEqual(
+    await purgeExpiredRecipeCaptureBodies(
+      db,
+      { id: selectedControl.healthy.captureId, actorId: unavailable.scope.actorId },
+      selectedControl.healthy.expiresAt,
+    ),
+    { count: 1 },
+  );
   assert.deepEqual(await openProgramRepairCase(db, unavailable.key), {
     status: "blocked",
     reason: "healthyCaptureUnavailable",

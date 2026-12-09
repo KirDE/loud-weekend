@@ -13,6 +13,7 @@ import {
   verifyArchiveSelection,
   type ArchiveSelectionEvidence,
 } from "./archive-selection.ts";
+import { storeApprovedProgramControl } from "./capture-store.ts";
 import { readRecipeCatalogueContext } from "./catalogue-context.ts";
 import {
   loadApplicableRecipeDraft,
@@ -489,11 +490,12 @@ export async function changeRecipeActivation(
           const { version, manifestSha256, expiresAt } = intent.archiveEvidence;
           archiveProof = { version, manifestSha256, expiresAt, observation: proof.observation };
         }
-        if (programDraft && expectedProgram) {
+        if (programDraft && expectedProgram && intent.programEvidence) {
           const proof = expectedProgram.programProof;
           const source = await readProgramSelectionSource(tx, intent.sourceId, programDraft);
           const { sourceUrl, festivalSlug, editionYear } = proof.authority;
           const baseline = await readRecipeCatalogueContext(tx, edition.id, 3);
+          const now = await selectionClock(tx);
           if (
             !isDeepStrictEqual(source, { sourceUrl, festivalSlug, editionYear }) ||
             !(await matchesProgramRegistration(
@@ -504,13 +506,23 @@ export async function changeRecipeActivation(
             )) ||
             baseline.version !== 3 ||
             migrationDigest(baseline) !== proof.baselineSha256 ||
-            proof.expiresAt <= (await selectionClock(tx))
+            proof.expiresAt <= now
           )
             throw new RecipeSelectionConflictError(
               "Executable recipe selection evidence is no longer current",
             );
           documents = expectedProgram.documents;
-          programProof = proof;
+          const control = await storeApprovedProgramControl(
+            tx,
+            { sourceId: intent.sourceId, actorId: intent.actorId, draft: programDraft },
+            intent.captures,
+            intent.programEvidence.acquisition,
+            now,
+          );
+          programProof = {
+            ...proof,
+            controlCapture: { ...control, expiresAt: control.expiresAt.toISOString() },
+          };
         }
       }
 

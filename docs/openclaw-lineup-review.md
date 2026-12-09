@@ -104,8 +104,9 @@ the operator.
 
 A native parser failure with sealed evidence can dispatch one
 `program-repair` event. The existing reverse command inspects its exact
-case and returns the registered code plus the failed and last successful
-official captures. The client writes those files to a private per-event
+case and returns the registered code plus the failed capture and the last
+successful official capture. For the first attempt it uses the exact input
+approved at selection. The client writes those files to a private per-event
 directory and returns their hashes and location.
 
 Create `/var/lib/loud-weekend-program-repair` with the OpenClaw service

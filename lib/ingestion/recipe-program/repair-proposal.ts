@@ -117,7 +117,9 @@ export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
   if (
     resultDigest(oldFailed) !== resultDigest(failed.programResult) ||
     oldHealthy.status !== "parsed" ||
-    resultDigest(oldHealthy) !== resultDigest(healthy.programResult)
+    ("programResult" in healthy
+      ? resultDigest(oldHealthy) !== resultDigest(healthy.programResult)
+      : migrationDigest(oldHealthy.value) !== healthy.outputSha256)
   )
     return repairBlocked("originalReplayChanged");
   const newHealthy = await runRecipeProgram(replacement.recipe.source, healthyInput);

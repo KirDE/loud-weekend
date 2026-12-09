@@ -2,12 +2,12 @@ import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { migrationDigest } from "../recipe-migration-parity.ts";
+import { captureTimestamp, sha256Text } from "../recipes/capture.ts";
 import {
-  MAX_RECIPE_CAPTURE_RETENTION_MS,
-  captureTimestamp,
-  sha256Text,
-} from "../recipes/capture.ts";
-import { readProgramCaptureEvidence, RECIPE_WORKER_LABEL } from "../recipes/capture-store.ts";
+  readApprovedProgramControl,
+  readProgramCaptureEvidence,
+  RECIPE_WORKER_LABEL,
+} from "../recipes/capture-store.ts";
 import {
   RecipeCatalogueContextError,
   readRecipeCatalogueContext,
@@ -37,6 +37,7 @@ const evidenceRef = z.strictObject({
   manifestSha256: sha256,
   expiresAt: captureTimestamp,
 });
+const controlRef = evidenceRef.extend({ attemptPinId: z.uuidv4().nullable() });
 const caseMetadata = z.strictObject({
   version: z.literal(1),
   sourceId: z.string().min(1),
@@ -48,7 +49,7 @@ const caseMetadata = z.strictObject({
   failureAuditId: z.string().min(1),
   reason: z.string().min(1).max(80),
   failed: evidenceRef,
-  healthy: evidenceRef,
+  healthy: controlRef,
   sourceSha256: sha256,
 });
 
@@ -141,7 +142,7 @@ function captureRef(captureId: string, captured: VerifiedCapture) {
 
 export function verifyRepairResult(
   draft: StoredProgramDraft,
-  capture: VerifiedCapture,
+  capture: Pick<VerifiedCapture, "captures">,
   result: RecipeProgramResult,
   authority: ProgramLineupAuthority,
 ) {
@@ -177,7 +178,8 @@ async function readHealthyCaptureId(
       recipeCapture: { select: { id: true, pinId: true, manifestSha256: true } },
     },
   });
-  const { candidate, recipeCapture } = latest ?? {};
+  if (!latest) return undefined;
+  const { candidate, recipeCapture } = latest;
   if (!candidate || candidate.sourceYear !== authority.editionYear || !recipeCapture?.pinId)
     return null;
   const { id: captureId, pinId: attemptPinId, manifestSha256 } = recipeCapture;
@@ -282,23 +284,50 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
   const fault = verifyRepairResult(draft, failed, failed.programResult, authority);
   if (fault.status !== "blocked" || fault.reason !== reason)
     return repairBlocked("failedCaptureMismatch");
-  if (
-    !lastSuccessAt ||
-    lastSuccessAt >= latest.claimedAt ||
-    now.getTime() - lastSuccessAt.getTime() >= MAX_RECIPE_CAPTURE_RETENTION_MS
-  )
-    return repairBlocked("healthyCaptureUnavailable");
-  const healthyId = await readHealthyCaptureId(tx, pin, authority, lastSuccessAt);
-  const healthy = healthyId && (await readRepairCapture(tx, actorId, healthyId, now.toISOString()));
-  if (
-    !healthyId ||
-    !healthy ||
-    !isPinned(healthy, pin) ||
-    healthy.document.observedAt > lastSuccessAt.toISOString() ||
-    verifyRepairResult(draft, healthy, healthy.programResult, authority).status !== "verified"
-  )
+  if (lastSuccessAt && lastSuccessAt >= latest.claimedAt)
     return repairBlocked("healthyCaptureUnavailable");
   const baseline = await readRecipeCatalogueContext(tx, draft.editionId, 3);
+  const healthyId = lastSuccessAt
+    ? await readHealthyCaptureId(tx, pin, authority, lastSuccessAt)
+    : undefined;
+  const workerControl = healthyId
+    ? await readRepairCapture(tx, actorId, healthyId, now.toISOString())
+    : null;
+  const selectedControl =
+    healthyId === undefined && proof.controlCapture
+      ? await readApprovedProgramControl(
+          tx,
+          { sourceId, draft, ...proof.controlCapture },
+          now.toISOString(),
+        )
+      : null;
+  const healthyWorker =
+    healthyId &&
+    lastSuccessAt &&
+    isPinned(workerControl, pin) &&
+    workerControl.document.observedAt <= lastSuccessAt.toISOString() &&
+    verifyRepairResult(draft, workerControl, workerControl.programResult, authority).status ===
+      "verified"
+      ? { ref: captureRef(healthyId, workerControl), capture: workerControl }
+      : null;
+  const healthySelection =
+    selectedControl &&
+    proof.controlCapture &&
+    selectedControl.document.sha256 === proof.documentSha256 &&
+    selectedControl.document.observedAt === proof.observedAt &&
+    selectedControl.document.observedAt <= latest.claimedAt.toISOString()
+      ? {
+          ref: {
+            captureId: proof.controlCapture.id,
+            attemptPinId: null,
+            manifestSha256: proof.controlCapture.manifestSha256,
+            expiresAt: proof.controlCapture.expiresAt,
+          },
+          capture: { ...selectedControl, baseline, outputSha256: proof.outputSha256 },
+        }
+      : null;
+  const healthy = healthyWorker ?? healthySelection;
+  if (!healthy) return repairBlocked("healthyCaptureUnavailable");
   const metadata: CaseMetadata = {
     version: 1,
     ...pin,
@@ -306,7 +335,7 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
     failureAuditId,
     reason,
     failed: captureRef(captureId, failed),
-    healthy: captureRef(healthyId, healthy),
+    healthy: healthy.ref,
     sourceSha256: migrationDigest(JSON.parse(JSON.stringify(source))),
   };
   return {
@@ -316,7 +345,7 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
     authority,
     baseline,
     failed,
-    healthy,
+    healthy: healthy.capture,
     nextRunAt,
   };
 }
@@ -400,7 +429,10 @@ export function readProgramRepairCase(db: PrismaClient, key: SourceKey & { caseI
     const current = await readBoundProgramRepairCase(tx, key);
     if (current.status === "blocked") return current;
     const { metadata, draft, authority, baseline, failed, healthy } = current;
-    const original = (ref: z.infer<typeof evidenceRef>, capture: VerifiedCapture) => ({
+    const original = (
+      ref: z.infer<typeof controlRef>,
+      capture: Pick<VerifiedCapture, "document" | "captures">,
+    ) => ({
       ...ref,
       url: capture.document.url,
       format: capture.document.format,
