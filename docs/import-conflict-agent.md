@@ -72,7 +72,8 @@ claim, resolution, deployment and audit requirements still apply.
 
 The bounded organizer interval worker adds a `recipe` outbox row as part of the
 same transaction that completes its fenced lease. A completed pending candidate
-gets a review handoff for an administrator. A failed acquisition or replay gets a
+gets a [scoped organizer review](openclaw-organizer-review.md) where provisioned,
+or an administrator handoff. A failed acquisition or replay gets a
 typed failure notice, with a separate code for an observed edition date mismatch.
 The source's native backoff still schedules the next attempt. An identical
 failure code within the same selection and failure episode shares one delivery ID.
@@ -81,8 +82,9 @@ The receiver rechecks the exact stored attempt, current binding and edition,
 active generation and pending candidate or latest recorded failure. Superseded
 or resolved work is dropped. A still-current failure with a live worker lease is
 deferred. An obsolete acknowledgement does not consume the newer attempt's
-failure episode receipt. The import-agent bearer only checks readiness for these events. Review
-and decisions remain in the protected administrator workflow. A selected recipe
+failure episode receipt. The import-agent bearer only checks readiness for these
+events. The scoped command uses the separate protected administrator workflow
+for review and decisions. A selected recipe
 source is ineligible for legacy source claims, parser repair source changes or
 legacy source rechecks. Rollback restores the legacy lane for fresh observations.
 It does not restore pending or leased repairs from before that transition.

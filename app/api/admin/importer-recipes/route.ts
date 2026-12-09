@@ -22,12 +22,16 @@ import {
   earlyObservationInput,
   observeRecipeEarly,
 } from "@/lib/ingestion/recipes/early-observation";
+import { organizerReviewEvent } from "@/lib/ingestion/recipes/import-event";
 import { RecipeReplayError } from "@/lib/ingestion/recipes/replay";
 import {
   approveRecipeLineup,
   inspectRecipeLineupIdentities,
 } from "@/lib/ingestion/recipes/review-lineup";
-import { approveRecipeOrganizer } from "@/lib/ingestion/recipes/review-organizer";
+import {
+  approveRecipeOrganizer,
+  inspectRecipeOrganizerEvent,
+} from "@/lib/ingestion/recipes/review-organizer";
 import { inspectStagedRecipeReview } from "@/lib/ingestion/recipes/review-preflight";
 import {
   lineupDecisionIntent,
@@ -73,6 +77,12 @@ const input = z.discriminatedUnion("operation", [
   z.strictObject({
     operation: z.literal("approveOrganizer"),
     candidateId: id,
+    intent: organizerApprovalIntent,
+  }),
+  z.strictObject({ operation: z.literal("inspectOrganizerEvent"), event: organizerReviewEvent }),
+  z.strictObject({
+    operation: z.literal("approveOrganizerEvent"),
+    event: organizerReviewEvent,
     intent: organizerApprovalIntent,
   }),
   z.strictObject({
@@ -203,6 +213,16 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
           candidateId: command.candidateId,
           actorId,
         }),
+      );
+    case "inspectOrganizerEvent":
+      return decision(await inspectRecipeOrganizerEvent(db, { event: command.event, actorId }));
+    case "approveOrganizerEvent":
+      return decision(
+        await approveRecipeOrganizer(
+          db,
+          { ...command.intent, candidateId: command.event.candidateId, actorId },
+          command.event,
+        ),
       );
     case "approveLineup":
       return decision(

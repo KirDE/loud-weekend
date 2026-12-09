@@ -147,6 +147,11 @@ const retainedOrganizerEvidence = z.object({
     excerpt: z.string().min(1).max(1024),
   }),
 });
+const organizerEventStamp = z.object({
+  eventId: approvalEvidence.manifestSha256,
+  completedAt: captureTimestamp,
+});
+const organizerEventMetadata = z.object({ organizerEvent: z.unknown().optional() });
 
 async function readRetainedOrganizerEvidence(
   tx: Prisma.TransactionClient,
@@ -216,7 +221,13 @@ export const recipeReviewPublicationKey = (candidateId: string) => `recipe-revie
 export async function readRecipeApproval(
   tx: Prisma.TransactionClient,
   candidateId: string,
-  { includeOrganizerEvidence = false } = {},
+  {
+    includeOrganizerEvidence = false,
+    event,
+  }: {
+    includeOrganizerEvidence?: boolean;
+    event?: z.infer<typeof organizerEventStamp>;
+  } = {},
 ) {
   const [receipt, duplicate] = await tx.adminAuditEntry.findMany({
     where: { action: { in: [organizerApprovalAction, lineupApprovalAction] }, target: candidateId },
@@ -226,6 +237,19 @@ export async function readRecipeApproval(
   if (!receipt) return { status: "missing" as const };
   const decoded = approvalMetadata.safeParse(receipt.metadata);
   if (!decoded.success || duplicate || !receipt.actorId) return { status: "invalid" as const };
+  let organizerEventMatched = false;
+  if (event) {
+    const stored = organizerEventMetadata.parse(receipt.metadata).organizerEvent;
+    // Older generic approvals predate the event stamp and can still be recovered
+    // under the independently verified outbox lineage and exact actor/intent.
+    if (stored !== undefined) {
+      const stamp = organizerEventStamp.safeParse(stored);
+      if (!stamp.success || !isDeepStrictEqual(stamp.data, event)) {
+        return { status: "invalid" as const };
+      }
+      organizerEventMatched = true;
+    }
+  }
 
   const { intent, attemptPinId, publicationId, reviewedAt } = decoded.data;
   const field = "name" in intent ? "organizer" : "lineup";
@@ -275,6 +299,7 @@ export async function readRecipeApproval(
     publicationId,
     reviewedAt,
     ...(organizerEvidence && { organizerEvidence }),
+    ...(event && { organizerEventMatched }),
   };
 }
 

@@ -35,8 +35,19 @@ export type RecipeImportEvent = z.infer<typeof outbox>;
 export type RecipeDispatchEvent = (z.infer<typeof review> | z.infer<typeof failure>) & {
   eventId: string;
 };
+export const organizerReviewEvent = z.strictObject({
+  ...review.shape,
+  eventId: z.string().regex(/^[0-9a-f]{64}$/),
+});
+export type OrganizerReviewEvent = z.infer<typeof organizerReviewEvent>;
 
 const eventIdentity = (attemptId: string) => "recipe-" + attemptId;
+const outboxKey = (attemptId: string) => "import-event-" + eventIdentity(attemptId);
+const dispatchIdentity = (
+  { kind, sourceId, notice }: RecipeImportEvent,
+  generation: number,
+  episode: string | Date,
+) => fingerprint({ kind, sourceId, generation, notice, episode });
 
 export function queueRecipeImportEvent(
   tx: Prisma.TransactionClient,
@@ -53,10 +64,29 @@ export function queueRecipeImportEvent(
 
 export async function readRecipeImportEvent(db: PrismaClient, attemptId: string) {
   const row = await db.operationalState.findUnique({
-    where: { key: "import-event-" + eventIdentity(attemptId) },
+    where: { key: outboxKey(attemptId) },
   });
   const parsed = outbox.safeParse(row?.payload);
   return parsed.success && parsed.data.attemptId === attemptId ? parsed.data : null;
+}
+
+export async function readOrganizerReviewEvent(
+  tx: Prisma.TransactionClient,
+  event: OrganizerReviewEvent,
+  generation: number,
+) {
+  const row = await tx.operationalState.findUnique({ where: { key: outboxKey(event.attemptId) } });
+  const envelope = z.object({ status: z.enum(["pending", "done"]) }).safeParse(row?.payload);
+  const parsed = outbox.safeParse(row?.payload);
+  if (!envelope.success || !parsed.success) return null;
+  const { data } = parsed;
+  return data.notice === "review" &&
+    data.sourceId === event.sourceId &&
+    data.attemptId === event.attemptId &&
+    data.candidateId === event.candidateId &&
+    dispatchIdentity(data, generation, data.candidateId) === event.eventId
+    ? data
+    : null;
 }
 
 export async function prepareRecipeImportEvent(
@@ -69,8 +99,7 @@ export async function prepareRecipeImportEvent(
   if (!parsed.success) return {};
   const { completedAt, ...dispatch } = parsed.data;
   const { sourceId, attemptId, notice } = dispatch;
-  if (expected.outboxKey && expected.outboxKey !== "import-event-" + eventIdentity(attemptId))
-    return {};
+  if (expected.outboxKey && expected.outboxKey !== outboxKey(attemptId)) return {};
   return db.$transaction(
     async (tx) => {
       const pin = await tx.recipeAttemptPin.findUnique({ where: { id: attemptId, sourceId } });
@@ -104,13 +133,7 @@ export async function prepareRecipeImportEvent(
         (notice !== "review" && (source.lastError !== error || source.consecutiveFailures === 0))
       )
         return {};
-      const eventId = fingerprint({
-        kind: dispatch.kind,
-        sourceId,
-        generation: pin.generation,
-        notice,
-        episode,
-      });
+      const eventId = dispatchIdentity(parsed.data, pin.generation, episode);
       if (expected.dispatchId && expected.dispatchId !== eventId) return {};
 
       if (notice === "review") {

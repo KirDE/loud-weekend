@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { Prisma } from "@prisma/client";
+import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import {
   GET as importAgentGet,
   POST as importAgentPost,
@@ -96,7 +97,10 @@ import {
   approveRecipeLineup,
   inspectRecipeLineupIdentities,
 } from "../lib/ingestion/recipes/review-lineup.ts";
-import { approveRecipeOrganizer } from "../lib/ingestion/recipes/review-organizer.ts";
+import {
+  approveRecipeOrganizer,
+  inspectRecipeOrganizerEvent,
+} from "../lib/ingestion/recipes/review-organizer.ts";
 import {
   organizerApprovalAction,
   recordRecipeApproval,
@@ -3013,6 +3017,12 @@ for (const [partial, deprecateAfter] of [
 
 test("direct organizer review fences observed dates and retains evidence after capture expiry", async (t) => {
   const { edition, source, scope, user } = await createFixture("direct-organizer-dates");
+  await db.user.upsert({
+    where: { id: OPERATOR_ID },
+    create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
+    update: { role: "ADMIN" },
+  });
+  const draftRevision = 4;
   const dates = { startDate: "2027-07-01", endDate: "2027-07-04" };
   const dateLocator = organizerFixtureRecipe.steps[0].organizerInterval.selector;
   const proof = { ...dates, selector: dateLocator };
@@ -3082,13 +3092,18 @@ test("direct organizer review fences observed dates and retains evidence after c
     ...priorRepair,
     issueId: "b".repeat(64),
   });
-  await registerRecipeDraft(db, scope, organizerFixtureBinding, organizerFixtureRecipe);
+  await registerRecipeDraft(
+    db,
+    { ...scope, draftRevision },
+    organizerFixtureBinding,
+    organizerFixtureRecipe,
+  );
   const activation = {
     ...scope,
     expectedGeneration: 0,
     reason: "Exercise direct organizer interval review in a disposable database",
     target: {
-      revision: 1,
+      revision: draftRevision,
       captures: [
         {
           format: "html" as const,
@@ -3382,6 +3397,13 @@ test("direct organizer review fences observed dates and retains evidence after c
   const firstApproval = await approveRecipeOrganizer(db, first);
   assert(firstApproval.status === "approved" && firstApproval.publicationId);
   assert.deepEqual(await readiness(handoff), obsolete);
+  assert.deepEqual(
+    await inspectRecipeOrganizerEvent(db, { event: handoff, actorId: OPERATOR_ID }),
+    {
+      status: "blocked",
+      reason: "decisionConflict",
+    },
+  );
 
   const ambiguous = await run(
     organizerTermsHtml().replace(
@@ -3404,13 +3426,70 @@ test("direct organizer review fences observed dates and retains evidence after c
   );
   const changedReview = await review(changedName, changedBody);
   const { intent: changed } = changedReview;
+  const [changedEvent] = await drainReview(changed);
+  assert(changedEvent?.kind === "recipe" && changedEvent.notice === "review");
+  const { candidateId, actorId, ...intent } = changed;
+  const inspectEvent = (event = changedEvent, actor = OPERATOR_ID) =>
+    inspectRecipeOrganizerEvent(db, { event, actorId: actor });
+  const approveEvent = (event = changedEvent, reviewIntent = intent) =>
+    approveRecipeOrganizer(db, { ...reviewIntent, candidateId, actorId: OPERATOR_ID }, event);
+  const responseProof = {
+    editionId: edition.id,
+    editionYear: 2027,
+    revision: draftRevision,
+    generation: 1,
+    intent,
+    organizerEvidence: changedReview.evidence,
+  };
+  const changedQueue = await readOutbox(changedEvent.attemptId);
+  assert(changedQueue);
+  const changedPayload = changedQueue.payload as Prisma.JsonObject;
+  assert.equal(changedPayload.status, "done");
+  assert.equal(typeof changedPayload.completedAt, "string");
+  const tamperCompletion = (completedAt: string) =>
+    db.operationalState.update({
+      where: { key: changedQueue.key },
+      data: { payload: { ...changedPayload, completedAt } },
+    });
+  const completion = changedPayload.completedAt;
+  assert(typeof completion === "string");
+  const alteredCompletion = new Date(Date.parse(completion) + 1).toISOString();
+  await assert.rejects(async () => inspectEvent(changedEvent, actorId), /operator/);
+  await assert.rejects(async () => approveRecipeOrganizer(db, changed, changedEvent), /operator/);
+  assert.deepEqual(await inspectEvent(), { status: "ready", ...responseProof });
+  for (const envelope of [
+    { ...changedEvent, sourceId: "unrelated" },
+    { ...changedEvent, attemptId: handoff.attemptId },
+    { ...changedEvent, candidateId: handoff.candidateId },
+    { ...changedEvent, eventId: handoff.eventId },
+  ]) {
+    assert.deepEqual(await inspectEvent(envelope), { status: "blocked", reason: "eventMismatch" });
+    assert.deepEqual(await approveEvent(envelope), { status: "blocked", reason: "eventMismatch" });
+  }
+  for (const wrongIntent of [
+    { ...intent, manifestSha256: "a".repeat(64) },
+    { ...intent, captureId: first.captureId },
+  ]) {
+    assert.deepEqual(await approveEvent(changedEvent, wrongIntent), {
+      status: "blocked",
+      reason: "eventMismatch",
+    });
+  }
+  assert.deepEqual(await approveEvent(changedEvent, { ...intent, name: organizerFixtureName }), {
+    status: "blocked",
+    reason: "intentMismatch",
+  });
+  await tamperCompletion(alteredCompletion);
+  assert.deepEqual(await inspectEvent(), { status: "blocked", reason: "eventMismatch" });
+  assert.deepEqual(await approveEvent(), { status: "blocked", reason: "eventMismatch" });
+  await tamperCompletion(completion);
   const forged = { ...changed, excerpt: "An operator cannot substitute source evidence." };
   await assert.rejects(async () => approveRecipeOrganizer(db, forged), /Unrecognized key/);
   await db.festivalEdition.update({
     where: { id: edition.id },
     data: { endDate: new Date("2027-07-05") },
   });
-  assert.deepEqual(await approveRecipeOrganizer(db, changed), {
+  assert.deepEqual(await approveEvent(), {
     status: "blocked",
     reason: "catalogueChanged",
   });
@@ -3419,10 +3498,22 @@ test("direct organizer review fences observed dates and retains evidence after c
     data: { endDate: new Date(dates.endDate) },
   });
   const baselineEdition = await db.festivalEdition.findUniqueOrThrow({ where: { id: edition.id } });
-  const approval = await approveRecipeOrganizer(db, changed);
-  assert(approval.status === "approved" && approval.publicationId);
+  const eventApproval = await approveEvent();
+  assert(eventApproval.status === "approved" && eventApproval.publicationId);
+  assert("decisionSource" in eventApproval);
+  const { decisionSource, ...approval } = eventApproval;
+  assert.equal(decisionSource, "organizerEvent");
+  assert.deepEqual(await approveEvent(), eventApproval);
+  assert.deepEqual(await inspectEvent(), { ...eventApproval, ...responseProof });
+  await tamperCompletion(alteredCompletion);
+  assert.deepEqual(await inspectEvent(), { status: "blocked", reason: "decisionConflict" });
+  assert.deepEqual(await approveEvent(), { status: "blocked", reason: "decisionConflict" });
+  await tamperCompletion(completion);
   assert.notEqual(approval.publicationId, firstApproval.publicationId);
-  assert.deepEqual(await approveRecipeOrganizer(db, changed), approval);
+  assert.deepEqual(await approveRecipeOrganizer(db, changed), {
+    status: "blocked",
+    reason: "decisionConflict",
+  });
   const canonical = await db.editionOrganizer.findUniqueOrThrow({
     where: { editionId: edition.id },
     include: { publication: true },
@@ -3437,8 +3528,15 @@ test("direct organizer review fences observed dates and retains evidence after c
   assert.deepEqual(evidence.organizer, changedReview.evidence);
 
   const unchangedReview = await review(changedName);
-  const unchanged = await approveRecipeOrganizer(db, unchangedReview.intent);
+  const [unchangedEvent] = await drainReview(unchangedReview.intent);
+  assert(unchangedEvent?.kind === "recipe" && unchangedEvent.notice === "review");
+  const genericOperatorIntent = { ...unchangedReview.intent, actorId: OPERATOR_ID };
+  const unchanged = await approveRecipeOrganizer(db, genericOperatorIntent);
   assert(unchanged.status === "approved" && unchanged.publicationId === null);
+  assert.deepEqual(await approveRecipeOrganizer(db, genericOperatorIntent, unchangedEvent), {
+    ...unchanged,
+    decisionSource: "administrator",
+  });
   for (const [{ intent, expiresAt, evidence: expected }, decision] of [
     [changedReview, approval],
     [unchangedReview, unchanged],
@@ -3459,8 +3557,16 @@ test("direct organizer review fences observed dates and retains evidence after c
     assert.equal(inspected.auditId, decision.auditId);
     assert.equal(inspected.publicationId, decision.publicationId);
     assert.deepEqual(inspected.organizerEvidence, expected);
-    assert.deepEqual(await approveRecipeOrganizer(db, intent), decision);
+    assert.deepEqual(
+      await approveRecipeOrganizer(db, { ...intent, actorId: OPERATOR_ID }),
+      decision,
+    );
   }
+  assert.deepEqual(await inspectEvent(), { ...eventApproval, ...responseProof });
+  const retainedLegacy = await inspectEvent(unchangedEvent);
+  assert.equal(retainedLegacy.status, "approved");
+  assert.equal(retainedLegacy.decisionSource, "administrator");
+  assert.deepEqual(retainedLegacy.organizerEvidence, unchangedReview.evidence);
 
   const expected = unchangedReview.evidence;
   const inconsistentProofs = [
@@ -3518,6 +3624,12 @@ test("direct organizer review fences observed dates and retains evidence after c
     target: null,
   });
   assert.deepEqual(await readiness(rollbackEvent), obsolete);
+  assert.deepEqual(await inspectEvent(rollbackEvent), {
+    status: "blocked",
+    reason: "attemptNotCurrent",
+  });
+  assert.deepEqual(await inspectEvent(), { ...eventApproval, ...responseProof });
+  assert.deepEqual(await approveEvent(), eventApproval);
   await changeRecipeActivation(db, { ...activation, expectedGeneration: 2 });
   assert.deepEqual(
     await readiness(rollbackEvent),
