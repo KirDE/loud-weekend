@@ -125,6 +125,13 @@ function trustedPurchase(html: CheerioAPI, anchor: Selection, rule: PricedProduc
   }
 }
 
+function readPoundAmount(price: string) {
+  const match = /^£\s*([1-9]\d{0,6})(?:\.(\d{2}))?$/.exec(price);
+  if (!match) return;
+  const [, pounds, pence = "00"] = match;
+  return { price, pence: Number(pounds) * 100 + Number(pence) };
+}
+
 export function readPricedProducts(
   html: CheerioAPI,
   section: Selection,
@@ -180,7 +187,7 @@ export function readPricedProducts(
       if (!activePurchase) product.state = "soldOut";
       continue;
     }
-    let offer: Product["offer"];
+    let offer: (NonNullable<Product["offer"]> & { pence: number }) | undefined;
     for (const [rowIndex, node] of rows.toArray().entries()) {
       const row = html(node);
       const amounts = field(row, rule.priceSelector)
@@ -188,21 +195,22 @@ export function readPricedProducts(
         .map((node) => visibleText(html, html(node), classes));
       if (amounts.filter((value) => fullPriceLabels.has(value.toLowerCase())).length !== 1)
         continue;
-      const prices = amounts.filter((value) => /^£\s*[1-9]\d{0,6}(?:\.\d{2})?$/.test(value));
+      const prices = amounts.map(readPoundAmount).filter((amount) => amount !== undefined);
       const controls = field(row, rule.buySelector);
       if (prices.length !== 1 || controls.length !== 1) continue;
-      const [price] = prices;
+      const [{ price, pence }] = prices;
       const seller = checkout(controls);
       if (!seller) continue;
-      if (offer && (offer.price !== price || offer.seller !== seller)) {
+      if (offer && (offer.pence !== pence || offer.seller !== seller)) {
         offer = undefined;
         break;
       }
-      offer ??= { rowIndex, price, seller };
+      offer ??= { rowIndex, price, pence, seller };
     }
     if (offer) {
+      const { rowIndex, price, seller } = offer;
       product.state = "available";
-      product.offer = offer;
+      product.offer = { rowIndex, price, seller };
     }
   }
   const observed = new Set(products.map(({ label }) => label));

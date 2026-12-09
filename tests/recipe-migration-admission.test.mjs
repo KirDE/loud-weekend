@@ -345,6 +345,16 @@ test("deposit Buy controls and contradictory full prices cannot establish an ord
     (await compare({ tickets: duplicate.html() })).recipeFacts.ticketStatus,
     "available",
   );
+  for (const row of fullRows) {
+    const price = row.find(".tickets_card-price-text");
+    price.text(price.text().replace("£", "£ ") + ".00");
+  }
+  const equivalent = await compare({ tickets: duplicate.html() });
+  assert.equal(equivalent.recipeFacts.ticketStatus, "available");
+  assert.deepEqual(
+    equivalent.evidence.recipe.steps[1].pricedAdmission.products.map((item) => item.offer.price),
+    ["£ 326.00", "£ 296.00"],
+  );
   for (const row of fullRows) row.find(".tickets_card-price-text").text("£999");
   assert.equal((await compare({ tickets: duplicate.html() })).recipeFacts.ticketStatus, null);
 });
