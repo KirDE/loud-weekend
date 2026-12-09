@@ -106,6 +106,7 @@ import {
   recordRecipeApproval,
 } from "../lib/ingestion/recipes/review-receipt.ts";
 import { rejectRecipeReview } from "../lib/ingestion/recipes/review-rejection.ts";
+import { supersedeRecipeReview } from "../lib/ingestion/recipes/review-supersession.ts";
 // @ts-expect-error Legacy review queue CLI is implemented as an untyped ES module.
 import { readReviewQueue } from "../lib/ingestion/review-queue.mjs";
 import { ingestionQueries } from "../lib/ingestion/repository.ts";
@@ -2023,7 +2024,7 @@ test("batch purge is administrator-only, bounded, and preserves live and histori
   );
 });
 
-test("recipe rejection has one immutable exact-intent receipt and does not approve any candidate", async () => {
+test("recipe rejection and stale supersession retain immutable exact-intent receipts", async () => {
   const { origin, source, scope, user, makeBinding, makeRecipe } =
     await createFixture("recipe-rejection");
   await registerRecipeDraft(db, scope, makeBinding(1), makeRecipe(1, ".old"));
@@ -2245,22 +2246,120 @@ test("recipe rejection has one immutable exact-intent receipt and does not appro
 
   assert.equal(await releaseOwnedSourceLease(db, claim.lease), true);
   const next = await stage();
+  const lineage = {
+    captureId: next.input.captureId,
+    manifestSha256: next.input.manifestSha256,
+    attemptPinId: next.claim.pin.attemptId,
+    sourceId: source.id,
+    editionId: scope.editionId,
+    revision: 1,
+    generation: 1,
+    expectedGeneration: 3,
+  };
+  const supersession = {
+    candidateId: next.input.candidateId,
+    actorId: scope.actorId,
+    intent: { ...lineage, reason: "Discard the previous generation after rollback" },
+  };
+  const staleWhere = { id: supersession.candidateId };
+  const supersessionAudit = {
+    action: "ingestion.recipe.supersede",
+    target: supersession.candidateId,
+  };
+  const close = (checks = {}, actorId = supersession.actorId) =>
+    supersedeRecipeReview(db, {
+      ...supersession,
+      actorId,
+      intent: { ...supersession.intent, ...checks },
+    });
+  assert.deepEqual(await close({ expectedGeneration: 1 }), {
+    status: "blocked",
+    reason: "attemptNotSuperseded",
+  });
+  assert.deepEqual(await close(), { status: "blocked", reason: "selectionChanged" });
+  await assert.rejects(() => close({}, user.id), /administrator/);
   await select(1, false);
   await select(2, true);
   assert.deepEqual(await inspect(next.input.candidateId), {
     status: "pendingBlocked",
     captureId: next.input.captureId,
     reason: "attemptNotCurrent",
+    supersession: lineage,
   });
   assert.deepEqual(await rejectRecipeReview(db, next.input), {
     status: "blocked",
     reason: "attemptNotCurrent",
   });
   assert.equal(
-    (await db.ingestionCandidate.findUniqueOrThrow({ where: { id: next.input.candidateId } }))
-      .reviewState,
+    (await db.ingestionCandidate.findUniqueOrThrow({ where: staleWhere })).reviewState,
     "PENDING",
   );
+  assert.deepEqual(await close(), { status: "blocked", reason: "attemptLeaseLive" });
+  assert.deepEqual(await close({ expectedGeneration: 2 }), {
+    status: "blocked",
+    reason: "selectionChanged",
+  });
+  for (const mismatch of [
+    { sourceId: "foreign-source" },
+    { editionId: "foreign-edition" },
+    { revision: 2 },
+    { generation: 2 },
+    { attemptPinId: claim.pin.attemptId },
+    { captureId: input.captureId },
+    { manifestSha256: "f".repeat(64) },
+  ]) {
+    assert.deepEqual(await close(mismatch), { status: "blocked", reason: "captureMismatch" });
+  }
+  assert.equal(await db.adminAuditEntry.count({ where: supersessionAudit }), 0);
+  assert.equal(await releaseOwnedSourceLease(db, next.claim.lease), true);
+  const expiredCapture = { id: next.input.captureId, actorId: scope.actorId };
+  await purgeExpiredRecipeCaptureBodies(db, expiredCapture, new Date("2099-01-01").toISOString());
+  const sourceBefore = await db.festivalSource.findUniqueOrThrow({ where: { id: source.id } });
+  const staleBefore = await db.ingestionCandidate.findUniqueOrThrow({ where: staleWhere });
+  const providerJobsBefore = await db.catalogPlaylistRefresh.count();
+  const concurrentDecisions = await Promise.allSettled([close(), close()]);
+  const closed = await close();
+  assert.equal(closed.status, "superseded");
+  assert(concurrentDecisions.some((result) => result.status === "fulfilled"));
+  for (const result of concurrentDecisions) {
+    if (result.status === "fulfilled") assert.deepEqual(result.value, closed);
+    else assert(isPrismaSerializationConflict(result.reason));
+  }
+  assert(closed.status === "superseded");
+  assert.deepEqual(await db.ingestionCandidate.findUniqueOrThrow({ where: staleWhere }), {
+    ...staleBefore,
+    reviewState: "SUPERSEDED",
+    reviewActor: scope.actorId,
+    reviewedAt: new Date(closed.reviewedAt),
+  });
+  assert.deepEqual(await inspect(next.input.candidateId), {
+    ...closed,
+    captureId: next.input.captureId,
+    manifestSha256: next.input.manifestSha256,
+  });
+  const [disposition] = await db.adminAuditEntry.findMany({ where: supersessionAudit });
+  assert.equal(disposition.id, closed.auditId);
+  assert.deepEqual(disposition.metadata, {
+    version: 1,
+    intent: supersession.intent,
+    reviewedAt: closed.reviewedAt,
+  });
+  assert.equal(await db.adminAuditEntry.count({ where: supersessionAudit }), 1);
+  assert.deepEqual(await close({ reason: "Different disposition" }), {
+    status: "blocked",
+    reason: "decisionConflict",
+  });
+  assert.deepEqual(await close({}, otherAdmin.id), {
+    status: "blocked",
+    reason: "decisionConflict",
+  });
+  assert.deepEqual(
+    await db.festivalSource.findUniqueOrThrow({ where: { id: source.id } }),
+    sourceBefore,
+  );
+  assert.equal(await db.catalogPlaylistRefresh.count(), providerJobsBefore);
+  await select(3, false);
+  assert.deepEqual(await close(), closed);
   const staleCapture = { id: input.captureId, actorId: scope.actorId };
   await purgeExpiredRecipeCaptureBodies(db, staleCapture, new Date("2099-01-01").toISOString());
   assert.deepEqual(await replayStoredRecipeCaptures(db, staleCapture, new Date().toISOString()), {

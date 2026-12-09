@@ -10,6 +10,7 @@ import { MAX_FIELD_VALUES } from "./schema.ts";
 import { readSealedRecipeManifest, readSealedRecipePair } from "./sealed-replay.ts";
 
 export const rejectionAction = "ingestion.recipe.reject";
+export const supersessionAction = "ingestion.recipe.supersede";
 export const recipeRejectionReason = z.enum([
   "insufficientEvidence",
   "conflictingEvidence",
@@ -62,11 +63,59 @@ export function readStagedRecipeDecisionCandidate(
       attempt: {
         select: {
           requestedUrl: true,
-          recipeCapture: { select: { id: true, pinId: true, manifestSha256: true } },
+          recipeCapture: {
+            select: {
+              id: true,
+              pinId: true,
+              manifestSha256: true,
+              sourceId: true,
+              draft: { select: { editionId: true } },
+              pin: { select: { revision: true, generation: true } },
+            },
+          },
         },
       },
     },
   });
+}
+
+type StagedCandidate = Awaited<ReturnType<typeof readStagedRecipeDecisionCandidate>>;
+
+export function recipeCandidateLineage(candidate: StagedCandidate) {
+  const capture = candidate?.attempt.recipeCapture;
+  if (!capture?.pin || !capture.pinId) return null;
+  return {
+    captureId: capture.id,
+    manifestSha256: capture.manifestSha256,
+    attemptPinId: capture.pinId,
+    sourceId: capture.sourceId,
+    editionId: capture.draft.editionId,
+    revision: capture.pin.revision,
+    generation: capture.pin.generation,
+  };
+}
+
+export async function matchesRecipeStagingAudit(
+  tx: Prisma.TransactionClient,
+  candidateId: string,
+  {
+    captureId,
+    manifestSha256,
+    attemptPinId,
+  }: {
+    captureId: string;
+    manifestSha256: string;
+    attemptPinId: string;
+  },
+) {
+  const [audit, duplicate] = await tx.adminAuditEntry.findMany({
+    where: { action: "ingestion.recipe.stage", target: candidateId },
+    select: { metadata: true },
+    take: 2,
+  });
+  return (
+    !duplicate && isDeepStrictEqual(audit?.metadata, { captureId, manifestSha256, attemptPinId })
+  );
 }
 
 export function matchRecipeRejectionReceipt(
@@ -102,6 +151,81 @@ const approvalEvidence = {
   captureId: z.string().min(1),
   manifestSha256: z.string().regex(/^[0-9a-f]{64}$/),
 };
+const boundedId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
+const ordinal = z.int().min(1).max(2147483647);
+const supersessionLineage = z.strictObject({
+  captureId: boundedId,
+  manifestSha256: approvalEvidence.manifestSha256,
+  attemptPinId: z.uuidv4(),
+  sourceId: boundedId,
+  editionId: boundedId,
+  revision: ordinal,
+  generation: ordinal,
+});
+export const recipeSupersessionIntent = supersessionLineage.extend({
+  expectedGeneration: ordinal,
+  reason: z
+    .string()
+    .trim()
+    .min(1)
+    .max(300)
+    .refine((value) => !/\p{Cc}/u.test(value)),
+});
+const supersessionMetadata = z.strictObject({
+  version: z.literal(1),
+  intent: recipeSupersessionIntent,
+  reviewedAt: captureTimestamp,
+});
+
+export async function readRecipeSupersession(
+  tx: Prisma.TransactionClient,
+  candidateId: string,
+  candidate: StagedCandidate,
+) {
+  const [audit, duplicate] = await tx.adminAuditEntry.findMany({
+    where: { action: supersessionAction, target: candidateId },
+    select: { id: true, actorId: true, metadata: true },
+    take: 2,
+  });
+  if (!audit) return { status: "missing" as const };
+  const metadata = supersessionMetadata.safeParse(audit.metadata);
+  const lineage = recipeCandidateLineage(candidate);
+  if (
+    duplicate ||
+    !audit.actorId ||
+    !metadata.success ||
+    !lineage ||
+    !candidate ||
+    candidate.reviewState !== "SUPERSEDED" ||
+    candidate.publishable ||
+    candidate.publishedAt ||
+    candidate.reviewActor !== audit.actorId ||
+    candidate.reviewedAt?.toISOString() !== metadata.data.reviewedAt
+  ) {
+    return { status: "invalid" as const };
+  }
+  const { intent, reviewedAt } = metadata.data;
+  const { expectedGeneration, reason, ...retainedLineage } = intent;
+  if (
+    expectedGeneration <= lineage.generation ||
+    !isDeepStrictEqual(lineage, retainedLineage) ||
+    !(await matchesRecipeStagingAudit(tx, candidateId, lineage))
+  )
+    return { status: "invalid" as const };
+  return {
+    status: "superseded" as const,
+    actorId: audit.actorId,
+    intent,
+    receipt: {
+      auditId: audit.id,
+      reason,
+      reviewedAt,
+      generation: lineage.generation,
+      expectedGeneration,
+    },
+  };
+}
+
 export const organizerApprovalIntent = z.strictObject({
   ...approvalEvidence,
   name: z.string().min(1).max(150),

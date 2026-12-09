@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { catalogueContextMatches, readRecipeCatalogueContext } from "./catalogue-context.ts";
 import {
@@ -12,9 +11,12 @@ import { reconcileSealedRecipeReview } from "./review-observations.ts";
 import { organizerIntervalBlocker } from "./review-organizer-plan.ts";
 import {
   matchRecipeRejectionReceipt,
+  matchesRecipeStagingAudit,
   readRecipeApproval,
   readRecipeRejectionReceipt,
+  readRecipeSupersession,
   readStagedRecipeDecisionCandidate,
+  recipeCandidateLineage,
 } from "./review-receipt.ts";
 
 type ReviewBlocker =
@@ -238,12 +240,36 @@ export async function inspectStagedRecipeReview(
       if (!rejection) return { status: "invalid" as const };
       return { status: "rejected" as const, captureId, manifestSha256, ...rejection };
     }
+    if (candidate.reviewState === "SUPERSEDED") {
+      const supersession = await readRecipeSupersession(tx, candidateId, candidate);
+      return supersession.status === "superseded"
+        ? { status: "superseded" as const, captureId, manifestSha256, ...supersession.receipt }
+        : { status: "invalid" as const };
+    }
     if (
       candidate.reviewState !== "PENDING" ||
       candidate.reviewedAt ||
       candidate.reviewActor !== null
     ) {
       return { status: "invalid" as const };
+    }
+    const lineage = recipeCandidateLineage(candidate);
+    if (lineage) {
+      const selection = await tx.importerRecipeActivation.findUnique({
+        where: { sourceId: lineage.sourceId, generation: { gt: lineage.generation } },
+        select: { generation: true },
+      });
+      if (selection) {
+        const validStage = await matchesRecipeStagingAudit(tx, candidateId, lineage);
+        return {
+          status: "pendingBlocked" as const,
+          captureId,
+          reason: "attemptNotCurrent" as const,
+          ...(validStage && {
+            supersession: { ...lineage, expectedGeneration: selection.generation },
+          }),
+        };
+      }
     }
     const match = await checkRecipeReviewInput(
       tx,
@@ -339,18 +365,12 @@ export async function lockCompletedRecipeCandidate(
     FOR UPDATE OF candidate
   `;
   if (!candidate) return blocked("candidateNotPending");
-  const [audit, duplicate] = await tx.adminAuditEntry.findMany({
-    where: { action: "ingestion.recipe.stage", target: candidateId },
-    select: { metadata: true },
-    take: 2,
-  });
   if (
-    duplicate ||
-    !isDeepStrictEqual(audit?.metadata, {
+    !(await matchesRecipeStagingAudit(tx, candidateId, {
       captureId,
       attemptPinId: match.attempt.id,
       manifestSha256,
-    })
+    }))
   ) {
     return blocked("stagingMismatch");
   }

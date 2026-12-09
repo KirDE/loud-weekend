@@ -38,8 +38,10 @@ import {
   lineupIdentitySelection,
   organizerApprovalIntent,
   recipeRejectionReason,
+  recipeSupersessionIntent,
 } from "@/lib/ingestion/recipes/review-receipt";
 import { rejectRecipeReview } from "@/lib/ingestion/recipes/review-rejection";
+import { supersedeRecipeReview } from "@/lib/ingestion/recipes/review-supersession";
 import { MAX_DOCUMENTS, RecipeTargetError } from "@/lib/ingestion/recipes/schema";
 import { inspectRecipeShadow } from "@/lib/ingestion/recipes/shadow";
 
@@ -96,6 +98,11 @@ const input = z.discriminatedUnion("operation", [
     captureId: id,
     manifestSha256: organizerApprovalIntent.shape.manifestSha256,
     reason: recipeRejectionReason,
+  }),
+  z.strictObject({
+    operation: z.literal("supersede"),
+    candidateId: id,
+    intent: recipeSupersessionIntent,
   }),
 ]);
 
@@ -234,6 +241,8 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       );
     case "reject":
       return decision(await rejectRecipeReview(db, { ...command, actorId }));
+    case "supersede":
+      return decision(await supersedeRecipeReview(db, { ...command, actorId }));
   }
 }
 

@@ -145,8 +145,24 @@ original receipt after lease expiry, rollback or capture-body purge without reco
 another decision. A different actor, digest or reason cannot reuse a receipt.
 An exact-intent retry also fails closed if the stored candidate no longer agrees
 with the receipt; it does not repair or replace either record.
+
+After rollback or reselection, an administrator can use `candidate` on
+`POST /api/admin/importer-recipes` to read the stale candidate's bounded
+`supersession` projection. Send `operation: "supersede"`, the exact
+`candidateId`, and `intent` containing that projection and the operator's
+`reason`. The selection must still match `expectedGeneration`, and that
+generation must be newer than the candidate's generation, including when
+the selected revision is the same. If that exact old attempt still holds a
+live lease, wait for the worker to release it or for the lease to expire.
+The stale candidate's state and audit receipt commit together. The original
+capture manifest and staging audit suffice even after the captured bodies
+have been purged. Repeat the same request as the same administrator after
+an uncertain response. A committed retry returns the original receipt even
+after another selection change. A new review requires a current attempt.
+
 The administrator-only disposition lookup distinguishes a pending apparent match,
-a blocked pending candidate and a historical rejection in one read-only snapshot.
+a blocked pending candidate and historical rejection or supersession in one
+read-only snapshot.
 A pending match includes the exact manifest digest for a subsequent decision
 request. A rejection includes its audit ID and bounded reason only when the
 append-only receipt agrees with the candidate's reviewer, capture, digest and
