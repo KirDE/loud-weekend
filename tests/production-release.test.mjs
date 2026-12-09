@@ -82,6 +82,7 @@ printf '%s' '# synthetic wheel' > "$1/requests/__init__.py"
       "lib/catalog/repository.ts",
       "lib/catalog/logo-assets.ts",
       "lib/catalog/operational-state.ts",
+      "lib/ingestion/recipe-program/worker.ts",
       "scripts/add-artist-aliases.mjs",
       "scripts/ingest-festivals.mjs",
       "scripts/register-organizer-guidance.mjs",
