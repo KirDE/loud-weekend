@@ -1827,6 +1827,21 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
     event,
     intent: { captureId: "unknown-capture", manifestSha256: "b".repeat(64), name: "Organizer" },
   };
+  const supersede = {
+    operation: "supersede",
+    candidateId: "unknown-candidate",
+    intent: {
+      sourceId: "unknown-source",
+      editionId: "unknown-edition",
+      captureId: "unknown-capture",
+      manifestSha256: "b".repeat(64),
+      attemptPinId: randomUUID(),
+      revision: 1,
+      generation: 1,
+      expectedGeneration: 2,
+      reason: "Historical selection was replaced",
+    },
+  };
   assert.equal((await post(anonymous, shadow)).status, 401);
   assert.equal((await post(anonymous, early, { authorization: "Bearer fixture" })).status, 401);
   assert.equal(
@@ -1834,16 +1849,27 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
     401,
   );
   assert.equal((await post(anonymous, approveEvent)).status, 401);
+  assert.equal((await post(anonymous, supersede, { authorization: "Bearer fixture" })).status, 401);
   for (const role of ["USER", "EDITOR"]) {
     await db.user.update({ where: { id: authUser.id }, data: { role } });
     assert.equal((await post(admin, shadow)).status, 403);
     assert.equal((await post(admin, early)).status, 403);
     assert.equal((await post(admin, inspectEvent)).status, 403);
     assert.equal((await post(admin, approveEvent)).status, 403);
+    assert.equal((await post(admin, supersede)).status, 403);
   }
   await db.user.update({ where: { id: authUser.id }, data: { role: "ADMIN" } });
   assert.equal((await post(admin, inspectEvent)).status, 403);
   assert.equal((await post(admin, approveEvent)).status, 403);
+  assert.equal(
+    (await post(admin, supersede, { origin: "https://foreign.example.test" })).status,
+    403,
+  );
+  assert.equal((await post(admin, supersede)).status, 409);
+  assert.equal(
+    (await post(admin, { ...supersede, intent: { ...supersede.intent, reason: "" } })).status,
+    400,
+  );
   assert.equal((await post(admin, shadow, { origin: "https://foreign.example.test" })).status, 403);
   assert.equal((await post(admin, early, { origin: "https://foreign.example.test" })).status, 403);
   assert.equal((await post(admin, { ...early, captures: [] })).status, 400);
@@ -2133,5 +2159,51 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
   assert.deepEqual(await (await post(admin, approval)).json(), approvedReceipt);
   assert.deepEqual(await (await post(admin, pendingRequest)).json(), { candidates: [] });
   assert.equal((await (await post(admin, readCandidate)).json()).status, "approved");
+  await db.festivalSource.update({ where, data: { nextRunAt: new Date(Date.now() - 10_000) } });
+  const secondClaim = await claimRecipeSourceLease(db, {
+    ...scope,
+    owner: randomUUID(),
+    ttlMs: 120_000,
+  });
+  assert.ok(secondClaim);
+  assert.deepEqual(
+    await executeDueRecipe(
+      db,
+      secondClaim,
+      { trigger: "MANUAL", sourceCommit: "a".repeat(40) },
+      () => async () =>
+        new Response(captures[0].body, { headers: { "Content-Type": "text/html" } }),
+    ),
+    { status: "reviewPending" },
+  );
+  const {
+    candidates: [{ id: staleCandidateId }],
+  } = await (await post(admin, pendingRequest)).json();
+  const readStale = { operation: "candidate", candidateId: staleCandidateId };
+  assert.equal((await (await post(admin, readStale)).json()).status, "pendingMatch");
+  const changedSelection = await post(admin, {
+    ...selection,
+    expectedGeneration: 4,
+    reason: "Roll back the pending observation",
+    target: null,
+  });
+  assert.equal(changedSelection.status, 200);
+  const stale = await (await post(admin, readStale)).json();
+  assert.equal(stale.status, "pendingBlocked");
+  assert.equal(stale.supersession.expectedGeneration, 5);
+  const disposition = {
+    operation: "supersede",
+    candidateId: staleCandidateId,
+    intent: { ...stale.supersession, reason: "Dispose the observation from generation four" },
+  };
+  assert.equal((await post(admin, { ...disposition, candidateId })).status, 409);
+  const closed = await post(admin, disposition);
+  assert.equal(closed.status, 200);
+  const supersessionReceipt = await closed.json();
+  assert.equal(supersessionReceipt.status, "superseded");
+  assert.deepEqual(await (await post(admin, disposition)).json(), supersessionReceipt);
+  assert.deepEqual(await (await post(admin, pendingRequest)).json(), { candidates: [] });
+  assert.equal((await (await post(admin, readStale)).json()).auditId, supersessionReceipt.auditId);
+  assert.deepEqual(await (await post(admin, approval)).json(), approvedReceipt);
   assert.equal(await db.catalogPlaylistRefresh.count(), providerJobsBefore);
 });

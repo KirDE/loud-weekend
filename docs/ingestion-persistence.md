@@ -92,8 +92,9 @@ of the recovery.
   validated prior recipe; do not assume legacy execution is available.
 - **Unpublished work:** an old attempt or decision must not be resumed under
   the new selection. Keep the historical candidate and audit. Use protected
-  rejection when the candidate is still eligible; otherwise leave stale
-  evidence fenced and restage against the current context as needed.
+  rejection when the candidate is still eligible. After the selection advances,
+  use the administrator's exact `supersede` action for the stale unpublished
+  candidate, then restage against the current context as needed.
 - **Committed publication:** do not edit or delete the original publication.
   Reconcile the exact approval receipt after a lost response. If facts were
   wrong, stage new edition-scoped evidence, compare the current catalogue and
@@ -119,7 +120,7 @@ cases; the fixtures do not establish recovery for a production source.
 | Exercise | Isolated evidence |
 | --- | --- |
 | Roll back with a worker still running | Generation and lease fences block the old worker; it cannot complete newer work or clear a replacement lease. |
-| Keep old candidates auditable | Stale generations cannot stage or apply the old evidence. Protected rejection retains one exact-intent receipt. |
+| Keep old candidates auditable | Stale generations cannot stage or apply old evidence. Explicit supersession retains the old candidate and one receipt, including after capture cleanup. |
 | Reject a changed baseline | Approval checks the current catalogue; a changed baseline blocks the stale candidate. |
 | Reconcile a lost acknowledgement | Repeating the exact intent after a commit returns the original receipt without another publication. |
 | Recover pending and uncertain effects | Rollback preserves the pending outbox link and key. A failed drain retries that same entry, and an existing sent receipt remains unchanged. The [simulated provider test](../tests/youtube-playlist-publication.e2e.test.ts) separately reconciles lost create and insert responses from the original checkpoints. |
