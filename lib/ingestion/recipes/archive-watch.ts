@@ -4,10 +4,12 @@ import { z } from "zod";
 import { isCalendarDate } from "../../domain/edition-dates.ts";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
 import { admissionVisible } from "./admission-evidence.ts";
+import { supportsCaptureFormat } from "./capture.ts";
 import { containsNewMediaYear, mediaArchiveScanText, readMediaArchive } from "./media-archive.ts";
 import type { RecipeStep } from "./schema.ts";
 
 const MAX_INLINE_MARKER_BYTES = 64 * 1024;
+const MAX_MEDIA_JSON_MARKERS = 32;
 const plain = (value: string) => value.normalize("NFC").trim().replace(/\s+/gu, " ");
 const equal = (first: string, second: string) =>
   plain(first).toLowerCase() === plain(second).toLowerCase();
@@ -98,6 +100,24 @@ function containsNewYear(text: string, expectedYear: number) {
   return false;
 }
 
+function mediaJsonReview(html: CheerioAPI, hasCurrentYear: (text: string) => boolean) {
+  const scripts = html("script[type]").filter((_, node) => {
+    const script = html(node);
+    const mime = (script.attr("type") ?? "").split(";", 1)[0].trim().toLowerCase();
+    return supportsCaptureFormat(mime, "json") && activeScript(html, script, "script");
+  });
+  if (scripts.length > MAX_MEDIA_JSON_MARKERS) return "embeddedEditionUnproven";
+  for (const node of scripts.toArray()) {
+    const raw = html(node).text();
+    if (!parseMarker(raw)) return "embeddedEditionUnproven";
+    // Scan validated strings individually so repeated JSON keys cannot hide an earlier marker.
+    for (const [literal] of raw.matchAll(/"(?:[^"\\]|\\.)*"/gs)) {
+      if (literal.includes("\\u") && hasCurrentYear(JSON.parse(literal)))
+        return "currentOrFutureMarker";
+    }
+  }
+}
+
 function readPath(root: unknown, path: StructuredRule["embeddedPath"]) {
   return path.reduce<unknown>((node, key) => {
     if (!node || typeof node !== "object" || !Object.hasOwn(node, key)) return;
@@ -148,15 +168,13 @@ export function readArchiveWatch(
   // Keep raw scripts and links, decoded markup, and rendered inline text as separate witnesses.
   const rendered = () => renderedTicketText(html("body"));
   if ("kind" in rule) {
+    const hasCurrentYear = (text: string) =>
+      containsNewYear(text, expectedYear) ||
+      containsNewMediaYear(text, rule.filenamePrefix, expectedYear);
     const markers = [mediaArchiveScanText(source), mediaArchiveScanText(html.html()), rendered()];
-    if (
-      markers.some(
-        (text) =>
-          containsNewYear(text, expectedYear) ||
-          containsNewMediaYear(text, rule.filenamePrefix, expectedYear),
-      )
-    )
-      return review("currentOrFutureMarker");
+    if (markers.some(hasCurrentYear)) return review("currentOrFutureMarker");
+    const jsonReview = mediaJsonReview(html, hasCurrentYear);
+    if (jsonReview) return review(jsonReview);
     return readMediaArchive(html, route, scopeSelector, heroSelector, rule, expectedYear);
   }
   if (

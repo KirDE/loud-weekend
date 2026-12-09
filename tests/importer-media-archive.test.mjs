@@ -111,6 +111,50 @@ test("current or future text, scripts, URLs and short-date markers veto a past c
   }
 });
 
+test("active JSON can signal a current or future edition through valid Unicode escapes", () => {
+  for (const script of [
+    String.raw`<script type="application/json">{"officialNextEdition":"20\u00327"}</script>`,
+    String.raw`<script type="application/ld+json">{"poster":"/posters/post\u0065r27-teaser.jpg"}</script>`,
+    String.raw`<script type="application/json">{"next":"20\u00327","next":"Old edition"}</script>`,
+  ]) {
+    assertObservation(html.replace("</body>", script + "</body>"), {
+      outcome: "review",
+      reason: "currentOrFutureMarker",
+    });
+  }
+  const hidden = String.raw`<template><script type="application/json">{"year":"20\u00327"}</script></template>`;
+  assertObservation(html.replace("</body>", hidden + "</body>"), confirm);
+  for (const script of [
+    '<script type="application/json">{"invalid":}</script>',
+    '<script type="application/json">{"large":"' + "x".repeat(64 * 1024) + '"}</script>',
+  ]) {
+    assertObservation(html.replace("</body>", script + "</body>"), {
+      outcome: "review",
+      reason: "embeddedEditionUnproven",
+    });
+  }
+});
+
+test("the configured news witness must be the first semantic visible heading", () => {
+  const spec = structuredClone(recipe);
+  spec.steps[0].edition.selector = ".title-news";
+  const styled = html.replaceAll("<h3>", '<h3 class="title-news">');
+  assertObservation(styled, confirm, spec);
+  for (const heading of [
+    '<h3 class="updated-title">New main stage programme</h3>',
+    '<div role="heading" aria-level="3">New main stage programme</div>',
+  ]) {
+    const changed = styled.replace('<section class="news">', '<section class="news">' + heading);
+    assertObservation(changed, { outcome: "review", reason: "newsEditionUnproven" }, spec);
+  }
+  const hidden = '<h3 class="updated-title" hidden>Hidden layout template</h3>';
+  assertObservation(
+    styled.replace('<section class="news">', '<section class="news">' + hidden),
+    confirm,
+    spec,
+  );
+});
+
 test("one incomplete or foreign media witness keeps a healthy review", () => {
   const cases = [
     html.replace(firstPoster, ""),

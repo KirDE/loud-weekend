@@ -483,13 +483,15 @@ The offline `mediaCohort` archive profile uses the exact canonical homepage.
 Its recipe declares separate media and news sections, a dated same-origin
 media path, and the marker that ties each poster filename to an edition.
 At least three distinct poster paths with the same older edition year must
-agree with the first scoped news heading. An optional final brand image needs
-its own declared filename prefix and visible label. This image contributes
-no edition year. For this profile, structural HTML IDs and classes are ignored
+agree with the first visible semantic heading in the scoped news section.
+An optional final brand image needs its own declared filename prefix and
+visible label. This image contributes no edition year.
+For this profile, structural HTML IDs and classes are ignored
 when scanning for future years. Text, links, scripts and abbreviated poster
 year markers still veto a quiet archive if they indicate a current or future
-edition. Contradictions or missing evidence produce a healthy review. The
-sealed proof uses the existing archive outcome and supplies no catalogue facts.
+edition. The reader decodes bounded active JSON strings and routes unreadable
+JSON, contradictions and missing evidence to review. The sealed proof uses
+the existing archive outcome and supplies no catalogue facts.
 Operational draft registration stays closed pending compatible protected
 selection and retained-source acceptance.
 

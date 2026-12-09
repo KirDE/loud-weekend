@@ -9,6 +9,7 @@ type ReviewReason = Extract<ArchiveWatchProof, { outcome: "review" }>["reason"];
 const review = (reason: ReviewReason): ArchiveWatchProof => ({ outcome: "review", reason });
 const MAX_MEDIA_LINKS = 32;
 const MAX_NEWS_HEADINGS = 24;
+const semanticHeading = 'h1,h2,h3,h4,h5,h6,[role~="heading" i]';
 const plain = (value: string) => value.normalize("NFC").trim().replace(/\s+/gu, " ");
 
 /** Structural DOM IDs can resemble years without identifying an edition. */
@@ -127,6 +128,10 @@ export function readMediaArchive(
   if (!year) return review("mediaCohortUnproven");
   const news = root.find(rule.newsScope);
   const headings = news.find(headingSelector);
+  const firstVisible = news
+    .find(semanticHeading)
+    .filter((_, node) => admissionVisible(html, html(node)))
+    .first();
   if (
     news.length !== 1 ||
     news.is(media) ||
@@ -134,10 +139,11 @@ export function readMediaArchive(
     news.find(media).length ||
     headings.length < 2 ||
     headings.length > MAX_NEWS_HEADINGS ||
+    headings[0] !== firstVisible[0] ||
     headings.toArray().some((node) => {
       const heading = html(node);
       return (
-        !heading.is("h1,h2,h3,h4,h5,h6") || !admissionVisible(html, heading.add(heading.find("*")))
+        !heading.is(semanticHeading) || !admissionVisible(html, heading.add(heading.find("*")))
       );
     })
   )
