@@ -1,5 +1,6 @@
 import type { CheerioAPI } from "cheerio";
 import { isCalendarDate } from "../../domain/edition-dates.ts";
+import { renderedTicketText } from "../rendered-ticket-text.ts";
 import { admissionVisible } from "./admission-evidence.ts";
 import { MAX_DOCUMENT_URL_LENGTH, MAX_FIELD_VALUES, type RecipeStep } from "./schema.ts";
 
@@ -87,7 +88,7 @@ export function readScopedLineupLinks(
       .find("*")
       .filter((_, child) => !admissionVisible(html, html(child)))
       .remove();
-    const value = text(content.text());
+    const value = text(renderedTicketText(content));
     const ariaLabel = anchor.attr("aria-label");
     const key = value.toLowerCase();
     const path = target.pathname.replace(/\/$/, "").toLowerCase();

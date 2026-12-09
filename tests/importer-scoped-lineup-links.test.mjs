@@ -80,6 +80,20 @@ test("scoped additive links record exact membership, date and continuation evide
   assert.equal(result.batch.observations[0].evidence.valueLocation, 'html:a[href="/acts/first/"]');
 });
 
+test("linked billing preserves rendered boundaries and keeps split inline words together", () => {
+  const cases = [
+    ["First<br>Band", "First Band"],
+    ["<div>First</div><div>Band</div>", "First Band"],
+    ["Fi<em>rst</em> Band", "First Band"],
+    ["Fi<br hidden>rst Band", "First Band"],
+  ];
+  for (const [markup, expected] of cases) {
+    const body = html.replace("<span>First Band</span>", markup);
+    const preview = diagnoseRecipeReplay(binding, recipe, captures(body));
+    assert.deepEqual(preview.observations.lineup?.value, [expected, "Second Band"], markup);
+  }
+});
+
 test("incomplete, contradictory or unauthorized evidence does not produce a lineup observation", () => {
   const copies = [
     html.replace('class="continuation"', 'class="continuation" hidden'),
