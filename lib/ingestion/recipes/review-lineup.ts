@@ -2,7 +2,10 @@ import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { artistAliasIndex } from "../../catalog/artist-aliases.ts";
-import { publishReviewedLineupAdditions } from "../../catalog/publication.ts";
+import {
+  createReviewedLineupArtists,
+  publishReviewedLineupAdditions,
+} from "../../catalog/publication.ts";
 import { RECIPE_WORKER_LABEL } from "./capture-store.ts";
 import { RecipeNotApplicableError, requireRecipeAdministrator } from "./drafts.ts";
 import type { LineupReviewEvent } from "./import-event.ts";
@@ -13,12 +16,14 @@ import {
   readLineupEventRejection,
   requireLineupEventOperator,
   type LineupEventStamp,
+  type NewLineupCredit,
 } from "./review-lineup-event.ts";
 import {
   finalLineupBlocksAdditions,
   hasRosterOnlyIdentityProof,
   MAX_ROSTER_PROOF_ARTISTS,
   planLineupReview,
+  proposePartialLineupArtists,
   prepareLineupReview,
   scopedLineupOrderEvidence,
   type ScopedLineupReviewPolicy,
@@ -33,7 +38,7 @@ import {
   recipeReviewPublicationKey,
   recordRecipeApproval,
 } from "./review-receipt.ts";
-import { MAX_FIELD_VALUES } from "./schema.ts";
+import { MAX_FIELD_VALUES, scopedLineupProfile } from "./schema.ts";
 import { readSealedRecipeManifest, readSealedRecipePair } from "./sealed-replay.ts";
 
 function readRosterIdentityIndex(tx: Prisma.TransactionClient) {
@@ -100,9 +105,11 @@ async function matchesScopedLineupCapture(
   if (manifest?.version !== 2 || manifest.documents.length !== 1) return false;
   const [document] = manifest.documents;
   const pair = readSealedRecipePair(run.draft.binding, run.draft.recipe, manifest.pairSha256);
+  const profile = pair && scopedLineupProfile(pair.recipe.steps[0]);
   return (
     !!pair &&
-    pair.recipe.steps[0].lineupCardInterval?.reviewPolicy === "additive" &&
+    profile?.reviewPolicy === "additive" &&
+    ("coverage" in profile ? profile.coverage : undefined) === order.coverage &&
     pair.binding.editionYear === evidence.expectedYear &&
     pair.binding.origin + pair.binding.entryPath === order.sourceUrl &&
     document.format === "html" &&
@@ -229,11 +236,24 @@ async function readLineupPlan(
   tx: Prisma.TransactionClient,
   match: CompletedLineupCandidate,
   artists: LineupIntent["artists"],
-  established?: { globalArtists: GlobalArtists; identities: LinkedIdentities },
+  established?: {
+    globalArtists: GlobalArtists;
+    identities: LinkedIdentities;
+    pendingNames?: string[];
+    createdArtistIds?: ReadonlySet<string>;
+  },
 ) {
-  const { attempt, baseline, observationPreview, festivalSlug, preview, reviewScope } = match;
+  const {
+    attempt,
+    baseline,
+    observationPreview,
+    festivalSlug,
+    preview,
+    reviewScope,
+    lineupCoverage,
+  } = match;
   const { batch } = observationPreview;
-  const prepared = prepareLineupReview(batch, artists);
+  const prepared = prepareLineupReview(batch, artists, established?.pendingNames);
   if (prepared.status === "blocked") return prepared;
 
   const identities =
@@ -252,6 +272,8 @@ async function readLineupPlan(
       policy = {
         scope: reviewScope,
         globalArtists,
+        coverage: lineupCoverage,
+        createdArtistIds: established?.createdArtistIds,
         editionStatus: baseline.status,
         finality: {
           completeness: baseline.completeness,
@@ -291,6 +313,7 @@ async function applyLineupPlan(
   intent: LineupIntent,
   plan: LineupPlan,
   lineupEvent?: LineupEventStamp,
+  created?: Awaited<ReturnType<typeof createReviewedLineupArtists>>,
 ) {
   const {
     candidateId,
@@ -315,6 +338,7 @@ async function applyLineupPlan(
       reviewScope,
       lineupInterval: match.lineupInterval,
     }),
+    ...(match.lineupCoverage && { lineupCoverage: match.lineupCoverage }),
     ...(plan.scopedLineupOrder && { scopedLineupOrder: plan.scopedLineupOrder }),
     ...(lineupEvent && { lineupEvent }),
   };
@@ -332,7 +356,7 @@ async function applyLineupPlan(
           lineupSource,
           evidence,
           ...(reviewScope === "scopedLineupAdditions" && {
-            effects: "scopedAdditiveLineup" as const,
+            effects: { created },
           }),
         });
   if (lineupEvent && additions.length && !publication)
@@ -373,7 +397,7 @@ export function approveRecipeLineup(
 
 async function resolveEventLineupIntent(
   tx: Prisma.TransactionClient,
-  { preview, captureId, manifestSha256 }: CompletedLineupCandidate,
+  { preview, captureId, manifestSha256, lineupCoverage }: CompletedLineupCandidate,
 ) {
   const lineup = preview.observations.lineup;
   if (!lineup) return blocked("unsupportedClaims");
@@ -382,16 +406,24 @@ async function resolveEventLineupIntent(
     return blocked("rosterIdentityNotEstablished");
 
   const lookup = artistAliasIndex(globalArtists);
-  const owners = lineup.value.map((billingText) => ({ billingText, owners: lookup(billingText) }));
-  if (owners.some((item) => item.owners.length !== 1))
-    return blocked("rosterIdentityNotEstablished");
-  const selections = owners.map(({ billingText, owners: [artist] }) => ({
-    billingText,
-    artistId: artist.id,
-  }));
+  const selections: { billingText: string; artistId: string }[] = [];
+  const pendingNames: string[] = [];
+  for (const billingText of lineup.value) {
+    const owners = lookup(billingText);
+    if (owners.length === 1) {
+      selections.push({ billingText, artistId: owners[0].id });
+      continue;
+    }
+    if (lineupCoverage !== "partial" || owners.length)
+      return blocked("rosterIdentityNotEstablished");
+    pendingNames.push(billingText);
+  }
+  const newArtists = proposePartialLineupArtists(lineup, pendingNames, globalArtists);
+  if (!newArtists) return blocked("rosterIdentityNotEstablished");
   const ids = [...new Set(selections.map(({ artistId }) => artistId))];
-  if (!ids.length || ids.length !== selections.length) return blocked("intentMismatch");
-  const identities = await lockLinkedRecipeIdentities(tx, ids);
+  if ((!ids.length && !newArtists.length) || ids.length !== selections.length)
+    return blocked("intentMismatch");
+  const identities = ids.length ? await lockLinkedRecipeIdentities(tx, ids) : [];
   const digests = new Map(identities.map(({ id, identitySha256 }) => [id, identitySha256]));
   const intent = lineupDecisionIntent.safeParse({
     captureId,
@@ -402,8 +434,16 @@ async function resolveEventLineupIntent(
     })),
   });
   return intent.success
-    ? { status: "resolved" as const, intent: intent.data, globalArtists, identities }
-    : blocked("intentMismatch");
+    ? { status: "resolved" as const, intent: intent.data, globalArtists, identities, newArtists }
+    : !ids.length && newArtists.length
+      ? {
+          status: "resolved" as const,
+          intent: { captureId, manifestSha256, artists: [] } satisfies LineupIntent,
+          globalArtists,
+          identities,
+          newArtists,
+        }
+      : blocked("intentMismatch");
 }
 
 type LineupEventCommand = { actorId: string; event: LineupReviewEvent } & (
@@ -453,6 +493,7 @@ export function reviewRecipeLineupEvent(db: PrismaClient, command: LineupEventCo
     if (match.status !== "applicationMatch") return blocked(match.reason);
     if (
       match.reviewScope !== "scopedLineupAdditions" ||
+      match.lineupCoverage !== binding.coverage ||
       match.completedAt !== completedAt ||
       match.attempt.id !== event.attemptId ||
       match.attempt.sourceId !== event.sourceId ||
@@ -465,24 +506,74 @@ export function reviewRecipeLineupEvent(db: PrismaClient, command: LineupEventCo
 
     const resolved = await resolveEventLineupIntent(tx, match);
     if (resolved.status === "blocked") return resolved;
-    const { intent } = resolved;
-    const plan = await readLineupPlan(tx, match, intent.artists, resolved);
+    const { intent, newArtists } = resolved;
+    const pendingNames = newArtists.map(({ billingText }) => billingText);
+    const plan = await readLineupPlan(tx, match, intent.artists, { ...resolved, pendingNames });
     if (plan.status === "blocked") return plan;
     const added = new Set(plan.additions);
-    const additions = intent.artists
-      .filter(({ artistId }) => added.has(artistId))
-      .map(({ artistId, billingText }) => ({ artistId, billingText }));
+    const newByName = new Map(newArtists.map((row) => [row.billingText, row]));
+    const selected = new Map(intent.artists.map((row) => [row.billingText, row]));
+    const lineup = match.preview.observations.lineup!;
+    const additions = lineup.value.flatMap<LineupEventStamp["additions"][number] | NewLineupCredit>(
+      (billingText) => {
+        const proposed = newByName.get(billingText);
+        if (proposed) return [proposed];
+        const artistId = selected.get(billingText)?.artistId;
+        return artistId && added.has(artistId) ? [{ artistId, billingText }] : [];
+      },
+    );
     const proof = projectLineupEventProof(event, binding, intent, additions);
     if (command.operation === "inspectLineupEvent") {
       return { status: "ready" as const, binding: decisionBinding, proof };
     }
     if (proof.proofSha256 !== command.proofSha256) return blocked("lineupProofChanged");
-    const result = await applyLineupPlan(tx, actorId, match, intent, plan, {
-      eventId: event.eventId,
-      completedAt,
-      proofSha256: proof.proofSha256,
-      additions,
-    });
+    let appliedIntent = intent;
+    let appliedPlan = plan;
+    let creation: Awaited<ReturnType<typeof createReviewedLineupArtists>> | undefined;
+    if (newArtists.length) {
+      // Reusing the canonical resolver rechecks the zero-owner and slug conditions.
+      // Throw on any later inconsistency so no identity outlives a failed decision.
+      creation = await createReviewedLineupArtists(tx, pendingNames, lineup.evidence.observedAt);
+      const { artists: created } = creation;
+      const createdArtistIds = new Set(created.map(({ id }) => id));
+      created.forEach(({ id }, index) => {
+        const billingText = pendingNames[index];
+        selected.set(billingText, { artistId: id, billingText, identitySha256: null });
+      });
+      appliedIntent = lineupDecisionIntent.parse({
+        ...intent,
+        artists: lineup.value.map((billingText) => selected.get(billingText)),
+      });
+      const ready = await readLineupPlan(tx, match, appliedIntent.artists, {
+        identities: resolved.identities,
+        globalArtists: [...resolved.globalArtists, ...created],
+        createdArtistIds,
+      });
+      const expectedOrder = additions.map(({ billingText }) => selected.get(billingText)?.artistId);
+      if (ready.status !== "planned" || !isDeepStrictEqual(ready.additions, expectedOrder))
+        throw new RecipeNotApplicableError("Reviewed lineup changed during artist creation");
+      appliedPlan = ready;
+    }
+    const result = await applyLineupPlan(
+      tx,
+      actorId,
+      match,
+      appliedIntent,
+      appliedPlan,
+      {
+        eventId: event.eventId,
+        completedAt,
+        proofSha256: proof.proofSha256,
+        additions: appliedPlan.additions.map((artistId) => {
+          const credit = appliedIntent.artists.find((row) => row.artistId === artistId)!;
+          return { artistId, billingText: credit.billingText };
+        }),
+        ...(newArtists.length && { newArtists }),
+      },
+      creation,
+    );
+    if (result.status !== "approved" && newArtists.length)
+      throw new RecipeNotApplicableError("Reviewed lineup did not publish its new artists");
     return result.status === "approved"
       ? { ...result, decisionSource: "lineupEvent" as const }
       : result;

@@ -13,7 +13,7 @@ import {
 import { RecipeNotApplicableError } from "./drafts.ts";
 import { matchesRecipeStagingAudit } from "./review-receipt.ts";
 import { readSealedRecipeManifest, readSealedRecipePair } from "./sealed-replay.ts";
-import type { ImporterRecipe } from "./schema.ts";
+import { scopedLineupProfile, type ImporterRecipe } from "./schema.ts";
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,160}$/);
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
@@ -71,7 +71,7 @@ export type AdmissionReviewEvent = z.infer<typeof admissionReviewEvent>;
 /** Capabilities come from the immutable operational recipe, even when acquisition fails. */
 export function recipeImportEventProfile(recipe: ImporterRecipe) {
   const [step] = recipe.steps;
-  if (step.lineupCardInterval?.reviewPolicy === "additive") return "lineup" as const;
+  if (scopedLineupProfile(step)?.reviewPolicy === "additive") return "lineup" as const;
   return step.organizerInterval ? ("organizer" as const) : null;
 }
 

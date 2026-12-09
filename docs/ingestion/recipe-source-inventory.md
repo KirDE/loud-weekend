@@ -72,6 +72,23 @@ source's independent ticket effects have verified parity in #889.
 
 ## V1 semantics for the shared observation boundary
 
+A scoped link interval recipe can use a rendered continuation marker to prove an
+additive announcement. The recipe defines exact edition and date labels, the
+section and link locators, the permitted artist path prefix, and the marker text.
+Replay ties the heading, dates, marker and actual anchor locations to the same
+direct, edition-scoped document. Hidden, foreign, conflicting or missing evidence
+cannot support that announcement.
+
+The protected partial-lineup planner treats repeated artists as membership
+confirmations and keeps all existing positions. It appends reviewed additions in
+source order. New names require exact linked billing evidence and a zero-owner
+and zero-slug-collision result from the global identity index. Approval repeats
+those checks in the publication transaction and records the actual canonical IDs
+in the terminal receipt. Those first observations create name-only catalogue
+records under the existing resolver. Follow notices remain scoped to linked
+artist identities; the existing festival notification and playlist queues own
+their normal effects.
+
 - **Context:** carry stable source and edition identities, immutable binding and
   recipe references, and engine/contract versions. Preserve the expected edition
   as context, not proof. Each observation refers to the document or section that

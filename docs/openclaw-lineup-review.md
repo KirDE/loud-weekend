@@ -79,7 +79,13 @@ lineup command, then enable `"lineupReviewTool": true` in its private config.
 
 The agent inspects the exact event and checks the sealed source, edition
 dates and planned additions. It submits the returned `proofSha256` for the
-same event. A successful new decision gets one final Russian reply, including
+same event. A partial announcement confirms existing membership and appends
+reviewed additions in source order. Existing rows retain their positions.
+The partial proof can include proposed name-only additions with an official
+act path and zero current identity owners. Approval rechecks those names and
+creates unresolved catalogue identities atomically with publication.
+Require the matching `lineup-review-command.mjs` on both hosts before enabling
+a partial-link recipe. A successful new decision gets one final Russian reply, including
 the audit ID and the publication ID when present. An obsolete event or a
 previous decision stays quiet. Native backoff owns retry timing for typed
 collection failures.

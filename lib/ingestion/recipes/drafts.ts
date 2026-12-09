@@ -1,6 +1,6 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { replayRecipe } from "./replay.ts";
-import { RecipeTargetError, validateRecipePair } from "./schema.ts";
+import { RecipeTargetError, scopedLineupProfile, validateRecipePair } from "./schema.ts";
 import { ZodError } from "zod";
 
 export class RecipeNotApplicableError extends Error {}
@@ -45,7 +45,7 @@ function assertSource(
   )
     throw new RecipeNotApplicableError("Recipe does not match the registered source and edition");
   if (
-    recipe.steps[0].lineupCardInterval &&
+    scopedLineupProfile(recipe.steps[0]) &&
     (source.edition.recordState !== "CURRENT" || !isDirectRecipeSource(source))
   ) {
     throw new RecipeNotApplicableError(
@@ -88,8 +88,8 @@ export function validateRecipeDraft(
 function assertOperationalReaders(recipe: ReturnType<typeof validateRecipePair>["recipe"]) {
   const [entry] = recipe.steps;
   if (recipe.linkedAdmission) return;
-  // Schema validation limits these two profiles to one direct document and one review field.
-  if (entry.organizerInterval || entry.lineupCardInterval) return;
+  // Schema validation limits these profiles to one direct document and one review field.
+  if (entry.organizerInterval || scopedLineupProfile(entry)) return;
   if (
     recipe.steps.length === 1 &&
     entry.edition.kind === "html" &&

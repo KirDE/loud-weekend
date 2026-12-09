@@ -7,6 +7,7 @@ import {
   finalLineupBlocksAdditions,
   hasRosterOnlyIdentityProof,
   planLineupReview,
+  proposePartialLineupArtists,
   prepareLineupReview,
   type LineupPlanningBaseline,
   type LineupPlanningIdentity,
@@ -16,7 +17,7 @@ import { planHeadlinerAdditions } from "./recipes/review-headliner-additions.ts"
 import { lineupDecisionIntent } from "./recipes/review-receipt.ts";
 import { reconcileSealedRecipeReview } from "./recipes/review-observations.ts";
 import { prepareRecipeCaptureSet, replaySealedRecipe } from "./recipes/sealed-replay.ts";
-import { validateRecipePair } from "./recipes/schema.ts";
+import { scopedLineupProfile, validateRecipePair } from "./recipes/schema.ts";
 import type { Capture } from "./recipes/capture.ts";
 import {
   compareMigrationProjections,
@@ -124,6 +125,7 @@ function projectReviewedLineup(
   sha256: string,
   observation: ReplayObservations["lineup"],
   reviewScope?: "scopedLineupNoChange" | "scopedLineupAdditions",
+  coverage?: "partial",
 ) {
   const pilot = input.reviewedLineup;
   if (!pilot) return null;
@@ -145,12 +147,21 @@ function projectReviewedLineup(
   ) {
     throw new Error("Offline lineup pilot must share the same completeness and finality");
   }
-  const intent = lineupDecisionIntent.parse({
-    captureId: sha256,
-    manifestSha256: sha256,
-    artists: pilot.selection,
-  });
-  const prepared = prepareLineupReview(batch, intent.artists);
+  const lookup = artistAliasIndex(input.artists);
+  const pendingNames = coverage
+    ? (observation?.value ?? []).filter((name) => lookup(name).length === 0)
+    : [];
+  const newArtists = proposePartialLineupArtists(observation, pendingNames, input.artists);
+  if (!newArtists) return { status: "blocked" as const, reason: "rosterIdentityNotEstablished" };
+  const artists =
+    coverage && !pilot.selection.length
+      ? []
+      : lineupDecisionIntent.parse({
+          captureId: sha256,
+          manifestSha256: sha256,
+          artists: pilot.selection,
+        }).artists;
+  const prepared = prepareLineupReview(batch, artists, pendingNames);
   if (prepared.status === "blocked") return prepared;
   // Match the protected reader: only selected linked identities, not the global search index.
   const selectedIds = new Set(prepared.ids);
@@ -166,22 +177,26 @@ function projectReviewedLineup(
           finality: pilot,
           editionStatus: input.baseline.status.toUpperCase() as Uppercase<Festival["status"]>,
           priorOrder: pilot.priorOrder,
+          coverage,
         }
       : reviewScope
         ? { scope: reviewScope, globalArtists: input.artists }
         : undefined,
   );
   if (plan.status === "blocked") return plan;
-  const rosterOnly = intent.artists.filter(({ identitySha256 }) => identitySha256 === null);
+  const rosterOnly = artists.filter(({ identitySha256 }) => identitySha256 === null);
   if (!reviewScope && rosterOnly.length && !hasRosterOnlyIdentityProof(rosterOnly, input.artists))
     return { status: "blocked" as const, reason: "rosterIdentityNotEstablished" };
-  if (plan.additions.length && finalLineupBlocksAdditions(pilot))
+  if ((plan.additions.length || newArtists.length) && finalLineupBlocksAdditions(pilot))
     return { status: "blocked" as const, reason: "finalLineupRequiresReview" };
   return {
-    status: plan.additions.length ? ("additions" as const) : ("noChanges" as const),
+    status:
+      plan.additions.length || newArtists.length ? ("additions" as const) : ("noChanges" as const),
     additions: plan.additions,
     artistClaims: plan.resolved.batch.observations,
-    ...(plan.scopedLineupOrder && { scopedLineupOrder: plan.scopedLineupOrder }),
+    ...(plan.scopedLineupOrder &&
+      !newArtists.length && { scopedLineupOrder: plan.scopedLineupOrder }),
+    ...(newArtists.length && { proposedArtistCreations: newArtists }),
   };
 }
 
@@ -227,14 +242,22 @@ export function replaySingleDocumentMigrationCase(input: Case) {
   if (primaryUrl !== (source.fetchUrl ?? source.url)) {
     throw new Error("Recipe and legacy entry URLs differ");
   }
-  const scopedStep = pair.recipe.steps.find(({ lineupCardInterval }) => lineupCardInterval);
+  const scopedStep = pair.recipe.steps.find(scopedLineupProfile);
+  const scopedProfile = scopedStep && scopedLineupProfile(scopedStep);
+  const coverage =
+    scopedProfile && "coverage" in scopedProfile ? scopedProfile.coverage : undefined;
   const reviewScope =
-    scopedStep?.lineupCardInterval?.reviewPolicy === "additive"
+    scopedProfile?.reviewPolicy === "additive"
       ? ("scopedLineupAdditions" as const)
       : scopedStep
         ? ("scopedLineupNoChange" as const)
         : undefined;
-  if (scopedStep && primaryUrl !== source.url) {
+  if (
+    scopedStep &&
+    (primaryUrl !== source.url ||
+      (coverage &&
+        (source.fetchUrl != null || source.followLinkPattern != null || source.headers != null)))
+  ) {
     throw new Error("Scoped lineup comparison requires the registered source URL");
   }
   const prepared = prepareRecipeCaptureSet(
@@ -280,7 +303,7 @@ export function replaySingleDocumentMigrationCase(input: Case) {
     ? null
     : lineupEdition?.recipe.blocker
       ? { status: "blocked" as const, reason: lineupEdition.recipe.blocker }
-      : projectReviewedLineup(input, preview.batch, prepared.sha256, lineup, reviewScope);
+      : projectReviewedLineup(input, preview.batch, prepared.sha256, lineup, reviewScope, coverage);
   const headlinerPlan = pair.recipe.steps.some(({ fields }) => fields.headliners)
     ? projectHeadliners(input, replay.preview.observations)
     : null;
@@ -389,16 +412,7 @@ export function reportSingleDocumentMigrationCase(
   const recipeChanges = !plan ? "notEvaluated" : plan.status === "blocked" ? [] : plan.additions;
   const comparedRecipeChanges =
     additiveReview && plan?.status === "additions"
-      ? plan.additions.map((artistId) => {
-          const artist = input.artists.find(({ id }) => id === artistId);
-          if (!artist) throw new Error("Missing frozen artist for reviewed addition");
-          return {
-            kind: "artist_added",
-            field: "lineup",
-            after: artist.name,
-            reviewRequired: false,
-          };
-        })
+      ? projectScopedLineupChanges(plan, lineup?.value ?? [], input.artists)
       : recipeChanges;
   const identities = input.reviewedLineup
     ? {
@@ -423,6 +437,11 @@ export function reportSingleDocumentMigrationCase(
     ...(lineup && { lineup: lineup.value }),
     ...(headliners && { headliners: headliners.value }),
     ...(plan && plan.status !== "blocked" && { reviewedArtistClaims: plan.artistClaims }),
+    ...(plan &&
+      plan.status !== "blocked" &&
+      plan.proposedArtistCreations && {
+        proposedArtistCreations: plan.proposedArtistCreations,
+      }),
     ...(organizerName && { organizerName: organizerName.value }),
   };
   const comparison = compareMigrationProjections(
@@ -530,4 +549,42 @@ export function reportSingleDocumentMigrationCase(
       "downstreamProposalNotEvaluated",
     ],
   };
+}
+
+function projectScopedLineupChanges(
+  plan: Extract<
+    NonNullable<ReturnType<typeof projectReviewedLineup>>,
+    { status: "additions" | "noChanges" }
+  >,
+  sourceOrder: string[],
+  globalArtists: Case["artists"],
+) {
+  const selections = new Map(
+    plan.artistClaims.flatMap((claim) =>
+      claim.kind === "artist" && claim.value.identity.status === "resolved"
+        ? [[claim.value.billingText, claim.value.identity.artistId] as const]
+        : [],
+    ),
+  );
+  const additions = new Set(plan.additions);
+  const creations = new Map(plan.proposedArtistCreations?.map((row) => [row.billingText, row]));
+  return sourceOrder.flatMap<MigrationJson>((billingText) => {
+    const change = { kind: "artist_added", field: "lineup", reviewRequired: false };
+    const proposed = creations.get(billingText);
+    if (proposed) {
+      const { officialActPath, ownerCount } = proposed;
+      return [
+        {
+          ...change,
+          after: billingText,
+          proposedCanonicalCreation: { officialActPath, ownerCount },
+        },
+      ];
+    }
+    const selected = selections.get(billingText);
+    if (!selected || !additions.has(selected)) return [];
+    const artist = globalArtists.find(({ id }) => id === selected);
+    if (!artist) throw new Error("Missing frozen artist for reviewed addition");
+    return [{ ...change, after: artist.name }];
+  });
 }

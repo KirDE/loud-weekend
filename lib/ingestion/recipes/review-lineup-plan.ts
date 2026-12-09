@@ -1,6 +1,7 @@
 import type { ArtistIdentityState } from "@prisma/client";
 import { z } from "zod";
 import { artistAliasIndex, type AliasArtist } from "../../catalog/artist-aliases.ts";
+import { canCreateReviewedLineupNames } from "../../catalog/publication.ts";
 import {
   previewAnnouncementRoster,
   reconcileRecipeObservations,
@@ -29,27 +30,57 @@ export type ScopedLineupReviewPolicy =
       editionStatus: Extract<RecipeCatalogueContext, { version: 3 }>["status"];
       finality: LineupFinality;
       priorOrder?: unknown;
+      coverage?: "partial";
+      createdArtistIds?: ReadonlySet<string>;
     };
 export const MAX_ROSTER_PROOF_ARTISTS = 10_000;
 
 const blocked = <T extends string>(reason: T) => ({ status: "blocked" as const, reason });
 
-const rosterOrder = z.array(z.string().min(1).max(128)).min(1).max(MAX_FIELD_VALUES);
+export function proposePartialLineupArtists(
+  observation: LineupObservation,
+  names: readonly string[],
+  globalArtists: RosterProofArtist[],
+) {
+  if (!names.length) return [];
+  if (
+    !observation?.scopedLinks ||
+    globalArtists.length > MAX_ROSTER_PROOF_ARTISTS ||
+    !canCreateReviewedLineupNames(names, globalArtists)
+  )
+    return null;
+  const origin = new URL(observation.evidence.url).origin;
+  const byName = new Map(observation.scopedLinks.items.map((item) => [item.value, item.url]));
+  const paths = new Set<string>();
+  const proposed = [];
+  for (const billingText of names) {
+    const url = byName.get(billingText);
+    if (!url) return null;
+    const act = new URL(url);
+    if (act.origin !== origin || paths.has(act.pathname)) return null;
+    paths.add(act.pathname);
+    proposed.push({ billingText, officialActPath: act.pathname, ownerCount: 0 as const });
+  }
+  return proposed;
+}
+
+const rosterOrder = z.array(z.string().min(1).max(128)).min(1);
 export const scopedLineupOrderEvidence = z
   .strictObject({
     version: z.literal(1),
     sourceId: z.string().min(1).max(128),
     editionId: z.string().min(1).max(128),
     sourceUrl: z.string().min(1).max(MAX_DOCUMENT_URL_LENGTH),
-    sourceOrder: rosterOrder,
-    canonicalOrder: rosterOrder,
+    sourceOrder: rosterOrder.max(MAX_FIELD_VALUES),
+    canonicalOrder: rosterOrder.max(MAX_ROSTER_PROOF_ARTISTS),
+    coverage: z.literal("partial").optional(),
   })
-  .refine(({ canonicalOrder, sourceOrder }) => {
+  .refine(({ canonicalOrder, sourceOrder, coverage }) => {
     const canonical = new Set(canonicalOrder);
     const source = new Set(sourceOrder);
     return (
       canonical.size === canonicalOrder.length &&
-      source.size === canonical.size &&
+      (coverage === "partial" || source.size === canonical.size) &&
       source.size === sourceOrder.length &&
       sourceOrder.every((id) => canonical.has(id))
     );
@@ -68,6 +99,7 @@ function priorScopedLineupOrder(
     stored.sourceId !== sourceId ||
     stored.editionId !== editionId ||
     stored.sourceUrl !== sourceUrl ||
+    stored.coverage !== undefined ||
     stored.canonicalOrder.length !== canonicalOrder.length ||
     stored.canonicalOrder.some((id, index) => id !== canonicalOrder[index])
   )
@@ -80,9 +112,10 @@ function priorScopedLineupOrder(
 export function hasRosterOnlyIdentityProof(
   entries: readonly Pick<Selection, "artistId" | "billingText">[],
   artists: RosterProofArtist[],
+  orthography = false,
 ) {
   if (artists.length > MAX_ROSTER_PROOF_ARTISTS) return false;
-  const lookup = artistAliasIndex(artists);
+  const lookup = artistAliasIndex(artists, { orthography });
   const states = new Map(artists.map(({ id, identityState }) => [id, identityState]));
   return entries.every(({ artistId, billingText }) => {
     const owners = lookup(billingText);
@@ -96,7 +129,11 @@ export function hasRosterOnlyIdentityProof(
 }
 
 /** Validate the exact sealed intent before even acquiring locks on selected artists. */
-export function prepareLineupReview(batch: Batch, artists: readonly Selection[]) {
+export function prepareLineupReview(
+  batch: Batch,
+  artists: readonly Selection[],
+  pendingNames: readonly string[] = [],
+) {
   const announcements = batch.observations.filter((claim) => claim.kind === "artist");
   if (
     announcements.length === 0 ||
@@ -110,16 +147,19 @@ export function prepareLineupReview(batch: Batch, artists: readonly Selection[])
   const billingNames = new Set(announcements.map(({ value }) => value.billingText));
   const selected = new Map(artists.map((entry) => [entry.billingText, entry]));
   const ids = [...new Set(artists.map(({ artistId }) => artistId))];
+  const pending = new Set(pendingNames);
   if (
     artists.length !== selected.size ||
     ids.length !== selected.size ||
-    selected.size !== billingNames.size ||
-    [...selected.keys()].some((name) => !billingNames.has(name))
+    pendingNames.length !== pending.size ||
+    selected.size + pending.size !== billingNames.size ||
+    [...selected.keys()].some((name) => !billingNames.has(name) || pending.has(name)) ||
+    pendingNames.some((name) => !billingNames.has(name))
   ) {
     return blocked("intentMismatch");
   }
 
-  return { status: "prepared" as const, batch, announcements, selected, ids };
+  return { status: "prepared" as const, batch, announcements, selected, ids, pending };
 }
 
 /** Shared pure planning step. A plan is not permission to publish. */
@@ -130,7 +170,9 @@ export function planLineupReview(
   observation?: LineupObservation,
   policy?: ScopedLineupReviewPolicy,
 ) {
-  const { batch, announcements, selected, ids } = prepared;
+  const { batch, announcements, selected, ids, pending } = prepared;
+  const partial = policy?.scope === "scopedLineupAdditions" && policy.coverage === "partial";
+  if (pending.size && !partial) return blocked("unsupportedClaims");
   const rosterById = new Map(lineup.map((row) => [row.artistId, row]));
   let scopedLineupOrder: ScopedLineupOrderEvidence | undefined;
   if (policy) {
@@ -150,8 +192,12 @@ export function planLineupReview(
     const roster = lineup
       .filter(({ billing, status }) => billing === "LINEUP" && status === "ANNOUNCED")
       .sort((left, right) => left.position - right.position);
-    const observedIds = announcements.map(({ value }) => selected.get(value.billingText)!.artistId);
+    const observedIds = announcements.flatMap(({ value }) => {
+      const entry = selected.get(value.billingText);
+      return entry ? [entry.artistId] : [];
+    });
     const canonicalOrder = roster.map(({ artistId }) => artistId);
+    const coverage = policy.scope === "scopedLineupAdditions" ? policy.coverage : undefined;
     const retainedIds =
       policy.scope === "scopedLineupAdditions"
         ? observedIds.filter((id) => rosterById.has(id))
@@ -168,6 +214,7 @@ export function planLineupReview(
         sourceUrl: observation.evidence.url,
         sourceOrder: observedIds,
         canonicalOrder,
+        ...(coverage && { coverage }),
       };
     }
     const expectedOrder =
@@ -175,9 +222,10 @@ export function planLineupReview(
         ? priorScopedLineupOrder(policy.priorOrder, scopedLineupOrder)
         : canonicalOrder;
     if (
-      expectedOrder.length !== retainedIds.length ||
       new Set(roster.map(({ position }) => position)).size !== roster.length ||
-      expectedOrder.some((id, index) => id !== retainedIds[index])
+      (!coverage &&
+        (expectedOrder.length !== retainedIds.length ||
+          expectedOrder.some((id, index) => id !== retainedIds[index])))
     )
       return blocked(
         policy.scope === "scopedLineupAdditions"
@@ -185,7 +233,7 @@ export function planLineupReview(
           : "scopedLineupNoChangeRequired",
       );
 
-    if (!hasRosterOnlyIdentityProof([...selected.values()], policy.globalArtists))
+    if (!hasRosterOnlyIdentityProof([...selected.values()], policy.globalArtists, partial))
       return blocked("rosterIdentityNotEstablished");
   }
 
@@ -193,11 +241,19 @@ export function planLineupReview(
   const allowRosterProof = !!policy || (reader?.kind === "html" && Boolean(reader.cardProof));
   const identityById = new Map(identities.map((identity) => [identity.id, identity]));
   const aliases = artistAliasIndex([...identities]);
+  if (partial) {
+    for (const artist of policy.globalArtists) {
+      if (policy.createdArtistIds?.has(artist.id)) aliases.add(artist);
+    }
+  }
   for (const { artistId, artist } of lineup) {
     if (!identityById.has(artistId)) aliases.add({ ...artist, id: artistId, slug: "" });
   }
   for (const { artistId, billingText, identitySha256 } of selected.values()) {
-    if (identitySha256 === null) {
+    if (policy?.scope === "scopedLineupAdditions" && policy.createdArtistIds?.has(artistId)) {
+      if (policy.coverage !== "partial" || identitySha256 !== null || rosterById.has(artistId))
+        return blocked("rosterIdentityNotEstablished");
+    } else if (identitySha256 === null) {
       const row = rosterById.get(artistId);
       if (!allowRosterProof || row?.status !== "ANNOUNCED" || row.billing !== "LINEUP")
         return blocked("rosterIdentityNotEstablished");
@@ -210,16 +266,18 @@ export function planLineupReview(
 
   const resolved = reconcileRecipeObservations({
     ...batch,
-    observations: announcements.map((claim) => ({
-      ...claim,
-      value: {
-        ...claim.value,
-        identity: {
-          status: "resolved",
-          artistId: selected.get(claim.value.billingText)!.artistId,
+    observations: announcements
+      .filter(({ value }) => !pending.has(value.billingText))
+      .map((claim) => ({
+        ...claim,
+        value: {
+          ...claim.value,
+          identity: {
+            status: "resolved",
+            artistId: selected.get(claim.value.billingText)!.artistId,
+          },
         },
-      },
-    })),
+      })),
   });
   if (!resolved.requiredCollectionComplete || resolved.review.length)
     return blocked("unsupportedClaims");
@@ -228,7 +286,7 @@ export function planLineupReview(
     return blocked("cancelledArtist");
   }
   const additions = previewAnnouncementRoster(existing, resolved).slice(existing.length);
-  if (policy && additions.length) {
+  if (policy && (additions.length || pending.size)) {
     if (policy.scope === "scopedLineupNoChange") return blocked("scopedLineupNoChangeRequired");
     if (policy.editionStatus !== "PARTIAL" && policy.editionStatus !== "CONFIRMED")
       return blocked("scopedLineupEditionNotPublished");
@@ -237,7 +295,8 @@ export function planLineupReview(
         identityState === "LINKED" ? [id] : [],
       ),
     );
-    if (additions.some((id) => !linkedIds.has(id))) return blocked("rosterIdentityNotEstablished");
+    if (additions.some((id) => !linkedIds.has(id) && !policy.createdArtistIds?.has(id)))
+      return blocked("rosterIdentityNotEstablished");
     if (finalLineupBlocksAdditions(policy.finality)) return blocked("finalLineupRequiresReview");
     if (!scopedLineupOrder) return blocked("unsupportedClaims");
     return {

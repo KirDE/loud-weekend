@@ -612,6 +612,57 @@ function scopedLineupCase(cards) {
   };
 }
 
+test("offline partial links report name-only additions and respect a frozen final roster", () => {
+  const [retained] = scopedArtists;
+  const input = {
+    ...scopedLineupCase([]),
+    recipe: {
+      ...recipe,
+      steps: [
+        {
+          ...recipe.steps[0],
+          section: ".current",
+          edition: { kind: "html", selector: "h2", yearAffixes: { before: "Lineup ", after: "" } },
+          lineupLinkInterval: {
+            dateSelector: ".date-banner",
+            dateLabel: {
+              daySeparator: ". & ",
+              monthPrefix: ". ",
+              monthName: "August",
+              monthNumber: 8,
+            },
+            linkContainer: ".artists",
+            artistPathPrefix: "/acts/",
+            continuationSelector: ".continuation",
+            continuationText: "More to come!",
+          },
+          fields: { lineup: { kind: "html", selector: "a" } },
+        },
+      ],
+    },
+  };
+  input.reviewedLineup.selection = [];
+  input.captures[0].body =
+    `<head><link rel="canonical" href="${datedLineupFixtureUrl}"></head>` +
+    '<p class="date-banner">20. &amp; 22. August 2027</p>' +
+    '<section class="current"><h2>Lineup 2027</h2><div class="artists">' +
+    '<a href="/acts/new-credit/">New Credit</a></div>' +
+    '<p class="continuation">More to come!</p></section>';
+  assert.deepEqual(input.baseline.lineup, [retained.name]);
+  const proposed = replaySingleDocumentMigrationCase(input).recipe.lineupPlan;
+  assert.equal(proposed.status, "additions");
+  assert.deepEqual(proposed.additions, []);
+  assert.deepEqual(proposed.proposedArtistCreations, [
+    { billingText: "New Credit", officialActPath: "/acts/new-credit/", ownerCount: 0 },
+  ]);
+  input.baseline.completeness = "complete";
+  input.reviewedLineup.completeness = "COMPLETE";
+  assert.deepEqual(replaySingleDocumentMigrationCase(input).recipe.lineupPlan, {
+    status: "blocked",
+    reason: "finalLineupRequiresReview",
+  });
+});
+
 test("scoped card comparison proves partial no-change and records the blocked linked addition", () => {
   const { input: unchanged } = scopedNoChangeFixture();
   const changed = scopedLineupCase(scopedArtists);
