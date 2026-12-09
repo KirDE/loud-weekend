@@ -4,15 +4,23 @@ import {
   captureAcquisition,
   captureFailure,
   captureIdentity,
-  captureInput,
+  captureInputFor,
   captureTimestamp,
   sha256Text,
+  supportsCaptureFormat,
   type Capture,
   type CaptureAcquisition,
   type CaptureFailure,
 } from "./capture.ts";
 import { diagnoseRecipeReplay } from "./replay.ts";
-import { MAX_DOCUMENT_BYTES, MAX_DOCUMENTS, validateRecipePair } from "./schema.ts";
+import {
+  MAX_DECLARED_DOCUMENT_BYTES,
+  MAX_DOCUMENT_BYTES,
+  MAX_DOCUMENTS,
+  recipeStepByteLimit,
+  recipeStepPath,
+  validateRecipePair,
+} from "./schema.ts";
 
 export const RECIPE_DIAGNOSTICS_ENGINE = "recipe-diagnostics-v1";
 
@@ -30,9 +38,16 @@ const manifestV1 = z.strictObject({
 });
 
 const acquiredDocument = documentDescriptor
-  .extend({ acquisition: captureAcquisition })
+  .extend({
+    bytes: z.number().int().min(0).max(MAX_DECLARED_DOCUMENT_BYTES),
+    acquisition: captureAcquisition,
+    maxBytes: z.literal(MAX_DECLARED_DOCUMENT_BYTES).optional(),
+  })
   .refine(
-    ({ url, acquisition }) => acquisition.requestedUrl === url && acquisition.finalUrl === url,
+    ({ url, acquisition, bytes, maxBytes }) =>
+      acquisition.requestedUrl === url &&
+      acquisition.finalUrl === url &&
+      bytes <= (maxBytes ?? MAX_DOCUMENT_BYTES),
   );
 export const acquisitionFailureList = z
   .array(z.unknown())
@@ -61,14 +76,30 @@ const linkedAdmissionEvidence = z.strictObject({
     .extend({ stock: z.enum(["available", "soldOut", "unknown"]) })
     .optional(),
 });
-const manifestV2 = manifestV1.extend({
-  version: z.literal(2),
-  documents: z.array(z.unknown()).max(MAX_DOCUMENTS).pipe(z.array(acquiredDocument)),
-  acquisitionFailures: acquisitionFailureList.optional(),
-  linkedAdmission: linkedAdmissionEvidence.optional(),
-  archiveWatch: archiveWatchProof.optional(),
-});
+const manifestV2 = manifestV1
+  .extend({
+    version: z.literal(2),
+    documents: z.array(z.unknown()).max(MAX_DOCUMENTS).pipe(z.array(acquiredDocument)),
+    acquisitionFailures: acquisitionFailureList.optional(),
+    linkedAdmission: linkedAdmissionEvidence.optional(),
+    archiveWatch: archiveWatchProof.optional(),
+  })
+  .refine(
+    ({ documents }) =>
+      documents.filter(({ maxBytes }) => maxBytes !== undefined).length <= 1 &&
+      documents.reduce((sum, { bytes }) => sum + bytes, 0) <= MAX_DOCUMENTS * MAX_DOCUMENT_BYTES,
+  );
 const manifestSchema = z.discriminatedUnion("version", [manifestV1, manifestV2]);
+
+function declaredTransportMatches(manifest: z.infer<typeof manifestSchema>) {
+  return (
+    manifest.version === 2 &&
+    manifest.documents.every(
+      ({ format, acquisition: { contentType } }) =>
+        contentType === null || supportsCaptureFormat(contentType, format),
+    )
+  );
+}
 
 type Preview = ReturnType<typeof diagnoseRecipeReplay>;
 type Pair = ReturnType<typeof validateRecipePair>;
@@ -84,10 +115,10 @@ function describe({ url, format, observedAt, body }: Capture) {
 function allowedRoutes({ binding, recipe }: Pair) {
   return new Map(
     recipe.steps.map(
-      ({ access, format }) =>
+      (step) =>
         [
-          binding.origin + (access.kind === "entry" ? binding.entryPath : access.targetPath),
-          format,
+          binding.origin + recipeStepPath(binding, step),
+          { format: step.format, maxBytes: recipeStepByteLimit(step) },
         ] as const,
     ),
   );
@@ -97,32 +128,61 @@ function captureMap(inputs: readonly unknown[], routes: ReturnType<typeof allowe
   if (!Array.isArray(inputs) || inputs.length > routes.size) return null;
   const byUrl = new Map<string, Capture>();
   for (const input of inputs) {
-    const parsed = captureInput.safeParse(input);
-    if (!parsed.success) return null;
-    const { url, format } = parsed.data;
-    if (routes.get(url) !== format || byUrl.has(url)) return null;
-    byUrl.set(url, parsed.data);
+    const url = input && typeof input === "object" && "url" in input ? input.url : undefined;
+    const route = typeof url === "string" ? routes.get(url) : undefined;
+    if (!route) return null;
+    const parsed = captureInputFor(route.maxBytes).safeParse(input);
+    if (!parsed.success || parsed.data.format !== route.format) return null;
+    if (byUrl.has(parsed.data.url)) return null;
+    byUrl.set(parsed.data.url, parsed.data);
   }
   return byUrl;
 }
 
-function describeAcquisition(captures: Capture[], acquisition: readonly CaptureAcquisition[]) {
+function describeAcquisition(
+  captures: Capture[],
+  acquisition: readonly CaptureAcquisition[],
+  routes: ReturnType<typeof allowedRoutes>,
+) {
   if (acquisition.length !== captures.length)
     throw new Error("Missing capture acquisition receipts");
   const byUrl = new Map(acquisition.map((receipt) => [receipt.requestedUrl, receipt]));
   return captures.map((capture) => ({
     ...describe(capture),
     acquisition: byUrl.get(capture.url),
+    ...(routes.get(capture.url)?.maxBytes === MAX_DECLARED_DOCUMENT_BYTES && {
+      maxBytes: MAX_DECLARED_DOCUMENT_BYTES,
+    }),
   }));
 }
 
-function matchesFailedSteps(failures: CaptureFailure[], preview: Preview) {
+function matchesFailedSteps(failures: CaptureFailure[], preview: Preview, requireAll = false) {
   const eligible = new Set(
     preview.steps.flatMap((step) =>
       step.outcome === "failed" && step.reason === "captureUnavailable" ? [step.stepId] : [],
     ),
   );
-  return failures.every(({ stepId }) => eligible.delete(stepId));
+  return (
+    failures.every(({ stepId }) => eligible.delete(stepId)) && (!requireAll || eligible.size === 0)
+  );
+}
+
+function declaredChildCollectionMatches(
+  { binding, recipe }: Pair,
+  inputs: Map<string, Capture>,
+  preview: Preview,
+  failures: CaptureFailure[],
+) {
+  const [entryStep, childStep] = recipe.steps;
+  const entry = inputs.get(binding.origin + recipeStepPath(binding, entryStep));
+  const child = inputs.get(binding.origin + recipeStepPath(binding, childStep));
+  return (
+    (!child ||
+      (entry &&
+        preview.steps[0].outcome === "collected" &&
+        entry.observedAt <= child.observedAt)) &&
+    matchesFailedSteps(failures, preview, true)
+  );
 }
 
 function admissionIntervalProof(step: Preview["steps"][number]) {
@@ -180,15 +240,23 @@ export function prepareRecipeCaptureSet(
     const capture = inputs.get(url);
     return capture ? [capture] : [];
   });
-  if (failures?.length && !acquisition) throw new Error("Missing capture acquisition receipts");
+  const declaredChild = pair.recipe.steps[1]?.access.kind === "declared";
+  if ((declaredChild || failures?.length) && !acquisition)
+    throw new Error("Missing capture acquisition receipts");
   const acquisitionFailures = failures?.length ? acquisitionFailureList.parse(failures) : undefined;
   const preview =
+    declaredChild ||
     acquisitionFailures ||
     (acquisition !== undefined &&
       (pair.recipe.linkedAdmission || pair.recipe.steps[0].archiveWatch))
       ? diagnoseRecipeReplay(pair.binding, pair.recipe, ordered)
       : undefined;
-  if (acquisitionFailures && preview && !matchesFailedSteps(acquisitionFailures, preview))
+  if (
+    preview &&
+    (declaredChild
+      ? !declaredChildCollectionMatches(pair, inputs, preview, acquisitionFailures ?? [])
+      : acquisitionFailures && !matchesFailedSteps(acquisitionFailures, preview))
+  )
     throw new Error("Invalid acquisition failures");
   const shared = {
     engine: RECIPE_DIAGNOSTICS_ENGINE,
@@ -201,7 +269,7 @@ export function prepareRecipeCaptureSet(
       : manifestV2.parse({
           version: 2,
           ...shared,
-          documents: describeAcquisition(ordered, acquisition),
+          documents: describeAcquisition(ordered, acquisition, routes),
           ...(acquisitionFailures && { acquisitionFailures }),
           ...(preview &&
             pair.recipe.linkedAdmission && {
@@ -209,6 +277,8 @@ export function prepareRecipeCaptureSet(
             }),
           ...(preview?.archiveWatch && { archiveWatch: preview.archiveWatch }),
         });
+  if (declaredChild && !declaredTransportMatches(manifest))
+    throw new Error("Declared capture transport proof is invalid");
   if (manifest.documents.some((doc) => doc.observedAt >= manifest.expiresAt)) {
     throw new Error("Capture must precede expiry");
   }
@@ -268,6 +338,8 @@ export function replaySealedRecipe(
   if (!manifest) return { status: "invalid" };
   const pair = readSealedRecipePair(binding, recipe, manifest.pairSha256);
   if (!pair) return { status: "invalid" };
+  const declaredChild = pair.recipe.steps[1]?.access.kind === "declared";
+  if (declaredChild && !declaredTransportMatches(manifest)) return { status: "invalid" };
 
   const { documents, expiresAt } = manifest;
   if (now >= expiresAt) return { status: "unavailable", reason: "expired" };
@@ -275,7 +347,17 @@ export function replaySealedRecipe(
   const expected = new Map(documents.map((doc) => [doc.url, doc]));
   if (
     expected.size !== documents.length ||
-    documents.some((doc) => routes.get(doc.url) !== doc.format || doc.observedAt > now)
+    documents.some((doc) => {
+      const route = routes.get(doc.url);
+      const maxBytes = "maxBytes" in doc ? doc.maxBytes : undefined;
+      return (
+        !route ||
+        route.format !== doc.format ||
+        doc.bytes > route.maxBytes ||
+        (maxBytes ?? MAX_DOCUMENT_BYTES) !== route.maxBytes ||
+        doc.observedAt > now
+      );
+    })
   ) {
     return { status: "invalid" };
   }
@@ -297,7 +379,11 @@ export function replaySealedRecipe(
   if (inputs.size !== expected.size) return { status: "unavailable", reason: "missingDocument" };
   const preview = diagnoseRecipeReplay(pair.binding, pair.recipe, [...inputs.values()]);
   const acquisitionFailures = manifest.version === 2 ? manifest.acquisitionFailures : undefined;
-  if (acquisitionFailures && !matchesFailedSteps(acquisitionFailures, preview)) {
+  if (
+    declaredChild
+      ? !declaredChildCollectionMatches(pair, inputs, preview, acquisitionFailures ?? [])
+      : acquisitionFailures && !matchesFailedSteps(acquisitionFailures, preview)
+  ) {
     return { status: "invalid" };
   }
   if (manifest.version === 2) {

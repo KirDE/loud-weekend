@@ -12,7 +12,12 @@ import {
   type RecipeOriginBudget,
 } from "./origin-budget.ts";
 import { diagnoseRecipeReplay } from "./replay.ts";
-import { MAX_DOCUMENT_BYTES, validateRecipePair } from "./schema.ts";
+import {
+  recipeStepByteLimit,
+  recipeStepPath,
+  validateRecipePair,
+  type RecipeStep,
+} from "./schema.ts";
 
 /** Trusted capability: one policy-checked GET; no redirects, retries, or fallback. No default live adapter. */
 type RequestDocument = (
@@ -24,6 +29,7 @@ type AcquiredDocument = { body: string; observedAt: string; receipt: CaptureAcqu
 async function readBody(
   response: Response,
   signal: AbortSignal,
+  maxBytes: number,
 ): Promise<{ body: string } | Failure> {
   const reader = response.body?.getReader();
   if (!reader) return { body: "" };
@@ -41,7 +47,7 @@ async function readBody(
         break;
       }
       bytes += chunk.value.byteLength;
-      if (bytes > MAX_DOCUMENT_BYTES) return { reason: "bodyTooLarge" };
+      if (bytes > maxBytes) return { reason: "bodyTooLarge" };
       try {
         chunks.push(decoder.decode(chunk.value, { stream: true }));
       } catch {
@@ -70,7 +76,7 @@ export function createRecipeAcquirer(
 ) {
   async function fetchDocument(
     url: string,
-    format: Capture["format"],
+    step: RecipeStep,
     signal: AbortSignal,
     pause: (value: string | null) => void,
   ): Promise<AcquiredDocument | Failure> {
@@ -96,12 +102,12 @@ export function createRecipeAcquirer(
       // The pinned recipe still chooses the parser; an explicit contradictory header cannot authorize input.
       if (
         declaredType !== null &&
-        (contentType === null || !supportsCaptureFormat(contentType, format))
+        (contentType === null || !supportsCaptureFormat(contentType, step.format))
       ) {
         await response.body?.cancel();
         return { reason: "unexpectedContentType" };
       }
-      const result = await readBody(response, signal);
+      const result = await readBody(response, signal, recipeStepByteLimit(step));
       signal.throwIfAborted();
       if (!("body" in result)) return result;
       return {
@@ -123,7 +129,7 @@ export function createRecipeAcquirer(
   async function acquireOne(
     origin: string,
     url: string,
-    format: Capture["format"],
+    step: RecipeStep,
     signal: AbortSignal,
     deadline: number,
   ): Promise<AcquiredDocument | Failure> {
@@ -137,7 +143,7 @@ export function createRecipeAcquirer(
       result =
         performance.now() >= deadline
           ? { reason: "deadline" }
-          : await fetchDocument(url, format, signal, (value) => {
+          : await fetchDocument(url, step, signal, (value) => {
               retryAfter = value;
             });
     } finally {
@@ -161,12 +167,8 @@ export function createRecipeAcquirer(
       // Only a missing capture with valid discovery is eligible. A failed parent never opens a route.
       const candidate = replay.steps[index];
       if (candidate.outcome !== "failed" || candidate.reason !== "captureUnavailable") continue;
-      const url =
-        step.access.kind === "entry"
-          ? binding.origin + binding.entryPath
-          : candidate.discovery?.targetUrl;
-      if (!url) continue;
-      const result = await acquireOne(binding.origin, url, step.format, signal, deadline);
+      const url = binding.origin + recipeStepPath(binding, step);
+      const result = await acquireOne(binding.origin, url, step, signal, deadline);
       if ("reason" in result) {
         failures.push({ ...result, stepId: step.id });
         continue;

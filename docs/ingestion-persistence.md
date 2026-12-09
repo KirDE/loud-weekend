@@ -506,6 +506,18 @@ does not prove roster completeness, section-local edition evidence or publicatio
 eligibility. Diagnostics are not accepted as activation receipts. Strict replay
 requires every applicable step to succeed.
 
+Offline parity can also exercise a two-document HTML recipe with one
+required declared child. Its exact same-origin path appears in both the
+binding and the recipe's `declared` access rule. The child can be collected
+only after the required entry proves its edition. Entry markup does not pick
+the route. A missing required child makes the collection incomplete and its
+typed acquisition failure is retained when the entry was collected.
+
+The declared child keeps the 512 KiB body limit unless its access rule
+opts into `maxBytes: 1048576`. The entry keeps its 512 KiB limit and the
+per-run aggregate remains bounded by 2 MiB. The same acquisition deadline,
+origin budget, direct-response and response-format checks still apply.
+
 The offline sealed-replay helper verifies restored inputs against a manifest
 digest obtained separately from a trusted run record. The v1 manifest binds the
 exact validated recipe/binding pair, diagnostic engine version, original expiry,
@@ -535,6 +547,15 @@ the step identifier, failure category and the applicable HTTP status or
 shared-origin retry time, never an error message, failure body or raw header.
 Offline replay and an interrupted worker handoff retain those diagnostics
 without re-fetching; they do not count as evidence or change review eligibility.
+
+Declared-child replay requires v2 direct-response receipts. The sealed
+descriptor for a larger child carries its exact byte limit and replay
+checks it against the immutable pair. Existing pair and manifest digests
+keep their original format. Declared-child recipes remain offline-only
+until the protected composed review supports activation. The PostgreSQL
+body limit remains 512 KiB. Enabling larger native captures will require a
+structural migration and coordinated validation in the capture store,
+activation and replay before selection.
 
 The internal capture store can append an immutable run record for a registered
 recipe draft and store its exact UTF-8 parser inputs in separate PostgreSQL
