@@ -10,6 +10,10 @@ import {
   RECIPE_PROGRAM_ENGINE,
   runRecipeProgram,
 } from "../lib/ingestion/recipe-program/runner.ts";
+import {
+  prepareProgramCaptureSet,
+  verifySealedProgramCaptures,
+} from "../lib/ingestion/recipes/sealed-replay.ts";
 
 const editionYear = 2027;
 const document = {
@@ -22,6 +26,65 @@ const document = {
 const input = { editionYear, documents: [document] };
 const failed = (reason) => ({ status: "failed", reason });
 const parsed = (value) => ({ status: "parsed", value });
+
+test("native program captures seal exact code, binding and body before any program runs", () => {
+  const { stepId, ...capture } = document;
+  assert.equal(stepId, "main");
+  const binding = {
+    version: 1,
+    bindingId: "fixture",
+    revision: 1,
+    editionYear,
+    origin: "https://festival.example.test",
+    entryPath: "/edition/",
+    documentPaths: ["/edition/"],
+  };
+  const recipe = {
+    version: 2,
+    recipeId: "fixture",
+    revision: 1,
+    engine: RECIPE_PROGRAM_ENGINE,
+    source: 'function parse() { throw new Error("test"); }',
+  };
+  const expiresAt = "2026-12-10T14:00:00.000Z";
+  const acquired = {
+    requestedUrl: capture.url,
+    finalUrl: capture.url,
+    redirects: [],
+    status: 200,
+    contentType: "text/html",
+  };
+  const now = "2026-12-09T14:01:00.000Z";
+  const sealed = prepareProgramCaptureSet(binding, recipe, [capture], expiresAt, [acquired]);
+  const verify = (captures, at = now, program = recipe) =>
+    verifySealedProgramCaptures(binding, program, sealed.sha256, sealed.manifest, captures, at);
+  assert.equal(sealed.manifest.version, 3);
+  assert.deepEqual(verify([capture]), {
+    status: "verified",
+    programSha256: sealed.manifest.programSha256,
+    captures: [capture],
+  });
+  assert.deepEqual(verify([]), { status: "unavailable", reason: "missingDocument" });
+  assert.deepEqual(verify([], expiresAt), { status: "unavailable", reason: "expired" });
+  for (const altered of [
+    { ...capture, body: capture.body.replace("act", "art") },
+    { ...capture, observedAt: now },
+    { ...capture, format: "json" },
+    { ...capture, url: capture.url + "?other" },
+    { ...capture, body: null },
+  ]) {
+    assert.deepEqual(verify([altered]), { status: "invalid" });
+  }
+  assert.deepEqual(verify([capture, capture]), { status: "invalid" });
+  assert.deepEqual(verify([], now, { ...recipe, source: recipe.source + " " }), {
+    status: "invalid",
+  });
+  assert.throws(() =>
+    prepareProgramCaptureSet(binding, recipe, [capture], expiresAt, [
+      { ...acquired, finalUrl: capture.url + "different" },
+    ]),
+  );
+});
 
 test("the same engine runs independent script revisions against exact retained document input", async () => {
   assert.equal(RECIPE_PROGRAM_ENGINE, "quickjs-wasm-v1");

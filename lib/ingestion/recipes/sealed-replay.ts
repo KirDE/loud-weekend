@@ -1,9 +1,11 @@
 import { z } from "zod";
+import { RECIPE_PROGRAM_ENGINE } from "../recipe-program/protocol.ts";
 import { archiveWatchProof } from "./archive-watch.ts";
 import {
   captureAcquisition,
   captureFailure,
   captureIdentity,
+  captureInput,
   captureInputFor,
   captureTimestamp,
   sha256Text,
@@ -12,11 +14,14 @@ import {
   type CaptureAcquisition,
   type CaptureFailure,
 } from "./capture.ts";
+import { programCaptureInput } from "./program-captures.ts";
 import { diagnoseRecipeReplay } from "./replay.ts";
 import {
   MAX_DECLARED_DOCUMENT_BYTES,
   MAX_DOCUMENT_BYTES,
   MAX_DOCUMENTS,
+  recipeBinding,
+  recipeProgram,
   recipeStepByteLimit,
   recipeStepPath,
   validateRecipePair,
@@ -89,11 +94,19 @@ const manifestV2 = manifestV1
       documents.filter(({ maxBytes }) => maxBytes !== undefined).length <= 1 &&
       documents.reduce((sum, { bytes }) => sum + bytes, 0) <= MAX_DOCUMENTS * MAX_DOCUMENT_BYTES,
   );
-const manifestSchema = z.discriminatedUnion("version", [manifestV1, manifestV2]);
+const programManifest = manifestV1
+  .extend({
+    version: z.literal(3),
+    engine: z.literal(RECIPE_PROGRAM_ENGINE),
+    programSha256: digest,
+    documents: z.array(acquiredDocument).min(1).max(MAX_DOCUMENTS),
+  })
+  .refine(({ documents }) => documents.every(({ maxBytes }) => maxBytes === undefined));
+const manifestSchema = z.discriminatedUnion("version", [manifestV1, manifestV2, programManifest]);
 
 function directTransportMatches(manifest: z.infer<typeof manifestSchema>) {
   return (
-    manifest.version === 2 &&
+    manifest.version !== 1 &&
     manifest.documents.every(
       ({ format, acquisition: { contentType } }) =>
         contentType === null || supportsCaptureFormat(contentType, format),
@@ -142,7 +155,7 @@ function captureMap(inputs: readonly unknown[], routes: ReturnType<typeof allowe
 function describeAcquisition(
   captures: Capture[],
   acquisition: readonly CaptureAcquisition[],
-  routes: ReturnType<typeof allowedRoutes>,
+  routes?: ReturnType<typeof allowedRoutes>,
 ) {
   if (acquisition.length !== captures.length)
     throw new Error("Missing capture acquisition receipts");
@@ -150,7 +163,7 @@ function describeAcquisition(
   return captures.map((capture) => ({
     ...describe(capture),
     acquisition: byUrl.get(capture.url),
-    ...(routes.get(capture.url)?.maxBytes === MAX_DECLARED_DOCUMENT_BYTES && {
+    ...(routes?.get(capture.url)?.maxBytes === MAX_DECLARED_DOCUMENT_BYTES && {
       maxBytes: MAX_DECLARED_DOCUMENT_BYTES,
     }),
   }));
@@ -306,6 +319,111 @@ export function sealRecipeCaptures(
   return { manifest, sha256 };
 }
 
+/** Bind the executable revision to the exact direct inputs even when the program fails. */
+export function prepareProgramCaptureSet(
+  bindingInput: unknown,
+  recipeInput: unknown,
+  captures: readonly Capture[],
+  expiresAt: string,
+  acquisition: readonly CaptureAcquisition[],
+) {
+  const binding = recipeBinding.parse(bindingInput);
+  const recipe = recipeProgram.parse(recipeInput);
+  const input = programCaptureInput(binding, captures);
+  const ordered = input.documents.map(({ url, format, observedAt, body }) => ({
+    url,
+    format,
+    observedAt,
+    body,
+  }));
+  const manifest = programManifest.parse({
+    version: 3,
+    engine: recipe.engine,
+    pairSha256: sha256Text(JSON.stringify({ binding, recipe })),
+    programSha256: sha256Text(recipe.source),
+    expiresAt,
+    documents: describeAcquisition(ordered, acquisition),
+  });
+  if (
+    !directTransportMatches(manifest) ||
+    manifest.documents.some((doc) => doc.observedAt >= expiresAt)
+  )
+    throw new Error("Invalid executable recipe transport or capture expiry");
+  return { manifest, sha256: sha256Text(JSON.stringify(manifest)), captures: ordered };
+}
+
+export function verifySealedProgramCaptures(
+  bindingInput: unknown,
+  recipeInput: unknown,
+  expectedSha256: string,
+  storedManifest: unknown,
+  storedCaptures: readonly unknown[],
+  now: string,
+) {
+  if (!digest.safeParse(expectedSha256).success || !captureTimestamp.safeParse(now).success)
+    return { status: "invalid" as const };
+  if (storedManifest === null)
+    return { status: "unavailable" as const, reason: "missingManifest" as const };
+  const manifest = readSealedRecipeManifest(storedManifest, expectedSha256);
+  if (
+    !manifest ||
+    manifest.version !== 3 ||
+    manifest.documents.some(({ observedAt }) => observedAt > now)
+  )
+    return { status: "invalid" as const };
+  const binding = recipeBinding.safeParse(bindingInput);
+  const recipe = recipeProgram.safeParse(recipeInput);
+  if (
+    !binding.success ||
+    !recipe.success ||
+    sha256Text(JSON.stringify({ binding: binding.data, recipe: recipe.data })) !==
+      manifest.pairSha256 ||
+    sha256Text(recipe.data.source) !== manifest.programSha256
+  )
+    return { status: "invalid" as const };
+  if (now >= manifest.expiresAt)
+    return { status: "unavailable" as const, reason: "expired" as const };
+
+  const expected = new Map(manifest.documents.map((doc) => [doc.url, doc]));
+  const actual = new Map<string, Capture>();
+  for (const payload of storedCaptures) {
+    const parsed = captureInput.safeParse(payload);
+    if (!parsed.success) return { status: "invalid" as const };
+    const capture = parsed.data;
+    const doc = expected.get(capture.url);
+    if (!doc || actual.has(capture.url)) return { status: "invalid" as const };
+    const descriptor = describe(capture);
+    if (
+      descriptor.format !== doc.format ||
+      descriptor.bytes !== doc.bytes ||
+      descriptor.observedAt !== doc.observedAt ||
+      descriptor.sha256 !== doc.sha256
+    )
+      return { status: "invalid" as const };
+    actual.set(capture.url, capture);
+  }
+  if (actual.size !== expected.size)
+    return { status: "unavailable" as const, reason: "missingDocument" as const };
+  try {
+    const replay = prepareProgramCaptureSet(
+      binding.data,
+      recipe.data,
+      [...actual.values()],
+      manifest.expiresAt,
+      manifest.documents.map(({ acquisition }) => acquisition),
+    );
+    return expectedSha256 === replay.sha256
+      ? {
+          status: "verified" as const,
+          programSha256: manifest.programSha256,
+          captures: replay.captures,
+        }
+      : { status: "invalid" as const };
+  } catch {
+    return { status: "invalid" as const };
+  }
+}
+
 /** Read only after obtaining the expected digest from the trusted run record. */
 export function readSealedRecipeManifest(storedManifest: unknown, expectedSha256: string) {
   const manifest = manifestSchema.safeParse(storedManifest);
@@ -337,7 +455,7 @@ export function replaySealedRecipe(
   }
   if (storedManifest === null) return { status: "unavailable", reason: "missingManifest" };
   const manifest = readSealedRecipeManifest(storedManifest, expectedSha256);
-  if (!manifest) return { status: "invalid" };
+  if (!manifest || manifest.version === 3) return { status: "invalid" };
   const pair = readSealedRecipePair(binding, recipe, manifest.pairSha256);
   if (!pair) return { status: "invalid" };
   const declaredChild = pair.recipe.steps[1]?.access.kind === "declared";
