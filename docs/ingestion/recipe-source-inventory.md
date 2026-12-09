@@ -241,16 +241,20 @@ for cutover evidence. The fixtures cover all four unchanged facts,
 a change to sold out, dates only when the link is missing, a required child
 HTTP failure, and competing or unproven evidence.
 
-The comparison exposes legacy ticket notifications beside the proposed status
-review and zero playlist jobs on both sides. The protected
+For the opted-in recipe, the comparison runs the protected application planner
+and projects its durable notification intents after approval. It retains the
+legacy request, change and review decisions even if the two lanes discover
+different routes. Both project zero playlist jobs for admission. The protected
 [linked admission profile](../ingestion-persistence.md#protected-linked-admission-observation)
 can register and stage the worker's entry and conditional child evidence on
 a disposable database. The report retains the same homepage dates for the
 legacy and opted-in captures when the approved link is absent. Approval can
 fill missing dates from that observation. Changing an existing date requires
 matching home and child evidence plus explicit confirmation. A ticket-link
-update requires the exact configured child and verified discovery. Resolve
-these measured differences in #889 and verify the terminal receipts and
+update requires the exact configured child and verified discovery. The ledger
+retains that difference if legacy can read a changed child date without matching
+homepage dates, or if the verified child does not repeat a link to itself.
+Resolve the exact differences in #889 and verify the terminal receipts and
 durable notifications before selecting the production binding.
 The comparator does not fetch official or checkout pages, write an edition
 or change a native retry.

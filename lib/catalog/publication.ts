@@ -35,6 +35,7 @@ import {
 } from "@prisma/client";
 import {
   notificationEventsForChanges,
+  reviewedAdmissionEffects,
   uniqueNotificationEvents,
   type PublishedNotificationEvent,
 } from "../ingestion/notification-events.ts";
@@ -1668,14 +1669,13 @@ export async function publishReviewedLinkedAdmission(
   )
     return { status: "blocked" as const, reason: "admissionFreshnessStale" as const };
 
-  const effects = changes.map(({ evidence: _evidence, ...change }) => change);
   const applied = await applyFestivalChanges(
     db,
     {
       festivalSlug,
       expectedYear: editionYear,
       expectedEditionId: editionId,
-      changes: effects,
+      changes,
       strictBefore: true,
     },
     artistResolver(db, new Date(observedAt)),
@@ -1700,7 +1700,7 @@ export async function publishReviewedLinkedAdmission(
   await stagePublicationNotifications(
     db,
     publication,
-    notificationEventsForChanges(
+    reviewedAdmissionEffects(
       {
         slug: festivalSlug,
         name: applied.festivalName,
@@ -1708,9 +1708,9 @@ export async function publishReviewedLinkedAdmission(
         startDate: isoDate(applied.edition.startDate) ?? undefined,
         ticketStatus: applied.edition.ticketStatus.toLowerCase() as Lowercase<TicketStatus>,
       },
-      effects,
+      changes,
       input.observedAt,
-    ),
+    ).notifications,
   );
   return { status: "published" as const, publicationId: publication.id };
 }

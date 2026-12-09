@@ -1,11 +1,12 @@
 import type { Festival } from "../domain/festival.ts";
 import { extractFestivalCandidate } from "./extract.ts";
 import { fetchSource } from "./fetch.ts";
-import { notificationEventsForChanges } from "./notification-events.ts";
+import { notificationEventsForChanges, reviewedAdmissionEffects } from "./notification-events.ts";
 import { evaluateCandidate } from "./policy.ts";
 import type { Capture, CaptureAcquisition, CaptureFailure } from "./recipes/capture.ts";
 import type { RecipeCatalogueContext } from "./recipes/catalogue-context.ts";
 import { recipeCollectionOutcome } from "./recipes/replay.ts";
+import { projectLinkedAdmissionPlan } from "./recipes/review-linked-admission-plan.ts";
 import { projectRecipeTicketPlan } from "./recipes/review-ticket-plan.ts";
 import { validateRecipePair } from "./recipes/schema.ts";
 import { prepareRecipeCaptureSet, replaySealedRecipe } from "./recipes/sealed-replay.ts";
@@ -78,7 +79,8 @@ async function replayLegacyAdmission(input: Case, target: string, childStepId: s
   };
   try {
     const { response } = await fetchSource(source, { fetchImpl, maxAttempts: 1 });
-    if (!response.ok || unexpected) return { requests, error: "fetch_error" as const };
+    if (unexpected) return { requests, error: "legacyCaptureUnavailable" as const };
+    if (!response.ok) return { requests, error: "fetch_error" as const };
     const candidate = extractFestivalCandidate(await response.text(), source, observedAt);
     return { requests, candidate, result: evaluateCandidate(current, candidate) };
   } catch {
@@ -119,8 +121,8 @@ export async function reportAdmissionMigrationCase(input: Case) {
     current.editionYear !== baseline.year ||
     binding.editionYear !== baseline.year ||
     baseline.version !== 4 ||
-    current.startDate !== baseline.startDate ||
-    current.endDate !== baseline.endDate ||
+    (current.startDate ?? null) !== baseline.startDate ||
+    (current.endDate ?? null) !== baseline.endDate ||
     current.ticketStatus.toUpperCase() !== baseline.tickets.ticketStatus ||
     (current.ticketsUrl ?? null) !== baseline.tickets.ticketsUrl ||
     !["fixture", "retained"].includes(input.homepageEvidence) ||
@@ -194,9 +196,9 @@ export async function reportAdmissionMigrationCase(input: Case) {
     homepageDates?.endDate === chosenDates.endDate,
   );
   const expectedRequests = [source.url, ...(ticketPage.discovery ? [target] : [])];
+  const discoveryDiffers = expectedRequests.join("\n") !== legacy.requests.join("\n");
   const plan = () => {
-    if (expectedRequests.join("\n") !== legacy.requests.join("\n"))
-      return fail("legacyDiscoveryDiffers");
+    if (discoveryDiffers) return fail("legacyDiscoveryDiffers");
     if (recipeOutcome === "fetch_error")
       return fail(replay.acquisitionFailures?.length ? "fetchError" : "missingAcquisitionReceipt");
     if (!datesMatch) return fail("editionDatesMismatchOrUnproven");
@@ -216,14 +218,36 @@ export async function reportAdmissionMigrationCase(input: Case) {
       preview,
     );
   };
-  const proofPlan = plan();
+  const linkedApplicationPlan = () => {
+    if (recipeOutcome === "fetch_error")
+      return fail(replay.acquisitionFailures?.length ? "fetchError" : "missingAcquisitionReceipt");
+    if (sealed.manifest.version !== 2 || !sealed.manifest.linkedAdmission)
+      return fail("admissionEvidenceUnproven");
+    return projectLinkedAdmissionPlan({
+      candidateId: sealed.sha256,
+      sourceId: source.id,
+      attemptPinId: sealed.sha256,
+      generation: 1,
+      captureId: sealed.sha256,
+      manifestSha256: sealed.sha256,
+      baseline,
+      observation: sealed.manifest.linkedAdmission,
+      preview,
+    });
+  };
+  const proofPlan = recipe.linkedAdmission ? linkedApplicationPlan() : plan();
+  const protectedPlan =
+    proofPlan.status === "planned" && "changes" in proofPlan ? proofPlan : undefined;
   const legacyFacts = facts(legacy.candidate);
   const legacyChanges = legacy.result?.changes ?? [];
   const legacyNotifications = legacy.result?.publishable
     ? notificationEventsForChanges(current, legacyChanges, legacy.result.fetchedAt)
     : [];
-  const recipeChanges =
-    proofPlan.status === "planned" && proofPlan.changed
+  const protectedEffects =
+    protectedPlan &&
+    reviewedAdmissionEffects(current, protectedPlan.changes, protectedPlan.observedAt);
+  const offlineChanges =
+    proofPlan.status === "planned" && "changed" in proofPlan && proofPlan.changed
       ? [
           {
             kind: "ticket_status_changed",
@@ -253,10 +277,24 @@ export async function reportAdmissionMigrationCase(input: Case) {
     proposedDownstreamWork: { notifications: legacyNotifications, playlistJobs: 0 },
   };
   const recipeDecision = {
-    changes: recipeChanges,
-    reviewReasons: proofPlan.status === "blocked" ? [proofPlan.reason] : [],
-    publicationEligibility: recipe.linkedAdmission ? "protectedApplicationPending" : "offlineOnly",
-    proposedDownstreamWork: { notifications: [], playlistJobs: 0 },
+    changes: protectedEffects?.changes ?? offlineChanges,
+    reviewReasons:
+      proofPlan.status === "blocked"
+        ? [proofPlan.reason]
+        : protectedPlan?.requiresDateCorrection
+          ? ["dateCorrectionConfirmationRequired"]
+          : [],
+    publicationEligibility: !recipe.linkedAdmission
+      ? "offlineOnly"
+      : protectedPlan
+        ? protectedPlan.changes.length
+          ? "protectedApprovalRequired"
+          : "protectedNoChange"
+        : "blocked",
+    proposedDownstreamWork: {
+      notifications: protectedEffects?.notifications ?? [],
+      playlistJobs: protectedEffects?.playlistJobs ?? 0,
+    },
   };
   const evidence = {
     legacy: { requests: legacy.requests, fields: legacy.candidate?.evidence ?? [] },
@@ -309,10 +347,12 @@ export async function reportAdmissionMigrationCase(input: Case) {
     recipeOutcome,
     legacyRequests: legacy.requests,
     blockers: [
-      ...(recipe.linkedAdmission ? [] : ["operationalAdmissionUnavailable"]),
-      "ticketReviewAuthorityAndNotificationParityPending",
+      ...(recipe.linkedAdmission
+        ? ["linkedAdmissionProductionSelectionBlocked"]
+        : ["operationalAdmissionUnavailable", "ticketReviewAuthorityAndNotificationParityPending"]),
       ...(input.homepageEvidence === "fixture" ? ["officialHomepageCaptureMissing"] : []),
       ...(offlineMissingLink ? ["nativeMissingLinkDispositionDiffers"] : []),
+      ...(recipe.linkedAdmission && discoveryDiffers ? ["legacyDiscoveryDiffers"] : []),
     ],
   };
 }

@@ -134,6 +134,8 @@ async function compare({
   childStatus = 200,
   selected = recipe,
   frozen = baseline,
+  catalogue = current,
+  routes = binding,
 } = {}) {
   const requests = [];
   const acquire = createRecipeAcquirer(
@@ -141,7 +143,7 @@ async function compare({
       requests.push(url);
       assert.equal(options.redirect, "manual");
       assert(
-        [root, ticketUrl].includes(url),
+        routes.documentPaths.some((path) => url === routes.origin + path),
         "only the two fixed document routes may be requested",
       );
       const response = new Response(url === root ? home : tickets, {
@@ -152,12 +154,12 @@ async function compare({
     },
     () => Date.parse(observedAt),
   );
-  const acquired = await acquire(binding, selected);
+  const acquired = await acquire(routes, selected);
   const report = await reportAdmissionMigrationCase({
     source,
-    current,
+    current: catalogue,
     baseline: frozen,
-    binding,
+    binding: routes,
     recipe: selected,
     ...acquired,
     homepageEvidence: "fixture",
@@ -199,11 +201,12 @@ test("protected acquisition preserves dates when no approved link opens and fail
   assert.equal(absent.replay.observations.ordinaryAdmission, undefined);
   assert.equal(recipeCollectionOutcome(absent.replay.steps), "success");
   assert.deepEqual(report.recipeFacts, report.legacyFacts);
-  assert.deepEqual(report.proofPlan, { status: "datesOnly" });
+  assert.equal(report.proofPlan.status, "planned");
+  assert.deepEqual(report.proofPlan.changes, []);
   assert(!report.blockers.includes("operationalAdmissionUnavailable"));
   assert(!report.blockers.includes("nativeMissingLinkDispositionDiffers"));
-  assert(report.blockers.includes("ticketReviewAuthorityAndNotificationParityPending"));
-  assert.equal(report.decisions.recipe.publicationEligibility, "protectedApplicationPending");
+  assert(report.blockers.includes("linkedAdmissionProductionSelectionBlocked"));
+  assert.equal(report.decisions.recipe.publicationEligibility, "protectedNoChange");
 
   const { acquired: unavailable } = await compare({ selected: linked, childStatus: 503 });
   assert.equal(recipeCollectionOutcome(unavailable.replay.steps), "fetch_error");
@@ -433,4 +436,133 @@ test("the same year and facts cannot substitute for the exact frozen edition and
       /exact source, frozen edition and two-page proof/,
     );
   }
+});
+
+test("the native admission comparison preserves sale, sold-out and exact URL notification effects", async () => {
+  const linked = { ...recipe, linkedAdmission: true };
+  const unchanged = await compare({ selected: linked });
+  assert.equal(unchanged.decisions.recipe.publicationEligibility, "protectedNoChange");
+  assert.deepEqual(unchanged.proofPlan.changes, []);
+  assert.deepEqual(unchanged.decisions.recipe.proposedDownstreamWork, {
+    notifications: [],
+    playlistJobs: 0,
+  });
+
+  const oldUrl = origin + "/previous-tickets";
+  const changed = await compare({
+    selected: linked,
+    catalogue: { ...current, ticketStatus: "sold_out", ticketsUrl: oldUrl },
+    frozen: {
+      ...baseline,
+      tickets: { ...baseline.tickets, ticketStatus: "SOLD_OUT", ticketsUrl: oldUrl },
+    },
+  });
+  assert.equal(changed.decisions.recipe.publicationEligibility, "protectedApprovalRequired");
+  assert.deepEqual(changed.decisions.recipe.changes, changed.decisions.legacy.changes);
+  assert.deepEqual(
+    changed.decisions.recipe.changes.map(({ field }) => field),
+    ["ticketsUrl", "ticketStatus"],
+  );
+  assert.deepEqual(
+    changed.decisions.recipe.proposedDownstreamWork,
+    changed.decisions.legacy.proposedDownstreamWork,
+  );
+  assert.deepEqual(
+    changed.decisions.recipe.proposedDownstreamWork.notifications.map(({ type }) => type),
+    ["TICKETS_ON_SALE", "TICKETS_ON_SALE"],
+  );
+  const soldOut = await compare({ selected: linked, tickets: soldOutTicketPage(officialTickets) });
+  assert.deepEqual(
+    soldOut.decisions.recipe.proposedDownstreamWork,
+    soldOut.decisions.legacy.proposedDownstreamWork,
+  );
+  assert.equal(
+    soldOut.decisions.recipe.proposedDownstreamWork.notifications[0].type,
+    "TICKETS_SOLD_OUT",
+  );
+});
+
+test("the native comparison retains the raw date decision beside the protected correction policy", async () => {
+  const linked = { ...recipe, linkedAdmission: true };
+  const datesOnly = homepage.replace('href="/tickets"', 'href="/merchandise"');
+  const filled = await compare({
+    selected: linked,
+    home: datesOnly,
+    catalogue: { ...current, startDate: undefined, endDate: undefined },
+    frozen: { ...baseline, startDate: null, endDate: null },
+  });
+  assert.equal(filled.proofPlan.requiresDateCorrection, false);
+  assert(
+    !filled.comparison.differences.some(
+      ({ section, key }) =>
+        section === "decision" && (key === "changes" || key === "proposedDownstreamWork"),
+    ),
+  );
+
+  const drift = await compare({ selected: linked, home: datesOnly.replace("26-29", "27-30") });
+  assert.equal(drift.recipeOutcome, "success");
+  assert.deepEqual(drift.proofPlan, {
+    status: "blocked",
+    reason: "admissionDateCorrectionUnproven",
+  });
+  assert.deepEqual(
+    drift.decisions.legacy.changes.map(({ field, reviewRequired }) => [field, reviewRequired]),
+    [
+      ["startDate", true],
+      ["endDate", true],
+    ],
+  );
+  assert.deepEqual(drift.decisions.recipe.proposedDownstreamWork, {
+    notifications: [],
+    playlistJobs: 0,
+  });
+
+  const correction = await compare({
+    selected: linked,
+    home: homepage.replace("26-29", "27-30"),
+    tickets: officialTickets.replaceAll("26-29", "27-30"),
+  });
+  assert.equal(correction.proofPlan.requiresDateCorrection, true);
+  assert.deepEqual(correction.decisions.recipe.reviewReasons, [
+    "dateCorrectionConfirmationRequired",
+  ]);
+  assert.deepEqual(correction.decisions.recipe.changes, correction.decisions.legacy.changes);
+  assert.deepEqual(correction.decisions.legacy.proposedDownstreamWork.notifications, []);
+  assert.deepEqual(
+    correction.decisions.recipe.proposedDownstreamWork.notifications.map(({ type }) => type),
+    ["FESTIVAL_DATE_MOVED", "FESTIVAL_DATE_MOVED"],
+  );
+
+  const childOnly = await compare({
+    selected: linked,
+    tickets: officialTickets.replaceAll("26-29", "27-30"),
+  });
+  assert.equal(childOnly.legacyFacts.startDate, "2027-08-27");
+  assert.equal(childOnly.recipeOutcome, "parser_error");
+  assert.equal(childOnly.proofPlan.status, "blocked");
+  assert.deepEqual(childOnly.decisions.recipe.proposedDownstreamWork, {
+    notifications: [],
+    playlistJobs: 0,
+  });
+});
+
+test("the native plan stays independent of legacy discovery and retains the measured route difference", async () => {
+  const selected = structuredClone({ ...recipe, linkedAdmission: true });
+  selected.steps[1].access.targetPath = "/ticket-office";
+  const result = await compare({
+    selected,
+    routes: { ...binding, documentPaths: ["/", "/ticket-office"] },
+    home: homepage.replace('href="/tickets"', 'href="/ticket-office"'),
+  });
+  assert.deepEqual(result.requests, [root, origin + "/ticket-office"]);
+  assert.deepEqual(result.legacyRequests, [root]);
+  assert(result.blockers.includes("legacyDiscoveryDiffers"));
+  assert.equal(result.legacyFacts.ticketsUrl, null);
+  assert.equal(result.recipeFacts.ticketsUrl, origin + "/ticket-office");
+  assert.equal(result.proofPlan.status, "planned");
+  assert.equal(result.decisions.recipe.changes[0].field, "ticketsUrl");
+  assert.equal(
+    result.decisions.recipe.proposedDownstreamWork.notifications[0].type,
+    "TICKETS_ON_SALE",
+  );
 });
