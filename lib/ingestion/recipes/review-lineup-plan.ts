@@ -18,6 +18,10 @@ export type LineupPlanningBaseline = {
 };
 export type LineupPlanningIdentity = AliasArtist & { identitySha256: string };
 export type RosterProofArtist = AliasArtist & { identityState?: ArtistIdentityState };
+type ScopedLineupReviewPolicy = {
+  scope: "scopedLineupNoChange";
+  globalArtists: RosterProofArtist[];
+};
 export const MAX_ROSTER_PROOF_ARTISTS = 10_000;
 
 const blocked = <T extends string>(reason: T) => ({ status: "blocked" as const, reason });
@@ -74,10 +78,42 @@ export function planLineupReview(
   lineup: LineupPlanningBaseline["lineup"],
   identities: readonly LineupPlanningIdentity[],
   observation?: LineupObservation,
+  policy?: ScopedLineupReviewPolicy,
 ) {
   const { batch, announcements, selected, ids } = prepared;
+  const scopedNoChange = policy?.scope === "scopedLineupNoChange";
+  if (scopedNoChange) {
+    if (
+      !observation?.interval ||
+      observation.editionProof.scope !== "htmlSection" ||
+      observation.interval.cardCount !== announcements.length ||
+      observation.items.length !== announcements.length ||
+      announcements.some(
+        ({ value }, index) =>
+          observation.items[index].matchIndex !== index ||
+          observation.items[index].value !== value.billingText,
+      )
+    )
+      return blocked("unsupportedClaims");
+
+    const roster = lineup
+      .filter(({ billing, status }) => billing === "LINEUP" && status === "ANNOUNCED")
+      .sort((left, right) => left.position - right.position);
+    if (
+      roster.length !== announcements.length ||
+      new Set(roster.map(({ position }) => position)).size !== roster.length ||
+      announcements.some(
+        ({ value }, index) => selected.get(value.billingText)?.artistId !== roster[index].artistId,
+      )
+    )
+      return blocked("scopedLineupNoChangeRequired");
+
+    if (!hasRosterOnlyIdentityProof([...selected.values()], policy.globalArtists))
+      return blocked("rosterIdentityNotEstablished");
+  }
+
   const reader = observation?.editionProof.valueReader;
-  const allowRosterProof = reader?.kind === "html" && Boolean(reader.cardProof);
+  const allowRosterProof = scopedNoChange || (reader?.kind === "html" && Boolean(reader.cardProof));
   const identityById = new Map(identities.map((identity) => [identity.id, identity]));
   const aliases = artistAliasIndex([...identities]);
   for (const { artistId, artist } of lineup) {
@@ -116,6 +152,7 @@ export function planLineupReview(
     return blocked("cancelledArtist");
   }
   const additions = previewAnnouncementRoster(existing, resolved).slice(existing.length);
+  if (scopedNoChange && additions.length) return blocked("scopedLineupNoChangeRequired");
   return { status: "planned" as const, additions, resolved };
 }
 

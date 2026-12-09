@@ -297,21 +297,32 @@ cancelled entries and wrong billing fail closed. An artist not on that
 roster needs the existing linked-identity digest and reviewed addition.
 An unchanged review produces a receipt but no catalogue publication.
 
-The offline `lineupCardInterval` reader handles one required HTML entry
-document with a unique scoped edition heading and an exact canonical URL.
-The document title corroborates the edition. Within that section, bounded
-child selectors resolve one group, its card slots and one visible credit and
-date per card. All cards must report the same consecutive, valid interval.
-The diagnostic retains the dates, card count and evidence locator with the
+The `lineupCardInterval` reader handles one required HTML entry document
+with a unique scoped edition heading and an exact canonical URL. The document
+title corroborates the edition. Within that section, bounded child selectors
+resolve one group, its card slots and one visible credit and date per card.
+All cards must report the same consecutive, valid interval. The diagnostic
+retains both endpoints, the card count and the evidence locator with the
 ordered ordinary lineup credits. Collection completeness describes the
-captured cards. Catalogue completeness and artist identity remain under
-their existing review rules.
+captured cards.
 
-The #889 comparison includes both observed interval endpoints and the
-frozen catalogue dates. A coherent date shift remains visible in offline
-evidence and blocks the scoped decision. Missing or contradictory interval
-evidence also blocks it. This profile stays in offline replay while source
-decision and downstream parity are reviewed.
+The protected path requires one exact registered source URL and no fetch
+alias, discovery or header override. Selection compares the supplied capture
+with the current edition interval. Staging and approval require native
+acquisition evidence from that URL without redirects and compare both date
+endpoints with the frozen and current catalogue. The #889 comparison retains
+coherent date shifts for diagnosis. Missing or contradictory interval evidence
+blocks the decision.
+
+This path can record a no-change decision for the same ordered set of
+already-announced ordinary roster entries. A reviewer maps each sealed label
+to its one current canonical owner. The transaction verifies uniqueness in
+the bounded global name and alias registry and rechecks linked identity
+proofs when supplied. Missing linked proofs are eligible only under the
+existing roster-only identity state check. Additions, omissions, reordering,
+cancelled rows and other billing are ineligible on this path. An approval
+records an audit receipt without a catalogue publication or provider work.
+The selection of a production source remains a separate rollout decision.
 
 The offline `headliners` field uses an explicit selector in a unique edition
 section of a required HTML document. It retains the matched labels and their

@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { readRecipeCatalogueContext } from "./catalogue-context.ts";
 import { loadApplicableRecipeDraft, requireRecipeAdministrator, type Captures } from "./drafts.ts";
 import { replayRecipe } from "./replay.ts";
+import { verifyScopedLineupInterval } from "./review-lineup-scope.ts";
 import { MAX_DOCUMENT_BYTES, MAX_DOCUMENTS } from "./schema.ts";
 
 export class RecipeSelectionConflictError extends Error {}
@@ -94,6 +96,14 @@ export async function changeRecipeActivation(db: PrismaClient, input: Activation
 
       let editionId: string | null = null;
       let documents: Prisma.InputJsonValue = [];
+      let scopedLineup:
+        | {
+            editionId: string;
+            year: number;
+            entryUrl: string;
+            observation: ReturnType<typeof replayRecipe>["observations"]["lineup"];
+          }
+        | undefined;
       if (revision !== null) {
         const pair = await loadApplicableRecipeDraft(tx, {
           ...where,
@@ -108,6 +118,14 @@ export async function changeRecipeActivation(db: PrismaClient, input: Activation
           );
         }
         documents = replay.documents;
+        if (pair.recipe.steps[0].lineupCardInterval) {
+          scopedLineup = {
+            editionId: pair.editionId,
+            year: pair.binding.editionYear,
+            entryUrl: pair.binding.origin + pair.binding.entryPath,
+            observation: replay.observations.lineup,
+          };
+        }
       }
 
       const generation = intent.expectedGeneration + 1;
@@ -133,6 +151,26 @@ export async function changeRecipeActivation(db: PrismaClient, input: Activation
           "Recipe selection cannot replace a live legacy lease",
         );
 
+      let lineupInterval: Prisma.InputJsonValue | undefined;
+      if (scopedLineup) {
+        // Confirm dates after locking selection and source in the native claim order.
+        // A failure here rolls back the pointer and the source version barrier.
+        const [edition] = await tx.$queryRaw<{ id: string }[]>`
+          SELECT id FROM "FestivalEdition"
+          WHERE id = ${scopedLineup.editionId} AND "recordState" = 'CURRENT' AND year = ${scopedLineup.year}
+          FOR SHARE
+        `;
+        if (!edition) throw new RecipeSelectionConflictError("Recipe edition is not current");
+        const currentEdition = await readRecipeCatalogueContext(tx, edition.id, 3);
+        const interval = verifyScopedLineupInterval(
+          scopedLineup.observation,
+          scopedLineup.entryUrl,
+          currentEdition,
+        );
+        if (interval.status === "blocked") throw new RecipeSelectionConflictError(interval.reason);
+        lineupInterval = interval.interval;
+      }
+
       await tx.adminAuditEntry.create({
         data: {
           actorId: intent.actorId,
@@ -143,7 +181,13 @@ export async function changeRecipeActivation(db: PrismaClient, input: Activation
             revision: current?.revision ?? null,
             generation: current?.generation ?? 0,
           },
-          afterValue: { revision, generation, editionId, documents },
+          afterValue: {
+            revision,
+            generation,
+            editionId,
+            documents,
+            ...(lineupInterval && { lineupInterval }),
+          },
           metadata: { reason: intent.reason, selectionIntentV1: intent.digest },
         },
       });

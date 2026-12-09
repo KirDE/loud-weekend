@@ -9,6 +9,10 @@ import {
 import { buildSingleDocumentMigrationLedger } from "../lib/ingestion/recipe-migration-ledger.ts";
 import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
 import {
+  planLineupReview,
+  prepareLineupReview,
+} from "../lib/ingestion/recipes/review-lineup-plan.ts";
+import {
   datedLineupFixtureBinding,
   datedLineupFixtureHtml,
   datedLineupFixtureRecipe,
@@ -608,8 +612,8 @@ function scopedLineupCase(cards) {
   };
 }
 
-test("scoped card comparison retains the frozen interval, additive order and reviewed identity", () => {
-  const unchanged = scopedLineupCase(scopedArtists.slice(0, 1));
+test("scoped card comparison proves partial no-change and records the blocked linked addition", () => {
+  const { input: unchanged } = scopedNoChangeFixture();
   const changed = scopedLineupCase(scopedArtists);
   const retained = reportSingleDocumentMigrationCase(unchanged, revisions);
   const addition = reportSingleDocumentMigrationCase(changed, revisions);
@@ -618,21 +622,15 @@ test("scoped card comparison retains the frozen interval, additive order and rev
     legacy: "noEligiblePublication",
     recipe: "noEligiblePublication",
   });
-  assert.equal(addition.recipeLineupDecision, "additions");
+  assert.equal(addition.recipeLineupDecision, "blocked");
   assert.deepEqual(addition.lineupEdition.expected, scopedDates);
   assert.deepEqual(addition.lineupEdition.legacy, { observed: scopedDates, blocker: null });
   assert.deepEqual(addition.lineupEdition.recipe, { observed: scopedDates, blocker: null });
-  assert.equal(addition.lineupEdition.downstreamWork.recipe, "playlistRefreshDeferred");
+  assert.equal(addition.lineupEdition.downstreamWork.recipe, "noEligiblePublication");
   assert.ok(addition.evidenceGaps.includes("downstreamProposalNotEvaluated"));
   assert.equal(addition.comparison.status, "unresolvedDifference");
   assert.ok(addition.comparison.differences.some(({ key }) => key === "publicationEligibility"));
-  assert.ok(addition.comparison.differences.some(({ key }) => key === "proposedDownstreamWork"));
-  assert.deepEqual(addition.observedFields.recipe, [
-    "endDate",
-    "lineup",
-    "reviewedArtistClaims",
-    "startDate",
-  ]);
+  assert.deepEqual(addition.observedFields.recipe, ["endDate", "lineup", "startDate"]);
   const comparison = replaySingleDocumentMigrationCase(changed);
   assert.deepEqual(
     comparison.legacy.extraction.lineup,
@@ -641,22 +639,156 @@ test("scoped card comparison retains the frozen interval, additive order and rev
   assert.deepEqual(comparison.recipe.replay.observations.lineup.value, ["Original Act", "New Act"]);
   assert.equal(comparison.legacy.extraction.artistListMode, "additive");
   assert.equal(comparison.legacy.extraction.lineupScope, "announcement");
-  assert.deepEqual(comparison.recipe.lineupPlan.additions, [scopedArtists[1].id]);
-
-  const missingLinkedProof = structuredClone(changed);
-  missingLinkedProof.reviewedLineup.selection[1].identitySha256 = null;
-  assert.equal(
-    replaySingleDocumentMigrationCase(missingLinkedProof).recipe.lineupPlan.reason,
-    "rosterIdentityNotEstablished",
-  );
-  const finalRoster = structuredClone(changed);
-  finalRoster.baseline.completeness = "complete";
-  finalRoster.reviewedLineup.completeness = "COMPLETE";
-  assert.equal(
-    replaySingleDocumentMigrationCase(finalRoster).recipe.lineupPlan.reason,
-    "finalLineupRequiresReview",
-  );
+  assert.deepEqual(comparison.legacy.decision.changes, [
+    { kind: "artist_added", field: "lineup", after: "New Act", reviewRequired: false },
+  ]);
+  assert.equal(comparison.legacy.decision.publishable, true);
+  assert.deepEqual(addition.lineupEdition.downstreamWork, {
+    legacy: "notEvaluated",
+    recipe: "noEligiblePublication",
+  });
+  assert.ok(addition.comparison.differences.some(({ key }) => key === "proposedDownstreamWork"));
+  assert.deepEqual(comparison.recipe.lineupPlan, {
+    status: "blocked",
+    reason: "scopedLineupNoChangeRequired",
+  });
+  const legacyChanges = addition.comparison.differences.find(({ key }) => key === "changes");
+  assert.equal(legacyChanges.beforeDigest, migrationDigest(comparison.legacy.decision.changes));
+  assert.equal(legacyChanges.afterDigest, migrationDigest([]));
   assert.deepEqual(changed.baseline.lineup, ["Original Act"]);
+});
+
+function scopedNoChangeFixture() {
+  const input = scopedLineupCase(scopedArtists);
+  const { identities, selection } = input.reviewedLineup;
+  const roster = identities.map(({ id, name, aliases }, index) => ({
+    artistId: id,
+    artist: { name, aliases },
+    billing: "LINEUP",
+    status: "ANNOUNCED",
+    position: index + 4,
+  }));
+  const globalArtists = input.artists;
+  globalArtists[0].identityState = "UNRESOLVED";
+  selection[0].identitySha256 = null;
+  input.baseline.lineup = roster.map(({ artist }) => artist.name);
+  input.reviewedLineup.lineup = roster;
+  input.reviewedLineup.identities = identities.slice(1);
+  const { recipe: replayed } = replaySingleDocumentMigrationCase(input);
+  const { batch } = replayed.preview;
+  const { lineup: observation } = replayed.replay.observations;
+  const prepared = prepareLineupReview(batch, selection);
+  assert.equal(prepared.status, "prepared");
+  return { input, batch, observation, identities, selection, roster, globalArtists, prepared };
+}
+
+test("protected scoped no-change accepts only one full ordered bill of current ordinary members", () => {
+  const { batch, observation, identities, selection, roster, globalArtists, prepared } =
+    scopedNoChangeFixture();
+  const policy = { scope: "scopedLineupNoChange", globalArtists };
+  const plan = planLineupReview(
+    prepared,
+    roster.toReversed(),
+    identities.slice(1),
+    observation,
+    policy,
+  );
+  assert.equal(plan.status, "planned");
+  assert.deepEqual(plan.additions, []);
+  assert.deepEqual(
+    plan.resolved.batch.observations.map(({ value }) => value.identity.artistId),
+    roster.map(({ artistId }) => artistId),
+  );
+  assert.equal(prepareLineupReview(batch, selection.slice(1)).reason, "intentMismatch");
+
+  const blocked = { status: "blocked", reason: "scopedLineupNoChangeRequired" };
+  for (const changedRoster of [
+    roster.slice(0, 1),
+    roster.map((row, i) => ({ ...row, position: 1 - i })),
+    roster.map((row) => ({ ...row, position: 0 })),
+    [{ ...roster[0], status: "CANCELLED" }, roster[1]],
+    [{ ...roster[0], billing: "HEADLINER" }, roster[1]],
+    [...roster, { ...roster[0], artistId: "another-announced-artist", position: 10 }],
+  ]) {
+    assert.deepEqual(
+      planLineupReview(prepared, changedRoster, identities, observation, policy),
+      blocked,
+    );
+  }
+
+  // The added artist has a matching linked digest. That still cannot extend this profile.
+  const fullyLinked = prepareLineupReview(
+    batch,
+    selection.map((entry, i) => ({ ...entry, identitySha256: identities[i].identitySha256 })),
+  );
+  assert.deepEqual(
+    planLineupReview(fullyLinked, roster.slice(0, 1), identities, observation, policy),
+    blocked,
+  );
+
+  const { interval: _interval, ...yearOnly } = observation;
+  assert.deepEqual(planLineupReview(prepared, roster, identities, yearOnly, policy), {
+    status: "blocked",
+    reason: "unsupportedClaims",
+  });
+  assert.deepEqual(
+    planLineupReview(
+      prepared,
+      roster,
+      identities,
+      { ...observation, interval: { ...observation.interval, cardCount: 1 } },
+      policy,
+    ),
+    { status: "blocked", reason: "unsupportedClaims" },
+  );
+});
+
+test("protected scoped no-change checks global alias ownership and identity state for every member", () => {
+  const { batch, observation, identities, selection, roster, globalArtists, prepared } =
+    scopedNoChangeFixture();
+  const blocked = { status: "blocked", reason: "rosterIdentityNotEstablished" };
+  const planFor = (entries) =>
+    planLineupReview(prepared, roster, identities.slice(1), observation, {
+      scope: "scopedLineupNoChange",
+      globalArtists: entries,
+    });
+  assert.equal(
+    planFor([{ ...globalArtists[0], identityState: "RETRYABLE" }, globalArtists[1]]).status,
+    "planned",
+  );
+  assert.deepEqual(planFor(globalArtists.slice(1)), blocked);
+  assert.deepEqual(
+    planFor([{ ...globalArtists[0], identityState: "AMBIGUOUS" }, globalArtists[1]]),
+    blocked,
+  );
+  assert.deepEqual(
+    planFor([globalArtists[0], { ...globalArtists[1], identityState: undefined }]),
+    blocked,
+  );
+  assert.deepEqual(
+    planFor([
+      ...globalArtists,
+      {
+        id: "artist-outside-frozen-roster",
+        slug: "artist-outside-frozen-roster",
+        name: "Other Artist",
+        aliases: [selection[1].billingText],
+        identityState: "LINKED",
+      },
+    ]),
+    blocked,
+  );
+  const changedDigest = prepareLineupReview(batch, [
+    selection[0],
+    { ...selection[1], identitySha256: "f".repeat(64) },
+  ]);
+  assert.deepEqual(
+    planLineupReview(changedDigest, roster, identities.slice(1), observation, {
+      scope: "scopedLineupNoChange",
+      globalArtists,
+    }),
+    { status: "blocked", reason: "artistIdentityChanged" },
+  );
 });
 
 test("scoped lineup compares coherent drift separately from contradictory or wrong-edition cards", () => {
@@ -721,10 +853,10 @@ test("scoped lineup compares coherent drift separately from contradictory or wro
   );
   assert.deepEqual(
     ledger.cases.map(({ report }) => report.recipeLineupDecision),
-    ["noChanges", "additions", "blocked"],
+    ["noChanges", "blocked", "blocked"],
   );
   assert.deepEqual(
     ledger.cases.map(({ blocker }) => blocker),
-    ["unresolvedDifference", "unresolvedDifference", "unresolvedDifference"],
+    ["unresolvedDifference", "unexpectedRecipeDecision", "unresolvedDifference"],
   );
 });

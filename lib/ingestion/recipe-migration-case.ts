@@ -121,6 +121,7 @@ function projectReviewedLineup(
   batch: Parameters<typeof prepareLineupReview>[0],
   sha256: string,
   observation: ReplayObservations["lineup"],
+  scopedNoChange: boolean,
 ) {
   const pilot = input.reviewedLineup;
   if (!pilot) return null;
@@ -156,10 +157,15 @@ function projectReviewedLineup(
     pilot.lineup,
     pilot.identities.filter(({ id }) => selectedIds.has(id)),
     observation,
+    scopedNoChange ? { scope: "scopedLineupNoChange", globalArtists: input.artists } : undefined,
   );
   if (plan.status === "blocked") return plan;
   const rosterOnly = intent.artists.filter(({ identitySha256 }) => identitySha256 === null);
-  if (rosterOnly.length && !hasRosterOnlyIdentityProof(rosterOnly, input.artists))
+  if (
+    !scopedNoChange &&
+    rosterOnly.length &&
+    !hasRosterOnlyIdentityProof(rosterOnly, input.artists)
+  )
     return { status: "blocked" as const, reason: "rosterIdentityNotEstablished" };
   if (plan.additions.length && finalLineupBlocksAdditions(pilot))
     return { status: "blocked" as const, reason: "finalLineupRequiresReview" };
@@ -247,7 +253,7 @@ export function replaySingleDocumentMigrationCase(input: Case) {
     : null;
   const lineupPlan = lineupEdition?.recipe.blocker
     ? { status: "blocked" as const, reason: lineupEdition.recipe.blocker }
-    : projectReviewedLineup(input, preview.batch, prepared.sha256, lineup);
+    : projectReviewedLineup(input, preview.batch, prepared.sha256, lineup, !!scopedStep);
   const headlinerPlan = pair.recipe.steps.some(({ fields }) => fields.headliners)
     ? projectHeadliners(input, replay.preview.observations)
     : null;
@@ -346,13 +352,7 @@ export function reportSingleDocumentMigrationCase(
   const legacyPublicationEligible = legacy.decision.publishable && !legacyEditionBlocker;
   const legacyDownstreamWork =
     lineupEdition && !legacy.decision.publishable ? "noEligiblePublication" : "notEvaluated";
-  // The protected additive publication policy defers playlists. This projection runs no publication.
-  const recipeDownstreamWork =
-    !lineupEdition || !plan
-      ? "notEvaluated"
-      : plan.status === "additions"
-        ? "playlistRefreshDeferred"
-        : "noEligiblePublication";
+  const recipeDownstreamWork = lineupEdition && plan ? "noEligiblePublication" : "notEvaluated";
   const identities = input.reviewedLineup
     ? {
         legacy: resolveMigrationLineupLabels(

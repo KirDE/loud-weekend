@@ -124,6 +124,12 @@ import {
 } from "../lib/ingestion/recipes/drafts.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import {
+  datedLineupFixtureBinding,
+  datedLineupFixtureHtml,
+  datedLineupFixtureRecipe,
+  datedLineupFixtureUrl,
+} from "./support/recipe-lineup-cards.ts";
+import {
   organizerFixtureBinding,
   organizerFixtureName,
   organizerFixtureRecipe,
@@ -4055,6 +4061,312 @@ test("exact organizer approval publishes once, then records an observed no-op wi
     newerEntry,
   ]);
   assert.deepEqual(await jobs(), beforeJobs);
+});
+
+test("direct scoped lineup requires exact current dates and an unchanged reviewed roster", async (t) => {
+  const { edition, source, scope, user } = await createFixture("scoped-lineup-no-change");
+  const sourceWhere = { id: source.id };
+  const editionWhere = { id: edition.id };
+  const interval = {
+    startDate: "2027-08-20",
+    endDate: "2027-08-22",
+    cardCount: 2,
+    selector: datedLineupFixtureRecipe.steps[0].lineupCardInterval.dateSelector,
+  };
+  t.after(() => db.festivalSource.update({ where: sourceWhere, data: { enabled: false } }));
+  const artist = async (position: number, name: string, linked: boolean) =>
+    db.artist.create({
+      data: {
+        slug: `scoped-lineup-fixture-${position}`,
+        name,
+        identityState: linked ? "LINKED" : "UNRESOLVED",
+        genres: [],
+        aliases: [],
+        topTracks: [],
+        recentSetlists: [],
+        freshness: {},
+        ...(linked && {
+          identities: { create: { provider: "spotify", externalId: randomUUID() } },
+        }),
+      },
+    });
+  const unresolved = await artist(0, "Scoped Ordinary Unresolved Fixture", false);
+  const linked = await artist(1, "Scoped Ordinary Linked Fixture", true);
+  const extra = await artist(2, "Scoped Extra Linked Fixture", true);
+  await db.artistWatch.create({
+    data: { userId: user.id, artistId: extra.id, channel: "TELEGRAM" },
+  });
+  await db.lineupEntry.createMany({
+    data: [unresolved, linked].map((row, position) => ({
+      editionId: edition.id,
+      artistId: row.id,
+      position,
+      billing: "LINEUP",
+    })),
+  });
+  const readRoster = () =>
+    db.lineupEntry.findMany({
+      where: { editionId: edition.id },
+      orderBy: { position: "asc" },
+    });
+  const roster = await readRoster();
+  const readEffects = async () => ({
+    publications: await db.catalogPublication.count(),
+    providerJobs: await db.catalogPlaylistRefresh.count(),
+    notificationWork: await db.ingestionNotificationOutbox.count(),
+    notifications: await db.notificationEvent.count(),
+    identities: await db.artistIdentity.count(),
+  });
+  const effects = await readEffects();
+  await db.festivalEdition.update({
+    where: editionWhere,
+    data: { startDate: new Date(interval.startDate), endDate: new Date(interval.endDate) },
+  });
+  await db.festivalSource.update({
+    where: sourceWhere,
+    data: {
+      url: datedLineupFixtureUrl,
+      parserKey: "manual_review",
+      enabled: true,
+      cadenceSeconds: 86400,
+      configurationBackfilledAt: new Date(),
+      fetchUrl: datedLineupFixtureUrl,
+    },
+  });
+  const register = () =>
+    registerRecipeDraft(db, scope, datedLineupFixtureBinding, datedLineupFixtureRecipe);
+  await assert.rejects(register, /exact direct source without overrides/);
+  await db.festivalSource.update({ where: sourceWhere, data: { fetchUrl: null } });
+  await register();
+
+  const unchangedBody = datedLineupFixtureHtml([unresolved, linked]);
+  const evidence = (body: string, observedAt = new Date().toISOString()) => ({
+    url: datedLineupFixtureUrl,
+    format: "html" as const,
+    observedAt,
+    body,
+  });
+  const select = (body = unchangedBody) =>
+    changeRecipeActivation(db, {
+      ...scope,
+      expectedGeneration: 0,
+      reason: "Exercise direct interval and exact unchanged roster",
+      target: { revision: 1, captures: [evidence(body)] },
+    });
+  for (const [changed, restore] of [
+    [{ startDate: new Date("2027-08-21") }, { startDate: new Date(interval.startDate) }],
+    [{ endDate: new Date("2027-08-23") }, { endDate: new Date(interval.endDate) }],
+    [{ endDate: null }, { endDate: new Date(interval.endDate) }],
+  ] as const) {
+    await db.festivalEdition.update({ where: editionWhere, data: changed });
+    const sourceBefore = await db.festivalSource.findUniqueOrThrow({ where: sourceWhere });
+    await assert.rejects(() => select(), /recipeEditionDates(?:Mismatch|Unproven)/);
+    assert.deepEqual(
+      await db.festivalSource.findUniqueOrThrow({ where: sourceWhere }),
+      sourceBefore,
+    );
+    assert.equal(await pinActiveRecipe(db, source.id), null);
+    await db.festivalEdition.update({ where: editionWhere, data: restore });
+  }
+  await assert.rejects(() =>
+    select(unchangedBody.replace(datedLineupFixtureUrl, "https://foreign.example/")),
+  );
+  for (const [override, restore] of [
+    [{ followLinkPattern: "/artists" }, { followLinkPattern: null }],
+    [{ requestHeaders: { accept: "text/html" } }, { requestHeaders: Prisma.DbNull }],
+  ] as const) {
+    await db.festivalSource.update({ where: sourceWhere, data: override });
+    await assert.rejects(() => select(), /exact direct source without overrides/);
+    await db.festivalSource.update({ where: sourceWhere, data: restore });
+  }
+  const selected = await select();
+  assert.equal(selected.generation, 1);
+  const selectionAudit = await db.adminAuditEntry.findMany({
+    where: { action: "importer.recipe.selection.changed", resourceKey: source.id },
+  });
+  assert.equal(selectionAudit.length, 1);
+  assert.deepEqual((selectionAudit[0].afterValue as Prisma.JsonObject).lineupInterval, interval);
+
+  const claim = async () => {
+    await db.festivalSource.update({ where: sourceWhere, data: { nextRunAt: new Date(0) } });
+    const value = await claimRecipeSourceLease(db, {
+      ...scope,
+      owner: randomUUID(),
+      ttlMs: 120_000,
+    });
+    assert(value);
+    return value;
+  };
+  const workerContext = { trigger: "MANUAL" as const, sourceCommit: "a".repeat(40) };
+  const manual = await claim();
+  const manualCapture = await storeRecipeCaptures(
+    db,
+    { ...scope, revision: 1 },
+    [evidence(unchangedBody, manual.lease.updatedAt.toISOString())],
+    { now: new Date().toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString() },
+    { id: manual.pin.attemptId, owner: manual.lease.owner, updatedAt: manual.lease.updatedAt },
+  );
+  assert.deepEqual(
+    await stageRecipeReview(db, {
+      captureId: manualCapture.id,
+      actorId: scope.actorId,
+      sourceCommit: workerContext.sourceCommit,
+    }),
+    { status: "blocked", reason: "lineupAcquisitionUnproven" },
+  );
+  assert.equal(await releaseOwnedSourceLease(db, manual.lease), true);
+
+  const request =
+    (body: string): NonNullable<Parameters<typeof executeDueRecipe>[3]> =>
+    () =>
+    async (url) => {
+      assert.equal(url, datedLineupFixtureUrl);
+      return new Response(body, { headers: { "content-type": "text/html" } });
+    };
+  for (const [property, value] of [
+    ["redirected", true],
+    ["url", datedLineupFixtureUrl.slice(0, -1)],
+  ] as const) {
+    const active = await claim();
+    const result = await executeDueRecipe(db, active, workerContext, () => async () => {
+      const response = new Response(unchangedBody, { headers: { "content-type": "text/html" } });
+      return Object.defineProperty(response, property, { value });
+    });
+    assert.deepEqual(result, { status: "failed", reason: "fetch_error" });
+    assert.equal(await readRecipeImportEvent(db, active.pin.attemptId), null);
+  }
+  const incomplete = await claim();
+  assert.deepEqual(
+    await executeDueRecipe(
+      db,
+      incomplete,
+      workerContext,
+      request(unchangedBody.replace(/<h5>[^<]*<span>[^<]*<\/span><\/h5>/, "")),
+    ),
+    { status: "failed", reason: "parser_error" },
+  );
+  assert.equal(await readRecipeImportEvent(db, incomplete.pin.attemptId), null);
+  const shifted = datedLineupFixtureHtml(
+    [unresolved, linked].map(({ name }) => ({ name, date: "13 ● 14 ● 15 August" })),
+  );
+  const shiftedClaim = await claim();
+  const drift = await runClaimedRecipe(db, shiftedClaim, workerContext, request(shifted));
+  assert(drift.status === "blocked");
+  assert.equal(drift.reason, "recipeEditionDatesMismatch");
+  assert.deepEqual(
+    await executeDueRecipe(db, shiftedClaim, workerContext, () => async () => {
+      assert.fail("sealed drift must be classified without refetching");
+    }),
+    { status: "failed", reason: "parser_error" },
+  );
+  assert.equal(await readRecipeImportEvent(db, shiftedClaim.pin.attemptId), null);
+  const failed = await db.festivalSource.findUniqueOrThrow({ where: sourceWhere });
+  assert.equal(failed.consecutiveFailures, 4);
+  assert.equal(failed.lastError, "parser_error");
+  assert.equal(failed.lastSuccessAt, null);
+  const staleClaim = await claim();
+  await db.festivalEdition.update({
+    where: editionWhere,
+    data: { endDate: new Date("2027-08-23") },
+  });
+  await assert.rejects(
+    () => executeDueRecipe(db, staleClaim, workerContext, request(unchangedBody)),
+    /staging is no longer applicable/,
+  );
+  await db.festivalEdition.update({
+    where: editionWhere,
+    data: { endDate: new Date(interval.endDate) },
+  });
+  const stale = await db.festivalSource.findUniqueOrThrow({ where: sourceWhere });
+  assert.equal(stale.consecutiveFailures, failed.consecutiveFailures);
+  assert.deepEqual(stale.lastAttemptAt, failed.lastAttemptAt);
+  assert.equal(stale.lastSuccessAt, null);
+  assert.equal(
+    await db.ingestionAttempt.count({ where: { requestedUrl: datedLineupFixtureUrl } }),
+    0,
+  );
+
+  const stage = async (body: string) => {
+    const active = await claim();
+    assert.deepEqual(await executeDueRecipe(db, active, workerContext, request(body)), {
+      status: "reviewPending",
+    });
+    const capture = await db.importerRecipeCaptureRun.findFirstOrThrow({
+      where: { pinId: active.pin.attemptId },
+      include: { stagedAttempt: { include: { candidate: true } } },
+    });
+    const candidateId = capture.stagedAttempt?.candidate?.id;
+    assert(candidateId);
+    assert.equal(await readRecipeImportEvent(db, active.pin.attemptId), null);
+    return {
+      candidateId,
+      captureId: capture.id,
+      manifestSha256: capture.manifestSha256,
+      actorId: scope.actorId,
+    };
+  };
+  const intact = await stage(unchangedBody);
+  const identities = await inspectRecipeLineupIdentities(db, scope.actorId, [linked.id, extra.id]);
+  const reviewedArtist = ({ id, name }: { id: string; name: string }) => ({
+    billingText: name,
+    artistId: id,
+    identitySha256: identities.find((identity) => identity.id === id)?.identitySha256 ?? null,
+  });
+  const intent = { ...intact, artists: [unresolved, linked].map(reviewedArtist) };
+  assert.equal(intent.artists[0].identitySha256, null);
+  assert(intent.artists[1].identitySha256);
+  const inspection = await inspectStagedRecipeReview(db, intact);
+  assert(inspection.status === "pendingMatch");
+  assert.equal(inspection.reviewScope, "scopedLineupNoChange");
+  assert.deepEqual(inspection.lineupInterval, interval);
+  const completedSource = await db.festivalSource.findUniqueOrThrow({ where: sourceWhere });
+  // Keep the ordinary completed-at fence intact so the direct binding check is exercised.
+  await db.festivalSource.update({
+    where: sourceWhere,
+    data: { fetchUrl: datedLineupFixtureUrl, updatedAt: completedSource.updatedAt },
+  });
+  assert.deepEqual(await approveRecipeLineup(db, intent), {
+    status: "blocked",
+    reason: "lineupPageMismatch",
+  });
+  await db.festivalSource.update({
+    where: sourceWhere,
+    data: { fetchUrl: null, updatedAt: completedSource.updatedAt },
+  });
+
+  for (const [changed, restore] of [
+    [{ startDate: new Date("2027-08-21") }, { startDate: new Date(interval.startDate) }],
+    [{ endDate: new Date("2027-08-23") }, { endDate: new Date(interval.endDate) }],
+  ] as const) {
+    await db.festivalEdition.update({ where: editionWhere, data: changed });
+    assert.deepEqual(await approveRecipeLineup(db, intent), {
+      status: "blocked",
+      reason: "recipeEditionDatesMismatch",
+    });
+    await db.festivalEdition.update({ where: editionWhere, data: restore });
+  }
+  await db.artist.update({ where: { id: extra.id }, data: { aliases: [unresolved.name] } });
+  assert.deepEqual(await approveRecipeLineup(db, intent), {
+    status: "blocked",
+    reason: "rosterIdentityNotEstablished",
+  });
+  await db.artist.update({ where: { id: extra.id }, data: { aliases: [] } });
+  const receipt = await approveRecipeLineup(db, intent);
+  assert(receipt.status === "approved" && receipt.publicationId === null);
+  assert.deepEqual(await approveRecipeLineup(db, intent), receipt);
+  const audit = await db.adminAuditEntry.findUniqueOrThrow({ where: { id: receipt.auditId } });
+  assert.equal((audit.metadata as Prisma.JsonObject).reviewScope, "scopedLineupNoChange");
+  assert.deepEqual((audit.metadata as Prisma.JsonObject).lineupInterval, interval);
+  const unmatched = await stage(datedLineupFixtureHtml([unresolved, linked, extra]));
+  assert.deepEqual(
+    await approveRecipeLineup(db, {
+      ...unmatched,
+      artists: [unresolved, linked, extra].map(reviewedArtist),
+    }),
+    { status: "blocked", reason: "scopedLineupNoChangeRequired" },
+  );
+  assert.deepEqual(await readRoster(), roster);
+  assert.deepEqual(await readEffects(), effects);
 });
 
 test("sealed single-page lineup review appends only the exact approved existing artist IDs", async (t) => {
