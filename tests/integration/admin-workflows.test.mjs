@@ -216,6 +216,11 @@ test.before(async () => {
       APP_URL: origin,
       SUBMISSION_HASH_SALT: "integration-submission-salt",
       ADMIN_EMAILS: "viewer@example.test,editor@example.test,admin@example.test",
+      NODE_OPTIONS: [process.env.NODE_OPTIONS, "--import=./tests/support/mock-spotify-artist.mjs"]
+        .filter(Boolean)
+        .join(" "),
+      SPOTIFY_CLIENT_ID: "integration-spotify-client",
+      SPOTIFY_CLIENT_SECRET: "integration-spotify-secret",
     },
     stdio: ["ignore", "ignore", "inherit"],
   });
@@ -2206,4 +2211,289 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
   assert.equal((await (await post(admin, readStale)).json()).auditId, supersessionReceipt.auditId);
   assert.deepEqual(await (await post(admin, approval)).json(), approvedReceipt);
   assert.equal(await db.catalogPlaylistRefresh.count(), providerJobsBefore);
+});
+
+test("reviewed Spotify identities are protected, atomic and replayable", async (t) => {
+  assert.equal((await operator(["enable"])).code, 0);
+  t.after(async () => assert.equal((await operator(["disable"])).code, 0));
+  const editor = new Client();
+  assert.equal(
+    (
+      await editor.json("/api/auth/login", "POST", {
+        email: "editor@example.test",
+        password: "correct horse battery staple",
+      })
+    ).status,
+    200,
+  );
+
+  const sourceUrl = "https://festival.example.test/lineup-2027";
+  const festival = await db.festival.create({
+    data: {
+      slug: "spotify-review-fixture",
+      name: "Spotify Review Fixture",
+      country: "Germany",
+      countryCode: "DE",
+      officialUrl: sourceUrl,
+    },
+  });
+  const edition = await db.festivalEdition.create({
+    data: {
+      festivalId: festival.id,
+      year: 2027,
+      startDate: new Date("2027-07-01"),
+      endDate: new Date("2027-07-03"),
+      status: "CONFIRMED",
+      ticketStatus: "UNKNOWN",
+      recordState: "CURRENT",
+      completeness: "PARTIAL",
+      sourceUpdatedAt: new Date(),
+    },
+  });
+  const source = await db.festivalSource.create({
+    data: {
+      url: sourceUrl,
+      festivalSlug: festival.slug,
+      festivalId: festival.id,
+      editionId: edition.id,
+      editionYear: edition.year,
+      refreshPolicy: "weekly",
+      strategies: ["html_fallback"],
+      enabled: true,
+    },
+  });
+  const firstPartyRoutes = [
+    ["artistWebsite", "https://artist-one.example.test/", "html:a.music"],
+    ["artistWebsite", "https://artist-two.example.test/en", "html:footer .spotify"],
+    [
+      "artistLinktree",
+      "https://linktr.ee/artist-three",
+      "props.pageProps.account.socialLinks.3.url",
+    ],
+    [
+      "festivalCardYouTube",
+      "https://www.youtube.com/watch?v=6JaAFgLYspA",
+      "videoDetails.shortDescription",
+    ],
+  ];
+  const fixtures = new Map();
+  for (const number of [1, 2, 3, 4, 5, 6, 8]) {
+    const artist = await db.artist.create({
+      data: {
+        slug: `reviewed-spotify-${number}`,
+        name: `Reviewed Spotify ${number}`,
+        biography: "Existing artist biography",
+        identityState: "UNRESOLVED",
+        recentSetlists: [],
+        freshness: {},
+        identities: { create: { provider: "youtube", externalId: `legacy-video-${number}` } },
+        links: {
+          create: {
+            label: "YouTube",
+            url: `https://www.youtube.com/@reviewfixture${number}`,
+            source: "youtube",
+            verified: true,
+          },
+        },
+      },
+      include: { identities: true, links: true },
+    });
+    await db.lineupEntry.create({
+      data: { editionId: edition.id, artistId: artist.id, billing: "LINEUP", position: number },
+    });
+    const [kind, url, locator] = firstPartyRoutes[number - 1] ?? firstPartyRoutes[0];
+    const observedAt = new Date(Date.now() - 1000).toISOString();
+    const spotifyId = "r".repeat(21) + number;
+    const proof = {
+      version: 1,
+      artistId: artist.id,
+      spotifyId,
+      festivalCard: {
+        sourceId: source.id,
+        editionId: edition.id,
+        url: sourceUrl,
+        contentSha256: createHash("sha256").update(`festival-fixture-${number}`).digest("hex"),
+        observedAt,
+        billingText: artist.name,
+        linkedUrl: url,
+      },
+      firstParty: {
+        kind,
+        url,
+        spotifyUrl: `https://open.spotify.com/artist/${spotifyId}`,
+        contentSha256: createHash("sha256").update(`first-party-fixture-${number}`).digest("hex"),
+        observedAt,
+        locator,
+      },
+    };
+    const draft = {
+      resourceKind: "artist",
+      resourceKey: artist.slug,
+      baseRevision: 0,
+      values: { spotifyIdentity: proof },
+    };
+    fixtures.set(number, { artist, proof, draft });
+  }
+
+  async function stage(draft) {
+    const result = await operator(["POST", "/api/admin"], draft);
+    assert.equal(result.code, 0, result.stderr);
+    return db.adminChange.findFirstOrThrow({ where: { draftId: JSON.parse(result.stdout).id } });
+  }
+
+  const approve = (id) => operator(["POST", `/api/admin/changes/${id}`], { decision: "approve" });
+  async function effects() {
+    return Promise.all([
+      db.catalogPublication.count(),
+      db.catalogPlaylistRefresh.count(),
+      db.festivalPlaylist.count(),
+      db.notificationEvent.count(),
+      db.notificationDelivery.count(),
+    ]);
+  }
+  const baseline = await effects();
+
+  const first = fixtures.get(1);
+  assert.equal((await editor.json("/api/admin", "POST", first.draft)).status, 403);
+  const verified = [];
+  for (const number of [1, 2, 3, 4]) {
+    const { artist, proof, draft } = fixtures.get(number);
+    const pending = await stage(draft);
+    assert.equal(pending.sourceEvidence.proof.provider.id, proof.spotifyId);
+    assert.equal(pending.sourceEvidence.proof.provider.type, "artist");
+    assert.equal(
+      pending.sourceEvidence.proof.firstParty.contentSha256,
+      proof.firstParty.contentSha256,
+    );
+    assert.match(pending.sourceEvidence.proofSha256, /^[a-f0-9]{64}$/);
+    if (number === 1) {
+      const denied = await editor.json(`/api/admin/changes/${pending.id}`, "POST", {
+        decision: "approve",
+      });
+      assert.equal(denied.status, 403);
+    }
+    const missingIdentity = await db.artistIdentity.findUnique({
+      where: { artistId_provider: { artistId: artist.id, provider: "spotify" } },
+    });
+    assert.equal(missingIdentity, null);
+    const approved = await approve(pending.id);
+    assert.equal(approved.code, 0, approved.stderr);
+    const receipt = JSON.parse(approved.stdout);
+    const audit = await db.adminAuditEntry.findUniqueOrThrow({ where: { id: receipt.auditId } });
+    assert.equal(audit.action, "CHANGE_APPROVED");
+    assert.equal(audit.actorId, OPERATOR_ID);
+    assert.equal(audit.evidence.proofSha256, pending.sourceEvidence.proofSha256);
+
+    const readback = await db.artist.findUniqueOrThrow({
+      where: { id: artist.id },
+      include: { identities: true, links: true, provenance: true },
+    });
+    assert.equal(readback.identityState, "LINKED");
+    assert.equal(readback.biography, artist.biography);
+    assert.deepEqual(
+      readback.identities.find(({ provider }) => provider === "youtube"),
+      artist.identities[0],
+    );
+    assert.deepEqual(
+      readback.links.find(({ source }) => source === "youtube"),
+      artist.links[0],
+    );
+    assert.equal(
+      readback.identities.find(({ provider }) => provider === "spotify").externalId,
+      proof.spotifyId,
+    );
+    assert.deepEqual(
+      readback.links
+        .filter(({ source }) => source === "spotify")
+        .map(({ url, verified }) => [url, verified]),
+      [[proof.firstParty.spotifyUrl, true]],
+    );
+    assert.deepEqual(
+      readback.provenance.map(({ field, url }) => [field, url]),
+      [["spotifyIdentity", proof.firstParty.url]],
+    );
+    const replay = await approve(pending.id);
+    assert.equal(replay.code, 0, replay.stderr);
+    assert.equal(JSON.parse(replay.stdout).auditId, audit.id);
+    assert.equal(
+      await db.adminAuditEntry.count({ where: { action: audit.action, resourceKey: artist.slug } }),
+      1,
+    );
+    assert.equal(await db.artistProvenance.count({ where: { artistId: artist.id } }), 1);
+    verified.push(artist.id);
+  }
+
+  const linked = await operator(["POST", "/api/admin/importer-recipes"], {
+    operation: "identities",
+    artistIds: verified,
+  });
+  assert.equal(linked.code, 0, linked.stderr);
+  assert.deepEqual(
+    JSON.parse(linked.stdout)
+      .map(({ id }) => id)
+      .sort(),
+    verified.sort(),
+  );
+
+  const stale = structuredClone(fixtures.get(5).draft);
+  stale.values.spotifyIdentity.festivalCard.observedAt = "2020-01-01T00:00:00.000Z";
+  assert.equal((await operator(["POST", "/api/admin"], stale)).code, 3);
+  const unmatched = structuredClone(fixtures.get(5).draft);
+  unmatched.values.spotifyIdentity.firstParty.spotifyUrl = first.proof.firstParty.spotifyUrl;
+  assert.equal((await operator(["POST", "/api/admin"], unmatched)).code, 3);
+  assert.equal((await operator(["POST", "/api/admin"], fixtures.get(8).draft)).code, 3);
+
+  const { artist: conflicting, proof: contested, draft: contestedDraft } = fixtures.get(5);
+  const contestedChange = await stage(contestedDraft);
+  await db.artistIdentity.create({
+    data: {
+      artistId: fixtures.get(8).artist.id,
+      provider: "spotify",
+      externalId: contested.spotifyId,
+    },
+  });
+  assert.equal((await approve(contestedChange.id)).code, 3);
+  assert.equal(
+    await db.artistIdentity.count({ where: { artistId: conflicting.id, provider: "spotify" } }),
+    0,
+  );
+
+  const atomic = fixtures.get(6);
+  const atomicChange = await stage(atomic.draft);
+  await db.adminChange.update({
+    where: { id: atomicChange.id },
+    data: { beforeValue: { ...atomicChange.beforeValue, previousProof: { unexpected: true } } },
+  });
+  const invalidStage = await approve(atomicChange.id);
+  assert.equal(invalidStage.code, 3);
+  assert.match(JSON.parse(invalidStage.stdout).error, /draft audit/i);
+  await db.adminChange.update({
+    where: { id: atomicChange.id },
+    data: { beforeValue: atomicChange.beforeValue },
+  });
+  await db.$executeRaw`
+    ALTER TABLE "AdminAuditEntry" ADD CONSTRAINT "spotify_test_approval_failure"
+    CHECK (action <> 'CHANGE_APPROVED' OR "resourceKey" <> 'reviewed-spotify-6')
+  `;
+  try {
+    assert.equal((await approve(atomicChange.id)).code, 3);
+    assert.equal(
+      await db.artistIdentity.count({ where: { artistId: atomic.artist.id, provider: "spotify" } }),
+      0,
+    );
+    assert.equal(
+      await db.artistLink.count({ where: { artistId: atomic.artist.id, source: "spotify" } }),
+      0,
+    );
+    assert.equal(await db.artistProvenance.count({ where: { artistId: atomic.artist.id } }), 0);
+    assert.equal(
+      (await db.adminChange.findUniqueOrThrow({ where: { id: atomicChange.id } })).status,
+      "PENDING",
+    );
+  } finally {
+    await db.$executeRaw`ALTER TABLE "AdminAuditEntry" DROP CONSTRAINT "spotify_test_approval_failure"`;
+  }
+  const retried = await approve(atomicChange.id);
+  assert.equal(retried.code, 0, retried.stderr);
+  assert.deepEqual(await effects(), baseline);
 });
