@@ -1,7 +1,7 @@
 import type { CheerioAPI } from "cheerio";
 import { isCalendarDate } from "../../domain/edition-dates.ts";
 import { admissionVisible, htmlChildren } from "./admission-evidence.ts";
-import { MAX_FIELD_VALUES, type RecipeStep } from "./schema.ts";
+import { MAX_DOCUMENT_URL_LENGTH, MAX_FIELD_VALUES, type RecipeStep } from "./schema.ts";
 
 type Selection = ReturnType<CheerioAPI>;
 type Rule = NonNullable<RecipeStep["linkedLineup"]>;
@@ -63,10 +63,11 @@ function readArtist(
   year: number,
   dates: NonNullable<ReturnType<typeof readAnnouncementDates>>,
 ) {
+  if (!admissionVisible(html, anchor) || anchor.attr("aria-labelledby") !== undefined) return;
   const accessibleLabel = anchor.attr("aria-label") ?? null;
-  if (!admissionVisible(html, anchor)) return;
   let value: string | undefined;
   if (accessibleLabel !== null) {
+    if (accessibleLabel.length > 120) return;
     const parts = /^(.+), (SUN|MON|TUE|WED|THU|FRI|SAT) (\d{2})\.(\d{2})$/.exec(accessibleLabel);
     if (!parts) return;
     const day = Number(parts[3]);
@@ -80,7 +81,12 @@ function readArtist(
     }
     value = normalized(parts[1]);
   } else {
-    value = visibleText(html, anchor);
+    const content = anchor.clone();
+    content
+      .find("*")
+      .filter((_, node) => !admissionVisible(html, html(node)))
+      .remove();
+    value = normalized(content.text());
   }
   if (
     !value ||
@@ -89,7 +95,7 @@ function readArtist(
   ) {
     return;
   }
-  return { value, url: url.href, accessibleLabel };
+  return { value, url: url.href, href: anchor.attr("href")!, accessibleLabel };
 }
 
 export function readLinkedLineup(html: CheerioAPI, sourceUrl: string, year: number, rule: Rule) {
@@ -136,6 +142,7 @@ export function readLinkedLineup(html: CheerioAPI, sourceUrl: string, year: numb
     if (!url.pathname.startsWith(rule.artistPathPrefix)) continue;
     if (
       url.origin !== source.origin ||
+      href.length > MAX_DOCUMENT_URL_LENGTH ||
       (href !== url.pathname && href !== source.origin + url.pathname) ||
       !/^[a-z0-9-]+$/.test(url.pathname.slice(rule.artistPathPrefix.length)) ||
       targets.has(url.href) ||
@@ -161,6 +168,7 @@ export function readLinkedLineup(html: CheerioAPI, sourceUrl: string, year: numb
   }
   return {
     assertion: "additive" as const,
+    scope: rule.scope,
     startDate: dates.startDate,
     endDate: dates.endDate,
     ticketsUrl,

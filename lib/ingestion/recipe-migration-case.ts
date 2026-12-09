@@ -214,6 +214,16 @@ export function replaySingleDocumentMigrationCase(input: Case) {
 
   const pair = validateRecipePair(binding, recipe);
   const primaryUrl = pair.binding.origin + pair.binding.entryPath;
+  const linkedLineup = pair.recipe.steps[0].linkedLineup;
+  if (
+    linkedLineup &&
+    (primaryUrl !== source.url ||
+      source.fetchUrl != null ||
+      source.followLinkPattern != null ||
+      source.headers != null)
+  ) {
+    throw new Error("Linked lineup comparison requires the exact direct registered source");
+  }
   if (primaryUrl !== (source.fetchUrl ?? source.url)) {
     throw new Error("Recipe and legacy entry URLs differ");
   }
@@ -263,7 +273,6 @@ export function replaySingleDocumentMigrationCase(input: Case) {
     preview: replay.preview,
   });
   const lineup = replay.preview.observations.lineup;
-  const linkedLineup = pair.recipe.steps[0].linkedLineup;
   const lineupEdition = scopedStep
     ? projectScopedLineupEdition(input, extraction, replay.preview, scopedStep.id)
     : null;
