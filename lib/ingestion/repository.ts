@@ -251,15 +251,7 @@ export async function persistAttempt(db: PrismaClient, input: AttemptInput) {
         });
     }
     if (result && !input.error && !independent)
-      await tx.ingestionSourceState.upsert({
-        where: { festivalSlug: input.festivalSlug },
-        create: {
-          festivalSlug: input.festivalSlug,
-          lastSuccessfulCheck: input.endedAt,
-          lastAttemptId: attempt.id,
-        },
-        update: { lastSuccessfulCheck: input.endedAt, lastAttemptId: attempt.id },
-      });
+      await recordSuccessfulIngestionCheck(tx, input.festivalSlug, input.endedAt, attempt.id);
     const sources = await tx.festivalSource.findMany({
       where: { enabled: true, festivalSlug: input.festivalSlug, url: input.requestedUrl },
       select: { id: true },
@@ -271,6 +263,20 @@ export async function persistAttempt(db: PrismaClient, input: AttemptInput) {
         attemptId: attempt.id,
       });
     return attempt;
+  });
+}
+
+/** Record the successful observation of a primary festival source in its acknowledgement transaction. */
+export function recordSuccessfulIngestionCheck(
+  db: Client,
+  festivalSlug: string,
+  endedAt: Date,
+  id: string,
+) {
+  return db.ingestionSourceState.upsert({
+    where: { festivalSlug },
+    create: { festivalSlug, lastSuccessfulCheck: endedAt, lastAttemptId: id },
+    update: { lastSuccessfulCheck: endedAt, lastAttemptId: id },
   });
 }
 

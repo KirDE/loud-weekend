@@ -7,6 +7,7 @@ import {
   type CaptureAttempt,
 } from "./capture-store.ts";
 import {
+  isArchiveWatchSource,
   isDirectRecipeSource,
   RecipeAdministratorRequiredError,
   requireRecipeAdministrator,
@@ -40,6 +41,9 @@ type ReviewBlocker =
   | "admissionAcquisitionUnproven"
   | "admissionSourceMismatch"
   | "admissionApplicationPending"
+  | "archiveObservationOnly"
+  | "archiveAcquisitionUnproven"
+  | "archiveSourceMismatch"
   | "recipeEditionDatesUnproven"
   | "recipeEditionDatesMismatch"
   | "captureExpired";
@@ -105,6 +109,22 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
   const recipe = importerRecipe.safeParse(run.draft.recipe);
   if (!recipe.success) return blocked("replayUnavailable");
   const scopedLineup = scopedLineupProfile(recipe.data.steps[0]);
+  const archiveRecipe = recipe.data.steps[0].archiveWatch;
+  let archiveWatch;
+  if (archiveRecipe) {
+    if (application) return blocked("archiveObservationOnly");
+    const manifest = readSealedRecipeManifest(run.manifest, run.manifestSha256);
+    if (
+      manifest?.version !== 2 ||
+      !manifest.archiveWatch ||
+      manifest.documents.length !== 1 ||
+      manifest.documents[0].sha256 !== entry.documentSha256 ||
+      run.recordedBy !== RECIPE_WORKER_LABEL ||
+      (scope === "staging" && !worker)
+    )
+      return blocked("archiveAcquisitionUnproven");
+    archiveWatch = manifest.archiveWatch;
+  }
   const linkedAdmission = recipe.data.linkedAdmission;
   if (scope === "admissionApplication" && !linkedAdmission)
     return blocked("admissionAcquisitionUnproven");
@@ -211,9 +231,12 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
       fetchUrl: true,
       followLinkPattern: true,
       requestHeaders: true,
+      parserKey: true,
+      strategies: true,
     },
   });
   if (!source) return blocked("attemptNotCurrent");
+  if (archiveRecipe && !isArchiveWatchSource(source)) return blocked("archiveSourceMismatch");
   if (scopedLineup && !isDirectRecipeSource(source)) return blocked("lineupPageMismatch");
   if (linkedAdmission && !isDirectRecipeSource(source)) return blocked("admissionSourceMismatch");
   const completed =
@@ -275,6 +298,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     baseline,
     preview,
     acquisitionFailures,
+    ...(archiveWatch && { archiveWatch }),
     admissionObservation,
     ...scopedLineupMatch,
   };
@@ -397,6 +421,7 @@ export async function inspectStagedRecipeReview(
           observationPreview: reconcileSealedRecipeReview(match),
           collectionOutcome: recipeCollectionOutcome(match.preview.steps),
           ...(match.admissionObservation && { admissionObservation: match.admissionObservation }),
+          ...(match.archiveWatch && { archiveWatch: match.archiveWatch }),
           ...(match.preview.observations.organizerName?.interval && {
             organizerInterval: match.preview.observations.organizerName.interval,
           }),

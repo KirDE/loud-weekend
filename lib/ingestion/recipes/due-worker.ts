@@ -4,6 +4,7 @@ import {
   releaseOwnedSourceLease,
   type SourceLeaseCompletion,
 } from "../lease.ts";
+import { recordFailedArchiveCheck } from "./archive-watch-attempts.ts";
 import { completeEarlyObservation } from "./early-observation-receipt.ts";
 import { queueRecipeImportEvent } from "./import-event.ts";
 import { completeStagedRecipeReview } from "./review-staging.ts";
@@ -19,6 +20,7 @@ export async function executeDueRecipe(
   const { lease, pin, earlyRequestId } = claim;
   try {
     const result = await runClaimedRecipe(db, claim, input, requestForBinding);
+    if (result.status === "archiveAcknowledged") return { status: "unchanged" as const };
     if (result.status === "staged") {
       const completed = await completeStagedRecipeReview(db, {
         captureId: result.captureId,
@@ -77,7 +79,21 @@ export async function executeDueRecipe(
         : await completeRecipeSourceLease(tx, completion, pin);
       if (!acknowledged) throw new Error("Recipe failure lost its lease");
     };
-    if ("importEventProfile" in result && result.importEventProfile) {
+    if (result.status === "noCapture" && "archiveWatchFailure" in result) {
+      await db.$transaction(async (tx) => {
+        await acknowledgeFailure(tx);
+        await recordFailedArchiveCheck(tx, {
+          ...input,
+          sourceId: pin.sourceId,
+          attemptPinId: pin.attemptId,
+          revision: pin.revision,
+          generation: pin.generation,
+          startedAt: lease.updatedAt,
+          endedAt: now,
+          failure: result.failures[0],
+        });
+      });
+    } else if ("importEventProfile" in result && result.importEventProfile) {
       await db.$transaction(async (tx) => {
         await acknowledgeFailure(tx);
         await queueRecipeImportEvent(

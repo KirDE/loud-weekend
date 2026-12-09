@@ -59,7 +59,12 @@ export async function runClaimedRecipe(
     const denial = findSharedOriginDenial(failures);
     return denial
       ? { status: "deferred" as const, denial, failures }
-      : { status: "noCapture" as const, ...failureEvent, failures };
+      : {
+          status: "noCapture" as const,
+          ...failureEvent,
+          failures,
+          ...(recipe.steps[0].archiveWatch && { archiveWatchFailure: true as const }),
+        };
   }
 
   const capture = await storeWorkerRecipeCaptures(
