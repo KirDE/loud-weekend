@@ -75,12 +75,44 @@ test("changed or mismatched recap evidence stays healthy and requires review", (
     ],
     [fixture.replace(artworkPaths[0], artworkPaths[1]), "mediaCohortUnproven"],
     [fixture.replace('id="carouselHome"', 'id="carouselHome" hidden'), "mediaCohortUnproven"],
+    [
+      fixture.replace(
+        'id="carouselHome"',
+        'id="carouselHome" style="background-image:url(/new.jpg)"',
+      ),
+      "mediaCohortUnproven",
+    ],
+    [
+      fixture.replaceAll(
+        '<img src="https://madcoolfestival.es/2023-app/public/uploads/slider/',
+        '<img hidden src="https://madcoolfestival.es/2023-app/public/uploads/slider/',
+      ),
+      "mediaCohortUnproven",
+    ],
+    [
+      fixture.replace(
+        'class="video-yt-container w-100"',
+        'class="video-yt-container w-100" style="display:none"',
+      ),
+      "mediaCohortUnproven",
+    ],
     [fixture.replace("</head>", '<base href="https://elsewhere.example/"></head>'), "heroUnproven"],
     [fixture.replace('id="copyCard"', 'id="copyCard" hidden'), "heroUnproven"],
     [fixture.replaceAll("#MadCool2026", "#MadCool2025"), "editionYearsDisagree"],
     [fixture.replace("03·08·2026", "31·02·2026"), "newsEditionUnproven"],
     [fixture.replace("02·07·2026", "04·09·2026"), "newsEditionUnproven"],
     [fixture.replaceAll(recapTitle, "New announcement"), "newsEditionUnproven"],
+    [
+      fixture.replace(
+        'class="row g--news__column">',
+        'class="row g--news__column"><p>New dates soon</p>',
+      ),
+      "newsEditionUnproven",
+    ],
+    [
+      fixture.replace("03·08·2026</p>", '03·08·2026</p><p aria-hidden="true">New dates soon</p>'),
+      "newsEditionUnproven",
+    ],
     [
       fixture.replace(
         'class="row g--news__column">',

@@ -58,13 +58,17 @@ function exactArtwork(html: CheerioAPI, root: Selection, rule: Rule, origin: str
     media.find(alternateMedia).length ||
     normalize(renderedTicketText(media)) ||
     media
-      .find("[style]")
+      .add(media.find("[style]"))
       .toArray()
       .some((node) => /background(?:-image)?\s*:/i.test(html(node).attr("style") ?? ""))
   )
     return false;
   const images = media.find("img");
-  if (images.length !== rule.artworkPaths.length || images.length !== slide.find("img").length)
+  if (
+    images.length !== rule.artworkPaths.length ||
+    images.length !== slide.find("img").length ||
+    !admissionVisible(html, images)
+  )
     return false;
   const paths = new Set(images.toArray().map((node) => directPath(html(node).attr("src"), origin)));
   return (
@@ -97,18 +101,21 @@ function recapNewsYear(html: CheerioAPI, root: Selection, rule: Rule, origin: st
     return;
   const paths = new Set<string>();
   const dates: string[] = [];
+  const statements: string[] = [];
   for (const [index, node] of cards.entries()) {
     const card = html(node);
     const path = directPath(card.attr("href"), origin);
     const heading = card.find(rule.newsHeading);
     const title = visibleText(html, heading);
-    const date = publishedDate(visibleText(html, card.find(rule.newsDate)));
+    const dateLabel = visibleText(html, card.find(rule.newsDate));
+    const date = publishedDate(dateLabel);
     if (
       !path ||
       !path.startsWith(prefix) ||
       paths.has(path) ||
       !title ||
       !date ||
+      normalize(renderedTicketText(card)) !== `${title} ${dateLabel}` ||
       !heading.is(semanticHeading) ||
       (index === 0 &&
         (path !== rule.recapPath ||
@@ -118,9 +125,11 @@ function recapNewsYear(html: CheerioAPI, root: Selection, rule: Rule, origin: st
       return;
     paths.add(path);
     dates.push(date);
+    statements.push(`${title} ${dateLabel}`);
   }
   const year = dates[0].slice(0, 4);
   if (
+    normalize(renderedTicketText(news)) === statements.join(" ") &&
     dates.every((date, index) => date.startsWith(year) && (index === 0 || date <= dates[index - 1]))
   )
     return Number(year);
