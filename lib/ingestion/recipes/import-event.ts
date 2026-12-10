@@ -123,8 +123,8 @@ export function recipeImportEventProfile(recipe: ImporterRecipe) {
 }
 
 const eventIdentity = (attemptId: string) => "recipe-" + attemptId;
-const outboxKey = (attemptId: string, profile?: RecipeImportEvent["profile"]) =>
-  recipeEventPrefix(profile) + eventIdentity(attemptId);
+const outboxKey = (attemptId: string, route?: Parameters<typeof recipeEventPrefix>[0]) =>
+  recipeEventPrefix(route) + eventIdentity(attemptId);
 const dispatchIdentity = (
   { kind, sourceId, notice, profile }: RecipeImportEvent,
   generation: number,
@@ -161,8 +161,9 @@ export async function readRecipeImportEvent(db: Prisma.TransactionClient, attemp
       key: {
         in: [
           outboxKey(attemptId),
-          outboxKey(attemptId, "dates"),
-          outboxKey(attemptId, "candidate"),
+          outboxKey(attemptId, { profile: "dates" }),
+          outboxKey(attemptId, { profile: "candidate" }),
+          outboxKey(attemptId, { profile: "candidate", decision: "warningHold" }),
         ],
       },
     },
@@ -173,7 +174,7 @@ export async function readRecipeImportEvent(db: Prisma.TransactionClient, attemp
   const parsed = outbox.safeParse(row.payload);
   return parsed.success &&
     parsed.data.attemptId === attemptId &&
-    row.key === outboxKey(attemptId, parsed.data.profile)
+    row.key === outboxKey(attemptId, parsed.data)
     ? parsed.data
     : null;
 }
@@ -267,7 +268,7 @@ async function readProgramReviewEvent(
   const parsed = review.safeParse(event);
   if (!parsed.success) return null;
   const row = await tx.operationalState.findUnique({
-    where: { key: outboxKey(event.attemptId, event.profile) },
+    where: { key: outboxKey(event.attemptId, event) },
   });
   const schema = event.profile === "dates" ? dateOutbox : candidateOutbox;
   const stored = schema.extend({ status: z.enum(["pending", "done"]) }).safeParse(row?.payload);
@@ -388,7 +389,7 @@ export async function prepareRecipeImportEvent(
   if (!parsed.success) return {};
   const { completedAt, ...dispatch } = parsed.data;
   const { sourceId, attemptId, notice, profile } = dispatch;
-  if (expected.outboxKey && expected.outboxKey !== outboxKey(attemptId, profile)) return {};
+  if (expected.outboxKey && expected.outboxKey !== outboxKey(attemptId, dispatch)) return {};
   return db.$transaction(
     async (tx) => {
       const pin = await tx.recipeAttemptPin.findUnique({ where: { id: attemptId, sourceId } });

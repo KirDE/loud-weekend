@@ -1153,6 +1153,46 @@ test("an exact no-fact diagnostic reaches the protected operator HTTP hold once 
   const event = programCandidateReviewEvent.parse(
     (await prepareImportEvent(db, pending.event)).event,
   );
+  const diagnosticKey = "import-candidate-diagnostic-v1-recipe-" + event.attemptId;
+  const queued = () => db.operationalState.findUniqueOrThrow({ where: { key: diagnosticKey } });
+  // Release 32210aed only recognizes these namespaces when it selects a pending row to lease.
+  const selectedByPredecessor = await db.$queryRaw<{ key: string }[]>`
+    SELECT key FROM "OperationalState"
+    WHERE key = ${diagnosticKey} AND payload->>'status' = 'pending'
+      AND (key LIKE 'import-event-%' OR key LIKE 'import-date-review-v1-%' OR key LIKE 'import-candidate-review-v1-%')
+  `;
+  assert.deepEqual(selectedByPredecessor, []);
+  const queuedBefore = await queued();
+  assert.equal((queuedBefore.payload as { status: string }).status, "pending");
+  const sends: DispatchEvent[] = [];
+  const rejected = await drainImportEvents(db, async (message) => {
+    sends.push(message);
+    throw new Error("Previous receiver rejected the diagnostic envelope");
+  });
+  assert.deepEqual(rejected, { delivered: 0, failed: 1 });
+  assert.deepEqual(sends, [event]);
+  const pendingRetry = (await queued()).payload as { status: string; notBefore: string };
+  assert.equal(pendingRetry.status, "pending");
+  assert(Date.parse(pendingRetry.notBefore) > Date.now());
+  await db.operationalState.update({
+    where: { key: diagnosticKey },
+    data: { payload: { ...pendingRetry, notBefore: new Date(0).toISOString() } },
+  });
+  const accepted: DispatchEvent[] = [];
+  const delivered = await drainImportEvents(db, async (message) => {
+    accepted.push(message);
+  });
+  assert.deepEqual(delivered, { delivered: 1, failed: 0 });
+  assert.deepEqual(accepted, [event]);
+  assert.equal(((await queued()).payload as { status: string }).status, "done");
+  assert.deepEqual(
+    await drainImportEvents(db, async () => assert.fail("Repeated diagnostic delivery")),
+    {
+      delivered: 0,
+      failed: 0,
+    },
+  );
+
   const pendingCapture = pending.capture.stagedAttempt?.candidate;
   assert(pendingCapture);
   const inspect = { operation: "inspectProgramCandidateEvent" as const, event };
