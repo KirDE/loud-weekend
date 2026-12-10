@@ -75,7 +75,10 @@ openclaw approvals allowlist add --gateway --agent "$agent_id" \
 ```
 
 Install the matching importer event receiver and transport together. Compare
-all installed hashes with the release and verify the existing inbound probe.
+all installed hashes with the committed release bytes and verify the existing
+inbound probe. Keep the executable client's shebang LF-terminated in Windows
+release archives. Run the installed client directly as the OpenClaw service
+account when checking the exact rejected-event response.
 For a linked text parser repair, the scoped client saves the two sealed linked
 inputs as `healthy-linked.txt` and `failed-linked.txt` beside the HTML inputs.
 Read both as evidence, without executing the linked source. The program repair
