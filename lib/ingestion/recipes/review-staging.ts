@@ -165,6 +165,7 @@ async function stageReview(
             actorLabel: RECIPE_WORKER_LABEL,
             action: settled.action,
             target: stored.id,
+            ...(unchangedDates && { createdAt: endedAt }),
             metadata: {
               captureId: id,
               attemptPinId: attempt.id,

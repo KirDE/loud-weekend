@@ -39,6 +39,11 @@ import { programSelectionEvidence } from "@/lib/ingestion/recipes/program-select
 import { RecipeReplayError } from "@/lib/ingestion/recipes/replay";
 import { reviewArchiveEvent } from "@/lib/ingestion/recipes/review-archive-event";
 import {
+  approveDateIntervalReview,
+  inspectDateIntervalReview,
+} from "@/lib/ingestion/recipes/review-date-interval";
+import { dateReviewIntent, dateReviewKey } from "@/lib/ingestion/recipes/review-date-plan";
+import {
   approveRecipeLineup,
   inspectRecipeLineupIdentities,
   reviewRecipeLineupEvent,
@@ -147,6 +152,17 @@ const input = z.discriminatedUnion("operation", [
     operation: z.literal("approveLinkedAdmission"),
     candidateId: id,
     intent: linkedAdmissionIntent,
+    confirmDateCorrection: z.boolean(),
+  }),
+  z.strictObject({
+    operation: z.literal("inspectDateInterval"),
+    candidateId: id,
+    ...dateReviewKey.shape,
+  }),
+  z.strictObject({
+    operation: z.literal("approveDateInterval"),
+    candidateId: id,
+    intent: dateReviewIntent,
     confirmDateCorrection: z.boolean(),
   }),
   z.strictObject({
@@ -326,6 +342,10 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       return decision(await inspectLinkedAdmissionReview(db, { ...command, actorId }));
     case "approveLinkedAdmission":
       return decision(await approveLinkedAdmissionReview(db, { ...command, actorId }));
+    case "inspectDateInterval":
+      return decision(await inspectDateIntervalReview(db, { ...command, actorId }));
+    case "approveDateInterval":
+      return decision(await approveDateIntervalReview(db, { ...command, actorId }));
     case "approveOrganizer":
       return decision(
         await approveRecipeOrganizer(db, {

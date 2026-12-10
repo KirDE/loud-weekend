@@ -236,10 +236,14 @@ failure code and the program digest. Registration and preview leave source
 scheduling and activation untouched.
 
 Native executable selection starts with a single direct HTML source and
-dated additive lineup output. It requires the same source, official artist
-paths, coverage and ordered observations as the selected linked-lineup
-predecessor on the same captured bytes. Later executable revisions keep
-the approved publication authority. The selection binds the registered
+a protected publication scope. For additive lineup output, keep the same
+source, official artist paths, coverage and ordered observations as the
+selected linked-lineup predecessor on the same captured bytes. To move a
+source that supplies only dates, use `recordSourceAuthority` to audit its
+complete fields and effects for the exact proposed revision. Date selection
+requires this audit, the exact direct evidence, and the catalogue baseline
+that includes field provenance. Later executable revisions keep the approved
+publication authority. The selection binds the registered
 program digest, reviewed output, capture manifest and frozen catalogue baseline.
 The ordinary worker pins the selected revision, acquires the approved
 document and runs the same stored parser. The capture quota and retention
@@ -250,6 +254,11 @@ retain their evidence for eight days to cover the ordinary weekly cadence.
 The exact approved input is kept under the same bound as the initial repair
 control until a successful native observation is available. The existing lineup review and
 publication verify the exact edition, official links and allowed fields.
+A successful unchanged date observation acknowledges the ordinary source
+check. A changed interval opens a protected review. Inspect it with
+`inspectDateInterval` and submit the returned decision with
+`approveDateInterval`. Corrections to published dates require explicit
+confirmation and use the existing date publication and notification path.
 Execution failures preserve the sealed attempt and use ordinary source
 backoff. Previous reviewed revisions remain available through selection
 rollback.

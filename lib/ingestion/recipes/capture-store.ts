@@ -178,8 +178,14 @@ async function matchesPinnedProgramDates(
   attemptId: string | undefined,
   program: ProgramCapture | undefined,
 ) {
-  if (!attemptId || program?.outcome.status !== "lineup" || program.result.status !== "parsed")
+  if (
+    !attemptId ||
+    !program ||
+    program.outcome.status === "failed" ||
+    program.result.status !== "parsed"
+  )
     return false;
+  const version = program.outcome.status === "dates" ? 4 : 3;
   const { candidate } = program.result.value;
   if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return false;
   const pin = await tx.recipeAttemptPin.findUnique({
@@ -188,7 +194,7 @@ async function matchesPinnedProgramDates(
   });
   const context = pin && decodeRecipeCatalogueContext(pin.catalogueContext, scope.editionId);
   return (
-    context?.version === 3 &&
+    context?.version === version &&
     context.startDate !== null &&
     context.endDate !== null &&
     context.startDate === candidate.startDate &&
