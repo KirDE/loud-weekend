@@ -13,6 +13,13 @@ import {
 import { createProgramAcquirer } from "../lib/ingestion/recipes/acquisition.ts";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
 import { createLocalRecipeOriginBudget } from "../lib/ingestion/recipes/origin-budget.ts";
+import { programCaptureInput } from "../lib/ingestion/recipes/program-captures.ts";
+import { prepareProgramSelection } from "../lib/ingestion/recipes/program-selection.ts";
+import {
+  MAX_DECLARED_DOCUMENT_BYTES,
+  MAX_DOCUMENT_BYTES,
+  recipeBinding,
+} from "../lib/ingestion/recipes/schema.ts";
 import {
   prepareProgramCaptureSet,
   verifySealedProgramCaptures,
@@ -86,6 +93,102 @@ test("native program acquisition reuses the bounded origin lease and exact regis
   } finally {
     await claim.finish();
   }
+});
+
+test("a larger direct program entry uses its exact sealed binding only for offline parity", async () => {
+  const origin = "https://festival.example.test";
+  const defaultBinding = {
+    version: 1,
+    bindingId: "fixture",
+    revision: 1,
+    editionYear,
+    origin,
+    entryPath: "/edition/",
+    documentPaths: ["/edition/"],
+  };
+  const binding = { ...defaultBinding, entryMaxBytes: MAX_DECLARED_DOCUMENT_BYTES };
+  const recipe = {
+    version: 2,
+    recipeId: "fixture",
+    revision: 1,
+    engine: RECIPE_PROGRAM_ENGINE,
+    source: "function parse({ documents }) { return { length: documents[0].body.length }; }",
+  };
+  const body = "<article>" + "ä".repeat(MAX_DOCUMENT_BYTES / 2 + 100) + "</article>";
+  const clock = () => Date.parse(document.observedAt);
+  const response = (content, type = "text/html") =>
+    createProgramAcquirer(
+      async () => new Response(content, { headers: { "content-type": type } }),
+      createLocalRecipeOriginBudget(clock),
+      clock,
+    );
+  const acquire = response(body);
+  assert.deepEqual(await acquire(defaultBinding), {
+    captures: [],
+    acquisition: [],
+    failures: [{ reason: "bodyTooLarge", stepId: "entry" }],
+  });
+  assert.equal(
+    (await response(body, "application/json")(binding)).failures[0].reason,
+    "unexpectedContentType",
+  );
+  assert.equal(
+    (await response("x".repeat(MAX_DECLARED_DOCUMENT_BYTES + 1))(binding)).failures[0].reason,
+    "bodyTooLarge",
+  );
+  assert.equal(
+    recipeBinding.safeParse({
+      ...binding,
+      documentPaths: ["/edition/", "/other/"],
+    }).success,
+    false,
+  );
+  await assert.rejects(acquire(binding, origin + "/other/"), /outside.*bound/);
+
+  const { captures, acquisition, failures } = await acquire(binding);
+  assert.deepEqual(failures, []);
+  assert.equal(captures[0].body, body);
+  const expiresAt = "2026-12-10T14:00:00.000Z";
+  const now = "2026-12-09T14:01:00.000Z";
+  assert.throws(() =>
+    prepareProgramCaptureSet(defaultBinding, recipe, captures, expiresAt, acquisition),
+  );
+  const sealed = prepareProgramCaptureSet(binding, recipe, captures, expiresAt, acquisition);
+  assert.equal(sealed.manifest.documents[0].maxBytes, MAX_DECLARED_DOCUMENT_BYTES);
+  const replay = (manifest, input = sealed.captures, effectiveBinding = binding) =>
+    verifySealedProgramCaptures(
+      effectiveBinding,
+      recipe,
+      sha256Text(JSON.stringify(manifest)),
+      manifest,
+      input,
+      now,
+    );
+  const verified = replay(sealed.manifest);
+  assert.equal(verified.status, "verified");
+  assert.deepEqual(verified.captures, captures);
+  assert.deepEqual(
+    await runRecipeProgram(recipe.source, programCaptureInput(binding, verified.captures)),
+    parsed({ length: body.length }),
+  );
+  const tampered = structuredClone(sealed.manifest);
+  delete tampered.documents[0].maxBytes;
+  assert.equal(replay(tampered).status, "invalid");
+  assert.equal(replay(sealed.manifest, undefined, defaultBinding).status, "invalid");
+  assert.equal(
+    replay(sealed.manifest, [{ ...captures[0], body: body.replace("ä", "ö") }]).status,
+    "invalid",
+  );
+  const selected = await prepareProgramSelection(
+    { binding, recipe, programSha256: sealed.manifest.programSha256 },
+    {},
+    { sourceUrl: document.url, editionYear },
+    captures,
+    { version: 4 },
+    now,
+  );
+  assert.equal(selected.status, "blocked");
+  assert.match(JSON.stringify(selected), /larger entry requires reviewed activation/);
 });
 
 test("native program captures seal exact code, binding and body before any program runs", () => {

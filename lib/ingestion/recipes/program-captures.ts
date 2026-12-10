@@ -1,5 +1,5 @@
 import { load } from "cheerio";
-import { programCaptureInputSchema, type Capture } from "./capture.ts";
+import { programCaptureInputFor, type Capture } from "./capture.ts";
 import { discoverProgramHtmlChildren } from "./program-html-links.ts";
 import { RecipeReplayError } from "./replay.ts";
 import type { RecipeBinding } from "./schema.ts";
@@ -15,17 +15,19 @@ export function prepareProgramCaptureInput(binding: RecipeBinding, captures: rea
   const routes = programDocumentRoutes(binding);
   const allowed = new Set(routes.map(({ url }) => url));
   const byUrl = new Map<string, Capture>();
+  const captureSchema = programCaptureInputFor(binding.entryMaxBytes);
   if (binding.linkedHtml && captures.length > binding.linkedHtml.children.length + 1)
     throw new RecipeReplayError(
       "Executable recipe received more linked HTML captures than its roles",
     );
   for (const capture of captures) {
-    const { success, data } = programCaptureInputSchema.safeParse(capture);
+    const { success, data } = captureSchema.safeParse(capture);
     if (
       !success ||
       (!binding.linkedHtml && !allowed.has(data.url)) ||
       byUrl.has(data.url) ||
-      (!binding.linkedText && data.format === "text")
+      (!binding.linkedText && data.format === "text") ||
+      (binding.entryMaxBytes !== undefined && data.format !== "html")
     )
       throw new RecipeReplayError(
         "Executable recipe received an unauthorized or duplicate capture",
