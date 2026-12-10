@@ -13,6 +13,12 @@ import { programEvidenceLocator } from "./evidence.ts";
 import { readProgramCandidate, type ProgramCandidateAuthority } from "./candidate-result.ts";
 import { readSeparateLineupWitness, separateLineupAuthority } from "./candidate-lineup-witness.ts";
 import {
+  localityCandidateFields,
+  readVisibleLocalityWitness,
+  visibleLocalityAuthority,
+  visibleLocalityProof,
+} from "./candidate-locality-witness.ts";
+import {
   catalogueTitleAuthority,
   catalogueTitleProof,
   readCatalogueTitleWitness,
@@ -50,6 +56,7 @@ export const programCandidateEvidenceAuthority = z
   .strictObject({
     editionText: label.optional(),
     catalogueTitle: catalogueTitleAuthority.optional(),
+    visibleLocality: visibleLocalityAuthority.optional(),
     dateStatement: z
       .strictObject({
         scopeMarker: marker,
@@ -84,11 +91,16 @@ export const programCandidateEvidenceAuthority = z
       )
       .optional(),
   })
-  .refine(({ catalogueTitle, editionText, dateStatement, ...other }) =>
-    catalogueTitle
-      ? !editionText && !dateStatement && Object.keys(other).length === 0
-      : (editionText === undefined) !== (dateStatement === undefined),
-  );
+  .refine(({ catalogueTitle, visibleLocality, editionText, dateStatement, ...other }) => {
+    if (catalogueTitle || visibleLocality)
+      return (
+        !editionText &&
+        !dateStatement &&
+        !(catalogueTitle && visibleLocality) &&
+        Object.keys(other).length === 0
+      );
+    return (editionText === undefined) !== (dateStatement === undefined);
+  });
 
 type EvidenceAuthority = z.infer<typeof programCandidateEvidenceAuthority>;
 type AdmissionAuthority = NonNullable<EvidenceAuthority["admission"]>;
@@ -116,7 +128,7 @@ const visibleProof = z.strictObject({
 });
 const proposal = z.strictObject({
   candidate: z.unknown(),
-  sourceProof: z.union([visibleProof, catalogueTitleProof]).optional(),
+  sourceProof: z.union([visibleProof, catalogueTitleProof, visibleLocalityProof]).optional(),
 });
 
 const supported = new Set([
@@ -511,8 +523,9 @@ export function verifyProgramCandidateEvidence(
   const decoded = readProgramCandidate(parsed.data.candidate, document, authority);
   const evidence = programCandidateEvidenceAuthority.safeParse(authority.evidenceAuthority);
   const titled = evidence.success && evidence.data.catalogueTitle;
+  const locality = evidence.success && evidence.data.visibleLocality;
   if (decoded.status !== "decoded") {
-    return titled && decoded.status === "diagnostic" ? blocked : decoded;
+    return (titled || locality) && decoded.status === "diagnostic" ? blocked : decoded;
   }
   const { candidate, fields } = decoded;
   const { sourceProof } = parsed.data;
@@ -536,6 +549,7 @@ export function verifyProgramCandidateEvidence(
   const title =
     titled &&
     "kind" in sourceProof &&
+    sourceProof.kind === "catalogueTitle" &&
     allowedFields.length === 1 &&
     allowedFields[0] === "lineup" &&
     fields.length === 1 &&
@@ -543,16 +557,32 @@ export function verifyProgramCandidateEvidence(
     baseline?.year === authority.editionYear
       ? readCatalogueTitleWitness(document, candidate, titled, sourceProof, baseline)
       : undefined;
-  const excerpts =
-    titled || "kind" in sourceProof
-      ? title && { lineup: title.excerpt }
-      : readVerifiedExcerpts(
-          candidate,
-          sourceProof,
-          document,
-          evidence.data,
-          authority.editionYear,
-        );
+  let excerpts: ReturnType<typeof readVerifiedExcerpts>;
+  if (locality) {
+    if (
+      !("kind" in sourceProof) ||
+      sourceProof.kind !== "visibleLocality" ||
+      baseline?.version !== 5 ||
+      baseline.year !== authority.editionYear ||
+      allowedFields.length !== localityCandidateFields.length ||
+      fields.length !== localityCandidateFields.length ||
+      !localityCandidateFields.every(
+        (field) => allowedFields.includes(field) && fields.includes(field),
+      )
+    )
+      return blocked;
+    excerpts = readVisibleLocalityWitness(document, candidate, locality, authority.editionYear);
+  } else if (titled || "kind" in sourceProof) {
+    excerpts = title && { lineup: title.excerpt };
+  } else {
+    excerpts = readVerifiedExcerpts(
+      candidate,
+      sourceProof,
+      document,
+      evidence.data,
+      authority.editionYear,
+    );
+  }
   if (!excerpts) return blocked;
   const contentHash = sha256Text(document.body);
   const verifiedEvidence: FieldEvidence[] = [];

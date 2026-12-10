@@ -108,6 +108,14 @@ An image-only announcement keeps the original review warning. The source
 coverage may specify `ticketsUrl` independently of `ordinaryAdmission`.
 The navigation link alone cannot establish ordinary admission stock.
 
+For visible locality evidence, the reviewed source pins an exact edition title
+and two independent visible locations for the complete date and city statement.
+Both statements must agree in the same captured entry and any canonical or
+Open Graph URL must match the registered source. The program uses a V5
+catalogue baseline and carries dates and city only. A shared city change stays
+outside date-correction approval, and marketplace content carries no ordinary
+admission authority.
+
 A full-roster source may instead bind the exact page title to both stored
 edition dates. Its approved title format and official artist-card scope travel
 with the selection. The host checks the title against the selection or attempt
