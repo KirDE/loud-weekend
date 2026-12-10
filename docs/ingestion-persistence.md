@@ -112,7 +112,7 @@ still uses its original registered URL for selection, scheduling and rollback.
 An offline executable binding can describe two ordered same-origin HTML roles
 under the existing V3 capture format. One role requires a link to a pinned
 path. The other chooses the first eligible link in a uniquely witnessed
-visible main-page section, from edition-year path prefixes stored in the
+visible editorial section, from edition-year path prefixes stored in the
 binding. The sealed parent establishes each role's exact route or its absence.
 Once a route is established, that child is required. A failed child discards
 the collection and retains the shared origin backoff. Replay derives the same

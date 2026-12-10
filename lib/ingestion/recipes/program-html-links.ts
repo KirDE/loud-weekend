@@ -22,7 +22,10 @@ export type ProgramHtmlDiscovery = z.infer<typeof programHtmlDiscovery>;
 
 const MAX_LINK_MATCHES = 96;
 const MAX_SCOPES = 16;
-const navMarkup = "nav,header,footer,[role=navigation]";
+const editorialMarkup = "section,article,[role=region],[role=article]";
+const outsideEditorial =
+  "nav,header,footer,aside,[role=navigation],[role=banner]," +
+  "[role=contentinfo],[role=complementary]";
 const inactiveMarkup = "textarea,select,dialog:not([open]),details:not([open])";
 const label = (text: string) => text.normalize("NFC").replace(/\s+/gu, " ").trim().toLowerCase();
 
@@ -60,11 +63,11 @@ function linkScope(html: CheerioAPI, rule: Child) {
     const heading = region.find(rule.scope.heading);
     const headingText = readVisibleLineupText(html, heading, renderedTicketText);
     return (
-      region.closest("main").length > 0 &&
-      !region.closest(navMarkup).length &&
+      (region.is(editorialMarkup) || region.closest("main,[role=main]").length > 0) &&
+      !region.closest(outsideEditorial).length &&
       admissionVisible(html, region) &&
       heading.is("h1,h2,h3,h4,h5,h6,[role=heading]") &&
-      !heading.closest(inactiveMarkup).length &&
+      !heading.closest(outsideEditorial + "," + inactiveMarkup).length &&
       headingText !== undefined &&
       label(headingText) === label(rule.scope.text)
     );
@@ -89,7 +92,7 @@ function discoverChild(
     if (
       !anchor.is("a[href]") ||
       anchor.closest(inactiveMarkup).length > 0 ||
-      (rule.kind === "firstEditionLink" && anchor.closest(navMarkup).length) ||
+      (rule.kind === "firstEditionLink" && anchor.closest(outsideEditorial).length) ||
       !admissionVisible(html, anchor) ||
       !admissionEnabled(html, anchor)
     )

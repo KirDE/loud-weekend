@@ -42,7 +42,7 @@ const editions = [
 ];
 
 async function fixture({ language, entryPath, ticketPath, prefix, heading, newsPath }) {
-  const [retained, article, ticket] = await Promise.all(
+  const [parent, article, ticket] = await Promise.all(
     ["home", "news", "tickets"].map((kind) =>
       readFile(
         new URL(
@@ -53,11 +53,6 @@ async function fixture({ language, entryPath, ticketPath, prefix, heading, newsP
       ),
     ),
   );
-  // The reduced fixture retains only the title, news section and ticket navigation.
-  const parent = retained
-    .replace("<section", "<main><section")
-    .replace("</section>", "</section></main>")
-    .replace("<nav>", '<nav class="admission-shortcut">');
   const entryUrl = origin + entryPath;
   const newsUrl = origin + newsPath;
   const ticketUrl = origin + ticketPath;
@@ -81,8 +76,7 @@ async function fixture({ language, entryPath, ticketPath, prefix, heading, newsP
         {
           kind: "pinnedLink",
           role: "admission",
-          selector: "a",
-          scope: ".admission-shortcut",
+          selector: "nav > a",
           targetPath: ticketPath,
         },
       ],
@@ -252,12 +246,17 @@ test("ineligible links never substitute for the first visible same-edition link"
     candidate("/en/tuska-2027-disabled/", 'aria-disabled="true"'),
     "<details>" + candidate("/en/tuska-2027-collapsed/") + "</details>",
     "<nav>" + candidate("/en/tuska-2027-navigation/") + "</nav>",
+    "<aside>" + candidate("/en/tuska-2027-aside/") + "</aside>",
+    '<div role="complementary">' + candidate("/en/tuska-2027-related/") + "</div>",
+    "<footer>" + candidate("/en/tuska-2027-footer/") + "</footer>",
     candidate("https://other.example/en/tuska-2027-foreign/"),
     candidate("//tuska.fi/en/tuska-2027-protocol-relative/"),
     candidate("/en/tuska-2027-query/?unexpected=1"),
     candidate("/en/tuska-2027-" + "x".repeat(200) + "/"),
   ].join("");
-  f.parent = f.parent.replace("<main>", outside + "<main>").replace("</h2>", "</h2>" + controls);
+  f.parent = f.parent
+    .replace("<section", outside + "<section")
+    .replace("</h2>", "</h2>" + controls);
   f.bodies.set(f.entryUrl, f.parent);
   const proven = acquire(f);
   assert.deepEqual((await proven.result).failures, []);
@@ -317,10 +316,9 @@ test("ineligible links never substitute for the first visible same-edition link"
     '<base href="/unexpected/">' + absentParent,
     absentParent.replace(/<h2[^>]*>.*?<\/h2>/u, "<h2>Other section</h2>"),
     absentParent.replace("</h2>", "<span hidden>decoy</span></h2>"),
-    absentParent.replace(
-      "</main>",
-      absentParent.match(/<section[\s\S]*?<\/section>/u)[0] + "</main>",
-    ),
+    absentParent.replace("<h2", "<aside><h2").replace("</h2>", "</h2></aside>"),
+    absentParent + absentParent.match(/<section[\s\S]*?<\/section>/u)[0],
+    absentParent.replace("<section", "<aside><section").replace("</section>", "</section></aside>"),
   ]) {
     f.parent = changed;
     f.bodies.set(f.entryUrl, changed);
