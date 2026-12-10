@@ -1,5 +1,9 @@
--- Version 1. Run in the same PostgreSQL 16 snapshot as the backup.
+-- Run in the same PostgreSQL snapshot as the backup.
 -- This returns aggregate SHA-256 values and counts, never identifiers or payloads.
+\if :{?recipe_recovery_version}
+\else
+\set recipe_recovery_version 2
+\endif
 SET search_path TO pg_catalog, public;
 SET TIME ZONE 'UTC';
 SET DateStyle TO 'ISO, YMD';
@@ -23,6 +27,11 @@ recipe_attempts AS (
 recipe_publications AS (
   SELECT * FROM public."CatalogPublication"
   WHERE "sourceId" LIKE ANY (ARRAY['recipe-review:%', 'recipe-review-ticket-status:%', 'recipe-review-headliners:%'])
+     OR (:'recipe_recovery_version'::integer = 2 AND "sourceId" IN (
+       SELECT 'ingestion:' || candidate.id FROM public."IngestionCandidate" AS candidate
+       JOIN recipe_attempts AS attempt ON attempt.id = candidate."attemptId"
+       WHERE attempt."recipeCaptureId" IS NOT NULL
+     ))
 ),
 recipe_playlist_refreshes AS (
   SELECT * FROM public."CatalogPlaylistRefresh"
@@ -103,6 +112,6 @@ fingerprints AS (
   FROM scopes AS s LEFT JOIN buckets AS b USING (scope)
   GROUP BY s.scope
 )
-SELECT jsonb_build_object('version', 1, 'fingerprints',
+SELECT jsonb_build_object('version', :'recipe_recovery_version'::integer, 'fingerprints',
          jsonb_object_agg(scope, jsonb_build_object('rows', rows, 'sha256', sha256)))
 FROM fingerprints;
