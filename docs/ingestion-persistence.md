@@ -97,8 +97,8 @@ For offline parity, a single direct HTML entry may explicitly opt into the
 existing 1 MiB document allowance with `entryMaxBytes: 1048576`. The bound
 limit is checked during acquisition and carried in the V3 capture descriptor
 for byte-for-byte replay. The default 512 KiB limit remains for ordinary
-entries and all linked program documents. Selection and native retention of
-this larger executable entry require separate review support.
+entries and all linked program documents. Native retention of the larger
+entry requires the protected archive-only scope below.
 
 A composed source may authorize one exact same-origin module path and a unique
 script locator in the entry HTML. The worker verifies the link before the second
@@ -713,6 +713,10 @@ A single required archive entry can explicitly set `access.maxBytes` to
 786432 for one active embedded JSON script. Omitting either opt-in keeps the respective
 512 KiB or 64 KiB limit. Structured event JSON-LD keeps the 64 KiB limit,
 and the full acquired page still supplies the current and future year veto.
+A bounded archive entry may bind an exact same-origin `entryFetchPath` in
+a new reviewed revision. The original source URL still identifies the
+observation. Acquisition receipts and replay require the explicit physical
+URL for both request and response, with an empty redirect chain.
 
 The `mediaCohort` archive profile uses the exact canonical homepage.
 Its recipe declares separate media and news sections, a dated same-origin
@@ -760,7 +764,7 @@ Neither branch writes catalogue facts, subscription notifications or playlists.
 Production cutover requires an accepted exact comparison and a verified
 review destination.
 
-An executable candidate may take over an ordinary-size direct archive check
+An executable candidate may take over a direct archive check
 with `evidenceAuthority.archiveOnly: true` and an empty `allowedFields`.
 The source must still be a current, directly acquired `manual_review`-only
 binding. The protected scope receipt must approve an empty field set and the
@@ -773,7 +777,18 @@ An initial warning authorizes only this scope and does not create a healthy
 repair control. Fetch errors keep the archive failure audit and native backoff.
 Replacing a broken recognizer requires a reviewed program selection because
 its empty output alone cannot prove an automatic repair.
-The larger executable entry allowance remains available for offline replay.
+The approved archive-only scope can use the existing 1 MiB limit for one
+direct HTML entry when the immutable binding explicitly opts in. PostgreSQL
+verifies the exact V3 seal, entry bytes, approved route, active source and
+selection receipt, and the initial control or worker claim before accepting
+the entry and its single permitted worker result. The existing aggregate
+capture quota and expiry still apply.
+When replacing a declarative archive, selection compares both results on
+the same retained direct capture and binds the prior revision and pair for
+an exact DB-to-DB rollback. Operational attempts run the selected program.
+If the former route redirects, establish a working reviewed declarative
+revision on the new direct route first. Its historical predecessor and
+previously sealed captures retain their original route and digests.
 
 Offline diagnostics report a collected, failed or not-attempted outcome for
 each graph step. Linked steps are required unless the pinned recipe marks

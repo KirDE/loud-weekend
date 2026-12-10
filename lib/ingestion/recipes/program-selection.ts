@@ -47,6 +47,7 @@ import {
   recordsCompleteCandidateAuthority,
   recordsCompleteDateAuthority,
 } from "./source-authority.ts";
+import { recipeEntryFetchUrl } from "./schema.ts";
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
@@ -129,6 +130,11 @@ export const programSelectionEvidence = z.union([
   candidateSelection,
 ]);
 export type ProgramSelectionEvidence = z.infer<typeof programSelectionEvidence>;
+export const isArchiveProgramScope = (scope: {
+  allowedFields: readonly string[];
+  profile?: "candidate";
+  evidenceAuthority?: { archiveOnly?: true };
+}) => scope.profile === "candidate" && scope.evidenceAuthority?.archiveOnly === true;
 export type StoredProgramDraft = Extract<
   Awaited<ReturnType<typeof loadApplicableStoredRecipeDraft>>,
   { kind: "program" }
@@ -160,6 +166,11 @@ const candidateAuthority = z
   ProgramCandidateAuthority & { profile: "candidate" }
 >;
 const cardAuthority = z.strictObject({ ...directSource, ...cardScope });
+export const programArchivePredecessor = z.strictObject({
+  revision: z.int().positive(),
+  pairSha256: digest,
+});
+export type ProgramArchivePredecessor = z.infer<typeof programArchivePredecessor>;
 const selectionProof = z.union([
   z.object({ ...proofFields, authority: lineupAuthority }),
   z.object({ ...proofFields, authority: cardAuthority }),
@@ -170,10 +181,12 @@ const selectionProof = z.union([
       authority: candidateAuthority,
       authorityAuditId: id,
       initialDiagnostic: z.literal(true).optional(),
+      archivePredecessor: programArchivePredecessor.optional(),
     })
     .refine(
-      ({ authority, controlCapture, initialDiagnostic }) =>
-        !initialDiagnostic || (authority.evidenceAuthority.archiveOnly && !controlCapture),
+      ({ authority, controlCapture, initialDiagnostic, archivePredecessor }) =>
+        (!initialDiagnostic || (isArchiveProgramScope(authority) && !controlCapture)) &&
+        (!archivePredecessor || isArchiveProgramScope(authority)),
     ),
 ]);
 export type ProgramAuthority =
@@ -305,7 +318,7 @@ export async function matchesProgramSourceAuthority(
   const review = await readRecipeSourceAuthority(tx, source.scopeKey);
   if (review?.id !== auditId) return false;
   if (!("profile" in scope)) return recordsCompleteDateAuthority(review);
-  if (scope.evidenceAuthority.archiveOnly)
+  if (isArchiveProgramScope(scope))
     return source.archiveEligible && recordsCompleteArchiveAuthority(review);
   if (
     review.review.fields.includes("ticketStatus") !==
@@ -354,7 +367,7 @@ export async function prepareProgramSelection(
   cardPair?: ProgramCardPair | null,
   initialCardSelection = false,
 ) {
-  if (draft.binding.entryMaxBytes !== undefined)
+  if (draft.binding.entryMaxBytes !== undefined && !isArchiveProgramScope(approval))
     return blocked("Executable recipe with a larger entry requires reviewed activation support");
   if (
     baseline.version !== programCatalogueVersion(approval) ||
@@ -365,6 +378,7 @@ export async function prepareProgramSelection(
   const count = linkedText ? 2 : 1;
   if (
     draft.binding.documentPaths.length !== count ||
+    (isArchiveProgramScope(approval) && (linkedText || draft.binding.linkedHtml)) ||
     captures.length !== count ||
     Boolean(linkedText) !==
       Boolean("profile" in approval && approval.evidenceAuthority.linkedText) ||
@@ -428,6 +442,7 @@ export async function prepareProgramSelection(
       authority,
       baseline,
       input.documents[1],
+      draft.binding.entryMaxBytes,
     );
     if (proof.status === "blocked") return blocked(proof.reason);
     if (proof.status === "diagnostic" && !evidenceAuthority.archiveOnly)
@@ -560,6 +575,8 @@ export async function readProgramSelectionProof(
     authority.sourceUrl !== draft.binding.origin + draft.binding.entryPath ||
     authority.editionYear !== draft.binding.editionYear ||
     document.url !== authority.sourceUrl ||
+    (draft.binding.entryMaxBytes !== undefined && !isArchiveProgramScope(authority)) ||
+    (isArchiveProgramScope(authority) && (draft.binding.linkedText || draft.binding.linkedHtml)) ||
     parsed.data.documents.length !== (draft.binding.linkedText ? 2 : 1) ||
     Boolean(draft.binding.linkedText) !==
       Boolean("profile" in authority && authority.evidenceAuthority.linkedText) ||
@@ -572,6 +589,21 @@ export async function readProgramSelectionProof(
     !(await matchesProgramRegistration(tx, sourceId, draft, programProof.registrationAuditId))
   )
     return null;
+  if ("archivePredecessor" in programProof && programProof.archivePredecessor) {
+    const predecessor = programProof.archivePredecessor;
+    const prior = await tx.importerRecipeDraft.findUnique({
+      where: { sourceId_revision: { sourceId, revision: predecessor.revision } },
+      select: { editionId: true, binding: true, recipe: true },
+    });
+    const pair = prior && readSealedRecipePair(prior.binding, prior.recipe, predecessor.pairSha256);
+    if (
+      predecessor.revision === draft.revision ||
+      prior?.editionId !== draft.editionId ||
+      !pair?.recipe.steps[0].archiveWatch ||
+      recipeEntryFetchUrl(pair.binding) !== recipeEntryFetchUrl(draft.binding)
+    )
+      return null;
+  }
   const capture = { documentSha256: document.sha256, observedAt: document.observedAt };
   if ("cardWitness" in authority) {
     const cardPair = await readProgramCardWitness(tx, sourceId, draft, authority.cardWitness);

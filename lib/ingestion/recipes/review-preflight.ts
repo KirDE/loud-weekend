@@ -256,6 +256,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
   const archiveRecipe = recipe.data?.steps[0].archiveWatch;
   let archiveWatch;
   let archiveEvidenceSha256;
+  let archiveEntryFetchUrl;
   if (archiveRecipe) {
     if (application) return blocked("archiveObservationOnly");
     const manifest = readSealedRecipeManifest(run.manifest, run.manifestSha256);
@@ -269,6 +270,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     )
       return blocked("archiveAcquisitionUnproven");
     archiveWatch = manifest.archiveWatch;
+    archiveEntryFetchUrl = manifest.documents[0].acquisition.finalUrl;
     archiveEvidenceSha256 = archiveReviewEvidence(manifest, entry.url);
     if (archiveWatch.outcome === "review" && !archiveEvidenceSha256)
       return blocked("archiveAcquisitionUnproven");
@@ -467,7 +469,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     baseline,
     preview,
     acquisitionFailures,
-    ...(archiveWatch && { archiveWatch }),
+    ...(archiveWatch && { archiveWatch, archiveEntryFetchUrl }),
     ...(archiveEvidenceSha256 && { archiveEvidenceSha256 }),
     admissionObservation,
     ...(programCandidate && {

@@ -187,6 +187,7 @@ export function verifyRepairResult(
     authority,
     capture.baseline,
     input.documents[1],
+    draft.binding.entryMaxBytes,
   );
   if (proof.status === "diagnostic") return repairBlocked("programCandidateEvidenceUnproven");
   if (proof.status === "blocked" || "observation" in proof) return proof;

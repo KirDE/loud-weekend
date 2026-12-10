@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { FestivalCandidate, FieldEvidence } from "../types.ts";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
 import { admissionEnabled, admissionVisible, htmlChildren } from "../recipes/admission-evidence.ts";
-import { captureInput, sha256Text } from "../recipes/capture.ts";
+import { captureInputFor, sha256Text } from "../recipes/capture.ts";
 import { calendarInterval } from "../recipes/closed-date-range.ts";
 import type { RecipeCatalogueContext } from "../recipes/catalogue-context.ts";
 import { readClosedDateStatement } from "../recipes/date-range-evidence.ts";
@@ -539,6 +539,7 @@ export function verifyProgramCandidateEvidence(
   authority: ProgramCandidateAuthority & { evidenceAuthority: EvidenceAuthority },
   baseline?: RecipeCatalogueContext | null,
   child?: RecipeProgramDocument,
+  entryMaxBytes?: number,
 ) {
   const evidence = programCandidateEvidenceAuthority.safeParse(authority.evidenceAuthority);
   if (!evidence.success) return blocked;
@@ -558,7 +559,8 @@ export function verifyProgramCandidateEvidence(
   const parsed = proposal.safeParse(value);
   if (!parsed.success) return blocked;
   const { stepId, ...capture } = document;
-  if (stepId !== "entry" || capture.format !== "html" || !captureInput.safeParse(capture).success)
+  const captureSchema = captureInputFor(archiveOnly ? entryMaxBytes : undefined);
+  if (stepId !== "entry" || capture.format !== "html" || !captureSchema.safeParse(capture).success)
     return { status: "blocked" as const, reason: "programCaptureMismatch" as const };
   const decoded = readProgramCandidate(parsed.data.candidate, document, authority);
   if (evidence.data.stockStatement) {

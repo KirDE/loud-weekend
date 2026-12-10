@@ -17,13 +17,21 @@ export function verifyProgramObservation(
   authority: ProgramAuthority,
   baseline?: RecipeCatalogueContext | null,
   child?: RecipeProgramDocument,
+  entryMaxBytes?: number,
 ):
   | ReturnType<typeof verifyProgramCardLineupEvidence>
   | ReturnType<typeof verifyProgramLineupEvidence>
   | ReturnType<typeof verifyProgramDateEvidence>
   | ReturnType<typeof verifyProgramCandidateEvidence> {
   if ("profile" in authority)
-    return verifyProgramCandidateEvidence(value, document, authority, baseline, child);
+    return verifyProgramCandidateEvidence(
+      value,
+      document,
+      authority,
+      baseline,
+      child,
+      entryMaxBytes,
+    );
   if ("cardWitness" in authority)
     return verifyProgramCardLineupEvidence(value, document, authority);
   if ("artistPathPrefix" in authority)
@@ -80,7 +88,14 @@ export function programReviewPreview(
     return { status: "blocked" as const, reason: "programCaptureMismatch" as const };
   }
   const [document, child] = documents;
-  const verified = verifyProgramObservation(result.value, document, authority, baseline, child);
+  const verified = verifyProgramObservation(
+    result.value,
+    document,
+    authority,
+    baseline,
+    child,
+    binding.entryMaxBytes,
+  );
   if (verified.status === "blocked") return verified;
   const observation = "observation" in verified ? verified.observation : undefined;
   const lineup = observation && "evidence" in observation ? observation : undefined;
