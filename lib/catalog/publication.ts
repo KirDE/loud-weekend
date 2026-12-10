@@ -694,23 +694,30 @@ async function commitIngestionPublication(
   return publication;
 }
 
+type IngestionPublicationInput = {
+  attemptId: string;
+  result: IngestionResult;
+  sourceCommit: string;
+  notificationEvents?: PublishedNotificationEvent[];
+};
+
+function assertAutomaticIngestionResult(result: IngestionResult) {
+  if (
+    !result.publishable ||
+    result.reviewReasons.length ||
+    result.changes.some(({ reviewRequired }) => reviewRequired)
+  )
+    throw new Error(`Refusing ambiguous ingestion publication for ${result.festivalSlug}`);
+}
+
 export async function publishIngestionResult(
   client: PrismaClient,
-  input: {
-    attemptId: string;
-    result: IngestionResult;
-    sourceCommit: string;
+  input: IngestionPublicationInput & {
     sourceLease?: { id: string; owner: string; updatedAt: Date };
     legacySource?: Parameters<typeof lockLegacySourceExecution>[1];
-    notificationEvents?: PublishedNotificationEvent[];
   },
 ) {
-  if (
-    !input.result.publishable ||
-    input.result.reviewReasons.length ||
-    input.result.changes.some(({ reviewRequired }) => reviewRequired)
-  )
-    throw new Error(`Refusing ambiguous ingestion publication for ${input.result.festivalSlug}`);
+  assertAutomaticIngestionResult(input.result);
   if (input.sourceLease && !input.notificationEvents)
     throw new Error("Leased publication requires staged notification events");
   if (!input.sourceLease && input.notificationEvents)
@@ -742,639 +749,644 @@ export async function publishIngestionResult(
       `;
         if (held.length !== 1) throw new Error("Ingestion source lease is no longer active");
       }
-      const candidate = await db.ingestionCandidate.findUnique({
-        where: { attemptId: input.attemptId, attempt: { recipeCaptureId: null } },
-        include: {
-          diffs: true,
-          evidence: true,
-          attempt: {
-            select: {
-              festivalSlug: true,
-              requestedUrl: true,
-              finalUrl: true,
-              httpStatus: true,
-              endedAt: true,
-            },
-          },
-        },
-      });
-      if (!candidate || !candidate.publishable)
-        throw new Error("Publishable ingestion candidate was not persisted");
-      const observed = input.result.candidate;
-      const stored = candidate.normalized as unknown as FestivalCandidate;
-      if (
-        !stored ||
-        [
-          candidate.festivalSlug,
-          candidate.attempt.festivalSlug,
-          observed.festivalSlug,
-          stored.festivalSlug,
-        ].some((slug) => slug !== input.result.festivalSlug) ||
-        [candidate.attempt.requestedUrl, observed.sourceUrl, stored.sourceUrl].some(
-          (url) => url !== input.result.sourceUrl,
-        ) ||
-        !Array.isArray(stored.observedEditionYears) ||
-        !same(stored.observedEditionYears, observed.observedEditionYears) ||
-        stored.observedEditionYears.length > 1
-      ) {
-        throw new Error(
-          "Ingestion publication scope does not match the persisted festival, source and edition",
-        );
-      }
-      // Either a reviewed admission endpoint or a free-admission claim invokes
-      // the same proof contract, even if the caller strips its source identity.
-      const admissionRoutes = [input.result.sourceUrl, candidate.attempt.finalUrl];
-      const admissionSource = admissionSources.find(({ url }) => admissionRoutes.includes(url));
-      if (
-        admissionSource ||
-        observed.ticketStatus === "free" ||
-        stored.ticketStatus === "free" ||
-        input.result.changes.some(
-          ({ field, after }) => field === "ticketStatus" && after === "free",
-        )
-      ) {
-        const { sourceUrl, fetchedAt, festivalSlug } = input.result;
-        const at = Date.parse(fetchedAt);
-        const fields = admissionSource?.fields ?? (["ticketStatus"] as const);
-        const year = observed.observedEditionYears[0];
-        const valid =
-          candidate.attempt.finalUrl === sourceUrl &&
-          candidate.attempt.httpStatus === 200 &&
-          Number.isFinite(at) &&
-          year !== undefined &&
-          (candidate.sourceYear === null || year === candidate.sourceYear) &&
-          observed.ticketStatus === "free" &&
-          isDeepStrictEqual(stored, observed) &&
-          observed.fetchedAt === fetchedAt &&
-          observed.warnings.length === 0 &&
-          (!admissionSource ||
-            (admissionSource.url === sourceUrl &&
-              admissionSource.festivalSlug === festivalSlug &&
-              isCalendarDate(observed.startDate) &&
-              isCalendarDate(observed.endDate) &&
-              !editionDateProblem(year, observed.startDate, observed.endDate) &&
-              Object.keys(observed).every((key) =>
-                [
-                  "schemaVersion",
-                  "festivalSlug",
-                  "sourceUrl",
-                  "fetchedAt",
-                  "observedEditionYears",
-                  "warnings",
-                  "evidence",
-                  ...fields,
-                ].includes(key),
-              ))) &&
-          input.result.changes.every(({ field, after }) => {
-            const proofField = fields.find((key) => key === field);
-            return proofField ? same(after, observed[proofField]) : !admissionSource;
-          }) &&
-          fields.every((field) =>
-            observed.evidence.some(
-              (e) =>
-                e.field === field &&
-                e.sourceUrl === sourceUrl &&
-                Date.parse(e.observedAt) === at &&
-                e.excerpt?.trim() &&
-                candidate.evidence.some(
-                  (saved) =>
-                    saved.field === field &&
-                    saved.sourceUrl === e.sourceUrl &&
-                    saved.observedAt.getTime() === at &&
-                    saved.excerpt === e.excerpt &&
-                    saved.contentHash === createHash("sha256").update(e.excerpt!).digest("hex") &&
-                    same(saved.observedValue, observed[field]),
-                ),
-            ),
-          );
-        if (!valid)
-          throw new Error(
-            "Free admission publication requires matching persisted official edition evidence",
-          );
-      }
-      const sourceId = `ingestion:${candidate.id}`;
-      const existing = await db.catalogPublication.findUnique({
-        where: { sourceId },
-        include: { playlistRefresh: { select: { id: true } } },
-      });
-      // Replay reports the persisted queue relation, never creating a new job.
-      if (existing)
-        return { ...existing, playlistRefreshRequested: Boolean(existing.playlistRefresh) };
-      if (candidate.reviewState !== "PENDING")
-        throw new Error(`Candidate is not pending: ${candidate.reviewState}`);
-      const observedAt = new Date(stored.fetchedAt);
-      if (
-        !Number.isFinite(observedAt.getTime()) ||
-        stored.fetchedAt !== observed.fetchedAt ||
-        stored.fetchedAt !== input.result.fetchedAt
-      ) {
-        throw new Error("Ingestion publication does not match the persisted observation time");
-      }
-      if (observedAt > candidate.attempt.endedAt || observedAt.getTime() > Date.now()) {
-        throw new Error(
-          "Ingestion observation time is later than the completed attempt or current time",
-        );
-      }
-      if (candidate.diffs.some(({ reviewRequired }) => reviewRequired))
-        throw new Error("Persisted candidate requires review");
-      const normalizedDiffs = (values: { field: string; before: unknown; after: unknown }[]) =>
-        values.sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
-      const expected = normalizedDiffs(
-        input.result.changes.map(({ field, before, after }) => ({
-          field,
-          before: before ?? null,
-          after: after ?? null,
-        })),
-      );
-      const persisted = normalizedDiffs(
-        candidate.diffs.map(({ field, beforeValue, afterValue }) => ({
-          field,
-          before: beforeValue,
-          after: afterValue,
-        })),
-      );
-      if (!same(expected, persisted))
-        throw new Error("Persisted ingestion diff does not match publication request");
-      const expectedYear = stored.observedEditionYears[0] ?? candidate.sourceYear ?? undefined;
-      const artistChanges = input.result.changes.filter(
-        ({ field }) => field === "lineup" || field === "headliners",
-      );
-      if (artistChanges.length && !stored.observedEditionYears[0])
-        throw new Error("Cannot publish a lineup without one verified edition year");
-      const ensureArtist = artistResolver(db, observedAt);
-      for (const { kind, field, after } of artistChanges) {
-        const billing = field === "headliners" ? "headliners" : "lineup";
-        if (
-          kind !== (billing === "headliners" ? "headliner_added" : "artist_added") ||
-          typeof after !== "string" ||
-          !after.trim()
-        )
-          throw new Error("Invalid automatic lineup addition");
-        if (
-          !(await ensureArtist.observedIn(after, stored[billing])) ||
-          !(await ensureArtist.observedIn(after, observed[billing]))
-        )
-          throw new Error("Lineup addition is missing from the observed billing");
-      }
-      // Secondary ticket observations are publishable only with the same exact
-      // source, edition, value and durable evidence that passed the producer.
-      // Do not extend the separate Impericon/I-Days publication paths here (#497).
-      // Scope this stock-only guard to the product route, never the festival
-      // slug: the primary homepage still publishes its independent date fields.
-      // Durable route identities keep caller slug/source stripping fail-closed.
-      const stockRoutes = [
-        input.result.sourceUrl,
-        candidate.attempt.requestedUrl,
-        candidate.attempt.finalUrl,
-        observed.sourceUrl,
-        stored.sourceUrl,
-      ];
-      const stockSource = stockProofSources.find(({ url }) => stockRoutes.includes(url));
-      if (stockSource) {
-        const time = Date.parse(observed.fetchedAt);
-        const allowed = new Set([
-          "schemaVersion",
-          "festivalSlug",
-          "sourceUrl",
-          "fetchedAt",
-          "observedEditionYears",
-          "warnings",
-          "ticketStatus",
-          "ticketsUrl",
-          "evidence",
-        ]);
-        const valid =
-          [input.result.festivalSlug, candidate.festivalSlug, observed.festivalSlug].every((slug) =>
-            stockSource.matchesEdition(slug, observed.observedEditionYears),
-          ) &&
-          [
-            input.result.sourceUrl,
-            observed.sourceUrl,
-            candidate.attempt.requestedUrl,
-            candidate.attempt.finalUrl,
-            observed.ticketsUrl,
-          ].every((url) => url === stockSource.url) &&
-          candidate.attempt.httpStatus === 200 &&
-          isDeepStrictEqual(stored, observed) &&
-          Object.keys(observed).every((key) => allowed.has(key)) &&
-          observed.schemaVersion === 1 &&
-          observed.warnings.length === 0 &&
-          observed.ticketStatus === "available" &&
-          Number.isFinite(time) &&
-          time <= Date.now() + 60_000 &&
-          time >= Date.now() - 86_400_000 &&
-          input.result.fetchedAt === observed.fetchedAt &&
-          Math.abs(candidate.attempt.endedAt.getTime() - time) <= 60_000 &&
-          input.result.changes.every(
-            (change) =>
-              ["ticketStatus", "ticketsUrl"].includes(change.field) &&
-              same(change.after, observed[change.field as "ticketStatus" | "ticketsUrl"]),
-          ) &&
-          observed.evidence.length === 2 &&
-          candidate.evidence.length === 2 &&
-          ["ticketStatus", "ticketsUrl"].every((field) => {
-            const proof = observed.evidence.filter((e) => e.field === field);
-            return (
-              proof.length === 1 &&
-              proof[0].sourceUrl === stockSource.url &&
-              proof[0].observedAt === observed.fetchedAt &&
-              typeof proof[0].excerpt === "string" &&
-              proof[0].excerpt.length > 0 &&
-              proof[0].excerpt.length <= 1800 &&
-              candidate.evidence.some(
-                (saved) =>
-                  saved.field === field &&
-                  saved.sourceUrl === stockSource.url &&
-                  saved.excerpt === proof[0].excerpt &&
-                  saved.observedAt.getTime() === time &&
-                  saved.contentHash ===
-                    createHash("sha256").update(proof[0].excerpt!).digest("hex") &&
-                  same(saved.observedValue, observed[field as "ticketStatus" | "ticketsUrl"]),
-              )
-            );
-          });
-        if (!valid)
-          throw new Error("Stock publication requires matching persisted ticket-only proof");
-      }
-      // Required ticket fields cannot bypass durable proof by omitting both markers.
-      const ticketPolicy = ticketPublicationPolicy(input.result.festivalSlug);
-      if (
-        observed.ticketSupplement ||
-        stored.ticketSupplement ||
-        input.result.changes.some(({ field }) => ticketPolicy?.requiredFields.includes(field))
-      ) {
-        const registeredSource = {
-          festivalSlug: input.result.festivalSlug,
-          url: input.result.sourceUrl,
-          editionYear: expectedYear ?? 0,
-          strategies: ["html_fallback", "official_markup"] as (
-            "html_fallback" | "official_markup"
-          )[],
-          refreshPolicy: "daily" as const,
-          enabled: true,
-        };
-        const ticketUrl = ticketSupplementUrl(registeredSource);
-        const purchaseUrl = ticketSupplementPurchaseUrl(registeredSource);
-        const scope = ticketSupplementScope(registeredSource);
-        const provenance = {
-          sourceUrl: input.result.sourceUrl,
-          ticketUrl,
-          editionYear: expectedYear,
-          ...(scope ? { scope } : {}),
-        };
-        const valid =
-          ticketUrl &&
-          isDeepStrictEqual(observed.ticketSupplement, provenance) &&
-          isDeepStrictEqual(stored.ticketSupplement, provenance) &&
-          candidate.festivalSlug === input.result.festivalSlug &&
-          candidate.attempt.requestedUrl === input.result.sourceUrl &&
-          observed.sourceUrl === input.result.sourceUrl &&
-          stored.sourceUrl === observed.sourceUrl &&
-          stored.festivalSlug === observed.festivalSlug &&
-          observed.festivalSlug === candidate.festivalSlug &&
-          same(observed.observedEditionYears, [expectedYear]) &&
-          same(stored.observedEditionYears, [expectedYear]) &&
-          observed.ticketsUrl === purchaseUrl &&
-          stored.ticketsUrl === purchaseUrl &&
-          same(stored.ticketStatus, observed.ticketStatus) &&
-          ["ticketStatus", "ticketsUrl"].every((field) => {
-            const value = observed[field as "ticketStatus" | "ticketsUrl"];
-            return observed.evidence.some(
-              (e) =>
-                e.field === field &&
-                e.sourceUrl === ticketUrl &&
-                e.excerpt?.trim() &&
-                candidate.evidence.some(
-                  (saved) =>
-                    saved.field === field &&
-                    saved.sourceUrl === ticketUrl &&
-                    same(saved.observedValue, value) &&
-                    saved.excerpt === e.excerpt &&
-                    saved.observedAt.toISOString() === new Date(e.observedAt).toISOString(),
-                ),
-            );
-          }) &&
-          input.result.changes
-            .filter((c) => ["ticketStatus", "ticketsUrl"].includes(c.field))
-            .every((c) => same(c.after, observed[c.field as "ticketStatus" | "ticketsUrl"]));
-        if (!valid)
-          throw new Error(
-            "Ticket supplement publication requires matching persisted official ticket evidence",
-          );
-      }
-      const applied = await applyFestivalChanges(
-        db,
-        {
-          festivalSlug: input.result.festivalSlug,
-          expectedYear,
-          changes: input.result.changes,
-          strictBefore: true,
-        },
-        ensureArtist,
-      );
-      if (applied.changedFields.length)
-        await advanceEditionSourceClock(db, applied.edition.id, observedAt);
-      // Rockharz 2027 publications retain exact edition/source/field and persisted
-      // evidence guards. Verified lineup changes use the normal provider queue.
-      const sourceField =
-        input.result.sourceUrl === "https://www.rockharz-festival.com/bands"
-          ? "lineup"
-          : input.result.sourceUrl === "https://www.rockharz-festival.com/headliner-alarm"
-            ? "headliners"
-            : undefined;
-      const rockharzPublication =
-        input.result.festivalSlug === "rockharz" &&
-        applied.edition.year === 2027 &&
-        input.result.changes.some(
-          ({ field }) => field === "lineup" || field === "headliners" || field === "status",
-        );
-      const verifiedSource =
-        sourceField !== undefined &&
-        candidate.festivalSlug === "rockharz" &&
-        input.result.candidate.observedEditionYears.length === 1 &&
-        input.result.candidate.observedEditionYears[0] === 2027 &&
-        candidate.attempt.requestedUrl === input.result.sourceUrl &&
-        input.result.candidate.sourceUrl === input.result.sourceUrl &&
-        input.result.candidate.festivalSlug === "rockharz" &&
-        input.result.changes.every(
-          ({ field, after }) =>
-            (field === sourceField ||
-              (sourceField === "headliners" &&
-                field === "status" &&
-                after === "partial" &&
-                input.result.candidate.status === "partial")) &&
-            input.result.candidate.evidence.some(
-              (e) => e.field === field && e.sourceUrl === input.result.sourceUrl,
-            ) &&
-            candidate.evidence.some(
-              (e) => e.field === field && e.sourceUrl === input.result.sourceUrl,
-            ),
-        ) &&
-        input.result.candidate.evidence.some(
-          (e) => e.field === sourceField && e.sourceUrl === input.result.sourceUrl,
-        ) &&
-        candidate.evidence.some(
-          (e) => e.field === sourceField && e.sourceUrl === input.result.sourceUrl,
-        );
-      if (rockharzPublication && !verifiedSource)
-        throw new Error("Rockharz publication requires matching verified source evidence");
-      // A reviewed secondary ticket page may prove inventory, but never
-      // substitute for primary announcement or artist evidence.
-      const verifiedSupplementTicketChange = (change: IngestionResult["changes"][number]) => {
-        if (!["ticketStatus", "ticketsUrl"].includes(change.field)) return false;
-        const observed = input.result.candidate,
-          stored = candidate.normalized as unknown as FestivalCandidate;
-        if (
-          !stored ||
-          observed.festivalSlug !== input.result.festivalSlug ||
-          stored.festivalSlug !== observed.festivalSlug ||
-          observed.sourceUrl !== input.result.sourceUrl ||
-          stored.sourceUrl !== observed.sourceUrl ||
-          candidate.attempt.requestedUrl !== observed.sourceUrl ||
-          observed.ticketStatus !== "available" ||
-          stored.ticketStatus !== "available" ||
-          observed.observedEditionYears.length !== 1 ||
-          observed.observedEditionYears[0] !== applied.edition.year ||
-          !Array.isArray(stored.observedEditionYears) ||
-          stored.observedEditionYears.length !== 1 ||
-          stored.observedEditionYears[0] !== applied.edition.year
-        )
-          return false;
-        let proofUrl: string | undefined;
-        if (
-          observed.festivalSlug === "idays" &&
-          [
-            "https://www.idays.it/",
-            "https://www.idays.it/line-up",
-            "https://www.idays.it/tickets",
-          ].includes(observed.sourceUrl) &&
-          observed.ticketsUrl === "https://www.idays.it/tickets"
-        )
-          proofUrl = observed.ticketsUrl;
-        if (
-          observed.festivalSlug === "impericon" &&
-          observed.sourceUrl === "https://www.impericon.com/pages/festival"
-        ) {
-          try {
-            const url = new URL(observed.ticketsUrl ?? "");
-            const product = url.pathname.match(
-              /^\/products\/(\d{1,2})-(\d{1,2})-(\d{2})-(20\d{2})-\d{1,2}-preisstufe-weekend-ticket$/,
-            );
-            if (
-              url.origin === "https://www.impericon.com" &&
-              !url.username &&
-              !url.password &&
-              !url.search &&
-              !url.hash &&
-              product &&
-              Number(product[4]) === applied.edition.year &&
-              same(stored.startDate, observed.startDate) &&
-              same(stored.endDate, observed.endDate) &&
-              observed.startDate ===
-                product[4] + "-" + product[3] + "-" + product[1].padStart(2, "0") &&
-              observed.endDate === product[4] + "-" + product[3] + "-" + product[2].padStart(2, "0")
-            )
-              proofUrl = url.href + ".js";
-          } catch {
-            /* Only a reviewed dated weekend product can supply stock. */
-          }
-        }
-        if (!proofUrl) return false;
-        const field = change.field as "ticketStatus" | "ticketsUrl",
-          value = observed[field],
-          at = Date.parse(observed.fetchedAt);
-        return (
-          value !== undefined &&
-          same(value, change.after) &&
-          same(stored[field], value) &&
-          same(stored.ticketsUrl, observed.ticketsUrl) &&
-          Number.isFinite(at) &&
-          observed.fetchedAt === input.result.fetchedAt &&
-          stored.fetchedAt === observed.fetchedAt &&
-          observed.evidence.some(
-            (e) => e.field === field && e.sourceUrl === proofUrl && Date.parse(e.observedAt) === at,
-          ) &&
-          candidate.evidence.some(
-            (e) =>
-              e.field === field &&
-              e.sourceUrl === proofUrl &&
-              same(e.observedValue, value) &&
-              e.observedAt.getTime() === at,
-          )
-        );
-      };
-      const impericonPublication =
-        input.result.festivalSlug === "impericon" &&
-        input.result.sourceUrl === "https://www.impericon.com/pages/festival";
-      if (
-        impericonPublication &&
-        !(
-          candidate.festivalSlug === "impericon" &&
-          applied.edition.year === expectedYear &&
-          input.result.candidate.observedEditionYears.length === 1 &&
-          input.result.candidate.observedEditionYears[0] === expectedYear &&
-          candidate.attempt.requestedUrl === input.result.sourceUrl &&
-          input.result.candidate.sourceUrl === input.result.sourceUrl &&
-          input.result.candidate.artistListMode === "additive" &&
-          input.result.candidate.lineupScope === "announcement" &&
-          input.result.changes.every(
-            (change) =>
-              verifiedSupplementTicketChange(change) ||
-              (["startDate", "endDate", "headliners", "lineup", "status"].includes(change.field) &&
-                candidate.evidence.some(
-                  (e) => e.field === change.field && e.sourceUrl === input.result.sourceUrl,
-                ) &&
-                input.result.candidate.evidence.some(
-                  (e) => e.field === change.field && e.sourceUrl === input.result.sourceUrl,
-                )),
-          )
-        )
-      )
-        throw new Error(
-          "Impericon publication requires matching persisted official announcement evidence",
-        );
-      // Inventory-only updates must carry the same persisted field/value/time
-      // proof as combined artist updates; no lineup diff is needed to hit this gate.
-      if (
-        input.result.festivalSlug === "idays" &&
-        input.result.changes.some((change) =>
-          ["ticketStatus", "ticketsUrl"].includes(change.field),
-        ) &&
-        !input.result.changes
-          .filter((change) => ["ticketStatus", "ticketsUrl"].includes(change.field))
-          .every(verifiedSupplementTicketChange)
-      )
-        throw new Error(
-          "I-Days ticket publication requires matching persisted official inventory evidence",
-        );
-      const idaysLineup =
-        input.result.festivalSlug === "idays" &&
-        input.result.changes.some(({ field }) => field === "lineup" || field === "headliners");
-      if (
-        idaysLineup &&
-        !(
-          isIdaysAnnouncement(input.result.candidate, applied.edition.year) &&
-          candidate.festivalSlug === "idays" &&
-          candidate.attempt.requestedUrl === input.result.sourceUrl &&
-          input.result.candidate.sourceUrl === input.result.sourceUrl &&
-          input.result.changes.every(
-            (change) =>
-              verifiedSupplementTicketChange(change) ||
-              (change.field !== "ticketStatus" &&
-                (change.field !== "ticketsUrl" ||
-                  change.after === "https://www.idays.it/tickets") &&
-                (!["lineup", "headliners"].includes(change.field) ||
-                  ["artist_added", "headliner_added"].includes(change.kind)) &&
-                candidate.evidence.some(
-                  (e) => e.field === change.field && e.sourceUrl === input.result.sourceUrl,
-                ) &&
-                input.result.candidate.evidence.some(
-                  (e) => e.field === change.field && e.sourceUrl === input.result.sourceUrl,
-                )),
-          )
-        )
-      )
-        throw new Error(
-          "I-Days publication requires matching persisted official addition evidence",
-        );
-      const graspopLineup =
-        input.result.festivalSlug === "graspop" &&
-        input.result.changes.some(({ field }) => ["lineup", "headliners"].includes(field));
-      if (
-        graspopLineup &&
-        !(
-          isGraspopAnnouncement(input.result.candidate, applied.edition.year) &&
-          isGraspopAnnouncement(
-            candidate.normalized as unknown as FestivalCandidate,
-            applied.edition.year,
-          ) &&
-          candidate.festivalSlug === "graspop" &&
-          candidate.attempt.requestedUrl === GRASPOP_FAQ &&
-          input.result.sourceUrl === GRASPOP_FAQ &&
-          input.result.changes.every(
-            ({ field, kind }) =>
-              ["startDate", "endDate", "headliners", "lineup", "status"].includes(field) &&
-              (field !== "headliners" || kind === "headliner_added") &&
-              (field !== "lineup" || kind === "artist_added") &&
-              candidate.evidence.some(
-                (e) =>
-                  e.field === field &&
-                  e.sourceUrl === GRASPOP_FAQ &&
-                  same(
-                    e.observedValue,
-                    (input.result.candidate as unknown as Record<string, unknown>)[field],
-                  ),
-              ),
-          )
-        )
-      )
-        throw new Error(
-          "Graspop publication requires matching persisted official addition evidence",
-        );
-      const downloadLineup =
-        input.result.festivalSlug === "download" &&
-        input.result.changes.some(({ field }) => ["lineup", "headliners"].includes(field));
-      const verifiedDownloadAnnouncement =
-        candidate.festivalSlug === "download" &&
-        candidate.attempt.requestedUrl === input.result.sourceUrl &&
-        input.result.sourceUrl === "https://downloadfestival.co.uk/" &&
-        isDownloadAnnouncement(input.result.candidate, applied.edition.year) &&
-        isDownloadAnnouncement(
-          candidate.normalized as unknown as FestivalCandidate,
-          applied.edition.year,
-        );
-      if (
-        (downloadLineup || input.result.changes.some((c) => c.field === "completeness")) &&
-        !verifiedDownloadAnnouncement
-      )
-        throw new Error("Download publication requires verified official announcement evidence");
-      const ticketPrimaryProof = ticketPolicy?.validatePrimary?.({
-        result: input.result,
-        requestedUrl: candidate.attempt.requestedUrl,
-        candidateSlug: candidate.festivalSlug,
-        stored,
-        evidence: candidate.evidence,
-        edition: {
-          year: applied.edition.year,
-          ...applied.resultingDates,
-        },
-      });
-      if (
-        (graspopLineup || verifiedDownloadAnnouncement || ticketPrimaryProof?.markPartial) &&
-        applied.edition.completeness === "TBA"
-      ) {
-        await db.festivalEdition.update({
-          where: { id: applied.edition.id },
-          data: { completeness: "PARTIAL" },
-        });
-        if (!applied.changedFields.includes("completeness"))
-          applied.changedFields.push("completeness");
-      }
-      const playlistRefreshDeferral =
-        ticketPrimaryProof?.deferPlaylistRefreshFor ||
-        idaysLineup ||
-        graspopLineup ||
-        (downloadLineup && verifiedDownloadAnnouncement)
-          ? {
-              policy: "explicit-refresh-only",
-              reason:
-                "Verified " +
-                (ticketPrimaryProof?.deferPlaylistRefreshFor ??
-                  (downloadLineup ? "Download" : graspopLineup ? "Graspop" : "I-Days")) +
-                " catalog additions do not authorize provider activity",
-            }
-          : undefined;
-      return commitIngestionPublication(db, {
-        candidate,
-        result: input.result,
-        sourceCommit: input.sourceCommit,
-        applied,
-        playlistRefreshDeferral,
-        notificationEvents: input.notificationEvents,
-      });
+      return applyPersistedIngestionResult(db, input);
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 30_000 },
   );
+}
+
+/** Apply a native result within the transaction that locked its sealed capture and active source lease. */
+export function publishLockedProgramCandidate(
+  tx: Prisma.TransactionClient,
+  input: IngestionPublicationInput & {
+    captureId: string;
+    editionId: string;
+    notificationEvents: PublishedNotificationEvent[];
+  },
+) {
+  assertAutomaticIngestionResult(input.result);
+  return applyPersistedIngestionResult(tx, input, input);
+}
+
+async function applyPersistedIngestionResult(
+  db: Prisma.TransactionClient,
+  input: IngestionPublicationInput,
+  recipe?: { captureId: string; editionId: string },
+) {
+  const candidate = await db.ingestionCandidate.findUnique({
+    where: { attemptId: input.attemptId, attempt: { recipeCaptureId: recipe?.captureId ?? null } },
+    include: {
+      diffs: true,
+      evidence: true,
+      attempt: {
+        select: {
+          festivalSlug: true,
+          requestedUrl: true,
+          finalUrl: true,
+          httpStatus: true,
+          endedAt: true,
+        },
+      },
+    },
+  });
+  if (!candidate || !candidate.publishable)
+    throw new Error("Publishable ingestion candidate was not persisted");
+  const observed = input.result.candidate;
+  const stored = candidate.normalized as unknown as FestivalCandidate;
+  if (
+    !stored ||
+    [
+      candidate.festivalSlug,
+      candidate.attempt.festivalSlug,
+      observed.festivalSlug,
+      stored.festivalSlug,
+    ].some((slug) => slug !== input.result.festivalSlug) ||
+    [candidate.attempt.requestedUrl, observed.sourceUrl, stored.sourceUrl].some(
+      (url) => url !== input.result.sourceUrl,
+    ) ||
+    !Array.isArray(stored.observedEditionYears) ||
+    !same(stored.observedEditionYears, observed.observedEditionYears) ||
+    stored.observedEditionYears.length > 1
+  ) {
+    throw new Error(
+      "Ingestion publication scope does not match the persisted festival, source and edition",
+    );
+  }
+  // Either a reviewed admission endpoint or a free-admission claim invokes
+  // the same proof contract, even if the caller strips its source identity.
+  const admissionRoutes = [input.result.sourceUrl, candidate.attempt.finalUrl];
+  const admissionSource = admissionSources.find(({ url }) => admissionRoutes.includes(url));
+  if (
+    admissionSource ||
+    observed.ticketStatus === "free" ||
+    stored.ticketStatus === "free" ||
+    input.result.changes.some(({ field, after }) => field === "ticketStatus" && after === "free")
+  ) {
+    const { sourceUrl, fetchedAt, festivalSlug } = input.result;
+    const at = Date.parse(fetchedAt);
+    const fields = admissionSource?.fields ?? (["ticketStatus"] as const);
+    const year = observed.observedEditionYears[0];
+    const valid =
+      candidate.attempt.finalUrl === sourceUrl &&
+      candidate.attempt.httpStatus === 200 &&
+      Number.isFinite(at) &&
+      year !== undefined &&
+      (candidate.sourceYear === null || year === candidate.sourceYear) &&
+      observed.ticketStatus === "free" &&
+      isDeepStrictEqual(stored, observed) &&
+      observed.fetchedAt === fetchedAt &&
+      observed.warnings.length === 0 &&
+      (!admissionSource ||
+        (admissionSource.url === sourceUrl &&
+          admissionSource.festivalSlug === festivalSlug &&
+          isCalendarDate(observed.startDate) &&
+          isCalendarDate(observed.endDate) &&
+          !editionDateProblem(year, observed.startDate, observed.endDate) &&
+          Object.keys(observed).every((key) =>
+            [
+              "schemaVersion",
+              "festivalSlug",
+              "sourceUrl",
+              "fetchedAt",
+              "observedEditionYears",
+              "warnings",
+              "evidence",
+              ...fields,
+            ].includes(key),
+          ))) &&
+      input.result.changes.every(({ field, after }) => {
+        const proofField = fields.find((key) => key === field);
+        return proofField ? same(after, observed[proofField]) : !admissionSource;
+      }) &&
+      fields.every((field) =>
+        observed.evidence.some(
+          (e) =>
+            e.field === field &&
+            e.sourceUrl === sourceUrl &&
+            Date.parse(e.observedAt) === at &&
+            e.excerpt?.trim() &&
+            candidate.evidence.some(
+              (saved) =>
+                saved.field === field &&
+                saved.sourceUrl === e.sourceUrl &&
+                saved.observedAt.getTime() === at &&
+                saved.excerpt === e.excerpt &&
+                saved.contentHash === createHash("sha256").update(e.excerpt!).digest("hex") &&
+                same(saved.observedValue, observed[field]),
+            ),
+        ),
+      );
+    if (!valid)
+      throw new Error(
+        "Free admission publication requires matching persisted official edition evidence",
+      );
+  }
+  const sourceId = `ingestion:${candidate.id}`;
+  const existing = await db.catalogPublication.findUnique({
+    where: { sourceId },
+    include: { playlistRefresh: { select: { id: true } } },
+  });
+  // Replay reports the persisted queue relation, never creating a new job.
+  if (existing) return { ...existing, playlistRefreshRequested: Boolean(existing.playlistRefresh) };
+  if (candidate.reviewState !== "PENDING")
+    throw new Error(`Candidate is not pending: ${candidate.reviewState}`);
+  const observedAt = new Date(stored.fetchedAt);
+  if (
+    !Number.isFinite(observedAt.getTime()) ||
+    stored.fetchedAt !== observed.fetchedAt ||
+    stored.fetchedAt !== input.result.fetchedAt
+  ) {
+    throw new Error("Ingestion publication does not match the persisted observation time");
+  }
+  if (observedAt > candidate.attempt.endedAt || observedAt.getTime() > Date.now()) {
+    throw new Error(
+      "Ingestion observation time is later than the completed attempt or current time",
+    );
+  }
+  if (candidate.diffs.some(({ reviewRequired }) => reviewRequired))
+    throw new Error("Persisted candidate requires review");
+  const normalizedDiffs = (values: { field: string; before: unknown; after: unknown }[]) =>
+    values.sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
+  const expected = normalizedDiffs(
+    input.result.changes.map(({ field, before, after }) => ({
+      field,
+      before: before ?? null,
+      after: after ?? null,
+    })),
+  );
+  const persisted = normalizedDiffs(
+    candidate.diffs.map(({ field, beforeValue, afterValue }) => ({
+      field,
+      before: beforeValue,
+      after: afterValue,
+    })),
+  );
+  if (!same(expected, persisted))
+    throw new Error("Persisted ingestion diff does not match publication request");
+  const expectedYear = stored.observedEditionYears[0] ?? candidate.sourceYear ?? undefined;
+  const artistChanges = input.result.changes.filter(
+    ({ field }) => field === "lineup" || field === "headliners",
+  );
+  if (artistChanges.length && !stored.observedEditionYears[0])
+    throw new Error("Cannot publish a lineup without one verified edition year");
+  const ensureArtist = artistResolver(db, observedAt);
+  for (const { kind, field, after } of artistChanges) {
+    const billing = field === "headliners" ? "headliners" : "lineup";
+    if (
+      kind !== (billing === "headliners" ? "headliner_added" : "artist_added") ||
+      typeof after !== "string" ||
+      !after.trim()
+    )
+      throw new Error("Invalid automatic lineup addition");
+    if (
+      !(await ensureArtist.observedIn(after, stored[billing])) ||
+      !(await ensureArtist.observedIn(after, observed[billing]))
+    )
+      throw new Error("Lineup addition is missing from the observed billing");
+  }
+  // Secondary ticket observations are publishable only with the same exact
+  // source, edition, value and durable evidence that passed the producer.
+  // Do not extend the separate Impericon/I-Days publication paths here (#497).
+  // Scope this stock-only guard to the product route, never the festival
+  // slug: the primary homepage still publishes its independent date fields.
+  // Durable route identities keep caller slug/source stripping fail-closed.
+  const stockRoutes = [
+    input.result.sourceUrl,
+    candidate.attempt.requestedUrl,
+    candidate.attempt.finalUrl,
+    observed.sourceUrl,
+    stored.sourceUrl,
+  ];
+  const stockSource = stockProofSources.find(({ url }) => stockRoutes.includes(url));
+  if (stockSource) {
+    const time = Date.parse(observed.fetchedAt);
+    const allowed = new Set([
+      "schemaVersion",
+      "festivalSlug",
+      "sourceUrl",
+      "fetchedAt",
+      "observedEditionYears",
+      "warnings",
+      "ticketStatus",
+      "ticketsUrl",
+      "evidence",
+    ]);
+    const valid =
+      [input.result.festivalSlug, candidate.festivalSlug, observed.festivalSlug].every((slug) =>
+        stockSource.matchesEdition(slug, observed.observedEditionYears),
+      ) &&
+      [
+        input.result.sourceUrl,
+        observed.sourceUrl,
+        candidate.attempt.requestedUrl,
+        candidate.attempt.finalUrl,
+        observed.ticketsUrl,
+      ].every((url) => url === stockSource.url) &&
+      candidate.attempt.httpStatus === 200 &&
+      isDeepStrictEqual(stored, observed) &&
+      Object.keys(observed).every((key) => allowed.has(key)) &&
+      observed.schemaVersion === 1 &&
+      observed.warnings.length === 0 &&
+      observed.ticketStatus === "available" &&
+      Number.isFinite(time) &&
+      time <= Date.now() + 60_000 &&
+      time >= Date.now() - 86_400_000 &&
+      input.result.fetchedAt === observed.fetchedAt &&
+      Math.abs(candidate.attempt.endedAt.getTime() - time) <= 60_000 &&
+      input.result.changes.every(
+        (change) =>
+          ["ticketStatus", "ticketsUrl"].includes(change.field) &&
+          same(change.after, observed[change.field as "ticketStatus" | "ticketsUrl"]),
+      ) &&
+      observed.evidence.length === 2 &&
+      candidate.evidence.length === 2 &&
+      ["ticketStatus", "ticketsUrl"].every((field) => {
+        const proof = observed.evidence.filter((e) => e.field === field);
+        return (
+          proof.length === 1 &&
+          proof[0].sourceUrl === stockSource.url &&
+          proof[0].observedAt === observed.fetchedAt &&
+          typeof proof[0].excerpt === "string" &&
+          proof[0].excerpt.length > 0 &&
+          proof[0].excerpt.length <= 1800 &&
+          candidate.evidence.some(
+            (saved) =>
+              saved.field === field &&
+              saved.sourceUrl === stockSource.url &&
+              saved.excerpt === proof[0].excerpt &&
+              saved.observedAt.getTime() === time &&
+              saved.contentHash === createHash("sha256").update(proof[0].excerpt!).digest("hex") &&
+              same(saved.observedValue, observed[field as "ticketStatus" | "ticketsUrl"]),
+          )
+        );
+      });
+    if (!valid) throw new Error("Stock publication requires matching persisted ticket-only proof");
+  }
+  // Required ticket fields cannot bypass durable proof by omitting both markers.
+  const ticketPolicy = ticketPublicationPolicy(input.result.festivalSlug);
+  if (
+    observed.ticketSupplement ||
+    stored.ticketSupplement ||
+    input.result.changes.some(({ field }) => ticketPolicy?.requiredFields.includes(field))
+  ) {
+    const registeredSource = {
+      festivalSlug: input.result.festivalSlug,
+      url: input.result.sourceUrl,
+      editionYear: expectedYear ?? 0,
+      strategies: ["html_fallback", "official_markup"] as ("html_fallback" | "official_markup")[],
+      refreshPolicy: "daily" as const,
+      enabled: true,
+    };
+    const ticketUrl = ticketSupplementUrl(registeredSource);
+    const purchaseUrl = ticketSupplementPurchaseUrl(registeredSource);
+    const scope = ticketSupplementScope(registeredSource);
+    const provenance = {
+      sourceUrl: input.result.sourceUrl,
+      ticketUrl,
+      editionYear: expectedYear,
+      ...(scope ? { scope } : {}),
+    };
+    const valid =
+      ticketUrl &&
+      isDeepStrictEqual(observed.ticketSupplement, provenance) &&
+      isDeepStrictEqual(stored.ticketSupplement, provenance) &&
+      candidate.festivalSlug === input.result.festivalSlug &&
+      candidate.attempt.requestedUrl === input.result.sourceUrl &&
+      observed.sourceUrl === input.result.sourceUrl &&
+      stored.sourceUrl === observed.sourceUrl &&
+      stored.festivalSlug === observed.festivalSlug &&
+      observed.festivalSlug === candidate.festivalSlug &&
+      same(observed.observedEditionYears, [expectedYear]) &&
+      same(stored.observedEditionYears, [expectedYear]) &&
+      observed.ticketsUrl === purchaseUrl &&
+      stored.ticketsUrl === purchaseUrl &&
+      same(stored.ticketStatus, observed.ticketStatus) &&
+      ["ticketStatus", "ticketsUrl"].every((field) => {
+        const value = observed[field as "ticketStatus" | "ticketsUrl"];
+        return observed.evidence.some(
+          (e) =>
+            e.field === field &&
+            e.sourceUrl === ticketUrl &&
+            e.excerpt?.trim() &&
+            candidate.evidence.some(
+              (saved) =>
+                saved.field === field &&
+                saved.sourceUrl === ticketUrl &&
+                same(saved.observedValue, value) &&
+                saved.excerpt === e.excerpt &&
+                saved.observedAt.toISOString() === new Date(e.observedAt).toISOString(),
+            ),
+        );
+      }) &&
+      input.result.changes
+        .filter((c) => ["ticketStatus", "ticketsUrl"].includes(c.field))
+        .every((c) => same(c.after, observed[c.field as "ticketStatus" | "ticketsUrl"]));
+    if (!valid)
+      throw new Error(
+        "Ticket supplement publication requires matching persisted official ticket evidence",
+      );
+  }
+  const applied = await applyFestivalChanges(
+    db,
+    {
+      festivalSlug: input.result.festivalSlug,
+      expectedYear,
+      expectedEditionId: recipe?.editionId,
+      changes: input.result.changes,
+      strictBefore: true,
+    },
+    ensureArtist,
+  );
+  if (applied.changedFields.length)
+    await advanceEditionSourceClock(db, applied.edition.id, observedAt);
+  // Rockharz 2027 publications retain exact edition/source/field and persisted
+  // evidence guards. Verified lineup changes use the normal provider queue.
+  const sourceField =
+    input.result.sourceUrl === "https://www.rockharz-festival.com/bands"
+      ? "lineup"
+      : input.result.sourceUrl === "https://www.rockharz-festival.com/headliner-alarm"
+        ? "headliners"
+        : undefined;
+  const rockharzPublication =
+    input.result.festivalSlug === "rockharz" &&
+    applied.edition.year === 2027 &&
+    input.result.changes.some(
+      ({ field }) => field === "lineup" || field === "headliners" || field === "status",
+    );
+  const verifiedSource =
+    sourceField !== undefined &&
+    candidate.festivalSlug === "rockharz" &&
+    input.result.candidate.observedEditionYears.length === 1 &&
+    input.result.candidate.observedEditionYears[0] === 2027 &&
+    candidate.attempt.requestedUrl === input.result.sourceUrl &&
+    input.result.candidate.sourceUrl === input.result.sourceUrl &&
+    input.result.candidate.festivalSlug === "rockharz" &&
+    input.result.changes.every(
+      ({ field, after }) =>
+        (field === sourceField ||
+          (sourceField === "headliners" &&
+            field === "status" &&
+            after === "partial" &&
+            input.result.candidate.status === "partial")) &&
+        input.result.candidate.evidence.some(
+          (e) => e.field === field && e.sourceUrl === input.result.sourceUrl,
+        ) &&
+        candidate.evidence.some((e) => e.field === field && e.sourceUrl === input.result.sourceUrl),
+    ) &&
+    input.result.candidate.evidence.some(
+      (e) => e.field === sourceField && e.sourceUrl === input.result.sourceUrl,
+    ) &&
+    candidate.evidence.some(
+      (e) => e.field === sourceField && e.sourceUrl === input.result.sourceUrl,
+    );
+  if (rockharzPublication && !verifiedSource)
+    throw new Error("Rockharz publication requires matching verified source evidence");
+  // A reviewed secondary ticket page may prove inventory, but never
+  // substitute for primary announcement or artist evidence.
+  const verifiedSupplementTicketChange = (change: IngestionResult["changes"][number]) => {
+    if (!["ticketStatus", "ticketsUrl"].includes(change.field)) return false;
+    const observed = input.result.candidate,
+      stored = candidate.normalized as unknown as FestivalCandidate;
+    if (
+      !stored ||
+      observed.festivalSlug !== input.result.festivalSlug ||
+      stored.festivalSlug !== observed.festivalSlug ||
+      observed.sourceUrl !== input.result.sourceUrl ||
+      stored.sourceUrl !== observed.sourceUrl ||
+      candidate.attempt.requestedUrl !== observed.sourceUrl ||
+      observed.ticketStatus !== "available" ||
+      stored.ticketStatus !== "available" ||
+      observed.observedEditionYears.length !== 1 ||
+      observed.observedEditionYears[0] !== applied.edition.year ||
+      !Array.isArray(stored.observedEditionYears) ||
+      stored.observedEditionYears.length !== 1 ||
+      stored.observedEditionYears[0] !== applied.edition.year
+    )
+      return false;
+    let proofUrl: string | undefined;
+    if (
+      observed.festivalSlug === "idays" &&
+      [
+        "https://www.idays.it/",
+        "https://www.idays.it/line-up",
+        "https://www.idays.it/tickets",
+      ].includes(observed.sourceUrl) &&
+      observed.ticketsUrl === "https://www.idays.it/tickets"
+    )
+      proofUrl = observed.ticketsUrl;
+    if (
+      observed.festivalSlug === "impericon" &&
+      observed.sourceUrl === "https://www.impericon.com/pages/festival"
+    ) {
+      try {
+        const url = new URL(observed.ticketsUrl ?? "");
+        const product = url.pathname.match(
+          /^\/products\/(\d{1,2})-(\d{1,2})-(\d{2})-(20\d{2})-\d{1,2}-preisstufe-weekend-ticket$/,
+        );
+        if (
+          url.origin === "https://www.impericon.com" &&
+          !url.username &&
+          !url.password &&
+          !url.search &&
+          !url.hash &&
+          product &&
+          Number(product[4]) === applied.edition.year &&
+          same(stored.startDate, observed.startDate) &&
+          same(stored.endDate, observed.endDate) &&
+          observed.startDate ===
+            product[4] + "-" + product[3] + "-" + product[1].padStart(2, "0") &&
+          observed.endDate === product[4] + "-" + product[3] + "-" + product[2].padStart(2, "0")
+        )
+          proofUrl = url.href + ".js";
+      } catch {
+        /* Only a reviewed dated weekend product can supply stock. */
+      }
+    }
+    if (!proofUrl) return false;
+    const field = change.field as "ticketStatus" | "ticketsUrl",
+      value = observed[field],
+      at = Date.parse(observed.fetchedAt);
+    return (
+      value !== undefined &&
+      same(value, change.after) &&
+      same(stored[field], value) &&
+      same(stored.ticketsUrl, observed.ticketsUrl) &&
+      Number.isFinite(at) &&
+      observed.fetchedAt === input.result.fetchedAt &&
+      stored.fetchedAt === observed.fetchedAt &&
+      observed.evidence.some(
+        (e) => e.field === field && e.sourceUrl === proofUrl && Date.parse(e.observedAt) === at,
+      ) &&
+      candidate.evidence.some(
+        (e) =>
+          e.field === field &&
+          e.sourceUrl === proofUrl &&
+          same(e.observedValue, value) &&
+          e.observedAt.getTime() === at,
+      )
+    );
+  };
+  const impericonPublication =
+    input.result.festivalSlug === "impericon" &&
+    input.result.sourceUrl === "https://www.impericon.com/pages/festival";
+  if (
+    impericonPublication &&
+    !(
+      candidate.festivalSlug === "impericon" &&
+      applied.edition.year === expectedYear &&
+      input.result.candidate.observedEditionYears.length === 1 &&
+      input.result.candidate.observedEditionYears[0] === expectedYear &&
+      candidate.attempt.requestedUrl === input.result.sourceUrl &&
+      input.result.candidate.sourceUrl === input.result.sourceUrl &&
+      input.result.candidate.artistListMode === "additive" &&
+      input.result.candidate.lineupScope === "announcement" &&
+      input.result.changes.every(
+        (change) =>
+          verifiedSupplementTicketChange(change) ||
+          (["startDate", "endDate", "headliners", "lineup", "status"].includes(change.field) &&
+            candidate.evidence.some(
+              (e) => e.field === change.field && e.sourceUrl === input.result.sourceUrl,
+            ) &&
+            input.result.candidate.evidence.some(
+              (e) => e.field === change.field && e.sourceUrl === input.result.sourceUrl,
+            )),
+      )
+    )
+  )
+    throw new Error(
+      "Impericon publication requires matching persisted official announcement evidence",
+    );
+  // Inventory-only updates must carry the same persisted field/value/time
+  // proof as combined artist updates; no lineup diff is needed to hit this gate.
+  if (
+    input.result.festivalSlug === "idays" &&
+    input.result.changes.some((change) => ["ticketStatus", "ticketsUrl"].includes(change.field)) &&
+    !input.result.changes
+      .filter((change) => ["ticketStatus", "ticketsUrl"].includes(change.field))
+      .every(verifiedSupplementTicketChange)
+  )
+    throw new Error(
+      "I-Days ticket publication requires matching persisted official inventory evidence",
+    );
+  const idaysLineup =
+    input.result.festivalSlug === "idays" &&
+    input.result.changes.some(({ field }) => field === "lineup" || field === "headliners");
+  if (
+    idaysLineup &&
+    !(
+      isIdaysAnnouncement(input.result.candidate, applied.edition.year) &&
+      candidate.festivalSlug === "idays" &&
+      candidate.attempt.requestedUrl === input.result.sourceUrl &&
+      input.result.candidate.sourceUrl === input.result.sourceUrl &&
+      input.result.changes.every(
+        (change) =>
+          verifiedSupplementTicketChange(change) ||
+          (change.field !== "ticketStatus" &&
+            (change.field !== "ticketsUrl" || change.after === "https://www.idays.it/tickets") &&
+            (!["lineup", "headliners"].includes(change.field) ||
+              ["artist_added", "headliner_added"].includes(change.kind)) &&
+            candidate.evidence.some(
+              (e) => e.field === change.field && e.sourceUrl === input.result.sourceUrl,
+            ) &&
+            input.result.candidate.evidence.some(
+              (e) => e.field === change.field && e.sourceUrl === input.result.sourceUrl,
+            )),
+      )
+    )
+  )
+    throw new Error("I-Days publication requires matching persisted official addition evidence");
+  const graspopLineup =
+    input.result.festivalSlug === "graspop" &&
+    input.result.changes.some(({ field }) => ["lineup", "headliners"].includes(field));
+  if (
+    graspopLineup &&
+    !(
+      isGraspopAnnouncement(input.result.candidate, applied.edition.year) &&
+      isGraspopAnnouncement(
+        candidate.normalized as unknown as FestivalCandidate,
+        applied.edition.year,
+      ) &&
+      candidate.festivalSlug === "graspop" &&
+      candidate.attempt.requestedUrl === GRASPOP_FAQ &&
+      input.result.sourceUrl === GRASPOP_FAQ &&
+      input.result.changes.every(
+        ({ field, kind }) =>
+          ["startDate", "endDate", "headliners", "lineup", "status"].includes(field) &&
+          (field !== "headliners" || kind === "headliner_added") &&
+          (field !== "lineup" || kind === "artist_added") &&
+          candidate.evidence.some(
+            (e) =>
+              e.field === field &&
+              e.sourceUrl === GRASPOP_FAQ &&
+              same(
+                e.observedValue,
+                (input.result.candidate as unknown as Record<string, unknown>)[field],
+              ),
+          ),
+      )
+    )
+  )
+    throw new Error("Graspop publication requires matching persisted official addition evidence");
+  const downloadLineup =
+    input.result.festivalSlug === "download" &&
+    input.result.changes.some(({ field }) => ["lineup", "headliners"].includes(field));
+  const verifiedDownloadAnnouncement =
+    candidate.festivalSlug === "download" &&
+    candidate.attempt.requestedUrl === input.result.sourceUrl &&
+    input.result.sourceUrl === "https://downloadfestival.co.uk/" &&
+    isDownloadAnnouncement(input.result.candidate, applied.edition.year) &&
+    isDownloadAnnouncement(
+      candidate.normalized as unknown as FestivalCandidate,
+      applied.edition.year,
+    );
+  if (
+    (downloadLineup || input.result.changes.some((c) => c.field === "completeness")) &&
+    !verifiedDownloadAnnouncement
+  )
+    throw new Error("Download publication requires verified official announcement evidence");
+  const ticketPrimaryProof = ticketPolicy?.validatePrimary?.({
+    result: input.result,
+    requestedUrl: candidate.attempt.requestedUrl,
+    candidateSlug: candidate.festivalSlug,
+    stored,
+    evidence: candidate.evidence,
+    edition: {
+      year: applied.edition.year,
+      ...applied.resultingDates,
+    },
+  });
+  if (
+    (graspopLineup || verifiedDownloadAnnouncement || ticketPrimaryProof?.markPartial) &&
+    applied.edition.completeness === "TBA"
+  ) {
+    await db.festivalEdition.update({
+      where: { id: applied.edition.id },
+      data: { completeness: "PARTIAL" },
+    });
+    if (!applied.changedFields.includes("completeness")) applied.changedFields.push("completeness");
+  }
+  const playlistRefreshDeferral =
+    ticketPrimaryProof?.deferPlaylistRefreshFor ||
+    idaysLineup ||
+    graspopLineup ||
+    (downloadLineup && verifiedDownloadAnnouncement)
+      ? {
+          policy: "explicit-refresh-only",
+          reason:
+            "Verified " +
+            (ticketPrimaryProof?.deferPlaylistRefreshFor ??
+              (downloadLineup ? "Download" : graspopLineup ? "Graspop" : "I-Days")) +
+            " catalog additions do not authorize provider activity",
+        }
+      : undefined;
+  return commitIngestionPublication(db, {
+    candidate,
+    result: input.result,
+    sourceCommit: input.sourceCommit,
+    applied,
+    playlistRefreshDeferral,
+    notificationEvents: input.notificationEvents,
+  });
 }
 
 export async function publishAdminFestivalChange(

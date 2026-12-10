@@ -23,12 +23,13 @@ import {
   requireRecipeAdministrator,
   validateStoredRecipeDraft,
 } from "./drafts.ts";
+import { planProgramCandidate } from "./program-candidate-plan.ts";
 import {
   programReviewPreview,
   readSealedProgramDateObservation,
 } from "./program-review-preview.ts";
 import {
-  matchesProgramDateAuthority,
+  matchesProgramSourceAuthority,
   readProgramSelectionProof,
   readProgramSelectionSource,
 } from "./program-selection.ts";
@@ -63,6 +64,8 @@ type ReviewBlocker =
   | "programCandidateOutOfScope"
   | "programCaptureMismatch"
   | "programLineupUnproven"
+  | "programCandidateEvidenceUnproven"
+  | "candidateApplicationPending"
   | "programDateIntervalUnproven"
   | "dateAcquisitionUnproven"
   | "dateSourceMismatch"
@@ -114,11 +117,20 @@ async function replayProgramReview(
   const { authority } = selection;
   if ("authorityAuditId" in selection) {
     const source = await readProgramSelectionSource(tx, attempt.sourceId, { ...draft, editionId });
-    if (!source || !(await matchesProgramDateAuthority(tx, source, selection.authorityAuditId)))
+    if (
+      !source ||
+      !(await matchesProgramSourceAuthority(tx, source, selection.authorityAuditId, authority))
+    )
       return { status: "blocked" as const, reason: "dateSourceScopeIncomplete" as const };
   }
   const projected = programReviewPreview(draft, capture.captures, capture.programResult, authority);
   if (projected.status === "blocked") return projected;
+  if (
+    projected.programCandidate &&
+    (capture.programOutcome.status !== "candidate" ||
+      capture.programOutcome.diagnostic !== projected.diagnostic)
+  )
+    return { status: "invalid" as const };
   const { preview } = projected;
   const baseline = attempt.catalogueContext;
   if (baseline && baseline.year !== preview.editionYear) return { status: "invalid" as const };
@@ -127,6 +139,7 @@ async function replayProgramReview(
     preview,
     authority,
     dateObservation: projected.dateObservation,
+    programCandidate: projected.programCandidate,
     acquisitionFailures: undefined,
     attempt: {
       ...attempt,
@@ -194,7 +207,14 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
   const authority = programReplay?.status === "replayed" ? programReplay.authority : undefined;
   const dateObservation =
     programReplay?.status === "replayed" ? programReplay.dateObservation : undefined;
+  const programCandidate =
+    programReplay?.status === "replayed" ? programReplay.programCandidate : undefined;
   if (!recipe.success && !authority) return blocked("replayUnavailable");
+  if (programCandidate) {
+    if (application) return blocked("candidateApplicationPending");
+    if (baseline.version !== 4) return blocked("missingBaseline");
+    if (scope === "staging" && !worker) return blocked("attemptNotCurrent");
+  }
   const scopedLineup =
     authority && "artistPathPrefix" in authority
       ? { reviewPolicy: "additive" as const, coverage: "partial" as const }
@@ -418,6 +438,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     ...(archiveWatch && { archiveWatch }),
     ...(archiveEvidenceSha256 && { archiveEvidenceSha256 }),
     admissionObservation,
+    ...(programCandidate && { programCandidate }),
     ...(datePlan && { datePlan }),
     ...scopedLineupMatch,
   };
@@ -626,6 +647,10 @@ export async function inspectStagedRecipeReview(
       "apparentMatch",
       "decision",
     );
+    const candidatePlan =
+      match.status !== "blocked" && match.programCandidate && match.baseline.version === 4
+        ? await planProgramCandidate(tx, match.baseline, match.programCandidate)
+        : undefined;
     return match.status === "blocked"
       ? { status: "pendingBlocked" as const, captureId, reason: match.reason }
       : {
@@ -633,6 +658,7 @@ export async function inspectStagedRecipeReview(
           captureId,
           manifestSha256: match.manifestSha256,
           observationPreview: reconcileSealedRecipeReview(match),
+          ...(candidatePlan?.status === "planned" && { programCandidate: candidatePlan.result }),
           collectionOutcome: recipeCollectionOutcome(match.preview.steps),
           ...(match.admissionObservation && { admissionObservation: match.admissionObservation }),
           ...(match.datePlan && { dateObservation: match.datePlan.observation }),

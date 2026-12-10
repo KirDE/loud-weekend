@@ -200,8 +200,9 @@ if (dbDue) {
           : { status: "failed", reason: claim.reason };
       const deferred = result.status === "deferred";
       const review = result.status === "reviewPending" || result.status === "partialReview";
+      const published = result.status === "published";
       const processed =
-        review || result.status === "unchanged" || result.status === "reviewSettled";
+        published || review || result.status === "unchanged" || result.status === "reviewSettled";
       const failed = result.status === "failed" || result.status === "partialReview";
       const summary = {
         status: deferred ? "RECIPE_DEFERRED" : failed ? "FAILED" : "COMPLETED",
@@ -209,7 +210,7 @@ if (dbDue) {
         totalSources: 1,
         attempted: deferred ? 0 : 1,
         processed: Number(processed),
-        published: 0,
+        published: Number(published),
         reviewRequired: Number(review),
         fetchErrors: Number(failed),
         recipeOutcome: result.status,

@@ -119,6 +119,15 @@ function repairMatchesEdition(
   entryUrl: string,
   baseline: RepairCase["baseline"],
 ) {
+  if ("candidate" in observation) {
+    const { candidate } = observation;
+    return (
+      baseline.version === 4 &&
+      candidate.sourceUrl === entryUrl &&
+      candidate.startDate === baseline.startDate &&
+      candidate.endDate === baseline.endDate
+    );
+  }
   if ("startDate" in observation) {
     if (baseline.version !== 4) return false;
     const plan = projectDateReview(observation, entryUrl, baseline);
@@ -127,7 +136,7 @@ function repairMatchesEdition(
   return verifyScopedLineupInterval(observation, entryUrl, baseline).status === "matched";
 }
 
-async function replacementDateAuthority(
+async function replacementSourceAuthority(
   tx: Prisma.TransactionClient,
   current: RepairCase,
   replacement: StoredProgramDraft,
@@ -211,7 +220,7 @@ export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
     const authorityAuditId =
       "artistPathPrefix" in authority
         ? null
-        : await replacementDateAuthority(tx, current, current.replacement, actorId);
+        : await replacementSourceAuthority(tx, current, current.replacement, actorId);
     if (!("artistPathPrefix" in authority) && !authorityAuditId)
       return repairBlocked("replacementUnproven");
     const target = targetSchema.parse({

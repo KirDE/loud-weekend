@@ -15,6 +15,7 @@ import { RECIPE_WORKER_LABEL, type CaptureAttempt } from "./capture-store.ts";
 import { findSharedOriginDenial } from "./capture.ts";
 import { completeEarlyObservation } from "./early-observation-receipt.ts";
 import { queueRecipeImportEvent } from "./import-event.ts";
+import { stageProgramCandidate } from "./program-candidate-staging.ts";
 import { recipeCollectionOutcome } from "./replay.ts";
 import { lockRecipeReviewInput } from "./review-preflight.ts";
 
@@ -79,6 +80,17 @@ async function stageReview(
       // candidate from evidence collected before a shared-origin deferral.
       if (findSharedOriginDenial(match.acquisitionFailures ?? []))
         return { status: "blocked" as const, reason: "acquisitionDeferred" as const };
+
+      if (match.programCandidate) {
+        if (!("worker" in authority) || match.baseline.version !== 4)
+          throw new Error(
+            "Native ingestion candidate needs the original worker and edition baseline",
+          );
+        return stageProgramCandidate(tx, { ...match, baseline: match.baseline }, authority.worker, {
+          sourceCommit,
+          trigger,
+        });
+      }
 
       const { attempt, checkedAt, entryUrl, festivalSlug, manifestSha256, preview } = match;
       const endedAt = new Date(checkedAt);
@@ -245,7 +257,7 @@ export function completeStagedRecipeReview(
         : await completeRecipeSourceLease(tx, completion, pin, candidateId);
       if (!acknowledged)
         return { status: "blocked" as const, reason: "candidateNotPending" as const };
-      if (match.archiveWatch || match.datePlan) {
+      if (match.archiveWatch || match.datePlan || match.programCandidate) {
         const candidate = await tx.ingestionCandidate.findUniqueOrThrow({
           where: { id: candidateId },
           select: { attemptId: true },

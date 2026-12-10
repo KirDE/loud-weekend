@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
+import type { ProgramCandidateAuthority } from "../recipe-program/candidate-result.ts";
 import { migrationDigest } from "../recipe-migration-parity.ts";
 import { sha256Text } from "./capture.ts";
 import type { validateStoredRecipeDraft } from "./drafts.ts";
@@ -143,6 +144,21 @@ export function recordsCompleteDateAuthority(
     review.effects.includes("publication") &&
     review.effects.includes("dateMovedNotification")
   );
+}
+
+/** Match the reviewed whole-source scope, including fields sharing ordinary-admission authority. */
+export function recordsCompleteCandidateAuthority(
+  authority: Awaited<ReturnType<typeof readRecipeSourceAuthority>>,
+  allowedFields: ProgramCandidateAuthority["allowedFields"],
+) {
+  const review = authority?.review;
+  if (!review || review.transport !== "directEntry" || !review.effects.includes("publication"))
+    return false;
+  if (review.effects.includes("other")) return false;
+  const fields = review.fields.flatMap((field) =>
+    field === "ordinaryAdmission" ? ["ticketsUrl", "ticketStatus"] : [field],
+  );
+  return isDeepStrictEqual(fields.toSorted(), allowedFields.toSorted());
 }
 
 export async function appendRecipeSourceAuthority(

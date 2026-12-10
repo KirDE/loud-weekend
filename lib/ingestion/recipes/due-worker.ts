@@ -25,6 +25,10 @@ export async function executeDueRecipe(
     if (result.status === "archiveAcknowledged" || result.status === "datesAcknowledged")
       return { status: "unchanged" as const };
     if (result.status === "archiveReviewSettled") return { status: "reviewSettled" as const };
+    if (result.status === "candidateAcknowledged")
+      return result.publicationId
+        ? { status: "published" as const, publicationId: result.publicationId }
+        : { status: "unchanged" as const };
     if (result.status === "staged") {
       const completed = await completeStagedRecipeReview(db, {
         captureId: result.captureId,

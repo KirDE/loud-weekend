@@ -106,6 +106,7 @@ const manifestV2 = manifestV1
       documents.reduce((sum, { bytes }) => sum + bytes, 0) <= MAX_DOCUMENTS * MAX_DOCUMENT_BYTES,
   );
 const programOutcome = z.discriminatedUnion("status", [
+  z.strictObject({ status: z.literal("candidate"), diagnostic: z.boolean() }),
   z.strictObject({ status: z.literal("lineup"), dateSelector: programEvidenceLocator }),
   z.strictObject({
     status: z.literal("dates"),
@@ -115,7 +116,12 @@ const programOutcome = z.discriminatedUnion("status", [
   }),
   z.strictObject({
     status: z.literal("failed"),
-    reason: z.union([programFailureReason, programLineupFailureReason, programDateFailureReason]),
+    reason: z.union([
+      programFailureReason,
+      programLineupFailureReason,
+      programDateFailureReason,
+      z.literal("programCandidateEvidenceUnproven"),
+    ]),
   }),
 ]);
 export type ProgramCaptureOutcome = z.infer<typeof programOutcome>;
@@ -371,6 +377,10 @@ function programResultMatches(
 ) {
   if (result.status === "failed")
     return outcome.status === "failed" && outcome.reason === result.reason;
+  if (outcome.status === "candidate") {
+    const candidate = result.value.candidate;
+    return !!candidate && typeof candidate === "object" && !Array.isArray(candidate);
+  }
   if (outcome.status === "lineup")
     return outcome.dateSelector === programLineupDateSelector(result.value);
   if (outcome.status === "dates") {
@@ -383,7 +393,8 @@ function programResultMatches(
   }
   return (
     programLineupFailureReason.safeParse(outcome.reason).success ||
-    programDateFailureReason.safeParse(outcome.reason).success
+    programDateFailureReason.safeParse(outcome.reason).success ||
+    outcome.reason === "programCandidateEvidenceUnproven"
   );
 }
 
