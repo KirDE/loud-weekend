@@ -854,7 +854,7 @@ export function validateRecipePair(bindingInput: unknown, recipeInput: unknown) 
       recipeStepByteLimit(recipe.steps[0]) !== MAX_DECLARED_DOCUMENT_BYTES)
   )
     throw new RecipeTargetError(
-      "A declarative entry fetch path requires one bounded archive document",
+      "An explicit entry fetch path requires an executable recipe or one bounded archive document",
     );
   if (binding.entryMaxBytes !== undefined)
     throw new RecipeTargetError("A bound entry size is exclusive to executable recipes");
