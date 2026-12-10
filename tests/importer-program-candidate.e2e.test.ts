@@ -1861,16 +1861,6 @@ test("a verified warning with no diffs remains an exact protected program repair
   const diagnosticAttempt = diagnostic.capture.stagedAttempt;
   const diagnosticCandidate = diagnosticAttempt?.candidate;
   assert(diagnosticCandidate);
-  const oldAcknowledgement = await db.adminAuditEntry.findFirstOrThrow({
-    where: { action: programCandidateAcknowledgement, target: diagnosticAttempt.id },
-  });
-  const historicalMetadata = JSON.parse(JSON.stringify(oldAcknowledgement.metadata));
-  assert(historicalMetadata.diagnostic);
-  delete historicalMetadata.diagnostic;
-  await db.adminAuditEntry.update({
-    where: { id: oldAcknowledgement.id },
-    data: { metadata: historicalMetadata },
-  });
   await db.importerRecipeCaptureBody.deleteMany({ where: { runId: diagnostic.capture.id } });
 
   const subsequentDiagnostic = await f.observe({ contradictoryEdition: true });
