@@ -43,6 +43,7 @@ import {
 } from "../ingestion/notification-events.ts";
 import type { FestivalCandidate, FestivalChange, IngestionResult } from "../ingestion/types.ts";
 import type { AgentDecision } from "../ingestion/agent-contract.ts";
+import type { ReviewedDateChange } from "../ingestion/recipes/review-date-changes.ts";
 import { isIdaysAnnouncement } from "../ingestion/adapters/idays.ts";
 import { isGraspopAnnouncement, GRASPOP_FAQ } from "../ingestion/adapters/graspop.ts";
 
@@ -1679,20 +1680,46 @@ export type ReviewedAdmissionChange = FestivalChange & {
   evidence: { url: string; observedAt: string; excerpt: string };
 };
 
+type ReviewedSourceFields = {
+  sourceId: string;
+  editionId: string;
+  festivalSlug: string;
+  editionYear: number;
+  changes: ReviewedAdmissionChange[];
+  observedAt: string;
+  observedStock: "available" | "soldOut" | "unknown" | undefined;
+  reviewedAt: string;
+  evidence: unknown;
+};
+
 /** Apply only the fields established by a locked, completed admission review. */
-export async function publishReviewedLinkedAdmission(
+export function publishReviewedLinkedAdmission(
   db: Prisma.TransactionClient,
-  input: {
-    sourceId: string;
-    editionId: string;
-    festivalSlug: string;
-    editionYear: number;
-    changes: ReviewedAdmissionChange[];
-    observedAt: string;
-    observedStock: "available" | "soldOut" | "unknown" | undefined;
-    reviewedAt: string;
-    evidence: unknown;
+  input: ReviewedSourceFields,
+) {
+  return applyReviewedSourceFields(db, input);
+}
+
+/** Apply the reviewed interval and its normal date-change effects. */
+export function publishReviewedDateInterval(
+  db: Prisma.TransactionClient,
+  input: Omit<ReviewedSourceFields, "observedStock" | "changes"> & {
+    changes: ReviewedDateChange[];
   },
+) {
+  if (
+    input.changes.some(
+      ({ field, kind }) =>
+        (field !== "startDate" && field !== "endDate") || kind !== "date_changed",
+    )
+  )
+    throw new Error("Invalid reviewed date interval change");
+  return applyReviewedSourceFields(db, { ...input, observedStock: undefined });
+}
+
+async function applyReviewedSourceFields(
+  db: Prisma.TransactionClient,
+  input: ReviewedSourceFields,
 ) {
   const { changes, editionId, festivalSlug, editionYear } = input;
   if (!changes.length) return { status: "unchanged" as const };

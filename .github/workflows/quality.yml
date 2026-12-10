@@ -89,6 +89,7 @@ jobs:
           export DATABASE_URL="${DATABASE_URL}_program"
           npx prisma migrate deploy
           node --import tsx --test tests/importer-program-selection.e2e.test.ts
+          node --import tsx --test tests/importer-program-date-review.e2e.test.ts
           node --import tsx --test tests/importer-program-retention.e2e.test.ts
           node --import tsx --test tests/source-execution-lanes.e2e.test.ts
       - run: node --import tsx --test tests/prisma-adapter.e2e.test.mjs

@@ -1,0 +1,168 @@
+import { isDeepStrictEqual } from "node:util";
+import type { Prisma } from "@prisma/client";
+import { z } from "zod";
+import { migrationDigest } from "../recipe-migration-parity.ts";
+import { sha256Text } from "./capture.ts";
+import type { validateStoredRecipeDraft } from "./drafts.ts";
+
+const digest = z.string().regex(/^[0-9a-f]{64}$/);
+const commitSha = z.string().regex(/^[0-9a-f]{40}$/);
+const sourceFields = z.enum([
+  "startDate",
+  "endDate",
+  "city",
+  "venue",
+  "lineup",
+  "headliners",
+  "organizer",
+  "status",
+  "ordinaryAdmission",
+  "camping",
+  "arrival",
+  "overview",
+  "other",
+]);
+const sourceEffects = z.enum([
+  "publication",
+  "dateMovedNotification",
+  "otherNotifications",
+  "provider",
+  "manualReview",
+  "other",
+]);
+const distinct = <Value>(values: Value[]) => new Set(values).size === values.length;
+
+export const recipeSourceAuthorityReview = z.strictObject({
+  version: z.literal(1),
+  sourceSha256: digest,
+  pairSha256: digest,
+  legacyCommitSha: commitSha,
+  inventoryEvidenceSha256: digest,
+  transport: z.enum(["directEntry", "composedDocuments", "collector", "manual", "unknown"]),
+  fields: z.array(sourceFields).min(1).max(sourceFields.options.length).refine(distinct),
+  effects: z.array(sourceEffects).max(sourceEffects.options.length).refine(distinct),
+});
+export type RecipeSourceAuthorityReview = z.infer<typeof recipeSourceAuthorityReview>;
+
+/** Field and effect ordering has no impact on the reviewed source scope. */
+export function matchesSourceAuthorityReview(
+  expected: RecipeSourceAuthorityReview,
+  current: RecipeSourceAuthorityReview,
+) {
+  const normalize = ({ fields, effects, ...review }: RecipeSourceAuthorityReview) => ({
+    ...review,
+    fields: fields.toSorted(),
+    effects: effects.toSorted(),
+  });
+  return isDeepStrictEqual(normalize(expected), normalize(current));
+}
+
+type Source = {
+  id: string;
+  festivalId: string | null;
+  festivalSlug: string;
+  editionId: string | null;
+  editionYear: number;
+  url: string;
+  parserKey: string | null;
+  strategies: string[];
+  fetchUrl: string | null;
+  followLinkPattern: string | null;
+  requestHeaders: unknown;
+};
+
+type Pair = Pick<ReturnType<typeof validateStoredRecipeDraft>, "binding" | "recipe">;
+type AuthorityKey = {
+  sourceId: string;
+  editionId: string;
+  revision: number;
+  sourceSha256: string;
+  pairSha256: string;
+};
+export const recipeSourceAuthorityAction = "importer.recipe.source-scope.reviewed";
+
+export function recipeSourceAuthorityKey(
+  source: Source,
+  revision: number,
+  pair: Pair,
+): AuthorityKey {
+  const { id, festivalId, festivalSlug, editionId, editionYear, url, parserKey, strategies } =
+    source;
+  if (!editionId) throw new Error("Missing registered recipe edition");
+  const sourceSha256 = migrationDigest({
+    id,
+    festivalId,
+    festivalSlug,
+    editionId,
+    editionYear,
+    url,
+    parserKey,
+    strategies,
+    fetchOverride: source.fetchUrl !== null,
+    followLinkOverride: source.followLinkPattern !== null,
+    headerOverride: source.requestHeaders !== null,
+  });
+  const pairSha256 = sha256Text(JSON.stringify({ binding: pair.binding, recipe: pair.recipe }));
+  return { sourceId: id, editionId, revision, sourceSha256, pairSha256 };
+}
+
+function resourceScope(key: AuthorityKey) {
+  return "recipe-source-scope:" + migrationDigest(key);
+}
+
+export async function readRecipeSourceAuthority(tx: Prisma.TransactionClient, key: AuthorityKey) {
+  const audit = await tx.adminAuditEntry.findFirst({
+    where: {
+      action: recipeSourceAuthorityAction,
+      resourceKind: null,
+      resourceKey: key.sourceId,
+      target: resourceScope(key),
+    },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: { id: true, actorId: true, afterValue: true },
+  });
+  if (!audit?.actorId) return null;
+  const parsed = recipeSourceAuthorityReview.safeParse(audit.afterValue);
+  if (!parsed.success) return null;
+  const review = parsed.data;
+  if (review.sourceSha256 !== key.sourceSha256 || review.pairSha256 !== key.pairSha256) return null;
+  return { id: audit.id, review };
+}
+
+export function recordsCompleteDateAuthority(
+  authority: Awaited<ReturnType<typeof readRecipeSourceAuthority>>,
+) {
+  const review = authority?.review;
+  if (!review) return false;
+  return (
+    review.transport === "directEntry" &&
+    review.fields.length === 2 &&
+    review.fields.includes("startDate") &&
+    review.fields.includes("endDate") &&
+    review.effects.length === 2 &&
+    review.effects.includes("publication") &&
+    review.effects.includes("dateMovedNotification")
+  );
+}
+
+export async function appendRecipeSourceAuthority(
+  tx: Prisma.TransactionClient,
+  key: AuthorityKey,
+  actorId: string,
+  review: RecipeSourceAuthorityReview,
+) {
+  if (review.sourceSha256 !== key.sourceSha256 || review.pairSha256 !== key.pairSha256)
+    throw new Error("Recipe source scope evidence does not match the current draft and source");
+  return tx.adminAuditEntry.create({
+    data: {
+      actorId,
+      actorLabel: "importer-recipe-operator",
+      action: recipeSourceAuthorityAction,
+      resourceKey: key.sourceId,
+      target: resourceScope(key),
+      afterValue: review,
+      metadata: { editionId: key.editionId, revision: key.revision },
+    },
+    select: { id: true },
+  });
+}

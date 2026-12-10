@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { isPrismaSerializationConflict } from "../prisma-errors.ts";
-import type { ProgramLineupAuthority } from "./recipe-program/evidence.ts";
 import type { readActiveStoredRecipe } from "./recipes/activation.ts";
+import { programCatalogueVersion, type ProgramAuthority } from "./recipes/program-selection.ts";
 import {
   readRecipeCatalogueContext,
   RecipeCatalogueContextError,
@@ -37,7 +37,7 @@ type Completion = SourceLeaseCompletion;
 type RecipeSelectionPin = { sourceId: string; revision: number; generation: number };
 export type RecipeAttemptPin = RecipeSelectionPin & {
   attemptId: string;
-  program?: { programSha256: string; authority: ProgramLineupAuthority };
+  program?: { programSha256: string; authority: ProgramAuthority };
 };
 type LeaseWriteClient = Pick<PrismaClient, "$queryRaw">;
 
@@ -122,7 +122,7 @@ async function recordRecipeAttempt(
   const catalogueContext = await readRecipeCatalogueContext(
     tx,
     editionId,
-    hasTicketEvidence ? 4 : 3,
+    pin.program ? programCatalogueVersion(pin.program.authority) : hasTicketEvidence ? 4 : 3,
   );
   await tx.recipeAttemptPin.create({
     data: {

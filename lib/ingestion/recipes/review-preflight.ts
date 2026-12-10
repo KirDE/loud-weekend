@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { readArchiveEventHold, type ArchiveEventCase } from "./archive-event-hold.ts";
 import {
@@ -22,9 +23,18 @@ import {
   requireRecipeAdministrator,
   validateStoredRecipeDraft,
 } from "./drafts.ts";
-import { programReviewPreview } from "./program-review-preview.ts";
-import { readProgramSelectionProof } from "./program-selection.ts";
+import {
+  programReviewPreview,
+  readSealedProgramDateObservation,
+} from "./program-review-preview.ts";
+import {
+  matchesProgramDateAuthority,
+  readProgramSelectionProof,
+  readProgramSelectionSource,
+} from "./program-selection.ts";
 import { recipeCollectionOutcome } from "./replay.ts";
+import { projectDateReview } from "./review-date-plan.ts";
+import { readDateReviewApproval } from "./review-date-receipt.ts";
 import { verifyScopedLineupInterval } from "./review-lineup-scope.ts";
 import { readLinkedAdmissionApproval } from "./review-linked-admission-receipt.ts";
 import { reconcileSealedRecipeReview } from "./review-observations.ts";
@@ -53,6 +63,11 @@ type ReviewBlocker =
   | "programCandidateOutOfScope"
   | "programCaptureMismatch"
   | "programLineupUnproven"
+  | "programDateIntervalUnproven"
+  | "dateAcquisitionUnproven"
+  | "dateSourceMismatch"
+  | "dateSourceScopeIncomplete"
+  | "dateApplicationPending"
   | "admissionAcquisitionUnproven"
   | "admissionSourceMismatch"
   | "admissionApplicationPending"
@@ -73,7 +88,8 @@ async function databaseTime(tx: Prisma.TransactionClient) {
 
 type ReviewKey = { id: string; actorId: string };
 type WorkerReviewKey = { id: string; worker: CaptureAttempt };
-type ReviewScope = "staging" | "decision" | "application" | "admissionApplication";
+type ReviewScope =
+  "staging" | "decision" | "application" | "admissionApplication" | "dateApplication";
 
 async function replayProgramReview(
   tx: Prisma.TransactionClient,
@@ -96,6 +112,11 @@ async function replayProgramReview(
   );
   if (!selection) return { status: "blocked" as const, reason: "attemptNotCurrent" as const };
   const { authority } = selection;
+  if ("authorityAuditId" in selection) {
+    const source = await readProgramSelectionSource(tx, attempt.sourceId, { ...draft, editionId });
+    if (!source || !(await matchesProgramDateAuthority(tx, source, selection.authorityAuditId)))
+      return { status: "blocked" as const, reason: "dateSourceScopeIncomplete" as const };
+  }
   const projected = programReviewPreview(draft, capture.captures, capture.programResult, authority);
   if (projected.status === "blocked") return projected;
   const { preview } = projected;
@@ -105,6 +126,7 @@ async function replayProgramReview(
     status: "replayed" as const,
     preview,
     authority,
+    dateObservation: projected.dateObservation,
     acquisitionFailures: undefined,
     attempt: {
       ...attempt,
@@ -120,7 +142,8 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
   scope: ReviewScope = "staging",
 ) {
   const lock = matched === "stagingMatch";
-  const application = scope === "application" || scope === "admissionApplication";
+  const application =
+    scope === "application" || scope === "admissionApplication" || scope === "dateApplication";
   const blocked = (reason: ReviewBlocker) => ({ status: "blocked" as const, reason });
   const now = await databaseTime(tx);
   const worker = "worker" in request ? request.worker : null;
@@ -169,12 +192,15 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
   }
   const recipe = importerRecipe.safeParse(run.draft.recipe);
   const authority = programReplay?.status === "replayed" ? programReplay.authority : undefined;
+  const dateObservation =
+    programReplay?.status === "replayed" ? programReplay.dateObservation : undefined;
   if (!recipe.success && !authority) return blocked("replayUnavailable");
-  const scopedLineup = authority
-    ? { reviewPolicy: "additive" as const, coverage: "partial" as const }
-    : recipe.success
-      ? scopedLineupProfile(recipe.data.steps[0])
-      : undefined;
+  const scopedLineup =
+    authority && "artistPathPrefix" in authority
+      ? { reviewPolicy: "additive" as const, coverage: "partial" as const }
+      : recipe.success
+        ? scopedLineupProfile(recipe.data.steps[0])
+        : undefined;
   const archiveRecipe = recipe.data?.steps[0].archiveWatch;
   let archiveWatch;
   let archiveEvidenceSha256;
@@ -198,6 +224,22 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
   const linkedAdmission = recipe.data?.linkedAdmission;
   if (scope === "admissionApplication" && !linkedAdmission)
     return blocked("admissionAcquisitionUnproven");
+  if (scope === "dateApplication" && !dateObservation) return blocked("dateAcquisitionUnproven");
+  let datePlan;
+  if (dateObservation) {
+    if (scope === "application") return blocked("dateApplicationPending");
+    if (baseline.version !== 4) return blocked("missingBaseline");
+    const manifest = readSealedRecipeManifest(run.manifest, run.manifestSha256);
+    if (
+      run.recordedBy !== RECIPE_WORKER_LABEL ||
+      (lock && scope === "staging" && !worker) ||
+      !isDeepStrictEqual(readSealedProgramDateObservation(manifest), dateObservation)
+    )
+      return blocked("dateAcquisitionUnproven");
+    const projected = projectDateReview(dateObservation, entry.url, baseline);
+    if (projected.status === "blocked") return projected;
+    datePlan = projected;
+  }
   let admissionObservation;
   if (linkedAdmission) {
     if (scope === "application") return blocked("admissionApplicationPending");
@@ -311,6 +353,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
   if (archiveRecipe && !isArchiveWatchSource(source)) return blocked("archiveSourceMismatch");
   if (scopedLineup && !isDirectRecipeSource(source)) return blocked("lineupPageMismatch");
   if (linkedAdmission && !isDirectRecipeSource(source)) return blocked("admissionSourceMismatch");
+  if (datePlan && !isDirectRecipeSource(source)) return blocked("dateSourceMismatch");
   const completed =
     scope !== "staging" &&
     source.leaseOwner === null &&
@@ -375,6 +418,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     ...(archiveWatch && { archiveWatch }),
     ...(archiveEvidenceSha256 && { archiveEvidenceSha256 }),
     admissionObservation,
+    ...(datePlan && { datePlan }),
     ...scopedLineupMatch,
   };
 }
@@ -494,6 +538,21 @@ export async function inspectStagedRecipeReview(
         includeOrganizerEvidence: true,
       });
       if (approval.status === "missing") {
+        const dates = await readDateReviewApproval(tx, candidateId);
+        if (dates.status === "approved") {
+          const { auditId, publicationId, reviewedAt, observation, changes } = dates;
+          return {
+            status: "approved" as const,
+            captureId,
+            manifestSha256,
+            auditId,
+            publicationId,
+            reviewedAt,
+            dateObservation: observation,
+            dateChanges: changes,
+          };
+        }
+        if (dates.status === "invalid") return { status: "invalid" as const };
         const admission = await readLinkedAdmissionApproval(tx, candidateId);
         if (admission.status === "approved") {
           const { auditId, publicationId, reviewedAt, observation, changes } = admission;
@@ -576,6 +635,7 @@ export async function inspectStagedRecipeReview(
           observationPreview: reconcileSealedRecipeReview(match),
           collectionOutcome: recipeCollectionOutcome(match.preview.steps),
           ...(match.admissionObservation && { admissionObservation: match.admissionObservation }),
+          ...(match.datePlan && { dateObservation: match.datePlan.observation }),
           ...(match.archiveWatch && { archiveWatch: match.archiveWatch }),
           ...(match.preview.observations.organizerName?.interval && {
             organizerInterval: match.preview.observations.organizerName.interval,
@@ -635,13 +695,17 @@ export async function lockCompletedRecipeCandidate(
     captureId: string;
     manifestSha256: string;
     actorId: string;
-    profile?: "linkedAdmission";
+    profile?: "linkedAdmission" | "dates";
   },
 ) {
   const match = await lockRecipeReviewInput(
     tx,
     { id: captureId, actorId },
-    profile === "linkedAdmission" ? "admissionApplication" : "application",
+    profile === "linkedAdmission"
+      ? "admissionApplication"
+      : profile === "dates"
+        ? "dateApplication"
+        : "application",
   );
   if (match.status !== "stagingMatch") return match;
   const blocked = (reason: "captureMismatch" | "candidateNotPending" | "stagingMismatch") => ({

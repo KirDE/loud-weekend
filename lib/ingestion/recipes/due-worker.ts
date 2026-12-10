@@ -22,7 +22,8 @@ export async function executeDueRecipe(
   const { lease, pin, earlyRequestId } = claim;
   try {
     const result = await runClaimedRecipe(db, claim, input, requestForBinding);
-    if (result.status === "archiveAcknowledged") return { status: "unchanged" as const };
+    if (result.status === "archiveAcknowledged" || result.status === "datesAcknowledged")
+      return { status: "unchanged" as const };
     if (result.status === "archiveReviewSettled") return { status: "reviewSettled" as const };
     if (result.status === "staged") {
       const completed = await completeStagedRecipeReview(db, {

@@ -9,10 +9,18 @@ import {
   matchesProgramRegistration,
   programPairSha256,
   programSelectionEvidence,
+  readProgramSelectionSource,
+  type StoredProgramDraft,
 } from "../recipes/program-selection.ts";
 import { lockRecipeReviewAdministrator } from "../recipes/review-preflight.ts";
+import { projectDateReview } from "../recipes/review-date-plan.ts";
 import { verifyScopedLineupInterval } from "../recipes/review-lineup-scope.ts";
 import { prepareProgramCaptureSet } from "../recipes/sealed-replay.ts";
+import {
+  appendRecipeSourceAuthority,
+  matchesSourceAuthorityReview,
+  readRecipeSourceAuthority,
+} from "../recipes/source-authority.ts";
 import type { RecipeProgramResult } from "./protocol.ts";
 import {
   readBoundProgramRepairCase,
@@ -103,6 +111,40 @@ function resultDigest(result: RecipeProgramResult) {
   return migrationDigest(result);
 }
 
+function repairMatchesEdition(
+  observation: Extract<
+    ReturnType<typeof verifyRepairResult>,
+    { status: "verified" }
+  >["observation"],
+  entryUrl: string,
+  baseline: RepairCase["baseline"],
+) {
+  if ("startDate" in observation) {
+    if (baseline.version !== 4) return false;
+    const plan = projectDateReview(observation, entryUrl, baseline);
+    return plan.status === "planned" && plan.changes.length === 0;
+  }
+  return verifyScopedLineupInterval(observation, entryUrl, baseline).status === "matched";
+}
+
+async function replacementDateAuthority(
+  tx: Prisma.TransactionClient,
+  current: RepairCase,
+  replacement: StoredProgramDraft,
+  actorId: string,
+) {
+  const prior = current.scopeApproval;
+  if (!prior) return null;
+  const source = await readProgramSelectionSource(tx, current.metadata.sourceId, replacement);
+  if (!source || source.scopeKey.sourceSha256 !== prior.review.sourceSha256) return null;
+  const key = source.scopeKey;
+  // The repair changes the program, keeping the reviewed source fields and effects.
+  const review = { ...prior.review, pairSha256: key.pairSha256 };
+  const existing = await readRecipeSourceAuthority(tx, key);
+  if (existing) return matchesSourceAuthorityReview(review, existing.review) ? existing.id : null;
+  return (await appendRecipeSourceAuthority(tx, key, actorId, review)).id;
+}
+
 /** Rehearse the registered replacement with retained official inputs and seal its selection target. */
 export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
   const snapshot = await repairTransaction(db, (tx) => readProposal(tx, input));
@@ -131,14 +173,11 @@ export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
   if (newFailed.status !== "parsed" || fixed.status !== "verified" || control.status !== "verified")
     return repairBlocked("replacementUnproven");
   if (
-    verifyScopedLineupInterval(fixed.observation, authority.sourceUrl, failed.baseline).status !==
-      "matched" ||
-    verifyScopedLineupInterval(fixed.observation, authority.sourceUrl, baseline).status !==
-      "matched" ||
-    verifyScopedLineupInterval(control.observation, authority.sourceUrl, healthy.baseline)
-      .status !== "matched" ||
-    verifyScopedLineupInterval(control.observation, authority.sourceUrl, baseline).status !==
-      "matched"
+    !repairMatchesEdition(fixed.observation, authority.sourceUrl, failed.baseline) ||
+    !repairMatchesEdition(fixed.observation, authority.sourceUrl, baseline) ||
+    (!metadata.healthy.dateApprovalAuditId &&
+      !repairMatchesEdition(control.observation, authority.sourceUrl, healthy.baseline)) ||
+    !repairMatchesEdition(control.observation, authority.sourceUrl, baseline)
   )
     return repairBlocked("editionIntervalChanged");
 
@@ -156,48 +195,56 @@ export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
     acquisition,
   );
   const baselineSha256 = migrationDigest(baseline);
-  const { allowedFields, artistPathPrefix, continuationText } = authority;
-  const target = targetSchema.parse({
-    revision: replacement.revision,
-    captures: sealed.captures,
-    programEvidence: {
-      version: 1,
-      registrationAuditId,
-      acquisition,
-      expiresAt,
-      programSha256: replacement.programSha256,
-      manifestSha256: sealed.sha256,
-      baselineSha256,
-      outputSha256: migrationDigest(newFailed.value),
-      allowedFields,
-      artistPathPrefix,
-      continuationText,
-    },
-  });
-  const afterValue = {
-    version: 1,
-    caseId,
-    sourceId,
-    editionId: metadata.editionId,
-    generation: metadata.generation,
-    previousRevision: metadata.revision,
-    revision: replacement.revision,
-    pairSha256: programPairSha256(replacement),
-    caseSha256: migrationDigest(metadata),
-    baselineSha256,
-    targetSha256: selectionTargetDigest(target),
-    healthyOutputSha256: migrationDigest(oldHealthy.value),
-    registrationAuditId,
-  };
+  const pairSha256 = programPairSha256(replacement);
   return repairTransaction(db, async (tx) => {
     const current = await readProposal(tx, input);
     if (current.status === "blocked") return current;
     if (
       !isDeepStrictEqual(current.metadata, metadata) ||
       migrationDigest(current.baseline) !== baselineSha256 ||
-      programPairSha256(current.replacement) !== afterValue.pairSha256
+      programPairSha256(current.replacement) !== pairSha256 ||
+      !isDeepStrictEqual(current.authority, authority) ||
+      !isDeepStrictEqual(current.scopeApproval, snapshot.scopeApproval)
     )
       return repairBlocked("caseChanged");
+    const { sourceUrl: _url, festivalSlug: _slug, editionYear: _year, ...scope } = authority;
+    const authorityAuditId =
+      "artistPathPrefix" in authority
+        ? null
+        : await replacementDateAuthority(tx, current, current.replacement, actorId);
+    if (!("artistPathPrefix" in authority) && !authorityAuditId)
+      return repairBlocked("replacementUnproven");
+    const target = targetSchema.parse({
+      revision: replacement.revision,
+      captures: sealed.captures,
+      programEvidence: {
+        version: 1,
+        registrationAuditId,
+        acquisition,
+        expiresAt,
+        programSha256: replacement.programSha256,
+        manifestSha256: sealed.sha256,
+        baselineSha256,
+        outputSha256: migrationDigest(newFailed.value),
+        ...scope,
+        ...(authorityAuditId && { authorityAuditId }),
+      },
+    });
+    const afterValue = {
+      version: 1,
+      caseId,
+      sourceId,
+      editionId: metadata.editionId,
+      generation: metadata.generation,
+      previousRevision: metadata.revision,
+      revision: replacement.revision,
+      pairSha256,
+      caseSha256: migrationDigest(metadata),
+      baselineSha256,
+      targetSha256: selectionTargetDigest(target),
+      healthyOutputSha256: migrationDigest(oldHealthy.value),
+      registrationAuditId,
+    };
     const where = {
       action: preparedAction,
       resourceKey: sourceId,

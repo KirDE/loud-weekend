@@ -60,8 +60,10 @@ export function readStagedRecipeDecisionCandidate(
       reviewActor: true,
       reviewedAt: true,
       sourceYear: true,
+      festivalSlug: true,
       attempt: {
         select: {
+          endedAt: true,
           requestedUrl: true,
           recipeCapture: {
             select: {
@@ -148,6 +150,7 @@ export function matchRecipeRejectionReceipt(
 export const organizerApprovalAction = "ingestion.recipe.approve-organizer";
 export const lineupApprovalAction = "ingestion.recipe.approve-lineup";
 export const linkedAdmissionApprovalAction = "ingestion.recipe.approve-linked-admission";
+export const dateApprovalAction = "ingestion.recipe.approve-dates";
 const approvalEvidence = {
   captureId: z.string().min(1),
   manifestSha256: z.string().regex(/^[0-9a-f]{64}$/),
@@ -439,7 +442,8 @@ export async function recordRecipeApproval(
     action:
       | typeof organizerApprovalAction
       | typeof lineupApprovalAction
-      | typeof linkedAdmissionApprovalAction;
+      | typeof linkedAdmissionApprovalAction
+      | typeof dateApprovalAction;
     metadata: Prisma.InputJsonObject;
   },
 ) {

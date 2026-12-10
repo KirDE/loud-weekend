@@ -1,10 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 import type { PrismaClient } from "@prisma/client";
 import type { claimRecipeSourceLease } from "../lease.ts";
-import {
-  verifyProgramLineupEvidence,
-  type ProgramLineupAuthority,
-} from "../recipe-program/evidence.ts";
+import { verifyProgramDateEvidence } from "../recipe-program/date-evidence.ts";
+import { verifyProgramLineupEvidence } from "../recipe-program/evidence.ts";
 import type { RecipeProgramDocument, RecipeProgramResult } from "../recipe-program/protocol.ts";
 import { runRecipeProgram } from "../recipe-program/runner.ts";
 import { createProgramAcquirer } from "./acquisition.ts";
@@ -17,24 +15,28 @@ import {
 import { createNativeRecipeRequest } from "./native-transport.ts";
 import { createPostgresRecipeOriginBudget } from "./postgres-origin-budget.ts";
 import { programCaptureInput } from "./program-captures.ts";
+import type { ProgramAuthority } from "./program-selection.ts";
+import type { ProgramCaptureOutcome } from "./sealed-replay.ts";
 
 type Claim = NonNullable<Awaited<ReturnType<typeof claimRecipeSourceLease>>>;
 
 function inspectOutcome(
   result: RecipeProgramResult,
   document: RecipeProgramDocument,
-  authority: ProgramLineupAuthority,
-) {
-  const proof =
-    result.status === "failed"
-      ? { status: "programFailed" as const, reason: result.reason }
-      : verifyProgramLineupEvidence(result.value, document, authority);
-  if (proof.status !== "verified") {
-    return { proof, outcome: { status: "failed" as const, reason: proof.reason } };
+  authority: ProgramAuthority,
+): ProgramCaptureOutcome {
+  if (result.status === "failed") return result;
+  if ("artistPathPrefix" in authority) {
+    const proof = verifyProgramLineupEvidence(result.value, document, authority);
+    if (proof.status === "blocked") return { status: "failed", reason: proof.reason };
+    const { interval } = proof.observation;
+    if (!interval) throw new Error("Verified executable lineup lacks its interval");
+    return { status: "lineup", dateSelector: interval.selector };
   }
-  const { interval } = proof.observation;
-  if (!interval) throw new Error("Verified executable lineup lacks its interval");
-  return { proof, outcome: { status: "lineup" as const, dateSelector: interval.selector } };
+  const proof = verifyProgramDateEvidence(result.value, document, authority);
+  if (proof.status === "blocked") return { status: "failed", reason: proof.reason };
+  const { startDate, endDate, primaryStatement } = proof.observation;
+  return { status: "dates", startDate, endDate, primaryStatement };
 }
 
 /** Reproduce an observation from the worker's own sealed input. Stage it only under the current review fence. */
@@ -70,7 +72,7 @@ export async function runClaimedProgram(
       return { status: "captureUnavailable" as const, failures: collected.failures };
     const input = programCaptureInput(draft.binding, collected.captures);
     const result = await runRecipeProgram(draft.recipe.source, input);
-    const { outcome } = inspectOutcome(result, input.documents[0], authority);
+    const outcome = inspectOutcome(result, input.documents[0], authority);
     capture = await storeWorkerRecipeCaptures(
       db,
       scope,
@@ -90,7 +92,7 @@ export async function runClaimedProgram(
   if (captured.programSha256 !== draft.programSha256)
     throw new Error("Retained executable program differs from the native draft");
   const input = programCaptureInput(draft.binding, captured.captures);
-  const { proof, outcome } = inspectOutcome(captured.programResult, input.documents[0], authority);
+  const outcome = inspectOutcome(captured.programResult, input.documents[0], authority);
   if (!isDeepStrictEqual(outcome, captured.programOutcome)) {
     return {
       status: "captureInvalid" as const,
@@ -103,5 +105,7 @@ export async function runClaimedProgram(
     manifestSha256: captured.manifestSha256,
     catalogueContext: captured.catalogueContext,
   };
-  return { ...proof, ...evidence };
+  if (outcome.status === "failed")
+    return { status: "programFailed" as const, reason: outcome.reason, ...evidence };
+  return { status: "verified" as const, ...evidence };
 }

@@ -34,13 +34,13 @@ export function admissionVisible(
 ) {
   return [...selection.parents().toArray(), ...selection.toArray()].every((node) => {
     const element = html(node);
+    const style = element.attr("style") ?? "";
     return (
       !element.is("script,style,template,noscript,[hidden],[inert]") &&
       element.attr("aria-hidden")?.trim().toLowerCase() !== "true" &&
       !hiddenClasses.some((className) => element.hasClass(className)) &&
-      !/(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)|opacity\s*:\s*0(?:\.0*)?%?\s*(?:;|!|$))/i.test(
-        element.attr("style") ?? "",
-      )
+      !/(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse))/i.test(style) &&
+      !/opacity\s*:\s*[+-]?(?:0+(?:\.0*)?|\.0+)(?:e[+-]?\d+)?%?\s*(?:;|!|$)/i.test(style)
     );
   });
 }
@@ -63,16 +63,19 @@ function visibleText(html: CheerioAPI, selection: Selection, hiddenClasses: stri
   return text(renderedTicketText(copy));
 }
 
+export function namedCalendarRange(year: number, name: string, first: number, last: number) {
+  const month =
+    englishMonths.findIndex((month) => [month, month.slice(0, 3)].includes(name.toLowerCase())) + 1;
+  return calendarInterval(year, month, first, last);
+}
+
 export function readNamedDateRange(markers: string[]) {
   if (!markers.length || markers.length > 8) return;
   const intervals = markers.map((marker) => {
     const match = /^(\d{1,2})\s*[-–—]\s*(\d{1,2})\s+([A-Za-z]+)\s+(20\d{2})$/.exec(marker);
     if (!match) return;
     const [, first, last, name, year] = match;
-    const month =
-      englishMonths.findIndex((month) => [month, month.slice(0, 3)].includes(name.toLowerCase())) +
-      1;
-    return calendarInterval(Number(year), month, Number(first), Number(last));
+    return namedCalendarRange(Number(year), name, Number(first), Number(last));
   });
   const [first] = intervals;
   if (
