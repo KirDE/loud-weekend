@@ -9,7 +9,9 @@ BEGIN
     -- The V3 check needs the approval receipt and result row from this same transaction.
     IF NEW."position" = 0 AND EXISTS (
         SELECT 1 FROM "ImporterRecipeCaptureRun" run
+        JOIN "ImporterRecipeDraft" draft USING ("sourceId", "revision")
         WHERE run."id" = NEW."runId" AND run."manifest" -> 'version' = '3'::jsonb
+            AND draft."binding" -> 'entryMaxBytes' = '1048576'::jsonb
     ) THEN
         RETURN NEW;
     END IF;
@@ -26,6 +28,15 @@ BEGIN
             AND jsonb_typeof(run."manifest" -> 'archiveWatch') = 'object'
             AND proof.document ->> 'format' = 'html'
             AND proof.document ->> 'url' = (draft."binding" ->> 'origin') || (draft."binding" ->> 'entryPath')
+            AND (
+                NOT (draft."binding" ? 'entryFetchPath') OR (
+                    proof.document #>> '{acquisition,requestedUrl}' =
+                        (draft."binding" ->> 'origin') || (draft."binding" ->> 'entryFetchPath')
+                    AND proof.document #> '{acquisition,finalUrl}' = proof.document #> '{acquisition,requestedUrl}'
+                    AND proof.document #> '{acquisition,redirects}' = '[]'::jsonb
+                    AND proof.document #> '{acquisition,status}' = '200'::jsonb
+                )
+            )
             AND proof.document -> 'maxBytes' = '1048576'::jsonb
             AND proof.document -> 'bytes' = to_jsonb(octet_length(NEW."body"))
             AND proof.document ->> 'sha256' = encode(sha256(NEW."body"), 'hex')
@@ -78,11 +89,13 @@ LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
 BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM "ImporterRecipeCaptureRun" run
+        JOIN "ImporterRecipeDraft" draft USING ("sourceId", "revision")
         WHERE run."id" = NEW."runId" AND run."manifest" -> 'version' = '3'::jsonb
+            AND draft."binding" -> 'entryMaxBytes' = '1048576'::jsonb
     ) THEN
         RETURN NEW;
     END IF;
-    IF NEW."position" <> 0 OR NOT EXISTS (
+    IF NEW."position" NOT IN (0, 1) OR NOT EXISTS (
         SELECT 1
         FROM "ImporterRecipeCaptureRun" run
         JOIN "ImporterRecipeDraft" draft USING ("sourceId", "revision")
@@ -108,6 +121,7 @@ BEGIN
         JOIN "AdminAuditEntry" registration ON registration.id = proof.approval ->> 'registrationAuditId'
         JOIN "AdminAuditEntry" scope ON scope.id = proof.approval ->> 'authorityAuditId'
         LEFT JOIN "RecipeAttemptPin" pin ON pin.id = run."attemptPinId"
+        JOIN "ImporterRecipeCaptureBody" entry ON entry."runId" = run.id AND entry.position = 0
         LEFT JOIN "ImporterRecipeCaptureBody" result ON result."runId" = run.id AND result.position = 1
         WHERE run.id = NEW."runId"
             AND source.enabled AND source."configurationBackfilledAt" IS NOT NULL
@@ -167,8 +181,8 @@ BEGIN
             AND proof.doc #> '{acquisition,finalUrl}' = proof.doc #> '{acquisition,requestedUrl}'
             AND proof.doc #> '{acquisition,contentType}' IN ('null', '"text/html"', '"application/xhtml+xml"')
             AND proof.doc -> 'maxBytes' = '1048576'::jsonb
-            AND proof.doc -> 'bytes' = to_jsonb(octet_length(NEW."body"))
-            AND proof.doc ->> 'sha256' = encode(sha256(NEW."body"), 'hex')
+            AND proof.doc -> 'bytes' = to_jsonb(octet_length(entry.body))
+            AND proof.doc ->> 'sha256' = encode(sha256(entry.body), 'hex')
             AND run."manifest" ->> 'expiresAt' = to_char(run."expiresAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
             AND proof.doc ->> 'observedAt' <= to_char(run."recordedAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
             AND run."expiresAt" <= ((proof.doc ->> 'observedAt')::timestamptz AT TIME ZONE 'UTC') +
@@ -178,7 +192,7 @@ BEGIN
             AND run."manifestSha256" = encode(sha256(convert_to(proof.seal, 'UTF8')), 'hex')
             AND (
                 (
-                    run."attemptPinId" IS NULL AND proof.result IS NULL AND result.body IS NULL
+                    NEW."position" = 0 AND run."attemptPinId" IS NULL AND proof.result IS NULL AND result.body IS NULL
                     AND run."recordedBy" = receipt."actorId"
                     AND proof.approval #>> '{controlCapture,id}' = run.id
                     AND proof.approval #>> '{controlCapture,manifestSha256}' = run."manifestSha256"
@@ -214,7 +228,7 @@ $$;
 
 CREATE CONSTRAINT TRIGGER "ImporterRecipeCaptureBody_archive_program_bound"
     AFTER INSERT ON "ImporterRecipeCaptureBody" DEFERRABLE INITIALLY DEFERRED
-    FOR EACH ROW WHEN (octet_length(NEW."body") > 524288)
+    FOR EACH ROW
     EXECUTE FUNCTION check_importer_archive_program_body();
 
 COMMIT;

@@ -847,8 +847,15 @@ export class RecipeTargetError extends Error {}
 export function validateRecipePair(bindingInput: unknown, recipeInput: unknown) {
   const binding = recipeBinding.parse(bindingInput);
   const recipe = importerRecipe.parse(recipeInput);
-  if (binding.entryFetchPath !== undefined)
-    throw new RecipeTargetError("An explicit entry fetch path is exclusive to executable recipes");
+  if (
+    binding.entryFetchPath !== undefined &&
+    (recipe.steps.length !== 1 ||
+      !recipe.steps[0].archiveWatch ||
+      recipeStepByteLimit(recipe.steps[0]) !== MAX_DECLARED_DOCUMENT_BYTES)
+  )
+    throw new RecipeTargetError(
+      "A declarative entry fetch path requires one bounded archive document",
+    );
   if (binding.entryMaxBytes !== undefined)
     throw new RecipeTargetError("A bound entry size is exclusive to executable recipes");
   if (binding.linkedText)

@@ -66,10 +66,19 @@ const acquisitionDescriptor = documentDescriptor.extend({
   acquisition: captureAcquisition,
   maxBytes: z.literal(MAX_DECLARED_DOCUMENT_BYTES).optional(),
 });
+function sameOriginDirectCapture(url: string, requestedUrl: string) {
+  const destination = URL.parse(requestedUrl);
+  return (
+    destination?.protocol === "https:" &&
+    destination.origin === URL.parse(url)?.origin &&
+    destination.origin + destination.pathname === requestedUrl
+  );
+}
 const acquiredDocument = acquisitionDescriptor.refine(
-  ({ url, acquisition, bytes, maxBytes }) =>
-    acquisition.requestedUrl === url &&
-    acquisition.finalUrl === url &&
+  ({ url, format, acquisition: { requestedUrl, finalUrl }, bytes, maxBytes }) =>
+    requestedUrl === finalUrl &&
+    (requestedUrl === url ||
+      (format === "html" && maxBytes && sameOriginDirectCapture(url, requestedUrl))) &&
     bytes <= (maxBytes ?? MAX_DOCUMENT_BYTES),
 );
 export const acquisitionFailureList = z
@@ -108,9 +117,13 @@ const manifestV2 = manifestV1
     archiveWatch: archiveWatchProof.optional(),
   })
   .refine(
-    ({ documents }) =>
+    ({ documents, archiveWatch }) =>
       documents.filter(({ maxBytes }) => maxBytes !== undefined).length <= 1 &&
-      documents.reduce((sum, { bytes }) => sum + bytes, 0) <= MAX_DOCUMENTS * MAX_DOCUMENT_BYTES,
+      documents.reduce((sum, { bytes }) => sum + bytes, 0) <= MAX_DOCUMENTS * MAX_DOCUMENT_BYTES &&
+      documents.every(
+        ({ acquisition, url }) =>
+          acquisition.requestedUrl === url || (documents.length === 1 && archiveWatch),
+      ),
   );
 const programOutcome = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("candidate"), diagnostic: z.boolean() }),
@@ -158,12 +171,7 @@ const acquiredProgramDocument = acquisitionDescriptor
         supportsCaptureFormat(acquisition.contentType, format)
       );
     if (requestedUrl === url) return true;
-    const destination = URL.parse(requestedUrl);
-    return (
-      destination?.protocol === "https:" &&
-      destination.origin === URL.parse(url)?.origin &&
-      destination.origin + destination.pathname === requestedUrl
-    );
+    return sameOriginDirectCapture(url, requestedUrl);
   });
 const programManifest = manifestV1
   .extend({
@@ -184,6 +192,14 @@ function directTransportMatches(manifest: z.infer<typeof manifestSchema>) {
       ({ format, acquisition: { contentType } }) =>
         contentType === null || supportsCaptureFormat(contentType, format),
     )
+  );
+}
+
+function recipeAcquisitionMatches(binding: RecipeBinding, manifest: z.infer<typeof manifestV2>) {
+  const logical = binding.origin + binding.entryPath;
+  return manifest.documents.every(
+    ({ url, acquisition }) =>
+      acquisition.requestedUrl === (url === logical ? recipeEntryFetchUrl(binding) : url),
   );
 }
 
@@ -358,7 +374,14 @@ export function prepareRecipeCaptureSet(
       : manifestV2.parse({
           version: 2,
           ...shared,
-          documents: describeAcquisition(ordered, acquisition, routes),
+          documents: describeAcquisition(
+            ordered,
+            acquisition,
+            routes,
+            pair.binding.entryFetchPath === undefined
+              ? undefined
+              : recipeEntryFetchUrl(pair.binding),
+          ),
           ...(acquisitionFailures && { acquisitionFailures }),
           ...(preview &&
             pair.recipe.linkedAdmission && {
@@ -367,6 +390,8 @@ export function prepareRecipeCaptureSet(
           ...(preview?.archiveWatch && { archiveWatch: preview.archiveWatch }),
         });
   if (requiresDirectProof && !directTransportMatches(manifest))
+    throw new Error("Declared capture transport proof is invalid");
+  if (manifest.version === 2 && !recipeAcquisitionMatches(pair.binding, manifest))
     throw new Error("Declared capture transport proof is invalid");
   if (manifest.documents.some((doc) => doc.observedAt >= manifest.expiresAt)) {
     throw new Error("Capture must precede expiry");
@@ -664,6 +689,8 @@ export function replaySealedRecipe(
   const declaredChild = pair.recipe.steps[1]?.access.kind === "declared";
   const extendedEntry = recipeStepByteLimit(pair.recipe.steps[0]) > MAX_DOCUMENT_BYTES;
   if ((declaredChild || extendedEntry) && !directTransportMatches(manifest))
+    return { status: "invalid" };
+  if (manifest.version === 2 && !recipeAcquisitionMatches(pair.binding, manifest))
     return { status: "invalid" };
 
   const { documents, expiresAt } = manifest;

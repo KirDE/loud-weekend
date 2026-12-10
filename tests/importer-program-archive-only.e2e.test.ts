@@ -44,6 +44,7 @@ import {
   prepareProgramCaptureSet,
   prepareRecipeCaptureSet,
   readSealedRecipeManifest,
+  replaySealedRecipe,
 } from "../lib/ingestion/recipes/sealed-replay.ts";
 import {
   recipeSourceAuthorityKey,
@@ -70,11 +71,17 @@ const proposesFacts = "<main><p>Ordinary sale</p></main>";
 const warning = "Manual review only: Further edition details need independent review";
 const trigger = { sourceCommit, trigger: "SCHEDULE" } as const;
 
-async function fixture(t: TestContext, manual = true, entryMaxBytes?: number) {
+async function fixture(
+  t: TestContext,
+  manual = true,
+  entryMaxBytes?: number,
+  entryFetchPath?: string,
+) {
   const slug = "native-archive-" + randomUUID();
   const origin = "https://" + slug + ".example.test";
   const url = origin + "/";
-  const fetchUrl = origin + (entryMaxBytes ? "/" : "/language/");
+  const physicalPath = entryFetchPath ?? (entryMaxBytes ? undefined : "/language/");
+  const fetchUrl = origin + (physicalPath ?? "/");
   await db.user.upsert({
     where: { id: OPERATOR_ID },
     create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
@@ -142,7 +149,7 @@ async function fixture(t: TestContext, manual = true, entryMaxBytes?: number) {
     origin,
     entryPath: "/",
     documentPaths: ["/"],
-    ...(!entryMaxBytes && { entryFetchPath: "/language/" }),
+    ...(physicalPath && { entryFetchPath: physicalPath }),
     ...(entryMaxBytes && { entryMaxBytes }),
   });
   async function register(revision: number) {
@@ -243,15 +250,20 @@ async function fixture(t: TestContext, manual = true, entryMaxBytes?: number) {
     assert(result);
     return result;
   }
-  async function observe(body: string, status = 200, lease?: Awaited<ReturnType<typeof claim>>) {
+  async function observe(
+    body: string,
+    status = 200,
+    lease?: Awaited<ReturnType<typeof claim>>,
+    physicalUrl = fetchUrl,
+  ) {
     lease ??= await claim();
     const result = await executeDueRecipe(db, lease, trigger, () => async (target, options) => {
-      assert.equal(target, fetchUrl);
+      assert.equal(target, physicalUrl);
       assert.equal(options?.redirect, "manual");
       return Object.defineProperty(
         new Response(body, { status, headers: { "content-type": "text/html" } }),
         "url",
-        { value: fetchUrl },
+        { value: physicalUrl },
       );
     });
     const capture = await db.importerRecipeCaptureRun.findUnique({
@@ -511,29 +523,35 @@ test("initial and recurring archive warnings never become automatic repair contr
   );
 });
 
-test("a larger archive capture stays sealed across declarative and executable rollback", async (t) => {
-  const f = await fixture(t, true, 1024 * 1024);
+test("a larger archive switches to the exact direct route and rolls back between working recipes", async (t) => {
+  const f = await fixture(t, true, 1024 * 1024, "/en");
   const initial = await f.baseline();
   const binding = archiveFixtureBinding(new URL(f.url).origin);
   const recipe = boundedArchiveFixtureRecipe;
+  const routed = { ...binding, revision: 2, entryFetchPath: "/en" };
   const large = padArchiveFixtureMarker(
     await readFile(archiveFixtureBodies("home"), "utf8"),
     600 * 1024,
   );
   assert(Buffer.byteLength(large) > 512 * 1024);
   await registerRecipeDraft(db, f.scope, binding, recipe);
-  function declarative(body: string, targetRecipe = recipe) {
+  function declarative(
+    body: string,
+    revision = 1,
+    targetBinding = binding,
+    acquisition = f.acquisition.map((item) => ({ ...item, requestedUrl: f.url, finalUrl: f.url })),
+  ) {
     const observedAt = new Date(Date.now() - 3_000).toISOString();
     const expiresAt = new Date(Date.now() + 60_000).toISOString();
     const captures: [Capture] = [{ url: f.url, format: "html", body, observedAt }];
-    const seal = prepareRecipeCaptureSet(binding, targetRecipe, captures, expiresAt, f.acquisition);
+    const seal = prepareRecipeCaptureSet(targetBinding, recipe, captures, expiresAt, acquisition);
     assert(seal.manifest.version === 2 && seal.manifest.archiveWatch);
     return {
-      revision: targetRecipe.revision,
+      revision,
       captures,
       archiveEvidence: {
         version: 1 as const,
-        acquisition: f.acquisition,
+        acquisition,
         manifestSha256: seal.sha256,
         expiresAt,
         expectedOutcome: seal.manifest.archiveWatch,
@@ -543,23 +561,81 @@ test("a larger archive capture stays sealed across declarative and executable ro
   const prior = declarative(large);
   assert.equal(prior.archiveEvidence.expectedOutcome.outcome, "archive");
   await f.change(0, prior);
-  const oldObservation = await f.observe(large);
+  const oldObservation = await f.observe(large, 200, undefined, f.url);
   assert.deepEqual(oldObservation.result, { status: "unchanged" });
   assert(oldObservation.capture);
-  const program = await f.register(2);
+  const program = await f.register(3);
+  const working = (bytes: string) => declarative(bytes, 2, routed, f.acquisition);
+  await registerRecipeDraft(db, { ...f.scope, draftRevision: 2 }, routed, recipe);
+  const rootRedirect = await f.claim();
+  let requests = 0;
+  assert.deepEqual(
+    await executeDueRecipe(db, rootRedirect, trigger, () => async (target, options) => {
+      assert.equal(target, f.url);
+      assert.equal(options?.redirect, "manual");
+      requests++;
+      return new Response(null, { status: 307, headers: { location: f.fetchUrl } });
+    }),
+    { status: "failed", reason: "fetch_error" },
+  );
+  assert.equal(requests, 1);
+  const futureProgram = await program.reviewCapture(large);
+  await assert.rejects(() => f.change(1, futureProgram), /preserve the current source authority/);
+  const fallback = working(large);
+  const routedSeal = prepareRecipeCaptureSet(
+    routed,
+    recipe,
+    fallback.captures,
+    fallback.archiveEvidence.expiresAt,
+    f.acquisition,
+  );
+  assert(routedSeal.manifest.version === 2);
+  const routeAltered = structuredClone(routedSeal.manifest);
+  routeAltered.documents[0].acquisition = {
+    ...routeAltered.documents[0].acquisition,
+    requestedUrl: f.url + "different/",
+    finalUrl: f.url + "different/",
+  };
+  assert.deepEqual(
+    replaySealedRecipe(
+      routed,
+      recipe,
+      sha256Text(JSON.stringify(routeAltered)),
+      routeAltered,
+      fallback.captures,
+      new Date().toISOString(),
+    ),
+    { status: "invalid" },
+  );
+  await assert.rejects(
+    () =>
+      f.change(1, {
+        ...fallback,
+        archiveEvidence: {
+          ...fallback.archiveEvidence,
+          acquisition: prior.archiveEvidence.acquisition,
+        },
+      }),
+    /Invalid archive selection capture authority/,
+  );
+  await f.change(1, fallback);
+  const workingObservation = await f.observe(large);
+  assert.deepEqual(workingObservation.result, { status: "unchanged" });
+  assert.equal(workingObservation.capture?.stagedAttempt?.requestedUrl, f.url);
+  assert.equal(workingObservation.capture?.stagedAttempt?.finalUrl, f.fetchUrl);
   const currentMarker = large.replace("</body>", "<h2>Official 2027 announcement</h2></body>");
-  assert.equal(declarative(currentMarker).archiveEvidence.expectedOutcome.outcome, "review");
+  assert.equal(working(currentMarker).archiveEvidence.expectedOutcome.outcome, "review");
   const contradictory = await program.reviewCapture(currentMarker);
   await assert.rejects(
-    () => f.change(1, contradictory),
+    () => f.change(2, contradictory),
     /Executable recipe changed the reviewed archive outcome/,
   );
-  await f.change(1, await program.reviewCapture(large));
+  await f.change(2, await program.reviewCapture(large));
   const approval = await db.$transaction((tx) =>
-    readProgramSelectionProof(tx, f.source.id, program.draft, 2),
+    readProgramSelectionProof(tx, f.source.id, program.draft, 3),
   );
   assert(approval && "archivePredecessor" in approval && approval.archivePredecessor);
-  assert.equal(approval.archivePredecessor.revision, 1);
+  assert.equal(approval.archivePredecessor.revision, 2);
   const control = approval.controlCapture;
   assert(control);
   const approved = await db.$transaction((tx) =>
@@ -600,6 +676,7 @@ test("a larger archive capture stays sealed across declarative and executable ro
   const rejected = [
     { manifestSha256: "f".repeat(64) },
     { body: Buffer.from(large + " ", "utf8") },
+    { body: Buffer.from("tiny foreign entry", "utf8") },
     { position: 2 },
     { documents: [original, original] },
     { documents: [{ ...original, maxBytes: undefined }] },
@@ -618,7 +695,7 @@ test("a larger archive capture stays sealed across declarative and executable ro
           await tx.importerRecipeCaptureRun.create({
             data: {
               sourceId: f.source.id,
-              revision: 2,
+              revision: 3,
               pinId: lease.pin.attemptId,
               recordedBy: RECIPE_WORKER_LABEL,
               recordedAt,
@@ -647,18 +724,35 @@ test("a larger archive capture stays sealed across declarative and executable ro
   assert(observed.capture && observed.manifest?.version === 3);
   assert.equal(observed.manifest.documents[0].sha256, sha256Text(large));
   assert.equal(observed.event, null);
+  for (const [runId, position] of [
+    [control.id, 1],
+    [control.id, 2],
+    [control.id, 3],
+    [observed.capture.id, 2],
+    [observed.capture.id, 3],
+  ] as const) {
+    await assert.rejects(
+      () =>
+        db.$transaction(async (tx) => {
+          await tx.importerRecipeCaptureBody.create({
+            data: { runId, position, body: Buffer.from("tiny foreign payload") },
+          });
+          await tx.$executeRaw`SET CONSTRAINTS "ImporterRecipeCaptureBody_archive_program_bound" IMMEDIATE`;
+        }),
+      /Oversized executable recipe capture requires its exact sealed approved archive entry/,
+    );
+  }
   assert.equal(
     observed.source.nextRunAt!.getTime() - observed.source.lastSuccessAt!.getTime(),
     cadence * 1_000,
   );
-  const alternate = { ...recipe, revision: 3 };
-  await registerRecipeDraft(db, { ...f.scope, draftRevision: 3 }, binding, alternate);
   await assert.rejects(
-    () => f.change(2, declarative(large, alternate)),
+    () => f.change(3, declarative(large)),
     /Archive rollback requires its approved declarative revision/,
   );
-  await f.change(2, declarative(large));
-  assert.equal((await f.active())?.revision, 1);
+  await f.change(3, working(large));
+  assert.equal((await f.active())?.revision, 2);
+  assert.deepEqual((await f.observe(large)).result, { status: "unchanged" });
   const historical = await replayStoredRecipeCaptures(
     db,
     { id: oldObservation.capture.id, actorId: OPERATOR_ID },
