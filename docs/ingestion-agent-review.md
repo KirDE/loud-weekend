@@ -280,6 +280,14 @@ Public MusicEvent metadata omits the organizer if the edition is not current or
 its dates no longer match. The terms reference remains provenance; it is not the
 organization's website. The migration does not register a source or seed data.
 
+### Roadburn lineup evidence
+
+The Roadburn adapter reads textual artist cards from the official homepage's
+current-edition lineup section as well as supported linked news. Poster-only
+articles are not artist evidence. The two sources contribute additive claims:
+new names still require independent review, with no inference about billing,
+completeness or ticket availability.
+
 ### Recipe-managed bindings
 
 The legacy agent does not offer repair or manual-review capabilities for an actively pinned

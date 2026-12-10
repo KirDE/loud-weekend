@@ -113,3 +113,69 @@ test("off-origin, unlinked, hidden and sidebar assertions cannot enter roster", 
   assert.ok(!c.lineup.includes("Steröid"));
   assert.ok(!c.lineup.includes("Fake"));
 });
+
+const homeRoster = `
+  <link rel="canonical" href="https://roadburn.com/">
+  <article>
+    ${home}
+    <div class="line-up-homepage">
+      <h2>Line-up</h2>
+      <div class="uncode-post-titles">
+        <h3 class="t-entry-title"><a href="/band/anna-von-hausswolff/">Anna von Hausswolff</a></h3>
+        <h3 class="t-entry-title"><a href="/band/divide-and-dissolve/">Divide and Dissolve</a></h3>
+        <h3 class="t-entry-title"><a href="/band/wayfarer/">Wayfarer</a></h3>
+        <h3 class="t-entry-title"><a href="/band/iron-lung/">Iron Lung</a></h3>
+      </div>
+    </div>
+  </article>`;
+
+test("official homepage title cards corroborate the poster-only current announcement", () => {
+  const c = parseHomeRoster(homeRoster);
+  assert.deepEqual(c.lineup, [...names, "Anna von Hausswolff", "Divide and Dissolve", "Wayfarer"]);
+  assert.ok(c.evidence.some((e) => e.field === "lineup" && e.sourceUrl === source.url));
+  assert.equal(c.headliners, undefined);
+  assert.equal(c.lineupScope, "announcement");
+  assert.equal(c.status, "partial");
+  assert.ok(c.warnings.includes(ROADBURN_ARTIST_REVIEW));
+});
+
+test("homepage lineup does not accept a wrong edition, canonical, or stray or hidden title cards", () => {
+  for (const page of [
+    homeRoster.replace("2027", "2026"),
+    homeRoster
+      .replace("<article>", `${home}<article>`)
+      .replace(`<article>\n    ${home}`, "<article>"),
+    homeRoster.replace('href="https://roadburn.com/"', 'href="https://roadburn.com/archive/"'),
+    homeRoster.replace('class="line-up-homepage"', 'class="archive"'),
+    homeRoster.replace('class="line-up-homepage"', 'class="line-up-homepage" aria-hidden="true"'),
+  ]) {
+    assert.deepEqual(parseHomeRoster(page).lineup, names);
+  }
+  const invalidCard = homeRoster.replace(
+    'href="/band/anna-von-hausswolff/"',
+    'href="https://example.com/band/anna-von-hausswolff/"',
+  );
+  assert.ok(!parseHomeRoster(invalidCard).lineup.includes("Anna von Hausswolff"));
+});
+
+test("later textual cards support compound billing and deduplicate only identical names", () => {
+  const later = homeRoster.replace(
+    '<h3 class="t-entry-title"><a href="/band/iron-lung/">Iron Lung</a></h3>',
+    `<h3 class="t-entry-title"><a href="/band/future-act/">Future Act &amp; Guest</a></h3>
+     <h3 class="t-entry-title"><a href="/band/other/">Future Act &amp; Guest</a></h3>
+     <h3 class="t-entry-title" hidden><a href="/band/sidebar/">Sidebar Act</a></h3>
+     <h3 class="t-entry-title"><a href="/band/wrong%2farchive/">Archive Act</a></h3>`,
+  );
+  const lineup = parseHomeRoster(later).lineup;
+  assert.equal(lineup.filter((name) => name === "Future Act & Guest").length, 1);
+  assert.ok(!lineup.includes("Archive Act"));
+  assert.ok(!lineup.includes("Sidebar Act"));
+});
+
+function parseHomeRoster(markup) {
+  return extractFestivalCandidate(
+    roadburnDocuments(markup, [{ url, html }]),
+    source,
+    "2026-12-10T16:59:05Z",
+  );
+}
