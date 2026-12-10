@@ -471,6 +471,19 @@ test("Clawdbie reviews an exact date event, explicitly confirms the correction a
     cadenceSeconds * 1000,
   );
   const event = dateReviewEvent.parse((await prepareImportEvent(db, staged.event)).event);
+  const outboxKey = "import-date-review-v1-recipe-" + event.attemptId;
+  const dateOutbox = await db.operationalState.findUniqueOrThrow({ where: { key: outboxKey } });
+  const legacyRows = await db.$queryRaw<{ key: string }[]>`
+    SELECT key FROM "OperationalState"
+    WHERE key LIKE 'import-event-%' AND key = ${outboxKey} AND payload->>'status' = 'pending'
+  `;
+  assert.deepEqual(legacyRows, []);
+  assert.deepEqual(
+    await prepareImportEvent(db, staged.event, new Date(), {
+      outboxKey: "import-event-recipe-" + event.attemptId,
+    }),
+    {},
+  );
   assert.deepEqual(await verifyDispatchEvent(db, event), { ready: true, obsolete: false });
   const key = { ...staged.key, actorId: OPERATOR_ID };
   assert.deepEqual(await inspectDateIntervalReview(db, staged.key, event), {
@@ -522,6 +535,32 @@ test("Clawdbie reviews an exact date event, explicitly confirms the correction a
   assert.equal(await db.catalogPublication.count({ where: { festivalSlug: f.slug } }), 0);
 
   const sent: DispatchEvent[] = [];
+  const previousReceiver = await drainImportEvents(db, async (outgoing) => {
+    if (outgoing.eventId !== event.eventId) return;
+    sent.push(outgoing);
+    throw new Error("Old receiver rejects the unknown date event");
+  });
+  assert.equal(previousReceiver.failed, 1);
+  assert.deepEqual([...sent], [event]);
+  const deferred = await db.operationalState.findUniqueOrThrow({ where: { key: outboxKey } });
+  assert.equal(deferred.leaseOwner, null);
+  assert.equal(deferred.leaseExpiresAt, null);
+  assert.deepEqual(deferred.payload, {
+    ...(dateOutbox.payload as object),
+    notBefore: (deferred.payload as { notBefore: string }).notBefore,
+  });
+  assert(
+    (deferred.payload as { notBefore: string }).notBefore >
+      (dateOutbox.payload as { notBefore: string }).notBefore,
+  );
+  assert.equal(
+    await db.operationalState.count({ where: { key: "import-dispatch-" + event.eventId } }),
+    0,
+  );
+  await db.operationalState.update({
+    where: { key: outboxKey },
+    data: { payload: { ...(deferred.payload as object), notBefore: new Date(0).toISOString() } },
+  });
   await drainImportEvents(db, async (outgoing) => {
     sent.push(outgoing);
   });
@@ -530,7 +569,11 @@ test("Clawdbie reviews an exact date event, explicitly confirms the correction a
   });
   assert.deepEqual(
     sent.filter((outgoing) => outgoing.eventId === event.eventId),
-    [event],
+    [event, event],
+  );
+  assert.equal(
+    await db.operationalState.count({ where: { key: "import-dispatch-" + event.eventId } }),
+    1,
   );
   const approved = await approveDateIntervalReview(db, command);
   assert(approved.status === "approved" && approved.publicationId);

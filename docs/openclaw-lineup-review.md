@@ -140,6 +140,11 @@ event that the reverse tool must block without a model turn. Enable
 the native transport retains ready events for retry. The ordinary on-host
 administrator commands remain available to inspect and decide direct date cases.
 
+The shared drainer stores date reviews under `import-date-review-v1-recipe-*`.
+An older application rollback leaves these rows untouched. Once date support
+returns, pending rows resume delivery under the existing retry and current-case
+checks. The recipe recovery fingerprint includes this prefix.
+
 ## Stored parser repair
 
 A native parser failure with sealed evidence can dispatch one

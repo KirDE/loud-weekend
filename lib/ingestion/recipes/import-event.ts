@@ -1,7 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { fingerprint } from "../agent-contract.ts";
-import { queueImportEvent } from "../import-event-queue.ts";
+import { DATE_REVIEW_IMPORT_EVENT_PREFIX, queueImportEvent } from "../import-event-queue.ts";
 import { readActiveStoredRecipe } from "./activation.ts";
 import { readAdmissionEventHold } from "./admission-event-hold.ts";
 import { readArchiveEventHold } from "./archive-event-hold.ts";
@@ -105,7 +105,9 @@ export function recipeImportEventProfile(recipe: ImporterRecipe) {
 }
 
 const eventIdentity = (attemptId: string) => "recipe-" + attemptId;
-const outboxKey = (attemptId: string) => "import-event-" + eventIdentity(attemptId);
+const outboxKey = (attemptId: string, profile?: RecipeImportEvent["profile"]) =>
+  (profile === "dates" ? DATE_REVIEW_IMPORT_EVENT_PREFIX : "import-event-") +
+  eventIdentity(attemptId);
 const dispatchIdentity = (
   { kind, sourceId, notice, profile }: RecipeImportEvent,
   generation: number,
@@ -134,11 +136,18 @@ export function queueRecipeImportEvent(
 }
 
 export async function readRecipeImportEvent(db: Prisma.TransactionClient, attemptId: string) {
-  const row = await db.operationalState.findUnique({
-    where: { key: outboxKey(attemptId) },
+  const rows = await db.operationalState.findMany({
+    where: { key: { in: [outboxKey(attemptId), outboxKey(attemptId, "dates")] } },
+    select: { key: true, payload: true },
   });
-  const parsed = outbox.safeParse(row?.payload);
-  return parsed.success && parsed.data.attemptId === attemptId ? parsed.data : null;
+  if (rows.length !== 1) return null;
+  const [row] = rows;
+  const parsed = outbox.safeParse(row.payload);
+  return parsed.success &&
+    parsed.data.attemptId === attemptId &&
+    row.key === outboxKey(attemptId, parsed.data.profile)
+    ? parsed.data
+    : null;
 }
 
 async function readRecipeReviewEvent(
@@ -214,7 +223,9 @@ export async function readProgramRepairEvent(
 export async function readDateReviewEvent(tx: Prisma.TransactionClient, event: DateReviewEvent) {
   const parsed = dateReviewEvent.safeParse(event);
   if (!parsed.success) return null;
-  const row = await tx.operationalState.findUnique({ where: { key: outboxKey(event.attemptId) } });
+  const row = await tx.operationalState.findUnique({
+    where: { key: outboxKey(event.attemptId, "dates") },
+  });
   const stored = dateOutbox.extend({ status: z.enum(["pending", "done"]) }).safeParse(row?.payload);
   if (!stored.success) return null;
   const { status: _status, completedAt, ...dispatch } = stored.data;
@@ -333,7 +344,7 @@ export async function prepareRecipeImportEvent(
   if (!parsed.success) return {};
   const { completedAt, ...dispatch } = parsed.data;
   const { sourceId, attemptId, notice, profile } = dispatch;
-  if (expected.outboxKey && expected.outboxKey !== outboxKey(attemptId)) return {};
+  if (expected.outboxKey && expected.outboxKey !== outboxKey(attemptId, profile)) return {};
   return db.$transaction(
     async (tx) => {
       const pin = await tx.recipeAttemptPin.findUnique({ where: { id: attemptId, sourceId } });
