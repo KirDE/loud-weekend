@@ -97,8 +97,8 @@ For offline parity, a single direct HTML entry may explicitly opt into the
 existing 1 MiB document allowance with `entryMaxBytes: 1048576`. The bound
 limit is checked during acquisition and carried in the V3 capture descriptor
 for byte-for-byte replay. The default 512 KiB limit remains for ordinary
-entries and all linked program documents. Selection and native retention of
-this larger executable entry require separate review support.
+entries and all linked program documents. Native retention of the larger
+entry requires the protected archive-only scope below.
 
 A composed source may authorize one exact same-origin module path and a unique
 script locator in the entry HTML. The worker verifies the link before the second
@@ -705,7 +705,7 @@ Neither branch writes catalogue facts, subscription notifications or playlists.
 Production cutover requires an accepted exact comparison and a verified
 review destination.
 
-An executable candidate may take over an ordinary-size direct archive check
+An executable candidate may take over a direct archive check
 with `evidenceAuthority.archiveOnly: true` and an empty `allowedFields`.
 The source must still be a current, directly acquired `manual_review`-only
 binding. The protected scope receipt must approve an empty field set and the
@@ -718,7 +718,14 @@ An initial warning authorizes only this scope and does not create a healthy
 repair control. Fetch errors keep the archive failure audit and native backoff.
 Replacing a broken recognizer requires a reviewed program selection because
 its empty output alone cannot prove an automatic repair.
-The larger executable entry allowance remains available for offline replay.
+The approved archive-only scope can use the existing 1 MiB limit for one
+direct HTML entry when the immutable binding explicitly opts in. PostgreSQL
+verifies the exact V3 seal, entry bytes, approved route, active source and
+selection receipt, and the initial control or worker claim before accepting
+the larger body. The existing aggregate capture quota and expiry still apply.
+When replacing a declarative archive, selection compares both results on
+the same retained direct capture and binds the prior revision and pair for
+an exact DB-to-DB rollback. Operational attempts run the selected program.
 
 Offline diagnostics report a collected, failed or not-attempted outcome for
 each graph step. Linked steps are required unless the pinned recipe marks

@@ -24,6 +24,7 @@ import {
   type Captures,
 } from "./drafts.ts";
 import {
+  isArchiveProgramScope,
   matchesProgramSourceAuthority,
   matchesProgramRegistration,
   prepareProgramSelection,
@@ -36,6 +37,7 @@ import {
   readProgramSelectionProof,
   readProgramSelectionSource,
   recipeSelectionAction,
+  type ProgramArchivePredecessor,
   type ProgramSelectionEvidence,
   type StoredProgramDraft,
 } from "./program-selection.ts";
@@ -46,9 +48,10 @@ import {
   MAX_DECLARED_DOCUMENT_BYTES,
   MAX_DOCUMENT_BYTES,
   MAX_DOCUMENTS,
+  recipeEntryFetchUrl,
   scopedLineupProfile,
 } from "./schema.ts";
-import { readSealedRecipePair } from "./sealed-replay.ts";
+import { prepareRecipeCaptureSet, readSealedRecipePair } from "./sealed-replay.ts";
 
 export class RecipeSelectionConflictError extends Error {}
 export class RecipeSelectionInputError extends Error {}
@@ -86,10 +89,15 @@ function prepareActivationIntent(input: ActivationChange) {
   }
   const submitted = target?.captures ?? [];
   const archive = target?.archiveEvidence !== undefined;
-  const program = target?.programEvidence !== undefined;
-  if (submitted.length > (archive ? 1 : program ? 2 : MAX_DOCUMENTS))
+  const parsedProgram = programSelectionEvidence.optional().safeParse(target?.programEvidence);
+  if (!parsedProgram.success)
+    throw new RecipeSelectionInputError("Invalid executable recipe selection evidence");
+  const programEvidence = parsedProgram.data;
+  const program = programEvidence !== undefined;
+  const archiveProgram = program && isArchiveProgramScope(programEvidence);
+  if (submitted.length > (archive || archiveProgram ? 1 : program ? 2 : MAX_DOCUMENTS))
     throw new RecipeSelectionInputError("Unexpected captured document count");
-  const captureLimit = archive ? MAX_DECLARED_DOCUMENT_BYTES : MAX_DOCUMENT_BYTES;
+  const captureLimit = archive || archiveProgram ? MAX_DECLARED_DOCUMENT_BYTES : MAX_DOCUMENT_BYTES;
   const captures = submitted.map(({ url, format, observedAt, body }) => {
     if (
       typeof body !== "string" ||
@@ -97,6 +105,7 @@ function prepareActivationIntent(input: ActivationChange) {
       typeof url !== "string" ||
       url.length > 2048 ||
       !["html", "json", ...(program ? ["text"] : [])].includes(format) ||
+      (archiveProgram && format !== "html") ||
       typeof observedAt !== "string" ||
       observedAt.length !== 24
     ) {
@@ -122,10 +131,6 @@ function prepareActivationIntent(input: ActivationChange) {
   if (!parsedArchive.success)
     throw new RecipeSelectionInputError("Invalid archive selection evidence");
   const archiveEvidence = parsedArchive.data;
-  const parsedProgram = programSelectionEvidence.optional().safeParse(target?.programEvidence);
-  if (!parsedProgram.success)
-    throw new RecipeSelectionInputError("Invalid executable recipe selection evidence");
-  const programEvidence = parsedProgram.data;
   if (programRepair && !programEvidence)
     throw new RecipeSelectionInputError("Program repair requires executable selection evidence");
   if ([archiveEvidence, admissionEvidence, programEvidence].filter(Boolean).length > 1)
@@ -294,7 +299,9 @@ async function requireEquivalentProgramPredecessor(
     if (!approved) throw new RecipeSelectionConflictError(conflict);
     const before = programAuthorityReceipt(approved.authority);
     const after = proof.authority;
-    if (isDeepStrictEqual(before, after)) return;
+    if (isDeepStrictEqual(before, after)) {
+      return "archivePredecessor" in approved ? approved.archivePredecessor : undefined;
+    }
     if (
       !intent.programRepair &&
       previous.binding.linkedText &&
@@ -312,6 +319,28 @@ async function requireEquivalentProgramPredecessor(
     )
       return; // A separately reviewed module can have different compiled presentation locators.
     throw new RecipeSelectionConflictError(conflict);
+  }
+  if (isArchiveProgramScope(proof.authority)) {
+    if (
+      !previous.recipe.steps[0].archiveWatch ||
+      !intent.programEvidence ||
+      recipeEntryFetchUrl(previous.binding) !== recipeEntryFetchUrl(replacement.binding)
+    )
+      throw new RecipeSelectionConflictError(conflict);
+    const sealed = prepareRecipeCaptureSet(
+      previous.binding,
+      previous.recipe,
+      intent.captures,
+      intent.programEvidence.expiresAt,
+      intent.programEvidence.acquisition,
+    );
+    const prior = sealed.manifest.version === 2 ? sealed.manifest.archiveWatch : undefined;
+    const diagnostic = "initialDiagnostic" in proof && proof.initialDiagnostic === true;
+    if (!prior || (prior.outcome === "review") !== diagnostic)
+      throw new RecipeSelectionConflictError(
+        "Executable recipe changed the reviewed archive outcome",
+      );
+    return { revision: previous.revision, pairSha256: sealed.manifest.pairSha256 };
   }
   if ("cardWitness" in proof.authority) {
     const { cardWitness, sourceUrl } = proof.authority;
@@ -394,6 +423,7 @@ export async function changeRecipeActivation(
       let linkedAdmission: Awaited<ReturnType<typeof loadApplicableRecipeDraft>> | undefined;
       let archiveWatch: Awaited<ReturnType<typeof loadApplicableRecipeDraft>> | undefined;
       let programDraft: StoredProgramDraft | undefined;
+      let archivePredecessor: ProgramArchivePredecessor | undefined;
       let scopedLineup:
         | {
             editionId: string;
@@ -416,7 +446,7 @@ export async function changeRecipeActivation(
             throw new RecipeSelectionConflictError(
               "Executable recipe requires exact reviewed direct evidence",
             );
-          await requireEquivalentProgramPredecessor(
+          archivePredecessor = await requireEquivalentProgramPredecessor(
             tx,
             intent,
             current,
@@ -438,6 +468,31 @@ export async function changeRecipeActivation(
             throw new RecipeSelectionConflictError(
               "Archive observation requires direct selection evidence",
             );
+          if (observesArchive && current?.revision) {
+            const previous = await loadApplicableStoredRecipeDraft(tx, {
+              ...where,
+              revision: current.revision,
+            });
+            if (previous.kind === "program") {
+              const approval = await readProgramSelectionProof(
+                tx,
+                intent.sourceId,
+                previous,
+                current.generation,
+              );
+              const predecessor =
+                approval && "archivePredecessor" in approval && approval.archivePredecessor;
+              if (
+                (previous.binding.entryMaxBytes && !approval) ||
+                (predecessor &&
+                  (predecessor.revision !== revision ||
+                    !readSealedRecipePair(pair.binding, pair.recipe, predecessor.pairSha256)))
+              )
+                throw new RecipeSelectionConflictError(
+                  "Archive rollback requires its approved declarative revision",
+                );
+            }
+          }
           if (!observesArchive && intent.archiveEvidence)
             throw new RecipeSelectionInputError(
               "Archive evidence requires an archive observation revision",
@@ -608,8 +663,9 @@ export async function changeRecipeActivation(
               "Executable recipe selection evidence is no longer current",
             );
           documents = expectedProgram.documents;
+          const approval = { ...proof, ...(archivePredecessor && { archivePredecessor }) };
           if ("initialDiagnostic" in proof && proof.initialDiagnostic) {
-            programProof = proof;
+            programProof = approval;
           } else {
             const control = await storeApprovedProgramControl(
               tx,
@@ -619,7 +675,7 @@ export async function changeRecipeActivation(
               now,
             );
             programProof = {
-              ...proof,
+              ...approval,
               controlCapture: { ...control, expiresAt: control.expiresAt.toISOString() },
             };
           }
