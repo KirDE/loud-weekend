@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
-import { prepareImportEvent } from "../lib/ingestion/import-events.ts";
+import { prepareImportEvent, verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
 import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
@@ -17,6 +17,7 @@ import {
   type Capture,
   type CaptureAcquisition,
 } from "../lib/ingestion/recipes/capture.ts";
+import { readProgramCaptureEvidence } from "../lib/ingestion/recipes/capture-store.ts";
 import { readRecipeCatalogueContext } from "../lib/ingestion/recipes/catalogue-context.ts";
 import {
   recordRecipeSourceAuthority,
@@ -25,6 +26,7 @@ import {
 } from "../lib/ingestion/recipes/drafts.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 import {
+  programCandidateReviewEvent,
   programRepairEvent,
   readRecipeImportEvent,
 } from "../lib/ingestion/recipes/import-event.ts";
@@ -67,11 +69,19 @@ function sourceProgram(slug: string, acceptsRepair = false) {
       const [entry, child] = input.documents;
       if (!/parser-variant:(old${acceptsRepair ? "|new" : ""})/.test(child.body))
         throw new Error("Unrecognized record variant");
-      const [witness, first, last, city] = /(\d{2})\.-(\d{2})\. July 2027 \| (.+?) Country/.exec(child.body);
+      const candidate = {
+        schemaVersion:1, festivalSlug:${JSON.stringify(slug)}, sourceUrl:entry.url,
+        fetchedAt:child.observedAt, warnings:[], observedEditionYears:[], evidence:[],
+      };
+      const matched = /(\d{2})\.-(\d{2})\. July 2027 \| (.+?) Country/.exec(child.body);
+      if (!matched) {
+        candidate.warnings.push("The official module has no current interval");
+        return {candidate};
+      }
+      const [witness, first, last, city] = matched;
       const fields = { startDate: "2027-07-" + first, endDate: "2027-07-" + last, city };
       return {candidate:{
-        ...fields, schemaVersion:1, festivalSlug:${JSON.stringify(slug)}, sourceUrl:entry.url,
-        fetchedAt:child.observedAt, warnings:[], observedEditionYears:[2027],
+        ...candidate, ...fields, observedEditionYears:[2027],
         evidence:Object.keys(fields).map(field=>({field,sourceUrl:entry.url,observedAt:child.observedAt}))
       },sourceProof:{document:child.stepId,statement:witness}};
     }
@@ -319,7 +329,48 @@ test("code-only repair receives and replays both sealed linked documents under t
     create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
     update: { email: OPERATOR_EMAIL, role: "ADMIN" },
   });
-  assert.deepEqual((await f.run()).result, { status: "unchanged" });
+  const healthy = await f.run();
+  assert.deepEqual(healthy.result, { status: "unchanged" });
+  const diagnosticAsset = asset().replace(statement(city), "No published dates");
+  const diagnostic = await f.run(diagnosticAsset);
+  assert.deepEqual(diagnostic.result, { status: "failed", reason: "parser_error" });
+  assert.deepEqual(diagnostic.after.lastSuccessAt, healthy.after.lastSuccessAt);
+  assert.equal(diagnostic.after.consecutiveFailures, 1);
+  assert.equal(
+    diagnostic.after.nextRunAt!.getTime() - diagnostic.after.lastAttemptAt!.getTime(),
+    3_600_000,
+  );
+  assert(diagnostic.captured);
+  const stored = await readProgramCaptureEvidence(
+    db,
+    {
+      actorId: f.scope.actorId,
+      id: diagnostic.captured.id,
+    },
+    new Date().toISOString(),
+  );
+  assert(stored.status === "verified" && stored.programResult.status === "parsed");
+  assert.deepEqual(stored.programOutcome, {
+    status: "failed",
+    reason: "programCandidateEvidenceUnproven",
+  });
+  assert.deepEqual((stored.programResult.value.candidate as { warnings: string[] }).warnings, [
+    "The official module has no current interval",
+  ]);
+  const diagnosticNotice = await readRecipeImportEvent(db, diagnostic.claim.pin.attemptId);
+  assert(diagnosticNotice?.profile === "program-repair");
+  const diagnosticEvent = programRepairEvent.parse(
+    (await prepareImportEvent(db, diagnosticNotice)).event,
+  );
+  const diagnosticCase = await reviewProgramRepairEvent(db, {
+    actorId: OPERATOR_ID,
+    event: diagnosticEvent,
+    operation: "inspectProgramRepairEvent",
+  });
+  assert(diagnosticCase.status === "ready", JSON.stringify(diagnosticCase));
+  assert.equal(diagnosticCase.healthy.linkedText?.sha256, sha256Text(asset()));
+  assert.equal(diagnosticCase.failed.linkedText?.sha256, sha256Text(diagnosticAsset));
+
   const failed = await f.run(asset(city, "new"));
   assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
   const queued = await readRecipeImportEvent(db, failed.claim.pin.attemptId);
@@ -346,21 +397,36 @@ test("code-only repair receives and replays both sealed linked documents under t
   assert.deepEqual((await f.run(asset(city, "new"))).result, { status: "unchanged" });
 });
 
-test("a protected changed date reads and publishes the exact linked evidence once", async (t) => {
+test("a protected changed date reaches the operator and publishes the exact linked evidence once", async (t) => {
   const f = await setup(t);
+  await db.user.upsert({
+    where: { id: OPERATOR_ID },
+    create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
+    update: { email: OPERATOR_EMAIL, role: "ADMIN" },
+  });
   const updated = await f.run(asset().replace("07.-10.", "08.-11."));
   assert.deepEqual(updated.result, { status: "reviewPending" });
   const captured = updated.captured;
   const candidate = captured?.stagedAttempt?.candidate;
   assert(captured && candidate);
+  const queued = await readRecipeImportEvent(db, updated.claim.pin.attemptId);
+  assert(queued?.profile === "candidate");
+  assert.equal(await db.importerRecipeCaptureBody.count({ where: { runId: captured.id } }), 3);
+  const prepared = await prepareImportEvent(db, queued);
+  assert(prepared.event, "Linked date correction did not produce an operator event");
+  const event = programCandidateReviewEvent.parse(prepared.event);
+  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: true, obsolete: false });
+  assert.equal(event.candidateId, candidate.id);
   const key = {
-    actorId: f.scope.actorId,
+    actorId: OPERATOR_ID,
     candidateId: candidate.id,
     captureId: captured.id,
     manifestSha256: captured.manifestSha256,
   };
-  const reviewed = await inspectProgramCandidateReview(db, key);
+  const reviewed = await inspectProgramCandidateReview(db, key, event);
   assert(reviewed.status === "ready", JSON.stringify(reviewed));
+  assert.deepEqual(reviewed.before, { startDate, endDate });
+  assert.deepEqual(reviewed.after, { startDate: "2027-07-08", endDate: "2027-07-11" });
   assert.deepEqual(
     reviewed.changes.map(({ field }) => field),
     ["startDate", "endDate"],
@@ -371,10 +437,20 @@ test("a protected changed date reads and publishes the exact linked evidence onc
     candidateId: key.candidateId,
     intent: reviewed.intent,
     confirmDateCorrection: true,
+    event,
   };
+  assert.deepEqual(
+    await approveProgramCandidateReview(db, { ...command, confirmDateCorrection: false }),
+    {
+      status: "blocked",
+      reason: "dateCorrectionConfirmationRequired",
+    },
+  );
   const applied = await approveProgramCandidateReview(db, command);
   assert(applied.status === "approved" && applied.publicationId, JSON.stringify(applied));
+  assert.equal(applied.decisionSource, "candidateEvent");
   assert.deepEqual(await approveProgramCandidateReview(db, command), applied);
+  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: false, obsolete: true });
   const newBaseline = await f.baseline();
   assert(newBaseline.version === 5);
   assert.equal(newBaseline.startDate, "2027-07-08");

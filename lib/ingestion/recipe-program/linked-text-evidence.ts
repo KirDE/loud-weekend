@@ -6,9 +6,31 @@ import type { FieldEvidence } from "../types.ts";
 import { readProgramCandidate, type ProgramCandidateAuthority } from "./candidate-result.ts";
 import type { RecipeProgramDocument } from "./protocol.ts";
 
+// Static inspection only follows ordinary HTML hosts whose children can render as text.
+const visibleHostElement = z.enum([
+  "address",
+  "article",
+  "aside",
+  "div",
+  "footer",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "header",
+  "main",
+  "nav",
+  "p",
+  "section",
+  "span",
+  "time",
+]);
+
 export const linkedTextAuthority = z.strictObject({
   component: z.string().regex(/^[A-Za-z_$][A-Za-z0-9_$]{0,80}$/u),
-  tag: z.string().regex(/^[a-z][a-z0-9-]{0,40}$/u),
+  tag: visibleHostElement,
   className: z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_-]{0,80}$/u),
   template: z
     .string()
@@ -77,6 +99,7 @@ function readStaticStatement(body: string, { component, tag, className }: Author
       if (
         element?.type !== "Literal" ||
         typeof element.value !== "string" ||
+        !Object.hasOwn(visibleHostElement.enum, element.value) ||
         props?.type !== "ObjectExpression"
       )
         continue;
@@ -99,7 +122,7 @@ function readStaticStatement(body: string, { component, tag, className }: Author
           !name ||
           property.type !== "Property" ||
           property.kind !== "init" ||
-          ["hidden", "aria-hidden", "style", "dangerouslySetInnerHTML"].includes(name),
+          ["hidden", "inert", "aria-hidden", "style", "dangerouslySetInnerHTML"].includes(name),
       );
       if (matches) {
         if (
@@ -158,7 +181,7 @@ export function verifyProgramLinkedTextEvidence(
     { url: parent.url, observedAt: child.observedAt },
     authority,
   );
-  if (decoded.status !== "decoded") return decoded;
+  if (decoded.status !== "decoded") return decoded.status === "diagnostic" ? blocked : decoded;
   const { candidate } = decoded;
   if (
     authority.allowedFields.length !== fields.length ||

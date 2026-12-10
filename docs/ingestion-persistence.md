@@ -102,8 +102,10 @@ A changed module path requires a reviewed binding revision.
 
 JavaScript from the linked document is inert data. The verifier parses its
 syntax with the pinned Acorn package and requires a unique static statement in
-the approved component’s returned markup. The stored program owns the actual
-extraction. The verifier compares the exact dates, edition and locality, then
+ordinary HTML host elements returned by the approved component. It ignores
+inert, hidden and unsupported branches. The stored program owns extraction,
+and a result without the required facts keeps its diagnostic for repair.
+The verifier compares the exact dates, edition and locality, then
 records the child’s real URL, timestamp and hash as field evidence. The source
 still uses its original registered URL for selection, scheduling and rollback.
 

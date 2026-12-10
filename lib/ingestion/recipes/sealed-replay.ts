@@ -470,7 +470,7 @@ export function prepareProgramCaptureSet(
   };
 }
 
-function programAcquisitionMatches(
+export function programAcquisitionMatches(
   binding: RecipeBinding,
   documents: z.infer<typeof programManifest>["documents"],
 ) {

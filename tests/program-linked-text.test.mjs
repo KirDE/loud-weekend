@@ -191,6 +191,53 @@ test("static source evidence is read only from the returned properties of the re
   );
 });
 
+test("static source evidence requires ordinary rendered hosts from the return to its text", () => {
+  const jsxHost = (tag, children, props = "") =>
+    "r.jsx(" + JSON.stringify(tag) + ",{" + props + "children:" + children + "})";
+  const verify = (expression, scope = authority) => {
+    const { documents } = programCaptureInput(binding, captures(component(expression)));
+    return verifyProgramCandidateEvidence(
+      proposition,
+      documents[0],
+      scope,
+      undefined,
+      documents[1],
+    );
+  };
+  const rendered = jsxHost("header", jsxHost("div", jsx));
+  assert.equal(verify(rendered).status, "verified");
+  for (const tag of [
+    "template",
+    "noscript",
+    "textarea",
+    "script",
+    "style",
+    "details",
+    "select",
+    "custom-host",
+  ]) {
+    assert.equal(verify(jsxHost("header", jsxHost(tag, jsx))).status, "blocked", tag);
+  }
+  for (const props of [
+    "hidden:true,",
+    "inert:true,",
+    'style:{display:"none"},',
+    '"aria-hidden":true,',
+  ]) {
+    assert.equal(verify(jsxHost("div", jsx, props)).status, "blocked", props);
+  }
+  assert.equal(verify("[" + jsxHost("template", jsx) + "," + rendered + "]").status, "verified");
+  assert.equal(
+    verify(jsx.replace('"p"', '"textarea"'), {
+      ...authority,
+      evidenceAuthority: {
+        linkedText: { ...authority.evidenceAuthority.linkedText, tag: "textarea" },
+      },
+    }).status,
+    "blocked",
+  );
+});
+
 test("the sealed two-document executable replay checks every body and MIME receipt", async () => {
   const proof = await runRecipeProgram(recipe.source, programCaptureInput(binding, captures()));
   assert.equal(proof.status, "parsed");
