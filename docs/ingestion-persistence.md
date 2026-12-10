@@ -247,8 +247,10 @@ its digest in `cardWitness`. On the original capture its output must
 match that reader's exact order and dates. The same full-coverage
 publication and identity checks continue to apply. A repair can supply
 bounded card field or layout locators in the result while preserving
-the approved card marker, title, edition and date grammar. It must
-reproduce the original result on the retained healthy input.
+the approved card marker, title, edition and date grammar. A locator can
+move when its original witness disappears. Surviving original witnesses
+must identify the same nodes. Repair must also reproduce the original
+result on the retained healthy input.
 
 To move a source that supplies only dates, use `recordSourceAuthority` to audit its
 complete fields and effects for the exact proposed revision. An identical

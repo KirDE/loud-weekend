@@ -1380,6 +1380,21 @@ test("stored dated cards keep full review, repair selectors and roll back to the
     { count: 2 },
   );
   assert.deepEqual(await reviewRecipeLineupEvent(db, quietRetry.command), quietRetry.receipt);
+  const competingDates = announced
+    .replaceAll("20 ● 21 ● 22 August", "21 ● 22 ● 23 August")
+    .replaceAll("</h5>", "</h5><h6><span>20 ● 21 ● 22 August</span></h6>");
+  const partialOriginal = newerMarkup.replace("<h6>", "<h5>21 ● 22 ● 23 August</h5><h6>");
+  const movedOriginal = newerMarkup.replace("<h6>", "<div><h5>21 ● 22 ● 23 August</h5></div><h6>");
+  for (const ambiguous of [competingDates, partialOriginal, movedOriginal]) {
+    const conflicting = await run(ambiguous);
+    assert.deepEqual(conflicting.result, { status: "failed", reason: "parser_error" });
+    assert.equal(conflicting.event?.profile, "program-repair");
+    assert.equal(
+      await db.ingestionAttempt.count({ where: { recipeCaptureId: conflicting.captured.id } }),
+      0,
+    );
+    assert.deepEqual(await baseline(), preserved);
+  }
   assert.equal(
     (
       await changeRecipeActivation(db, {

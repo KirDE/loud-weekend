@@ -139,6 +139,7 @@ export function verifyProgramCardLineupEvidence(
       binding,
       stepWithWitness ? { ...recipe, steps: [stepWithWitness] } : recipe,
       [capture],
+      supplied ? step : undefined,
     );
   } catch (error) {
     if (!(error instanceof RecipeReplayError)) throw error;
