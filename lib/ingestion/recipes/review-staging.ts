@@ -16,7 +16,10 @@ import { findSharedOriginDenial } from "./capture.ts";
 import { completeEarlyObservation } from "./early-observation-receipt.ts";
 import { queueRecipeImportEvent } from "./import-event.ts";
 import { planProgramCandidate } from "./program-candidate-plan.ts";
-import { stageProgramCandidate } from "./program-candidate-staging.ts";
+import {
+  recordProgramCandidateAcknowledgement,
+  stageProgramCandidate,
+} from "./program-candidate-staging.ts";
 import { recipeCollectionOutcome } from "./replay.ts";
 import { lockRecipeReviewInput } from "./review-preflight.ts";
 
@@ -261,13 +264,20 @@ export function completeStagedRecipeReview(
         : await completeRecipeSourceLease(tx, completion, pin, candidateId);
       if (!acknowledged)
         return { status: "blocked" as const, reason: "candidateNotPending" as const };
-      if (match.archiveWatch || match.datePlan || match.programCandidate) {
-        const candidate = await tx.ingestionCandidate.findUniqueOrThrow({
-          where: { id: candidateId },
-          select: { attemptId: true },
-        });
-        await recordSuccessfulIngestionCheck(tx, match.festivalSlug, now, candidate.attemptId);
-      }
+      const successfulAttempt =
+        match.archiveWatch || match.datePlan || match.programCandidate
+          ? await tx.ingestionCandidate.findUniqueOrThrow({
+              where: { id: candidateId },
+              select: { attemptId: true },
+            })
+          : undefined;
+      if (successfulAttempt)
+        await recordSuccessfulIngestionCheck(
+          tx,
+          match.festivalSlug,
+          now,
+          successfulAttempt.attemptId,
+        );
       const lineup = match.reviewScope === "scopedLineupAdditions";
       const admission = outcome === "success" && match.admissionObservation;
       const dates = outcome === "success" && match.datePlan && match.datePlan.changes.length > 0;
@@ -278,6 +288,23 @@ export function completeStagedRecipeReview(
         (match.baseline.version === 4 || match.baseline.version === 5)
           ? await planProgramCandidate(tx, match.baseline, match.programCandidate)
           : undefined;
+      if (
+        successfulAttempt &&
+        candidatePlan?.status === "planned" &&
+        candidatePlan.result.changes.length === 0 &&
+        candidatePlan.result.candidate.warnings.length > 0
+      ) {
+        await recordProgramCandidateAcknowledgement(tx, {
+          attemptId: successfulAttempt.attemptId,
+          checkedAt: now,
+          captureId,
+          attemptPinId: attempt.id,
+          manifestSha256: match.manifestSha256,
+          candidateId,
+          expectedYear: preview.editionYear,
+          publicationId: null,
+        });
+      }
       if (
         candidatePlan?.status === "planned" &&
         requiresProgramCandidateDateDecision(candidatePlan.result)

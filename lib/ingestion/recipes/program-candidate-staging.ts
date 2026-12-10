@@ -127,21 +127,43 @@ export async function stageProgramCandidate(
   if (!completed) throw new Error("Native ingestion candidate lost its source lease");
   await recordSuccessfulIngestionCheck(tx, festivalSlug, endedAt, stored.id);
   await finishIngestionRun(tx, run.id, endedAt);
-  await tx.adminAuditEntry.create({
+  await recordProgramCandidateAcknowledgement(tx, {
+    attemptId: stored.id,
+    checkedAt: endedAt,
+    captureId,
+    attemptPinId: attempt.id,
+    manifestSha256,
+    candidateId: candidate.id,
+    expectedYear: preview.editionYear,
+    publicationId: publication?.id ?? null,
+  });
+  return { status: "candidateAcknowledged" as const, publicationId: publication?.id ?? null };
+}
+
+export function recordProgramCandidateAcknowledgement(
+  tx: Prisma.TransactionClient,
+  {
+    attemptId,
+    checkedAt,
+    ...metadata
+  }: {
+    attemptId: string;
+    checkedAt: Date;
+    captureId: string;
+    attemptPinId: string;
+    manifestSha256: string;
+    candidateId: string;
+    expectedYear: number;
+    publicationId: string | null;
+  },
+) {
+  return tx.adminAuditEntry.create({
     data: {
       actorLabel: RECIPE_WORKER_LABEL,
       action: programCandidateAcknowledgement,
-      target: stored.id,
-      createdAt: endedAt,
-      metadata: {
-        captureId,
-        attemptPinId: attempt.id,
-        manifestSha256,
-        candidateId: candidate.id,
-        expectedYear: preview.editionYear,
-        publicationId: publication?.id ?? null,
-      },
+      target: attemptId,
+      createdAt: checkedAt,
+      metadata,
     },
   });
-  return { status: "candidateAcknowledged" as const, publicationId: publication?.id ?? null };
 }

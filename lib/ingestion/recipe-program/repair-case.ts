@@ -238,6 +238,7 @@ async function readHealthyCapture(
       candidate.sourceYear !== authority.editionYear
     )
       return null;
+    let reviewWarnings;
     if (latest.status === "REVIEW") {
       const approval = await readProgramCandidateApproval(tx, candidate.id);
       if (approval.status === "approved") {
@@ -250,22 +251,23 @@ async function readHealthyCapture(
       }
       // A checked warning with no proposed changes may serve as a repair control.
       // The captured program and independent witnesses are still replayed below.
-      return approval.status === "missing" &&
-        latest.endedAt.getTime() === lastSuccessAt.getTime() &&
-        candidate.reviewState === "PENDING" &&
-        !candidate.publishable &&
-        !candidate.publishedAt &&
-        Array.isArray(candidate.warnings) &&
-        candidate.warnings.length > 0 &&
-        candidate._count.diffs === 0 &&
-        (await matchesRecipeStagingAudit(
+      if (
+        approval.status !== "missing" ||
+        candidate.reviewState !== "PENDING" ||
+        candidate.publishable ||
+        candidate.publishedAt ||
+        !Array.isArray(candidate.warnings) ||
+        !candidate.warnings.length ||
+        candidate._count.diffs !== 0 ||
+        !(await matchesRecipeStagingAudit(
           tx,
           candidate.id,
           { captureId, attemptPinId, manifestSha256 },
           RECIPE_WORKER_LABEL,
         ))
-        ? { captureId, dateApproval: null, reviewWarnings: candidate.warnings }
-        : null;
+      )
+        return null;
+      reviewWarnings = candidate.warnings;
     }
     const [audit, duplicate] = await tx.adminAuditEntry.findMany({
       where: {
@@ -273,7 +275,7 @@ async function readHealthyCapture(
         actorLabel: RECIPE_WORKER_LABEL,
         action: programCandidateAcknowledgement,
         target: latest.id,
-        createdAt: latest.endedAt,
+        createdAt: reviewWarnings ? lastSuccessAt : latest.endedAt,
       },
       select: { metadata: true },
       take: 2,
@@ -295,7 +297,8 @@ async function readHealthyCapture(
       parsed.data.attemptPinId !== attemptPinId ||
       parsed.data.manifestSha256 !== manifestSha256 ||
       parsed.data.expectedYear !== authority.editionYear ||
-      parsed.data.candidateId !== candidate.id
+      parsed.data.candidateId !== candidate.id ||
+      (reviewWarnings !== undefined && parsed.data.publicationId !== null)
     )
       return null;
     const publication = await tx.catalogPublication.findUnique({
@@ -303,7 +306,7 @@ async function readHealthyCapture(
       select: { id: true },
     });
     return (publication?.id ?? null) === parsed.data.publicationId
-      ? { captureId, dateApproval: null }
+      ? { captureId, dateApproval: null, reviewWarnings }
       : null;
   }
   if (dates) {
