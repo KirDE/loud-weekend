@@ -174,6 +174,10 @@ test("each approved site checks complete visible date and city claims regardless
   const otherDates = dateCity.replace("7.–10.", "8.–11.");
   assert.deepEqual(verify(hero("<div>" + otherCity + "</div>")), blocked);
   assert.deepEqual(verify(footer("<span>" + otherDates + "</span>")), blocked);
+  assert.deepEqual(verify(hero("<div>8.–11. Juli 2027</div>")), blocked);
+  assert.deepEqual(verify(footer("<span>8.–11. Juli 2027</span>")), blocked);
+  assert.equal(verify(hero("<div>7.–10. Juli 2027</div>")).status, "verified");
+  assert.equal(verify(hero("<div>8.–11. Juli 2027, see the archive</div>")).status, "verified");
   assert.deepEqual(
     verify(hero("<div><span>8.–11.</span> Juli 2027 · Stadt an der Elbe</div>")),
     blocked,

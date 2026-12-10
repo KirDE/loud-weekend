@@ -103,8 +103,12 @@ function hasConsistentSite(
     .toArray()
     .every((node) => {
       const statement = visibleStatement(html, html(node));
-      const other = statement && readDateAndCity(statement, separator);
-      return !other || (sameInterval(proof.interval, other.interval) && proof.city === other.city);
+      if (!statement) return true;
+      const other = readDateAndCity(statement, separator);
+      const dates = other?.interval ?? readDottedRange(statement);
+      return (
+        !dates || (sameInterval(proof.interval, dates) && (!other || proof.city === other.city))
+      );
     });
 }
 
