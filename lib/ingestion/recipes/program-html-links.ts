@@ -24,8 +24,8 @@ const MAX_LINK_MATCHES = 96;
 const MAX_SCOPES = 16;
 const editorialMarkup = "section,article,[role=region],[role=article]";
 const outsideEditorial =
-  "nav,header,footer,aside,[role=navigation],[role=banner]," +
-  "[role=contentinfo],[role=complementary]";
+  "nav,header,footer,aside,[role~=navigation],[role~=banner]," +
+  "[role~=contentinfo],[role~=complementary]";
 const inactiveMarkup = "textarea,select,dialog:not([open]),details:not([open])";
 const label = (text: string) => text.normalize("NFC").replace(/\s+/gu, " ").trim().toLowerCase();
 

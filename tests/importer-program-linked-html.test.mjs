@@ -331,6 +331,40 @@ test("ineligible links never substitute for the first visible same-edition link"
   }
 });
 
+test("non-editorial ARIA role tokens cannot authorize news routes", async () => {
+  const f = await fixture(editions[1]);
+  const retained = f.parent;
+  for (const role of [
+    "navigation region",
+    " navigation ",
+    "contentinfo region",
+    "region\tcomplementary",
+  ]) {
+    f.parent = retained
+      .replace("<section", '<div role="' + role + '"><section')
+      .replace("</section>", "</section></div>");
+    f.bodies.set(f.entryUrl, f.parent);
+    const rejected = acquire(f);
+    assert.deepEqual(
+      (await rejected.result).failures,
+      [{ reason: "linkEvidence", stepId: "news" }],
+      role,
+    );
+    assert.deepEqual(rejected.calls, [f.entryUrl], role);
+  }
+  f.parent = retained.replace(
+    "</h2>",
+    '</h2><div role="navigation region">' +
+      '<a class="card-link-overlay" href="' +
+      f.otherNews +
+      '">Related links</a></div>',
+  );
+  f.bodies.set(f.entryUrl, f.parent);
+  const proven = acquire(f);
+  assert.deepEqual((await proven.result).failures, []);
+  assert.deepEqual(proven.calls, [f.entryUrl, f.newsUrl, f.ticketUrl]);
+});
+
 test("failure of an accepted child discards the whole collection and retains the shared origin backoff", async () => {
   const f = await fixture(editions[1]);
   for (const [url, response, reason, role] of [
