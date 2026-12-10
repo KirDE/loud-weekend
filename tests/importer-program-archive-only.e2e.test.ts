@@ -52,7 +52,7 @@ const proposesFacts = "<main><p>Ordinary sale</p></main>";
 const warning = "Manual review only: Further edition details need independent review";
 const trigger = { sourceCommit, trigger: "SCHEDULE" } as const;
 
-async function fixture(t: TestContext, manual = true) {
+async function fixture(t: TestContext, manual = true, entryMaxBytes?: number) {
   const slug = "native-archive-" + randomUUID();
   const origin = "https://" + slug + ".example.test";
   const url = origin + "/";
@@ -125,6 +125,7 @@ async function fixture(t: TestContext, manual = true) {
     entryPath: "/",
     documentPaths: ["/"],
     entryFetchPath: "/language/",
+    ...(entryMaxBytes && { entryMaxBytes }),
   });
   async function register(revision: number) {
     const recipe = {
@@ -489,4 +490,14 @@ test("initial and recurring archive warnings never become automatic repair contr
     }),
     { status: "blocked", reason: "selectionChanged" },
   );
+});
+
+test("the archive-only scope cannot activate offline larger program entries", async (t) => {
+  const f = await fixture(t, true, 1024 * 1024);
+  const target = await (await f.register(1)).reviewCapture(quiet);
+  await assert.rejects(
+    () => f.change(0, target),
+    /larger entry requires reviewed activation support/,
+  );
+  assert.equal(await f.active(), null);
 });
