@@ -42,6 +42,7 @@ export const recipeSourceAuthorityReview = z
     pairSha256: digest,
     legacyCommitSha: commitSha,
     inventoryEvidenceSha256: digest,
+    verificationSha256: digest.optional(),
     transport: z.enum(["directEntry", "composedDocuments", "collector", "manual", "unknown"]),
     fields: z.array(sourceFields).max(sourceFields.options.length).refine(distinct),
     effects: z.array(sourceEffects).max(sourceEffects.options.length).refine(distinct),
@@ -87,6 +88,7 @@ type AuthorityKey = {
   revision: number;
   sourceSha256: string;
   pairSha256: string;
+  verificationSha256?: string;
 };
 export const recipeSourceAuthorityAction = "importer.recipe.source-scope.reviewed";
 
@@ -113,7 +115,18 @@ export function recipeSourceAuthorityKey(
     ...(pair.binding.linkedText && { legacyFollowLinkPattern: source.followLinkPattern }),
   });
   const pairSha256 = sha256Text(JSON.stringify({ binding: pair.binding, recipe: pair.recipe }));
-  return { sourceId: id, editionId, revision, sourceSha256, pairSha256 };
+  const verificationSha256 =
+    "verification" in pair.recipe && pair.recipe.verification
+      ? sha256Text(pair.recipe.verification)
+      : undefined;
+  return {
+    sourceId: id,
+    editionId,
+    revision,
+    sourceSha256,
+    pairSha256,
+    ...(verificationSha256 && { verificationSha256 }),
+  };
 }
 
 function resourceScope(key: AuthorityKey) {
@@ -135,7 +148,12 @@ export async function readRecipeSourceAuthority(tx: Prisma.TransactionClient, ke
   const parsed = recipeSourceAuthorityReview.safeParse(audit.afterValue);
   if (!parsed.success) return null;
   const review = parsed.data;
-  if (review.sourceSha256 !== key.sourceSha256 || review.pairSha256 !== key.pairSha256) return null;
+  if (
+    review.sourceSha256 !== key.sourceSha256 ||
+    review.pairSha256 !== key.pairSha256 ||
+    review.verificationSha256 !== key.verificationSha256
+  )
+    return null;
   return { id: audit.id, review };
 }
 
@@ -172,6 +190,7 @@ export function recordsCompleteCandidateAuthority(
   authority: Awaited<ReturnType<typeof readRecipeSourceAuthority>>,
   allowedFields: ProgramCandidateAuthority["allowedFields"],
   transport: "directEntry" | "composedDocuments" = "directEntry",
+  reviewOnly = false,
 ) {
   const review = authority?.review;
   if (!review || review.transport !== transport || review.effects.includes("other")) return false;
@@ -181,6 +200,7 @@ export function recordsCompleteCandidateAuthority(
   if (!isDeepStrictEqual(fields.toSorted(), allowedFields.toSorted())) return false;
 
   const effects = new Set(review.effects);
+  if (reviewOnly) return effects.size === 1 && effects.has("manualReview");
   const stockOnly = review.fields.includes("ticketStatus");
   if (stockOnly && (transport !== "directEntry" || fields.length !== 1)) return false;
   const roster = fields.includes("lineup") || fields.includes("headliners");
@@ -200,7 +220,11 @@ export async function appendRecipeSourceAuthority(
   actorId: string,
   review: RecipeSourceAuthorityReview,
 ) {
-  if (review.sourceSha256 !== key.sourceSha256 || review.pairSha256 !== key.pairSha256)
+  if (
+    review.sourceSha256 !== key.sourceSha256 ||
+    review.pairSha256 !== key.pairSha256 ||
+    review.verificationSha256 !== key.verificationSha256
+  )
     throw new Error("Recipe source scope evidence does not match the current draft and source");
   return tx.adminAuditEntry.create({
     data: {

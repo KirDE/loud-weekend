@@ -29,7 +29,8 @@ import {
   readCatalogueTitleWitness,
 } from "./candidate-title-witness.ts";
 import { linkedTextAuthority, verifyProgramLinkedTextEvidence } from "./linked-text-evidence.ts";
-import type { RecipeProgramDocument } from "./protocol.ts";
+import type { RecipeProgramDocument, RecipeProgramResult } from "./protocol.ts";
+import { storedVerificationAuthority, verifyStoredCandidate } from "./stored-verification.ts";
 import { readStructuredEvent, structuredEventAuthority } from "./structured-event-evidence.ts";
 
 const normalize = (value: string) => value.normalize("NFC").replace(/\s+/gu, " ").trim();
@@ -71,6 +72,7 @@ export const programCandidateEvidenceAuthority = z
     visibleLocality: visibleLocalityAuthority.optional(),
     linkedText: linkedTextAuthority.optional(),
     stockStatement: stockStatementAuthority.optional(),
+    storedVerification: storedVerificationAuthority.optional(),
     dateStatement: z
       .strictObject({
         scopeMarker: marker,
@@ -110,6 +112,7 @@ export const programCandidateEvidenceAuthority = z
       visibleLocality,
       linkedText,
       stockStatement,
+      storedVerification,
       editionText,
       dateStatement,
       ...other
@@ -120,6 +123,7 @@ export const programCandidateEvidenceAuthority = z
         visibleLocality,
         linkedText,
         stockStatement,
+        storedVerification,
       ].filter(Boolean).length;
       return specialized
         ? specialized === 1 && !editionText && !dateStatement && Object.keys(other).length === 0
@@ -540,6 +544,7 @@ export function verifyProgramCandidateEvidence(
   baseline?: RecipeCatalogueContext | null,
   child?: RecipeProgramDocument,
   entryMaxBytes?: number,
+  verification?: RecipeProgramResult,
 ) {
   const evidence = programCandidateEvidenceAuthority.safeParse(authority.evidenceAuthority);
   if (!evidence.success) return blocked;
@@ -562,6 +567,10 @@ export function verifyProgramCandidateEvidence(
   const captureSchema = captureInputFor(archiveOnly ? entryMaxBytes : undefined);
   if (stepId !== "entry" || capture.format !== "html" || !captureSchema.safeParse(capture).success)
     return { status: "blocked" as const, reason: "programCaptureMismatch" as const };
+  if (evidence.data.storedVerification)
+    return parsed.data.sourceProof
+      ? blocked
+      : verifyStoredCandidate(parsed.data.candidate, document, authority, verification);
   const decoded = readProgramCandidate(parsed.data.candidate, document, authority);
   if (evidence.data.stockStatement) {
     if (

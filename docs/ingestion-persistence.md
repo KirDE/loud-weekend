@@ -88,6 +88,24 @@ selection. The approval includes the fields and effects covered by the source
 and the current-edition and ordinary-admission evidence needed to check the
 program's output.
 
+One direct HTML program may carry a separate `verification` source. The
+source authority audit and selection bind its SHA-256. The same sandbox
+executes each source independently on the exact documents. The verifier
+returns the edition, complete typed date and billing claims, and visible
+witness locations. The host checks the group against the whole candidate and
+derives each field's provenance from the sealed document. A verifier may
+withhold the entire candidate. Its output and the original parser result
+share the existing bounded, expiring payload. Selection rejects a pair that
+would exceed that payload. Later observations record the size failure and
+follow the existing parser retry schedule. Prior recipes retain their
+original representation and digests.
+
+The protected repair operation replaces only the parser under the same
+verified scope. A different verifier requires its own authority review.
+A scope approved for manual review can stage an exact change for inspection.
+A mixed roster and dates decision still requires a supported protected
+approval before moving a source that relies on positive manual publication.
+
 When the official registered entry has a stable same-origin endpoint, the
 binding may name that exact direct fetch path. The source identity stays tied
 to its original registered URL. The capture records the actual requested and

@@ -136,6 +136,7 @@ async function replayProgramReview(
     capture.programResult,
     authority,
     baseline,
+    capture.verificationResult,
   );
   if (projected.status === "blocked") return projected;
   if (
@@ -474,6 +475,11 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     admissionObservation,
     ...(programCandidate && {
       programCandidate,
+      ...(programReplay?.status === "replayed" &&
+        "profile" in programReplay.authority &&
+        programReplay.authority.evidenceAuthority.storedVerification?.reviewOnly && {
+          programReviewOnly: true as const,
+        }),
       programDiagnostic: programReplay?.status === "replayed" && programReplay.programDiagnostic,
       programEntryFetchUrl:
         programReplay?.status === "replayed" ? programReplay.programEntryFetchUrl : undefined,
@@ -707,7 +713,12 @@ export async function inspectStagedRecipeReview(
       match.status !== "blocked" &&
       match.programCandidate &&
       (match.baseline.version === 4 || match.baseline.version === 5)
-        ? await planProgramCandidate(tx, match.baseline, match.programCandidate)
+        ? await planProgramCandidate(
+            tx,
+            match.baseline,
+            match.programCandidate,
+            match.programReviewOnly,
+          )
         : undefined;
     return match.status === "blocked"
       ? { status: "pendingBlocked" as const, captureId, reason: match.reason }

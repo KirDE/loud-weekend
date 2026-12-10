@@ -301,7 +301,12 @@ export function completeStagedRecipeReview(
         outcome === "success" &&
         match.programCandidate &&
         (match.baseline.version === 4 || match.baseline.version === 5)
-          ? await planProgramCandidate(tx, match.baseline, match.programCandidate)
+          ? await planProgramCandidate(
+              tx,
+              match.baseline,
+              match.programCandidate,
+              match.programReviewOnly,
+            )
           : undefined;
       let diagnosticEpisode: string | undefined;
       if (
@@ -339,6 +344,7 @@ export function completeStagedRecipeReview(
       if (
         warningHold ||
         (candidatePlan?.status === "planned" &&
+          !match.programReviewOnly &&
           requiresProgramCandidateDateDecision(candidatePlan.result))
       ) {
         await queueRecipeImportEvent(

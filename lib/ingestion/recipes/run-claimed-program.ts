@@ -1,7 +1,11 @@
 import { isDeepStrictEqual } from "node:util";
 import type { PrismaClient } from "@prisma/client";
 import type { claimRecipeSourceLease } from "../lease.ts";
-import type { RecipeProgramDocument, RecipeProgramResult } from "../recipe-program/protocol.ts";
+import {
+  boundCapturedProgramResult,
+  type RecipeProgramDocument,
+  type RecipeProgramResult,
+} from "../recipe-program/protocol.ts";
 import { runRecipeProgram } from "../recipe-program/runner.ts";
 import { createProgramAcquirer } from "./acquisition.ts";
 import {
@@ -26,6 +30,7 @@ function inspectOutcome(
   authority: ProgramAuthority,
   baseline: RecipeCatalogueContext | null,
   entryMaxBytes?: number,
+  verification?: RecipeProgramResult,
 ): ProgramCaptureOutcome {
   if (result.status === "failed") return result;
   const proof = verifyProgramObservation(
@@ -35,6 +40,7 @@ function inspectOutcome(
     baseline,
     documents[1],
     entryMaxBytes,
+    verification,
   );
   if (proof.status === "blocked") return { status: "failed", reason: proof.reason };
   if ("candidate" in proof)
@@ -88,12 +94,18 @@ export async function runClaimedProgram(
       return { status: "captureUnavailable" as const, failures: collected.failures };
     const input = programCaptureInput(draft.binding, collected.captures);
     const result = await runRecipeProgram(draft.recipe.source, input);
+    const verification =
+      result.status === "parsed" && draft.recipe.verification
+        ? await runRecipeProgram(draft.recipe.verification, input)
+        : undefined;
+    const execution = boundCapturedProgramResult(result, verification);
     const outcome = inspectOutcome(
-      result,
+      execution.result,
       input.documents,
       authority,
       catalogueContext,
       draft.binding.entryMaxBytes,
+      execution.verification,
     );
     capture = await storeWorkerRecipeCaptures(
       db,
@@ -102,7 +114,7 @@ export async function runClaimedProgram(
       worker,
       collected.acquisition,
       undefined,
-      { result, outcome },
+      { ...execution, outcome },
     );
   }
 
@@ -120,6 +132,7 @@ export async function runClaimedProgram(
     authority,
     captured.catalogueContext,
     draft.binding.entryMaxBytes,
+    captured.verificationResult,
   );
   if (!isDeepStrictEqual(outcome, captured.programOutcome)) {
     return {

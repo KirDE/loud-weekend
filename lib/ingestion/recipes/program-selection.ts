@@ -21,6 +21,8 @@ import {
   verifyProgramLineupEvidence,
   type ProgramLineupAuthority,
 } from "../recipe-program/evidence.ts";
+import { serializeCapturedProgramResult } from "../recipe-program/protocol.ts";
+import { coversStoredVerification } from "../recipe-program/stored-verification.ts";
 import { migrationDigest } from "../recipe-migration-parity.ts";
 import {
   captureAcquisition,
@@ -79,9 +81,11 @@ const matchesCandidateFields = ({
   evidenceAuthority,
   allowedFields,
 }: {
-  evidenceAuthority: { archiveOnly?: true };
-  allowedFields: readonly string[];
-}) => Boolean(evidenceAuthority.archiveOnly) === (allowedFields.length === 0);
+  evidenceAuthority: { archiveOnly?: true; storedVerification?: unknown };
+  allowedFields: ProgramCandidateAuthority["allowedFields"];
+}) =>
+  Boolean(evidenceAuthority.archiveOnly) === (allowedFields.length === 0) &&
+  (!evidenceAuthority.storedVerification || coversStoredVerification(allowedFields));
 
 const evidence = {
   version: z.literal(1),
@@ -309,6 +313,19 @@ export async function readProgramSelectionSource(
   };
 }
 
+function approvedVerification(scope: {
+  allowedFields: readonly string[];
+  evidenceAuthority?: z.infer<typeof programCandidateEvidenceAuthority>;
+}) {
+  return scope.evidenceAuthority?.storedVerification;
+}
+
+function draftVerificationSha256(draft: StoredProgramDraft) {
+  return draft.recipe.verification === undefined
+    ? undefined
+    : sha256Text(draft.recipe.verification);
+}
+
 export async function matchesProgramSourceAuthority(
   tx: Prisma.TransactionClient,
   source: NonNullable<Awaited<ReturnType<typeof readProgramSelectionSource>>>,
@@ -316,7 +333,9 @@ export async function matchesProgramSourceAuthority(
   scope: ProgramAuthority | ProgramSelectionEvidence,
 ) {
   const review = await readRecipeSourceAuthority(tx, source.scopeKey);
-  if (review?.id !== auditId) return false;
+  const verification = approvedVerification(scope);
+  if (review?.id !== auditId || verification?.sha256 !== source.scopeKey.verificationSha256)
+    return false;
   if (!("profile" in scope)) return recordsCompleteDateAuthority(review);
   if (isArchiveProgramScope(scope))
     return source.archiveEligible && recordsCompleteArchiveAuthority(review);
@@ -329,6 +348,7 @@ export async function matchesProgramSourceAuthority(
     review,
     scope.allowedFields,
     scope.evidenceAuthority.linkedText ? "composedDocuments" : "directEntry",
+    verification?.reviewOnly === true,
   );
 }
 
@@ -373,6 +393,13 @@ export async function prepareProgramSelection(
     return blocked(
       "Executable recipe with a required HTML child requires reviewed activation support",
     );
+  const verification = approvedVerification(approval);
+  if (
+    verification?.sha256 !== draftVerificationSha256(draft) ||
+    (verification &&
+      (draft.binding.entryFetchPath || draft.binding.linkedText || draft.binding.linkedHtml))
+  )
+    return blocked("Executable recipe verification does not match the reviewed direct source");
   if (
     baseline.version !== programCatalogueVersion(approval) ||
     migrationDigest(baseline) !== approval.baselineSha256
@@ -440,6 +467,11 @@ export async function prepareProgramSelection(
       ...pins
     } = approval;
     const authority = { ...source, profile, allowedFields, evidenceAuthority };
+    const verification = draft.recipe.verification
+      ? await runRecipeProgram(draft.recipe.verification, input)
+      : undefined;
+    if (serializeCapturedProgramResult({ result, verification }) === null)
+      return blocked("Executable recipe result exceeds its capture limit");
     const proof = verifyProgramCandidateEvidence(
       result.value,
       input.documents[0],
@@ -447,6 +479,7 @@ export async function prepareProgramSelection(
       baseline,
       input.documents[1],
       draft.binding.entryMaxBytes,
+      verification,
     );
     if (proof.status === "blocked") return blocked(proof.reason);
     if (proof.status === "diagnostic" && !evidenceAuthority.archiveOnly)
@@ -576,6 +609,7 @@ export async function readProgramSelectionProof(
     editionId !== draft.editionId ||
     programProof.programSha256 !== draft.programSha256 ||
     programProof.pairSha256 !== programPairSha256(draft) ||
+    approvedVerification(authority)?.sha256 !== draftVerificationSha256(draft) ||
     authority.sourceUrl !== draft.binding.origin + draft.binding.entryPath ||
     authority.editionYear !== draft.binding.editionYear ||
     document.url !== authority.sourceUrl ||

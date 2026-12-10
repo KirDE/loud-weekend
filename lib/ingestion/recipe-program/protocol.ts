@@ -46,14 +46,39 @@ export type RecipeProgramFailure = z.infer<typeof programFailureReason>;
 export type RecipeProgramResult = z.infer<typeof programResult>;
 
 export const MAX_SERIALIZED_RESULT_BYTES = MAX_RECIPE_PROGRAM_OUTPUT_BYTES + 128;
-export function readProgramResult(serialized: string): RecipeProgramResult | null {
-  if (
-    serialized.length > MAX_SERIALIZED_RESULT_BYTES ||
-    Buffer.byteLength(serialized, "utf8") > MAX_SERIALIZED_RESULT_BYTES
-  )
-    return null;
+const capturedProgramResult = z.union([
+  z.strictObject({ result: programResult, verification: programResult }),
+  programResult.transform((result) => ({ result, verification: undefined })),
+]);
+
+function capturePayloadFits(serialized: string) {
+  return (
+    serialized.length <= MAX_SERIALIZED_RESULT_BYTES &&
+    Buffer.byteLength(serialized, "utf8") <= MAX_SERIALIZED_RESULT_BYTES
+  );
+}
+
+type CapturedProgramPair = { result: RecipeProgramResult; verification?: RecipeProgramResult };
+
+export function serializeCapturedProgramResult({ result, verification }: CapturedProgramPair) {
+  const serialized = JSON.stringify(verification ? { result, verification } : result);
+  return capturePayloadFits(serialized) ? serialized : null;
+}
+
+export function boundCapturedProgramResult(
+  result: RecipeProgramResult,
+  verification?: RecipeProgramResult,
+): CapturedProgramPair {
+  const capture = { result, verification };
+  return serializeCapturedProgramResult(capture) === null
+    ? { result: programFailure("outputTooLarge") }
+    : capture;
+}
+
+export function readCapturedProgramResult(serialized: string) {
+  if (!capturePayloadFits(serialized)) return null;
   try {
-    const result = programResult.safeParse(JSON.parse(serialized));
+    const result = capturedProgramResult.safeParse(JSON.parse(serialized));
     return result.success ? result.data : null;
   } catch {
     return null;

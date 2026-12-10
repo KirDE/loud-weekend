@@ -145,6 +145,7 @@ export const recipeProgram = z.strictObject({
       isRecipeProgramSource,
       "Parser program must be nonempty UTF-8 without NUL and within the program size limit",
     ),
+  verification: z.string().refine(isRecipeProgramSource).optional(),
 });
 
 const yearAffix = z

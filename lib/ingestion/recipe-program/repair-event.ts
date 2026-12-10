@@ -101,6 +101,7 @@ async function registerReplacement(
       isDeepStrictEqual(saved.binding, binding) &&
       saved.recipe.recipeId === recipe.recipeId &&
       saved.recipe.engine === recipe.engine &&
+      saved.recipe.verification === recipe.verification &&
       saved.recipe.revision > recipe.revision &&
       saved.recipe.source === source
     )
