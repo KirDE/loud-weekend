@@ -255,6 +255,13 @@ export function evaluateCandidate(
     changes.some((change) => change.kind === "artist_added" || change.kind === "headliner_added")
   )
     reviewReasons.add("Rock Imperium lineup announcement requires protected review");
+  if (
+    current.slug === "motocultor" &&
+    candidate.festivalSlug === current.slug &&
+    candidate.artistListMode === "additive" &&
+    changes.some((change) => change.kind === "artist_added" || change.kind === "headliner_added")
+  )
+    reviewReasons.add("Motocultor dated lineup additions require protected review");
   // Verified official RFP announcements may use normal publication/playlist
   // processing. A successful parse alone is not enough: keep provenance,
   // edition, additive semantics and ambiguous billing checks.
