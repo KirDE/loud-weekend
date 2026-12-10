@@ -1,19 +1,29 @@
 import { load } from "cheerio";
 import { programCaptureInputSchema, type Capture } from "./capture.ts";
+import { discoverProgramHtmlChildren } from "./program-html-links.ts";
 import { RecipeReplayError } from "./replay.ts";
 import type { RecipeBinding } from "./schema.ts";
 
 /** Match parser input against the immutable registered binding. */
 export function programCaptureInput(binding: RecipeBinding, captures: readonly Capture[]) {
+  const { editionYear, documents } = prepareProgramCaptureInput(binding, captures);
+  return { editionYear, documents };
+}
+
+export function prepareProgramCaptureInput(binding: RecipeBinding, captures: readonly Capture[]) {
   const { editionYear } = binding;
   const routes = programDocumentRoutes(binding);
   const allowed = new Set(routes.map(({ url }) => url));
   const byUrl = new Map<string, Capture>();
+  if (binding.linkedHtml && captures.length > binding.linkedHtml.children.length + 1)
+    throw new RecipeReplayError(
+      "Executable recipe received more linked HTML captures than its roles",
+    );
   for (const capture of captures) {
     const { success, data } = programCaptureInputSchema.safeParse(capture);
     if (
       !success ||
-      !allowed.has(data.url) ||
+      (!binding.linkedHtml && !allowed.has(data.url)) ||
       byUrl.has(data.url) ||
       (!binding.linkedText && data.format === "text")
     )
@@ -22,8 +32,31 @@ export function programCaptureInput(binding: RecipeBinding, captures: readonly C
       );
     byUrl.set(data.url, data);
   }
-  if (!byUrl.has(routes[0].url))
-    throw new RecipeReplayError("Executable recipe needs the exact entry capture");
+  const entry = byUrl.get(routes[0].url);
+  if (!entry) throw new RecipeReplayError("Executable recipe needs the exact entry capture");
+  if (binding.linkedHtml) {
+    const discovery = discoverProgramHtmlChildren(binding, entry);
+    if (discovery.status !== "proved")
+      throw new RecipeReplayError("Executable recipe cannot prove its linked HTML routes");
+    const documents = [{ ...entry, stepId: "entry" }];
+    for (const role of discovery.roles) {
+      if (role.outcome === "absent") continue;
+      const capture = byUrl.get(role.url);
+      if (
+        !capture ||
+        capture.format !== "html" ||
+        !capture.body.trim() ||
+        capture.observedAt < documents.at(-1)!.observedAt
+      )
+        throw new RecipeReplayError(
+          "Executable recipe needs all approved linked HTML captures in order",
+        );
+      documents.push({ ...capture, stepId: role.role });
+    }
+    if (documents.length !== byUrl.size)
+      throw new RecipeReplayError("Executable recipe received an unapproved linked HTML capture");
+    return { editionYear, documents, linkedHtml: discovery.roles };
+  }
   const documents = routes.flatMap(({ url, stepId }) => {
     const capture = byUrl.get(url);
     return capture ? [{ ...capture, stepId }] : [];

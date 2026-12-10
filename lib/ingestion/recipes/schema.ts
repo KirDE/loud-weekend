@@ -8,8 +8,8 @@ export const MAX_DECLARED_DOCUMENT_BYTES = 1024 * 1024;
 const MAX_DECLARED_EMBEDDED_ARCHIVE_BYTES = 768 * 1024;
 export const MAX_FIELD_VALUES = 150;
 const MAX_ORIGIN_LENGTH = 255;
-const MAX_PATH_LENGTH = 200;
-export const MAX_DOCUMENT_URL_LENGTH = MAX_ORIGIN_LENGTH + MAX_PATH_LENGTH;
+export const MAX_DOCUMENT_PATH_LENGTH = 200;
+export const MAX_DOCUMENT_URL_LENGTH = MAX_ORIGIN_LENGTH + MAX_DOCUMENT_PATH_LENGTH;
 
 // v1 deliberately has no pseudo-selectors, wildcards, regular expressions or script evaluation.
 const simple = "[a-z][a-z0-9-]*|[.#][a-zA-Z_][a-zA-Z0-9_-]*";
@@ -22,7 +22,7 @@ const jsonPath = z.array(z.union([jsonProperty, z.number().int().min(0).max(149)
 const id = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
 const path = z
   .string()
-  .max(MAX_PATH_LENGTH)
+  .max(MAX_DOCUMENT_PATH_LENGTH)
   .regex(/^\/(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]*(?:\/|$))*$/);
 const origin = z
   .string()
@@ -43,6 +43,45 @@ const origin = z
     }
   });
 
+const editionPathPrefix = z
+  .string()
+  .max(120)
+  .regex(/^(?:\/[a-z0-9][a-z0-9-]*)*\/(?:[a-z0-9][a-z0-9-]*)?\{year\}-$/u)
+  .refine((value) => value !== "/{year}-");
+const programHtmlRole = id.refine((value) => value !== "entry");
+const programHtmlChild = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("pinnedLink"),
+    role: programHtmlRole,
+    selector,
+    scope: selector.optional(),
+    targetPath: path.refine((value) => value !== "/"),
+  }),
+  z.strictObject({
+    kind: z.literal("firstEditionLink"),
+    role: programHtmlRole,
+    selector,
+    scope: z.strictObject({
+      selector,
+      heading: selector,
+      text: z
+        .string()
+        .trim()
+        .min(1)
+        .max(100)
+        .regex(/^[^\p{Cc}<>]+$/u),
+    }),
+    pathPrefixes: z
+      .array(editionPathPrefix)
+      .min(1)
+      .max(2)
+      .refine((prefixes) => new Set(prefixes).size === prefixes.length),
+  }),
+]);
+const programHtmlChildren = z
+  .tuple([programHtmlChild, programHtmlChild])
+  .refine(([first, second]) => first.kind !== second.kind && first.role !== second.role);
+
 export const recipeBinding = z
   .strictObject({
     version: z.literal(1),
@@ -54,6 +93,7 @@ export const recipeBinding = z
     documentPaths: z.array(path).min(1).max(MAX_DOCUMENTS),
     entryFetchPath: path.optional(),
     linkedText: z.strictObject({ documentPath: path, selector }).optional(),
+    linkedHtml: z.strictObject({ children: programHtmlChildren }).optional(),
   })
   .refine(
     (binding) =>
@@ -67,7 +107,19 @@ export const recipeBinding = z
           binding.linkedText.documentPath !== binding.entryPath &&
           binding.documentPaths.includes(binding.linkedText.documentPath) &&
           /\.m?js$/.test(binding.linkedText.documentPath))),
-  );
+  )
+  .refine((binding) => {
+    if (!binding.linkedHtml) return true;
+    const pinned = binding.linkedHtml.children.find((child) => child.kind === "pinnedLink");
+    return (
+      !binding.linkedText &&
+      !binding.entryFetchPath &&
+      pinned !== undefined &&
+      binding.documentPaths.length === 2 &&
+      pinned.targetPath !== binding.entryPath &&
+      binding.documentPaths.includes(pinned.targetPath)
+    );
+  });
 
 export const recipeProgram = z.strictObject({
   version: z.literal(2),
@@ -797,6 +849,8 @@ export function validateRecipePair(bindingInput: unknown, recipeInput: unknown) 
     throw new RecipeTargetError("An explicit entry fetch path is exclusive to executable recipes");
   if (binding.linkedText)
     throw new RecipeTargetError("Linked text is exclusive to executable recipes");
+  if (binding.linkedHtml)
+    throw new RecipeTargetError("Linked HTML is exclusive to executable recipes");
   if (recipe.steps[0].organizerInterval && binding.documentPaths.length !== 1)
     throw new RecipeTargetError("Organizer interval requires a single authorized entry document");
   if (recipe.steps[0].lineupCardInterval && binding.documentPaths.length !== 1)
