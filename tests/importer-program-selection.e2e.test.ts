@@ -2,14 +2,28 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import type { Prisma } from "@prisma/client";
-import { OPERATOR_ID } from "../lib/admin-operator-identity.ts";
+import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
-import { prepareImportEvent } from "../lib/ingestion/import-events.ts";
+import {
+  drainImportEvents,
+  prepareImportEvent,
+  verifyDispatchEvent,
+} from "../lib/ingestion/import-events.ts";
 import {
   claimDueSources,
   claimNextDueSource,
   claimRecipeSourceLease,
+  releaseOwnedSourceLease,
 } from "../lib/ingestion/lease.ts";
+import {
+  openProgramRepairCase,
+  readProgramRepairCase,
+} from "../lib/ingestion/recipe-program/repair-case.ts";
+import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
+import {
+  checkPreparedProgramRepair,
+  prepareProgramRepair,
+} from "../lib/ingestion/recipe-program/repair-proposal.ts";
 import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
 import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
 import {
@@ -17,11 +31,21 @@ import {
   findRecipeActivationReceipt,
   readActiveStoredRecipe,
 } from "../lib/ingestion/recipes/activation.ts";
-import type { CaptureAcquisition } from "../lib/ingestion/recipes/capture.ts";
+import { sha256Text, type CaptureAcquisition } from "../lib/ingestion/recipes/capture.ts";
+import { purgeExpiredRecipeCaptureBodies } from "../lib/ingestion/recipes/capture-store.ts";
 import { readRecipeCatalogueContext } from "../lib/ingestion/recipes/catalogue-context.ts";
 import { registerRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
-import { lineupReviewEvent, readRecipeImportEvent } from "../lib/ingestion/recipes/import-event.ts";
+import {
+  lineupReviewEvent,
+  programRepairEvent,
+  readProgramRepairEvent,
+  readRecipeImportEvent,
+} from "../lib/ingestion/recipes/import-event.ts";
+import {
+  nativeProgramFailureAction,
+  readProgramFailureAudit,
+} from "../lib/ingestion/recipes/program-repair-event.ts";
 import { programCaptureInput } from "../lib/ingestion/recipes/program-captures.ts";
 import {
   type ProgramSelectionEvidence,
@@ -233,7 +257,19 @@ async function fixture(t: TestContext, variant?: "extraOutput") {
       target: { revision: 1, captures: (await target()).captures },
     });
   };
-  return { scope, festival, edition, source, editor, body, baseline, target, selectPredecessor };
+  return {
+    scope,
+    festival,
+    edition,
+    source,
+    editor,
+    body,
+    baseline,
+    target,
+    binding,
+    recipe,
+    selectPredecessor,
+  };
 }
 
 test("the verified direct program selects and claims V3 without mutating schedule or catalogue", async (t) => {
@@ -383,6 +419,139 @@ test("the ordinary program attempt can publish and replay its exact lineup event
     ["First Artist", "Second Artist"],
   );
   assert.equal(await db.catalogPublication.count({ where: { festivalSlug: f.festival.slug } }), 1);
+});
+
+test("only a current sealed native parser failure emits its exact repair event", async (t) => {
+  const f = await fixture(t);
+  await f.selectPredecessor();
+  await changeRecipeActivation(db, {
+    ...f.scope,
+    expectedGeneration: 1,
+    target: await f.target(),
+    reason: "Select the executable lineup",
+  });
+  const attempt = async (result: "parser" | "runtime" | "fetch" | "date") => {
+    await db.festivalSource.update({
+      where: { id: f.source.id },
+      data: { nextRunAt: new Date(0) },
+    });
+    const claim = await claimNextDueSource(db, {
+      owner: randomUUID(),
+      ttlMs: 120000,
+      now: new Date(),
+    });
+    assert(claim?.kind === "recipe" && claim.lease.id === f.source.id && claim.pin.program);
+    const body =
+      result === "parser"
+        ? f.body.replace(continuationText, "The lineup is final.")
+        : f.body.replace(
+            "7 - 10 July 2027",
+            result === "date" ? "8 - 11 July 2027" : "Unknown dates",
+          );
+    const response =
+      result === "fetch"
+        ? new Response(null, { status: 404 })
+        : new Response(body, { headers: { "content-type": "text/html" } });
+    assert.deepEqual(
+      await executeDueRecipe(
+        db,
+        claim,
+        { trigger: "SCHEDULE", sourceCommit: "a".repeat(40) },
+        () => async (url) => Object.defineProperty(response, "url", { value: url }),
+      ),
+      { status: "failed", reason: result === "fetch" ? "fetch_error" : "parser_error" },
+    );
+    return claim.pin.attemptId;
+  };
+
+  const attemptId = await attempt("parser");
+  const outbox = await readRecipeImportEvent(db, attemptId);
+  assert(outbox?.profile === "program-repair");
+  const audit = await db.adminAuditEntry.findUniqueOrThrow({
+    where: { id: outbox.failureAuditId },
+  });
+  assert.equal(audit.action, nativeProgramFailureAction);
+  const event = programRepairEvent.parse((await prepareImportEvent(db, outbox)).event);
+  assert.equal(event.failureAuditId, audit.id);
+  assert.equal(event.attemptId, attemptId);
+  assert.equal(event.sourceId, f.source.id);
+  const ready = { ready: true, obsolete: false };
+  const obsolete = { ready: false, obsolete: true };
+  assert.deepEqual(await verifyDispatchEvent(db, event), ready);
+  assert.deepEqual(
+    await verifyDispatchEvent(db, { ...event, failureAuditId: "wrong-audit" }),
+    obsolete,
+  );
+  assert.deepEqual(await prepareImportEvent(db, outbox, new Date(Date.now() + 8 * 86400_000)), {});
+
+  const fake = await db.adminAuditEntry.create({
+    data: {
+      action: "ingestion.recipe.program-repair.prepared",
+      actorLabel: audit.actorLabel,
+      resourceKey: audit.resourceKey,
+      createdAt: audit.createdAt,
+      metadata: audit.metadata as Prisma.InputJsonValue,
+    },
+  });
+  const key = "import-event-recipe-" + attemptId;
+  const row = await db.operationalState.findUniqueOrThrow({ where: { key } });
+  const payload = row.payload as Prisma.JsonObject;
+  const forged = { ...payload, failureAuditId: fake.id };
+  await db.operationalState.update({ where: { key }, data: { payload: forged } });
+  assert.deepEqual(await prepareImportEvent(db, { ...outbox, failureAuditId: fake.id }), {});
+  await db.operationalState.update({ where: { key }, data: { payload } });
+
+  const oldSource = await db.festivalSource.findUniqueOrThrow({ where: { id: f.source.id } });
+  assert.equal(oldSource.nextRunAt!.getTime() - oldSource.lastAttemptAt!.getTime(), 6 * 3600_000);
+  const sent: unknown[] = [];
+  assert.deepEqual(
+    await drainImportEvents(db, async (notice) => {
+      assert.deepEqual(notice, event);
+      throw new Error("Synthetic receiver outage");
+    }),
+    { delivered: 0, failed: 1 },
+  );
+  const retry = await db.operationalState.findUniqueOrThrow({ where: { key } });
+  const retryPayload = retry.payload as Prisma.JsonObject;
+  assert.equal(retryPayload.status, "pending");
+  assert(new Date(String(retryPayload.notBefore)) > new Date());
+  await db.operationalState.update({ where: { key }, data: { payload } });
+  await drainImportEvents(db, async (notice) => {
+    sent.push(notice);
+  });
+  await drainImportEvents(db, async (notice) => {
+    sent.push(notice);
+  });
+  assert.deepEqual(sent, [event]);
+  assert.equal(await readProgramRepairEvent(db, event), outbox.completedAt);
+  assert.deepEqual(await db.festivalSource.findUnique({ where: { id: f.source.id } }), oldSource);
+
+  const fetchAttemptId = await attempt("fetch");
+  assert.equal(await readRecipeImportEvent(db, fetchAttemptId), null);
+  assert.deepEqual(await verifyDispatchEvent(db, event), obsolete);
+  const replacementId = await attempt("runtime");
+  const replacement = await readRecipeImportEvent(db, replacementId);
+  assert(replacement?.profile === "program-repair");
+  const current = programRepairEvent.parse((await prepareImportEvent(db, replacement)).event);
+  assert.deepEqual(await verifyDispatchEvent(db, event), obsolete);
+  assert.deepEqual(await verifyDispatchEvent(db, current), ready);
+  const dateAttemptId = await attempt("date");
+  const dateNotice = await readRecipeImportEvent(db, dateAttemptId);
+  assert(dateNotice);
+  const { event: dateEvent } = await prepareImportEvent(db, dateNotice);
+  assert(dateEvent?.kind === "recipe" && "profile" in dateEvent);
+  assert.equal(dateEvent.profile, "lineup");
+  assert.equal(dateEvent.notice, "recipeEditionDatesMismatch");
+  assert.deepEqual(await verifyDispatchEvent(db, dateEvent), ready);
+  assert.deepEqual(await verifyDispatchEvent(db, current), obsolete);
+  await changeRecipeActivation(db, {
+    ...f.scope,
+    expectedGeneration: 2,
+    target: null,
+    reason: "Restore the legacy source",
+  });
+  assert.deepEqual(await verifyDispatchEvent(db, dateEvent), obsolete);
+  assert.equal(await db.catalogPublication.count({ where: { festivalSlug: f.festival.slug } }), 0);
 });
 
 test("selection requires exact code, review, source evidence and the current V3 snapshot", async (t) => {
@@ -548,4 +717,323 @@ test("out-of-scope output and a stored pointer without an approval cannot gain n
   assert.equal(source.consecutiveFailures, 2);
   assert.equal(source.leaseOwner, null);
   assert.equal(source.nextRunAt!.getTime() - source.lastAttemptAt!.getTime(), 6 * 3600_000);
+});
+
+async function observeProgram(f: Awaited<ReturnType<typeof fixture>>, body: string) {
+  await db.festivalSource.update({ where: { id: f.source.id }, data: { nextRunAt: new Date(0) } });
+  const claim = await claimRecipeSourceLease(db, {
+    ...f.scope,
+    owner: randomUUID(),
+    ttlMs: 120_000,
+  });
+  assert(claim);
+  return executeDueRecipe(
+    db,
+    claim,
+    { trigger: "SCHEDULE", sourceCommit: "a".repeat(40) },
+    () => async (url, options) => {
+      assert.equal(url, f.source.url);
+      assert.equal(options.redirect, "manual");
+      const response = new Response(body, { headers: { "content-type": "text/html" } });
+      return Object.defineProperty(response, "url", { value: url });
+    },
+  );
+}
+
+async function programRepairFixture(t: TestContext, withHealthy = true) {
+  const f = await fixture(t);
+  await f.selectPredecessor();
+  await changeRecipeActivation(db, {
+    ...f.scope,
+    expectedGeneration: 1,
+    target: await f.target(),
+    reason: "Approve executable lineup evidence",
+  });
+  if (withHealthy) assert.deepEqual(await observeProgram(f, f.body), { status: "reviewPending" });
+  const failedBody = f.body.replace('class="range"', 'class="range-now"');
+  assert.deepEqual(await observeProgram(f, failedBody), {
+    status: "failed",
+    reason: "parser_error",
+  });
+  const failure = await db.adminAuditEntry.findFirstOrThrow({
+    where: { action: "ingestion.recipe.program-failed", resourceKey: f.source.id },
+  });
+  const key = { ...f.scope, failureAuditId: failure.id };
+  const corrected = f.recipe.source
+    .replace(
+      'const text = $( ".range" ).text();',
+      'const dateSelector = $(".range").length ? ".range" : ".range-now"; const text = $(dateSelector).text();',
+    )
+    .replace('interval:{selector:".range",', "interval:{selector:dateSelector,");
+  const register = async (revision: number, source: string) => {
+    const stored = await registerRecipeDraft(
+      db,
+      { ...f.scope, draftRevision: revision },
+      f.binding,
+      {
+        ...f.recipe,
+        revision,
+        source,
+      },
+    );
+    assert("auditId" in stored);
+    return { ...f.scope, revision, registrationAuditId: stored.auditId };
+  };
+  return { ...f, key, failedBody, corrected, register };
+}
+
+test("repair reproduces the failure and healthy control, yielding an exact selection target", async (t) => {
+  const f = await programRepairFixture(t);
+  const [opened, repeat] = await Promise.all([
+    openProgramRepairCase(db, f.key),
+    openProgramRepairCase(db, f.key),
+  ]);
+  assert.equal(opened.status, "opened", JSON.stringify(opened));
+  assert.deepEqual(repeat, opened);
+  const sourceBefore = await db.festivalSource.findUniqueOrThrow({ where: { id: f.source.id } });
+  assert.equal(sourceBefore.lastError, "parser_error");
+  assert.equal(opened.retryAt, sourceBefore.nextRunAt?.toISOString());
+  assert.notEqual(opened.healthy.captureId, opened.failed.captureId);
+  const caseKey = { ...f.scope, caseId: opened.caseId };
+  await assert.rejects(
+    readProgramRepairCase(db, { ...caseKey, actorId: f.editor.id }),
+    /administrator/,
+  );
+  const inspection = await readProgramRepairCase(db, caseKey);
+  assert.equal(inspection.status, "ready", JSON.stringify(inspection));
+  assert.equal(inspection.program.source, f.recipe.source);
+  assert.equal(inspection.program.sha256, sha256Text(f.recipe.source));
+  assert.equal(inspection.sourceUrlSha256, sha256Text(f.source.url));
+  assert.equal(inspection.healthy.body, f.body);
+  assert.equal(inspection.healthy.documentSha256, sha256Text(f.body));
+  assert.equal(inspection.failed.body, f.failedBody);
+  assert.equal(inspection.failed.documentSha256, sha256Text(f.failedBody));
+  const input = { ...(await f.register(3, f.corrected)), caseId: opened.caseId };
+  const prepared = await prepareProgramRepair(db, input);
+  assert.equal(prepared.status, "prepared", JSON.stringify(prepared));
+  assert.equal(prepared.expectedGeneration, 2);
+  assert.equal(prepared.target.captures[0].body, f.failedBody);
+  assert.equal(prepared.target.programEvidence.allowedFields.join(), "lineup");
+  assert.deepEqual(await prepareProgramRepair(db, input), prepared);
+  const command = {
+    ...f.scope,
+    preparationId: prepared.preparationId,
+    expectedGeneration: prepared.expectedGeneration,
+    target: prepared.target,
+  };
+  const check = (args = command) => db.$transaction((tx) => checkPreparedProgramRepair(tx, args));
+  assert.deepEqual(await check(), {
+    status: "verified",
+    caseId: opened.caseId,
+    verificationSha256: prepared.verificationSha256,
+  });
+  const altered = {
+    ...command,
+    target: {
+      ...command.target,
+      captures: [{ ...command.target.captures[0], body: f.body }],
+    },
+  } satisfies Parameters<typeof check>[0];
+  assert.deepEqual(await check(altered), { status: "blocked", reason: "invalidPreparation" });
+  await db.festivalEdition.update({ where: { id: f.edition.id }, data: { status: "CONFIRMED" } });
+  assert.deepEqual(await check(), { status: "blocked", reason: "preparationChanged" });
+  await db.festivalEdition.update({ where: { id: f.edition.id }, data: { status: "PARTIAL" } });
+  assert.deepEqual(
+    await db.festivalSource.findUniqueOrThrow({ where: { id: f.source.id } }),
+    sourceBefore,
+  );
+  assert.deepEqual(await readRecipeCatalogueContext(db, f.edition.id, 3), f.baseline);
+  const audits = await db.adminAuditEntry.findMany({
+    where: { resourceKey: f.source.id, action: { startsWith: "ingestion.recipe.program-repair." } },
+  });
+  assert.equal(audits.length, 2);
+  for (const audit of audits) assert(!JSON.stringify(audit).includes("<head>"));
+
+  await db.festivalSource.update({ where: { id: f.source.id }, data: { nextRunAt: new Date(0) } });
+  const retry = await claimRecipeSourceLease(db, {
+    ...f.scope,
+    owner: randomUUID(),
+    ttlMs: 120_000,
+  });
+  assert(retry);
+  assert.deepEqual(await check(), { status: "blocked", reason: "sourceLeased" });
+  await releaseOwnedSourceLease(db, retry.lease);
+  assert.deepEqual(await check(), { status: "blocked", reason: "failureNotCurrent" });
+  assert.equal(
+    await db.importerRecipeActivation
+      .findUniqueOrThrow({
+        where: { sourceId: f.source.id },
+      })
+      .then(({ generation }) => generation),
+    2,
+  );
+});
+
+test("the prepared target works through protected selection and a removed body cannot be reused", async (t) => {
+  const f = await programRepairFixture(t);
+  const opened = await openProgramRepairCase(db, f.key);
+  assert.equal(opened.status, "opened", JSON.stringify(opened));
+  const input = { ...(await f.register(3, f.corrected)), caseId: opened.caseId };
+  const prepared = await prepareProgramRepair(db, input);
+  assert.equal(prepared.status, "prepared", JSON.stringify(prepared));
+  const sourceBefore = await db.festivalSource.findUniqueOrThrow({ where: { id: f.source.id } });
+  assert.deepEqual(
+    await changeRecipeActivation(db, {
+      ...f.scope,
+      reason: "Apply protected executable repair",
+      expectedGeneration: prepared.expectedGeneration,
+      target: prepared.target,
+    }),
+    { sourceId: f.source.id, revision: 3, generation: 3 },
+  );
+  const { legacyReviewAfter: _changed, ...scheduleAfter } =
+    await db.festivalSource.findUniqueOrThrow({ where: { id: f.source.id } });
+  const { legacyReviewAfter: _old, ...scheduleBefore } = sourceBefore;
+  assert.deepEqual(scheduleAfter, scheduleBefore);
+  assert.deepEqual(await readRecipeCatalogueContext(db, f.edition.id, 3), f.baseline);
+  assert.deepEqual(await prepareProgramRepair(db, input), {
+    status: "blocked",
+    reason: "selectionChanged",
+  });
+
+  const expired = await programRepairFixture(t);
+  const expireCase = await openProgramRepairCase(db, expired.key);
+  assert.equal(expireCase.status, "opened");
+  assert.deepEqual(
+    await purgeExpiredRecipeCaptureBodies(
+      db,
+      {
+        id: expireCase.healthy.captureId,
+        actorId: expired.scope.actorId,
+      },
+      expireCase.healthy.expiresAt,
+    ),
+    { count: 2 },
+  );
+  assert.deepEqual(
+    await readProgramRepairCase(db, { ...expired.scope, caseId: expireCase.caseId }),
+    { status: "blocked", reason: "healthyCaptureUnavailable" },
+  );
+  assert.equal(
+    await db.importerRecipeCaptureRun.count({ where: { id: expireCase.healthy.captureId } }),
+    1,
+  );
+});
+
+test("the restricted event can repair the first native failure while preserving its retry", async (t) => {
+  const f = await programRepairFixture(t, false);
+  await db.user.upsert({
+    where: { id: OPERATOR_ID },
+    create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
+    update: {},
+  });
+  const failure = await db.$transaction((tx) => readProgramFailureAudit(tx, f.key));
+  assert(failure);
+  const outbox = await readRecipeImportEvent(db, failure.attemptPinId);
+  assert(outbox);
+  const event = programRepairEvent.parse((await prepareImportEvent(db, outbox)).event);
+  const inspect = { actorId: OPERATOR_ID, operation: "inspectProgramRepairEvent" as const, event };
+  await assert.rejects(
+    reviewProgramRepairEvent(db, { ...inspect, actorId: f.scope.actorId }),
+    /require the operator/,
+  );
+  assert.deepEqual(
+    await reviewProgramRepairEvent(db, {
+      ...inspect,
+      event: { ...event, eventId: "a".repeat(64) },
+    }),
+    { status: "blocked", reason: "eventNotCurrent", noReply: true },
+  );
+  const ready = await reviewProgramRepairEvent(db, inspect);
+  assert(ready.status === "ready", JSON.stringify(ready));
+  assert.deepEqual(ready.healthy, { sha256: sha256Text(f.body), text: f.body });
+  assert.deepEqual(ready.failed, { sha256: sha256Text(f.failedBody), text: f.failedBody });
+  const before = await db.festivalSource.findUniqueOrThrow({ where: { id: f.source.id } });
+  const apply = {
+    actorId: OPERATOR_ID,
+    operation: "applyProgramRepairEvent" as const,
+    event,
+    caseId: ready.caseId,
+    source: f.corrected,
+  };
+  const receipt = await reviewProgramRepairEvent(db, apply);
+  assert(receipt.status === "applied", JSON.stringify(receipt));
+  assert.equal(receipt.generation, ready.generation + 1);
+  assert.equal(receipt.programSha256, sha256Text(f.corrected));
+  assert.deepEqual(await reviewProgramRepairEvent(db, apply), receipt);
+  assert.deepEqual(await reviewProgramRepairEvent(db, { ...apply, source: f.corrected + "\n" }), {
+    status: "blocked",
+    reason: "repairAlreadyApplied",
+    noReply: true,
+  });
+  const after = await db.festivalSource.findUniqueOrThrow({ where: { id: f.source.id } });
+  assert.deepEqual({ ...after, legacyReviewAfter: before.legacyReviewAfter }, before);
+  assert.deepEqual(await readRecipeCatalogueContext(db, f.edition.id, 3), f.baseline);
+  assert.deepEqual(await observeProgram(f, f.failedBody), { status: "reviewPending" });
+});
+
+test("repair blocks missing healthy evidence, foreign authority, and changed or broadened output", async (t) => {
+  const unavailable = await programRepairFixture(t, false);
+  const selectedControl = await openProgramRepairCase(db, unavailable.key);
+  assert(selectedControl.status === "opened" && selectedControl.healthy.attemptPinId === null);
+  assert.deepEqual(
+    await purgeExpiredRecipeCaptureBodies(
+      db,
+      { id: selectedControl.healthy.captureId, actorId: unavailable.scope.actorId },
+      selectedControl.healthy.expiresAt,
+    ),
+    { count: 1 },
+  );
+  assert.deepEqual(await openProgramRepairCase(db, unavailable.key), {
+    status: "blocked",
+    reason: "healthyCaptureUnavailable",
+  });
+  const f = await programRepairFixture(t);
+  await assert.rejects(
+    openProgramRepairCase(db, { ...f.key, actorId: f.editor.id }),
+    /administrator/,
+  );
+  assert.deepEqual(
+    await openProgramRepairCase(db, { ...f.key, failureAuditId: unavailable.key.failureAuditId }),
+    {
+      status: "blocked",
+      reason: "invalidFailureAudit",
+    },
+  );
+  const opened = await openProgramRepairCase(db, f.key);
+  assert.equal(opened.status, "opened", JSON.stringify(opened));
+  const inspect = (revision: number, source: string) =>
+    f
+      .register(revision, source)
+      .then((proposal) => prepareProgramRepair(db, { ...proposal, caseId: opened.caseId }));
+  const changesHealthy = f.corrected.replace(
+    "field, sourceUrl:doc.url, observedAt:doc.observedAt",
+    'field, sourceUrl:doc.url, observedAt:doc.observedAt, excerpt:"different"',
+  );
+  assert.deepEqual(await inspect(3, changesHealthy), {
+    status: "blocked",
+    reason: "healthyOutputChanged",
+  });
+  const addsTicket = f.corrected.replace(
+    "schemaVersion: 1, festivalSlug",
+    '...(dateSelector === ".range-now" ? {ticketStatus:"available"} : {}), schemaVersion: 1, festivalSlug',
+  );
+  assert.deepEqual(await inspect(4, addsTicket), {
+    status: "blocked",
+    reason: "replacementUnproven",
+  });
+  const liesAboutDate = f.corrected.replace(
+    "const startDate = day(first);",
+    'const startDate = day(dateSelector === ".range-now" ? "8" : first);',
+  );
+  assert.deepEqual(await inspect(5, liesAboutDate), {
+    status: "blocked",
+    reason: "replacementUnproven",
+  });
+  assert.equal(
+    await db.adminAuditEntry.count({
+      where: { resourceKey: f.source.id, action: "ingestion.recipe.program-repair.prepared" },
+    }),
+    0,
+  );
 });

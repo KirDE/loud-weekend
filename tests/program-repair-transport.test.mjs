@@ -1,0 +1,181 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { eventPrompt, receiveEvent } from "../scripts/import-event-receiver.mjs";
+import { runProgramRepairClient } from "../scripts/lineup-review-client.mjs";
+import { relayLineupRequest } from "../scripts/lineup-review-relay.mjs";
+import {
+  applyProgramRepair,
+  executeProgramRepair,
+  inspectProgramRepair,
+  textSha256,
+  validProgramRepairRequest,
+} from "../scripts/program-repair-command.mjs";
+
+const event = {
+  kind: "recipe",
+  profile: "program-repair",
+  notice: "parser_error",
+  eventId: "a".repeat(64),
+  sourceId: "source-id",
+  attemptId: "8425af65-1931-4218-8518-1e906548f177",
+  failureAuditId: "failure-audit",
+};
+const config = {
+  target: "festival-radar-lineup@review.example.test",
+  identityFile: "/private/lineup-key",
+  knownHostsFile: "/private/known-hosts",
+};
+const args = [event.eventId, event.sourceId, event.attemptId, event.failureAuditId];
+const source = "function parse(input) { return input.editionYear; }";
+const artifact = (text) => ({ sha256: textSha256(text), text });
+const ready = {
+  status: "ready",
+  caseId: "program-case",
+  eventId: event.eventId,
+  sourceUrl: "https://official.example.test/",
+  editionYear: 2027,
+  generation: 2,
+  revision: 2,
+  program: artifact(source),
+  healthy: artifact("<h1>Healthy original</h1>"),
+  failed: artifact("<h1>Changed original</h1>"),
+};
+const applied = {
+  status: "applied",
+  caseId: ready.caseId,
+  eventId: event.eventId,
+  auditId: "apply-audit",
+  generation: 3,
+  revision: 3,
+  programSha256: textSha256(source),
+  terminalMessage: "Парсер обновлён в БД до версии 3.",
+};
+const inspect = { operation: inspectProgramRepair, event };
+const apply = { operation: applyProgramRepair, event, caseId: ready.caseId, source };
+
+test("the existing relay accepts only the exact restricted repair commands", () => {
+  const launch = (command, args, { input }) => {
+    assert.equal(command, process.execPath);
+    assert.deepEqual(args.slice(-2), ["POST", "/api/admin/importer-recipes/"]);
+    assert.deepEqual(JSON.parse(input), apply);
+    return { status: 0, stdout: JSON.stringify(applied) };
+  };
+  assert.deepEqual(relayLineupRequest(apply, launch), applied);
+  assert(!validProgramRepairRequest({ ...apply, targetRevision: 7 }));
+  assert(!validProgramRepairRequest({ ...inspect, event: { ...event, profile: "lineup" } }));
+  assert.throws(() => relayLineupRequest({ ...apply, source: "x".repeat(524_289) }, launch));
+  assert.throws(
+    () =>
+      relayLineupRequest(inspect, () => ({
+        status: 0,
+        stdout: JSON.stringify({ ...ready, failed: { ...ready.failed, sha256: "b".repeat(64) } }),
+      })),
+    /Invalid program repair artifact/,
+  );
+  assert.equal(
+    relayLineupRequest(inspect, () => ({ status: 0, stdout: JSON.stringify(applied) })).noReply,
+    true,
+  );
+  const inspectAfterApply = () => ({ status: 0, stdout: JSON.stringify(applied) });
+  const transportedInspection = () => ({
+    status: 0,
+    stdout: JSON.stringify(relayLineupRequest(inspect, inspectAfterApply)),
+  });
+  assert.deepEqual(executeProgramRepair("/usr/bin/ssh", [], inspect, transportedInspection), {
+    ...applied,
+    noReply: true,
+  });
+  const message = eventPrompt(event, "/runbooks/importer");
+  assert(message.includes("repair-inspect " + args.join(" ")));
+  assert(message.includes("repair-apply " + args.join(" ")));
+  assert(!message.includes("healthy original"));
+});
+
+test("the receiver keeps the event retryable while its repair tool is unavailable", async () => {
+  const root = await mkdtemp(join(tmpdir(), "program-receiver-"));
+  try {
+    const apiConfig = join(root, "fixture.json");
+    await writeFile(
+      apiConfig,
+      JSON.stringify({ baseUrl: "https://example.test", token: "fixture" }),
+    );
+    const receiver = { apiConfig, stateDir: join(root, "state"), runbook: "/runbooks/importer" };
+    const submitted = [];
+    const deps = {
+      fetch: async () => Response.json({ ready: true }),
+      lineupToolAvailable: async () => false,
+      submit: async (job) => {
+        submitted.push(job);
+        return { status: "accepted", runId: "fixture-run" };
+      },
+    };
+    const reject = { message: "Program repair client temporarily unavailable" };
+    await assert.rejects(receiveEvent(event, receiver, deps), reject);
+    await assert.rejects(
+      receiveEvent(event, { ...receiver, programRepairTool: true }, deps),
+      reject,
+    );
+    assert.deepEqual(submitted, []);
+    const active = { ...receiver, programRepairTool: true };
+    const installed = { ...deps, lineupToolAvailable: async () => true };
+    assert.equal((await receiveEvent(event, active, installed)).status, "accepted");
+    assert.equal((await receiveEvent(event, active, installed)).status, "accepted");
+    assert.equal(submitted.length, 1);
+    assert(submitted[0].message.includes("repair-inspect"));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test(
+  "the OpenClaw client keeps original bytes private and submits one replacement file",
+  {
+    skip: process.platform === "win32",
+  },
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "program-repair-"));
+    try {
+      const launch = (command, ssh, { input }) => {
+        assert.equal(command, "/usr/bin/ssh");
+        assert.equal(ssh.at(-1), "festival-lineup-review");
+        const request = JSON.parse(input);
+        assert.deepEqual(request, request.operation === inspectProgramRepair ? inspect : apply);
+        return {
+          status: 0,
+          stdout: JSON.stringify(request.operation === inspectProgramRepair ? ready : applied),
+        };
+      };
+      const opened = await runProgramRepairClient(
+        ["repair-inspect", ...args],
+        config,
+        launch,
+        root,
+      );
+      assert.equal(opened.programSha256, ready.program.sha256);
+      assert.equal(opened.failedDocumentSha256, ready.failed.sha256);
+      assert.equal(await readFile(join(opened.directory, "program.js"), "utf8"), source);
+      assert.equal(
+        await readFile(join(opened.directory, "failed.html"), "utf8"),
+        ready.failed.text,
+      );
+      assert(!JSON.stringify(opened).includes(ready.healthy.text));
+      const replacement = join(opened.directory, "replacement.js");
+      const send = () =>
+        runProgramRepairClient(["repair-apply", ...args, ready.caseId], config, launch, root);
+      await symlink(join(opened.directory, "program.js"), replacement);
+      await assert.rejects(send);
+      await rm(replacement);
+      await writeFile(replacement, source, { mode: 0o600 });
+      assert.deepEqual(await send(), applied);
+      for (const original of ["program.js", "healthy.html", "failed.html"])
+        await assert.rejects(readFile(join(opened.directory, original)), { code: "ENOENT" });
+      assert.equal(await readFile(replacement, "utf8"), source);
+      assert.deepEqual(await send(), applied);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);

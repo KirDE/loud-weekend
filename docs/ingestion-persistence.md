@@ -245,7 +245,10 @@ The ordinary worker pins the selected revision, acquires the approved
 document and runs the same stored parser. The capture quota and retention
 apply to both the source bytes and the raw parser output. The durable
 manifest keeps their digests and the bounded observation metadata needed
-to verify an existing receipt. The existing lineup review and
+to verify an existing receipt. Verified native program observations can
+retain their evidence for eight days to cover the ordinary weekly cadence.
+The exact approved input is kept under the same bound as the initial repair
+control until a successful native observation is available. The existing lineup review and
 publication verify the exact edition, official links and allowed fields.
 Execution failures preserve the sealed attempt and use ordinary source
 backoff. Previous reviewed revisions remain available through selection

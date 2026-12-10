@@ -17,6 +17,7 @@ import {
   readRecipeCatalogueContext,
 } from "./catalogue-context.ts";
 import { isArchiveWatchSource, RecipeNotApplicableError } from "./drafts.ts";
+import { programRepairFailureIsCurrent } from "./program-repair-event.ts";
 import { matchesRecipeStagingAudit } from "./review-receipt.ts";
 import { readSealedLineupBinding } from "./sealed-lineup-binding.ts";
 import { readSealedRecipeManifest, readSealedRecipePair } from "./sealed-replay.ts";
@@ -48,12 +49,19 @@ const admissionDispatch = review.extend({
   generation: z.int().positive(),
   manifestSha256: digest,
 });
+const programRepairDispatch = failure.extend({
+  profile: z.literal("program-repair"),
+  notice: z.literal("parser_error"),
+  failureAuditId: id,
+});
 const completion = { completedAt: z.iso.datetime() };
 const admissionOutbox = admissionDispatch.extend(completion);
+const programRepairOutbox = programRepairDispatch.extend(completion);
 const outbox = z.union([
   reviewDispatch.extend(completion),
   failureDispatch.extend(completion),
   admissionOutbox,
+  programRepairOutbox,
 ]);
 
 export type RecipeImportEvent = z.infer<typeof outbox>;
@@ -61,6 +69,7 @@ export type RecipeDispatchEvent = (
   | z.infer<typeof reviewDispatch>
   | z.infer<typeof failureDispatch>
   | z.infer<typeof admissionDispatch>
+  | z.infer<typeof programRepairDispatch>
 ) & {
   eventId: string;
 };
@@ -70,9 +79,14 @@ export const organizerReviewEvent = z.strictObject({
 });
 export const lineupReviewEvent = organizerReviewEvent.extend({ profile: lineupProfile });
 export const admissionReviewEvent = z.strictObject({ ...admissionDispatch.shape, eventId: digest });
+export const programRepairEvent = z.strictObject({
+  ...programRepairDispatch.shape,
+  eventId: digest,
+});
 export type OrganizerReviewEvent = z.infer<typeof organizerReviewEvent>;
 export type LineupReviewEvent = z.infer<typeof lineupReviewEvent>;
 export type AdmissionReviewEvent = z.infer<typeof admissionReviewEvent>;
+export type ProgramRepairEvent = z.infer<typeof programRepairEvent>;
 
 /** Capabilities come from the immutable operational recipe, even when acquisition fails. */
 export function recipeImportEventProfile(recipe: ImporterRecipe) {
@@ -88,7 +102,7 @@ const dispatchIdentity = (
   generation: number,
   episode: string | Date,
 ) => fingerprint({ kind, sourceId, generation, notice, episode, ...(profile && { profile }) });
-const admissionIdentity = (row: z.infer<typeof admissionOutbox>) =>
+const exactDispatchIdentity = (row: z.infer<typeof admissionOutbox | typeof programRepairOutbox>) =>
   fingerprint({ version: 1, ...row });
 
 export function queueRecipeImportEvent(
@@ -96,7 +110,8 @@ export function queueRecipeImportEvent(
   event:
     | Omit<z.infer<typeof reviewDispatch>, "kind">
     | Omit<z.infer<typeof failureDispatch>, "kind">
-    | Omit<z.infer<typeof admissionDispatch>, "kind">,
+    | Omit<z.infer<typeof admissionDispatch>, "kind">
+    | Omit<z.infer<typeof programRepairDispatch>, "kind">,
   completedAt: Date,
 ) {
   return queueImportEvent(
@@ -165,7 +180,23 @@ export async function readAdmissionReviewEvent(
     .safeParse(row?.payload);
   if (!envelope.success) return null;
   const { status: _status, completedAt, ...dispatch } = envelope.data;
-  const eventId = admissionIdentity({ ...dispatch, completedAt });
+  const eventId = exactDispatchIdentity({ ...dispatch, completedAt });
+  return fingerprint({ ...dispatch, eventId }) === fingerprint(parsed.data) ? completedAt : null;
+}
+
+export async function readProgramRepairEvent(
+  tx: Prisma.TransactionClient,
+  event: ProgramRepairEvent,
+) {
+  const parsed = programRepairEvent.safeParse(event);
+  if (!parsed.success) return null;
+  const row = await tx.operationalState.findUnique({ where: { key: outboxKey(event.attemptId) } });
+  const stored = programRepairOutbox
+    .extend({ status: z.enum(["pending", "done"]) })
+    .safeParse(row?.payload);
+  if (!stored.success) return null;
+  const { status: _status, completedAt, ...dispatch } = stored.data;
+  const eventId = exactDispatchIdentity({ ...dispatch, completedAt });
   return fingerprint({ ...dispatch, eventId }) === fingerprint(parsed.data) ? completedAt : null;
 }
 
@@ -296,9 +327,24 @@ export async function prepareRecipeImportEvent(
       );
       if (selection?.revision !== pin.revision || selection.generation !== pin.generation)
         return {};
+      if (dispatch.profile === "program-repair") {
+        if (selection.kind !== "program") return {};
+        const eventId = exactDispatchIdentity({ ...dispatch, completedAt });
+        if (expected.dispatchId && expected.dispatchId !== eventId) return {};
+        const event = { ...dispatch, eventId };
+        if ((await readProgramRepairEvent(tx, event)) !== completedAt) return {};
+        return (await programRepairFailureIsCurrent(
+          tx,
+          selection,
+          { ...dispatch, completedAt },
+          now,
+        ))
+          ? { event }
+          : {};
+      }
       if (
         selection.kind === "program"
-          ? profile !== "lineup" || notice !== "review"
+          ? profile !== "lineup" || !["review", "recipeEditionDatesMismatch"].includes(notice)
           : profile === "admission"
             ? !selection.recipe.linkedAdmission ||
               dispatch.editionId !== selection.editionId ||
@@ -340,7 +386,7 @@ export async function prepareRecipeImportEvent(
       const eventId = archiveEpisode
         ? archiveEpisodeEventId(archiveEpisode)
         : parsed.data.profile === "admission"
-          ? admissionIdentity(parsed.data)
+          ? exactDispatchIdentity(parsed.data)
           : dispatchIdentity(parsed.data, pin.generation, episode);
       if (expected.dispatchId && expected.dispatchId !== eventId) return {};
 

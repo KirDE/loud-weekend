@@ -6,11 +6,13 @@ import {
   captureAcquisition,
   captureTimestamp,
   MAX_RECIPE_CAPTURE_RETENTION_MS,
+  MAX_VERIFIED_PROGRAM_CAPTURE_RETENTION_MS,
   type Capture,
   type CaptureAcquisition,
   type CaptureFailure,
 } from "./capture.ts";
 import { loadApplicableStoredRecipeDraft, requireRecipeAdministrator } from "./drafts.ts";
+import type { StoredProgramDraft } from "./program-selection.ts";
 import {
   acquisitionFailureList,
   readSealedRecipeManifest,
@@ -170,6 +172,30 @@ export async function storeWorkerRecipeCaptures(
   );
 }
 
+async function matchesPinnedProgramDates(
+  tx: Prisma.TransactionClient,
+  scope: { sourceId: string; revision: number; editionId: string },
+  attemptId: string | undefined,
+  program: ProgramCapture | undefined,
+) {
+  if (!attemptId || program?.outcome.status !== "lineup" || program.result.status !== "parsed")
+    return false;
+  const { candidate } = program.result.value;
+  if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return false;
+  const pin = await tx.recipeAttemptPin.findUnique({
+    where: { id: attemptId, sourceId: scope.sourceId, revision: scope.revision },
+    select: { catalogueContext: true },
+  });
+  const context = pin && decodeRecipeCatalogueContext(pin.catalogueContext, scope.editionId);
+  return (
+    context?.version === 3 &&
+    context.startDate !== null &&
+    context.endDate !== null &&
+    context.startDate === candidate.startDate &&
+    context.endDate === candidate.endDate
+  );
+}
+
 async function persistCaptures(
   db: PrismaClient,
   { sourceId, revision }: { sourceId: string; revision: number },
@@ -189,10 +215,10 @@ async function persistCaptures(
     updatedAt: attempt.updatedAt.toISOString(),
   };
   const now = captureTimestamp.parse(clock.now);
-  const expiry = captureTimestamp.parse(clock.expiresAt);
   const recordedAt = new Date(now);
-  const expiresAt = new Date(expiry);
-  if (expiresAt <= recordedAt) throw new Error("Capture expiry must be in the future");
+  const ordinaryExpiry = captureTimestamp.parse(clock.expiresAt);
+  if (new Date(ordinaryExpiry) <= recordedAt)
+    throw new Error("Capture expiry must be in the future");
 
   return db.$transaction(
     async (tx) => {
@@ -214,6 +240,26 @@ async function persistCaptures(
         payload: JSON.stringify(program.result),
         outcome: program.outcome,
       };
+      // Only a verified native control for the pinned interval needs coverage past a weekly run.
+      const control = await matchesPinnedProgramDates(
+        tx,
+        { sourceId, revision, editionId },
+        lease?.id,
+        program,
+      );
+      const maxRetention = control
+        ? MAX_VERIFIED_PROGRAM_CAPTURE_RETENTION_MS
+        : MAX_RECIPE_CAPTURE_RETENTION_MS;
+      const expiry = control
+        ? new Date(
+            Math.min(
+              recordedAt.getTime(),
+              ...captures.map(({ observedAt }) => Date.parse(captureTimestamp.parse(observedAt))),
+            ) + maxRetention,
+          ).toISOString()
+        : ordinaryExpiry;
+      const expiresAt = new Date(expiry);
+      if (expiresAt <= recordedAt) throw new Error("Capture expiry must be in the future");
       const {
         manifest,
         sha256,
@@ -225,31 +271,10 @@ async function persistCaptures(
         manifest.documents.length === 0 ||
         manifest.documents.some(
           ({ observedAt }) =>
-            observedAt > now ||
-            expiresAt.getTime() - Date.parse(observedAt) > MAX_RECIPE_CAPTURE_RETENTION_MS,
+            observedAt > now || expiresAt.getTime() - Date.parse(observedAt) > maxRetention,
         )
       ) {
         throw new Error("Capture timestamps are outside the retention window");
-      }
-      // Count all retained payloads, including expired rows not yet purged. The read and
-      // insert must share the serializable transaction so concurrent stores cannot oversubscribe.
-      const bodies = validated.map(({ body }, position) => ({
-        position,
-        body: Buffer.from(body, "utf8"),
-      }));
-      // The result is a payload beside the input documents and expires in the same purge.
-      if (payload)
-        bodies.push({ position: validated.length, body: Buffer.from(payload.payload, "utf8") });
-      const [usage] = await tx.$queryRaw<{ charged: bigint }[]>`
-        SELECT COALESCE(SUM(GREATEST(octet_length("body"), ${MIN_DOCUMENT_CHARGE_BYTES}::integer)), 0) AS charged
-        FROM "ImporterRecipeCaptureBody"
-      `;
-      const charge = bodies.reduce(
-        (sum, { body }) => sum + Math.max(body.byteLength, MIN_DOCUMENT_CHARGE_BYTES),
-        0,
-      );
-      if (!usage || usage.charged + BigInt(charge) > BigInt(PAYLOAD_QUOTA_BYTES)) {
-        throw new Error("Recipe capture storage quota exceeded");
       }
       if (lease) {
         const claimedAt = await lockCaptureAttempt(
@@ -262,8 +287,9 @@ async function persistCaptures(
           throw new Error("Capture inputs predate the recipe claim");
         }
       }
-      return tx.importerRecipeCaptureRun.create({
-        data: {
+      return insertCapturePayload(
+        tx,
+        {
           sourceId,
           revision,
           recordedAt,
@@ -272,12 +298,79 @@ async function persistCaptures(
           expiresAt,
           manifest,
           manifestSha256: sha256,
-          bodies: { create: bodies },
         },
-        select: { id: true, manifestSha256: true, expiresAt: true },
-      });
+        validated,
+        payload?.payload,
+      );
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+  );
+}
+
+async function insertCapturePayload(
+  tx: Prisma.TransactionClient,
+  run: Omit<Prisma.ImporterRecipeCaptureRunUncheckedCreateInput, "bodies">,
+  captures: readonly Capture[],
+  programPayload?: string,
+) {
+  const bodies = captures.map(({ body }, position) => ({
+    position,
+    body: Buffer.from(body, "utf8"),
+  }));
+  if (programPayload !== undefined)
+    bodies.push({ position: captures.length, body: Buffer.from(programPayload, "utf8") });
+  // Count every retained row inside the same serializable transaction as the insert.
+  const [usage] = await tx.$queryRaw<{ charged: bigint }[]>`
+    SELECT COALESCE(SUM(GREATEST(octet_length("body"), ${MIN_DOCUMENT_CHARGE_BYTES}::integer)), 0) AS charged
+    FROM "ImporterRecipeCaptureBody"
+  `;
+  const charge = bodies.reduce(
+    (sum, { body }) => sum + Math.max(body.byteLength, MIN_DOCUMENT_CHARGE_BYTES),
+    0,
+  );
+  if (!usage || usage.charged + BigInt(charge) > BigInt(PAYLOAD_QUOTA_BYTES))
+    throw new Error("Recipe capture storage quota exceeded");
+  return tx.importerRecipeCaptureRun.create({
+    data: { ...run, bodies: { create: bodies } },
+    select: { id: true, manifestSha256: true, expiresAt: true },
+  });
+}
+
+/** Retain the verified selection input within the activation transaction. */
+export async function storeApprovedProgramControl(
+  tx: Prisma.TransactionClient,
+  { sourceId, draft, actorId }: { sourceId: string; draft: StoredProgramDraft; actorId: string },
+  captures: readonly Capture[],
+  acquisition: readonly CaptureAcquisition[],
+  now: string,
+) {
+  const [input] = captures;
+  if (captures.length !== 1 || input.observedAt > now)
+    throw new Error("Approved program control is outside the retention window");
+  const expiresAt = new Date(
+    Date.parse(input.observedAt) + MAX_VERIFIED_PROGRAM_CAPTURE_RETENTION_MS,
+  );
+  if (expiresAt <= new Date(now))
+    throw new Error("Approved program control is outside the retention window");
+  const sealed = prepareProgramCaptureSet(
+    draft.binding,
+    draft.recipe,
+    captures,
+    expiresAt.toISOString(),
+    acquisition,
+  );
+  return insertCapturePayload(
+    tx,
+    {
+      sourceId,
+      revision: draft.revision,
+      recordedBy: actorId,
+      recordedAt: new Date(now),
+      expiresAt,
+      manifest: sealed.manifest,
+      manifestSha256: sealed.sha256,
+    },
+    sealed.captures,
   );
 }
 
@@ -351,6 +444,55 @@ export async function readProgramCaptureEvidence(
       catalogueContext,
     },
   };
+}
+
+/** Read the one initial control referenced by the exact selected program approval. */
+export async function readApprovedProgramControl(
+  tx: Prisma.TransactionClient,
+  {
+    id,
+    sourceId,
+    draft,
+    manifestSha256,
+    expiresAt,
+  }: {
+    id: string;
+    sourceId: string;
+    draft: StoredProgramDraft;
+    manifestSha256: string;
+    expiresAt: string;
+  },
+  now: string,
+) {
+  const stored = await loadCaptureEnvelope(
+    tx,
+    {
+      id,
+      sourceId,
+      revision: draft.revision,
+      manifestSha256,
+    },
+    now,
+  );
+  if (
+    stored.status !== "loaded" ||
+    stored.run.pin !== null ||
+    stored.run.expiresAt.toISOString() !== expiresAt ||
+    stored.manifest.version !== 3 ||
+    stored.manifest.programResult ||
+    stored.manifest.documents.length !== 1
+  )
+    return null;
+  const verified = verifySealedProgramCaptures(
+    draft.binding,
+    draft.recipe,
+    manifestSha256,
+    stored.manifest,
+    stored.captures,
+    now,
+  );
+  if (verified.status !== "verified" || draft.programSha256 !== verified.programSha256) return null;
+  return { captures: verified.captures, document: stored.manifest.documents[0] };
 }
 
 function workerCaptures(id: string, worker: CaptureAttempt, now: string) {
@@ -451,6 +593,15 @@ async function loadCaptureEnvelope(
     where: { runId: id },
     select: { position: true, body: true },
   });
+  const payload = decodeRecipeCapturePayload(manifest, rows);
+  if (!payload) return { status: "invalid" as const };
+  return { status: "loaded" as const, run, manifest, catalogueContext, ...payload };
+}
+
+export function decodeRecipeCapturePayload(
+  manifest: NonNullable<ReturnType<typeof readSealedRecipeManifest>>,
+  rows: readonly { position: number; body: Uint8Array }[],
+) {
   const captures: Capture[] = [];
   let programPayload: string | undefined;
   for (const { position, body } of rows) {
@@ -464,7 +615,7 @@ async function loadCaptureEnvelope(
         continue;
       }
       const doc = manifest.documents[position];
-      if (!doc) return { status: "invalid" as const };
+      if (!doc) return null;
       captures.push({
         url: doc.url,
         format: doc.format,
@@ -472,11 +623,11 @@ async function loadCaptureEnvelope(
         body: utf8.decode(body),
       });
     } catch {
-      return { status: "invalid" as const };
+      return null;
     }
   }
 
-  return { status: "loaded" as const, run, manifest, captures, catalogueContext, programPayload };
+  return { captures, programPayload };
 }
 
 /** Remove only expired payloads; the run manifest and pinned draft remain available for audit. */

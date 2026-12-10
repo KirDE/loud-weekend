@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { checkPreparedProgramRepair } from "../recipe-program/repair-proposal.ts";
 import { migrationDigest } from "../recipe-migration-parity.ts";
 import {
   admissionSelectionEvidence,
@@ -12,6 +13,7 @@ import {
   verifyArchiveSelection,
   type ArchiveSelectionEvidence,
 } from "./archive-selection.ts";
+import { storeApprovedProgramControl } from "./capture-store.ts";
 import { readRecipeCatalogueContext } from "./catalogue-context.ts";
 import {
   loadApplicableRecipeDraft,
@@ -59,10 +61,11 @@ type ActivationChange = {
   reason: string;
   expectedGeneration: number;
   target: ActivationTarget;
+  programRepair?: { preparationId: string; caseId: string; eventId: string };
 };
 
 function prepareActivationIntent(input: ActivationChange) {
-  const { sourceId, actorId, expectedGeneration, reason: rawReason, target } = input;
+  const { sourceId, actorId, expectedGeneration, reason: rawReason, target, programRepair } = input;
   const revision = target?.revision ?? null;
   if (
     !Number.isSafeInteger(expectedGeneration) ||
@@ -117,6 +120,8 @@ function prepareActivationIntent(input: ActivationChange) {
   if (!parsedProgram.success)
     throw new RecipeSelectionInputError("Invalid executable recipe selection evidence");
   const programEvidence = parsedProgram.data;
+  if (programRepair && !programEvidence)
+    throw new RecipeSelectionInputError("Program repair requires executable selection evidence");
   if ([archiveEvidence, admissionEvidence, programEvidence].filter(Boolean).length > 1)
     throw new RecipeSelectionInputError("Selection evidence must match one recipe profile");
   const intentVersion = archiveEvidence
@@ -146,6 +151,7 @@ function prepareActivationIntent(input: ActivationChange) {
       : []),
     ...(archiveEvidence ? [archiveEvidence] : []),
     ...(programEvidence ? [programEvidence] : []),
+    ...(programRepair ? [programRepair] : []),
   ];
   return {
     sourceId,
@@ -156,6 +162,7 @@ function prepareActivationIntent(input: ActivationChange) {
     admissionEvidence,
     archiveEvidence,
     programEvidence,
+    programRepair,
     receiptKey: archiveEvidence
       ? "selectionIntentArchiveV1"
       : admissionEvidence
@@ -280,6 +287,17 @@ export async function changeRecipeActivation(
     async (tx) => {
       if (expectedProgram) await lockRecipeReviewAdministrator(tx, intent.actorId);
       else await requireRecipeAdministrator(tx, intent.actorId);
+      if (intent.programRepair) {
+        const repair = await checkPreparedProgramRepair(tx, {
+          ...intent,
+          preparationId: intent.programRepair.preparationId,
+          target: input.target,
+        });
+        if (repair.status === "blocked" || repair.caseId !== intent.programRepair.caseId)
+          throw new RecipeSelectionConflictError(
+            repair.status === "blocked" ? repair.reason : "Program repair case changed",
+          );
+      }
       const where = { sourceId: intent.sourceId };
       const current = await tx.importerRecipeActivation.findUnique({ where });
       if ((current?.generation ?? 0) !== intent.expectedGeneration)
@@ -472,11 +490,12 @@ export async function changeRecipeActivation(
           const { version, manifestSha256, expiresAt } = intent.archiveEvidence;
           archiveProof = { version, manifestSha256, expiresAt, observation: proof.observation };
         }
-        if (programDraft && expectedProgram) {
+        if (programDraft && expectedProgram && intent.programEvidence) {
           const proof = expectedProgram.programProof;
           const source = await readProgramSelectionSource(tx, intent.sourceId, programDraft);
           const { sourceUrl, festivalSlug, editionYear } = proof.authority;
           const baseline = await readRecipeCatalogueContext(tx, edition.id, 3);
+          const now = await selectionClock(tx);
           if (
             !isDeepStrictEqual(source, { sourceUrl, festivalSlug, editionYear }) ||
             !(await matchesProgramRegistration(
@@ -487,13 +506,23 @@ export async function changeRecipeActivation(
             )) ||
             baseline.version !== 3 ||
             migrationDigest(baseline) !== proof.baselineSha256 ||
-            proof.expiresAt <= (await selectionClock(tx))
+            proof.expiresAt <= now
           )
             throw new RecipeSelectionConflictError(
               "Executable recipe selection evidence is no longer current",
             );
           documents = expectedProgram.documents;
-          programProof = proof;
+          const control = await storeApprovedProgramControl(
+            tx,
+            { sourceId: intent.sourceId, actorId: intent.actorId, draft: programDraft },
+            intent.captures,
+            intent.programEvidence.acquisition,
+            now,
+          );
+          programProof = {
+            ...proof,
+            controlCapture: { ...control, expiresAt: control.expiresAt.toISOString() },
+          };
         }
       }
 
@@ -517,7 +546,11 @@ export async function changeRecipeActivation(
             ...(archiveProof && { archiveProof }),
             ...(programProof && { programProof }),
           },
-          metadata: { reason: intent.reason, [intent.receiptKey]: intent.digest },
+          metadata: {
+            reason: intent.reason,
+            [intent.receiptKey]: intent.digest,
+            ...(intent.programRepair && { programRepair: intent.programRepair }),
+          },
         },
       });
       return next;

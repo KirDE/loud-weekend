@@ -35,8 +35,10 @@ const startDate = "2027-07-07";
 const endDate = "2027-07-10";
 const continuationText = "More artists will be announced.";
 const artistPathPrefix = "/acts/";
+const secondsPerDay = 86400;
+const weeklyCadence = 7 * secondsPerDay;
 
-async function selectedFixture(t: TestContext) {
+async function selectedFixture(t: TestContext, cadenceSeconds = secondsPerDay) {
   const key = randomUUID();
   const origin = `https://retention-${key}.example.test`;
   const url = origin + "/";
@@ -75,8 +77,8 @@ async function selectedFixture(t: TestContext) {
       strategies: ["official_markup"],
       parserKey: "official_markup",
       configurationBackfilledAt: new Date(),
-      refreshPolicy: "daily",
-      cadenceSeconds: 86400,
+      refreshPolicy: cadenceSeconds === weeklyCadence ? "weekly" : "daily",
+      cadenceSeconds,
       nextRunAt: new Date(Date.now() + 3600000),
     },
   });
@@ -141,8 +143,10 @@ async function selectedFixture(t: TestContext) {
         const anchor = $("main a");
         const href = anchor.attr("href");
         const label = anchor.text();
-        const startDate = "${startDate}";
-        const endDate = "${endDate}";
+        const rangeText = $(".dates").text();
+        const [, first, last] = /^(\\d+) - (\\d+) July 2027$/.exec(rangeText);
+        const startDate = "2027-07-" + first.padStart(2, "0");
+        const endDate = "2027-07-" + last.padStart(2, "0");
         return {
           ...(doc.body.includes("${rawCaptureMarker}") ? {debug: doc.body} : {}),
           candidate: {
@@ -155,7 +159,7 @@ async function selectedFixture(t: TestContext) {
           sourceProof: {
             document: doc.stepId, scope: "main", heading: {selector:"h1", text:$("h1").text()},
             continuation: {selector:".note", text:$(".note").text()},
-            interval:{selector:".dates", startDate, endDate, cardCount:1, rangeText:$(".dates").text()},
+            interval:{selector:".dates", startDate, endDate, cardCount:1, rangeText},
             items:[{value:label, href, url:new URL(href,doc.url).href}]
           }
         };
@@ -236,6 +240,7 @@ test("rejected raw output and its source body expire, leaving the typed repair f
   const run = await db.importerRecipeCaptureRun.findUniqueOrThrow({
     where: { pinId: claim.pin.attemptId },
   });
+  assert.equal(run.expiresAt.getTime() - run.recordedAt.getTime(), (weeklyCadence - 3600) * 1000);
   assert(!JSON.stringify(run.manifest).includes(rawCaptureMarker));
   const manifest = readSealedRecipeManifest(run.manifest, run.manifestSha256);
   assert(manifest?.version === 3);
@@ -265,6 +270,62 @@ test("rejected raw output and its source body expire, leaving the typed repair f
   assert.equal(failed.length, 1);
   assert(!JSON.stringify(failed).includes(rawCaptureMarker));
   assert.equal(await db.ingestionAttempt.count({ where: { recipeCaptureId: run.id } }), 0);
+});
+
+test("the verified weekly control is readable at the actual next due date and expires on day eight", async (t) => {
+  const f = await selectedFixture(t, weeklyCadence);
+  const claim = await f.claim();
+  assert.deepEqual(await f.run(claim), { status: "reviewPending" });
+  const [run, source] = await Promise.all([
+    db.importerRecipeCaptureRun.findUniqueOrThrow({ where: { pinId: claim.pin.attemptId } }),
+    db.festivalSource.findUniqueOrThrow({ where: { id: f.scope.sourceId } }),
+  ]);
+  assert(source.nextRunAt && source.lastSuccessAt);
+  assert.equal(source.nextRunAt.getTime() - source.lastSuccessAt.getTime(), weeklyCadence * 1000);
+  const key = { id: run.id, actorId: f.scope.actorId };
+  const nextDue = source.nextRunAt.toISOString();
+  const retained = await db.$transaction((tx) => readProgramCaptureEvidence(tx, key, nextDue));
+  assert(retained.status === "verified", JSON.stringify(retained));
+  assert.equal(retained.captures[0].body, f.body);
+  assert.equal(
+    run.expiresAt.getTime() - Date.parse(retained.captures[0].observedAt),
+    8 * secondsPerDay * 1000,
+  );
+  assert.deepEqual(await purgeExpiredRecipeCaptureBodies(db, key, nextDue), { count: 0 });
+
+  const justBeforeExpiry = new Date(run.expiresAt.getTime() - 1).toISOString();
+  const expiresAt = run.expiresAt.toISOString();
+  assert.equal(
+    (await db.$transaction((tx) => readProgramCaptureEvidence(tx, key, justBeforeExpiry))).status,
+    "verified",
+  );
+  assert.deepEqual(await db.$transaction((tx) => readProgramCaptureEvidence(tx, key, expiresAt)), {
+    status: "unavailable",
+    reason: "expired",
+  });
+  assert.deepEqual(await purgeExpiredRecipeCaptureBodies(db, key, expiresAt), { count: 2 });
+  assert.equal(await db.importerRecipeCaptureBody.count({ where: { runId: run.id } }), 0);
+});
+
+test("coherent native date drift retains the ordinary failed-run expiry", async (t) => {
+  const f = await selectedFixture(t, weeklyCadence);
+  const claim = await f.claim();
+  const drift = f.body.replace("7 - 10 July 2027", "8 - 11 July 2027");
+  assert.deepEqual(await f.run(claim, drift), { status: "failed", reason: "parser_error" });
+  const run = await db.importerRecipeCaptureRun.findUniqueOrThrow({
+    where: { pinId: claim.pin.attemptId },
+  });
+  const manifest = readSealedRecipeManifest(run.manifest, run.manifestSha256);
+  assert(manifest?.version === 3 && manifest.programResult?.outcome.status === "lineup");
+  assert.equal(run.expiresAt.getTime() - run.recordedAt.getTime(), (weeklyCadence - 3600) * 1000);
+  assert.deepEqual(
+    await purgeExpiredRecipeCaptureBodies(
+      db,
+      { id: run.id, actorId: f.scope.actorId },
+      run.expiresAt.toISOString(),
+    ),
+    { count: 2 },
+  );
 });
 
 test("the approved lineup receipt replays exactly after both capture payloads are purged", async (t) => {

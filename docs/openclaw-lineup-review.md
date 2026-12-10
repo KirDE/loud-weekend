@@ -35,8 +35,9 @@ festival-radar-lineup ALL=(root) NOPASSWD: /usr/local/libexec/festival-radar/lin
 ```
 
 The forced command checks the SSH command name and starts the current
-release's lineup relay as `www-data`. The relay accepts only
-`inspectLineupEvent` and `approveLineupEvent` for a bounded lineup event.
+release's lineup relay as `www-data`. It accepts `inspectLineupEvent` and
+`approveLineupEvent` for the exact lineup case and the stored parser repair
+operations described below.
 
 ## OpenClaw host
 
@@ -46,6 +47,8 @@ mode to 0755.
 
 - `scripts/lineup-review-client.mjs`
 - `scripts/lineup-review-command.mjs`
+- `scripts/program-repair-command.mjs`
+- `scripts/program-repair-cases.mjs`
 - `scripts/recipe-review-io.mjs`
 - `lib/ingestion/import-event-transport.mjs`
 
@@ -96,3 +99,39 @@ Read back the edition and bounded publication effects. To disable the tool,
 remove the opt-in, executable allowlist entry and dedicated reverse key and
 sudoers grant. The existing protected lineup review remains available to
 the operator.
+
+## Stored parser repair
+
+A native parser failure with sealed evidence can dispatch one
+`program-repair` event. The existing reverse command inspects its exact
+case and returns the registered code plus the failed capture and the last
+successful official capture. For the first attempt it uses the exact input
+approved at selection. The client writes those files to a private per-event
+directory and returns their hashes and location.
+
+Create `/var/lib/loud-weekend-program-repair` with the OpenClaw service
+account as its owner. Use the existing systemd tmpfiles cleanup on that
+host to discard case files after a day. Set the account and group to the
+ones used by the provisioned receiver.
+
+```text
+d /var/lib/loud-weekend-program-repair 0700 openclaw openclaw 1d
+```
+
+Install the
+matching receiver, transport validator, review client and command modules
+and compare their hashes with the accepted release before setting
+`"programRepairTool": true` in the receiver config.
+
+Use the existing allowlisted client with `repair-inspect` followed by the
+event, source, attempt and failure audit IDs. After editing a copy of the
+program into `replacement.js` in that case directory, run `repair-apply`
+with those IDs and the returned case ID. The service replays both captures
+before selecting a new version of that one parser in PostgreSQL. The
+service keeps the original retry time and uses the existing lineup review
+for subsequent observations. The agent reports the terminal receipt in
+the configured topic. A successfully extracted interval that differs from
+the catalogue is reported through the existing lineup date notice for a
+separate catalogue review. The client removes the original working files
+after a confirmed repair. The submitted replacement stays available for
+an exact retry until the regular host cleanup.

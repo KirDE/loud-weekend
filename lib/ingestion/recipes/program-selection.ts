@@ -63,6 +63,9 @@ export type StoredProgramDraft = Extract<
 const selectionProof = z.object({
   ...evidence,
   pairSha256: digest,
+  controlCapture: z
+    .strictObject({ id: z.uuidv4(), manifestSha256: digest, expiresAt: captureTimestamp })
+    .optional(),
   authority: z.strictObject({
     sourceUrl: captureAcquisition.shape.requestedUrl,
     festivalSlug: z.string().min(1).max(100),
@@ -263,5 +266,5 @@ export async function readProgramSelectionProof(
     !(await matchesProgramRegistration(tx, sourceId, draft, programProof.registrationAuditId))
   )
     return null;
-  return programProof;
+  return { ...programProof, documentSha256: document.sha256, observedAt: document.observedAt };
 }

@@ -1,9 +1,16 @@
 import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { executeLineupRequest, readLineupRequest } from "./lineup-review-command.mjs";
+import { executeLineupRequest } from "./lineup-review-command.mjs";
+import {
+  executeProgramRepair,
+  programRepairRequestLimit,
+  validProgramRepairRequest,
+} from "./program-repair-command.mjs";
+import { readReviewEnvelope } from "./recipe-review-io.mjs";
 
 export function relayLineupRequest(request, launch) {
-  return executeLineupRequest(
+  const execute = validProgramRepairRequest(request) ? executeProgramRepair : executeLineupRequest;
+  return execute(
     process.execPath,
     [
       fileURLToPath(new URL("./admin-operator.mjs", import.meta.url)),
@@ -22,7 +29,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     const timer = setTimeout(() => {
       process.stdin.destroy(new Error("Lineup review input timed out"));
     }, 5_000);
-    const request = await readLineupRequest(process.stdin).finally(() => clearTimeout(timer));
+    const request = await readReviewEnvelope(process.stdin, programRepairRequestLimit).finally(() =>
+      clearTimeout(timer),
+    );
     console.log(JSON.stringify(relayLineupRequest(request)));
   } catch {
     console.error("Lineup review request rejected or temporarily unavailable");
