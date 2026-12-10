@@ -316,19 +316,19 @@ export async function matchesProgramSourceAuthority(
   scope: ProgramAuthority | ProgramSelectionEvidence,
 ) {
   const review = await readRecipeSourceAuthority(tx, source.scopeKey);
+  if (review?.id !== auditId) return false;
+  if (!("profile" in scope)) return recordsCompleteDateAuthority(review);
   if (isArchiveProgramScope(scope))
-    return (
-      source.archiveEligible && review?.id === auditId && recordsCompleteArchiveAuthority(review)
-    );
-  return (
-    review?.id === auditId &&
-    ("profile" in scope
-      ? recordsCompleteCandidateAuthority(
-          review,
-          scope.allowedFields,
-          scope.evidenceAuthority.linkedText ? "composedDocuments" : "directEntry",
-        )
-      : recordsCompleteDateAuthority(review))
+    return source.archiveEligible && recordsCompleteArchiveAuthority(review);
+  if (
+    review.review.fields.includes("ticketStatus") !==
+    Boolean(scope.evidenceAuthority.stockStatement)
+  )
+    return false;
+  return recordsCompleteCandidateAuthority(
+    review,
+    scope.allowedFields,
+    scope.evidenceAuthority.linkedText ? "composedDocuments" : "directEntry",
   );
 }
 
@@ -421,7 +421,10 @@ export async function prepareProgramSelection(
   if (result.status !== "parsed" || migrationDigest(result.value) !== approval.outputSha256)
     return blocked("Executable recipe output differs from the reviewed output");
 
-  if (draft.binding.entryFetchPath && !("profile" in approval))
+  if (
+    draft.binding.entryFetchPath &&
+    (!("profile" in approval) || approval.evidenceAuthority.stockStatement)
+  )
     return blocked("The executable source scope requires its registered entry document");
 
   if ("profile" in approval) {
