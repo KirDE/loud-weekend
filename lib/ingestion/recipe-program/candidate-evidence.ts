@@ -1,14 +1,17 @@
-import { load, type CheerioAPI } from "cheerio";
+import { contains, load, type CheerioAPI } from "cheerio";
 import { z } from "zod";
 import type { FestivalCandidate, FieldEvidence } from "../types.ts";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
 import { admissionEnabled, admissionVisible, htmlChildren } from "../recipes/admission-evidence.ts";
 import { captureInput, sha256Text } from "../recipes/capture.ts";
 import { calendarInterval } from "../recipes/closed-date-range.ts";
+import { readClosedDateStatement } from "../recipes/date-range-evidence.ts";
 import { readVisibleLineupText } from "../recipes/scoped-lineup-links.ts";
 import { programEvidenceLocator } from "./evidence.ts";
 import { readProgramCandidate, type ProgramCandidateAuthority } from "./candidate-result.ts";
+import { readSeparateLineupWitness, separateLineupAuthority } from "./candidate-lineup-witness.ts";
 import type { RecipeProgramDocument } from "./protocol.ts";
+import { readStructuredEvent, structuredEventAuthority } from "./structured-event-evidence.ts";
 
 const normalize = (value: string) => value.normalize("NFC").replace(/\s+/gu, " ").trim();
 const fold = (value: string) => normalize(value).toLowerCase();
@@ -36,37 +39,55 @@ function cleanHttps(value: string) {
 const exactUrl = z.string().max(2048).refine(cleanHttps);
 
 /** Approved meanings for the visible witnesses, independently of parser-supplied locations. */
-export const programCandidateEvidenceAuthority = z.strictObject({
-  editionText: label,
-  editionMarker: z.strictObject({ attribute, value: label }).optional(),
-  artistMarker: attribute.optional(),
-  tickets: z.strictObject({ url: exactUrl, text: label }).optional(),
-  admission: z
-    .strictObject({
-      headingText: label,
-      sectionMarker: marker,
-      headingMarker: marker,
-      cardMarker: marker,
-      productText: label,
-      durationText: label,
-      currency: label.max(12),
-      checkoutUrl: exactUrl,
-      buyText: label,
-      soldOutText: label,
-    })
-    .refine(
-      (value) =>
-        fold(value.soldOutText) !== fold(value.productText) &&
-        fold(value.soldOutText) !== fold(value.buyText),
-    )
-    .optional(),
-});
+export const programCandidateEvidenceAuthority = z
+  .strictObject({
+    editionText: label.optional(),
+    dateStatement: z
+      .strictObject({
+        scopeMarker: marker,
+        format: z.literal("spanishNamedMonthRange"),
+        template: label.regex(/^[^{}]+\{year\}[^{}]+\{range\}[^{}]*$/u),
+      })
+      .optional(),
+    editionMarker: z.strictObject({ attribute, value: label }).optional(),
+    artistMarker: attribute.optional(),
+    separateLineup: separateLineupAuthority.optional(),
+    structuredEvent: structuredEventAuthority.optional(),
+    tickets: z
+      .strictObject({ url: exactUrl, text: label, scopeMarker: marker.optional() })
+      .optional(),
+    admission: z
+      .strictObject({
+        headingText: label,
+        sectionMarker: marker,
+        headingMarker: marker,
+        cardMarker: marker,
+        productText: label,
+        durationText: label,
+        currency: label.max(12),
+        checkoutUrl: exactUrl,
+        buyText: label,
+        soldOutText: label,
+      })
+      .refine(
+        (value) =>
+          fold(value.soldOutText) !== fold(value.productText) &&
+          fold(value.soldOutText) !== fold(value.buyText),
+      )
+      .optional(),
+  })
+  .refine(
+    ({ editionText, dateStatement }) =>
+      (editionText === undefined) !== (dateStatement === undefined),
+  );
 
 type EvidenceAuthority = z.infer<typeof programCandidateEvidenceAuthority>;
 type AdmissionAuthority = NonNullable<EvidenceAuthority["admission"]>;
 type Selection = ReturnType<CheerioAPI>;
 
 const locator = programEvidenceLocator;
+const nestedLineup = z.strictObject({ scope: locator, items: locator });
+const separateLineup = z.strictObject({ kind: z.literal("separate"), scope: locator });
 const admissionProof = z.strictObject({
   scope: locator,
   heading: locator,
@@ -81,9 +102,9 @@ const proposal = z.strictObject({
     .strictObject({
       document: z.literal("entry"),
       scope: locator,
-      edition: locator,
+      edition: locator.optional(),
       interval: locator,
-      lineup: z.strictObject({ scope: locator, items: locator }).optional(),
+      lineup: z.union([nestedLineup, separateLineup]).optional(),
       ticketsLink: locator.optional(),
       admission: admissionProof.optional(),
     })
@@ -93,13 +114,15 @@ const proposal = z.strictObject({
 const supported = new Set([
   "startDate",
   "endDate",
+  "city",
   "lineup",
   "status",
   "ticketsUrl",
   "ticketStatus",
 ]);
 const blocked = { status: "blocked", reason: "programCandidateEvidenceUnproven" } as const;
-const MAX_ACTIVE_EDITION_ELEMENTS = 500;
+const MAX_SCOPED_EVIDENCE_ELEMENTS = 500;
+const MAX_SCOPED_TICKET_LINKS = 32;
 const MAX_EVIDENCE_EXCERPT_LENGTH = 2000;
 
 function visibleText(html: CheerioAPI, selected: Selection) {
@@ -120,30 +143,57 @@ function dottedInterval(text: string | undefined) {
     return calendarInterval(Number(parts[4]), Number(parts[3]), Number(parts[1]), Number(parts[2]));
 }
 
-function hasConsistentVisibleIntervals(
-  html: CheerioAPI,
-  scope: Selection,
-  expected: NonNullable<ReturnType<typeof dottedInterval>>,
-) {
-  if (scope.find("*").length > MAX_ACTIVE_EDITION_ELEMENTS) return false;
-  const copy = scope.clone();
+function copyVisibleDescendants(html: CheerioAPI, selected: Selection) {
+  const copy = selected.clone();
   copy
     .find("*")
     .filter((_, node) => !admissionVisible(html, html(node)))
     .remove();
+  return copy;
+}
+
+function hasConsistentVisibleIntervals(
+  html: CheerioAPI,
+  scope: Selection,
+  expected: NonNullable<ReturnType<typeof dottedInterval>>,
+  readInterval: typeof dottedInterval,
+) {
+  if (scope.find("*").length > MAX_SCOPED_EVIDENCE_ELEMENTS) return false;
+  const copy = copyVisibleDescendants(html, scope);
   return copy
     .find("*")
     .add(copy)
     .toArray()
     .every((node) => {
       const element = html(node);
-      if (!dottedInterval(normalize(element.text()))) return true;
-      const interval = dottedInterval(renderedTicketText(element));
+      if (!readInterval(normalize(element.text()))) return true;
+      const interval = readInterval(renderedTicketText(element));
       return (
         !interval ||
         (interval.startDate === expected.startDate && interval.endDate === expected.endDate)
       );
     });
+}
+
+function hasConsistentDateHeadings(
+  html: CheerioAPI,
+  expected: NonNullable<ReturnType<typeof dottedInterval>>,
+  readInterval: typeof dottedInterval,
+) {
+  const headings = html("body").find("h1, h2, h3, h4, h5, h6");
+  return (
+    headings.length <= MAX_SCOPED_EVIDENCE_ELEMENTS &&
+    headings.toArray().every((node) => {
+      const heading = html(node);
+      if (!admissionVisible(html, heading)) return true;
+      const interval = readInterval(renderedTicketText(copyVisibleDescendants(html, heading)));
+      return (
+        !interval ||
+        interval.year !== expected.year ||
+        (interval.startDate === expected.startDate && interval.endDate === expected.endDate)
+      );
+    })
+  );
 }
 
 function sameNodes(left: Selection, right: Selection) {
@@ -155,7 +205,7 @@ function sameNodes(left: Selection, right: Selection) {
 function readVerifiedLineup(
   html: CheerioAPI,
   scope: Selection,
-  proof: NonNullable<z.infer<typeof proposal>["sourceProof"]>["lineup"],
+  proof: z.infer<typeof nestedLineup> | undefined,
   attribute: string | undefined,
   lineup: string[],
 ) {
@@ -188,6 +238,47 @@ function anchorDestination(selected: Selection, entryUrl: string) {
   return target && cleanHttps(target.href) && (raw === target.href || raw === target.pathname)
     ? target.href
     : undefined;
+}
+
+function readVerifiedTicketLink(
+  html: CheerioAPI,
+  dateScope: Selection,
+  path: string,
+  authority: NonNullable<EvidenceAuthority["tickets"]>,
+  entryUrl: string,
+) {
+  const text = normalize(authority.text);
+  let link = htmlChildren(dateScope, path);
+  if (authority.scopeMarker) {
+    const scope = html(authority.scopeMarker);
+    const [rangeRegion] = dateScope;
+    const [ticketRegion] = scope;
+    if (
+      scope.length !== 1 ||
+      !scope.closest("body").length ||
+      !admissionVisible(html, scope) ||
+      scope.find("*").length > MAX_SCOPED_EVIDENCE_ELEMENTS ||
+      rangeRegion === ticketRegion ||
+      contains(rangeRegion, ticketRegion) ||
+      contains(ticketRegion, rangeRegion)
+    )
+      return;
+    const candidates = scope.find("a[href]");
+    if (candidates.length > MAX_SCOPED_TICKET_LINKS) return;
+    link = candidates.filter((_, node) => {
+      const candidate = html(node);
+      return (
+        admissionVisible(html, candidate) &&
+        normalize(renderedTicketText(copyVisibleDescendants(html, candidate))) === text
+      );
+    });
+    const [target] = link;
+    if (link.length !== 1 || !htmlChildren(scope, path).toArray().includes(target)) return;
+  }
+  const linkText = visibleText(html, link);
+  const target = anchorDestination(link, entryUrl);
+  if (enabled(html, link) && linkText === text && target === authority.url)
+    return [linkText, target].join(" | ");
 }
 
 function priceMatches(text: string, unit: string) {
@@ -305,14 +396,24 @@ function readVerifiedExcerpts(
   )
     return;
   const scope = html(sourceProof.scope);
-  const edition = visibleText(html, htmlChildren(scope, sourceProof.edition));
-  if (
-    scope.length !== 1 ||
-    !admissionVisible(html, scope) ||
-    !namesCurrentYear(authority.editionText, year) ||
-    edition !== normalize(authority.editionText)
-  )
+  if (scope.length !== 1 || !admissionVisible(html, scope)) return;
+  const { dateStatement, editionText } = authority;
+  const edition =
+    sourceProof.edition && visibleText(html, htmlChildren(scope, sourceProof.edition));
+  if (dateStatement) {
+    if (
+      sourceProof.edition ||
+      !scope.closest("body").length ||
+      !sameNodes(html(dateStatement.scopeMarker), scope)
+    )
+      return;
+  } else if (
+    !editionText ||
+    !namesCurrentYear(editionText, year) ||
+    edition !== normalize(editionText)
+  ) {
     return;
+  }
   const editionMarker = authority.editionMarker;
   if (editionMarker) {
     const marked = html("[" + editionMarker.attribute + "]").filter(
@@ -320,26 +421,74 @@ function readVerifiedExcerpts(
     );
     if (!sameNodes(marked, scope)) return;
   }
+  const readInterval: typeof dottedInterval = dateStatement
+    ? (value) => (value ? readClosedDateStatement(value, dateStatement) : undefined)
+    : dottedInterval;
   const intervalText = visibleText(html, htmlChildren(scope, sourceProof.interval));
-  const interval = dottedInterval(intervalText);
+  const interval = readInterval(intervalText);
   if (
     !interval ||
     interval.year !== year ||
     (candidate.startDate !== undefined && candidate.startDate !== interval.startDate) ||
     (candidate.endDate !== undefined && candidate.endDate !== interval.endDate) ||
-    !hasConsistentVisibleIntervals(html, scope, interval)
+    !hasConsistentVisibleIntervals(html, scope, interval, readInterval) ||
+    (dateStatement && !hasConsistentDateHeadings(html, interval, readInterval))
   )
     return;
-  const dates = [edition, intervalText].join(" | ");
+  const dates = [edition, intervalText].filter(Boolean).join(" | ");
   const excerpts: Partial<Record<FieldEvidence["field"], string>> = {
     startDate: dates,
     endDate: dates,
   };
-  if (candidate.lineup !== undefined) {
+  const event =
+    authority.structuredEvent &&
+    readStructuredEvent(html, document.url, interval, authority.structuredEvent);
+  if (event?.status === "invalid") return;
+  let structuredLineup = false;
+  if (event?.status === "verified") {
+    if (event.city !== candidate.city) return;
+    if (event.city) excerpts.city = [event.excerpt, event.city].join(" | ");
+    if (event.lineup.length) {
+      const { lineup } = candidate;
+      if (
+        lineup?.length !== event.lineup.length ||
+        !event.lineup.every((name, index) => name === lineup[index])
+      )
+        return;
+      excerpts.lineup = [event.excerpt, ...event.lineup].join(" | ");
+      structuredLineup = true;
+    }
+  }
+  const lineupProof = sourceProof.lineup;
+  if (!structuredLineup && authority.separateLineup) {
+    const { separateLineup } = authority;
+    if (
+      (lineupProof &&
+        (!("kind" in lineupProof) || lineupProof.scope !== separateLineup.scopeMarker)) ||
+      (candidate.lineup !== undefined && !lineupProof)
+    )
+      return;
+    const labels = readSeparateLineupWitness(
+      html,
+      scope,
+      separateLineup,
+      year,
+      MAX_SCOPED_EVIDENCE_ELEMENTS,
+    );
+    if (
+      !labels ||
+      labels.length !== (candidate.lineup?.length ?? 0) ||
+      !labels.every((name, index) => normalize(name) === normalize(candidate.lineup![index]))
+    )
+      return;
+    if (labels.length) excerpts.lineup = labels.map(normalize).join(" | ");
+  } else if (!structuredLineup && lineupProof && "kind" in lineupProof) {
+    return;
+  } else if (!structuredLineup && candidate.lineup !== undefined) {
     const lineup = readVerifiedLineup(
       html,
       scope,
-      sourceProof.lineup,
+      lineupProof && "items" in lineupProof ? lineupProof : undefined,
       authority.artistMarker,
       candidate.lineup,
     );
@@ -348,7 +497,7 @@ function readVerifiedExcerpts(
   }
   if (
     candidate.status !== undefined &&
-    (candidate.status !== "partial" || excerpts.lineup === undefined)
+    (candidate.status !== "partial" || excerpts.lineup === undefined || structuredLineup)
   )
     return;
   excerpts.status = excerpts.lineup;
@@ -356,12 +505,9 @@ function readVerifiedExcerpts(
     const { ticketsLink } = sourceProof;
     const { tickets } = authority;
     if (!ticketsLink || !tickets || candidate.ticketsUrl !== tickets.url) return;
-    const link = htmlChildren(scope, ticketsLink);
-    const linkText = visibleText(html, link);
-    const target = anchorDestination(link, document.url);
-    if (!enabled(html, link) || linkText !== normalize(tickets.text) || target !== tickets.url)
-      return;
-    excerpts.ticketsUrl = [linkText, target].join(" | ");
+    const ticketLink = readVerifiedTicketLink(html, scope, ticketsLink, tickets, document.url);
+    if (!ticketLink) return;
+    excerpts.ticketsUrl = ticketLink;
   }
   if (candidate.ticketStatus !== undefined) {
     if (!sourceProof.admission || !authority.admission) return;

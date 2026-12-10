@@ -156,8 +156,12 @@ export function programAuthorityReceipt(authority: ProgramAuthority) {
   return authority;
 }
 
-export function programCatalogueVersion(scope: Pick<ProgramAuthority, "allowedFields">) {
-  return "profile" in scope || scope.allowedFields[0] !== "lineup" ? 4 : 3;
+export function programCatalogueVersion(scope: {
+  allowedFields: readonly string[];
+  profile?: "candidate";
+}) {
+  if (scope.profile === "candidate") return scope.allowedFields.includes("city") ? 5 : 4;
+  return scope.allowedFields[0] === "lineup" ? 3 : 4;
 }
 
 export const programSelectionReceiptKey = "selectionIntentProgramV1";

@@ -115,7 +115,9 @@ async function readRepairCapture(
   if (
     capture.status !== "verified" ||
     !capture.catalogueContext ||
-    (capture.catalogueContext.version !== 3 && capture.catalogueContext.version !== 4)
+    (capture.catalogueContext.version !== 3 &&
+      capture.catalogueContext.version !== 4 &&
+      capture.catalogueContext.version !== 5)
   )
     return null;
   const row = await tx.importerRecipeCaptureRun.findUniqueOrThrow({
@@ -210,7 +212,17 @@ async function readHealthyCapture(
       endedAt: true,
       httpStatus: true,
       finalUrl: true,
-      candidate: { select: { id: true, sourceYear: true } },
+      candidate: {
+        select: {
+          id: true,
+          sourceYear: true,
+          reviewState: true,
+          publishable: true,
+          publishedAt: true,
+          warnings: true,
+          _count: { select: { diffs: true } },
+        },
+      },
       recipeCapture: { select: { id: true, pinId: true, manifestSha256: true } },
     },
   });
@@ -226,15 +238,36 @@ async function readHealthyCapture(
       candidate.sourceYear !== authority.editionYear
     )
       return null;
+    let reviewWarnings;
     if (latest.status === "REVIEW") {
       const approval = await readProgramCandidateApproval(tx, candidate.id);
-      return approval.status === "approved" &&
-        approval.attemptPinId === attemptPinId &&
-        approval.completedAt === lastSuccessAt.toISOString() &&
-        approval.intent.captureId === captureId &&
-        approval.intent.manifestSha256 === manifestSha256
-        ? { captureId, dateApproval: null, approvedCandidateDateAuditId: approval.auditId }
-        : null;
+      if (approval.status === "approved") {
+        return approval.attemptPinId === attemptPinId &&
+          approval.completedAt === lastSuccessAt.toISOString() &&
+          approval.intent.captureId === captureId &&
+          approval.intent.manifestSha256 === manifestSha256
+          ? { captureId, dateApproval: null, approvedCandidateDateAuditId: approval.auditId }
+          : null;
+      }
+      // A checked warning with no proposed changes may serve as a repair control.
+      // The captured program and independent witnesses are still replayed below.
+      if (
+        approval.status !== "missing" ||
+        candidate.reviewState !== "PENDING" ||
+        candidate.publishable ||
+        candidate.publishedAt ||
+        !Array.isArray(candidate.warnings) ||
+        !candidate.warnings.length ||
+        candidate._count.diffs !== 0 ||
+        !(await matchesRecipeStagingAudit(
+          tx,
+          candidate.id,
+          { captureId, attemptPinId, manifestSha256 },
+          RECIPE_WORKER_LABEL,
+        ))
+      )
+        return null;
+      reviewWarnings = candidate.warnings;
     }
     const [audit, duplicate] = await tx.adminAuditEntry.findMany({
       where: {
@@ -242,7 +275,7 @@ async function readHealthyCapture(
         actorLabel: RECIPE_WORKER_LABEL,
         action: programCandidateAcknowledgement,
         target: latest.id,
-        createdAt: latest.endedAt,
+        createdAt: reviewWarnings ? lastSuccessAt : latest.endedAt,
       },
       select: { metadata: true },
       take: 2,
@@ -264,7 +297,8 @@ async function readHealthyCapture(
       parsed.data.attemptPinId !== attemptPinId ||
       parsed.data.manifestSha256 !== manifestSha256 ||
       parsed.data.expectedYear !== authority.editionYear ||
-      parsed.data.candidateId !== candidate.id
+      parsed.data.candidateId !== candidate.id ||
+      (reviewWarnings !== undefined && parsed.data.publicationId !== null)
     )
       return null;
     const publication = await tx.catalogPublication.findUnique({
@@ -272,7 +306,7 @@ async function readHealthyCapture(
       select: { id: true },
     });
     return (publication?.id ?? null) === parsed.data.publicationId
-      ? { captureId, dateApproval: null }
+      ? { captureId, dateApproval: null, reviewWarnings }
       : null;
   }
   if (dates) {
@@ -407,7 +441,7 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
   const scopeApproval =
     "authorityAuditId" in proof ? await readRecipeSourceAuthority(tx, registered.scopeKey) : null;
   if (
-    version === 4 &&
+    version !== 3 &&
     (!scopeApproval ||
       !("authorityAuditId" in proof) ||
       scopeApproval.id !== proof.authorityAuditId ||
@@ -475,7 +509,10 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
     const dateApprovalAuditId = dateApproval?.auditId ?? nativeControl.approvedCandidateDateAuditId;
     if (
       observed.status === "verified" &&
-      (!dateApproval || isDeepStrictEqual(observed.observation, dateApproval.observation))
+      (!dateApproval || isDeepStrictEqual(observed.observation, dateApproval.observation)) &&
+      (!nativeControl.reviewWarnings ||
+        ("candidate" in observed.observation &&
+          isDeepStrictEqual(observed.observation.candidate.warnings, nativeControl.reviewWarnings)))
     ) {
       healthyWorker = {
         ref: {

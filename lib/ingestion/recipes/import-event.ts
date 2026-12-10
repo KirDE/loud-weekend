@@ -19,7 +19,7 @@ import {
 import { isArchiveWatchSource, RecipeNotApplicableError } from "./drafts.ts";
 import { programRepairFailureIsCurrent } from "./program-repair-event.ts";
 import { readSealedProgramDateObservation } from "./program-review-preview.ts";
-import { programPairSha256 } from "./program-selection.ts";
+import { programCatalogueVersion, programPairSha256 } from "./program-selection.ts";
 import { projectDateReview } from "./review-date-plan.ts";
 import { matchesRecipeStagingAudit } from "./review-receipt.ts";
 import { readSealedLineupBinding } from "./sealed-lineup-binding.ts";
@@ -517,7 +517,11 @@ export async function prepareRecipeImportEvent(
         });
         const baseline = decodeRecipeCatalogueContext(pin.catalogueContext, selection.editionId);
         const baselineVersion =
-          profile === "admission" || profile === "dates" || profile === "candidate" ? 4 : 3;
+          selection.kind === "program"
+            ? programCatalogueVersion(selection.programAuthority)
+            : profile === "admission"
+              ? 4
+              : 3;
         if (
           !candidate ||
           baseline?.version !== baselineVersion ||
@@ -532,7 +536,7 @@ export async function prepareRecipeImportEvent(
           const capture = candidate.attempt.recipeCapture;
           if (
             selection.kind !== "program" ||
-            baseline.version !== 4 ||
+            (dispatch.profile === "dates" && baseline.version !== 4) ||
             !capture ||
             capture.id !== dispatch.captureId ||
             capture.manifestSha256 !== dispatch.manifestSha256 ||
@@ -559,7 +563,7 @@ export async function prepareRecipeImportEvent(
             return {};
           if (dispatch.profile === "dates") {
             const observation = readSealedProgramDateObservation(manifest);
-            if (!observation) return {};
+            if (!observation || baseline.version !== 4) return {};
             const plan = projectDateReview(observation, source.url, baseline);
             if (plan.status !== "planned" || plan.changes.length === 0) return {};
           } else if (

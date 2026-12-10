@@ -54,16 +54,27 @@ const catalogueContextV4 = catalogueContextV3.extend({
     provenanceSha256: z.string().regex(/^[0-9a-f]{64}$/),
   }),
 });
+const catalogueContextV5 = catalogueContextV4.extend({
+  version: z.literal(5),
+  city: z.string().nullable(),
+});
 const catalogueContext = z.discriminatedUnion("version", [
   catalogueContextV1,
   catalogueContextV2,
   catalogueContextV3,
   catalogueContextV4,
+  catalogueContextV5,
 ]);
 
 export class RecipeCatalogueContextError extends Error {}
 
 export type RecipeCatalogueContext = z.infer<typeof catalogueContext>;
+type LiveCatalogueVersion = 3 | 4 | 5;
+type LiveCatalogueContext<Version extends LiveCatalogueVersion = LiveCatalogueVersion> = Extract<
+  RecipeCatalogueContext,
+  { version: Version }
+>;
+type CatalogueReader = Pick<Prisma.TransactionClient, "festivalEdition" | "editionProvenance">;
 
 /** Decode supported versions as stored and only for the immutable draft's edition. */
 export function decodeRecipeCatalogueContext(value: Prisma.JsonValue, editionId: string) {
@@ -75,11 +86,20 @@ export function decodeRecipeCatalogueContext(value: Prisma.JsonValue, editionId:
 const date = (value: Date | null) => value?.toISOString().slice(0, 10) ?? null;
 
 /** Read the comparison baseline inside the original claim snapshot; never use it to authorize writes. */
-export async function readRecipeCatalogueContext(
-  tx: Pick<Prisma.TransactionClient, "festivalEdition" | "editionProvenance">,
+export function readRecipeCatalogueContext(
+  tx: CatalogueReader,
   editionId: string,
-  version: 3 | 4 = 3,
-) {
+): Promise<LiveCatalogueContext<3>>;
+export function readRecipeCatalogueContext<Version extends LiveCatalogueVersion>(
+  tx: CatalogueReader,
+  editionId: string,
+  version: Version,
+): Promise<LiveCatalogueContext<Version>>;
+export async function readRecipeCatalogueContext(
+  tx: CatalogueReader,
+  editionId: string,
+  version: LiveCatalogueVersion = 3,
+): Promise<LiveCatalogueContext> {
   const edition = await tx.festivalEdition.findUnique({
     where: { id: editionId, recordState: "CURRENT" },
     select: {
@@ -92,6 +112,7 @@ export async function readRecipeCatalogueContext(
       completeness: true,
       ticketStatus: true,
       ticketsUrl: true,
+      festival: version === 5 ? { select: { city: true } } : false,
       organizer: { select: { name: true, startDate: true, endDate: true, publicationId: true } },
       lineup: {
         take: MAX_LINEUP_ENTRIES + 1,
@@ -127,28 +148,34 @@ export async function readRecipeCatalogueContext(
     organizerPublicationId: organizer?.publicationId ?? null,
     lineup,
   };
-  const withTickets =
-    version === 4
-      ? {
-          ...context,
-          version: 4 as const,
-          tickets: {
-            ticketStatus: edition.ticketStatus,
-            ticketsUrl: edition.ticketsUrl,
-            provenanceSha256: await ticketProvenanceDigest(tx, editionId),
-          },
-        }
-      : context;
+  let captured: LiveCatalogueContext = context;
+  if (version !== 3) {
+    const withTickets = {
+      ...context,
+      version: 4 as const,
+      tickets: {
+        ticketStatus: edition.ticketStatus,
+        ticketsUrl: edition.ticketsUrl,
+        provenanceSha256: await ticketProvenanceDigest(tx, editionId),
+      },
+    };
+    captured =
+      version === 5 ? { ...withTickets, version: 5, city: edition.festival.city } : withTickets;
+  }
   if (
     lineup.length > MAX_LINEUP_ENTRIES ||
-    Buffer.byteLength(JSON.stringify(withTickets), "utf8") > MAX_CONTEXT_BYTES
+    Buffer.byteLength(JSON.stringify(captured), "utf8") > MAX_CONTEXT_BYTES
   )
     throw new RecipeCatalogueContextError(
       "Recipe catalogue comparison context exceeds its size limit",
     );
-  const checked = (withTickets.version === 4 ? catalogueContextV4 : catalogueContextV3).safeParse(
-    withTickets,
-  );
+  const schema =
+    captured.version === 5
+      ? catalogueContextV5
+      : captured.version === 4
+        ? catalogueContextV4
+        : catalogueContextV3;
+  const checked = schema.safeParse(captured);
   if (!checked.success)
     throw new RecipeCatalogueContextError("Invalid recipe catalogue comparison context");
   return checked.data;
@@ -177,8 +204,8 @@ async function ticketProvenanceDigest(
 
 /** Historical version-2 pins remain reviewable, but lack the provenance fence for application. */
 export function catalogueContextMatches(
-  current: Awaited<ReturnType<typeof readRecipeCatalogueContext>>,
-  baseline: Extract<RecipeCatalogueContext, { version: 2 | 3 | 4 }>,
+  current: LiveCatalogueContext,
+  baseline: Extract<RecipeCatalogueContext, { version: 2 | LiveCatalogueVersion }>,
 ) {
   if (baseline.version !== 2) return isDeepStrictEqual(current, baseline);
   if (current.version !== 3) return false;

@@ -48,7 +48,7 @@ async function lockCandidateDecision(
     return blocked("eventMismatch");
   if (
     !programCandidate ||
-    baseline.version !== 4 ||
+    (baseline.version !== 4 && baseline.version !== 5) ||
     !completedAt ||
     programCandidate.fetchedAt > completedAt ||
     completedAt > match.checkedAt

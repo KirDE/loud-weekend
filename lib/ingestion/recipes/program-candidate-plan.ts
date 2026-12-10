@@ -7,7 +7,7 @@ import type { RecipeCatalogueContext } from "./catalogue-context.ts";
 
 export const programCandidateAcknowledgement = "ingestion.recipe.acknowledge-candidate";
 
-type Baseline = Extract<RecipeCatalogueContext, { version: 4 }>;
+type Baseline = Extract<RecipeCatalogueContext, { version: 4 | 5 }>;
 const lower = <Status extends string>(value: Status) => value.toLowerCase() as Lowercase<Status>;
 
 /** Reconcile the original candidate with the edition and identity projection used by ingestion. */
@@ -16,6 +16,8 @@ export async function planProgramCandidate(
   baseline: Baseline,
   candidate: FestivalCandidate,
 ) {
+  if (candidate.city !== undefined && baseline.version !== 5)
+    return { status: "blocked" as const, reason: "missingBaseline" as const };
   const festival = await tx.festival.findUnique({
     where: { id: baseline.festivalId, slug: candidate.festivalSlug },
     select: {
@@ -23,20 +25,21 @@ export async function planProgramCandidate(
       name: true,
       country: true,
       countryCode: true,
-      city: true,
+      city: baseline.version === 5,
       officialUrl: true,
       updatedAt: true,
       genres: true,
     },
   });
-  if (!festival) return { status: "blocked" as const, reason: "catalogueChanged" as const };
+  if (!festival || (baseline.version === 5 && festival.city !== baseline.city))
+    return { status: "blocked" as const, reason: "catalogueChanged" as const };
   const artists = await tx.artist.findMany({
     select: { id: true, slug: true, name: true, aliases: true },
   });
   const announced = baseline.lineup.filter(({ status }) => status === "ANNOUNCED");
   const current: Festival = {
     ...festival,
-    city: festival.city ?? undefined,
+    city: baseline.version === 5 ? (baseline.city ?? undefined) : undefined,
     updatedAt: festival.updatedAt.toISOString(),
     editionYear: baseline.year,
     startDate: baseline.startDate ?? undefined,
@@ -53,9 +56,26 @@ export async function planProgramCandidate(
       .map(({ artist }) => artist.name),
   };
   const result = evaluateCandidate(current, candidate, artists);
+  const cityChange = result.changes.find(({ field }) => field === "city");
+  if (cityChange) {
+    const reason = "The festival city is shared across editions and requires protected review";
+    cityChange.reviewRequired = true;
+    cityChange.reason = reason;
+    result.publishable = false;
+    if (!result.reviewReasons.includes(reason)) result.reviewReasons.push(reason);
+  }
+  // Navigation alone does not establish that ordinary admission is on sale.
+  const notificationChanges =
+    candidate.ticketStatus === "available"
+      ? result.changes
+      : result.changes.filter(({ kind }) => kind !== "tickets_changed");
   return {
     status: "planned" as const,
     result,
-    notificationEvents: notificationEventsForChanges(current, result.changes, result.fetchedAt),
+    notificationEvents: notificationEventsForChanges(
+      current,
+      notificationChanges,
+      result.fetchedAt,
+    ),
   };
 }

@@ -87,6 +87,8 @@ type Observation = {
   stockUnknown?: boolean;
   hiddenDate?: boolean;
   movedDateLocator?: boolean;
+  city?: string;
+  warningOnly?: boolean;
 };
 
 function storedProgram(slug: string) {
@@ -100,7 +102,9 @@ function storedProgram(slug: string) {
       const html = cheerio.load(doc.body);
       const base = {
         schemaVersion: 1, festivalSlug, sourceUrl: doc.url, fetchedAt: doc.observedAt,
-        evidence: [], warnings: [], observedEditionYears: [2027],
+        evidence: [],
+        warnings: html(".poster-review").length ? ["Lineup poster has no performer text"] : [],
+        observedEditionYears: [2027],
       };
       if (html(".competing-edition").length) {
         return { candidate: {
@@ -120,6 +124,8 @@ function storedProgram(slug: string) {
         ticketsUrl: new URL(html(".tickets").attr("href"), doc.url).href,
       };
       if (html(".ordinary a").length && html(".price").text()) facts.ticketStatus = "available";
+      const event = html('script[type="application/ld+json"]').text();
+      if (event) facts.city = JSON.parse(event).location.address.addressLocality;
       return {
         candidate: {
           ...base,
@@ -146,7 +152,12 @@ function storedProgram(slug: string) {
   );
 }
 
-async function fixture(t: TestContext, entryFetchPath?: string) {
+async function fixture(
+  t: TestContext,
+  entryFetchPath?: string,
+  currentCity?: string,
+  approvedTicketsPath = "/tickets",
+) {
   t.mock.method(globalThis, "fetch", async () => assert.fail("Unexpected external request"));
   const key = randomUUID();
   const slug = "native-candidate-" + key;
@@ -161,6 +172,7 @@ async function fixture(t: TestContext, entryFetchPath?: string) {
       name: "Example Festival",
       country: "Germany",
       countryCode: "DE",
+      city: currentCity,
       officialUrl: url,
       genres: [],
     },
@@ -239,9 +251,25 @@ async function fixture(t: TestContext, entryFetchPath?: string) {
     stockUnknown = false,
     hiddenDate = false,
     movedDateLocator = false,
+    city = currentCity,
+    warningOnly = false,
   }: Observation = {}) =>
     [
-      '<head><link rel="canonical" href="' + url + '"></head><body>',
+      '<head><link rel="canonical" href="' + url + '">',
+      city === undefined
+        ? ""
+        : '<script type="application/ld+json">' +
+          JSON.stringify({
+            "@type": "MusicEvent",
+            "@id": "#main-event",
+            name: editionText,
+            url,
+            startDate,
+            endDate,
+            location: { address: { addressLocality: city } },
+          }) +
+          "</script>",
+      "</head><body>",
       '<main data-fixture-edition="current"><h1>' + editionText + "</h1>",
       '<p data-fixture-range class="' +
         (movedDateLocator ? "edition-dates" : "interval") +
@@ -251,12 +279,15 @@ async function fixture(t: TestContext, entryFetchPath?: string) {
         range +
         "</p>",
       contradictoryEdition ? '<p class="competing-edition">2028</p>' : "",
+      warningOnly ? '<p class="poster-review">See poster</p>' : "",
       '<div class="acts" data-mode="' + (replacement ? "replacement" : "announced") + '">',
       ...lineup.map((name) => "<span data-fixture-artist>" + name + "</span>"),
-      '</div><a class="tickets" href="/tickets">Tickets</a></main>',
+      '</div><a class="tickets" href="' + approvedTicketsPath + '">Tickets</a></main>',
       '<section class="admission"><h2>' + admissionHeading + '</h2><article class="ordinary">',
       "<h3>" + ordinaryPass + '</h3><span class="duration">4 days</span>',
-      stockUnknown ? "" : '<p class="price">99 EUR</p><a href="/checkout">Buy</a>',
+      stockUnknown || currentCity !== undefined
+        ? ""
+        : '<p class="price">99 EUR</p><a href="/checkout">Buy</a>',
       "</article></section></body>",
     ].join("");
   const binding = recipeBinding.parse({
@@ -294,7 +325,15 @@ async function fixture(t: TestContext, entryFetchPath?: string) {
       legacyCommitSha: "1".repeat(40),
       inventoryEvidenceSha256: "2".repeat(64),
       transport: "directEntry",
-      fields: ["startDate", "endDate", "status", "lineup", "ordinaryAdmission"],
+      fields: [
+        "startDate",
+        "endDate",
+        "status",
+        "lineup",
+        ...(currentCity === undefined
+          ? ["ordinaryAdmission" as const]
+          : ["ticketsUrl" as const, "city" as const]),
+      ],
       effects: [
         "publication",
         "dateMovedNotification",
@@ -323,7 +362,8 @@ async function fixture(t: TestContext, entryFetchPath?: string) {
     },
   ];
   const expiresAt = new Date(Date.now() + 60_000).toISOString();
-  const baseline = () => readRecipeCatalogueContext(db, edition.id, 4);
+  const version = currentCity === undefined ? 4 : 5;
+  const baseline = () => readRecipeCatalogueContext(db, edition.id, version);
   const sealed = prepareProgramCaptureSet(binding, recipe, captures, expiresAt, acquisition);
   const result = await runRecipeProgram(recipe.source, programCaptureInput(binding, captures));
   assert(result.status === "parsed", JSON.stringify(result));
@@ -332,24 +372,37 @@ async function fixture(t: TestContext, entryFetchPath?: string) {
     profile: "candidate",
     registrationAuditId: registered.auditId,
     authorityAuditId,
-    allowedFields: ["lineup", "startDate", "endDate", "status", "ticketsUrl", "ticketStatus"],
+    allowedFields: [
+      "lineup",
+      "startDate",
+      "endDate",
+      "status",
+      "ticketsUrl",
+      currentCity === undefined ? "ticketStatus" : "city",
+    ],
     evidenceAuthority: {
       editionText,
       editionMarker: { attribute: "data-fixture-edition", value: "current" },
       artistMarker: "data-fixture-artist",
-      tickets: { url: ticketsUrl, text: "Tickets" },
-      admission: {
-        headingText: admissionHeading,
-        sectionMarker: ".admission",
-        headingMarker: "h2",
-        cardMarker: ".ordinary",
-        productText: ordinaryPass,
-        durationText: "4 days",
-        currency: "EUR",
-        checkoutUrl,
-        buyText: "Buy",
-        soldOutText: "Sold out",
-      },
+      tickets: { url: origin + approvedTicketsPath, text: "Tickets" },
+      ...(currentCity !== undefined
+        ? {
+            structuredEvent: { id: url + "#main-event", name: editionText },
+          }
+        : {
+            admission: {
+              headingText: admissionHeading,
+              sectionMarker: ".admission",
+              headingMarker: "h2",
+              cardMarker: ".ordinary",
+              productText: ordinaryPass,
+              durationText: "4 days",
+              currency: "EUR",
+              checkoutUrl,
+              buyText: "Buy",
+              soldOutText: "Sold out",
+            },
+          }),
     },
     acquisition,
     expiresAt,
@@ -393,7 +446,7 @@ async function fixture(t: TestContext, entryFetchPath?: string) {
     const body = html(observation);
     const lease = claimed ?? (await claimFixtureSlot());
     assert(lease);
-    assert.equal(lease.catalogueContext?.version, 4);
+    assert.equal(lease.catalogueContext?.version, version);
     const requests: string[] = [];
     const result = await executeDueRecipe(
       db,
@@ -555,6 +608,53 @@ test("the stored whole candidate preserves identity and order and leaves unknown
   const checked = await f.observe({ lineup: changedBill, stockUnknown: true });
   assert.deepEqual(checked.result, { status: "unchanged" });
   assert.equal((await f.publications()).length, 2);
+});
+
+test("a native city-aware program pins city and keeps ticket navigation separate from stock", async (t) => {
+  const f = await fixture(t, undefined, "Old Town");
+  const baseline = await f.baseline();
+  assert.equal(baseline.version, 5);
+  assert.equal(baseline.city, "Old Town");
+  const unchanged = await f.observe();
+  assert.deepEqual(unchanged.result, { status: "unchanged" });
+  assert.equal(
+    unchanged.capture.stagedAttempt?.candidate?.evidence.some(
+      (item) => item.field === "ticketStatus",
+    ),
+    false,
+  );
+  const updated = await f.observe({ city: "New Town" });
+  assert.deepEqual(updated.result, { status: "reviewPending" });
+  const staged = updated.capture.stagedAttempt?.candidate;
+  assert.equal(staged?.reviewState, "PENDING");
+  assert.deepEqual(
+    staged.diffs.map(({ field, beforeValue, afterValue, reviewRequired }) => ({
+      field,
+      before: beforeValue,
+      after: afterValue,
+      reviewRequired,
+    })),
+    [{ field: "city", before: "Old Town", after: "New Town", reviewRequired: true }],
+  );
+  assert.equal(updated.event, null);
+  assert.deepEqual(await f.publications(), []);
+  assert.deepEqual(await f.baseline(), baseline);
+});
+
+test("ticket navigation without ordinary stock updates the link without announcing a sale", async (t) => {
+  const path = "/official-passes";
+  const f = await fixture(t, undefined, "Old Town", path);
+  const where = { id: f.edition.id };
+  await db.festivalEdition.update({ where, data: { ticketStatus: "UNKNOWN" } });
+  const observed = await f.observe();
+  assert.equal(observed.result.status, "published");
+  const [publication] = await f.publications();
+  assert.deepEqual(publication.fields, ["ticketsUrl"]);
+  assert.deepEqual(publication.notificationOutbox, []);
+  assert.equal(publication.playlistRefresh, null);
+  const edition = await db.festivalEdition.findUniqueOrThrow({ where });
+  assert.equal(edition.ticketStatus, "UNKNOWN");
+  assert.equal(edition.ticketsUrl, new URL(path, f.url).href);
 });
 
 for (const scenario of [
@@ -1132,4 +1232,66 @@ test("the protected repair replays both sealed whole candidates and preserves th
   assert.deepEqual(await reviewProgramRepairEvent(db, apply), receipt);
   assert.deepEqual({ lineup: await f.lineup(), context: await f.baseline() }, canonical);
   assert.deepEqual(await f.publications(), publications);
+});
+
+test("a verified warning with no diffs remains an exact protected program repair control", async (t) => {
+  const f = await fixture(t);
+  await db.user.upsert({
+    where: { id: OPERATOR_ID },
+    create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
+    update: { email: OPERATOR_EMAIL, role: "ADMIN" },
+  });
+  const baseline = await f.baseline();
+  const healthy = await f.observe({ warningOnly: true });
+  assert.deepEqual(healthy.result, { status: "reviewPending" });
+  assert.equal(healthy.capture.stagedAttempt?.status, "REVIEW");
+  const candidate = healthy.capture.stagedAttempt?.candidate;
+  assert(candidate);
+  assert.deepEqual(candidate.diffs, []);
+  assert.equal(candidate.reviewState, "PENDING");
+  assert.equal(healthy.event, null);
+  assert.equal(healthy.current.reviewPinId, healthy.lease.pin.attemptId);
+  const failed = await f.observe({ warningOnly: true, movedDateLocator: true });
+  assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
+  assert(failed.event?.profile === "program-repair");
+  const event = programRepairEvent.parse((await prepareImportEvent(db, failed.event)).event);
+  const inspect = { operation: "inspectProgramRepairEvent" as const, actorId: OPERATOR_ID, event };
+  const where = { id: candidate.id };
+  await db.ingestionCandidate.update({ where, data: { warnings: ["Different warning"] } });
+  assert.deepEqual(await reviewProgramRepairEvent(db, inspect), {
+    status: "blocked",
+    reason: "healthyCaptureUnavailable",
+  });
+  await db.ingestionCandidate.update({
+    where,
+    data: { warnings: ["Lineup poster has no performer text"] },
+  });
+  const ready = await reviewProgramRepairEvent(db, inspect);
+  assert(ready.status === "ready", JSON.stringify(ready));
+  const bound = await readProgramRepairCase(db, {
+    actorId: OPERATOR_ID,
+    sourceId: f.source.id,
+    caseId: ready.caseId,
+  });
+  assert(bound.status === "ready");
+  assert.equal(bound.healthy.captureId, healthy.capture.id);
+  assert.equal(bound.healthy.manifestSha256, healthy.capture.manifestSha256);
+  const source = ready.program.text.replace(
+    'const intervalSelector = ".interval";',
+    'const intervalSelector = html(".interval").length ? ".interval" : ".edition-dates";',
+  );
+  const apply = {
+    operation: "applyProgramRepairEvent" as const,
+    actorId: OPERATOR_ID,
+    event,
+    caseId: ready.caseId,
+    source,
+  };
+  const accepted = await reviewProgramRepairEvent(db, apply);
+  assert(accepted.status === "applied", JSON.stringify(accepted));
+  assert.deepEqual(await reviewProgramRepairEvent(db, apply), accepted);
+  assert.equal((await f.state()).nextRunAt?.toISOString(), failed.current.nextRunAt?.toISOString());
+  assert.equal((await db.ingestionCandidate.findUniqueOrThrow({ where })).reviewState, "PENDING");
+  assert.deepEqual(await f.publications(), []);
+  assert.deepEqual(await f.baseline(), baseline);
 });

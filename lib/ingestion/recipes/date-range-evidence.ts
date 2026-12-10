@@ -1,5 +1,6 @@
 import { contains, type CheerioAPI } from "cheerio";
 import type { AnyNode } from "domhandler";
+import { isCalendarDate } from "../../domain/edition-dates.ts";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
 import { admissionVisible, namedCalendarRange } from "./admission-evidence.ts";
 
@@ -8,6 +9,7 @@ export const closedDateStatementFormats = [
   "englishInclusiveRange",
   "englishMonthDayChain",
   "englishDayList",
+  "spanishNamedMonthRange",
 ] as const;
 type Statement = { template: string; format: (typeof closedDateStatementFormats)[number] };
 type VisibleStatement = Statement & {
@@ -23,6 +25,21 @@ type Selection = ReturnType<CheerioAPI>;
 const text = (value: string) => value.normalize("NFC").trim().replace(/\s+/gu, " ");
 const MAX_STATEMENT_LENGTH = 1_200;
 const MAX_SCOPE_MATCHES = 32;
+const MAX_NAMED_RANGE_DAYS = 14;
+const spanishMonths = [
+  "enero",
+  "febrero",
+  "marzo",
+  "abril",
+  "mayo",
+  "junio",
+  "julio",
+  "agosto",
+  "septiembre",
+  "octubre",
+  "noviembre",
+  "diciembre",
+];
 
 function ordinalSuffix(day: number) {
   if (day >= 11 && day <= 13) return "th";
@@ -34,8 +51,33 @@ function consecutiveRange(year: number, month: string, days: number[]) {
   return namedCalendarRange(year, month, days[0], days[days.length - 1]);
 }
 
+function spanishNamedRange(value: string, year: number) {
+  const parts =
+    /^(\d{1,2}) (?:de )?([a-z]+)\s*[-–—]\s*(\d{1,2}) (?:de )?([a-z]+) (?:de )?(20\d{2})$/i.exec(
+      value,
+    );
+  if (!parts || Number(parts[5]) !== year) return;
+  const [, first, firstMonth, last, lastMonth] = parts;
+  const month = spanishMonths.indexOf(firstMonth.toLowerCase()) + 1;
+  const endMonth = spanishMonths.indexOf(lastMonth.toLowerCase()) + 1;
+  const day = (part: string, month: number) =>
+    `${year}-${String(month).padStart(2, "0")}-${part.padStart(2, "0")}`;
+  const startDate = day(first, month);
+  const endDate = day(last, endMonth);
+  if (
+    !isCalendarDate(startDate) ||
+    !isCalendarDate(endDate) ||
+    startDate > endDate ||
+    Date.parse(endDate) - Date.parse(startDate) > MAX_NAMED_RANGE_DAYS * 86_400_000
+  )
+    return;
+  return { startDate, endDate, year, month };
+}
+
 function calendarRange(value: string, year: number, format: Statement["format"]) {
   switch (format) {
+    case "spanishNamedMonthRange":
+      return spanishNamedRange(value, year);
     case "englishOrdinalRange": {
       const parts = /^(\d{1,2})(st|nd|rd|th)\s*[-–—]\s*(\d{1,2})(st|nd|rd|th) ([a-z]+)$/i.exec(
         value,
@@ -67,7 +109,7 @@ function calendarRange(value: string, year: number, format: Statement["format"])
   }
 }
 
-function readStatement(value: string, { template, format }: Statement) {
+export function readClosedDateStatement(value: string, { template, format }: Statement) {
   const [before, between, after] = template.split(/\{year\}|\{range\}/);
   if (!value.startsWith(before) || !value.endsWith(after)) return;
   const framed = value.slice(before.length, value.length - after.length);
@@ -117,7 +159,7 @@ export function readDateRangeEvidence(html: CheerioAPI, primarySelector: string,
     if (witness.kind === "title" ? !selected.parent().is("head") : !selected.closest("body").length)
       return;
     const statement = visibleText(html, selected);
-    const range = statement && readStatement(statement, witness);
+    const range = statement && readClosedDateStatement(statement, witness);
     if (!range) return;
     nodes.push(node);
     observed.push({
