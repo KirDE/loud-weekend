@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { load } from "cheerio";
-import { stockStatementStructureSha256 } from "../lib/ingestion/recipe-program/candidate-stock-statement.ts";
+import {
+  stockStatementStructureSha256,
+  stockStatementTextSha256,
+} from "../lib/ingestion/recipe-program/candidate-stock-statement.ts";
 import { verifyProgramCandidateEvidence } from "../lib/ingestion/recipe-program/candidate-evidence.ts";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
 import {
@@ -48,7 +51,7 @@ const scope = {
   heading: { selector: "h1", text: heading },
   statement: { selector: ".claim", text: statement },
   publishedAt,
-  articleTextSha256: sha256Text([heading, statement, qualification].join(" ")),
+  articleTextSha256: stockStatementTextSha256(load(body)("#notice")),
   decorativeImages: [
     {
       href: asset,
@@ -203,6 +206,30 @@ test("a stock notice cannot authorize sale, a ticket link, another capture or an
     "blocked",
   );
   assert.equal(verify(body, { ...candidate, observedEditionYears: [2026] }).status, "blocked");
+});
+
+test("changed editorial prose creates a stable diagnostic distinct from structural changes", () => {
+  const withNotice = (notice) => body.replace("</article>", "</article>" + notice);
+  const warning = (content) => {
+    const result = verify(content);
+    assert.equal(result.status, "diagnostic");
+    assert.deepEqual(result.candidate.evidence, []);
+    assert.equal(result.candidate.ticketStatus, undefined);
+    return result.candidate.warnings[0];
+  };
+  const hidden = body.replace('<article id="notice">', '<article id="notice" class="conceal">');
+  const reopening = warning(withNotice("<p>New ordinary passes have gone on sale.</p>"));
+  assert.notEqual(reopening, warning(hidden));
+  assert.equal(reopening, warning(withNotice("<p>New  ORDINARY   passes have gone on sale.</p>")));
+  assert.notEqual(
+    reopening,
+    warning(withNotice("<p>The release of new passes was cancelled.</p>")),
+  );
+  assert.notEqual(
+    warning(hidden),
+    warning(body.replace(qualification, "Ordinary sales reopened.")),
+  );
+  assert.equal(warning(hidden), warning(withNotice("<p hidden>New passes on sale.</p>")));
 });
 
 test("source review authorizes standalone stock only with the normal notification capability", () => {

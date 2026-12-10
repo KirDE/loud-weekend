@@ -560,20 +560,26 @@ export function verifyProgramCandidateEvidence(
     if (decoded.status !== "decoded") return decoded;
     const { candidate, fields } = decoded;
     if (candidate.ticketStatus !== "sold_out") return blocked;
-    const excerpt = readStockStatement(
+    const statement = readStockStatement(
       document,
       evidence.data.stockStatement,
       authority.editionYear,
     );
-    if (!excerpt || candidate.warnings.length) {
+    if (statement.status !== "verified" || candidate.warnings.length) {
       const { ticketStatus: _stock, fieldEditionYears: _fieldYears, ...retained } = candidate;
+      const changed = statement.status === "unverified" && statement.changedEditorialSha256;
       return {
         status: "diagnostic" as const,
         candidate: {
           ...retained,
           observedEditionYears: [],
           evidence: [],
-          warnings: ["The reviewed whole-event ticket stock statement could not be verified"],
+          warnings: [
+            changed
+              ? "The official ticket article has changed editorial text. Evidence reference " +
+                changed
+              : "The reviewed whole-event ticket stock statement could not be verified",
+          ],
         },
       };
     }
@@ -588,7 +594,7 @@ export function verifyProgramCandidateEvidence(
           sourceUrl: document.url,
           observedAt: document.observedAt,
           contentHash: sha256Text(document.body),
-          excerpt,
+          excerpt: statement.excerpt,
           adapter: "recipe-program",
         },
       ],

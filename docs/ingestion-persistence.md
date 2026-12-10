@@ -393,7 +393,10 @@ unchanged URL. Decorative images must also be explicitly reviewed. The program
 output supplies its ordinary candidate. This lane supports only a stock sellout
 from the notice. Missing or changed evidence stages a diagnostic without stock
 facts. Keep this lane inactive in production until its protected diagnostic
-handoff is verified. Once a stock change publishes, it uses existing
+handoff is verified. A bounded digest of normalized changes in the verified
+editorial region distinguishes materially new wording from a repeated hold.
+Only the digest enters the warning. Unverified structural changes keep the
+ordinary diagnostic. Once a stock change publishes, it uses existing
 festival notifications and schedules no playlist refresh.
 
 Deploying this API does not change any selection. Default-mode release checks

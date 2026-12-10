@@ -16,7 +16,10 @@ import {
 } from "../lib/ingestion/import-events.ts";
 import { claimNextDueSource, claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import type { PublishedNotificationEvent } from "../lib/ingestion/notification-events.ts";
-import { stockStatementStructureSha256 } from "../lib/ingestion/recipe-program/candidate-stock-statement.ts";
+import {
+  stockStatementStructureSha256,
+  stockStatementTextSha256,
+} from "../lib/ingestion/recipe-program/candidate-stock-statement.ts";
 import { readProgramRepairCase } from "../lib/ingestion/recipe-program/repair-case.ts";
 import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
 import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
@@ -103,7 +106,7 @@ type Observation = {
   movedCardLocator?: boolean;
   conflictingLocality?: boolean;
   competingLocalityStatement?: boolean;
-  reopenedStock?: boolean;
+  reopenedStock?: string;
   concealedStock?: boolean;
 };
 
@@ -146,7 +149,7 @@ const stockAuthority = {
     heading: { selector: "h1", text: stockHeading },
     statement: { selector: ".claim", text: stockClaim },
     publishedAt: stockPublishedAt,
-    articleTextSha256: sha256Text(`${stockHeading} ${stockClaim}`),
+    articleTextSha256: stockStatementTextSha256(load(stockArticle)("#notice"))!,
   },
 } as const;
 const rosterTitle = "Lineup - Example Festival 2027 - July 7-8-9-10";
@@ -412,7 +415,7 @@ async function fixture(
     movedCardLocator = false,
     conflictingLocality = false,
     competingLocalityStatement = false,
-    reopenedStock = false,
+    reopenedStock,
     concealedStock = false,
   }: Observation = {}) => {
     if (stock) {
@@ -424,7 +427,7 @@ async function fixture(
           (concealedStock
             ? stockArticle.replace('id="notice"', 'id="notice" class="conceal-stock"')
             : stockArticle),
-        reopenedStock ? "<p>New ordinary passes have gone on sale.</p>" : "",
+        reopenedStock ? "<p>" + reopenedStock + "</p>" : "",
         "</main></body>",
       ].join("");
     }
@@ -1129,9 +1132,15 @@ test("ticket navigation without ordinary stock updates the link without announci
 
 test("the direct stock statement holds changed evidence and records one stock-only publication", async (t) => {
   const f = await fixture(t, undefined, undefined, "stockStatement");
+  await db.user.upsert({
+    where: { id: OPERATOR_ID },
+    create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
+    update: { email: OPERATOR_EMAIL, role: "ADMIN" },
+  });
   const initial = await f.baseline();
   const roster = await f.lineup();
-  for (const observation of [{ reopenedStock: true }, { concealedStock: true }]) {
+  const reopen = { reopenedStock: "New ordinary passes have gone on sale." };
+  for (const observation of [{ concealedStock: true }, reopen]) {
     const held = await f.observe(observation);
     assert.deepEqual(held.result, { status: "reviewPending" });
     assert.deepEqual(held.manifest.programResult?.outcome, {
@@ -1144,6 +1153,24 @@ test("the direct stock statement holds changed evidence and records one stock-on
     assert.deepEqual(staged.candidate.diffs, []);
     assert.deepEqual(staged.candidate.evidence, []);
     assert.equal(Object.hasOwn(staged.candidate.normalized as object, "ticketStatus"), false);
+    assert(held.event?.profile === "candidate");
+    assert.equal(held.event.decision, "warningHold");
+    const event = programCandidateReviewEvent.parse(
+      (await prepareImportEvent(db, held.event)).event,
+    );
+    const inspection = await reviewProgramCandidateHold(db, {
+      operation: "inspectProgramCandidateEvent",
+      actorId: OPERATOR_ID,
+      event,
+    });
+    assert(inspection.status === "ready", JSON.stringify(inspection));
+    const receipt = await reviewProgramCandidateHold(db, {
+      operation: "holdProgramCandidateEvent",
+      actorId: OPERATOR_ID,
+      event,
+      decisionSha256: inspection.decisionSha256,
+    });
+    assert.equal(receipt.status, "held", JSON.stringify(receipt));
     assert.equal(held.current.consecutiveFailures, 0);
     assert.equal(held.current.lastAttemptAt?.getTime(), held.current.lastSuccessAt?.getTime());
     assert.equal(
@@ -1153,6 +1180,8 @@ test("the direct stock statement holds changed evidence and records one stock-on
     assert.deepEqual(await f.publications(), []);
     assert.deepEqual(await f.baseline(), initial);
   }
+  const repeated = await f.observe({ reopenedStock: "New  ORDINARY   passes have gone on sale." });
+  assert.equal(repeated.event, null);
 
   const changed = await f.observe();
   assert.equal(changed.result.status, "published");

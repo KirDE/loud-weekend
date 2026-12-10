@@ -74,7 +74,14 @@ const MAX_STYLESHEETS = 64;
 const MAX_STYLESHEET_BYTES = 128 * 1024;
 const MAX_ARTICLE_STRUCTURE_BYTES = 64 * 1024;
 const MAX_ARTICLE_ANCESTORS = 24;
+const MAX_EDITORIAL_SIBLINGS = 8;
 const text = (element: Selection) => renderedTicketText(element).normalize("NFC");
+const editorialText = (value: string) => value.replace(/\s+/gu, " ").trim().toLowerCase();
+
+export function stockStatementTextSha256(article: Selection) {
+  const prose = editorialText(text(article));
+  if (prose && prose.length <= MAX_ARTICLE_TEXT) return sha256Text(prose);
+}
 
 /** Pin the ordered stylesheet controls present in the reviewed HTML, including inline CSS. */
 export function stockStatementStylesSha256(html: CheerioAPI) {
@@ -113,20 +120,11 @@ export function stockStatementStructureSha256(article: Selection) {
 
 function hasClosedEditorialBoundary(
   html: CheerioAPI,
+  boundary: Selection,
   article: Selection,
   authority: StockStatementAuthority,
 ) {
-  const { selector, precedingNavigation } = authority.editorialBoundary;
-  const boundary = html(selector);
-  if (
-    boundary.length !== 1 ||
-    !boundary.is("main,article,div,section") ||
-    article.parent()[0] !== boundary[0] ||
-    article.closest(outsideArticle).length ||
-    !admissionVisible(html, article) ||
-    article.parents().is("[style]")
-  )
-    return false;
+  const { precedingNavigation } = authority.editorialBoundary;
   const content = boundary
     .contents()
     .toArray()
@@ -140,6 +138,39 @@ function hasClosedEditorialBoundary(
     content[1] === article[0] &&
     sha256Text(html.html(navigation[0])) === precedingNavigation.markupSha256
   );
+}
+
+function changedEditorialSha256(
+  html: CheerioAPI,
+  boundary: Selection,
+  article: Selection,
+  authority: StockStatementAuthority,
+  articleSha256: string | undefined,
+) {
+  if (!articleSha256 || boundary.children().length > MAX_EDITORIAL_SIBLINGS) return;
+  const navigation = authority.editorialBoundary.precedingNavigation;
+  const prose = boundary
+    .children("article,section,p,h1,h2,h3,h4,h5,h6,div")
+    .toArray()
+    .flatMap((node) => {
+      const notice = html(node);
+      if (
+        node === article[0] ||
+        (navigation && notice.is(navigation.locator)) ||
+        notice.is(outsideArticle) ||
+        notice.find(outsideArticle + ",script,style,template,noscript").length ||
+        notice.find("*").length > MAX_SCOPED_EVIDENCE_ELEMENTS ||
+        !admissionVisible(html, notice.add(notice.find("*")))
+      )
+        return [];
+      const value = editorialText(text(notice));
+      return value ? [value] : [];
+    });
+  if (
+    (prose.length || articleSha256 !== authority.articleTextSha256) &&
+    prose.join("\n").length <= MAX_ARTICLE_TEXT
+  )
+    return sha256Text(JSON.stringify({ articleSha256, prose }));
 }
 
 function exactHeadAttribute(html: CheerioAPI, selector: string, field: string, expected: string) {
@@ -237,10 +268,7 @@ export function readStockStatement(
 ) {
   const html = load(document.body);
   const article = html(authority.article);
-  const heading = htmlChildren(article, authority.heading.selector);
-  const statement = htmlChildren(article, authority.statement.selector).filter(
-    (_, node) => text(html(node)) === authority.statement.text,
-  );
+  const boundary = html(authority.editorialBoundary.selector);
   const publishedAt = Date.parse(authority.publishedAt);
   if (
     html("base[href]").length ||
@@ -257,7 +285,12 @@ export function readStockStatement(
     article.length !== 1 ||
     !article.is("article,div,section") ||
     !article.closest("body").length ||
-    !hasClosedEditorialBoundary(html, article, authority) ||
+    boundary.length !== 1 ||
+    !boundary.is("main,article,div,section") ||
+    article.parent()[0] !== boundary[0] ||
+    article.closest(outsideArticle).length ||
+    !admissionVisible(html, article) ||
+    article.parents().is("[style]") ||
     stockStatementStylesSha256(html) !== authority.stylesheetSha256 ||
     stockStatementStructureSha256(article) !== authority.articleStructureSha256 ||
     !hasClosedArticleMarkup(html, article, authority) ||
@@ -265,21 +298,37 @@ export function readStockStatement(
       html,
       article.add(article.parentsUntil("body")).add(article.find("*")),
       year,
-    ) ||
+    )
+  )
+    return { status: "unverified" as const };
+  const heading = htmlChildren(article, authority.heading.selector);
+  const statement = htmlChildren(article, authority.statement.selector).filter(
+    (_, node) => text(html(node)) === authority.statement.text,
+  );
+  const articleSha256 = stockStatementTextSha256(article);
+  if (
+    !hasClosedEditorialBoundary(html, boundary, article, authority) ||
     heading.length !== 1 ||
     !heading.is(headings) ||
     text(heading) !== authority.heading.text ||
     statement.length !== 1 ||
     !namesExactEdition(authority.heading.text, year) ||
     !namesExactEdition(authority.statement.text, year) ||
-    !approvedDecorations(html, article, authority, new URL(document.url).origin)
+    !approvedDecorations(html, article, authority, new URL(document.url).origin) ||
+    articleSha256 !== authority.articleTextSha256
   )
-    return;
-  const editorialText = text(article);
-  if (
-    editorialText.length > MAX_ARTICLE_TEXT ||
-    sha256Text(editorialText) !== authority.articleTextSha256
-  )
-    return;
-  return [authority.heading.text, authority.publishedAt, authority.statement.text].join("; ");
+    return {
+      status: "unverified" as const,
+      changedEditorialSha256: changedEditorialSha256(
+        html,
+        boundary,
+        article,
+        authority,
+        articleSha256,
+      ),
+    };
+  return {
+    status: "verified" as const,
+    excerpt: [authority.heading.text, authority.publishedAt, authority.statement.text].join("; "),
+  };
 }
