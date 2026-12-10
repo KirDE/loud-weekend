@@ -152,7 +152,12 @@ function storedProgram(slug: string) {
   );
 }
 
-async function fixture(t: TestContext, entryFetchPath?: string, currentCity?: string) {
+async function fixture(
+  t: TestContext,
+  entryFetchPath?: string,
+  currentCity?: string,
+  approvedTicketsPath = "/tickets",
+) {
   t.mock.method(globalThis, "fetch", async () => assert.fail("Unexpected external request"));
   const key = randomUUID();
   const slug = "native-candidate-" + key;
@@ -277,7 +282,7 @@ async function fixture(t: TestContext, entryFetchPath?: string, currentCity?: st
       warningOnly ? '<p class="poster-review">See poster</p>' : "",
       '<div class="acts" data-mode="' + (replacement ? "replacement" : "announced") + '">',
       ...lineup.map((name) => "<span data-fixture-artist>" + name + "</span>"),
-      '</div><a class="tickets" href="/tickets">Tickets</a></main>',
+      '</div><a class="tickets" href="' + approvedTicketsPath + '">Tickets</a></main>',
       '<section class="admission"><h2>' + admissionHeading + '</h2><article class="ordinary">',
       "<h3>" + ordinaryPass + '</h3><span class="duration">4 days</span>',
       stockUnknown || currentCity !== undefined
@@ -379,7 +384,7 @@ async function fixture(t: TestContext, entryFetchPath?: string, currentCity?: st
       editionText,
       editionMarker: { attribute: "data-fixture-edition", value: "current" },
       artistMarker: "data-fixture-artist",
-      tickets: { url: ticketsUrl, text: "Tickets" },
+      tickets: { url: origin + approvedTicketsPath, text: "Tickets" },
       ...(currentCity !== undefined
         ? {
             structuredEvent: { id: url + "#main-event", name: editionText },
@@ -634,6 +639,22 @@ test("a native city-aware program pins city and keeps ticket navigation separate
   assert.equal(updated.event, null);
   assert.deepEqual(await f.publications(), []);
   assert.deepEqual(await f.baseline(), baseline);
+});
+
+test("ticket navigation without ordinary stock updates the link without announcing a sale", async (t) => {
+  const path = "/official-passes";
+  const f = await fixture(t, undefined, "Old Town", path);
+  const where = { id: f.edition.id };
+  await db.festivalEdition.update({ where, data: { ticketStatus: "UNKNOWN" } });
+  const observed = await f.observe();
+  assert.equal(observed.result.status, "published");
+  const [publication] = await f.publications();
+  assert.deepEqual(publication.fields, ["ticketsUrl"]);
+  assert.deepEqual(publication.notificationOutbox, []);
+  assert.equal(publication.playlistRefresh, null);
+  const edition = await db.festivalEdition.findUniqueOrThrow({ where });
+  assert.equal(edition.ticketStatus, "UNKNOWN");
+  assert.equal(edition.ticketsUrl, new URL(path, f.url).href);
 });
 
 for (const scenario of [

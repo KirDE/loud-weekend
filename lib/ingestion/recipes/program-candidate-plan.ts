@@ -64,9 +64,18 @@ export async function planProgramCandidate(
     result.publishable = false;
     if (!result.reviewReasons.includes(reason)) result.reviewReasons.push(reason);
   }
+  // Navigation alone does not establish that ordinary admission is on sale.
+  const notificationChanges =
+    candidate.ticketStatus === "available"
+      ? result.changes
+      : result.changes.filter(({ kind }) => kind !== "tickets_changed");
   return {
     status: "planned" as const,
     result,
-    notificationEvents: notificationEventsForChanges(current, result.changes, result.fetchedAt),
+    notificationEvents: notificationEventsForChanges(
+      current,
+      notificationChanges,
+      result.fetchedAt,
+    ),
   };
 }
