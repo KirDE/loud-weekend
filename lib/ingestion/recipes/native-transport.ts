@@ -6,6 +6,8 @@ import type { ClientRequest, IncomingMessage } from "node:http";
 import { BlockList, isIP } from "node:net";
 import { Readable } from "node:stream";
 import { SOURCE_HTTP_HEADERS } from "../source-http-headers.ts";
+import type { RecipeDocumentRequestOptions } from "./acquisition.ts";
+import { discoverProgramHtmlChildren } from "./program-html-links.ts";
 import { recipeBinding } from "./schema.ts";
 
 const special = new BlockList();
@@ -99,8 +101,17 @@ export function createNativeRecipeRequest(
   const fetchPaths = binding.entryFetchPath ? [binding.entryFetchPath] : binding.documentPaths;
   const paths = new Map(fetchPaths.map((path) => [binding.origin + path, path]));
 
-  return async (url: string, { signal }: { redirect: "manual"; signal: AbortSignal }) => {
-    const path = paths.get(url);
+  const entryUrl = binding.origin + binding.entryPath;
+  return async (url: string, { signal, linkedHtmlParent }: RecipeDocumentRequestOptions) => {
+    let path = paths.get(url);
+    if (binding.linkedHtml && url !== entryUrl) {
+      const discovery = linkedHtmlParent && discoverProgramHtmlChildren(binding, linkedHtmlParent);
+      path =
+        discovery?.status === "proved" &&
+        discovery.roles.some((role) => role.outcome === "approved" && role.url === url)
+          ? new URL(url).pathname
+          : undefined;
+    }
     if (!path) throw new Error("Recipe document is outside its registered binding");
     const answers = await resolveWithDeadline(resolve, hostname, signal);
     const address = answers[0];

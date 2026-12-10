@@ -12,6 +12,7 @@ import {
   type RecipeOriginBudget,
 } from "./origin-budget.ts";
 import { programDocumentRoutes, provesLinkedTextRoute } from "./program-captures.ts";
+import { discoverProgramHtmlChildren } from "./program-html-links.ts";
 import { diagnoseRecipeReplay } from "./replay.ts";
 import {
   MAX_DOCUMENT_BYTES,
@@ -22,11 +23,14 @@ import {
   validateRecipePair,
 } from "./schema.ts";
 
+export type RecipeDocumentRequestOptions = {
+  redirect: "manual";
+  signal: AbortSignal;
+  linkedHtmlParent?: Capture;
+};
+
 /** Trusted capability: one policy-checked GET; no redirects, retries, or fallback. No default live adapter. */
-type RequestDocument = (
-  url: string,
-  options: { redirect: "manual"; signal: AbortSignal },
-) => Promise<Response>;
+type RequestDocument = (url: string, options: RecipeDocumentRequestOptions) => Promise<Response>;
 type AcquiredDocument = Omit<Capture, "url"> & { receipt: CaptureAcquisition };
 
 async function readBody(
@@ -82,10 +86,15 @@ function createBoundedRecipeRequest(
     maxBytes: number,
     signal: AbortSignal,
     pause: (value: string | null) => void,
+    linkedHtmlParent?: Capture,
   ): Promise<AcquiredDocument | Failure> {
     try {
       signal.throwIfAborted();
-      const response = await request(url, { redirect: "manual", signal });
+      const response = await request(url, {
+        redirect: "manual",
+        signal,
+        ...(linkedHtmlParent && { linkedHtmlParent }),
+      });
       if (response.redirected || (response.url !== "" && response.url !== url)) {
         await response.body?.cancel();
         return { reason: "destinationChanged" };
@@ -147,6 +156,7 @@ function createBoundedRecipeRequest(
     maxBytes: number,
     signal: AbortSignal,
     deadline: number,
+    linkedHtmlParent?: Capture,
   ): Promise<AcquiredDocument | Failure> {
     if (signal.aborted || performance.now() >= deadline) return { reason: "deadline" };
     const claim = await claimOrigin(origin);
@@ -158,9 +168,16 @@ function createBoundedRecipeRequest(
       result =
         performance.now() >= deadline
           ? { reason: "deadline" }
-          : await fetchDocument(url, expectedFormat, maxBytes, signal, (value) => {
-              retryAfter = value;
-            });
+          : await fetchDocument(
+              url,
+              expectedFormat,
+              maxBytes,
+              signal,
+              (value) => {
+                retryAfter = value;
+              },
+              linkedHtmlParent,
+            );
     } finally {
       owned = await claim.finish(retryAfter);
     }
@@ -212,7 +229,7 @@ export function createRecipeAcquirer(
   };
 }
 
-/** Acquire the exact direct entry or its one independently authorized linked document. */
+/** Acquire the exact direct entry and any independently authorized linked documents. */
 export function createProgramAcquirer(
   request: RequestDocument,
   claimOrigin: RecipeOriginBudget,
@@ -225,14 +242,14 @@ export function createProgramAcquirer(
     const route =
       requestedUrl === undefined ? routes[0] : routes.find(({ url }) => url === requestedUrl);
     if (!route) throw new Error("Program requested a document outside its bound public routes");
-    if (binding.linkedText && route.stepId !== "entry")
-      throw new Error("Linked text requires acquisition of its approved parent");
+    if ((binding.linkedText || binding.linkedHtml) && route.stepId !== "entry")
+      throw new Error("Linked acquisition requires its approved parent");
     const signal = AbortSignal.timeout(RECIPE_ACQUISITION_MS);
     const deadline = performance.now() + RECIPE_ACQUISITION_MS;
     const result = await acquireOne(
       binding.origin,
       route.stepId === "entry" ? recipeEntryFetchUrl(binding) : route.url,
-      binding.linkedText ? "html" : undefined,
+      binding.linkedText || binding.linkedHtml ? "html" : undefined,
       MAX_DOCUMENT_BYTES,
       signal,
       deadline,
@@ -241,14 +258,42 @@ export function createProgramAcquirer(
       return { captures: [], acquisition: [], failures: [{ ...result, stepId: route.stepId }] };
     const { receipt, ...capture } = result;
     const parent = { ...capture, url: route.url };
-    if (!binding.linkedText) return { captures: [parent], acquisition: [receipt], failures: [] };
-    const child = routes[1];
-    const unavailable = (failure: Failure) => ({
+    const unavailable = (stepId: string, failure: Failure) => ({
       captures: [],
       acquisition: [],
-      failures: [{ ...failure, stepId: child.stepId }],
+      failures: [{ ...failure, stepId }],
     });
-    if (!provesLinkedTextRoute(binding, parent)) return unavailable({ reason: "linkEvidence" });
+    if (binding.linkedHtml) {
+      const discovery = discoverProgramHtmlChildren(binding, parent);
+      if (discovery.status !== "proved")
+        return unavailable(discovery.role, { reason: "linkEvidence" });
+      const captures = [parent];
+      const acquisition = [receipt];
+      for (const role of discovery.roles) {
+        if (role.outcome === "absent") continue;
+        const result = await acquireOne(
+          binding.origin,
+          role.url,
+          "html",
+          MAX_DOCUMENT_BYTES,
+          signal,
+          deadline,
+          parent,
+        );
+        if ("reason" in result) return unavailable(role.role, result);
+        const { receipt: linkedReceipt, ...linked } = result;
+        if (!linked.body.trim()) return unavailable(role.role, { reason: "emptyBody" });
+        if (linked.observedAt < captures.at(-1)!.observedAt)
+          return unavailable(role.role, { reason: "transport" });
+        captures.push({ ...linked, url: role.url });
+        acquisition.push(linkedReceipt);
+      }
+      return { captures, acquisition, failures: [] };
+    }
+    if (!binding.linkedText) return { captures: [parent], acquisition: [receipt], failures: [] };
+    const child = routes[1];
+    if (!provesLinkedTextRoute(binding, parent))
+      return unavailable(child.stepId, { reason: "linkEvidence" });
     const linked = await acquireOne(
       binding.origin,
       child.url,
@@ -257,9 +302,9 @@ export function createProgramAcquirer(
       signal,
       deadline,
     );
-    if ("reason" in linked) return unavailable(linked);
+    if ("reason" in linked) return unavailable(child.stepId, linked);
     const { receipt: linkedReceipt, ...linkedCapture } = linked;
-    if (!linkedCapture.body.trim()) return unavailable({ reason: "emptyBody" });
+    if (!linkedCapture.body.trim()) return unavailable(child.stepId, { reason: "emptyBody" });
     return {
       captures: [parent, { ...linkedCapture, url: child.url }],
       acquisition: [receipt, linkedReceipt],

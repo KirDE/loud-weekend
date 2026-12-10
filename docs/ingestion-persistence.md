@@ -109,6 +109,21 @@ The verifier compares the exact dates, edition and locality, then
 records the child’s real URL, timestamp and hash as field evidence. The source
 still uses its original registered URL for selection, scheduling and rollback.
 
+An offline executable binding can describe two ordered same-origin HTML roles
+under the existing V3 capture format. One role requires a link to a pinned
+path. The other chooses the first eligible link in a uniquely witnessed
+visible main-page section, from edition-year path prefixes stored in the
+binding. The sealed parent establishes each role's exact route or its absence.
+Once a route is established, that child is required. A failed child discards
+the collection and retains the shared origin backoff. Replay derives the same
+roles and routes from the sealed parent before accepting any child.
+
+All three documents share the existing acquisition deadline and origin budget
+and retain the ordinary per-document byte and aggregate slot limits. The
+parser receives only captured documents, keyed by their roles. These bindings
+are unavailable to native selection until their full source and publication
+scope can be reviewed and preserved.
+
 The worker seals the original candidate with its collected inputs. It checks
 the candidate's source, observation time, edition and field coverage, then
 reads the claimed witnesses from the approved capture.
