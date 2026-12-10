@@ -68,7 +68,9 @@ const commit = "1".repeat(40);
 const cadenceSeconds = 86400;
 
 async function archiveFixture(t: TestContext, recipe: { revision: number } = archiveFixtureRecipe) {
-  const slug = "recipe-archive-" + randomUUID();
+  // The archived HTML embeds this hostname. Keep random digits out of the edition scan.
+  const hostKey = randomUUID().replace(/\d/g, (digit) => "ghijklmnop"[Number(digit)]);
+  const slug = "recipe-archive-" + hostKey;
   const origin = `https://${slug}.example.test`;
   const url = origin + "/";
   const binding = archiveFixtureBinding(origin);
