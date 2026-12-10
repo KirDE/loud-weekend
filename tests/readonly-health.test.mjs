@@ -113,9 +113,14 @@ function fixture() {
   const db = {
     festivalSource: {
       ...delegate("source", sources),
-      groupBy: async (query) => {
+      findMany: async (query) => {
         queries.push(["parser", query]);
-        return structuredClone(parserRows);
+        return parserRows.flatMap(({ _count, ...row }) =>
+          Array.from({ length: _count._all }, () => ({
+            ...structuredClone(row),
+            recipeActivation: null,
+          })),
+        );
       },
     },
     ingestionNotificationOutbox: delegate("outbox", outbox),
@@ -259,10 +264,10 @@ test("malformed clock fails before reads", async () => {
   }
 });
 
-test("DB errors and malformed counts fail closed across every delegate, including valid parser groups", async () => {
+test("DB errors and malformed counts fail closed across every delegate, including selected parser rows", async () => {
   for (const [delegate, method] of [
     ["festivalSource", "count"],
-    ["festivalSource", "groupBy"],
+    ["festivalSource", "findMany"],
     ["ingestionNotificationOutbox", "count"],
     ["catalogPlaylistRefresh", "count"],
   ]) {
@@ -282,22 +287,19 @@ test("DB errors and malformed counts fail closed across every delegate, includin
       db[delegate].count = async () => bad;
       await assertSafeFailure(readonlyDueHealth(db, now));
     }
-    for (const index of [0, 1]) {
-      const { db } = fixture();
-      db.festivalSource.groupBy = async () =>
-        parserRows.map((row, i) => (i === index ? { ...row, _count: { _all: bad } } : row));
-      await assertSafeFailure(readonlyDueHealth(db, now));
-    }
   }
+  const { _count, ...validRow } = parserRows[0];
+  const row = { ...validRow, recipeActivation: null };
   for (const rows of [
     null,
     {},
     [{}],
-    [{ ...parserRows[0], _count: null }],
-    [1, 1].map(() => ({ ...parserRows[1], _count: { _all: Number.MAX_SAFE_INTEGER } })),
+    [{ ...row, strategies: null }],
+    [{ ...row, recipeActivation: { revision: 0 } }],
+    [{ ...row, recipeActivation: { revision: privateText } }],
   ]) {
     const { db } = fixture();
-    db.festivalSource.groupBy = async () => rows;
+    db.festivalSource.findMany = async () => rows;
     await assertSafeFailure(readonlyDueHealth(db, now));
   }
 });

@@ -11,6 +11,7 @@ import { stockProofSources } from "./adapters/stock-proof-sources.ts";
 import { queueImportEvent } from "./import-event-queue.ts";
 import { createHash } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
+import { lockLegacySourceExecution } from "../sources/repository.ts";
 import { INGESTION_SCHEMA_VERSION, type IngestionResult } from "./types.ts";
 
 export const INGESTION_POLICY_VERSION = "2026-08-29";
@@ -30,6 +31,7 @@ type AttemptInput = {
   endedAt: Date;
   result?: IngestionResult;
   sourceLease?: { id: string; owner: string; updatedAt: Date };
+  legacySource?: Parameters<typeof lockLegacySourceExecution>[1];
 };
 
 export async function createIngestionRun(
@@ -85,6 +87,15 @@ const editionOrganizerCandidateFields = new Set([
 
 export async function persistAttempt(db: PrismaClient, input: AttemptInput) {
   return db.$transaction(async (tx) => {
+    if (input.legacySource) {
+      if (
+        input.sourceLease ||
+        input.legacySource.festivalSlug !== input.festivalSlug ||
+        input.legacySource.url !== input.requestedUrl
+      )
+        throw new Error("Legacy ingestion source does not match the attempt");
+      await lockLegacySourceExecution(tx, input.legacySource);
+    }
     const {
       arrival,
       overview,

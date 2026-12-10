@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { hasLegacySourceParser } from "../../sources/repository.ts";
 import { checkPreparedProgramRepair } from "../recipe-program/repair-proposal.ts";
 import { migrationDigest } from "../recipe-migration-parity.ts";
 import {
@@ -321,6 +322,14 @@ export async function changeRecipeActivation(
       const { revision } = intent;
       if ((current?.revision ?? null) === revision)
         throw new RecipeSelectionConflictError("Recipe activation is unchanged");
+      if (revision === null) {
+        const source = await tx.festivalSource.findUnique({
+          where: { id: intent.sourceId },
+          select: { festivalSlug: true, strategies: true, parserKey: true },
+        });
+        if (!source || !hasLegacySourceParser(source))
+          throw new RecipeSelectionConflictError("The source has no supported legacy parser");
+      }
 
       let editionId: string | null = null;
       let documents: Prisma.InputJsonValue = [];

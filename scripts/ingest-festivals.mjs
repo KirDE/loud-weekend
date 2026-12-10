@@ -6,7 +6,10 @@ import { sendImportEvent, transportConfigured } from "../lib/ingestion/import-ev
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
-import { listConfiguredSources } from "../lib/sources/repository.ts";
+import {
+  assertLegacySourceExecution,
+  listLegacyConfiguredSources,
+} from "../lib/sources/repository.ts";
 import {
   collectCampingCandidate,
   registeredCampingSource,
@@ -69,9 +72,8 @@ const runtimeFestivals = (await readCatalog({ database: db })).festivals;
 const aliasArtists = await db.artist.findMany({
   select: { id: true, slug: true, name: true, aliases: true },
 });
-const configuredSources = dbDue ? [] : await listConfiguredSources(db);
-if (persistenceEnabled && !dbDue && configuredSources.length === 0)
-  throw new Error("No configured database sources");
+const configuredSources = dbDue ? [] : await listLegacyConfiguredSources(db, slugArg);
+if (!dbDue && configuredSources.length === 0) throw new Error("No configured legacy sources");
 const dueOnly = args.has("--due") && !force;
 const persistedStates =
   dueOnly && persistenceEnabled ? await ingestionQueries.sourceStates(db) : [];
@@ -237,7 +239,7 @@ if (dbDue) {
     const row = await db.festivalSource.findUniqueOrThrow({ where: { id: sourceLease.id } });
     if (row.updatedAt.getTime() !== sourceLease.updatedAt.getTime())
       throw new Error("Claimed source was edited after claim");
-    selected = (await listConfiguredSources(db, row.festivalSlug)).filter(
+    selected = (await listLegacyConfiguredSources(db, row.festivalSlug)).filter(
       (source) => source.id === row.id,
     );
     if (selected.length !== 1) throw new Error("Claimed source is not configured");
@@ -305,7 +307,8 @@ const summary = {
   results: [],
 };
 
-for (const source of selected) {
+for (const { legacySelectionGeneration, ...source } of selected) {
+  const legacySource = sourceLease ? null : { ...source, legacySelectionGeneration };
   const healthUrl =
     isIndependentTicketUrl(source.url) ||
     isCampingSourceUrl(source.festivalSlug, source.url) ||
@@ -318,6 +321,7 @@ for (const source of selected) {
   // Fixed labels only; never interpolate source URLs or exception text.
   let failureStage = "source_lookup";
   try {
+    if (legacySource) await assertLegacySourceExecution(db, legacySource);
     summary.attempted += 1;
     const current = runtimeFestivals.find(({ slug }) => slug === source.festivalSlug);
     if (!current) throw new Error(`No current festival for ${source.festivalSlug}`);
@@ -354,6 +358,7 @@ for (const source of selected) {
       if (run) {
         failureStage = "attempt_persistence";
         await persistAttempt(db, {
+          ...(legacySource && { legacySource }),
           runId: run.id,
           festivalSlug: source.festivalSlug,
           requestedUrl: source.url,
@@ -404,6 +409,7 @@ for (const source of selected) {
 
     let candidate;
     let result;
+    if (legacySource) await assertLegacySourceExecution(db, legacySource);
     failureStage = "extraction";
     try {
       candidate = organizerReview?.candidate ?? extractFestivalCandidate(html, source, fetchedAt);
@@ -412,6 +418,7 @@ for (const source of selected) {
       failureOutcome = "parser_error";
       if (run)
         await persistAttempt(db, {
+          ...(legacySource && { legacySource }),
           runId: run.id,
           festivalSlug: source.festivalSlug,
           requestedUrl: source.url,
@@ -441,6 +448,7 @@ for (const source of selected) {
     failureStage = "attempt_persistence";
     const attempt = run
       ? await persistAttempt(db, {
+          ...(legacySource && { legacySource }),
           runId: run.id,
           festivalSlug: source.festivalSlug,
           requestedUrl: source.url,
@@ -483,6 +491,7 @@ for (const source of selected) {
         : undefined;
       catalogPublication = attempt
         ? await publishIngestionResult(db, {
+            ...(legacySource && { legacySource }),
             attemptId: attempt.id,
             result,
             sourceCommit: process.env.GITHUB_SHA || "local",

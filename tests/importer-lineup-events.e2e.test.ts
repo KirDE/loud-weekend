@@ -68,7 +68,7 @@ async function lineupEventFixture(t: TestContext) {
       editionId: edition.id,
       editionYear: edition.year,
       url,
-      strategies: ["official_markup"],
+      strategies: ["manual_review"],
       parserKey: "manual_review",
       refreshPolicy: "weekly",
       cadenceSeconds: 604800,

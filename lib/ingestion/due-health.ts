@@ -43,10 +43,14 @@ export async function dueWorkerHealth(db: PrismaClient, now = new Date()) {
       db.ingestionNotificationOutbox.count({
         where: { deliveredAt: null, createdAt: { lte: hourAgo } },
       }),
-      db.festivalSource.groupBy({
-        by: ["festivalSlug", "strategies", "parserKey"],
+      db.festivalSource.findMany({
         where: { enabled: true },
-        _count: { _all: true },
+        select: {
+          festivalSlug: true,
+          strategies: true,
+          parserKey: true,
+          recipeActivation: { select: { revision: true } },
+        },
       }),
     ],
   );
@@ -55,14 +59,17 @@ export async function dueWorkerHealth(db: PrismaClient, now = new Date()) {
     try {
       valid =
         !!row.parserKey &&
-        sourceParserKey({
-          festivalSlug: row.festivalSlug,
-          strategies: row.strategies as Parameters<typeof sourceParserKey>[0]["strategies"],
-        }) === row.parserKey;
+        sourceParserKey(
+          {
+            festivalSlug: row.festivalSlug,
+            strategies: row.strategies as Parameters<typeof sourceParserKey>[0]["strategies"],
+          },
+          row.recipeActivation?.revision == null ? "legacy" : "recipe",
+        ) === row.parserKey;
     } catch {
       /* invalid strategy or festival/adapter pairing */
     }
-    return sum + (valid ? 0 : row._count._all);
+    return sum + (valid ? 0 : 1);
   }, 0);
   return {
     due,

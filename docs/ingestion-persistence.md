@@ -221,7 +221,10 @@ wire limit. Submit only public-source captures, not credentials or private data.
   (or null for legacy) and generation. After reviewing the diff, `select`
   takes `sourceId`, `expectedGeneration`, `reason` and
   `target: { revision, captures }` to select an exact revision, including a
-  previous revision for rollback. Use `target: null` to return to legacy.
+  previous revision for rollback. Use `target: null` only when the configured
+  legacy parser is still available. A source with a selected recipe stays out
+  of the legacy CLI, including forced, fixture and publication runs. The
+  source monitor can still read its transport settings and retained parser key.
   A stale generation returns 409. On an uncertain response, first call
   `selectionReceipt` with the same fields instead of resubmitting the write.
 - To inspect or decide a staged candidate, use the [recipe review API](ingestion-agent-review.md#administrator-recipe-review-api).

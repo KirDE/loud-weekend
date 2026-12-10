@@ -1930,6 +1930,9 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
       url: "https://recipe-api.example.test/edition",
       refreshPolicy: "weekly",
       strategies: ["manual_review"],
+      parserKey: "manual_review",
+      cadenceSeconds: 86400,
+      configurationBackfilledAt: new Date(),
       enabled: false,
     },
   });
@@ -2150,9 +2153,6 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
     where,
     data: {
       enabled: true,
-      parserKey: "manual_review",
-      cadenceSeconds: 86400,
-      configurationBackfilledAt: new Date(),
       nextRunAt: new Date(Date.now() - 10_000),
     },
   });
@@ -2329,8 +2329,8 @@ test("protected lineup events approve the due proof only through the automation 
       editionId: edition.id,
       editionYear: edition.year,
       url: fixtureUrl,
-      strategies: ["official_markup"],
-      parserKey: "official_markup",
+      strategies: ["json_ld_event"],
+      parserKey: "json_ld_event",
       refreshPolicy: "weekly",
       cadenceSeconds: 604800,
       enabled: true,
