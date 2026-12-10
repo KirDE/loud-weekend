@@ -154,12 +154,14 @@ function changedEditorialSha256(
   const children = editorialChildren(boundary);
   if (!articleSha256 || children.length > MAX_EDITORIAL_SIBLINGS) return;
   const navigation = authority.editorialBoundary.precedingNavigation;
-  const prose = children.flatMap((node, index) => {
+  const prose = children.flatMap((node) => {
     if (node.type === "text") return [editorialText(node.data.normalize("NFC"))];
     const notice = html(node);
     if (
       node === article[0] ||
-      (index === 0 && navigation && notice.is(navigation.locator)) ||
+      (navigation &&
+        notice.is(navigation.locator) &&
+        sha256Text(html.html(node)) === navigation.markupSha256) ||
       !notice.is("article,section,p,h1,h2,h3,h4,h5,h6,div") ||
       notice.is(outsideArticle) ||
       notice.find(outsideArticle + ",script,style,template,noscript").length ||

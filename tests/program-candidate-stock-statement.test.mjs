@@ -236,6 +236,13 @@ test("changed editorial prose creates a stable diagnostic distinct from structur
   const changedWithoutFacts = verify(corrected, guestWarning);
   assert.equal(changedWithoutFacts.status, "diagnostic");
   assert.deepEqual(changedWithoutFacts.candidate.warnings, [warning(corrected)]);
+  const disguisedNotice =
+    '<div class="neighbors"><p>New ordinary passes have gone on sale.</p></div>';
+  assert.equal(warning(body.replace(navigation, disguisedNotice + navigation)), reopening);
+  assert.notEqual(
+    warning(body.replace(navigation, disguisedNotice.replace("gone on sale", "sold out"))),
+    reopening,
+  );
   assert.notEqual(
     reopening,
     warning(body.replace("</article>", "<p>Pending new sale.</p></article>")),
