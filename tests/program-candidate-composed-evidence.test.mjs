@@ -1,0 +1,353 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { TUSKA_DOCUMENTS } from "../lib/ingestion/adapters/tuska.ts";
+import { extractFestivalCandidate } from "../lib/ingestion/extract.ts";
+import { verifySealedComposedProgramCandidate } from "../lib/ingestion/recipe-program/candidate-composed-evidence.ts";
+import { programCandidateEvidenceAuthority } from "../lib/ingestion/recipe-program/candidate-evidence.ts";
+import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
+import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
+import { programCaptureInput } from "../lib/ingestion/recipes/program-captures.ts";
+import { recipeBinding } from "../lib/ingestion/recipes/schema.ts";
+import { prepareProgramCaptureSet } from "../lib/ingestion/recipes/sealed-replay.ts";
+
+const time = Date.parse("2026-10-29T10:00:00.000Z");
+const at = (delta) => new Date(time + delta).toISOString();
+const origin = "https://tuska.fi";
+const editionYear = 2027;
+const checkedAt = at(60000);
+const expiry = at(86400000);
+const locales = {
+  fi: {
+    entryPath: "/",
+    ticketPath: "/liput/",
+    prefix: "/tuska-",
+    title: "Uutiset",
+    newsPath: "/tuska-2027-lisaa-bandeja-soittopaivat-julki-ja-kaikki-liput-myyntiin/",
+    weekdays: [
+      "Sunnuntai",
+      "Maanantai",
+      "Tiistai",
+      "Keskiviikko",
+      "Torstai",
+      "Perjantai",
+      "Lauantai",
+    ],
+    firstLine: "Vahvistuneet Tuska {year} -esiintyjät esiintymispäivittäin:",
+    endPrefix: "Tarkat soittoaikataulut",
+    ticketsHeading: "Liput vuoden {year} Tuskaan",
+    saleText: "Kaikki lipputyypit vuoden {year} Tuskaan ovat nyt myynnissä!",
+    soldText: "Tuska {year} on loppuunmyyty!",
+    ticketName: "3 PÄIVÄÄ",
+    ticketDays: "PE-SU",
+    sellerSuffix: "lippuja",
+  },
+  en: {
+    entryPath: "/en/",
+    ticketPath: "/en/tickets/",
+    prefix: "/en/tuska-",
+    title: "News",
+    newsPath: "/en/tuska-2027-more-bands-announced-daily-lineup-revealed-and-all-tickets-on-sale/",
+    weekdays: ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],
+    firstLine: "Confirmed Artists for Tuska {year} according to the show day",
+    endPrefix: "Exact show times",
+    ticketsHeading: "Tickets to Tuska {year}",
+    saleText: "All tickets for Tuska {year} are now on sale!",
+    soldText: "Tuska {year} is sold out!",
+    ticketName: "3 DAYS",
+    ticketDays: "FRI-SUN",
+    sellerSuffix: "tickets",
+  },
+};
+
+async function fixture(language = "fi") {
+  const local = locales[language];
+  const bodies = await Promise.all(
+    [local.entryPath, local.newsPath, local.ticketPath].map(async (path, index) => {
+      const file = ["home", "news", "tickets"][index];
+      const body = await readFile(
+        new URL(
+          `./fixtures/official-markup/tuska-${file}-${language}-20261029.html`,
+          import.meta.url,
+        ),
+        "utf8",
+      );
+      const url = origin + path;
+      // The archived homepage fixture retains only title and discovery markup.
+      const withCanonical = index === 0 ? `<link rel="canonical" href="${url}">${body}` : body;
+      return { url, format: "html", body: withCanonical, observedAt: at(index * 1000) };
+    }),
+  );
+  const [entry, news, tickets] = bodies;
+  const sourceUrl = entry.url;
+  const festivalSlug = "tuska";
+  const candidate = extractFestivalCandidate(
+    JSON.stringify({
+      kind: TUSKA_DOCUMENTS,
+      home: entry.body,
+      article: { url: news.url, html: news.body },
+      tickets: { url: tickets.url, html: tickets.body },
+    }),
+    { url: sourceUrl, festivalSlug, editionYear, strategies: ["official_markup"] },
+    entry.observedAt,
+  );
+  const binding = recipeBinding.parse({
+    version: 1,
+    bindingId: `composed-${language}`,
+    revision: 1,
+    editionYear,
+    origin,
+    entryPath: local.entryPath,
+    documentPaths: [local.entryPath, local.ticketPath],
+    linkedHtml: {
+      children: [
+        {
+          kind: "firstEditionLink",
+          role: "news",
+          selector: ".card-link-overlay",
+          scope: { selector: ".block-article-highlights", heading: "h2", text: local.title },
+          pathPrefixes: [local.prefix + "{year}-"],
+        },
+        {
+          kind: "pinnedLink",
+          role: "admission",
+          selector: "nav > a",
+          targetPath: local.ticketPath,
+        },
+      ],
+    },
+  });
+  const authority = {
+    sourceUrl,
+    festivalSlug,
+    editionYear,
+    allowedFields: [
+      "startDate",
+      "endDate",
+      "headliners",
+      "lineup",
+      "status",
+      "ticketsUrl",
+      "ticketStatus",
+    ],
+    evidenceAuthority: {
+      composedHtml: {
+        titlePrefix: "Tuska Festival - ",
+        lineup: {
+          role: "news",
+          section: ".block-content-wrapper",
+          title: ".wp-block-heading",
+          titlePrefix: "Tuska {year}:",
+          paragraphs: ".wp-block-paragraph",
+          firstLine: local.firstLine,
+          endPrefix: local.endPrefix,
+          weekdays: local.weekdays,
+        },
+        admission: {
+          role: "admission",
+          section: ".block-ticket-info",
+          title: { selector: ".ticket-info__title", text: local.ticketsHeading },
+          lead: {
+            selector: ".ticket-info__lead",
+            available: local.saleText,
+            soldOut: local.soldText,
+          },
+          cards: ".ticket-info__ticket",
+          product: { selector: ".ticket-info__ticket-name", text: local.ticketName },
+          duration: { selector: ".ticket-info__ticket-short", text: local.ticketDays },
+          seller: {
+            selector: ".ticket-info__ticket-link",
+            text: "Tiketti",
+            url: `https://www.tiketti.fi/tuska-festival-2027-suvilahti-helsinki-${local.sellerSuffix}/119147`,
+          },
+        },
+      },
+    },
+  };
+  return { binding, authority, bodies, candidate, local };
+}
+
+async function seal(
+  { binding, bodies, candidate },
+  outcome = { status: "candidate", diagnostic: false },
+) {
+  const recipe = {
+    version: 2,
+    recipeId: binding.bindingId,
+    revision: 1,
+    engine: RECIPE_PROGRAM_ENGINE,
+    source: `function parse() { return ${JSON.stringify({ candidate })}; }`,
+  };
+  const input = programCaptureInput(binding, bodies);
+  const result = await runRecipeProgram(recipe.source, input);
+  assert.equal(result.status, "parsed");
+  const payload = JSON.stringify(result);
+  const { sha256, manifest } = prepareProgramCaptureSet(
+    binding,
+    recipe,
+    bodies,
+    expiry,
+    bodies.map(({ url }) => ({
+      requestedUrl: url,
+      finalUrl: url,
+      status: 200,
+      redirects: [],
+      contentType: "text/html",
+    })),
+    { payload, outcome },
+  );
+  return { binding, recipe, sha256, manifest, bodies, now: checkedAt, result: payload };
+}
+
+function replaceBody(f, index, search, replacement) {
+  const bodies = f.bodies.map((row, i) =>
+    i === index ? { ...row, body: row.body.replace(search, replacement) } : row,
+  );
+  assert.notEqual(bodies[index].body, f.bodies[index].body);
+  return { ...f, bodies };
+}
+
+test("retained Finnish and English markup independently proves the exact ordered legacy candidate", async () => {
+  for (const language of Object.keys(locales)) {
+    const f = await fixture(language);
+    const sealed = await seal(f);
+    const actual = await verifySealedComposedProgramCandidate(sealed, f.authority);
+    assert.equal(actual.status, "verified", JSON.stringify(actual));
+    assert.deepEqual(actual.candidate, f.candidate);
+    assert.deepEqual(actual.candidate.headliners, [
+      "Children Of Bodom",
+      "Judas Priest",
+      "Lorna Shore",
+    ]);
+    assert.equal(actual.candidate.ticketStatus, "available");
+    assert.deepEqual(
+      actual.verifiedEvidence.map(({ field, observedAt, sourceUrl, contentHash }) => {
+        const expected = ["startDate", "endDate"].includes(field)
+          ? 0
+          : ["lineup", "headliners", "status"].includes(field)
+            ? 1
+            : 2;
+        const ref = f.bodies[expected];
+        assert.deepEqual(
+          [observedAt, sourceUrl, contentHash],
+          [ref.observedAt, ref.url, sha256Text(ref.body)],
+        );
+        return field;
+      }),
+      f.authority.allowedFields,
+    );
+    assert.equal(
+      programCandidateEvidenceAuthority.safeParse(f.authority.evidenceAuthority).success,
+      false,
+    );
+  }
+});
+
+test("global capture, role mapping and sealed result must all match", async () => {
+  const f = await fixture();
+  const sealed = await seal(f);
+  const proof = (capture = sealed, authority = f.authority) =>
+    verifySealedComposedProgramCandidate(capture, authority);
+  assert.equal((await proof({ ...sealed, now: expiry })).status, "blocked");
+  assert.equal((await proof({ ...sealed, now: at(1) })).status, "blocked");
+  assert.equal((await proof({ ...sealed, bodies: sealed.bodies.slice(0, 2) })).status, "blocked");
+  assert.equal(
+    (
+      await proof({
+        ...sealed,
+        bodies: replaceBody(f, 1, "Heaven Shall Burn", "Foreign Artist").bodies,
+      })
+    ).status,
+    "blocked",
+  );
+  assert.equal(
+    (
+      await proof({
+        ...sealed,
+        result: sealed.result.replace("Heaven Shall Burn", "Foreign Artist"),
+      })
+    ).status,
+    "blocked",
+  );
+  const adverse = structuredClone(f.authority);
+  adverse.evidenceAuthority.composedHtml.lineup.role = "unapproved";
+  assert.equal((await proof(sealed, adverse)).status, "blocked");
+  assert.equal(
+    (await proof(await seal(f, { status: "candidate", diagnostic: true }))).status,
+    "blocked",
+  );
+  const wrongRole = {
+    ...f,
+    candidate: {
+      ...f.candidate,
+      evidence: f.candidate.evidence.map((item) =>
+        item.field === "lineup" ? { ...item, sourceUrl: f.bodies[2].url } : item,
+      ),
+    },
+  };
+  assert.equal((await proof(await seal(wrongRole))).status, "blocked");
+});
+
+test("changed edition, canonical source, day, billing order, ambiguous and hidden rows are withheld", async () => {
+  const f = await fixture();
+  for (const variant of [
+    replaceBody(f, 0, "02.–04.7.2027", "02.–04.7.2026"),
+    replaceBody(f, 1, `href="${f.bodies[1].url}"`, 'href="https://elsewhere.test/2027-update/"'),
+    replaceBody(f, 1, "Lauantai 3.7.2027", "Lauantai 4.7.2027"),
+    replaceBody(f, 1, "Lauantai 3.7.2027", "Perjantai 3.7.2027"),
+    replaceBody(f, 1, "Heaven Shall Burn, Stratovarius", "Stratovarius, Heaven Shall Burn"),
+    replaceBody(f, 1, "Heaven Shall Burn, Stratovarius", "Heaven Shall Burn, Heaven Shall Burn"),
+    replaceBody(
+      f,
+      1,
+      "Judas Priest <br>I Prevail",
+      "<span hidden>Judas Priest</span> <br>I Prevail",
+    ),
+    replaceBody(
+      f,
+      1,
+      "Heaven Shall Burn, Stratovarius",
+      '<img src="/poster.png">Heaven Shall Burn, Stratovarius',
+    ),
+  ]) {
+    assert.equal(
+      (await verifySealedComposedProgramCandidate(await seal(variant), f.authority)).status,
+      "blocked",
+    );
+  }
+});
+
+test("navigation can stay verified when ordinary stock is absent, ancillary, disabled or contradictory", async () => {
+  const f = await fixture("en");
+  const seller = f.authority.evidenceAuthority.composedHtml.admission.seller.url;
+  for (const variant of [
+    replaceBody(f, 2, /("ticket-info__ticket-name">\s*)3 DAYS/, "$1VIP"),
+    replaceBody(f, 2, "FRI-SUN", "FRI"),
+    replaceBody(f, 2, `href="${seller}"`, `aria-disabled="true" href="${seller}"`),
+    replaceBody(f, 2, `href="${seller}"`, `href="https://elsewhere.test/tickets/"`),
+    replaceBody(f, 2, "All tickets for Tuska 2027 are now on sale!", "Tuska 2027 is sold out!"),
+  ]) {
+    assert.equal(
+      (await verifySealedComposedProgramCandidate(await seal(variant), f.authority)).status,
+      "blocked",
+    );
+  }
+  const unknown = replaceBody(
+    f,
+    2,
+    "All tickets for Tuska 2027 are now on sale!",
+    "No ordinary availability statement",
+  );
+  delete unknown.candidate.ticketStatus;
+  unknown.candidate.evidence = unknown.candidate.evidence.filter(
+    ({ field }) => field !== "ticketStatus",
+  );
+  delete unknown.candidate.fieldEditionYears.ticketStatus;
+  const actual = await verifySealedComposedProgramCandidate(await seal(unknown), f.authority);
+  assert.equal(actual.status, "verified", JSON.stringify(actual));
+  assert.equal(actual.candidate.ticketsUrl, f.bodies[2].url);
+  assert.equal(
+    actual.verifiedEvidence.some(({ field }) => field === "ticketStatus"),
+    false,
+  );
+});

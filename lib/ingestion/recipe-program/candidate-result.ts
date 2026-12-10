@@ -59,6 +59,7 @@ export function readProgramCandidate(
   value: unknown,
   document: Pick<RecipeProgramDocument, "url" | "observedAt">,
   authority: ProgramCandidateAuthority,
+  matchesEvidence?: (item: z.infer<typeof fieldEvidence>) => boolean,
 ) {
   const parsed = candidateResult.safeParse(value);
   if (!parsed.success)
@@ -84,8 +85,10 @@ export function readProgramCandidate(
     document.url !== candidate.sourceUrl ||
     document.observedAt !== candidate.fetchedAt ||
     candidate.festivalSlug !== festivalSlug ||
-    candidate.evidence.some(
-      (item) => item.sourceUrl !== document.url || item.observedAt !== document.observedAt,
+    candidate.evidence.some((item) =>
+      matchesEvidence
+        ? !matchesEvidence(item)
+        : item.sourceUrl !== document.url || item.observedAt !== document.observedAt,
     )
   )
     return { status: "blocked" as const, reason: "programCaptureMismatch" as const };
