@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
+import { OPERATOR_ID } from "../../admin-operator-identity.ts";
 import { publishReviewedProgramCandidate } from "../../catalog/publication.ts";
 import { migrationDigest } from "../recipe-migration-parity.ts";
 import { requiresProgramCandidateDateDecision } from "../types.ts";
@@ -19,6 +20,15 @@ type ReviewKey = z.infer<typeof dateReviewKey> & { candidateId: string; actorId:
 type Intent = z.infer<typeof dateReviewIntent>;
 const transaction = { isolationLevel: Prisma.TransactionIsolationLevel.Serializable };
 const blocked = <Reason extends string>(reason: Reason) => ({ status: "blocked" as const, reason });
+function matchesCandidateEventKey(key: ReviewKey, event: ProgramCandidateReviewEvent) {
+  return (
+    key.actorId === OPERATOR_ID &&
+    key.candidateId === event.candidateId &&
+    key.captureId === event.captureId &&
+    key.manifestSha256 === event.manifestSha256
+  );
+}
+
 async function lockCandidateDecision(
   tx: Prisma.TransactionClient,
   key: ReviewKey,
@@ -103,26 +113,38 @@ async function lockCandidateDecision(
       result,
     }),
   };
-  return { status: "ready" as const, match, pending, plan, intent, dateEvidence };
+  return { status: "ready" as const, match, completedAt, pending, plan, intent, dateEvidence };
 }
 
-export function inspectProgramCandidateReview(
+export async function inspectProgramCandidateReview(
   db: PrismaClient,
   key: ReviewKey,
   event?: ProgramCandidateReviewEvent,
 ) {
+  if (event && !matchesCandidateEventKey(key, event)) return blocked("eventMismatch");
   return db.$transaction(async (tx) => {
     await lockRecipeReviewAdministrator(tx, key.actorId);
-    if (event && !(await readProgramCandidateEvent(tx, event))) return blocked("eventMismatch");
+    const eventCompletedAt = event && (await readProgramCandidateEvent(tx, event));
+    if (event && !eventCompletedAt) return blocked("eventMismatch");
     const previous = await readProgramCandidateApproval(tx, key.candidateId);
     if (previous.status !== "missing") {
       if (
         previous.status !== "approved" ||
         previous.intent.captureId !== key.captureId ||
-        previous.intent.manifestSha256 !== key.manifestSha256
+        previous.intent.manifestSha256 !== key.manifestSha256 ||
+        (event &&
+          (previous.attemptPinId !== event.attemptId ||
+            previous.completedAt !== eventCompletedAt ||
+            (previous.eventId && previous.eventId !== event.eventId)))
       )
         return blocked("decisionConflict");
-      const { actorId: _actor, eventId, ...approval } = previous;
+      const {
+        actorId: _actor,
+        eventId,
+        completedAt: _completed,
+        attemptPinId: _pin,
+        ...approval
+      } = previous;
       return {
         ...approval,
         ...(event && {
@@ -159,7 +181,7 @@ export function inspectProgramCandidateReview(
   }, transaction);
 }
 
-export function approveProgramCandidateReview(
+export async function approveProgramCandidateReview(
   db: PrismaClient,
   {
     actorId,
@@ -176,15 +198,22 @@ export function approveProgramCandidateReview(
   },
 ) {
   const intent = dateReviewIntent.parse(raw);
+  const key = { actorId, candidateId, ...intent };
+  if (event && !matchesCandidateEventKey(key, event)) return blocked("eventMismatch");
   return db.$transaction(async (tx) => {
     await lockRecipeReviewAdministrator(tx, actorId);
-    if (event && !(await readProgramCandidateEvent(tx, event))) return blocked("eventMismatch");
+    const eventCompletedAt = event && (await readProgramCandidateEvent(tx, event));
+    if (event && !eventCompletedAt) return blocked("eventMismatch");
     const previous = await readProgramCandidateApproval(tx, candidateId);
     if (previous.status !== "missing")
       return previous.status === "approved" &&
         previous.actorId === actorId &&
         confirmDateCorrection &&
-        isDeepStrictEqual(previous.intent, intent)
+        isDeepStrictEqual(previous.intent, intent) &&
+        (!event ||
+          (previous.attemptPinId === event.attemptId &&
+            previous.completedAt === eventCompletedAt &&
+            (!previous.eventId || previous.eventId === event.eventId)))
         ? {
             status: "approved" as const,
             auditId: previous.auditId,
@@ -195,11 +224,11 @@ export function approveProgramCandidateReview(
             }),
           }
         : blocked("decisionConflict");
-    const result = await lockCandidateDecision(tx, { actorId, candidateId, ...intent }, event);
+    const result = await lockCandidateDecision(tx, key, event);
     if (result.status !== "ready") return result;
     if (!isDeepStrictEqual(result.intent, intent)) return blocked("intentMismatch");
     if (!confirmDateCorrection) return blocked("dateCorrectionConfirmationRequired");
-    const { match, pending, plan, dateEvidence } = result;
+    const { match, pending, plan, dateEvidence, completedAt } = result;
     const publication = await publishReviewedProgramCandidate(tx, {
       attemptId: pending.attemptId,
       captureId: match.captureId,
@@ -220,6 +249,7 @@ export function approveProgramCandidateReview(
       metadata: {
         intent,
         attemptPinId: match.attempt.id,
+        completedAt,
         ...(event && { eventId: event.eventId }),
       },
     });

@@ -16,6 +16,7 @@ const receipt = z.strictObject({
   attemptPinId: z.uuidv4(),
   publicationId: z.string().min(1),
   reviewedAt: captureTimestamp,
+  completedAt: captureTimestamp,
   eventId: z.hash("sha256").optional(),
 });
 
@@ -44,6 +45,8 @@ export async function readProgramCandidateApproval(
     candidate.reviewActor !== audit.actorId ||
     candidate.reviewedAt?.toISOString() !== parsed.data.reviewedAt ||
     candidate.publishedAt?.toISOString() !== parsed.data.reviewedAt ||
+    candidate.attempt.endedAt.toISOString() > parsed.data.completedAt ||
+    parsed.data.completedAt > parsed.data.reviewedAt ||
     lineage.captureId !== parsed.data.intent.captureId ||
     lineage.manifestSha256 !== parsed.data.intent.manifestSha256 ||
     lineage.attemptPinId !== parsed.data.attemptPinId ||
@@ -62,6 +65,8 @@ export async function readProgramCandidateApproval(
     actorId: audit.actorId,
     intent: parsed.data.intent,
     reviewedAt: parsed.data.reviewedAt,
+    completedAt: parsed.data.completedAt,
+    attemptPinId: parsed.data.attemptPinId,
     ...(parsed.data.eventId && { eventId: parsed.data.eventId }),
     publicationId: publication.id,
   };

@@ -191,6 +191,8 @@ async function isVerifiedProgramControl(
   });
   const context = pin && decodeRecipeCatalogueContext(pin.catalogueContext, scope.editionId);
   if (program.outcome.status === "dates") return context?.version === 4;
+  if (program.outcome.status === "candidate")
+    return !program.outcome.diagnostic && context?.version === 4;
   const { candidate } = program.result.value;
   if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return false;
   return (
@@ -246,7 +248,7 @@ async function persistCaptures(
         payload: JSON.stringify(program.result),
         outcome: program.outcome,
       };
-      // A verified date change needs the same retention if its protected review approves it.
+      // A verified observation may be the next repair control after protected review.
       const control = await isVerifiedProgramControl(
         tx,
         { sourceId, revision, editionId },

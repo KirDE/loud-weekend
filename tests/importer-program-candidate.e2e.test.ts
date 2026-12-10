@@ -20,7 +20,11 @@ import {
   changeRecipeActivation,
   readActiveStoredRecipe,
 } from "../lib/ingestion/recipes/activation.ts";
-import { sha256Text, type CaptureAcquisition } from "../lib/ingestion/recipes/capture.ts";
+import {
+  MAX_VERIFIED_PROGRAM_CAPTURE_RETENTION_MS,
+  sha256Text,
+  type CaptureAcquisition,
+} from "../lib/ingestion/recipes/capture.ts";
 import {
   purgeExpiredRecipeCaptureBodies,
   RECIPE_WORKER_LABEL,
@@ -851,6 +855,13 @@ test("the versioned candidate wake carries one exact protected date-review decis
     captureId: event.captureId,
     manifestSha256: event.manifestSha256,
   };
+  assert.deepEqual(
+    await inspectProgramCandidateReview(db, { ...key, actorId: f.admin.id }, event),
+    {
+      status: "blocked",
+      reason: "eventMismatch",
+    },
+  );
   assert.deepEqual(await inspectProgramCandidateReview(db, key, forged), {
     status: "blocked",
     reason: "eventMismatch",
@@ -880,6 +891,10 @@ test("the versioned candidate wake carries one exact protected date-review decis
     confirmDateCorrection: true,
     event,
   };
+  assert.deepEqual(await approveProgramCandidateReview(db, { ...command, actorId: f.admin.id }), {
+    status: "blocked",
+    reason: "eventMismatch",
+  });
   assert.deepEqual(await approveProgramCandidateReview(db, { ...command, event: forged }), {
     status: "blocked",
     reason: "eventMismatch",
@@ -965,12 +980,37 @@ test("the protected repair replays both sealed whole candidates and preserves th
     create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
     update: { email: OPERATOR_EMAIL, role: "ADMIN" },
   });
-  const healthy = await f.observe();
-  assert.deepEqual(healthy.result, { status: "unchanged" });
+  const older = await f.observe();
+  assert.deepEqual(older.result, { status: "unchanged" });
+  const dateChange = { range: "08–11.07.2027" };
+  const healthy = await f.observe(dateChange);
+  assert.deepEqual(healthy.result, { status: "reviewPending" });
+  assert.equal(
+    healthy.capture.expiresAt.getTime() - Date.parse(healthy.manifest.documents[0].observedAt),
+    MAX_VERIFIED_PROGRAM_CAPTURE_RETENTION_MS,
+  );
+  const correctionCandidate = healthy.capture.stagedAttempt?.candidate;
+  assert(correctionCandidate);
+  const correctionKey = {
+    actorId: f.admin.id,
+    candidateId: correctionCandidate.id,
+    captureId: healthy.capture.id,
+    manifestSha256: healthy.capture.manifestSha256,
+  };
+  const correction = await inspectProgramCandidateReview(db, correctionKey);
+  assert(correction.status === "ready");
+  const correctionReceipt = await approveProgramCandidateReview(db, {
+    ...correctionKey,
+    intent: correction.intent,
+    confirmDateCorrection: true,
+  });
+  assert(correctionReceipt.status === "approved");
   const canonical = { lineup: await f.lineup(), context: await f.baseline() };
+  const publications = await f.publications();
+  assert.equal(publications.length, 1);
   const original = await readActiveStoredRecipe(db, f.source.id, "preview");
   assert(original?.kind === "program");
-  const movedMarkup = { movedDateLocator: true };
+  const movedMarkup = { ...dateChange, movedDateLocator: true };
   const failed = await f.observe(movedMarkup);
   assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
   assert.deepEqual(failed.manifest.programResult?.outcome, {
@@ -999,6 +1039,7 @@ test("the protected repair replays both sealed whole candidates and preserves th
   assert(boundCase.status === "ready");
   assert.equal(boundCase.healthy.captureId, healthy.capture.id);
   assert.equal(boundCase.healthy.manifestSha256, healthy.capture.manifestSha256);
+  assert.equal(boundCase.healthy.dateApprovalAuditId, correctionReceipt.auditId);
   assert.equal(boundCase.failed.captureId, failed.capture.id);
   assert.equal(boundCase.failed.manifestSha256, failed.capture.manifestSha256);
   assert.equal(boundCase.retryAt, failed.current.nextRunAt?.toISOString());
@@ -1052,7 +1093,7 @@ test("the protected repair replays both sealed whole candidates and preserves th
   const { legacyReviewAfter: _before, ...beforeRepair } = failed.current;
   assert.deepEqual(afterRepair, beforeRepair);
   assert.deepEqual({ lineup: await f.lineup(), context: await f.baseline() }, canonical);
-  assert.deepEqual(await f.publications(), []);
+  assert.deepEqual(await f.publications(), publications);
 
   const attempt = {
     sourceId: f.source.id,
@@ -1090,5 +1131,5 @@ test("the protected repair replays both sealed whole candidates and preserves th
   assert.equal(accepted.event, null);
   assert.deepEqual(await reviewProgramRepairEvent(db, apply), receipt);
   assert.deepEqual({ lineup: await f.lineup(), context: await f.baseline() }, canonical);
-  assert.deepEqual(await f.publications(), []);
+  assert.deepEqual(await f.publications(), publications);
 });

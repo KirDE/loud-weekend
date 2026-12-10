@@ -14,6 +14,7 @@ import {
 } from "../recipes/catalogue-context.ts";
 import { RecipeNotApplicableError, loadApplicableStoredRecipeDraft } from "../recipes/drafts.ts";
 import { readRecipeImportEvent } from "../recipes/import-event.ts";
+import { readProgramCandidateApproval } from "../recipes/program-candidate-receipt.ts";
 import { programCandidateAcknowledgement } from "../recipes/program-candidate-plan.ts";
 import { programCaptureInput } from "../recipes/program-captures.ts";
 import { readProgramFailureAudit } from "../recipes/program-repair-event.ts";
@@ -186,7 +187,7 @@ async function readHealthyCapture(
     where: {
       status: {
         in: wholeCandidate
-          ? ["UNCHANGED", "PUBLISHABLE"]
+          ? ["UNCHANGED", "PUBLISHABLE", "REVIEW"]
           : dates
             ? ["UNCHANGED", "REVIEW"]
             : ["REVIEW"],
@@ -225,6 +226,16 @@ async function readHealthyCapture(
       candidate.sourceYear !== authority.editionYear
     )
       return null;
+    if (latest.status === "REVIEW") {
+      const approval = await readProgramCandidateApproval(tx, candidate.id);
+      return approval.status === "approved" &&
+        approval.attemptPinId === attemptPinId &&
+        approval.completedAt === lastSuccessAt.toISOString() &&
+        approval.intent.captureId === captureId &&
+        approval.intent.manifestSha256 === manifestSha256
+        ? { captureId, dateApproval: null, approvedCandidateDateAuditId: approval.auditId }
+        : null;
+    }
     const [audit, duplicate] = await tx.adminAuditEntry.findMany({
       where: {
         actorId: null,
@@ -461,6 +472,7 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
       authority,
     );
     const { captureId: healthyId, dateApproval } = nativeControl;
+    const dateApprovalAuditId = dateApproval?.auditId ?? nativeControl.approvedCandidateDateAuditId;
     if (
       observed.status === "verified" &&
       (!dateApproval || isDeepStrictEqual(observed.observation, dateApproval.observation))
@@ -468,7 +480,7 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
       healthyWorker = {
         ref: {
           ...captureRef(healthyId, workerControl),
-          ...(dateApproval && { dateApprovalAuditId: dateApproval.auditId }),
+          ...(dateApprovalAuditId && { dateApprovalAuditId }),
         },
         capture: workerControl,
       };
