@@ -1,10 +1,17 @@
 import { load } from "cheerio";
+import type { AnyNode } from "domhandler";
 import { z } from "zod";
 import { admissionEnabled, admissionVisible, htmlChildren } from "../recipes/admission-evidence.ts";
 import type { RecipeCatalogueContext } from "../recipes/catalogue-context.ts";
 import { readClosedDateStatement } from "../recipes/date-range-evidence.ts";
 import { readVisibleLineupText } from "../recipes/scoped-lineup-links.ts";
 import type { FestivalCandidate } from "../types.ts";
+import {
+  hasConsistentDateHeadings,
+  hasCurrentLineupEdition,
+  nonCreditMarkup,
+  readLineupRegion,
+} from "./candidate-edition-witness.ts";
 import { programEvidenceLocator } from "./evidence.ts";
 import type { RecipeProgramDocument } from "./protocol.ts";
 
@@ -81,19 +88,20 @@ export function readCatalogueTitleWitness(
     !interval ||
     interval.year !== baseline.year ||
     interval.startDate !== baseline.startDate ||
-    interval.endDate !== baseline.endDate
+    interval.endDate !== baseline.endDate ||
+    !hasConsistentDateHeadings(html, interval, (value) => readClosedDateStatement(value, rule))
   )
     return;
 
   const { cardMarker, label, nameAttribute, artistLink, artistPathPrefix } = rule.lineup;
-  const region = html(proof.scope);
-  if (region.length !== 1 || !region.closest("main").length || !admissionVisible(html, region))
-    return;
+  const region = readLineupRegion(html, proof.scope);
+  if (!region) return;
   const cards = region.find(cardMarker);
   const named = region.find("[" + nameAttribute + "]");
   if (cards.length !== lineup.length || named.length !== cards.length) return;
   const paths = new Set<string>();
   const names = new Set<string>();
+  const credits = new Set<AnyNode>();
   for (const [index, node] of cards.toArray().entries()) {
     const card = html(node);
     if (node !== named.get(index) || card.parent().get(0) !== region.get(0)) return;
@@ -104,13 +112,14 @@ export function readCatalogueTitleWitness(
       !credit ||
       credit.length > 100 ||
       /[\p{Cc}<>]/u.test(credit) ||
-      labelNode.is("svg, meta, link") ||
-      labelNode.find("svg, meta, link").length ||
+      labelNode.closest(nonCreditMarkup).length ||
+      labelNode.find(nonCreditMarkup).length ||
       labelNode.attr("aria-labelledby") !== undefined ||
       (labelNode.attr("aria-label") !== undefined &&
         text(labelNode.attr("aria-label")) !== credit) ||
       link.length !== 1 ||
       !link.is("a[href][title]") ||
+      link.closest(nonCreditMarkup).length ||
       !admissionVisible(html, link) ||
       !admissionEnabled(html, link) ||
       fold(card.attr(nameAttribute)) !== fold(credit) ||
@@ -129,7 +138,10 @@ export function readCatalogueTitleWitness(
       return;
     paths.add(path);
     names.add(key);
+    credits.add(labelNode.get(0)!);
+    credits.add(link.get(0)!);
   }
+  if (!hasCurrentLineupEdition(html, region, credits, baseline.year)) return;
   const { startDate, endDate } = interval;
   return { interval: { startDate, endDate }, excerpt: [title, ...lineup].join(" | ") };
 }

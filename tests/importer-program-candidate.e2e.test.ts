@@ -90,6 +90,7 @@ type Observation = {
   city?: string;
   warningOnly?: boolean;
   rosterTitle?: string;
+  rosterScopeEdition?: number;
   inconsistentCredit?: boolean;
   movedCardLocator?: boolean;
 };
@@ -311,13 +312,16 @@ async function fixture(
     city = currentCity,
     warningOnly = false,
     rosterTitle: title = rosterTitle,
+    rosterScopeEdition,
     inconsistentCredit = false,
     movedCardLocator = false,
   }: Observation = {}) => {
     if (titleRoster)
       return [
         '<head><link rel="canonical" href="' + url + '"><title>' + title + "</title></head>",
-        '<body><main><div id="bill">',
+        '<body><main><div id="bill"' +
+          (rosterScopeEdition ? ' data-edition-year="' + rosterScopeEdition + '"' : "") +
+          ">",
         ...lineup.map(
           (name, index) =>
             '<div class="card" data-credit="' +
@@ -742,6 +746,7 @@ test("a native full roster binds its title to the pinned interval without propos
 
   for (const observation of [
     { rosterTitle: rosterTitle.replace("7-8-9-10", "8-9-10-11") },
+    { rosterScopeEdition: 2026 },
     { inconsistentCredit: true },
   ]) {
     const invalid = await f.observe(observation);

@@ -8,6 +8,7 @@ import { calendarInterval } from "../recipes/closed-date-range.ts";
 import type { RecipeCatalogueContext } from "../recipes/catalogue-context.ts";
 import { readClosedDateStatement } from "../recipes/date-range-evidence.ts";
 import { readVisibleLineupText } from "../recipes/scoped-lineup-links.ts";
+import { copyVisibleDescendants, hasConsistentDateHeadings } from "./candidate-edition-witness.ts";
 import { programEvidenceLocator } from "./evidence.ts";
 import { readProgramCandidate, type ProgramCandidateAuthority } from "./candidate-result.ts";
 import { readSeparateLineupWitness, separateLineupAuthority } from "./candidate-lineup-witness.ts";
@@ -150,15 +151,6 @@ function dottedInterval(text: string | undefined) {
     return calendarInterval(Number(parts[4]), Number(parts[3]), Number(parts[1]), Number(parts[2]));
 }
 
-function copyVisibleDescendants(html: CheerioAPI, selected: Selection) {
-  const copy = selected.clone();
-  copy
-    .find("*")
-    .filter((_, node) => !admissionVisible(html, html(node)))
-    .remove();
-  return copy;
-}
-
 function hasConsistentVisibleIntervals(
   html: CheerioAPI,
   scope: Selection,
@@ -180,27 +172,6 @@ function hasConsistentVisibleIntervals(
         (interval.startDate === expected.startDate && interval.endDate === expected.endDate)
       );
     });
-}
-
-function hasConsistentDateHeadings(
-  html: CheerioAPI,
-  expected: NonNullable<ReturnType<typeof dottedInterval>>,
-  readInterval: typeof dottedInterval,
-) {
-  const headings = html("body").find("h1, h2, h3, h4, h5, h6");
-  return (
-    headings.length <= MAX_SCOPED_EVIDENCE_ELEMENTS &&
-    headings.toArray().every((node) => {
-      const heading = html(node);
-      if (!admissionVisible(html, heading)) return true;
-      const interval = readInterval(renderedTicketText(copyVisibleDescendants(html, heading)));
-      return (
-        !interval ||
-        interval.year !== expected.year ||
-        (interval.startDate === expected.startDate && interval.endDate === expected.endDate)
-      );
-    })
-  );
 }
 
 function sameNodes(left: Selection, right: Selection) {

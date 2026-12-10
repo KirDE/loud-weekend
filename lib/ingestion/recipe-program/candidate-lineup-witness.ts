@@ -5,6 +5,11 @@ import { validateGenericLineup } from "../lineup-quality.ts";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
 import { admissionVisible } from "../recipes/admission-evidence.ts";
 import { readVisibleLineupText } from "../recipes/scoped-lineup-links.ts";
+import {
+  hasCurrentLineupEdition,
+  nonCreditMarkup,
+  readLineupRegion,
+} from "./candidate-edition-witness.ts";
 import { programEvidenceLocator } from "./evidence.ts";
 
 type Selection = ReturnType<CheerioAPI>;
@@ -24,9 +29,6 @@ export const separateLineupAuthority = z.strictObject({
     .refine((channels) => new Set(channels.map(({ kind }) => kind)).size === channels.length),
 });
 
-const nonCreditMarkup =
-  "nav, footer, form, aside, [role='navigation'], [role='contentinfo'], svg, audio, video, iframe, meta, link";
-
 export function readSeparateLineupWitness(
   html: CheerioAPI,
   dateScope: Selection,
@@ -34,18 +36,13 @@ export function readSeparateLineupWitness(
   editionYear: number,
   maximumElements: number,
 ) {
-  const region = html(authority.scopeMarker);
-  const main = region.closest("main").get(0);
+  const region = readLineupRegion(html, authority.scopeMarker);
+  if (!region) return;
   const scopeNode = dateScope.get(0)!;
   const regionNode = region.get(0);
   if (
-    region.length !== 1 ||
     !regionNode ||
-    !main ||
-    main !== dateScope.closest("main").get(0) ||
-    !region.closest("body").length ||
-    region.closest(nonCreditMarkup).length ||
-    !admissionVisible(html, region) ||
+    region.closest("main").get(0) !== dateScope.closest("main").get(0) ||
     regionNode === scopeNode ||
     contains(regionNode, scopeNode) ||
     contains(scopeNode, regionNode) ||
@@ -63,39 +60,10 @@ export function readSeparateLineupWitness(
       .map((node) => ({ rule, node }));
   });
   const marks = new Set<AnyNode>(witnesses.map(({ node }) => node));
-  if (marks.size !== witnesses.length || marks.has(regionNode)) return;
-  const enclosing = region.parentsUntil("main");
-  const performerBranches = [...marks].flatMap((node) =>
-    html(node).parentsUntil(authority.scopeMarker).toArray(),
-  );
-  const editionLabels = region
-    .add(enclosing)
-    .add(performerBranches)
-    .add([...marks])
-    .toArray()
-    .flatMap((node) =>
-      ["aria-label", "data-edition", "data-edition-year", "data-year"].map((key) =>
-        html(node).attr(key),
-      ),
-    );
-  const headingSelector = 'h1,h2,h3,h4,h5,h6,[role="heading"]';
-  const headings = region.find(headingSelector).add(enclosing.children(headingSelector));
-  for (const node of headings.toArray()) {
-    const heading = html(node);
-    if (
-      !marks.has(node) &&
-      !heading
-        .parents()
-        .toArray()
-        .some((parent) => marks.has(parent))
-    ) {
-      editionLabels.push(readVisibleLineupText(html, heading, renderedTicketText));
-    }
-  }
   if (
-    editionLabels.some((label) =>
-      label?.match(/\b20\d{2}\b/gu)?.some((year) => Number(year) !== editionYear),
-    )
+    marks.size !== witnesses.length ||
+    marks.has(regionNode) ||
+    !hasCurrentLineupEdition(html, region, marks, editionYear)
   )
     return;
   const names: string[] = [];
