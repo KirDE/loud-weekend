@@ -97,12 +97,14 @@ export const programCandidateEvidenceAuthority = z
       )
       .optional(),
   })
-  .refine(({ catalogueTitle, visibleLocality, linkedText, editionText, dateStatement, ...other }) => {
-    const specialized = [catalogueTitle, visibleLocality, linkedText].filter(Boolean).length;
-    return specialized
-      ? specialized === 1 && !editionText && !dateStatement && Object.keys(other).length === 0
-      : (editionText === undefined) !== (dateStatement === undefined);
-  });
+  .refine(
+    ({ catalogueTitle, visibleLocality, linkedText, editionText, dateStatement, ...other }) => {
+      const specialized = [catalogueTitle, visibleLocality, linkedText].filter(Boolean).length;
+      return specialized
+        ? specialized === 1 && !editionText && !dateStatement && Object.keys(other).length === 0
+        : (editionText === undefined) !== (dateStatement === undefined);
+    },
+  );
 
 type EvidenceAuthority = z.infer<typeof programCandidateEvidenceAuthority>;
 type AdmissionAuthority = NonNullable<EvidenceAuthority["admission"]>;

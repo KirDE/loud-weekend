@@ -287,7 +287,7 @@ test("the sealed two-document executable replay checks every body and MIME recei
   );
 });
 
-test("linked text and catalogue title evidence have distinct approval scopes", () => {
+test("linked text, catalogue title, and visible locality use distinct approval scopes", () => {
   const catalogueTitle = {
     format: "englishMonthDayChain",
     template: "Lineup - Example Festival {year} - {range}",
@@ -307,4 +307,16 @@ test("linked text and catalogue title evidence have distinct approval scopes", (
     !programCandidateEvidenceAuthority.safeParse({ ...authority.evidenceAuthority, catalogueTitle })
       .success,
   );
+  const witness = { scope: ".edition", label: { selector: "h2", text: "Dates" }, statement: "p" };
+  const visibleLocality = {
+    title: "Example Festival 2027",
+    format: "germanDottedDayRange",
+    separator: " · ",
+    primary: witness,
+    corroborating: { ...witness, scope: ".footer-dates" },
+  };
+  assert(programCandidateEvidenceAuthority.safeParse({ visibleLocality }).success);
+  for (const other of [authority.evidenceAuthority, { catalogueTitle }]) {
+    assert(!programCandidateEvidenceAuthority.safeParse({ ...other, visibleLocality }).success);
+  }
 });
