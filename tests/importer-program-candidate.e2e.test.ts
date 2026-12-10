@@ -95,6 +95,7 @@ type Observation = {
   inconsistentCredit?: boolean;
   movedCardLocator?: boolean;
   conflictingLocality?: boolean;
+  competingLocalityStatement?: boolean;
 };
 
 const localityAuthority = {
@@ -362,6 +363,7 @@ async function fixture(
     inconsistentCredit = false,
     movedCardLocator = false,
     conflictingLocality = false,
+    competingLocalityStatement = false,
   }: Observation = {}) => {
     if (locality) {
       const interval = range.replace(/^(\d{2})–(\d{2})\.07\.2027$/, "$1.–$2. Juli 2027");
@@ -371,7 +373,9 @@ async function fixture(
         "<head><title>" + editionText + "</title></head>",
         '<main id="market"><div class="hero"><h1>Secondary Market</h1>',
         '<p class="dates"' + (movedDateLocator ? ' data-layout="new"' : "") + ">",
-        statement + "</p></div><p>Resale offers open soon</p></main>",
+        statement + "</p>",
+        competingLocalityStatement ? "<span>" + interval + " · Different Town</span>" : "",
+        "</div><p>Resale offers open soon</p></main>",
         "<footer><div><h2>Festival Information</h2><p>" + footer + "</p></div></footer>",
       ].join("");
     }
@@ -906,14 +910,16 @@ test("native visible locality replays, repairs, and preserves the V5 city public
   assert.equal(quiet.lease.catalogueContext?.version, 5);
   assert.deepEqual(await f.publications(), []);
 
-  const conflict = await f.observe({ conflictingLocality: true });
-  assert.deepEqual(conflict.result, { status: "failed", reason: "parser_error" });
-  assert.deepEqual(conflict.manifest.programResult?.outcome, {
-    status: "failed",
-    reason: "programCandidateEvidenceUnproven",
-  });
-  assert.equal(conflict.capture.stagedAttempt, null);
-  assert(conflict.event?.profile === "program-repair");
+  for (const observation of [{ conflictingLocality: true }, { competingLocalityStatement: true }]) {
+    const conflict = await f.observe(observation);
+    assert.deepEqual(conflict.result, { status: "failed", reason: "parser_error" });
+    assert.deepEqual(conflict.manifest.programResult?.outcome, {
+      status: "failed",
+      reason: "programCandidateEvidenceUnproven",
+    });
+    assert.equal(conflict.capture.stagedAttempt, null);
+    assert(conflict.event?.profile === "program-repair");
+  }
 
   const drift = { movedDateLocator: true };
   const fault = await f.observe(drift);

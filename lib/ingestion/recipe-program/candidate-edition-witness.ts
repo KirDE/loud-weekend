@@ -8,6 +8,7 @@ type Selection = ReturnType<CheerioAPI>;
 type Interval = NonNullable<ReturnType<typeof calendarInterval>>;
 const headings = 'h1,h2,h3,h4,h5,h6,[role="heading"]';
 const MAX_EDITION_HEADINGS = 500;
+export const MAX_SCOPED_EVIDENCE_ELEMENTS = 500;
 export const nonCreditMarkup =
   "nav, footer, form, aside, [role='navigation'], [role='contentinfo'], svg, audio, video, iframe, meta, link";
 
@@ -32,6 +33,20 @@ export function copyVisibleDescendants(html: CheerioAPI, selected: Selection) {
   return copy;
 }
 
+function namesOtherYear(label: string | undefined, editionYear: number) {
+  return label?.match(/\b20\d{2}\b/gu)?.some((year) => Number(year) !== editionYear);
+}
+
+export function hasCurrentEditionMarkers(html: CheerioAPI, branch: Selection, editionYear: number) {
+  return !branch
+    .toArray()
+    .some((node) =>
+      ["aria-label", "data-edition", "data-edition-year", "data-year"].some((key) =>
+        namesOtherYear(html(node).attr(key), editionYear),
+      ),
+    );
+}
+
 /** Check the reviewed region, its enclosing context and each individual credit branch for archive labels. */
 export function hasCurrentLineupEdition(
   html: CheerioAPI,
@@ -45,18 +60,7 @@ export function hasCurrentLineupEdition(
     .add(enclosing)
     .add(branches)
     .add([...credits]);
-  const hasOtherYear = (label: string | undefined) =>
-    label?.match(/\b20\d{2}\b/gu)?.some((year) => Number(year) !== editionYear);
-  if (
-    editionLabels
-      .toArray()
-      .some((node) =>
-        ["aria-label", "data-edition", "data-edition-year", "data-year"].some((key) =>
-          hasOtherYear(html(node).attr(key)),
-        ),
-      )
-  )
-    return false;
+  if (!hasCurrentEditionMarkers(html, editionLabels, editionYear)) return false;
   return region
     .find(headings)
     .add(enclosing.children(headings))
@@ -70,7 +74,7 @@ export function hasCurrentLineupEdition(
           .toArray()
           .some((parent) => credits.has(parent)) ||
         !admissionVisible(html, heading) ||
-        !hasOtherYear(renderedTicketText(copyVisibleDescendants(html, heading)))
+        !namesOtherYear(renderedTicketText(copyVisibleDescendants(html, heading)), editionYear)
       );
     });
 }

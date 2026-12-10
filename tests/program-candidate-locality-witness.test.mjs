@@ -164,3 +164,44 @@ test("registered page identity and credible extra date statements cannot be cont
     "verified",
   );
 });
+
+test("each approved site checks complete visible date and city claims regardless of tag", () => {
+  const hero = (markup) =>
+    fixture.replace("</p></div><p>More resale", "</p>" + markup + "</div><p>More resale");
+  const footer = (markup) =>
+    fixture.replace("</p></div><div><h5>Help", "</p>" + markup + "</div><div><h5>Help");
+  const otherCity = dateCity.replace("Stadt an der Elbe", "Other city");
+  const otherDates = dateCity.replace("7.–10.", "8.–11.");
+  assert.deepEqual(verify(hero("<div>" + otherCity + "</div>")), blocked);
+  assert.deepEqual(verify(footer("<span>" + otherDates + "</span>")), blocked);
+  assert.deepEqual(
+    verify(hero("<div><span>8.–11.</span> Juli 2027 · Stadt an der Elbe</div>")),
+    blocked,
+  );
+  assert.equal(verify(hero("<div hidden>" + otherCity + "</div>")).status, "verified");
+  assert.equal(verify(footer("<span>" + dateCity + "</span>")).status, "verified");
+  assert.deepEqual(verify(hero("<span></span>".repeat(501))), blocked);
+});
+
+test("archive markers veto only the branches that supply the dates and city", () => {
+  for (const body of [
+    fixture.replace('id="front"', 'id="front" data-edition="2026"'),
+    fixture.replace('class="hero"', 'class="hero" data-edition-year="2026"'),
+    fixture.replace('class="dates"', 'class="dates" data-year="2026"'),
+    fixture.replace("<footer>", '<footer aria-label="Archived Edition 2026">'),
+    fixture.replace('class="columns"', 'class="columns" data-edition-year="2026"'),
+  ]) {
+    assert.deepEqual(verify(body), blocked);
+  }
+  const competing = dateCity.replace("7.–10.", "8.–11.");
+  const unrelated = fixture.replace(
+    "<div><h5>Help</h5><p>Contact us</p></div>",
+    '<div data-edition-year="2026"><h5>Archive</h5><p>' +
+      competing +
+      "</p></div>" +
+      "<div><h5>FAQ</h5><details open><p>" +
+      competing +
+      "</p></details></div>",
+  );
+  assert.equal(verify(unrelated).status, "verified");
+});

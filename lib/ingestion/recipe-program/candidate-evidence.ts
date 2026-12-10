@@ -8,7 +8,11 @@ import { calendarInterval } from "../recipes/closed-date-range.ts";
 import type { RecipeCatalogueContext } from "../recipes/catalogue-context.ts";
 import { readClosedDateStatement } from "../recipes/date-range-evidence.ts";
 import { readVisibleLineupText } from "../recipes/scoped-lineup-links.ts";
-import { copyVisibleDescendants, hasConsistentDateHeadings } from "./candidate-edition-witness.ts";
+import {
+  copyVisibleDescendants,
+  hasConsistentDateHeadings,
+  MAX_SCOPED_EVIDENCE_ELEMENTS,
+} from "./candidate-edition-witness.ts";
 import { programEvidenceLocator } from "./evidence.ts";
 import { readProgramCandidate, type ProgramCandidateAuthority } from "./candidate-result.ts";
 import { readSeparateLineupWitness, separateLineupAuthority } from "./candidate-lineup-witness.ts";
@@ -141,7 +145,6 @@ const supported = new Set([
   "ticketStatus",
 ]);
 const blocked = { status: "blocked", reason: "programCandidateEvidenceUnproven" } as const;
-const MAX_SCOPED_EVIDENCE_ELEMENTS = 500;
 const MAX_SCOPED_TICKET_LINKS = 32;
 const MAX_EVIDENCE_EXCERPT_LENGTH = 2000;
 
