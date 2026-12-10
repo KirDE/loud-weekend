@@ -29,6 +29,8 @@ const authority = {
   datePair: {
     primary: ".date-header > .days",
     corroborating: ".page-title",
+    editorialScope: "main",
+    headingPrefix: "Example Festival",
     format: "dayMonthYearSlash",
   },
   navigation: { scopeMarker: "#information", link: "a", text: "Festival tickets", url: ticketsUrl },
@@ -182,6 +184,8 @@ test("conflicting, stale, hidden or incomplete date witnesses cannot project a c
 test("unusable navigation leaves both date witnesses and raw ticket observations independently intact", async () => {
   for (const changed of [
     body.replace(navigation, ""),
+    body.replace('id="information"', 'id="information" data-edition-year="2026"'),
+    body.replace(navigation, navigation.replace("<a ", '<a aria-label="Archived 2026" ')),
     body.replace(navigation, navigation + navigation),
     body.replace(navigation, navigation.replace("<a ", '<a aria-disabled="true" ')),
     body.replace(navigation, navigation.replace(ticketsUrl, "https://outside.test/tickets/")),
@@ -194,5 +198,25 @@ test("unusable navigation leaves both date witnesses and raw ticket observations
       actual.verifiedEvidence.map(({ field }) => field),
       ["startDate", "endDate"],
     );
+  }
+});
+
+test("closed disclosure cannot prove dates and one reviewable current headline can veto them", async () => {
+  const title = '<h1 class="page-title">Example Festival ' + dates + "</h1>";
+  const nextDates = dates.replaceAll("18", "19").replaceAll("21", "22");
+  const conflicting = "<h2>Example Festival " + nextDates + "</h2>";
+  for (const [markup, expected] of [
+    ["<details>" + title + "</details>", "blocked"],
+    ["<details open>" + title + "</details>", "compared"],
+    ["<dialog>" + title + "</dialog>", "blocked"],
+    ["<dialog open>" + title + "</dialog>", "compared"],
+    [title + conflicting, "blocked"],
+    [title + "<details>" + conflicting + "</details>", "compared"],
+    [title + conflicting.replace("<h2>", '<h2 data-edition-year="2026">'), "compared"],
+    [title + conflicting.replace("Example Festival", "Another festival"), "compared"],
+    [title + "<h2>Example Festival " + dates + "</h2>", "compared"],
+  ]) {
+    const changed = body.replace(title, markup);
+    assert.equal((await compare(changed)).status, expected, markup);
   }
 });

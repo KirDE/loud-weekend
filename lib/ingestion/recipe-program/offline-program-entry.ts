@@ -2,14 +2,18 @@ import { isDeepStrictEqual } from "node:util";
 import { contains, load, type CheerioAPI } from "cheerio";
 import { z } from "zod";
 import { editionDateProblem, isCalendarDate } from "../../domain/edition-dates.ts";
-import { admissionVisible } from "../recipes/admission-evidence.ts";
+import { admissionVisible, htmlChildren } from "../recipes/admission-evidence.ts";
 import { captureIdentity, sha256Text } from "../recipes/capture.ts";
 import { programCaptureInput } from "../recipes/program-captures.ts";
 import { recipeBinding, recipeEntryFetchUrl, recipeProgram } from "../recipes/schema.ts";
 import { verifySealedProgramCaptures } from "../recipes/sealed-replay.ts";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
 import type { FieldEvidence } from "../types.ts";
-import { hasCurrentEditionMarkers } from "./candidate-edition-witness.ts";
+import {
+  copyVisibleDescendants,
+  hasCurrentEditionMarkers,
+  MAX_SCOPED_EVIDENCE_ELEMENTS,
+} from "./candidate-edition-witness.ts";
 import { readVerifiedTicketLink, ticketLinkAuthority } from "./candidate-evidence.ts";
 import { readProgramCandidate } from "./candidate-result.ts";
 import { programEvidenceLocator } from "./evidence.ts";
@@ -24,6 +28,13 @@ const authoritySchema = z.strictObject({
   datePair: z.strictObject({
     primary: programEvidenceLocator,
     corroborating: programEvidenceLocator,
+    editorialScope: programEvidenceLocator,
+    headingPrefix: z
+      .string()
+      .trim()
+      .min(1)
+      .max(120)
+      .regex(/^[^\p{Cc}<>]+$/u),
     format: z.literal("dayMonthYearSlash"),
   }),
   navigation: ticketLinkAuthority.extend({
@@ -48,13 +59,21 @@ function matchesPhysicalDocument(html: CheerioAPI, url: string) {
   );
 }
 
+const headings = 'h1,h2,h3,h4,h5,h6,[role~="heading" i]';
+const inactive = "dialog:not([open]),details:not([open]),textarea,select";
+
+function activeEditionBranch(html: CheerioAPI, scope: Selection, year: number) {
+  return (
+    scope.length === 1 &&
+    scope.closest("body").length > 0 &&
+    !scope.closest(inactive).length &&
+    admissionVisible(html, scope) &&
+    hasCurrentEditionMarkers(html, scope.add(scope.parentsUntil("html")), year)
+  );
+}
+
 function readPair(html: CheerioAPI, scope: Selection, year: number) {
-  if (
-    scope.length !== 1 ||
-    !scope.closest("body").length ||
-    !hasCurrentEditionMarkers(html, scope.add(scope.parentsUntil("html")), year)
-  )
-    return;
+  if (!activeEditionBranch(html, scope, year)) return;
   const times = scope.children("time");
   if (times.length !== 2 || scope.find("time").length !== 2 || !admissionVisible(html, times))
     return;
@@ -69,6 +88,7 @@ function readPair(html: CheerioAPI, scope: Selection, year: number) {
       text === [day, month, labelYear].join("/") &&
       (time.attr("aria-label") ?? text).trim() === text &&
       time.attr("aria-labelledby") === undefined &&
+      !time.find(inactive).length &&
       admissionVisible(html, time.find("*")) &&
       hasCurrentEditionMarkers(html, time, year)
     )
@@ -76,6 +96,14 @@ function readPair(html: CheerioAPI, scope: Selection, year: number) {
   });
   const [start, end] = days;
   if (start && end && !editionDateProblem(year, start.date, end.date)) return { start, end };
+}
+
+function hasHeadlinePrefix(html: CheerioAPI, heading: Selection, prefix: string) {
+  const clean = (value: string) =>
+    value.normalize("NFC").replace(/\s+/gu, " ").trim().toLowerCase();
+  const title = clean(renderedTicketText(copyVisibleDescendants(html, heading)));
+  const label = clean(prefix);
+  return title.startsWith(label) && /^[\s,:|–—-]/u.test(title.slice(label.length));
 }
 
 function readEntryWitnesses(html: CheerioAPI, authority: Authority) {
@@ -90,6 +118,30 @@ function readEntryWitnesses(html: CheerioAPI, authority: Authority) {
     contains(corroborating[0], primary[0]) ||
     first.start.date !== second.start.date ||
     first.end.date !== second.end.date
+  )
+    return;
+  const { editorialScope, headingPrefix } = authority.datePair;
+  const editorial = html(editorialScope);
+  if (
+    !activeEditionBranch(html, editorial, authority.editionYear) ||
+    !contains(editorial[0], corroborating[0]) ||
+    !corroborating.is(headings) ||
+    !hasHeadlinePrefix(html, corroborating, headingPrefix)
+  )
+    return;
+  const competing = editorial.find(headings);
+  if (
+    competing.length > MAX_SCOPED_EVIDENCE_ELEMENTS ||
+    competing.toArray().some((node) => {
+      const heading = html(node);
+      if (
+        !activeEditionBranch(html, heading, authority.editionYear) ||
+        !hasHeadlinePrefix(html, heading, headingPrefix)
+      )
+        return false;
+      const pair = readPair(html, heading, authority.editionYear);
+      return pair && (pair.start.date !== first.start.date || pair.end.date !== first.end.date);
+    })
   )
     return;
   return { primary, corroborating, ...first };
@@ -171,11 +223,13 @@ export async function compareSealedProgramEntry(capture: Capture, input: unknown
   }
   record("startDate", dates.start.text);
   record("endDate", dates.end.text);
-  const [navigationScope] = html(navigation.scopeMarker);
+  const navigationRegion = html(navigation.scopeMarker);
+  const [navigationScope] = navigationRegion;
   const [corroboratingScope] = dates.corroborating;
   if (
     candidate.ticketsUrl === navigation.url &&
     navigationScope &&
+    activeEditionBranch(html, htmlChildren(navigationRegion, navigation.link), editionYear) &&
     navigationScope !== corroboratingScope &&
     !contains(navigationScope, corroboratingScope) &&
     !contains(corroboratingScope, navigationScope)
