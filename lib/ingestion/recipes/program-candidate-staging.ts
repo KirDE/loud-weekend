@@ -43,7 +43,12 @@ export async function stageProgramCandidate(
     programCandidate,
   } = match;
   if (!programCandidate) throw new Error("Missing native ingestion candidate");
-  const plan = await planProgramCandidate(tx, match.baseline, programCandidate);
+  const plan = await planProgramCandidate(
+    tx,
+    match.baseline,
+    programCandidate,
+    match.programReviewOnly,
+  );
   if (plan.status === "blocked") return plan;
   const { result } = plan;
   if (earlyRequestId && result.publishable)

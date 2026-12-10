@@ -88,6 +88,8 @@ async function loadReplacement(
       replacement.revision <= draft.revision ||
       replacement.recipe.revision <= draft.recipe.revision ||
       replacement.recipe.recipeId !== draft.recipe.recipeId ||
+      replacement.recipe.engine !== draft.recipe.engine ||
+      replacement.recipe.verification !== draft.recipe.verification ||
       replacement.programSha256 === draft.programSha256 ||
       !isDeepStrictEqual(replacement.binding, draft.binding) ||
       !(await matchesProgramRegistration(tx, sourceId, replacement, registrationAuditId))
@@ -183,8 +185,29 @@ export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
   if (resultDigest(newHealthy) !== resultDigest(oldHealthy))
     return repairBlocked("healthyOutputChanged");
   const newFailed = await runRecipeProgram(replacement.recipe.source, failedInput);
-  const fixed = verifyRepairResult(replacement, failed, newFailed, authority);
-  const control = verifyRepairResult(replacement, healthy, newHealthy, authority);
+  const verification = draft.recipe.verification;
+  const fullProof = verification
+    ? {
+        failed: await runRecipeProgram(verification, failedInput),
+        healthy: await runRecipeProgram(verification, healthyInput),
+      }
+    : undefined;
+  if (
+    (failed.verificationResult &&
+      !isDeepStrictEqual(failed.verificationResult, fullProof?.failed)) ||
+    ("verificationResult" in healthy &&
+      healthy.verificationResult &&
+      !isDeepStrictEqual(healthy.verificationResult, fullProof?.healthy))
+  )
+    return repairBlocked("originalReplayChanged");
+  const fixed = verifyRepairResult(replacement, failed, newFailed, authority, fullProof?.failed);
+  const control = verifyRepairResult(
+    replacement,
+    healthy,
+    newHealthy,
+    authority,
+    fullProof?.healthy,
+  );
   if (newFailed.status !== "parsed" || fixed.status !== "verified" || control.status !== "verified")
     return repairBlocked("replacementUnproven");
   if (

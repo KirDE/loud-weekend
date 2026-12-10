@@ -26,6 +26,7 @@ function inspectOutcome(
   authority: ProgramAuthority,
   baseline: RecipeCatalogueContext | null,
   entryMaxBytes?: number,
+  verification?: RecipeProgramResult,
 ): ProgramCaptureOutcome {
   if (result.status === "failed") return result;
   const proof = verifyProgramObservation(
@@ -35,6 +36,7 @@ function inspectOutcome(
     baseline,
     documents[1],
     entryMaxBytes,
+    verification,
   );
   if (proof.status === "blocked") return { status: "failed", reason: proof.reason };
   if ("candidate" in proof)
@@ -88,12 +90,17 @@ export async function runClaimedProgram(
       return { status: "captureUnavailable" as const, failures: collected.failures };
     const input = programCaptureInput(draft.binding, collected.captures);
     const result = await runRecipeProgram(draft.recipe.source, input);
+    const verification =
+      result.status === "parsed" && draft.recipe.verification
+        ? await runRecipeProgram(draft.recipe.verification, input)
+        : undefined;
     const outcome = inspectOutcome(
       result,
       input.documents,
       authority,
       catalogueContext,
       draft.binding.entryMaxBytes,
+      verification,
     );
     capture = await storeWorkerRecipeCaptures(
       db,
@@ -102,7 +109,7 @@ export async function runClaimedProgram(
       worker,
       collected.acquisition,
       undefined,
-      { result, outcome },
+      { result, outcome, verification },
     );
   }
 
@@ -120,6 +127,7 @@ export async function runClaimedProgram(
     authority,
     captured.catalogueContext,
     draft.binding.entryMaxBytes,
+    captured.verificationResult,
   );
   if (!isDeepStrictEqual(outcome, captured.programOutcome)) {
     return {

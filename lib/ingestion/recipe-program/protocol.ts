@@ -46,14 +46,19 @@ export type RecipeProgramFailure = z.infer<typeof programFailureReason>;
 export type RecipeProgramResult = z.infer<typeof programResult>;
 
 export const MAX_SERIALIZED_RESULT_BYTES = MAX_RECIPE_PROGRAM_OUTPUT_BYTES + 128;
-export function readProgramResult(serialized: string): RecipeProgramResult | null {
+const capturedProgramResult = z.union([
+  z.strictObject({ result: programResult, verification: programResult }),
+  programResult.transform((result) => ({ result, verification: undefined })),
+]);
+
+export function readCapturedProgramResult(serialized: string) {
   if (
     serialized.length > MAX_SERIALIZED_RESULT_BYTES ||
     Buffer.byteLength(serialized, "utf8") > MAX_SERIALIZED_RESULT_BYTES
   )
     return null;
   try {
-    const result = programResult.safeParse(JSON.parse(serialized));
+    const result = capturedProgramResult.safeParse(JSON.parse(serialized));
     return result.success ? result.data : null;
   } catch {
     return null;

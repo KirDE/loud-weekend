@@ -28,7 +28,11 @@ const PAYLOAD_QUOTA_BYTES = 16 * 1024 * 1024;
 const MIN_DOCUMENT_CHARGE_BYTES = 32 * 1024;
 const MAX_PURGE_DOCUMENTS = 32;
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-type ProgramCapture = { result: RecipeProgramResult; outcome: ProgramCaptureOutcome };
+type ProgramCapture = {
+  result: RecipeProgramResult;
+  outcome: ProgramCaptureOutcome;
+  verification?: RecipeProgramResult;
+};
 
 type ReplayReader = Pick<
   Prisma.TransactionClient,
@@ -245,7 +249,11 @@ async function persistCaptures(
         throw new Error("Only executable captures can include a program result");
       const { binding, recipe, editionId } = draft;
       const payload = program && {
-        payload: JSON.stringify(program.result),
+        payload: JSON.stringify(
+          program.verification
+            ? { result: program.result, verification: program.verification }
+            : program.result,
+        ),
         outcome: program.outcome,
       };
       // A verified observation may be the next repair control after protected review.

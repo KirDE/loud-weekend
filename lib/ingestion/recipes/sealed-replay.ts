@@ -8,7 +8,8 @@ import {
 import {
   MAX_SERIALIZED_RESULT_BYTES,
   programFailureReason,
-  readProgramResult,
+  readCapturedProgramResult,
+  type RecipeProgramResult,
   RECIPE_PROGRAM_ENGINE,
 } from "../recipe-program/protocol.ts";
 import { archiveWatchProof } from "./archive-watch.ts";
@@ -428,20 +429,25 @@ export function sealRecipeCaptures(
 }
 
 /** Bind the executable revision to the exact direct inputs even when the program fails. */
-function prepareProgramResult(payload: string, outcome: ProgramCaptureOutcome) {
-  const result = readProgramResult(payload);
-  const matches = result && programResultMatches(result, outcome);
-  if (!matches) throw new Error("Invalid executable recipe result or outcome");
+function prepareProgramResult(
+  payload: string,
+  outcome: ProgramCaptureOutcome,
+  hasVerification: boolean,
+) {
+  const capture = readCapturedProgramResult(payload);
+  if (
+    !capture ||
+    Boolean(capture.verification) !== (hasVerification && capture.result.status === "parsed") ||
+    !programResultMatches(capture.result, outcome)
+  )
+    throw new Error("Invalid executable recipe result or outcome");
   return {
-    result,
+    ...capture,
     descriptor: { bytes: Buffer.byteLength(payload, "utf8"), sha256: sha256Text(payload), outcome },
   };
 }
 
-function programResultMatches(
-  result: NonNullable<ReturnType<typeof readProgramResult>>,
-  outcome: ProgramCaptureOutcome,
-) {
+function programResultMatches(result: RecipeProgramResult, outcome: ProgramCaptureOutcome) {
   if (result.status === "failed")
     return outcome.status === "failed" && outcome.reason === result.reason;
   if (outcome.status === "candidate") {
@@ -486,7 +492,9 @@ export function prepareProgramCaptureSet(
     observedAt,
     body,
   }));
-  const preparedResult = program && prepareProgramResult(program.payload, program.outcome);
+  const preparedResult =
+    program &&
+    prepareProgramResult(program.payload, program.outcome, recipe.verification !== undefined);
   const manifest = programManifest.parse({
     version: 3,
     engine: recipe.engine,
@@ -514,6 +522,7 @@ export function prepareProgramCaptureSet(
     sha256: sha256Text(JSON.stringify(manifest)),
     captures: ordered,
     programResult: preparedResult?.result,
+    ...(preparedResult?.verification && { verificationResult: preparedResult.verification }),
   };
 }
 
@@ -649,6 +658,7 @@ export function verifySealedProgramCaptures(
             replay.programResult && {
               programResult: replay.programResult,
               programOutcome: expectedResult.outcome,
+              ...(replay.verificationResult && { verificationResult: replay.verificationResult }),
             }),
         }
       : { status: "invalid" as const };

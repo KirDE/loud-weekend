@@ -169,6 +169,11 @@ export function validateStoredRecipeDraft(
 
   const binding = recipeBinding.parse(bindingInput);
   const recipe = recipeProgram.parse(recipeInput);
+  if (
+    recipe.verification &&
+    (binding.documentPaths.length !== 1 || binding.entryFetchPath || binding.entryMaxBytes)
+  )
+    throw new RecipeTargetError("Stored verification requires a single direct HTML entry");
   const revision = resolveDraftRevision(binding, recipe, draftRevision);
   return {
     kind: "program" as const,
@@ -346,7 +351,11 @@ export async function previewRecipeDraft(
   const input = programCaptureInput(draft.binding, captures);
   const { runRecipeProgram } = await import("../recipe-program/runner.ts");
   const result = await runRecipeProgram(draft.recipe.source, input);
-  return { ...result, programSha256: draft.programSha256 };
+  const verification =
+    result.status === "parsed" && draft.recipe.verification
+      ? await runRecipeProgram(draft.recipe.verification, input)
+      : undefined;
+  return { ...result, programSha256: draft.programSha256, ...(verification && { verification }) };
 }
 
 /** Record the reviewed full scope of the existing source before a program takes it over. */
@@ -370,7 +379,11 @@ export function recordRecipeSourceAuthority(
             "Archive-only source scope requires the exact direct current manual source",
           );
         const key = recipeSourceAuthorityKey(source, revision, draft);
-        if (key.sourceSha256 !== review.sourceSha256 || key.pairSha256 !== review.pairSha256)
+        if (
+          key.sourceSha256 !== review.sourceSha256 ||
+          key.pairSha256 !== review.pairSha256 ||
+          key.verificationSha256 !== review.verificationSha256
+        )
           throw new RecipeNotApplicableError(
             "Source scope inventory does not match the current draft and source",
           );

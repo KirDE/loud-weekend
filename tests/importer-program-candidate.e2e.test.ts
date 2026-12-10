@@ -22,6 +22,7 @@ import {
 } from "../lib/ingestion/recipe-program/candidate-stock-statement.ts";
 import { readProgramRepairCase } from "../lib/ingestion/recipe-program/repair-case.ts";
 import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
+import { prepareProgramRepair } from "../lib/ingestion/recipe-program/repair-proposal.ts";
 import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
 import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
 import {
@@ -35,6 +36,7 @@ import {
 } from "../lib/ingestion/recipes/capture.ts";
 import {
   purgeExpiredRecipeCaptureBodies,
+  readProgramCaptureEvidence,
   RECIPE_WORKER_LABEL,
 } from "../lib/ingestion/recipes/capture-store.ts";
 import { readRecipeCatalogueContext } from "../lib/ingestion/recipes/catalogue-context.ts";
@@ -169,8 +171,61 @@ const rosterAuthority = {
   },
 } as const;
 
-type AlternateWitness = "catalogueTitle" | "visibleLocality" | "stockStatement";
+type AlternateWitness =
+  "catalogueTitle" | "visibleLocality" | "stockStatement" | "storedVerification";
+const fixtureVerification = String.raw`
+  function parse({ editionYear, documents }) {
+    const [doc] = documents;
+    const html = cheerio.load(doc.body);
+    if (html(".competing-edition").length) return { status: "withheld" };
+    const selector = html(".interval").length ? ".interval" : ".edition-dates";
+    const text = html(selector).text();
+    const [first, last] = text.split("–");
+    const day = (part) => editionYear + "-07-" + part.slice(0, 2);
+    const [headliner, ...lineup] = html(".acts > span").toArray().map((node) => html(node).text());
+    const location = (selector) => ({ role: "entry", selector, text: html(selector).text() });
+    return {
+      status: "confirmed", scope: "main", editionYear, edition: location("h1"),
+      artistListMode: "additive", lineupScope: "announcement",
+      claims: [
+        {field: "startDate", value: day(first), witness: location(selector)},
+        {field: "endDate", value: day(last), witness: location(selector)},
+        {field: "headliners", value: [headliner], witness: location(".acts")},
+        {field: "lineup", value: lineup, witness: location(".acts")},
+        {field: "status", value: "partial", witness: location(".acts")},
+      ],
+    };
+  }
+`;
+const verifiedFields = ["startDate", "endDate", "headliners", "lineup", "status"] as const;
+
 function storedProgram(slug: string, witness?: AlternateWitness) {
+  if (witness === "storedVerification")
+    return (
+      "const festivalSlug = " +
+      JSON.stringify(slug) +
+      ";\n" +
+      String.raw`
+      function parse({ editionYear, documents }) {
+        const [doc] = documents;
+        const html = cheerio.load(doc.body);
+        const [, first, last] = /^(\d{2})–(\d{2})\.07\.2027$/.exec(html(".interval").text());
+        const [lead, ...acts] = html(".acts > span").toArray().map((node) => html(node).text());
+        const facts = {
+          startDate: editionYear + "-07-" + first, endDate: editionYear + "-07-" + last,
+          headliners: [lead], lineup: acts, status: "partial",
+        };
+        return { candidate: {
+          ...facts, festivalSlug, schemaVersion: 1, sourceUrl: doc.url, fetchedAt: doc.observedAt,
+          evidence: Object.keys(facts).map((field) => ({
+            field, sourceUrl: doc.url, observedAt: doc.observedAt,
+            contentHash: "0".repeat(64), excerpt: "Guest-only evidence",
+          })),
+          warnings: [], observedEditionYears: [editionYear], artistListMode: "additive", lineupScope: "announcement",
+        }};
+      }
+    `
+    );
   if (witness === "stockStatement")
     return `
       function parse(input) {
@@ -294,10 +349,12 @@ async function fixture(
   currentCity?: string,
   witness?: AlternateWitness,
   approvedTicketsPath = "/tickets",
+  reviewOnly = false,
 ) {
   const titleRoster = witness === "catalogueTitle";
   const locality = witness === "visibleLocality";
   const stock = witness === "stockStatement";
+  const storedVerification = witness === "storedVerification";
   t.mock.method(globalThis, "fetch", async () => assert.fail("Unexpected external request"));
   const key = randomUUID();
   const slug = "native-candidate-" + key;
@@ -493,7 +550,11 @@ async function fixture(
         ">" +
         range +
         "</p>",
-      contradictoryEdition ? '<p class="competing-edition">2028</p>' : "",
+      contradictoryEdition
+        ? storedVerification
+          ? '<h2 class="competing-edition">Example Festival 2027 conflicting headliner</h2>'
+          : '<p class="competing-edition">2028</p>'
+        : "",
       warningOnly ? '<p class="poster-review">See poster</p>' : "",
       '<div class="acts" data-mode="' + (replacement ? "replacement" : "announced") + '">',
       ...lineup.map((name) => "<span data-fixture-artist>" + name + "</span>"),
@@ -522,10 +583,11 @@ async function fixture(
     revision: 1,
     engine: RECIPE_PROGRAM_ENGINE,
     source: storedProgram(slug, witness),
+    ...(storedVerification && { verification: fixtureVerification }),
   } as const;
   const registered = await registerRecipeDraft(db, scope, binding, recipe);
   assert("auditId" in registered);
-  const { sourceSha256, pairSha256 } = recipeSourceAuthorityKey(
+  const { sourceSha256, pairSha256, verificationSha256 } = recipeSourceAuthorityKey(
     source,
     1,
     validateStoredRecipeDraft(binding, recipe, 1),
@@ -563,6 +625,11 @@ async function fixture(
             "provider",
             "manualReview",
           ],
+      ...(verificationSha256 && {
+        verificationSha256,
+        fields: [...verifiedFields],
+        ...(reviewOnly && { effects: ["manualReview" as const] }),
+      }),
       ...(stock && {
         fields: ["ticketStatus" as const],
         effects: ["publication" as const, "otherNotifications" as const, "manualReview" as const],
@@ -639,6 +706,12 @@ async function fixture(
                 }),
           },
     ...(stock && { allowedFields: ["ticketStatus" as const], evidenceAuthority: stockAuthority }),
+    ...(verificationSha256 && {
+      allowedFields: [...verifiedFields],
+      evidenceAuthority: {
+        storedVerification: { sha256: verificationSha256, ...(reviewOnly && { reviewOnly: true }) },
+      },
+    }),
     acquisition,
     expiresAt,
     programSha256: sealed.manifest.programSha256,
@@ -772,6 +845,9 @@ async function fixture(
     source,
     slug,
     url,
+    binding,
+    acquisition,
+    programEvidence,
     ticketsUrl,
     originalBill,
     headliner,
@@ -2140,4 +2216,228 @@ test("a verified warning with no diffs remains an exact protected program repair
   assert.equal((await db.ingestionCandidate.findUniqueOrThrow({ where })).reviewState, "PENDING");
   assert.deepEqual(await f.publications(), []);
   assert.deepEqual(await f.baseline(), baseline);
+});
+
+test("stored verification binds publication and survives a parser-only repair", async (t) => {
+  const f = await fixture(t, undefined, undefined, "storedVerification");
+  const sourceId = f.source.id;
+  const original = await readActiveStoredRecipe(db, sourceId, "preview");
+  assert(original?.kind === "program");
+  assert.equal(original.recipe.verification, fixtureVerification);
+  await db.user.upsert({
+    where: { id: OPERATOR_ID },
+    create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
+    update: { email: OPERATOR_EMAIL, role: "ADMIN" },
+  });
+
+  const added = { lineup: [...f.originalBill, f.addition.aliases[0]] };
+  const good = await f.observe(added);
+  assert.equal(good.result.status, "published");
+  assert.equal((await f.publications()).length, 1);
+  assert((await f.publications())[0].playlistRefresh);
+  const witness = await db.$transaction((tx) =>
+    readProgramCaptureEvidence(
+      tx,
+      { id: good.capture.id, actorId: f.admin.id },
+      new Date().toISOString(),
+    ),
+  );
+  assert.equal(witness.status, "verified");
+  assert.equal(witness.status === "verified" && witness.verificationResult?.status, "parsed");
+  assert.match(JSON.stringify(witness), /Guest-only evidence/);
+  const persisted = good.capture.stagedAttempt?.candidate;
+  assert(persisted);
+  assert.equal(persisted.evidence.length, verifiedFields.length);
+  for (const proof of persisted.evidence) {
+    assert.equal(proof.sourceUrl, good.manifest.documents[0].url);
+    assert.equal(proof.observedAt.toISOString(), good.manifest.documents[0].observedAt);
+    assert.equal(proof.contentHash, good.manifest.documents[0].sha256);
+    assert.notEqual(proof.excerpt, "Guest-only evidence");
+  }
+  assert.doesNotMatch(JSON.stringify(persisted.normalized), /Guest-only evidence/);
+  const publication = (await f.publications())[0];
+  assert.deepEqual(
+    (publication.evidence as { evidenceIds: string[] }).evidenceIds.toSorted(),
+    persisted.evidence.map(({ id }) => id).toSorted(),
+  );
+
+  const moved = { ...added, movedDateLocator: true };
+  const failed = await f.observe(moved);
+  assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
+  assert(failed.event?.profile === "program-repair");
+  const event = programRepairEvent.parse((await prepareImportEvent(db, failed.event)).event);
+  const ready = await reviewProgramRepairEvent(db, {
+    operation: "inspectProgramRepairEvent",
+    actorId: OPERATOR_ID,
+    event,
+  });
+  assert(ready.status === "ready", JSON.stringify(ready));
+  const source = ready.program.text.replace(
+    'html(".interval").text()',
+    'html(".interval, .edition-dates").text()',
+  );
+  assert.notEqual(source, ready.program.text);
+  const rewrittenVerifier = {
+    ...original.recipe,
+    revision: 2,
+    source,
+    verification: fixtureVerification + "\n;",
+  };
+  const draft = await registerRecipeDraft(
+    db,
+    { sourceId, editionId: f.edition.id, actorId: f.admin.id, draftRevision: 2 },
+    original.binding,
+    rewrittenVerifier,
+  );
+  assert("auditId" in draft);
+  await assert.rejects(
+    changeRecipeActivation(db, {
+      sourceId,
+      actorId: f.admin.id,
+      expectedGeneration: original.generation,
+      reason: "A replacement cannot use the predecessor's separate authority",
+      target: {
+        revision: 2,
+        captures: [
+          {
+            url: f.url,
+            format: "html",
+            body: ready.healthy.text,
+            observedAt: new Date().toISOString(),
+          },
+        ],
+        programEvidence: { ...f.programEvidence, registrationAuditId: draft.auditId },
+      },
+    }),
+    /registration or source did not match/,
+  );
+  assert.deepEqual(
+    await prepareProgramRepair(db, {
+      sourceId,
+      actorId: OPERATOR_ID,
+      caseId: ready.caseId,
+      revision: 2,
+      registrationAuditId: draft.auditId,
+    }),
+    { status: "blocked", reason: "invalidReplacement" },
+  );
+
+  const apply = {
+    operation: "applyProgramRepairEvent",
+    actorId: OPERATOR_ID,
+    event,
+    caseId: ready.caseId,
+    source,
+  } as const;
+  const repaired = await reviewProgramRepairEvent(db, apply);
+  assert(repaired.status === "applied", JSON.stringify(repaired));
+  assert.equal(repaired.revision, 3);
+  assert.deepEqual(await reviewProgramRepairEvent(db, apply), repaired);
+  const active = await readActiveStoredRecipe(db, sourceId, "preview");
+  assert(active?.kind === "program");
+  assert.equal(active.recipe.verification, original.recipe.verification);
+  assert.deepEqual(active.programAuthority, original.programAuthority);
+  assert.equal((await f.state()).nextRunAt?.toISOString(), failed.current.nextRunAt?.toISOString());
+
+  const repeated = await f.observe(moved);
+  assert.deepEqual(repeated.result, { status: "unchanged" });
+  assert.equal((await f.publications()).length, 1);
+  const contradictory = await f.observe({ ...moved, contradictoryEdition: true });
+  assert.deepEqual(contradictory.result, { status: "reviewPending" });
+  assert.equal(contradictory.manifest.programResult?.outcome.status, "candidate");
+  assert.equal(contradictory.capture.stagedAttempt?.candidate?.evidence.length, 0);
+  assert(contradictory.event?.profile === "candidate");
+  const hold = programCandidateReviewEvent.parse(
+    (await prepareImportEvent(db, contradictory.event)).event,
+  );
+  const inspection = await reviewProgramCandidateHold(db, {
+    operation: "inspectProgramCandidateEvent",
+    actorId: OPERATOR_ID,
+    event: hold,
+  });
+  assert(inspection.status === "ready", JSON.stringify(inspection));
+  const held = await reviewProgramCandidateHold(db, {
+    operation: "holdProgramCandidateEvent",
+    actorId: OPERATOR_ID,
+    event: hold,
+    decisionSha256: inspection.decisionSha256,
+  });
+  assert.equal(held.status, "held");
+  assert.equal((await f.publications()).length, 1);
+
+  const rollbackCapture = [
+    {
+      url: f.url,
+      format: "html" as const,
+      observedAt: new Date().toISOString(),
+      body: ready.healthy.text,
+    },
+  ];
+  const expiry = new Date(Date.now() + 60_000).toISOString();
+  const priorSeal = prepareProgramCaptureSet(
+    f.binding,
+    original.recipe,
+    rollbackCapture,
+    expiry,
+    f.acquisition,
+  );
+  const old = await runRecipeProgram(
+    original.recipe.source,
+    programCaptureInput(f.binding, rollbackCapture),
+  );
+  assert(old.status === "parsed");
+  // Roll back through a fresh approval for the original pinned program and today's catalogue context.
+  await changeRecipeActivation(db, {
+    sourceId,
+    actorId: f.admin.id,
+    expectedGeneration: active.generation,
+    reason: "Restore the independently verified predecessor",
+    target: {
+      revision: original.revision,
+      captures: rollbackCapture,
+      programEvidence: {
+        ...f.programEvidence,
+        expiresAt: expiry,
+        manifestSha256: priorSeal.sha256,
+        outputSha256: migrationDigest(old.value),
+        baselineSha256: migrationDigest(await f.baseline()),
+      },
+    },
+  });
+  const restored = await readActiveStoredRecipe(db, sourceId, "preview");
+  assert(restored?.kind === "program");
+  assert.equal(restored.recipe.verification, fixtureVerification);
+  assert.equal(restored.revision, original.revision);
+  assert.equal((await f.publications()).length, 1);
+});
+
+test("stored verification keeps reviewed sources pending without publication or provider effects", async (t) => {
+  const f = await fixture(t, undefined, undefined, "storedVerification", "/tickets", true);
+  const added = await f.observe({ lineup: [...f.originalBill, f.addition.aliases[0]] });
+  assert.deepEqual(added.result, { status: "reviewPending" });
+  assert.equal(added.event, null);
+  const candidate = added.capture.stagedAttempt?.candidate;
+  assert(candidate);
+  assert.equal(candidate.reviewState, "PENDING");
+  assert.equal(candidate.publishable, false);
+  assert.equal(candidate.evidence.length, verifiedFields.length);
+  const key = {
+    actorId: f.admin.id,
+    candidateId: candidate.id,
+    captureId: added.capture.id,
+    manifestSha256: added.capture.manifestSha256,
+  };
+  const inspection = await inspectStagedRecipeReview(db, key);
+  assert.equal(inspection.status, "pendingMatch");
+  assert(inspection.status === "pendingMatch" && inspection.programCandidate);
+  assert.equal(inspection.programCandidate.publishable, false);
+  assert.deepEqual(inspection.programCandidate.reviewReasons, [
+    "The approved source scope requires review of changes",
+  ]);
+  assert.deepEqual(await inspectProgramCandidateReview(db, key), {
+    status: "blocked",
+    reason: "candidateDecisionUnproven",
+  });
+  assert.deepEqual(await f.publications(), []);
+  assert(!(await f.lineup()).some(({ artistId }) => artistId === f.addition.id));
 });

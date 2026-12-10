@@ -178,6 +178,7 @@ export function verifyRepairResult(
   capture: Pick<VerifiedCapture, "captures" | "baseline">,
   result: RecipeProgramResult,
   authority: ProgramAuthority,
+  verification?: RecipeProgramResult,
 ) {
   if (result.status !== "parsed") return repairBlocked(result.reason);
   const input = programCaptureInput(draft.binding, capture.captures);
@@ -188,6 +189,7 @@ export function verifyRepairResult(
     capture.baseline,
     input.documents[1],
     draft.binding.entryMaxBytes,
+    verification,
   );
   if (proof.status === "diagnostic") return repairBlocked("programCandidateEvidenceUnproven");
   if (proof.status === "blocked" || "observation" in proof) return proof;
@@ -534,7 +536,13 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
     failed.document.observedAt > lastAttemptAt.toISOString()
   )
     return repairBlocked("failedCaptureUnavailable");
-  const fault = verifyRepairResult(draft, failed, failed.programResult, authority);
+  const fault = verifyRepairResult(
+    draft,
+    failed,
+    failed.programResult,
+    authority,
+    failed.verificationResult,
+  );
   if (fault.status !== "blocked" || fault.reason !== reason)
     return repairBlocked("failedCaptureMismatch");
   if (lastSuccessAt && lastSuccessAt >= latest.claimedAt)
@@ -567,6 +575,7 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
       workerControl,
       workerControl.programResult,
       authority,
+      workerControl.verificationResult,
     );
     const { captureId: healthyId, dateApproval } = nativeControl;
     const dateApprovalAuditId = dateApproval?.auditId ?? nativeControl.approvedCandidateDateAuditId;

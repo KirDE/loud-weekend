@@ -18,6 +18,7 @@ export function verifyProgramObservation(
   baseline?: RecipeCatalogueContext | null,
   child?: RecipeProgramDocument,
   entryMaxBytes?: number,
+  verification?: RecipeProgramResult,
 ):
   | ReturnType<typeof verifyProgramCardLineupEvidence>
   | ReturnType<typeof verifyProgramLineupEvidence>
@@ -31,6 +32,7 @@ export function verifyProgramObservation(
       baseline,
       child,
       entryMaxBytes,
+      verification,
     );
   if ("cardWitness" in authority)
     return verifyProgramCardLineupEvidence(value, document, authority);
@@ -70,6 +72,7 @@ export function programReviewPreview(
   result: RecipeProgramResult,
   authority: ProgramAuthority,
   baseline?: RecipeCatalogueContext | null,
+  verification?: RecipeProgramResult,
 ) {
   if (
     binding.documentPaths.length !== (binding.linkedText ? 2 : 1) ||
@@ -95,6 +98,7 @@ export function programReviewPreview(
     baseline,
     child,
     binding.entryMaxBytes,
+    verification,
   );
   if (verified.status === "blocked") return verified;
   const observation = "observation" in verified ? verified.observation : undefined;

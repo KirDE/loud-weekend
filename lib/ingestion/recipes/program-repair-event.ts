@@ -169,6 +169,7 @@ export async function programRepairFailureIsCurrent(
     decodeRecipeCatalogueContext(latest.catalogueContext, editionId),
     input.documents[1],
     binding.entryMaxBytes,
+    verified.verificationResult,
   );
   return evidence.status === "blocked" && evidence.reason === audit.reason;
 }

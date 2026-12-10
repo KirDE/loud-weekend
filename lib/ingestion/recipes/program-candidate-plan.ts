@@ -13,6 +13,7 @@ export async function planProgramCandidate(
   tx: Prisma.TransactionClient,
   baseline: Baseline,
   candidate: FestivalCandidate,
+  reviewOnly = false,
 ) {
   if (candidate.city !== undefined && baseline.version !== 5)
     return { status: "blocked" as const, reason: "missingBaseline" as const };
@@ -54,6 +55,9 @@ export async function planProgramCandidate(
       .map(({ artist }) => artist.name),
   };
   const result = evaluateCandidate(current, candidate, artists);
+  if (reviewOnly && result.changes.length && !result.reviewReasons.length)
+    result.reviewReasons.push("The approved source scope requires review of changes");
+  if (reviewOnly) result.publishable = false;
   const cityChange = result.changes.find(({ field }) => field === "city");
   if (cityChange) {
     const reason = "The festival city is shared across editions and requires protected review";
