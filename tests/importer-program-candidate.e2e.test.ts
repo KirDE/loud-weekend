@@ -15,7 +15,10 @@ import {
   readActiveStoredRecipe,
 } from "../lib/ingestion/recipes/activation.ts";
 import { sha256Text, type CaptureAcquisition } from "../lib/ingestion/recipes/capture.ts";
-import { RECIPE_WORKER_LABEL } from "../lib/ingestion/recipes/capture-store.ts";
+import {
+  purgeExpiredRecipeCaptureBodies,
+  RECIPE_WORKER_LABEL,
+} from "../lib/ingestion/recipes/capture-store.ts";
 import { readRecipeCatalogueContext } from "../lib/ingestion/recipes/catalogue-context.ts";
 import {
   recordRecipeSourceAuthority,
@@ -28,6 +31,10 @@ import {
   readRecipeImportEvent,
 } from "../lib/ingestion/recipes/import-event.ts";
 import { programCandidateAcknowledgement } from "../lib/ingestion/recipes/program-candidate-plan.ts";
+import {
+  approveProgramCandidateReview,
+  inspectProgramCandidateReview,
+} from "../lib/ingestion/recipes/program-candidate-review.ts";
 import { programCaptureInput } from "../lib/ingestion/recipes/program-captures.ts";
 import { readProgramFailureAudit } from "../lib/ingestion/recipes/program-repair-event.ts";
 import {
@@ -35,6 +42,10 @@ import {
   type ProgramSelectionEvidence,
 } from "../lib/ingestion/recipes/program-selection.ts";
 import { inspectStagedRecipeReview } from "../lib/ingestion/recipes/review-preflight.ts";
+import {
+  programCandidateApprovalAction,
+  recipeReviewPublicationKey,
+} from "../lib/ingestion/recipes/review-receipt.ts";
 import { recipeBinding } from "../lib/ingestion/recipes/schema.ts";
 import {
   prepareProgramCaptureSet,
@@ -575,11 +586,181 @@ for (const scenario of [
     assert(inspected.status === "pendingMatch");
     assert.equal(inspected.captureId, review.capture.id);
     assert.equal(inspected.manifestSha256, review.capture.manifestSha256);
+    if (scenario.observation.replacement) {
+      assert.deepEqual(
+        await inspectProgramCandidateReview(db, {
+          candidateId: attempt.candidate.id,
+          actorId: f.admin.id,
+          captureId: review.capture.id,
+          manifestSha256: review.capture.manifestSha256,
+        }),
+        { status: "blocked", reason: "candidateDecisionUnproven" },
+      );
+    }
     assert.deepEqual(await f.publications(), []);
     assert.deepEqual({ lineup: await f.lineup(), context: await f.baseline() }, before);
     assert.equal(await db.editionProvenance.count({ where: { editionId: f.edition.id } }), 0);
   });
 }
+
+test("known-date approval binds exact whole-candidate evidence and applies the safe addition once", async (t) => {
+  const f = await fixture(t);
+  const before = { lineup: await f.lineup(), context: await f.baseline() };
+  const range = "08–11.07.2027";
+  const observed = await f.observe({ range, lineup: [f.addition.aliases[0], ...f.originalBill] });
+  assert.deepEqual(observed.result, { status: "reviewPending" });
+  const pending = observed.capture.stagedAttempt?.candidate;
+  assert(pending?.reviewState === "PENDING");
+  const key = {
+    actorId: f.admin.id,
+    candidateId: pending.id,
+    captureId: observed.capture.id,
+    manifestSha256: observed.capture.manifestSha256,
+  };
+  const inspect = await inspectProgramCandidateReview(db, key);
+  assert(inspect.status === "ready", JSON.stringify(inspect));
+  assert.equal(inspect.requiresDateCorrection, true);
+  assert.equal(inspect.intent.captureId, key.captureId);
+  assert.equal(inspect.intent.manifestSha256, key.manifestSha256);
+  assert.deepEqual(
+    inspect.changes.map(({ field, before, after, reviewRequired }) => ({
+      field,
+      before,
+      after,
+      reviewRequired,
+    })),
+    [
+      { field: "startDate", before: startDate, after: "2027-07-08", reviewRequired: true },
+      { field: "endDate", before: endDate, after: "2027-07-11", reviewRequired: true },
+      { field: "lineup", before: undefined, after: f.addition.name, reviewRequired: false },
+    ],
+  );
+  const dateEvidence = inspect.evidence.filter(({ field }) =>
+    ["startDate", "endDate"].includes(field),
+  );
+  const observedAt = observed.manifest.documents[0].observedAt;
+  const excerpt = editionText + " | " + range;
+  assert.deepEqual(
+    dateEvidence.map(({ field, sourceUrl, observedAt, excerpt, adapter }) => ({
+      field,
+      sourceUrl,
+      observedAt,
+      excerpt,
+      adapter,
+    })),
+    [
+      { field: "startDate", sourceUrl: f.url, observedAt, excerpt, adapter: "recipe-program" },
+      { field: "endDate", sourceUrl: f.url, observedAt, excerpt, adapter: "recipe-program" },
+    ],
+  );
+
+  const command = {
+    actorId: f.admin.id,
+    candidateId: pending.id,
+    intent: inspect.intent,
+    confirmDateCorrection: true,
+  };
+  assert.deepEqual(
+    await approveProgramCandidateReview(db, { ...command, confirmDateCorrection: false }),
+    {
+      status: "blocked",
+      reason: "dateCorrectionConfirmationRequired",
+    },
+  );
+  const newer = await db.editionProvenance.create({
+    data: {
+      editionId: f.edition.id,
+      field: "startDate",
+      url: f.url,
+      checkedAt: new Date(Date.parse(observedAt) + 60_000),
+      note: "A newer official observation",
+    },
+  });
+  try {
+    assert.deepEqual(await approveProgramCandidateReview(db, command), {
+      status: "blocked",
+      reason: "dateFreshnessStale",
+    });
+  } finally {
+    await db.editionProvenance.delete({ where: { id: newer.id } });
+  }
+  assert.deepEqual({ lineup: await f.lineup(), context: await f.baseline() }, before);
+  assert.deepEqual(await f.publications(), []);
+
+  const receipt = await approveProgramCandidateReview(db, command);
+  assert(receipt.status === "approved" && receipt.publicationId, JSON.stringify(receipt));
+  const [publication] = await f.publications();
+  assert.equal(publication.id, receipt.publicationId);
+  assert.equal(publication.sourceId, recipeReviewPublicationKey(pending.id));
+  assert.deepEqual([...publication.fields].sort(), ["endDate", "lineup", "startDate"]);
+  assert.deepEqual(publication.affectedArtistIds, [f.addition.id]);
+  assert.equal(publication.playlistRefresh?.status, "PENDING");
+  const notifications = publication.notificationOutbox.map(
+    ({ event }) => event as unknown as PublishedNotificationEvent,
+  );
+  assert.deepEqual(notifications.map(({ type, payload }) => [type, payload.change.after]).sort(), [
+    ["ARTIST_ADDED", f.addition.name],
+    ["FESTIVAL_DATE_MOVED", "2027-07-08"],
+    ["FESTIVAL_DATE_MOVED", "2027-07-11"],
+  ]);
+  assert(notifications.every(({ payload }) => payload.editionYear === editionYear));
+  const provenance = await db.editionProvenance.findMany({
+    where: { editionId: f.edition.id, field: { in: ["startDate", "endDate"] } },
+    orderBy: { field: "asc" },
+    select: { field: true, checkedAt: true, url: true, note: true },
+  });
+  assert.deepEqual(
+    provenance,
+    ["endDate", "startDate"].map((field) => ({
+      field,
+      checkedAt: new Date(observedAt),
+      url: f.url,
+      note: excerpt,
+    })),
+  );
+  const edition = await db.festivalEdition.findUniqueOrThrow({ where: { id: f.edition.id } });
+  assert.equal(edition.startDate?.toISOString().slice(0, 10), "2027-07-08");
+  assert.equal(edition.endDate?.toISOString().slice(0, 10), "2027-07-11");
+  assert.equal(edition.ticketStatus, "AVAILABLE");
+  assert.equal(edition.ticketsUrl, f.ticketsUrl);
+  const roster = await f.lineup();
+  assert.deepEqual(
+    roster.filter(({ artistId }) => artistId !== f.addition.id),
+    before.lineup,
+  );
+  assert.equal(roster.find(({ artistId }) => artistId === f.addition.id)?.position, 2);
+  assert.deepEqual(await f.state(), observed.current);
+  const audit = await db.adminAuditEntry.findUniqueOrThrow({ where: { id: receipt.auditId } });
+  assert.equal(audit.action, programCandidateApprovalAction);
+  assert.equal(audit.actorId, f.admin.id);
+  assert.equal(audit.target, pending.id);
+  const decided = await db.ingestionCandidate.findUniqueOrThrow({ where: { id: pending.id } });
+  assert.equal(decided.reviewState, "PUBLISHED");
+  assert.equal(decided.reviewActor, f.admin.id);
+  assert(decided.reviewedAt);
+  const reviewedAt = decided.reviewedAt.toISOString();
+  assert.deepEqual(
+    await purgeExpiredRecipeCaptureBodies(
+      db,
+      { id: observed.capture.id, actorId: f.admin.id },
+      observed.capture.expiresAt.toISOString(),
+    ),
+    { count: 2 },
+  );
+  assert.deepEqual(await approveProgramCandidateReview(db, command), receipt);
+  assert.deepEqual(await inspectProgramCandidateReview(db, key), {
+    ...receipt,
+    intent: command.intent,
+    reviewedAt,
+  });
+  assert.deepEqual(await inspectStagedRecipeReview(db, key), {
+    ...receipt,
+    captureId: key.captureId,
+    manifestSha256: key.manifestSha256,
+    reviewedAt,
+  });
+  assert.equal((await f.publications()).length, 1);
+});
 
 test("failed official evidence uses the native parser failure and leaves the catalogue intact", async (t) => {
   const f = await fixture(t);
