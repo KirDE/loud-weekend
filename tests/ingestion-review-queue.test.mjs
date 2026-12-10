@@ -88,7 +88,8 @@ function fakeDb(sources = [], candidates = [], attempts = []) {
             .filter(
               (a) =>
                 a.festivalSlug === query.where.festivalSlug &&
-                a.requestedUrl === query.where.requestedUrl,
+                a.requestedUrl === query.where.requestedUrl &&
+                (a.recipeCaptureId ?? null) === query.where.recipeCaptureId,
             )
             .sort(
               (a, b) =>
@@ -187,6 +188,83 @@ test("routine due-scheduler completion does not stale its own review candidate",
     fakeDb([changed], [candidate({ attempt: reviewed })], [reviewed]),
   );
   assert.deepEqual(uncertain.entries[0].candidate.staleReasons, ["source_updated_after_attempt"]);
+});
+
+test("active recipe keeps the old legacy candidate and manual placeholder historical", async () => {
+  const legacy = attempt();
+  const native = attempt({
+    id: "native-attempt",
+    recipeCaptureId: "native-capture",
+    status: "UNCHANGED",
+    startedAt: "2026-03-02",
+    endedAt: "2026-03-03",
+  });
+  const current = source({
+    recipeActivation: { revision: 1 },
+    legacyReviewAfter: "2026-03-01",
+    updatedAt: native.endedAt,
+    lastAttemptAt: native.endedAt,
+  });
+  const result = await readReviewQueue(fakeDb([current], [candidate()], [legacy, native]));
+  assert.equal(result.manualSourceCount, 1);
+  assert.equal(result.entries.length, 2);
+  const archived = result.entries.find((entry) => entry.candidate);
+  assert.equal(archived.candidate.id, "c1");
+  assert.deepEqual(archived.candidate.staleReasons, ["source_has_active_recipe"]);
+  assert.equal(archived.latestAttempt.id, legacy.id);
+  assert.equal(archived.actionable, false);
+  assert.equal(
+    result.entries.find((entry) => entry.kind === "unverified_source").actionable,
+    false,
+  );
+});
+
+test("rollback requires a completed observation that started strictly after the legacy fence", async () => {
+  const fence = "2026-03-01T12:00:00Z";
+  const before = attempt({ startedAt: fence, endedAt: "2026-03-01T12:01:00Z" });
+  const fresh = attempt({
+    id: "fresh-attempt",
+    startedAt: "2026-03-02T12:00:00Z",
+    endedAt: "2026-03-02T12:01:00Z",
+  });
+  const rolledBack = source({
+    recipeActivation: { revision: null },
+    legacyReviewAfter: fence,
+    lastAttemptAt: before.endedAt,
+    updatedAt: before.endedAt,
+  });
+  const history = candidate({ attempt: before });
+  const incomplete = await readReviewQueue(fakeDb([rolledBack], [history], [before]));
+  assert.ok(incomplete.entries.every(({ actionable }) => !actionable));
+  assert.deepEqual(incomplete.entries.find((entry) => entry.candidate).candidate.staleReasons, [
+    "legacy_review_fence",
+  ]);
+
+  const next = candidate({
+    id: "fresh-candidate",
+    attemptId: fresh.id,
+    attempt: fresh,
+    normalized: { lineup: ["B"] },
+  });
+  const unacknowledged = await readReviewQueue(
+    fakeDb(
+      [{ ...rolledBack, lastAttemptAt: fence, updatedAt: fence }],
+      [history, next],
+      [before, fresh],
+    ),
+  );
+  assert.ok(unacknowledged.entries.every(({ actionable }) => !actionable));
+
+  const completed = { ...rolledBack, updatedAt: fresh.endedAt, lastAttemptAt: fresh.endedAt };
+  const recovered = await readReviewQueue(fakeDb([completed], [history, next], [before, fresh]));
+  assert.equal(recovered.entries.find((entry) => entry.candidate?.id === next.id).actionable, true);
+  const archived = recovered.entries.find((entry) => entry.candidate?.id === history.id);
+  assert.equal(archived.actionable, false);
+  assert.ok(archived.candidate.staleReasons.includes("legacy_review_fence"));
+  assert.equal(
+    recovered.entries.find((entry) => entry.kind === "unverified_source").actionable,
+    true,
+  );
 });
 
 test("configuration update, edition change, disabled or missing sources mark stale", async () => {

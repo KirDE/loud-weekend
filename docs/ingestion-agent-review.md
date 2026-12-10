@@ -45,8 +45,9 @@ including nonmanual parsers. A source with only placeholders (or any enabled man
 meaningful candidates) exports `kind: unverified_source`, `candidate: null`, the latest attempt ID, times
 and status, and `placeholderCount`. This count covers pending REVIEW placeholders in the
 bounded scan, not total historical attempts. Placeholder content and hashes are not exported
-as proposals. Enabled sources are actionable for independent verification; missing or
-disabled source placeholders require operator investigation.
+as proposals. Enabled legacy sources are actionable for independent verification when their
+source passes the selection and rollback checks below. Missing or disabled source placeholders
+require operator investigation.
 
 Real PENDING REVIEW candidates require at least one evidence row or diff row. Attempts
 are matched using the exact stored festival slug and requested URL, before URL redaction.
@@ -56,15 +57,19 @@ the newest representative of each stable meaningful fingerprint is retained;
 remain separate cases. Each case includes its source's placeholder count; do not sum that
 repeated count across cases for the same source. Newer warning placeholders do not hide
 historical evidence, but do make it stale. Latest-attempt lookups consider **all statuses**,
-including failures, and order by start time, end time, then ID for deterministic ties.
+including failures, and order by start time, end time, then ID for deterministic ties. Only
+legacy attempts enter the export.
 
 A candidate is marked stale when another latest attempt exists, its source is missing
 (or its URL changed), its source is disabled, its edition differs, or the source's `updatedAt`
 is later than the attempt's start, except when it exactly matches the latest attempt's
 `lastAttemptAt` acknowledgement at or after that attempt's end. Stale candidates remain visible
-for audit but are not actionable as candidate proposals. A separate enabled manual
-unverified-source case remains actionable for fresh official verification; historical
-candidates remain stale and non-actionable. No reviewState is updated.
+for audit but are not actionable as candidate proposals. An active recipe selection makes
+legacy candidates and unverified-source entries historical. After rollback, legacy review
+resumes only when both the source's last attempt acknowledgement and the legacy observation's
+start are strictly after the rollback fence. Historical candidates remain visible with
+`source_has_active_recipe` or `legacy_review_fence` as applicable. `manualSourceCount` reports
+enabled manual configurations, including historical-only entries. No reviewState is updated.
 
 Legacy queue attempts do not store a FestivalSource ID, parser configuration revision, or header snapshot.
 Consequently, `updatedAt` is a deliberately conservative configuration-change check:
