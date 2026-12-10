@@ -92,6 +92,7 @@ export const recipeBinding = z
     entryPath: path,
     documentPaths: z.array(path).min(1).max(MAX_DOCUMENTS),
     entryFetchPath: path.optional(),
+    entryMaxBytes: z.literal(MAX_DECLARED_DOCUMENT_BYTES).optional(),
     linkedText: z.strictObject({ documentPath: path, selector }).optional(),
     linkedHtml: z.strictObject({ children: programHtmlChildren }).optional(),
   })
@@ -99,6 +100,7 @@ export const recipeBinding = z
     (binding) =>
       new Set(binding.documentPaths).size === binding.documentPaths.length &&
       binding.documentPaths.includes(binding.entryPath) &&
+      (binding.entryMaxBytes === undefined || binding.documentPaths.length === 1) &&
       (binding.entryFetchPath === undefined ||
         (binding.documentPaths.length === 1 && binding.entryFetchPath !== binding.entryPath)) &&
       (!binding.linkedText ||
@@ -847,6 +849,8 @@ export function validateRecipePair(bindingInput: unknown, recipeInput: unknown) 
   const recipe = importerRecipe.parse(recipeInput);
   if (binding.entryFetchPath !== undefined)
     throw new RecipeTargetError("An explicit entry fetch path is exclusive to executable recipes");
+  if (binding.entryMaxBytes !== undefined)
+    throw new RecipeTargetError("A bound entry size is exclusive to executable recipes");
   if (binding.linkedText)
     throw new RecipeTargetError("Linked text is exclusive to executable recipes");
   if (binding.linkedHtml)

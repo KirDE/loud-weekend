@@ -21,7 +21,7 @@ const receiptSchema = z.object({
   attemptId: z.uuidv4(),
   claimedAt: captureTimestamp,
   originalNextRunAt: captureTimestamp,
-  status: z.enum(["running", "reviewPending", "partialReview", "deferred", "failed"]),
+  status: z.enum(["running", "unchanged", "reviewPending", "partialReview", "deferred", "failed"]),
   completedAt: captureTimestamp.optional(),
   candidateId: z.string().min(1).optional(),
   reason: z.string().min(1).optional(),
@@ -81,7 +81,9 @@ export async function completeEarlyObservation(
         ? outcome === "success"
           ? "reviewPending"
           : "partialReview"
-        : "failed";
+        : outcome === "success"
+          ? "unchanged"
+          : "failed";
   const retryAt =
     outcome === "deferred"
       ? completion.retryAt.toISOString()

@@ -93,6 +93,13 @@ binding may name that exact direct fetch path. The source identity stays tied
 to its original registered URL. The capture records the actual requested and
 final URL. Transport still rejects any further redirect from the approved path.
 
+For offline parity, a single direct HTML entry may explicitly opt into the
+existing 1 MiB document allowance with `entryMaxBytes: 1048576`. The bound
+limit is checked during acquisition and carried in the V3 capture descriptor
+for byte-for-byte replay. The default 512 KiB limit remains for ordinary
+entries and all linked program documents. Selection and native retention of
+this larger executable entry require separate review support.
+
 A composed source may authorize one exact same-origin module path and a unique
 script locator in the entry HTML. The worker verifies the link before the second
 GET and checks it again on sealed replay. Both complete documents must fit the
@@ -123,6 +130,20 @@ and retain the ordinary per-document byte and aggregate slot limits. The
 parser receives only captured documents, keyed by their roles. These bindings
 are unavailable to native selection until their full source and publication
 scope can be reviewed and preserved.
+
+The offline composed-candidate proof replays the same sealed program without
+changing its proposal. The registered entry proves the edition interval.
+A competing complete statement with the approved edition-label format in its visible
+editorial region withholds the proof. The exact editorial child proves
+consecutive billing days, ordered headliners and an additive partial lineup.
+The dedicated admission child can prove the official ticket URL and ordinary
+stock from a full-event product and the approved merchant control. A contrary
+statement in its reviewed product group or any enabled link in the reviewed
+checkout container can withhold stock. Seller links are evidence and are never
+fetched. Each field's verified evidence uses the URL, observation time and
+digest of its own captured document. Conflicting or unproven fields block the
+combined proof. Native activation and automatic repair remain unavailable for
+this composed scope.
 
 An offline entry comparison can project a stored mixed candidate from two
 disjoint date scopes. Each has two `time` elements whose labels match their
@@ -315,11 +336,14 @@ wire limit. Submit only public-source captures, not credentials or private data.
   retry counters, freshness, selection, queues, captures or catalogue state.
 - `observeEarly` takes `requestId` (a UUID v4), `sourceId`, `editionId`,
   selected `revision`, `generation` and a short `reason`. It can make one
-  real early attempt for a healthy direct organizer interval recipe with a
-  future cadence slot. It uses the native worker and sealed review flow.
+  real early attempt for a healthy direct organizer interval or a reviewed
+  archive-only executable recipe with a future cadence slot. It uses the
+  native worker and sealed review flow.
   A successful early observation keeps the existing next-run time and
-  stages a candidate with its normal import event. Review and publication
-  require their own authorized decision. After a failure or shared origin
+  stages a candidate with its normal import event when review is needed.
+  A quiet archive observation returns an unchanged receipt. Archive-only
+  authority permits no publication. Other review or publication decisions
+  require their own authorization. After a failure or shared origin
   deferral, the ordinary worker retries at the native deadline.
   Repeat the exact request with the same administrator after an uncertain
   response. The durable receipt returns the original attempt, its current
@@ -710,6 +734,21 @@ native failed attempt and backoff and cannot replace the last successful proof.
 Neither branch writes catalogue facts, subscription notifications or playlists.
 Production cutover requires an accepted exact comparison and a verified
 review destination.
+
+An executable candidate may take over an ordinary-size direct archive check
+with `evidenceAuthority.archiveOnly: true` and an empty `allowedFields`.
+The source must still be a current, directly acquired `manual_review`-only
+binding. The protected scope receipt must approve an empty field set and the
+sole `manualReview` effect. The program returns the original empty candidate,
+with warnings only when the old recognizer calls for review. The captured
+document may use an explicitly approved direct physical entry while retaining
+the original source URL. The ordinary candidate worker acknowledges quiet
+observations and sends no-fact warnings to the protected warning hold.
+An initial warning authorizes only this scope and does not create a healthy
+repair control. Fetch errors keep the archive failure audit and native backoff.
+Replacing a broken recognizer requires a reviewed program selection because
+its empty output alone cannot prove an automatic repair.
+The larger executable entry allowance remains available for offline replay.
 
 Offline diagnostics report a collected, failed or not-attempted outcome for
 each graph step. Linked steps are required unless the pinned recipe marks

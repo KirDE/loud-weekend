@@ -19,7 +19,7 @@ import {
   captureInputFor,
   captureTimestamp,
   programCaptureFormat,
-  programCaptureInputSchema,
+  programCaptureInputFor,
   sha256Text,
   supportsCaptureFormat,
   type Capture,
@@ -145,7 +145,11 @@ const acquiredProgramDocument = acquisitionDescriptor
   .extend({ format: programCaptureFormat })
   .refine(({ url, acquisition, bytes, maxBytes, format }) => {
     const { requestedUrl, finalUrl } = acquisition;
-    if (maxBytes !== undefined || bytes > MAX_DOCUMENT_BYTES || requestedUrl !== finalUrl)
+    if (
+      bytes > (maxBytes ?? MAX_DOCUMENT_BYTES) ||
+      (maxBytes !== undefined && format !== "html") ||
+      requestedUrl !== finalUrl
+    )
       return false;
     if (format === "text")
       return (
@@ -460,13 +464,20 @@ export function prepareProgramCaptureSet(
     documents: describeAcquisition(
       ordered,
       acquisition,
-      undefined,
+      binding.entryMaxBytes === undefined
+        ? undefined
+        : new Map([
+            [
+              binding.origin + binding.entryPath,
+              { format: "html", maxBytes: binding.entryMaxBytes },
+            ],
+          ]),
       binding.entryFetchPath === undefined ? undefined : recipeEntryFetchUrl(binding),
     ),
   });
   if (
     !directTransportMatches(manifest) ||
-    (binding.linkedHtml &&
+    ((binding.linkedHtml || binding.entryMaxBytes) &&
       !programAcquisitionMatches(binding, manifest.documents, manifest.linkedHtml)) ||
     manifest.documents.some((doc) => doc.observedAt >= expiresAt)
   )
@@ -500,6 +511,7 @@ export function programAcquisitionMatches(
       documents.every(
         (doc, index) =>
           doc.format === "html" &&
+          doc.maxBytes === undefined &&
           doc.url === urls[index] &&
           doc.acquisition.requestedUrl === doc.url &&
           doc.acquisition.contentType !== null &&
@@ -516,9 +528,10 @@ export function programAcquisitionMatches(
   const linkedUrl = binding.linkedText && binding.origin + binding.linkedText.documentPath;
   return (
     (!linkedUrl || documents.length === 2) &&
-    documents.every(({ url, format, acquisition }) => {
+    documents.every(({ url, format, acquisition, maxBytes }) => {
       const isLinkedText = url === linkedUrl;
       if ((format === "text") !== isLinkedText) return false;
+      if (maxBytes !== binding.entryMaxBytes) return false;
       if (seen.has(url) || expected.get(url) !== acquisition.requestedUrl) return false;
       seen.add(url);
       return true;
@@ -563,8 +576,9 @@ export function verifySealedProgramCaptures(
 
   const expected = new Map(manifest.documents.map((doc) => [doc.url, doc]));
   const actual = new Map<string, Capture>();
+  const captureSchema = programCaptureInputFor(binding.data.entryMaxBytes);
   for (const payload of storedCaptures) {
-    const parsed = programCaptureInputSchema.safeParse(payload);
+    const parsed = captureSchema.safeParse(payload);
     if (!parsed.success) return { status: "invalid" as const };
     const capture = parsed.data;
     const doc = expected.get(capture.url);
