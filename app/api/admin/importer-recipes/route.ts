@@ -136,7 +136,10 @@ const input = z.discriminatedUnion("operation", [
     operation: z.literal("preview"),
     sourceId: id,
     revision,
-    captures: z.array(programCaptureInputSchema).min(1).max(MAX_DOCUMENTS),
+    captures: z.union([
+      z.array(programCaptureInputSchema).min(1).max(MAX_DOCUMENTS),
+      z.tuple([captureInputFor(MAX_DECLARED_DOCUMENT_BYTES)]),
+    ]),
   }),
   z.strictObject({ operation: z.literal("shadow"), sourceId: id, revision }),
   earlyObservationInput,

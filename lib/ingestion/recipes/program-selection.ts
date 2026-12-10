@@ -323,6 +323,8 @@ export async function prepareProgramSelection(
   cardPair?: ProgramCardPair | null,
   initialCardSelection = false,
 ) {
+  if (draft.binding.entryMaxBytes !== undefined)
+    return blocked("Executable recipe with a larger entry requires reviewed activation support");
   if (
     baseline.version !== programCatalogueVersion(approval) ||
     migrationDigest(baseline) !== approval.baselineSha256
