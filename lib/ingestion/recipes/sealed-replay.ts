@@ -19,14 +19,18 @@ import {
   captureInputFor,
   captureTimestamp,
   programCaptureFormat,
-  programCaptureInputFor,
   sha256Text,
   supportsCaptureFormat,
   type Capture,
   type CaptureAcquisition,
   type CaptureFailure,
 } from "./capture.ts";
-import { prepareProgramCaptureInput, programDocumentRoutes } from "./program-captures.ts";
+import {
+  parseProgramCapture,
+  prepareProgramCaptureInput,
+  programDocumentMaxBytes,
+  programDocumentRoutes,
+} from "./program-captures.ts";
 import {
   matchesProgramHtmlTarget,
   programHtmlDiscovery,
@@ -174,7 +178,12 @@ const programManifest = manifestV1
     documents: z.array(acquiredProgramDocument).min(1).max(MAX_DOCUMENTS),
     linkedHtml: programHtmlDiscovery.optional(),
   })
-  .refine(({ documents, programResult }) => !programResult || documents.length < MAX_DOCUMENTS);
+  .refine(
+    ({ documents, programResult }) =>
+      (!programResult || documents.length < MAX_DOCUMENTS) &&
+      documents.filter(({ maxBytes }) => maxBytes !== undefined).length <= 1 &&
+      documents.reduce((sum, { bytes }) => sum + bytes, 0) <= MAX_DOCUMENTS * MAX_DOCUMENT_BYTES,
+  );
 const manifestSchema = z.discriminatedUnion("version", [manifestV1, manifestV2, programManifest]);
 
 function directTransportMatches(manifest: z.infer<typeof manifestSchema>) {
@@ -228,7 +237,7 @@ function captureMap(inputs: readonly unknown[], routes: ReturnType<typeof allowe
 function describeAcquisition(
   captures: Capture[],
   acquisition: readonly CaptureAcquisition[],
-  routes?: ReturnType<typeof allowedRoutes>,
+  routes?: ReadonlyMap<string, { maxBytes?: number }>,
   entryFetchUrl?: string,
 ) {
   if (acquisition.length !== captures.length)
@@ -464,14 +473,7 @@ export function prepareProgramCaptureSet(
     documents: describeAcquisition(
       ordered,
       acquisition,
-      binding.entryMaxBytes === undefined
-        ? undefined
-        : new Map([
-            [
-              binding.origin + binding.entryPath,
-              { format: "html", maxBytes: binding.entryMaxBytes },
-            ],
-          ]),
+      new Map(ordered.map(({ url }) => [url, { maxBytes: programDocumentMaxBytes(binding, url) }])),
       binding.entryFetchPath === undefined ? undefined : recipeEntryFetchUrl(binding),
     ),
   });
@@ -496,11 +498,15 @@ export function programAcquisitionMatches(
   linkedHtml?: ProgramHtmlDiscovery,
 ) {
   if (binding.linkedHtml) {
-    if (!linkedHtml) return false;
+    if (!linkedHtml || linkedHtml.length !== binding.linkedHtml.children.length) return false;
     const urls = [binding.origin + binding.entryPath];
     for (const [index, rule] of binding.linkedHtml.children.entries()) {
       const role = linkedHtml[index];
-      if (rule.role !== role.role) return false;
+      if (
+        rule.role !== role.role ||
+        (rule.kind === "requiredDocument" && role.outcome !== "approved")
+      )
+        return false;
       if (role.outcome === "absent") continue;
       if (urls.includes(role.url) || !matchesProgramHtmlTarget(binding, rule, role.url))
         return false;
@@ -511,7 +517,7 @@ export function programAcquisitionMatches(
       documents.every(
         (doc, index) =>
           doc.format === "html" &&
-          doc.maxBytes === undefined &&
+          doc.maxBytes === programDocumentMaxBytes(binding, doc.url) &&
           doc.url === urls[index] &&
           doc.acquisition.requestedUrl === doc.url &&
           doc.acquisition.contentType !== null &&
@@ -576,9 +582,8 @@ export function verifySealedProgramCaptures(
 
   const expected = new Map(manifest.documents.map((doc) => [doc.url, doc]));
   const actual = new Map<string, Capture>();
-  const captureSchema = programCaptureInputFor(binding.data.entryMaxBytes);
   for (const payload of storedCaptures) {
-    const parsed = captureSchema.safeParse(payload);
+    const parsed = parseProgramCapture(binding.data, payload);
     if (!parsed.success) return { status: "invalid" as const };
     const capture = parsed.data;
     const doc = expected.get(capture.url);

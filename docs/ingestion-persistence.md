@@ -97,8 +97,8 @@ For offline parity, a single direct HTML entry may explicitly opt into the
 existing 1 MiB document allowance with `entryMaxBytes: 1048576`. The bound
 limit is checked during acquisition and carried in the V3 capture descriptor
 for byte-for-byte replay. The default 512 KiB limit remains for ordinary
-entries and all linked program documents. Selection and native retention of
-this larger executable entry require separate review support.
+entries and discovered links. Selection and native retention of a larger
+executable entry require separate review support.
 
 A composed source may authorize one exact same-origin module path and a unique
 script locator in the entry HTML. The worker verifies the link before the second
@@ -130,6 +130,18 @@ and retain the ordinary per-document byte and aggregate slot limits. The
 parser receives only captured documents, keyed by their roles. These bindings
 are unavailable to native selection until their full source and publication
 scope can be reviewed and preserved.
+
+A binding may instead name one required HTML child using
+`linkedHtml.children: [{ kind: "requiredDocument", role, targetPath }]`.
+The immutable binding names the exact same-origin target. Entry markup does
+not supply the child URL. Both HTML responses are required and share one
+acquisition deadline and the existing origin budget. A failure at either
+step discards the collection. The child alone may opt into `maxBytes: 1048576`.
+The entry retains its 512 KiB limit, and the 2 MiB program aggregate cap applies.
+The sealed V3 manifest records the child's role, exact URL, response metadata,
+observation time, byte limit and digest. Administrator preview accepts the
+larger child after the entry. This binding remains unavailable for native
+selection and publication.
 
 The offline composed-candidate proof replays the same sealed program without
 changing its proposal. The registered entry proves the edition interval.

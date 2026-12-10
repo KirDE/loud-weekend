@@ -15,19 +15,18 @@ export function prepareProgramCaptureInput(binding: RecipeBinding, captures: rea
   const routes = programDocumentRoutes(binding);
   const allowed = new Set(routes.map(({ url }) => url));
   const byUrl = new Map<string, Capture>();
-  const captureSchema = programCaptureInputFor(binding.entryMaxBytes);
   if (binding.linkedHtml && captures.length > binding.linkedHtml.children.length + 1)
     throw new RecipeReplayError(
       "Executable recipe received more linked HTML captures than its roles",
     );
   for (const capture of captures) {
-    const { success, data } = captureSchema.safeParse(capture);
+    const { success, data } = parseProgramCapture(binding, capture);
     if (
       !success ||
       (!binding.linkedHtml && !allowed.has(data.url)) ||
       byUrl.has(data.url) ||
       (!binding.linkedText && data.format === "text") ||
-      (binding.entryMaxBytes !== undefined && data.format !== "html")
+      (programDocumentMaxBytes(binding, data.url) !== undefined && data.format !== "html")
     )
       throw new RecipeReplayError(
         "Executable recipe received an unauthorized or duplicate capture",
@@ -76,6 +75,18 @@ export function prepareProgramCaptureInput(binding: RecipeBinding, captures: rea
       throw new RecipeReplayError("Executable recipe needs the exact linked text capture");
   }
   return { editionYear, documents };
+}
+
+export function programDocumentMaxBytes(binding: RecipeBinding, url: unknown) {
+  const child = binding.linkedHtml?.children[0];
+  if (child?.kind === "requiredDocument" && url === binding.origin + child.targetPath)
+    return child.maxBytes;
+  return binding.entryMaxBytes;
+}
+
+export function parseProgramCapture(binding: RecipeBinding, value: unknown) {
+  const url = value && typeof value === "object" && "url" in value ? value.url : undefined;
+  return programCaptureInputFor(programDocumentMaxBytes(binding, url)).safeParse(value);
 }
 
 export function programDocumentRoutes({ origin, entryPath, documentPaths }: RecipeBinding) {
