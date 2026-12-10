@@ -246,6 +246,10 @@ test("a separate lineup region cannot offer visibly archived credits as the curr
       '<p itemprop="performer" data-edition-year="2026">',
     ),
     current.replace(
+      '<p itemprop="performer">Fourth Echo</p>',
+      '<div data-edition-year="2026">$&</div>',
+    ),
+    current.replace(
       /<section id="lineup">[\s\S]*?<\/section>/u,
       '<div aria-label="Festival lineup 2026">$&</div>',
     ),

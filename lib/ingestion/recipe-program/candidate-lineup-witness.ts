@@ -65,8 +65,12 @@ export function readSeparateLineupWitness(
   const marks = new Set<AnyNode>(witnesses.map(({ node }) => node));
   if (marks.size !== witnesses.length || marks.has(regionNode)) return;
   const enclosing = region.parentsUntil("main");
+  const performerBranches = [...marks].flatMap((node) =>
+    html(node).parentsUntil(authority.scopeMarker).toArray(),
+  );
   const editionLabels = region
     .add(enclosing)
+    .add(performerBranches)
     .add([...marks])
     .toArray()
     .flatMap((node) =>
