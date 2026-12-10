@@ -1,0 +1,586 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test, { type TestContext } from "node:test";
+import { db } from "../lib/db.ts";
+import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
+import type { PublishedNotificationEvent } from "../lib/ingestion/notification-events.ts";
+import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
+import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
+import { changeRecipeActivation } from "../lib/ingestion/recipes/activation.ts";
+import { sha256Text, type CaptureAcquisition } from "../lib/ingestion/recipes/capture.ts";
+import { RECIPE_WORKER_LABEL } from "../lib/ingestion/recipes/capture-store.ts";
+import { readRecipeCatalogueContext } from "../lib/ingestion/recipes/catalogue-context.ts";
+import {
+  recordRecipeSourceAuthority,
+  registerRecipeDraft,
+  validateStoredRecipeDraft,
+} from "../lib/ingestion/recipes/drafts.ts";
+import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
+import { readRecipeImportEvent } from "../lib/ingestion/recipes/import-event.ts";
+import { programCandidateAcknowledgement } from "../lib/ingestion/recipes/program-candidate-plan.ts";
+import { programCaptureInput } from "../lib/ingestion/recipes/program-captures.ts";
+import { readProgramFailureAudit } from "../lib/ingestion/recipes/program-repair-event.ts";
+import type { ProgramSelectionEvidence } from "../lib/ingestion/recipes/program-selection.ts";
+import { inspectStagedRecipeReview } from "../lib/ingestion/recipes/review-preflight.ts";
+import { recipeBinding } from "../lib/ingestion/recipes/schema.ts";
+import {
+  prepareProgramCaptureSet,
+  readSealedRecipeManifest,
+} from "../lib/ingestion/recipes/sealed-replay.ts";
+import { recipeSourceAuthorityKey } from "../lib/ingestion/recipes/source-authority.ts";
+import type { FestivalCandidate } from "../lib/ingestion/types.ts";
+import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+
+requireLocalDisposableDatabase(process.env.DATABASE_URL);
+test.after(() => db.$disconnect());
+
+const editionYear = 2027;
+const startDate = "2027-07-07";
+const endDate = "2027-07-10";
+const cadenceSeconds = 86_400;
+const sourceCommit = "a".repeat(40);
+const editionText = "Example Festival 2027";
+const admissionHeading = "Example Festival Passes 2027";
+const ordinaryPass = "Weekend pass";
+
+type Observation = {
+  lineup?: string[];
+  range?: string;
+  replacement?: boolean;
+  contradictoryEdition?: boolean;
+  stockUnknown?: boolean;
+  hiddenDate?: boolean;
+};
+
+function storedProgram(slug: string) {
+  return (
+    "const festivalSlug = " +
+    JSON.stringify(slug) +
+    ";\n" +
+    String.raw`
+    function parse(input) {
+      const doc = input.documents[0];
+      const html = cheerio.load(doc.body);
+      const base = {
+        schemaVersion: 1, festivalSlug, sourceUrl: doc.url, fetchedAt: doc.observedAt,
+        evidence: [], warnings: [], observedEditionYears: [2027],
+      };
+      if (html(".competing-edition").length) {
+        return { candidate: {
+          ...base,
+          observedEditionYears: [2027, Number(html(".competing-edition").text())],
+          warnings: ["Conflicting official edition notices"],
+        } };
+      }
+      const [, first, last] = /^(\d{2})–(\d{2})\.07\.2027$/.exec(html(".interval").text());
+      const acts = html(".acts > span").toArray().map((node) => html(node).text());
+      const facts = {
+        startDate: "2027-07-" + first,
+        endDate: "2027-07-" + last,
+        status: "partial",
+        lineup: acts,
+        ticketsUrl: new URL(html(".tickets").attr("href"), doc.url).href,
+      };
+      if (html(".ordinary a").length && html(".price").text()) facts.ticketStatus = "available";
+      return {
+        candidate: {
+          ...base,
+          ...facts,
+          ...(html(".acts").attr("data-mode") === "announced" && {
+            artistListMode: "additive",
+            lineupScope: "announcement",
+          }),
+          evidence: Object.keys(facts).map((field) => ({
+            field, sourceUrl: doc.url, observedAt: doc.observedAt,
+          })),
+        },
+        sourceProof: {
+          document: doc.stepId, scope: "main", edition: "h1", interval: ".interval",
+          lineup: { scope: ".acts", items: "span" }, ticketsLink: ".tickets",
+          admission: {
+            scope: ".admission", heading: "h2", cards: ".ordinary",
+            product: "h3", duration: ".duration", price: ".price",
+          },
+        },
+      };
+    }
+  `
+  );
+}
+
+async function fixture(t: TestContext) {
+  t.mock.method(globalThis, "fetch", async () => assert.fail("Unexpected external request"));
+  const key = randomUUID();
+  const slug = "native-candidate-" + key;
+  const origin = "https://" + slug + ".example.test";
+  const url = origin + "/";
+  const ticketsUrl = origin + "/tickets";
+  const checkoutUrl = origin + "/checkout";
+  const admin = await db.user.create({ data: { email: key + "@example.test", role: "ADMIN" } });
+  const festival = await db.festival.create({
+    data: {
+      slug,
+      name: "Example Festival",
+      country: "Germany",
+      countryCode: "DE",
+      officialUrl: url,
+      genres: [],
+    },
+  });
+  const edition = await db.festivalEdition.create({
+    data: {
+      festivalId: festival.id,
+      year: editionYear,
+      startDate: new Date(startDate),
+      endDate: new Date(endDate),
+      status: "PARTIAL",
+      completeness: "PARTIAL",
+      recordState: "CURRENT",
+      sourceUpdatedAt: new Date("2026-01-01"),
+      ticketStatus: "AVAILABLE",
+      ticketsUrl,
+    },
+  });
+  const source = await db.festivalSource.create({
+    data: {
+      festivalId: festival.id,
+      festivalSlug: slug,
+      editionId: edition.id,
+      editionYear,
+      url,
+      strategies: ["json_ld_event", "html_fallback"],
+      parserKey: "json_ld_event+html_fallback",
+      refreshPolicy: "daily",
+      cadenceSeconds,
+      nextRunAt: new Date(Date.now() + 60_000),
+      enabled: true,
+      configurationBackfilledAt: new Date(),
+    },
+  });
+  const where = { id: source.id };
+  const scope = { sourceId: source.id, editionId: edition.id, actorId: admin.id };
+  t.after(() =>
+    db.$transaction(async (tx) => {
+      await tx.importerRecipeCaptureBody.deleteMany({ where: { run: { sourceId: source.id } } });
+      await tx.importerRecipeOriginBudget.deleteMany({ where: { origin } });
+      await tx.festivalSource.update({ where, data: { enabled: false } });
+    }),
+  );
+  const suffix = key.slice(0, 8);
+  const createArtist = (name: string, alias: string) =>
+    db.artist.create({
+      data: {
+        slug: name.toLowerCase().replaceAll(" ", "-") + "-" + suffix,
+        name: name + " " + suffix,
+        aliases: [alias + " " + suffix],
+        genres: [],
+        recentSetlists: [],
+        freshness: {},
+        identityState: "UNRESOLVED",
+      },
+    });
+  const headliner = await createArtist("Lead Artist", "Lead Credit");
+  const first = await createArtist("First Artist", "First Credit");
+  const second = await createArtist("Second Artist", "Second Credit");
+  const addition = await createArtist("Additional Artist", "Additional Credit");
+  const secondAddition = await createArtist("Later Artist", "Later Credit");
+  await db.lineupEntry.createMany({
+    data: [
+      { editionId: edition.id, artistId: headliner.id, billing: "HEADLINER", position: 0 },
+      { editionId: edition.id, artistId: first.id, billing: "LINEUP", position: 0 },
+      { editionId: edition.id, artistId: second.id, billing: "LINEUP", position: 1 },
+    ],
+  });
+
+  const originalBill = [headliner.aliases[0], first.aliases[0], second.name];
+  const html = ({
+    lineup = originalBill,
+    range = "07–10.07.2027",
+    replacement = false,
+    contradictoryEdition = false,
+    stockUnknown = false,
+    hiddenDate = false,
+  }: Observation = {}) =>
+    [
+      '<head><link rel="canonical" href="' + url + '"></head><body>',
+      '<main data-fixture-edition="current"><h1>' + editionText + "</h1>",
+      '<p class="interval"' + (hiddenDate ? " hidden" : "") + ">" + range + "</p>",
+      contradictoryEdition ? '<p class="competing-edition">2028</p>' : "",
+      '<div class="acts" data-mode="' + (replacement ? "replacement" : "announced") + '">',
+      ...lineup.map((name) => "<span data-fixture-artist>" + name + "</span>"),
+      '</div><a class="tickets" href="/tickets">Tickets</a></main>',
+      '<section class="admission"><h2>' + admissionHeading + '</h2><article class="ordinary">',
+      "<h3>" + ordinaryPass + '</h3><span class="duration">4 days</span>',
+      stockUnknown ? "" : '<p class="price">99 EUR</p><a href="/checkout">Buy</a>',
+      "</article></section></body>",
+    ].join("");
+  const binding = recipeBinding.parse({
+    version: 1,
+    bindingId: "native-candidate",
+    revision: 1,
+    editionYear,
+    origin,
+    entryPath: "/",
+    documentPaths: ["/"],
+  });
+  const recipe = {
+    version: 2,
+    recipeId: binding.bindingId,
+    revision: 1,
+    engine: RECIPE_PROGRAM_ENGINE,
+    source: storedProgram(slug),
+  } as const;
+  const registered = await registerRecipeDraft(db, scope, binding, recipe);
+  assert("auditId" in registered);
+  const { sourceSha256, pairSha256 } = recipeSourceAuthorityKey(
+    source,
+    1,
+    validateStoredRecipeDraft(binding, recipe, 1),
+  );
+  const { id: authorityAuditId } = await recordRecipeSourceAuthority(db, {
+    sourceId: source.id,
+    revision: 1,
+    actorId: admin.id,
+    review: {
+      version: 1,
+      sourceSha256,
+      pairSha256,
+      legacyCommitSha: "1".repeat(40),
+      inventoryEvidenceSha256: "2".repeat(64),
+      transport: "directEntry",
+      fields: ["startDate", "endDate", "status", "lineup", "ordinaryAdmission"],
+      effects: [
+        "publication",
+        "dateMovedNotification",
+        "otherNotifications",
+        "provider",
+        "manualReview",
+      ],
+    },
+  });
+  const acquisition: [CaptureAcquisition] = [
+    { requestedUrl: url, finalUrl: url, redirects: [], status: 200, contentType: "text/html" },
+  ];
+  const captures = [
+    {
+      url,
+      body: html(),
+      format: "html" as const,
+      observedAt: new Date(Date.now() - 3_000).toISOString(),
+    },
+  ];
+  const expiresAt = new Date(Date.now() + 60_000).toISOString();
+  const baseline = () => readRecipeCatalogueContext(db, edition.id, 4);
+  const sealed = prepareProgramCaptureSet(binding, recipe, captures, expiresAt, acquisition);
+  const result = await runRecipeProgram(recipe.source, programCaptureInput(binding, captures));
+  assert(result.status === "parsed", JSON.stringify(result));
+  const programEvidence: ProgramSelectionEvidence = {
+    version: 1,
+    profile: "candidate",
+    registrationAuditId: registered.auditId,
+    authorityAuditId,
+    allowedFields: ["startDate", "endDate", "status", "lineup", "ticketsUrl", "ticketStatus"],
+    evidenceAuthority: {
+      editionText,
+      editionMarker: { attribute: "data-fixture-edition", value: "current" },
+      artistMarker: "data-fixture-artist",
+      tickets: { url: ticketsUrl, text: "Tickets" },
+      admission: {
+        headingText: admissionHeading,
+        headingMarker: "h2",
+        cardMarker: ".ordinary",
+        productText: ordinaryPass,
+        durationText: "4 days",
+        currency: "EUR",
+        checkoutUrl,
+        buyText: "Buy",
+        soldOutText: "Sold out",
+      },
+    },
+    acquisition,
+    expiresAt,
+    programSha256: sealed.manifest.programSha256,
+    manifestSha256: sealed.sha256,
+    baselineSha256: migrationDigest(await baseline()),
+    outputSha256: migrationDigest(result.value),
+  };
+  await changeRecipeActivation(db, {
+    ...scope,
+    expectedGeneration: 0,
+    reason: "Confirm the exact synthetic candidate and its ordinary ticket evidence",
+    target: { revision: 1, captures, programEvidence },
+  });
+
+  const state = () => db.festivalSource.findUniqueOrThrow({ where });
+  const lineup = () =>
+    db.lineupEntry.findMany({
+      where: { editionId: edition.id },
+      orderBy: [{ billing: "asc" }, { position: "asc" }],
+      select: { id: true, artistId: true, billing: true, position: true },
+    });
+  const publications = () =>
+    db.catalogPublication.findMany({
+      where: { festivalSlug: slug },
+      include: { playlistRefresh: true, notificationOutbox: true },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    });
+  async function observe(observation?: Observation) {
+    const body = html(observation);
+    await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
+    const lease = await claimRecipeSourceLease(db, {
+      ...scope,
+      owner: randomUUID(),
+      ttlMs: 120_000,
+    });
+    assert(lease);
+    assert.equal(lease.catalogueContext?.version, 4);
+    const requests: string[] = [];
+    const result = await executeDueRecipe(
+      db,
+      lease,
+      { trigger: "SCHEDULE", sourceCommit },
+      () => async (target, options) => {
+        assert.equal(target, url);
+        assert.equal(options?.redirect, "manual");
+        requests.push(target);
+        return Object.defineProperty(
+          new Response(body, {
+            status: 200,
+            headers: { "content-type": "text/html" },
+          }),
+          "url",
+          { value: url },
+        );
+      },
+    );
+    assert.deepEqual(requests, [url]);
+    const capture = await db.importerRecipeCaptureRun.findUniqueOrThrow({
+      where: { pinId: lease.pin.attemptId },
+      include: {
+        stagedAttempt: { include: { candidate: { include: { diffs: true, evidence: true } } } },
+      },
+    });
+    const manifest = readSealedRecipeManifest(capture.manifest, capture.manifestSha256);
+    assert(manifest?.version === 3);
+    assert.equal(manifest.documents[0].sha256, sha256Text(body));
+    assert.equal(capture.recordedBy, RECIPE_WORKER_LABEL);
+    const current = await state();
+    assert.equal(current.leaseOwner, null);
+    assert.equal(current.leaseExpiresAt, null);
+    const event = await readRecipeImportEvent(db, lease.pin.attemptId);
+    return { result, capture, manifest, current, event, lease };
+  }
+  return {
+    admin,
+    edition,
+    source,
+    slug,
+    url,
+    ticketsUrl,
+    originalBill,
+    headliner,
+    first,
+    second,
+    addition,
+    secondAddition,
+    observe,
+    state,
+    baseline,
+    lineup,
+    publications,
+  };
+}
+
+test("the stored whole candidate preserves identity and order and leaves unknown stock alone", async (t) => {
+  const f = await fixture(t);
+  const before = await f.lineup();
+  const quiet = await f.observe();
+  assert.deepEqual(quiet.result, { status: "unchanged" });
+  assert.deepEqual(quiet.manifest.programResult?.outcome, {
+    status: "candidate",
+    diagnostic: false,
+  });
+  const quietAttempt = quiet.capture.stagedAttempt;
+  assert(quietAttempt?.candidate);
+  assert.equal(quietAttempt.status, "UNCHANGED");
+  assert.equal(quietAttempt.candidate.publishable, false);
+  assert.equal(quiet.event, null);
+  assert.equal(quiet.current.reviewPinId, null);
+  assert.equal(
+    quiet.current.nextRunAt!.getTime() - quiet.current.lastSuccessAt!.getTime(),
+    cadenceSeconds * 1_000,
+  );
+  assert.equal((await f.publications()).length, 0);
+
+  const officialCredits = [f.addition.aliases[0], ...f.originalBill];
+  const added = await f.observe({ lineup: officialCredits });
+  assert(added.result.status === "published");
+  const addedAttempt = added.capture.stagedAttempt;
+  assert(addedAttempt?.candidate);
+  assert.equal(addedAttempt.status, "PUBLISHABLE");
+  assert.equal(addedAttempt.candidate.reviewState, "PUBLISHED");
+  assert.equal(addedAttempt.candidate.supersedesId, quietAttempt.candidate.id);
+  assert.deepEqual(
+    (addedAttempt.candidate.normalized as unknown as FestivalCandidate).lineup,
+    officialCredits,
+  );
+  assert.deepEqual(
+    addedAttempt.candidate.diffs.map(({ field, afterValue, reviewRequired }) => ({
+      field,
+      afterValue,
+      reviewRequired,
+    })),
+    [{ field: "lineup", afterValue: f.addition.name, reviewRequired: false }],
+  );
+  const after = await f.lineup();
+  assert.deepEqual(
+    after.filter(({ artistId }) => artistId !== f.addition.id),
+    before,
+  );
+  const newcomer = after.find(({ artistId }) => artistId === f.addition.id);
+  assert(newcomer);
+  assert.equal(newcomer.position, 2);
+  assert.equal(newcomer.billing, "LINEUP");
+  const [published] = await f.publications();
+  assert.equal(published.id, added.result.publicationId);
+  assert.equal(published.sourceId, "ingestion:" + addedAttempt.candidate.id);
+  assert.deepEqual(published.fields, ["lineup"]);
+  assert.deepEqual(published.affectedArtistIds, [f.addition.id]);
+  assert.equal(published.playlistRefresh?.status, "PENDING");
+  assert.equal(published.notificationOutbox.length, 1);
+  const notice = published.notificationOutbox[0].event as unknown as PublishedNotificationEvent;
+  assert.deepEqual(
+    {
+      type: notice.type,
+      editionYear: notice.payload.editionYear,
+      artistName: notice.payload.change.after,
+    },
+    { type: "ARTIST_ADDED", editionYear, artistName: f.addition.name },
+  );
+  const audit = await db.adminAuditEntry.findFirstOrThrow({
+    where: { action: programCandidateAcknowledgement, target: addedAttempt.id },
+  });
+  assert.deepEqual(audit.metadata, {
+    captureId: added.capture.id,
+    attemptPinId: added.lease.pin.attemptId,
+    manifestSha256: added.capture.manifestSha256,
+    candidateId: addedAttempt.candidate.id,
+    expectedYear: editionYear,
+    publicationId: published.id,
+  });
+
+  const changedBill = [...officialCredits, f.secondAddition.aliases[0]];
+  const stockUnknown = await f.observe({ lineup: changedBill, stockUnknown: true });
+  assert(stockUnknown.result.status === "published");
+  const { publicationId: stockPublicationId } = stockUnknown.result;
+  const stockCandidate = stockUnknown.capture.stagedAttempt?.candidate;
+  assert(stockCandidate);
+  assert.equal(
+    stockCandidate.evidence.some(({ field }) => field === "ticketStatus"),
+    false,
+  );
+  const stockPublication = (await f.publications()).find(({ id }) => id === stockPublicationId);
+  assert(stockPublication);
+  assert.deepEqual(stockPublication.fields, ["lineup"]);
+  assert.equal(stockPublication.notificationOutbox.length, 1);
+  const retained = await db.festivalEdition.findUniqueOrThrow({ where: { id: f.edition.id } });
+  assert.equal(retained.ticketStatus, "AVAILABLE");
+  assert.equal(retained.ticketsUrl, f.ticketsUrl);
+  const checked = await f.observe({ lineup: changedBill, stockUnknown: true });
+  assert.deepEqual(checked.result, { status: "unchanged" });
+  assert.equal((await f.publications()).length, 2);
+});
+
+for (const scenario of [
+  {
+    title: "explicit roster shrink",
+    observation: { replacement: true },
+    expectedFields: ["lineup"],
+  },
+  {
+    title: "known date movement",
+    observation: { range: "08–11.07.2027" },
+    expectedFields: ["endDate", "startDate"],
+  },
+  {
+    title: "contradictory edition",
+    observation: { contradictoryEdition: true },
+    expectedFields: [],
+  },
+]) {
+  test(scenario.title + " stages a scoped review without publication", async (t) => {
+    const f = await fixture(t);
+    const before = { lineup: await f.lineup(), context: await f.baseline() };
+    const observation = scenario.observation.replacement
+      ? { ...scenario.observation, lineup: [f.first.name] }
+      : scenario.observation;
+    const review = await f.observe(observation);
+    assert.deepEqual(review.result, { status: "reviewPending" });
+    const attempt = review.capture.stagedAttempt;
+    assert(attempt?.candidate);
+    assert.equal(attempt.status, "REVIEW");
+    assert.equal(attempt.candidate.reviewState, "PENDING");
+    assert.equal(attempt.candidate.publishable, false);
+    assert.equal(attempt.candidate.sourceYear, editionYear);
+    assert.deepEqual(
+      attempt.candidate.diffs
+        .map(({ field, reviewRequired }) => {
+          assert.equal(reviewRequired, true);
+          return field;
+        })
+        .sort(),
+      scenario.expectedFields,
+    );
+    if (scenario.observation.contradictoryEdition) {
+      assert.deepEqual(review.manifest.programResult?.outcome, {
+        status: "candidate",
+        diagnostic: true,
+      });
+      assert.deepEqual(attempt.candidate.warnings, ["Conflicting official edition notices"]);
+    }
+    assert.equal(review.current.reviewPinId, review.lease.pin.attemptId);
+    assert.equal(review.current.consecutiveFailures, 0);
+    const inspected = await inspectStagedRecipeReview(db, {
+      candidateId: attempt.candidate.id,
+      actorId: f.admin.id,
+    });
+    assert(inspected.status === "pendingMatch");
+    assert.equal(inspected.captureId, review.capture.id);
+    assert.equal(inspected.manifestSha256, review.capture.manifestSha256);
+    assert.deepEqual(await f.publications(), []);
+    assert.deepEqual({ lineup: await f.lineup(), context: await f.baseline() }, before);
+    assert.equal(await db.editionProvenance.count({ where: { editionId: f.edition.id } }), 0);
+  });
+}
+
+test("failed official evidence uses the native parser failure and leaves the catalogue intact", async (t) => {
+  const f = await fixture(t);
+  const healthy = await f.observe();
+  assert.deepEqual(healthy.result, { status: "unchanged" });
+  const before = { lineup: await f.lineup(), context: await f.baseline() };
+  const failed = await f.observe({ hiddenDate: true });
+  assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
+  assert.deepEqual(failed.manifest.programResult?.outcome, {
+    status: "failed",
+    reason: "programCandidateEvidenceUnproven",
+  });
+  assert.equal(failed.capture.stagedAttempt, null);
+  assert.equal(failed.current.reviewPinId, null);
+  assert.equal(failed.current.consecutiveFailures, 1);
+  assert.equal(failed.current.lastError, "parser_error");
+  assert.deepEqual(failed.current.lastSuccessAt, healthy.current.lastSuccessAt);
+  assert.equal(
+    failed.current.nextRunAt!.getTime() - failed.current.lastAttemptAt!.getTime(),
+    3_600_000,
+  );
+  assert(failed.event?.profile === "program-repair");
+  const audit = await readProgramFailureAudit(db, {
+    sourceId: f.source.id,
+    failureAuditId: failed.event.failureAuditId,
+  });
+  assert.equal(audit?.captureId, failed.capture.id);
+  assert.equal(audit?.attemptPinId, failed.lease.pin.attemptId);
+  assert.equal(audit?.reason, "programCandidateEvidenceUnproven");
+  assert.deepEqual(await f.publications(), []);
+  assert.deepEqual({ lineup: await f.lineup(), context: await f.baseline() }, before);
+});
