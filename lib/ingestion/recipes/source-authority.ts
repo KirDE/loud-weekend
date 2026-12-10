@@ -17,6 +17,7 @@ const sourceFields = z.enum([
   "headliners",
   "organizer",
   "status",
+  "ticketsUrl",
   "ordinaryAdmission",
   "camping",
   "arrival",
@@ -146,7 +147,7 @@ export function recordsCompleteDateAuthority(
   );
 }
 
-/** Match the reviewed whole-source scope, including fields sharing ordinary-admission authority. */
+/** Match the reviewed source scope. Ticket navigation can be approved separately from ordinary stock. */
 export function recordsCompleteCandidateAuthority(
   authority: Awaited<ReturnType<typeof readRecipeSourceAuthority>>,
   allowedFields: ProgramCandidateAuthority["allowedFields"],
