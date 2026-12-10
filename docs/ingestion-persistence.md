@@ -131,6 +131,20 @@ parser receives only captured documents, keyed by their roles. These bindings
 are unavailable to native selection until their full source and publication
 scope can be reviewed and preserved.
 
+The offline composed-candidate proof replays the same sealed program without
+changing its proposal. The registered entry proves the edition interval.
+A competing complete statement with the approved edition-label format in its visible
+editorial region withholds the proof. The exact editorial child proves
+consecutive billing days, ordered headliners and an additive partial lineup.
+The dedicated admission child can prove the official ticket URL and ordinary
+stock from a full-event product and the approved merchant control. A contrary
+statement in its reviewed product group or any enabled link in the reviewed
+checkout container can withhold stock. Seller links are evidence and are never
+fetched. Each field's verified evidence uses the URL, observation time and
+digest of its own captured document. Conflicting or unproven fields block the
+combined proof. Native activation and automatic repair remain unavailable for
+this composed scope.
+
 The worker seals the original candidate with its collected inputs. It checks
 the candidate's source, observation time, edition and field coverage, then
 reads the claimed witnesses from the approved capture.
