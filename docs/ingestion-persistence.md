@@ -93,6 +93,13 @@ binding may name that exact direct fetch path. The source identity stays tied
 to its original registered URL. The capture records the actual requested and
 final URL. Transport still rejects any further redirect from the approved path.
 
+For offline parity, a single direct HTML entry may explicitly opt into the
+existing 1 MiB document allowance with `entryMaxBytes: 1048576`. The bound
+limit is checked during acquisition and carried in the V3 capture descriptor
+for byte-for-byte replay. The default 512 KiB limit remains for ordinary
+entries and all linked program documents. Selection and native retention of
+this larger executable entry require separate review support.
+
 A composed source may authorize one exact same-origin module path and a unique
 script locator in the entry HTML. The worker verifies the link before the second
 GET and checks it again on sealed replay. Both complete documents must fit the
@@ -719,6 +726,21 @@ native failed attempt and backoff and cannot replace the last successful proof.
 Neither branch writes catalogue facts, subscription notifications or playlists.
 Production cutover requires an accepted exact comparison and a verified
 review destination.
+
+An executable candidate may take over an ordinary-size direct archive check
+with `evidenceAuthority.archiveOnly: true` and an empty `allowedFields`.
+The source must still be a current, directly acquired `manual_review`-only
+binding. The protected scope receipt must approve an empty field set and the
+sole `manualReview` effect. The program returns the original empty candidate,
+with warnings only when the old recognizer calls for review. The captured
+document may use an explicitly approved direct physical entry while retaining
+the original source URL. The ordinary candidate worker acknowledges quiet
+observations and sends no-fact warnings to the protected warning hold.
+An initial warning authorizes only this scope and does not create a healthy
+repair control. Fetch errors keep the archive failure audit and native backoff.
+Replacing a broken recognizer requires a reviewed program selection because
+its empty output alone cannot prove an automatic repair.
+The larger executable entry allowance remains available for offline replay.
 
 Offline diagnostics report a collected, failed or not-attempted outcome for
 each graph step. Linked steps are required unless the pinned recipe marks

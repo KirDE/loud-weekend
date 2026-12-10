@@ -608,17 +608,21 @@ export async function changeRecipeActivation(
               "Executable recipe selection evidence is no longer current",
             );
           documents = expectedProgram.documents;
-          const control = await storeApprovedProgramControl(
-            tx,
-            { sourceId: intent.sourceId, actorId: intent.actorId, draft: programDraft },
-            intent.captures,
-            intent.programEvidence.acquisition,
-            now,
-          );
-          programProof = {
-            ...proof,
-            controlCapture: { ...control, expiresAt: control.expiresAt.toISOString() },
-          };
+          if ("initialDiagnostic" in proof && proof.initialDiagnostic) {
+            programProof = proof;
+          } else {
+            const control = await storeApprovedProgramControl(
+              tx,
+              { sourceId: intent.sourceId, actorId: intent.actorId, draft: programDraft },
+              intent.captures,
+              intent.programEvidence.acquisition,
+              now,
+            );
+            programProof = {
+              ...proof,
+              controlCapture: { ...control, expiresAt: control.expiresAt.toISOString() },
+            };
+          }
         }
       }
 

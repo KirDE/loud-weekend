@@ -35,16 +35,22 @@ const sourceEffects = z.enum([
 ]);
 const distinct = <Value>(values: Value[]) => new Set(values).size === values.length;
 
-export const recipeSourceAuthorityReview = z.strictObject({
-  version: z.literal(1),
-  sourceSha256: digest,
-  pairSha256: digest,
-  legacyCommitSha: commitSha,
-  inventoryEvidenceSha256: digest,
-  transport: z.enum(["directEntry", "composedDocuments", "collector", "manual", "unknown"]),
-  fields: z.array(sourceFields).min(1).max(sourceFields.options.length).refine(distinct),
-  effects: z.array(sourceEffects).max(sourceEffects.options.length).refine(distinct),
-});
+export const recipeSourceAuthorityReview = z
+  .strictObject({
+    version: z.literal(1),
+    sourceSha256: digest,
+    pairSha256: digest,
+    legacyCommitSha: commitSha,
+    inventoryEvidenceSha256: digest,
+    transport: z.enum(["directEntry", "composedDocuments", "collector", "manual", "unknown"]),
+    fields: z.array(sourceFields).max(sourceFields.options.length).refine(distinct),
+    effects: z.array(sourceEffects).max(sourceEffects.options.length).refine(distinct),
+  })
+  .refine(
+    ({ fields, effects, transport }) =>
+      fields.length > 0 ||
+      (transport === "directEntry" && effects.length === 1 && effects[0] === "manualReview"),
+  );
 export type RecipeSourceAuthorityReview = z.infer<typeof recipeSourceAuthorityReview>;
 
 /** Field and effect ordering has no impact on the reviewed source scope. */
@@ -146,6 +152,18 @@ export function recordsCompleteDateAuthority(
     review.effects.length === 2 &&
     review.effects.includes("publication") &&
     review.effects.includes("dateMovedNotification")
+  );
+}
+
+export function recordsCompleteArchiveAuthority(
+  authority: Awaited<ReturnType<typeof readRecipeSourceAuthority>>,
+) {
+  const review = authority?.review;
+  return (
+    review?.transport === "directEntry" &&
+    review.fields.length === 0 &&
+    review.effects.length === 1 &&
+    review.effects[0] === "manualReview"
   );
 }
 

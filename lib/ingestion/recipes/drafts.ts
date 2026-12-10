@@ -365,6 +365,10 @@ export function recordRecipeSourceAuthority(
           throw new RecipeNotApplicableError(
             "Source scope requires an applicable executable revision",
           );
+        if (review.fields.length === 0 && !isArchiveWatchSource(source))
+          throw new RecipeNotApplicableError(
+            "Archive-only source scope requires the exact direct current manual source",
+          );
         const key = recipeSourceAuthorityKey(source, revision, draft);
         if (key.sourceSha256 !== review.sourceSha256 || key.pairSha256 !== review.pairSha256)
           throw new RecipeNotApplicableError(

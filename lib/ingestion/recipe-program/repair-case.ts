@@ -23,6 +23,7 @@ import { programCaptureInput } from "../recipes/program-captures.ts";
 import { readProgramFailureAudit } from "../recipes/program-repair-event.ts";
 import { verifyProgramObservation } from "../recipes/program-review-preview.ts";
 import {
+  matchesProgramSourceAuthority,
   programCatalogueVersion,
   programPairSha256,
   readProgramSelectionProof,
@@ -35,11 +36,7 @@ import { lockRecipeReviewAdministrator } from "../recipes/review-preflight.ts";
 import { matchesRecipeStagingAudit } from "../recipes/review-receipt.ts";
 import { recipeEntryFetchUrl } from "../recipes/schema.ts";
 import { readSealedRecipeManifest } from "../recipes/sealed-replay.ts";
-import {
-  readRecipeSourceAuthority,
-  recordsCompleteCandidateAuthority,
-  recordsCompleteDateAuthority,
-} from "../recipes/source-authority.ts";
+import { readRecipeSourceAuthority } from "../recipes/source-authority.ts";
 import { readProgramCandidate } from "./candidate-result.ts";
 import type { RecipeProgramResult } from "./protocol.ts";
 
@@ -518,14 +515,7 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
     version !== 3 &&
     (!scopeApproval ||
       !("authorityAuditId" in proof) ||
-      scopeApproval.id !== proof.authorityAuditId ||
-      !("profile" in authority
-        ? recordsCompleteCandidateAuthority(
-            scopeApproval,
-            authority.allowedFields,
-            draft.binding.linkedText ? "composedDocuments" : "directEntry",
-          )
-        : recordsCompleteDateAuthority(scopeApproval)))
+      !(await matchesProgramSourceAuthority(tx, registered, proof.authorityAuditId, authority)))
   )
     return repairBlocked("selectionChanged");
   const pin = {
