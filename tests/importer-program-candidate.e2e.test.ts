@@ -1,12 +1,19 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
+import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
-import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
+import { prepareImportEvent } from "../lib/ingestion/import-events.ts";
+import { claimNextDueSource, claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import type { PublishedNotificationEvent } from "../lib/ingestion/notification-events.ts";
+import { readProgramRepairCase } from "../lib/ingestion/recipe-program/repair-case.ts";
+import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
 import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
 import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
-import { changeRecipeActivation } from "../lib/ingestion/recipes/activation.ts";
+import {
+  changeRecipeActivation,
+  readActiveStoredRecipe,
+} from "../lib/ingestion/recipes/activation.ts";
 import { sha256Text, type CaptureAcquisition } from "../lib/ingestion/recipes/capture.ts";
 import { RECIPE_WORKER_LABEL } from "../lib/ingestion/recipes/capture-store.ts";
 import { readRecipeCatalogueContext } from "../lib/ingestion/recipes/catalogue-context.ts";
@@ -16,11 +23,17 @@ import {
   validateStoredRecipeDraft,
 } from "../lib/ingestion/recipes/drafts.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
-import { readRecipeImportEvent } from "../lib/ingestion/recipes/import-event.ts";
+import {
+  programRepairEvent,
+  readRecipeImportEvent,
+} from "../lib/ingestion/recipes/import-event.ts";
 import { programCandidateAcknowledgement } from "../lib/ingestion/recipes/program-candidate-plan.ts";
 import { programCaptureInput } from "../lib/ingestion/recipes/program-captures.ts";
 import { readProgramFailureAudit } from "../lib/ingestion/recipes/program-repair-event.ts";
-import type { ProgramSelectionEvidence } from "../lib/ingestion/recipes/program-selection.ts";
+import {
+  recipeSelectionAction,
+  type ProgramSelectionEvidence,
+} from "../lib/ingestion/recipes/program-selection.ts";
 import { inspectStagedRecipeReview } from "../lib/ingestion/recipes/review-preflight.ts";
 import { recipeBinding } from "../lib/ingestion/recipes/schema.ts";
 import {
@@ -50,6 +63,7 @@ type Observation = {
   contradictoryEdition?: boolean;
   stockUnknown?: boolean;
   hiddenDate?: boolean;
+  movedDateLocator?: boolean;
 };
 
 function storedProgram(slug: string) {
@@ -72,7 +86,8 @@ function storedProgram(slug: string) {
           warnings: ["Conflicting official edition notices"],
         } };
       }
-      const [, first, last] = /^(\d{2})–(\d{2})\.07\.2027$/.exec(html(".interval").text());
+      const intervalSelector = ".interval";
+      const [, first, last] = /^(\d{2})–(\d{2})\.07\.2027$/.exec(html("[data-fixture-range]").text());
       const acts = html(".acts > span").toArray().map((node) => html(node).text());
       const facts = {
         startDate: "2027-07-" + first,
@@ -95,7 +110,7 @@ function storedProgram(slug: string) {
           })),
         },
         sourceProof: {
-          document: doc.stepId, scope: "main", edition: "h1", interval: ".interval",
+          document: doc.stepId, scope: "main", edition: "h1", interval: intervalSelector,
           lineup: { scope: ".acts", items: "span" }, ticketsLink: ".tickets",
           admission: {
             scope: ".admission", heading: "h2", cards: ".ordinary",
@@ -200,11 +215,18 @@ async function fixture(t: TestContext) {
     contradictoryEdition = false,
     stockUnknown = false,
     hiddenDate = false,
+    movedDateLocator = false,
   }: Observation = {}) =>
     [
       '<head><link rel="canonical" href="' + url + '"></head><body>',
       '<main data-fixture-edition="current"><h1>' + editionText + "</h1>",
-      '<p class="interval"' + (hiddenDate ? " hidden" : "") + ">" + range + "</p>",
+      '<p data-fixture-range class="' +
+        (movedDateLocator ? "edition-dates" : "interval") +
+        '"' +
+        (hiddenDate ? " hidden" : "") +
+        ">" +
+        range +
+        "</p>",
       contradictoryEdition ? '<p class="competing-edition">2028</p>' : "",
       '<div class="acts" data-mode="' + (replacement ? "replacement" : "announced") + '">',
       ...lineup.map((name) => "<span data-fixture-artist>" + name + "</span>"),
@@ -324,14 +346,20 @@ async function fixture(t: TestContext) {
       include: { playlistRefresh: true, notificationOutbox: true },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     });
-  async function observe(observation?: Observation) {
-    const body = html(observation);
+  async function claimFixtureSlot() {
     await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
-    const lease = await claimRecipeSourceLease(db, {
+    return claimRecipeSourceLease(db, {
       ...scope,
       owner: randomUUID(),
       ttlMs: 120_000,
     });
+  }
+  async function observe(
+    observation?: Observation,
+    claimed?: NonNullable<Awaited<ReturnType<typeof claimRecipeSourceLease>>>,
+  ) {
+    const body = html(observation);
+    const lease = claimed ?? (await claimFixtureSlot());
     assert(lease);
     assert.equal(lease.catalogueContext?.version, 4);
     const requests: string[] = [];
@@ -583,4 +611,139 @@ test("failed official evidence uses the native parser failure and leaves the cat
   assert.equal(audit?.reason, "programCandidateEvidenceUnproven");
   assert.deepEqual(await f.publications(), []);
   assert.deepEqual({ lineup: await f.lineup(), context: await f.baseline() }, before);
+});
+
+test("the protected repair replays both sealed whole candidates and preserves the ordinary retry", async (t) => {
+  const f = await fixture(t);
+  await db.user.upsert({
+    where: { id: OPERATOR_ID },
+    create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
+    update: { email: OPERATOR_EMAIL, role: "ADMIN" },
+  });
+  const healthy = await f.observe();
+  assert.deepEqual(healthy.result, { status: "unchanged" });
+  const canonical = { lineup: await f.lineup(), context: await f.baseline() };
+  const original = await readActiveStoredRecipe(db, f.source.id, "preview");
+  assert(original?.kind === "program");
+  const movedMarkup = { movedDateLocator: true };
+  const failed = await f.observe(movedMarkup);
+  assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
+  assert.deepEqual(failed.manifest.programResult?.outcome, {
+    status: "failed",
+    reason: "programCandidateEvidenceUnproven",
+  });
+  assert(failed.event?.profile === "program-repair");
+  const event = programRepairEvent.parse((await prepareImportEvent(db, failed.event)).event);
+  const inspect = { operation: "inspectProgramRepairEvent" as const, actorId: OPERATOR_ID, event };
+  await assert.rejects(
+    reviewProgramRepairEvent(db, { ...inspect, actorId: f.admin.id }),
+    /require the operator/,
+  );
+  const ready = await reviewProgramRepairEvent(db, inspect);
+  assert(ready.status === "ready", JSON.stringify(ready));
+  assert.equal(ready.revision, original.revision);
+  assert.equal(ready.generation, original.generation);
+  assert.equal(ready.program.sha256, original.programSha256);
+  assert.equal(ready.healthy.sha256, healthy.manifest.documents[0].sha256);
+  assert.equal(ready.failed.sha256, failed.manifest.documents[0].sha256);
+  const boundCase = await readProgramRepairCase(db, {
+    actorId: OPERATOR_ID,
+    sourceId: f.source.id,
+    caseId: ready.caseId,
+  });
+  assert(boundCase.status === "ready");
+  assert.equal(boundCase.healthy.captureId, healthy.capture.id);
+  assert.equal(boundCase.healthy.manifestSha256, healthy.capture.manifestSha256);
+  assert.equal(boundCase.failed.captureId, failed.capture.id);
+  assert.equal(boundCase.failed.manifestSha256, failed.capture.manifestSha256);
+  assert.equal(boundCase.retryAt, failed.current.nextRunAt?.toISOString());
+  assert.equal(
+    ready.failed.text,
+    ready.healthy.text.replace('class="interval"', 'class="edition-dates"'),
+  );
+  const source = ready.program.text.replace(
+    'const intervalSelector = ".interval";',
+    'const intervalSelector = html(".interval").length ? ".interval" : ".edition-dates";',
+  );
+  assert.notEqual(source, ready.program.text);
+  const healthyControl = programCaptureInput(original.binding, [
+    {
+      url: f.url,
+      format: "html",
+      observedAt: healthy.manifest.documents[0].observedAt,
+      body: ready.healthy.text,
+    },
+  ]);
+  const originalControl = await runRecipeProgram(ready.program.text, healthyControl);
+  assert(originalControl.status === "parsed");
+  assert.deepEqual(await runRecipeProgram(source, healthyControl), originalControl);
+
+  const apply = {
+    operation: "applyProgramRepairEvent" as const,
+    actorId: OPERATOR_ID,
+    event,
+    caseId: ready.caseId,
+    source,
+  };
+  const receipt = await reviewProgramRepairEvent(db, apply);
+  assert(receipt.status === "applied", JSON.stringify(receipt));
+  assert.equal(receipt.eventId, event.eventId);
+  assert.equal(receipt.caseId, ready.caseId);
+  assert.equal(receipt.revision, original.revision + 1);
+  assert.equal(receipt.generation, original.generation + 1);
+  assert.equal(receipt.programSha256, sha256Text(source));
+  assert.deepEqual(await reviewProgramRepairEvent(db, apply), receipt);
+  const audit = await db.adminAuditEntry.findUniqueOrThrow({ where: { id: receipt.auditId } });
+  assert.equal(audit.action, recipeSelectionAction);
+  assert.equal(audit.actorId, OPERATOR_ID);
+  assert.equal(audit.resourceKey, f.source.id);
+  const active = await readActiveStoredRecipe(db, f.source.id, "preview");
+  assert(active?.kind === "program");
+  assert.equal(active.revision, receipt.revision);
+  assert.equal(active.generation, receipt.generation);
+  assert.equal(active.recipe.source, source);
+  assert.deepEqual(active.programAuthority, original.programAuthority);
+  const { legacyReviewAfter: _after, ...afterRepair } = await f.state();
+  const { legacyReviewAfter: _before, ...beforeRepair } = failed.current;
+  assert.deepEqual(afterRepair, beforeRepair);
+  assert.deepEqual({ lineup: await f.lineup(), context: await f.baseline() }, canonical);
+  assert.deepEqual(await f.publications(), []);
+
+  const attempt = {
+    sourceId: f.source.id,
+    editionId: f.edition.id,
+    owner: randomUUID(),
+    ttlMs: 120_000,
+  };
+  assert(failed.current.nextRunAt && failed.current.nextRunAt > new Date());
+  assert.equal(await claimRecipeSourceLease(db, attempt), null);
+  // Move only the disposable fixture's clock slot into reach. The repair itself retained the original deadline.
+  const nowDue = new Date();
+  await db.festivalSource.update({ where: { id: f.source.id }, data: { nextRunAt: nowDue } });
+  const claim = await claimNextDueSource(db, {
+    owner: attempt.owner,
+    ttlMs: attempt.ttlMs,
+    now: nowDue,
+  });
+  assert(claim?.kind === "recipe" && claim.pin.sourceId === f.source.id);
+  assert.equal(claim.pin.revision, receipt.revision);
+  assert.equal(claim.pin.generation, receipt.generation);
+  const accepted = await f.observe(movedMarkup, claim);
+  assert.deepEqual(accepted.result, { status: "unchanged" });
+  assert.deepEqual(accepted.manifest.programResult?.outcome, {
+    status: "candidate",
+    diagnostic: false,
+  });
+  assert.equal(accepted.manifest.programSha256, receipt.programSha256);
+  assert.equal(accepted.capture.stagedAttempt?.status, "UNCHANGED");
+  assert.equal(accepted.current.consecutiveFailures, 0);
+  assert.equal(accepted.current.lastError, null);
+  assert.equal(
+    accepted.current.nextRunAt!.getTime() - accepted.current.lastSuccessAt!.getTime(),
+    cadenceSeconds * 1_000,
+  );
+  assert.equal(accepted.event, null);
+  assert.deepEqual(await reviewProgramRepairEvent(db, apply), receipt);
+  assert.deepEqual({ lineup: await f.lineup(), context: await f.baseline() }, canonical);
+  assert.deepEqual(await f.publications(), []);
 });
