@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
+import { z } from "zod";
 import { dueWorkerHealth } from "./due-health.ts";
 
 // Dormant diagnostic only: no global client, writes, claims or notification calls.
@@ -27,6 +28,14 @@ type HealthDatabase = Pick<
   "festivalSource" | "ingestionNotificationOutbox" | "catalogPlaylistRefresh"
 >;
 const failure = () => new Error("Read-only health unavailable");
+const parserRows = z.array(
+  z.strictObject({
+    festivalSlug: z.string(),
+    strategies: z.array(z.string()),
+    parserKey: z.string().nullable(),
+    recipeActivation: z.strictObject({ revision: z.int().positive().nullable() }).nullable(),
+  }),
+);
 
 function count(value: unknown): number {
   if (
@@ -97,22 +106,13 @@ export async function readonlyDueHealth(
     const clock = new Date(now.getTime());
     const hourAgo = new Date(clock.getTime() - 3_600_000);
     if (!Number.isFinite(hourAgo.getTime())) throw failure();
-    // Validate every existing query result, including counts for valid parser
-    // groups that dueWorkerHealth otherwise discards. Its final sum is checked
-    // again below for safe-integer overflow. Only these read delegates exist.
+    // Validate all read data before reducing it to safe, count-only output.
     const reader = {
       festivalSource: {
         count: async (query: Parameters<PrismaClient["festivalSource"]["count"]>[0]) =>
           count(await db.festivalSource.count(query)),
-        groupBy: async (query: Parameters<PrismaClient["festivalSource"]["groupBy"]>[0]) => {
-          const rows = await db.festivalSource.groupBy(query);
-          if (!Array.isArray(rows)) throw failure();
-          for (const row of rows) {
-            if (!row._count || typeof row._count !== "object") throw failure();
-            count(row._count._all);
-          }
-          return rows;
-        },
+        findMany: async (query: Parameters<PrismaClient["festivalSource"]["findMany"]>[0]) =>
+          parserRows.parse(await db.festivalSource.findMany(query)),
       },
       ingestionNotificationOutbox: {
         count: async (query: Parameters<PrismaClient["ingestionNotificationOutbox"]["count"]>[0]) =>
