@@ -64,10 +64,19 @@ export function readSeparateLineupWitness(
   });
   const marks = new Set<AnyNode>(witnesses.map(({ node }) => node));
   if (marks.size !== witnesses.length || marks.has(regionNode)) return;
-  const editionLabels = ["aria-label", "data-edition", "data-edition-year", "data-year"].map(
-    (key) => region.attr(key),
-  );
-  for (const node of region.find('h1,h2,h3,h4,h5,h6,[role="heading"]').toArray()) {
+  const enclosing = region.parentsUntil("main");
+  const editionLabels = region
+    .add(enclosing)
+    .add([...marks])
+    .toArray()
+    .flatMap((node) =>
+      ["aria-label", "data-edition", "data-edition-year", "data-year"].map((key) =>
+        html(node).attr(key),
+      ),
+    );
+  const headingSelector = 'h1,h2,h3,h4,h5,h6,[role="heading"]';
+  const headings = region.find(headingSelector).add(enclosing.children(headingSelector));
+  for (const node of headings.toArray()) {
     const heading = html(node);
     if (
       !marks.has(node) &&

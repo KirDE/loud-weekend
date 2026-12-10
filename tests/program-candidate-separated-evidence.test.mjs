@@ -241,6 +241,18 @@ test("a separate lineup region cannot offer visibly archived credits as the curr
     current.replace(heading, "<div role='heading'>Lineup 2026</div>"),
     current.replace('<section id="lineup">', '<section id="lineup" aria-label="Lineup 2026">'),
     current.replace('<section id="lineup">', '<section id="lineup" data-edition-year="2026">'),
+    current.replace(
+      '<p itemprop="performer">',
+      '<p itemprop="performer" data-edition-year="2026">',
+    ),
+    current.replace(
+      /<section id="lineup">[\s\S]*?<\/section>/u,
+      '<div aria-label="Festival lineup 2026">$&</div>',
+    ),
+    current.replace(
+      /<section id="lineup">[\s\S]*?<\/section>/u,
+      "<div><h2>Festival lineup 2026</h2>$&</div>",
+    ),
   ]) {
     assert.deepEqual(verify(body, candidate, lineupProof, approvedLineup), rejected);
   }
