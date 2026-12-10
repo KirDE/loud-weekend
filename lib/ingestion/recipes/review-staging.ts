@@ -44,6 +44,7 @@ export function stageWorkerRecipeReview(
     sourceCommit: string;
     worker: CaptureAttempt;
     trigger: "SCHEDULE" | "MANUAL";
+    earlyRequestId?: string;
   },
 ) {
   const { id, owner, updatedAt } = input.worker;
@@ -57,7 +58,15 @@ export function stageWorkerRecipeReview(
 
 async function stageReview(
   db: PrismaClient,
-  { captureId: id, sourceCommit }: { captureId: string; sourceCommit: string },
+  {
+    captureId: id,
+    sourceCommit,
+    earlyRequestId,
+  }: {
+    captureId: string;
+    sourceCommit: string;
+    earlyRequestId?: string;
+  },
   authority: { actorId: string } | { worker: CaptureAttempt },
   trigger: "SCHEDULE" | "MANUAL",
 ) {
@@ -98,6 +107,7 @@ async function stageReview(
         return stageProgramCandidate(tx, { ...match, baseline: match.baseline }, authority.worker, {
           sourceCommit,
           trigger,
+          earlyRequestId,
         });
       }
 
