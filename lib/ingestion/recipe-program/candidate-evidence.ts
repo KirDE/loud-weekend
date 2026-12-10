@@ -59,6 +59,7 @@ const exactUrl = z.string().max(2048).refine(cleanHttps);
 /** Approved meanings for the visible witnesses, independently of parser-supplied locations. */
 export const programCandidateEvidenceAuthority = z
   .strictObject({
+    archiveOnly: z.literal(true).optional(),
     editionText: label.optional(),
     catalogueTitle: catalogueTitleAuthority.optional(),
     visibleLocality: visibleLocalityAuthority.optional(),
@@ -98,8 +99,18 @@ export const programCandidateEvidenceAuthority = z
       .optional(),
   })
   .refine(
-    ({ catalogueTitle, visibleLocality, linkedText, editionText, dateStatement, ...other }) => {
-      const specialized = [catalogueTitle, visibleLocality, linkedText].filter(Boolean).length;
+    ({
+      archiveOnly,
+      catalogueTitle,
+      visibleLocality,
+      linkedText,
+      editionText,
+      dateStatement,
+      ...other
+    }) => {
+      const specialized = [archiveOnly, catalogueTitle, visibleLocality, linkedText].filter(
+        Boolean,
+      ).length;
       return specialized
         ? specialized === 1 && !editionText && !dateStatement && Object.keys(other).length === 0
         : (editionText === undefined) !== (dateStatement === undefined);
@@ -521,6 +532,8 @@ export function verifyProgramCandidateEvidence(
 ) {
   const evidence = programCandidateEvidenceAuthority.safeParse(authority.evidenceAuthority);
   if (!evidence.success) return blocked;
+  const { archiveOnly } = evidence.data;
+  if (Boolean(archiveOnly) !== (authority.allowedFields.length === 0)) return blocked;
   if (evidence.data.linkedText) {
     const linked = verifyProgramLinkedTextEvidence(
       value,
@@ -539,10 +552,19 @@ export function verifyProgramCandidateEvidence(
     return { status: "blocked" as const, reason: "programCaptureMismatch" as const };
   const decoded = readProgramCandidate(parsed.data.candidate, document, authority);
   const { catalogueTitle: titled, visibleLocality: locality } = evidence.data;
+  if (archiveOnly && parsed.data.sourceProof) return blocked;
   if (decoded.status !== "decoded") {
     return (titled || locality) && decoded.status === "diagnostic" ? blocked : decoded;
   }
   const { candidate, fields } = decoded;
+  if (archiveOnly)
+    return {
+      status: "verified" as const,
+      candidate,
+      fields,
+      verifiedEvidence: [],
+      catalogueTitleInterval: undefined,
+    };
   const { sourceProof } = parsed.data;
   const { allowedFields } = authority;
   const missingDates =

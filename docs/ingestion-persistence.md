@@ -698,6 +698,20 @@ Neither branch writes catalogue facts, subscription notifications or playlists.
 Production cutover requires an accepted exact comparison and a verified
 review destination.
 
+An executable candidate may take over an ordinary-size direct archive check
+with `evidenceAuthority.archiveOnly: true` and an empty `allowedFields`.
+The source must still be a current, directly acquired `manual_review`-only
+binding. The protected scope receipt must approve an empty field set and the
+sole `manualReview` effect. The program returns the original empty candidate,
+with warnings only when the old recognizer calls for review. The captured
+document may use an explicitly approved direct physical entry while retaining
+the original source URL. The ordinary candidate worker acknowledges quiet
+observations and sends no-fact warnings to the protected warning hold.
+An initial warning authorizes only this scope and does not create a healthy
+repair control. Fetch errors keep the archive failure audit and native backoff.
+Replacing a broken recognizer requires a reviewed program selection because
+its empty output alone cannot prove an automatic repair.
+
 Offline diagnostics report a collected, failed or not-attempted outcome for
 each graph step. Linked steps are required unless the pinned recipe marks
 them optional; the entry step is always required. A failed step contributes

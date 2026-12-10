@@ -30,9 +30,15 @@ export async function runClaimedRecipe(
     if (result.status === "captureUnavailable") {
       const { failures } = result;
       const denial = findSharedOriginDenial(failures);
+      const { authority } = pin.program;
+      const archiveOnly = "profile" in authority && authority.evidenceAuthority.archiveOnly;
       return denial
         ? { status: "deferred" as const, denial, failures }
-        : { status: "noCapture" as const, failures };
+        : {
+            status: "noCapture" as const,
+            failures,
+            ...(archiveOnly && { archiveWatchFailure: true as const }),
+          };
     }
     if (result.status === "captureInvalid")
       throw new Error("Sealed executable capture is no longer applicable");
