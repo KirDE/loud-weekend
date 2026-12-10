@@ -3,7 +3,13 @@ import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
-import { prepareImportEvent } from "../lib/ingestion/import-events.ts";
+import { fingerprint } from "../lib/ingestion/agent-contract.ts";
+import {
+  drainImportEvents,
+  prepareImportEvent,
+  verifyDispatchEvent,
+  type DispatchEvent,
+} from "../lib/ingestion/import-events.ts";
 import { claimNextDueSource, claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import type { PublishedNotificationEvent } from "../lib/ingestion/notification-events.ts";
 import { readProgramRepairCase } from "../lib/ingestion/recipe-program/repair-case.ts";
@@ -27,6 +33,8 @@ import {
 } from "../lib/ingestion/recipes/drafts.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 import {
+  prepareRecipeImportEvent,
+  programCandidateReviewEvent,
   programRepairEvent,
   readRecipeImportEvent,
 } from "../lib/ingestion/recipes/import-event.ts";
@@ -597,6 +605,15 @@ for (const scenario of [
         { status: "blocked", reason: "candidateDecisionUnproven" },
       );
     }
+    if (scenario.observation.replacement || scenario.observation.contradictoryEdition) {
+      assert.equal(review.event, null);
+      assert.equal(
+        await db.operationalState.count({
+          where: { key: "import-candidate-review-v1-recipe-" + review.lease.pin.attemptId },
+        }),
+        0,
+      );
+    }
     assert.deepEqual(await f.publications(), []);
     assert.deepEqual({ lineup: await f.lineup(), context: await f.baseline() }, before);
     assert.equal(await db.editionProvenance.count({ where: { editionId: f.edition.id } }), 0);
@@ -759,6 +776,138 @@ test("known-date approval binds exact whole-candidate evidence and applies the s
     manifestSha256: key.manifestSha256,
     reviewedAt,
   });
+  assert.equal((await f.publications()).length, 1);
+});
+
+test("the versioned candidate wake carries one exact protected date-review decision", async (t) => {
+  const f = await fixture(t);
+  await db.user.upsert({
+    where: { id: OPERATOR_ID },
+    create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
+    update: { email: OPERATOR_EMAIL, role: "ADMIN" },
+  });
+  const observed = await f.observe({ range: "08–11.07.2027" });
+  assert.deepEqual(observed.result, { status: "reviewPending" });
+  const candidate = observed.capture.stagedAttempt?.candidate;
+  assert(candidate?.reviewState === "PENDING" && observed.event?.profile === "candidate");
+  const outbox = observed.event;
+  const attemptId = observed.lease.pin.attemptId;
+  const outboxKey = "import-candidate-review-v1-recipe-" + attemptId;
+  const row = await db.operationalState.findUniqueOrThrow({ where: { key: outboxKey } });
+  assert.deepEqual(row.payload, { ...outbox, status: "pending", notBefore: outbox.completedAt });
+  const legacyRows = await db.$queryRaw<{ key: string }[]>`
+    SELECT key FROM "OperationalState"
+    WHERE key LIKE 'import-event-%' AND key = ${outboxKey} AND payload->>'status' = 'pending'
+  `;
+  assert.deepEqual(legacyRows, []);
+  const now = new Date();
+  assert.deepEqual(
+    await prepareRecipeImportEvent(db, outbox, now, {
+      outboxKey: "import-event-recipe-" + attemptId,
+    }),
+    {},
+  );
+  const prepared = await prepareRecipeImportEvent(db, outbox, now, { outboxKey });
+  const event = programCandidateReviewEvent.parse(prepared.event);
+  const dispatch = {
+    kind: "recipe",
+    notice: "review",
+    profile: "candidate",
+    sourceId: f.source.id,
+    editionId: f.edition.id,
+    candidateId: candidate.id,
+    attemptId,
+    generation: observed.lease.pin.generation,
+    captureId: observed.capture.id,
+    manifestSha256: observed.capture.manifestSha256,
+  };
+  assert.deepEqual(prepared, {
+    event: {
+      ...dispatch,
+      eventId: fingerprint({ version: 1, ...dispatch, completedAt: outbox.completedAt }),
+    },
+  });
+  const forged = { ...event, eventId: "0".repeat(64) };
+  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: true, obsolete: false });
+  assert.deepEqual(await verifyDispatchEvent(db, forged), { ready: false, obsolete: true });
+  const key = {
+    actorId: OPERATOR_ID,
+    candidateId: event.candidateId,
+    captureId: event.captureId,
+    manifestSha256: event.manifestSha256,
+  };
+  assert.deepEqual(await inspectProgramCandidateReview(db, key, forged), {
+    status: "blocked",
+    reason: "eventMismatch",
+  });
+  const review = await inspectProgramCandidateReview(db, key, event);
+  assert(review.status === "ready", JSON.stringify(review));
+  assert.deepEqual(review.binding, {
+    editionId: f.edition.id,
+    editionYear,
+    festivalSlug: f.slug,
+    revision: observed.lease.pin.revision,
+    generation: event.generation,
+  });
+  assert.deepEqual(review.before, { startDate, endDate });
+  assert.deepEqual(review.after, { startDate: "2027-07-08", endDate: "2027-07-11" });
+  assert.equal(review.requiresDateCorrection, true);
+  assert.deepEqual(
+    review.evidence
+      .filter(({ field }) => ["startDate", "endDate"].includes(field))
+      .map(({ excerpt }) => excerpt),
+    [editionText + " | 08–11.07.2027", editionText + " | 08–11.07.2027"],
+  );
+  const command = {
+    actorId: OPERATOR_ID,
+    candidateId: event.candidateId,
+    intent: review.intent,
+    confirmDateCorrection: true,
+    event,
+  };
+  assert.deepEqual(await approveProgramCandidateReview(db, { ...command, event: forged }), {
+    status: "blocked",
+    reason: "eventMismatch",
+  });
+  assert.deepEqual(
+    await approveProgramCandidateReview(db, { ...command, confirmDateCorrection: false }),
+    {
+      status: "blocked",
+      reason: "dateCorrectionConfirmationRequired",
+    },
+  );
+  assert.deepEqual(await f.publications(), []);
+
+  // Give this fixture the first outbox slot on a database shared with other synthetic suites.
+  await db.operationalState.update({ where: { key: outboxKey }, data: { updatedAt: new Date(0) } });
+  const sent: DispatchEvent[] = [];
+  assert.deepEqual(
+    await drainImportEvents(
+      db,
+      async (outgoing) => {
+        sent.push(outgoing);
+      },
+      1,
+    ),
+    {
+      delivered: 1,
+      failed: 0,
+    },
+  );
+  assert.deepEqual(sent, [event]);
+  const receipt = await approveProgramCandidateReview(db, command);
+  assert(receipt.status === "approved" && receipt.publicationId);
+  assert.equal(receipt.decisionSource, "candidateEvent");
+  const audit = await db.adminAuditEntry.findUniqueOrThrow({ where: { id: receipt.auditId } });
+  assert.equal(audit.actorId, OPERATOR_ID);
+  assert.equal((audit.metadata as { eventId: string }).eventId, event.eventId);
+  assert.deepEqual(await approveProgramCandidateReview(db, command), receipt);
+  const terminal = await inspectProgramCandidateReview(db, key, event);
+  assert(terminal.status === "approved" && terminal.decisionSource === "candidateEvent");
+  assert.equal(terminal.auditId, receipt.auditId);
+  assert.equal(terminal.publicationId, receipt.publicationId);
+  assert.deepEqual(terminal.intent, command.intent);
+  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: false, obsolete: true });
   assert.equal((await f.publications()).length, 1);
 });
 
