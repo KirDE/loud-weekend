@@ -100,6 +100,16 @@ export const programDateFailureReason = z.enum([
   "programCaptureMismatch",
   "programDateIntervalUnproven",
 ]);
+
+export function programDateInterval(value: unknown) {
+  const parsed = dateEvidence.safeParse(value);
+  if (!parsed.success) return null;
+  const { candidate: claim, sourceProof } = parsed.data;
+  const { startDate, endDate, witnesses } = sourceProof.interval;
+  if (claim.startDate !== startDate || claim.endDate !== endDate) return null;
+  return { startDate, endDate, primaryStatement: witnesses[0].statement };
+}
+
 const blocked = (reason: z.infer<typeof programDateFailureReason>) => ({
   status: "blocked" as const,
   reason,

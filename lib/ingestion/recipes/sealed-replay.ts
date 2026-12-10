@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { programDateFailureReason, programDateInterval } from "../recipe-program/date-evidence.ts";
 import {
   programEvidenceLocator,
   programLineupDateSelector,
@@ -107,8 +108,14 @@ const manifestV2 = manifestV1
 const programOutcome = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("lineup"), dateSelector: programEvidenceLocator }),
   z.strictObject({
+    status: z.literal("dates"),
+    startDate: z.iso.date(),
+    endDate: z.iso.date(),
+    primaryStatement: z.string().min(1).max(1_200),
+  }),
+  z.strictObject({
     status: z.literal("failed"),
-    reason: z.union([programFailureReason, programLineupFailureReason]),
+    reason: z.union([programFailureReason, programLineupFailureReason, programDateFailureReason]),
   }),
 ]);
 export type ProgramCaptureOutcome = z.infer<typeof programOutcome>;
@@ -350,18 +357,34 @@ export function sealRecipeCaptures(
 /** Bind the executable revision to the exact direct inputs even when the program fails. */
 function prepareProgramResult(payload: string, outcome: ProgramCaptureOutcome) {
   const result = readProgramResult(payload);
-  const matches =
-    result?.status === "failed"
-      ? outcome.status === "failed" && outcome.reason === result.reason
-      : result?.status === "parsed" &&
-        (outcome.status === "lineup"
-          ? outcome.dateSelector === programLineupDateSelector(result.value)
-          : programLineupFailureReason.safeParse(outcome.reason).success);
+  const matches = result && programResultMatches(result, outcome);
   if (!matches) throw new Error("Invalid executable recipe result or outcome");
   return {
     result,
     descriptor: { bytes: Buffer.byteLength(payload, "utf8"), sha256: sha256Text(payload), outcome },
   };
+}
+
+function programResultMatches(
+  result: NonNullable<ReturnType<typeof readProgramResult>>,
+  outcome: ProgramCaptureOutcome,
+) {
+  if (result.status === "failed")
+    return outcome.status === "failed" && outcome.reason === result.reason;
+  if (outcome.status === "lineup")
+    return outcome.dateSelector === programLineupDateSelector(result.value);
+  if (outcome.status === "dates") {
+    const interval = programDateInterval(result.value);
+    return (
+      interval?.startDate === outcome.startDate &&
+      interval.endDate === outcome.endDate &&
+      interval.primaryStatement === outcome.primaryStatement
+    );
+  }
+  return (
+    programLineupFailureReason.safeParse(outcome.reason).success ||
+    programDateFailureReason.safeParse(outcome.reason).success
+  );
 }
 
 export function prepareProgramCaptureSet(
