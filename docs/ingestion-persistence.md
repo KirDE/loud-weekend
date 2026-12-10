@@ -95,7 +95,9 @@ returns the edition, complete typed date and billing claims, and visible
 witness locations. The host checks the group against the whole candidate and
 derives each field's provenance from the sealed document. A verifier may
 withhold the entire candidate. Its output and the original parser result
-share the existing bounded, expiring payload. Prior recipes retain their
+share the existing bounded, expiring payload. Selection rejects a pair that
+would exceed that payload. Later observations record the size failure and
+follow the existing parser retry schedule. Prior recipes retain their
 original representation and digests.
 
 The protected repair operation replaces only the parser under the same

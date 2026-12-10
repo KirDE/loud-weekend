@@ -21,6 +21,8 @@ import {
   stockStatementTextSha256,
 } from "../lib/ingestion/recipe-program/candidate-stock-statement.ts";
 import { readProgramRepairCase } from "../lib/ingestion/recipe-program/repair-case.ts";
+import { verifyStoredCandidate } from "../lib/ingestion/recipe-program/stored-verification.ts";
+import { MAX_SERIALIZED_RESULT_BYTES } from "../lib/ingestion/recipe-program/protocol.ts";
 import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
 import { prepareProgramRepair } from "../lib/ingestion/recipe-program/repair-proposal.ts";
 import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
@@ -110,6 +112,8 @@ type Observation = {
   competingLocalityStatement?: boolean;
   reopenedStock?: string;
   concealedStock?: boolean;
+  oversizedPair?: boolean;
+  canonicalHref?: string;
 };
 
 const localityAuthority = {
@@ -183,6 +187,8 @@ const fixtureVerification = String.raw`
     const [first, last] = text.split("–");
     const day = (part) => editionYear + "-07-" + part.slice(0, 2);
     const [headliner, ...lineup] = html(".acts > span").toArray().map((node) => html(node).text());
+    const large = html(".expanded-bill").length;
+    const names = (label) => Array.from({length:300},(_,i) => label + i + " " + "é".repeat(58));
     const location = (selector) => ({ role: "entry", selector, text: html(selector).text() });
     return {
       status: "confirmed", scope: "main", editionYear, edition: location("h1"),
@@ -190,8 +196,8 @@ const fixtureVerification = String.raw`
       claims: [
         {field: "startDate", value: day(first), witness: location(selector)},
         {field: "endDate", value: day(last), witness: location(selector)},
-        {field: "headliners", value: [headliner], witness: location(".acts")},
-        {field: "lineup", value: lineup, witness: location(".acts")},
+        {field: "headliners", value: large ? names("Headline ") : [headliner], witness: location(".acts")},
+        {field: "lineup", value: large ? names("Ordinary ") : lineup, witness: location(".acts")},
         {field: "status", value: "partial", witness: location(".acts")},
       ],
     };
@@ -211,9 +217,12 @@ function storedProgram(slug: string, witness?: AlternateWitness) {
         const html = cheerio.load(doc.body);
         const [, first, last] = /^(\d{2})–(\d{2})\.07\.2027$/.exec(html(".interval").text());
         const [lead, ...acts] = html(".acts > span").toArray().map((node) => html(node).text());
+        const large = html(".expanded-bill").length;
+        const names = (label) => Array.from({length:300},(_,i) => label + i + " " + "é".repeat(58));
         const facts = {
           startDate: editionYear + "-07-" + first, endDate: editionYear + "-07-" + last,
-          headliners: [lead], lineup: acts, status: "partial",
+          headliners: large ? names("Headline ") : [lead], lineup: large ? names("Ordinary ") : acts,
+          status: "partial",
         };
         return { candidate: {
           ...facts, festivalSlug, schemaVersion: 1, sourceUrl: doc.url, fetchedAt: doc.observedAt,
@@ -350,6 +359,7 @@ async function fixture(
   witness?: AlternateWitness,
   approvedTicketsPath = "/tickets",
   reviewOnly = false,
+  testCaptureLimit = false,
 ) {
   const titleRoster = witness === "catalogueTitle";
   const locality = witness === "visibleLocality";
@@ -474,6 +484,8 @@ async function fixture(
     competingLocalityStatement = false,
     reopenedStock,
     concealedStock = false,
+    oversizedPair = false,
+    canonicalHref = url,
   }: Observation = {}) => {
     if (stock) {
       return [
@@ -527,7 +539,7 @@ async function fixture(
         "</div></main></body>",
       ].join("");
     return [
-      '<head><link rel="canonical" href="' + url + '">',
+      '<head><link rel="canonical" href="' + canonicalHref + '">',
       city === undefined
         ? ""
         : '<script type="application/ld+json">' +
@@ -556,6 +568,7 @@ async function fixture(
           : '<p class="competing-edition">2028</p>'
         : "",
       warningOnly ? '<p class="poster-review">See poster</p>' : "",
+      oversizedPair ? '<p class="expanded-bill">Fixture official expanded bill.</p>' : "",
       '<div class="acts" data-mode="' + (replacement ? "replacement" : "announced") + '">',
       ...lineup.map((name) => "<span data-fixture-artist>" + name + "</span>"),
       '</div><a class="tickets" href="' + approvedTicketsPath + '">Tickets</a></main>',
@@ -649,7 +662,7 @@ async function fixture(
   const captures = [
     {
       url,
-      body: html(),
+      body: testCaptureLimit ? html({ canonicalHref: origin }) : html(),
       format: "html" as const,
       observedAt: new Date(Date.now() - 3_000).toISOString(),
     },
@@ -719,6 +732,63 @@ async function fixture(
     baselineSha256: migrationDigest(await baseline()),
     outputSha256: migrationDigest(result.value),
   };
+  if (testCaptureLimit) {
+    const oversize = [
+      { ...captures[0], body: html({ oversizedPair: true, canonicalHref: origin }) },
+    ];
+    const input = programCaptureInput(binding, oversize);
+    assert(recipe.verification);
+    const parser = await runRecipeProgram(recipe.source, input);
+    const verification = await runRecipeProgram(recipe.verification, input);
+    assert(parser.status === "parsed", JSON.stringify(parser));
+    assert(verification.status === "parsed", JSON.stringify(verification));
+    const { candidate } = parser.value;
+    assert.equal(
+      verifyStoredCandidate(
+        candidate,
+        input.documents[0],
+        {
+          sourceUrl: url,
+          festivalSlug: slug,
+          editionYear,
+          allowedFields: verifiedFields,
+        },
+        verification,
+      ).status,
+      "verified",
+    );
+    const serialized = JSON.stringify({ result: parser, verification });
+    assert.ok(serialized.length < MAX_SERIALIZED_RESULT_BYTES);
+    assert.ok(Buffer.byteLength(serialized, "utf8") > MAX_SERIALIZED_RESULT_BYTES);
+    const oversizeManifest = prepareProgramCaptureSet(
+      binding,
+      recipe,
+      oversize,
+      expiresAt,
+      acquisition,
+    );
+    await assert.rejects(
+      changeRecipeActivation(db, {
+        ...scope,
+        expectedGeneration: 0,
+        reason: "Reject an oversized paired result before selection",
+        target: {
+          revision: 1,
+          captures: oversize,
+          programEvidence: {
+            ...programEvidence,
+            manifestSha256: oversizeManifest.sha256,
+            outputSha256: migrationDigest(parser.value),
+          },
+        },
+      }),
+      /Executable recipe result exceeds its capture limit/,
+    );
+    assert.equal(
+      await db.importerRecipeActivation.findUnique({ where: { sourceId: source.id } }),
+      null,
+    );
+  }
   if (titleRoster) {
     const conflicting = [
       { ...captures[0], body: html({ rosterTitle: rosterTitle.replace("7-8-9-10", "8-9-10-11") }) },
@@ -2409,6 +2479,75 @@ test("stored verification binds publication and survives a parser-only repair", 
   assert.equal(restored.recipe.verification, fixtureVerification);
   assert.equal(restored.revision, original.revision);
   assert.equal((await f.publications()).length, 1);
+});
+
+test("stored verification bounds the paired UTF-8 capture before selection and during scheduled replay", async (t) => {
+  const f = await fixture(t, undefined, undefined, "storedVerification", "/tickets", false, true);
+  await db.user.upsert({
+    where: { id: OPERATOR_ID },
+    create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
+    update: { email: OPERATOR_EMAIL, role: "ADMIN" },
+  });
+  const healthy = await f.observe({ canonicalHref: new URL(f.url).origin });
+  assert.deepEqual(healthy.result, { status: "unchanged" });
+  const before = { lineup: await f.lineup(), context: await f.baseline() };
+
+  const failed = await f.observe({ oversizedPair: true });
+  assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
+  const captureFailure = { status: "failed", reason: "outputTooLarge" };
+  assert.deepEqual(failed.manifest.programResult?.outcome, captureFailure);
+  assert(failed.manifest.programResult && failed.manifest.programResult.bytes < 128);
+  assert.equal(failed.capture.stagedAttempt, null);
+  assert.equal(failed.current.consecutiveFailures, 1);
+  assert.equal(failed.current.lastError, "parser_error");
+  assert.deepEqual(failed.current.lastSuccessAt, healthy.current.lastSuccessAt);
+  assert.equal(
+    failed.current.nextRunAt!.getTime() - failed.current.lastAttemptAt!.getTime(),
+    3_600_000,
+  );
+  assert(failed.event?.profile === "program-repair");
+  const audit = await readProgramFailureAudit(db, {
+    sourceId: f.source.id,
+    failureAuditId: failed.event.failureAuditId,
+  });
+  assert.equal(audit?.captureId, failed.capture.id);
+  assert.equal(audit?.reason, "outputTooLarge");
+  const evidence = await db.$transaction((tx) =>
+    readProgramCaptureEvidence(
+      tx,
+      { id: failed.capture.id, actorId: f.admin.id },
+      new Date().toISOString(),
+    ),
+  );
+  assert(evidence.status === "verified", JSON.stringify(evidence));
+  assert.deepEqual(evidence.programResult, captureFailure);
+  assert.equal(evidence.verificationResult, undefined);
+  const event = programRepairEvent.parse((await prepareImportEvent(db, failed.event)).event);
+  const ready = await reviewProgramRepairEvent(db, {
+    operation: "inspectProgramRepairEvent",
+    actorId: OPERATOR_ID,
+    event,
+  });
+  assert(ready.status === "ready", JSON.stringify(ready));
+  assert.deepEqual(
+    await reviewProgramRepairEvent(db, {
+      operation: "applyProgramRepairEvent",
+      actorId: OPERATOR_ID,
+      event,
+      caseId: ready.caseId,
+      source: ready.program.text + "\n;",
+    }),
+    { status: "blocked", reason: "replacementUnproven" },
+  );
+
+  const unrelated = await f.observe({ canonicalHref: f.url + "different-page/" });
+  assert.deepEqual(unrelated.result, { status: "failed", reason: "parser_error" });
+  assert.deepEqual(unrelated.manifest.programResult?.outcome, {
+    status: "failed",
+    reason: "programCandidateEvidenceUnproven",
+  });
+  assert.deepEqual(await f.publications(), []);
+  assert.deepEqual({ lineup: await f.lineup(), context: await f.baseline() }, before);
 });
 
 test("stored verification keeps reviewed sources pending without publication or provider effects", async (t) => {

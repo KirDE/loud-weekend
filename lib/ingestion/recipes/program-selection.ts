@@ -21,6 +21,7 @@ import {
   verifyProgramLineupEvidence,
   type ProgramLineupAuthority,
 } from "../recipe-program/evidence.ts";
+import { serializeCapturedProgramResult } from "../recipe-program/protocol.ts";
 import { coversStoredVerification } from "../recipe-program/stored-verification.ts";
 import { migrationDigest } from "../recipe-migration-parity.ts";
 import {
@@ -466,6 +467,11 @@ export async function prepareProgramSelection(
       ...pins
     } = approval;
     const authority = { ...source, profile, allowedFields, evidenceAuthority };
+    const verification = draft.recipe.verification
+      ? await runRecipeProgram(draft.recipe.verification, input)
+      : undefined;
+    if (serializeCapturedProgramResult({ result, verification }) === null)
+      return blocked("Executable recipe result exceeds its capture limit");
     const proof = verifyProgramCandidateEvidence(
       result.value,
       input.documents[0],
@@ -473,9 +479,7 @@ export async function prepareProgramSelection(
       baseline,
       input.documents[1],
       draft.binding.entryMaxBytes,
-      draft.recipe.verification
-        ? await runRecipeProgram(draft.recipe.verification, input)
-        : undefined,
+      verification,
     );
     if (proof.status === "blocked") return blocked(proof.reason);
     if (proof.status === "diagnostic" && !evidenceAuthority.archiveOnly)

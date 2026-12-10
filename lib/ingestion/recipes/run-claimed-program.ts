@@ -1,7 +1,11 @@
 import { isDeepStrictEqual } from "node:util";
 import type { PrismaClient } from "@prisma/client";
 import type { claimRecipeSourceLease } from "../lease.ts";
-import type { RecipeProgramDocument, RecipeProgramResult } from "../recipe-program/protocol.ts";
+import {
+  boundCapturedProgramResult,
+  type RecipeProgramDocument,
+  type RecipeProgramResult,
+} from "../recipe-program/protocol.ts";
 import { runRecipeProgram } from "../recipe-program/runner.ts";
 import { createProgramAcquirer } from "./acquisition.ts";
 import {
@@ -94,13 +98,14 @@ export async function runClaimedProgram(
       result.status === "parsed" && draft.recipe.verification
         ? await runRecipeProgram(draft.recipe.verification, input)
         : undefined;
+    const execution = boundCapturedProgramResult(result, verification);
     const outcome = inspectOutcome(
-      result,
+      execution.result,
       input.documents,
       authority,
       catalogueContext,
       draft.binding.entryMaxBytes,
-      verification,
+      execution.verification,
     );
     capture = await storeWorkerRecipeCaptures(
       db,
@@ -109,7 +114,7 @@ export async function runClaimedProgram(
       worker,
       collected.acquisition,
       undefined,
-      { result, outcome, verification },
+      { ...execution, outcome },
     );
   }
 

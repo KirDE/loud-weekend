@@ -59,13 +59,15 @@ function observeLocations(
   const html = load(document.body);
   const scope = readLineupRegion(html, proof.scope);
   const canonical = html('link[rel~="canonical" i]');
+  const href = canonical.attr("href");
+  const origin = URL.parse(document.url)?.origin;
   if (
     !scope ||
     scope.find("*").length > MAX_SCOPED_EVIDENCE_ELEMENTS ||
     html("base[href]").length ||
     canonical.length !== 1 ||
     !canonical.parent().is("head") ||
-    canonical.attr("href") !== document.url
+    (href !== document.url && !(origin && href === origin && document.url === origin + "/"))
   )
     return;
   const normalized = (value: string) => value.normalize("NFC").replace(/\s+/gu, " ").trim();

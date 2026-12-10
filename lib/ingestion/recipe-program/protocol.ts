@@ -51,12 +51,32 @@ const capturedProgramResult = z.union([
   programResult.transform((result) => ({ result, verification: undefined })),
 ]);
 
+function capturePayloadFits(serialized: string) {
+  return (
+    serialized.length <= MAX_SERIALIZED_RESULT_BYTES &&
+    Buffer.byteLength(serialized, "utf8") <= MAX_SERIALIZED_RESULT_BYTES
+  );
+}
+
+type CapturedProgramPair = { result: RecipeProgramResult; verification?: RecipeProgramResult };
+
+export function serializeCapturedProgramResult({ result, verification }: CapturedProgramPair) {
+  const serialized = JSON.stringify(verification ? { result, verification } : result);
+  return capturePayloadFits(serialized) ? serialized : null;
+}
+
+export function boundCapturedProgramResult(
+  result: RecipeProgramResult,
+  verification?: RecipeProgramResult,
+): CapturedProgramPair {
+  const capture = { result, verification };
+  return serializeCapturedProgramResult(capture) === null
+    ? { result: programFailure("outputTooLarge") }
+    : capture;
+}
+
 export function readCapturedProgramResult(serialized: string) {
-  if (
-    serialized.length > MAX_SERIALIZED_RESULT_BYTES ||
-    Buffer.byteLength(serialized, "utf8") > MAX_SERIALIZED_RESULT_BYTES
-  )
-    return null;
+  if (!capturePayloadFits(serialized)) return null;
   try {
     const result = capturedProgramResult.safeParse(JSON.parse(serialized));
     return result.success ? result.data : null;

@@ -22,7 +22,7 @@ import {
   matchesSourceAuthorityReview,
   readRecipeSourceAuthority,
 } from "../recipes/source-authority.ts";
-import type { RecipeProgramResult } from "./protocol.ts";
+import { boundCapturedProgramResult, type RecipeProgramResult } from "./protocol.ts";
 import {
   readBoundProgramRepairCase,
   repairActorLabel,
@@ -171,44 +171,57 @@ export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
   const healthyInput = programCaptureInput(draft.binding, healthy.captures);
 
   // Replay outside source/edition locks. Both inputs and recorded results were independently sealed by the worker.
-  const oldFailed = await runRecipeProgram(draft.recipe.source, failedInput);
-  const oldHealthy = await runRecipeProgram(draft.recipe.source, healthyInput);
+  const rawFailed = await runRecipeProgram(draft.recipe.source, failedInput);
+  const rawHealthy = await runRecipeProgram(draft.recipe.source, healthyInput);
+  const verification = draft.recipe.verification;
+  const failedProof = verification ? await runRecipeProgram(verification, failedInput) : undefined;
+  const healthyProof = verification
+    ? await runRecipeProgram(verification, healthyInput)
+    : undefined;
+  const oldFailed = boundCapturedProgramResult(
+    rawFailed,
+    rawFailed.status === "parsed" ? failedProof : undefined,
+  );
+  const oldHealthy = boundCapturedProgramResult(
+    rawHealthy,
+    rawHealthy.status === "parsed" ? healthyProof : undefined,
+  );
+  const healthyResult = oldHealthy.result;
   if (
-    resultDigest(oldFailed) !== resultDigest(failed.programResult) ||
-    oldHealthy.status !== "parsed" ||
+    resultDigest(oldFailed.result) !== resultDigest(failed.programResult) ||
+    !isDeepStrictEqual(oldFailed.verification, failed.verificationResult) ||
+    healthyResult.status !== "parsed" ||
     ("programResult" in healthy
-      ? resultDigest(oldHealthy) !== resultDigest(healthy.programResult)
-      : migrationDigest(oldHealthy.value) !== healthy.outputSha256)
+      ? resultDigest(healthyResult) !== resultDigest(healthy.programResult) ||
+        !isDeepStrictEqual(oldHealthy.verification, healthy.verificationResult)
+      : migrationDigest(healthyResult.value) !== healthy.outputSha256)
   )
     return repairBlocked("originalReplayChanged");
   const newHealthy = await runRecipeProgram(replacement.recipe.source, healthyInput);
-  if (resultDigest(newHealthy) !== resultDigest(oldHealthy))
+  if (resultDigest(newHealthy) !== resultDigest(healthyResult))
     return repairBlocked("healthyOutputChanged");
-  const newFailed = await runRecipeProgram(replacement.recipe.source, failedInput);
-  const verification = draft.recipe.verification;
-  const fullProof = verification
-    ? {
-        failed: await runRecipeProgram(verification, failedInput),
-        healthy: await runRecipeProgram(verification, healthyInput),
-      }
-    : undefined;
-  if (
-    (failed.verificationResult &&
-      !isDeepStrictEqual(failed.verificationResult, fullProof?.failed)) ||
-    ("verificationResult" in healthy &&
-      healthy.verificationResult &&
-      !isDeepStrictEqual(healthy.verificationResult, fullProof?.healthy))
-  )
-    return repairBlocked("originalReplayChanged");
-  const fixed = verifyRepairResult(replacement, failed, newFailed, authority, fullProof?.failed);
+  const rawReplacement = await runRecipeProgram(replacement.recipe.source, failedInput);
+  const replacementRun = boundCapturedProgramResult(
+    rawReplacement,
+    rawReplacement.status === "parsed" ? failedProof : undefined,
+  );
+  if (replacementRun.result.status !== "parsed") return repairBlocked("replacementUnproven");
+  const newFailed = replacementRun.result;
+  const fixed = verifyRepairResult(
+    replacement,
+    failed,
+    newFailed,
+    authority,
+    replacementRun.verification,
+  );
   const control = verifyRepairResult(
     replacement,
     healthy,
     newHealthy,
     authority,
-    fullProof?.healthy,
+    oldHealthy.verification,
   );
-  if (newFailed.status !== "parsed" || fixed.status !== "verified" || control.status !== "verified")
+  if (fixed.status !== "verified" || control.status !== "verified")
     return repairBlocked("replacementUnproven");
   if (
     !repairMatchesEdition(fixed.observation, authority.sourceUrl, failed.baseline) ||
@@ -284,7 +297,7 @@ export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
       caseSha256: migrationDigest(metadata),
       baselineSha256,
       targetSha256: selectionTargetDigest(target),
-      healthyOutputSha256: migrationDigest(oldHealthy.value),
+      healthyOutputSha256: migrationDigest(healthyResult.value),
       registrationAuditId,
     };
     const where = {
