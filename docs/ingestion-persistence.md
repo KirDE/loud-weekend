@@ -240,7 +240,9 @@ a protected publication scope. For additive lineup output, keep the same
 source, official artist paths, coverage and ordered observations as the
 selected linked-lineup predecessor on the same captured bytes. To move a
 source that supplies only dates, use `recordSourceAuthority` to audit its
-complete fields and effects for the exact proposed revision. Date selection
+complete fields and effects for the exact proposed revision. An identical
+review returns the original audit, including when its fields or effects are
+submitted in a different order. Date selection
 requires this audit, the exact direct evidence, and the catalogue baseline
 that includes field provenance. Later executable revisions keep the approved
 publication authority. The selection binds the registered
@@ -259,6 +261,9 @@ check. A changed interval opens a protected review. Inspect it with
 `inspectDateInterval` and submit the returned decision with
 `approveDateInterval`. Corrections to published dates require explicit
 confirmation and use the existing date publication and notification path.
+An approved correction can become the healthy repair control when its
+terminal receipt matches the latest completed check. Repair must preserve
+the exact verified output and agree with the resulting catalogue dates.
 Execution failures preserve the sealed attempt and use ordinary source
 backoff. Previous reviewed revisions remain available through selection
 rollback.

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { migrationDigest } from "../recipe-migration-parity.ts";
@@ -42,6 +43,19 @@ export const recipeSourceAuthorityReview = z.strictObject({
   effects: z.array(sourceEffects).max(sourceEffects.options.length).refine(distinct),
 });
 export type RecipeSourceAuthorityReview = z.infer<typeof recipeSourceAuthorityReview>;
+
+/** Field and effect ordering has no impact on the reviewed source scope. */
+export function matchesSourceAuthorityReview(
+  expected: RecipeSourceAuthorityReview,
+  current: RecipeSourceAuthorityReview,
+) {
+  const normalize = ({ fields, effects, ...review }: RecipeSourceAuthorityReview) => ({
+    ...review,
+    fields: fields.toSorted(),
+    effects: effects.toSorted(),
+  });
+  return isDeepStrictEqual(normalize(expected), normalize(current));
+}
 
 type Source = {
   id: string;

@@ -39,7 +39,7 @@ export function projectDateReview(observation: Observation, entryUrl: string, ba
 
 export function dateReviewDecision(
   key: z.infer<typeof dateReviewKey> & { candidateId: string },
-  identity: { sourceId: string; attemptPinId: string; generation: number },
+  identity: { sourceId: string; attemptPinId: string; generation: number; completedAt: string },
   baseline: Baseline,
   plan: Extract<ReturnType<typeof projectDateReview>, { status: "planned" }>,
 ) {

@@ -8,7 +8,10 @@ import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
 import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
 import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
-import { changeRecipeActivation } from "../lib/ingestion/recipes/activation.ts";
+import {
+  changeRecipeActivation,
+  readActiveStoredRecipe,
+} from "../lib/ingestion/recipes/activation.ts";
 import {
   MAX_VERIFIED_PROGRAM_CAPTURE_RETENTION_MS,
   sha256Text,
@@ -16,6 +19,7 @@ import {
 } from "../lib/ingestion/recipes/capture.ts";
 import {
   purgeExpiredRecipeCaptureBodies,
+  readProgramCaptureEvidence,
   RECIPE_WORKER_LABEL,
 } from "../lib/ingestion/recipes/capture-store.ts";
 import { readRecipeCatalogueContext } from "../lib/ingestion/recipes/catalogue-context.ts";
@@ -44,6 +48,7 @@ import {
   readSealedRecipeManifest,
 } from "../lib/ingestion/recipes/sealed-replay.ts";
 import {
+  recipeSourceAuthorityAction,
   recipeSourceAuthorityKey,
   type RecipeSourceAuthorityReview,
 } from "../lib/ingestion/recipes/source-authority.ts";
@@ -316,6 +321,7 @@ async function fixture(t: TestContext) {
     baseline,
     state,
     approveScope,
+    authorityAuditId,
     observe,
     html,
     stage,
@@ -442,30 +448,73 @@ test("ordinary date no-op keeps anchored cadence; a protected correction survive
   assert.equal(await db.catalogPublication.count({ where: { festivalSlug: f.slug } }), 1);
 });
 
-test("Clawdbie can repair executable dates using the approved or ordinary unchanged control", async (t) => {
+test("Clawdbie can repair executable dates using selection, ordinary no-op or published correction", async (t) => {
   await db.user.upsert({
     where: { id: OPERATOR_ID },
     create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
     update: {},
   });
-  for (const nativeControl of [false, true]) {
+  for (const control of ["selection", "unchanged", "corrected"]) {
     const f = await fixture(t);
+    const corrected = control === "corrected" ? await f.stage() : null;
+    if (corrected)
+      assert.equal((await approveDateIntervalReview(db, corrected.command)).status, "approved");
+    const healthy = corrected ?? (control === "unchanged" ? await f.observe(f.html(dates)) : null);
     const before = await f.baseline();
-    const healthy = nativeControl ? await f.observe(f.html(dates)) : null;
-    const failedBody = f.html(dates).replace("<nav>", "<aside>").replace("</nav>", "</aside>");
+    const interval = corrected ? changed : dates;
+    const failedBody = f.html(interval).replace("<nav>", "<aside>").replace("</nav>", "</aside>");
     const failure = await f.observe(failedBody);
     assert.deepEqual(failure.result, { status: "failed", reason: "parser_error" });
     assert(failure.event?.profile === "program-repair");
     const prepared = await prepareImportEvent(db, failure.event);
     const event = programRepairEvent.parse(prepared.event);
-    const inspected = await reviewProgramRepairEvent(db, {
+    const inspect = {
       actorId: OPERATOR_ID,
-      operation: "inspectProgramRepairEvent",
+      operation: "inspectProgramRepairEvent" as const,
       event,
-    });
+    };
+    if (corrected) {
+      const approval = await inspectDateIntervalReview(db, corrected.key);
+      assert(approval.status === "approved");
+      const where = { id: f.source.id };
+      const wrongTime = new Date(Date.parse(approval.completedAt) + 1).toISOString();
+      const { lastSuccessAt, updatedAt } = failure.state;
+      await db.festivalSource.update({
+        where,
+        data: { lastSuccessAt: new Date(wrongTime), updatedAt },
+      });
+      try {
+        assert.deepEqual(await reviewProgramRepairEvent(db, inspect), {
+          status: "blocked",
+          reason: "healthyCaptureUnavailable",
+        });
+      } finally {
+        await db.festivalSource.update({ where, data: { lastSuccessAt, updatedAt } });
+      }
+    }
+    const inspected = await reviewProgramRepairEvent(db, inspect);
     assert(inspected.status === "ready", JSON.stringify(inspected));
     assert.equal(inspected.failed.text, failedBody);
-    assert.equal(inspected.healthy.text, f.html(dates));
+    assert.equal(inspected.healthy.text, f.html(interval));
+    if (corrected) {
+      const completedAt = corrected.state.lastSuccessAt?.toISOString();
+      const terminal = await inspectDateIntervalReview(db, corrected.key);
+      assert(terminal.status === "approved" && completedAt);
+      assert.equal(terminal.completedAt, completedAt);
+      assert(terminal.reviewedAt >= completedAt);
+      assert(completedAt >= corrected.plan.observation.observedAt);
+
+      const nextDue = corrected.state.nextRunAt?.toISOString();
+      assert(nextDue);
+      const key = { id: corrected.run.id, actorId: f.scope.actorId };
+      const retained = await db.$transaction((tx) => readProgramCaptureEvidence(tx, key, nextDue));
+      assert(retained.status === "verified", JSON.stringify(retained));
+      assert.equal(retained.captures[0].body, f.html(changed));
+      assert.equal(
+        corrected.run.expiresAt.getTime() - Date.parse(retained.captures[0].observedAt),
+        MAX_VERIFIED_PROGRAM_CAPTURE_RETENTION_MS,
+      );
+    }
     if (healthy) {
       const sealed = readSealedRecipeManifest(healthy.run.manifest, healthy.run.manifestSha256);
       assert(sealed);
@@ -494,11 +543,42 @@ test("Clawdbie can repair executable dates using the approved or ordinary unchan
       failure.state,
     );
     assert.deepEqual(await f.baseline(), before);
-    assert.equal(await db.catalogPublication.count({ where: { festivalSlug: f.slug } }), 0);
+    assert.equal(
+      await db.catalogPublication.count({ where: { festivalSlug: f.slug } }),
+      corrected ? 1 : 0,
+    );
     const replay = await f.observe(failedBody);
     assert.deepEqual(replay.result, { status: "unchanged" });
     assert.equal(replay.event, null);
+    assert.deepEqual(await f.baseline(), before);
+    assert.equal(
+      await db.catalogPublication.count({ where: { festivalSlug: f.slug } }),
+      corrected ? 1 : 0,
+    );
   }
+});
+
+test("retrying the same source scope preserves the active program; new scope still revokes it", async (t) => {
+  const f = await fixture(t);
+  assert.deepEqual((await f.observe(f.html(dates))).result, { status: "unchanged" });
+  const retry = await f.approveScope();
+  assert.equal(retry.id, f.authorityAuditId);
+  assert.equal((await f.approveScope(["endDate", "startDate"])).id, retry.id);
+  const auditCount = () =>
+    db.adminAuditEntry.count({
+      where: { resourceKey: f.source.id, action: recipeSourceAuthorityAction },
+    });
+  assert.equal(await auditCount(), 1);
+  const readActive = () =>
+    db.$transaction((tx) => readActiveStoredRecipe(tx, f.source.id, "preview"));
+  assert.equal((await readActive())?.kind, "program");
+  const duplicate = await f.observe(f.html(dates));
+  assert.deepEqual(duplicate.result, { status: "unchanged" });
+
+  const wider = await f.approveScope(["startDate", "endDate", "lineup"]);
+  assert.notEqual(wider.id, retry.id);
+  assert.equal(await auditCount(), 2);
+  await assert.rejects(readActive(), /no matching approval/);
 });
 
 test("a completed date candidate loses authority after a new wider source scope is recorded", async (t) => {

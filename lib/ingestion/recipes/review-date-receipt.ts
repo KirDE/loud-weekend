@@ -22,6 +22,7 @@ const receiptSchema = z.strictObject({
   intent: dateReviewIntent,
   attemptPinId: z.uuidv4(),
   confirmedDateCorrection: z.boolean(),
+  completedAt: captureTimestamp,
   reviewedAt: captureTimestamp,
   publicationId: z.string().min(1),
 });
@@ -30,14 +31,16 @@ const receiptSchema = z.strictObject({
 export async function readDateReviewApproval(tx: Prisma.TransactionClient, candidateId: string) {
   const [audit, duplicate] = await tx.adminAuditEntry.findMany({
     where: { action: dateApprovalAction, target: candidateId },
-    select: { id: true, actorId: true, metadata: true },
+    select: { id: true, actorId: true, actorLabel: true, metadata: true },
     take: 2,
   });
   if (!audit) return { status: "missing" as const };
   const invalid = { status: "invalid" as const };
   const receipt = receiptSchema.safeParse(audit.metadata);
-  if (duplicate || !receipt.success || !audit.actorId) return invalid;
-  const { intent, attemptPinId, confirmedDateCorrection, reviewedAt, publicationId } = receipt.data;
+  if (duplicate || !receipt.success || !audit.actorId || audit.actorLabel !== "administrator")
+    return invalid;
+  const { intent, attemptPinId, confirmedDateCorrection, completedAt, reviewedAt, publicationId } =
+    receipt.data;
   const candidate = await readStagedRecipeDecisionCandidate(tx, candidateId);
   const lineage = recipeCandidateLineage(candidate);
   if (
@@ -47,6 +50,8 @@ export async function readDateReviewApproval(tx: Prisma.TransactionClient, candi
     candidate.reviewState !== "PUBLISHED" ||
     candidate.reviewedAt?.toISOString() !== reviewedAt ||
     candidate.publishedAt?.toISOString() !== reviewedAt ||
+    candidate.attempt.endedAt.toISOString() > completedAt ||
+    completedAt > reviewedAt ||
     candidate.reviewActor !== audit.actorId ||
     lineage.captureId !== intent.captureId ||
     lineage.manifestSha256 !== intent.manifestSha256 ||
@@ -113,13 +118,13 @@ export async function readDateReviewApproval(tx: Prisma.TransactionClient, candi
   if (
     plan.status !== "planned" ||
     plan.changes.length === 0 ||
-    plan.observation.observedAt > reviewedAt ||
+    plan.observation.observedAt > completedAt ||
     plan.requiresDateCorrection !== confirmedDateCorrection ||
     !isDeepStrictEqual(
       intent,
       dateReviewDecision(
         { ...intent, candidateId },
-        { sourceId: lineage.sourceId, attemptPinId, generation: lineage.generation },
+        { sourceId: lineage.sourceId, attemptPinId, generation: lineage.generation, completedAt },
         baseline,
         plan,
       ),
@@ -167,10 +172,13 @@ export async function readDateReviewApproval(tx: Prisma.TransactionClient, candi
     actorId: audit.actorId,
     auditId: audit.id,
     publicationId,
+    attemptPinId,
+    programSha256: manifest.programSha256,
     intent,
     observation,
     changes,
     confirmedDateCorrection,
+    completedAt,
     reviewedAt,
   };
 }

@@ -172,7 +172,7 @@ export async function storeWorkerRecipeCaptures(
   );
 }
 
-async function matchesPinnedProgramDates(
+async function isVerifiedProgramControl(
   tx: Prisma.TransactionClient,
   scope: { sourceId: string; revision: number; editionId: string },
   attemptId: string | undefined,
@@ -185,16 +185,16 @@ async function matchesPinnedProgramDates(
     program.result.status !== "parsed"
   )
     return false;
-  const version = program.outcome.status === "dates" ? 4 : 3;
-  const { candidate } = program.result.value;
-  if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return false;
   const pin = await tx.recipeAttemptPin.findUnique({
     where: { id: attemptId, sourceId: scope.sourceId, revision: scope.revision },
     select: { catalogueContext: true },
   });
   const context = pin && decodeRecipeCatalogueContext(pin.catalogueContext, scope.editionId);
+  if (program.outcome.status === "dates") return context?.version === 4;
+  const { candidate } = program.result.value;
+  if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return false;
   return (
-    context?.version === version &&
+    context?.version === 3 &&
     context.startDate !== null &&
     context.endDate !== null &&
     context.startDate === candidate.startDate &&
@@ -246,8 +246,8 @@ async function persistCaptures(
         payload: JSON.stringify(program.result),
         outcome: program.outcome,
       };
-      // Only a verified native control for the pinned interval needs coverage past a weekly run.
-      const control = await matchesPinnedProgramDates(
+      // A verified date change needs the same retention if its protected review approves it.
+      const control = await isVerifiedProgramControl(
         tx,
         { sourceId, revision, editionId },
         lease?.id,

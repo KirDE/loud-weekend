@@ -18,6 +18,7 @@ import { verifyScopedLineupInterval } from "../recipes/review-lineup-scope.ts";
 import { prepareProgramCaptureSet } from "../recipes/sealed-replay.ts";
 import {
   appendRecipeSourceAuthority,
+  matchesSourceAuthorityReview,
   readRecipeSourceAuthority,
 } from "../recipes/source-authority.ts";
 import type { RecipeProgramResult } from "./protocol.ts";
@@ -140,7 +141,7 @@ async function replacementDateAuthority(
   // The repair changes the program, keeping the reviewed source fields and effects.
   const review = { ...prior.review, pairSha256: key.pairSha256 };
   const existing = await readRecipeSourceAuthority(tx, key);
-  if (existing) return isDeepStrictEqual(review, existing.review) ? existing.id : null;
+  if (existing) return matchesSourceAuthorityReview(review, existing.review) ? existing.id : null;
   return (await appendRecipeSourceAuthority(tx, key, actorId, review)).id;
 }
 
@@ -174,7 +175,8 @@ export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
   if (
     !repairMatchesEdition(fixed.observation, authority.sourceUrl, failed.baseline) ||
     !repairMatchesEdition(fixed.observation, authority.sourceUrl, baseline) ||
-    !repairMatchesEdition(control.observation, authority.sourceUrl, healthy.baseline) ||
+    (!metadata.healthy.dateApprovalAuditId &&
+      !repairMatchesEdition(control.observation, authority.sourceUrl, healthy.baseline)) ||
     !repairMatchesEdition(control.observation, authority.sourceUrl, baseline)
   )
     return repairBlocked("editionIntervalChanged");

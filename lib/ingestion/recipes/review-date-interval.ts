@@ -22,14 +22,21 @@ async function lockDateReview(tx: Prisma.TransactionClient, key: ReviewKey) {
   const plan = match.datePlan;
   if (match.baseline.version !== 4 || !plan || plan.changes.length === 0)
     return blocked("dateAcquisitionUnproven");
-  const { attempt } = match;
+  const { attempt, completedAt } = match;
+  if (!completedAt || completedAt < plan.observation.observedAt || match.checkedAt < completedAt)
+    return blocked("dateAcquisitionUnproven");
   const intent = dateReviewDecision(
     key,
-    { sourceId: attempt.sourceId, attemptPinId: attempt.id, generation: attempt.generation },
+    {
+      sourceId: attempt.sourceId,
+      attemptPinId: attempt.id,
+      generation: attempt.generation,
+      completedAt,
+    },
     match.baseline,
     plan,
   );
-  return { status: "ready" as const, checkedAt: match.checkedAt, match, plan, intent };
+  return { status: "ready" as const, completedAt, match, plan, intent };
 }
 
 export function inspectDateIntervalReview(db: PrismaClient, key: ReviewKey) {
@@ -43,7 +50,12 @@ export function inspectDateIntervalReview(db: PrismaClient, key: ReviewKey) {
         previous.intent.manifestSha256 !== key.manifestSha256
       )
         return blocked("decisionConflict");
-      const { actorId: _actorId, ...receipt } = previous;
+      const {
+        actorId: _actorId,
+        attemptPinId: _pin,
+        programSha256: _program,
+        ...receipt
+      } = previous;
       return receipt;
     }
     const result = await lockDateReview(tx, key);
@@ -87,7 +99,7 @@ export function approveDateIntervalReview(
     }
     const locked = await lockDateReview(tx, key);
     if (locked.status !== "ready") return locked;
-    const { match, plan } = locked;
+    const { match, plan, completedAt } = locked;
     if (!isDeepStrictEqual(locked.intent, intent)) return blocked("intentMismatch");
     if (plan.requiresDateCorrection !== confirmDateCorrection)
       return blocked(
@@ -116,6 +128,7 @@ export function approveDateIntervalReview(
       metadata: {
         intent,
         attemptPinId: match.attempt.id,
+        completedAt,
         confirmedDateCorrection: confirmDateCorrection,
       },
     });

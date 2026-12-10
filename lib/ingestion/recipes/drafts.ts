@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { isPrismaSerializationConflict } from "../../prisma-errors.ts";
 import { sha256Text } from "./capture.ts";
 import { programCaptureInput } from "./program-captures.ts";
 import { replayRecipe } from "./replay.ts";
@@ -12,6 +13,8 @@ import {
 } from "./schema.ts";
 import {
   appendRecipeSourceAuthority,
+  matchesSourceAuthorityReview,
+  readRecipeSourceAuthority,
   recipeSourceAuthorityKey,
   recipeSourceAuthorityReview,
 } from "./source-authority.ts";
@@ -340,24 +343,32 @@ export function recordRecipeSourceAuthority(
   { actorId, sourceId, revision, review: input }: DraftKey & { actorId: string; review: unknown },
 ) {
   const review = recipeSourceAuthorityReview.parse(input);
-  return db.$transaction(
-    async (tx) => {
-      await requireRecipeAdministrator(tx, actorId);
-      const draft = await loadApplicableStoredRecipeDraft(tx, { sourceId, revision });
-      const source = await registeredSource(tx, sourceId);
-      if (draft.kind !== "program" || !source)
-        throw new RecipeNotApplicableError(
-          "Source scope requires an applicable executable revision",
-        );
-      const key = recipeSourceAuthorityKey(source, revision, draft);
-      if (key.sourceSha256 !== review.sourceSha256 || key.pairSha256 !== review.pairSha256)
-        throw new RecipeNotApplicableError(
-          "Source scope inventory does not match the current draft and source",
-        );
-      return appendRecipeSourceAuthority(tx, key, actorId, review);
-    },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
-  );
+  const record = () =>
+    db.$transaction(
+      async (tx) => {
+        await requireRecipeAdministrator(tx, actorId);
+        const draft = await loadApplicableStoredRecipeDraft(tx, { sourceId, revision });
+        const source = await registeredSource(tx, sourceId);
+        if (draft.kind !== "program" || !source)
+          throw new RecipeNotApplicableError(
+            "Source scope requires an applicable executable revision",
+          );
+        const key = recipeSourceAuthorityKey(source, revision, draft);
+        if (key.sourceSha256 !== review.sourceSha256 || key.pairSha256 !== review.pairSha256)
+          throw new RecipeNotApplicableError(
+            "Source scope inventory does not match the current draft and source",
+          );
+        const current = await readRecipeSourceAuthority(tx, key);
+        if (current && matchesSourceAuthorityReview(current.review, review))
+          return { id: current.id };
+        return appendRecipeSourceAuthority(tx, key, actorId, review);
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  return record().catch((error: unknown) => {
+    if (!isPrismaSerializationConflict(error)) throw error;
+    return record();
+  });
 }
 
 export async function diffRecipeDrafts(
