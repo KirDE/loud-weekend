@@ -2,6 +2,11 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { verifyProgramDateEvidence } from "../lib/ingestion/recipe-program/date-evidence.ts";
+import { RECIPE_PROGRAM_ENGINE } from "../lib/ingestion/recipe-program/protocol.ts";
+import {
+  prepareProgramCaptureSet,
+  verifySealedProgramCaptures,
+} from "../lib/ingestion/recipes/sealed-replay.ts";
 
 const sourceUrl = "https://festival.example.test/edition/";
 const observedAt = "2026-12-09T14:00:00.000Z";
@@ -87,6 +92,62 @@ test("a verified date observation uses the sealed document's identity and origin
       primaryStatement,
     },
   });
+});
+
+test("the sealed executable date summary matches the retained result and capture", () => {
+  const { stepId: _stepId, ...capture } = documentAt();
+  const binding = {
+    version: 1,
+    bindingId: "dates",
+    revision: 1,
+    editionYear,
+    origin: new URL(sourceUrl).origin,
+    entryPath: new URL(sourceUrl).pathname,
+    documentPaths: [new URL(sourceUrl).pathname],
+  };
+  const recipe = {
+    version: 2,
+    recipeId: "dates",
+    revision: 1,
+    engine: RECIPE_PROGRAM_ENGINE,
+    source: "function parse(input) { return input; }",
+  };
+  const expiry = "2026-12-10T14:00:00.000Z";
+  const now = "2026-12-09T14:01:00.000Z";
+  const acquisition = [
+    {
+      requestedUrl: sourceUrl,
+      finalUrl: sourceUrl,
+      status: 200,
+      redirects: [],
+      contentType: "text/html",
+    },
+  ];
+  const payload = JSON.stringify({ status: "parsed", value: proposal() });
+  const outcome = { status: "dates", startDate, endDate, primaryStatement };
+  const seal = (summary) =>
+    prepareProgramCaptureSet(binding, recipe, [capture], expiry, acquisition, {
+      payload,
+      outcome: summary,
+    });
+  const sealed = seal(outcome);
+  const replay = (programPayload) =>
+    verifySealedProgramCaptures(
+      binding,
+      recipe,
+      sealed.sha256,
+      sealed.manifest,
+      [capture],
+      now,
+      programPayload,
+    );
+  assert.deepEqual(replay(payload).programOutcome, outcome);
+  assert.deepEqual(replay(undefined), { status: "unavailable", reason: "missingDocument" });
+  assert.deepEqual(replay(payload + " "), { status: "invalid" });
+  assert.throws(
+    () => seal({ ...outcome, endDate: "2027-07-11" }),
+    /Invalid executable recipe result/,
+  );
 });
 
 test("corroborating title and visible text can prove a closed consecutive interval", () => {
