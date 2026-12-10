@@ -99,6 +99,14 @@ coverage, then reads the claimed visible witnesses from the captured document.
 Absent stock produces no stock change. Conflicting evidence and established
 date or roster changes that require review cannot publish automatically.
 
+A source may approve separate witnesses for its visible edition dates and
+ticket navigation. Structured city and ordered performers require an exact
+current Event identity corroborated by the visible dates. A city-authorized
+program pins the shared catalogue city in its comparison context. A city
+change requires protected review because it affects other editions.
+An image-only announcement keeps the original review warning. The ticket
+navigation link alone cannot establish ordinary admission stock.
+
 The existing ingestion comparison and writer handle identity, ordered lineup
 additions, catalogue changes and publication effects. The normal worker
 transaction owns the attempt, candidate and source acknowledgement. Replaying
