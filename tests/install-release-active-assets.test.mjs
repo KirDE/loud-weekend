@@ -155,18 +155,26 @@ case "$1" in
   enable) echo 'enabled active' > "$FIXTURE/state-$unit"
     if [[ "$unit" == festival-radar-db-due.timer && "$PARTIAL_ENABLE" == true ]]; then exit 7; fi ;;
   stop) : ;; # Failed oneshots stay failed; stopping does not reset them.
+  reset-failed) echo 'disabled inactive' > "$FIXTURE/state-$unit" ;;
+  daemon-reload)
+    for service in ${scheduler} ${tick}; do
+      if [[ "$NEW_FAILED_UNIT" == "$service" || "$NEW_FAILED_UNIT" == both ]]; then
+        echo 'disabled failed' > "$FIXTURE/state-$service"
+      fi
+    done ;;
 esac
 `,
   };
   for (const [name, content] of Object.entries(stubs))
     await writeFile(dir + "/bin/" + name, content, { mode: 0o755 });
-  await writeFile(dir + "/state-" + timer, "enabled active\n");
+  await writeFile(
+    dir + "/state-" + timer,
+    options.paused ? "disabled inactive\n" : "enabled active\n",
+  );
   for (const unit of [scheduler, tick])
     await writeFile(
       dir + "/state-" + unit,
-      "disabled " +
-        (options.failedUnit === unit || options.failedUnit === "both" ? "failed" : "inactive") +
-        "\n",
+      options.oldFailures ? "disabled failed\n" : "disabled inactive\n",
     );
   await writeFile(
     dir + "/installer",
@@ -195,6 +203,7 @@ esac
       ROLLBACK_FAIL: String(!!options.rollbackFail),
       RESTORE_FAIL: String(!!options.restoreFail),
       PARTIAL_ENABLE: String(!!options.partialEnable),
+      NEW_FAILED_UNIT: options.newFailedUnit || "",
     },
   });
   const log = await readFile(dir + "/log", "utf8").catch(() => {
@@ -224,9 +233,29 @@ async function assertOff(h) {
   assert.doesNotMatch(h.log, /reset-failed/);
 }
 
-test("post-activation retained failed scheduler/tick refuses rearm and keeps new pinned assets", async (t) => {
+test("rearm clears old failed units but preserves a paused timer and its diagnostics", async (t) => {
+  const armed = await fixture(t, { oldFailures: true });
+  assert.equal(armed.result.status, 0, armed.result.stderr);
+  assert.equal(await readlink(armed.root + "/current"), armed.release);
+  await assertNew(armed);
+  const beforeLoad = armed.log.split("daemon-reload")[0];
+  for (const unit of [scheduler, tick]) {
+    assert.ok(beforeLoad.includes(`reset-failed ${unit}\n`));
+    assert.equal(await readFile(armed.dir + "/state-" + unit, "utf8"), "disabled inactive\n");
+  }
+  assert.equal(await readFile(armed.dir + "/state-" + timer, "utf8"), "enabled active\n");
+
+  const paused = await fixture(t, { paused: true, oldFailures: true });
+  assert.equal(paused.result.status, 0, paused.result.stderr);
+  await assertNew(paused);
+  await assertOff(paused);
+  for (const unit of [scheduler, tick])
+    assert.equal(await readFile(paused.dir + "/state-" + unit, "utf8"), "disabled failed\n");
+});
+
+test("a new failed scheduler or tick refuses rearm and keeps new pinned assets", async (t) => {
   for (const failedUnit of [scheduler, tick, "both"]) {
-    const h = await fixture(t, { failedUnit });
+    const h = await fixture(t, { newFailedUnit: failedUnit });
     assert.equal(h.result.status, 6, h.result.stderr);
     assert.match(h.result.stderr, /rearm state ambiguous/);
     assert.equal(await readlink(h.root + "/current"), h.release);
@@ -239,7 +268,7 @@ test("post-activation retained failed scheduler/tick refuses rearm and keeps new
 });
 
 test("real failed-health rollback selects prior stamped release, environment and exact asset snapshot", async (t) => {
-  const h = await fixture(t, { unhealthy: true, failedUnit: "both" });
+  const h = await fixture(t, { unhealthy: true, newFailedUnit: "both" });
   assert.equal(h.result.status, 1, h.result.stderr);
   assert.match(h.result.stderr, /previous release restored/);
   assert.equal(await readlink(h.root + "/current"), h.oldRelease);
