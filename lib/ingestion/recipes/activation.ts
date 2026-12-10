@@ -300,7 +300,16 @@ async function requireEquivalentProgramPredecessor(
     const before = programAuthorityReceipt(approved.authority);
     const after = proof.authority;
     if (isDeepStrictEqual(before, after)) {
-      return "archivePredecessor" in approved ? approved.archivePredecessor : undefined;
+      const archivePredecessor =
+        "archivePredecessor" in approved ? approved.archivePredecessor : undefined;
+      if (
+        archivePredecessor &&
+        recipeEntryFetchUrl(previous.binding) !== recipeEntryFetchUrl(replacement.binding)
+      )
+        throw new RecipeSelectionConflictError(
+          "Archive replacement must retain the approved declarative route",
+        );
+      return archivePredecessor;
     }
     if (
       !intent.programRepair &&

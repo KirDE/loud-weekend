@@ -40,7 +40,7 @@ import {
 import { reviewProgramCandidateHold } from "../lib/ingestion/recipes/program-candidate-hold.ts";
 import { programCaptureInput } from "../lib/ingestion/recipes/program-captures.ts";
 import { readProgramSelectionProof } from "../lib/ingestion/recipes/program-selection.ts";
-import { recipeBinding } from "../lib/ingestion/recipes/schema.ts";
+import { recipeBinding, recipeEntryFetchUrl } from "../lib/ingestion/recipes/schema.ts";
 import {
   prepareProgramCaptureSet,
   prepareRecipeCaptureSet,
@@ -153,7 +153,15 @@ async function fixture(
     ...(physicalPath && { entryFetchPath: physicalPath }),
     ...(entryMaxBytes && { entryMaxBytes }),
   });
-  async function register(revision: number) {
+  async function register(revision: number, entryFetchPathOverride?: string) {
+    const draftBinding =
+      entryFetchPathOverride === undefined
+        ? binding
+        : recipeBinding.parse({ ...binding, revision, entryFetchPath: entryFetchPathOverride });
+    const physicalUrl = recipeEntryFetchUrl(draftBinding);
+    const draftAcquisition: [CaptureAcquisition] = [
+      { ...acquisition[0], requestedUrl: physicalUrl, finalUrl: physicalUrl },
+    ];
     const recipe = {
       version: 2,
       recipeId: slug,
@@ -175,11 +183,11 @@ async function fixture(
     const registered = await registerRecipeDraft(
       db,
       { ...scope, draftRevision: revision },
-      binding,
+      draftBinding,
       recipe,
     );
     assert("auditId" in registered);
-    const draft = validateStoredRecipeDraft(binding, recipe, revision);
+    const draft = validateStoredRecipeDraft(draftBinding, recipe, revision);
     assert.equal(draft.kind, "program");
     const key = recipeSourceAuthorityKey(source, revision, draft);
     const review: RecipeSourceAuthorityReview = {
@@ -199,8 +207,17 @@ async function fixture(
       const observedAt = new Date(Date.now() - 3_000).toISOString();
       const expiresAt = new Date(Date.now() + 60_000).toISOString();
       const captures: [Capture] = [{ url, format: "html", body, observedAt }];
-      const sealed = prepareProgramCaptureSet(binding, recipe, captures, expiresAt, acquisition);
-      const result = await runRecipeProgram(recipe.source, programCaptureInput(binding, captures));
+      const sealed = prepareProgramCaptureSet(
+        draftBinding,
+        recipe,
+        captures,
+        expiresAt,
+        draftAcquisition,
+      );
+      const result = await runRecipeProgram(
+        recipe.source,
+        programCaptureInput(draftBinding, captures),
+      );
       assert.equal(result.status, "parsed");
       assert(result.status === "parsed");
       return {
@@ -213,7 +230,7 @@ async function fixture(
           evidenceAuthority: { archiveOnly: true as const },
           authorityAuditId,
           registrationAuditId: registered.auditId,
-          acquisition,
+          acquisition: draftAcquisition,
           expiresAt,
           programSha256: sealed.manifest.programSha256,
           manifestSha256: sealed.sha256,
@@ -816,11 +833,32 @@ test("a larger archive switches to the exact direct route and rolls back between
     observed.source.nextRunAt!.getTime() - observed.source.lastSuccessAt!.getTime(),
     cadence * 1_000,
   );
+  const incompatible = await f.register(4, "/another-direct-page");
+  const proposed = await incompatible.reviewCapture(large);
+  const activeBefore = await f.active();
+  await assert.rejects(
+    () => f.change(3, proposed),
+    /Archive replacement must retain the approved declarative route/,
+  );
+  assert.deepEqual(await f.active(), activeBefore);
+  assert.deepEqual(await f.state(), observed.source);
+  assert.equal(
+    await db.importerRecipeCaptureRun.count({ where: { sourceId: f.source.id, revision: 4 } }),
+    0,
+  );
   await assert.rejects(
     () => f.change(3, declarative(large)),
     /Archive rollback requires its approved declarative revision/,
   );
-  await f.change(3, working(large));
+  const compatible = await f.register(5);
+  await f.change(3, await compatible.reviewCapture(large));
+  const renewed = await db.$transaction((tx) =>
+    readProgramSelectionProof(tx, f.source.id, compatible.draft, 4),
+  );
+  assert(renewed && "archivePredecessor" in renewed);
+  assert.deepEqual(renewed.archivePredecessor, approval.archivePredecessor);
+  assert.deepEqual((await f.observe(large)).result, { status: "unchanged" });
+  await f.change(4, working(large));
   assert.equal((await f.active())?.revision, 2);
   assert.deepEqual((await f.observe(large)).result, { status: "unchanged" });
   const historical = await replayStoredRecipeCaptures(
