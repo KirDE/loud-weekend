@@ -39,7 +39,7 @@ cp requirements.txt "$stage/app/"
 # Resolve wheels for the production minor, not the builder; fail closed on sdists.
 python3 -m pip install --disable-pip-version-check --no-input --only-binary=:all: --python-version\
  3.13 --target "$stage/app/.python" -r requirements.txt
-cp scripts/deploy/check-prisma-release.mjs "$stage/app/scripts/deploy/"
+cp scripts/deploy/check-prisma-release.mjs scripts/deploy/check-importer-release.mjs "$stage/app/scripts/deploy/"
 cp scripts/deploy/check-python-release.sh "$stage/app/scripts/deploy/"
 cp scripts/deploy/reconfigure-webserver.sh "$stage/app/scripts/deploy/"
 cp scripts/deploy/run-web-release "$stage/app/scripts/deploy/"

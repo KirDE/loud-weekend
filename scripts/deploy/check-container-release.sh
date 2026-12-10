@@ -27,7 +27,9 @@ docker run "${args[@]}" --init --detach --name "$name" --env DATABASE_URL \
 for _ in {1..20}; do
   if curl -fsS --max-time 3 http://127.0.0.1:39181/api/health/deployment/ 2>/dev/null |
     jq -e --arg sha "$commit" '.commit==$sha and .database=="ok" and .catalog=="database"' >/dev/null; then
-    echo 'Container release health and repeat-safe Prisma migrations verified.'
+    docker run "${args[@]}" "$image" /app/.runtime/node scripts/deploy/check-importer-release.mjs \
+      http://127.0.0.1:39181
+    echo 'Container release health, importer and repeat-safe Prisma migrations verified.'
     exit 0
   fi
   sleep 1
