@@ -85,6 +85,8 @@ async function stageReview(
       const startedAt = new Date(attempt.claimedAt);
       const outcome = recipeCollectionOutcome(preview.steps);
       const archive = match.archiveWatch?.outcome === "archive" ? match.archiveWatch : undefined;
+      const unchangedDates =
+        match.datePlan?.changes.length === 0 ? match.datePlan.observation : undefined;
       const archiveRejection =
         outcome === "success" && match.archiveEvidenceSha256
           ? await readSettledArchiveReview(tx, {
@@ -95,6 +97,25 @@ async function stageReview(
               evidenceSha256: match.archiveEvidenceSha256,
             })
           : null;
+      const settled = archive
+        ? {
+            action: "ingestion.recipe.acknowledge-archive",
+            metadata: { archive },
+            status: "archiveAcknowledged" as const,
+          }
+        : unchangedDates
+          ? {
+              action: "ingestion.recipe.acknowledge-dates",
+              metadata: { dateObservation: unchangedDates },
+              status: "datesAcknowledged" as const,
+            }
+          : archiveRejection
+            ? {
+                action: "ingestion.recipe.reuse-archive-rejection",
+                metadata: { archiveRejection },
+                status: "archiveReviewSettled" as const,
+              }
+            : null;
       const run = await createIngestionRun(tx, {
         trigger,
         totalSources: 1,
@@ -111,14 +132,13 @@ async function stageReview(
           endedAt,
           durationMs: endedAt.getTime() - startedAt.getTime(),
           parserVersions: { binding: preview.bindingRevision, recipe: preview.recipeRevision },
-          status: archive ? "UNCHANGED" : "REVIEW",
+          status: archive || unchangedDates ? "UNCHANGED" : "REVIEW",
           error: outcome === "success" ? null : `Recipe collection: ${outcome}`,
-          ...(match.archiveWatch && { finalUrl: entryUrl, httpStatus: 200 }),
+          ...((match.archiveWatch || match.datePlan) && { finalUrl: entryUrl, httpStatus: 200 }),
         },
       });
-      if (archive || archiveRejection) {
-        if (!("worker" in authority))
-          throw new Error("Archive observation requires a worker lease");
+      if (settled) {
+        if (!("worker" in authority)) throw new Error("Recipe observation requires a worker lease");
         const { worker } = authority;
         const acknowledged = await completeRecipeSourceLease(
           tx,
@@ -136,29 +156,25 @@ async function stageReview(
             attemptId: attempt.id,
           },
         );
-        if (!acknowledged) throw new Error("Archive observation lost its lease");
+        if (!acknowledged) throw new Error("Recipe observation lost its lease");
         if (archive) await closeArchiveReviewEpisode(tx, attempt.sourceId);
         await recordSuccessfulIngestionCheck(tx, festivalSlug, endedAt, stored.id);
         await finishIngestionRun(tx, run.id, endedAt);
         await tx.adminAuditEntry.create({
           data: {
             actorLabel: RECIPE_WORKER_LABEL,
-            action: archive
-              ? "ingestion.recipe.acknowledge-archive"
-              : "ingestion.recipe.reuse-archive-rejection",
+            action: settled.action,
             target: stored.id,
             metadata: {
               captureId: id,
               attemptPinId: attempt.id,
               manifestSha256,
               expectedYear: preview.editionYear,
-              ...(archive ? { archive } : { archiveRejection }),
+              ...settled.metadata,
             },
           },
         });
-        return archive
-          ? { status: "archiveAcknowledged" as const }
-          : { status: "archiveReviewSettled" as const };
+        return { status: settled.status };
       }
       const candidate = await tx.ingestionCandidate.create({
         data: {
@@ -228,7 +244,7 @@ export function completeStagedRecipeReview(
         : await completeRecipeSourceLease(tx, completion, pin, candidateId);
       if (!acknowledged)
         return { status: "blocked" as const, reason: "candidateNotPending" as const };
-      if (match.archiveWatch) {
+      if (match.archiveWatch || match.datePlan) {
         const candidate = await tx.ingestionCandidate.findUniqueOrThrow({
           where: { id: candidateId },
           select: { attemptId: true },
