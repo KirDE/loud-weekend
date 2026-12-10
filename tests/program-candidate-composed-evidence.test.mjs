@@ -159,6 +159,10 @@ async function fixture(language = "fi") {
             soldOut: local.soldText,
           },
           cards: ".ticket-info__ticket",
+          productGroup: {
+            selector: ".ticket-info__group-panel",
+            label: { selector: ".ticket-info__group-label", text: local.ticketName },
+          },
           soldOutCardText: [local.cardSoldText],
           product: { selector: ".ticket-info__ticket-name", text: local.ticketName },
           duration: { selector: ".ticket-info__ticket-short", text: local.ticketDays },
@@ -363,11 +367,18 @@ test("visible competing date statements within the approved homepage region with
   const f = await fixture();
   for (const [markup, expected] of [
     ["<h2>Tuska Festival - 09.–11.7.2027</h2>", "blocked"],
+    ["<h2>Tuska Festival – 09.–11.7.2027</h2>", "blocked"],
+    ["<h2>Tuska Festival—09.–11.7.2027</h2>", "blocked"],
     ["<div>Tuska Festival - <strong>09.–11.7.2027</strong></div>", "blocked"],
     ["Tuska Festival - 09.–11.7.2027", "blocked"],
     ["<h2>Tuska Festival - 02.–04.7.2027</h2>", "verified"],
     ["<h2 hidden>Tuska Festival - 09.–11.7.2027</h2>", "verified"],
-    ["<h2>Tuska Festival - 09.–11.7.2026</h2>", "verified"],
+    ["<h2>Tuska Festival - 09.–11.7.2026</h2>", "blocked"],
+    [
+      '<section data-edition-year="2026"><h2>Tuska Festival - 09.–11.7.2026</h2></section>',
+      "verified",
+    ],
+    ["<h2>09.–11.7.2027</h2><p>Helsinki, Suvilahti</p>", "verified"],
   ]) {
     const variant = replaceBody(f, 0, /<\/div>\s*$/u, markup + "</div>");
     assert.equal(
@@ -395,6 +406,32 @@ test("ordinary card sold-out prose and surviving seller links both veto contrary
   assert.equal(
     (await verifySealedComposedProgramCandidate(await seal(contradictory), f.authority)).status,
     "blocked",
+  );
+
+  const sibling = replaceBody(f, 2, "</article>", "</article><p>3 PÄIVÄÄ: Loppuunmyyty</p>");
+  assert.equal(
+    (await verifySealedComposedProgramCandidate(await seal(sibling), f.authority)).status,
+    "blocked",
+  );
+  const ancillary = replaceBody(
+    f,
+    2,
+    "data-ticket-info-panel>",
+    "data-ticket-info-panel><aside>VIP: Loppuunmyyty</aside>",
+  );
+  const separateProduct = replaceBody(
+    f,
+    2,
+    '<section id="acf-block',
+    '<aside>VIP: Loppuunmyyty</aside><section id="acf-block',
+  );
+  assert.equal(
+    (await verifySealedComposedProgramCandidate(await seal(ancillary), f.authority)).status,
+    "blocked",
+  );
+  assert.equal(
+    (await verifySealedComposedProgramCandidate(await seal(separateProduct), f.authority)).status,
+    "verified",
   );
 
   const soldOut = replaceBody(

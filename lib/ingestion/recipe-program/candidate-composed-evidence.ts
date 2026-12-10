@@ -70,33 +70,41 @@ function officialDocument(document: RecipeProgramDocument) {
   return html;
 }
 
-function readDateStatement(value: string, prefix: string, year: number) {
-  if (!value.startsWith(prefix)) return;
-  const parts = /^(\d{1,2})\.\s*[-–—]\s*(\d{1,2})\.(\d{1,2})\.(20\d{2})$/u.exec(
-    value.slice(prefix.length),
+function normalizeDateStatement(value: string) {
+  return normalizedText(value)
+    .toLowerCase()
+    .replace(/\s*[-–—]\s*/gu, "-");
+}
+
+function readDateStatement(value: string, prefix: string) {
+  const statement = normalizeDateStatement(value);
+  if (!statement.startsWith(prefix)) return;
+  const parts = /^(\d{1,2})\.-(\d{1,2})\.(\d{1,2})\.(20\d{2})$/u.exec(
+    statement.slice(prefix.length),
   );
-  if (!parts || Number(parts[4]) !== year) return;
-  return calendarInterval(year, Number(parts[3]), Number(parts[1]), Number(parts[2]));
+  if (parts)
+    return calendarInterval(Number(parts[4]), Number(parts[3]), Number(parts[1]), Number(parts[2]));
 }
 
 function readHomepageDate(html: CheerioAPI, prefix: string, year: number, scope: string) {
   const title = html("title");
   const excerpt = normalizedText(title.text());
   if (title.length !== 1 || !title.parent().is("head")) return;
-  const interval = readDateStatement(excerpt, prefix, year);
+  const normalizedPrefix = normalizeDateStatement(prefix);
+  const interval = readDateStatement(excerpt, normalizedPrefix);
   const editorial = html(scope);
-  if (!interval || !usableEditorialBranch(html, editorial, year)) return;
+  if (interval?.year !== year || !usableEditorialBranch(html, editorial, year)) return;
   const nodes = editorial.find("*").add(editorial);
   if (nodes.length > MAX_SCOPED_EVIDENCE_ELEMENTS) return;
   const disagrees = (value: string) => {
-    const dates = readDateStatement(value, prefix, year);
+    const dates = readDateStatement(value, normalizedPrefix);
     return dates && (dates.startDate !== interval.startDate || dates.endDate !== interval.endDate);
   };
   if (
     nodes.toArray().some((node) => {
       const box = html(node);
       if (
-        !normalizedText(box.text()).includes(prefix.trim()) ||
+        !normalizeDateStatement(box.text()).includes(normalizedPrefix) ||
         !usableEditorialBranch(html, box, year)
       )
         return false;

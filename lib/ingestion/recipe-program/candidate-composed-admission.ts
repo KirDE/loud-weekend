@@ -46,6 +46,7 @@ export const ordinaryPageAuthority = z.strictObject({
     .strictObject({ selector: locator, available: editionTemplate, soldOut: editionTemplate })
     .refine(({ available, soldOut }) => available !== soldOut),
   cards: locator,
+  productGroup: z.strictObject({ selector: locator, label: labeled }),
   soldOutCardText: z
     .array(label.max(64))
     .min(1)
@@ -97,11 +98,21 @@ export function readOrdinaryPage(
     witnessText(html, ordinary.find(scope.duration.selector)) !== scope.duration.text
   )
     return checkedSale;
-  const markup = ordinary.find("*");
-  if (markup.length > MAX_SCOPED_EVIDENCE_ELEMENTS) return;
+  const ancestors = ordinary.parents().toArray();
+  const group = section
+    .find(scope.productGroup.selector)
+    .filter((_, node) => ancestors.includes(node));
+  if (
+    !usableEditorialBranch(html, group, year) ||
+    group.find(scope.cards).length !== 1 ||
+    witnessText(html, group.find(scope.productGroup.label.selector)) !==
+      scope.productGroup.label.text ||
+    group.find("*").length > MAX_SCOPED_EVIDENCE_ELEMENTS
+  )
+    return checkedSale;
   const controls = ordinary.find(scope.seller.selector);
   if (controls.length > 16 || controls.filter("a").length !== controls.length) return;
-  const allLinks = ordinary.find("a[href]");
+  const allLinks = group.find("a[href]");
   if (allLinks.length > 32) return;
   const activeLinks = allLinks.filter(
     (_, node) => admissionVisible(html, html(node)) && admissionEnabled(html, html(node)),
@@ -124,7 +135,7 @@ export function readOrdinaryPage(
       stock: { value: "sold_out" as const, excerpt: cardProof.join(" | ") },
     };
   }
-  const prose = " " + words(renderedTicketText(ordinary)) + " ";
+  const prose = " " + words(renderedTicketText(group)) + " ";
   const soldOutCard = scope.soldOutCardText.some((label) =>
     prose.includes(" " + words(label) + " "),
   );

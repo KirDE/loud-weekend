@@ -126,11 +126,12 @@ scope can be reviewed and preserved.
 
 The offline composed-candidate proof replays the same sealed program without
 changing its proposal. The registered entry proves the edition interval.
-A competing complete current-edition statement in its approved visible
+A competing complete statement with the approved edition-label format in its visible
 editorial region withholds the proof. The exact editorial child proves
 consecutive billing days, ordered headliners and an additive partial lineup.
 The dedicated admission child can prove the official ticket URL and ordinary
-stock from a full-event product and the approved merchant control. A contrary ordinary-product statement or surviving
+stock from a full-event product and the approved merchant control. A contrary
+statement in its reviewed product group or a surviving
 checkout link can withhold stock. Seller links are evidence and are never
 fetched. Each field's verified evidence uses the URL, observation time and
 digest of its own captured document. Conflicting or unproven fields block the
