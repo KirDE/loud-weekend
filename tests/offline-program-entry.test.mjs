@@ -205,12 +205,18 @@ test("closed disclosure cannot prove dates and one reviewable current headline c
   const title = '<h1 class="page-title">Example Festival ' + dates + "</h1>";
   const nextDates = dates.replaceAll("18", "19").replaceAll("21", "22");
   const conflicting = "<h2>Example Festival " + nextDates + "</h2>";
+  const nested = (attributes = "") =>
+    `<h2>Example Festival <span${attributes}>${nextDates}</span></h2>`;
   for (const [markup, expected] of [
     ["<details>" + title + "</details>", "blocked"],
     ["<details open>" + title + "</details>", "compared"],
     ["<dialog>" + title + "</dialog>", "blocked"],
     ["<dialog open>" + title + "</dialog>", "compared"],
     [title + conflicting, "blocked"],
+    [title + nested(), "blocked"],
+    [title + nested(" hidden"), "compared"],
+    [title + nested(' data-edition-year="2026"'), "compared"],
+    [title.replace(dates, "<span>" + dates + "</span>"), "blocked"],
     [title + "<details>" + conflicting + "</details>", "compared"],
     [title + conflicting.replace("<h2>", '<h2 data-edition-year="2026">'), "compared"],
     [title + conflicting.replace("Example Festival", "Another festival"), "compared"],

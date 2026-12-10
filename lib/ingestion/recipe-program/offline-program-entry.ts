@@ -72,11 +72,8 @@ function activeEditionBranch(html: CheerioAPI, scope: Selection, year: number) {
   );
 }
 
-function readPair(html: CheerioAPI, scope: Selection, year: number) {
-  if (!activeEditionBranch(html, scope, year)) return;
-  const times = scope.children("time");
-  if (times.length !== 2 || scope.find("time").length !== 2 || !admissionVisible(html, times))
-    return;
+function readDatePair(html: CheerioAPI, times: Selection, year: number) {
+  if (times.length !== 2 || !admissionVisible(html, times)) return;
   const days = times.toArray().map((node) => {
     const time = html(node);
     const date = time.attr("datetime");
@@ -98,6 +95,11 @@ function readPair(html: CheerioAPI, scope: Selection, year: number) {
   if (start && end && !editionDateProblem(year, start.date, end.date)) return { start, end };
 }
 
+function readPinnedPair(html: CheerioAPI, scope: Selection, year: number) {
+  if (activeEditionBranch(html, scope, year) && scope.find("time").length === 2)
+    return readDatePair(html, scope.children("time"), year);
+}
+
 function hasHeadlinePrefix(html: CheerioAPI, heading: Selection, prefix: string) {
   const clean = (value: string) =>
     value.normalize("NFC").replace(/\s+/gu, " ").trim().toLowerCase();
@@ -109,8 +111,8 @@ function hasHeadlinePrefix(html: CheerioAPI, heading: Selection, prefix: string)
 function readEntryWitnesses(html: CheerioAPI, authority: Authority) {
   const primary = html(authority.datePair.primary);
   const corroborating = html(authority.datePair.corroborating);
-  const first = readPair(html, primary, authority.editionYear);
-  const second = readPair(html, corroborating, authority.editionYear);
+  const first = readPinnedPair(html, primary, authority.editionYear);
+  const second = readPinnedPair(html, corroborating, authority.editionYear);
   if (!first || !second) return;
   if (
     primary[0] === corroborating[0] ||
@@ -129,19 +131,25 @@ function readEntryWitnesses(html: CheerioAPI, authority: Authority) {
     !hasHeadlinePrefix(html, corroborating, headingPrefix)
   )
     return;
-  const competing = editorial.find(headings);
+  const competing = editorial.find(`${headings},time`);
   if (
     competing.length > MAX_SCOPED_EVIDENCE_ELEMENTS ||
-    competing.toArray().some((node) => {
-      const heading = html(node);
-      if (
-        !activeEditionBranch(html, heading, authority.editionYear) ||
-        !hasHeadlinePrefix(html, heading, headingPrefix)
-      )
-        return false;
-      const pair = readPair(html, heading, authority.editionYear);
-      return pair && (pair.start.date !== first.start.date || pair.end.date !== first.end.date);
-    })
+    competing
+      .filter(headings)
+      .toArray()
+      .some((node) => {
+        const heading = html(node);
+        if (
+          !activeEditionBranch(html, heading, authority.editionYear) ||
+          !hasHeadlinePrefix(html, heading, headingPrefix)
+        )
+          return false;
+        const times = heading
+          .find("time")
+          .filter((_, time) => activeEditionBranch(html, html(time), authority.editionYear));
+        const pair = readDatePair(html, times, authority.editionYear);
+        return pair && (pair.start.date !== first.start.date || pair.end.date !== first.end.date);
+      })
   )
     return;
   return { primary, corroborating, ...first };
