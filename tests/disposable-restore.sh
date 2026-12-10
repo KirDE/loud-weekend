@@ -84,25 +84,36 @@ INSERT INTO "ImporterRecipeDraft" VALUES (1, 2, 'edition', '{"entryPath":"/"}', 
 INSERT INTO "ImporterRecipeActivation" VALUES (1, 2, 3);
 INSERT INTO "ImporterRecipeOriginBudget"
 VALUES ('https://source.example.test', 'fixture-lease', '2027-01-02T03:04:05Z', 1798859050000);
-INSERT INTO "RecipeAttemptPin" VALUES ('pin', 1, 2, 3);
-INSERT INTO "ImporterRecipeCaptureRun" VALUES ('capture', 'pin', '2027-01-02T03:04:05Z', '{}', repeat('a', 64));
+INSERT INTO "RecipeAttemptPin" VALUES ('pin', 1, 2, 3), ('native-pin', 1, 2, 3);
+INSERT INTO "ImporterRecipeCaptureRun" VALUES
+  ('capture', 'pin', '2027-01-02T03:04:05Z', '{}', repeat('a', 64)),
+  ('native-capture', 'native-pin', '2027-01-03T03:04:05Z', '{}', repeat('c', 64));
 INSERT INTO "ImporterRecipeCaptureBody" VALUES ('capture', 0, decode('616263', 'hex'));
-INSERT INTO "IngestionRun" VALUES ('run', repeat('b', 40));
-INSERT INTO "IngestionAttempt" VALUES ('attempt', 'run', 'capture');
-INSERT INTO "IngestionCandidate" VALUES ('candidate', 'attempt', 'APPROVED');
+INSERT INTO "IngestionRun" VALUES ('run', repeat('b', 40)), ('native-run', repeat('b', 40));
+INSERT INTO "IngestionAttempt" VALUES
+  ('attempt', 'run', 'capture'), ('native-attempt', 'native-run', 'native-capture'), ('legacy-attempt', 'run', NULL);
+INSERT INTO "IngestionCandidate" VALUES
+  ('candidate', 'attempt', 'APPROVED'), ('native-candidate', 'native-attempt', 'PUBLISHED'),
+  ('legacy-candidate', 'legacy-attempt', 'PUBLISHED');
 INSERT INTO "AdminAuditEntry" VALUES ('audit', 'candidate', 'ingestion.recipe.approve-organizer', '{"pin":"pin"}');
 INSERT INTO "CatalogPublication" VALUES
   ('publication', 'recipe-review:candidate', '{"capture":"capture"}'),
   ('ticket-publication', 'recipe-review-ticket-status:ticket-candidate', '{}'),
   ('roster-publication', 'recipe-review-headliners:roster-candidate', '{}'),
+  ('native-publication', 'ingestion:native-candidate', '{"capture":"native-capture"}'),
+  ('legacy-publication', 'ingestion:legacy-candidate', '{}'),
   ('other-publication', 'recipe-review-headliners-old:other-candidate', '{}');
 INSERT INTO "CatalogPlaylistRefresh" VALUES
   ('refresh', 'publication', 'PENDING'),
   ('roster-refresh', 'roster-publication', 'PENDING'),
+  ('native-refresh', 'native-publication', 'PENDING'),
+  ('legacy-refresh', 'legacy-publication', 'PENDING'),
   ('other-refresh', 'other-publication', 'PENDING');
 INSERT INTO "IngestionNotificationOutbox" VALUES
   ('notification', 'publication', 'event'),
   ('ticket-notification', 'ticket-publication', 'ticket-event'),
+  ('native-notification', 'native-publication', 'native-event'),
+  ('legacy-notification', 'legacy-publication', 'legacy-event'),
   ('other-notification', 'other-publication', 'other-event');
 INSERT INTO "OperationalState" VALUES ('import-event-recipe-pin', '{"candidateId":"candidate"}');
 INSERT INTO "OperationalState" VALUES ('import-date-review-v1-recipe-date-pin', '{"status":"pending"}');
@@ -114,6 +125,8 @@ INSERT INTO "OperationalState" VALUES
   ('playlist-provider:v1:spotify:roster-refresh', '{"status":"PENDING"}'),
   ('playlist-provider:v1:youtube_music:roster-refresh', '{"status":"BLOCKED"}'),
   ('playlist-discovery:spotify:v1:roster-refresh', '{"checkpoint":"fixture"}'),
+  ('playlist-provider:v1:youtube_music:native-refresh', '{"status":"BLOCKED"}'),
+  ('playlist-provider:v1:spotify:legacy-refresh', '{}'),
   ('playlist-provider:v1:spotify:other-refresh', '{}'),
   ('playlist-provider:v1:unknown:roster-refresh', '{}'),
   ('playlist-discovery:spotify:v1:other-refresh', '{}'),
@@ -121,6 +134,8 @@ INSERT INTO "OperationalState" VALUES
 SQL
 docker exec -i -u postgres "$container" psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -f - \
   < "$root/scripts/backup/recipe-recovery-fingerprints.sql" > "$tmp/recipe-fingerprints.json"
+docker exec -i -u postgres "$container" psql -X -qAt -v ON_ERROR_STOP=1 -v recipe_recovery_version=1 \
+  -U postgres -f - < "$root/scripts/backup/recipe-recovery-fingerprints.sql" > "$tmp/recipe-fingerprints-v1.json"
 docker exec -u postgres "$container" pg_dump -Fc -U postgres postgres > "$tmp/recipe.dump"
 docker exec -u postgres "$container" psql -X -v ON_ERROR_STOP=1 -U postgres \
   -c "UPDATE \"ImporterRecipeCaptureBody\" SET body = decode('646566', 'hex')" >/dev/null
@@ -133,9 +148,15 @@ docker exec -u postgres "$container" pg_dump -Fc -U postgres postgres > "$tmp/ch
 docker exec -i -u postgres "$container" psql -X -v ON_ERROR_STOP=1 -U postgres <<'SQL' >/dev/null
 UPDATE "ImporterRecipeOriginBudget" SET "retryAtMs" = "retryAtMs" - 60000;
 UPDATE "OperationalState" SET payload = '{"status":"PENDING"}'
-WHERE key = 'playlist-provider:v1:youtube_music:roster-refresh';
+WHERE key = 'playlist-provider:v1:youtube_music:native-refresh';
 SQL
 docker exec -u postgres "$container" pg_dump -Fc -U postgres postgres > "$tmp/changed-checkpoint.dump"
+docker exec -i -u postgres "$container" psql -X -v ON_ERROR_STOP=1 -U postgres <<'SQL' >/dev/null
+UPDATE "OperationalState" SET payload = '{"status":"BLOCKED"}'
+WHERE key = 'playlist-provider:v1:youtube_music:native-refresh';
+UPDATE "CatalogPublication" SET evidence = '{"capture":"changed"}' WHERE id = 'native-publication';
+SQL
+docker exec -u postgres "$container" pg_dump -Fc -U postgres postgres > "$tmp/changed-native-publication.dump"
 chmod 0600 "$tmp/"*.dump
 python3 - "$tmp" <<'PY'
 import hashlib, json, pathlib, sys
@@ -143,25 +164,33 @@ root = pathlib.Path(sys.argv[1])
 manifest = json.loads((root / 'expected.json').read_text())
 manifest['counts']['FestivalSource'] = 1
 recipe = json.loads((root / 'recipe-fingerprints.json').read_text())
-assert recipe['version'] == 1
+assert recipe['version'] == 2
 expected_rows = dict.fromkeys(recipe['fingerprints'], 1)
 expected_rows.update(
-    CatalogPublication=3, CatalogPlaylistRefresh=2, IngestionNotificationOutbox=2, OperationalState=7,
+    RecipeAttemptPin=2, ImporterRecipeCaptureRun=2, IngestionRun=2, IngestionAttempt=2, IngestionCandidate=2,
+    CatalogPublication=4, CatalogPlaylistRefresh=3, IngestionNotificationOutbox=3, OperationalState=8,
 )
 assert {scope: item['rows'] for scope, item in recipe['fingerprints'].items()} == expected_rows
+v1 = json.loads((root / 'recipe-fingerprints-v1.json').read_text())
+assert v1['version'] == 1
+previous_rows = dict(expected_rows, CatalogPublication=3, CatalogPlaylistRefresh=2,
+                     IngestionNotificationOutbox=2, OperationalState=7)
+assert {scope: item['rows'] for scope, item in v1['fingerprints'].items()} == previous_rows
 manifest['recipeRecovery'] = recipe
-for label in ['recipe', 'changed-body', 'changed-pause', 'changed-checkpoint']:
+for label in ['recipe', 'changed-body', 'changed-pause', 'changed-checkpoint', 'changed-native-publication']:
     manifest['sha256'] = hashlib.sha256((root / f'{label}.dump').read_bytes()).hexdigest()
     (root / f'{label}.json').write_text(json.dumps(manifest))
 manifest['sha256'] = hashlib.sha256((root / 'recipe.dump').read_bytes()).hexdigest()
-recipe['version'] = 2
+(root / 'recipe-v1.json').write_text(json.dumps({**manifest, 'recipeRecovery': v1}))
+recipe['version'] = 3
 (root / 'unsupported-version.json').write_text(json.dumps(manifest))
-recipe['version'] = 1
+recipe['version'] = 2
 recipe['fingerprints'].pop('ImporterRecipeCaptureBody')
 (root / 'missing-scope.json').write_text(json.dumps(manifest))
 PY
 "$script" "$tmp/recipe.dump" "$tmp/recipe.json"
-for changed in changed-body changed-pause changed-checkpoint; do
+"$script" "$tmp/recipe.dump" "$tmp/recipe-v1.json"
+for changed in changed-body changed-pause changed-checkpoint changed-native-publication; do
   if "$script" "$tmp/$changed.dump" "$tmp/$changed.json" > "$tmp/recipe-error" 2>&1 ||
      ! grep -Fq 'restore recipe recovery fingerprint parity failed' "$tmp/recipe-error"; then
     echo "same-count recovery drift was not detected: $changed" >&2; exit 1
@@ -173,4 +202,4 @@ for invalid in missing-scope unsupported-version; do
     echo 'invalid recipe recovery manifest was not rejected before restore' >&2; exit 1
   fi
 done
-echo 'recipe recovery fingerprints matched; same-count body, pause and provider drift and invalid version rejected'
+echo 'recipe recovery fingerprints matched; body, pause, provider and publication drift and invalid version rejected'

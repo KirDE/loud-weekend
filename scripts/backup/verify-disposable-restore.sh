@@ -39,7 +39,7 @@ try:
     if 'recipeRecovery' in manifest:
         recipe = manifest['recipeRecovery']
         require(type(recipe) is dict and set(recipe) == {'version', 'fingerprints'})
-        require(type(recipe['version']) is int and recipe['version'] == 1)
+        require(type(recipe['version']) is int and recipe['version'] in (1, 2))
         fingerprints = recipe['fingerprints']
         require(type(fingerprints) is dict and set(fingerprints) == recipe_scopes)
         for value in fingerprints.values():
@@ -53,8 +53,8 @@ except (OSError, ValueError, TypeError, KeyError, RecursionError):
 print(json.dumps(manifest, separators=(',', ':')))
 PY
 )
-check_recipes=$(printf '%s\n' "$manifest" |
-  python3 -c 'import json,sys; print(int("recipeRecovery" in json.load(sys.stdin)))')
+recipe_version=$(printf '%s\n' "$manifest" |
+  python3 -c 'import json,sys; print(json.load(sys.stdin).get("recipeRecovery", {}).get("version", 0))')
 docker_bin=$(command -v docker)
 # Explicit local socket: never honor an operator environment pointing at a remote Docker host.
 docker() { env -u DOCKER_HOST -u DOCKER_CONTEXT "$docker_bin" --host unix:///var/run/docker.sock "$@"; }
@@ -91,10 +91,10 @@ SQL
 counts=$(docker exec -u postgres "$container" psql -X -At -v ON_ERROR_STOP=1 \
   -U postgres -d festival_restore -c "$query")
 fingerprints='null'
-if [[ $check_recipes == 1 ]]; then
+if [[ $recipe_version != 0 ]]; then
   query_file=$(dirname -- "${BASH_SOURCE[0]}")/recipe-recovery-fingerprints.sql
   fingerprints=$(docker exec -i -u postgres "$container" psql -X -qAt -v ON_ERROR_STOP=1 \
-    -U postgres -d festival_restore -f - < "$query_file")
+    -v "recipe_recovery_version=$recipe_version" -U postgres -d festival_restore -f - < "$query_file")
 fi
 printf '%s\n' "$manifest" "$counts" "$fingerprints" | python3 -c '
 import json, sys
@@ -107,5 +107,5 @@ if "recipeRecovery" in expected and fingerprints != expected["recipeRecovery"]:
     sys.exit("restore recipe recovery fingerprint parity failed; disposable database will be removed")
 print("disposable restore succeeded; independent manifest count parity:", json.dumps(counts, sort_keys=True))
 if "recipeRecovery" in expected:
-    print("independent recipe recovery fingerprints matched (version 1)")
+    print("independent recipe recovery fingerprints matched, version", fingerprints["version"])
 '
