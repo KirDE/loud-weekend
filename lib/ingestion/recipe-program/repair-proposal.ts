@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { migrationDigest } from "../recipe-migration-parity.ts";
-import { captureIdentity, captureInput, sha256Text } from "../recipes/capture.ts";
+import { captureInput, programCaptureInputSchema, sha256Text } from "../recipes/capture.ts";
 import { loadApplicableStoredRecipeDraft, RecipeNotApplicableError } from "../recipes/drafts.ts";
 import { programCaptureInput } from "../recipes/program-captures.ts";
 import {
@@ -36,7 +36,7 @@ const preparedAction = "ingestion.recipe.program-repair.prepared";
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 const targetSchema = z.strictObject({
   revision: z.int().positive(),
-  captures: z.tuple([captureInput]),
+  captures: z.union([z.tuple([captureInput]), z.tuple([captureInput, programCaptureInputSchema])]),
   programEvidence: programSelectionEvidence,
 });
 const preparation = z.strictObject({
@@ -67,7 +67,7 @@ function selectionTargetDigest({ revision, captures, programEvidence }: RepairTa
   return migrationDigest({
     revision,
     captures: captures.map(({ body, ...identity }) => ({
-      ...captureIdentity.parse(identity),
+      ...programCaptureInputSchema.omit({ body: true }).parse(identity),
       sha256: sha256Text(body),
     })),
     programEvidence,
@@ -127,7 +127,8 @@ function repairMatchesEdition(
       (baseline.version === 4 || baseline.version === 5) &&
       candidate.sourceUrl === entryUrl &&
       startDate === baseline.startDate &&
-      endDate === baseline.endDate
+      endDate === baseline.endDate &&
+      (candidate.city === undefined || (baseline.version === 5 && candidate.city === baseline.city))
     );
   }
   if ("startDate" in observation) {
@@ -197,7 +198,7 @@ export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
     metadata.failed.expiresAt < metadata.healthy.expiresAt
       ? metadata.failed.expiresAt
       : metadata.healthy.expiresAt;
-  const acquisition = [failed.document.acquisition];
+  const acquisition = failed.documents.map(({ acquisition }) => acquisition);
   const sealed = prepareProgramCaptureSet(
     replacement.binding,
     replacement.recipe,

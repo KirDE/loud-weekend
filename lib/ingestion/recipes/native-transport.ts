@@ -122,7 +122,10 @@ export function createNativeRecipeRequest(
           signal,
           headers: {
             ...SOURCE_HTTP_HEADERS,
-            accept: "text/html,application/xhtml+xml,application/json,application/ld+json",
+            accept:
+              binding.linkedText?.documentPath === path
+                ? "text/javascript,application/javascript"
+                : "text/html,application/xhtml+xml,application/json,application/ld+json",
             "accept-encoding": "identity",
             host: hostname,
           },

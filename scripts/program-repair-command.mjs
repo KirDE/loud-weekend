@@ -65,6 +65,30 @@ function repairInspection(body, event) {
     ![editionYear, generation, revision].every((value) => Number.isSafeInteger(value) && value > 0)
   )
     throw new Error("Invalid program repair inspection");
+  const linkedText = healthy?.linkedText;
+  if ((linkedText === undefined) !== (failed?.linkedText === undefined))
+    throw new Error("Incomplete program repair pair");
+  const capture = (item) => {
+    if (linkedText === undefined) return artifact(item, programRepairSourceLimit);
+    const { url, observedAt } = item.linkedText ?? {};
+    const address = URL.parse(url ?? "");
+    if (
+      !matches(url, /^https:\/\/[^\s]{1,2048}$/u) ||
+      address?.origin !== new URL(sourceUrl).origin ||
+      address.username ||
+      address.password ||
+      address.search ||
+      address.hash ||
+      address.href !== url ||
+      url !== linkedText.url ||
+      !matches(observedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u)
+    )
+      throw new Error("Invalid linked program repair evidence");
+    return {
+      ...artifact(item, programRepairSourceLimit),
+      linkedText: { url, observedAt, ...artifact(item.linkedText, programRepairSourceLimit) },
+    };
+  };
   return {
     status: "ready",
     caseId,
@@ -74,8 +98,8 @@ function repairInspection(body, event) {
     generation,
     revision,
     program: artifact(program, programRepairSourceLimit),
-    healthy: artifact(healthy, 512 * 1024),
-    failed: artifact(failed, 512 * 1024),
+    healthy: capture(healthy),
+    failed: capture(failed),
   };
 }
 

@@ -76,6 +76,11 @@ openclaw approvals allowlist add --gateway --agent "$agent_id" \
 
 Install the matching importer event receiver and transport together. Compare
 all installed hashes with the release and verify the existing inbound probe.
+For a linked text parser repair, the scoped client saves the two sealed linked
+inputs as `healthy-linked.txt` and `failed-linked.txt` beside the HTML inputs.
+Read both as evidence, without executing the linked source. The program repair
+client and receiver must match the installed web release before selection.
+
 Check that the reverse key rejects any other command and that a well-formed
 fabricated lineup event returns blocked. Those probes exercise the transport
 without an agent turn. Update the installed runbook to allow this scoped

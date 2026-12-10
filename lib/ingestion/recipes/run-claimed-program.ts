@@ -22,12 +22,18 @@ type Claim = NonNullable<Awaited<ReturnType<typeof claimRecipeSourceLease>>>;
 
 function inspectOutcome(
   result: RecipeProgramResult,
-  document: RecipeProgramDocument,
+  documents: readonly RecipeProgramDocument[],
   authority: ProgramAuthority,
   baseline: RecipeCatalogueContext | null,
 ): ProgramCaptureOutcome {
   if (result.status === "failed") return result;
-  const proof = verifyProgramObservation(result.value, document, authority, baseline);
+  const proof = verifyProgramObservation(
+    result.value,
+    documents[0],
+    authority,
+    baseline,
+    documents[1],
+  );
   if (proof.status === "blocked") return { status: "failed", reason: proof.reason };
   if ("candidate" in proof)
     return { status: "candidate", diagnostic: proof.status === "diagnostic" };
@@ -80,7 +86,7 @@ export async function runClaimedProgram(
       return { status: "captureUnavailable" as const, failures: collected.failures };
     const input = programCaptureInput(draft.binding, collected.captures);
     const result = await runRecipeProgram(draft.recipe.source, input);
-    const outcome = inspectOutcome(result, input.documents[0], authority, catalogueContext);
+    const outcome = inspectOutcome(result, input.documents, authority, catalogueContext);
     capture = await storeWorkerRecipeCaptures(
       db,
       scope,
@@ -102,7 +108,7 @@ export async function runClaimedProgram(
   const input = programCaptureInput(draft.binding, captured.captures);
   const outcome = inspectOutcome(
     captured.programResult,
-    input.documents[0],
+    input.documents,
     authority,
     captured.catalogueContext,
   );

@@ -46,6 +46,15 @@ export function isDirectRecipeSource(source: {
   );
 }
 
+export function matchesProgramSourceTransport(
+  source: Parameters<typeof isDirectRecipeSource>[0],
+  binding: RecipeBinding,
+) {
+  return binding.linkedText
+    ? source.fetchUrl === null && source.requestHeaders === null
+    : isDirectRecipeSource(source);
+}
+
 export function isArchiveWatchSource(
   source: Parameters<typeof isDirectRecipeSource>[0] & {
     strategies: string[];
@@ -300,8 +309,11 @@ export async function loadApplicableStoredRecipeDraft(tx: Prisma.TransactionClie
   const source = await registeredSource(tx, key.sourceId);
   if (draft.kind === "program") {
     const bound = assertBoundSource(source, draft.binding, draft.editionId);
-    if (bound.edition?.recordState !== "CURRENT" || !isDirectRecipeSource(bound))
-      throw new RecipeNotApplicableError("Executable recipe needs the exact direct current source");
+    if (
+      bound.edition?.recordState !== "CURRENT" ||
+      !matchesProgramSourceTransport(bound, draft.binding)
+    )
+      throw new RecipeNotApplicableError("Executable recipe needs an approved current source");
   } else assertSource(source, draft, draft.editionId);
   return draft;
 }

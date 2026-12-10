@@ -7,6 +7,7 @@ import { readReviewText } from "./recipe-review-io.mjs";
 
 const caseRoot = "/var/lib/loud-weekend-program-repair";
 const originals = ["program.js", "healthy.html", "failed.html"];
+const linkedOriginals = ["healthy-linked.txt", "failed-linked.txt"];
 
 async function privateDirectory(path, allowCreate) {
   if (allowCreate)
@@ -40,8 +41,13 @@ export async function saveRepairCase(result, root = caseRoot) {
   const { eventId, program, healthy, failed, ...proof } = result;
   const directory = await caseDirectory(root, eventId, true);
   const contents = [program.text, healthy.text, failed.text];
+  const originalsToWrite = [...originals];
+  if (healthy.linkedText) {
+    originalsToWrite.push(...linkedOriginals);
+    contents.push(healthy.linkedText.text, failed.linkedText.text);
+  }
   await Promise.all(
-    originals.map((name, position) => replaceArtifact(directory, name, contents[position])),
+    originalsToWrite.map((name, position) => replaceArtifact(directory, name, contents[position])),
   );
   return {
     ...proof,
@@ -50,12 +56,18 @@ export async function saveRepairCase(result, root = caseRoot) {
     programSha256: program.sha256,
     healthyDocumentSha256: healthy.sha256,
     failedDocumentSha256: failed.sha256,
+    ...(healthy.linkedText && {
+      healthyLinkedTextSha256: healthy.linkedText.sha256,
+      failedLinkedTextSha256: failed.linkedText.sha256,
+    }),
   };
 }
 
 export async function removeRepairOriginals(eventId, root = caseRoot) {
   const directory = await caseDirectory(root, eventId, false);
-  await Promise.all(originals.map((name) => rm(join(directory, name), { force: true })));
+  await Promise.all(
+    [...originals, ...linkedOriginals].map((name) => rm(join(directory, name), { force: true })),
+  );
 }
 
 export async function readRepairReplacement(eventId, root = caseRoot) {

@@ -23,7 +23,11 @@ import { programCatalogueVersion, programPairSha256 } from "./program-selection.
 import { projectDateReview } from "./review-date-plan.ts";
 import { matchesRecipeStagingAudit } from "./review-receipt.ts";
 import { readSealedLineupBinding } from "./sealed-lineup-binding.ts";
-import { readSealedRecipeManifest, readSealedRecipePair } from "./sealed-replay.ts";
+import {
+  programAcquisitionMatches,
+  readSealedRecipeManifest,
+  readSealedRecipePair,
+} from "./sealed-replay.ts";
 import { scopedLineupProfile, type ImporterRecipe } from "./schema.ts";
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,160}$/);
@@ -545,14 +549,20 @@ export async function prepareRecipeImportEvent(
           )
             return {};
           const manifest = readSealedRecipeManifest(capture.manifest, capture.manifestSha256);
+          const expectedDocuments =
+            dispatch.profile === "candidate" && selection.binding.linkedText ? 2 : 1;
           if (
             manifest?.version !== 3 ||
             manifest.programSha256 !== selection.programSha256 ||
             manifest.pairSha256 !== programPairSha256(selection) ||
             manifest.expiresAt !== capture.expiresAt.toISOString() ||
-            manifest.documents.length !== 1 ||
-            manifest.documents[0].observedAt > completedAt ||
-            (await tx.importerRecipeCaptureBody.count({ where: { runId: capture.id } })) !== 2 ||
+            manifest.documents.length !== expectedDocuments ||
+            manifest.documents[0].url !== source.url ||
+            manifest.documents[0].format !== "html" ||
+            !programAcquisitionMatches(selection.binding, manifest.documents) ||
+            manifest.documents.some(({ observedAt }) => observedAt > completedAt) ||
+            (await tx.importerRecipeCaptureBody.count({ where: { runId: capture.id } })) !==
+              expectedDocuments + 1 ||
             !(await matchesRecipeStagingAudit(tx, candidate.id, {
               captureId: capture.id,
               manifestSha256: capture.manifestSha256,

@@ -27,6 +27,7 @@ import {
   catalogueTitleProof,
   readCatalogueTitleWitness,
 } from "./candidate-title-witness.ts";
+import { linkedTextAuthority, verifyProgramLinkedTextEvidence } from "./linked-text-evidence.ts";
 import type { RecipeProgramDocument } from "./protocol.ts";
 import { readStructuredEvent, structuredEventAuthority } from "./structured-event-evidence.ts";
 
@@ -61,6 +62,7 @@ export const programCandidateEvidenceAuthority = z
     editionText: label.optional(),
     catalogueTitle: catalogueTitleAuthority.optional(),
     visibleLocality: visibleLocalityAuthority.optional(),
+    linkedText: linkedTextAuthority.optional(),
     dateStatement: z
       .strictObject({
         scopeMarker: marker,
@@ -95,16 +97,14 @@ export const programCandidateEvidenceAuthority = z
       )
       .optional(),
   })
-  .refine(({ catalogueTitle, visibleLocality, editionText, dateStatement, ...other }) => {
-    if (catalogueTitle || visibleLocality)
-      return (
-        !editionText &&
-        !dateStatement &&
-        !(catalogueTitle && visibleLocality) &&
-        Object.keys(other).length === 0
-      );
-    return (editionText === undefined) !== (dateStatement === undefined);
-  });
+  .refine(
+    ({ catalogueTitle, visibleLocality, linkedText, editionText, dateStatement, ...other }) => {
+      const specialized = [catalogueTitle, visibleLocality, linkedText].filter(Boolean).length;
+      return specialized
+        ? specialized === 1 && !editionText && !dateStatement && Object.keys(other).length === 0
+        : (editionText === undefined) !== (dateStatement === undefined);
+    },
+  );
 
 type EvidenceAuthority = z.infer<typeof programCandidateEvidenceAuthority>;
 type AdmissionAuthority = NonNullable<EvidenceAuthority["admission"]>;
@@ -511,22 +511,34 @@ function readVerifiedExcerpts(
   return excerpts;
 }
 
-/** Check candidate witnesses against the single captured entry without authorizing any new field. */
+/** Check candidate witnesses against the approved captures without authorizing any new field. */
 export function verifyProgramCandidateEvidence(
   value: unknown,
   document: RecipeProgramDocument,
   authority: ProgramCandidateAuthority & { evidenceAuthority: EvidenceAuthority },
   baseline?: RecipeCatalogueContext | null,
+  child?: RecipeProgramDocument,
 ) {
+  const evidence = programCandidateEvidenceAuthority.safeParse(authority.evidenceAuthority);
+  if (!evidence.success) return blocked;
+  if (evidence.data.linkedText) {
+    const linked = verifyProgramLinkedTextEvidence(
+      value,
+      document,
+      child,
+      authority,
+      evidence.data.linkedText,
+    );
+    return linked.status === "verified" ? { ...linked, catalogueTitleInterval: undefined } : linked;
+  }
+  if (child) return blocked;
   const parsed = proposal.safeParse(value);
   if (!parsed.success) return blocked;
   const { stepId, ...capture } = document;
   if (stepId !== "entry" || capture.format !== "html" || !captureInput.safeParse(capture).success)
     return { status: "blocked" as const, reason: "programCaptureMismatch" as const };
   const decoded = readProgramCandidate(parsed.data.candidate, document, authority);
-  const evidence = programCandidateEvidenceAuthority.safeParse(authority.evidenceAuthority);
-  const titled = evidence.success && evidence.data.catalogueTitle;
-  const locality = evidence.success && evidence.data.visibleLocality;
+  const { catalogueTitle: titled, visibleLocality: locality } = evidence.data;
   if (decoded.status !== "decoded") {
     return (titled || locality) && decoded.status === "diagnostic" ? blocked : decoded;
   }
@@ -542,7 +554,6 @@ export function verifyProgramCandidateEvidence(
     candidate.lineup === undefined &&
     !candidate.warnings.length;
   if (
-    !evidence.success ||
     !sourceProof ||
     missingDates ||
     missingLineup ||

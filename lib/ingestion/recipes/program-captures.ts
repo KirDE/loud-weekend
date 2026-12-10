@@ -1,4 +1,5 @@
-import { captureInput, type Capture } from "./capture.ts";
+import { load } from "cheerio";
+import { programCaptureInputSchema, type Capture } from "./capture.ts";
 import { RecipeReplayError } from "./replay.ts";
 import type { RecipeBinding } from "./schema.ts";
 
@@ -9,8 +10,13 @@ export function programCaptureInput(binding: RecipeBinding, captures: readonly C
   const allowed = new Set(routes.map(({ url }) => url));
   const byUrl = new Map<string, Capture>();
   for (const capture of captures) {
-    const { success, data } = captureInput.safeParse(capture);
-    if (!success || !allowed.has(data.url) || byUrl.has(data.url))
+    const { success, data } = programCaptureInputSchema.safeParse(capture);
+    if (
+      !success ||
+      !allowed.has(data.url) ||
+      byUrl.has(data.url) ||
+      (!binding.linkedText && data.format === "text")
+    )
       throw new RecipeReplayError(
         "Executable recipe received an unauthorized or duplicate capture",
       );
@@ -22,6 +28,18 @@ export function programCaptureInput(binding: RecipeBinding, captures: readonly C
     const capture = byUrl.get(url);
     return capture ? [{ ...capture, stepId }] : [];
   });
+  if (binding.linkedText) {
+    const [parent, child] = documents;
+    if (
+      !parent ||
+      !child ||
+      child.format !== "text" ||
+      !child.body.trim() ||
+      parent.observedAt > child.observedAt ||
+      !provesLinkedTextRoute(binding, parent)
+    )
+      throw new RecipeReplayError("Executable recipe needs the exact linked text capture");
+  }
   return { editionYear, documents };
 }
 
@@ -31,4 +49,22 @@ export function programDocumentRoutes({ origin, entryPath, documentPaths }: Reci
     url: origin + path,
     stepId: index === 0 ? "entry" : `document-${index}`,
   }));
+}
+
+/** An exact root-relative or absolute active module link from the approved parent. */
+export function provesLinkedTextRoute(binding: RecipeBinding, parent: Capture) {
+  const { linkedText, origin, entryPath } = binding;
+  if (!linkedText || parent.format !== "html" || parent.url !== origin + entryPath) return false;
+  const html = load(parent.body);
+  const scripts = html(linkedText.selector);
+  const target = scripts.attr("src");
+  return (
+    !html("base[href]").length &&
+    scripts.length === 1 &&
+    scripts.is('script[type="module"][src]') &&
+    !!scripts.closest("head, body").length &&
+    !scripts.closest("template, noscript").length &&
+    scripts.attr("crossorigin")?.trim().toLowerCase() !== "use-credentials" &&
+    (target === linkedText.documentPath || target === origin + linkedText.documentPath)
+  );
 }
