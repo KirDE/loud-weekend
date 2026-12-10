@@ -22,6 +22,7 @@ const transaction = { isolationLevel: Prisma.TransactionIsolationLevel.Serializa
 const blocked = <Reason extends string>(reason: Reason) => ({ status: "blocked" as const, reason });
 function matchesCandidateEventKey(key: ReviewKey, event: ProgramCandidateReviewEvent) {
   return (
+    event.decision === undefined &&
     key.actorId === OPERATOR_ID &&
     key.candidateId === event.candidateId &&
     key.captureId === event.captureId &&

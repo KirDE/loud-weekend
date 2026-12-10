@@ -17,6 +17,8 @@ import {
   readRecipeCatalogueContext,
 } from "./catalogue-context.ts";
 import { isArchiveWatchSource, RecipeNotApplicableError } from "./drafts.ts";
+import { readProgramDiagnosticAcknowledgement } from "./program-candidate-acknowledgement.ts";
+import { programDiagnosticEpisodeIsOpen } from "./program-candidate-receipt.ts";
 import { programRepairFailureIsCurrent } from "./program-repair-event.ts";
 import { readSealedProgramDateObservation } from "./program-review-preview.ts";
 import { programCatalogueVersion, programPairSha256 } from "./program-selection.ts";
@@ -57,7 +59,10 @@ const admissionDispatch = review.extend({
   manifestSha256: digest,
 });
 const dateDispatch = admissionDispatch.extend({ profile: z.literal("dates") });
-const candidateDispatch = admissionDispatch.extend({ profile: z.literal("candidate") });
+const candidateDispatch = admissionDispatch.extend({
+  profile: z.literal("candidate"),
+  decision: z.literal("warningHold").optional(),
+});
 const programRepairDispatch = failure.extend({
   profile: z.literal("program-repair"),
   notice: z.literal("parser_error"),
@@ -576,11 +581,27 @@ export async function prepareRecipeImportEvent(
             if (!observation || baseline.version !== 4) return {};
             const plan = projectDateReview(observation, source.url, baseline);
             if (plan.status !== "planned" || plan.changes.length === 0) return {};
-          } else if (
-            manifest.programResult?.outcome.status !== "candidate" ||
-            manifest.programResult.outcome.diagnostic
-          )
-            return {};
+          } else {
+            const warningHold = dispatch.decision === "warningHold";
+            if (
+              manifest.programResult?.outcome.status !== "candidate" ||
+              manifest.programResult.outcome.diagnostic !== warningHold
+            )
+              return {};
+            if (warningHold) {
+              const diagnostic = await readProgramDiagnosticAcknowledgement(
+                tx,
+                { ...dispatch, eventId },
+                baseline.year,
+                completedAt,
+              );
+              if (
+                !diagnostic ||
+                !(await programDiagnosticEpisodeIsOpen(tx, diagnostic.episodeSha256))
+              )
+                return {};
+            }
+          }
         }
         if (
           (profile === "lineup" || profile === "admission" || profile === "archive") &&

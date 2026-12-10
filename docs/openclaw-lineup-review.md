@@ -163,6 +163,13 @@ the exact decision digest and `confirm-date-correction`. The usual receipt rules
 apply. Uncertain evidence and unsupported roster changes remain in the protected
 review queue.
 
+A native warning with no extracted facts uses the same candidate queue.
+Use `candidate-warning-inspect` with the same event arguments, then
+`candidate-warning-hold` with the returned decision digest. A hold records
+one audit receipt for the episode and leaves source cadence and catalogue
+publication alone. The terminal receipt can be read back after capture
+cleanup. An unreviewed capture must still be current and available.
+
 Install the matching client, date command, receiver and transport validator before
 enabling `candidateReviewTool`. Probe both directions with the existing isolated
 connection check and an unknown candidate event. Keep the date-only tool enabled.

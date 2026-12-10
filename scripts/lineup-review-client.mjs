@@ -5,6 +5,7 @@ import {
   approveCandidateOperation,
   approveDateOperation,
   executeDateRequest,
+  holdCandidateOperation,
   inspectCandidateOperation,
   inspectDateOperation,
   validDateRequest,
@@ -110,10 +111,12 @@ export function runDateReviewClient(args, config, launch) {
     decisionSha256,
     decision,
   ] = args;
-  const candidate = action === "candidate-inspect" || action === "candidate-approve";
+  const warning = action === "candidate-warning-inspect" || action === "candidate-warning-hold";
+  const candidate = warning || action === "candidate-inspect" || action === "candidate-approve";
   const event = {
     kind: "recipe",
     profile: candidate ? "candidate" : "dates",
+    ...(warning && { decision: "warningHold" }),
     notice: "review",
     eventId,
     sourceId,
@@ -124,7 +127,10 @@ export function runDateReviewClient(args, config, launch) {
     generation: Number(rawGeneration),
     manifestSha256,
   };
-  const inspection = ["dates-inspect", "candidate-inspect"].includes(action) && args.length === 9;
+  const inspection =
+    ["dates-inspect", "candidate-inspect", "candidate-warning-inspect"].includes(action) &&
+    args.length === 9;
+  const hold = action === "candidate-warning-hold" && args.length === 10;
   const approval =
     ["dates-approve", "candidate-approve"].includes(action) &&
     args.length === 11 &&
@@ -133,14 +139,16 @@ export function runDateReviewClient(args, config, launch) {
       : ["confirm-date-correction", "approve-date-fill"].includes(decision));
   const request = inspection
     ? { operation: candidate ? inspectCandidateOperation : inspectDateOperation, event }
-    : {
-        operation: candidate ? approveCandidateOperation : approveDateOperation,
-        event,
-        decisionSha256,
-        confirmDateCorrection: decision === "confirm-date-correction",
-      };
+    : hold
+      ? { operation: holdCandidateOperation, event, decisionSha256 }
+      : {
+          operation: candidate ? approveCandidateOperation : approveDateOperation,
+          event,
+          decisionSha256,
+          confirmDateCorrection: decision === "confirm-date-correction",
+        };
   if (
-    (!inspection && !approval) ||
+    (!inspection && !approval && !hold) ||
     !/^[1-9]\d*$/.test(rawGeneration) ||
     !validDateRequest(request) ||
     !validReviewClientConfig(config, account)
@@ -157,6 +165,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     "dates-approve",
     "candidate-inspect",
     "candidate-approve",
+    "candidate-warning-inspect",
+    "candidate-warning-hold",
   ].includes(args[0]);
   const tool = repair ? "programRepair" : dates ? "dateReview" : "lineup";
   let config;

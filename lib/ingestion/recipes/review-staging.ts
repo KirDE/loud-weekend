@@ -15,11 +15,13 @@ import { RECIPE_WORKER_LABEL, type CaptureAttempt } from "./capture-store.ts";
 import { findSharedOriginDenial } from "./capture.ts";
 import { completeEarlyObservation } from "./early-observation-receipt.ts";
 import { queueRecipeImportEvent } from "./import-event.ts";
-import { planProgramCandidate } from "./program-candidate-plan.ts";
 import {
+  nextProgramDiagnostic,
   recordProgramCandidateAcknowledgement,
-  stageProgramCandidate,
-} from "./program-candidate-staging.ts";
+} from "./program-candidate-acknowledgement.ts";
+import { programDiagnosticEpisodeIsOpen } from "./program-candidate-receipt.ts";
+import { planProgramCandidate } from "./program-candidate-plan.ts";
+import { stageProgramCandidate } from "./program-candidate-staging.ts";
 import { recipeCollectionOutcome } from "./replay.ts";
 import { lockRecipeReviewInput } from "./review-preflight.ts";
 
@@ -288,12 +290,24 @@ export function completeStagedRecipeReview(
         (match.baseline.version === 4 || match.baseline.version === 5)
           ? await planProgramCandidate(tx, match.baseline, match.programCandidate)
           : undefined;
+      let diagnosticEpisode: string | undefined;
       if (
         successfulAttempt &&
         candidatePlan?.status === "planned" &&
         candidatePlan.result.changes.length === 0 &&
         candidatePlan.result.candidate.warnings.length > 0
       ) {
+        const diagnostic =
+          match.programDiagnostic && !candidatePlan.result.candidate.evidence.length
+            ? await nextProgramDiagnostic(tx, attempt, {
+                candidateId,
+                attemptPinId: attempt.id,
+                expectedYear: preview.editionYear,
+                completedAt: now,
+                normalized: JSON.parse(JSON.stringify(candidatePlan.result.candidate)),
+              })
+            : undefined;
+        diagnosticEpisode = diagnostic?.episodeSha256;
         await recordProgramCandidateAcknowledgement(tx, {
           attemptId: successfulAttempt.attemptId,
           checkedAt: now,
@@ -303,11 +317,16 @@ export function completeStagedRecipeReview(
           candidateId,
           expectedYear: preview.editionYear,
           publicationId: null,
+          ...(diagnostic && { diagnostic }),
         });
       }
+      const warningHold =
+        diagnosticEpisode !== undefined &&
+        (await programDiagnosticEpisodeIsOpen(tx, diagnosticEpisode));
       if (
-        candidatePlan?.status === "planned" &&
-        requiresProgramCandidateDateDecision(candidatePlan.result)
+        warningHold ||
+        (candidatePlan?.status === "planned" &&
+          requiresProgramCandidateDateDecision(candidatePlan.result))
       ) {
         await queueRecipeImportEvent(
           tx,
@@ -317,6 +336,7 @@ export function completeStagedRecipeReview(
             candidateId,
             notice: "review",
             profile: "candidate",
+            ...(warningHold && { decision: "warningHold" as const }),
             editionId: attempt.editionId,
             captureId,
             generation: attempt.generation,

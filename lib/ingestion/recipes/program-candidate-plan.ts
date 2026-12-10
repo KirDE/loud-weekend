@@ -5,8 +5,6 @@ import { evaluateCandidate } from "../policy.ts";
 import type { FestivalCandidate } from "../types.ts";
 import type { RecipeCatalogueContext } from "./catalogue-context.ts";
 
-export const programCandidateAcknowledgement = "ingestion.recipe.acknowledge-candidate";
-
 type Baseline = Extract<RecipeCatalogueContext, { version: 4 | 5 }>;
 const lower = <Status extends string>(value: Status) => value.toLowerCase() as Lowercase<Status>;
 
