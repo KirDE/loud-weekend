@@ -1,6 +1,14 @@
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import {
+  programCandidateField,
+  type ProgramCandidateAuthority,
+} from "../recipe-program/candidate-result.ts";
+import {
+  programCandidateEvidenceAuthority,
+  verifyProgramCandidateEvidence,
+} from "../recipe-program/candidate-evidence.ts";
+import {
   programCardWitnessRef,
   readProgramCardLineupProposal,
   verifyProgramCardLineupEvidence,
@@ -31,6 +39,7 @@ import { prepareProgramCaptureSet, readSealedRecipePair } from "./sealed-replay.
 import {
   readRecipeSourceAuthority,
   recipeSourceAuthorityKey,
+  recordsCompleteCandidateAuthority,
   recordsCompleteDateAuthority,
 } from "./source-authority.ts";
 
@@ -51,6 +60,16 @@ const lineupScope = {
 };
 
 const datesScope = { allowedFields: z.tuple([z.literal("startDate"), z.literal("endDate")]) };
+
+const candidateScope = {
+  profile: z.literal("candidate"),
+  evidenceAuthority: programCandidateEvidenceAuthority,
+  allowedFields: z
+    .array(programCandidateField)
+    .min(1)
+    .max(programCandidateField.options.length)
+    .refine((fields) => new Set(fields).size === fields.length),
+};
 
 const evidence = {
   version: z.literal(1),
@@ -78,7 +97,17 @@ const datesSelection = z.strictObject({
   ...datesScope,
   authorityAuditId: id,
 });
-export const programSelectionEvidence = z.union([lineupSelection, cardSelection, datesSelection]);
+const candidateSelection = z.strictObject({
+  ...selectionEvidence,
+  ...candidateScope,
+  authorityAuditId: id,
+});
+export const programSelectionEvidence = z.union([
+  lineupSelection,
+  cardSelection,
+  datesSelection,
+  candidateSelection,
+]);
 export type ProgramSelectionEvidence = z.infer<typeof programSelectionEvidence>;
 export type StoredProgramDraft = Extract<
   Awaited<ReturnType<typeof loadApplicableStoredRecipeDraft>>,
@@ -102,14 +131,22 @@ const lineupAuthority = z.strictObject({
   ...lineupScope,
 }) satisfies z.ZodType<ProgramLineupAuthority>;
 const datesAuthority = z.strictObject({ ...directSource, ...datesScope });
+const candidateAuthority = z.strictObject({
+  ...directSource,
+  ...candidateScope,
+}) satisfies z.ZodType<ProgramCandidateAuthority & { profile: "candidate" }>;
 const cardAuthority = z.strictObject({ ...directSource, ...cardScope });
 const selectionProof = z.union([
   z.object({ ...proofFields, authority: lineupAuthority }),
   z.object({ ...proofFields, authority: cardAuthority }),
   z.object({ ...proofFields, authority: datesAuthority, authorityAuditId: id }),
+  z.object({ ...proofFields, authority: candidateAuthority, authorityAuditId: id }),
 ]);
 export type ProgramAuthority =
-  z.infer<typeof lineupAuthority> | z.infer<typeof datesAuthority> | ProgramCardLineupAuthority;
+  | z.infer<typeof lineupAuthority>
+  | z.infer<typeof datesAuthority>
+  | ProgramCardLineupAuthority
+  | z.infer<typeof candidateAuthority>;
 
 export function programAuthorityReceipt(authority: ProgramAuthority) {
   if ("cardPair" in authority) {
@@ -120,7 +157,7 @@ export function programAuthorityReceipt(authority: ProgramAuthority) {
 }
 
 export function programCatalogueVersion(scope: Pick<ProgramAuthority, "allowedFields">) {
-  return scope.allowedFields[0] === "lineup" ? 3 : 4;
+  return "profile" in scope || scope.allowedFields[0] !== "lineup" ? 4 : 3;
 }
 
 export const programSelectionReceiptKey = "selectionIntentProgramV1";
@@ -211,13 +248,19 @@ export async function readProgramSelectionSource(
   };
 }
 
-export async function matchesProgramDateAuthority(
+export async function matchesProgramSourceAuthority(
   tx: Prisma.TransactionClient,
   source: NonNullable<Awaited<ReturnType<typeof readProgramSelectionSource>>>,
   auditId: string,
+  scope: ProgramAuthority | ProgramSelectionEvidence,
 ) {
   const review = await readRecipeSourceAuthority(tx, source.scopeKey);
-  return review?.id === auditId && recordsCompleteDateAuthority(review);
+  return (
+    review?.id === auditId &&
+    ("profile" in scope
+      ? recordsCompleteCandidateAuthority(review, scope.allowedFields)
+      : recordsCompleteDateAuthority(review))
+  );
 }
 
 export async function matchesProgramRegistration(
@@ -295,6 +338,30 @@ export async function prepareProgramSelection(
   const result = await runRecipeProgram(draft.recipe.source, input);
   if (result.status !== "parsed" || migrationDigest(result.value) !== approval.outputSha256)
     return blocked("Executable recipe output differs from the reviewed output");
+
+  if (draft.binding.entryFetchPath && !("profile" in approval))
+    return blocked("The executable source scope requires its registered entry document");
+
+  if ("profile" in approval) {
+    const {
+      allowedFields,
+      profile,
+      evidenceAuthority,
+      acquisition: _acquisition,
+      ...pins
+    } = approval;
+    const authority = { ...source, profile, allowedFields, evidenceAuthority };
+    const proof = verifyProgramCandidateEvidence(result.value, input.documents[0], authority);
+    if (proof.status !== "verified")
+      return blocked(
+        proof.status === "blocked" ? proof.reason : "Candidate cannot authorize selection",
+      );
+    return {
+      status: "verified" as const,
+      documents: sealed.manifest.documents,
+      programProof: { ...pins, pairSha256: sealed.manifest.pairSha256, authority },
+    };
+  }
 
   if ("authorityAuditId" in approval && baseline.version === 4) {
     const { allowedFields, acquisition: _acquisition, ...pins } = approval;

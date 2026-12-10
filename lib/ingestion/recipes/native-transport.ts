@@ -96,7 +96,8 @@ export function createNativeRecipeRequest(
 ) {
   const binding = recipeBinding.parse(bindingInput);
   const { hostname } = new URL(binding.origin);
-  const paths = new Map(binding.documentPaths.map((path) => [binding.origin + path, path]));
+  const fetchPaths = binding.entryFetchPath ? [binding.entryFetchPath] : binding.documentPaths;
+  const paths = new Map(fetchPaths.map((path) => [binding.origin + path, path]));
 
   return async (url: string, { signal }: { redirect: "manual"; signal: AbortSignal }) => {
     const path = paths.get(url);

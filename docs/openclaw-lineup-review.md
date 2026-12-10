@@ -145,6 +145,25 @@ An older application rollback leaves these rows untouched. Once date support
 returns, pending rows resume delivery under the existing retry and current-case
 checks. The recipe recovery fingerprint includes this prefix.
 
+## Complete executable candidate review
+
+A whole candidate that requires a known-date correction uses the same restricted
+review client. The event binds the exact pending attempt, edition, generation and
+capture. The response includes the before and after intervals, the full proposed
+diff and source evidence checked against the sealed capture.
+
+Use `candidate-inspect EVENT SOURCE ATTEMPT CANDIDATE EDITION CAPTURE GENERATION MANIFEST_SHA`.
+Only when all changes are verified, use `candidate-approve` with the same arguments,
+the exact decision digest and `confirm-date-correction`. The usual receipt rules
+apply. Uncertain evidence and unsupported roster changes remain in the protected
+review queue.
+
+Install the matching client, date command, receiver and transport validator before
+enabling `candidateReviewTool`. Probe both directions with the existing isolated
+connection check and an unknown candidate event. Keep the date-only tool enabled.
+The existing queue stores this profile under `import-candidate-review-v1-recipe-*`.
+An earlier release ignores that prefix and the recovery fingerprint includes it.
+
 ## Stored parser repair
 
 A native parser failure with sealed evidence can dispatch one

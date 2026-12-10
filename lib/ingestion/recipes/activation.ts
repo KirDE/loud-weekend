@@ -24,7 +24,7 @@ import {
   type Captures,
 } from "./drafts.ts";
 import {
-  matchesProgramDateAuthority,
+  matchesProgramSourceAuthority,
   matchesProgramRegistration,
   prepareProgramSelection,
   programAuthorityReceipt,
@@ -214,7 +214,12 @@ async function readProgramSelectionReview(
           programEvidence.registrationAuditId,
         )) ||
         ("authorityAuditId" in programEvidence &&
-          !(await matchesProgramDateAuthority(tx, source, programEvidence.authorityAuditId)))
+          !(await matchesProgramSourceAuthority(
+            tx,
+            source,
+            programEvidence.authorityAuditId,
+            programEvidence,
+          )))
       )
         throw new RecipeSelectionConflictError(
           "Executable recipe registration or source did not match",
@@ -263,12 +268,15 @@ async function requireEquivalentProgramPredecessor(
   current: { revision: number | null; generation: number } | null,
   proof: NonNullable<Awaited<ReturnType<typeof readProgramSelectionReview>>>["programProof"],
 ) {
-  const dates = "authorityAuditId" in proof;
-  const conflict = dates
-    ? "Executable recipe must preserve the current dates authority"
-    : "Executable recipe must preserve the current lineup authority";
+  const wholeSource = "authorityAuditId" in proof;
+  const conflict =
+    "profile" in proof.authority
+      ? "Executable recipe must preserve the current source authority"
+      : wholeSource
+        ? "Executable recipe must preserve the current dates authority"
+        : "Executable recipe must preserve the current lineup authority";
   if (!current?.revision) {
-    if (dates) return; // A reviewed whole-source dates program can take over the direct legacy source.
+    if (wholeSource) return; // Reviewed authority covers the direct legacy source.
     throw new RecipeSelectionConflictError(conflict);
   }
   const previous = await loadApplicableStoredRecipeDraft(tx, {
@@ -304,7 +312,7 @@ async function requireEquivalentProgramPredecessor(
   const links = previous.recipe.steps[0].lineupLinkInterval;
   if (
     !("artistPathPrefix" in proof.authority) ||
-    !("scopedLinks" in proof.observation) ||
+    !("observation" in proof && "scopedLinks" in proof.observation) ||
     !links ||
     previous.binding.origin + previous.binding.entryPath !== proof.authority.sourceUrl ||
     links.artistPathPrefix !== proof.authority.artistPathPrefix ||
@@ -562,7 +570,12 @@ export async function changeRecipeActivation(
             ("authorityAuditId" in proof &&
               !(
                 proof.authorityAuditId &&
-                (await matchesProgramDateAuthority(tx, source, proof.authorityAuditId))
+                (await matchesProgramSourceAuthority(
+                  tx,
+                  source,
+                  proof.authorityAuditId,
+                  proof.authority,
+                ))
               )) ||
             !(await matchesProgramRegistration(
               tx,
@@ -685,7 +698,7 @@ export async function readActiveStoredRecipe(
     !source ||
     source.identity.festivalSlug !== proof.authority.festivalSlug ||
     ("authorityAuditId" in proof &&
-      !(await matchesProgramDateAuthority(tx, source, proof.authorityAuditId)))
+      !(await matchesProgramSourceAuthority(tx, source, proof.authorityAuditId, proof.authority)))
   )
     throw new RecipeNotApplicableError("Executable recipe selection has no matching approval");
   return { ...pair, ...active, programAuthority: proof.authority };

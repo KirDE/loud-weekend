@@ -85,6 +85,70 @@ const editionOrganizerCandidateFields = new Set([
   "observedEditionYears",
 ]);
 
+/** Store a reconciled candidate inside the caller's existing attempt and source transaction. */
+export async function recordIngestionCandidate(
+  tx: Prisma.TransactionClient,
+  {
+    runId,
+    attemptId,
+    festivalSlug,
+    sourceYear,
+    supersedesId,
+    result,
+  }: {
+    runId: string;
+    attemptId: string;
+    festivalSlug: string;
+    sourceYear?: number;
+    supersedesId?: string;
+    result: IngestionResult;
+  },
+) {
+  const candidate = await tx.ingestionCandidate.create({
+    data: {
+      runId,
+      attemptId,
+      festivalSlug,
+      schemaVersion: result.schemaVersion,
+      sourceEdition: result.candidate.startDate,
+      sourceYear,
+      normalized: result.candidate as Prisma.InputJsonValue,
+      warnings: result.candidate.warnings,
+      publishable: result.publishable,
+      supersedesId,
+    },
+  });
+  if (result.candidate.evidence.length)
+    await tx.ingestionEvidence.createMany({
+      data: result.candidate.evidence.map((e) => ({
+        candidateId: candidate.id,
+        field: e.field,
+        sourceUrl: e.sourceUrl,
+        excerpt: e.excerpt?.slice(0, MAX_EVIDENCE_EXCERPT),
+        contentHash:
+          e.contentHash ??
+          createHash("sha256")
+            .update(e.excerpt ?? JSON.stringify(result.candidate[e.field] ?? null))
+            .digest("hex"),
+        observedValue: (result.candidate[e.field] ?? null) as Prisma.InputJsonValue,
+        observedAt: new Date(e.observedAt),
+        adapter: e.adapter ?? "festival-extractor-v1",
+      })),
+    });
+  if (result.changes.length)
+    await tx.ingestionDiff.createMany({
+      data: result.changes.map((d) => ({
+        candidateId: candidate.id,
+        field: d.field,
+        beforeValue: (d.before ?? null) as Prisma.InputJsonValue,
+        afterValue: (d.after ?? null) as Prisma.InputJsonValue,
+        reviewRequired: d.reviewRequired,
+        policyVersion: INGESTION_POLICY_VERSION,
+      })),
+    });
+  return candidate;
+}
+
 export async function persistAttempt(db: PrismaClient, input: AttemptInput) {
   return db.$transaction(async (tx) => {
     if (input.legacySource) {
@@ -216,50 +280,16 @@ export async function persistAttempt(db: PrismaClient, input: AttemptInput) {
         orderBy: { createdAt: "desc" },
         select: { id: true },
       });
-      const candidate = await tx.ingestionCandidate.create({
-        data: {
-          runId: input.runId,
-          attemptId: attempt.id,
-          festivalSlug: input.festivalSlug,
-          schemaVersion: result.schemaVersion,
-          sourceEdition: result.candidate.startDate,
-          sourceYear: result.candidate.startDate
-            ? Number(result.candidate.startDate.slice(0, 4))
-            : organizer?.editionYear,
-          normalized: result.candidate as Prisma.InputJsonValue,
-          warnings: result.candidate.warnings,
-          publishable: result.publishable,
-          supersedesId: prior?.id,
-        },
+      await recordIngestionCandidate(tx, {
+        runId: input.runId,
+        attemptId: attempt.id,
+        festivalSlug: input.festivalSlug,
+        sourceYear: result.candidate.startDate
+          ? Number(result.candidate.startDate.slice(0, 4))
+          : organizer?.editionYear,
+        supersedesId: prior?.id,
+        result,
       });
-      if (result.candidate.evidence.length)
-        await tx.ingestionEvidence.createMany({
-          data: result.candidate.evidence.map((e) => ({
-            candidateId: candidate.id,
-            field: e.field,
-            sourceUrl: e.sourceUrl,
-            excerpt: e.excerpt?.slice(0, MAX_EVIDENCE_EXCERPT),
-            contentHash:
-              e.contentHash ??
-              createHash("sha256")
-                .update(e.excerpt ?? JSON.stringify(result.candidate[e.field] ?? null))
-                .digest("hex"),
-            observedValue: (result.candidate[e.field] ?? null) as Prisma.InputJsonValue,
-            observedAt: new Date(e.observedAt),
-            adapter: e.adapter ?? "festival-extractor-v1",
-          })),
-        });
-      if (result.changes.length)
-        await tx.ingestionDiff.createMany({
-          data: result.changes.map((d) => ({
-            candidateId: candidate.id,
-            field: d.field,
-            beforeValue: (d.before ?? null) as Prisma.InputJsonValue,
-            afterValue: (d.after ?? null) as Prisma.InputJsonValue,
-            reviewRequired: d.reviewRequired,
-            policyVersion: INGESTION_POLICY_VERSION,
-          })),
-        });
     }
     if (result && !input.error && !independent)
       await recordSuccessfulIngestionCheck(tx, input.festivalSlug, input.endedAt, attempt.id);

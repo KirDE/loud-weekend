@@ -14,6 +14,8 @@ import {
 } from "../recipes/catalogue-context.ts";
 import { RecipeNotApplicableError, loadApplicableStoredRecipeDraft } from "../recipes/drafts.ts";
 import { readRecipeImportEvent } from "../recipes/import-event.ts";
+import { readProgramCandidateApproval } from "../recipes/program-candidate-receipt.ts";
+import { programCandidateAcknowledgement } from "../recipes/program-candidate-plan.ts";
 import { programCaptureInput } from "../recipes/program-captures.ts";
 import { readProgramFailureAudit } from "../recipes/program-repair-event.ts";
 import { verifyProgramObservation } from "../recipes/program-review-preview.ts";
@@ -28,9 +30,11 @@ import {
 import { readDateReviewApproval } from "../recipes/review-date-receipt.ts";
 import { lockRecipeReviewAdministrator } from "../recipes/review-preflight.ts";
 import { matchesRecipeStagingAudit } from "../recipes/review-receipt.ts";
+import { recipeEntryFetchUrl } from "../recipes/schema.ts";
 import { readSealedRecipeManifest } from "../recipes/sealed-replay.ts";
 import {
   readRecipeSourceAuthority,
+  recordsCompleteCandidateAuthority,
   recordsCompleteDateAuthority,
 } from "../recipes/source-authority.ts";
 import type { RecipeProgramResult } from "./protocol.ts";
@@ -163,7 +167,10 @@ export function verifyRepairResult(
 ) {
   if (result.status !== "parsed") return repairBlocked(result.reason);
   const input = programCaptureInput(draft.binding, capture.captures);
-  return verifyProgramObservation(result.value, input.documents[0], authority);
+  const proof = verifyProgramObservation(result.value, input.documents[0], authority);
+  if (proof.status === "diagnostic") return repairBlocked("programCandidateEvidenceUnproven");
+  if (proof.status === "blocked" || "observation" in proof) return proof;
+  return { status: "verified" as const, observation: { candidate: proof.candidate } };
 }
 
 async function readHealthyCapture(
@@ -171,12 +178,20 @@ async function readHealthyCapture(
   key: Pick<CaseMetadata, "sourceId" | "generation" | "revision" | "programSha256">,
   authority: ProgramAuthority,
   lastSuccessAt: Date,
+  entryFetchUrl: string,
 ) {
   const { sourceId, generation, revision } = key;
-  const dates = authority.allowedFields[0] === "startDate";
+  const wholeCandidate = "profile" in authority;
+  const dates = !wholeCandidate && authority.allowedFields[0] === "startDate";
   const latest = await tx.ingestionAttempt.findFirst({
     where: {
-      status: { in: dates ? ["UNCHANGED", "REVIEW"] : ["REVIEW"] },
+      status: {
+        in: wholeCandidate
+          ? ["UNCHANGED", "PUBLISHABLE", "REVIEW"]
+          : dates
+            ? ["UNCHANGED", "REVIEW"]
+            : ["REVIEW"],
+      },
       error: null,
       endedAt: { lte: lastSuccessAt },
       requestedUrl: authority.sourceUrl,
@@ -192,6 +207,7 @@ async function readHealthyCapture(
     select: {
       id: true,
       status: true,
+      endedAt: true,
       httpStatus: true,
       finalUrl: true,
       candidate: { select: { id: true, sourceYear: true } },
@@ -202,6 +218,63 @@ async function readHealthyCapture(
   const { candidate, recipeCapture } = latest;
   if (!recipeCapture?.pinId) return null;
   const { id: captureId, pinId: attemptPinId, manifestSha256 } = recipeCapture;
+  if (wholeCandidate) {
+    if (
+      latest.httpStatus !== 200 ||
+      latest.finalUrl !== entryFetchUrl ||
+      !candidate ||
+      candidate.sourceYear !== authority.editionYear
+    )
+      return null;
+    if (latest.status === "REVIEW") {
+      const approval = await readProgramCandidateApproval(tx, candidate.id);
+      return approval.status === "approved" &&
+        approval.attemptPinId === attemptPinId &&
+        approval.completedAt === lastSuccessAt.toISOString() &&
+        approval.intent.captureId === captureId &&
+        approval.intent.manifestSha256 === manifestSha256
+        ? { captureId, dateApproval: null, approvedCandidateDateAuditId: approval.auditId }
+        : null;
+    }
+    const [audit, duplicate] = await tx.adminAuditEntry.findMany({
+      where: {
+        actorId: null,
+        actorLabel: RECIPE_WORKER_LABEL,
+        action: programCandidateAcknowledgement,
+        target: latest.id,
+        createdAt: latest.endedAt,
+      },
+      select: { metadata: true },
+      take: 2,
+    });
+    const parsed = z
+      .object({
+        captureId: z.uuidv4(),
+        attemptPinId: z.uuidv4(),
+        manifestSha256: sha256,
+        expectedYear: z.int(),
+        candidateId: z.string().min(1),
+        publicationId: z.string().min(1).nullable(),
+      })
+      .safeParse(audit?.metadata);
+    if (
+      !parsed.success ||
+      duplicate ||
+      parsed.data.captureId !== captureId ||
+      parsed.data.attemptPinId !== attemptPinId ||
+      parsed.data.manifestSha256 !== manifestSha256 ||
+      parsed.data.expectedYear !== authority.editionYear ||
+      parsed.data.candidateId !== candidate.id
+    )
+      return null;
+    const publication = await tx.catalogPublication.findUnique({
+      where: { sourceId: "ingestion:" + candidate.id },
+      select: { id: true },
+    });
+    return (publication?.id ?? null) === parsed.data.publicationId
+      ? { captureId, dateApproval: null }
+      : null;
+  }
   if (dates) {
     if (latest.httpStatus !== 200 || latest.finalUrl !== authority.sourceUrl) return null;
     if (latest.status === "REVIEW") {
@@ -338,7 +411,9 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
     (!scopeApproval ||
       !("authorityAuditId" in proof) ||
       scopeApproval.id !== proof.authorityAuditId ||
-      !recordsCompleteDateAuthority(scopeApproval))
+      !("profile" in authority
+        ? recordsCompleteCandidateAuthority(scopeApproval, authority.allowedFields)
+        : recordsCompleteDateAuthority(scopeApproval)))
   )
     return repairBlocked("selectionChanged");
   const pin = {
@@ -363,7 +438,13 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
     return repairBlocked("healthyCaptureUnavailable");
   const baseline = await readRecipeCatalogueContext(tx, draft.editionId, version);
   const nativeControl = lastSuccessAt
-    ? await readHealthyCapture(tx, pin, authority, lastSuccessAt)
+    ? await readHealthyCapture(
+        tx,
+        pin,
+        authority,
+        lastSuccessAt,
+        recipeEntryFetchUrl(draft.binding),
+      )
     : undefined;
   const workerControl = nativeControl
     ? await readRepairCapture(tx, actorId, nativeControl.captureId, now.toISOString())
@@ -391,6 +472,7 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
       authority,
     );
     const { captureId: healthyId, dateApproval } = nativeControl;
+    const dateApprovalAuditId = dateApproval?.auditId ?? nativeControl.approvedCandidateDateAuditId;
     if (
       observed.status === "verified" &&
       (!dateApproval || isDeepStrictEqual(observed.observation, dateApproval.observation))
@@ -398,7 +480,7 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
       healthyWorker = {
         ref: {
           ...captureRef(healthyId, workerControl),
-          ...(dateApproval && { dateApprovalAuditId: dateApproval.auditId }),
+          ...(dateApprovalAuditId && { dateApprovalAuditId }),
         },
         capture: workerControl,
       };

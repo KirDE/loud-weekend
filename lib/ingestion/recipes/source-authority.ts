@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
+import type { ProgramCandidateAuthority } from "../recipe-program/candidate-result.ts";
 import { migrationDigest } from "../recipe-migration-parity.ts";
 import { sha256Text } from "./capture.ts";
 import type { validateStoredRecipeDraft } from "./drafts.ts";
@@ -142,6 +143,31 @@ export function recordsCompleteDateAuthority(
     review.effects.length === 2 &&
     review.effects.includes("publication") &&
     review.effects.includes("dateMovedNotification")
+  );
+}
+
+/** Match the reviewed whole-source scope, including fields sharing ordinary-admission authority. */
+export function recordsCompleteCandidateAuthority(
+  authority: Awaited<ReturnType<typeof readRecipeSourceAuthority>>,
+  allowedFields: ProgramCandidateAuthority["allowedFields"],
+) {
+  const review = authority?.review;
+  if (!review || review.transport !== "directEntry" || review.effects.includes("other"))
+    return false;
+  const fields = review.fields.flatMap((field) =>
+    field === "ordinaryAdmission" ? ["ticketsUrl", "ticketStatus"] : [field],
+  );
+  if (!isDeepStrictEqual(fields.toSorted(), allowedFields.toSorted())) return false;
+
+  const effects = new Set(review.effects);
+  const roster = fields.includes("lineup") || fields.includes("headliners");
+  const dates = fields.includes("startDate") || fields.includes("endDate");
+  const admission = review.fields.includes("ordinaryAdmission");
+  return (
+    effects.has("publication") &&
+    (!dates || effects.has("dateMovedNotification")) &&
+    (!roster || effects.has("provider")) &&
+    (!(roster || admission) || effects.has("otherNotifications"))
   );
 }
 

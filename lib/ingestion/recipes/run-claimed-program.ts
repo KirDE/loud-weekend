@@ -27,6 +27,8 @@ function inspectOutcome(
   if (result.status === "failed") return result;
   const proof = verifyProgramObservation(result.value, document, authority);
   if (proof.status === "blocked") return { status: "failed", reason: proof.reason };
+  if ("candidate" in proof)
+    return { status: "candidate", diagnostic: proof.status === "diagnostic" };
   if ("locatorOverride" in proof) {
     return {
       status: "lineupCards",

@@ -1,0 +1,61 @@
+import type { Prisma } from "@prisma/client";
+import type { Festival } from "../../domain/festival.ts";
+import { notificationEventsForChanges } from "../notification-events.ts";
+import { evaluateCandidate } from "../policy.ts";
+import type { FestivalCandidate } from "../types.ts";
+import type { RecipeCatalogueContext } from "./catalogue-context.ts";
+
+export const programCandidateAcknowledgement = "ingestion.recipe.acknowledge-candidate";
+
+type Baseline = Extract<RecipeCatalogueContext, { version: 4 }>;
+const lower = <Status extends string>(value: Status) => value.toLowerCase() as Lowercase<Status>;
+
+/** Reconcile the original candidate with the edition and identity projection used by ingestion. */
+export async function planProgramCandidate(
+  tx: Prisma.TransactionClient,
+  baseline: Baseline,
+  candidate: FestivalCandidate,
+) {
+  const festival = await tx.festival.findUnique({
+    where: { id: baseline.festivalId, slug: candidate.festivalSlug },
+    select: {
+      slug: true,
+      name: true,
+      country: true,
+      countryCode: true,
+      city: true,
+      officialUrl: true,
+      updatedAt: true,
+      genres: true,
+    },
+  });
+  if (!festival) return { status: "blocked" as const, reason: "catalogueChanged" as const };
+  const artists = await tx.artist.findMany({
+    select: { id: true, slug: true, name: true, aliases: true },
+  });
+  const announced = baseline.lineup.filter(({ status }) => status === "ANNOUNCED");
+  const current: Festival = {
+    ...festival,
+    city: festival.city ?? undefined,
+    updatedAt: festival.updatedAt.toISOString(),
+    editionYear: baseline.year,
+    startDate: baseline.startDate ?? undefined,
+    endDate: baseline.endDate ?? undefined,
+    status: lower(baseline.status),
+    completeness: lower(baseline.completeness),
+    ticketStatus: lower(baseline.tickets.ticketStatus),
+    ticketsUrl: baseline.tickets.ticketsUrl ?? undefined,
+    headliners: announced
+      .filter(({ billing }) => billing === "HEADLINER")
+      .map(({ artist }) => artist.name),
+    lineup: announced
+      .filter(({ billing }) => billing === "LINEUP")
+      .map(({ artist }) => artist.name),
+  };
+  const result = evaluateCandidate(current, candidate, artists);
+  return {
+    status: "planned" as const,
+    result,
+    notificationEvents: notificationEventsForChanges(current, result.changes, result.fetchedAt),
+  };
+}

@@ -72,6 +72,7 @@ records(scope, payload) AS (
   SELECT 'OperationalState', to_jsonb(row) FROM public."OperationalState" AS row
   WHERE key LIKE 'import-event-recipe-%'
      OR key LIKE 'import-date-review-v1-recipe-%'
+     OR key LIKE 'import-candidate-review-v1-recipe-%'
      OR key LIKE 'recipe-early-observation-%'
      OR key LIKE 'recipe-archive-episode-%'
      OR key LIKE 'import-dispatch-%'

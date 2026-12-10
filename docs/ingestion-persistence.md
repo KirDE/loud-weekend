@@ -79,6 +79,33 @@ pair; the binding and recipe each keep their own revision. Within a source,
 reusing a component ID and revision requires identical content. Changing a
 selector can reuse the binding, and changing a binding can reuse the recipe.
 
+### Executable recipes returning an ingestion candidate
+
+A stored program may return the same `FestivalCandidate` as an established
+importer. Keep source extraction and evidence locations in the program.
+Register the exact immutable revision and review the full source scope before
+selection. The approval includes the fields and effects covered by the source
+and the current-edition and ordinary-admission evidence needed to check the
+program's output.
+
+When the official registered entry has a stable same-origin endpoint, the
+binding may name that exact direct fetch path. The source identity stays tied
+to its original registered URL. The capture records the actual requested and
+final URL. Transport still rejects any further redirect from the approved path.
+
+The worker acquires the registered entry and seals the original candidate with
+that input. It checks the candidate's source, observation time, edition and field
+coverage, then reads the claimed visible witnesses from the captured document.
+Absent stock produces no stock change. Conflicting evidence and established
+date or roster changes that require review cannot publish automatically.
+
+The existing ingestion comparison and writer handle identity, ordered lineup
+additions, catalogue changes and publication effects. The normal worker
+transaction owns the attempt, candidate and source acknowledgement. Replaying
+an unchanged candidate records the attempt without a new publication. A failed
+verification retains the source backoff and the existing scoped program repair
+event.
+
 ### Recover one source without replaying external effects
 
 For [#890](https://github.com/KirDE/loud-weekend/issues/890), record the exact

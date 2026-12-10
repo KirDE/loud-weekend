@@ -1,8 +1,9 @@
+import { verifyProgramCandidateEvidence } from "../recipe-program/candidate-evidence.ts";
 import { verifyProgramCardLineupEvidence } from "../recipe-program/card-lineup-evidence.ts";
 import { verifyProgramDateEvidence } from "../recipe-program/date-evidence.ts";
 import { verifyProgramLineupEvidence } from "../recipe-program/evidence.ts";
 import type { RecipeProgramDocument, RecipeProgramResult } from "../recipe-program/protocol.ts";
-import type { Capture } from "./capture.ts";
+import { sha256Text, type Capture } from "./capture.ts";
 import { programCaptureInput } from "./program-captures.ts";
 import type { ProgramAuthority } from "./program-selection.ts";
 import { RecipeReplayError, type diagnoseRecipeReplay } from "./replay.ts";
@@ -16,7 +17,9 @@ export function verifyProgramObservation(
 ):
   | ReturnType<typeof verifyProgramCardLineupEvidence>
   | ReturnType<typeof verifyProgramLineupEvidence>
-  | ReturnType<typeof verifyProgramDateEvidence> {
+  | ReturnType<typeof verifyProgramDateEvidence>
+  | ReturnType<typeof verifyProgramCandidateEvidence> {
+  if ("profile" in authority) return verifyProgramCandidateEvidence(value, document, authority);
   if ("cardWitness" in authority)
     return verifyProgramCardLineupEvidence(value, document, authority);
   if ("artistPathPrefix" in authority)
@@ -73,16 +76,14 @@ export function programReviewPreview(
   }
   const verified = verifyProgramObservation(result.value, document, authority);
   if (verified.status === "blocked") return verified;
-  const { observation } = verified;
-  const evidence =
-    "evidence" in observation
-      ? observation.evidence
-      : {
-          stepId: observation.stepId,
-          documentSha256: observation.documentSha256,
-          url: observation.url,
-          observedAt: observation.observedAt,
-        };
+  const observation = "observation" in verified ? verified.observation : undefined;
+  const lineup = observation && "evidence" in observation ? observation : undefined;
+  const evidence = lineup?.evidence ?? {
+    stepId: document.stepId,
+    documentSha256: sha256Text(document.body),
+    url: document.url,
+    observedAt: document.observedAt,
+  };
   const preview: ReturnType<typeof diagnoseRecipeReplay> = {
     bindingId: binding.bindingId,
     bindingRevision: binding.revision,
@@ -90,7 +91,7 @@ export function programReviewPreview(
     recipeRevision: recipe.revision,
     editionYear: binding.editionYear,
     documents: [evidence],
-    observations: "evidence" in observation ? { lineup: observation } : {},
+    observations: lineup ? { lineup } : {},
     steps: [{ stepId: evidence.stepId, required: true, outcome: "collected", evidence }],
     requiredCollectionComplete: true,
   };
@@ -100,6 +101,13 @@ export function programReviewPreview(
     ...("witnesses" in verified && {
       dateObservation: verified.observation,
       dateWitnesses: verified.witnesses,
+    }),
+    ...("candidate" in verified && {
+      programCandidate: {
+        ...verified.candidate,
+        evidence: verified.status === "verified" ? verified.verifiedEvidence : [],
+      },
+      diagnostic: verified.status === "diagnostic",
     }),
   };
 }
