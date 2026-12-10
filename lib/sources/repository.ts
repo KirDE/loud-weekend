@@ -4,10 +4,12 @@ import type { FestivalSource, ParserStrategy, RefreshPolicy } from "../ingestion
 
 type Database = PrismaClient | Prisma.TransactionClient;
 type SourceLane = "legacy" | "recipe";
+type LegacySelection = { legacySelectionGeneration: number };
 type LegacySourceIdentity = Pick<
   ConfiguredSource,
   "id" | "festivalSlug" | "url" | "editionYear" | "parserKey"
->;
+> &
+  LegacySelection;
 const legacySelection = {
   OR: [{ recipeActivation: { is: null } }, { recipeActivation: { is: { revision: null } } }],
 } satisfies Prisma.FestivalSourceWhereInput;
@@ -207,21 +209,36 @@ export function mapSource(
   };
 }
 
+function readConfiguredSourceRows(db: Database, where: Prisma.FestivalSourceWhereInput) {
+  return db.festivalSource.findMany({
+    where,
+    include: {
+      edition: { select: { festivalId: true, year: true } },
+      recipeActivation: { select: { revision: true, generation: true } },
+    },
+    orderBy: [{ festivalSlug: "asc" }, { url: "asc" }],
+  });
+}
+
 export async function listConfiguredSources(
   db: Database,
   festivalSlug?: string,
-  scope: "all" | "legacy" = "all",
 ): Promise<ConfiguredSource[]> {
-  return (
-    await db.festivalSource.findMany({
-      where: { festivalSlug, ...(scope === "legacy" && legacySelection) },
-      include: {
-        edition: { select: { festivalId: true, year: true } },
-        recipeActivation: { select: { revision: true } },
-      },
-      orderBy: [{ festivalSlug: "asc" }, { url: "asc" }],
-    })
-  ).map((row) => mapSource(row, row.recipeActivation?.revision == null ? "legacy" : "recipe"));
+  const rows = await readConfiguredSourceRows(db, { festivalSlug });
+  return rows.map((row) =>
+    mapSource(row, row.recipeActivation?.revision == null ? "legacy" : "recipe"),
+  );
+}
+
+export async function listLegacyConfiguredSources(
+  db: Database,
+  festivalSlug?: string,
+): Promise<(ConfiguredSource & LegacySelection)[]> {
+  const rows = await readConfiguredSourceRows(db, { festivalSlug, ...legacySelection });
+  return rows.map((row) => ({
+    ...mapSource(row),
+    legacySelectionGeneration: row.recipeActivation?.generation ?? 0,
+  }));
 }
 
 export async function assertLegacySourceExecution(db: Database, source: LegacySourceIdentity) {
@@ -235,9 +252,10 @@ export async function assertLegacySourceExecution(db: Database, source: LegacySo
       enabled: true,
       ...legacySelection,
     },
-    select: { id: true },
+    select: { recipeActivation: { select: { generation: true } } },
   });
-  if (!row) throw new Error("Source no longer allows legacy ingestion");
+  if (!row || (row.recipeActivation?.generation ?? 0) !== source.legacySelectionGeneration)
+    throw new Error("Source no longer allows legacy ingestion from the collected selection");
 }
 
 /** Serialize a no-lease legacy write with activation without holding a lock across fetch. */

@@ -13,7 +13,11 @@ import {
 import { previewRecipeDraft, registerRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
 import { createIngestionRun, persistAttempt } from "../lib/ingestion/repository.ts";
 import type { IngestionResult } from "../lib/ingestion/types.ts";
-import { listConfiguredSources, sourceParserKey } from "../lib/sources/repository.ts";
+import {
+  listConfiguredSources,
+  listLegacyConfiguredSources,
+  sourceParserKey,
+} from "../lib/sources/repository.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
@@ -76,7 +80,7 @@ test("one DB selection fences legacy CLI, stale writes and unsupported fallback"
   });
   const where = { id: source.id };
   t.after(() => db.festivalSource.update({ where, data: { enabled: false } }));
-  const available = await listConfiguredSources(db, slug, "legacy");
+  const available = await listLegacyConfiguredSources(db, slug);
   assert.equal(available.length, 1);
   const [collected] = available;
   const scope = { sourceId: source.id, editionId: edition.id, actorId: actor.id };
@@ -124,7 +128,7 @@ test("one DB selection fences legacy CLI, stale writes and unsupported fallback"
     reason: "Select first recipe",
   };
   await changeRecipeActivation(db, first);
-  assert.deepEqual(await listConfiguredSources(db, slug, "legacy"), []);
+  assert.deepEqual(await listLegacyConfiguredSources(db, slug), []);
   assert.equal((await listConfiguredSources(db, slug))[0].id, source.id);
   const runCount = await db.ingestionRun.count();
   const child = spawnSync(
@@ -253,5 +257,32 @@ test("one DB selection fences legacy CLI, stale writes and unsupported fallback"
     }),
     { sourceId: source.id, generation: 4, revision: null },
   );
-  assert.equal((await listConfiguredSources(db, slug, "legacy"))[0].parserKey, legacy.parserKey);
+  const [returnedLegacy] = await listLegacyConfiguredSources(db, slug);
+  assert.equal(returnedLegacy.parserKey, collected.parserKey);
+  assert.equal(returnedLegacy.legacySelectionGeneration, 4);
+  const newAttempt = {
+    runId: run.id,
+    festivalSlug: slug,
+    requestedUrl: url,
+    durationMs: 1,
+    startedAt: new Date(),
+    endedAt: new Date(),
+    error: "fixture",
+  };
+  await assert.rejects(
+    persistAttempt(db, { ...newAttempt, legacySource: collected }),
+    /no longer allows legacy ingestion/,
+  );
+  await assert.rejects(
+    publishIngestionResult(db, {
+      legacySource: collected,
+      attemptId: randomUUID(),
+      sourceCommit: "test",
+      result,
+    }),
+    /no longer allows legacy ingestion/,
+  );
+  assert.equal(await db.ingestionAttempt.count({ where: { runId: run.id } }), 0);
+  await persistAttempt(db, { ...newAttempt, legacySource: returnedLegacy });
+  assert.equal(await db.ingestionAttempt.count({ where: { runId: run.id } }), 1);
 });

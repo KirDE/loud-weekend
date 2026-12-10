@@ -613,7 +613,10 @@ test("recipe activation and rollback are audited without catalogue writes", asyn
     lastError: "fetch_error",
     failureStartedAt: new Date("2026-12-02T10:00:00.000Z"),
   };
-  await db.festivalSource.update({ where: { id: source.id }, data: schedule });
+  await db.festivalSource.update({
+    where: { id: source.id },
+    data: { ...schedule, parserKey: "manual_review" },
+  });
   const state = async () => ({
     source: await db.festivalSource.findUnique({ where: { id: source.id } }),
     audit: await db.adminAuditEntry.findMany({
@@ -918,7 +921,10 @@ test("route revisions remain replayable but only the currently registered route 
     reason: "Validate immutable recipe fixture",
     target: { revision, captures: makeCaptures(url) },
   });
-  await db.festivalSource.update({ where: { id: source.id }, data: { url: nextUrl } });
+  await db.festivalSource.update({
+    where: { id: source.id },
+    data: { url: nextUrl, parserKey: "manual_review" },
+  });
   await registerRecipeDraft(
     db,
     scope,
@@ -6750,6 +6756,10 @@ test("ticket baselines compare exact claim-time values and bounded field provena
 test("revision rollback preserves a committed notification and its original retry lineage", async () => {
   const { origin, festival, edition, source, user, scope, makeBinding, makeRecipe } =
     await createFixture("pending-notification-rollback");
+  await db.festivalSource.update({
+    where: { id: source.id },
+    data: { parserKey: "manual_review" },
+  });
   await db.user.update({ where: { id: user.id }, data: { emailVerifiedAt: new Date() } });
   const festivalId = festival.slug + ":" + edition.year;
   await db.notificationPreference.create({
