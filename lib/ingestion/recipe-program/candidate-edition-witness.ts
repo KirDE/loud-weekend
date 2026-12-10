@@ -39,11 +39,10 @@ export function hasCurrentLineupEdition(
   credits: ReadonlySet<AnyNode>,
   editionYear: number,
 ) {
-  const enclosing = region.parentsUntil("main");
+  const enclosing = region.parentsUntil("main").add(region.closest("main"));
   const branches = [...credits].flatMap((node) => html(node).parentsUntil(region).toArray());
   const editionLabels = region
     .add(enclosing)
-    .add(region.closest("main"))
     .add(branches)
     .add([...credits]);
   const hasOtherYear = (label: string | undefined) =>
