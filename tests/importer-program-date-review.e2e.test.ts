@@ -535,11 +535,19 @@ test("Clawdbie reviews an exact date event, explicitly confirms the correction a
   assert.equal(await db.catalogPublication.count({ where: { festivalSlug: f.slug } }), 0);
 
   const sent: DispatchEvent[] = [];
-  const previousReceiver = await drainImportEvents(db, async (outgoing) => {
-    if (outgoing.eventId !== event.eventId) return;
-    sent.push(outgoing);
-    throw new Error("Old receiver rejects the unknown date event");
+  // Quality runs several suites on this DB. Exercise only this fixture's row.
+  await db.operationalState.update({
+    where: { key: outboxKey },
+    data: { updatedAt: new Date(0) },
   });
+  const previousReceiver = await drainImportEvents(
+    db,
+    async (outgoing) => {
+      sent.push(outgoing);
+      throw new Error("Old receiver rejects the unknown date event");
+    },
+    1,
+  );
   assert.equal(previousReceiver.failed, 1);
   assert.deepEqual([...sent], [event]);
   const deferred = await db.operationalState.findUniqueOrThrow({ where: { key: outboxKey } });
@@ -559,11 +567,18 @@ test("Clawdbie reviews an exact date event, explicitly confirms the correction a
   );
   await db.operationalState.update({
     where: { key: outboxKey },
-    data: { payload: { ...(deferred.payload as object), notBefore: new Date(0).toISOString() } },
+    data: {
+      updatedAt: new Date(0),
+      payload: { ...(deferred.payload as object), notBefore: new Date(0).toISOString() },
+    },
   });
-  await drainImportEvents(db, async (outgoing) => {
-    sent.push(outgoing);
-  });
+  await drainImportEvents(
+    db,
+    async (outgoing) => {
+      sent.push(outgoing);
+    },
+    1,
+  );
   await drainImportEvents(db, async (outgoing) => {
     sent.push(outgoing);
   });
