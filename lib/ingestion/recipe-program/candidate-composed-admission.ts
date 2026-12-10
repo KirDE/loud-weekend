@@ -10,6 +10,7 @@ import {
   witnessText,
 } from "./candidate-composed-lineup.ts";
 import {
+  copyVisibleDescendants,
   hasCurrentEditionMarkers,
   MAX_SCOPED_EVIDENCE_ELEMENTS,
 } from "./candidate-edition-witness.ts";
@@ -63,6 +64,30 @@ const words = (value: string) =>
     .match(/[\p{L}\p{N}]+/gu)
     ?.join(" ") ?? "";
 
+type Selection = ReturnType<CheerioAPI>;
+
+function visibleInEdition(html: CheerioAPI, selected: Selection, year: number) {
+  return (
+    admissionVisible(html, selected) &&
+    hasCurrentEditionMarkers(html, selected.add(selected.parentsUntil("html")), year)
+  );
+}
+
+function currentProductText(html: CheerioAPI, selected: Selection, year: number) {
+  if (
+    selected.length !== 1 ||
+    selected.find("*").length > MAX_SCOPED_EVIDENCE_ELEMENTS ||
+    !visibleInEdition(html, selected, year)
+  )
+    return;
+  const visible = copyVisibleDescendants(html, selected);
+  visible
+    .find("*")
+    .filter((_, node) => !hasCurrentEditionMarkers(html, html(node), year))
+    .remove();
+  return normalizedText(renderedTicketText(visible));
+}
+
 function sellerText(html: CheerioAPI, selected: ReturnType<CheerioAPI>) {
   const hidden = selected.find("*").filter((_, node) => !admissionVisible(html, html(node)));
   if (hidden.text().trim() || hidden.is("img[alt],[aria-label],[title]")) return;
@@ -87,15 +112,16 @@ export function readOrdinaryPage(
   const cards = section.find(scope.cards);
   if (cards.length > 32) return;
   const ordinary = cards.filter(
-    (_, node) => witnessText(html, html(node).find(scope.product.selector)) === scope.product.text,
+    (_, node) =>
+      currentProductText(html, html(node).find(scope.product.selector), year) ===
+      scope.product.text,
   );
   if (ordinary.length > 1) return;
   const checkedSale = { navigation: heading, stock: undefined };
   if (
     ordinary.length !== 1 ||
     !usableEditorialBranch(html, ordinary, year) ||
-    !hasCurrentEditionMarkers(html, ordinary.add(ordinary.find("*")), year) ||
-    witnessText(html, ordinary.find(scope.duration.selector)) !== scope.duration.text
+    currentProductText(html, ordinary.find(scope.duration.selector), year) !== scope.duration.text
   )
     return checkedSale;
   const ancestors = ordinary.parents().toArray();
@@ -105,7 +131,7 @@ export function readOrdinaryPage(
   if (
     !usableEditorialBranch(html, group, year) ||
     group.find(scope.cards).length !== 1 ||
-    witnessText(html, group.find(scope.productGroup.label.selector)) !==
+    currentProductText(html, group.find(scope.productGroup.label.selector), year) !==
       scope.productGroup.label.text ||
     group.find("*").length > MAX_SCOPED_EVIDENCE_ELEMENTS
   )
@@ -115,7 +141,7 @@ export function readOrdinaryPage(
   const allLinks = group.find("a[href]");
   if (allLinks.length > 32) return;
   const activeLinks = allLinks.filter(
-    (_, node) => admissionVisible(html, html(node)) && admissionEnabled(html, html(node)),
+    (_, node) => visibleInEdition(html, html(node), year) && admissionEnabled(html, html(node)),
   );
   const checkouts = activeLinks.filter((_, node) => {
     const link = html(node);
@@ -135,7 +161,9 @@ export function readOrdinaryPage(
       stock: { value: "sold_out" as const, excerpt: cardProof.join(" | ") },
     };
   }
-  const prose = " " + words(renderedTicketText(group)) + " ";
+  const groupText = currentProductText(html, group, year);
+  if (groupText === undefined) return checkedSale;
+  const prose = " " + words(groupText) + " ";
   const soldOutCard = scope.soldOutCardText.some((label) =>
     prose.includes(" " + words(label) + " "),
   );

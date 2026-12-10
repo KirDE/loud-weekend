@@ -335,6 +335,7 @@ test("navigation can stay verified when ordinary stock is absent, ancillary, dis
     replaceBody(f, 2, /("ticket-info__ticket-name">\s*)3 DAYS/, "$1VIP"),
     replaceBody(f, 2, "FRI-SUN", "FRI"),
     replaceBody(f, 2, `href="${seller}"`, `aria-disabled="true" href="${seller}"`),
+    replaceBody(f, 2, `href="${seller}"`, `data-edition-year="2026" href="${seller}"`),
     replaceBody(f, 2, `href="${seller}"`, `href="https://elsewhere.test/tickets/"`),
     replaceBody(f, 2, "All tickets for Tuska 2027 are now on sale!", "Tuska 2027 is sold out!"),
   ]) {
@@ -462,4 +463,38 @@ test("ordinary card sold-out prose and surviving seller links both veto contrary
     (await verifySealedComposedProgramCandidate(await seal(disabled), f.authority)).status,
     "verified",
   );
+});
+
+test("hidden and archived sold-out text does not veto current ordinary availability", async () => {
+  const f = await fixture("en");
+  const inHeading = replaceBody(
+    f,
+    2,
+    /("ticket-info__ticket-name">\s*3 DAYS)/u,
+    "$1<span hidden>Sold out</span>",
+  );
+  assert.equal(
+    (await verifySealedComposedProgramCandidate(await seal(inHeading), f.authority)).status,
+    "verified",
+  );
+  for (const [markup, insideCard, expected] of [
+    ["<p hidden>Sold out</p>", false, "verified"],
+    ['<div style="display:none"><p>Sold out</p></div>', true, "verified"],
+    ['<div data-edition-year="2026"><p>Sold out</p></div>', false, "verified"],
+    ['<p aria-label="Archived 2026">Sold out</p>', true, "verified"],
+    ['<p data-edition-year="2027">Sold out</p>', true, "blocked"],
+    ["<p>Sold out</p>", false, "blocked"],
+  ]) {
+    const changed = replaceBody(
+      f,
+      2,
+      "</article>",
+      insideCard ? markup + "</article>" : "</article>" + markup,
+    );
+    assert.equal(
+      (await verifySealedComposedProgramCandidate(await seal(changed), f.authority)).status,
+      expected,
+      markup,
+    );
+  }
 });
