@@ -108,6 +108,14 @@ An image-only announcement keeps the original review warning. The source
 coverage may specify `ticketsUrl` independently of `ordinaryAdmission`.
 The navigation link alone cannot establish ordinary admission stock.
 
+A full-roster source may instead bind the exact page title to both stored
+edition dates. Its approved title format and official artist-card scope travel
+with the selection. The host checks the title against the selection or attempt
+catalogue baseline and verifies every ordered artist credit and official
+artist link in the same capture. The candidate contains lineup only. The title
+cannot propose different dates, and a missing artist in a complete verified
+bill stays subject to the existing removal review.
+
 The existing ingestion comparison and writer handle identity, ordered lineup
 additions, catalogue changes and publication effects. The normal worker
 transaction owns the attempt, candidate and source acknowledgement. Replaying

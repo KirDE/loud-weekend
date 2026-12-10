@@ -4,6 +4,7 @@ import { verifyProgramDateEvidence } from "../recipe-program/date-evidence.ts";
 import { verifyProgramLineupEvidence } from "../recipe-program/evidence.ts";
 import type { RecipeProgramDocument, RecipeProgramResult } from "../recipe-program/protocol.ts";
 import { sha256Text, type Capture } from "./capture.ts";
+import type { RecipeCatalogueContext } from "./catalogue-context.ts";
 import { programCaptureInput } from "./program-captures.ts";
 import type { ProgramAuthority } from "./program-selection.ts";
 import { RecipeReplayError, type diagnoseRecipeReplay } from "./replay.ts";
@@ -14,12 +15,14 @@ export function verifyProgramObservation(
   value: unknown,
   document: RecipeProgramDocument,
   authority: ProgramAuthority,
+  baseline?: RecipeCatalogueContext | null,
 ):
   | ReturnType<typeof verifyProgramCardLineupEvidence>
   | ReturnType<typeof verifyProgramLineupEvidence>
   | ReturnType<typeof verifyProgramDateEvidence>
   | ReturnType<typeof verifyProgramCandidateEvidence> {
-  if ("profile" in authority) return verifyProgramCandidateEvidence(value, document, authority);
+  if ("profile" in authority)
+    return verifyProgramCandidateEvidence(value, document, authority, baseline);
   if ("cardWitness" in authority)
     return verifyProgramCardLineupEvidence(value, document, authority);
   if ("artistPathPrefix" in authority)
@@ -57,6 +60,7 @@ export function programReviewPreview(
   captures: readonly Capture[],
   result: RecipeProgramResult,
   authority: ProgramAuthority,
+  baseline?: RecipeCatalogueContext | null,
 ) {
   if (
     binding.documentPaths.length !== 1 ||
@@ -74,7 +78,7 @@ export function programReviewPreview(
     if (!(error instanceof RecipeReplayError)) throw error;
     return { status: "blocked" as const, reason: "programCaptureMismatch" as const };
   }
-  const verified = verifyProgramObservation(result.value, document, authority);
+  const verified = verifyProgramObservation(result.value, document, authority, baseline);
   if (verified.status === "blocked") return verified;
   const observation = "observation" in verified ? verified.observation : undefined;
   const lineup = observation && "evidence" in observation ? observation : undefined;

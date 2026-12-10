@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import type { readActiveStoredRecipe } from "./activation.ts";
 import { decodeRecipeCapturePayload, RECIPE_WORKER_LABEL } from "./capture-store.ts";
+import { decodeRecipeCatalogueContext } from "./catalogue-context.ts";
 import { programCaptureInput } from "./program-captures.ts";
 import { verifyProgramObservation } from "./program-review-preview.ts";
 import { readSealedRecipeManifest, verifySealedProgramCaptures } from "./sealed-replay.ts";
@@ -95,7 +96,7 @@ export async function programRepairFailureIsCurrent(
     where: { sourceId },
     orderBy: [{ claimedAt: "desc" }, { id: "desc" }],
     take: 2,
-    select: { id: true, claimedAt: true },
+    select: { id: true, claimedAt: true, catalogueContext: true },
   });
   if (
     !latest ||
@@ -159,6 +160,11 @@ export async function programRepairFailureIsCurrent(
   const result = verified.programResult;
   if (result.status === "failed") return result.reason === audit.reason;
   const input = programCaptureInput(binding, verified.captures);
-  const evidence = verifyProgramObservation(result.value, input.documents[0], programAuthority);
+  const evidence = verifyProgramObservation(
+    result.value,
+    input.documents[0],
+    programAuthority,
+    decodeRecipeCatalogueContext(latest.catalogueContext, editionId),
+  );
   return evidence.status === "blocked" && evidence.reason === audit.reason;
 }

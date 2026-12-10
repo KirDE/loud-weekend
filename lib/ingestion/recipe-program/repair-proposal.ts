@@ -121,12 +121,13 @@ function repairMatchesEdition(
   baseline: RepairCase["baseline"],
 ) {
   if ("candidate" in observation) {
-    const { candidate } = observation;
+    const { candidate, catalogueTitleInterval } = observation;
+    const { startDate, endDate } = catalogueTitleInterval ?? candidate;
     return (
       (baseline.version === 4 || baseline.version === 5) &&
       candidate.sourceUrl === entryUrl &&
-      candidate.startDate === baseline.startDate &&
-      candidate.endDate === baseline.endDate
+      startDate === baseline.startDate &&
+      endDate === baseline.endDate
     );
   }
   if ("startDate" in observation) {
