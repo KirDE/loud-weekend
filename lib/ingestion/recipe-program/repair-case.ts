@@ -16,6 +16,7 @@ import { RecipeNotApplicableError, loadApplicableStoredRecipeDraft } from "../re
 import { readRecipeImportEvent } from "../recipes/import-event.ts";
 import { programCaptureInput } from "../recipes/program-captures.ts";
 import { readProgramFailureAudit } from "../recipes/program-repair-event.ts";
+import { verifyProgramObservation } from "../recipes/program-review-preview.ts";
 import {
   programCatalogueVersion,
   programPairSha256,
@@ -32,8 +33,6 @@ import {
   readRecipeSourceAuthority,
   recordsCompleteDateAuthority,
 } from "../recipes/source-authority.ts";
-import { verifyProgramDateEvidence } from "./date-evidence.ts";
-import { verifyProgramLineupEvidence } from "./evidence.ts";
 import type { RecipeProgramResult } from "./protocol.ts";
 
 const caseAction = "ingestion.recipe.program-repair.opened";
@@ -164,9 +163,7 @@ export function verifyRepairResult(
 ) {
   if (result.status !== "parsed") return repairBlocked(result.reason);
   const input = programCaptureInput(draft.binding, capture.captures);
-  return "artistPathPrefix" in authority
-    ? verifyProgramLineupEvidence(result.value, input.documents[0], authority)
-    : verifyProgramDateEvidence(result.value, input.documents[0], authority);
+  return verifyProgramObservation(result.value, input.documents[0], authority);
 }
 
 async function readHealthyCapture(
@@ -176,7 +173,7 @@ async function readHealthyCapture(
   lastSuccessAt: Date,
 ) {
   const { sourceId, generation, revision } = key;
-  const dates = !("artistPathPrefix" in authority);
+  const dates = authority.allowedFields[0] === "startDate";
   const latest = await tx.ingestionAttempt.findFirst({
     where: {
       status: { in: dates ? ["UNCHANGED", "REVIEW"] : ["REVIEW"] },

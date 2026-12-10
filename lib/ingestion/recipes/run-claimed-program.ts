@@ -1,8 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { PrismaClient } from "@prisma/client";
 import type { claimRecipeSourceLease } from "../lease.ts";
-import { verifyProgramDateEvidence } from "../recipe-program/date-evidence.ts";
-import { verifyProgramLineupEvidence } from "../recipe-program/evidence.ts";
 import type { RecipeProgramDocument, RecipeProgramResult } from "../recipe-program/protocol.ts";
 import { runRecipeProgram } from "../recipe-program/runner.ts";
 import { createProgramAcquirer } from "./acquisition.ts";
@@ -15,6 +13,7 @@ import {
 import { createNativeRecipeRequest } from "./native-transport.ts";
 import { createPostgresRecipeOriginBudget } from "./postgres-origin-budget.ts";
 import { programCaptureInput } from "./program-captures.ts";
+import { verifyProgramObservation } from "./program-review-preview.ts";
 import type { ProgramAuthority } from "./program-selection.ts";
 import type { ProgramCaptureOutcome } from "./sealed-replay.ts";
 
@@ -26,16 +25,21 @@ function inspectOutcome(
   authority: ProgramAuthority,
 ): ProgramCaptureOutcome {
   if (result.status === "failed") return result;
-  if ("artistPathPrefix" in authority) {
-    const proof = verifyProgramLineupEvidence(result.value, document, authority);
-    if (proof.status === "blocked") return { status: "failed", reason: proof.reason };
-    const { interval } = proof.observation;
+  const proof = verifyProgramObservation(result.value, document, authority);
+  if (proof.status === "blocked") return { status: "failed", reason: proof.reason };
+  if ("locatorOverride" in proof) {
+    return {
+      status: "lineupCards",
+      ...(proof.locatorOverride && { dateSelector: proof.locatorOverride }),
+    };
+  }
+  const { observation } = proof;
+  if ("evidence" in observation) {
+    const { interval } = observation;
     if (!interval) throw new Error("Verified executable lineup lacks its interval");
     return { status: "lineup", dateSelector: interval.selector };
   }
-  const proof = verifyProgramDateEvidence(result.value, document, authority);
-  if (proof.status === "blocked") return { status: "failed", reason: proof.reason };
-  const { startDate, endDate, primaryStatement } = proof.observation;
+  const { startDate, endDate, primaryStatement } = observation;
   return { status: "dates", startDate, endDate, primaryStatement };
 }
 

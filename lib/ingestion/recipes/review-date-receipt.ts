@@ -110,7 +110,7 @@ export async function readDateReviewApproval(tx: Prisma.TransactionClient, candi
     authority.editionYear !== baseline.year ||
     authority.sourceUrl !== observation.url ||
     candidate.attempt.requestedUrl !== authority.sourceUrl ||
-    "artistPathPrefix" in authority
+    authority.allowedFields[0] !== "startDate"
   )
     return invalid;
 

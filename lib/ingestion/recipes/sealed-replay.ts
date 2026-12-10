@@ -108,6 +108,10 @@ const manifestV2 = manifestV1
 const programOutcome = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("lineup"), dateSelector: programEvidenceLocator }),
   z.strictObject({
+    status: z.literal("lineupCards"),
+    dateSelector: programEvidenceLocator.optional(),
+  }),
+  z.strictObject({
     status: z.literal("dates"),
     startDate: z.iso.date(),
     endDate: z.iso.date(),
@@ -373,6 +377,10 @@ function programResultMatches(
     return outcome.status === "failed" && outcome.reason === result.reason;
   if (outcome.status === "lineup")
     return outcome.dateSelector === programLineupDateSelector(result.value);
+  if (outcome.status === "lineupCards") {
+    const proposal = readProgramCardLineupProposal(result.value);
+    return !!proposal && outcome.dateSelector === proposal.sourceProof.locators?.dateSelector;
+  }
   if (outcome.status === "dates") {
     const interval = programDateInterval(result.value);
     return (
@@ -605,3 +613,4 @@ export function replaySealedRecipe(
   }
   return { status: "replayed", preview, ...(acquisitionFailures && { acquisitionFailures }) };
 }
+import { readProgramCardLineupProposal } from "../recipe-program/card-lineup-evidence.ts";
