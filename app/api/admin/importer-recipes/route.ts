@@ -34,8 +34,13 @@ import {
   dateReviewEvent,
   lineupReviewEvent,
   organizerReviewEvent,
+  programCandidateReviewEvent,
   programRepairEvent,
 } from "@/lib/ingestion/recipes/import-event";
+import {
+  approveProgramCandidateReview,
+  inspectProgramCandidateReview,
+} from "@/lib/ingestion/recipes/program-candidate-review";
 import { programSelectionEvidence } from "@/lib/ingestion/recipes/program-selection";
 import { RecipeReplayError } from "@/lib/ingestion/recipes/replay";
 import { reviewArchiveEvent } from "@/lib/ingestion/recipes/review-archive-event";
@@ -164,6 +169,27 @@ const input = z.discriminatedUnion("operation", [
     operation: z.literal("approveDateInterval"),
     candidateId: id,
     intent: dateReviewIntent,
+    confirmDateCorrection: z.boolean(),
+  }),
+  z.strictObject({
+    operation: z.literal("inspectProgramCandidate"),
+    candidateId: id,
+    ...dateReviewKey.shape,
+  }),
+  z.strictObject({
+    operation: z.literal("approveProgramCandidate"),
+    candidateId: id,
+    intent: dateReviewIntent,
+    confirmDateCorrection: z.boolean(),
+  }),
+  z.strictObject({
+    operation: z.literal("inspectProgramCandidateEvent"),
+    event: programCandidateReviewEvent,
+  }),
+  z.strictObject({
+    operation: z.literal("approveProgramCandidateEvent"),
+    event: programCandidateReviewEvent,
+    decisionSha256: dateReviewIntent.shape.decisionSha256,
     confirmDateCorrection: z.boolean(),
   }),
   z.strictObject({ operation: z.literal("inspectDateEvent"), event: dateReviewEvent }),
@@ -354,6 +380,39 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       return decision(await inspectDateIntervalReview(db, { ...command, actorId }));
     case "approveDateInterval":
       return decision(await approveDateIntervalReview(db, { ...command, actorId }));
+    case "inspectProgramCandidate":
+      return decision(await inspectProgramCandidateReview(db, { ...command, actorId }));
+    case "approveProgramCandidate":
+      return decision(await approveProgramCandidateReview(db, { ...command, actorId }));
+    case "inspectProgramCandidateEvent": {
+      const { event } = command;
+      const { candidateId, captureId, manifestSha256 } = event;
+      return decision(
+        await inspectProgramCandidateReview(
+          db,
+          {
+            actorId,
+            candidateId,
+            captureId,
+            manifestSha256,
+          },
+          event,
+        ),
+      );
+    }
+    case "approveProgramCandidateEvent": {
+      const { event, decisionSha256, confirmDateCorrection } = command;
+      const { candidateId, captureId, manifestSha256 } = event;
+      return decision(
+        await approveProgramCandidateReview(db, {
+          actorId,
+          candidateId,
+          intent: { captureId, manifestSha256, decisionSha256 },
+          confirmDateCorrection,
+          event,
+        }),
+      );
+    }
     case "inspectDateEvent": {
       const { event } = command;
       const { candidateId, captureId, manifestSha256 } = event;

@@ -339,6 +339,9 @@ export async function prepareProgramSelection(
   if (result.status !== "parsed" || migrationDigest(result.value) !== approval.outputSha256)
     return blocked("Executable recipe output differs from the reviewed output");
 
+  if (draft.binding.entryFetchPath && !("profile" in approval))
+    return blocked("The executable source scope requires its registered entry document");
+
   if ("profile" in approval) {
     const {
       allowedFields,

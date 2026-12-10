@@ -407,3 +407,110 @@ test("lineup admission checks readiness, suppresses replays and separates failur
   assert.match(sent[2].message, /recipeEditionDatesMismatch/);
   assert.doesNotMatch(sent[2].message, /lineup-review-client/);
 });
+
+test("whole-candidate review carries every changed field under the same restricted decision", async (t) => {
+  const candidateEvent = { ...dateEvent, profile: "candidate", eventId: "9".repeat(64) };
+  const args = [candidateEvent.eventId, ...dateArgs.slice(1)];
+  assert.equal(validDispatchEvent(candidateEvent), true);
+  const ready = {
+    status: "ready",
+    binding: dateReady.binding,
+    intent: dateReady.intent,
+    before: dateReady.before,
+    after: { startDate: proof.startDate, endDate: proof.endDate },
+    changes: [
+      ...dateReady.changes,
+      { field: "lineup", kind: "artist_added", after: "New Artist", reviewRequired: false },
+    ],
+    evidence: [
+      {
+        field: "startDate",
+        sourceUrl: proof.sourceUrl,
+        observedAt: proof.observedAt,
+        contentHash: proof.documentSha256,
+        adapter: "recipe-program",
+        excerpt: "Festival 2027: 20–22 August",
+      },
+    ],
+    requiresDateCorrection: true,
+  };
+  const approvedCandidate = { ...approved, decisionSource: "candidateEvent" };
+  const recorded = [];
+  const launch = (_command, _options, { input }) => {
+    const response = relayLineupRequest(JSON.parse(input), (_node, _arguments, opts) => {
+      const request = JSON.parse(opts.input);
+      recorded.push(request);
+      return request.operation === "inspectProgramCandidateEvent"
+        ? reply(ready)
+        : reply(approvedCandidate);
+    });
+    return reply(response);
+  };
+  assert.deepEqual(runDateReviewClient(["candidate-inspect", ...args], config, launch), ready);
+  assert.throws(() =>
+    runDateReviewClient(
+      ["candidate-approve", ...args, proofSha256, "approve-date-fill"],
+      config,
+      launch,
+    ),
+  );
+  assert.deepEqual(
+    runDateReviewClient(
+      ["candidate-approve", ...args, proofSha256, "confirm-date-correction"],
+      config,
+      launch,
+    ),
+    approvedCandidate,
+  );
+  assert.deepEqual(recorded, [
+    { operation: "inspectProgramCandidateEvent", event: candidateEvent },
+    {
+      operation: "approveProgramCandidateEvent",
+      event: candidateEvent,
+      decisionSha256: proofSha256,
+      confirmDateCorrection: true,
+    },
+  ]);
+  assert.throws(() =>
+    relayLineupRequest({ operation: "inspectDateEvent", event: candidateEvent }, () =>
+      assert.fail("Candidate event reached the date-only endpoint"),
+    ),
+  );
+
+  const dir = await mkdtemp(join(tmpdir(), "whole-candidate-event-test-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const receiver = {
+    stateDir: join(dir, "state"),
+    apiConfig: join(dir, "api.json"),
+    agentId: "fixture-agent",
+    sessionKey: "fixture-topic",
+    runbook: "/fixed/runbook",
+    to: "fixture-chat",
+    threadId: "17",
+    accountId: "default",
+    dateReviewTool: true,
+  };
+  await writeFile(
+    receiver.apiConfig,
+    JSON.stringify({ baseUrl: "https://example.test", token: "fixture" }),
+  );
+  const sent = [];
+  const dependencies = {
+    fetch: async () => Response.json({ ready: true }),
+    lineupToolAvailable: async () => true,
+    submit: async (params) => {
+      sent.push(params);
+      return { runId: "candidate-run", status: "accepted" };
+    },
+  };
+  await assert.rejects(
+    receiveEvent(candidateEvent, receiver, dependencies),
+    /client temporarily unavailable/,
+  );
+  receiver.candidateReviewTool = true;
+  await receiveEvent(candidateEvent, receiver, dependencies);
+  await receiveEvent(candidateEvent, receiver, dependencies);
+  assert.equal(sent.length, 1);
+  assert.ok(sent[0].message.includes("candidate-inspect " + args.join(" ")));
+  assert.match(sent[0].message, /entire change set/);
+});

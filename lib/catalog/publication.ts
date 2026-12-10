@@ -41,7 +41,12 @@ import {
   uniqueNotificationEvents,
   type PublishedNotificationEvent,
 } from "../ingestion/notification-events.ts";
-import type { FestivalCandidate, FestivalChange, IngestionResult } from "../ingestion/types.ts";
+import {
+  requiresProgramCandidateDateDecision,
+  type FestivalCandidate,
+  type FestivalChange,
+  type IngestionResult,
+} from "../ingestion/types.ts";
 import type { AgentDecision } from "../ingestion/agent-contract.ts";
 import type { ReviewedDateChange } from "../ingestion/recipes/review-date-changes.ts";
 import { isIdaysAnnouncement } from "../ingestion/adapters/idays.ts";
@@ -656,16 +661,24 @@ async function commitIngestionPublication(
     applied: Awaited<ReturnType<typeof applyFestivalChanges>>;
     playlistRefreshDeferral?: { policy: string; reason: string };
     notificationEvents?: PublishedNotificationEvent[];
+    reviewedSourceId?: string;
   },
 ) {
-  const { candidate, result, sourceCommit, applied, playlistRefreshDeferral, notificationEvents } =
-    input;
+  const {
+    candidate,
+    result,
+    sourceCommit,
+    applied,
+    playlistRefreshDeferral,
+    notificationEvents,
+    reviewedSourceId,
+  } = input;
   const publication = await createPublication(db, {
     source: CatalogPublicationSource.INGESTION,
-    sourceId: `ingestion:${candidate.id}`,
+    sourceId: reviewedSourceId ?? `ingestion:${candidate.id}`,
     festivalSlug: result.festivalSlug,
     editionYear: applied.edition.year,
-    actorLabel: "automatic-ingestion",
+    actorLabel: reviewedSourceId ? "administrator" : "automatic-ingestion",
     fields: applied.changedFields,
     affectedArtistIds: applied.affectedArtistIds,
     previousArtistIds: applied.previousArtistIds,
@@ -681,16 +694,17 @@ async function commitIngestionPublication(
   // The due-worker event batch is committed atomically with the catalogue.
   if (publication && notificationEvents)
     await stagePublicationNotifications(db, publication, notificationEvents);
-  await db.ingestionCandidate.update({
-    where: { id: candidate.id },
-    data: {
-      reviewState: publication ? "PUBLISHED" : "SUPERSEDED",
-      reviewActor: "automatic-ingestion",
-      reviewedAt: new Date(),
-      publishedAt: publication ? new Date() : null,
-      catalogueVersion: publication?.id ?? null,
-    },
-  });
+  if (!reviewedSourceId)
+    await db.ingestionCandidate.update({
+      where: { id: candidate.id },
+      data: {
+        reviewState: publication ? "PUBLISHED" : "SUPERSEDED",
+        reviewActor: "automatic-ingestion",
+        reviewedAt: new Date(),
+        publishedAt: publication ? new Date() : null,
+        catalogueVersion: publication?.id ?? null,
+      },
+    });
   return publication;
 }
 
@@ -768,11 +782,27 @@ export function publishLockedProgramCandidate(
   return applyPersistedIngestionResult(tx, input, input);
 }
 
+/** Keep the same writer for a positively reviewed, sealed known-date correction. */
+export function publishReviewedProgramCandidate(
+  tx: Prisma.TransactionClient,
+  input: IngestionPublicationInput & {
+    captureId: string;
+    editionId: string;
+    reviewedSourceId: string;
+    notificationEvents: PublishedNotificationEvent[];
+  },
+) {
+  if (!requiresProgramCandidateDateDecision(input.result))
+    throw new Error("Unproved reviewed ingestion correction");
+  return applyPersistedIngestionResult(tx, input, input);
+}
+
 async function applyPersistedIngestionResult(
   db: Prisma.TransactionClient,
   input: IngestionPublicationInput,
-  recipe?: { captureId: string; editionId: string },
+  recipe?: { captureId: string; editionId: string; reviewedSourceId?: string },
 ) {
+  const reviewedSourceId = recipe?.reviewedSourceId;
   const candidate = await db.ingestionCandidate.findUnique({
     where: { attemptId: input.attemptId, attempt: { recipeCaptureId: recipe?.captureId ?? null } },
     include: {
@@ -789,7 +819,7 @@ async function applyPersistedIngestionResult(
       },
     },
   });
-  if (!candidate || !candidate.publishable)
+  if (!candidate || candidate.publishable === Boolean(reviewedSourceId))
     throw new Error("Publishable ingestion candidate was not persisted");
   const observed = input.result.candidate;
   const stored = candidate.normalized as unknown as FestivalCandidate;
@@ -881,7 +911,7 @@ async function applyPersistedIngestionResult(
         "Free admission publication requires matching persisted official edition evidence",
       );
   }
-  const sourceId = `ingestion:${candidate.id}`;
+  const sourceId = reviewedSourceId ?? `ingestion:${candidate.id}`;
   const existing = await db.catalogPublication.findUnique({
     where: { sourceId },
     include: { playlistRefresh: { select: { id: true } } },
@@ -903,20 +933,28 @@ async function applyPersistedIngestionResult(
       "Ingestion observation time is later than the completed attempt or current time",
     );
   }
-  if (candidate.diffs.some(({ reviewRequired }) => reviewRequired))
+  if (!reviewedSourceId && candidate.diffs.some(({ reviewRequired }) => reviewRequired))
     throw new Error("Persisted candidate requires review");
-  const normalizedDiffs = (values: { field: string; before: unknown; after: unknown }[]) =>
-    values.sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
+  const normalizedDiffs = (
+    values: {
+      field: string;
+      before: unknown;
+      after: unknown;
+      reviewRequired: boolean;
+    }[],
+  ) => values.sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
   const expected = normalizedDiffs(
-    input.result.changes.map(({ field, before, after }) => ({
+    input.result.changes.map(({ field, before, after, reviewRequired }) => ({
       field,
+      reviewRequired,
       before: before ?? null,
       after: after ?? null,
     })),
   );
   const persisted = normalizedDiffs(
-    candidate.diffs.map(({ field, beforeValue, afterValue }) => ({
+    candidate.diffs.map(({ field, beforeValue, afterValue, reviewRequired }) => ({
       field,
+      reviewRequired,
       before: beforeValue,
       after: afterValue,
     })),
@@ -1386,6 +1424,7 @@ async function applyPersistedIngestionResult(
     applied,
     playlistRefreshDeferral,
     notificationEvents: input.notificationEvents,
+    reviewedSourceId,
   });
 }
 

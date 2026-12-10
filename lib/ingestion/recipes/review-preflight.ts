@@ -23,6 +23,7 @@ import {
   requireRecipeAdministrator,
   validateStoredRecipeDraft,
 } from "./drafts.ts";
+import { readProgramCandidateApproval } from "./program-candidate-receipt.ts";
 import { planProgramCandidate } from "./program-candidate-plan.ts";
 import {
   programReviewPreview,
@@ -49,7 +50,7 @@ import {
   readStagedRecipeDecisionCandidate,
   recipeCandidateLineage,
 } from "./review-receipt.ts";
-import { importerRecipe, scopedLineupProfile } from "./schema.ts";
+import { importerRecipe, recipeEntryFetchUrl, scopedLineupProfile } from "./schema.ts";
 import { readSealedRecipeManifest } from "./sealed-replay.ts";
 
 type ReviewBlocker =
@@ -92,7 +93,12 @@ async function databaseTime(tx: Prisma.TransactionClient) {
 type ReviewKey = { id: string; actorId: string };
 type WorkerReviewKey = { id: string; worker: CaptureAttempt };
 type ReviewScope =
-  "staging" | "decision" | "application" | "admissionApplication" | "dateApplication";
+  | "staging"
+  | "decision"
+  | "application"
+  | "admissionApplication"
+  | "dateApplication"
+  | "candidateApplication";
 
 async function replayProgramReview(
   tx: Prisma.TransactionClient,
@@ -148,6 +154,7 @@ async function replayProgramReview(
     authority,
     dateObservation: projected.dateObservation,
     programCandidate: projected.programCandidate,
+    programEntryFetchUrl: recipeEntryFetchUrl(draft.binding),
     dateWitnesses: projected.dateWitnesses,
     acquisitionFailures: undefined,
     attempt: {
@@ -165,7 +172,10 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
 ) {
   const lock = matched === "stagingMatch";
   const application =
-    scope === "application" || scope === "admissionApplication" || scope === "dateApplication";
+    scope === "application" ||
+    scope === "admissionApplication" ||
+    scope === "dateApplication" ||
+    scope === "candidateApplication";
   const blocked = (reason: ReviewBlocker) => ({ status: "blocked" as const, reason });
   const now = await databaseTime(tx);
   const worker = "worker" in request ? request.worker : null;
@@ -219,8 +229,11 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
   const programCandidate =
     programReplay?.status === "replayed" ? programReplay.programCandidate : undefined;
   if (!recipe.success && !authority) return blocked("replayUnavailable");
+  if (scope === "candidateApplication" && !programCandidate)
+    return blocked("candidateApplicationPending");
   if (programCandidate) {
-    if (application) return blocked("candidateApplicationPending");
+    if (application && scope !== "candidateApplication")
+      return blocked("candidateApplicationPending");
     if (baseline.version !== 4) return blocked("missingBaseline");
     if (scope === "staging" && !worker) return blocked("attemptNotCurrent");
   }
@@ -450,7 +463,11 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     ...(archiveWatch && { archiveWatch }),
     ...(archiveEvidenceSha256 && { archiveEvidenceSha256 }),
     admissionObservation,
-    ...(programCandidate && { programCandidate }),
+    ...(programCandidate && {
+      programCandidate,
+      programEntryFetchUrl:
+        programReplay?.status === "replayed" ? programReplay.programEntryFetchUrl : undefined,
+    }),
     ...(datePlan && { datePlan }),
     ...(programReplay?.status === "replayed" &&
       programReplay.dateWitnesses && {
@@ -590,6 +607,19 @@ export async function inspectStagedRecipeReview(
           };
         }
         if (dates.status === "invalid") return { status: "invalid" as const };
+        const program = await readProgramCandidateApproval(tx, candidateId);
+        if (program.status === "approved") {
+          const { auditId, publicationId, reviewedAt } = program;
+          return {
+            status: "approved" as const,
+            captureId,
+            manifestSha256,
+            auditId,
+            publicationId,
+            reviewedAt,
+          };
+        }
+        if (program.status === "invalid") return { status: "invalid" as const };
         const admission = await readLinkedAdmissionApproval(tx, candidateId);
         if (admission.status === "approved") {
           const { auditId, publicationId, reviewedAt, observation, changes } = admission;
@@ -737,7 +767,7 @@ export async function lockCompletedRecipeCandidate(
     captureId: string;
     manifestSha256: string;
     actorId: string;
-    profile?: "linkedAdmission" | "dates";
+    profile?: "linkedAdmission" | "dates" | "candidate";
   },
 ) {
   const match = await lockRecipeReviewInput(
@@ -747,7 +777,9 @@ export async function lockCompletedRecipeCandidate(
       ? "admissionApplication"
       : profile === "dates"
         ? "dateApplication"
-        : "application",
+        : profile === "candidate"
+          ? "candidateApplication"
+          : "application",
   );
   if (match.status !== "stagingMatch") return match;
   const blocked = (reason: "captureMismatch" | "candidateNotPending" | "stagingMismatch") => ({

@@ -44,6 +44,7 @@ export const programCandidateEvidenceAuthority = z.strictObject({
   admission: z
     .strictObject({
       headingText: label,
+      sectionMarker: marker,
       headingMarker: marker,
       cardMarker: marker,
       productText: label,
@@ -203,16 +204,23 @@ function readStock(
   proof: z.infer<typeof admissionProof>,
   authority: AdmissionAuthority,
 ) {
-  const scope = html(proof.scope);
   const headingText = normalize(authority.headingText);
-  const headings = html(authority.headingMarker).filter(
-    (_, node) => visibleText(html, html(node)) === headingText,
-  );
+  const headings = html(authority.headingMarker).filter((_, node) => {
+    const heading = html(node);
+    const section = heading.closest("section, " + authority.sectionMarker);
+    return (
+      visibleText(html, heading) === headingText && section.find(authority.cardMarker).length > 0
+    );
+  });
+  const scope = html(proof.scope).filter((_, node) => {
+    const section = html(node);
+    return section.is(authority.sectionMarker) && headings.parents().is(section);
+  });
   if (
+    headings.length !== 1 ||
     scope.length !== 1 ||
     !admissionVisible(html, scope) ||
     !namesCurrentYear(authority.headingText, year) ||
-    headings.length !== 1 ||
     !sameNodes(headings, htmlChildren(scope, proof.heading))
   )
     return;

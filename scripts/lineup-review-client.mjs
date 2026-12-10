@@ -2,8 +2,10 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
+  approveCandidateOperation,
   approveDateOperation,
   executeDateRequest,
+  inspectCandidateOperation,
   inspectDateOperation,
   validDateRequest,
 } from "./date-review-command.mjs";
@@ -108,9 +110,10 @@ export function runDateReviewClient(args, config, launch) {
     decisionSha256,
     decision,
   ] = args;
+  const candidate = action === "candidate-inspect" || action === "candidate-approve";
   const event = {
     kind: "recipe",
-    profile: "dates",
+    profile: candidate ? "candidate" : "dates",
     notice: "review",
     eventId,
     sourceId,
@@ -121,15 +124,17 @@ export function runDateReviewClient(args, config, launch) {
     generation: Number(rawGeneration),
     manifestSha256,
   };
-  const inspection = action === "dates-inspect" && args.length === 9;
+  const inspection = ["dates-inspect", "candidate-inspect"].includes(action) && args.length === 9;
   const approval =
-    action === "dates-approve" &&
+    ["dates-approve", "candidate-approve"].includes(action) &&
     args.length === 11 &&
-    ["confirm-date-correction", "approve-date-fill"].includes(decision);
+    (candidate
+      ? decision === "confirm-date-correction"
+      : ["confirm-date-correction", "approve-date-fill"].includes(decision));
   const request = inspection
-    ? { operation: inspectDateOperation, event }
+    ? { operation: candidate ? inspectCandidateOperation : inspectDateOperation, event }
     : {
-        operation: approveDateOperation,
+        operation: candidate ? approveCandidateOperation : approveDateOperation,
         event,
         decisionSha256,
         confirmDateCorrection: decision === "confirm-date-correction",
@@ -147,7 +152,12 @@ export function runDateReviewClient(args, config, launch) {
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const args = process.argv.slice(2);
   const repair = args[0] === "repair-inspect" || args[0] === "repair-apply";
-  const dates = args[0] === "dates-inspect" || args[0] === "dates-approve";
+  const dates = [
+    "dates-inspect",
+    "dates-approve",
+    "candidate-inspect",
+    "candidate-approve",
+  ].includes(args[0]);
   const tool = repair ? "programRepair" : dates ? "dateReview" : "lineup";
   let config;
   try {

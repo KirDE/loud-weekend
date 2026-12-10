@@ -3,6 +3,8 @@ import { runReviewProcess } from "./recipe-review-io.mjs";
 
 export const inspectDateOperation = "inspectDateEvent";
 export const approveDateOperation = "approveDateEvent";
+export const inspectCandidateOperation = "inspectProgramCandidateEvent";
+export const approveCandidateOperation = "approveProgramCandidateEvent";
 
 const id = /^[a-zA-Z0-9_-]{1,160}$/;
 const digest = /^[a-f0-9]{64}$/;
@@ -14,11 +16,17 @@ const keys = (value) => Object.keys(value).sort().join();
 
 export function validDateRequest(request) {
   const { event, operation, decisionSha256, confirmDateCorrection } = request ?? {};
-  if (event?.kind !== "recipe" || event.profile !== "dates" || !validDispatchEvent(event))
+  if (
+    event?.kind !== "recipe" ||
+    !["dates", "candidate"].includes(event.profile) ||
+    !validDispatchEvent(event)
+  )
     return false;
-  if (operation === inspectDateOperation) return keys(request) === "event,operation";
+  const candidate = event.profile === "candidate";
+  if (operation === (candidate ? inspectCandidateOperation : inspectDateOperation))
+    return keys(request) === "event,operation";
   return (
-    operation === approveDateOperation &&
+    operation === (candidate ? approveCandidateOperation : approveDateOperation) &&
     keys(request) === "confirmDateCorrection,decisionSha256,event,operation" &&
     matches(decisionSha256, digest) &&
     typeof confirmDateCorrection === "boolean"
@@ -135,21 +143,116 @@ function inspection(body, event) {
   };
 }
 
+function candidateInspection(body, event) {
+  const { binding, intent, before, after, changes, evidence, requiresDateCorrection } = body;
+  const edition = binding?.editionYear;
+  const dateInEdition = (value) => matches(value, date) && Number(value.slice(0, 4)) === edition;
+  const validBefore = (value) => value === null || matches(value, date);
+  const fields = [
+    "startDate",
+    "endDate",
+    "lineup",
+    "headliners",
+    "ticketsUrl",
+    "ticketStatus",
+    "status",
+    "city",
+  ];
+  if (
+    binding?.editionId !== event.editionId ||
+    binding?.generation !== event.generation ||
+    !matches(binding.festivalSlug, id) ||
+    !Number.isInteger(edition) ||
+    edition < 2000 ||
+    edition > 2100 ||
+    !Number.isSafeInteger(binding.revision) ||
+    binding.revision < 1 ||
+    intent?.captureId !== event.captureId ||
+    intent?.manifestSha256 !== event.manifestSha256 ||
+    !matches(intent.decisionSha256, digest) ||
+    requiresDateCorrection !== true ||
+    !validBefore(before?.startDate) ||
+    !validBefore(before?.endDate) ||
+    !dateInEdition(after?.startDate) ||
+    !dateInEdition(after?.endDate) ||
+    after.startDate > after.endDate ||
+    !Array.isArray(changes) ||
+    !changes.length ||
+    changes.length > 310 ||
+    !Array.isArray(evidence) ||
+    !evidence.length ||
+    evidence.length > fields.length
+  )
+    throw new Error("Invalid whole candidate proof");
+  const validValue = (value) => value === undefined || matches(value, /^[^\p{Cc}]{1,2048}$/u);
+  const changedDates = Object.keys(after).filter((field) => before[field] !== after[field]);
+  if (
+    !changedDates.some((field) => before[field] !== null) ||
+    changes.some(
+      ({ field, before: was, after: value, reviewRequired, kind }) =>
+        !fields.includes(field) ||
+        !validValue(was) ||
+        !validValue(value) ||
+        !matches(kind, /^[a-z_]{1,48}$/) ||
+        typeof reviewRequired !== "boolean" ||
+        (reviewRequired && !changedDates.includes(field)),
+    ) ||
+    !changedDates.every(
+      (field) =>
+        changes.filter(
+          (change) =>
+            change.field === field &&
+            change.kind === "date_changed" &&
+            (change.before ?? null) === before[field] &&
+            change.after === after[field],
+        ).length === 1,
+    ) ||
+    evidence.some(
+      ({ field, sourceUrl, observedAt, contentHash, adapter, excerpt }) =>
+        !fields.includes(field) ||
+        !matches(sourceUrl, /^https:\/\/[^\s]{1,2040}$/) ||
+        !matches(observedAt, /^\d{4}-\d{2}-\d{2}T[^\s]{1,32}$/) ||
+        !matches(contentHash, digest) ||
+        adapter !== "recipe-program" ||
+        !validValue(excerpt) ||
+        !excerpt,
+    )
+  )
+    throw new Error("Invalid whole candidate changes");
+  return {
+    status: "ready",
+    binding,
+    intent,
+    before,
+    after,
+    changes,
+    evidence,
+    requiresDateCorrection: true,
+  };
+}
+
 export function executeDateRequest(command, args, request, launch, blockedExit = 0) {
   if (!validDateRequest(request)) throw new Error("Invalid date review request");
-  const { status, body } = runReviewProcess(command, args, request, launch, blockedExit, 32_768);
+  const limit = request.event.profile === "candidate" ? 98_304 : 32_768;
+  const { status, body } = runReviewProcess(command, args, request, launch, blockedExit, limit);
   if (
     status === blockedExit &&
     body?.status === "blocked" &&
     matches(body.reason, /^[A-Za-z]{1,64}$/)
   )
     return { status: "blocked", reason: body.reason };
-  if (status === 0 && request.operation === inspectDateOperation && body?.status === "ready")
-    return inspection(body, request.event);
+  if (status === 0 && body?.status === "ready") {
+    if (request.operation === inspectDateOperation) return inspection(body, request.event);
+    if (request.operation === inspectCandidateOperation)
+      return candidateInspection(body, request.event);
+  }
   if (
     status === 0 &&
     body?.status === "approved" &&
-    ["dateEvent", "administrator"].includes(body.decisionSource) &&
+    [
+      request.event.profile === "candidate" ? "candidateEvent" : "dateEvent",
+      "administrator",
+    ].includes(body.decisionSource) &&
     matches(body.auditId, id) &&
     matches(body.publicationId, id)
   )

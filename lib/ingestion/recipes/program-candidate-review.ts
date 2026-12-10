@@ -1,0 +1,228 @@
+import { isDeepStrictEqual } from "node:util";
+import { Prisma, type PrismaClient } from "@prisma/client";
+import { z } from "zod";
+import { publishReviewedProgramCandidate } from "../../catalog/publication.ts";
+import { migrationDigest } from "../recipe-migration-parity.ts";
+import { requiresProgramCandidateDateDecision } from "../types.ts";
+import { readProgramCandidateApproval } from "./program-candidate-receipt.ts";
+import { planProgramCandidate } from "./program-candidate-plan.ts";
+import { readProgramCandidateEvent, type ProgramCandidateReviewEvent } from "./import-event.ts";
+import { dateReviewIntent, dateReviewKey } from "./review-date-plan.ts";
+import { lockCompletedRecipeCandidate, lockRecipeReviewAdministrator } from "./review-preflight.ts";
+import {
+  programCandidateApprovalAction,
+  recipeReviewPublicationKey,
+  recordRecipeApproval,
+} from "./review-receipt.ts";
+
+type ReviewKey = z.infer<typeof dateReviewKey> & { candidateId: string; actorId: string };
+type Intent = z.infer<typeof dateReviewIntent>;
+const transaction = { isolationLevel: Prisma.TransactionIsolationLevel.Serializable };
+const blocked = <Reason extends string>(reason: Reason) => ({ status: "blocked" as const, reason });
+async function lockCandidateDecision(
+  tx: Prisma.TransactionClient,
+  key: ReviewKey,
+  event?: ProgramCandidateReviewEvent,
+) {
+  const match = await lockCompletedRecipeCandidate(tx, { ...key, profile: "candidate" });
+  if (match.status !== "applicationMatch") return match;
+  const { baseline, programCandidate, attempt, completedAt } = match;
+  if (
+    event &&
+    (event.sourceId !== attempt.sourceId ||
+      event.attemptId !== attempt.id ||
+      event.editionId !== attempt.editionId ||
+      event.generation !== attempt.generation ||
+      (await readProgramCandidateEvent(tx, event)) !== completedAt)
+  )
+    return blocked("eventMismatch");
+  if (
+    !programCandidate ||
+    baseline.version !== 4 ||
+    !completedAt ||
+    programCandidate.fetchedAt > completedAt ||
+    completedAt > match.checkedAt
+  )
+    return blocked("candidateDecisionUnproven");
+  const plan = await planProgramCandidate(tx, baseline, programCandidate);
+  if (plan.status === "blocked") return plan;
+  const { result } = plan;
+  const correction = result.changes.filter(({ kind }) => kind === "date_changed");
+  if (!requiresProgramCandidateDateDecision(result)) return blocked("candidateDecisionUnproven");
+
+  const dateEvidence = correction.flatMap(({ field }) => {
+    const item = programCandidate.evidence.find((evidence) => evidence.field === field);
+    if (!item?.excerpt || item.adapter !== "recipe-program") return [];
+    return [
+      {
+        editionId: baseline.editionId,
+        field: item.field,
+        checkedAt: new Date(item.observedAt),
+        url: item.sourceUrl,
+        note: item.excerpt,
+      },
+    ];
+  });
+  const pending = await tx.ingestionCandidate.findUniqueOrThrow({
+    where: { id: key.candidateId },
+    select: {
+      attemptId: true,
+      normalized: true,
+      attempt: { select: { run: { select: { sourceCommit: true } } } },
+    },
+  });
+  if (
+    dateEvidence.length !== correction.length ||
+    migrationDigest(JSON.parse(JSON.stringify(pending.normalized))) !==
+      migrationDigest(JSON.parse(JSON.stringify(result.candidate)))
+  )
+    return blocked("candidateDecisionUnproven");
+  const fields = correction.map(({ field }) => field);
+  const newer = await tx.editionProvenance.findFirst({
+    where: {
+      editionId: baseline.editionId,
+      field: { in: fields },
+      checkedAt: { gt: new Date(result.fetchedAt) },
+    },
+    select: { id: true },
+  });
+  if (newer) return blocked("dateFreshnessStale");
+
+  const intent: Intent = {
+    captureId: key.captureId,
+    manifestSha256: key.manifestSha256,
+    decisionSha256: migrationDigest({
+      candidateId: key.candidateId,
+      captureId: key.captureId,
+      manifestSha256: key.manifestSha256,
+      sourceId: attempt.sourceId,
+      attemptPinId: attempt.id,
+      generation: attempt.generation,
+      completedAt,
+      baseline,
+      result,
+    }),
+  };
+  return { status: "ready" as const, match, pending, plan, intent, dateEvidence };
+}
+
+export function inspectProgramCandidateReview(
+  db: PrismaClient,
+  key: ReviewKey,
+  event?: ProgramCandidateReviewEvent,
+) {
+  return db.$transaction(async (tx) => {
+    await lockRecipeReviewAdministrator(tx, key.actorId);
+    if (event && !(await readProgramCandidateEvent(tx, event))) return blocked("eventMismatch");
+    const previous = await readProgramCandidateApproval(tx, key.candidateId);
+    if (previous.status !== "missing") {
+      if (
+        previous.status !== "approved" ||
+        previous.intent.captureId !== key.captureId ||
+        previous.intent.manifestSha256 !== key.manifestSha256
+      )
+        return blocked("decisionConflict");
+      const { actorId: _actor, eventId, ...approval } = previous;
+      return {
+        ...approval,
+        ...(event && {
+          decisionSource: eventId === event.eventId ? "candidateEvent" : "administrator",
+        }),
+      };
+    }
+    const result = await lockCandidateDecision(tx, key, event);
+    if (result.status !== "ready") return result;
+    return {
+      status: "ready" as const,
+      intent: result.intent,
+      ...(event && {
+        binding: {
+          editionId: result.match.attempt.editionId,
+          editionYear: result.match.baseline.year,
+          festivalSlug: result.match.festivalSlug,
+          revision: result.match.attempt.revision,
+          generation: result.match.attempt.generation,
+        },
+        before: {
+          startDate: result.match.baseline.startDate,
+          endDate: result.match.baseline.endDate,
+        },
+        after: {
+          startDate: result.plan.result.candidate.startDate,
+          endDate: result.plan.result.candidate.endDate,
+        },
+      }),
+      changes: result.plan.result.changes,
+      evidence: result.plan.result.candidate.evidence,
+      requiresDateCorrection: true,
+    };
+  }, transaction);
+}
+
+export function approveProgramCandidateReview(
+  db: PrismaClient,
+  {
+    actorId,
+    candidateId,
+    intent: raw,
+    confirmDateCorrection,
+    event,
+  }: {
+    actorId: string;
+    candidateId: string;
+    intent: Intent;
+    confirmDateCorrection: boolean;
+    event?: ProgramCandidateReviewEvent;
+  },
+) {
+  const intent = dateReviewIntent.parse(raw);
+  return db.$transaction(async (tx) => {
+    await lockRecipeReviewAdministrator(tx, actorId);
+    if (event && !(await readProgramCandidateEvent(tx, event))) return blocked("eventMismatch");
+    const previous = await readProgramCandidateApproval(tx, candidateId);
+    if (previous.status !== "missing")
+      return previous.status === "approved" &&
+        previous.actorId === actorId &&
+        confirmDateCorrection &&
+        isDeepStrictEqual(previous.intent, intent)
+        ? {
+            status: "approved" as const,
+            auditId: previous.auditId,
+            publicationId: previous.publicationId,
+            ...(event && {
+              decisionSource:
+                previous.eventId === event.eventId ? "candidateEvent" : "administrator",
+            }),
+          }
+        : blocked("decisionConflict");
+    const result = await lockCandidateDecision(tx, { actorId, candidateId, ...intent }, event);
+    if (result.status !== "ready") return result;
+    if (!isDeepStrictEqual(result.intent, intent)) return blocked("intentMismatch");
+    if (!confirmDateCorrection) return blocked("dateCorrectionConfirmationRequired");
+    const { match, pending, plan, dateEvidence } = result;
+    const publication = await publishReviewedProgramCandidate(tx, {
+      attemptId: pending.attemptId,
+      captureId: match.captureId,
+      editionId: match.attempt.editionId,
+      result: plan.result,
+      sourceCommit: pending.attempt.run.sourceCommit,
+      notificationEvents: plan.notificationEvents,
+      reviewedSourceId: recipeReviewPublicationKey(candidateId),
+    });
+    if (!publication) throw new Error("Missing reviewed whole-candidate publication");
+    await tx.editionProvenance.createMany({ data: dateEvidence });
+    const approval = await recordRecipeApproval(tx, {
+      actorId,
+      candidateId,
+      checkedAt: match.checkedAt,
+      action: programCandidateApprovalAction,
+      publicationId: publication.id,
+      metadata: {
+        intent,
+        attemptPinId: match.attempt.id,
+        ...(event && { eventId: event.eventId }),
+      },
+    });
+    return { ...approval, ...(event && { decisionSource: "candidateEvent" }) };
+  }, transaction);
+}

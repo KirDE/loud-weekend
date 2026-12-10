@@ -5,7 +5,7 @@ import {
   finishIngestionRun,
   recordSuccessfulIngestionCheck,
 } from "../repository.ts";
-import { INGESTION_SCHEMA_VERSION } from "../types.ts";
+import { requiresProgramCandidateDateDecision, INGESTION_SCHEMA_VERSION } from "../types.ts";
 import {
   advanceArchiveReviewEpisode,
   closeArchiveReviewEpisode,
@@ -15,6 +15,7 @@ import { RECIPE_WORKER_LABEL, type CaptureAttempt } from "./capture-store.ts";
 import { findSharedOriginDenial } from "./capture.ts";
 import { completeEarlyObservation } from "./early-observation-receipt.ts";
 import { queueRecipeImportEvent } from "./import-event.ts";
+import { planProgramCandidate } from "./program-candidate-plan.ts";
 import { stageProgramCandidate } from "./program-candidate-staging.ts";
 import { recipeCollectionOutcome } from "./replay.ts";
 import { lockRecipeReviewInput } from "./review-preflight.ts";
@@ -268,6 +269,30 @@ export function completeStagedRecipeReview(
       const admission = outcome === "success" && match.admissionObservation;
       const dates = outcome === "success" && match.datePlan && match.datePlan.changes.length > 0;
       const archive = outcome === "success" && match.archiveEvidenceSha256;
+      const candidatePlan =
+        outcome === "success" && match.programCandidate && match.baseline.version === 4
+          ? await planProgramCandidate(tx, match.baseline, match.programCandidate)
+          : undefined;
+      if (
+        candidatePlan?.status === "planned" &&
+        requiresProgramCandidateDateDecision(candidatePlan.result)
+      ) {
+        await queueRecipeImportEvent(
+          tx,
+          {
+            sourceId: attempt.sourceId,
+            attemptId: attempt.id,
+            candidateId,
+            notice: "review",
+            profile: "candidate",
+            editionId: attempt.editionId,
+            captureId,
+            generation: attempt.generation,
+            manifestSha256: match.manifestSha256,
+          },
+          now,
+        );
+      }
       if (archive) {
         await advanceArchiveReviewEpisode(
           tx,

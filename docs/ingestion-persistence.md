@@ -88,6 +88,11 @@ selection. The approval includes the fields and effects covered by the source
 and the current-edition and ordinary-admission evidence needed to check the
 program's output.
 
+When the official registered entry has a stable same-origin endpoint, the
+binding may name that exact direct fetch path. The source identity stays tied
+to its original registered URL. The capture records the actual requested and
+final URL. Transport still rejects any further redirect from the approved path.
+
 The worker acquires the registered entry and seals the original candidate with
 that input. It checks the candidate's source, observation time, edition and field
 coverage, then reads the claimed visible witnesses from the captured document.

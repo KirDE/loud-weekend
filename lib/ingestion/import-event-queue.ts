@@ -5,6 +5,13 @@ import type { RecipeImportEvent } from "./recipes/import-event.ts";
 
 type Database = PrismaClient | Prisma.TransactionClient;
 export const DATE_REVIEW_IMPORT_EVENT_PREFIX = "import-date-review-v1-";
+export const PROGRAM_CANDIDATE_EVENT_PREFIX = "import-candidate-review-v1-";
+
+export function recipeEventPrefix(profile?: RecipeImportEvent["profile"]) {
+  if (profile === "dates") return DATE_REVIEW_IMPORT_EVENT_PREFIX;
+  if (profile === "candidate") return PROGRAM_CANDIDATE_EVENT_PREFIX;
+  return "import-event-";
+}
 export type ImportEvent =
   | { kind: "source"; sourceId: string; attemptId: string }
   | { kind: "repair"; repairId: string }
@@ -19,10 +26,7 @@ export async function queueImportEvent(
   event: ImportEvent,
   notBefore = new Date(),
 ) {
-  const prefix =
-    event.kind === "recipe" && event.profile === "dates"
-      ? DATE_REVIEW_IMPORT_EVENT_PREFIX
-      : "import-event-";
+  const prefix = recipeEventPrefix(event.kind === "recipe" ? event.profile : undefined);
   const key = prefix + identity;
   // Called inside the transaction that persists the failed/reviewed attempt or repair.
   // A replay cannot reset an already delivered event.

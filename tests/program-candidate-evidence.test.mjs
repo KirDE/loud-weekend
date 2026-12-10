@@ -32,6 +32,7 @@ const evidenceAuthority = programCandidateEvidenceAuthority.parse({
   tickets: { url: url + "cs/masters-of-rock-vstupenky", text: "Koupit vstupenky" },
   admission: {
     headingText: "Masters of Rock 2027",
+    sectionMarker: ".mor-price-section",
     headingMarker: ".straight-line-wrapper",
     cardMarker: ".mor-price-card",
     productText: "Na stání",
@@ -347,6 +348,12 @@ test("the approved current section cannot be selected around a competing current
     });
   assert.deepEqual(verify(competing("Masters of Rock 2027"), candidate), evidenceRejected);
   assert.equal(verify(competing("Masters of Rock 2026"), candidate).status, "verified");
+  const repeatedEditionTitle = rewrite((html) => {
+    html(".mor-price-section").before(
+      '<section><span class="straight-line-wrapper">Masters of Rock 2027</span></section>',
+    );
+  });
+  assert.equal(verify(repeatedEditionTitle, candidate).status, "verified");
 });
 
 test("the public website ticket link and its checkout witness are independent", () => {

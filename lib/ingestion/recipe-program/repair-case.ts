@@ -29,6 +29,7 @@ import {
 import { readDateReviewApproval } from "../recipes/review-date-receipt.ts";
 import { lockRecipeReviewAdministrator } from "../recipes/review-preflight.ts";
 import { matchesRecipeStagingAudit } from "../recipes/review-receipt.ts";
+import { recipeEntryFetchUrl } from "../recipes/schema.ts";
 import { readSealedRecipeManifest } from "../recipes/sealed-replay.ts";
 import {
   readRecipeSourceAuthority,
@@ -176,6 +177,7 @@ async function readHealthyCapture(
   key: Pick<CaseMetadata, "sourceId" | "generation" | "revision" | "programSha256">,
   authority: ProgramAuthority,
   lastSuccessAt: Date,
+  entryFetchUrl: string,
 ) {
   const { sourceId, generation, revision } = key;
   const wholeCandidate = "profile" in authority;
@@ -218,7 +220,7 @@ async function readHealthyCapture(
   if (wholeCandidate) {
     if (
       latest.httpStatus !== 200 ||
-      latest.finalUrl !== authority.sourceUrl ||
+      latest.finalUrl !== entryFetchUrl ||
       !candidate ||
       candidate.sourceYear !== authority.editionYear
     )
@@ -425,7 +427,13 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
     return repairBlocked("healthyCaptureUnavailable");
   const baseline = await readRecipeCatalogueContext(tx, draft.editionId, version);
   const nativeControl = lastSuccessAt
-    ? await readHealthyCapture(tx, pin, authority, lastSuccessAt)
+    ? await readHealthyCapture(
+        tx,
+        pin,
+        authority,
+        lastSuccessAt,
+        recipeEntryFetchUrl(draft.binding),
+      )
     : undefined;
   const workerControl = nativeControl
     ? await readRepairCapture(tx, actorId, nativeControl.captureId, now.toISOString())

@@ -63,7 +63,7 @@ export async function stageProgramCandidate(
       recipeCaptureId: captureId,
       festivalSlug,
       requestedUrl: entryUrl,
-      finalUrl: entryUrl,
+      finalUrl: match.programEntryFetchUrl ?? entryUrl,
       httpStatus: 200,
       startedAt,
       endedAt,

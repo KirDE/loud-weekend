@@ -54,7 +54,7 @@ import {
   programCandidateApprovalAction,
   recipeReviewPublicationKey,
 } from "../lib/ingestion/recipes/review-receipt.ts";
-import { recipeBinding } from "../lib/ingestion/recipes/schema.ts";
+import { recipeBinding, recipeEntryFetchUrl } from "../lib/ingestion/recipes/schema.ts";
 import {
   prepareProgramCaptureSet,
   readSealedRecipeManifest,
@@ -142,7 +142,7 @@ function storedProgram(slug: string) {
   );
 }
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, entryFetchPath?: string) {
   t.mock.method(globalThis, "fetch", async () => assert.fail("Unexpected external request"));
   const key = randomUUID();
   const slug = "native-candidate-" + key;
@@ -262,6 +262,7 @@ async function fixture(t: TestContext) {
     editionYear,
     origin,
     entryPath: "/",
+    ...(entryFetchPath && { entryFetchPath }),
     documentPaths: ["/"],
   });
   const recipe = {
@@ -299,8 +300,15 @@ async function fixture(t: TestContext) {
       ],
     },
   });
+  const fetchUrl = recipeEntryFetchUrl(binding);
   const acquisition: [CaptureAcquisition] = [
-    { requestedUrl: url, finalUrl: url, redirects: [], status: 200, contentType: "text/html" },
+    {
+      requestedUrl: fetchUrl,
+      finalUrl: fetchUrl,
+      redirects: [],
+      status: 200,
+      contentType: "text/html",
+    },
   ];
   const captures = [
     {
@@ -328,6 +336,7 @@ async function fixture(t: TestContext) {
       tickets: { url: ticketsUrl, text: "Tickets" },
       admission: {
         headingText: admissionHeading,
+        sectionMarker: ".admission",
         headingMarker: "h2",
         cardMarker: ".ordinary",
         productText: ordinaryPass,
@@ -387,7 +396,7 @@ async function fixture(t: TestContext) {
       lease,
       { trigger: "SCHEDULE", sourceCommit },
       () => async (target, options) => {
-        assert.equal(target, url);
+        assert.equal(target, fetchUrl);
         assert.equal(options?.redirect, "manual");
         requests.push(target);
         return Object.defineProperty(
@@ -396,11 +405,11 @@ async function fixture(t: TestContext) {
             headers: { "content-type": "text/html" },
           }),
           "url",
-          { value: url },
+          { value: fetchUrl },
         );
       },
     );
-    assert.deepEqual(requests, [url]);
+    assert.deepEqual(requests, [fetchUrl]);
     const capture = await db.importerRecipeCaptureRun.findUniqueOrThrow({
       where: { pinId: lease.pin.attemptId },
       include: {
@@ -410,6 +419,12 @@ async function fixture(t: TestContext) {
     const manifest = readSealedRecipeManifest(capture.manifest, capture.manifestSha256);
     assert(manifest?.version === 3);
     assert.equal(manifest.documents[0].sha256, sha256Text(body));
+    assert.equal(manifest.documents[0].url, url);
+    assert.equal(manifest.documents[0].acquisition?.finalUrl, fetchUrl);
+    if (capture.stagedAttempt) {
+      assert.equal(capture.stagedAttempt.requestedUrl, url);
+      assert.equal(capture.stagedAttempt.finalUrl, fetchUrl);
+    }
     assert.equal(capture.recordedBy, RECIPE_WORKER_LABEL);
     const current = await state();
     assert.equal(current.leaseOwner, null);
@@ -439,7 +454,7 @@ async function fixture(t: TestContext) {
 }
 
 test("the stored whole candidate preserves identity and order and leaves unknown stock alone", async (t) => {
-  const f = await fixture(t);
+  const f = await fixture(t, "/official-entry/");
   const before = await f.lineup();
   const quiet = await f.observe();
   assert.deepEqual(quiet.result, { status: "unchanged" });
@@ -944,7 +959,7 @@ test("failed official evidence uses the native parser failure and leaves the cat
 });
 
 test("the protected repair replays both sealed whole candidates and preserves the ordinary retry", async (t) => {
-  const f = await fixture(t);
+  const f = await fixture(t, "/official-entry/");
   await db.user.upsert({
     where: { id: OPERATOR_ID },
     create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },

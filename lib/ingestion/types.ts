@@ -118,3 +118,15 @@ export type IngestionResult = {
   publishable: boolean;
   reviewReasons: string[];
 };
+
+/** A complete candidate may review known date corrections while holding any other ambiguity. */
+export function requiresProgramCandidateDateDecision(result: IngestionResult) {
+  return (
+    !result.publishable &&
+    result.candidate.warnings.length === 0 &&
+    result.reviewReasons.length === 1 &&
+    result.reviewReasons[0] === "date_changed requires review" &&
+    result.changes.some(({ reviewRequired }) => reviewRequired) &&
+    result.changes.every(({ kind, reviewRequired }) => !reviewRequired || kind === "date_changed")
+  );
+}
