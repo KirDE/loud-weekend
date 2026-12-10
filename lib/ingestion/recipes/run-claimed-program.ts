@@ -10,6 +10,7 @@ import {
   RECIPE_WORKER_LABEL,
   storeWorkerRecipeCaptures,
 } from "./capture-store.ts";
+import type { RecipeCatalogueContext } from "./catalogue-context.ts";
 import { createNativeRecipeRequest } from "./native-transport.ts";
 import { createPostgresRecipeOriginBudget } from "./postgres-origin-budget.ts";
 import { programCaptureInput } from "./program-captures.ts";
@@ -23,9 +24,10 @@ function inspectOutcome(
   result: RecipeProgramResult,
   document: RecipeProgramDocument,
   authority: ProgramAuthority,
+  baseline: RecipeCatalogueContext | null,
 ): ProgramCaptureOutcome {
   if (result.status === "failed") return result;
-  const proof = verifyProgramObservation(result.value, document, authority);
+  const proof = verifyProgramObservation(result.value, document, authority, baseline);
   if (proof.status === "blocked") return { status: "failed", reason: proof.reason };
   if ("candidate" in proof)
     return { status: "candidate", diagnostic: proof.status === "diagnostic" };
@@ -48,7 +50,7 @@ function inspectOutcome(
 /** Reproduce an observation from the worker's own sealed input. Stage it only under the current review fence. */
 export async function runClaimedProgram(
   db: PrismaClient,
-  { lease, pin }: Claim,
+  { lease, pin, catalogueContext }: Claim,
   requestForBinding = createNativeRecipeRequest,
 ) {
   const worker = { id: pin.attemptId, owner: lease.owner, updatedAt: lease.updatedAt };
@@ -78,7 +80,7 @@ export async function runClaimedProgram(
       return { status: "captureUnavailable" as const, failures: collected.failures };
     const input = programCaptureInput(draft.binding, collected.captures);
     const result = await runRecipeProgram(draft.recipe.source, input);
-    const outcome = inspectOutcome(result, input.documents[0], authority);
+    const outcome = inspectOutcome(result, input.documents[0], authority, catalogueContext);
     capture = await storeWorkerRecipeCaptures(
       db,
       scope,
@@ -98,7 +100,12 @@ export async function runClaimedProgram(
   if (captured.programSha256 !== draft.programSha256)
     throw new Error("Retained executable program differs from the native draft");
   const input = programCaptureInput(draft.binding, captured.captures);
-  const outcome = inspectOutcome(captured.programResult, input.documents[0], authority);
+  const outcome = inspectOutcome(
+    captured.programResult,
+    input.documents[0],
+    authority,
+    captured.catalogueContext,
+  );
   if (!isDeepStrictEqual(outcome, captured.programOutcome)) {
     return {
       status: "captureInvalid" as const,

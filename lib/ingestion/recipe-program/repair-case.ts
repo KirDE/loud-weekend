@@ -163,16 +163,27 @@ function captureRef(captureId: string, captured: VerifiedCapture) {
 
 export function verifyRepairResult(
   draft: StoredProgramDraft,
-  capture: Pick<VerifiedCapture, "captures">,
+  capture: Pick<VerifiedCapture, "captures" | "baseline">,
   result: RecipeProgramResult,
   authority: ProgramAuthority,
 ) {
   if (result.status !== "parsed") return repairBlocked(result.reason);
   const input = programCaptureInput(draft.binding, capture.captures);
-  const proof = verifyProgramObservation(result.value, input.documents[0], authority);
+  const proof = verifyProgramObservation(
+    result.value,
+    input.documents[0],
+    authority,
+    capture.baseline,
+  );
   if (proof.status === "diagnostic") return repairBlocked("programCandidateEvidenceUnproven");
   if (proof.status === "blocked" || "observation" in proof) return proof;
-  return { status: "verified" as const, observation: { candidate: proof.candidate } };
+  return {
+    status: "verified" as const,
+    observation: {
+      candidate: proof.candidate,
+      ...(proof.catalogueTitleInterval && { catalogueTitleInterval: proof.catalogueTitleInterval }),
+    },
+  };
 }
 
 async function readHealthyCapture(

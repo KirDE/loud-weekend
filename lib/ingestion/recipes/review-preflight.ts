@@ -129,7 +129,14 @@ async function replayProgramReview(
     )
       return { status: "blocked" as const, reason: "dateSourceScopeIncomplete" as const };
   }
-  const projected = programReviewPreview(draft, capture.captures, capture.programResult, authority);
+  const baseline = attempt.catalogueContext;
+  const projected = programReviewPreview(
+    draft,
+    capture.captures,
+    capture.programResult,
+    authority,
+    baseline,
+  );
   if (projected.status === "blocked") return projected;
   if (
     projected.programCandidate &&
@@ -146,7 +153,6 @@ async function replayProgramReview(
           authority.cardPair.recipe.steps[0].lineupCardInterval?.dateSelector))
   )
     return { status: "blocked" as const, reason: "programLineupUnproven" as const };
-  const baseline = attempt.catalogueContext;
   if (baseline && baseline.year !== preview.editionYear) return { status: "invalid" as const };
   return {
     status: "replayed" as const,

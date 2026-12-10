@@ -5,11 +5,17 @@ import { renderedTicketText } from "../rendered-ticket-text.ts";
 import { admissionEnabled, admissionVisible, htmlChildren } from "../recipes/admission-evidence.ts";
 import { captureInput, sha256Text } from "../recipes/capture.ts";
 import { calendarInterval } from "../recipes/closed-date-range.ts";
+import type { RecipeCatalogueContext } from "../recipes/catalogue-context.ts";
 import { readClosedDateStatement } from "../recipes/date-range-evidence.ts";
 import { readVisibleLineupText } from "../recipes/scoped-lineup-links.ts";
 import { programEvidenceLocator } from "./evidence.ts";
 import { readProgramCandidate, type ProgramCandidateAuthority } from "./candidate-result.ts";
 import { readSeparateLineupWitness, separateLineupAuthority } from "./candidate-lineup-witness.ts";
+import {
+  catalogueTitleAuthority,
+  catalogueTitleProof,
+  readCatalogueTitleWitness,
+} from "./candidate-title-witness.ts";
 import type { RecipeProgramDocument } from "./protocol.ts";
 import { readStructuredEvent, structuredEventAuthority } from "./structured-event-evidence.ts";
 
@@ -42,6 +48,7 @@ const exactUrl = z.string().max(2048).refine(cleanHttps);
 export const programCandidateEvidenceAuthority = z
   .strictObject({
     editionText: label.optional(),
+    catalogueTitle: catalogueTitleAuthority.optional(),
     dateStatement: z
       .strictObject({
         scopeMarker: marker,
@@ -76,9 +83,10 @@ export const programCandidateEvidenceAuthority = z
       )
       .optional(),
   })
-  .refine(
-    ({ editionText, dateStatement }) =>
-      (editionText === undefined) !== (dateStatement === undefined),
+  .refine(({ catalogueTitle, editionText, dateStatement, ...other }) =>
+    catalogueTitle
+      ? !editionText && !dateStatement && Object.keys(other).length === 0
+      : (editionText === undefined) !== (dateStatement === undefined),
   );
 
 type EvidenceAuthority = z.infer<typeof programCandidateEvidenceAuthority>;
@@ -96,19 +104,18 @@ const admissionProof = z.strictObject({
   duration: locator,
   price: locator.optional(),
 });
+const visibleProof = z.strictObject({
+  document: z.literal("entry"),
+  scope: locator,
+  edition: locator.optional(),
+  interval: locator,
+  lineup: z.union([nestedLineup, separateLineup]).optional(),
+  ticketsLink: locator.optional(),
+  admission: admissionProof.optional(),
+});
 const proposal = z.strictObject({
   candidate: z.unknown(),
-  sourceProof: z
-    .strictObject({
-      document: z.literal("entry"),
-      scope: locator,
-      edition: locator.optional(),
-      interval: locator,
-      lineup: z.union([nestedLineup, separateLineup]).optional(),
-      ticketsLink: locator.optional(),
-      admission: admissionProof.optional(),
-    })
-    .optional(),
+  sourceProof: z.union([visibleProof, catalogueTitleProof]).optional(),
 });
 
 const supported = new Set([
@@ -380,7 +387,7 @@ function readStock(
 
 function readVerifiedExcerpts(
   candidate: FestivalCandidate,
-  sourceProof: NonNullable<z.infer<typeof proposal>["sourceProof"]>,
+  sourceProof: z.infer<typeof visibleProof>,
   document: RecipeProgramDocument,
   authority: EvidenceAuthority,
   year: number,
@@ -523,6 +530,7 @@ export function verifyProgramCandidateEvidence(
   value: unknown,
   document: RecipeProgramDocument,
   authority: ProgramCandidateAuthority & { evidenceAuthority: EvidenceAuthority },
+  baseline?: RecipeCatalogueContext | null,
 ) {
   const parsed = proposal.safeParse(value);
   if (!parsed.success) return blocked;
@@ -530,8 +538,11 @@ export function verifyProgramCandidateEvidence(
   if (stepId !== "entry" || capture.format !== "html" || !captureInput.safeParse(capture).success)
     return { status: "blocked" as const, reason: "programCaptureMismatch" as const };
   const decoded = readProgramCandidate(parsed.data.candidate, document, authority);
-  if (decoded.status !== "decoded") return decoded;
   const evidence = programCandidateEvidenceAuthority.safeParse(authority.evidenceAuthority);
+  const titled = evidence.success && evidence.data.catalogueTitle;
+  if (decoded.status !== "decoded") {
+    return titled && decoded.status === "diagnostic" ? blocked : decoded;
+  }
   const { candidate, fields } = decoded;
   const { sourceProof } = parsed.data;
   const { allowedFields } = authority;
@@ -551,13 +562,26 @@ export function verifyProgramCandidateEvidence(
     fields.some((field) => !supported.has(field))
   )
     return blocked;
-  const excerpts = readVerifiedExcerpts(
-    candidate,
-    sourceProof,
-    document,
-    evidence.data,
-    authority.editionYear,
-  );
+  const title =
+    titled &&
+    "kind" in sourceProof &&
+    allowedFields.length === 1 &&
+    allowedFields[0] === "lineup" &&
+    fields.length === 1 &&
+    fields[0] === "lineup" &&
+    baseline?.year === authority.editionYear
+      ? readCatalogueTitleWitness(document, candidate, titled, sourceProof, baseline)
+      : undefined;
+  const excerpts =
+    titled || "kind" in sourceProof
+      ? title && { lineup: title.excerpt }
+      : readVerifiedExcerpts(
+          candidate,
+          sourceProof,
+          document,
+          evidence.data,
+          authority.editionYear,
+        );
   if (!excerpts) return blocked;
   const contentHash = sha256Text(document.body);
   const verifiedEvidence: FieldEvidence[] = [];
@@ -573,5 +597,11 @@ export function verifyProgramCandidateEvidence(
       adapter: "recipe-program",
     });
   }
-  return { status: "verified" as const, candidate, fields, verifiedEvidence };
+  return {
+    status: "verified" as const,
+    candidate,
+    fields,
+    verifiedEvidence,
+    ...(title && { catalogueTitleInterval: title.interval }),
+  };
 }

@@ -355,7 +355,12 @@ export async function prepareProgramSelection(
       ...pins
     } = approval;
     const authority = { ...source, profile, allowedFields, evidenceAuthority };
-    const proof = verifyProgramCandidateEvidence(result.value, input.documents[0], authority);
+    const proof = verifyProgramCandidateEvidence(
+      result.value,
+      input.documents[0],
+      authority,
+      baseline,
+    );
     if (proof.status !== "verified")
       return blocked(
         proof.status === "blocked" ? proof.reason : "Candidate cannot authorize selection",
