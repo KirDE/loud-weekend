@@ -369,6 +369,10 @@ export async function prepareProgramSelection(
 ) {
   if (draft.binding.entryMaxBytes !== undefined && !isArchiveProgramScope(approval))
     return blocked("Executable recipe with a larger entry requires reviewed activation support");
+  if (draft.binding.linkedHtml?.children[0].kind === "requiredDocument")
+    return blocked(
+      "Executable recipe with a required HTML child requires reviewed activation support",
+    );
   if (
     baseline.version !== programCatalogueVersion(approval) ||
     migrationDigest(baseline) !== approval.baselineSha256

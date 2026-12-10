@@ -78,9 +78,18 @@ const programHtmlChild = z.discriminatedUnion("kind", [
       .refine((prefixes) => new Set(prefixes).size === prefixes.length),
   }),
 ]);
-const programHtmlChildren = z
-  .tuple([programHtmlChild, programHtmlChild])
-  .refine(([first, second]) => first.kind !== second.kind && first.role !== second.role);
+const requiredProgramHtmlChild = z.strictObject({
+  kind: z.literal("requiredDocument"),
+  role: programHtmlRole,
+  targetPath: path.refine((value) => value !== "/"),
+  maxBytes: z.literal(MAX_DECLARED_DOCUMENT_BYTES).optional(),
+});
+const programHtmlChildren = z.union([
+  z
+    .tuple([programHtmlChild, programHtmlChild])
+    .refine(([first, second]) => first.kind !== second.kind && first.role !== second.role),
+  z.tuple([requiredProgramHtmlChild]),
+]);
 
 export const recipeBinding = z
   .strictObject({
@@ -112,7 +121,9 @@ export const recipeBinding = z
   )
   .refine((binding) => {
     if (!binding.linkedHtml) return true;
-    const pinned = binding.linkedHtml.children.find((child) => child.kind === "pinnedLink");
+    const pinned = binding.linkedHtml.children.find(
+      (child) => child.kind === "pinnedLink" || child.kind === "requiredDocument",
+    );
     return (
       !binding.linkedText &&
       !binding.entryFetchPath &&

@@ -11,7 +11,11 @@ import {
   createLocalRecipeOriginBudget,
   type RecipeOriginBudget,
 } from "./origin-budget.ts";
-import { programDocumentRoutes, provesLinkedTextRoute } from "./program-captures.ts";
+import {
+  programDocumentMaxBytes,
+  programDocumentRoutes,
+  provesLinkedTextRoute,
+} from "./program-captures.ts";
 import { discoverProgramHtmlChildren } from "./program-html-links.ts";
 import { diagnoseRecipeReplay } from "./replay.ts";
 import {
@@ -264,6 +268,9 @@ export function createProgramAcquirer(
       failures: [{ ...failure, stepId }],
     });
     if (binding.linkedHtml) {
+      const requiredDocument = binding.linkedHtml.children[0].kind === "requiredDocument";
+      if (requiredDocument && receipt.contentType === null)
+        return unavailable("entry", { reason: "unexpectedContentType" });
       const discovery = discoverProgramHtmlChildren(binding, parent);
       if (discovery.status !== "proved")
         return unavailable(discovery.role, { reason: "linkEvidence" });
@@ -275,13 +282,15 @@ export function createProgramAcquirer(
           binding.origin,
           role.url,
           "html",
-          MAX_DOCUMENT_BYTES,
+          programDocumentMaxBytes(binding, role.url) ?? MAX_DOCUMENT_BYTES,
           signal,
           deadline,
           parent,
         );
         if ("reason" in result) return unavailable(role.role, result);
         const { receipt: linkedReceipt, ...linked } = result;
+        if (requiredDocument && linkedReceipt.contentType === null)
+          return unavailable(role.role, { reason: "unexpectedContentType" });
         if (!linked.body.trim()) return unavailable(role.role, { reason: "emptyBody" });
         if (linked.observedAt < captures.at(-1)!.observedAt)
           return unavailable(role.role, { reason: "transport" });

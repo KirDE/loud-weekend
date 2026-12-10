@@ -8,6 +8,7 @@ import { readVisibleLineupText } from "./scoped-lineup-links.ts";
 
 type HtmlBinding = NonNullable<RecipeBinding["linkedHtml"]>;
 type Child = HtmlBinding["children"][number];
+type LinkedChild = Exclude<Child, { kind: "requiredDocument" }>;
 const roleId = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/u);
 const childLink = z.discriminatedUnion("outcome", [
   z.strictObject({ role: roleId, outcome: z.literal("absent") }),
@@ -17,7 +18,10 @@ const childLink = z.discriminatedUnion("outcome", [
     url: z.string().max(MAX_DOCUMENT_URL_LENGTH),
   }),
 ]);
-export const programHtmlDiscovery = z.tuple([childLink, childLink]);
+export const programHtmlDiscovery = z.union([
+  z.tuple([childLink, childLink]),
+  z.tuple([childLink.options[1]]),
+]);
 export type ProgramHtmlDiscovery = z.infer<typeof programHtmlDiscovery>;
 
 const MAX_LINK_MATCHES = 96;
@@ -40,7 +44,7 @@ export function matchesProgramHtmlTarget(binding: RecipeBinding, child: Child, u
   ) {
     return false;
   }
-  if (child.kind === "pinnedLink") return target.pathname === child.targetPath;
+  if (child.kind !== "firstEditionLink") return target.pathname === child.targetPath;
   return child.pathPrefixes.some((template) => {
     const prefix = template.replace("{year}", String(binding.editionYear));
     return (
@@ -50,7 +54,7 @@ export function matchesProgramHtmlTarget(binding: RecipeBinding, child: Child, u
   });
 }
 
-function linkScope(html: CheerioAPI, rule: Child) {
+function linkScope(html: CheerioAPI, rule: LinkedChild) {
   if (rule.kind === "pinnedLink") {
     const scope = rule.scope ? html(rule.scope) : html.root();
     if (scope.length === 1 && (!rule.scope || admissionVisible(html, scope))) return scope;
@@ -80,7 +84,7 @@ type Link = ProgramHtmlDiscovery[number];
 function discoverChild(
   html: CheerioAPI,
   binding: RecipeBinding,
-  rule: Child,
+  rule: LinkedChild,
   parent: Capture,
 ): Link | undefined {
   const scope = linkScope(html, rule);
@@ -124,6 +128,14 @@ export function discoverProgramHtmlChildren(binding: RecipeBinding, parent: Capt
     return { status: "invalid" as const, role: "entry" };
   const html = load(parent.body);
   if (html("base[href]").length) return { status: "invalid" as const, role: "entry" };
+  if (rules.length === 1) {
+    const [required] = rules;
+    const url = binding.origin + required.targetPath;
+    if (url === parent.url || !matchesProgramHtmlTarget(binding, required, url))
+      return { status: "invalid" as const, role: required.role };
+    const roles: ProgramHtmlDiscovery = [{ role: required.role, outcome: "approved", url }];
+    return { status: "proved" as const, roles };
+  }
   const first = discoverChild(html, binding, rules[0], parent);
   if (!first) return { status: "invalid" as const, role: rules[0].role };
   const second = discoverChild(html, binding, rules[1], parent);
