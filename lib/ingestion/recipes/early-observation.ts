@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { fingerprint } from "../agent-contract.ts";
-import { claimEarlyOrganizerLease } from "../lease.ts";
+import { claimEarlyRecipeLease } from "../lease.ts";
 import { isPrismaSerializationConflict } from "../../prisma-errors.ts";
 import { RecipeSelectionConflictError } from "./activation.ts";
 import { captureTimestamp } from "./capture.ts";
@@ -99,7 +99,7 @@ export async function observeRecipeEarly(
               receipt: { status: "blocked" as const, reason: "deferred", retryAt },
             };
         }
-        const claim = await claimEarlyOrganizerLease(tx, {
+        const claim = await claimEarlyRecipeLease(tx, {
           sourceId,
           editionId,
           revision,

@@ -175,26 +175,33 @@ export async function claimRecipeSourceLease(
 }
 
 /** Admin admission and its request receipt must commit with this exact attempt. */
-export async function claimEarlyOrganizerLease(
+export async function claimEarlyRecipeLease(
   tx: Prisma.TransactionClient,
   request: SourceScope & RecipeSelectionPin & { owner: string; now: Date; ttlMs: number },
 ) {
   const { sourceId, editionId, revision, generation, owner, now, ttlMs } = request;
-  const { readActiveRecipe } = await import("./recipes/activation.ts");
-  const selection = await readActiveRecipe(tx, sourceId, "lease-claim");
+  const { readActiveStoredRecipe } = await import("./recipes/activation.ts");
+  const selection = await readActiveStoredRecipe(tx, sourceId, "lease-claim");
   if (
     !selection ||
     selection.editionId !== editionId ||
     selection.revision !== revision ||
     selection.generation !== generation ||
-    !selection.recipe.steps[0].organizerInterval
+    (selection.kind === "program"
+      ? !(
+          "profile" in selection.programAuthority &&
+          selection.programAuthority.evidenceAuthority.archiveOnly
+        )
+      : !selection.recipe.steps[0].organizerInterval)
   ) {
-    throw new RecipeNotApplicableError("An exact active organizer interval recipe is required");
+    throw new RecipeNotApplicableError(
+      "An exact active organizer or archive-only recipe is required",
+    );
   }
-  const pin = { sourceId, revision, generation, attemptId: randomUUID() };
+  const pin = attemptPin(selection);
   const options = { owner, ttlMs, now, limit: 1 };
   validateClaimOptions(options);
-  const [claimed] = await claimSources(tx, options, { ...pin, editionId, earlyOrganizer: true });
+  const [claimed] = await claimSources(tx, options, { ...pin, editionId, early: true });
   if (!claimed?.nextRunAt) return null;
   const lease = { id: claimed.id, updatedAt: claimed.updatedAt, owner };
   return {
@@ -291,7 +298,7 @@ function validateClaimOptions({ owner, now, limit, ttlMs }: ClaimOptions) {
 async function claimSources(
   db: LeaseWriteClient,
   { owner, now, limit, ttlMs, manualSource }: ClaimOptions,
-  mode: (RecipeAttemptPin & { editionId: string; earlyOrganizer?: true }) | "scheduled" | null,
+  mode: (RecipeAttemptPin & { editionId: string; early?: true }) | "scheduled" | null,
 ): Promise<ClaimedSource[]> {
   const pin = typeof mode === "object" ? mode : null;
   const legacyOnly =
@@ -316,7 +323,7 @@ async function claimSources(
     ? Prisma.sql`OR "consecutiveFailures" = 0`
     : Prisma.empty;
   const clock = Prisma.sql`(${now.toISOString()}::timestamptz AT TIME ZONE 'UTC')`;
-  const timing = pin?.earlyOrganizer
+  const timing = pin?.early
     ? Prisma.sql`
       "nextRunAt" > ${clock}
       AND "lastSuccessAt" IS NOT NULL AND "lastAttemptAt" = "lastSuccessAt"
@@ -350,7 +357,7 @@ async function claimSources(
         AND ${timing}
         AND ("leaseExpiresAt" IS NULL OR "leaseExpiresAt" <= ${clock})
       ORDER BY "nextRunAt" ASC NULLS FIRST, id ASC
-      ${pin?.earlyOrganizer ? Prisma.sql`FOR UPDATE` : Prisma.sql`FOR UPDATE SKIP LOCKED`}
+      ${pin?.early ? Prisma.sql`FOR UPDATE` : Prisma.sql`FOR UPDATE SKIP LOCKED`}
       LIMIT ${limit}
     )
     UPDATE "FestivalSource" AS source

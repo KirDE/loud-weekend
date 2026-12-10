@@ -309,11 +309,14 @@ wire limit. Submit only public-source captures, not credentials or private data.
   retry counters, freshness, selection, queues, captures or catalogue state.
 - `observeEarly` takes `requestId` (a UUID v4), `sourceId`, `editionId`,
   selected `revision`, `generation` and a short `reason`. It can make one
-  real early attempt for a healthy direct organizer interval recipe with a
-  future cadence slot. It uses the native worker and sealed review flow.
+  real early attempt for a healthy direct organizer interval or a reviewed
+  archive-only executable recipe with a future cadence slot. It uses the
+  native worker and sealed review flow.
   A successful early observation keeps the existing next-run time and
-  stages a candidate with its normal import event. Review and publication
-  require their own authorized decision. After a failure or shared origin
+  stages a candidate with its normal import event when review is needed.
+  A quiet archive observation returns an unchanged receipt. Archive-only
+  authority permits no publication. Other review or publication decisions
+  require their own authorization. After a failure or shared origin
   deferral, the ordinary worker retries at the native deadline.
   Repeat the exact request with the same administrator after an uncertain
   response. The durable receipt returns the original attempt, its current

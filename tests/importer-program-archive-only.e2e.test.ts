@@ -32,6 +32,7 @@ import {
   validateStoredRecipeDraft,
 } from "../lib/ingestion/recipes/drafts.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
+import { observeRecipeEarly } from "../lib/ingestion/recipes/early-observation.ts";
 import {
   programCandidateReviewEvent,
   readRecipeImportEvent,
@@ -293,6 +294,75 @@ async function fixture(
     acquisition,
   };
 }
+
+test("early archive observation preserves the normal slot and replays its exact receipt", async (t) => {
+  const f = await fixture(t);
+  const draft = await f.register(1);
+  await f.change(0, await draft.reviewCapture(quiet));
+  const lastSuccessAt = new Date(Date.now() - 3_000);
+  const nextRunAt = new Date(lastSuccessAt.getTime() + cadence * 1000);
+  await db.festivalSource.update({
+    where: f.where,
+    data: { lastSuccessAt, lastAttemptAt: lastSuccessAt, nextRunAt },
+  });
+  const baseline = await f.baseline();
+  const request = {
+    operation: "observeEarly" as const,
+    requestId: randomUUID(),
+    sourceId: f.scope.sourceId,
+    editionId: f.scope.editionId,
+    revision: 1,
+    generation: 1,
+    reason: "Confirm an existing archive observation and preserve its ordinary slot",
+  };
+  let fetches = 0;
+  const observe = (command: typeof request, body: string) =>
+    observeRecipeEarly(db, command, OPERATOR_ID, () => async (url, options) => {
+      assert.equal(url, f.fetchUrl);
+      assert.equal(options?.redirect, "manual");
+      fetches++;
+      return new Response(body, { headers: { "content-type": "text/html" } });
+    });
+  await assert.rejects(observe({ ...request, generation: 2 }, quiet), /exact active organizer/u);
+  await db.festivalSource.update({ where: f.where, data: { consecutiveFailures: 1 } });
+  assert.deepEqual(await observe(request, quiet), { status: "blocked", reason: "sourceNotReady" });
+  assert.equal(fetches, 0);
+  await db.festivalSource.update({ where: f.where, data: { consecutiveFailures: 0 } });
+
+  const unchanged = await observe(request, quiet);
+  assert(unchanged.status === "unchanged");
+  assert.equal(unchanged.originalNextRunAt, nextRunAt.toISOString());
+  assert.equal(await readRecipeImportEvent(db, unchanged.attemptId), null);
+  assert.deepEqual(await observe(request, uncertain), unchanged);
+  assert.equal(fetches, 1);
+  assert.deepEqual((await f.state()).nextRunAt, nextRunAt);
+
+  const diagnosticRequest = { ...request, requestId: randomUUID() };
+  const pending = await observe(diagnosticRequest, uncertain);
+  assert(pending.status === "reviewPending" && pending.candidateId);
+  const warning = await readRecipeImportEvent(db, pending.attemptId);
+  assert(warning?.profile === "candidate");
+  assert.equal(warning.decision, "warningHold");
+  const event = programCandidateReviewEvent.parse((await prepareImportEvent(db, warning)).event);
+  const ready = await reviewProgramCandidateHold(db, {
+    operation: "inspectProgramCandidateEvent",
+    actorId: OPERATOR_ID,
+    event,
+  });
+  assert(ready.status === "ready");
+  const held = await reviewProgramCandidateHold(db, {
+    operation: "holdProgramCandidateEvent",
+    actorId: OPERATOR_ID,
+    event,
+    decisionSha256: ready.decisionSha256,
+  });
+  assert.equal(held.status, "held");
+  assert.deepEqual(await observe(diagnosticRequest, quiet), pending);
+  assert.equal(fetches, 2);
+  assert.deepEqual((await f.state()).nextRunAt, nextRunAt);
+  assert.deepEqual(await f.baseline(), baseline);
+  assert.equal(await db.catalogPublication.count({ where: { festivalSlug: f.slug } }), 0);
+});
 
 test("archive-only scope requires exact manual authority and unchanged source identity", async (t) => {
   const ordinary = await fixture(t, false);
