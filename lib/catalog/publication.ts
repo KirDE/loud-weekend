@@ -646,6 +646,54 @@ async function stagePublicationNotifications(
   });
 }
 
+/** Commit a reconciled ingestion publication and its effects in the caller's locked transaction. */
+async function commitIngestionPublication(
+  db: Prisma.TransactionClient,
+  input: {
+    candidate: { id: string; evidence: readonly { id: string }[] };
+    result: Pick<IngestionResult, "festivalSlug" | "sourceUrl">;
+    sourceCommit: string;
+    applied: Awaited<ReturnType<typeof applyFestivalChanges>>;
+    playlistRefreshDeferral?: { policy: string; reason: string };
+    notificationEvents?: PublishedNotificationEvent[];
+  },
+) {
+  const { candidate, result, sourceCommit, applied, playlistRefreshDeferral, notificationEvents } =
+    input;
+  const publication = await createPublication(db, {
+    source: CatalogPublicationSource.INGESTION,
+    sourceId: `ingestion:${candidate.id}`,
+    festivalSlug: result.festivalSlug,
+    editionYear: applied.edition.year,
+    actorLabel: "automatic-ingestion",
+    fields: applied.changedFields,
+    affectedArtistIds: applied.affectedArtistIds,
+    previousArtistIds: applied.previousArtistIds,
+    evidence: {
+      candidateId: candidate.id,
+      sourceCommit,
+      sourceUrl: result.sourceUrl,
+      evidenceIds: candidate.evidence.map(({ id }) => id),
+      ...(playlistRefreshDeferral ? { playlistRefresh: playlistRefreshDeferral } : {}),
+    },
+    playlistRefreshDeferral,
+  });
+  // The due-worker event batch is committed atomically with the catalogue.
+  if (publication && notificationEvents)
+    await stagePublicationNotifications(db, publication, notificationEvents);
+  await db.ingestionCandidate.update({
+    where: { id: candidate.id },
+    data: {
+      reviewState: publication ? "PUBLISHED" : "SUPERSEDED",
+      reviewActor: "automatic-ingestion",
+      reviewedAt: new Date(),
+      publishedAt: publication ? new Date() : null,
+      catalogueVersion: publication?.id ?? null,
+    },
+  });
+  return publication;
+}
+
 export async function publishIngestionResult(
   client: PrismaClient,
   input: {
@@ -1316,38 +1364,14 @@ export async function publishIngestionResult(
                 " catalog additions do not authorize provider activity",
             }
           : undefined;
-      const publication = await createPublication(db, {
-        source: CatalogPublicationSource.INGESTION,
-        sourceId,
-        festivalSlug: input.result.festivalSlug,
-        editionYear: applied.edition.year,
-        actorLabel: "automatic-ingestion",
-        fields: applied.changedFields,
-        affectedArtistIds: applied.affectedArtistIds,
-        previousArtistIds: applied.previousArtistIds,
-        evidence: {
-          candidateId: candidate.id,
-          sourceCommit: input.sourceCommit,
-          sourceUrl: input.result.sourceUrl,
-          evidenceIds: candidate.evidence.map(({ id }) => id),
-          ...(playlistRefreshDeferral ? { playlistRefresh: playlistRefreshDeferral } : {}),
-        },
+      return commitIngestionPublication(db, {
+        candidate,
+        result: input.result,
+        sourceCommit: input.sourceCommit,
+        applied,
         playlistRefreshDeferral,
+        notificationEvents: input.notificationEvents,
       });
-      // The due-worker event batch is committed atomically with the catalogue.
-      if (publication && input.notificationEvents)
-        await stagePublicationNotifications(db, publication, input.notificationEvents);
-      await db.ingestionCandidate.update({
-        where: { id: candidate.id },
-        data: {
-          reviewState: publication ? "PUBLISHED" : "SUPERSEDED",
-          reviewActor: "automatic-ingestion",
-          reviewedAt: new Date(),
-          publishedAt: publication ? new Date() : null,
-          catalogueVersion: publication?.id ?? null,
-        },
-      });
-      return publication;
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 30_000 },
   );
