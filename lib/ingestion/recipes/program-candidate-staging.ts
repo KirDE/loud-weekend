@@ -9,6 +9,7 @@ import {
 } from "../repository.ts";
 import { RECIPE_WORKER_LABEL, type CaptureAttempt } from "./capture-store.ts";
 import type { RecipeCatalogueContext } from "./catalogue-context.ts";
+import { completeEarlyObservation } from "./early-observation-receipt.ts";
 import { recordProgramCandidateAcknowledgement } from "./program-candidate-acknowledgement.ts";
 import { planProgramCandidate } from "./program-candidate-plan.ts";
 import type { lockRecipeReviewInput } from "./review-preflight.ts";
@@ -21,7 +22,15 @@ export async function stageProgramCandidate(
   tx: Prisma.TransactionClient,
   match: CandidateMatch,
   worker: CaptureAttempt,
-  { sourceCommit, trigger }: { sourceCommit: string; trigger: "SCHEDULE" | "MANUAL" },
+  {
+    sourceCommit,
+    trigger,
+    earlyRequestId,
+  }: {
+    sourceCommit: string;
+    trigger: "SCHEDULE" | "MANUAL";
+    earlyRequestId?: string;
+  },
 ) {
   const {
     captureId,
@@ -37,6 +46,8 @@ export async function stageProgramCandidate(
   const plan = await planProgramCandidate(tx, match.baseline, programCandidate);
   if (plan.status === "blocked") return plan;
   const { result } = plan;
+  if (earlyRequestId && result.publishable)
+    throw new Error("Early archive observation cannot publish");
   const status = result.publishable
     ? "PUBLISHABLE"
     : result.reviewReasons.length
@@ -109,22 +120,22 @@ export async function stageProgramCandidate(
         notificationEvents: plan.notificationEvents,
       })
     : null;
-  const completed = await completeRecipeSourceLease(
-    tx,
-    {
-      id: attempt.sourceId,
-      owner: worker.owner,
-      updatedAt: worker.updatedAt,
-      now: endedAt,
-      outcome: "success",
-    },
-    {
-      sourceId: attempt.sourceId,
-      revision: attempt.revision,
-      generation: attempt.generation,
-      attemptId: attempt.id,
-    },
-  );
+  const completion = {
+    id: attempt.sourceId,
+    owner: worker.owner,
+    updatedAt: worker.updatedAt,
+    now: endedAt,
+    outcome: "success" as const,
+  };
+  const pin = {
+    sourceId: attempt.sourceId,
+    revision: attempt.revision,
+    generation: attempt.generation,
+    attemptId: attempt.id,
+  };
+  const completed = earlyRequestId
+    ? await completeEarlyObservation(tx, earlyRequestId, completion, pin)
+    : await completeRecipeSourceLease(tx, completion, pin);
   if (!completed) throw new Error("Native ingestion candidate lost its source lease");
   await recordSuccessfulIngestionCheck(tx, festivalSlug, endedAt, stored.id);
   await finishIngestionRun(tx, run.id, endedAt);

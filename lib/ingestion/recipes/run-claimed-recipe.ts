@@ -19,11 +19,11 @@ type Claim = NonNullable<Awaited<ReturnType<typeof claimRecipeSourceLease>>>;
 /** Execute only the immutable pair returned by the native claim; never fall back to a legacy parser. */
 export async function runClaimedRecipe(
   db: PrismaClient,
-  claim: Claim,
+  claim: Claim & { earlyRequestId?: string },
   input: { sourceCommit: string; trigger: "SCHEDULE" | "MANUAL" },
   requestForBinding = createNativeRecipeRequest,
 ) {
-  const { lease, pin } = claim;
+  const { lease, pin, earlyRequestId } = claim;
   const worker = { id: pin.attemptId, owner: lease.owner, updatedAt: lease.updatedAt };
   if (pin.program) {
     const result = await runClaimedProgram(db, claim, requestForBinding);
@@ -51,7 +51,12 @@ export async function runClaimedRecipe(
         programFailure: { captureId, reason: result.reason },
       };
     }
-    const staging = await stageWorkerRecipeReview(db, { ...input, captureId, worker });
+    const staging = await stageWorkerRecipeReview(db, {
+      ...input,
+      captureId,
+      worker,
+      earlyRequestId,
+    });
     const dateDrift =
       staging.status === "blocked" && staging.reason === "recipeEditionDatesMismatch";
     return { ...staging, captureId, ...(dateDrift && { importEventProfile: "lineup" as const }) };
