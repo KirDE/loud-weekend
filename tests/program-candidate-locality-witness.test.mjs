@@ -179,6 +179,10 @@ test("each approved site checks complete visible date and city claims regardless
     blocked,
   );
   assert.equal(verify(hero("<div hidden>" + otherCity + "</div>")).status, "verified");
+  assert.equal(
+    verify(hero("<div><svg><desc>" + otherCity + "</desc></svg></div>")).status,
+    "verified",
+  );
   assert.equal(verify(footer("<span>" + dateCity + "</span>")).status, "verified");
   assert.deepEqual(verify(hero("<span></span>".repeat(501))), blocked);
 });

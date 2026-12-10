@@ -84,8 +84,10 @@ function sameInterval(left: DateAndCity["interval"], right: DateAndCity["interva
 }
 
 function visibleStatement(html: CheerioAPI, selected: Selection) {
-  if (!selected.closest(metadata).length && admissionVisible(html, selected))
-    return text(renderedTicketText(copyVisibleDescendants(html, selected)));
+  if (selected.closest(metadata).length || !admissionVisible(html, selected)) return;
+  const copy = copyVisibleDescendants(html, selected);
+  copy.find(metadata).remove();
+  return text(renderedTicketText(copy));
 }
 
 function hasConsistentSite(
