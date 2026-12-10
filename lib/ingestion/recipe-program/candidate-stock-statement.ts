@@ -9,6 +9,7 @@ import {
 } from "./candidate-edition-witness.ts";
 import { programEvidenceLocator } from "./evidence.ts";
 import type { RecipeProgramDocument } from "./protocol.ts";
+import { hasStableStockStyleContext } from "./stock-statement-css.ts";
 
 const label = z
   .string()
@@ -299,6 +300,7 @@ export function readStockStatement(
     article.parents().is("[style]") ||
     stockStatementStylesSha256(html) !== authority.stylesheetSha256 ||
     !hasClosedArticleMarkup(html, article, authority) ||
+    !hasStableStockStyleContext(html, article) ||
     !hasCurrentEditionMarkers(
       html,
       article.add(article.parentsUntil("body")).add(article.find("*")),

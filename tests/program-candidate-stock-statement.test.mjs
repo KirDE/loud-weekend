@@ -112,6 +112,36 @@ test("the exact official whole-event notice proves only stock on its own direct 
   assert.equal(verify(reordered).status, "verified");
 });
 
+test("identical stylesheet can no longer hide the article after its sibling context changes", () => {
+  const unrelated = "<aside>Another festival is 7–9 July 2026.</aside>";
+  const changedContext = '<div class="notice-preview">New page context</div>';
+  for (const selector of [
+    "body > main:nth-child(2)",
+    ".notice-preview + main > article",
+    "body:has(> .notice-preview) > main",
+  ]) {
+    const styles = `<style>${selector} { display: none; }</style>`;
+    const initial = body.replace(stylesheet, styles);
+    const approved = {
+      ...authority,
+      evidenceAuthority: {
+        stockStatement: { ...scope, stylesheetSha256: sha256Text(JSON.stringify([styles])) },
+      },
+    };
+    assert.equal(verify(initial, candidate, approved).status, "verified", selector);
+    assert.equal(
+      verify(initial.replace("</body>", unrelated + "</body>"), candidate, approved).status,
+      "verified",
+      selector,
+    );
+    const edited = initial.replace("<body>", "<body>" + changedContext);
+    const result = verify(edited, candidate, approved);
+    assert.equal(result.status, "diagnostic", selector);
+    assert.equal(result.candidate.ticketStatus, undefined);
+    assert.deepEqual(result.candidate.evidence, []);
+  }
+});
+
 test("changed, hidden or contradictory stock prose remains a diagnostic without stock evidence", () => {
   const cases = [
     body.replace("ordinary festival passes", "early-bird festival passes"),

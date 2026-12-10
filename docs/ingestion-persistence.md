@@ -394,9 +394,12 @@ Additional material within this parent requires review. The witness verifies
 the official canonical and Open Graph URLs, the ordered captured stylesheet
 controls, and a bounded structure digest for the article and its ancestors.
 The digest binds tag ancestry and every attribute, including IDs, classes
-and data attributes that existing CSS can match. The verifier checks the
-captured HTML. It cannot detect changed external stylesheet contents at an
-unchanged URL. Decorative images must also be explicitly reviewed. The program
+and data attributes that existing CSS can match. The verifier withholds stock
+when captured inline CSS can match the article, its descendants or ancestors
+through sibling, position or other external selector dependencies. It also
+withholds stock when a relevant selector cannot be checked conservatively.
+The verifier cannot detect changed external stylesheets at unchanged URLs.
+Decorative images must also be explicitly reviewed. The program
 output supplies its ordinary candidate. This lane supports only a stock sellout
 from the notice. Missing or changed evidence stages a diagnostic without stock
 facts. Keep this lane inactive in production until its protected diagnostic
