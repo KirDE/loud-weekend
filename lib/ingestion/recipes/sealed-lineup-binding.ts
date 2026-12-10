@@ -25,8 +25,9 @@ export async function readSealedLineupBinding(
       coverage: "coverage" in profile ? profile.coverage : undefined,
     };
   }
-  if (manifest.version !== 3 || manifest.programResult?.outcome.status !== "lineup") return null;
-  const { dateSelector } = manifest.programResult.outcome;
+  if (manifest.version !== 3) return null;
+  const outcome = manifest.programResult?.outcome;
+  if (outcome?.status !== "lineup" && outcome?.status !== "lineupCards") return null;
   let decoded;
   try {
     decoded = validateStoredRecipeDraft(draft.binding, draft.recipe, draft.revision);
@@ -41,7 +42,14 @@ export async function readSealedLineupBinding(
   )
     return null;
   const approval = await readProgramSelectionProof(tx, sourceId, program, generation);
-  return approval && "artistPathPrefix" in approval.authority
-    ? { binding: program.binding, dateSelector, coverage: "partial" as const }
+  if (!approval) return null;
+  if (outcome.status === "lineupCards" && "cardWitness" in approval.authority) {
+    const dateSelector =
+      outcome.dateSelector ??
+      approval.authority.cardPair.recipe.steps[0].lineupCardInterval?.dateSelector;
+    return dateSelector ? { binding: program.binding, dateSelector, coverage: undefined } : null;
+  }
+  return outcome.status === "lineup" && "artistPathPrefix" in approval.authority
+    ? { binding: program.binding, dateSelector: outcome.dateSelector, coverage: "partial" as const }
     : null;
 }

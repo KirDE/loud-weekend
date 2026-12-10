@@ -7,6 +7,7 @@ import { loadApplicableStoredRecipeDraft, RecipeNotApplicableError } from "../re
 import { programCaptureInput } from "../recipes/program-captures.ts";
 import {
   matchesProgramRegistration,
+  programAuthorityReceipt,
   programPairSha256,
   programSelectionEvidence,
   readProgramSelectionSource,
@@ -216,13 +217,17 @@ export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
       !isDeepStrictEqual(current.scopeApproval, snapshot.scopeApproval)
     )
       return repairBlocked("caseChanged");
-    const { sourceUrl: _url, festivalSlug: _slug, editionYear: _year, ...scope } = authority;
-    const authorityAuditId =
-      "artistPathPrefix" in authority
-        ? null
-        : await replacementSourceAuthority(tx, current, current.replacement, actorId);
-    if (!("artistPathPrefix" in authority) && !authorityAuditId)
-      return repairBlocked("replacementUnproven");
+    const {
+      sourceUrl: _url,
+      festivalSlug: _slug,
+      editionYear: _year,
+      ...scope
+    } = programAuthorityReceipt(authority);
+    const needsScopeApproval = "profile" in authority || authority.allowedFields[0] === "startDate";
+    const authorityAuditId = needsScopeApproval
+      ? await replacementSourceAuthority(tx, current, current.replacement, actorId)
+      : null;
+    if (needsScopeApproval && !authorityAuditId) return repairBlocked("replacementUnproven");
     const target = targetSchema.parse({
       revision: replacement.revision,
       captures: sealed.captures,

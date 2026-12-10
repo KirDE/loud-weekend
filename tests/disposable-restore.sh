@@ -105,6 +105,8 @@ INSERT INTO "IngestionNotificationOutbox" VALUES
   ('ticket-notification', 'ticket-publication', 'ticket-event'),
   ('other-notification', 'other-publication', 'other-event');
 INSERT INTO "OperationalState" VALUES ('import-event-recipe-pin', '{"candidateId":"candidate"}');
+INSERT INTO "OperationalState" VALUES ('import-date-review-v1-recipe-date-pin', '{"status":"pending"}');
+INSERT INTO "OperationalState" VALUES ('import-date-review-v0-recipe-date-pin', '{"status":"pending"}');
 INSERT INTO "OperationalState" VALUES ('import-dispatch-fixture', '{"accepted":true}');
 INSERT INTO "OperationalState" VALUES
   ('playlist-provider:v1:spotify:roster-refresh', '{"status":"PENDING"}'),
@@ -142,7 +144,7 @@ recipe = json.loads((root / 'recipe-fingerprints.json').read_text())
 assert recipe['version'] == 1
 expected_rows = dict.fromkeys(recipe['fingerprints'], 1)
 expected_rows.update(
-    CatalogPublication=3, CatalogPlaylistRefresh=2, IngestionNotificationOutbox=2, OperationalState=5,
+    CatalogPublication=3, CatalogPlaylistRefresh=2, IngestionNotificationOutbox=2, OperationalState=6,
 )
 assert {scope: item['rows'] for scope, item in recipe['fingerprints'].items()} == expected_rows
 manifest['recipeRecovery'] = recipe

@@ -88,6 +88,16 @@ lets the agent review the exact proof and submit its digest for approval. The
 same profile also carries typed acquisition or date failures. The importer
 retains its native retry and failure-episode deduplication.
 
+### Executable edition dates
+
+A scheduled executable dates-only source sends one protected review event per
+completed candidate with a material date change. The automation administrator reads
+both independent witnesses, the current edition and the old and new intervals via
+the [restricted date command](openclaw-lineup-review.md#executable-date-review).
+Known-date corrections require a deliberate exact confirmation tied to that
+decision digest. An unchanged observation keeps the native cadence without a
+review event. Parser repair has its own existing native failure event.
+
 ### Homepage archive observations
 
 An ambiguous successful archive check queues an `archive` review event when

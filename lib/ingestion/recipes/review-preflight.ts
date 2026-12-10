@@ -132,6 +132,14 @@ async function replayProgramReview(
   )
     return { status: "invalid" as const };
   const { preview } = projected;
+  if (
+    "cardWitness" in authority &&
+    (capture.programOutcome.status !== "lineupCards" ||
+      preview.observations.lineup?.interval?.selector !==
+        (capture.programOutcome.dateSelector ??
+          authority.cardPair.recipe.steps[0].lineupCardInterval?.dateSelector))
+  )
+    return { status: "blocked" as const, reason: "programLineupUnproven" as const };
   const baseline = attempt.catalogueContext;
   if (baseline && baseline.year !== preview.editionYear) return { status: "invalid" as const };
   return {
@@ -140,6 +148,7 @@ async function replayProgramReview(
     authority,
     dateObservation: projected.dateObservation,
     programCandidate: projected.programCandidate,
+    dateWitnesses: projected.dateWitnesses,
     acquisitionFailures: undefined,
     attempt: {
       ...attempt,
@@ -216,8 +225,11 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     if (scope === "staging" && !worker) return blocked("attemptNotCurrent");
   }
   const scopedLineup =
-    authority && "artistPathPrefix" in authority
-      ? { reviewPolicy: "additive" as const, coverage: "partial" as const }
+    authority?.allowedFields[0] === "lineup"
+      ? {
+          reviewPolicy: "additive" as const,
+          ...("artistPathPrefix" in authority && { coverage: "partial" as const }),
+        }
       : recipe.success
         ? scopedLineupProfile(recipe.data.steps[0])
         : undefined;
@@ -440,6 +452,10 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     admissionObservation,
     ...(programCandidate && { programCandidate }),
     ...(datePlan && { datePlan }),
+    ...(programReplay?.status === "replayed" &&
+      programReplay.dateWitnesses && {
+        dateWitnesses: programReplay.dateWitnesses,
+      }),
     ...scopedLineupMatch,
   };
 }

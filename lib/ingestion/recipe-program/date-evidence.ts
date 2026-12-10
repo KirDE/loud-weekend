@@ -188,6 +188,7 @@ export function verifyProgramDateEvidence(
   const { startDate, endDate } = proof.range;
   return {
     status: "verified" as const,
+    witnesses: proof.witnesses,
     observation: {
       stepId,
       documentSha256: sha256Text(body),

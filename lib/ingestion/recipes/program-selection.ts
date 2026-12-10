@@ -8,6 +8,14 @@ import {
   programCandidateEvidenceAuthority,
   verifyProgramCandidateEvidence,
 } from "../recipe-program/candidate-evidence.ts";
+import {
+  programCardWitnessRef,
+  readProgramCardLineupProposal,
+  verifyProgramCardLineupEvidence,
+  type ProgramCardLineupAuthority,
+  type ProgramCardPair,
+  type ProgramCardWitnessRef,
+} from "../recipe-program/card-lineup-evidence.ts";
 import { verifyProgramDateEvidence } from "../recipe-program/date-evidence.ts";
 import {
   verifyProgramLineupEvidence,
@@ -27,7 +35,7 @@ import { isDirectRecipeSource, type loadApplicableStoredRecipeDraft } from "./dr
 import { programCaptureInput } from "./program-captures.ts";
 import { projectDateReview } from "./review-date-plan.ts";
 import { verifyScopedLineupInterval } from "./review-lineup-scope.ts";
-import { prepareProgramCaptureSet } from "./sealed-replay.ts";
+import { prepareProgramCaptureSet, readSealedRecipePair } from "./sealed-replay.ts";
 import {
   readRecipeSourceAuthority,
   recipeSourceAuthorityKey,
@@ -82,6 +90,8 @@ const selectionEvidence = {
   ]),
 };
 const lineupSelection = z.strictObject({ ...selectionEvidence, ...lineupScope });
+const cardScope = { allowedFields: lineupScope.allowedFields, cardWitness: programCardWitnessRef };
+const cardSelection = z.strictObject({ ...selectionEvidence, ...cardScope });
 const datesSelection = z.strictObject({
   ...selectionEvidence,
   ...datesScope,
@@ -94,6 +104,7 @@ const candidateSelection = z.strictObject({
 });
 export const programSelectionEvidence = z.union([
   lineupSelection,
+  cardSelection,
   datesSelection,
   candidateSelection,
 ]);
@@ -124,18 +135,29 @@ const candidateAuthority = z.strictObject({
   ...directSource,
   ...candidateScope,
 }) satisfies z.ZodType<ProgramCandidateAuthority & { profile: "candidate" }>;
+const cardAuthority = z.strictObject({ ...directSource, ...cardScope });
 const selectionProof = z.union([
   z.object({ ...proofFields, authority: lineupAuthority }),
+  z.object({ ...proofFields, authority: cardAuthority }),
   z.object({ ...proofFields, authority: datesAuthority, authorityAuditId: id }),
   z.object({ ...proofFields, authority: candidateAuthority, authorityAuditId: id }),
 ]);
 export type ProgramAuthority =
   | z.infer<typeof lineupAuthority>
   | z.infer<typeof datesAuthority>
+  | ProgramCardLineupAuthority
   | z.infer<typeof candidateAuthority>;
 
-export function programCatalogueVersion(scope: ProgramAuthority | ProgramSelectionEvidence) {
-  return "artistPathPrefix" in scope ? 3 : 4;
+export function programAuthorityReceipt(authority: ProgramAuthority) {
+  if ("cardPair" in authority) {
+    const { cardPair: _pair, ...preserved } = authority;
+    return preserved;
+  }
+  return authority;
+}
+
+export function programCatalogueVersion(scope: Pick<ProgramAuthority, "allowedFields">) {
+  return "profile" in scope || scope.allowedFields[0] !== "lineup" ? 4 : 3;
 }
 
 export const programSelectionReceiptKey = "selectionIntentProgramV1";
@@ -158,6 +180,31 @@ const blocked = (reason: string) => ({ status: "blocked" as const, reason });
 
 export function programPairSha256(draft: StoredProgramDraft) {
   return sha256Text(JSON.stringify({ binding: draft.binding, recipe: draft.recipe }));
+}
+
+export async function readProgramCardWitness(
+  tx: Prisma.TransactionClient,
+  sourceId: string,
+  program: StoredProgramDraft,
+  reference: ProgramCardWitnessRef,
+) {
+  if (reference.revision >= program.revision) return null;
+  const draft = await tx.importerRecipeDraft.findUnique({
+    where: { sourceId_revision: { sourceId, revision: reference.revision } },
+    select: { editionId: true, binding: true, recipe: true },
+  });
+  if (!draft || draft.editionId !== program.editionId) return null;
+  const pair = readSealedRecipePair(draft.binding, draft.recipe, reference.pairSha256);
+  if (
+    !pair ||
+    pair.binding.origin !== program.binding.origin ||
+    pair.binding.entryPath !== program.binding.entryPath ||
+    pair.binding.editionYear !== program.binding.editionYear ||
+    pair.binding.documentPaths.length !== 1 ||
+    pair.recipe.steps[0].lineupCardInterval?.reviewPolicy !== "additive"
+  )
+    return null;
+  return pair;
 }
 
 export async function readProgramSelectionSource(
@@ -248,6 +295,8 @@ export async function prepareProgramSelection(
   captures: readonly Capture[],
   baseline: RecipeCatalogueContext,
   checkedAt: string,
+  cardPair?: ProgramCardPair | null,
+  initialCardSelection = false,
 ) {
   if (
     baseline.version !== programCatalogueVersion(approval) ||
@@ -329,18 +378,52 @@ export async function prepareProgramSelection(
       },
     };
   }
-  if (!("artistPathPrefix" in approval) || baseline.version !== 3)
+  if (baseline.version !== 3 || (!("artistPathPrefix" in approval) && !("cardWitness" in approval)))
     return blocked("Executable recipe selection has an invalid publication scope");
+  if (
+    "cardWitness" in approval &&
+    initialCardSelection &&
+    readProgramCardLineupProposal(result.value)?.sourceProof.locators
+  )
+    return blocked("Executable recipe changed the reviewed card locators");
 
+  const { allowedFields, acquisition: _acquisition, ...submitted } = approval;
   const {
-    allowedFields,
-    artistPathPrefix,
-    continuationText,
-    acquisition: _acquisition,
-    ...pins
-  } = approval;
-  const authority = { ...source, allowedFields, artistPathPrefix, continuationText };
-  const proof = verifyProgramLineupEvidence(result.value, input.documents[0], authority);
+    version,
+    registrationAuditId,
+    expiresAt,
+    programSha256,
+    manifestSha256,
+    baselineSha256,
+    outputSha256,
+  } = submitted;
+  const pins = {
+    version,
+    registrationAuditId,
+    expiresAt,
+    programSha256,
+    manifestSha256,
+    baselineSha256,
+    outputSha256,
+  };
+  const authority =
+    "cardWitness" in submitted
+      ? { ...source, allowedFields, cardWitness: submitted.cardWitness }
+      : {
+          ...source,
+          allowedFields,
+          artistPathPrefix: submitted.artistPathPrefix,
+          continuationText: submitted.continuationText,
+        };
+  const proof =
+    "cardWitness" in authority
+      ? cardPair &&
+        verifyProgramCardLineupEvidence(result.value, input.documents[0], {
+          ...authority,
+          cardPair,
+        })
+      : verifyProgramLineupEvidence(result.value, input.documents[0], authority);
+  if (!proof) return blocked("Executable lineup card witness is unavailable");
   if (proof.status === "blocked") return proof;
   const interval = verifyScopedLineupInterval(proof.observation, source.sourceUrl, baseline);
   if (interval.status === "blocked") return interval;
@@ -398,5 +481,11 @@ export async function readProgramSelectionProof(
     !(await matchesProgramRegistration(tx, sourceId, draft, programProof.registrationAuditId))
   )
     return null;
-  return { ...programProof, documentSha256: document.sha256, observedAt: document.observedAt };
+  const capture = { documentSha256: document.sha256, observedAt: document.observedAt };
+  if ("cardWitness" in authority) {
+    const cardPair = await readProgramCardWitness(tx, sourceId, draft, authority.cardWitness);
+    if (!cardPair) return null;
+    return { ...programProof, authority: { ...authority, cardPair }, ...capture };
+  }
+  return { ...programProof, authority, ...capture };
 }

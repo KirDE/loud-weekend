@@ -701,6 +701,59 @@ function readDatedLineupCards(
   };
 }
 
+function requireSameOrMissingCardNodes(previous: HtmlSelection, current: HtmlSelection) {
+  if (
+    previous.length > 0 &&
+    (previous.length !== current.length ||
+      previous.toArray().some((node, index) => node !== current.get(index)))
+  ) {
+    throw new EvidenceError("Competing lineup card witnesses");
+  }
+}
+
+function verifyCardLocatorContinuity(html: CheerioAPI, approved: RecipeStep, step: RecipeStep) {
+  const prior = approved.lineupCardInterval;
+  const proposed = step.lineupCardInterval;
+  const priorSlots = approved.fields.lineup;
+  const proposedSlots = step.fields.lineup;
+  if (
+    !prior ||
+    !proposed ||
+    !approved.section ||
+    !step.section ||
+    approved.edition.kind !== "html" ||
+    step.edition.kind !== "html" ||
+    priorSlots?.kind !== "html" ||
+    proposedSlots?.kind !== "html"
+  )
+    throw new EvidenceError("Missing original lineup card scope");
+  const section = html(step.section);
+  requireSameOrMissingCardNodes(html(approved.section), section);
+  requireSameOrMissingCardNodes(
+    htmlChildren(section, approved.edition.selector),
+    htmlChildren(section, step.edition.selector),
+  );
+  const group = htmlChildren(section, proposed.groupSelector);
+  requireSameOrMissingCardNodes(htmlChildren(section, prior.groupSelector), group);
+  requireSameOrMissingCardNodes(
+    htmlChildren(group, priorSlots.selector),
+    htmlChildren(group, proposedSlots.selector),
+  );
+  const cards = section.find(proposed.cardSelector);
+  if (cards.length > MAX_FIELD_VALUES) throw new EvidenceError("Too many lineup card witnesses");
+  for (const card of cards.toArray()) {
+    const node = html(card);
+    for (const field of ["labelSelector", "dateSelector"] as const) {
+      if (prior[field] === proposed[field]) continue;
+      // An old label or date still competes even if its original ancestor path moved.
+      requireSameOrMissingCardNodes(
+        node.find(prior[field].split(" > ").at(-1)!),
+        htmlChildren(node, proposed[field]),
+      );
+    }
+  }
+}
+
 function verifyEdition(
   step: RecipeStep,
   doc: Document,
@@ -849,6 +902,7 @@ function collectStep(
   url: string,
   input: ReadonlyMap<string, Capture>,
   linked?: { entryRange?: DateRange; hiddenClasses?: string[] },
+  approvedCardWitness?: RecipeStep,
 ) {
   const capture = input.get(url);
   if (!capture || capture.format !== step.format)
@@ -983,6 +1037,8 @@ function collectStep(
         ? readField(field, reader, () => {
             if (!doc.html || !step.section || reader.kind !== "html")
               throw new EvidenceError("Missing lineup HTML scope");
+            if (approvedCardWitness)
+              verifyCardLocatorContinuity(doc.html, approvedCardWitness, step);
             return readDatedLineupCards(
               doc.html,
               doc.html(step.section),
@@ -1131,6 +1187,7 @@ function executeReplay(
   recipeInput: unknown,
   captures: readonly Capture[],
   strict: boolean,
+  approvedCardWitness?: RecipeStep,
 ) {
   const { binding, recipe } = validateRecipePair(bindingInput, recipeInput);
   const limits = new Map(
@@ -1183,6 +1240,7 @@ function executeReplay(
         url,
         input,
         linkScope && { entryRange, hiddenClasses: linkScope.hiddenClasses },
+        approvedCardWitness,
       );
       if (linkScope && step === entry) entryRange = collected.dateRange;
       if (collected.archiveWatch) archiveWatch = collected.archiveWatch;
@@ -1272,8 +1330,9 @@ export function replayRecipe(
   bindingInput: unknown,
   recipeInput: unknown,
   captures: readonly Capture[],
+  approvedCardWitness?: RecipeStep,
 ) {
-  return executeReplay(bindingInput, recipeInput, captures, true).preview;
+  return executeReplay(bindingInput, recipeInput, captures, true, approvedCardWitness).preview;
 }
 
 /** Evidence diagnostics. A complete collection alone grants no permission to publish. */

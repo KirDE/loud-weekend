@@ -1,11 +1,31 @@
-import { verifyProgramEvidence } from "../recipe-program/result-evidence.ts";
-import type { RecipeProgramResult } from "../recipe-program/protocol.ts";
+import { verifyProgramCandidateEvidence } from "../recipe-program/candidate-evidence.ts";
+import { verifyProgramCardLineupEvidence } from "../recipe-program/card-lineup-evidence.ts";
+import { verifyProgramDateEvidence } from "../recipe-program/date-evidence.ts";
+import { verifyProgramLineupEvidence } from "../recipe-program/evidence.ts";
+import type { RecipeProgramDocument, RecipeProgramResult } from "../recipe-program/protocol.ts";
 import { sha256Text, type Capture } from "./capture.ts";
 import { programCaptureInput } from "./program-captures.ts";
 import type { ProgramAuthority } from "./program-selection.ts";
 import { RecipeReplayError, type diagnoseRecipeReplay } from "./replay.ts";
 import type { RecipeBinding } from "./schema.ts";
 import type { readSealedRecipeManifest } from "./sealed-replay.ts";
+
+export function verifyProgramObservation(
+  value: unknown,
+  document: RecipeProgramDocument,
+  authority: ProgramAuthority,
+):
+  | ReturnType<typeof verifyProgramCardLineupEvidence>
+  | ReturnType<typeof verifyProgramLineupEvidence>
+  | ReturnType<typeof verifyProgramDateEvidence>
+  | ReturnType<typeof verifyProgramCandidateEvidence> {
+  if ("profile" in authority) return verifyProgramCandidateEvidence(value, document, authority);
+  if ("cardWitness" in authority)
+    return verifyProgramCardLineupEvidence(value, document, authority);
+  if ("artistPathPrefix" in authority)
+    return verifyProgramLineupEvidence(value, document, authority);
+  return verifyProgramDateEvidence(value, document, authority);
+}
 
 /** A worker-sealed historical date observation stays readable after payload cleanup. */
 export function readSealedProgramDateObservation(
@@ -54,11 +74,10 @@ export function programReviewPreview(
     if (!(error instanceof RecipeReplayError)) throw error;
     return { status: "blocked" as const, reason: "programCaptureMismatch" as const };
   }
-  const verified = verifyProgramEvidence(result.value, document, authority);
+  const verified = verifyProgramObservation(result.value, document, authority);
   if (verified.status === "blocked") return verified;
   const observation = "observation" in verified ? verified.observation : undefined;
   const lineup = observation && "evidence" in observation ? observation : undefined;
-  const dateObservation = observation && "startDate" in observation ? observation : undefined;
   const evidence = {
     stepId: document.stepId,
     documentSha256: sha256Text(document.body),
@@ -79,7 +98,10 @@ export function programReviewPreview(
   return {
     status: "projected" as const,
     preview,
-    dateObservation,
+    ...("witnesses" in verified && {
+      dateObservation: verified.observation,
+      dateWitnesses: verified.witnesses,
+    }),
     programCandidate: "candidate" in verified ? verified.candidate : undefined,
     diagnostic: verified.status === "diagnostic",
   };

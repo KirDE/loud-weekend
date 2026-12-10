@@ -17,6 +17,7 @@ import { readRecipeImportEvent } from "../recipes/import-event.ts";
 import { programCandidateAcknowledgement } from "../recipes/program-candidate-plan.ts";
 import { programCaptureInput } from "../recipes/program-captures.ts";
 import { readProgramFailureAudit } from "../recipes/program-repair-event.ts";
+import { verifyProgramObservation } from "../recipes/program-review-preview.ts";
 import {
   programCatalogueVersion,
   programPairSha256,
@@ -34,7 +35,6 @@ import {
   recordsCompleteCandidateAuthority,
   recordsCompleteDateAuthority,
 } from "../recipes/source-authority.ts";
-import { verifyProgramEvidence } from "./result-evidence.ts";
 import type { RecipeProgramResult } from "./protocol.ts";
 
 const caseAction = "ingestion.recipe.program-repair.opened";
@@ -165,7 +165,7 @@ export function verifyRepairResult(
 ) {
   if (result.status !== "parsed") return repairBlocked(result.reason);
   const input = programCaptureInput(draft.binding, capture.captures);
-  const proof = verifyProgramEvidence(result.value, input.documents[0], authority);
+  const proof = verifyProgramObservation(result.value, input.documents[0], authority);
   if (proof.status === "diagnostic") return repairBlocked("programCandidateEvidenceUnproven");
   if (proof.status === "blocked" || "observation" in proof) return proof;
   return { status: "verified" as const, observation: { candidate: proof.candidate } };
@@ -179,7 +179,7 @@ async function readHealthyCapture(
 ) {
   const { sourceId, generation, revision } = key;
   const wholeCandidate = "profile" in authority;
-  const dates = !wholeCandidate && !("artistPathPrefix" in authority);
+  const dates = !wholeCandidate && authority.allowedFields[0] === "startDate";
   const latest = await tx.ingestionAttempt.findFirst({
     where: {
       status: {

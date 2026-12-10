@@ -4,6 +4,7 @@ import { fingerprint } from "./agent-contract.ts";
 import type { RecipeImportEvent } from "./recipes/import-event.ts";
 
 type Database = PrismaClient | Prisma.TransactionClient;
+export const DATE_REVIEW_IMPORT_EVENT_PREFIX = "import-date-review-v1-";
 export type ImportEvent =
   | { kind: "source"; sourceId: string; attemptId: string }
   | { kind: "repair"; repairId: string }
@@ -18,12 +19,17 @@ export async function queueImportEvent(
   event: ImportEvent,
   notBefore = new Date(),
 ) {
+  const prefix =
+    event.kind === "recipe" && event.profile === "dates"
+      ? DATE_REVIEW_IMPORT_EVENT_PREFIX
+      : "import-event-";
+  const key = prefix + identity;
   // Called inside the transaction that persists the failed/reviewed attempt or repair.
   // A replay cannot reset an already delivered event.
   await db.operationalState.upsert({
-    where: { key: "import-event-" + identity },
+    where: { key },
     create: {
-      key: "import-event-" + identity,
+      key,
       payload: { ...event, status: "pending", notBefore: notBefore.toISOString() },
     },
     update: {},
