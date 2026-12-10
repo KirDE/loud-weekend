@@ -152,13 +152,23 @@ export function recordsCompleteCandidateAuthority(
   allowedFields: ProgramCandidateAuthority["allowedFields"],
 ) {
   const review = authority?.review;
-  if (!review || review.transport !== "directEntry" || !review.effects.includes("publication"))
+  if (!review || review.transport !== "directEntry" || review.effects.includes("other"))
     return false;
-  if (review.effects.includes("other")) return false;
   const fields = review.fields.flatMap((field) =>
     field === "ordinaryAdmission" ? ["ticketsUrl", "ticketStatus"] : [field],
   );
-  return isDeepStrictEqual(fields.toSorted(), allowedFields.toSorted());
+  if (!isDeepStrictEqual(fields.toSorted(), allowedFields.toSorted())) return false;
+
+  const effects = new Set(review.effects);
+  const roster = fields.includes("lineup") || fields.includes("headliners");
+  const dates = fields.includes("startDate") || fields.includes("endDate");
+  const admission = review.fields.includes("ordinaryAdmission");
+  return (
+    effects.has("publication") &&
+    (!dates || effects.has("dateMovedNotification")) &&
+    (!roster || effects.has("provider")) &&
+    (!(roster || admission) || effects.has("otherNotifications"))
+  );
 }
 
 export async function appendRecipeSourceAuthority(

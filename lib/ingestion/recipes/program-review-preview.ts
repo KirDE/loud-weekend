@@ -78,7 +78,7 @@ export function programReviewPreview(
   if (verified.status === "blocked") return verified;
   const observation = "observation" in verified ? verified.observation : undefined;
   const lineup = observation && "evidence" in observation ? observation : undefined;
-  const evidence = {
+  const evidence = lineup?.evidence ?? {
     stepId: document.stepId,
     documentSha256: sha256Text(document.body),
     url: document.url,
@@ -92,7 +92,7 @@ export function programReviewPreview(
     editionYear: binding.editionYear,
     documents: [evidence],
     observations: lineup ? { lineup } : {},
-    steps: [{ stepId: document.stepId, required: true, outcome: "collected", evidence }],
+    steps: [{ stepId: evidence.stepId, required: true, outcome: "collected", evidence }],
     requiredCollectionComplete: true,
   };
   return {
@@ -102,7 +102,13 @@ export function programReviewPreview(
       dateObservation: verified.observation,
       dateWitnesses: verified.witnesses,
     }),
-    programCandidate: "candidate" in verified ? verified.candidate : undefined,
+    programCandidate:
+      "candidate" in verified
+        ? {
+            ...verified.candidate,
+            evidence: verified.status === "verified" ? verified.verifiedEvidence : [],
+          }
+        : undefined,
     diagnostic: verified.status === "diagnostic",
   };
 }

@@ -269,7 +269,12 @@ async function requireEquivalentProgramPredecessor(
   proof: NonNullable<Awaited<ReturnType<typeof readProgramSelectionReview>>>["programProof"],
 ) {
   const wholeSource = "authorityAuditId" in proof;
-  const conflict = "Executable recipe must preserve the current source authority";
+  const conflict =
+    "profile" in proof.authority
+      ? "Executable recipe must preserve the current source authority"
+      : wholeSource
+        ? "Executable recipe must preserve the current dates authority"
+        : "Executable recipe must preserve the current lineup authority";
   if (!current?.revision) {
     if (wholeSource) return; // Reviewed authority covers the direct legacy source.
     throw new RecipeSelectionConflictError(conflict);

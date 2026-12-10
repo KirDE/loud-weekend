@@ -225,7 +225,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     if (scope === "staging" && !worker) return blocked("attemptNotCurrent");
   }
   const scopedLineup =
-    authority?.allowedFields[0] === "lineup"
+    authority && !("profile" in authority) && authority.allowedFields[0] === "lineup"
       ? {
           reviewPolicy: "additive" as const,
           ...("artistPathPrefix" in authority && { coverage: "partial" as const }),

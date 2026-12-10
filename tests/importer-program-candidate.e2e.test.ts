@@ -279,7 +279,7 @@ async function fixture(t: TestContext) {
     profile: "candidate",
     registrationAuditId: registered.auditId,
     authorityAuditId,
-    allowedFields: ["startDate", "endDate", "status", "lineup", "ticketsUrl", "ticketStatus"],
+    allowedFields: ["lineup", "startDate", "endDate", "status", "ticketsUrl", "ticketStatus"],
     evidenceAuthority: {
       editionText,
       editionMarker: { attribute: "data-fixture-edition", value: "current" },

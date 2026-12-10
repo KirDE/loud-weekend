@@ -3,6 +3,8 @@ import { test } from "node:test";
 import { readProgramCandidate } from "../lib/ingestion/recipe-program/candidate-result.ts";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
 
+import { recordsCompleteCandidateAuthority } from "../lib/ingestion/recipes/source-authority.ts";
+
 const sourceUrl = "https://festival.example/";
 const observedAt = "2026-12-10T01:00:00.000Z";
 const document = {
@@ -97,5 +99,25 @@ test("a legacy wrong-edition warning is retained without conferring publication 
   assert.equal(
     readProgramCandidate({ ...diagnostic, warnings: [] }, document, authority).status,
     "blocked",
+  );
+});
+
+test("whole-source authority must cover effects and accepts the same fields in any order", () => {
+  const review = {
+    transport: "directEntry",
+    fields: ["lineup", "ordinaryAdmission", "startDate", "endDate", "status"],
+    effects: ["publication", "provider", "dateMovedNotification", "otherNotifications"],
+  };
+  assert.equal(recordsCompleteCandidateAuthority({ review }, allowedFields.toReversed()), true);
+  for (const effect of review.effects) {
+    const narrower = { ...review, effects: review.effects.filter((item) => item !== effect) };
+    assert.equal(recordsCompleteCandidateAuthority({ review: narrower }, allowedFields), false);
+  }
+  assert.equal(
+    recordsCompleteCandidateAuthority(
+      { review },
+      allowedFields.filter((field) => field !== "lineup"),
+    ),
+    false,
   );
 });
