@@ -1164,11 +1164,21 @@ test("an exact no-fact diagnostic reaches the protected operator HTTP hold once 
   assert.deepEqual(selectedByPredecessor, []);
   const queuedBefore = await queued();
   assert.equal((queuedBefore.payload as { status: string }).status, "pending");
-  const sends: DispatchEvent[] = [];
-  const rejected = await drainImportEvents(db, async (message) => {
-    sends.push(message);
-    throw new Error("Previous receiver rejected the diagnostic envelope");
+  // Other integration cases use this database, so put this fixture first in the real drain order.
+  const prioritize = new Date(0);
+  await db.operationalState.update({
+    where: { key: diagnosticKey },
+    data: { updatedAt: prioritize },
   });
+  const sends: DispatchEvent[] = [];
+  const rejected = await drainImportEvents(
+    db,
+    async (message) => {
+      sends.push(message);
+      throw new Error("Previous receiver rejected the diagnostic envelope");
+    },
+    1,
+  );
   assert.deepEqual(rejected, { delivered: 0, failed: 1 });
   assert.deepEqual(sends, [event]);
   const pendingRetry = (await queued()).payload as { status: string; notBefore: string };
@@ -1176,21 +1186,24 @@ test("an exact no-fact diagnostic reaches the protected operator HTTP hold once 
   assert(Date.parse(pendingRetry.notBefore) > Date.now());
   await db.operationalState.update({
     where: { key: diagnosticKey },
-    data: { payload: { ...pendingRetry, notBefore: new Date(0).toISOString() } },
+    data: {
+      payload: { ...pendingRetry, notBefore: prioritize.toISOString() },
+      updatedAt: prioritize,
+    },
   });
   const accepted: DispatchEvent[] = [];
-  const delivered = await drainImportEvents(db, async (message) => {
-    accepted.push(message);
-  });
+  const delivered = await drainImportEvents(
+    db,
+    async (message) => {
+      accepted.push(message);
+    },
+    1,
+  );
   assert.deepEqual(delivered, { delivered: 1, failed: 0 });
   assert.deepEqual(accepted, [event]);
   assert.equal(((await queued()).payload as { status: string }).status, "done");
-  assert.deepEqual(
-    await drainImportEvents(db, async () => assert.fail("Repeated diagnostic delivery")),
-    {
-      delivered: 0,
-      failed: 0,
-    },
+  assert(
+    await db.operationalState.findUnique({ where: { key: "import-dispatch-" + event.eventId } }),
   );
 
   const pendingCapture = pending.capture.stagedAttempt?.candidate;
