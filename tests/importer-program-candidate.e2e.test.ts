@@ -88,6 +88,7 @@ type Observation = {
   hiddenDate?: boolean;
   movedDateLocator?: boolean;
   city?: string;
+  warningOnly?: boolean;
 };
 
 function storedProgram(slug: string) {
@@ -101,7 +102,9 @@ function storedProgram(slug: string) {
       const html = cheerio.load(doc.body);
       const base = {
         schemaVersion: 1, festivalSlug, sourceUrl: doc.url, fetchedAt: doc.observedAt,
-        evidence: [], warnings: [], observedEditionYears: [2027],
+        evidence: [],
+        warnings: html(".poster-review").length ? ["Lineup poster has no performer text"] : [],
+        observedEditionYears: [2027],
       };
       if (html(".competing-edition").length) {
         return { candidate: {
@@ -244,6 +247,7 @@ async function fixture(t: TestContext, entryFetchPath?: string, currentCity?: st
     hiddenDate = false,
     movedDateLocator = false,
     city = currentCity,
+    warningOnly = false,
   }: Observation = {}) =>
     [
       '<head><link rel="canonical" href="' + url + '">',
@@ -270,6 +274,7 @@ async function fixture(t: TestContext, entryFetchPath?: string, currentCity?: st
         range +
         "</p>",
       contradictoryEdition ? '<p class="competing-edition">2028</p>' : "",
+      warningOnly ? '<p class="poster-review">See poster</p>' : "",
       '<div class="acts" data-mode="' + (replacement ? "replacement" : "announced") + '">',
       ...lineup.map((name) => "<span data-fixture-artist>" + name + "</span>"),
       '</div><a class="tickets" href="/tickets">Tickets</a></main>',
@@ -1206,4 +1211,66 @@ test("the protected repair replays both sealed whole candidates and preserves th
   assert.deepEqual(await reviewProgramRepairEvent(db, apply), receipt);
   assert.deepEqual({ lineup: await f.lineup(), context: await f.baseline() }, canonical);
   assert.deepEqual(await f.publications(), publications);
+});
+
+test("a verified warning with no diffs remains an exact protected program repair control", async (t) => {
+  const f = await fixture(t);
+  await db.user.upsert({
+    where: { id: OPERATOR_ID },
+    create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
+    update: { email: OPERATOR_EMAIL, role: "ADMIN" },
+  });
+  const baseline = await f.baseline();
+  const healthy = await f.observe({ warningOnly: true });
+  assert.deepEqual(healthy.result, { status: "reviewPending" });
+  assert.equal(healthy.capture.stagedAttempt?.status, "REVIEW");
+  const candidate = healthy.capture.stagedAttempt?.candidate;
+  assert(candidate);
+  assert.deepEqual(candidate.diffs, []);
+  assert.equal(candidate.reviewState, "PENDING");
+  assert.equal(healthy.event, null);
+  assert.equal(healthy.current.reviewPinId, healthy.lease.pin.attemptId);
+  const failed = await f.observe({ warningOnly: true, movedDateLocator: true });
+  assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
+  assert(failed.event?.profile === "program-repair");
+  const event = programRepairEvent.parse((await prepareImportEvent(db, failed.event)).event);
+  const inspect = { operation: "inspectProgramRepairEvent" as const, actorId: OPERATOR_ID, event };
+  const where = { id: candidate.id };
+  await db.ingestionCandidate.update({ where, data: { warnings: ["Different warning"] } });
+  assert.deepEqual(await reviewProgramRepairEvent(db, inspect), {
+    status: "blocked",
+    reason: "healthyCaptureUnavailable",
+  });
+  await db.ingestionCandidate.update({
+    where,
+    data: { warnings: ["Lineup poster has no performer text"] },
+  });
+  const ready = await reviewProgramRepairEvent(db, inspect);
+  assert(ready.status === "ready", JSON.stringify(ready));
+  const bound = await readProgramRepairCase(db, {
+    actorId: OPERATOR_ID,
+    sourceId: f.source.id,
+    caseId: ready.caseId,
+  });
+  assert(bound.status === "ready");
+  assert.equal(bound.healthy.captureId, healthy.capture.id);
+  assert.equal(bound.healthy.manifestSha256, healthy.capture.manifestSha256);
+  const source = ready.program.text.replace(
+    'const intervalSelector = ".interval";',
+    'const intervalSelector = html(".interval").length ? ".interval" : ".edition-dates";',
+  );
+  const apply = {
+    operation: "applyProgramRepairEvent" as const,
+    actorId: OPERATOR_ID,
+    event,
+    caseId: ready.caseId,
+    source,
+  };
+  const accepted = await reviewProgramRepairEvent(db, apply);
+  assert(accepted.status === "applied", JSON.stringify(accepted));
+  assert.deepEqual(await reviewProgramRepairEvent(db, apply), accepted);
+  assert.equal((await f.state()).nextRunAt?.toISOString(), failed.current.nextRunAt?.toISOString());
+  assert.equal((await db.ingestionCandidate.findUniqueOrThrow({ where })).reviewState, "PENDING");
+  assert.deepEqual(await f.publications(), []);
+  assert.deepEqual(await f.baseline(), baseline);
 });

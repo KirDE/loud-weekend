@@ -212,7 +212,17 @@ async function readHealthyCapture(
       endedAt: true,
       httpStatus: true,
       finalUrl: true,
-      candidate: { select: { id: true, sourceYear: true } },
+      candidate: {
+        select: {
+          id: true,
+          sourceYear: true,
+          reviewState: true,
+          publishable: true,
+          publishedAt: true,
+          warnings: true,
+          _count: { select: { diffs: true } },
+        },
+      },
       recipeCapture: { select: { id: true, pinId: true, manifestSha256: true } },
     },
   });
@@ -230,12 +240,31 @@ async function readHealthyCapture(
       return null;
     if (latest.status === "REVIEW") {
       const approval = await readProgramCandidateApproval(tx, candidate.id);
-      return approval.status === "approved" &&
-        approval.attemptPinId === attemptPinId &&
-        approval.completedAt === lastSuccessAt.toISOString() &&
-        approval.intent.captureId === captureId &&
-        approval.intent.manifestSha256 === manifestSha256
-        ? { captureId, dateApproval: null, approvedCandidateDateAuditId: approval.auditId }
+      if (approval.status === "approved") {
+        return approval.attemptPinId === attemptPinId &&
+          approval.completedAt === lastSuccessAt.toISOString() &&
+          approval.intent.captureId === captureId &&
+          approval.intent.manifestSha256 === manifestSha256
+          ? { captureId, dateApproval: null, approvedCandidateDateAuditId: approval.auditId }
+          : null;
+      }
+      // A checked warning with no proposed changes may serve as a repair control.
+      // The captured program and independent witnesses are still replayed below.
+      return approval.status === "missing" &&
+        latest.endedAt.getTime() === lastSuccessAt.getTime() &&
+        candidate.reviewState === "PENDING" &&
+        !candidate.publishable &&
+        !candidate.publishedAt &&
+        Array.isArray(candidate.warnings) &&
+        candidate.warnings.length > 0 &&
+        candidate._count.diffs === 0 &&
+        (await matchesRecipeStagingAudit(
+          tx,
+          candidate.id,
+          { captureId, attemptPinId, manifestSha256 },
+          RECIPE_WORKER_LABEL,
+        ))
+        ? { captureId, dateApproval: null, reviewWarnings: candidate.warnings }
         : null;
     }
     const [audit, duplicate] = await tx.adminAuditEntry.findMany({
@@ -477,7 +506,10 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
     const dateApprovalAuditId = dateApproval?.auditId ?? nativeControl.approvedCandidateDateAuditId;
     if (
       observed.status === "verified" &&
-      (!dateApproval || isDeepStrictEqual(observed.observation, dateApproval.observation))
+      (!dateApproval || isDeepStrictEqual(observed.observation, dateApproval.observation)) &&
+      (!nativeControl.reviewWarnings ||
+        ("candidate" in observed.observation &&
+          isDeepStrictEqual(observed.observation.candidate.warnings, nativeControl.reviewWarnings)))
     ) {
       healthyWorker = {
         ref: {

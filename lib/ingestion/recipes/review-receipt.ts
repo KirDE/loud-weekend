@@ -109,14 +109,17 @@ export async function matchesRecipeStagingAudit(
     manifestSha256: string;
     attemptPinId: string;
   },
+  workerLabel?: string,
 ) {
   const [audit, duplicate] = await tx.adminAuditEntry.findMany({
     where: { action: "ingestion.recipe.stage", target: candidateId },
-    select: { metadata: true },
+    select: { metadata: true, actorId: true, actorLabel: true },
     take: 2,
   });
   return (
-    !duplicate && isDeepStrictEqual(audit?.metadata, { captureId, manifestSha256, attemptPinId })
+    !duplicate &&
+    (!workerLabel || (audit?.actorId === null && audit.actorLabel === workerLabel)) &&
+    isDeepStrictEqual(audit?.metadata, { captureId, manifestSha256, attemptPinId })
   );
 }
 
