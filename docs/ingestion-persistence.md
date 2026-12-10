@@ -401,6 +401,31 @@ Execution failures preserve the sealed attempt and use ordinary source
 backoff. Previous reviewed revisions remain available through selection
 rollback.
 
+A direct official sellout notice can use `evidenceAuthority.stockStatement`
+with the standalone reviewed field `ticketStatus` and the `publication` and
+`otherNotifications` effects. The immutable authority identifies the exact
+edition heading, whole-event sellout statement, publication marker and the
+complete rendered text of the approved article. A unique editorial parent
+contains the article and can include one reviewed preceding navigation block.
+Additional material within this parent requires review. The witness verifies
+the official canonical and Open Graph URLs, the ordered captured stylesheet
+controls, and a bounded structure digest for the article and its ancestors.
+The digest binds tag ancestry and every attribute, including IDs, classes
+and data attributes that existing CSS can match. The verifier withholds stock
+when captured inline CSS can match the article, its descendants or ancestors
+through sibling, position or other external selector dependencies. It also
+withholds stock when a relevant selector cannot be checked conservatively.
+The verifier cannot detect changed external stylesheets at unchanged URLs.
+Decorative images must also be explicitly reviewed. The program
+output supplies its ordinary candidate. This lane supports only a stock sellout
+from the notice. Missing or changed evidence stages a diagnostic without stock
+facts. Keep this lane inactive in production until its protected diagnostic
+handoff is verified. A bounded digest of normalized changes in the verified
+editorial region distinguishes materially new wording from a repeated hold.
+Only the digest enters the warning. Unverified structural changes keep the
+ordinary diagnostic. Once a stock change publishes, it uses existing
+festival notifications and schedules no playlist refresh.
+
 Deploying this API does not change any selection. Default-mode release checks
 must read status only; exercise acquisition, selection and rollback on a disposable DB with mocked transport.
 
