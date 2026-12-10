@@ -20,6 +20,7 @@ import { createPostgresRecipeOriginBudget } from "./postgres-origin-budget.ts";
 import { programCaptureInput } from "./program-captures.ts";
 import { verifyProgramObservation } from "./program-review-preview.ts";
 import type { ProgramAuthority } from "./program-selection.ts";
+import type { RecipeBinding } from "./schema.ts";
 import type { ProgramCaptureOutcome } from "./sealed-replay.ts";
 
 type Claim = NonNullable<Awaited<ReturnType<typeof claimRecipeSourceLease>>>;
@@ -29,7 +30,7 @@ function inspectOutcome(
   documents: readonly RecipeProgramDocument[],
   authority: ProgramAuthority,
   baseline: RecipeCatalogueContext | null,
-  entryMaxBytes?: number,
+  binding: RecipeBinding,
   verification?: RecipeProgramResult,
 ): ProgramCaptureOutcome {
   if (result.status === "failed") return result;
@@ -39,8 +40,9 @@ function inspectOutcome(
     authority,
     baseline,
     documents[1],
-    entryMaxBytes,
+    binding.entryMaxBytes,
     verification,
+    binding,
   );
   if (proof.status === "blocked") return { status: "failed", reason: proof.reason };
   if ("candidate" in proof)
@@ -104,7 +106,7 @@ export async function runClaimedProgram(
       input.documents,
       authority,
       catalogueContext,
-      draft.binding.entryMaxBytes,
+      draft.binding,
       execution.verification,
     );
     capture = await storeWorkerRecipeCaptures(
@@ -131,7 +133,7 @@ export async function runClaimedProgram(
     input.documents,
     authority,
     captured.catalogueContext,
-    draft.binding.entryMaxBytes,
+    draft.binding,
     captured.verificationResult,
   );
   if (!isDeepStrictEqual(outcome, captured.programOutcome)) {

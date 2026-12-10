@@ -5,7 +5,7 @@ import { verifyProgramLineupEvidence } from "../recipe-program/evidence.ts";
 import type { RecipeProgramDocument, RecipeProgramResult } from "../recipe-program/protocol.ts";
 import { sha256Text, type Capture } from "./capture.ts";
 import type { RecipeCatalogueContext } from "./catalogue-context.ts";
-import { programCaptureInput } from "./program-captures.ts";
+import { nativeProgramDocumentCount, programCaptureInput } from "./program-captures.ts";
 import type { ProgramAuthority } from "./program-selection.ts";
 import { RecipeReplayError, type diagnoseRecipeReplay } from "./replay.ts";
 import type { RecipeBinding } from "./schema.ts";
@@ -19,6 +19,7 @@ export function verifyProgramObservation(
   child?: RecipeProgramDocument,
   entryMaxBytes?: number,
   verification?: RecipeProgramResult,
+  binding?: RecipeBinding,
 ):
   | ReturnType<typeof verifyProgramCardLineupEvidence>
   | ReturnType<typeof verifyProgramLineupEvidence>
@@ -33,6 +34,7 @@ export function verifyProgramObservation(
       child,
       entryMaxBytes,
       verification,
+      binding,
     );
   if ("cardWitness" in authority)
     return verifyProgramCardLineupEvidence(value, document, authority);
@@ -75,7 +77,7 @@ export function programReviewPreview(
   verification?: RecipeProgramResult,
 ) {
   if (
-    binding.documentPaths.length !== (binding.linkedText ? 2 : 1) ||
+    binding.documentPaths.length !== nativeProgramDocumentCount(binding) ||
     captures.length !== binding.documentPaths.length ||
     binding.editionYear !== authority.editionYear
   )
@@ -99,6 +101,7 @@ export function programReviewPreview(
     child,
     binding.entryMaxBytes,
     verification,
+    binding,
   );
   if (verified.status === "blocked") return verified;
   const observation = "observation" in verified ? verified.observation : undefined;

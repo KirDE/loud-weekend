@@ -2,11 +2,17 @@ import { isDeepStrictEqual } from "node:util";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { migrationDigest } from "../recipe-migration-parity.ts";
-import { captureInput, programCaptureInputSchema, sha256Text } from "../recipes/capture.ts";
+import {
+  captureInput,
+  captureInputFor,
+  programCaptureInputSchema,
+  sha256Text,
+} from "../recipes/capture.ts";
 import { loadApplicableStoredRecipeDraft, RecipeNotApplicableError } from "../recipes/drafts.ts";
 import { programCaptureInput } from "../recipes/program-captures.ts";
 import {
   matchesProgramRegistration,
+  isRequiredHtmlProgramScope,
   programAuthorityReceipt,
   programPairSha256,
   programSelectionEvidence,
@@ -17,6 +23,7 @@ import { lockRecipeReviewAdministrator } from "../recipes/review-preflight.ts";
 import { projectDateReview } from "../recipes/review-date-plan.ts";
 import { verifyScopedLineupInterval } from "../recipes/review-lineup-scope.ts";
 import { prepareProgramCaptureSet } from "../recipes/sealed-replay.ts";
+import { MAX_DECLARED_DOCUMENT_BYTES } from "../recipes/schema.ts";
 import {
   appendRecipeSourceAuthority,
   matchesSourceAuthorityReview,
@@ -34,11 +41,24 @@ import { runRecipeProgram } from "./runner.ts";
 
 const preparedAction = "ingestion.recipe.program-repair.prepared";
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
-const targetSchema = z.strictObject({
+const target = {
   revision: z.int().positive(),
-  captures: z.union([z.tuple([captureInput]), z.tuple([captureInput, programCaptureInputSchema])]),
   programEvidence: programSelectionEvidence,
-});
+};
+const targetSchema = z.union([
+  z.strictObject({
+    ...target,
+    captures: z.union([
+      z.tuple([captureInput]),
+      z.tuple([captureInput, programCaptureInputSchema]),
+    ]),
+  }),
+  z.strictObject({
+    ...target,
+    captures: z.tuple([captureInput, captureInputFor(MAX_DECLARED_DOCUMENT_BYTES)]),
+    programEvidence: programSelectionEvidence.refine(isRequiredHtmlProgramScope),
+  }),
+]);
 const preparation = z.strictObject({
   version: z.literal(1),
   caseId: z.string().min(1),

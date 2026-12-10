@@ -17,9 +17,14 @@ import { readRecipeImportEvent } from "../recipes/import-event.ts";
 import { readProgramCandidateApproval } from "../recipes/program-candidate-receipt.ts";
 import {
   diagnosticObservationMatches,
+  isOrdinaryAdmissionWarning,
   readProgramCandidateAcknowledgement,
 } from "../recipes/program-candidate-acknowledgement.ts";
-import { programCaptureInput } from "../recipes/program-captures.ts";
+import {
+  nativeProgramDocumentCount,
+  programCaptureInput,
+  requiredProgramHtmlChild,
+} from "../recipes/program-captures.ts";
 import { readProgramFailureAudit } from "../recipes/program-repair-event.ts";
 import { verifyProgramObservation } from "../recipes/program-review-preview.ts";
 import {
@@ -190,9 +195,16 @@ export function verifyRepairResult(
     input.documents[1],
     draft.binding.entryMaxBytes,
     verification,
+    draft.binding,
   );
   if (proof.status === "diagnostic") return repairBlocked("programCandidateEvidenceUnproven");
   if (proof.status === "blocked" || "observation" in proof) return proof;
+  if (
+    "profile" in authority &&
+    authority.evidenceAuthority.storedVerification?.documentRoles &&
+    isOrdinaryAdmissionWarning(proof.candidate)
+  )
+    return repairBlocked("programCandidateEvidenceUnproven");
   return {
     status: "verified" as const,
     observation: {
@@ -289,6 +301,10 @@ async function readHealthyCapture(
     )
       return null;
     let reviewWarnings;
+    const admissionHold =
+      "profile" in authority &&
+      authority.evidenceAuthority.storedVerification?.documentRoles &&
+      isOrdinaryAdmissionWarning(candidate.normalized);
     if (latest.status === "REVIEW") {
       const approval = await readProgramCandidateApproval(tx, candidate.id);
       if (approval.status === "approved") {
@@ -314,7 +330,7 @@ async function readHealthyCapture(
         candidate.publishedAt ||
         !Array.isArray(candidate.warnings) ||
         !candidate.warnings.length ||
-        candidate._count.diffs !== 0 ||
+        (!admissionHold && candidate._count.diffs !== 0) ||
         !(await matchesRecipeStagingAudit(
           tx,
           candidate.id,
@@ -353,8 +369,14 @@ async function readHealthyCapture(
       select: { id: true },
     });
     if ((publication?.id ?? null) !== acknowledgement.publicationId) return null;
-    if (manifest.programResult.outcome.diagnostic) {
-      if (!reviewWarnings || candidate._count.evidence !== 0) return null;
+    if (manifest.programResult.outcome.diagnostic || admissionHold) {
+      if (
+        !reviewWarnings ||
+        (admissionHold
+          ? acknowledgement.diagnostic?.kind !== "ordinaryAdmissionUnproven"
+          : candidate._count.evidence !== 0 || acknowledgement.diagnostic?.kind !== undefined)
+      )
+        return null;
       if (acknowledgement.diagnostic) {
         if (
           !diagnosticObservationMatches(acknowledgement, candidate.normalized, candidate.warnings)
@@ -507,7 +529,7 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
     !proof ||
     !registered ||
     proof.authority.festivalSlug !== registered.identity.festivalSlug ||
-    draft.binding.documentPaths.length !== (draft.binding.linkedText ? 2 : 1)
+    draft.binding.documentPaths.length !== nativeProgramDocumentCount(draft.binding)
   )
     return repairBlocked("selectionChanged");
   const { authority } = proof;
@@ -719,25 +741,29 @@ export function readProgramRepairCase(db: PrismaClient, key: SourceKey & { caseI
     const current = await readBoundProgramRepairCase(tx, key);
     if (current.status === "blocked") return current;
     const { metadata, draft, authority, baseline, failed, healthy } = current;
+    const required = requiredProgramHtmlChild(draft.binding);
     const original = (
       ref: z.infer<typeof controlRef>,
       capture: Pick<VerifiedCapture, "document" | "captures">,
-    ) => ({
-      ...ref,
-      url: capture.document.url,
-      format: capture.document.format,
-      observedAt: capture.document.observedAt,
-      documentSha256: capture.document.sha256,
-      body: capture.captures[0].body,
-      ...(capture.captures[1] && {
-        linkedText: {
-          url: capture.captures[1].url,
-          observedAt: capture.captures[1].observedAt,
-          sha256: sha256Text(capture.captures[1].body),
-          text: capture.captures[1].body,
-        },
-      }),
-    });
+    ) => {
+      const [entry, child] = capture.captures;
+      const linked = child && {
+        url: child.url,
+        observedAt: child.observedAt,
+        sha256: sha256Text(child.body),
+        text: child.body,
+      };
+      return {
+        ...ref,
+        url: capture.document.url,
+        format: capture.document.format,
+        observedAt: capture.document.observedAt,
+        documentSha256: capture.document.sha256,
+        body: entry.body,
+        linkedText: required ? undefined : linked,
+        requiredHtml: required && linked ? { ...linked, role: required.role } : undefined,
+      };
+    };
     return {
       status: "ready" as const,
       caseId: key.caseId,

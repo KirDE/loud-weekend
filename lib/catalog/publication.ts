@@ -49,6 +49,15 @@ import {
 } from "../ingestion/types.ts";
 import type { AgentDecision } from "../ingestion/agent-contract.ts";
 import type { ReviewedDateChange } from "../ingestion/recipes/review-date-changes.ts";
+import { readActiveStoredRecipe } from "../ingestion/recipes/activation.ts";
+import { RECIPE_WORKER_LABEL } from "../ingestion/recipes/capture-store.ts";
+import { requiredProgramHtmlChild } from "../ingestion/recipes/program-captures.ts";
+import { programPairSha256 } from "../ingestion/recipes/program-selection.ts";
+import { recipeBinding } from "../ingestion/recipes/schema.ts";
+import {
+  programAcquisitionMatches,
+  readSealedRecipeManifest,
+} from "../ingestion/recipes/sealed-replay.ts";
 import { isIdaysAnnouncement } from "../ingestion/adapters/idays.ts";
 import { isGraspopAnnouncement, GRASPOP_FAQ } from "../ingestion/adapters/graspop.ts";
 
@@ -797,6 +806,61 @@ export function publishReviewedProgramCandidate(
   return applyPersistedIngestionResult(tx, input, input);
 }
 
+async function readRequiredHtmlTicketPublication(
+  db: Prisma.TransactionClient,
+  { captureId, editionId }: { captureId: string; editionId: string },
+  { attemptId, result }: IngestionPublicationInput,
+) {
+  const capture = await db.importerRecipeCaptureRun.findFirst({
+    where: { id: captureId, stagedAttempt: { id: attemptId }, draft: { editionId } },
+    select: {
+      revision: true,
+      sourceId: true,
+      recordedBy: true,
+      manifest: true,
+      manifestSha256: true,
+      pin: { select: { generation: true } },
+      draft: { select: { binding: true } },
+    },
+  });
+  const savedBinding = recipeBinding.safeParse(capture?.draft.binding);
+  if (!capture || !savedBinding.success)
+    throw new Error("Recipe ticket publication lacks its current capture");
+  if (!requiredProgramHtmlChild(savedBinding.data)) return;
+  const selection = await readActiveStoredRecipe(db, capture.sourceId, "preview");
+  if (
+    selection?.kind !== "program" ||
+    !("profile" in selection.programAuthority) ||
+    !selection.programAuthority.evidenceAuthority.storedVerification?.documentRoles
+  )
+    throw new Error("Required HTML ticket publication lacks its current sealed candidate");
+  const {
+    binding,
+    programAuthority: { evidenceAuthority, sourceUrl, festivalSlug },
+  } = selection;
+  const role = requiredProgramHtmlChild(binding);
+  const manifest = readSealedRecipeManifest(capture.manifest, capture.manifestSha256);
+  if (
+    !role ||
+    role.role !== evidenceAuthority.storedVerification?.documentRoles?.ticketStatus ||
+    role.role !== evidenceAuthority.storedVerification?.documentRoles?.ticketsUrl ||
+    capture.recordedBy !== RECIPE_WORKER_LABEL ||
+    capture.pin?.generation !== selection.generation ||
+    capture.revision !== selection.revision ||
+    selection.editionId !== editionId ||
+    sourceUrl !== result.sourceUrl ||
+    festivalSlug !== result.festivalSlug ||
+    manifest?.version !== 3 ||
+    manifest.programSha256 !== selection.programSha256 ||
+    manifest.pairSha256 !== programPairSha256(selection) ||
+    manifest.programResult?.outcome.status !== "candidate" ||
+    manifest.programResult.outcome.diagnostic ||
+    !programAcquisitionMatches(binding, manifest.documents, manifest.linkedHtml)
+  )
+    throw new Error("Required HTML ticket publication lacks its current sealed candidate");
+  return manifest.documents[1];
+}
+
 async function applyPersistedIngestionResult(
   db: Prisma.TransactionClient,
   input: IngestionPublicationInput,
@@ -1075,9 +1139,10 @@ async function applyPersistedIngestionResult(
       refreshPolicy: "daily" as const,
       enabled: true,
     };
-    const ticketUrl = ticketSupplementUrl(registeredSource);
-    const purchaseUrl = ticketSupplementPurchaseUrl(registeredSource);
-    const scope = ticketSupplementScope(registeredSource);
+    const requiredHtml = recipe && (await readRequiredHtmlTicketPublication(db, recipe, input));
+    const ticketUrl = requiredHtml?.url ?? ticketSupplementUrl(registeredSource);
+    const purchaseUrl = requiredHtml?.url ?? ticketSupplementPurchaseUrl(registeredSource);
+    const scope = requiredHtml ? undefined : ticketSupplementScope(registeredSource);
     const provenance = {
       sourceUrl: input.result.sourceUrl,
       ticketUrl,
@@ -1106,12 +1171,19 @@ async function applyPersistedIngestionResult(
             e.field === field &&
             e.sourceUrl === ticketUrl &&
             e.excerpt?.trim() &&
+            (!requiredHtml ||
+              (e.adapter === "recipe-program" &&
+                e.contentHash === requiredHtml.sha256 &&
+                e.observedAt === requiredHtml.observedAt)) &&
             candidate.evidence.some(
               (saved) =>
                 saved.field === field &&
                 saved.sourceUrl === ticketUrl &&
                 same(saved.observedValue, value) &&
                 saved.excerpt === e.excerpt &&
+                (!requiredHtml ||
+                  (saved.adapter === "recipe-program" &&
+                    saved.contentHash === requiredHtml.sha256)) &&
                 saved.observedAt.toISOString() === new Date(e.observedAt).toISOString(),
             ),
         );

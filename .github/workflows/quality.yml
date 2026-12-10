@@ -92,6 +92,7 @@ jobs:
           node --import tsx --test tests/importer-program-date-review.e2e.test.ts
           node --import tsx --test tests/importer-program-candidate.e2e.test.ts
           node --import tsx --test tests/importer-program-linked-text.e2e.test.ts
+          node --import tsx --test tests/importer-program-required-html.e2e.test.ts
           node --import tsx --test tests/importer-catalogue-city-context.e2e.test.ts
           node --import tsx --test tests/importer-program-retention.e2e.test.ts
           node --import tsx --test tests/source-execution-lanes.e2e.test.ts

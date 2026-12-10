@@ -65,12 +65,16 @@ function repairInspection(body, event) {
     ![editionYear, generation, revision].every((value) => Number.isSafeInteger(value) && value > 0)
   )
     throw new Error("Invalid program repair inspection");
-  const linkedText = healthy?.linkedText;
-  if ((linkedText === undefined) !== (failed?.linkedText === undefined))
+  const keys = ["linkedText", "requiredHtml"];
+  const pair = keys.filter((key) => healthy?.[key] !== undefined);
+  if (pair.length > 1 || keys.some((key) => pair.includes(key) !== (failed?.[key] !== undefined)))
     throw new Error("Incomplete program repair pair");
+  const [linkedKey] = pair;
+  const linked = healthy?.[linkedKey];
   const capture = (item) => {
-    if (linkedText === undefined) return artifact(item, programRepairSourceLimit);
-    const { url, observedAt } = item.linkedText ?? {};
+    if (!linkedKey) return artifact(item, programRepairSourceLimit);
+    const { url, observedAt, role } = item[linkedKey] ?? {};
+    const requiredHtml = linkedKey === "requiredHtml";
     const address = URL.parse(url ?? "");
     if (
       !matches(url, /^https:\/\/[^\s]{1,2048}$/u) ||
@@ -80,13 +84,22 @@ function repairInspection(body, event) {
       address.search ||
       address.hash ||
       address.href !== url ||
-      url !== linkedText.url ||
+      url !== linked.url ||
+      (requiredHtml && (!matches(role, /^[a-z][a-z0-9_-]{0,63}$/u) || role !== linked.role)) ||
       !matches(observedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u)
     )
       throw new Error("Invalid linked program repair evidence");
     return {
       ...artifact(item, programRepairSourceLimit),
-      linkedText: { url, observedAt, ...artifact(item.linkedText, programRepairSourceLimit) },
+      [linkedKey]: {
+        url,
+        observedAt,
+        ...(requiredHtml && { role }),
+        ...artifact(
+          item[linkedKey],
+          requiredHtml ? 2 * programRepairSourceLimit : programRepairSourceLimit,
+        ),
+      },
     };
   };
   return {

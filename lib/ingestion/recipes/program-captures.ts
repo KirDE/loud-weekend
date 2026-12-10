@@ -78,10 +78,21 @@ export function prepareProgramCaptureInput(binding: RecipeBinding, captures: rea
 }
 
 export function programDocumentMaxBytes(binding: RecipeBinding, url: unknown) {
-  const child = binding.linkedHtml?.children[0];
-  if (child?.kind === "requiredDocument" && url === binding.origin + child.targetPath)
-    return child.maxBytes;
+  const child = requiredProgramHtmlChild(binding);
+  if (child && url === binding.origin + child.targetPath) return child.maxBytes;
   return binding.entryMaxBytes;
+}
+
+export function requiredProgramHtmlChild(binding: RecipeBinding) {
+  const child = binding.linkedHtml?.children[0];
+  return child?.kind === "requiredDocument" ? child : undefined;
+}
+
+/** Expected count for immutable native program bindings that do not discover optional roles. */
+export function nativeProgramDocumentCount(binding: RecipeBinding) {
+  const required = requiredProgramHtmlChild(binding);
+  if (binding.linkedHtml && !required) return;
+  return binding.linkedText || required ? 2 : 1;
 }
 
 export function parseProgramCapture(binding: RecipeBinding, value: unknown) {

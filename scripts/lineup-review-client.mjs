@@ -111,12 +111,19 @@ export function runDateReviewClient(args, config, launch) {
     decisionSha256,
     decision,
   ] = args;
-  const warning = action === "candidate-warning-inspect" || action === "candidate-warning-hold";
+  const admissionWarning = [
+    "candidate-admission-warning-inspect",
+    "candidate-admission-warning-hold",
+  ].includes(action);
+  const warning =
+    admissionWarning ||
+    action === "candidate-warning-inspect" ||
+    action === "candidate-warning-hold";
   const candidate = warning || action === "candidate-inspect" || action === "candidate-approve";
   const event = {
     kind: "recipe",
     profile: candidate ? "candidate" : "dates",
-    ...(warning && { decision: "warningHold" }),
+    ...(warning && { decision: admissionWarning ? "admissionWarningHold" : "warningHold" }),
     notice: "review",
     eventId,
     sourceId,
@@ -128,9 +135,15 @@ export function runDateReviewClient(args, config, launch) {
     manifestSha256,
   };
   const inspection =
-    ["dates-inspect", "candidate-inspect", "candidate-warning-inspect"].includes(action) &&
-    args.length === 9;
-  const hold = action === "candidate-warning-hold" && args.length === 10;
+    [
+      "dates-inspect",
+      "candidate-inspect",
+      "candidate-warning-inspect",
+      "candidate-admission-warning-inspect",
+    ].includes(action) && args.length === 9;
+  const hold =
+    ["candidate-warning-hold", "candidate-admission-warning-hold"].includes(action) &&
+    args.length === 10;
   const approval =
     ["dates-approve", "candidate-approve"].includes(action) &&
     args.length === 11 &&
@@ -167,6 +180,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     "candidate-approve",
     "candidate-warning-inspect",
     "candidate-warning-hold",
+    "candidate-admission-warning-inspect",
+    "candidate-admission-warning-hold",
   ].includes(args[0]);
   const tool = repair ? "programRepair" : dates ? "dateReview" : "lineup";
   let config;
