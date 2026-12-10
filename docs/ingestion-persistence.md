@@ -93,6 +93,13 @@ binding may name that exact direct fetch path. The source identity stays tied
 to its original registered URL. The capture records the actual requested and
 final URL. Transport still rejects any further redirect from the approved path.
 
+For offline parity, a single direct HTML entry may explicitly opt into the
+existing 1 MiB document allowance with `entryMaxBytes: 1048576`. The bound
+limit is checked during acquisition and carried in the V3 capture descriptor
+for byte-for-byte replay. The default 512 KiB limit remains for ordinary
+entries and all linked program documents. Selection and native retention of
+this larger executable entry require separate review support.
+
 A composed source may authorize one exact same-origin module path and a unique
 script locator in the entry HTML. The worker verifies the link before the second
 GET and checks it again on sealed replay. Both complete documents must fit the

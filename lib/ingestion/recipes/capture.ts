@@ -34,6 +34,13 @@ export const captureInput = captureAtLimit(MAX_DOCUMENT_BYTES);
 export const programCaptureFormat = z.enum(["html", "json", "text"]);
 export const programCaptureInputSchema = captureInput.extend({ format: programCaptureFormat });
 const declaredCaptureInput = captureAtLimit(MAX_DECLARED_DOCUMENT_BYTES);
+const declaredProgramCaptureInput = declaredCaptureInput.extend({ format: programCaptureFormat });
+
+export function programCaptureInputFor(maxBytes: number | undefined) {
+  return maxBytes === MAX_DECLARED_DOCUMENT_BYTES
+    ? declaredProgramCaptureInput
+    : programCaptureInputSchema;
+}
 
 export function captureInputFor(maxBytes: number | undefined) {
   return maxBytes === MAX_DECLARED_DOCUMENT_BYTES ? declaredCaptureInput : captureInput;

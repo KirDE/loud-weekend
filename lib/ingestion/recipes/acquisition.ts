@@ -249,8 +249,8 @@ export function createProgramAcquirer(
     const result = await acquireOne(
       binding.origin,
       route.stepId === "entry" ? recipeEntryFetchUrl(binding) : route.url,
-      binding.linkedText || binding.linkedHtml ? "html" : undefined,
-      MAX_DOCUMENT_BYTES,
+      binding.linkedText || binding.linkedHtml || binding.entryMaxBytes ? "html" : undefined,
+      binding.entryMaxBytes ?? MAX_DOCUMENT_BYTES,
       signal,
       deadline,
     );
