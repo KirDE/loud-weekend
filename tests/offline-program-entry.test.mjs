@@ -207,6 +207,9 @@ test("closed disclosure cannot prove dates and one reviewable current headline c
   const conflicting = "<h2>Example Festival " + nextDates + "</h2>";
   const nested = (attributes = "") =>
     `<h2>Example Festival <span${attributes}>${nextDates}</span></h2>`;
+  const plain = (range, attributes = "") =>
+    `<h2>Example Festival <span${attributes}>${range}</span></h2>`;
+  const currentConflict = "19/08/2027 – 22/08/2027";
   for (const [markup, expected] of [
     ["<details>" + title + "</details>", "blocked"],
     ["<details open>" + title + "</details>", "compared"],
@@ -221,6 +224,11 @@ test("closed disclosure cannot prove dates and one reviewable current headline c
     [title + conflicting.replace("<h2>", '<h2 data-edition-year="2026">'), "compared"],
     [title + conflicting.replace("Example Festival", "Another festival"), "compared"],
     [title + "<h2>Example Festival " + dates + "</h2>", "compared"],
+    [title + plain(currentConflict), "blocked"],
+    [title + plain("18/08/2027 – 21/08/2027"), "compared"],
+    [title + plain(currentConflict, " hidden"), "compared"],
+    [title + plain(currentConflict, ' data-edition-year="2026"'), "compared"],
+    [title + plain("19/08/2026 – 22/08/2026"), "compared"],
   ]) {
     const changed = body.replace(title, markup);
     assert.equal((await compare(changed)).status, expected, markup);

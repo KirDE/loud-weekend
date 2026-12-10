@@ -100,12 +100,39 @@ function readPinnedPair(html: CheerioAPI, scope: Selection, year: number) {
     return readDatePair(html, scope.children("time"), year);
 }
 
-function hasHeadlinePrefix(html: CheerioAPI, heading: Selection, prefix: string) {
+function reviewedHeadlineText(html: CheerioAPI, heading: Selection, prefix: string, year: number) {
   const clean = (value: string) =>
     value.normalize("NFC").replace(/\s+/gu, " ").trim().toLowerCase();
-  const title = clean(renderedTicketText(copyVisibleDescendants(html, heading)));
+  const visible = copyVisibleDescendants(html, heading);
+  visible
+    .find("*")
+    .filter(
+      (_, node) => html(node).is(inactive) || !hasCurrentEditionMarkers(html, html(node), year),
+    )
+    .remove();
+  const title = clean(renderedTicketText(visible));
   const label = clean(prefix);
-  return title.startsWith(label) && /^[\s,:|–—-]/u.test(title.slice(label.length));
+  if (title.startsWith(label) && /^[\s,:|–—-]/u.test(title.slice(label.length))) return title;
+}
+
+function contradictsPrintedInterval(
+  title: string,
+  year: number,
+  startDate: string,
+  endDate: string,
+) {
+  const ranges = title.matchAll(
+    /(?<!\d)(\d{1,2})\/(\d{1,2})\/(20\d{2})\s*[-–—]\s*(\d{1,2})\/(\d{1,2})\/(20\d{2})(?!\d)/gu,
+  );
+  const date = (day: string, month: string, year: string) =>
+    [year, month.padStart(2, "0"), day.padStart(2, "0")].join("-");
+  for (const [, startDay, startMonth, startYear, endDay, endMonth, endYear] of ranges) {
+    const start = date(startDay, startMonth, startYear);
+    const end = date(endDay, endMonth, endYear);
+    if (!editionDateProblem(year, start, end) && (start !== startDate || end !== endDate))
+      return true;
+  }
+  return false;
 }
 
 function readEntryWitnesses(html: CheerioAPI, authority: Authority) {
@@ -128,7 +155,7 @@ function readEntryWitnesses(html: CheerioAPI, authority: Authority) {
     !activeEditionBranch(html, editorial, authority.editionYear) ||
     !contains(editorial[0], corroborating[0]) ||
     !corroborating.is(headings) ||
-    !hasHeadlinePrefix(html, corroborating, headingPrefix)
+    !reviewedHeadlineText(html, corroborating, headingPrefix, authority.editionYear)
   )
     return;
   const competing = editorial.find(`${headings},time`);
@@ -139,16 +166,17 @@ function readEntryWitnesses(html: CheerioAPI, authority: Authority) {
       .toArray()
       .some((node) => {
         const heading = html(node);
-        if (
-          !activeEditionBranch(html, heading, authority.editionYear) ||
-          !hasHeadlinePrefix(html, heading, headingPrefix)
-        )
-          return false;
+        if (!activeEditionBranch(html, heading, authority.editionYear)) return false;
+        const title = reviewedHeadlineText(html, heading, headingPrefix, authority.editionYear);
+        if (!title) return false;
         const times = heading
           .find("time")
           .filter((_, time) => activeEditionBranch(html, html(time), authority.editionYear));
         const pair = readDatePair(html, times, authority.editionYear);
-        return pair && (pair.start.date !== first.start.date || pair.end.date !== first.end.date);
+        return (
+          (pair && (pair.start.date !== first.start.date || pair.end.date !== first.end.date)) ||
+          contradictsPrintedInterval(title, authority.editionYear, first.start.date, first.end.date)
+        );
       })
   )
     return;
