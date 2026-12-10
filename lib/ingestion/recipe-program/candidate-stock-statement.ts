@@ -34,6 +34,13 @@ const staticImageUrl = z
 
 export const stockStatementAuthority = z.strictObject({
   article: programEvidenceLocator,
+  editorialBoundary: z.strictObject({
+    selector: programEvidenceLocator,
+    precedingNavigation: z
+      .strictObject({ locator: programEvidenceLocator, markupSha256: z.hash("sha256") })
+      .optional(),
+  }),
+  stylesheetSha256: z.hash("sha256"),
   heading: z.strictObject({ selector: programEvidenceLocator, text: label }),
   statement: z.strictObject({ selector: programEvidenceLocator, text: label }),
   publishedAt: z.iso.datetime({ offset: true }),
@@ -57,10 +64,53 @@ type StockStatementAuthority = z.infer<typeof stockStatementAuthority>;
 type Selection = ReturnType<CheerioAPI>;
 const articleMarkup =
   "div,article,section,h1,h2,h3,h4,h5,h6,p,span,br,ol,ul,li,blockquote,abbr,b,i,strong,em,small,a,img";
-const outsideArticle = "nav,header,footer,aside,form,[role=navigation],[role=contentinfo]";
+const outsideArticle =
+  "nav,header,footer,aside,form,[role~=navigation i],[role~=contentinfo i]," +
+  "[role~=banner i],[role~=complementary i],dialog:not([open]),details:not([open])";
 const headings = "h1,h2,h3,h4,h5,h6";
 const MAX_ARTICLE_TEXT = 6000;
+const MAX_STYLESHEETS = 64;
+const MAX_STYLESHEET_BYTES = 128 * 1024;
 const text = (element: Selection) => renderedTicketText(element).normalize("NFC");
+
+/** Pin the ordered stylesheet controls present in the reviewed HTML, including inline CSS. */
+export function stockStatementStylesSha256(html: CheerioAPI) {
+  const sheets = html('style,link[rel~="stylesheet" i],link[as="style" i]');
+  if (sheets.length > MAX_STYLESHEETS) return;
+  const serialized = JSON.stringify(sheets.toArray().map((node) => html.html(node)));
+  if (Buffer.byteLength(serialized, "utf8") <= MAX_STYLESHEET_BYTES) return sha256Text(serialized);
+}
+
+function hasClosedEditorialBoundary(
+  html: CheerioAPI,
+  article: Selection,
+  authority: StockStatementAuthority,
+) {
+  const { selector, precedingNavigation } = authority.editorialBoundary;
+  const boundary = html(selector);
+  if (
+    boundary.length !== 1 ||
+    !boundary.is("main,article,div,section") ||
+    article.parent()[0] !== boundary[0] ||
+    article.closest(outsideArticle).length ||
+    !admissionVisible(html, article) ||
+    article.parents().is("[style]")
+  )
+    return false;
+  const content = boundary
+    .contents()
+    .toArray()
+    .filter((node) => (node.type === "text" ? Boolean(node.data.trim()) : node.type !== "comment"));
+  if (!precedingNavigation) return content.length === 1 && content[0] === article[0];
+  const navigation = htmlChildren(boundary, precedingNavigation.locator);
+  return (
+    content.length === 2 &&
+    navigation.length === 1 &&
+    content[0] === navigation[0] &&
+    content[1] === article[0] &&
+    sha256Text(html.html(navigation[0])) === precedingNavigation.markupSha256
+  );
+}
 
 function exactHeadAttribute(html: CheerioAPI, selector: string, field: string, expected: string) {
   const matches = html(selector);
@@ -177,7 +227,8 @@ export function readStockStatement(
     article.length !== 1 ||
     !article.is("article,div,section") ||
     !article.closest("body").length ||
-    article.closest(outsideArticle).length ||
+    !hasClosedEditorialBoundary(html, article, authority) ||
+    stockStatementStylesSha256(html) !== authority.stylesheetSha256 ||
     !hasClosedArticleMarkup(html, article, authority) ||
     !hasCurrentEditionMarkers(
       html,

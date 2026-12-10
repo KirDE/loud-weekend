@@ -353,10 +353,13 @@ A direct official sellout notice can use `evidenceAuthority.stockStatement`
 with the standalone reviewed field `ticketStatus` and the `publication` and
 `otherNotifications` effects. The immutable authority identifies the exact
 edition heading, whole-event sellout statement, publication marker and the
-complete rendered text of the approved article. The witness verifies the
-same official canonical and Open Graph URLs and any explicitly reviewed
-decorative images. The program output only supplies its ordinary candidate.
-It cannot establish `available`, publish a ticket URL or change dates from
+complete rendered text of the approved article. A unique editorial parent
+contains the article and can include one reviewed preceding navigation block.
+Additional material within this parent requires review. The witness verifies
+the official canonical and Open Graph URLs, the ordered captured stylesheet
+controls and any explicitly reviewed decorative images. The program output
+supplies its ordinary candidate. It cannot establish `available`, publish a
+ticket URL or change dates from
 this notice. Missing or changed evidence stages a diagnostic without stock
 facts. Keep this lane inactive in production until its protected diagnostic
 handoff is verified. Once a stock change publishes, it uses existing

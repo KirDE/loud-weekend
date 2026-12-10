@@ -24,9 +24,23 @@ const article =
   `<article id="notice"><h1>${heading}</h1><p class="claim">${statement}</p>` +
   `<p>${qualification}</p><p><a href="${asset}"><img src="${thumbnail}" alt="" ` +
   `srcset="${thumbnail} 320w, ${asset} 680w"></a></p></article>`;
-const body = `<html><head>${metadata}</head><body>${article}</body></html>`;
+const navigation = '<div class="neighbors"><a href="/past/">Previous announcement</a></div>';
+const stylesheet = "<style>.somewhere { font-weight: bold; }</style>";
+const body =
+  "<html><head>" +
+  metadata +
+  stylesheet +
+  '</head><body><main id="editorial">' +
+  navigation +
+  article +
+  "</main></body></html>";
 const scope = {
   article: "#notice",
+  editorialBoundary: {
+    selector: "#editorial",
+    precedingNavigation: { locator: ".neighbors", markupSha256: sha256Text(navigation) },
+  },
+  stylesheetSha256: sha256Text(JSON.stringify([stylesheet])),
   heading: { selector: "h1", text: heading },
   statement: { selector: ".claim", text: statement },
   publishedAt,
@@ -96,6 +110,21 @@ test("changed, hidden or contradictory stock prose remains a diagnostic without 
     body.replace("</article>", `<p class="claim">${statement}</p></article>`),
     body.replace("</article>", "<p>New ordinary passes have gone on sale.</p></article>"),
     body.replace("</article>", "New ordinary passes have gone on sale.</article>"),
+    body.replace("</article>", "</article><p>New ordinary passes have gone on sale.</p>"),
+    body.replace("</article>", "</article>New ordinary passes have gone on sale."),
+    body.replace(navigation, navigation.replace("/past/", "/buy-new-passes/")),
+    body.replace(navigation, ""),
+    body.replace('<main id="editorial">', '<main id="editorial" role="navigation presentation">'),
+    body.replace('<main id="editorial">', '<main id="editorial" role="presentation CONTENTINFO">'),
+    body.replace('<main id="editorial">', '<main id="editorial" role="banner">'),
+    body.replace('<main id="editorial">', '<main id="editorial" role="complementary">'),
+    body.replace(
+      '<main id="editorial">',
+      '<main id="editorial" style="content-visibility:hidden">',
+    ),
+    body.replace("</head>", "<style>#notice {display:none!important}</style></head>"),
+    body.replace(stylesheet, "<style>#notice {display:none!important}</style>"),
+    body.replace("</head>", '<link rel="alternate stylesheet" href="/conceal.css"></head>'),
     body.replace("</article>", "<p inert>New ordinary passes have gone on sale.</p></article>"),
     body.replace(
       "</article>",

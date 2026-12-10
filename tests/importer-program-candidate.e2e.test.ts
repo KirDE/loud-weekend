@@ -123,6 +123,8 @@ const stockPublishedAt = "2026-07-12T12:23:00+02:00";
 const stockAuthority = {
   stockStatement: {
     article: "#notice",
+    editorialBoundary: { selector: "#editorial" },
+    stylesheetSha256: sha256Text("[]"),
     heading: { selector: "h1", text: stockHeading },
     statement: { selector: ".claim", text: stockClaim },
     publishedAt: stockPublishedAt,
@@ -399,9 +401,10 @@ async function fixture(
         `<head><link rel="canonical" href="${url}">`,
         `<meta property="og:url" content="${url}">`,
         `<meta property="article:published_time" content="${stockPublishedAt}"></head>`,
-        `<body><article id="notice"><h1>${stockHeading}</h1><p class="claim">${stockClaim}</p>`,
+        `<body><main id="editorial"><article id="notice"><h1>${stockHeading}</h1><p class="claim">${stockClaim}</p>`,
+        "</article>",
         reopenedStock ? "<p>New ordinary passes have gone on sale.</p>" : "",
-        "</article></body>",
+        "</main></body>",
       ].join("");
     }
     if (locality) {
