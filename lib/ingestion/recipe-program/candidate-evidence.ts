@@ -55,6 +55,11 @@ function cleanHttps(value: string) {
 }
 
 const exactUrl = z.string().max(2048).refine(cleanHttps);
+export const ticketLinkAuthority = z.strictObject({
+  url: exactUrl,
+  text: label,
+  scopeMarker: marker.optional(),
+});
 
 /** Approved meanings for the visible witnesses, independently of parser-supplied locations. */
 export const programCandidateEvidenceAuthority = z
@@ -74,9 +79,7 @@ export const programCandidateEvidenceAuthority = z
     artistMarker: attribute.optional(),
     separateLineup: separateLineupAuthority.optional(),
     structuredEvent: structuredEventAuthority.optional(),
-    tickets: z
-      .strictObject({ url: exactUrl, text: label, scopeMarker: marker.optional() })
-      .optional(),
+    tickets: ticketLinkAuthority.optional(),
     admission: z
       .strictObject({
         headingText: label,
@@ -233,7 +236,7 @@ function anchorDestination(selected: Selection, entryUrl: string) {
     : undefined;
 }
 
-function readVerifiedTicketLink(
+export function readVerifiedTicketLink(
   html: CheerioAPI,
   dateScope: Selection,
   path: string,
