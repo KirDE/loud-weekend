@@ -349,6 +349,19 @@ Execution failures preserve the sealed attempt and use ordinary source
 backoff. Previous reviewed revisions remain available through selection
 rollback.
 
+A direct official sellout notice can use `evidenceAuthority.stockStatement`
+with the standalone reviewed field `ticketStatus` and the `publication` and
+`otherNotifications` effects. The immutable authority identifies the exact
+edition heading, whole-event sellout statement, publication marker and the
+complete rendered text of the approved article. The witness verifies the
+same official canonical and Open Graph URLs and any explicitly reviewed
+decorative images. The program output only supplies its ordinary candidate.
+It cannot establish `available`, publish a ticket URL or change dates from
+this notice. Missing or changed evidence stages a diagnostic without stock
+facts. Keep this lane inactive in production until its protected diagnostic
+handoff is verified. Once a stock change publishes, it uses existing
+festival notifications and schedules no playlist refresh.
+
 Deploying this API does not change any selection. Default-mode release checks
 must read status only; exercise acquisition, selection and rollback on a disposable DB with mocked transport.
 

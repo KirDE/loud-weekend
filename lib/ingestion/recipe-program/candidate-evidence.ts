@@ -16,6 +16,7 @@ import {
 import { programEvidenceLocator } from "./evidence.ts";
 import { readProgramCandidate, type ProgramCandidateAuthority } from "./candidate-result.ts";
 import { readSeparateLineupWitness, separateLineupAuthority } from "./candidate-lineup-witness.ts";
+import { readStockStatement, stockStatementAuthority } from "./candidate-stock-statement.ts";
 import {
   localityCandidateFields,
   readVisibleLocalityWitness,
@@ -63,6 +64,7 @@ export const programCandidateEvidenceAuthority = z
     catalogueTitle: catalogueTitleAuthority.optional(),
     visibleLocality: visibleLocalityAuthority.optional(),
     linkedText: linkedTextAuthority.optional(),
+    stockStatement: stockStatementAuthority.optional(),
     dateStatement: z
       .strictObject({
         scopeMarker: marker,
@@ -98,8 +100,18 @@ export const programCandidateEvidenceAuthority = z
       .optional(),
   })
   .refine(
-    ({ catalogueTitle, visibleLocality, linkedText, editionText, dateStatement, ...other }) => {
-      const specialized = [catalogueTitle, visibleLocality, linkedText].filter(Boolean).length;
+    ({
+      catalogueTitle,
+      visibleLocality,
+      linkedText,
+      stockStatement,
+      editionText,
+      dateStatement,
+      ...other
+    }) => {
+      const specialized = [catalogueTitle, visibleLocality, linkedText, stockStatement].filter(
+        Boolean,
+      ).length;
       return specialized
         ? specialized === 1 && !editionText && !dateStatement && Object.keys(other).length === 0
         : (editionText === undefined) !== (dateStatement === undefined);
@@ -538,6 +550,50 @@ export function verifyProgramCandidateEvidence(
   if (stepId !== "entry" || capture.format !== "html" || !captureInput.safeParse(capture).success)
     return { status: "blocked" as const, reason: "programCaptureMismatch" as const };
   const decoded = readProgramCandidate(parsed.data.candidate, document, authority);
+  if (evidence.data.stockStatement) {
+    if (
+      parsed.data.sourceProof ||
+      authority.allowedFields.length !== 1 ||
+      authority.allowedFields[0] !== "ticketStatus"
+    )
+      return blocked;
+    if (decoded.status !== "decoded") return decoded;
+    const { candidate, fields } = decoded;
+    if (candidate.ticketStatus !== "sold_out") return blocked;
+    const excerpt = readStockStatement(
+      document,
+      evidence.data.stockStatement,
+      authority.editionYear,
+    );
+    if (!excerpt || candidate.warnings.length) {
+      const { ticketStatus: _stock, fieldEditionYears: _fieldYears, ...retained } = candidate;
+      return {
+        status: "diagnostic" as const,
+        candidate: {
+          ...retained,
+          observedEditionYears: [],
+          evidence: [],
+          warnings: ["The reviewed whole-event ticket stock statement could not be verified"],
+        },
+      };
+    }
+    return {
+      status: "verified" as const,
+      candidate,
+      fields,
+      catalogueTitleInterval: undefined,
+      verifiedEvidence: [
+        {
+          field: "ticketStatus" as const,
+          sourceUrl: document.url,
+          observedAt: document.observedAt,
+          contentHash: sha256Text(document.body),
+          excerpt,
+          adapter: "recipe-program",
+        },
+      ],
+    };
+  }
   const { catalogueTitle: titled, visibleLocality: locality } = evidence.data;
   if (decoded.status !== "decoded") {
     return (titled || locality) && decoded.status === "diagnostic" ? blocked : decoded;

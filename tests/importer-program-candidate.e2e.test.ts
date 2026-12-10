@@ -96,6 +96,7 @@ type Observation = {
   movedCardLocator?: boolean;
   conflictingLocality?: boolean;
   competingLocalityStatement?: boolean;
+  reopenedStock?: boolean;
 };
 
 const localityAuthority = {
@@ -116,6 +117,18 @@ const localityAuthority = {
   },
 } as const;
 const localityFields = ["startDate", "endDate", "city"] as const;
+const stockHeading = "Ordinary admission announcement for Example Festival 2027";
+const stockClaim = "All ordinary festival passes for Example Festival 2027 are sold out.";
+const stockPublishedAt = "2026-07-12T12:23:00+02:00";
+const stockAuthority = {
+  stockStatement: {
+    article: "#notice",
+    heading: { selector: "h1", text: stockHeading },
+    statement: { selector: ".claim", text: stockClaim },
+    publishedAt: stockPublishedAt,
+    articleTextSha256: sha256Text(`${stockHeading} ${stockClaim}`),
+  },
+} as const;
 const rosterTitle = "Lineup - Example Festival 2027 - July 7-8-9-10";
 const rosterAuthority = {
   catalogueTitle: {
@@ -133,8 +146,22 @@ const rosterAuthority = {
   },
 } as const;
 
-type AlternateWitness = "catalogueTitle" | "visibleLocality";
+type AlternateWitness = "catalogueTitle" | "visibleLocality" | "stockStatement";
 function storedProgram(slug: string, witness?: AlternateWitness) {
+  if (witness === "stockStatement")
+    return `
+      function parse(input) {
+        const doc = input.documents[0];
+        const html = cheerio.load(doc.body);
+        if (html(".claim").text() !== ${JSON.stringify(stockClaim)}) throw new Error("Unmatched source");
+        return { candidate: {
+          schemaVersion: 1, festivalSlug: ${JSON.stringify(slug)}, sourceUrl: doc.url, fetchedAt: doc.observedAt,
+          ticketStatus: "sold_out",
+          evidence: [{ field: "ticketStatus", sourceUrl: doc.url, observedAt: doc.observedAt }],
+          warnings: [], observedEditionYears: [input.editionYear],
+        } };
+      }
+    `;
   if (witness === "visibleLocality")
     return (
       "const festivalSlug = " +
@@ -247,6 +274,7 @@ async function fixture(
 ) {
   const titleRoster = witness === "catalogueTitle";
   const locality = witness === "visibleLocality";
+  const stock = witness === "stockStatement";
   t.mock.method(globalThis, "fetch", async () => assert.fail("Unexpected external request"));
   const key = randomUUID();
   const slug = "native-candidate-" + key;
@@ -364,7 +392,18 @@ async function fixture(
     movedCardLocator = false,
     conflictingLocality = false,
     competingLocalityStatement = false,
+    reopenedStock = false,
   }: Observation = {}) => {
+    if (stock) {
+      return [
+        `<head><link rel="canonical" href="${url}">`,
+        `<meta property="og:url" content="${url}">`,
+        `<meta property="article:published_time" content="${stockPublishedAt}"></head>`,
+        `<body><article id="notice"><h1>${stockHeading}</h1><p class="claim">${stockClaim}</p>`,
+        reopenedStock ? "<p>New ordinary passes have gone on sale.</p>" : "",
+        "</article></body>",
+      ].join("");
+    }
     if (locality) {
       const interval = range.replace(/^(\d{2})–(\d{2})\.07\.2027$/, "$1.–$2. Juli 2027");
       const statement = interval + " · " + city;
@@ -497,6 +536,10 @@ async function fixture(
             "provider",
             "manualReview",
           ],
+      ...(stock && {
+        fields: ["ticketStatus" as const],
+        effects: ["publication" as const, "otherNotifications" as const, "manualReview" as const],
+      }),
     },
   });
   const fetchUrl = recipeEntryFetchUrl(binding);
@@ -568,6 +611,7 @@ async function fixture(
                   },
                 }),
           },
+    ...(stock && { allowedFields: ["ticketStatus" as const], evidenceAuthority: stockAuthority }),
     acquisition,
     expiresAt,
     programSha256: sealed.manifest.programSha256,
@@ -599,6 +643,22 @@ async function fixture(
           },
         }),
       /programCandidateEvidenceUnproven/,
+    );
+  }
+  if (stock) {
+    await assert.rejects(
+      () =>
+        changeRecipeActivation(db, {
+          ...scope,
+          expectedGeneration: 0,
+          reason: "The unrelated generic candidate scope cannot use the stock article approval",
+          target: {
+            revision: 1,
+            captures,
+            programEvidence: { ...programEvidence, evidenceAuthority: { editionText } },
+          },
+        }),
+      /registration or source did not match/,
     );
   }
   await changeRecipeActivation(db, {
@@ -1041,6 +1101,54 @@ test("ticket navigation without ordinary stock updates the link without announci
   const edition = await db.festivalEdition.findUniqueOrThrow({ where });
   assert.equal(edition.ticketStatus, "UNKNOWN");
   assert.equal(edition.ticketsUrl, new URL(path, f.url).href);
+});
+
+test("the direct stock statement holds a reopening and records one stock-only publication", async (t) => {
+  const f = await fixture(t, undefined, undefined, "stockStatement");
+  const initial = await f.baseline();
+  const roster = await f.lineup();
+  const held = await f.observe({ reopenedStock: true });
+  assert.deepEqual(held.result, { status: "reviewPending" });
+  assert.deepEqual(held.manifest.programResult?.outcome, { status: "candidate", diagnostic: true });
+  const staged = held.capture.stagedAttempt;
+  assert.equal(staged?.status, "REVIEW");
+  assert.equal(staged.candidate?.reviewState, "PENDING");
+  assert.deepEqual(staged.candidate.diffs, []);
+  assert.deepEqual(staged.candidate.evidence, []);
+  assert.equal(Object.hasOwn(staged.candidate.normalized as object, "ticketStatus"), false);
+  assert.equal(held.current.consecutiveFailures, 0);
+  assert.equal(held.current.lastAttemptAt?.getTime(), held.current.lastSuccessAt?.getTime());
+  assert.equal(
+    held.current.nextRunAt!.getTime() - held.current.lastSuccessAt!.getTime(),
+    cadenceSeconds * 1000,
+  );
+  assert.deepEqual(await f.publications(), []);
+  assert.deepEqual(await f.baseline(), initial);
+
+  const changed = await f.observe();
+  assert.equal(changed.result.status, "published");
+  const [publication] = await f.publications();
+  assert.deepEqual(publication.fields, ["ticketStatus"]);
+  assert.equal(publication.playlistRefresh, null);
+  assert.equal(publication.notificationOutbox.length, 1);
+  assert.equal(
+    (publication.notificationOutbox[0].event as { type: string }).type,
+    "TICKETS_SOLD_OUT",
+  );
+  assert.equal(changed.capture.stagedAttempt?.candidate?.evidence[0].sourceUrl, f.url);
+  assert.equal(
+    changed.capture.stagedAttempt?.candidate?.evidence[0].contentHash,
+    changed.manifest.documents[0].sha256,
+  );
+  const after = await f.baseline();
+  assert(after?.version === 4 && initial?.version === 4);
+  assert.equal(after.tickets.ticketStatus, "SOLD_OUT");
+  assert.equal(after.tickets.ticketsUrl, initial.tickets.ticketsUrl);
+  assert.deepEqual(await f.lineup(), roster);
+  const replay = await f.observe();
+  assert.deepEqual(replay.result, { status: "unchanged" });
+  assert.deepEqual(await f.baseline(), after);
+  assert.deepEqual(await f.publications(), [publication]);
 });
 
 for (const scenario of [

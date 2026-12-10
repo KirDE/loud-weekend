@@ -18,6 +18,7 @@ const sourceFields = z.enum([
   "organizer",
   "status",
   "ticketsUrl",
+  "ticketStatus",
   "ordinaryAdmission",
   "camping",
   "arrival",
@@ -162,9 +163,11 @@ export function recordsCompleteCandidateAuthority(
   if (!isDeepStrictEqual(fields.toSorted(), allowedFields.toSorted())) return false;
 
   const effects = new Set(review.effects);
+  const stockOnly = review.fields.includes("ticketStatus");
+  if (stockOnly && (transport !== "directEntry" || fields.length !== 1)) return false;
   const roster = fields.includes("lineup") || fields.includes("headliners");
   const dates = fields.includes("startDate") || fields.includes("endDate");
-  const admission = review.fields.includes("ordinaryAdmission");
+  const admission = fields.includes("ticketStatus");
   return (
     effects.has("publication") &&
     (!dates || effects.has("dateMovedNotification")) &&
