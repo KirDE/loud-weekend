@@ -472,6 +472,7 @@ function readVerifiedExcerpts(
       html,
       scope,
       separateLineup,
+      year,
       MAX_SCOPED_EVIDENCE_ELEMENTS,
     );
     if (

@@ -31,6 +31,7 @@ export function readSeparateLineupWitness(
   html: CheerioAPI,
   dateScope: Selection,
   authority: z.infer<typeof separateLineupAuthority>,
+  editionYear: number,
   maximumElements: number,
 ) {
   const region = html(authority.scopeMarker);
@@ -63,6 +64,27 @@ export function readSeparateLineupWitness(
   });
   const marks = new Set<AnyNode>(witnesses.map(({ node }) => node));
   if (marks.size !== witnesses.length || marks.has(regionNode)) return;
+  const editionLabels = ["aria-label", "data-edition", "data-edition-year", "data-year"].map(
+    (key) => region.attr(key),
+  );
+  for (const node of region.find('h1,h2,h3,h4,h5,h6,[role="heading"]').toArray()) {
+    const heading = html(node);
+    if (
+      !marks.has(node) &&
+      !heading
+        .parents()
+        .toArray()
+        .some((parent) => marks.has(parent))
+    ) {
+      editionLabels.push(readVisibleLineupText(html, heading, renderedTicketText));
+    }
+  }
+  if (
+    editionLabels.some((label) =>
+      label?.match(/\b20\d{2}\b/gu)?.some((year) => Number(year) !== editionYear),
+    )
+  )
+    return;
   const names: string[] = [];
   for (const { rule, node } of witnesses) {
     const item = html(node);

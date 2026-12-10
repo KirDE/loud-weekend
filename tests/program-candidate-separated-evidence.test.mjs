@@ -232,6 +232,27 @@ test("the approved separate region preserves complete legacy channel grouping an
   );
 });
 
+test("a separate lineup region cannot offer visibly archived credits as the current edition", () => {
+  const current = fixture({ credits });
+  const candidate = legacy(current);
+  const heading = "<h3>Primeros artistas confirmados</h3>";
+  for (const body of [
+    current.replace(heading, "<h3>Lineup 2026</h3>"),
+    current.replace(heading, "<div role='heading'>Lineup 2026</div>"),
+    current.replace('<section id="lineup">', '<section id="lineup" aria-label="Lineup 2026">'),
+    current.replace('<section id="lineup">', '<section id="lineup" data-edition-year="2026">'),
+  ]) {
+    assert.deepEqual(verify(body, candidate, lineupProof, approvedLineup), rejected);
+  }
+  for (const body of [
+    current.replace(heading, "<h3>Lineup 2027</h3>"),
+    current.replace(heading, heading + "<h3 hidden>Lineup 2026</h3>"),
+    current.replace("</main>", "<section><h3>Festival archive 2026</h3></section></main>"),
+  ]) {
+    assert.equal(verify(body, candidate, lineupProof, approvedLineup).status, "verified");
+  }
+});
+
 test("a separate performer claim requires unique visible individual credits in the approved region", () => {
   const baseline = fixture({ credits });
   const candidate = legacy(baseline);
