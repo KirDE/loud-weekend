@@ -102,13 +102,12 @@ export function programReviewPreview(
       dateObservation: verified.observation,
       dateWitnesses: verified.witnesses,
     }),
-    programCandidate:
-      "candidate" in verified
-        ? {
-            ...verified.candidate,
-            evidence: verified.status === "verified" ? verified.verifiedEvidence : [],
-          }
-        : undefined,
-    diagnostic: verified.status === "diagnostic",
+    ...("candidate" in verified && {
+      programCandidate: {
+        ...verified.candidate,
+        evidence: verified.status === "verified" ? verified.verifiedEvidence : [],
+      },
+      diagnostic: verified.status === "diagnostic",
+    }),
   };
 }
