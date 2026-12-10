@@ -20,6 +20,7 @@ import {
   diffRecipeDrafts,
   RecipeAdministratorRequiredError,
   RecipeNotApplicableError,
+  recordRecipeSourceAuthority,
   registerRecipeDraft,
   previewRecipeDraft,
   validateStoredRecipeDraft,
@@ -73,6 +74,7 @@ import {
   RecipeTargetError,
 } from "@/lib/ingestion/recipes/schema";
 import { inspectRecipeShadow } from "@/lib/ingestion/recipes/shadow";
+import { recipeSourceAuthorityReview } from "@/lib/ingestion/recipes/source-authority";
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
 const revision = z.int().min(1).max(2147483647);
@@ -105,6 +107,12 @@ const pair = { binding: z.unknown(), recipe: z.unknown(), draftRevision: revisio
 const input = z.discriminatedUnion("operation", [
   z.strictObject({ operation: z.literal("validate"), ...pair }),
   z.strictObject({ operation: z.literal("register"), sourceId: id, editionId: id, ...pair }),
+  z.strictObject({
+    operation: z.literal("recordSourceAuthority"),
+    sourceId: id,
+    revision,
+    review: recipeSourceAuthorityReview,
+  }),
   z.strictObject({ operation: z.literal("preview"), sourceId: id, revision, captures }),
   z.strictObject({ operation: z.literal("shadow"), sourceId: id, revision }),
   earlyObservationInput,
@@ -249,6 +257,8 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
         await registerRecipeDraft(db, { ...command, actorId }, command.binding, command.recipe),
         201,
       );
+    case "recordSourceAuthority":
+      return reply(await recordRecipeSourceAuthority(db, { ...command, actorId }), 201);
     case "preview":
       return reply(
         await previewRecipeDraft(

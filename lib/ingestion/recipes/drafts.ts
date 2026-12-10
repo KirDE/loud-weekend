@@ -10,6 +10,11 @@ import {
   validateRecipePair,
   type RecipeBinding,
 } from "./schema.ts";
+import {
+  appendRecipeSourceAuthority,
+  recipeSourceAuthorityKey,
+  recipeSourceAuthorityReview,
+} from "./source-authority.ts";
 import { ZodError } from "zod";
 
 export class RecipeNotApplicableError extends Error {}
@@ -327,6 +332,32 @@ export async function previewRecipeDraft(
   const { runRecipeProgram } = await import("../recipe-program/runner.ts");
   const result = await runRecipeProgram(draft.recipe.source, input);
   return { ...result, programSha256: draft.programSha256 };
+}
+
+/** Record the reviewed full scope of the existing source before a program takes it over. */
+export function recordRecipeSourceAuthority(
+  db: PrismaClient,
+  { actorId, sourceId, revision, review: input }: DraftKey & { actorId: string; review: unknown },
+) {
+  const review = recipeSourceAuthorityReview.parse(input);
+  return db.$transaction(
+    async (tx) => {
+      await requireRecipeAdministrator(tx, actorId);
+      const draft = await loadApplicableStoredRecipeDraft(tx, { sourceId, revision });
+      const source = await registeredSource(tx, sourceId);
+      if (draft.kind !== "program" || !source)
+        throw new RecipeNotApplicableError(
+          "Source scope requires an applicable executable revision",
+        );
+      const key = recipeSourceAuthorityKey(source, revision, draft);
+      if (key.sourceSha256 !== review.sourceSha256 || key.pairSha256 !== review.pairSha256)
+        throw new RecipeNotApplicableError(
+          "Source scope inventory does not match the current draft and source",
+        );
+      return appendRecipeSourceAuthority(tx, key, actorId, review);
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+  );
 }
 
 export async function diffRecipeDrafts(
