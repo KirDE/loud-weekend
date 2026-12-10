@@ -1,3 +1,4 @@
+import { load } from "cheerio";
 import {
   INGESTION_SCHEMA_VERSION,
   type FestivalCandidate,
@@ -92,6 +93,45 @@ export function discoverRoadburnAnnouncements(html: string, year: number): strin
     throw new Error("Roadburn announcement discovery exceeded its bounded document limit");
   return [...urls];
 }
+// The homepage also carries a textual lineup alongside poster-only news.
+function homepageLineup(html: string, editionDate: string): string[] {
+  const $ = load(html);
+  if ($('head link[rel="canonical"]').length !== 1) return [];
+  if (roadburnUrl($('head link[rel="canonical"]').attr("href") ?? "") !== origin + "/") return [];
+  $("script, template, nav, header, footer, [hidden], [aria-hidden=true]").remove();
+  $("[style]").each((_, node) => {
+    if (/display\s*:\s*none|visibility\s*:\s*hidden/i.test($(node).attr("style") ?? ""))
+      $(node).remove();
+  });
+  const article = $("article");
+  if (article.length !== 1 || !article.text().replace(/\s+/g, " ").includes(editionDate)) return [];
+  const section = article.find(".line-up-homepage");
+  if (section.length !== 1 || section.find("h2").text().trim() !== "Line-up") return [];
+  const cards = section.find(".uncode-post-titles h3.t-entry-title > a[href]");
+  const names: string[] = [];
+  for (const card of cards) {
+    const link = $(card);
+    const name = link.text().replace(/\s+/g, " ").trim();
+    if (!nameValid(name)) continue;
+    try {
+      const url = new URL(link.attr("href") ?? "", origin);
+      if (
+        url.origin === origin &&
+        !url.username &&
+        !url.password &&
+        !url.search &&
+        !url.hash &&
+        /^\/band\/(?:[a-z0-9-]|%[a-f0-9]{2})+\/$/i.test(url.pathname) &&
+        !/[%/\\]/u.test(decodeURIComponent(url.pathname.slice(6, -1)))
+      )
+        names.push(name);
+    } catch {
+      continue;
+    }
+  }
+  return names;
+}
+
 export function roadburnDocuments(
   home: string,
   documents: RoadburnDocument[],
@@ -339,6 +379,19 @@ export function extractRoadburnCandidate(
         "Current Roadburn announcement exposes no supported artist assertion",
       );
   }
+  if (date && candidate.startDate && candidate.endDate) {
+    const homepageNames = homepageLineup(home, date[0]);
+    for (const name of homepageNames) {
+      if (!names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
+    }
+    if (homepageNames.length)
+      candidate.evidence.push({
+        field: "lineup",
+        sourceUrl: source.url,
+        observedAt: fetchedAt,
+        excerpt: `Current-edition homepage lineup: ${homepageNames.join(", ")}`.slice(0, 500),
+      });
+  }
   if (names.size) {
     candidate.lineup = [...names.values()];
     candidate.lineupScope = "announcement";
@@ -349,8 +402,7 @@ export function extractRoadburnCandidate(
       field: "status",
       sourceUrl: candidate.evidence.find((e) => e.field === "lineup")!.sourceUrl,
       observedAt: fetchedAt,
-      excerpt:
-        "Individual current-edition announcements are additions, not a complete replacement bill",
+      excerpt: "Current-edition announcements and homepage cards are additive, not a complete bill",
     });
     candidate.warnings.push(ROADBURN_ARTIST_REVIEW);
   }
