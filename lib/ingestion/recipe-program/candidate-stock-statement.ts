@@ -118,6 +118,13 @@ export function stockStatementStructureSha256(article: Selection) {
     return sha256Text(serialized);
 }
 
+function editorialChildren(boundary: Selection) {
+  return boundary
+    .contents()
+    .toArray()
+    .filter((node) => (node.type === "text" ? Boolean(node.data.trim()) : node.type !== "comment"));
+}
+
 function hasClosedEditorialBoundary(
   html: CheerioAPI,
   boundary: Selection,
@@ -125,10 +132,7 @@ function hasClosedEditorialBoundary(
   authority: StockStatementAuthority,
 ) {
   const { precedingNavigation } = authority.editorialBoundary;
-  const content = boundary
-    .contents()
-    .toArray()
-    .filter((node) => (node.type === "text" ? Boolean(node.data.trim()) : node.type !== "comment"));
+  const content = editorialChildren(boundary);
   if (!precedingNavigation) return content.length === 1 && content[0] === article[0];
   const navigation = htmlChildren(boundary, precedingNavigation.locator);
   return (
@@ -147,25 +151,25 @@ function changedEditorialSha256(
   authority: StockStatementAuthority,
   articleSha256: string | undefined,
 ) {
-  if (!articleSha256 || boundary.children().length > MAX_EDITORIAL_SIBLINGS) return;
+  const children = editorialChildren(boundary);
+  if (!articleSha256 || children.length > MAX_EDITORIAL_SIBLINGS) return;
   const navigation = authority.editorialBoundary.precedingNavigation;
-  const prose = boundary
-    .children("article,section,p,h1,h2,h3,h4,h5,h6,div")
-    .toArray()
-    .flatMap((node) => {
-      const notice = html(node);
-      if (
-        node === article[0] ||
-        (navigation && notice.is(navigation.locator)) ||
-        notice.is(outsideArticle) ||
-        notice.find(outsideArticle + ",script,style,template,noscript").length ||
-        notice.find("*").length > MAX_SCOPED_EVIDENCE_ELEMENTS ||
-        !admissionVisible(html, notice.add(notice.find("*")))
-      )
-        return [];
-      const value = editorialText(text(notice));
-      return value ? [value] : [];
-    });
+  const prose = children.flatMap((node, index) => {
+    if (node.type === "text") return [editorialText(node.data.normalize("NFC"))];
+    const notice = html(node);
+    if (
+      node === article[0] ||
+      (index === 0 && navigation && notice.is(navigation.locator)) ||
+      !notice.is("article,section,p,h1,h2,h3,h4,h5,h6,div") ||
+      notice.is(outsideArticle) ||
+      notice.find(outsideArticle + ",script,style,template,noscript").length ||
+      notice.find("*").length > MAX_SCOPED_EVIDENCE_ELEMENTS ||
+      !admissionVisible(html, notice.add(notice.find("*")))
+    )
+      return [];
+    const value = editorialText(text(notice));
+    return value ? [value] : [];
+  });
   if (
     (prose.length || articleSha256 !== authority.articleTextSha256) &&
     prose.join("\n").length <= MAX_ARTICLE_TEXT
@@ -292,7 +296,6 @@ export function readStockStatement(
     !admissionVisible(html, article) ||
     article.parents().is("[style]") ||
     stockStatementStylesSha256(html) !== authority.stylesheetSha256 ||
-    stockStatementStructureSha256(article) !== authority.articleStructureSha256 ||
     !hasClosedArticleMarkup(html, article, authority) ||
     !hasCurrentEditionMarkers(
       html,
@@ -307,6 +310,7 @@ export function readStockStatement(
   );
   const articleSha256 = stockStatementTextSha256(article);
   if (
+    stockStatementStructureSha256(article) !== authority.articleStructureSha256 ||
     !hasClosedEditorialBoundary(html, boundary, article, authority) ||
     heading.length !== 1 ||
     !heading.is(headings) ||

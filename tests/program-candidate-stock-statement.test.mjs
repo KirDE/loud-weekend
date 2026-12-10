@@ -230,6 +230,16 @@ test("changed editorial prose creates a stable diagnostic distinct from structur
     warning(body.replace(qualification, "Ordinary sales reopened.")),
   );
   assert.equal(warning(hidden), warning(withNotice("<p hidden>New passes on sale.</p>")));
+  const { ticketStatus: _stock, fieldEditionYears: _years, ...noStock } = candidate;
+  const guestWarning = { ...noStock, evidence: [], warnings: ["No current stock statement"] };
+  const corrected = body.replace(statement, "The festival reopened general admission.");
+  const changedWithoutFacts = verify(corrected, guestWarning);
+  assert.equal(changedWithoutFacts.status, "diagnostic");
+  assert.deepEqual(changedWithoutFacts.candidate.warnings, [warning(corrected)]);
+  assert.notEqual(
+    reopening,
+    warning(body.replace("</article>", "<p>Pending new sale.</p></article>")),
+  );
 });
 
 test("source review authorizes standalone stock only with the normal notification capability", () => {

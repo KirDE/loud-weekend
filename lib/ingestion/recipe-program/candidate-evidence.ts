@@ -557,17 +557,23 @@ export function verifyProgramCandidateEvidence(
       authority.allowedFields[0] !== "ticketStatus"
     )
       return blocked;
-    if (decoded.status !== "decoded") return decoded;
-    const { candidate, fields } = decoded;
-    if (candidate.ticketStatus !== "sold_out") return blocked;
+    if (decoded.status === "blocked") return decoded;
+    if (decoded.status === "decoded" && decoded.candidate.ticketStatus !== "sold_out")
+      return blocked;
     const statement = readStockStatement(
       document,
       evidence.data.stockStatement,
       authority.editionYear,
     );
-    if (statement.status !== "verified" || candidate.warnings.length) {
+    const changed = statement.status === "unverified" && statement.changedEditorialSha256;
+    if (decoded.status === "diagnostic" && !changed) return decoded;
+    const { candidate } = decoded;
+    if (
+      decoded.status === "diagnostic" ||
+      statement.status !== "verified" ||
+      candidate.warnings.length
+    ) {
       const { ticketStatus: _stock, fieldEditionYears: _fieldYears, ...retained } = candidate;
-      const changed = statement.status === "unverified" && statement.changedEditorialSha256;
       return {
         status: "diagnostic" as const,
         candidate: {
@@ -586,7 +592,7 @@ export function verifyProgramCandidateEvidence(
     return {
       status: "verified" as const,
       candidate,
-      fields,
+      fields: decoded.fields,
       catalogueTitleInterval: undefined,
       verifiedEvidence: [
         {
