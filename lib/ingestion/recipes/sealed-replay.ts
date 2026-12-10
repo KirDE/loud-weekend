@@ -25,17 +25,19 @@ import {
   type CaptureAcquisition,
   type CaptureFailure,
 } from "./capture.ts";
-import { programCaptureInput } from "./program-captures.ts";
+import { programCaptureInput, programDocumentRoutes } from "./program-captures.ts";
 import { diagnoseRecipeReplay } from "./replay.ts";
 import {
   MAX_DECLARED_DOCUMENT_BYTES,
   MAX_DOCUMENT_BYTES,
   MAX_DOCUMENTS,
   recipeBinding,
+  recipeEntryFetchUrl,
   recipeProgram,
   recipeStepByteLimit,
   recipeStepPath,
   validateRecipePair,
+  type RecipeBinding,
 } from "./schema.ts";
 
 export const RECIPE_DIAGNOSTICS_ENGINE = "recipe-diagnostics-v1";
@@ -53,18 +55,17 @@ const manifestV1 = z.strictObject({
   documents: z.array(z.unknown()).max(MAX_DOCUMENTS).pipe(z.array(documentDescriptor)),
 });
 
-const acquiredDocument = documentDescriptor
-  .extend({
-    bytes: z.number().int().min(0).max(MAX_DECLARED_DOCUMENT_BYTES),
-    acquisition: captureAcquisition,
-    maxBytes: z.literal(MAX_DECLARED_DOCUMENT_BYTES).optional(),
-  })
-  .refine(
-    ({ url, acquisition, bytes, maxBytes }) =>
-      acquisition.requestedUrl === url &&
-      acquisition.finalUrl === url &&
-      bytes <= (maxBytes ?? MAX_DOCUMENT_BYTES),
-  );
+const acquisitionDescriptor = documentDescriptor.extend({
+  bytes: z.number().int().min(0).max(MAX_DECLARED_DOCUMENT_BYTES),
+  acquisition: captureAcquisition,
+  maxBytes: z.literal(MAX_DECLARED_DOCUMENT_BYTES).optional(),
+});
+const acquiredDocument = acquisitionDescriptor.refine(
+  ({ url, acquisition, bytes, maxBytes }) =>
+    acquisition.requestedUrl === url &&
+    acquisition.finalUrl === url &&
+    bytes <= (maxBytes ?? MAX_DOCUMENT_BYTES),
+);
 export const acquisitionFailureList = z
   .array(z.unknown())
   .max(MAX_DOCUMENTS)
@@ -134,19 +135,29 @@ const programResultDescriptor = z.strictObject({
   sha256: digest,
   outcome: programOutcome,
 });
+const acquiredProgramDocument = acquisitionDescriptor.refine(
+  ({ url, acquisition, bytes, maxBytes }) => {
+    const { requestedUrl, finalUrl } = acquisition;
+    if (maxBytes !== undefined || bytes > MAX_DOCUMENT_BYTES || requestedUrl !== finalUrl)
+      return false;
+    if (requestedUrl === url) return true;
+    const destination = URL.parse(requestedUrl);
+    return (
+      destination?.protocol === "https:" &&
+      destination.origin === URL.parse(url)?.origin &&
+      destination.origin + destination.pathname === requestedUrl
+    );
+  },
+);
 const programManifest = manifestV1
   .extend({
     version: z.literal(3),
     engine: z.literal(RECIPE_PROGRAM_ENGINE),
     programSha256: digest,
     programResult: programResultDescriptor.optional(),
-    documents: z.array(acquiredDocument).min(1).max(MAX_DOCUMENTS),
+    documents: z.array(acquiredProgramDocument).min(1).max(MAX_DOCUMENTS),
   })
-  .refine(
-    ({ documents, programResult }) =>
-      (!programResult || documents.length < MAX_DOCUMENTS) &&
-      documents.every(({ maxBytes }) => maxBytes === undefined),
-  );
+  .refine(({ documents, programResult }) => !programResult || documents.length < MAX_DOCUMENTS);
 const manifestSchema = z.discriminatedUnion("version", [manifestV1, manifestV2, programManifest]);
 
 function directTransportMatches(manifest: z.infer<typeof manifestSchema>) {
@@ -201,13 +212,14 @@ function describeAcquisition(
   captures: Capture[],
   acquisition: readonly CaptureAcquisition[],
   routes?: ReturnType<typeof allowedRoutes>,
+  entryFetchUrl?: string,
 ) {
   if (acquisition.length !== captures.length)
     throw new Error("Missing capture acquisition receipts");
   const byUrl = new Map(acquisition.map((receipt) => [receipt.requestedUrl, receipt]));
   return captures.map((capture) => ({
     ...describe(capture),
-    acquisition: byUrl.get(capture.url),
+    acquisition: byUrl.get(entryFetchUrl ?? capture.url),
     ...(routes?.get(capture.url)?.maxBytes === MAX_DECLARED_DOCUMENT_BYTES && {
       maxBytes: MAX_DECLARED_DOCUMENT_BYTES,
     }),
@@ -431,7 +443,12 @@ export function prepareProgramCaptureSet(
     programSha256: sha256Text(recipe.source),
     programResult: preparedResult?.descriptor,
     expiresAt,
-    documents: describeAcquisition(ordered, acquisition),
+    documents: describeAcquisition(
+      ordered,
+      acquisition,
+      undefined,
+      binding.entryFetchPath === undefined ? undefined : recipeEntryFetchUrl(binding),
+    ),
   });
   if (
     !directTransportMatches(manifest) ||
@@ -444,6 +461,24 @@ export function prepareProgramCaptureSet(
     captures: ordered,
     programResult: preparedResult?.result,
   };
+}
+
+function programAcquisitionMatches(
+  binding: RecipeBinding,
+  documents: z.infer<typeof programManifest>["documents"],
+) {
+  const routes = programDocumentRoutes(binding);
+  const seen = new Set<string>();
+  const expected = new Map(
+    routes.map(({ stepId, url }) => [url, stepId === "entry" ? recipeEntryFetchUrl(binding) : url]),
+  );
+  return (
+    documents.every(({ url, acquisition }) => {
+      if (seen.has(url) || expected.get(url) !== acquisition.requestedUrl) return false;
+      seen.add(url);
+      return true;
+    }) && seen.has(routes[0].url)
+  );
 }
 
 export function verifySealedProgramCaptures(
@@ -473,7 +508,8 @@ export function verifySealedProgramCaptures(
     !recipe.success ||
     sha256Text(JSON.stringify({ binding: binding.data, recipe: recipe.data })) !==
       manifest.pairSha256 ||
-    sha256Text(recipe.data.source) !== manifest.programSha256
+    sha256Text(recipe.data.source) !== manifest.programSha256 ||
+    !programAcquisitionMatches(binding.data, manifest.documents)
   )
     return { status: "invalid" as const };
   if (now >= manifest.expiresAt)

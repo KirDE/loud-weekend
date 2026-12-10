@@ -2,8 +2,20 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { Readable } from "node:stream";
 import { test } from "node:test";
-import { createRecipeAcquirer } from "../lib/ingestion/recipes/acquisition.ts";
+import { RECIPE_PROGRAM_ENGINE } from "../lib/ingestion/recipe-program/protocol.ts";
+import {
+  createProgramAcquirer,
+  createRecipeAcquirer,
+} from "../lib/ingestion/recipes/acquisition.ts";
+import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
 import { createNativeRecipeRequest } from "../lib/ingestion/recipes/native-transport.ts";
+import { createLocalRecipeOriginBudget } from "../lib/ingestion/recipes/origin-budget.ts";
+import { programCaptureInput } from "../lib/ingestion/recipes/program-captures.ts";
+import { recipeBinding, validateRecipePair } from "../lib/ingestion/recipes/schema.ts";
+import {
+  prepareProgramCaptureSet,
+  verifySealedProgramCaptures,
+} from "../lib/ingestion/recipes/sealed-replay.ts";
 
 const origin = "https://festival.example";
 const entry = origin + "/edition";
@@ -21,6 +33,18 @@ const v4 = (address) => ({ address, family: 4 });
 const v6 = (address) => ({ address, family: 6 });
 const publicV4 = v4("93.184.215.14");
 const publicV6 = v6("2606:2800:220:1:248:1893:25c8:1946");
+const programBinding = {
+  ...binding,
+  documentPaths: [binding.entryPath],
+  entryFetchPath: "/direct/",
+};
+const program = {
+  version: 2,
+  recipeId: binding.bindingId,
+  revision: binding.revision,
+  engine: RECIPE_PROGRAM_ENGINE,
+  source: "function parse(input) { return { url: input.documents[0].url }; }",
+};
 
 function transport({ status = 200, headers = {}, body = "Fixture" } = {}) {
   const calls = [];
@@ -66,6 +90,124 @@ test("single pinned direct HTTPS GET uses the registered name for Host and certi
   assert.equal(http.signal, opts.signal);
   assert.equal(http.headers.host, calls[0]);
   assert.equal(http.headers["accept-encoding"], "identity");
+});
+
+test("an executable entry keeps the logical source and seals the sole explicit HTTPS request", async () => {
+  const target = origin + programBinding.entryFetchPath;
+  const observedAt = "2026-12-10T09:00:00.000Z";
+  const expiresAt = "2026-12-11T09:00:00.000Z";
+  const now = () => Date.parse(observedAt);
+  const mock = transport({ headers: { "content-type": "text/html" } });
+  const request = createNativeRecipeRequest(programBinding, async () => [publicV4], mock.get);
+  await assert.rejects(request(entry, options()), /outside its registered binding/);
+  assert.deepEqual(mock.calls, []);
+  const acquire = createProgramAcquirer(request, createLocalRecipeOriginBudget(now), now);
+  await assert.rejects(acquire(programBinding, target), /outside its bound public routes/);
+  const { captures, acquisition, failures } = await acquire(programBinding, entry);
+  assert.deepEqual(failures, []);
+  assert.deepEqual(
+    mock.calls.map(({ path }) => path),
+    [programBinding.entryFetchPath],
+  );
+  assert.deepEqual(captures, [{ url: entry, observedAt, format: "html", body: "Fixture" }]);
+  assert.deepEqual(programCaptureInput(programBinding, captures).documents, [
+    { ...captures[0], stepId: "entry" },
+  ]);
+  assert.deepEqual(acquisition, [
+    {
+      requestedUrl: target,
+      finalUrl: target,
+      status: 200,
+      redirects: [],
+      contentType: "text/html",
+    },
+  ]);
+
+  const sealed = prepareProgramCaptureSet(
+    programBinding,
+    program,
+    captures,
+    expiresAt,
+    acquisition,
+  );
+  assert.equal(sealed.manifest.version, 3);
+  assert.equal(sealed.manifest.documents[0].url, entry);
+  assert.equal(sealed.manifest.documents[0].sha256, sha256Text("Fixture"));
+  assert.deepEqual(sealed.manifest.documents[0].acquisition, acquisition[0]);
+  const verify = (bound, manifest = sealed.manifest, payload = captures) =>
+    verifySealedProgramCaptures(
+      bound,
+      program,
+      sha256Text(JSON.stringify(manifest)),
+      manifest,
+      payload,
+      observedAt,
+    );
+  assert.equal(verify(programBinding).status, "verified");
+  assert.equal(verify({ ...programBinding, entryFetchPath: "/different/" }).status, "invalid");
+  assert.equal(
+    verify(programBinding, sealed.manifest, [{ ...captures[0], url: target }]).status,
+    "invalid",
+  );
+
+  for (const [requestedUrl, finalUrl] of [
+    [entry, entry],
+    [target, entry],
+    [origin + "/another/", origin + "/another/"],
+    ["https://other.example/direct/", "https://other.example/direct/"],
+  ]) {
+    const altered = { ...acquisition[0], requestedUrl, finalUrl };
+    assert.throws(() =>
+      prepareProgramCaptureSet(programBinding, program, captures, expiresAt, [altered]),
+    );
+    const manifest = structuredClone(sealed.manifest);
+    manifest.documents[0].acquisition = altered;
+    assert.equal(verify(programBinding, manifest).status, "invalid");
+    assert.equal(verify(programBinding, manifest, []).status, "invalid");
+  }
+});
+
+test("an executable entry fetch path is single-document, same-origin and never follows Location", async () => {
+  for (const entryFetchPath of [
+    binding.entryPath,
+    "//other.example/",
+    "https://other.example/",
+    "/direct/?query",
+    "/direct/#fragment",
+    "/./direct/",
+    "/direct/%2e%2e/",
+  ]) {
+    assert.equal(recipeBinding.safeParse({ ...programBinding, entryFetchPath }).success, false);
+  }
+  assert.equal(recipeBinding.safeParse({ ...binding, entryFetchPath: "/direct/" }).success, false);
+  const declarative = {
+    version: 1,
+    recipeId: binding.bindingId,
+    revision: binding.revision,
+    steps: [
+      {
+        id: "entry",
+        access: { kind: "entry" },
+        format: "html",
+        edition: { kind: "html", selector: "h1" },
+        fields: { lineup: { kind: "html", selector: "li" } },
+      },
+    ],
+  };
+  assert.throws(() => validateRecipePair(programBinding, declarative), /executable/i);
+  const mock = transport({ status: 302, headers: { location: origin + "/next/" } });
+  const request = createNativeRecipeRequest(programBinding, async () => [publicV4], mock.get);
+  const acquire = createProgramAcquirer(request, createLocalRecipeOriginBudget(Date.now));
+  const result = await acquire(programBinding);
+  assert.deepEqual(
+    mock.calls.map(({ path }) => path),
+    [programBinding.entryFetchPath],
+  );
+  assert.deepEqual(result, {
+    captures: [],
+    acquisition: [],
+    failures: [{ stepId: "entry", reason: "http", status: 302 }],
+  });
 });
 
 test("binding grants only exact HTTPS paths before any DNS activity", async () => {

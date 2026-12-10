@@ -16,6 +16,7 @@ import { diagnoseRecipeReplay } from "./replay.ts";
 import {
   MAX_DOCUMENT_BYTES,
   recipeBinding,
+  recipeEntryFetchUrl,
   recipeStepByteLimit,
   recipeStepPath,
   validateRecipePair,
@@ -226,7 +227,7 @@ export function createProgramAcquirer(
     const signal = AbortSignal.timeout(RECIPE_ACQUISITION_MS);
     const result = await acquireOne(
       binding.origin,
-      route.url,
+      route.stepId === "entry" ? recipeEntryFetchUrl(binding) : route.url,
       undefined,
       MAX_DOCUMENT_BYTES,
       signal,

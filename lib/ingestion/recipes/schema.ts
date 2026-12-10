@@ -52,11 +52,14 @@ export const recipeBinding = z
     origin,
     entryPath: path,
     documentPaths: z.array(path).min(1).max(MAX_DOCUMENTS),
+    entryFetchPath: path.optional(),
   })
   .refine(
     (binding) =>
       new Set(binding.documentPaths).size === binding.documentPaths.length &&
-      binding.documentPaths.includes(binding.entryPath),
+      binding.documentPaths.includes(binding.entryPath) &&
+      (binding.entryFetchPath === undefined ||
+        (binding.documentPaths.length === 1 && binding.entryFetchPath !== binding.entryPath)),
   );
 
 export const recipeProgram = z.strictObject({
@@ -756,6 +759,10 @@ export type RecipeBinding = z.infer<typeof recipeBinding>;
 export type ImporterRecipe = z.infer<typeof importerRecipe>;
 export type RecipeStep = ImporterRecipe["steps"][number];
 
+export function recipeEntryFetchUrl({ origin, entryPath, entryFetchPath }: RecipeBinding) {
+  return origin + (entryFetchPath ?? entryPath);
+}
+
 export function recipeStepPath(binding: RecipeBinding, { access }: RecipeStep) {
   return access.kind === "entry" ? binding.entryPath : access.targetPath;
 }
@@ -779,6 +786,8 @@ export class RecipeTargetError extends Error {}
 export function validateRecipePair(bindingInput: unknown, recipeInput: unknown) {
   const binding = recipeBinding.parse(bindingInput);
   const recipe = importerRecipe.parse(recipeInput);
+  if (binding.entryFetchPath !== undefined)
+    throw new RecipeTargetError("An explicit entry fetch path is exclusive to executable recipes");
   if (recipe.steps[0].organizerInterval && binding.documentPaths.length !== 1)
     throw new RecipeTargetError("Organizer interval requires a single authorized entry document");
   if (recipe.steps[0].lineupCardInterval && binding.documentPaths.length !== 1)
