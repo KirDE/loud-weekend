@@ -254,6 +254,7 @@ export function completeStagedRecipeReview(
       }
       const lineup = match.reviewScope === "scopedLineupAdditions";
       const admission = outcome === "success" && match.admissionObservation;
+      const dates = outcome === "success" && match.datePlan && match.datePlan.changes.length > 0;
       const archive = outcome === "success" && match.archiveEvidenceSha256;
       if (archive) {
         await advanceArchiveReviewEpisode(
@@ -273,7 +274,7 @@ export function completeStagedRecipeReview(
           },
         );
       }
-      if (archive || admission || preview.observations.organizerName?.interval || lineup) {
+      if (archive || admission || dates || preview.observations.organizerName?.interval || lineup) {
         await queueRecipeImportEvent(
           tx,
           {
@@ -281,9 +282,9 @@ export function completeStagedRecipeReview(
             attemptId: attempt.id,
             notice: "review",
             candidateId,
-            ...(admission
+            ...(admission || dates
               ? {
-                  profile: "admission" as const,
+                  profile: admission ? ("admission" as const) : ("dates" as const),
                   editionId: attempt.editionId,
                   captureId,
                   generation: attempt.generation,

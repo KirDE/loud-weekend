@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { executeDateRequest, validDateRequest } from "./date-review-command.mjs";
 import { executeLineupRequest } from "./lineup-review-command.mjs";
 import {
   executeProgramRepair,
@@ -9,7 +10,11 @@ import {
 import { readReviewEnvelope } from "./recipe-review-io.mjs";
 
 export function relayLineupRequest(request, launch) {
-  const execute = validProgramRepairRequest(request) ? executeProgramRepair : executeLineupRequest;
+  const execute = validDateRequest(request)
+    ? executeDateRequest
+    : validProgramRepairRequest(request)
+      ? executeProgramRepair
+      : executeLineupRequest;
   return execute(
     process.execPath,
     [

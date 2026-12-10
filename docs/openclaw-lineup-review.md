@@ -47,6 +47,7 @@ mode to 0755.
 
 - `scripts/lineup-review-client.mjs`
 - `scripts/lineup-review-command.mjs`
+- `scripts/date-review-command.mjs`
 - `scripts/program-repair-command.mjs`
 - `scripts/program-repair-cases.mjs`
 - `scripts/recipe-review-io.mjs`
@@ -99,6 +100,50 @@ Read back the edition and bounded publication effects. To disable the tool,
 remove the opt-in, executable allowlist entry and dedicated reverse key and
 sudoers grant. The existing protected lineup review remains available to
 the operator.
+
+## Executable date review
+
+A successful native date observation with a material change queues a `dates`
+review. An unchanged interval is acknowledged silently. Failed parser evidence
+uses the existing repair flow. The date event binds the exact completed attempt,
+candidate, capture, manifest, current edition and selection generation.
+
+Use the existing allowlisted lineup executable and forced reverse SSH command.
+The new subcommands take these arguments in order:
+
+```text
+dates-inspect EVENT SOURCE ATTEMPT CANDIDATE EDITION CAPTURE GENERATION MANIFEST_SHA
+dates-approve EVENT SOURCE ATTEMPT CANDIDATE EDITION CAPTURE GENERATION MANIFEST_SHA DECISION_SHA CHOICE
+```
+
+Inspection shows the catalogue's complete before interval, the official after
+interval and both independently verified witnesses from the sealed document.
+The automation administrator checks the exact edition and witnesses before
+choosing `confirm-date-correction` for a known date change or `approve-date-fill`
+for a blank date fill. The correction choice is affirmative and bound to the
+returned decision digest. A changed baseline, superseded attempt or expired
+capture blocks application. Leave an uncertain case pending and report the
+blocker once for the exact event. When an approval response is uncertain,
+repeat the identical command once to recover its durable receipt.
+
+The route uses the existing date-only publication and notification path. Send one
+ordinary Russian topic reply with the old and new interval and the audit and
+publication IDs after a confirmed event approval. A prior decision is quiet.
+
+For rollout, verify the exact web release contains the bounded date operations,
+relay and `date-review-command.mjs`. Install the matching root-owned client,
+date command module, receiver and transport validator with the existing paths,
+key and allowlist. Extend the installed runbook to permit the two scoped date
+subcommands. Confirm the existing inbound probe and a well-formed unknown date
+event that the reverse tool must block without a model turn. Enable
+`"dateReviewTool": true` only after those checks. While disabled or unavailable,
+the native transport retains ready events for retry. The ordinary on-host
+administrator commands remain available to inspect and decide direct date cases.
+
+The shared drainer stores date reviews under `import-date-review-v1-recipe-*`.
+An older application rollback leaves these rows untouched. Once date support
+returns, pending rows resume delivery under the existing retry and current-case
+checks. The recipe recovery fingerprint includes this prefix.
 
 ## Stored parser repair
 

@@ -82,6 +82,12 @@ test("a verified date observation uses the sealed document's identity and origin
   claim.candidate.evidence[0].excerpt = "Caller-provided prose is not part of the proof";
   assert.deepEqual(verify(claim, document), {
     status: "verified",
+    witnesses: ["header", "nav"].map((selector) => ({
+      kind: "visible",
+      scope: { selector },
+      selector: ".dates",
+      statement: primaryStatement,
+    })),
     observation: {
       stepId: document.stepId,
       documentSha256: createHash("sha256").update(document.body).digest("hex"),

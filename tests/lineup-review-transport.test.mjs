@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
+import { validDispatchEvent } from "../lib/ingestion/import-event-transport.mjs";
 import { receiveEvent } from "../scripts/import-event-receiver.mjs";
-import { runLineupClient } from "../scripts/lineup-review-client.mjs";
+import { runDateReviewClient, runLineupClient } from "../scripts/lineup-review-client.mjs";
 import { readLineupRequest } from "../scripts/lineup-review-command.mjs";
 import { relayLineupRequest } from "../scripts/lineup-review-relay.mjs";
 import { validOrganizerRequest } from "../scripts/organizer-review-command.mjs";
@@ -50,6 +51,187 @@ const approved = {
 };
 const reply = (body, status = 0) => ({ status, stdout: JSON.stringify(body) });
 const input = (value) => Readable.from([Buffer.from(JSON.stringify(value))]);
+
+const dateEvent = {
+  ...event,
+  profile: "dates",
+  editionId: "edition_1",
+  captureId: "0cadee23-2e32-48bd-873b-1951313f5bfc",
+  generation: 1,
+  manifestSha256: "b".repeat(64),
+};
+const dateArgs = [
+  ...eventArgs,
+  dateEvent.editionId,
+  dateEvent.captureId,
+  String(dateEvent.generation),
+  dateEvent.manifestSha256,
+];
+const dateReady = {
+  status: "ready",
+  binding: { ...binding, festivalSlug: "festival" },
+  intent: {
+    captureId: dateEvent.captureId,
+    manifestSha256: dateEvent.manifestSha256,
+    decisionSha256: proofSha256,
+  },
+  before: { startDate: "2027-08-19", endDate: "2027-08-22" },
+  observation: {
+    url: proof.sourceUrl,
+    observedAt: proof.observedAt,
+    documentSha256: proof.documentSha256,
+    startDate: proof.startDate,
+    endDate: proof.endDate,
+    primaryStatement: "Festival 2027: 20–22 August",
+    stepId: "entry",
+  },
+  witnesses: [
+    { kind: "visible", selector: ".dates", statement: "Festival 2027: 20–22 August" },
+    { kind: "title", selector: "head > title", statement: "20–22 August — Festival 2027" },
+  ],
+  changes: [
+    {
+      field: "startDate",
+      kind: "date_changed",
+      before: "2027-08-19",
+      after: "2027-08-20",
+      reviewRequired: true,
+    },
+  ],
+  requiresDateCorrection: true,
+};
+
+test("the restricted reverse command carries date proof and a separate affirmative decision", () => {
+  assert.equal(validDispatchEvent(dateEvent), true);
+  assert.equal(validDispatchEvent({ ...dateEvent, notice: "parser_error" }), false);
+  assert.equal(validDispatchEvent({ ...dateEvent, year: 2027 }), false);
+  const dateApproved = { ...approved, decisionSource: "dateEvent" };
+  const requests = [];
+  function launch(program, args, options) {
+    assert.equal(program, "/usr/bin/ssh");
+    assert.equal(args.at(-1), "festival-lineup-review");
+    assert.ok(args.includes("StrictHostKeyChecking=yes"));
+    return reply(
+      relayLineupRequest(JSON.parse(options.input), (_node, relayArgs, relayOptions) => {
+        assert.deepEqual(relayArgs.slice(1), ["POST", "/api/admin/importer-recipes/"]);
+        const request = JSON.parse(relayOptions.input);
+        requests.push(request);
+        if (request.operation === "inspectDateEvent") return reply(dateReady);
+        return request.confirmDateCorrection
+          ? reply(dateApproved)
+          : reply({ status: "blocked", reason: "dateCorrectionConfirmationRequired" }, 3);
+      }),
+    );
+  }
+  assert.deepEqual(runDateReviewClient(["dates-inspect", ...dateArgs], config, launch), dateReady);
+  assert.throws(() =>
+    runDateReviewClient(["dates-approve", ...dateArgs, proofSha256], config, launch),
+  );
+  assert.deepEqual(
+    runDateReviewClient(
+      ["dates-approve", ...dateArgs, proofSha256, "approve-date-fill"],
+      config,
+      launch,
+    ),
+    { status: "blocked", reason: "dateCorrectionConfirmationRequired" },
+  );
+  assert.deepEqual(
+    runDateReviewClient(
+      ["dates-approve", ...dateArgs, proofSha256, "confirm-date-correction"],
+      config,
+      launch,
+    ),
+    dateApproved,
+  );
+  assert.deepEqual(requests, [
+    { operation: "inspectDateEvent", event: dateEvent },
+    {
+      operation: "approveDateEvent",
+      event: dateEvent,
+      decisionSha256: proofSha256,
+      confirmDateCorrection: false,
+    },
+    {
+      operation: "approveDateEvent",
+      event: dateEvent,
+      decisionSha256: proofSha256,
+      confirmDateCorrection: true,
+    },
+  ]);
+  for (const invalid of [
+    { ...dateReady, witnesses: dateReady.witnesses.slice(0, 1) },
+    { ...dateReady, before: { ...dateReady.before, startDate: "2027-08-01" } },
+    { ...dateReady, intent: { ...dateReady.intent, manifestSha256: "0".repeat(64) } },
+    { ...dateReady, requiresDateCorrection: false },
+  ]) {
+    assert.throws(
+      () =>
+        relayLineupRequest({ operation: "inspectDateEvent", event: dateEvent }, () =>
+          reply(invalid),
+        ),
+      /Invalid date review/,
+    );
+  }
+  assert.throws(() =>
+    relayLineupRequest({ operation: "approveDateInterval", event: dateEvent }, () =>
+      assert.fail("Unbounded admin operation escaped the relay"),
+    ),
+  );
+});
+
+test("a current date event uses the opted-in client and one exact Gateway admission", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "date-event-test-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const receiver = {
+    stateDir: join(dir, "state"),
+    apiConfig: join(dir, "api.json"),
+    agentId: "fixture-agent",
+    sessionKey: "fixture-topic",
+    runbook: "/fixed/runbook",
+    to: "fixture-chat",
+    threadId: "17",
+    accountId: "default",
+  };
+  await writeFile(
+    receiver.apiConfig,
+    JSON.stringify({ baseUrl: "https://example.test", token: "fixture" }),
+  );
+  const sent = [];
+  const receive = (payload, ready = true, available = true) =>
+    receiveEvent(payload, receiver, {
+      fetch: async (url) => {
+        assert.deepEqual(JSON.parse(url.searchParams.get("event")), payload);
+        return Response.json({ ready, obsolete: !ready });
+      },
+      lineupToolAvailable: async () => available,
+      submit: async (params) => {
+        sent.push(params);
+        return { runId: "date-run", status: "accepted" };
+      },
+    });
+  await assert.rejects(receive(dateEvent), /Date review client temporarily unavailable/);
+  receiver.dateReviewTool = true;
+  await assert.rejects(
+    receive(dateEvent, true, false),
+    /Date review client temporarily unavailable/,
+  );
+  assert.deepEqual(await receive(dateEvent, false), {
+    eventId: dateEvent.eventId,
+    status: "obsolete",
+  });
+  assert.equal(sent.length, 0);
+  await receive(dateEvent);
+  await receive(dateEvent);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].idempotencyKey, "festival-import-" + dateEvent.eventId);
+  assert.equal(sent[0].threadId, receiver.threadId);
+  assert.ok(sent[0].message.includes("dates-inspect " + dateArgs.join(" ")));
+  assert.match(sent[0].message, /both independent official date witnesses/);
+  assert.match(sent[0].message, /Never use requiresDateCorrection alone as confirmation/);
+  assert.match(sent[0].message, /If uncertain, leave the case pending/);
+  assert.match(sent[0].message, /one explicit decision: confirm-date-correction/);
+  assert.match(sent[0].message, /normal final reply/);
+});
 
 test("the separate lineup key and command carry exact IDs and the inspected proof digest", () => {
   const ready = { status: "ready", binding, proof };
