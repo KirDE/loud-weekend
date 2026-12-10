@@ -90,6 +90,7 @@ jobs:
           npx prisma migrate deploy
           node --import tsx --test tests/importer-program-selection.e2e.test.ts
           node --import tsx --test tests/importer-program-retention.e2e.test.ts
+          node --import tsx --test tests/source-execution-lanes.e2e.test.ts
       - run: node --import tsx --test tests/prisma-adapter.e2e.test.mjs
       - run: ARTIST_ENRICHMENT_TEST_DATABASE_URL="$DATABASE_URL" npm run test:artist-enrichment-db
       - run: >-

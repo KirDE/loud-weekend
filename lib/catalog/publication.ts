@@ -1,4 +1,5 @@
 import { NUMMIROCK_SLUG } from "../ingestion/adapters/nummirock.ts";
+import { lockLegacySourceExecution } from "../sources/repository.ts";
 import { RELOAD_SLUG } from "../ingestion/adapters/reload.ts";
 import { recordArtistLineupAdditions } from "./artist-notifications.ts";
 import { stockProofSources } from "../ingestion/adapters/stock-proof-sources.ts";
@@ -651,6 +652,7 @@ export async function publishIngestionResult(
     result: IngestionResult;
     sourceCommit: string;
     sourceLease?: { id: string; owner: string; updatedAt: Date };
+    legacySource?: Parameters<typeof lockLegacySourceExecution>[1];
     notificationEvents?: PublishedNotificationEvent[];
   },
 ) {
@@ -666,6 +668,15 @@ export async function publishIngestionResult(
     throw new Error("Only leased due publications can stage notification events");
   return client.$transaction(
     async (db) => {
+      if (input.legacySource) {
+        if (
+          input.sourceLease ||
+          input.legacySource.festivalSlug !== input.result.festivalSlug ||
+          input.legacySource.url !== input.result.sourceUrl
+        )
+          throw new Error("Legacy ingestion source does not match the publication");
+        await lockLegacySourceExecution(db, input.legacySource);
+      }
       if (input.sourceLease) {
         // Hold the same source row lock that a reclaiming worker needs. A stale
         // worker cannot publish even if its candidate was persisted earlier.
