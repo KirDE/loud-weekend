@@ -10,6 +10,7 @@ import { verifySealedProgramCaptures } from "../recipes/sealed-replay.ts";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
 import { readOrdinaryPage, ordinaryPageAuthority } from "./candidate-composed-admission.ts";
 import {
+  isEditorialMarkup,
   normalizedText,
   readTextBill,
   textBillAuthority,
@@ -17,6 +18,7 @@ import {
 } from "./candidate-composed-lineup.ts";
 import {
   copyVisibleDescendants,
+  hasCurrentEditionMarkers,
   MAX_SCOPED_EVIDENCE_ELEMENTS,
 } from "./candidate-edition-witness.ts";
 import { programEvidenceLocator } from "./evidence.ts";
@@ -94,8 +96,16 @@ function readHomepageDate(html: CheerioAPI, prefix: string, year: number, scope:
   const interval = readDateStatement(excerpt, normalizedPrefix);
   const editorial = html(scope);
   if (interval?.year !== year || !usableEditorialBranch(html, editorial, year)) return;
-  const nodes = editorial.find("*").add(editorial);
-  if (nodes.length > MAX_SCOPED_EVIDENCE_ELEMENTS) return;
+  if (editorial.find("*").length >= MAX_SCOPED_EVIDENCE_ELEMENTS) return;
+  const visible = copyVisibleDescendants(html, editorial);
+  visible
+    .find("*")
+    .filter((_, node) => {
+      const branch = html(node);
+      return !isEditorialMarkup(html, branch) || !hasCurrentEditionMarkers(html, branch, year);
+    })
+    .remove();
+  const nodes = visible.find("*").add(visible);
   const disagrees = (value: string) => {
     const dates = readDateStatement(value, normalizedPrefix);
     return dates && (dates.startDate !== interval.startDate || dates.endDate !== interval.endDate);
@@ -103,13 +113,9 @@ function readHomepageDate(html: CheerioAPI, prefix: string, year: number, scope:
   if (
     nodes.toArray().some((node) => {
       const box = html(node);
-      if (
-        !normalizeDateStatement(box.text()).includes(normalizedPrefix) ||
-        !usableEditorialBranch(html, box, year)
-      )
-        return false;
+      if (!normalizeDateStatement(box.text()).includes(normalizedPrefix)) return false;
       return (
-        disagrees(normalizedText(renderedTicketText(copyVisibleDescendants(html, box)))) ||
+        disagrees(normalizedText(renderedTicketText(box))) ||
         box
           .contents()
           .toArray()

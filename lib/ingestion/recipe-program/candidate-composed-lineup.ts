@@ -39,24 +39,29 @@ export const normalizedText = (value: string) =>
 export const forEdition = (template: string, year: number) =>
   template.replace("{year}", String(year));
 
-export function usableEditorialBranch(html: CheerioAPI, selected: Selection, year: number) {
-  if (selected.length !== 1 || !selected.closest("body").length) return false;
-  const ancestors = selected.add(selected.parentsUntil("html"));
+export function isEditorialMarkup(html: CheerioAPI, selected: Selection) {
   return (
-    !ancestors.is("nav,footer,aside,form,header,section[aria-hidden=true]") &&
-    ancestors
+    !selected.is("nav,footer,aside,form,header,section[aria-hidden=true]") &&
+    selected
       .toArray()
       .every(
         (node) =>
           !/(?:^|\s)(?:navigation|contentinfo|complementary|banner)(?:\s|$)/i.test(
             html(node).attr("role") ?? "",
           ),
-      ) &&
+      )
+  );
+}
+
+export function usableEditorialBranch(html: CheerioAPI, selected: Selection, year: number) {
+  if (selected.length !== 1 || !selected.closest("body").length) return false;
+  const ancestors = selected.add(selected.parentsUntil("html"));
+  return (
+    isEditorialMarkup(html, ancestors) &&
     hasCurrentEditionMarkers(html, ancestors, year) &&
     admissionVisible(html, selected)
   );
 }
-
 export function witnessText(html: CheerioAPI, selected: Selection) {
   if (selected.length !== 1 || !admissionVisible(html, selected.add(selected.find("*")))) return;
   const value = normalizedText(renderedTicketText(selected));

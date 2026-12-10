@@ -55,7 +55,12 @@ export const ordinaryPageAuthority = z.strictObject({
     .refine((texts) => texts.every((text) => /[\p{L}\p{N}]/u.test(text))),
   product: labeled,
   duration: labeled,
-  seller: z.strictObject({ selector: locator, url: sellerUrl, text: label }),
+  seller: z.strictObject({
+    checkoutScope: locator,
+    selector: locator,
+    url: sellerUrl,
+    text: label,
+  }),
 });
 
 const words = (value: string) =>
@@ -136,7 +141,9 @@ export function readOrdinaryPage(
     group.find("*").length > MAX_SCOPED_EVIDENCE_ELEMENTS
   )
     return checkedSale;
-  const controls = ordinary.find(scope.seller.selector);
+  const checkoutScope = ordinary.find(scope.seller.checkoutScope);
+  if (checkoutScope.length !== 1) return checkedSale;
+  const controls = checkoutScope.find(scope.seller.selector);
   if (controls.length > 16 || controls.filter("a").length !== controls.length) return;
   const allLinks = group.find("a[href]");
   if (allLinks.length > 32) return;
@@ -155,7 +162,7 @@ export function readOrdinaryPage(
     sellerText(html, checkouts) === scope.seller.text;
   const cardProof = [heading, lead, scope.product.text, scope.duration.text];
   if (lead === forEdition(scope.lead.soldOut, year)) {
-    if (activeLinks.filter(controls).length || checkouts.length) return;
+    if (activeLinks.filter(checkoutScope.find("a[href]")).length || checkouts.length) return;
     return {
       navigation: heading,
       stock: { value: "sold_out" as const, excerpt: cardProof.join(" | ") },

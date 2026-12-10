@@ -167,6 +167,7 @@ async function fixture(language = "fi") {
           product: { selector: ".ticket-info__ticket-name", text: local.ticketName },
           duration: { selector: ".ticket-info__ticket-short", text: local.ticketDays },
           seller: {
+            checkoutScope: ".ticket-info__ticket-links",
             selector: ".ticket-info__ticket-link",
             text: "Tiketti",
             url: `https://www.tiketti.fi/tuska-festival-2027-suvilahti-helsinki-${local.sellerSuffix}/119147`,
@@ -374,6 +375,11 @@ test("visible competing date statements within the approved homepage region with
     ["Tuska Festival - 09.–11.7.2027", "blocked"],
     ["<h2>Tuska Festival - 02.–04.7.2027</h2>", "verified"],
     ["<h2 hidden>Tuska Festival - 09.–11.7.2027</h2>", "verified"],
+    ["<div><nav><h2>Tuska Festival - 09.–11.7.2027</h2></nav></div>", "verified"],
+    [
+      '<div><section data-edition-year="2026"><h2>Tuska Festival - 09.–11.7.2026</h2></section></div>',
+      "verified",
+    ],
     ["<h2>Tuska Festival - 09.–11.7.2026</h2>", "blocked"],
     [
       '<section data-edition-year="2026"><h2>Tuska Festival - 09.–11.7.2026</h2></section>',
@@ -497,4 +503,42 @@ test("hidden and archived sold-out text does not veto current ordinary availabil
       markup,
     );
   }
+});
+
+test("renaming checkout links cannot hide a second enabled merchant from a sold-out proof", async () => {
+  const f = await fixture("en");
+  const seller = f.authority.evidenceAuthority.composedHtml.admission.seller.url;
+  const soldOut = replaceBody(
+    f,
+    2,
+    f.local.saleText.replace("{year}", "2027"),
+    f.local.soldText.replace("{year}", "2027"),
+  );
+  soldOut.candidate = { ...f.candidate, ticketStatus: "sold_out" };
+  const onlySecondary = replaceBody(
+    f,
+    2,
+    `href="${seller}"`,
+    `href="${seller}" aria-disabled="true"`,
+  );
+  assert.equal(
+    (await verifySealedComposedProgramCandidate(await seal(onlySecondary), f.authority)).status,
+    "blocked",
+  );
+  const withoutPrimary = replaceBody(
+    soldOut,
+    2,
+    `href="${seller}"`,
+    `href="${seller}" aria-disabled="true"`,
+  );
+  const renamed = replaceBody(
+    withoutPrimary,
+    2,
+    /class="ticket-info__ticket-link"/gu,
+    'class="renamed-checkout"',
+  );
+  assert.equal(
+    (await verifySealedComposedProgramCandidate(await seal(renamed), f.authority)).status,
+    "blocked",
+  );
 });
