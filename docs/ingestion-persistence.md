@@ -241,8 +241,16 @@ scheduling and activation untouched.
 Native executable selection starts with a single direct HTML source and
 a protected publication scope. For additive lineup output, keep the same
 source, official artist paths, coverage and ordered observations as the
-selected linked-lineup predecessor on the same captured bytes. To move a
-source that supplies only dates, use `recordSourceAuthority` to audit its
+selected linked-lineup predecessor on the same captured bytes. A program
+with complete dated cards instead binds the immutable review recipe and
+its digest in `cardWitness`. On the original capture its output must
+match that reader's exact order and dates. The same full-coverage
+publication and identity checks continue to apply. A repair can supply
+bounded card field or layout locators in the result while preserving
+the approved card marker, title, edition and date grammar. It must
+reproduce the original result on the retained healthy input.
+
+To move a source that supplies only dates, use `recordSourceAuthority` to audit its
 complete fields and effects for the exact proposed revision. An identical
 review returns the original audit, including when its fields or effects are
 submitted in a different order. Date selection

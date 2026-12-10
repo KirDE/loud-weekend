@@ -120,6 +120,14 @@ async function replayProgramReview(
   const projected = programReviewPreview(draft, capture.captures, capture.programResult, authority);
   if (projected.status === "blocked") return projected;
   const { preview } = projected;
+  if (
+    "cardWitness" in authority &&
+    (capture.programOutcome.status !== "lineupCards" ||
+      preview.observations.lineup?.interval?.selector !==
+        (capture.programOutcome.dateSelector ??
+          authority.cardPair.recipe.steps[0].lineupCardInterval?.dateSelector))
+  )
+    return { status: "blocked" as const, reason: "programLineupUnproven" as const };
   const baseline = attempt.catalogueContext;
   if (baseline && baseline.year !== preview.editionYear) return { status: "invalid" as const };
   return {
@@ -196,8 +204,11 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     programReplay?.status === "replayed" ? programReplay.dateObservation : undefined;
   if (!recipe.success && !authority) return blocked("replayUnavailable");
   const scopedLineup =
-    authority && "artistPathPrefix" in authority
-      ? { reviewPolicy: "additive" as const, coverage: "partial" as const }
+    authority?.allowedFields[0] === "lineup"
+      ? {
+          reviewPolicy: "additive" as const,
+          ...("artistPathPrefix" in authority && { coverage: "partial" as const }),
+        }
       : recipe.success
         ? scopedLineupProfile(recipe.data.steps[0])
         : undefined;

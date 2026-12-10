@@ -27,10 +27,12 @@ import {
   matchesProgramDateAuthority,
   matchesProgramRegistration,
   prepareProgramSelection,
+  programAuthorityReceipt,
   programCatalogueVersion,
   programPairSha256,
   programSelectionEvidence,
   programSelectionReceiptKey,
+  readProgramCardWitness,
   readProgramSelectionProof,
   readProgramSelectionSource,
   recipeSelectionAction,
@@ -46,6 +48,7 @@ import {
   MAX_DOCUMENTS,
   scopedLineupProfile,
 } from "./schema.ts";
+import { readSealedRecipePair } from "./sealed-replay.ts";
 
 export class RecipeSelectionConflictError extends Error {}
 export class RecipeSelectionInputError extends Error {}
@@ -221,11 +224,25 @@ async function readProgramSelectionReview(
         draft.editionId,
         programCatalogueVersion(programEvidence),
       );
-      return { draft, source: source.identity, baseline, checkedAt: await selectionClock(tx) };
+      const cardPair =
+        "cardWitness" in programEvidence
+          ? await readProgramCardWitness(tx, sourceId, draft, programEvidence.cardWitness)
+          : undefined;
+      const initialCardSelection =
+        "cardWitness" in programEvidence &&
+        active?.revision === programEvidence.cardWitness.revision;
+      return {
+        draft,
+        source: source.identity,
+        baseline,
+        checkedAt: await selectionClock(tx),
+        cardPair,
+        initialCardSelection,
+      };
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
   );
-  const { draft, source, baseline, checkedAt } = context;
+  const { draft, source, baseline, checkedAt, cardPair, initialCardSelection } = context;
   const proof = await prepareProgramSelection(
     draft,
     programEvidence,
@@ -233,6 +250,8 @@ async function readProgramSelectionReview(
     intent.captures,
     baseline,
     checkedAt,
+    cardPair,
+    initialCardSelection,
   );
   if (proof.status === "blocked") throw new RecipeSelectionConflictError(proof.reason);
   return proof;
@@ -263,8 +282,23 @@ async function requireEquivalentProgramPredecessor(
       previous,
       current.generation,
     );
-    if (!isDeepStrictEqual(approved?.authority, proof.authority))
+    if (
+      !approved ||
+      !isDeepStrictEqual(programAuthorityReceipt(approved.authority), proof.authority)
+    )
       throw new RecipeSelectionConflictError(conflict);
+    return;
+  }
+  if ("cardWitness" in proof.authority) {
+    const { cardWitness, sourceUrl } = proof.authority;
+    if (
+      current.revision !== cardWitness.revision ||
+      previous.recipe.steps[0].lineupCardInterval?.reviewPolicy !== "additive" ||
+      previous.binding.origin + previous.binding.entryPath !== sourceUrl ||
+      !readSealedRecipePair(previous.binding, previous.recipe, cardWitness.pairSha256)
+    )
+      throw new RecipeSelectionConflictError(conflict);
+    // Preflight already compared the program's order and interval against this exact witness.
     return;
   }
   const links = previous.recipe.steps[0].lineupLinkInterval;

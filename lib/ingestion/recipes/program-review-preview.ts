@@ -1,17 +1,28 @@
-import {
-  verifyProgramDateEvidence,
-  type ProgramDateAuthority,
-} from "../recipe-program/date-evidence.ts";
-import {
-  verifyProgramLineupEvidence,
-  type ProgramLineupAuthority,
-} from "../recipe-program/evidence.ts";
-import type { RecipeProgramResult } from "../recipe-program/protocol.ts";
+import { verifyProgramCardLineupEvidence } from "../recipe-program/card-lineup-evidence.ts";
+import { verifyProgramDateEvidence } from "../recipe-program/date-evidence.ts";
+import { verifyProgramLineupEvidence } from "../recipe-program/evidence.ts";
+import type { RecipeProgramDocument, RecipeProgramResult } from "../recipe-program/protocol.ts";
 import type { Capture } from "./capture.ts";
 import { programCaptureInput } from "./program-captures.ts";
+import type { ProgramAuthority } from "./program-selection.ts";
 import { RecipeReplayError, type diagnoseRecipeReplay } from "./replay.ts";
 import type { RecipeBinding } from "./schema.ts";
 import type { readSealedRecipeManifest } from "./sealed-replay.ts";
+
+export function verifyProgramObservation(
+  value: unknown,
+  document: RecipeProgramDocument,
+  authority: ProgramAuthority,
+):
+  | ReturnType<typeof verifyProgramCardLineupEvidence>
+  | ReturnType<typeof verifyProgramLineupEvidence>
+  | ReturnType<typeof verifyProgramDateEvidence> {
+  if ("cardWitness" in authority)
+    return verifyProgramCardLineupEvidence(value, document, authority);
+  if ("artistPathPrefix" in authority)
+    return verifyProgramLineupEvidence(value, document, authority);
+  return verifyProgramDateEvidence(value, document, authority);
+}
 
 /** A worker-sealed historical date observation stays readable after payload cleanup. */
 export function readSealedProgramDateObservation(
@@ -42,7 +53,7 @@ export function programReviewPreview(
   { binding, recipe }: { binding: RecipeBinding; recipe: { recipeId: string; revision: number } },
   captures: readonly Capture[],
   result: RecipeProgramResult,
-  authority: ProgramLineupAuthority | ProgramDateAuthority,
+  authority: ProgramAuthority,
 ) {
   if (
     binding.documentPaths.length !== 1 ||
@@ -60,10 +71,7 @@ export function programReviewPreview(
     if (!(error instanceof RecipeReplayError)) throw error;
     return { status: "blocked" as const, reason: "programCaptureMismatch" as const };
   }
-  const verified =
-    "artistPathPrefix" in authority
-      ? verifyProgramLineupEvidence(result.value, document, authority)
-      : verifyProgramDateEvidence(result.value, document, authority);
+  const verified = verifyProgramObservation(result.value, document, authority);
   if (verified.status === "blocked") return verified;
   const { observation } = verified;
   const evidence =
@@ -83,7 +91,7 @@ export function programReviewPreview(
     editionYear: binding.editionYear,
     documents: [evidence],
     observations: "evidence" in observation ? { lineup: observation } : {},
-    steps: [{ stepId: document.stepId, required: true, outcome: "collected", evidence }],
+    steps: [{ stepId: evidence.stepId, required: true, outcome: "collected", evidence }],
     requiredCollectionComplete: true,
   };
   return {

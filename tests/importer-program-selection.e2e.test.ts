@@ -54,8 +54,18 @@ import {
 } from "../lib/ingestion/recipes/program-selection.ts";
 import { reviewRecipeLineupEvent } from "../lib/ingestion/recipes/review-lineup.ts";
 import { recipeBinding } from "../lib/ingestion/recipes/schema.ts";
-import { prepareProgramCaptureSet } from "../lib/ingestion/recipes/sealed-replay.ts";
+import {
+  prepareProgramCaptureSet,
+  prepareRecipeCaptureSet,
+  readSealedRecipeManifest,
+} from "../lib/ingestion/recipes/sealed-replay.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import {
+  datedLineupFixtureBinding,
+  datedLineupFixtureHtml,
+  datedLineupFixtureRecipe,
+  datedLineupFixtureUrl,
+} from "./support/recipe-lineup-cards.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());
@@ -1036,4 +1046,353 @@ test("repair blocks missing healthy evidence, foreign authority, and changed or 
     }),
     0,
   );
+});
+
+test("stored dated cards keep full review, repair selectors and roll back to the same V1 binding", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => assert.fail("Unexpected external request"));
+  const key = randomUUID();
+  const origin = "https://cards-" + key + ".example.test";
+  const binding = recipeBinding.parse({ ...datedLineupFixtureBinding, origin });
+  const url = binding.origin + binding.entryPath;
+  const admin = await db.user.create({
+    data: { email: key + "@example.test", role: "ADMIN", emailVerifiedAt: new Date() },
+  });
+  await db.user.upsert({
+    where: { id: OPERATOR_ID },
+    create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
+    update: {},
+  });
+  const festival = await db.festival.create({
+    data: {
+      slug: "cards-" + key,
+      name: "Dated cards fixture",
+      genres: [],
+      country: "Germany",
+      countryCode: "DE",
+      officialUrl: url,
+    },
+  });
+  const edition = await db.festivalEdition.create({
+    data: {
+      festivalId: festival.id,
+      year: editionYear,
+      startDate: new Date("2027-08-20"),
+      endDate: new Date("2027-08-22"),
+      sourceUpdatedAt: new Date(0),
+      status: "PARTIAL",
+      completeness: "PARTIAL",
+      recordState: "CURRENT",
+      ticketStatus: "AVAILABLE",
+      ticketsUrl: origin + "/tickets",
+    },
+  });
+  const row = await db.festivalSource.create({
+    data: {
+      festivalId: festival.id,
+      festivalSlug: festival.slug,
+      editionId: edition.id,
+      editionYear,
+      url,
+      strategies: ["official_markup"],
+      parserKey: "official_markup",
+      configurationBackfilledAt: new Date(),
+      refreshPolicy: "weekly",
+      cadenceSeconds: 604800,
+      enabled: true,
+      nextRunAt: new Date(Date.now() + 3600000),
+    },
+  });
+  const where = { id: row.id };
+  const scope = { sourceId: row.id, editionId: edition.id, actorId: admin.id };
+  t.after(() => db.festivalSource.update({ where, data: { enabled: false } }));
+  const artist = (name: string, linked: boolean) =>
+    db.artist.create({
+      data: {
+        slug: "artist-" + randomUUID(),
+        name,
+        identityState: linked ? "LINKED" : "UNRESOLVED",
+        genres: [],
+        aliases: [],
+        recentSetlists: [],
+        freshness: {},
+        ...(linked && {
+          identities: { create: { provider: "spotify", externalId: randomUUID() } },
+        }),
+      },
+    });
+  const retained = await artist("Retained Artist " + key.slice(0, 7), false);
+  const added = await artist("Added Artist " + key.slice(0, 7), true);
+  await db.lineupEntry.create({
+    data: {
+      editionId: edition.id,
+      artistId: retained.id,
+      position: 0,
+      billing: "LINEUP",
+      status: "ANNOUNCED",
+    },
+  });
+  await db.artistWatch.create({ data: { userId: admin.id, artistId: added.id, channel: "EMAIL" } });
+  await db.notificationPreference.create({
+    data: {
+      userId: admin.id,
+      festivalId: festival.slug + ":" + String(editionYear),
+      eventType: "ARTIST_ADDED",
+      channel: "EMAIL",
+      frequency: "IMMEDIATE",
+    },
+  });
+  const html = (...names: string[]) =>
+    datedLineupFixtureHtml(names.map((name) => ({ name }))).replace(datedLineupFixtureUrl, url);
+  const historical = html(retained.name);
+  const announced = html(added.name, retained.name);
+  const newerMarkup = announced.replaceAll("<h5>", "<h6>").replaceAll("</h5>", "</h6>");
+  const acquisition: [CaptureAcquisition] = [
+    {
+      requestedUrl: url,
+      finalUrl: url,
+      redirects: [],
+      status: 200,
+      contentType: "text/html",
+    },
+  ];
+  const capture = (body: string) => ({
+    url,
+    body,
+    format: "html" as const,
+    observedAt: new Date(Date.now() - 1500).toISOString(),
+  });
+  const [step] = datedLineupFixtureRecipe.steps;
+  const predecessor = {
+    ...datedLineupFixtureRecipe,
+    steps: [
+      { ...step, lineupCardInterval: { ...step.lineupCardInterval, reviewPolicy: "additive" } },
+    ],
+  };
+  await registerRecipeDraft(db, scope, binding, predecessor);
+  const captured = capture(historical);
+  const expiresAt = new Date(Date.now() + 3600000).toISOString();
+  const sealedV1 = prepareRecipeCaptureSet(
+    binding,
+    predecessor,
+    [captured],
+    expiresAt,
+    acquisition,
+  );
+  await changeRecipeActivation(db, {
+    ...scope,
+    expectedGeneration: 0,
+    reason: "Select the reviewed dated card profile",
+    target: { revision: 1, captures: [captured] },
+  });
+  const recipe = {
+    version: 2,
+    recipeId: "dated-card-program",
+    revision: 1,
+    engine: RECIPE_PROGRAM_ENGINE,
+    source: [
+      "function parse(input) {",
+      "  const doc = input.documents[0];",
+      '  const lineup = [...doc.body.matchAll(/<h3 class="el-title">([^<]+)<\\/h3>/g)].map((m) => m[1]);',
+      '  const startDate = "2027-08-20", endDate = "2027-08-22";',
+      "  return {",
+      "    candidate: {",
+      "      schemaVersion: 1, festivalSlug: " + JSON.stringify(festival.slug) + ",",
+      "      sourceUrl: doc.url, fetchedAt: doc.observedAt, warnings: [], observedEditionYears: [2027],",
+      '      evidence: ["startDate","endDate","lineup","status"].map((field) => ({',
+      "        field, sourceUrl: doc.url, observedAt: doc.observedAt,",
+      "      })),",
+      '      lineup, startDate, endDate, status: "partial", artistListMode: "additive",',
+      '      lineupScope: "announcement",',
+      "    },",
+      "    sourceProof: { document: doc.stepId, interval: {startDate, endDate} },",
+      "  };",
+      "}",
+    ].join("\n"),
+  };
+  const registered = await registerRecipeDraft(db, { ...scope, draftRevision: 2 }, binding, recipe);
+  const baseline = () => readRecipeCatalogueContext(db, edition.id, 3);
+  const before = await baseline();
+  const sealed = prepareProgramCaptureSet(binding, recipe, [captured], expiresAt, acquisition);
+  const parsed = await runRecipeProgram(recipe.source, programCaptureInput(binding, [captured]));
+  assert(parsed.status === "parsed" && "auditId" in registered);
+  const programEvidence: ProgramSelectionEvidence = {
+    version: 1,
+    expiresAt,
+    acquisition,
+    allowedFields: ["lineup"],
+    registrationAuditId: registered.auditId,
+    programSha256: sealed.manifest.programSha256,
+    manifestSha256: sealed.sha256,
+    baselineSha256: migrationDigest(before),
+    outputSha256: migrationDigest(parsed.value),
+    cardWitness: { revision: 1, pairSha256: sealedV1.manifest.pairSha256 },
+  };
+  const select = {
+    ...scope,
+    expectedGeneration: 1,
+    reason: "Use the same dated card authority with the stored program",
+    target: { revision: 2, captures: [captured], programEvidence },
+  };
+  await assert.rejects(
+    changeRecipeActivation(db, {
+      ...select,
+      target: {
+        ...select.target,
+        programEvidence: {
+          ...programEvidence,
+          cardWitness: { revision: 1, pairSha256: "0".repeat(64) },
+        },
+      },
+    }),
+    /card witness is unavailable/,
+  );
+  assert.equal((await changeRecipeActivation(db, select)).generation, 2);
+
+  const run = async (body: string) => {
+    await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
+    const claim = await claimRecipeSourceLease(db, {
+      ...scope,
+      owner: randomUUID(),
+      ttlMs: 120000,
+    });
+    assert(claim);
+    const result = await executeDueRecipe(
+      db,
+      claim,
+      { trigger: "SCHEDULE", sourceCommit: "a".repeat(40) },
+      () => async (target, options) => {
+        assert.equal(target, url);
+        assert.equal(options?.redirect, "manual");
+        return Object.defineProperty(
+          new Response(body, {
+            headers: { "content-type": "text/html" },
+          }),
+          "url",
+          { value: url },
+        );
+      },
+    );
+    const event = await readRecipeImportEvent(db, claim.pin.attemptId);
+    const captured = await db.importerRecipeCaptureRun.findUniqueOrThrow({
+      where: { pinId: claim.pin.attemptId },
+    });
+    return { result, event, captured };
+  };
+  const inspect = async (attempt: Awaited<ReturnType<typeof run>>) => {
+    assert.equal(attempt.result.status, "reviewPending");
+    assert(attempt.event);
+    const event = lineupReviewEvent.parse((await prepareImportEvent(db, attempt.event)).event);
+    const approval = await reviewRecipeLineupEvent(db, {
+      actorId: OPERATOR_ID,
+      operation: "inspectLineupEvent",
+      event,
+    });
+    return { event, approval };
+  };
+  const publish = async (attempt: Awaited<ReturnType<typeof run>>, expected: number) => {
+    const { event, approval } = await inspect(attempt);
+    assert(approval.status === "ready", JSON.stringify(approval));
+    assert.equal(approval.proof.additions.length, expected);
+    assert(!approval.proof.additions.some((entry) => "officialActPath" in entry));
+    const command = {
+      actorId: OPERATOR_ID,
+      operation: "approveLineupEvent" as const,
+      event,
+      proofSha256: approval.proof.proofSha256,
+    };
+    const receipt = await reviewRecipeLineupEvent(db, command);
+    assert.equal(receipt.status, "approved");
+    return { command, receipt };
+  };
+  const unchanged = await publish(await run(historical), 0);
+  assert(unchanged.receipt.status === "approved" && !unchanged.receipt.publicationId);
+  assert.deepEqual(await baseline(), before);
+  const omitted = await inspect(await run(html(added.name)));
+  assert.equal(omitted.approval.status, "blocked");
+  const unlinked = await inspect(await run(html(retained.name, "No Owner " + key.slice(0, 7))));
+  assert.equal(unlinked.approval.status, "blocked");
+  assert.deepEqual(await baseline(), before);
+  const newCredit = await run(announced);
+  const applied = await publish(newCredit, 1);
+  assert(applied.receipt.status === "approved" && applied.receipt.publicationId);
+  const preserved = await baseline();
+  assert.deepEqual(
+    preserved.lineup.map(({ artistId }) => artistId),
+    [retained.id, added.id],
+  );
+  assert.deepEqual({ ...preserved, lineup: before.lineup }, before);
+  const publication = await db.catalogPublication.findUniqueOrThrow({
+    where: { id: applied.receipt.publicationId },
+    include: { playlistRefresh: true, notificationOutbox: true },
+  });
+  assert.deepEqual(publication.fields, ["lineup"]);
+  assert(publication.playlistRefresh && publication.notificationOutbox.length > 0);
+  assert.deepEqual(await reviewRecipeLineupEvent(db, applied.command), applied.receipt);
+
+  const failed = await run(newerMarkup);
+  assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
+  assert(failed.event?.profile === "program-repair");
+  const repairEvent = programRepairEvent.parse((await prepareImportEvent(db, failed.event)).event);
+  const inspection = await reviewProgramRepairEvent(db, {
+    actorId: OPERATOR_ID,
+    operation: "inspectProgramRepairEvent",
+    event: repairEvent,
+  });
+  assert(inspection.status === "ready", JSON.stringify(inspection));
+  const repaired = recipe.source.replace(
+    "interval: {startDate, endDate} },",
+    'interval: {startDate, endDate}, ...(doc.body.includes("<h6>") && { locators: {' +
+      ' dateSelector: ".uk-padding-small > .el-content > h6" } }) },',
+  );
+  assert.notEqual(repaired, recipe.source);
+  const repair = await reviewProgramRepairEvent(db, {
+    actorId: OPERATOR_ID,
+    operation: "applyProgramRepairEvent",
+    event: repairEvent,
+    caseId: inspection.caseId,
+    source: repaired,
+  });
+  assert(repair.status === "applied", JSON.stringify(repair));
+  assert.equal(repair.generation, 3);
+  const recovered = await run(newerMarkup);
+  const manifest = readSealedRecipeManifest(
+    recovered.captured.manifest,
+    recovered.captured.manifestSha256,
+  );
+  assert(manifest?.version === 3);
+  assert.deepEqual(manifest.programResult?.outcome, {
+    status: "lineupCards",
+    dateSelector: ".uk-padding-small > .el-content > h6",
+  });
+  const quietRetry = await publish(recovered, 0);
+  assert(quietRetry.receipt.status === "approved" && !quietRetry.receipt.publicationId);
+  assert.deepEqual(await baseline(), preserved);
+
+  assert.deepEqual(
+    await purgeExpiredRecipeCaptureBodies(
+      db,
+      {
+        id: recovered.captured.id,
+        actorId: admin.id,
+      },
+      recovered.captured.expiresAt.toISOString(),
+    ),
+    { count: 2 },
+  );
+  assert.deepEqual(await reviewRecipeLineupEvent(db, quietRetry.command), quietRetry.receipt);
+  assert.equal(
+    (
+      await changeRecipeActivation(db, {
+        ...scope,
+        expectedGeneration: 3,
+        reason: "Restore the prior reviewed card recipe",
+        target: { revision: 1, captures: [capture(announced)] },
+      })
+    ).revision,
+    1,
+  );
+  const final = await publish(await run(announced), 0);
+  assert(final.receipt.status === "approved" && !final.receipt.publicationId);
+  assert.deepEqual(await baseline(), preserved);
+  assert.equal(await db.catalogPublication.count({ where: { festivalSlug: festival.slug } }), 1);
 });
