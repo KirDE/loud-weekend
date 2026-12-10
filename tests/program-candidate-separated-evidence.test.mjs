@@ -42,6 +42,7 @@ const fixture = ({
   extraContexts = "",
   navigation = regularLink,
   extraLinks = "",
+  credits = "",
 } = {}) => `
   <head><link rel="canonical" href="${source.url}"></head>
   <body>
@@ -56,6 +57,7 @@ const fixture = ({
       <section id="lineup">
         <h3>Primeros artistas confirmados</h3>
         <img src="/artists-poster.jpg" alt="Lineup">
+        ${credits}
       </section>
       <section class="section--accommodations">
         <div class="container-fluid">
@@ -128,6 +130,149 @@ test("the approved date region rejects conflicts, reversed dates and a mismatche
   const moved = fixture({ heading: statement.replace(" - 3 DE JULIO", "–4 DE JULIO") });
   assert.equal(verify(moved).status, "verified");
   assert.deepEqual(verify(moved, candidate), rejected);
+});
+
+test("visible sibling headings cannot contradict the approved current edition's complete interval", () => {
+  const candidate = legacy(fixture());
+  const conflict = statement.replace("30 JUNIO", "29 JUNIO");
+  assert.deepEqual(
+    verify(fixture({ extraContexts: "<section><h2>" + conflict + "</h2></section>" }), candidate),
+    rejected,
+  );
+  const irrelevant = fixture({
+    extraContexts:
+      "<h4>" +
+      statement +
+      "</h4>" +
+      "<h4>" +
+      conflict.replaceAll("2027", "2026") +
+      "</h4>" +
+      "<h4>" +
+      conflict.replace("Resurrection Fest EG", "Summer catalogue") +
+      "</h4>" +
+      "<section hidden><h3>" +
+      conflict +
+      "</h3></section>",
+  });
+  assert.equal(verify(irrelevant, candidate).status, "verified");
+});
+
+const approvedLineup = {
+  ...authority,
+  allowedFields: [...authority.allowedFields, "lineup"],
+  evidenceAuthority: {
+    ...authority.evidenceAuthority,
+    separateLineup: {
+      scopeMarker: "#lineup",
+      channels: [{ kind: "dataAttribute", attribute: "data-artist" }, { kind: "performerText" }],
+    },
+  },
+};
+const lineupProof = { ...sourceProof, lineup: { kind: "separate", scope: "#lineup" } };
+const credits = [
+  '<p itemprop="performer">Third Static</p>',
+  '<div data-artist="First Signal"><img src="/first.jpg" alt=""></div>',
+  '<div data-artist="Silver Current"><a href="/bands/silver">Read bio</a></div>',
+  '<p itemprop="performer">Fourth Echo</p>',
+].join("");
+
+test("the approved separate region preserves complete legacy channel grouping and encounter order", () => {
+  const body = fixture({ credits });
+  const candidate = legacy(body);
+  assert.deepEqual(candidate.lineup, [
+    "First Signal",
+    "Silver Current",
+    "Third Static",
+    "Fourth Echo",
+  ]);
+  const verified = verify(body, candidate, lineupProof, approvedLineup);
+  assert.equal(verified.status, "verified");
+  assert.deepEqual(verified.candidate, candidate);
+  assert.deepEqual(
+    verified.verifiedEvidence.find(({ field }) => field === "lineup"),
+    {
+      field: "lineup",
+      sourceUrl: source.url,
+      observedAt,
+      contentHash: sha256Text(body),
+      excerpt: "First Signal | Silver Current | Third Static | Fourth Echo",
+      adapter: "recipe-program",
+    },
+  );
+  assert.deepEqual(verify(body, candidate, sourceProof, approvedLineup), rejected);
+  assert.deepEqual(
+    verify(
+      body,
+      { ...candidate, lineup: candidate.lineup.toReversed() },
+      lineupProof,
+      approvedLineup,
+    ),
+    rejected,
+  );
+  assert.deepEqual(
+    verify(
+      body,
+      { ...candidate, lineup: candidate.lineup.slice(0, -1) },
+      lineupProof,
+      approvedLineup,
+    ),
+    rejected,
+  );
+  assert.equal(
+    verify(fixture(), legacy(fixture()), sourceProof, approvedLineup).status,
+    "verified",
+  );
+  assert.deepEqual(verify(body, legacy(fixture()), sourceProof, approvedLineup), rejected);
+  assert.deepEqual(
+    verify(body, candidate, lineupProof, {
+      ...approvedLineup,
+      evidenceAuthority: authority.evidenceAuthority,
+    }),
+    rejected,
+  );
+});
+
+test("a separate performer claim requires unique visible individual credits in the approved region", () => {
+  const baseline = fixture({ credits });
+  const candidate = legacy(baseline);
+  for (const body of [
+    baseline.replace('<section id="lineup">', '<section id="lineup" hidden>'),
+    baseline.replace('<section id="lineup">', '<section id="lineup" style="opacity: 0%">'),
+    baseline.replace('<p itemprop="performer">', '<p itemprop="performer" hidden>'),
+    baseline.replace('<p itemprop="performer">', '<p itemprop="artist performer">'),
+    baseline.replace("/first.jpg", ""),
+    baseline.replace(
+      '<p itemprop="performer">Third Static</p>',
+      '<p itemprop="performer"><svg><title>Third Static</title></svg></p>',
+    ),
+    baseline.replace(
+      '<p itemprop="performer">Third Static</p>',
+      '<meta itemprop="performer" content="Third Static">',
+    ),
+    baseline.replace(
+      '<p itemprop="performer">Third Static</p>',
+      '<nav><p itemprop="performer">Third Static</p></nav>',
+    ),
+    baseline.replace(
+      '<p itemprop="performer">Third Static</p>',
+      '<div itemprop="performer"><nav>Third Static</nav></div>',
+    ),
+    baseline.replace(
+      '<div data-artist="First Signal">',
+      '<div data-artist="First Signal" itemprop="performer">',
+    ),
+    baseline.replace("Fourth Echo", "third static"),
+    baseline.replace("</main>", '</main><section id="lineup"></section>'),
+    baseline.replace("<main>", "<main></main>").replace("</body>", "<main></body>"),
+    baseline.replace("</section>", "").replace("</main>", "</section></main>"),
+  ]) {
+    assert.deepEqual(verify(body, candidate, lineupProof, approvedLineup), rejected);
+  }
+  const unrelated = fixture({
+    credits,
+    extraContexts: '<section><p data-artist="Foreign Credit">Foreign Credit</p></section>',
+  });
+  assert.equal(verify(unrelated, candidate, lineupProof, approvedLineup).status, "verified");
 });
 
 test("the bound ticket navigation cannot be replaced by an archive, duplicate or disabled link", () => {
