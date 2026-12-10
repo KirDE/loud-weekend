@@ -450,7 +450,7 @@ test("the on-host automation administrator can operate without a browser account
     event: dateEvent,
     decisionSha256: "c".repeat(64),
   };
-  assert.equal((await anonymous.json(organizerEventPath, "POST", inspectDates)).status, 403);
+  assert.equal((await anonymous.json(organizerEventPath, "POST", inspectDates)).status, 401);
   assert.equal((await client.json(organizerEventPath, "POST", approveDates)).status, 400);
   for (const body of [inspectDates, { ...approveDates, confirmDateCorrection: true }]) {
     const result = await client.json(organizerEventPath, "POST", body);
