@@ -8,6 +8,7 @@ import {
   verifyProgramCandidateEvidence,
 } from "../lib/ingestion/recipe-program/candidate-evidence.ts";
 import { readProgramCandidate } from "../lib/ingestion/recipe-program/candidate-result.ts";
+import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
 
 const body = await readFile(
   new URL("./fixtures/masters-of-rock-2027-home.html", import.meta.url),
@@ -95,6 +96,75 @@ test("the complete retained candidate is unchanged and each bounded proof is vis
   assert.deepEqual([changed.startDate, changed.endDate], ["2027-07-09", "2027-07-12"]);
   assert.equal(verify(moved).status, "verified");
   assert.deepEqual(verify(moved, candidate), evidenceRejected);
+});
+
+test("durable evidence comes from visible captured witnesses regardless of guest metadata", () => {
+  const candidate = fromLegacy();
+  const mutated = {
+    ...candidate,
+    evidence: candidate.evidence.map((item) => ({
+      ...item,
+      contentHash: "a".repeat(64),
+      excerpt: "Invented guest evidence",
+      adapter: "invented",
+    })),
+  };
+  const verified = verify(body, mutated);
+  assert.equal(verified.status, "verified");
+  assert.deepEqual(verified.candidate, mutated);
+  assert.deepEqual(verified.verifiedEvidence, verify(body, candidate).verifiedEvidence);
+  assert.deepEqual(
+    verified.verifiedEvidence.map(({ field }) => field),
+    verified.fields,
+  );
+  const excerpts = Object.fromEntries(
+    verified.verifiedEvidence.map(({ field, excerpt }) => [field, excerpt]),
+  );
+  assert.match(excerpts.startDate, /2027 – 23\. ročník.*08–11\.07\.2027/u);
+  assert.equal(excerpts.startDate, excerpts.endDate);
+  assert(excerpts.lineup.includes(candidate.lineup[0]));
+  assert.equal(excerpts.status, excerpts.lineup);
+  assert(excerpts.ticketsUrl.includes(evidenceAuthority.tickets.text));
+  assert(excerpts.ticketsUrl.includes(evidenceAuthority.tickets.url));
+  assert.match(excerpts.ticketStatus, /Na stání.*4 dny.*Kč.*Koupit vstupenku/u);
+  for (const proof of verified.verifiedEvidence) {
+    assert.equal(proof.sourceUrl, url);
+    assert.equal(proof.observedAt, observedAt);
+    assert.equal(proof.contentHash, sha256Text(body));
+    assert.equal(proof.adapter, "recipe-program");
+    assert(proof.excerpt.length <= 2000);
+    assert(!proof.excerpt.includes("Invented guest evidence"));
+  }
+  const longLineup = candidate.lineup.map((name) => name + " " + "🎶".repeat(36));
+  const longer = rewrite((html) =>
+    html(".mor-hero-lineup span").each((index, element) => html(element).text(longLineup[index])),
+  );
+  const withLongerLineup = verify(longer, { ...candidate, lineup: longLineup });
+  assert.equal(withLongerLineup.status, "verified");
+  const longerEvidence = withLongerLineup.verifiedEvidence.find(({ field }) => field === "lineup");
+  assert.equal(longerEvidence.excerpt.length, 2000);
+  assert(longerEvidence.excerpt.isWellFormed());
+  assert.equal(longerEvidence.contentHash, sha256Text(longer));
+});
+
+test("alternate locators cannot override a competing rendered interval in the active edition", () => {
+  const candidate = fromLegacy();
+  const alternate = { ...sourceProof, interval: ".alternate-date" };
+  const fixture = (competing) =>
+    rewrite((html) => {
+      html(".mor-hero-side strong").first().replaceWith(competing);
+      html(".mor-hero-side").append('<p class="alternate-date">08–11.07.2027</p>');
+    });
+  const conflict = fixture("<strong>09–12.07.2027</strong>");
+  assert.deepEqual(verify(conflict, candidate, alternate), evidenceRejected);
+  const inline = fixture("<strong>09<b>–</b>12.07.2027<span hidden>obsolete label</span></strong>");
+  assert.deepEqual(verify(inline, candidate, alternate), evidenceRejected);
+  const hidden = fixture("<strong hidden>09–12.07.2027</strong>");
+  assert.equal(verify(hidden, candidate, alternate).status, "verified");
+  const same = fixture("<strong>8 – 11.07.2027</strong>");
+  assert.equal(verify(same, candidate, alternate).status, "verified");
+  const archive = rewrite((html) => html(".mor-hero-side").after("<p>09–12.07.2027</p>"));
+  assert.equal(verify(archive, candidate).status, "verified");
 });
 
 test("capture identity, observation time, document kind and unsupported fields fail closed", () => {
@@ -262,6 +332,7 @@ test("stock claims require the visible regular product, paid price and exact ena
   });
   assert.equal(accepted.status, "verified");
   assert.deepEqual(accepted.candidate, withoutStock);
+  assert(!accepted.verifiedEvidence.some(({ field }) => field === "ticketStatus"));
   assert.deepEqual(verify(noCheckout, candidate), evidenceRejected);
 });
 

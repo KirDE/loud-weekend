@@ -1,9 +1,9 @@
 import { load, type CheerioAPI } from "cheerio";
 import { z } from "zod";
-import type { FestivalCandidate } from "../types.ts";
+import type { FestivalCandidate, FieldEvidence } from "../types.ts";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
 import { admissionEnabled, admissionVisible, htmlChildren } from "../recipes/admission-evidence.ts";
-import { captureInput } from "../recipes/capture.ts";
+import { captureInput, sha256Text } from "../recipes/capture.ts";
 import { calendarInterval } from "../recipes/closed-date-range.ts";
 import { readVisibleLineupText } from "../recipes/scoped-lineup-links.ts";
 import { programEvidenceLocator } from "./evidence.ts";
@@ -98,6 +98,8 @@ const supported = new Set([
   "ticketStatus",
 ]);
 const blocked = { status: "blocked", reason: "programCandidateEvidenceUnproven" } as const;
+const MAX_ACTIVE_EDITION_ELEMENTS = 500;
+const MAX_EVIDENCE_EXCERPT_LENGTH = 2000;
 
 function visibleText(html: CheerioAPI, selected: Selection) {
   const text = readVisibleLineupText(html, selected, renderedTicketText);
@@ -117,30 +119,57 @@ function dottedInterval(text: string | undefined) {
     return calendarInterval(Number(parts[4]), Number(parts[3]), Number(parts[1]), Number(parts[2]));
 }
 
+function hasConsistentVisibleIntervals(
+  html: CheerioAPI,
+  scope: Selection,
+  expected: NonNullable<ReturnType<typeof dottedInterval>>,
+) {
+  if (scope.find("*").length > MAX_ACTIVE_EDITION_ELEMENTS) return false;
+  const copy = scope.clone();
+  copy
+    .find("*")
+    .filter((_, node) => !admissionVisible(html, html(node)))
+    .remove();
+  return copy
+    .find("*")
+    .add(copy)
+    .toArray()
+    .every((node) => {
+      const element = html(node);
+      if (!dottedInterval(normalize(element.text()))) return true;
+      const interval = dottedInterval(renderedTicketText(element));
+      return (
+        !interval ||
+        (interval.startDate === expected.startDate && interval.endDate === expected.endDate)
+      );
+    });
+}
+
 function sameNodes(left: Selection, right: Selection) {
   return (
     left.length === right.length && left.toArray().every((node, index) => node === right.get(index))
   );
 }
 
-function visibleLineupMatches(
+function readVerifiedLineup(
   html: CheerioAPI,
   scope: Selection,
   proof: NonNullable<z.infer<typeof proposal>["sourceProof"]>["lineup"],
   attribute: string | undefined,
   lineup: string[],
 ) {
-  if (!proof || !attribute || !lineup.length) return false;
+  if (!proof || !attribute || !lineup.length) return;
   const group = htmlChildren(scope, proof.scope);
-  if (group.length !== 1 || !admissionVisible(html, group)) return false;
+  if (group.length !== 1 || !admissionVisible(html, group)) return;
   const items = htmlChildren(group, proof.items);
   const marked = scope.find("[" + attribute + "]");
-  if (items.length !== lineup.length || !sameNodes(marked, items)) return false;
+  if (items.length !== lineup.length || !sameNodes(marked, items)) return;
   const labels = items.toArray().map((node) => visibleText(html, html(node)));
-  return (
+  if (
     new Set(labels.map((label) => label && fold(label))).size === labels.length &&
     labels.every((label, index) => label === normalize(lineup[index]))
-  );
+  )
+    return labels.join(" | ");
 }
 
 function enabled(html: CheerioAPI, selected: Selection) {
@@ -199,29 +228,26 @@ function readStock(
     if (!admissionVisible(html, card)) continue;
     const heading = htmlChildren(card, proof.product);
     if (!sameNodes(heading, card.find("h1,h2,h3,h4,h5,h6"))) return;
-    const headingText = visibleText(html, heading);
-    if (!headingText) return;
-    const name = fold(headingText);
-    if (name === product || name === soldOutHeading) products.push({ card, name });
+    const text = visibleText(html, heading);
+    if (!text) return;
+    const name = fold(text);
+    if (name === product || name === soldOutHeading) products.push({ card, name, text });
   }
   const [ordinary] = products;
-  if (
-    products.length !== 1 ||
-    !ordinary ||
-    visibleText(html, htmlChildren(ordinary.card, proof.duration)) !==
-      normalize(authority.durationText)
-  )
-    return;
+  if (products.length !== 1 || !ordinary) return;
   const { card, name } = ordinary;
+  const duration = visibleText(html, htmlChildren(card, proof.duration));
+  if (duration !== normalize(authority.durationText)) return;
   const details = card.find("*");
   const links = card.find("a[href]");
   if (details.length > 150 || links.length > 16) return;
   const soldOutMarks = details
     .toArray()
     .filter((node) => fold(visibleText(html, html(node)) ?? "") === soldOutText);
-  const soldOut =
-    name === soldOutHeading ||
-    soldOutMarks.some((node) => html(node).is("p,div,h2,h3,h4,h5,h6,li,[role=status]"));
+  const soldOutMark = soldOutMarks.find((node) =>
+    html(node).is("p,div,h2,h3,h4,h5,h6,li,[role=status]"),
+  );
+  const soldOut = name === soldOutHeading || soldOutMark !== undefined;
   const buyText = fold(authority.buyText);
   const checkouts = links.toArray().flatMap((node) => {
     const link = html(node);
@@ -229,10 +255,16 @@ function readStock(
     const destination = anchorDestination(link, entryUrl);
     const text = visibleText(html, link);
     return destination === authority.checkoutUrl || (text && fold(text) === buyText)
-      ? [{ destination, matches: text !== undefined && fold(text) === buyText }]
+      ? [{ destination, text, matches: text !== undefined && fold(text) === buyText }]
       : [];
   });
-  if (soldOut) return checkouts.length === 0 ? "sold_out" : undefined;
+  const productExcerpt = [visibleText(html, headings), ordinary.text, duration];
+  if (soldOut) {
+    if (checkouts.length) return;
+    if (soldOutMark && name !== soldOutHeading)
+      productExcerpt.push(visibleText(html, html(soldOutMark)));
+    return { status: "sold_out", excerpt: productExcerpt.join(" | ") } as const;
+  }
   if (soldOutMarks.length) return;
   const price = proof.price && visibleText(html, htmlChildren(card, proof.price));
   if (
@@ -241,16 +273,19 @@ function readStock(
     checkouts.length &&
     checkouts.every(({ destination, matches }) => destination === authority.checkoutUrl && matches)
   )
-    return "available";
+    return {
+      status: "available",
+      excerpt: [...productExcerpt, price, checkouts[0].text, checkouts[0].destination].join(" | "),
+    } as const;
 }
 
-function factsMatch(
+function readVerifiedExcerpts(
   candidate: FestivalCandidate,
   sourceProof: NonNullable<z.infer<typeof proposal>["sourceProof"]>,
   document: RecipeProgramDocument,
   authority: EvidenceAuthority,
   year: number,
-) {
+): Partial<Record<FieldEvidence["field"], string>> | undefined {
   const html = load(document.body);
   const canonical = html('link[rel~="canonical" i]');
   if (
@@ -260,59 +295,73 @@ function factsMatch(
         !canonical.parent().is("head") ||
         canonical.attr("href") !== document.url))
   )
-    return false;
+    return;
   const scope = html(sourceProof.scope);
+  const edition = visibleText(html, htmlChildren(scope, sourceProof.edition));
   if (
     scope.length !== 1 ||
     !admissionVisible(html, scope) ||
     !namesCurrentYear(authority.editionText, year) ||
-    visibleText(html, htmlChildren(scope, sourceProof.edition)) !== normalize(authority.editionText)
+    edition !== normalize(authority.editionText)
   )
-    return false;
+    return;
   const editionMarker = authority.editionMarker;
   if (editionMarker) {
     const marked = html("[" + editionMarker.attribute + "]").filter(
       (_, node) => html(node).attr(editionMarker.attribute) === editionMarker.value,
     );
-    if (!sameNodes(marked, scope)) return false;
+    if (!sameNodes(marked, scope)) return;
   }
-  const interval = dottedInterval(visibleText(html, htmlChildren(scope, sourceProof.interval)));
+  const intervalText = visibleText(html, htmlChildren(scope, sourceProof.interval));
+  const interval = dottedInterval(intervalText);
   if (
     !interval ||
     interval.year !== year ||
     (candidate.startDate !== undefined && candidate.startDate !== interval.startDate) ||
-    (candidate.endDate !== undefined && candidate.endDate !== interval.endDate)
+    (candidate.endDate !== undefined && candidate.endDate !== interval.endDate) ||
+    !hasConsistentVisibleIntervals(html, scope, interval)
   )
-    return false;
-  if (
-    candidate.lineup !== undefined &&
-    !visibleLineupMatches(html, scope, sourceProof.lineup, authority.artistMarker, candidate.lineup)
-  )
-    return false;
+    return;
+  const dates = [edition, intervalText].join(" | ");
+  const excerpts: Partial<Record<FieldEvidence["field"], string>> = {
+    startDate: dates,
+    endDate: dates,
+  };
+  if (candidate.lineup !== undefined) {
+    const lineup = readVerifiedLineup(
+      html,
+      scope,
+      sourceProof.lineup,
+      authority.artistMarker,
+      candidate.lineup,
+    );
+    if (!lineup) return;
+    excerpts.lineup = lineup;
+  }
   if (
     candidate.status !== undefined &&
-    (candidate.status !== "partial" || candidate.lineup === undefined)
+    (candidate.status !== "partial" || excerpts.lineup === undefined)
   )
-    return false;
+    return;
+  excerpts.status = excerpts.lineup;
   if (candidate.ticketsUrl !== undefined) {
     const { ticketsLink } = sourceProof;
     const { tickets } = authority;
-    if (!ticketsLink || !tickets || candidate.ticketsUrl !== tickets.url) return false;
+    if (!ticketsLink || !tickets || candidate.ticketsUrl !== tickets.url) return;
     const link = htmlChildren(scope, ticketsLink);
-    if (
-      !enabled(html, link) ||
-      visibleText(html, link) !== normalize(tickets.text) ||
-      anchorDestination(link, document.url) !== tickets.url
-    )
-      return false;
+    const linkText = visibleText(html, link);
+    const target = anchorDestination(link, document.url);
+    if (!enabled(html, link) || linkText !== normalize(tickets.text) || target !== tickets.url)
+      return;
+    excerpts.ticketsUrl = [linkText, target].join(" | ");
   }
-  return (
-    candidate.ticketStatus === undefined ||
-    (!!sourceProof.admission &&
-      !!authority.admission &&
-      readStock(html, document.url, year, sourceProof.admission, authority.admission) ===
-        candidate.ticketStatus)
-  );
+  if (candidate.ticketStatus !== undefined) {
+    if (!sourceProof.admission || !authority.admission) return;
+    const stock = readStock(html, document.url, year, sourceProof.admission, authority.admission);
+    if (stock?.status !== candidate.ticketStatus) return;
+    excerpts.ticketStatus = stock.excerpt;
+  }
+  return excerpts;
 }
 
 /** Check candidate witnesses against the single captured entry without authorizing any new field. */
@@ -345,9 +394,30 @@ export function verifyProgramCandidateEvidence(
     !sourceProof ||
     missingDates ||
     missingLineup ||
-    fields.some((field) => !supported.has(field)) ||
-    !factsMatch(candidate, sourceProof, document, evidence.data, authority.editionYear)
+    fields.some((field) => !supported.has(field))
   )
     return blocked;
-  return { status: "verified" as const, candidate, fields };
+  const excerpts = readVerifiedExcerpts(
+    candidate,
+    sourceProof,
+    document,
+    evidence.data,
+    authority.editionYear,
+  );
+  if (!excerpts) return blocked;
+  const contentHash = sha256Text(document.body);
+  const verifiedEvidence: FieldEvidence[] = [];
+  for (const field of fields) {
+    const excerpt = excerpts[field];
+    if (!excerpt) return blocked;
+    verifiedEvidence.push({
+      field,
+      sourceUrl: document.url,
+      observedAt: document.observedAt,
+      contentHash,
+      excerpt: excerpt.slice(0, MAX_EVIDENCE_EXCERPT_LENGTH).toWellFormed(),
+      adapter: "recipe-program",
+    });
+  }
+  return { status: "verified" as const, candidate, fields, verifiedEvidence };
 }
