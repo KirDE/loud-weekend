@@ -1,10 +1,12 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
+import { OPERATOR_ID } from "../../admin-operator-identity.ts";
 import { captureTimestamp } from "./capture.ts";
 import { RECIPE_WORKER_LABEL } from "./capture-store.ts";
 import { decodeRecipeCatalogueContext } from "./catalogue-context.ts";
 import { validateStoredRecipeDraft } from "./drafts.ts";
+import { readDateReviewEvent } from "./import-event.ts";
 import { readSealedProgramDateObservation } from "./program-review-preview.ts";
 import { programPairSha256, readProgramSelectionProof } from "./program-selection.ts";
 import { dateReviewDecision, dateReviewIntent, projectDateReview } from "./review-date-plan.ts";
@@ -22,6 +24,10 @@ const receiptSchema = z.strictObject({
   intent: dateReviewIntent,
   attemptPinId: z.uuidv4(),
   confirmedDateCorrection: z.boolean(),
+  eventId: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
   completedAt: captureTimestamp,
   reviewedAt: captureTimestamp,
   publicationId: z.string().min(1),
@@ -39,8 +45,16 @@ export async function readDateReviewApproval(tx: Prisma.TransactionClient, candi
   const receipt = receiptSchema.safeParse(audit.metadata);
   if (duplicate || !receipt.success || !audit.actorId || audit.actorLabel !== "administrator")
     return invalid;
-  const { intent, attemptPinId, confirmedDateCorrection, completedAt, reviewedAt, publicationId } =
-    receipt.data;
+  const {
+    intent,
+    attemptPinId,
+    confirmedDateCorrection,
+    completedAt,
+    reviewedAt,
+    publicationId,
+    eventId,
+  } = receipt.data;
+  if (eventId && audit.actorId !== OPERATOR_ID) return invalid;
   const candidate = await readStagedRecipeDecisionCandidate(tx, candidateId);
   const lineage = recipeCandidateLineage(candidate);
   if (
@@ -57,6 +71,23 @@ export async function readDateReviewApproval(tx: Prisma.TransactionClient, candi
     lineage.manifestSha256 !== intent.manifestSha256 ||
     lineage.attemptPinId !== attemptPinId ||
     !(await matchesRecipeStagingAudit(tx, candidateId, lineage))
+  )
+    return invalid;
+  if (
+    eventId &&
+    (await readDateReviewEvent(tx, {
+      kind: "recipe",
+      notice: "review",
+      profile: "dates",
+      eventId,
+      sourceId: lineage.sourceId,
+      editionId: lineage.editionId,
+      generation: lineage.generation,
+      attemptId: lineage.attemptPinId,
+      candidateId,
+      captureId: lineage.captureId,
+      manifestSha256: lineage.manifestSha256,
+    })) !== completedAt
   )
     return invalid;
 
@@ -180,5 +211,6 @@ export async function readDateReviewApproval(tx: Prisma.TransactionClient, candi
     confirmedDateCorrection,
     completedAt,
     reviewedAt,
+    ...(eventId && { eventId }),
   };
 }

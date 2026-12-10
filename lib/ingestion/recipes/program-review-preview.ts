@@ -89,6 +89,9 @@ export function programReviewPreview(
   return {
     status: "projected" as const,
     preview,
-    ...(!("evidence" in observation) && { dateObservation: observation }),
+    ...("witnesses" in verified && {
+      dateObservation: verified.observation,
+      dateWitnesses: verified.witnesses,
+    }),
   };
 }

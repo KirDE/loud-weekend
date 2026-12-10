@@ -18,6 +18,9 @@ import {
 } from "./catalogue-context.ts";
 import { isArchiveWatchSource, RecipeNotApplicableError } from "./drafts.ts";
 import { programRepairFailureIsCurrent } from "./program-repair-event.ts";
+import { readSealedProgramDateObservation } from "./program-review-preview.ts";
+import { programPairSha256 } from "./program-selection.ts";
+import { projectDateReview } from "./review-date-plan.ts";
 import { matchesRecipeStagingAudit } from "./review-receipt.ts";
 import { readSealedLineupBinding } from "./sealed-lineup-binding.ts";
 import { readSealedRecipeManifest, readSealedRecipePair } from "./sealed-replay.ts";
@@ -49,6 +52,7 @@ const admissionDispatch = review.extend({
   generation: z.int().positive(),
   manifestSha256: digest,
 });
+const dateDispatch = admissionDispatch.extend({ profile: z.literal("dates") });
 const programRepairDispatch = failure.extend({
   profile: z.literal("program-repair"),
   notice: z.literal("parser_error"),
@@ -56,11 +60,13 @@ const programRepairDispatch = failure.extend({
 });
 const completion = { completedAt: z.iso.datetime() };
 const admissionOutbox = admissionDispatch.extend(completion);
+const dateOutbox = dateDispatch.extend(completion);
 const programRepairOutbox = programRepairDispatch.extend(completion);
 const outbox = z.union([
   reviewDispatch.extend(completion),
   failureDispatch.extend(completion),
   admissionOutbox,
+  dateOutbox,
   programRepairOutbox,
 ]);
 
@@ -69,6 +75,7 @@ export type RecipeDispatchEvent = (
   | z.infer<typeof reviewDispatch>
   | z.infer<typeof failureDispatch>
   | z.infer<typeof admissionDispatch>
+  | z.infer<typeof dateDispatch>
   | z.infer<typeof programRepairDispatch>
 ) & {
   eventId: string;
@@ -79,6 +86,7 @@ export const organizerReviewEvent = z.strictObject({
 });
 export const lineupReviewEvent = organizerReviewEvent.extend({ profile: lineupProfile });
 export const admissionReviewEvent = z.strictObject({ ...admissionDispatch.shape, eventId: digest });
+export const dateReviewEvent = z.strictObject({ ...dateDispatch.shape, eventId: digest });
 export const programRepairEvent = z.strictObject({
   ...programRepairDispatch.shape,
   eventId: digest,
@@ -86,6 +94,7 @@ export const programRepairEvent = z.strictObject({
 export type OrganizerReviewEvent = z.infer<typeof organizerReviewEvent>;
 export type LineupReviewEvent = z.infer<typeof lineupReviewEvent>;
 export type AdmissionReviewEvent = z.infer<typeof admissionReviewEvent>;
+export type DateReviewEvent = z.infer<typeof dateReviewEvent>;
 export type ProgramRepairEvent = z.infer<typeof programRepairEvent>;
 
 /** Capabilities come from the immutable operational recipe, even when acquisition fails. */
@@ -102,8 +111,9 @@ const dispatchIdentity = (
   generation: number,
   episode: string | Date,
 ) => fingerprint({ kind, sourceId, generation, notice, episode, ...(profile && { profile }) });
-const exactDispatchIdentity = (row: z.infer<typeof admissionOutbox | typeof programRepairOutbox>) =>
-  fingerprint({ version: 1, ...row });
+const exactDispatchIdentity = (
+  row: z.infer<typeof admissionOutbox | typeof dateOutbox | typeof programRepairOutbox>,
+) => fingerprint({ version: 1, ...row });
 
 export function queueRecipeImportEvent(
   tx: Prisma.TransactionClient,
@@ -111,6 +121,7 @@ export function queueRecipeImportEvent(
     | Omit<z.infer<typeof reviewDispatch>, "kind">
     | Omit<z.infer<typeof failureDispatch>, "kind">
     | Omit<z.infer<typeof admissionDispatch>, "kind">
+    | Omit<z.infer<typeof dateDispatch>, "kind">
     | Omit<z.infer<typeof programRepairDispatch>, "kind">,
   completedAt: Date,
 ) {
@@ -194,6 +205,17 @@ export async function readProgramRepairEvent(
   const stored = programRepairOutbox
     .extend({ status: z.enum(["pending", "done"]) })
     .safeParse(row?.payload);
+  if (!stored.success) return null;
+  const { status: _status, completedAt, ...dispatch } = stored.data;
+  const eventId = exactDispatchIdentity({ ...dispatch, completedAt });
+  return fingerprint({ ...dispatch, eventId }) === fingerprint(parsed.data) ? completedAt : null;
+}
+
+export async function readDateReviewEvent(tx: Prisma.TransactionClient, event: DateReviewEvent) {
+  const parsed = dateReviewEvent.safeParse(event);
+  if (!parsed.success) return null;
+  const row = await tx.operationalState.findUnique({ where: { key: outboxKey(event.attemptId) } });
+  const stored = dateOutbox.extend({ status: z.enum(["pending", "done"]) }).safeParse(row?.payload);
   if (!stored.success) return null;
   const { status: _status, completedAt, ...dispatch } = stored.data;
   const eventId = exactDispatchIdentity({ ...dispatch, completedAt });
@@ -344,7 +366,11 @@ export async function prepareRecipeImportEvent(
       }
       if (
         selection.kind === "program"
-          ? profile !== "lineup" || !["review", "recipeEditionDatesMismatch"].includes(notice)
+          ? dispatch.profile === "dates"
+            ? "artistPathPrefix" in selection.programAuthority ||
+              dispatch.editionId !== selection.editionId ||
+              dispatch.generation !== pin.generation
+            : profile !== "lineup" || !["review", "recipeEditionDatesMismatch"].includes(notice)
           : profile === "admission"
             ? !selection.recipe.linkedAdmission ||
               dispatch.editionId !== selection.editionId ||
@@ -385,7 +411,7 @@ export async function prepareRecipeImportEvent(
         return {};
       const eventId = archiveEpisode
         ? archiveEpisodeEventId(archiveEpisode)
-        : parsed.data.profile === "admission"
+        : parsed.data.profile === "admission" || parsed.data.profile === "dates"
           ? exactDispatchIdentity(parsed.data)
           : dispatchIdentity(parsed.data, pin.generation, episode);
       if (expected.dispatchId && expected.dispatchId !== eventId) return {};
@@ -407,7 +433,10 @@ export async function prepareRecipeImportEvent(
               festivalSlug: source.festivalSlug,
               requestedUrl: source.url,
               recipeCapture: {
-                ...((profile === "lineup" || profile === "admission" || profile === "archive") && {
+                ...((profile === "lineup" ||
+                  profile === "admission" ||
+                  profile === "archive" ||
+                  profile === "dates") && {
                   sourceId,
                   revision: pin.revision,
                 }),
@@ -435,7 +464,7 @@ export async function prepareRecipeImportEvent(
           },
         });
         const baseline = decodeRecipeCatalogueContext(pin.catalogueContext, selection.editionId);
-        const baselineVersion = profile === "admission" ? 4 : 3;
+        const baselineVersion = profile === "admission" || profile === "dates" ? 4 : 3;
         if (
           !candidate ||
           baseline?.version !== baselineVersion ||
@@ -446,6 +475,39 @@ export async function prepareRecipeImportEvent(
             ))
         )
           return {};
+        if (dispatch.profile === "dates") {
+          const capture = candidate.attempt.recipeCapture;
+          if (
+            selection.kind !== "program" ||
+            baseline.version !== 4 ||
+            !capture ||
+            capture.id !== dispatch.captureId ||
+            capture.manifestSha256 !== dispatch.manifestSha256 ||
+            capture.recordedAt > new Date(completedAt) ||
+            source.lastSuccessAt?.toISOString() !== completedAt
+          )
+            return {};
+          const manifest = readSealedRecipeManifest(capture.manifest, capture.manifestSha256);
+          const observation = readSealedProgramDateObservation(manifest);
+          if (
+            !observation ||
+            manifest?.version !== 3 ||
+            manifest.programSha256 !== selection.programSha256 ||
+            manifest.pairSha256 !== programPairSha256(selection) ||
+            manifest.expiresAt !== capture.expiresAt.toISOString() ||
+            observation.observedAt > completedAt ||
+            (await tx.importerRecipeCaptureBody.count({ where: { runId: capture.id } })) !== 2 ||
+            !(await matchesRecipeStagingAudit(tx, candidate.id, {
+              captureId: capture.id,
+              manifestSha256: capture.manifestSha256,
+              attemptPinId: attemptId,
+            })) ||
+            (await readDateReviewEvent(tx, { ...dispatch, eventId })) !== completedAt
+          )
+            return {};
+          const plan = projectDateReview(observation, source.url, baseline);
+          if (plan.status !== "planned" || plan.changes.length === 0) return {};
+        }
         if (
           (profile === "lineup" || profile === "admission" || profile === "archive") &&
           !(await hasScopedReviewCapture(tx, {

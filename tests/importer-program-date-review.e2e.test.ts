@@ -3,7 +3,12 @@ import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
-import { prepareImportEvent } from "../lib/ingestion/import-events.ts";
+import {
+  drainImportEvents,
+  prepareImportEvent,
+  verifyDispatchEvent,
+  type DispatchEvent,
+} from "../lib/ingestion/import-events.ts";
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
 import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
@@ -30,6 +35,7 @@ import {
 } from "../lib/ingestion/recipes/drafts.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 import {
+  dateReviewEvent,
   programRepairEvent,
   readRecipeImportEvent,
 } from "../lib/ingestion/recipes/import-event.ts";
@@ -64,7 +70,7 @@ const endDate = "2027-07-10";
 const dates = "7th – 10th July 2027";
 const changed = "8th – 11th July 2027";
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, parserKey = "official_markup") {
   t.mock.method(globalThis, "fetch", async () => assert.fail("Unexpected external request"));
   const slug = "program-date-" + randomUUID();
   const origin = "https://" + slug + ".example.test";
@@ -133,8 +139,8 @@ async function fixture(t: TestContext) {
       editionId: edition.id,
       editionYear,
       url,
-      strategies: ["official_markup"],
-      parserKey: "official_markup",
+      strategies: [parserKey],
+      parserKey,
       refreshPolicy: "weekly",
       cadenceSeconds,
       nextRunAt: new Date(Date.now() + 60_000),
@@ -288,7 +294,7 @@ async function fixture(t: TestContext) {
   async function stage() {
     const probe = await observe(html(changed));
     assert.deepEqual(probe.result, { status: "reviewPending" });
-    assert.equal(probe.event, null);
+    assert.equal(probe.event?.profile, "dates");
     const candidate = probe.run.stagedAttempt?.candidate;
     assert(candidate);
     assert.equal(candidate.reviewState, "PENDING");
@@ -448,6 +454,120 @@ test("ordinary date no-op keeps anchored cadence; a protected correction survive
   assert.equal(await db.catalogPublication.count({ where: { festivalSlug: f.slug } }), 1);
 });
 
+test("Clawdbie reviews an exact date event, explicitly confirms the correction and replays its receipt", async (t) => {
+  await db.user.upsert({
+    where: { id: OPERATOR_ID },
+    create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
+    update: { role: "ADMIN" },
+  });
+  const f = await fixture(t, "html_fallback");
+  const baseline = await f.baseline();
+  const staged = await f.stage();
+  assert(staged.event?.profile === "dates");
+  assert.equal(staged.state.reviewPinId, staged.event.attemptId);
+  assert.equal(staged.event.completedAt, staged.state.lastSuccessAt?.toISOString());
+  assert.equal(
+    staged.state.nextRunAt!.getTime() - staged.state.lastSuccessAt!.getTime(),
+    cadenceSeconds * 1000,
+  );
+  const event = dateReviewEvent.parse((await prepareImportEvent(db, staged.event)).event);
+  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: true, obsolete: false });
+  const key = { ...staged.key, actorId: OPERATOR_ID };
+  assert.deepEqual(await inspectDateIntervalReview(db, staged.key, event), {
+    status: "blocked",
+    reason: "eventMismatch",
+  });
+  const foreign = { ...event, generation: event.generation + 1 };
+  assert.deepEqual(await verifyDispatchEvent(db, foreign), { ready: false, obsolete: true });
+  assert.deepEqual(await inspectDateIntervalReview(db, key, foreign), {
+    status: "blocked",
+    reason: "eventMismatch",
+  });
+  for (const tampered of [
+    { ...event, captureId: randomUUID() },
+    { ...event, manifestSha256: "0".repeat(64) },
+    { ...event, candidateId: "foreign" },
+    { ...event, sourceId: "foreign" },
+  ]) {
+    assert.deepEqual(await verifyDispatchEvent(db, tampered), { ready: false, obsolete: true });
+    assert.equal((await inspectDateIntervalReview(db, key, tampered)).status, "blocked");
+  }
+  const plan = await inspectDateIntervalReview(db, key, event);
+  assert(plan.status === "ready" && "witnesses" in plan && plan.witnesses);
+  assert.deepEqual(
+    plan.witnesses.map(({ scope, statement }) => [scope?.selector, statement]),
+    [
+      ["header", changed],
+      ["nav", changed],
+    ],
+  );
+  assert.deepEqual(plan.before, { startDate, endDate });
+  assert.deepEqual(plan.intent, staged.plan.intent);
+  assert.deepEqual(await f.baseline(), baseline);
+  const command = { ...key, event, intent: plan.intent, confirmDateCorrection: true };
+  assert.deepEqual(
+    await approveDateIntervalReview(db, { ...command, confirmDateCorrection: false }),
+    {
+      status: "blocked",
+      reason: "dateCorrectionConfirmationRequired",
+    },
+  );
+  assert.deepEqual(
+    await approveDateIntervalReview(db, {
+      ...command,
+      intent: { ...command.intent, decisionSha256: "0".repeat(64) },
+    }),
+    { status: "blocked", reason: "intentMismatch" },
+  );
+  assert.equal(await db.catalogPublication.count({ where: { festivalSlug: f.slug } }), 0);
+
+  const sent: DispatchEvent[] = [];
+  await drainImportEvents(db, async (outgoing) => {
+    sent.push(outgoing);
+  });
+  await drainImportEvents(db, async (outgoing) => {
+    sent.push(outgoing);
+  });
+  assert.deepEqual(
+    sent.filter((outgoing) => outgoing.eventId === event.eventId),
+    [event],
+  );
+  const approved = await approveDateIntervalReview(db, command);
+  assert(approved.status === "approved" && approved.publicationId);
+  assert("decisionSource" in approved && approved.decisionSource === "dateEvent");
+  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: false, obsolete: true });
+  const publication = await db.catalogPublication.findUniqueOrThrow({
+    where: { id: approved.publicationId },
+    include: { playlistRefresh: true, notificationOutbox: true },
+  });
+  assert.deepEqual(publication.fields, ["startDate", "endDate"]);
+  assert.equal(publication.playlistRefresh, null);
+  assert.equal(publication.notificationOutbox.length, 2);
+  assert.deepEqual(await f.state(), staged.state);
+  await purgeExpiredRecipeCaptureBodies(
+    db,
+    { id: staged.run.id, actorId: key.actorId },
+    staged.run.expiresAt.toISOString(),
+  );
+  await changeRecipeActivation(db, {
+    ...f.scope,
+    expectedGeneration: event.generation,
+    target: null,
+    reason: "Exercise the exact date receipt after rollback",
+  });
+  const retained = await inspectDateIntervalReview(db, key, event);
+  assert(retained.status === "approved" && "decisionSource" in retained);
+  assert.equal(retained.decisionSource, "dateEvent");
+  assert.equal(retained.auditId, approved.auditId);
+  assert.equal(retained.publicationId, approved.publicationId);
+  assert.deepEqual(await approveDateIntervalReview(db, command), approved);
+  assert.deepEqual(await approveDateIntervalReview(db, { ...command, event: foreign }), {
+    status: "blocked",
+    reason: "eventMismatch",
+  });
+  assert.equal(await db.catalogPublication.count({ where: { festivalSlug: f.slug } }), 1);
+});
+
 test("Clawdbie can repair executable dates using selection, ordinary no-op or published correction", async (t) => {
   await db.user.upsert({
     where: { id: OPERATOR_ID },
@@ -585,7 +705,10 @@ test("a completed date candidate loses authority after a new wider source scope 
   const f = await fixture(t);
   const before = await f.baseline();
   const staged = await f.stage();
+  assert(staged.event?.profile === "dates");
+  const event = dateReviewEvent.parse((await prepareImportEvent(db, staged.event)).event);
   await f.approveScope(["startDate", "endDate", "lineup"]);
+  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: false, obsolete: true });
   assert.deepEqual(await inspectDateIntervalReview(db, staged.key), {
     status: "blocked",
     reason: "dateSourceScopeIncomplete",

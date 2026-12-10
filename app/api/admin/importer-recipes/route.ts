@@ -31,6 +31,7 @@ import {
 } from "@/lib/ingestion/recipes/early-observation";
 import {
   admissionReviewEvent,
+  dateReviewEvent,
   lineupReviewEvent,
   organizerReviewEvent,
   programRepairEvent,
@@ -163,6 +164,13 @@ const input = z.discriminatedUnion("operation", [
     operation: z.literal("approveDateInterval"),
     candidateId: id,
     intent: dateReviewIntent,
+    confirmDateCorrection: z.boolean(),
+  }),
+  z.strictObject({ operation: z.literal("inspectDateEvent"), event: dateReviewEvent }),
+  z.strictObject({
+    operation: z.literal("approveDateEvent"),
+    event: dateReviewEvent,
+    decisionSha256: dateReviewIntent.shape.decisionSha256,
     confirmDateCorrection: z.boolean(),
   }),
   z.strictObject({
@@ -346,6 +354,30 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       return decision(await inspectDateIntervalReview(db, { ...command, actorId }));
     case "approveDateInterval":
       return decision(await approveDateIntervalReview(db, { ...command, actorId }));
+    case "inspectDateEvent": {
+      const { event } = command;
+      const { candidateId, captureId, manifestSha256 } = event;
+      return decision(
+        await inspectDateIntervalReview(
+          db,
+          { actorId, candidateId, captureId, manifestSha256 },
+          event,
+        ),
+      );
+    }
+    case "approveDateEvent": {
+      const { event, decisionSha256, confirmDateCorrection } = command;
+      const { candidateId, captureId, manifestSha256 } = event;
+      return decision(
+        await approveDateIntervalReview(db, {
+          actorId,
+          candidateId,
+          intent: { captureId, manifestSha256, decisionSha256 },
+          confirmDateCorrection,
+          event,
+        }),
+      );
+    }
     case "approveOrganizer":
       return decision(
         await approveRecipeOrganizer(db, {

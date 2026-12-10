@@ -127,6 +127,7 @@ async function replayProgramReview(
     preview,
     authority,
     dateObservation: projected.dateObservation,
+    dateWitnesses: projected.dateWitnesses,
     acquisitionFailures: undefined,
     attempt: {
       ...attempt,
@@ -419,6 +420,10 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     ...(archiveEvidenceSha256 && { archiveEvidenceSha256 }),
     admissionObservation,
     ...(datePlan && { datePlan }),
+    ...(programReplay?.status === "replayed" &&
+      programReplay.dateWitnesses && {
+        dateWitnesses: programReplay.dateWitnesses,
+      }),
     ...scopedLineupMatch,
   };
 }

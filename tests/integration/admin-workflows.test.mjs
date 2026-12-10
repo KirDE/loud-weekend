@@ -436,6 +436,27 @@ test("the on-host automation administrator can operate without a browser account
   const unknownEvent = await client.json(organizerEventPath, "POST", eventRequest);
   assert.equal(unknownEvent.status, 409);
   assert.deepEqual(await unknownEvent.json(), { status: "blocked", reason: "eventMismatch" });
+  const dateEvent = {
+    ...eventRequest.event,
+    profile: "dates",
+    editionId: "unknown-edition",
+    generation: 1,
+    captureId: randomUUID(),
+    manifestSha256: "b".repeat(64),
+  };
+  const inspectDates = { operation: "inspectDateEvent", event: dateEvent };
+  const approveDates = {
+    operation: "approveDateEvent",
+    event: dateEvent,
+    decisionSha256: "c".repeat(64),
+  };
+  assert.equal((await anonymous.json(organizerEventPath, "POST", inspectDates)).status, 403);
+  assert.equal((await client.json(organizerEventPath, "POST", approveDates)).status, 400);
+  for (const body of [inspectDates, { ...approveDates, confirmDateCorrection: true }]) {
+    const result = await client.json(organizerEventPath, "POST", body);
+    assert.equal(result.status, 409);
+    assert.deepEqual(await result.json(), { status: "blocked", reason: "eventMismatch" });
+  }
   assert.equal(
     (await client.json(organizerEventPath, "POST", { ...eventRequest, capture: {} })).status,
     400,

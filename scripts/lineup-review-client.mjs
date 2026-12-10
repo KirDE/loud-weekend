@@ -2,6 +2,12 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
+  approveDateOperation,
+  executeDateRequest,
+  inspectDateOperation,
+  validDateRequest,
+} from "./date-review-command.mjs";
+import {
   approveOperation,
   executeLineupRequest,
   inspectOperation,
@@ -88,14 +94,66 @@ export async function runProgramRepairClient(args, config, launch, root) {
   return result;
 }
 
+export function runDateReviewClient(args, config, launch) {
+  const [
+    action,
+    eventId,
+    sourceId,
+    attemptId,
+    candidateId,
+    editionId,
+    captureId,
+    rawGeneration,
+    manifestSha256,
+    decisionSha256,
+    decision,
+  ] = args;
+  const event = {
+    kind: "recipe",
+    profile: "dates",
+    notice: "review",
+    eventId,
+    sourceId,
+    attemptId,
+    candidateId,
+    editionId,
+    captureId,
+    generation: Number(rawGeneration),
+    manifestSha256,
+  };
+  const inspection = action === "dates-inspect" && args.length === 9;
+  const approval =
+    action === "dates-approve" &&
+    args.length === 11 &&
+    ["confirm-date-correction", "approve-date-fill"].includes(decision);
+  const request = inspection
+    ? { operation: inspectDateOperation, event }
+    : {
+        operation: approveDateOperation,
+        event,
+        decisionSha256,
+        confirmDateCorrection: decision === "confirm-date-correction",
+      };
+  if (
+    (!inspection && !approval) ||
+    !/^[1-9]\d*$/.test(rawGeneration) ||
+    !validDateRequest(request) ||
+    !validReviewClientConfig(config, account)
+  )
+    throw new Error("Invalid date review command");
+  return executeDateRequest("/usr/bin/ssh", reviewSshArgs(config, sshCommand), request, launch);
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const args = process.argv.slice(2);
   const repair = args[0] === "repair-inspect" || args[0] === "repair-apply";
+  const dates = args[0] === "dates-inspect" || args[0] === "dates-approve";
+  const tool = repair ? "programRepair" : dates ? "dateReview" : "lineup";
   let config;
   try {
     config = await readReviewClientConfig(configPath, account);
   } catch {
-    const reason = repair ? "programRepairToolNotConfigured" : "lineupToolNotConfigured";
+    const reason = tool + "ToolNotConfigured";
     console.log(JSON.stringify({ status: "blocked", reason }));
     process.exitCode = 1;
   }
@@ -103,10 +161,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     try {
       const result = repair
         ? await runProgramRepairClient(args, config)
-        : runLineupClient(args, config);
+        : dates
+          ? runDateReviewClient(args, config)
+          : runLineupClient(args, config);
       console.log(JSON.stringify(result));
     } catch {
-      const reason = repair ? "programRepairToolUnavailable" : "lineupToolUnavailable";
+      const reason = tool + "ToolUnavailable";
       console.log(JSON.stringify({ status: "blocked", reason }));
       process.exitCode = 1;
     }
