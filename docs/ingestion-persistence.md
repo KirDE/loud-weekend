@@ -109,11 +109,39 @@ The verifier compares the exact dates, edition and locality, then
 records the child’s real URL, timestamp and hash as field evidence. The source
 still uses its original registered URL for selection, scheduling and rollback.
 
+An offline executable binding can describe two ordered same-origin HTML roles
+under the existing V3 capture format. One role requires a link to a pinned
+path. The other chooses the first eligible link in a uniquely witnessed
+visible editorial section, from edition-year path prefixes stored in the
+binding. The sealed parent establishes each role's exact route or its absence.
+Once a route is established, that child is required. A failed child discards
+the collection and retains the shared origin backoff. Replay derives the same
+roles and routes from the sealed parent before accepting any child.
+
+All three documents share the existing acquisition deadline and origin budget
+and retain the ordinary per-document byte and aggregate slot limits. The
+parser receives only captured documents, keyed by their roles. These bindings
+are unavailable to native selection until their full source and publication
+scope can be reviewed and preserved.
+
 The worker seals the original candidate with its collected inputs. It checks
 the candidate's source, observation time, edition and field coverage, then
 reads the claimed witnesses from the approved capture.
 Absent stock produces no stock change. Conflicting evidence and established
 date or roster changes that require review cannot publish automatically.
+
+A successful native candidate with a diagnostic warning and no extracted
+facts is staged for a protected hold. Completion records a successful check
+and keeps the normal interval. Clawdbie can inspect and hold the exact sealed
+candidate without publishing. Identical diagnosed warnings within the same
+source, edition and active revision reuse one episode. A verified observation
+or a changed warning starts a new episode on the next diagnostic.
+
+A withheld diagnostic is never the healthy control for repairing a later
+parser failure. Repair skips only diagnostics backed by the sealed outcome
+and exact worker acknowledgement. It checks the prior verified capture against
+that attempt's own acknowledgement and the current edition. A warning paired
+with verified unchanged facts remains eligible as a repair control.
 
 A source may approve separate witnesses for its visible edition dates and
 ticket navigation. Structured city and ordered performers require an exact

@@ -15,7 +15,10 @@ import {
 import { RecipeNotApplicableError, loadApplicableStoredRecipeDraft } from "../recipes/drafts.ts";
 import { readRecipeImportEvent } from "../recipes/import-event.ts";
 import { readProgramCandidateApproval } from "../recipes/program-candidate-receipt.ts";
-import { programCandidateAcknowledgement } from "../recipes/program-candidate-plan.ts";
+import {
+  diagnosticObservationMatches,
+  readProgramCandidateAcknowledgement,
+} from "../recipes/program-candidate-acknowledgement.ts";
 import { programCaptureInput } from "../recipes/program-captures.ts";
 import { readProgramFailureAudit } from "../recipes/program-repair-event.ts";
 import { verifyProgramObservation } from "../recipes/program-review-preview.ts";
@@ -37,6 +40,7 @@ import {
   recordsCompleteCandidateAuthority,
   recordsCompleteDateAuthority,
 } from "../recipes/source-authority.ts";
+import { readProgramCandidate } from "./candidate-result.ts";
 import type { RecipeProgramResult } from "./protocol.ts";
 
 const caseAction = "ingestion.recipe.program-repair.opened";
@@ -51,6 +55,7 @@ const evidenceRef = z.strictObject({
 const controlRef = evidenceRef.extend({
   attemptPinId: z.uuidv4().nullable(),
   dateApprovalAuditId: z.string().min(1).optional(),
+  acknowledgedAt: captureTimestamp.optional(),
 });
 const caseMetadata = z.strictObject({
   version: z.literal(1),
@@ -202,77 +207,106 @@ async function readHealthyCapture(
   key: Pick<CaseMetadata, "sourceId" | "generation" | "revision" | "programSha256">,
   authority: ProgramAuthority,
   lastSuccessAt: Date,
-  entryFetchUrl: string,
+  draft: StoredProgramDraft,
 ) {
   const { sourceId, generation, revision } = key;
   const wholeCandidate = "profile" in authority;
   const dates = !wholeCandidate && authority.allowedFields[0] === "startDate";
-  const latest = await tx.ingestionAttempt.findFirst({
-    where: {
-      status: {
-        in: wholeCandidate
-          ? ["UNCHANGED", "PUBLISHABLE", "REVIEW"]
-          : dates
-            ? ["UNCHANGED", "REVIEW"]
-            : ["REVIEW"],
-      },
-      error: null,
-      endedAt: { lte: lastSuccessAt },
-      requestedUrl: authority.sourceUrl,
-      festivalSlug: authority.festivalSlug,
-      recipeCapture: {
-        sourceId,
-        revision,
-        recordedBy: RECIPE_WORKER_LABEL,
-        pin: { generation },
-      },
-    },
-    orderBy: [{ endedAt: "desc" }, { id: "desc" }],
-    select: {
-      id: true,
-      status: true,
-      endedAt: true,
-      httpStatus: true,
-      finalUrl: true,
-      candidate: {
-        select: {
-          id: true,
-          sourceYear: true,
-          reviewState: true,
-          publishable: true,
-          publishedAt: true,
-          warnings: true,
-          _count: { select: { diffs: true } },
+  const entryFetchUrl = recipeEntryFetchUrl(draft.binding);
+  const findLatest = (id?: string) =>
+    tx.ingestionAttempt.findFirst({
+      ...(id && { cursor: { id }, skip: 1 }),
+      where: {
+        status: {
+          in: wholeCandidate
+            ? ["UNCHANGED", "PUBLISHABLE", "REVIEW"]
+            : dates
+              ? ["UNCHANGED", "REVIEW"]
+              : ["REVIEW"],
+        },
+        error: null,
+        endedAt: { lte: lastSuccessAt },
+        requestedUrl: authority.sourceUrl,
+        festivalSlug: authority.festivalSlug,
+        recipeCapture: {
+          sourceId,
+          revision,
+          recordedBy: RECIPE_WORKER_LABEL,
+          pin: { generation },
         },
       },
-      recipeCapture: { select: { id: true, pinId: true, manifestSha256: true } },
-    },
-  });
-  if (!latest) return undefined;
-  const { candidate, recipeCapture } = latest;
-  if (!recipeCapture?.pinId) return null;
-  const { id: captureId, pinId: attemptPinId, manifestSha256 } = recipeCapture;
-  if (wholeCandidate) {
+      orderBy: [{ endedAt: "desc" }, { id: "desc" }],
+      select: {
+        id: true,
+        status: true,
+        endedAt: true,
+        httpStatus: true,
+        finalUrl: true,
+        candidate: {
+          select: {
+            id: true,
+            sourceYear: true,
+            reviewState: true,
+            publishable: true,
+            publishedAt: true,
+            warnings: true,
+            normalized: true,
+            _count: { select: { diffs: true, evidence: true } },
+          },
+        },
+        recipeCapture: {
+          select: {
+            id: true,
+            pinId: true,
+            manifestSha256: true,
+            manifest: true,
+            expiresAt: true,
+            recordedAt: true,
+            pin: { select: { claimedAt: true } },
+          },
+        },
+      },
+    });
+  let latest = await findLatest();
+  while (wholeCandidate && latest) {
+    const { candidate, recipeCapture } = latest;
     if (
       latest.httpStatus !== 200 ||
       latest.finalUrl !== entryFetchUrl ||
       !candidate ||
-      candidate.sourceYear !== authority.editionYear
+      candidate.sourceYear !== authority.editionYear ||
+      !recipeCapture?.pinId
+    )
+      return null;
+    const { id: captureId, pinId: attemptPinId, manifestSha256 } = recipeCapture;
+    const manifest = readSealedRecipeManifest(recipeCapture.manifest, manifestSha256);
+    if (
+      manifest?.version !== 3 ||
+      manifest.pairSha256 !== programPairSha256(draft) ||
+      manifest.programSha256 !== key.programSha256 ||
+      manifest.expiresAt !== recipeCapture.expiresAt.toISOString() ||
+      manifest.programResult?.outcome.status !== "candidate"
     )
       return null;
     let reviewWarnings;
     if (latest.status === "REVIEW") {
       const approval = await readProgramCandidateApproval(tx, candidate.id);
       if (approval.status === "approved") {
-        return approval.attemptPinId === attemptPinId &&
-          approval.completedAt === lastSuccessAt.toISOString() &&
+        return !manifest.programResult.outcome.diagnostic &&
+          approval.attemptPinId === attemptPinId &&
+          approval.completedAt >= latest.endedAt.toISOString() &&
+          approval.completedAt <= lastSuccessAt.toISOString() &&
           approval.intent.captureId === captureId &&
           approval.intent.manifestSha256 === manifestSha256
-          ? { captureId, dateApproval: null, approvedCandidateDateAuditId: approval.auditId }
+          ? {
+              captureId,
+              dateApproval: null,
+              approvedCandidateDateAuditId: approval.auditId,
+              completedAt: approval.completedAt,
+            }
           : null;
       }
-      // A checked warning with no proposed changes may serve as a repair control.
-      // The captured program and independent witnesses are still replayed below.
+      // A checked warning with no proposed changes may serve as a repair control when facts were verified.
       if (
         approval.status !== "missing" ||
         candidate.reviewState !== "PENDING" ||
@@ -291,46 +325,65 @@ async function readHealthyCapture(
         return null;
       reviewWarnings = candidate.warnings;
     }
-    const [audit, duplicate] = await tx.adminAuditEntry.findMany({
-      where: {
-        actorId: null,
-        actorLabel: RECIPE_WORKER_LABEL,
-        action: programCandidateAcknowledgement,
-        target: latest.id,
-        createdAt: reviewWarnings ? lastSuccessAt : latest.endedAt,
-      },
-      select: { metadata: true },
-      take: 2,
+    const acknowledgement = await readProgramCandidateAcknowledgement(tx, {
+      attemptId: latest.id,
+      candidateId: candidate.id,
+      captureId,
+      attemptPinId,
+      manifestSha256,
+      expectedYear: authority.editionYear,
     });
-    const parsed = z
-      .object({
-        captureId: z.uuidv4(),
-        attemptPinId: z.uuidv4(),
-        manifestSha256: sha256,
-        expectedYear: z.int(),
-        candidateId: z.string().min(1),
-        publicationId: z.string().min(1).nullable(),
-      })
-      .safeParse(audit?.metadata);
+    const claimedAt = recipeCapture.pin?.claimedAt.toISOString();
     if (
-      !parsed.success ||
-      duplicate ||
-      parsed.data.captureId !== captureId ||
-      parsed.data.attemptPinId !== attemptPinId ||
-      parsed.data.manifestSha256 !== manifestSha256 ||
-      parsed.data.expectedYear !== authority.editionYear ||
-      parsed.data.candidateId !== candidate.id ||
-      (reviewWarnings !== undefined && parsed.data.publicationId !== null)
+      !acknowledgement ||
+      acknowledgement.completedAt < latest.endedAt ||
+      acknowledgement.completedAt > lastSuccessAt ||
+      recipeCapture.recordedAt > acknowledgement.completedAt ||
+      !claimedAt ||
+      (!reviewWarnings && acknowledgement.completedAt.getTime() !== latest.endedAt.getTime()) ||
+      (reviewWarnings !== undefined && acknowledgement.publicationId !== null) ||
+      manifest.documents.some(
+        ({ observedAt }) =>
+          observedAt > acknowledgement.completedAt.toISOString() || observedAt < claimedAt,
+      )
     )
       return null;
     const publication = await tx.catalogPublication.findUnique({
       where: { sourceId: "ingestion:" + candidate.id },
       select: { id: true },
     });
-    return (publication?.id ?? null) === parsed.data.publicationId
-      ? { captureId, dateApproval: null, reviewWarnings }
-      : null;
+    if ((publication?.id ?? null) !== acknowledgement.publicationId) return null;
+    if (manifest.programResult.outcome.diagnostic) {
+      if (!reviewWarnings || candidate._count.evidence !== 0) return null;
+      if (acknowledgement.diagnostic) {
+        if (
+          !diagnosticObservationMatches(acknowledgement, candidate.normalized, candidate.warnings)
+        )
+          return null;
+      } else {
+        // Older receipts still bind the sealed no-fact outcome and exact staged candidate.
+        const proof = readProgramCandidate(candidate.normalized, manifest.documents[0], authority);
+        if (
+          proof.status !== "diagnostic" ||
+          !isDeepStrictEqual(proof.candidate.warnings, reviewWarnings)
+        )
+          return null;
+      }
+      latest = await findLatest(latest.id);
+      continue;
+    }
+    if (acknowledgement.diagnostic) return null;
+    return {
+      captureId,
+      dateApproval: null,
+      reviewWarnings,
+      completedAt: acknowledgement.completedAt.toISOString(),
+    };
   }
+  if (!latest) return undefined;
+  const { candidate, recipeCapture } = latest;
+  if (!recipeCapture?.pinId) return null;
+  const { id: captureId, pinId: attemptPinId, manifestSha256 } = recipeCapture;
   if (dates) {
     if (latest.httpStatus !== 200 || latest.finalUrl !== authority.sourceUrl) return null;
     if (latest.status === "REVIEW") {
@@ -497,13 +550,7 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
     return repairBlocked("healthyCaptureUnavailable");
   const baseline = await readRecipeCatalogueContext(tx, draft.editionId, version);
   const nativeControl = lastSuccessAt
-    ? await readHealthyCapture(
-        tx,
-        pin,
-        authority,
-        lastSuccessAt,
-        recipeEntryFetchUrl(draft.binding),
-      )
+    ? await readHealthyCapture(tx, pin, authority, lastSuccessAt, draft)
     : undefined;
   const workerControl = nativeControl
     ? await readRepairCapture(tx, actorId, nativeControl.captureId, now.toISOString())
@@ -522,7 +569,7 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
     lastSuccessAt &&
     isPinned(workerControl, pin) &&
     workerControl.baseline.version === version &&
-    workerControl.document.observedAt <= lastSuccessAt.toISOString()
+    workerControl.document.observedAt <= (nativeControl.completedAt ?? lastSuccessAt.toISOString())
   ) {
     const observed = verifyRepairResult(
       draft,
@@ -543,6 +590,10 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
         ref: {
           ...captureRef(healthyId, workerControl),
           ...(dateApprovalAuditId && { dateApprovalAuditId }),
+          ...(nativeControl.completedAt &&
+            nativeControl.completedAt !== lastSuccessAt.toISOString() && {
+              acknowledgedAt: nativeControl.completedAt,
+            }),
         },
         capture: workerControl,
       };

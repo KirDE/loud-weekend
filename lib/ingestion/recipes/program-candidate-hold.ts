@@ -1,0 +1,152 @@
+import { isDeepStrictEqual } from "node:util";
+import { Prisma, type PrismaClient } from "@prisma/client";
+import { OPERATOR_ID } from "../../admin-operator-identity.ts";
+import { isPrismaSerializationConflict } from "../../prisma-errors.ts";
+import { migrationDigest } from "../recipe-migration-parity.ts";
+import { readProgramCandidateEvent, type ProgramCandidateReviewEvent } from "./import-event.ts";
+import { readProgramDiagnosticAcknowledgement } from "./program-candidate-acknowledgement.ts";
+import {
+  candidateHoldActorLabel,
+  programCandidateHoldAction,
+  programCandidateHoldReceipt,
+  programDiagnosticEpisodeIsOpen,
+  readWarningHold,
+} from "./program-candidate-receipt.ts";
+import { planProgramCandidate } from "./program-candidate-plan.ts";
+import { lockCompletedRecipeCandidate, lockRecipeReviewAdministrator } from "./review-preflight.ts";
+
+const blocked = <Reason extends string>(reason: Reason) => ({ status: "blocked" as const, reason });
+
+type Command = {
+  actorId: string;
+  event: ProgramCandidateReviewEvent;
+} & (
+  | { operation: "inspectProgramCandidateEvent" }
+  | { operation: "holdProgramCandidateEvent"; decisionSha256: string }
+);
+
+function held(auditId: string) {
+  return { status: "held" as const, reason: "noFacts" as const, auditId };
+}
+
+export async function reviewProgramCandidateHold(
+  db: PrismaClient,
+  { actorId, event, ...command }: Command,
+) {
+  if (actorId !== OPERATOR_ID || event.decision !== "warningHold") return blocked("eventMismatch");
+  const { candidateId, captureId, manifestSha256 } = event;
+  const inspect = command.operation === "inspectProgramCandidateEvent";
+  for (let retries = 0; ; retries++) {
+    try {
+      return await db.$transaction(
+        async (tx) => {
+          await lockRecipeReviewAdministrator(tx, actorId);
+          const completedAt = await readProgramCandidateEvent(tx, event);
+          if (!completedAt) return blocked("eventMismatch");
+          const previous = await readWarningHold(tx, { target: candidateId });
+          if (previous.status !== "missing") {
+            return previous.status === "recorded" &&
+              previous.completedAt === completedAt &&
+              isDeepStrictEqual(previous.event, event) &&
+              (inspect || previous.decisionSha256 === command.decisionSha256)
+              ? held(previous.auditId)
+              : blocked("decisionConflict");
+          }
+
+          const match = await lockCompletedRecipeCandidate(tx, {
+            actorId,
+            candidateId,
+            captureId,
+            manifestSha256,
+            profile: "candidate",
+          });
+          if (match.status !== "applicationMatch") return match;
+          const { attempt, baseline, programCandidate, programDiagnostic, checkedAt } = match;
+          if (
+            event.sourceId !== attempt.sourceId ||
+            event.attemptId !== attempt.id ||
+            event.editionId !== attempt.editionId ||
+            event.generation !== attempt.generation ||
+            completedAt !== match.completedAt ||
+            !programCandidate ||
+            !programDiagnostic ||
+            (baseline.version !== 4 && baseline.version !== 5) ||
+            programCandidate.fetchedAt > completedAt ||
+            completedAt > checkedAt
+          )
+            return blocked("candidateDecisionUnproven");
+          const plan = await planProgramCandidate(tx, baseline, programCandidate);
+          if (plan.status === "blocked") return plan;
+          if (
+            plan.result.publishable ||
+            plan.result.changes.length ||
+            plan.result.candidate.evidence.length ||
+            !plan.result.candidate.warnings.length
+          )
+            return blocked("candidateDecisionUnproven");
+          const diagnostic = await readProgramDiagnosticAcknowledgement(
+            tx,
+            event,
+            baseline.year,
+            completedAt,
+          );
+          if (
+            !diagnostic ||
+            diagnostic.observationSha256 !==
+              migrationDigest(JSON.parse(JSON.stringify(plan.result.candidate)))
+          )
+            return blocked("candidateDecisionUnproven");
+          if (!(await programDiagnosticEpisodeIsOpen(tx, diagnostic.episodeSha256)))
+            return blocked("episodeSettled");
+          const decisionSha256 = migrationDigest({
+            event,
+            completedAt,
+            revision: attempt.revision,
+            baseline,
+            observationSha256: diagnostic.observationSha256,
+          });
+          if (inspect)
+            return {
+              status: "ready" as const,
+              reason: "noFacts" as const,
+              decisionSha256,
+              editionYear: baseline.year,
+              revision: attempt.revision,
+              warningCount: plan.result.candidate.warnings.length,
+              warnings: plan.result.candidate.warnings
+                .slice(0, 8)
+                .map((warning) =>
+                  warning
+                    .replace(/\p{Cc}/gu, " ")
+                    .trim()
+                    .slice(0, 320),
+                )
+                .filter(Boolean),
+            };
+          if (command.decisionSha256 !== decisionSha256) return blocked("intentMismatch");
+          const evidence = programCandidateHoldReceipt.parse({
+            event,
+            completedAt,
+            decisionSha256,
+            reason: "noFacts",
+          });
+          const audit = await tx.adminAuditEntry.create({
+            data: {
+              actorId,
+              actorLabel: candidateHoldActorLabel,
+              action: programCandidateHoldAction,
+              target: candidateId,
+              resourceKey: diagnostic.episodeSha256,
+              metadata: { ...evidence, event },
+            },
+            select: { id: true },
+          });
+          return held(audit.id);
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      );
+    } catch (error) {
+      if (retries >= 2 || !isPrismaSerializationConflict(error)) throw error;
+    }
+  }
+}

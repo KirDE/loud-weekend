@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
 import { validDispatchEvent } from "../lib/ingestion/import-event-transport.mjs";
-import { receiveEvent } from "../scripts/import-event-receiver.mjs";
+import { validDateRequest } from "../scripts/date-review-command.mjs";
+import { eventPrompt, receiveEvent } from "../scripts/import-event-receiver.mjs";
 import { runDateReviewClient, runLineupClient } from "../scripts/lineup-review-client.mjs";
 import { readLineupRequest } from "../scripts/lineup-review-command.mjs";
 import { relayLineupRequest } from "../scripts/lineup-review-relay.mjs";
@@ -513,4 +514,61 @@ test("whole-candidate review carries every changed field under the same restrict
   assert.equal(sent.length, 1);
   assert.ok(sent[0].message.includes("candidate-inspect " + args.join(" ")));
   assert.match(sent[0].message, /entire change set/);
+});
+
+test("whole-candidate warning holds use the existing protected transport without date approval", () => {
+  const warningEvent = {
+    ...dateEvent,
+    profile: "candidate",
+    decision: "warningHold",
+    eventId: "7".repeat(64),
+  };
+  const args = [warningEvent.eventId, ...dateArgs.slice(1)];
+  assert.equal(validDispatchEvent(warningEvent), true);
+  assert.equal(validDispatchEvent({ ...warningEvent, profile: "dates" }), false);
+  assert.equal(validDispatchEvent({ ...warningEvent, decision: "approve" }), false);
+  assert.equal(
+    validDateRequest({
+      operation: "approveProgramCandidateEvent",
+      event: warningEvent,
+      decisionSha256: proofSha256,
+      confirmDateCorrection: true,
+    }),
+    false,
+  );
+  const ready = {
+    status: "ready",
+    reason: "noFacts",
+    decisionSha256: proofSha256,
+    editionYear: 2027,
+    revision: 1,
+    warningCount: 1,
+    warnings: ["No affirmative source evidence"],
+  };
+  const held = { status: "held", reason: "noFacts", auditId: "hold_1" };
+  const recorded = [];
+  const launch = (_command, _options, { input }) => {
+    const response = relayLineupRequest(JSON.parse(input), (_node, _arguments, opts) => {
+      const request = JSON.parse(opts.input);
+      recorded.push(request);
+      return request.operation === "inspectProgramCandidateEvent" ? reply(ready) : reply(held);
+    });
+    return reply(response);
+  };
+  assert.deepEqual(
+    runDateReviewClient(["candidate-warning-inspect", ...args], config, launch),
+    ready,
+  );
+  assert.deepEqual(
+    runDateReviewClient(["candidate-warning-hold", ...args, proofSha256], config, launch),
+    held,
+  );
+  assert.deepEqual(recorded, [
+    { operation: "inspectProgramCandidateEvent", event: warningEvent },
+    { operation: "holdProgramCandidateEvent", event: warningEvent, decisionSha256: proofSha256 },
+  ]);
+  const prompt = eventPrompt(warningEvent, "/fixture-runbook");
+  assert.match(prompt, /candidate-warning-inspect/u);
+  assert.match(prompt, /candidate-warning-hold/u);
+  assert.doesNotMatch(prompt, /candidate-approve|confirm-date-correction/u);
 });

@@ -17,9 +17,9 @@ Handle decrypted archives/manifest under existing backup access controls; do not
 For a rehearsal that includes recipe recovery, add the object returned by
 [`recipe-recovery-fingerprints.sql`](../scripts/backup/recipe-recovery-fingerprints.sql)
 as the top-level `recipeRecovery` field in the same manifest. Keep the existing
-`sha256` and `counts`. Both versions require every scope, including scopes with
+`sha256` and `counts`. All versions require every scope, including scopes with
 zero rows. Each scope contains `rows` and a lowercase SHA-256 digest. Use the
-default version 2 for new snapshots. The restore verifier selects the recorded
+default version 3 for new snapshots. The restore verifier selects the recorded
 version for historical manifests.
 
 Obtain the fingerprints independently, before the restore, using an already
@@ -41,7 +41,9 @@ the standard review, direct ticket-status, and headliner/combined-roster
 approval key formats. Version 2 also follows automatic ingestion publications
 through their candidate to the sealed recipe attempt. This connects their
 playlist, notification and provider checkpoints while version 1 retains its
-original publication scope. The playlist refresh rows retain plans and write intents.
+original publication scope. Version 3 also includes queued native diagnostic
+holds. Versions 1 and 2 retain their original queue scope. The playlist refresh
+rows retain plans and write intents.
 The operational state scope includes each linked job's Spotify and YouTube
 provider checkpoints, Spotify discovery progress, recipe-specific state and
 the shared import dispatch acknowledgements. Dispatch
@@ -61,4 +63,5 @@ prove delivery to providers or replace authorization to use an actual backup.
 The count-only manifest remains supported for the basic rehearsal. Run
 `bash tests/disposable-restore.sh` on an isolated Linux Docker host for the
 synthetic custom-archive rehearsal. It detects a changed capture payload, origin
-pause, linked provider checkpoint or automatic publication with unchanged counts.
+pause, linked provider checkpoint, automatic publication or diagnostic queue
+record with unchanged counts.

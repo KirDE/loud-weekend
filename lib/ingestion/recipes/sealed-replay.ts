@@ -26,7 +26,12 @@ import {
   type CaptureAcquisition,
   type CaptureFailure,
 } from "./capture.ts";
-import { programCaptureInput, programDocumentRoutes } from "./program-captures.ts";
+import { prepareProgramCaptureInput, programDocumentRoutes } from "./program-captures.ts";
+import {
+  matchesProgramHtmlTarget,
+  programHtmlDiscovery,
+  type ProgramHtmlDiscovery,
+} from "./program-html-links.ts";
 import { diagnoseRecipeReplay } from "./replay.ts";
 import {
   MAX_DECLARED_DOCUMENT_BYTES,
@@ -163,6 +168,7 @@ const programManifest = manifestV1
     programSha256: digest,
     programResult: programResultDescriptor.optional(),
     documents: z.array(acquiredProgramDocument).min(1).max(MAX_DOCUMENTS),
+    linkedHtml: programHtmlDiscovery.optional(),
   })
   .refine(({ documents, programResult }) => !programResult || documents.length < MAX_DOCUMENTS);
 const manifestSchema = z.discriminatedUnion("version", [manifestV1, manifestV2, programManifest]);
@@ -435,7 +441,7 @@ export function prepareProgramCaptureSet(
 ) {
   const binding = recipeBinding.parse(bindingInput);
   const recipe = recipeProgram.parse(recipeInput);
-  const input = programCaptureInput(binding, captures);
+  const input = prepareProgramCaptureInput(binding, captures);
   const ordered = input.documents.map(({ url, format, observedAt, body }) => ({
     url,
     format,
@@ -449,6 +455,7 @@ export function prepareProgramCaptureSet(
     pairSha256: sha256Text(JSON.stringify({ binding, recipe })),
     programSha256: sha256Text(recipe.source),
     programResult: preparedResult?.descriptor,
+    linkedHtml: input.linkedHtml,
     expiresAt,
     documents: describeAcquisition(
       ordered,
@@ -459,6 +466,8 @@ export function prepareProgramCaptureSet(
   });
   if (
     !directTransportMatches(manifest) ||
+    (binding.linkedHtml &&
+      !programAcquisitionMatches(binding, manifest.documents, manifest.linkedHtml)) ||
     manifest.documents.some((doc) => doc.observedAt >= expiresAt)
   )
     throw new Error("Invalid executable recipe transport or capture expiry");
@@ -473,7 +482,32 @@ export function prepareProgramCaptureSet(
 export function programAcquisitionMatches(
   binding: RecipeBinding,
   documents: z.infer<typeof programManifest>["documents"],
+  linkedHtml?: ProgramHtmlDiscovery,
 ) {
+  if (binding.linkedHtml) {
+    if (!linkedHtml) return false;
+    const urls = [binding.origin + binding.entryPath];
+    for (const [index, rule] of binding.linkedHtml.children.entries()) {
+      const role = linkedHtml[index];
+      if (rule.role !== role.role) return false;
+      if (role.outcome === "absent") continue;
+      if (urls.includes(role.url) || !matchesProgramHtmlTarget(binding, rule, role.url))
+        return false;
+      urls.push(role.url);
+    }
+    return (
+      documents.length === urls.length &&
+      documents.every(
+        (doc, index) =>
+          doc.format === "html" &&
+          doc.url === urls[index] &&
+          doc.acquisition.requestedUrl === doc.url &&
+          doc.acquisition.contentType !== null &&
+          (index === 0 || documents[index - 1].observedAt <= doc.observedAt),
+      )
+    );
+  }
+  if (linkedHtml) return false;
   const routes = programDocumentRoutes(binding);
   const seen = new Set<string>();
   const expected = new Map(
@@ -521,7 +555,7 @@ export function verifySealedProgramCaptures(
     sha256Text(JSON.stringify({ binding: binding.data, recipe: recipe.data })) !==
       manifest.pairSha256 ||
     sha256Text(recipe.data.source) !== manifest.programSha256 ||
-    !programAcquisitionMatches(binding.data, manifest.documents)
+    !programAcquisitionMatches(binding.data, manifest.documents, manifest.linkedHtml)
   )
     return { status: "invalid" as const };
   if (now >= manifest.expiresAt)

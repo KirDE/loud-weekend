@@ -160,6 +160,7 @@ async function replayProgramReview(
     authority,
     dateObservation: projected.dateObservation,
     programCandidate: projected.programCandidate,
+    programDiagnostic: projected.diagnostic,
     programEntryFetchUrl: recipeEntryFetchUrl(draft.binding),
     dateWitnesses: projected.dateWitnesses,
     acquisitionFailures: undefined,
@@ -471,6 +472,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     admissionObservation,
     ...(programCandidate && {
       programCandidate,
+      programDiagnostic: programReplay?.status === "replayed" && programReplay.programDiagnostic,
       programEntryFetchUrl:
         programReplay?.status === "replayed" ? programReplay.programEntryFetchUrl : undefined,
     }),

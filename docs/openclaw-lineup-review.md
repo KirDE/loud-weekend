@@ -75,7 +75,10 @@ openclaw approvals allowlist add --gateway --agent "$agent_id" \
 ```
 
 Install the matching importer event receiver and transport together. Compare
-all installed hashes with the release and verify the existing inbound probe.
+all installed hashes with the committed release bytes and verify the existing
+inbound probe. Keep the executable client's shebang LF-terminated in Windows
+release archives. Run the installed client directly as the OpenClaw service
+account when checking the exact rejected-event response.
 For a linked text parser repair, the scoped client saves the two sealed linked
 inputs as `healthy-linked.txt` and `failed-linked.txt` beside the HTML inputs.
 Read both as evidence, without executing the linked source. The program repair
@@ -163,11 +166,22 @@ the exact decision digest and `confirm-date-correction`. The usual receipt rules
 apply. Uncertain evidence and unsupported roster changes remain in the protected
 review queue.
 
+A native warning with no extracted facts uses the same candidate queue.
+Use `candidate-warning-inspect` with the same event arguments, then
+`candidate-warning-hold` with the returned decision digest. A hold records
+one audit receipt for the episode and leaves source cadence and catalogue
+publication alone. The terminal receipt can be read back after capture
+cleanup. An unreviewed capture must still be current and available.
+
 Install the matching client, date command, receiver and transport validator before
 enabling `candidateReviewTool`. Probe both directions with the existing isolated
 connection check and an unknown candidate event. Keep the date-only tool enabled.
-The existing queue stores this profile under `import-candidate-review-v1-recipe-*`.
-An earlier release ignores that prefix and the recovery fingerprint includes it.
+The existing queue keeps date-capable candidates under
+`import-candidate-review-v1-recipe-*`. Diagnostic holds use
+`import-candidate-diagnostic-v1-recipe-*` so workers from older releases
+leave them pending during a rollout. If the receiver still runs the older
+contract, failed delivery stays pending for the normal retry. Recovery
+fingerprints cover both keys.
 
 ## Stored parser repair
 

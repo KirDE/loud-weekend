@@ -9,7 +9,8 @@ import {
 } from "../repository.ts";
 import { RECIPE_WORKER_LABEL, type CaptureAttempt } from "./capture-store.ts";
 import type { RecipeCatalogueContext } from "./catalogue-context.ts";
-import { planProgramCandidate, programCandidateAcknowledgement } from "./program-candidate-plan.ts";
+import { recordProgramCandidateAcknowledgement } from "./program-candidate-acknowledgement.ts";
+import { planProgramCandidate } from "./program-candidate-plan.ts";
 import type { lockRecipeReviewInput } from "./review-preflight.ts";
 
 type Match = Extract<Awaited<ReturnType<typeof lockRecipeReviewInput>>, { status: "stagingMatch" }>;
@@ -138,32 +139,4 @@ export async function stageProgramCandidate(
     publicationId: publication?.id ?? null,
   });
   return { status: "candidateAcknowledged" as const, publicationId: publication?.id ?? null };
-}
-
-export function recordProgramCandidateAcknowledgement(
-  tx: Prisma.TransactionClient,
-  {
-    attemptId,
-    checkedAt,
-    ...metadata
-  }: {
-    attemptId: string;
-    checkedAt: Date;
-    captureId: string;
-    attemptPinId: string;
-    manifestSha256: string;
-    candidateId: string;
-    expectedYear: number;
-    publicationId: string | null;
-  },
-) {
-  return tx.adminAuditEntry.create({
-    data: {
-      actorLabel: RECIPE_WORKER_LABEL,
-      action: programCandidateAcknowledgement,
-      target: attemptId,
-      createdAt: checkedAt,
-      metadata,
-    },
-  });
 }

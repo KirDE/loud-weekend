@@ -2,7 +2,7 @@
 -- This returns aggregate SHA-256 values and counts, never identifiers or payloads.
 \if :{?recipe_recovery_version}
 \else
-\set recipe_recovery_version 2
+\set recipe_recovery_version 3
 \endif
 SET search_path TO pg_catalog, public;
 SET TIME ZONE 'UTC';
@@ -27,7 +27,7 @@ recipe_attempts AS (
 recipe_publications AS (
   SELECT * FROM public."CatalogPublication"
   WHERE "sourceId" LIKE ANY (ARRAY['recipe-review:%', 'recipe-review-ticket-status:%', 'recipe-review-headliners:%'])
-     OR (:'recipe_recovery_version'::integer = 2 AND "sourceId" IN (
+     OR (:'recipe_recovery_version'::integer >= 2 AND "sourceId" IN (
        SELECT 'ingestion:' || candidate.id FROM public."IngestionCandidate" AS candidate
        JOIN recipe_attempts AS attempt ON attempt.id = candidate."attemptId"
        WHERE attempt."recipeCaptureId" IS NOT NULL
@@ -82,6 +82,7 @@ records(scope, payload) AS (
   WHERE key LIKE 'import-event-recipe-%'
      OR key LIKE 'import-date-review-v1-recipe-%'
      OR key LIKE 'import-candidate-review-v1-recipe-%'
+     OR (:'recipe_recovery_version'::integer >= 3 AND key LIKE 'import-candidate-diagnostic-v1-recipe-%')
      OR key LIKE 'recipe-early-observation-%'
      OR key LIKE 'recipe-archive-episode-%'
      OR key LIKE 'import-dispatch-%'

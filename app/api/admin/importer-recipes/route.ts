@@ -45,6 +45,7 @@ import {
   approveProgramCandidateReview,
   inspectProgramCandidateReview,
 } from "@/lib/ingestion/recipes/program-candidate-review";
+import { reviewProgramCandidateHold } from "@/lib/ingestion/recipes/program-candidate-hold";
 import { programSelectionEvidence } from "@/lib/ingestion/recipes/program-selection";
 import { RecipeReplayError } from "@/lib/ingestion/recipes/replay";
 import { reviewArchiveEvent } from "@/lib/ingestion/recipes/review-archive-event";
@@ -197,6 +198,11 @@ const input = z.discriminatedUnion("operation", [
   z.strictObject({
     operation: z.literal("inspectProgramCandidateEvent"),
     event: programCandidateReviewEvent,
+  }),
+  z.strictObject({
+    operation: z.literal("holdProgramCandidateEvent"),
+    event: programCandidateReviewEvent.extend({ decision: z.literal("warningHold") }),
+    decisionSha256: dateReviewIntent.shape.decisionSha256,
   }),
   z.strictObject({
     operation: z.literal("approveProgramCandidateEvent"),
@@ -396,8 +402,12 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       return decision(await inspectProgramCandidateReview(db, { ...command, actorId }));
     case "approveProgramCandidate":
       return decision(await approveProgramCandidateReview(db, { ...command, actorId }));
+    case "holdProgramCandidateEvent":
+      return decision(await reviewProgramCandidateHold(db, { ...command, actorId }));
     case "inspectProgramCandidateEvent": {
       const { event } = command;
+      if (event.decision === "warningHold")
+        return decision(await reviewProgramCandidateHold(db, { ...command, actorId }));
       const { candidateId, captureId, manifestSha256 } = event;
       return decision(
         await inspectProgramCandidateReview(
