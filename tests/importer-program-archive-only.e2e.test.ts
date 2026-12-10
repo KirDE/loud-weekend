@@ -1,0 +1,503 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test, { type TestContext } from "node:test";
+import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
+import { db } from "../lib/db.ts";
+import { prepareImportEvent, verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
+import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
+import { openProgramRepairCase } from "../lib/ingestion/recipe-program/repair-case.ts";
+import { prepareProgramRepair } from "../lib/ingestion/recipe-program/repair-proposal.ts";
+import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
+import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
+import {
+  changeRecipeActivation,
+  readActiveStoredRecipe,
+} from "../lib/ingestion/recipes/activation.ts";
+import type { Capture, CaptureAcquisition } from "../lib/ingestion/recipes/capture.ts";
+import { readRecipeCatalogueContext } from "../lib/ingestion/recipes/catalogue-context.ts";
+import {
+  recordRecipeSourceAuthority,
+  registerRecipeDraft,
+  validateStoredRecipeDraft,
+} from "../lib/ingestion/recipes/drafts.ts";
+import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
+import {
+  programCandidateReviewEvent,
+  readRecipeImportEvent,
+} from "../lib/ingestion/recipes/import-event.ts";
+import { reviewProgramCandidateHold } from "../lib/ingestion/recipes/program-candidate-hold.ts";
+import { programCaptureInput } from "../lib/ingestion/recipes/program-captures.ts";
+import { readProgramSelectionProof } from "../lib/ingestion/recipes/program-selection.ts";
+import { recipeBinding } from "../lib/ingestion/recipes/schema.ts";
+import {
+  prepareProgramCaptureSet,
+  readSealedRecipeManifest,
+} from "../lib/ingestion/recipes/sealed-replay.ts";
+import {
+  recipeSourceAuthorityKey,
+  type RecipeSourceAuthorityReview,
+} from "../lib/ingestion/recipes/source-authority.ts";
+import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+
+requireLocalDisposableDatabase(process.env.DATABASE_URL);
+test.after(() => db.$disconnect());
+
+const year = 2027;
+const cadence = 86_400;
+const sourceCommit = "a".repeat(40);
+const quiet = "<main><h1>Review the previous edition</h1></main>";
+const uncertain = "<main><h1>Details about the festival will follow</h1></main>";
+const invalid = "<main><p>Unexpected brochure</p></main>";
+const proposesFacts = "<main><p>Ordinary sale</p></main>";
+const warning = "Manual review only: Further edition details need independent review";
+const trigger = { sourceCommit, trigger: "SCHEDULE" } as const;
+
+async function fixture(t: TestContext, manual = true, entryMaxBytes?: number) {
+  const slug = "native-archive-" + randomUUID();
+  const origin = "https://" + slug + ".example.test";
+  const url = origin + "/";
+  const fetchUrl = origin + "/language/";
+  await db.user.upsert({
+    where: { id: OPERATOR_ID },
+    create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
+    update: { role: "ADMIN" },
+  });
+  const { id: festivalId } = await db.festival.create({
+    data: {
+      slug,
+      name: "Archive example",
+      country: "France",
+      countryCode: "FR",
+      officialUrl: url,
+      genres: [],
+    },
+  });
+  const { id: editionId } = await db.festivalEdition.create({
+    data: {
+      festivalId,
+      year,
+      startDate: new Date("2027-07-07"),
+      endDate: new Date("2027-07-10"),
+      recordState: "CURRENT",
+      ticketStatus: "AVAILABLE",
+      status: "PARTIAL",
+      completeness: "PARTIAL",
+      sourceUpdatedAt: new Date("2026-01-01"),
+    },
+  });
+  const source = await db.festivalSource.create({
+    data: {
+      festivalId,
+      editionId,
+      festivalSlug: slug,
+      editionYear: year,
+      url,
+      parserKey: manual ? "manual_review" : "json_ld_event",
+      strategies: [manual ? "manual_review" : "json_ld_event"],
+      refreshPolicy: "daily",
+      cadenceSeconds: cadence,
+      nextRunAt: new Date(Date.now() + 60_000),
+      enabled: true,
+      configurationBackfilledAt: new Date(),
+    },
+  });
+  const where = { id: source.id };
+  const scope = { sourceId: source.id, editionId, actorId: OPERATOR_ID };
+  const state = () => db.festivalSource.findUniqueOrThrow({ where });
+  const active = () => db.$transaction((tx) => readActiveStoredRecipe(tx, source.id, "preview"));
+  const baseline = () => readRecipeCatalogueContext(db, editionId, 4);
+  t.after(() => db.festivalSource.update({ where, data: { enabled: false } }));
+  const acquisition: [CaptureAcquisition] = [
+    {
+      requestedUrl: fetchUrl,
+      finalUrl: fetchUrl,
+      redirects: [],
+      contentType: "text/html",
+      status: 200,
+    },
+  ];
+  const binding = recipeBinding.parse({
+    version: 1,
+    bindingId: slug,
+    revision: 1,
+    editionYear: year,
+    origin,
+    entryPath: "/",
+    documentPaths: ["/"],
+    entryFetchPath: "/language/",
+    ...(entryMaxBytes && { entryMaxBytes }),
+  });
+  async function register(revision: number) {
+    const recipe = {
+      version: 2,
+      recipeId: slug,
+      revision,
+      engine: RECIPE_PROGRAM_ENGINE,
+      source: `
+        // Fixture revision ${revision}.
+        function parse({ documents: [doc] }) {
+          if (doc.body.includes("Unexpected brochure")) throw new Error("Unrecognized page");
+          return { candidate: {
+            schemaVersion: 1, festivalSlug: ${JSON.stringify(slug)}, sourceUrl: doc.url,
+            fetchedAt: doc.observedAt, evidence: [], observedEditionYears: [],
+            warnings: doc.body.includes("Details about") ? [${JSON.stringify(warning)}] : [],
+            ...(doc.body.includes("Ordinary sale") ? { ticketStatus: "sold_out" } : {})
+          } };
+        }
+      `,
+    } as const;
+    const registered = await registerRecipeDraft(
+      db,
+      { ...scope, draftRevision: revision },
+      binding,
+      recipe,
+    );
+    assert("auditId" in registered);
+    const draft = validateStoredRecipeDraft(binding, recipe, revision);
+    assert.equal(draft.kind, "program");
+    const key = recipeSourceAuthorityKey(source, revision, draft);
+    const review: RecipeSourceAuthorityReview = {
+      version: 1,
+      sourceSha256: key.sourceSha256,
+      pairSha256: key.pairSha256,
+      legacyCommitSha: sourceCommit,
+      inventoryEvidenceSha256: "b".repeat(64),
+      transport: "directEntry",
+      fields: [],
+      effects: ["manualReview"],
+    };
+    const approve = (reviewValue = review) =>
+      recordRecipeSourceAuthority(db, { ...scope, revision, review: reviewValue });
+    const reviewCapture = async (body: string) => {
+      const { id: authorityAuditId } = await approve();
+      const observedAt = new Date(Date.now() - 3_000).toISOString();
+      const expiresAt = new Date(Date.now() + 60_000).toISOString();
+      const captures: [Capture] = [{ url, format: "html", body, observedAt }];
+      const sealed = prepareProgramCaptureSet(binding, recipe, captures, expiresAt, acquisition);
+      const result = await runRecipeProgram(recipe.source, programCaptureInput(binding, captures));
+      assert.equal(result.status, "parsed");
+      assert(result.status === "parsed");
+      return {
+        revision,
+        captures,
+        programEvidence: {
+          version: 1 as const,
+          profile: "candidate" as const,
+          allowedFields: [],
+          evidenceAuthority: { archiveOnly: true as const },
+          authorityAuditId,
+          registrationAuditId: registered.auditId,
+          acquisition,
+          expiresAt,
+          programSha256: sealed.manifest.programSha256,
+          manifestSha256: sealed.sha256,
+          baselineSha256: migrationDigest(await baseline()),
+          outputSha256: migrationDigest(result.value),
+        },
+      };
+    };
+    return {
+      draft: { ...draft, editionId },
+      revision,
+      registrationAuditId: registered.auditId,
+      review,
+      approve,
+      reviewCapture,
+    };
+  }
+  const change = (
+    expectedGeneration: number,
+    target: Parameters<typeof changeRecipeActivation>[1]["target"],
+  ) =>
+    changeRecipeActivation(db, {
+      ...scope,
+      expectedGeneration,
+      target,
+      reason: "Exact archive parity",
+    });
+  async function claim() {
+    await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
+    const result = await claimRecipeSourceLease(db, {
+      ...scope,
+      owner: randomUUID(),
+      ttlMs: 120_000,
+    });
+    assert(result);
+    return result;
+  }
+  async function observe(body: string, status = 200) {
+    const lease = await claim();
+    const result = await executeDueRecipe(db, lease, trigger, () => async (target, options) => {
+      assert.equal(target, fetchUrl);
+      assert.equal(options?.redirect, "manual");
+      return Object.defineProperty(
+        new Response(body, { status, headers: { "content-type": "text/html" } }),
+        "url",
+        { value: fetchUrl },
+      );
+    });
+    const capture = await db.importerRecipeCaptureRun.findUnique({
+      where: { pinId: lease.pin.attemptId },
+      include: {
+        stagedAttempt: { include: { candidate: { include: { evidence: true, diffs: true } } } },
+      },
+    });
+    const manifest = capture && readSealedRecipeManifest(capture.manifest, capture.manifestSha256);
+    const event = await readRecipeImportEvent(db, lease.pin.attemptId);
+    return { result, capture, manifest, event, pin: lease.pin, source: await state() };
+  }
+  return {
+    scope,
+    slug,
+    where,
+    source,
+    url,
+    fetchUrl,
+    state,
+    active,
+    baseline,
+    register,
+    change,
+    observe,
+    claim,
+  };
+}
+
+test("archive-only scope requires exact manual authority and unchanged source identity", async (t) => {
+  const ordinary = await fixture(t, false);
+  const wrong = await ordinary.register(1);
+  await assert.rejects(() => wrong.approve(), /exact direct current manual source/);
+  const f = await fixture(t);
+  const draft = await f.register(1);
+  assert.throws(() => draft.approve({ ...draft.review, effects: ["manualReview", "publication"] }));
+  const target = await draft.reviewCapture(quiet);
+  const exact = target.programEvidence;
+  await assert.rejects(
+    () =>
+      f.change(0, {
+        ...target,
+        programEvidence: { ...exact, evidenceAuthority: { editionText: "Unrelated" } },
+      }),
+    /Invalid executable recipe selection evidence/,
+  );
+  await assert.rejects(
+    () =>
+      f.change(0, {
+        ...target,
+        programEvidence: { ...exact, manifestSha256: "f".repeat(64) },
+      }),
+    /Invalid executable recipe selection manifest/,
+  );
+  await assert.rejects(
+    () =>
+      f.change(0, {
+        ...target,
+        programEvidence: {
+          ...exact,
+          acquisition: [
+            {
+              ...exact.acquisition[0],
+              requestedUrl: f.url,
+              finalUrl: f.url,
+            },
+          ],
+        },
+      }),
+    /Invalid executable recipe selection transport/,
+  );
+  await assert.rejects(
+    () =>
+      f.change(0, {
+        ...target,
+        captures: [{ ...target.captures[0], url: f.url + "2026/" }],
+      }),
+    /Invalid executable recipe selection transport/,
+  );
+  const proposed = await draft.reviewCapture(proposesFacts);
+  await assert.rejects(() => f.change(0, proposed), /programCandidateOutOfScope/);
+  await assert.rejects(
+    () =>
+      f.change(0, {
+        ...target,
+        programEvidence: { ...exact, authorityAuditId: wrong.registrationAuditId },
+      }),
+    /registration or source did not match/,
+  );
+  const before = await f.state();
+  await f.change(0, target);
+  const approved = await db.$transaction((tx) =>
+    readProgramSelectionProof(tx, f.source.id, draft.draft, 1),
+  );
+  assert(approved?.controlCapture);
+  assert.deepEqual(approved.authority.allowedFields, []);
+  assert.equal(approved.authority.editionYear, year);
+  assert.equal(approved.authority.sourceUrl, f.url);
+  assert.equal((await f.state()).nextRunAt?.getTime(), before.nextRunAt?.getTime());
+  const replacement = await f.register(2);
+  await f.change(1, await replacement.reviewCapture(quiet));
+  assert.equal((await f.active())?.revision, 2);
+  const stale = await f.claim();
+  await f.change(2, await draft.reviewCapture(quiet));
+  assert.equal((await f.active())?.revision, 1);
+  let fetched = false;
+  await assert.rejects(() =>
+    executeDueRecipe(db, stale, trigger, () => async () => {
+      fetched = true;
+      throw new Error("A stale worker must be fenced before acquiring a capture");
+    }),
+  );
+  assert.equal(fetched, false);
+  assert.equal(
+    await db.importerRecipeCaptureRun.count({ where: { pinId: stale.pin.attemptId } }),
+    0,
+  );
+  await f.change(3, null);
+  assert.equal(await f.active(), null);
+});
+
+test("quiet archive and ambiguous warning reuse native cadence, exact holds and fetch failure audit", async (t) => {
+  const f = await fixture(t);
+  const original = await f.baseline();
+  await f.change(0, await (await f.register(1)).reviewCapture(quiet));
+  const observed = await f.observe(quiet);
+  assert.deepEqual(observed.result, { status: "unchanged" });
+  assert.equal(observed.capture?.stagedAttempt?.status, "UNCHANGED");
+  assert.equal(observed.event, null);
+  assert(observed.manifest?.version === 3);
+  assert.equal(observed.manifest?.documents[0].acquisition?.finalUrl, f.fetchUrl);
+  assert.equal(observed.manifest?.documents[0].url, f.url);
+  const firstWarning = await f.observe(uncertain);
+  assert.deepEqual(firstWarning.result, { status: "reviewPending" });
+  const staged = firstWarning.capture?.stagedAttempt?.candidate;
+  assert(staged);
+  assert.deepEqual(staged.warnings, [warning]);
+  assert.deepEqual(staged.diffs, []);
+  assert.deepEqual(staged.evidence, []);
+  assert.equal(staged.publishable, false);
+  assert.equal(firstWarning.source.consecutiveFailures, 0);
+  assert.equal(
+    firstWarning.source.nextRunAt!.getTime() - firstWarning.source.lastSuccessAt!.getTime(),
+    cadence * 1_000,
+  );
+  assert(firstWarning.event?.profile === "candidate");
+  const event = programCandidateReviewEvent.parse(
+    (await prepareImportEvent(db, firstWarning.event)).event,
+  );
+  assert.equal(event.decision, "warningHold");
+  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: true, obsolete: false });
+  const inspect = {
+    actorId: OPERATOR_ID,
+    event,
+    operation: "inspectProgramCandidateEvent",
+  } as const;
+  const receipt = await reviewProgramCandidateHold(db, inspect);
+  assert.equal(receipt.status, "ready");
+  assert(receipt.status === "ready");
+  const hold = {
+    ...inspect,
+    operation: "holdProgramCandidateEvent",
+    decisionSha256: receipt.decisionSha256,
+  } as const;
+  assert.deepEqual(
+    await reviewProgramCandidateHold(db, { ...hold, decisionSha256: "f".repeat(64) }),
+    {
+      status: "blocked",
+      reason: "intentMismatch",
+    },
+  );
+  const terminal = await reviewProgramCandidateHold(db, hold);
+  assert.equal(terminal.status, "held");
+  await db.importerRecipeCaptureBody.deleteMany({ where: { runId: event.captureId } });
+  assert.deepEqual(await reviewProgramCandidateHold(db, hold), terminal);
+  assert.equal((await f.observe(uncertain)).event, null);
+  assert.deepEqual((await f.observe(quiet)).result, { status: "unchanged" });
+  const reopened = await f.observe(uncertain);
+  assert.equal(reopened.event?.profile, "candidate");
+  const failure = await f.observe("Missing", 404);
+  assert.deepEqual(failure.result, { status: "failed", reason: "fetch_error" });
+  assert.equal(failure.capture, null);
+  assert.equal(failure.source.consecutiveFailures, 1);
+  assert.equal(failure.source.lastSuccessAt?.getTime(), reopened.source.lastSuccessAt?.getTime());
+  const failureAudit = await db.adminAuditEntry.findMany({
+    where: {
+      action: "ingestion.recipe.archive-fetch-failed",
+      metadata: { path: ["attemptPinId"], equals: failure.pin.attemptId },
+    },
+  });
+  assert.equal(failureAudit.length, 1);
+  assert.equal(
+    (await db.ingestionAttempt.findUniqueOrThrow({ where: { id: failureAudit[0].target! } }))
+      .httpStatus,
+    404,
+  );
+  assert.deepEqual(await f.baseline(), original);
+  assert.equal(await db.catalogPublication.count({ where: { festivalSlug: f.slug } }), 0);
+  assert.equal(await db.editionProvenance.count({ where: { editionId: f.scope.editionId } }), 0);
+});
+
+test("initial and recurring archive warnings never become automatic repair controls", async (t) => {
+  const f = await fixture(t);
+  const registered = await f.register(1);
+  await f.change(0, await registered.reviewCapture(uncertain));
+  const proof = await db.$transaction((tx) =>
+    readProgramSelectionProof(tx, f.source.id, registered.draft, 1),
+  );
+  assert(proof && "initialDiagnostic" in proof && proof.initialDiagnostic);
+  assert.equal(proof.controlCapture, undefined);
+  assert.equal((await f.active())?.revision, 1);
+  assert.deepEqual((await f.observe(uncertain)).result, { status: "reviewPending" });
+  async function repairCase() {
+    const failed = await f.observe(invalid);
+    assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
+    assert(failed.event?.profile === "program-repair");
+    return openProgramRepairCase(db, {
+      actorId: OPERATOR_ID,
+      sourceId: f.source.id,
+      failureAuditId: failed.event.failureAuditId,
+    });
+  }
+  assert.deepEqual(await repairCase(), { status: "blocked", reason: "healthyCaptureUnavailable" });
+  const control = await f.observe(quiet);
+  assert(control.capture);
+  assert.deepEqual((await f.observe(uncertain)).result, { status: "reviewPending" });
+  const afterQuiet = await repairCase();
+  assert.equal(afterQuiet.status, "opened");
+  assert(afterQuiet.status === "opened");
+  assert.equal(afterQuiet.healthy.captureId, control.capture.id);
+  const replacement = await f.register(2);
+  assert.deepEqual(
+    await prepareProgramRepair(db, {
+      caseId: afterQuiet.caseId,
+      sourceId: f.source.id,
+      actorId: OPERATOR_ID,
+      revision: replacement.revision,
+      registrationAuditId: replacement.registrationAuditId,
+    }),
+    { status: "blocked", reason: "replacementUnproven" },
+  );
+  assert.equal((await f.active())?.revision, 1);
+  assert.equal(await db.catalogPublication.count({ where: { festivalSlug: f.slug } }), 0);
+  await registered.approve({
+    ...registered.review,
+    fields: ["lineup"],
+    effects: ["publication", "provider", "otherNotifications"],
+  });
+  assert.deepEqual(
+    await openProgramRepairCase(db, {
+      actorId: OPERATOR_ID,
+      sourceId: f.source.id,
+      failureAuditId: afterQuiet.failureAuditId,
+    }),
+    { status: "blocked", reason: "selectionChanged" },
+  );
+});
+
+test("the archive-only scope cannot activate offline larger program entries", async (t) => {
+  const f = await fixture(t, true, 1024 * 1024);
+  const target = await (await f.register(1)).reviewCapture(quiet);
+  await assert.rejects(
+    () => f.change(0, target),
+    /larger entry requires reviewed activation support/,
+  );
+  assert.equal(await f.active(), null);
+});

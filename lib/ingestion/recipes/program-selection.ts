@@ -31,7 +31,11 @@ import {
   type Capture,
 } from "./capture.ts";
 import type { RecipeCatalogueContext } from "./catalogue-context.ts";
-import { matchesProgramSourceTransport, type loadApplicableStoredRecipeDraft } from "./drafts.ts";
+import {
+  isArchiveWatchSource,
+  matchesProgramSourceTransport,
+  type loadApplicableStoredRecipeDraft,
+} from "./drafts.ts";
 import { programCaptureInput } from "./program-captures.ts";
 import { projectDateReview } from "./review-date-plan.ts";
 import { verifyScopedLineupInterval } from "./review-lineup-scope.ts";
@@ -39,6 +43,7 @@ import { prepareProgramCaptureSet, readSealedRecipePair } from "./sealed-replay.
 import {
   readRecipeSourceAuthority,
   recipeSourceAuthorityKey,
+  recordsCompleteArchiveAuthority,
   recordsCompleteCandidateAuthority,
   recordsCompleteDateAuthority,
 } from "./source-authority.ts";
@@ -66,10 +71,16 @@ const candidateScope = {
   evidenceAuthority: programCandidateEvidenceAuthority,
   allowedFields: z
     .array(programCandidateField)
-    .min(1)
     .max(programCandidateField.options.length)
     .refine((fields) => new Set(fields).size === fields.length),
 };
+const matchesCandidateFields = ({
+  evidenceAuthority,
+  allowedFields,
+}: {
+  evidenceAuthority: { archiveOnly?: true };
+  allowedFields: readonly string[];
+}) => Boolean(evidenceAuthority.archiveOnly) === (allowedFields.length === 0);
 
 const evidence = {
   version: z.literal(1),
@@ -109,7 +120,8 @@ const candidateSelection = z
   .refine(
     ({ acquisition, evidenceAuthority }) =>
       acquisition.length === (evidenceAuthority.linkedText ? 2 : 1),
-  );
+  )
+  .refine(matchesCandidateFields);
 export const programSelectionEvidence = z.union([
   lineupSelection,
   cardSelection,
@@ -139,16 +151,30 @@ const lineupAuthority = z.strictObject({
   ...lineupScope,
 }) satisfies z.ZodType<ProgramLineupAuthority>;
 const datesAuthority = z.strictObject({ ...directSource, ...datesScope });
-const candidateAuthority = z.strictObject({
-  ...directSource,
-  ...candidateScope,
-}) satisfies z.ZodType<ProgramCandidateAuthority & { profile: "candidate" }>;
+const candidateAuthority = z
+  .strictObject({
+    ...directSource,
+    ...candidateScope,
+  })
+  .refine(matchesCandidateFields) satisfies z.ZodType<
+  ProgramCandidateAuthority & { profile: "candidate" }
+>;
 const cardAuthority = z.strictObject({ ...directSource, ...cardScope });
 const selectionProof = z.union([
   z.object({ ...proofFields, authority: lineupAuthority }),
   z.object({ ...proofFields, authority: cardAuthority }),
   z.object({ ...proofFields, authority: datesAuthority, authorityAuditId: id }),
-  z.object({ ...proofFields, authority: candidateAuthority, authorityAuditId: id }),
+  z
+    .object({
+      ...proofFields,
+      authority: candidateAuthority,
+      authorityAuditId: id,
+      initialDiagnostic: z.literal(true).optional(),
+    })
+    .refine(
+      ({ authority, controlCapture, initialDiagnostic }) =>
+        !initialDiagnostic || (authority.evidenceAuthority.archiveOnly && !controlCapture),
+    ),
 ]);
 export type ProgramAuthority =
   | z.infer<typeof lineupAuthority>
@@ -266,6 +292,7 @@ export async function readProgramSelectionSource(
   return {
     identity: { sourceUrl: source.url, festivalSlug: source.festivalSlug, editionYear },
     scopeKey: recipeSourceAuthorityKey(source, draft.revision, draft),
+    archiveEligible: isArchiveWatchSource(source),
   };
 }
 
@@ -276,6 +303,10 @@ export async function matchesProgramSourceAuthority(
   scope: ProgramAuthority | ProgramSelectionEvidence,
 ) {
   const review = await readRecipeSourceAuthority(tx, source.scopeKey);
+  if ("profile" in scope && scope.evidenceAuthority.archiveOnly)
+    return (
+      source.archiveEligible && review?.id === auditId && recordsCompleteArchiveAuthority(review)
+    );
   return (
     review?.id === auditId &&
     ("profile" in scope
@@ -395,14 +426,18 @@ export async function prepareProgramSelection(
       baseline,
       input.documents[1],
     );
-    if (proof.status !== "verified")
-      return blocked(
-        proof.status === "blocked" ? proof.reason : "Candidate cannot authorize selection",
-      );
+    if (proof.status === "blocked") return blocked(proof.reason);
+    if (proof.status === "diagnostic" && !evidenceAuthority.archiveOnly)
+      return blocked("Candidate cannot authorize selection");
     return {
       status: "verified" as const,
       documents: sealed.manifest.documents,
-      programProof: { ...pins, pairSha256: sealed.manifest.pairSha256, authority },
+      programProof: {
+        ...pins,
+        pairSha256: sealed.manifest.pairSha256,
+        authority,
+        ...(proof.status === "diagnostic" && { initialDiagnostic: true as const }),
+      },
     };
   }
 

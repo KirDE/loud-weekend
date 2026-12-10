@@ -162,6 +162,9 @@ export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
   const snapshot = await repairTransaction(db, (tx) => readProposal(tx, input));
   if (snapshot.status === "blocked") return snapshot;
   const { failed, healthy, draft, replacement, authority, baseline, metadata } = snapshot;
+  // An empty result cannot independently prove that a broken archive recognizer was repaired.
+  if ("profile" in authority && authority.evidenceAuthority.archiveOnly)
+    return repairBlocked("replacementUnproven");
   const failedInput = programCaptureInput(draft.binding, failed.captures);
   const healthyInput = programCaptureInput(draft.binding, healthy.captures);
 

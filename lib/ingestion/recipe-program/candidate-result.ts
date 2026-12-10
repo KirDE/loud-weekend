@@ -91,10 +91,21 @@ export function readProgramCandidate(
     return { status: "blocked" as const, reason: "programCaptureMismatch" as const };
 
   // Retain genuine legacy diagnostics without treating them as edition authority.
-  if (!fields.length)
+  if (!fields.length) {
+    if (scope.size === 0) {
+      if (
+        candidate.observedEditionYears.length ||
+        candidate.fieldEditionYears ||
+        candidate.artistListMode ||
+        candidate.lineupScope
+      )
+        return { status: "blocked" as const, reason: "programCandidateOutOfScope" as const };
+      if (!candidate.warnings.length) return { status: "decoded" as const, candidate, fields };
+    }
     return candidate.warnings.length
       ? { status: "diagnostic" as const, candidate }
       : { status: "blocked" as const, reason: "programCandidateOutOfScope" as const };
+  }
 
   if (
     candidate.observedEditionYears.length === 0 ||
