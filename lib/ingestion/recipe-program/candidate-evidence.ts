@@ -10,6 +10,7 @@ import { readVisibleLineupText } from "../recipes/scoped-lineup-links.ts";
 import { programEvidenceLocator } from "./evidence.ts";
 import { readProgramCandidate, type ProgramCandidateAuthority } from "./candidate-result.ts";
 import type { RecipeProgramDocument } from "./protocol.ts";
+import { readStructuredEvent, structuredEventAuthority } from "./structured-event-evidence.ts";
 
 const normalize = (value: string) => value.normalize("NFC").replace(/\s+/gu, " ").trim();
 const fold = (value: string) => normalize(value).toLowerCase();
@@ -49,6 +50,7 @@ export const programCandidateEvidenceAuthority = z
       .optional(),
     editionMarker: z.strictObject({ attribute, value: label }).optional(),
     artistMarker: attribute.optional(),
+    structuredEvent: structuredEventAuthority.optional(),
     tickets: z
       .strictObject({ url: exactUrl, text: label, scopeMarker: marker.optional() })
       .optional(),
@@ -108,6 +110,7 @@ const proposal = z.strictObject({
 const supported = new Set([
   "startDate",
   "endDate",
+  "city",
   "lineup",
   "status",
   "ticketsUrl",
@@ -411,7 +414,26 @@ function readVerifiedExcerpts(
     startDate: dates,
     endDate: dates,
   };
-  if (candidate.lineup !== undefined) {
+  const event =
+    authority.structuredEvent &&
+    readStructuredEvent(html, document.url, interval, authority.structuredEvent);
+  if (event?.status === "invalid") return;
+  let structuredLineup = false;
+  if (event?.status === "verified") {
+    if (event.city !== candidate.city) return;
+    if (event.city) excerpts.city = [event.excerpt, event.city].join(" | ");
+    if (event.lineup.length) {
+      const { lineup } = candidate;
+      if (
+        lineup?.length !== event.lineup.length ||
+        !event.lineup.every((name, index) => name === lineup[index])
+      )
+        return;
+      excerpts.lineup = [event.excerpt, ...event.lineup].join(" | ");
+      structuredLineup = true;
+    }
+  }
+  if (!structuredLineup && candidate.lineup !== undefined) {
     const lineup = readVerifiedLineup(
       html,
       scope,
@@ -424,7 +446,7 @@ function readVerifiedExcerpts(
   }
   if (
     candidate.status !== undefined &&
-    (candidate.status !== "partial" || excerpts.lineup === undefined)
+    (candidate.status !== "partial" || excerpts.lineup === undefined || structuredLineup)
   )
     return;
   excerpts.status = excerpts.lineup;
