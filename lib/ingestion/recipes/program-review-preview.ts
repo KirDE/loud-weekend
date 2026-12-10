@@ -16,13 +16,14 @@ export function verifyProgramObservation(
   document: RecipeProgramDocument,
   authority: ProgramAuthority,
   baseline?: RecipeCatalogueContext | null,
+  child?: RecipeProgramDocument,
 ):
   | ReturnType<typeof verifyProgramCardLineupEvidence>
   | ReturnType<typeof verifyProgramLineupEvidence>
   | ReturnType<typeof verifyProgramDateEvidence>
   | ReturnType<typeof verifyProgramCandidateEvidence> {
   if ("profile" in authority)
-    return verifyProgramCandidateEvidence(value, document, authority, baseline);
+    return verifyProgramCandidateEvidence(value, document, authority, baseline, child);
   if ("cardWitness" in authority)
     return verifyProgramCardLineupEvidence(value, document, authority);
   if ("artistPathPrefix" in authority)
@@ -63,22 +64,23 @@ export function programReviewPreview(
   baseline?: RecipeCatalogueContext | null,
 ) {
   if (
-    binding.documentPaths.length !== 1 ||
-    captures.length !== 1 ||
+    binding.documentPaths.length !== (binding.linkedText ? 2 : 1) ||
+    captures.length !== binding.documentPaths.length ||
     binding.editionYear !== authority.editionYear
   )
     return { status: "blocked" as const, reason: "programCaptureMismatch" as const };
   if (result.status !== "parsed")
     return { status: "blocked" as const, reason: "replayUnavailable" as const };
 
-  let document;
+  let documents;
   try {
-    [document] = programCaptureInput(binding, captures).documents;
+    documents = programCaptureInput(binding, captures).documents;
   } catch (error) {
     if (!(error instanceof RecipeReplayError)) throw error;
     return { status: "blocked" as const, reason: "programCaptureMismatch" as const };
   }
-  const verified = verifyProgramObservation(result.value, document, authority, baseline);
+  const [document, child] = documents;
+  const verified = verifyProgramObservation(result.value, document, authority, baseline, child);
   if (verified.status === "blocked") return verified;
   const observation = "observation" in verified ? verified.observation : undefined;
   const lineup = observation && "evidence" in observation ? observation : undefined;
@@ -88,15 +90,28 @@ export function programReviewPreview(
     url: document.url,
     observedAt: document.observedAt,
   };
+  const retainedEvidence = [evidence];
+  if (child)
+    retainedEvidence.push({
+      stepId: child.stepId,
+      documentSha256: sha256Text(child.body),
+      url: child.url,
+      observedAt: child.observedAt,
+    });
   const preview: ReturnType<typeof diagnoseRecipeReplay> = {
     bindingId: binding.bindingId,
     bindingRevision: binding.revision,
     recipeId: recipe.recipeId,
     recipeRevision: recipe.revision,
     editionYear: binding.editionYear,
-    documents: [evidence],
+    documents: retainedEvidence,
     observations: lineup ? { lineup } : {},
-    steps: [{ stepId: evidence.stepId, required: true, outcome: "collected", evidence }],
+    steps: retainedEvidence.map((item) => ({
+      stepId: item.stepId,
+      required: true,
+      outcome: "collected",
+      evidence: item,
+    })),
     requiredCollectionComplete: true,
   };
   return {

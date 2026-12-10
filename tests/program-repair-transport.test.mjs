@@ -94,6 +94,44 @@ test("the existing relay accepts only the exact restricted repair commands", () 
   assert(!message.includes("healthy original"));
 });
 
+const fixtureLinked = (item, content) => ({
+  ...item,
+  linkedText: {
+    url: ready.sourceUrl + "assets/module.js",
+    observedAt: "2026-12-10T01:00:00.000Z",
+    ...artifact(content),
+  },
+});
+const linkedReady = {
+  ...ready,
+  healthy: fixtureLinked(ready.healthy, "healthy official text"),
+  failed: fixtureLinked(ready.failed, "failed official text"),
+};
+
+test("the repair transport verifies both linked artifacts and matches their exact source route", () => {
+  const receive = (response) =>
+    executeProgramRepair("/usr/bin/ssh", [], inspect, () => ({
+      status: 0,
+      stdout: JSON.stringify(response),
+    }));
+  assert.deepEqual(receive(linkedReady), linkedReady);
+  assert.throws(
+    () => receive({ ...linkedReady, failed: ready.failed }),
+    /Incomplete program repair pair/,
+  );
+  for (const tampered of [
+    { ...linkedReady.failed.linkedText, url: "https://foreign.example.test/assets/module.js" },
+    { ...linkedReady.failed.linkedText, url: ready.sourceUrl + "assets/different.js" },
+    { ...linkedReady.failed.linkedText, text: "changed bytes" },
+  ])
+    assert.throws(() =>
+      receive({ ...linkedReady, failed: { ...linkedReady.failed, linkedText: tampered } }),
+    );
+
+  const prompt = eventPrompt(event, "/runbooks/importer");
+  assert(prompt.includes("failed-linked.txt") && prompt.includes("without executing"));
+});
+
 test("the receiver keeps the event retryable while its repair tool is unavailable", async () => {
   const root = await mkdtemp(join(tmpdir(), "program-receiver-"));
   try {
@@ -145,7 +183,9 @@ test(
         assert.deepEqual(request, request.operation === inspectProgramRepair ? inspect : apply);
         return {
           status: 0,
-          stdout: JSON.stringify(request.operation === inspectProgramRepair ? ready : applied),
+          stdout: JSON.stringify(
+            request.operation === inspectProgramRepair ? linkedReady : applied,
+          ),
         };
       };
       const opened = await runProgramRepairClient(
@@ -162,6 +202,12 @@ test(
         ready.failed.text,
       );
       assert(!JSON.stringify(opened).includes(ready.healthy.text));
+      assert.equal(opened.failedLinkedTextSha256, linkedReady.failed.linkedText.sha256);
+      assert.equal(
+        await readFile(join(opened.directory, "failed-linked.txt"), "utf8"),
+        linkedReady.failed.linkedText.text,
+      );
+      assert(!JSON.stringify(opened).includes(linkedReady.failed.linkedText.text));
       const replacement = join(opened.directory, "replacement.js");
       const send = () =>
         runProgramRepairClient(["repair-apply", ...args, ready.caseId], config, launch, root);
@@ -170,7 +216,13 @@ test(
       await rm(replacement);
       await writeFile(replacement, source, { mode: 0o600 });
       assert.deepEqual(await send(), applied);
-      for (const original of ["program.js", "healthy.html", "failed.html"])
+      for (const original of [
+        "program.js",
+        "healthy.html",
+        "failed.html",
+        "healthy-linked.txt",
+        "failed-linked.txt",
+      ])
         await assert.rejects(readFile(join(opened.directory, original)), { code: "ENOENT" });
       assert.equal(await readFile(replacement, "utf8"), source);
       assert.deepEqual(await send(), applied);

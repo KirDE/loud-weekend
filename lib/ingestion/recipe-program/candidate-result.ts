@@ -57,7 +57,7 @@ function isPublicationUrl(value: string) {
 /** Decode the existing candidate format against the exact captured input and registered write scope. */
 export function readProgramCandidate(
   value: unknown,
-  document: RecipeProgramDocument,
+  document: Pick<RecipeProgramDocument, "url" | "observedAt">,
   authority: ProgramCandidateAuthority,
 ) {
   const parsed = candidateResult.safeParse(value);

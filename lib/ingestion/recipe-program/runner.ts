@@ -29,7 +29,7 @@ const document = z.strictObject({
     .string()
     .max(2048)
     .pipe(z.url({ protocol: /^https$/ })),
-  format: z.enum(["html", "json"]),
+  format: z.enum(["html", "json", "text"]),
   observedAt: z.iso.datetime({ precision: 3 }),
   body: z.string().max(MiB),
 });

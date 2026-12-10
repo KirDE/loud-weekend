@@ -152,8 +152,16 @@ export async function reviewProgramRepairEvent(db: PrismaClient, command: Repair
       generation: inspected.generation,
       revision: inspected.program.revision,
       program: { sha256: inspected.program.sha256, text: inspected.program.source },
-      healthy: { sha256: inspected.healthy.documentSha256, text: inspected.healthy.body },
-      failed: { sha256: inspected.failed.documentSha256, text: inspected.failed.body },
+      healthy: {
+        sha256: inspected.healthy.documentSha256,
+        text: inspected.healthy.body,
+        ...(inspected.healthy.linkedText && { linkedText: inspected.healthy.linkedText }),
+      },
+      failed: {
+        sha256: inspected.failed.documentSha256,
+        text: inspected.failed.body,
+        ...(inspected.failed.linkedText && { linkedText: inspected.failed.linkedText }),
+      },
     };
   }
 

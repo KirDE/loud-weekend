@@ -31,6 +31,8 @@ function captureAtLimit(maxBytes: number) {
 }
 
 export const captureInput = captureAtLimit(MAX_DOCUMENT_BYTES);
+export const programCaptureFormat = z.enum(["html", "json", "text"]);
+export const programCaptureInputSchema = captureInput.extend({ format: programCaptureFormat });
 const declaredCaptureInput = captureAtLimit(MAX_DECLARED_DOCUMENT_BYTES);
 
 export function captureInputFor(maxBytes: number | undefined) {
@@ -53,6 +55,8 @@ export const captureAcquisition = z.strictObject({
 export type CaptureAcquisition = z.infer<typeof captureAcquisition>;
 
 export function supportsCaptureFormat(contentType: string, format: Capture["format"]) {
+  if (format === "text")
+    return contentType === "text/javascript" || contentType === "application/javascript";
   return format === "html"
     ? contentType === "text/html" || contentType === "application/xhtml+xml"
     : contentType === "application/json" ||
@@ -66,6 +70,8 @@ const acquisitionFailure = z.discriminatedUnion("reason", [
       "destinationChanged",
       "bodyTooLarge",
       "invalidEncoding",
+      "emptyBody",
+      "linkEvidence",
       "unexpectedContentType",
       "transport",
       "deadline",
@@ -107,7 +113,7 @@ export function captureContentType(header: string | null) {
   return parsed.success ? parsed.data : null;
 }
 
-export type Capture = z.infer<typeof captureInput>;
+export type Capture = z.infer<typeof programCaptureInputSchema>;
 
 export function sha256Text(text: string) {
   return createHash("sha256").update(text).digest("hex");

@@ -16,7 +16,7 @@ export function isRecipeProgramSource(source: unknown): source is string {
 export type RecipeProgramDocument = {
   stepId: string;
   url: string;
-  format: "html" | "json";
+  format: "html" | "json" | "text";
   observedAt: string;
   body: string;
 };

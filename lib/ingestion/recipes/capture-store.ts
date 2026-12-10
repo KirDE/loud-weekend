@@ -352,11 +352,14 @@ export async function storeApprovedProgramControl(
   acquisition: readonly CaptureAcquisition[],
   now: string,
 ) {
-  const [input] = captures;
-  if (captures.length !== 1 || input.observedAt > now)
+  if (
+    captures.length !== (draft.binding.linkedText ? 2 : 1) ||
+    captures.some(({ observedAt }) => observedAt > now)
+  )
     throw new Error("Approved program control is outside the retention window");
   const expiresAt = new Date(
-    Date.parse(input.observedAt) + MAX_VERIFIED_PROGRAM_CAPTURE_RETENTION_MS,
+    Math.min(...captures.map(({ observedAt }) => Date.parse(observedAt))) +
+      MAX_VERIFIED_PROGRAM_CAPTURE_RETENTION_MS,
   );
   if (expiresAt <= new Date(now))
     throw new Error("Approved program control is outside the retention window");
@@ -488,7 +491,7 @@ export async function readApprovedProgramControl(
     stored.run.expiresAt.toISOString() !== expiresAt ||
     stored.manifest.version !== 3 ||
     stored.manifest.programResult ||
-    stored.manifest.documents.length !== 1
+    stored.manifest.documents.length !== (draft.binding.linkedText ? 2 : 1)
   )
     return null;
   const verified = verifySealedProgramCaptures(

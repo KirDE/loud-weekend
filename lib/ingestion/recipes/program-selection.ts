@@ -31,7 +31,7 @@ import {
   type Capture,
 } from "./capture.ts";
 import type { RecipeCatalogueContext } from "./catalogue-context.ts";
-import { isDirectRecipeSource, type loadApplicableStoredRecipeDraft } from "./drafts.ts";
+import { matchesProgramSourceTransport, type loadApplicableStoredRecipeDraft } from "./drafts.ts";
 import { programCaptureInput } from "./program-captures.ts";
 import { projectDateReview } from "./review-date-plan.ts";
 import { verifyScopedLineupInterval } from "./review-lineup-scope.ts";
@@ -81,14 +81,13 @@ const evidence = {
   expiresAt: captureTimestamp,
 };
 
-const selectionEvidence = {
-  ...evidence,
-  acquisition: z.tuple([
-    captureAcquisition.refine(
-      ({ contentType }) => contentType === null || supportsCaptureFormat(contentType, "html"),
-    ),
-  ]),
-};
+const entryAcquisition = captureAcquisition.refine(
+  ({ contentType }) => contentType === null || supportsCaptureFormat(contentType, "html"),
+);
+const textAcquisition = captureAcquisition.refine(
+  ({ contentType }) => contentType !== null && supportsCaptureFormat(contentType, "text"),
+);
+const selectionEvidence = { ...evidence, acquisition: z.tuple([entryAcquisition]) };
 const lineupSelection = z.strictObject({ ...selectionEvidence, ...lineupScope });
 const cardScope = { allowedFields: lineupScope.allowedFields, cardWitness: programCardWitnessRef };
 const cardSelection = z.strictObject({ ...selectionEvidence, ...cardScope });
@@ -97,11 +96,20 @@ const datesSelection = z.strictObject({
   ...datesScope,
   authorityAuditId: id,
 });
-const candidateSelection = z.strictObject({
-  ...selectionEvidence,
-  ...candidateScope,
-  authorityAuditId: id,
-});
+const candidateSelection = z
+  .strictObject({
+    ...selectionEvidence,
+    ...candidateScope,
+    authorityAuditId: id,
+    acquisition: z.union([
+      z.tuple([entryAcquisition]),
+      z.tuple([entryAcquisition, textAcquisition]),
+    ]),
+  })
+  .refine(
+    ({ acquisition, evidenceAuthority }) =>
+      acquisition.length === (evidenceAuthority.linkedText ? 2 : 1),
+  );
 export const programSelectionEvidence = z.union([
   lineupSelection,
   cardSelection,
@@ -172,11 +180,16 @@ const registration = z.strictObject({
   revision: z.int().positive(),
   programSha256: digest,
 });
+const approvalDocument = z.object({
+  url: z.string(),
+  observedAt: captureTimestamp,
+  sha256: digest,
+});
 const receipt = z.object({
   revision: z.int().positive(),
   generation: z.int().positive(),
   editionId: id,
-  documents: z.tuple([z.object({ url: z.string(), observedAt: captureTimestamp, sha256: digest })]),
+  documents: z.union([z.tuple([approvalDocument]), z.tuple([approvalDocument, approvalDocument])]),
   programProof: selectionProof,
 });
 const programmedIntent = z.object({ [programSelectionReceiptKey]: digest });
@@ -244,7 +257,11 @@ export async function readProgramSelectionSource(
       requestHeaders: true,
     },
   });
-  if (!source || source.festivalId !== source.edition?.festivalId || !isDirectRecipeSource(source))
+  if (
+    !source ||
+    source.festivalId !== source.edition?.festivalId ||
+    !matchesProgramSourceTransport(source, draft.binding)
+  )
     return null;
   return {
     identity: { sourceUrl: source.url, festivalSlug: source.festivalSlug, editionYear },
@@ -262,7 +279,11 @@ export async function matchesProgramSourceAuthority(
   return (
     review?.id === auditId &&
     ("profile" in scope
-      ? recordsCompleteCandidateAuthority(review, scope.allowedFields)
+      ? recordsCompleteCandidateAuthority(
+          review,
+          scope.allowedFields,
+          scope.evidenceAuthority.linkedText ? "composedDocuments" : "directEntry",
+        )
       : recordsCompleteDateAuthority(review))
   );
 }
@@ -307,19 +328,29 @@ export async function prepareProgramSelection(
     migrationDigest(baseline) !== approval.baselineSha256
   )
     return blocked("Executable recipe catalogue baseline changed");
+  const linkedText = draft.binding.linkedText;
+  const count = linkedText ? 2 : 1;
   if (
-    draft.binding.documentPaths.length !== 1 ||
-    captures.length !== 1 ||
+    draft.binding.documentPaths.length !== count ||
+    captures.length !== count ||
+    Boolean(linkedText) !==
+      Boolean("profile" in approval && approval.evidenceAuthority.linkedText) ||
     captures[0].format !== "html" ||
     !captures[0].body.trim() ||
     draft.programSha256 !== approval.programSha256
   )
-    return blocked("Executable recipe requires one exact approved HTML document");
+    return blocked(
+      linkedText
+        ? "Executable recipe requires the exact approved linked text pair"
+        : "Executable recipe requires one exact approved HTML document",
+    );
   if (
     approval.expiresAt <= checkedAt ||
-    captures[0].observedAt > checkedAt ||
-    Date.parse(approval.expiresAt) - Date.parse(captures[0].observedAt) >
-      MAX_RECIPE_CAPTURE_RETENTION_MS
+    captures.some(
+      ({ observedAt }) =>
+        observedAt > checkedAt ||
+        Date.parse(approval.expiresAt) - Date.parse(observedAt) > MAX_RECIPE_CAPTURE_RETENTION_MS,
+    )
   )
     return blocked("Executable recipe selection capture has expired or is outside retention");
 
@@ -360,6 +391,7 @@ export async function prepareProgramSelection(
       input.documents[0],
       authority,
       baseline,
+      input.documents[1],
     );
     if (proof.status !== "verified")
       return blocked(
@@ -475,7 +507,7 @@ export async function readProgramSelectionProof(
   const {
     revision,
     editionId,
-    documents: [document],
+    documents: [document, child],
     programProof,
   } = parsed.data;
   const { authority } = programProof;
@@ -488,6 +520,13 @@ export async function readProgramSelectionProof(
     authority.sourceUrl !== draft.binding.origin + draft.binding.entryPath ||
     authority.editionYear !== draft.binding.editionYear ||
     document.url !== authority.sourceUrl ||
+    parsed.data.documents.length !== (draft.binding.linkedText ? 2 : 1) ||
+    Boolean(draft.binding.linkedText) !==
+      Boolean("profile" in authority && authority.evidenceAuthority.linkedText) ||
+    (child &&
+      (child.url !== draft.binding.origin + draft.binding.linkedText?.documentPath ||
+        child.observedAt < document.observedAt ||
+        child.observedAt > audit.createdAt.toISOString())) ||
     document.observedAt > audit.createdAt.toISOString() ||
     audit.createdAt.toISOString() >= programProof.expiresAt ||
     !(await matchesProgramRegistration(tx, sourceId, draft, programProof.registrationAuditId))

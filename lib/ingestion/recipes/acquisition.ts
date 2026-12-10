@@ -11,7 +11,7 @@ import {
   createLocalRecipeOriginBudget,
   type RecipeOriginBudget,
 } from "./origin-budget.ts";
-import { programDocumentRoutes } from "./program-captures.ts";
+import { programDocumentRoutes, provesLinkedTextRoute } from "./program-captures.ts";
 import { diagnoseRecipeReplay } from "./replay.ts";
 import {
   MAX_DOCUMENT_BYTES,
@@ -113,6 +113,7 @@ function createBoundedRecipeRequest(
       // The pinned recipe still chooses the parser; an explicit contradictory header cannot authorize input.
       if (
         !format ||
+        (format === "text" && contentType === null) ||
         (declaredType !== null &&
           (contentType === null || !supportsCaptureFormat(contentType, format)))
       ) {
@@ -211,7 +212,7 @@ export function createRecipeAcquirer(
   };
 }
 
-/** Acquire one direct document authorized by the already registered executable binding. */
+/** Acquire the exact direct entry or its one independently authorized linked document. */
 export function createProgramAcquirer(
   request: RequestDocument,
   claimOrigin: RecipeOriginBudget,
@@ -224,18 +225,45 @@ export function createProgramAcquirer(
     const route =
       requestedUrl === undefined ? routes[0] : routes.find(({ url }) => url === requestedUrl);
     if (!route) throw new Error("Program requested a document outside its bound public routes");
+    if (binding.linkedText && route.stepId !== "entry")
+      throw new Error("Linked text requires acquisition of its approved parent");
     const signal = AbortSignal.timeout(RECIPE_ACQUISITION_MS);
+    const deadline = performance.now() + RECIPE_ACQUISITION_MS;
     const result = await acquireOne(
       binding.origin,
       route.stepId === "entry" ? recipeEntryFetchUrl(binding) : route.url,
-      undefined,
+      binding.linkedText ? "html" : undefined,
       MAX_DOCUMENT_BYTES,
       signal,
-      performance.now() + RECIPE_ACQUISITION_MS,
+      deadline,
     );
     if ("reason" in result)
       return { captures: [], acquisition: [], failures: [{ ...result, stepId: route.stepId }] };
     const { receipt, ...capture } = result;
-    return { captures: [{ ...capture, url: route.url }], acquisition: [receipt], failures: [] };
+    const parent = { ...capture, url: route.url };
+    if (!binding.linkedText) return { captures: [parent], acquisition: [receipt], failures: [] };
+    const child = routes[1];
+    const unavailable = (failure: Failure) => ({
+      captures: [],
+      acquisition: [],
+      failures: [{ ...failure, stepId: child.stepId }],
+    });
+    if (!provesLinkedTextRoute(binding, parent)) return unavailable({ reason: "linkEvidence" });
+    const linked = await acquireOne(
+      binding.origin,
+      child.url,
+      "text",
+      MAX_DOCUMENT_BYTES,
+      signal,
+      deadline,
+    );
+    if ("reason" in linked) return unavailable(linked);
+    const { receipt: linkedReceipt, ...linkedCapture } = linked;
+    if (!linkedCapture.body.trim()) return unavailable({ reason: "emptyBody" });
+    return {
+      captures: [parent, { ...linkedCapture, url: child.url }],
+      acquisition: [receipt, linkedReceipt],
+      failures: [],
+    };
   };
 }

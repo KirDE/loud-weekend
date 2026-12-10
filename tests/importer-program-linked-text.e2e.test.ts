@@ -1,0 +1,486 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test, { type TestContext } from "node:test";
+import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
+import { db } from "../lib/db.ts";
+import { prepareImportEvent } from "../lib/ingestion/import-events.ts";
+import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
+import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
+import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
+import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
+import {
+  changeRecipeActivation,
+  readActiveStoredRecipe,
+} from "../lib/ingestion/recipes/activation.ts";
+import {
+  sha256Text,
+  type Capture,
+  type CaptureAcquisition,
+} from "../lib/ingestion/recipes/capture.ts";
+import { readRecipeCatalogueContext } from "../lib/ingestion/recipes/catalogue-context.ts";
+import {
+  recordRecipeSourceAuthority,
+  registerRecipeDraft,
+  validateStoredRecipeDraft,
+} from "../lib/ingestion/recipes/drafts.ts";
+import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
+import {
+  programRepairEvent,
+  readRecipeImportEvent,
+} from "../lib/ingestion/recipes/import-event.ts";
+import {
+  approveProgramCandidateReview,
+  inspectProgramCandidateReview,
+} from "../lib/ingestion/recipes/program-candidate-review.ts";
+import { programCaptureInput } from "../lib/ingestion/recipes/program-captures.ts";
+import { type ProgramSelectionEvidence } from "../lib/ingestion/recipes/program-selection.ts";
+import { recipeBinding } from "../lib/ingestion/recipes/schema.ts";
+import {
+  prepareProgramCaptureSet,
+  readSealedRecipeManifest,
+} from "../lib/ingestion/recipes/sealed-replay.ts";
+import { recipeSourceAuthorityKey } from "../lib/ingestion/recipes/source-authority.ts";
+import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+
+requireLocalDisposableDatabase(process.env.DATABASE_URL);
+test.after(() => db.$disconnect());
+
+const year = 2027;
+const city = "Example City";
+const nextCity = "Other City";
+const startDate = "2027-07-07";
+const endDate = "2027-07-10";
+const cadenceSeconds = 86_400;
+const path = "/assets/module-ver.js";
+const shell = '<head><script type="module" src="' + path + '"></script></head>';
+const statement = (location: string) => "07.-10. July 2027 | " + location + " Country";
+const asset = (location = city, version = "old") =>
+  "function OfficialHeader(){return r.jsx('p',{className:'banner',children:" +
+  JSON.stringify(statement(location)) +
+  "});} /* parser-variant:" +
+  version +
+  " */";
+
+function sourceProgram(slug: string, acceptsRepair = false) {
+  return String.raw`
+    function parse(input) {
+      const [entry, child] = input.documents;
+      if (!/parser-variant:(old${acceptsRepair ? "|new" : ""})/.test(child.body))
+        throw new Error("Unrecognized record variant");
+      const [witness, first, last, city] = /(\d{2})\.-(\d{2})\. July 2027 \| (.+?) Country/.exec(child.body);
+      const fields = { startDate: "2027-07-" + first, endDate: "2027-07-" + last, city };
+      return {candidate:{
+        ...fields, schemaVersion:1, festivalSlug:${JSON.stringify(slug)}, sourceUrl:entry.url,
+        fetchedAt:child.observedAt, warnings:[], observedEditionYears:[2027],
+        evidence:Object.keys(fields).map(field=>({field,sourceUrl:entry.url,observedAt:child.observedAt}))
+      },sourceProof:{document:child.stepId,statement:witness}};
+    }
+  `;
+}
+
+async function setup(t: TestContext) {
+  t.mock.method(globalThis, "fetch", async () => assert.fail("Unexpected external request"));
+  const slug = "native-linked-" + randomUUID();
+  const origin = "https://" + slug + ".example.test";
+  const url = origin + "/";
+  const childUrl = origin + path;
+  const admin = await db.user.create({ data: { email: slug + "@example.test", role: "ADMIN" } });
+  const festival = await db.festival.create({
+    data: {
+      slug,
+      name: "Example Festival",
+      city,
+      country: "Germany",
+      countryCode: "DE",
+      officialUrl: url,
+      genres: [],
+    },
+  });
+  const edition = await db.festivalEdition.create({
+    data: {
+      festivalId: festival.id,
+      year,
+      startDate: new Date(startDate),
+      endDate: new Date(endDate),
+      status: "PARTIAL",
+      ticketStatus: "AVAILABLE",
+      completeness: "PARTIAL",
+      recordState: "CURRENT",
+      sourceUpdatedAt: new Date("2026-01-01"),
+    },
+  });
+  const source = await db.festivalSource.create({
+    data: {
+      festivalId: festival.id,
+      festivalSlug: slug,
+      editionId: edition.id,
+      editionYear: year,
+      url,
+      strategies: ["json_ld_event"],
+      parserKey: "json_ld_event",
+      followLinkPattern: "^/assets/module-[a-z]+\\.js$",
+      refreshPolicy: "daily",
+      cadenceSeconds,
+      nextRunAt: new Date(Date.now() + 60_000),
+      enabled: true,
+      configurationBackfilledAt: new Date(),
+    },
+  });
+  const where = { id: source.id };
+  t.after(() => db.festivalSource.update({ where, data: { enabled: false } }));
+  const scope = { sourceId: source.id, editionId: edition.id, actorId: admin.id };
+  const binding = recipeBinding.parse({
+    version: 1,
+    bindingId: "linked-text",
+    revision: 1,
+    editionYear: year,
+    origin,
+    entryPath: "/",
+    documentPaths: ["/", path],
+    linkedText: { documentPath: path, selector: "head > script" },
+  });
+  const recipe = {
+    version: 2,
+    recipeId: binding.bindingId,
+    revision: 1,
+    engine: RECIPE_PROGRAM_ENGINE,
+    source: sourceProgram(slug),
+  };
+  const draft = await registerRecipeDraft(db, scope, binding, recipe);
+  assert("auditId" in draft);
+  const { sourceSha256, pairSha256 } = recipeSourceAuthorityKey(
+    source,
+    1,
+    validateStoredRecipeDraft(binding, recipe, 1),
+  );
+  const recordAuthority = (transport: "directEntry" | "composedDocuments") =>
+    recordRecipeSourceAuthority(db, {
+      ...scope,
+      revision: 1,
+      review: {
+        version: 1,
+        sourceSha256,
+        pairSha256,
+        transport,
+        legacyCommitSha: "1".repeat(40),
+        inventoryEvidenceSha256: "2".repeat(64),
+        fields: ["startDate", "endDate", "city"],
+        effects: ["publication", "dateMovedNotification", "manualReview"],
+      },
+    });
+  const get = (target: string, contentType: string): CaptureAcquisition => ({
+    requestedUrl: target,
+    finalUrl: target,
+    redirects: [],
+    status: 200,
+    contentType,
+  });
+  const acquisition: [CaptureAcquisition, CaptureAcquisition] = [
+    get(url, "text/html"),
+    get(childUrl, "text/javascript"),
+  ];
+  const captures: Capture[] = [
+    { url, format: "html", body: shell, observedAt: new Date(Date.now() - 3_000).toISOString() },
+    {
+      url: childUrl,
+      format: "text",
+      body: asset(),
+      observedAt: new Date(Date.now() - 2_000).toISOString(),
+    },
+  ];
+  const baseline = () => readRecipeCatalogueContext(db, edition.id, 5);
+  const expiresAt = new Date(Date.now() + 60_000).toISOString();
+  const sealed = prepareProgramCaptureSet(binding, recipe, captures, expiresAt, acquisition);
+  const output = await runRecipeProgram(recipe.source, programCaptureInput(binding, captures));
+  assert(output.status === "parsed", JSON.stringify(output));
+  const programEvidence: ProgramSelectionEvidence = {
+    version: 1,
+    profile: "candidate",
+    registrationAuditId: draft.auditId,
+    authorityAuditId: (await recordAuthority("directEntry")).id,
+    allowedFields: ["startDate", "endDate", "city"],
+    evidenceAuthority: {
+      linkedText: {
+        component: "OfficialHeader",
+        tag: "p",
+        className: "banner",
+        template: "{range} {year} | {city} Country",
+      },
+    },
+    acquisition,
+    expiresAt,
+    programSha256: sealed.manifest.programSha256,
+    manifestSha256: sealed.sha256,
+    baselineSha256: migrationDigest(await baseline()),
+    outputSha256: migrationDigest(output.value),
+  };
+  const select = () =>
+    changeRecipeActivation(db, {
+      ...scope,
+      expectedGeneration: 0,
+      reason: "Verify the bound example module under the existing source",
+      target: { revision: 1, captures, programEvidence },
+    });
+  await assert.rejects(select, /Executable recipe registration or source did not match/);
+  programEvidence.authorityAuditId = (await recordAuthority("composedDocuments")).id;
+  await select();
+  const active = await readActiveStoredRecipe(db, source.id, "preview");
+  assert(active?.kind === "program");
+  assert.equal(active.generation, 1);
+  assert.deepEqual(active.binding.linkedText, binding.linkedText);
+  const afterSelection = await db.festivalSource.findUniqueOrThrow({ where });
+  assert.equal(afterSelection.followLinkPattern, source.followLinkPattern);
+  assert.deepEqual(afterSelection.nextRunAt, source.nextRunAt);
+
+  async function run(body = asset(), status = 200) {
+    await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
+    const claim = await claimRecipeSourceLease(db, {
+      ...scope,
+      owner: randomUUID(),
+      ttlMs: 120_000,
+    });
+    assert(claim?.pin.program);
+    assert.equal(claim.catalogueContext?.version, 5);
+    const requested: string[] = [];
+    const result = await executeDueRecipe(
+      db,
+      claim,
+      { sourceCommit: "a".repeat(40), trigger: "SCHEDULE" },
+      () => async (target, options) => {
+        assert.equal(options.redirect, "manual");
+        requested.push(target);
+        return new Response(target === url ? shell : body, {
+          status: target === url ? 200 : status,
+          headers: { "content-type": target === url ? "text/html" : "text/javascript" },
+        });
+      },
+    );
+    assert.deepEqual(requested, [url, childUrl]);
+    const captured = await db.importerRecipeCaptureRun.findUnique({
+      where: { pinId: claim.pin.attemptId, recordedBy: "runtime:recipe-importer" },
+      include: { stagedAttempt: { include: { candidate: { include: { evidence: true } } } } },
+    });
+    return { result, captured, claim, after: await db.festivalSource.findUniqueOrThrow({ where }) };
+  }
+  return { source, scope, binding, recipe, run, baseline, childUrl, slug, programEvidence };
+}
+
+test("the ordinary composed attempt verifies child provenance and keeps city corrections protected", async (t) => {
+  const f = await setup(t);
+  const before = await f.baseline();
+  const healthy = await f.run();
+  assert.deepEqual(healthy.result, { status: "unchanged" });
+  const manifest = readSealedRecipeManifest(
+    healthy.captured?.manifest,
+    healthy.captured?.manifestSha256 ?? "",
+  );
+  assert(manifest?.version === 3);
+  assert.deepEqual(
+    manifest.documents.map(({ format }) => format),
+    ["html", "text"],
+  );
+  const evidence = healthy.captured?.stagedAttempt?.candidate?.evidence;
+  assert.equal(evidence?.length, 3);
+  assert(
+    evidence?.every(
+      (entry) => entry.sourceUrl === f.childUrl && entry.contentHash === sha256Text(asset()),
+    ),
+  );
+  assert.equal(healthy.after.consecutiveFailures, 0);
+  assert.equal(healthy.after.cadenceSeconds, cadenceSeconds);
+  assert.deepEqual(await f.baseline(), before);
+  const unavailable = await f.run("gone", 404);
+  assert.deepEqual(unavailable.result, { status: "failed", reason: "fetch_error" });
+  assert.equal(unavailable.captured, null);
+  assert.equal(unavailable.after.consecutiveFailures, 1);
+  assert.deepEqual(unavailable.after.lastSuccessAt, healthy.after.lastSuccessAt);
+  assert.equal(
+    unavailable.after.nextRunAt!.getTime() - unavailable.after.lastAttemptAt!.getTime(),
+    3_600_000,
+  );
+  const changed = await f.run(asset(nextCity));
+  assert.deepEqual(changed.result, { status: "reviewPending" });
+  assert.deepEqual(await f.baseline(), before);
+  assert.equal(await db.catalogPublication.count({ where: { festivalSlug: f.slug } }), 0);
+  await changeRecipeActivation(db, {
+    ...f.scope,
+    expectedGeneration: 1,
+    reason: "Restore the registered example legacy route",
+    target: null,
+  });
+  const state = await db.festivalSource.findUniqueOrThrow({ where: { id: f.source.id } });
+  assert.equal(state.followLinkPattern, f.source.followLinkPattern);
+});
+
+test("code-only repair receives and replays both sealed linked documents under the original cadence", async (t) => {
+  const f = await setup(t);
+  await db.user.upsert({
+    where: { id: OPERATOR_ID },
+    create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
+    update: { email: OPERATOR_EMAIL, role: "ADMIN" },
+  });
+  assert.deepEqual((await f.run()).result, { status: "unchanged" });
+  const failed = await f.run(asset(city, "new"));
+  assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
+  const queued = await readRecipeImportEvent(db, failed.claim.pin.attemptId);
+  assert(queued?.profile === "program-repair");
+  const event = programRepairEvent.parse((await prepareImportEvent(db, queued)).event);
+  const request = { actorId: OPERATOR_ID, event };
+  const ready = await reviewProgramRepairEvent(db, {
+    ...request,
+    operation: "inspectProgramRepairEvent",
+  });
+  assert(ready.status === "ready", JSON.stringify(ready));
+  assert.equal(ready.healthy.linkedText?.sha256, sha256Text(asset()));
+  assert.equal(ready.failed.linkedText?.sha256, sha256Text(asset(city, "new")));
+  const replaced = await reviewProgramRepairEvent(db, {
+    ...request,
+    operation: "applyProgramRepairEvent",
+    caseId: ready.caseId,
+    source: sourceProgram(f.slug, true),
+  });
+  assert(replaced.status === "applied", JSON.stringify(replaced));
+  const source = await db.festivalSource.findUniqueOrThrow({ where: { id: f.source.id } });
+  assert.deepEqual(source.nextRunAt, failed.after.nextRunAt);
+  assert.equal(source.followLinkPattern, f.source.followLinkPattern);
+  assert.deepEqual((await f.run(asset(city, "new"))).result, { status: "unchanged" });
+});
+
+test("a protected changed date reads and publishes the exact linked evidence once", async (t) => {
+  const f = await setup(t);
+  const updated = await f.run(asset().replace("07.-10.", "08.-11."));
+  assert.deepEqual(updated.result, { status: "reviewPending" });
+  const captured = updated.captured;
+  const candidate = captured?.stagedAttempt?.candidate;
+  assert(captured && candidate);
+  const key = {
+    actorId: f.scope.actorId,
+    candidateId: candidate.id,
+    captureId: captured.id,
+    manifestSha256: captured.manifestSha256,
+  };
+  const reviewed = await inspectProgramCandidateReview(db, key);
+  assert(reviewed.status === "ready", JSON.stringify(reviewed));
+  assert.deepEqual(
+    reviewed.changes.map(({ field }) => field),
+    ["startDate", "endDate"],
+  );
+  assert(reviewed.evidence.every(({ sourceUrl }) => sourceUrl === f.childUrl));
+  const command = {
+    actorId: key.actorId,
+    candidateId: key.candidateId,
+    intent: reviewed.intent,
+    confirmDateCorrection: true,
+  };
+  const applied = await approveProgramCandidateReview(db, command);
+  assert(applied.status === "approved" && applied.publicationId, JSON.stringify(applied));
+  assert.deepEqual(await approveProgramCandidateReview(db, command), applied);
+  const newBaseline = await f.baseline();
+  assert(newBaseline.version === 5);
+  assert.equal(newBaseline.startDate, "2027-07-08");
+  assert.equal(newBaseline.endDate, "2027-07-11");
+  assert.equal(newBaseline.city, city);
+  const saved = await db.editionProvenance.findMany({
+    where: { editionId: f.scope.editionId, field: { in: ["startDate", "endDate"] } },
+  });
+  assert.equal(saved.length, 2);
+  assert(saved.every(({ url }) => url === f.childUrl));
+});
+
+test("an independently approved child route revision may update its compiled presentation locator", async (t) => {
+  const f = await setup(t);
+  const documentPath = "/assets/module-next.js";
+  const childUrl = f.binding.origin + documentPath;
+  const binding = recipeBinding.parse({
+    ...f.binding,
+    revision: 2,
+    documentPaths: ["/", documentPath],
+    linkedText: { documentPath, selector: "head > script" },
+  });
+  const recipe = { ...f.recipe, revision: 2 };
+  const draft = await registerRecipeDraft(db, f.scope, binding, recipe);
+  assert("auditId" in draft);
+  const captures: Capture[] = [
+    {
+      url: f.source.url,
+      format: "html",
+      body: shell.replace(path, documentPath),
+      observedAt: new Date(Date.now() - 3_000).toISOString(),
+    },
+    {
+      url: childUrl,
+      format: "text",
+      body: asset().replace("OfficialHeader", "RevisedHeader"),
+      observedAt: new Date(Date.now() - 2_000).toISOString(),
+    },
+  ];
+  const acquisition: [CaptureAcquisition, CaptureAcquisition] = [
+    { ...f.programEvidence.acquisition[0] },
+    {
+      requestedUrl: childUrl,
+      finalUrl: childUrl,
+      redirects: [],
+      status: 200,
+      contentType: "text/javascript",
+    },
+  ];
+  const expiresAt = new Date(Date.now() + 60_000).toISOString();
+  const sealed = prepareProgramCaptureSet(binding, recipe, captures, expiresAt, acquisition);
+  const output = await runRecipeProgram(recipe.source, programCaptureInput(binding, captures));
+  assert(output.status === "parsed");
+  const programEvidence: ProgramSelectionEvidence = {
+    ...f.programEvidence,
+    registrationAuditId: draft.auditId,
+    acquisition,
+    expiresAt,
+    manifestSha256: sealed.sha256,
+    outputSha256: migrationDigest(output.value),
+    evidenceAuthority: {
+      linkedText: {
+        component: "RevisedHeader",
+        tag: "p",
+        className: "banner",
+        template: "{range} {year} | {city} Country",
+      },
+    },
+  };
+  const command = {
+    ...f.scope,
+    expectedGeneration: 1,
+    reason: "Approve the changed official linked route",
+    target: { revision: 2, captures, programEvidence },
+  };
+  await assert.rejects(
+    changeRecipeActivation(db, command),
+    /Executable recipe registration or source did not match/,
+  );
+  const { sourceSha256, pairSha256 } = recipeSourceAuthorityKey(
+    f.source,
+    2,
+    validateStoredRecipeDraft(binding, recipe, 2),
+  );
+  programEvidence.authorityAuditId = (
+    await recordRecipeSourceAuthority(db, {
+      ...f.scope,
+      revision: 2,
+      review: {
+        version: 1,
+        sourceSha256,
+        pairSha256,
+        transport: "composedDocuments",
+        legacyCommitSha: "1".repeat(40),
+        inventoryEvidenceSha256: "2".repeat(64),
+        fields: ["startDate", "endDate", "city"],
+        effects: ["publication", "dateMovedNotification", "manualReview"],
+      },
+    })
+  ).id;
+  await changeRecipeActivation(db, command);
+  const active = await readActiveStoredRecipe(db, f.source.id, "preview");
+  assert(active?.kind === "program");
+  assert.equal(active.generation, 2);
+  assert.deepEqual(active.binding.linkedText, binding.linkedText);
+  const unchanged = await db.festivalSource.findUniqueOrThrow({ where: { id: f.source.id } });
+  assert.deepEqual(unchanged.nextRunAt, f.source.nextRunAt);
+  assert.equal(unchanged.followLinkPattern, f.source.followLinkPattern);
+});

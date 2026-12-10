@@ -6,6 +6,7 @@ import { admissionVisible, namedCalendarRange } from "./admission-evidence.ts";
 
 export const closedDateStatementFormats = [
   "englishOrdinalRange",
+  "englishDottedRange",
   "englishInclusiveRange",
   "englishMonthDayChain",
   "englishDayList",
@@ -90,6 +91,11 @@ function calendarRange(value: string, year: number, format: Statement["format"])
       )
         return;
       return namedCalendarRange(year, month, Number(first), Number(last));
+    }
+    case "englishDottedRange": {
+      const parts = /^(\d{1,2})\.\s*[-–—]\s*(\d{1,2})\. ([a-z]+)$/i.exec(value);
+      if (parts) return namedCalendarRange(year, parts[3], Number(parts[1]), Number(parts[2]));
+      return;
     }
     case "englishInclusiveRange": {
       const parts = /^(\d{1,2}) (?:through|to) (\d{1,2}) ([a-z]+)$/i.exec(value);

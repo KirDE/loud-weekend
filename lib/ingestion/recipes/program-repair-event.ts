@@ -125,15 +125,17 @@ export async function programRepairFailureIsCurrent(
       bodies: { select: { position: true, body: true }, take: 3 },
     },
   });
-  if (!capture || capture.bodies.length !== 2) return false;
+  const expectedDocuments = selection.binding.linkedText ? 2 : 1;
+  if (!capture || capture.bodies.length !== expectedDocuments + 1) return false;
   const manifest = readSealedRecipeManifest(capture.manifest, capture.manifestSha256);
-  if (manifest?.version !== 3 || manifest.documents.length !== 1) return false;
-  const [{ url, format, observedAt }] = manifest.documents;
+  if (manifest?.version !== 3 || manifest.documents.length !== expectedDocuments) return false;
+  const [{ url, format }] = manifest.documents;
   if (
     url !== programAuthority.sourceUrl ||
     format !== "html" ||
-    observedAt > completedAt ||
-    observedAt < latest.claimedAt.toISOString() ||
+    manifest.documents.some(
+      (item) => item.observedAt > completedAt || item.observedAt < latest.claimedAt.toISOString(),
+    ) ||
     manifest.expiresAt !== capture.expiresAt.toISOString()
   )
     return false;
@@ -165,6 +167,7 @@ export async function programRepairFailureIsCurrent(
     input.documents[0],
     programAuthority,
     decodeRecipeCatalogueContext(latest.catalogueContext, editionId),
+    input.documents[1],
   );
   return evidence.status === "blocked" && evidence.reason === audit.reason;
 }

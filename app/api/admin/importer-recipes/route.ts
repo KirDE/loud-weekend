@@ -15,7 +15,11 @@ import { admissionSelectionEvidence } from "@/lib/ingestion/recipes/admission-se
 import { archiveEpisodeId } from "@/lib/ingestion/recipes/archive-review-episode";
 import { archiveEventCase } from "@/lib/ingestion/recipes/archive-event-hold";
 import { archiveSelectionEvidence } from "@/lib/ingestion/recipes/archive-selection";
-import { captureInput, captureInputFor } from "@/lib/ingestion/recipes/capture";
+import {
+  captureInput,
+  captureInputFor,
+  programCaptureInputSchema,
+} from "@/lib/ingestion/recipes/capture";
 import {
   diffRecipeDrafts,
   RecipeAdministratorRequiredError,
@@ -108,7 +112,10 @@ const selection = {
       }),
       z.strictObject({
         revision,
-        captures: z.tuple([captureInput]),
+        captures: z.union([
+          z.tuple([captureInput]),
+          z.tuple([captureInput, programCaptureInputSchema]),
+        ]),
         programEvidence: programSelectionEvidence,
       }),
     ])
@@ -124,7 +131,12 @@ const input = z.discriminatedUnion("operation", [
     revision,
     review: recipeSourceAuthorityReview,
   }),
-  z.strictObject({ operation: z.literal("preview"), sourceId: id, revision, captures }),
+  z.strictObject({
+    operation: z.literal("preview"),
+    sourceId: id,
+    revision,
+    captures: z.array(programCaptureInputSchema).min(1).max(MAX_DOCUMENTS),
+  }),
   z.strictObject({ operation: z.literal("shadow"), sourceId: id, revision }),
   earlyObservationInput,
   z.strictObject({

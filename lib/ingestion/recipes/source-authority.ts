@@ -103,6 +103,7 @@ export function recipeSourceAuthorityKey(
     fetchOverride: source.fetchUrl !== null,
     followLinkOverride: source.followLinkPattern !== null,
     headerOverride: source.requestHeaders !== null,
+    ...(pair.binding.linkedText && { legacyFollowLinkPattern: source.followLinkPattern }),
   });
   const pairSha256 = sha256Text(JSON.stringify({ binding: pair.binding, recipe: pair.recipe }));
   return { sourceId: id, editionId, revision, sourceSha256, pairSha256 };
@@ -151,10 +152,10 @@ export function recordsCompleteDateAuthority(
 export function recordsCompleteCandidateAuthority(
   authority: Awaited<ReturnType<typeof readRecipeSourceAuthority>>,
   allowedFields: ProgramCandidateAuthority["allowedFields"],
+  transport: "directEntry" | "composedDocuments" = "directEntry",
 ) {
   const review = authority?.review;
-  if (!review || review.transport !== "directEntry" || review.effects.includes("other"))
-    return false;
+  if (!review || review.transport !== transport || review.effects.includes("other")) return false;
   const fields = review.fields.flatMap((field) =>
     field === "ordinaryAdmission" ? ["ticketsUrl", "ticketStatus"] : [field],
   );

@@ -93,9 +93,23 @@ binding may name that exact direct fetch path. The source identity stays tied
 to its original registered URL. The capture records the actual requested and
 final URL. Transport still rejects any further redirect from the approved path.
 
-The worker acquires the registered entry and seals the original candidate with
-that input. It checks the candidate's source, observation time, edition and field
-coverage, then reads the claimed visible witnesses from the captured document.
+A composed source may authorize one exact same-origin module path and a unique
+script locator in the entry HTML. The worker verifies the link before the second
+GET and checks it again on sealed replay. Both complete documents must fit the
+existing byte, deadline and origin limits. A missing link, redirect or wrong
+media type fails the full collection and retains the normal retry policy.
+A changed module path requires a reviewed binding revision.
+
+JavaScript from the linked document is inert data. The verifier parses its
+syntax with the pinned Acorn package and requires a unique static statement in
+the approved component’s returned markup. The stored program owns the actual
+extraction. The verifier compares the exact dates, edition and locality, then
+records the child’s real URL, timestamp and hash as field evidence. The source
+still uses its original registered URL for selection, scheduling and rollback.
+
+The worker seals the original candidate with its collected inputs. It checks
+the candidate's source, observation time, edition and field coverage, then
+reads the claimed witnesses from the approved capture.
 Absent stock produces no stock change. Conflicting evidence and established
 date or roster changes that require review cannot publish automatically.
 
@@ -290,8 +304,8 @@ binding order with the entry first. It returns the parsed JSON or a bounded
 failure code and the program digest. Registration and preview leave source
 scheduling and activation untouched.
 
-Native executable selection starts with a single direct HTML source and
-a protected publication scope. For additive lineup output, keep the same
+Native executable selection binds the registered HTML entry, any approved
+linked input and a protected publication scope. For additive lineup output, keep the same
 source, official artist paths, coverage and ordered observations as the
 selected linked-lineup predecessor on the same captured bytes. A program
 with complete dated cards instead binds the immutable review recipe and
@@ -313,7 +327,7 @@ that includes field provenance. Later executable revisions keep the approved
 publication authority. The selection binds the registered
 program digest, reviewed output, capture manifest and frozen catalogue baseline.
 The ordinary worker pins the selected revision, acquires the approved
-document and runs the same stored parser. The capture quota and retention
+documents and runs the same stored parser. The capture quota and retention
 apply to both the source bytes and the raw parser output. The durable
 manifest keeps their digests and the bounded observation metadata needed
 to verify an existing receipt. Verified native program observations can

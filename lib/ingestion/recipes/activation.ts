@@ -87,7 +87,7 @@ function prepareActivationIntent(input: ActivationChange) {
   const submitted = target?.captures ?? [];
   const archive = target?.archiveEvidence !== undefined;
   const program = target?.programEvidence !== undefined;
-  if (submitted.length > (archive || program ? 1 : MAX_DOCUMENTS))
+  if (submitted.length > (archive ? 1 : program ? 2 : MAX_DOCUMENTS))
     throw new RecipeSelectionInputError("Unexpected captured document count");
   const captureLimit = archive ? MAX_DECLARED_DOCUMENT_BYTES : MAX_DOCUMENT_BYTES;
   const captures = submitted.map(({ url, format, observedAt, body }) => {
@@ -96,7 +96,7 @@ function prepareActivationIntent(input: ActivationChange) {
       Buffer.byteLength(body) > captureLimit ||
       typeof url !== "string" ||
       url.length > 2048 ||
-      !["html", "json"].includes(format) ||
+      !["html", "json", ...(program ? ["text"] : [])].includes(format) ||
       typeof observedAt !== "string" ||
       observedAt.length !== 24
     ) {
@@ -267,6 +267,7 @@ async function requireEquivalentProgramPredecessor(
   intent: NonNullable<ReturnType<typeof prepareActivationIntent>>,
   current: { revision: number | null; generation: number } | null,
   proof: NonNullable<Awaited<ReturnType<typeof readProgramSelectionReview>>>["programProof"],
+  replacement: StoredProgramDraft,
 ) {
   const wholeSource = "authorityAuditId" in proof;
   const conflict =
@@ -290,12 +291,27 @@ async function requireEquivalentProgramPredecessor(
       previous,
       current.generation,
     );
+    if (!approved) throw new RecipeSelectionConflictError(conflict);
+    const before = programAuthorityReceipt(approved.authority);
+    const after = proof.authority;
+    if (isDeepStrictEqual(before, after)) return;
     if (
-      !approved ||
-      !isDeepStrictEqual(programAuthorityReceipt(approved.authority), proof.authority)
+      !intent.programRepair &&
+      previous.binding.linkedText &&
+      replacement.binding.linkedText &&
+      previous.binding.linkedText.documentPath !== replacement.binding.linkedText.documentPath &&
+      "authorityAuditId" in proof &&
+      "profile" in before &&
+      "profile" in after &&
+      before.evidenceAuthority.linkedText &&
+      after.evidenceAuthority.linkedText &&
+      isDeepStrictEqual(
+        { ...before, evidenceAuthority: before.evidenceAuthority.linkedText.template },
+        { ...after, evidenceAuthority: after.evidenceAuthority.linkedText.template },
+      )
     )
-      throw new RecipeSelectionConflictError(conflict);
-    return;
+      return; // A separately reviewed module can have different compiled presentation locators.
+    throw new RecipeSelectionConflictError(conflict);
   }
   if ("cardWitness" in proof.authority) {
     const { cardWitness, sourceUrl } = proof.authority;
@@ -405,6 +421,7 @@ export async function changeRecipeActivation(
             intent,
             current,
             expectedProgram.programProof,
+            pair,
           );
           programDraft = pair;
         } else {

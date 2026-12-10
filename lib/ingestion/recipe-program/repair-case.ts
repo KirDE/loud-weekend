@@ -126,9 +126,19 @@ async function readRepairCapture(
   });
   const manifest = readSealedRecipeManifest(row.manifest, capture.manifestSha256);
   const document = manifest?.version === 3 && manifest.documents[0];
-  if (!document || capture.captures.length !== 1 || document.format !== "html") return null;
+  if (
+    !document ||
+    manifest.documents.length !== capture.captures.length ||
+    document.format !== "html"
+  )
+    return null;
   if (document.observedAt < capture.attempt.claimedAt) return null;
-  return { ...capture, baseline: capture.catalogueContext, document };
+  return {
+    ...capture,
+    baseline: capture.catalogueContext,
+    document,
+    documents: manifest.documents,
+  };
 }
 
 function isPinned(
@@ -174,6 +184,7 @@ export function verifyRepairResult(
     input.documents[0],
     authority,
     capture.baseline,
+    input.documents[1],
   );
   if (proof.status === "diagnostic") return repairBlocked("programCandidateEvidenceUnproven");
   if (proof.status === "blocked" || "observation" in proof) return proof;
@@ -443,8 +454,7 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
     !proof ||
     !registered ||
     proof.authority.festivalSlug !== registered.identity.festivalSlug ||
-    draft.binding.documentPaths.length !== 1 ||
-    draft.binding.documentPaths[0] !== draft.binding.entryPath
+    draft.binding.documentPaths.length !== (draft.binding.linkedText ? 2 : 1)
   )
     return repairBlocked("selectionChanged");
   const { authority } = proof;
@@ -457,7 +467,11 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
       !("authorityAuditId" in proof) ||
       scopeApproval.id !== proof.authorityAuditId ||
       !("profile" in authority
-        ? recordsCompleteCandidateAuthority(scopeApproval, authority.allowedFields)
+        ? recordsCompleteCandidateAuthority(
+            scopeApproval,
+            authority.allowedFields,
+            draft.binding.linkedText ? "composedDocuments" : "directEntry",
+          )
         : recordsCompleteDateAuthority(scopeApproval)))
   )
     return repairBlocked("selectionChanged");
@@ -664,6 +678,14 @@ export function readProgramRepairCase(db: PrismaClient, key: SourceKey & { caseI
       observedAt: capture.document.observedAt,
       documentSha256: capture.document.sha256,
       body: capture.captures[0].body,
+      ...(capture.captures[1] && {
+        linkedText: {
+          url: capture.captures[1].url,
+          observedAt: capture.captures[1].observedAt,
+          sha256: sha256Text(capture.captures[1].body),
+          text: capture.captures[1].body,
+        },
+      }),
     });
     return {
       status: "ready" as const,

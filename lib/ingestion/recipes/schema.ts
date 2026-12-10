@@ -53,13 +53,20 @@ export const recipeBinding = z
     entryPath: path,
     documentPaths: z.array(path).min(1).max(MAX_DOCUMENTS),
     entryFetchPath: path.optional(),
+    linkedText: z.strictObject({ documentPath: path, selector }).optional(),
   })
   .refine(
     (binding) =>
       new Set(binding.documentPaths).size === binding.documentPaths.length &&
       binding.documentPaths.includes(binding.entryPath) &&
       (binding.entryFetchPath === undefined ||
-        (binding.documentPaths.length === 1 && binding.entryFetchPath !== binding.entryPath)),
+        (binding.documentPaths.length === 1 && binding.entryFetchPath !== binding.entryPath)) &&
+      (!binding.linkedText ||
+        (binding.entryFetchPath === undefined &&
+          binding.documentPaths.length === 2 &&
+          binding.linkedText.documentPath !== binding.entryPath &&
+          binding.documentPaths.includes(binding.linkedText.documentPath) &&
+          /\.m?js$/.test(binding.linkedText.documentPath))),
   );
 
 export const recipeProgram = z.strictObject({
@@ -788,6 +795,8 @@ export function validateRecipePair(bindingInput: unknown, recipeInput: unknown) 
   const recipe = importerRecipe.parse(recipeInput);
   if (binding.entryFetchPath !== undefined)
     throw new RecipeTargetError("An explicit entry fetch path is exclusive to executable recipes");
+  if (binding.linkedText)
+    throw new RecipeTargetError("Linked text is exclusive to executable recipes");
   if (recipe.steps[0].organizerInterval && binding.documentPaths.length !== 1)
     throw new RecipeTargetError("Organizer interval requires a single authorized entry document");
   if (recipe.steps[0].lineupCardInterval && binding.documentPaths.length !== 1)
