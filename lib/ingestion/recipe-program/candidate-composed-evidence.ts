@@ -7,14 +7,26 @@ import { calendarInterval } from "../recipes/closed-date-range.ts";
 import { programCaptureInput } from "../recipes/program-captures.ts";
 import { recipeBinding, recipeProgram } from "../recipes/schema.ts";
 import { verifySealedProgramCaptures } from "../recipes/sealed-replay.ts";
+import { renderedTicketText } from "../rendered-ticket-text.ts";
 import { readOrdinaryPage, ordinaryPageAuthority } from "./candidate-composed-admission.ts";
-import { normalizedText, readTextBill, textBillAuthority } from "./candidate-composed-lineup.ts";
+import {
+  normalizedText,
+  readTextBill,
+  textBillAuthority,
+  usableEditorialBranch,
+} from "./candidate-composed-lineup.ts";
+import {
+  copyVisibleDescendants,
+  MAX_SCOPED_EVIDENCE_ELEMENTS,
+} from "./candidate-edition-witness.ts";
+import { programEvidenceLocator } from "./evidence.ts";
 import { readProgramCandidate, type ProgramCandidateAuthority } from "./candidate-result.ts";
 import type { RecipeProgramDocument } from "./protocol.ts";
 import { runRecipeProgram } from "./runner.ts";
 
 export const composedHtmlCandidateAuthority = z
   .strictObject({
+    homepageDateScope: programEvidenceLocator,
     titlePrefix: z
       .string()
       .min(1)
@@ -58,16 +70,47 @@ function officialDocument(document: RecipeProgramDocument) {
   return html;
 }
 
-function readHomepageDate(html: CheerioAPI, prefix: string, year: number) {
-  const title = html("title");
-  const value = normalizedText(title.text());
-  if (title.length !== 1 || !title.parent().is("head") || !value.startsWith(prefix)) return;
+function readDateStatement(value: string, prefix: string, year: number) {
+  if (!value.startsWith(prefix)) return;
   const parts = /^(\d{1,2})\.\s*[-–—]\s*(\d{1,2})\.(\d{1,2})\.(20\d{2})$/u.exec(
     value.slice(prefix.length),
   );
   if (!parts || Number(parts[4]) !== year) return;
-  const interval = calendarInterval(year, Number(parts[3]), Number(parts[1]), Number(parts[2]));
-  if (interval) return { interval, excerpt: value };
+  return calendarInterval(year, Number(parts[3]), Number(parts[1]), Number(parts[2]));
+}
+
+function readHomepageDate(html: CheerioAPI, prefix: string, year: number, scope: string) {
+  const title = html("title");
+  const excerpt = normalizedText(title.text());
+  if (title.length !== 1 || !title.parent().is("head")) return;
+  const interval = readDateStatement(excerpt, prefix, year);
+  const editorial = html(scope);
+  if (!interval || !usableEditorialBranch(html, editorial, year)) return;
+  const nodes = editorial.find("*").add(editorial);
+  if (nodes.length > MAX_SCOPED_EVIDENCE_ELEMENTS) return;
+  const disagrees = (value: string) => {
+    const dates = readDateStatement(value, prefix, year);
+    return dates && (dates.startDate !== interval.startDate || dates.endDate !== interval.endDate);
+  };
+  if (
+    nodes.toArray().some((node) => {
+      const box = html(node);
+      if (
+        !normalizedText(box.text()).includes(prefix.trim()) ||
+        !usableEditorialBranch(html, box, year)
+      )
+        return false;
+      return (
+        disagrees(normalizedText(renderedTicketText(copyVisibleDescendants(html, box)))) ||
+        box
+          .contents()
+          .toArray()
+          .some((child) => child.type === "text" && disagrees(normalizedText(child.data)))
+      );
+    })
+  )
+    return;
+  return { interval, excerpt };
 }
 
 function fieldEvidence(
@@ -91,7 +134,8 @@ function proveFields(
   authority: ComposedAuthority,
 ) {
   const { editionYear, allowedFields } = authority;
-  const { titlePrefix, lineup, admission } = authority.evidenceAuthority.composedHtml;
+  const { titlePrefix, homepageDateScope, lineup, admission } =
+    authority.evidenceAuthority.composedHtml;
   const [entry] = documents;
   const news = documents.find(({ stepId }) => stepId === lineup.role);
   const admissionPage = documents.find(({ stepId }) => stepId === admission.role);
@@ -131,7 +175,7 @@ function proveFields(
     return blocked;
 
   const homepage = officialDocument(entry);
-  const date = homepage && readHomepageDate(homepage, titlePrefix, editionYear);
+  const date = homepage && readHomepageDate(homepage, titlePrefix, editionYear, homepageDateScope);
   if (
     !date ||
     date.interval.startDate !== candidate.startDate ||
@@ -169,7 +213,7 @@ function proveFields(
     return blocked;
   if (admissionPage) {
     const tickets = officialDocument(admissionPage);
-    const proven = tickets && readOrdinaryPage(tickets, editionYear, admission);
+    const proven = tickets && readOrdinaryPage(tickets, admissionPage.url, editionYear, admission);
     if (
       !proven ||
       candidate.ticketsUrl !== admissionPage.url ||

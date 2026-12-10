@@ -1,6 +1,7 @@
 import type { CheerioAPI } from "cheerio";
 import { z } from "zod";
 import { admissionEnabled, admissionVisible } from "../recipes/admission-evidence.ts";
+import { renderedTicketText } from "../rendered-ticket-text.ts";
 import {
   forEdition,
   editionTemplate,
@@ -8,7 +9,10 @@ import {
   usableEditorialBranch,
   witnessText,
 } from "./candidate-composed-lineup.ts";
-import { hasCurrentEditionMarkers } from "./candidate-edition-witness.ts";
+import {
+  hasCurrentEditionMarkers,
+  MAX_SCOPED_EVIDENCE_ELEMENTS,
+} from "./candidate-edition-witness.ts";
 import { programEvidenceLocator } from "./evidence.ts";
 
 const label = z
@@ -42,10 +46,21 @@ export const ordinaryPageAuthority = z.strictObject({
     .strictObject({ selector: locator, available: editionTemplate, soldOut: editionTemplate })
     .refine(({ available, soldOut }) => available !== soldOut),
   cards: locator,
+  soldOutCardText: z
+    .array(label.max(64))
+    .min(1)
+    .max(8)
+    .refine((texts) => texts.every((text) => /[\p{L}\p{N}]/u.test(text))),
   product: labeled,
   duration: labeled,
   seller: z.strictObject({ selector: locator, url: sellerUrl, text: label }),
 });
+
+const words = (value: string) =>
+  normalizedText(value)
+    .toLowerCase()
+    .match(/[\p{L}\p{N}]+/gu)
+    ?.join(" ") ?? "";
 
 function sellerText(html: CheerioAPI, selected: ReturnType<CheerioAPI>) {
   const hidden = selected.find("*").filter((_, node) => !admissionVisible(html, html(node)));
@@ -56,6 +71,7 @@ function sellerText(html: CheerioAPI, selected: ReturnType<CheerioAPI>) {
 /** Prove navigation from the exact dated page, and claim stock only within its full-event product. */
 export function readOrdinaryPage(
   html: CheerioAPI,
+  documentUrl: string,
   year: number,
   scope: z.infer<typeof ordinaryPageAuthority>,
 ) {
@@ -81,22 +97,38 @@ export function readOrdinaryPage(
     witnessText(html, ordinary.find(scope.duration.selector)) !== scope.duration.text
   )
     return checkedSale;
+  const markup = ordinary.find("*");
+  if (markup.length > MAX_SCOPED_EVIDENCE_ELEMENTS) return;
   const controls = ordinary.find(scope.seller.selector);
   if (controls.length > 16 || controls.filter("a").length !== controls.length) return;
-  const active = controls.filter(
+  const allLinks = ordinary.find("a[href]");
+  if (allLinks.length > 32) return;
+  const activeLinks = allLinks.filter(
     (_, node) => admissionVisible(html, html(node)) && admissionEnabled(html, html(node)),
   );
-  const named = active.filter((_, node) => sellerText(html, html(node)) === scope.seller.text);
-  const approved = named.length === 1 && named.attr("href") === scope.seller.url;
+  const checkouts = activeLinks.filter((_, node) => {
+    const link = html(node);
+    const destination = URL.parse(link.attr("href")?.trim() ?? "", documentUrl)?.href;
+    return destination === scope.seller.url || sellerText(html, link) === scope.seller.text;
+  });
+  const approved =
+    checkouts.length === 1 &&
+    checkouts.filter(controls).length === 1 &&
+    checkouts.attr("href") === scope.seller.url &&
+    sellerText(html, checkouts) === scope.seller.text;
   const cardProof = [heading, lead, scope.product.text, scope.duration.text];
   if (lead === forEdition(scope.lead.soldOut, year)) {
-    if (active.length > 0) return;
+    if (activeLinks.filter(controls).length || checkouts.length) return;
     return {
       navigation: heading,
       stock: { value: "sold_out" as const, excerpt: cardProof.join(" | ") },
     };
   }
-  if (lead === forEdition(scope.lead.available, year) && approved) {
+  const prose = " " + words(renderedTicketText(ordinary)) + " ";
+  const soldOutCard = scope.soldOutCardText.some((label) =>
+    prose.includes(" " + words(label) + " "),
+  );
+  if (lead === forEdition(scope.lead.available, year) && approved && !soldOutCard) {
     return {
       navigation: heading,
       stock: {

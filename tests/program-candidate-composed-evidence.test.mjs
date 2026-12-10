@@ -38,6 +38,7 @@ const locales = {
     ticketsHeading: "Liput vuoden {year} Tuskaan",
     saleText: "Kaikki lipputyypit vuoden {year} Tuskaan ovat nyt myynnissä!",
     soldText: "Tuska {year} on loppuunmyyty!",
+    cardSoldText: "Loppuunmyyty",
     ticketName: "3 PÄIVÄÄ",
     ticketDays: "PE-SU",
     sellerSuffix: "lippuja",
@@ -54,6 +55,7 @@ const locales = {
     ticketsHeading: "Tickets to Tuska {year}",
     saleText: "All tickets for Tuska {year} are now on sale!",
     soldText: "Tuska {year} is sold out!",
+    cardSoldText: "Sold out",
     ticketName: "3 DAYS",
     ticketDays: "FRI-SUN",
     sellerSuffix: "tickets",
@@ -74,8 +76,11 @@ async function fixture(language = "fi") {
       );
       const url = origin + path;
       // The archived homepage fixture retains only title and discovery markup.
-      const withCanonical = index === 0 ? `<link rel="canonical" href="${url}">${body}` : body;
-      return { url, format: "html", body: withCanonical, observedAt: at(index * 1000) };
+      const homepage =
+        index === 0
+          ? `<link rel="canonical" href="${url}">${body.replace("<section", '<div id="content"><section')}</div>`
+          : body;
+      return { url, format: "html", body: homepage, observedAt: at(index * 1000) };
     }),
   );
   const [entry, news, tickets] = bodies;
@@ -132,6 +137,7 @@ async function fixture(language = "fi") {
     ],
     evidenceAuthority: {
       composedHtml: {
+        homepageDateScope: "#content",
         titlePrefix: "Tuska Festival - ",
         lineup: {
           role: "news",
@@ -153,6 +159,7 @@ async function fixture(language = "fi") {
             soldOut: local.soldText,
           },
           cards: ".ticket-info__ticket",
+          soldOutCardText: [local.cardSoldText],
           product: { selector: ".ticket-info__ticket-name", text: local.ticketName },
           duration: { selector: ".ticket-info__ticket-short", text: local.ticketDays },
           seller: {
@@ -349,5 +356,73 @@ test("navigation can stay verified when ordinary stock is absent, ancillary, dis
   assert.equal(
     actual.verifiedEvidence.some(({ field }) => field === "ticketStatus"),
     false,
+  );
+});
+
+test("visible competing date statements within the approved homepage region withhold a stale title", async () => {
+  const f = await fixture();
+  for (const [markup, expected] of [
+    ["<h2>Tuska Festival - 09.–11.7.2027</h2>", "blocked"],
+    ["<div>Tuska Festival - <strong>09.–11.7.2027</strong></div>", "blocked"],
+    ["Tuska Festival - 09.–11.7.2027", "blocked"],
+    ["<h2>Tuska Festival - 02.–04.7.2027</h2>", "verified"],
+    ["<h2 hidden>Tuska Festival - 09.–11.7.2027</h2>", "verified"],
+    ["<h2>Tuska Festival - 09.–11.7.2026</h2>", "verified"],
+  ]) {
+    const variant = replaceBody(f, 0, /<\/div>\s*$/u, markup + "</div>");
+    assert.equal(
+      (await verifySealedComposedProgramCandidate(await seal(variant), f.authority)).status,
+      expected,
+      markup,
+    );
+  }
+  const sidebar = replaceBody(
+    f,
+    0,
+    /<\/div>\s*$/u,
+    "</div><aside><h2>Tuska Festival - 09.–11.7.2027</h2></aside>",
+  );
+  assert.equal(
+    (await verifySealedComposedProgramCandidate(await seal(sidebar), f.authority)).status,
+    "verified",
+  );
+});
+
+test("ordinary card sold-out prose and surviving seller links both veto contrary proposals", async () => {
+  const f = await fixture();
+  assert.equal(f.candidate.ticketStatus, "available");
+  const contradictory = replaceBody(f, 2, "</article>", "<p>Loppuunmyyty</p></article>");
+  assert.equal(
+    (await verifySealedComposedProgramCandidate(await seal(contradictory), f.authority)).status,
+    "blocked",
+  );
+
+  const soldOut = replaceBody(
+    f,
+    2,
+    f.local.saleText.replace("{year}", "2027"),
+    f.local.soldText.replace("{year}", "2027"),
+  );
+  soldOut.candidate = { ...f.candidate, ticketStatus: "sold_out" };
+  const misclassified = replaceBody(
+    soldOut,
+    2,
+    /class="ticket-info__ticket-link"/gu,
+    'class="new-shop-link"',
+  );
+  assert.equal(
+    (await verifySealedComposedProgramCandidate(await seal(misclassified), f.authority)).status,
+    "blocked",
+  );
+
+  const disabled = replaceBody(
+    misclassified,
+    2,
+    /class="new-shop-link"/gu,
+    'class="new-shop-link" aria-disabled="true"',
+  );
+  assert.equal(
+    (await verifySealedComposedProgramCandidate(await seal(disabled), f.authority)).status,
+    "verified",
   );
 });
