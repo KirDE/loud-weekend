@@ -41,5 +41,7 @@ export async function readSealedLineupBinding(
   )
     return null;
   const approval = await readProgramSelectionProof(tx, sourceId, program, generation);
-  return approval ? { binding: program.binding, dateSelector, coverage: "partial" as const } : null;
+  return approval && "artistPathPrefix" in approval.authority
+    ? { binding: program.binding, dateSelector, coverage: "partial" as const }
+    : null;
 }

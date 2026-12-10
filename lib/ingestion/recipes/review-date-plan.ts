@@ -53,7 +53,12 @@ export function dateReviewDecision(
       manifestSha256,
       identity,
       baseline,
-      plan,
+      plan: {
+        status: plan.status,
+        observation: plan.observation,
+        changes: plan.changes,
+        requiresDateCorrection: plan.requiresDateCorrection,
+      },
     }),
   };
 }

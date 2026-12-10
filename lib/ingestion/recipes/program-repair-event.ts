@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
+import { verifyProgramDateEvidence } from "../recipe-program/date-evidence.ts";
 import { verifyProgramLineupEvidence } from "../recipe-program/evidence.ts";
 import type { readActiveStoredRecipe } from "./activation.ts";
 import { decodeRecipeCapturePayload, RECIPE_WORKER_LABEL } from "./capture-store.ts";
@@ -159,6 +160,9 @@ export async function programRepairFailureIsCurrent(
   const result = verified.programResult;
   if (result.status === "failed") return result.reason === audit.reason;
   const input = programCaptureInput(binding, verified.captures);
-  const evidence = verifyProgramLineupEvidence(result.value, input.documents[0], programAuthority);
+  const evidence =
+    "artistPathPrefix" in programAuthority
+      ? verifyProgramLineupEvidence(result.value, input.documents[0], programAuthority)
+      : verifyProgramDateEvidence(result.value, input.documents[0], programAuthority);
   return evidence.status === "blocked" && evidence.reason === audit.reason;
 }

@@ -23,8 +23,10 @@ import {
   type Captures,
 } from "./drafts.ts";
 import {
+  matchesProgramDateAuthority,
   matchesProgramRegistration,
   prepareProgramSelection,
+  programCatalogueVersion,
   programPairSha256,
   programSelectionEvidence,
   programSelectionReceiptKey,
@@ -206,13 +208,19 @@ async function readProgramSelectionReview(
           sourceId,
           draft,
           programEvidence.registrationAuditId,
-        ))
+        )) ||
+        ("authorityAuditId" in programEvidence &&
+          !(await matchesProgramDateAuthority(tx, source, programEvidence.authorityAuditId)))
       )
         throw new RecipeSelectionConflictError(
           "Executable recipe registration or source did not match",
         );
-      const baseline = await readRecipeCatalogueContext(tx, draft.editionId, 3);
-      return { draft, source, baseline, checkedAt: await selectionClock(tx) };
+      const baseline = await readRecipeCatalogueContext(
+        tx,
+        draft.editionId,
+        programCatalogueVersion(programEvidence),
+      );
+      return { draft, source: source.identity, baseline, checkedAt: await selectionClock(tx) };
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
   );
@@ -235,8 +243,14 @@ async function requireEquivalentProgramPredecessor(
   current: { revision: number | null; generation: number } | null,
   proof: NonNullable<Awaited<ReturnType<typeof readProgramSelectionReview>>>["programProof"],
 ) {
-  const conflict = "Executable recipe must preserve the current lineup authority";
-  if (!current?.revision) throw new RecipeSelectionConflictError(conflict);
+  const dates = "authorityAuditId" in proof;
+  const conflict = dates
+    ? "Executable recipe must preserve the current dates authority"
+    : "Executable recipe must preserve the current lineup authority";
+  if (!current?.revision) {
+    if (dates) return; // A reviewed whole-source dates program can take over the direct legacy source.
+    throw new RecipeSelectionConflictError(conflict);
+  }
   const previous = await loadApplicableStoredRecipeDraft(tx, {
     sourceId: intent.sourceId,
     revision: current.revision,
@@ -254,6 +268,8 @@ async function requireEquivalentProgramPredecessor(
   }
   const links = previous.recipe.steps[0].lineupLinkInterval;
   if (
+    !("artistPathPrefix" in proof.authority) ||
+    !("scopedLinks" in proof.observation) ||
     !links ||
     previous.binding.origin + previous.binding.entryPath !== proof.authority.sourceUrl ||
     links.artistPathPrefix !== proof.authority.artistPathPrefix ||
@@ -494,17 +510,24 @@ export async function changeRecipeActivation(
           const proof = expectedProgram.programProof;
           const source = await readProgramSelectionSource(tx, intent.sourceId, programDraft);
           const { sourceUrl, festivalSlug, editionYear } = proof.authority;
-          const baseline = await readRecipeCatalogueContext(tx, edition.id, 3);
+          const version = programCatalogueVersion(proof.authority);
+          const baseline = await readRecipeCatalogueContext(tx, edition.id, version);
           const now = await selectionClock(tx);
           if (
-            !isDeepStrictEqual(source, { sourceUrl, festivalSlug, editionYear }) ||
+            !source ||
+            !isDeepStrictEqual(source.identity, { sourceUrl, festivalSlug, editionYear }) ||
+            ("authorityAuditId" in proof &&
+              !(
+                proof.authorityAuditId &&
+                (await matchesProgramDateAuthority(tx, source, proof.authorityAuditId))
+              )) ||
             !(await matchesProgramRegistration(
               tx,
               intent.sourceId,
               programDraft,
               proof.registrationAuditId,
             )) ||
-            baseline.version !== 3 ||
+            baseline.version !== version ||
             migrationDigest(baseline) !== proof.baselineSha256 ||
             proof.expiresAt <= now
           )
@@ -614,7 +637,13 @@ export async function readActiveStoredRecipe(
   if (pair.kind === "declarative") return { ...pair, ...active };
   const proof = await readProgramSelectionProof(tx, sourceId, pair, selection.generation);
   const source = await readProgramSelectionSource(tx, sourceId, pair);
-  if (!proof || !source || source.festivalSlug !== proof.authority.festivalSlug)
+  if (
+    !proof ||
+    !source ||
+    source.identity.festivalSlug !== proof.authority.festivalSlug ||
+    ("authorityAuditId" in proof &&
+      !(await matchesProgramDateAuthority(tx, source, proof.authorityAuditId)))
+  )
     throw new RecipeNotApplicableError("Executable recipe selection has no matching approval");
   return { ...pair, ...active, programAuthority: proof.authority };
 }

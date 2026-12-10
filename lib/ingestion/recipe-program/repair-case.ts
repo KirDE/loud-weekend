@@ -17,15 +17,22 @@ import { readRecipeImportEvent } from "../recipes/import-event.ts";
 import { programCaptureInput } from "../recipes/program-captures.ts";
 import { readProgramFailureAudit } from "../recipes/program-repair-event.ts";
 import {
+  programCatalogueVersion,
   programPairSha256,
   readProgramSelectionProof,
   readProgramSelectionSource,
+  type ProgramAuthority,
   type StoredProgramDraft,
 } from "../recipes/program-selection.ts";
 import { lockRecipeReviewAdministrator } from "../recipes/review-preflight.ts";
 import { matchesRecipeStagingAudit } from "../recipes/review-receipt.ts";
 import { readSealedRecipeManifest } from "../recipes/sealed-replay.ts";
-import { verifyProgramLineupEvidence, type ProgramLineupAuthority } from "./evidence.ts";
+import {
+  readRecipeSourceAuthority,
+  recordsCompleteDateAuthority,
+} from "../recipes/source-authority.ts";
+import { verifyProgramDateEvidence } from "./date-evidence.ts";
+import { verifyProgramLineupEvidence } from "./evidence.ts";
 import type { RecipeProgramResult } from "./protocol.ts";
 
 const caseAction = "ingestion.recipe.program-repair.opened";
@@ -98,7 +105,12 @@ async function readRepairCapture(
   now: string,
 ) {
   const capture = await readProgramCaptureEvidence(tx, { id: captureId, actorId }, now);
-  if (capture.status !== "verified" || capture.catalogueContext?.version !== 3) return null;
+  if (
+    capture.status !== "verified" ||
+    !capture.catalogueContext ||
+    (capture.catalogueContext.version !== 3 && capture.catalogueContext.version !== 4)
+  )
+    return null;
   const row = await tx.importerRecipeCaptureRun.findUniqueOrThrow({
     where: { id: captureId },
     select: { manifest: true },
@@ -144,23 +156,26 @@ export function verifyRepairResult(
   draft: StoredProgramDraft,
   capture: Pick<VerifiedCapture, "captures">,
   result: RecipeProgramResult,
-  authority: ProgramLineupAuthority,
+  authority: ProgramAuthority,
 ) {
   if (result.status !== "parsed") return repairBlocked(result.reason);
   const input = programCaptureInput(draft.binding, capture.captures);
-  return verifyProgramLineupEvidence(result.value, input.documents[0], authority);
+  return "artistPathPrefix" in authority
+    ? verifyProgramLineupEvidence(result.value, input.documents[0], authority)
+    : verifyProgramDateEvidence(result.value, input.documents[0], authority);
 }
 
 async function readHealthyCaptureId(
   tx: Prisma.TransactionClient,
   key: Pick<CaseMetadata, "sourceId" | "generation" | "revision">,
-  authority: ProgramLineupAuthority,
+  authority: ProgramAuthority,
   lastSuccessAt: Date,
 ) {
   const { sourceId, generation, revision } = key;
+  const dates = !("artistPathPrefix" in authority);
   const latest = await tx.ingestionAttempt.findFirst({
     where: {
-      status: "REVIEW",
+      status: dates ? "UNCHANGED" : "REVIEW",
       error: null,
       endedAt: { lte: lastSuccessAt },
       requestedUrl: authority.sourceUrl,
@@ -174,15 +189,49 @@ async function readHealthyCaptureId(
     },
     orderBy: [{ endedAt: "desc" }, { id: "desc" }],
     select: {
+      id: true,
+      httpStatus: true,
+      finalUrl: true,
       candidate: { select: { id: true, sourceYear: true } },
       recipeCapture: { select: { id: true, pinId: true, manifestSha256: true } },
     },
   });
   if (!latest) return undefined;
   const { candidate, recipeCapture } = latest;
-  if (!candidate || candidate.sourceYear !== authority.editionYear || !recipeCapture?.pinId)
-    return null;
+  if (!recipeCapture?.pinId) return null;
   const { id: captureId, pinId: attemptPinId, manifestSha256 } = recipeCapture;
+  if (dates) {
+    if (candidate || latest.httpStatus !== 200 || latest.finalUrl !== authority.sourceUrl)
+      return null;
+    const [audit, duplicate] = await tx.adminAuditEntry.findMany({
+      where: {
+        actorId: null,
+        actorLabel: RECIPE_WORKER_LABEL,
+        action: "ingestion.recipe.acknowledge-dates",
+        target: latest.id,
+        createdAt: lastSuccessAt,
+      },
+      select: { metadata: true },
+      take: 2,
+    });
+    const parsed = z
+      .object({
+        captureId: z.uuidv4(),
+        attemptPinId: z.uuidv4(),
+        manifestSha256: sha256,
+        expectedYear: z.int(),
+      })
+      .safeParse(audit?.metadata);
+    return !duplicate &&
+      parsed.success &&
+      parsed.data.captureId === captureId &&
+      parsed.data.attemptPinId === attemptPinId &&
+      parsed.data.manifestSha256 === manifestSha256 &&
+      parsed.data.expectedYear === authority.editionYear
+      ? captureId
+      : null;
+  }
+  if (!candidate || candidate.sourceYear !== authority.editionYear) return null;
   const event = await readRecipeImportEvent(tx, attemptPinId);
   if (
     event?.notice !== "review" ||
@@ -261,12 +310,23 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
   if (
     !proof ||
     !registered ||
-    proof.authority.festivalSlug !== registered.festivalSlug ||
+    proof.authority.festivalSlug !== registered.identity.festivalSlug ||
     draft.binding.documentPaths.length !== 1 ||
     draft.binding.documentPaths[0] !== draft.binding.entryPath
   )
     return repairBlocked("selectionChanged");
   const { authority } = proof;
+  const version = programCatalogueVersion(authority);
+  const scopeApproval =
+    "authorityAuditId" in proof ? await readRecipeSourceAuthority(tx, registered.scopeKey) : null;
+  if (
+    version === 4 &&
+    (!scopeApproval ||
+      !("authorityAuditId" in proof) ||
+      scopeApproval.id !== proof.authorityAuditId ||
+      !recordsCompleteDateAuthority(scopeApproval))
+  )
+    return repairBlocked("selectionChanged");
   const pin = {
     sourceId,
     editionId: draft.editionId,
@@ -278,6 +338,7 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
   if (
     !isPinned(failed, pin) ||
     failed.attempt.id !== attemptPinId ||
+    failed.baseline.version !== version ||
     failed.document.observedAt > lastAttemptAt.toISOString()
   )
     return repairBlocked("failedCaptureUnavailable");
@@ -286,7 +347,7 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
     return repairBlocked("failedCaptureMismatch");
   if (lastSuccessAt && lastSuccessAt >= latest.claimedAt)
     return repairBlocked("healthyCaptureUnavailable");
-  const baseline = await readRecipeCatalogueContext(tx, draft.editionId, 3);
+  const baseline = await readRecipeCatalogueContext(tx, draft.editionId, version);
   const healthyId = lastSuccessAt
     ? await readHealthyCaptureId(tx, pin, authority, lastSuccessAt)
     : undefined;
@@ -305,6 +366,7 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
     healthyId &&
     lastSuccessAt &&
     isPinned(workerControl, pin) &&
+    workerControl.baseline.version === version &&
     workerControl.document.observedAt <= lastSuccessAt.toISOString() &&
     verifyRepairResult(draft, workerControl, workerControl.programResult, authority).status ===
       "verified"
@@ -343,6 +405,7 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
     metadata,
     draft,
     authority,
+    scopeApproval,
     baseline,
     failed,
     healthy: healthy.capture,

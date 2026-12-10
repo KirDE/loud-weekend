@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
+import { verifyProgramDateEvidence } from "../recipe-program/date-evidence.ts";
 import {
   verifyProgramLineupEvidence,
   type ProgramLineupAuthority,
@@ -16,12 +17,18 @@ import {
 import type { RecipeCatalogueContext } from "./catalogue-context.ts";
 import { isDirectRecipeSource, type loadApplicableStoredRecipeDraft } from "./drafts.ts";
 import { programCaptureInput } from "./program-captures.ts";
+import { projectDateReview } from "./review-date-plan.ts";
 import { verifyScopedLineupInterval } from "./review-lineup-scope.ts";
 import { prepareProgramCaptureSet } from "./sealed-replay.ts";
+import {
+  readRecipeSourceAuthority,
+  recipeSourceAuthorityKey,
+  recordsCompleteDateAuthority,
+} from "./source-authority.ts";
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
-const scope = {
+const lineupScope = {
   allowedFields: z.tuple([z.literal("lineup")]),
   artistPathPrefix: z
     .string()
@@ -35,6 +42,8 @@ const scope = {
     .refine((value) => !/\p{Cc}/u.test(value)),
 };
 
+const datesScope = { allowedFields: z.tuple([z.literal("startDate"), z.literal("endDate")]) };
+
 const evidence = {
   version: z.literal(1),
   registrationAuditId: id,
@@ -45,34 +54,53 @@ const evidence = {
   expiresAt: captureTimestamp,
 };
 
-export const programSelectionEvidence = z.strictObject({
+const selectionEvidence = {
   ...evidence,
-  ...scope,
   acquisition: z.tuple([
     captureAcquisition.refine(
       ({ contentType }) => contentType === null || supportsCaptureFormat(contentType, "html"),
     ),
   ]),
+};
+const lineupSelection = z.strictObject({ ...selectionEvidence, ...lineupScope });
+const datesSelection = z.strictObject({
+  ...selectionEvidence,
+  ...datesScope,
+  authorityAuditId: id,
 });
+export const programSelectionEvidence = z.union([lineupSelection, datesSelection]);
 export type ProgramSelectionEvidence = z.infer<typeof programSelectionEvidence>;
 export type StoredProgramDraft = Extract<
   Awaited<ReturnType<typeof loadApplicableStoredRecipeDraft>>,
   { kind: "program" }
 >;
 
-const selectionProof = z.object({
+const proofFields = {
   ...evidence,
   pairSha256: digest,
   controlCapture: z
     .strictObject({ id: z.uuidv4(), manifestSha256: digest, expiresAt: captureTimestamp })
     .optional(),
-  authority: z.strictObject({
-    sourceUrl: captureAcquisition.shape.requestedUrl,
-    festivalSlug: z.string().min(1).max(100),
-    editionYear: z.int().min(2000).max(2099),
-    ...scope,
-  }) satisfies z.ZodType<ProgramLineupAuthority>,
-});
+};
+const directSource = {
+  sourceUrl: captureAcquisition.shape.requestedUrl,
+  festivalSlug: z.string().min(1).max(100),
+  editionYear: z.int().min(2000).max(2099),
+};
+const lineupAuthority = z.strictObject({
+  ...directSource,
+  ...lineupScope,
+}) satisfies z.ZodType<ProgramLineupAuthority>;
+const datesAuthority = z.strictObject({ ...directSource, ...datesScope });
+const selectionProof = z.union([
+  z.object({ ...proofFields, authority: lineupAuthority }),
+  z.object({ ...proofFields, authority: datesAuthority, authorityAuditId: id }),
+]);
+export type ProgramAuthority = z.infer<typeof lineupAuthority> | z.infer<typeof datesAuthority>;
+
+export function programCatalogueVersion(scope: ProgramAuthority | ProgramSelectionEvidence) {
+  return "artistPathPrefix" in scope ? 3 : 4;
+}
 
 export const programSelectionReceiptKey = "selectionIntentProgramV1";
 export const recipeSelectionAction = "importer.recipe.selection.changed";
@@ -115,9 +143,14 @@ export async function readProgramSelectionSource(
       edition: { recordState: "CURRENT", year: editionYear },
     },
     select: {
+      id: true,
+      editionId: true,
+      editionYear: true,
       url: true,
       festivalSlug: true,
       festivalId: true,
+      parserKey: true,
+      strategies: true,
       edition: { select: { festivalId: true } },
       fetchUrl: true,
       followLinkPattern: true,
@@ -126,7 +159,19 @@ export async function readProgramSelectionSource(
   });
   if (!source || source.festivalId !== source.edition?.festivalId || !isDirectRecipeSource(source))
     return null;
-  return { sourceUrl: source.url, festivalSlug: source.festivalSlug, editionYear };
+  return {
+    identity: { sourceUrl: source.url, festivalSlug: source.festivalSlug, editionYear },
+    scopeKey: recipeSourceAuthorityKey(source, draft.revision, draft),
+  };
+}
+
+export async function matchesProgramDateAuthority(
+  tx: Prisma.TransactionClient,
+  source: NonNullable<Awaited<ReturnType<typeof readProgramSelectionSource>>>,
+  auditId: string,
+) {
+  const review = await readRecipeSourceAuthority(tx, source.scopeKey);
+  return review?.id === auditId && recordsCompleteDateAuthority(review);
 }
 
 export async function matchesProgramRegistration(
@@ -157,12 +202,15 @@ export async function matchesProgramRegistration(
 export async function prepareProgramSelection(
   draft: StoredProgramDraft,
   approval: ProgramSelectionEvidence,
-  source: NonNullable<Awaited<ReturnType<typeof readProgramSelectionSource>>>,
+  source: z.infer<z.ZodObject<typeof directSource>>,
   captures: readonly Capture[],
   baseline: RecipeCatalogueContext,
   checkedAt: string,
 ) {
-  if (baseline.version !== 3 || migrationDigest(baseline) !== approval.baselineSha256)
+  if (
+    baseline.version !== programCatalogueVersion(approval) ||
+    migrationDigest(baseline) !== approval.baselineSha256
+  )
     return blocked("Executable recipe catalogue baseline changed");
   if (
     draft.binding.documentPaths.length !== 1 ||
@@ -199,6 +247,27 @@ export async function prepareProgramSelection(
   const result = await runRecipeProgram(draft.recipe.source, input);
   if (result.status !== "parsed" || migrationDigest(result.value) !== approval.outputSha256)
     return blocked("Executable recipe output differs from the reviewed output");
+
+  if ("authorityAuditId" in approval && baseline.version === 4) {
+    const { allowedFields, acquisition: _acquisition, ...pins } = approval;
+    const authority = { ...source, allowedFields };
+    const proof = verifyProgramDateEvidence(result.value, input.documents[0], authority);
+    if (proof.status === "blocked") return proof;
+    const review = projectDateReview(proof.observation, source.sourceUrl, baseline);
+    if (review.status === "blocked") return review;
+    return {
+      status: "verified" as const,
+      documents: sealed.manifest.documents,
+      programProof: {
+        ...pins,
+        pairSha256: sealed.manifest.pairSha256,
+        authority,
+        observation: proof.observation,
+      },
+    };
+  }
+  if (!("artistPathPrefix" in approval) || baseline.version !== 3)
+    return blocked("Executable recipe selection has an invalid publication scope");
 
   const {
     allowedFields,
