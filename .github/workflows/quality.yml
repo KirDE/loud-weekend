@@ -200,7 +200,7 @@ jobs:
           RELEASE_CONTAINER: "1"
       - name: Validate migrations and health in the production container
         run: bash scripts/deploy/check-container-release.sh "$GITHUB_SHA"
-      - name: Validate Prisma in the extracted production archive
+      - name: Validate Prisma and importer in the extracted production archive
         run: |
           mkdir "$RUNNER_TEMP/prisma7-release"
           tar -xzf "$RUNNER_TEMP/python313-release.tar.gz" -C "$RUNNER_TEMP/prisma7-release"
@@ -209,6 +209,7 @@ jobs:
           .runtime/node node_modules/prisma/build/index.js generate
           .runtime/node node_modules/prisma/build/index.js migrate deploy
           .runtime/node scripts/deploy/check-prisma-release.mjs
+          .runtime/node scripts/deploy/check-importer-release.mjs
       - name: Validate archive in the production Python version
         run: |
           docker run --rm \

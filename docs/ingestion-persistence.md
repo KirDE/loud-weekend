@@ -97,8 +97,8 @@ For offline parity, a single direct HTML entry may explicitly opt into the
 existing 1 MiB document allowance with `entryMaxBytes: 1048576`. The bound
 limit is checked during acquisition and carried in the V3 capture descriptor
 for byte-for-byte replay. The default 512 KiB limit remains for ordinary
-entries and discovered links. Selection and native retention of a larger
-executable entry require separate review support.
+entries and linked program documents. Native retention of the larger
+entry requires the protected archive-only scope below.
 
 A composed source may authorize one exact same-origin module path and a unique
 script locator in the entry HTML. The worker verifies the link before the second
@@ -156,6 +156,19 @@ fetched. Each field's verified evidence uses the URL, observation time and
 digest of its own captured document. Conflicting or unproven fields block the
 combined proof. Native activation and automatic repair remain unavailable for
 this composed scope.
+
+An offline entry comparison can project a stored mixed candidate from two
+disjoint date scopes. Each has two `time` elements whose labels match their
+attributes, and the scopes agree on both endpoints. A conflicting current
+headline with the approved prefix in the reviewed editorial region blocks
+the proof. A screen-reader heading can corroborate an interval in an active
+DOM branch. Closed disclosure containers cannot provide date witnesses.
+The sealed acquisition pins the physical entry and the candidate keeps the
+registered source URL. The physical page's canonical metadata must agree
+with the sealed request. A separate exact navigation link can be proven
+independently. The report retains the original candidate
+and lists unsupported observations, including bill status and ticket stock.
+It grants no native selection or publication authority.
 
 The worker seals the original candidate with its collected inputs. It checks
 the candidate's source, observation time, edition and field coverage, then
@@ -412,6 +425,31 @@ the exact verified output and agree with the resulting catalogue dates.
 Execution failures preserve the sealed attempt and use ordinary source
 backoff. Previous reviewed revisions remain available through selection
 rollback.
+
+A direct official sellout notice can use `evidenceAuthority.stockStatement`
+with the standalone reviewed field `ticketStatus` and the `publication` and
+`otherNotifications` effects. The immutable authority identifies the exact
+edition heading, whole-event sellout statement, publication marker and the
+complete rendered text of the approved article. A unique editorial parent
+contains the article and can include one reviewed preceding navigation block.
+Additional material within this parent requires review. The witness verifies
+the official canonical and Open Graph URLs, the ordered captured stylesheet
+controls, and a bounded structure digest for the article and its ancestors.
+The digest binds tag ancestry and every attribute, including IDs, classes
+and data attributes that existing CSS can match. The verifier withholds stock
+when captured inline CSS can match the article, its descendants or ancestors
+through sibling, position or other external selector dependencies. It also
+withholds stock when a relevant selector cannot be checked conservatively.
+The verifier cannot detect changed external stylesheets at unchanged URLs.
+Decorative images must also be explicitly reviewed. The program
+output supplies its ordinary candidate. This lane supports only a stock sellout
+from the notice. Missing or changed evidence stages a diagnostic without stock
+facts. Keep this lane inactive in production until its protected diagnostic
+handoff is verified. A bounded digest of normalized changes in the verified
+editorial region distinguishes materially new wording from a repeated hold.
+Only the digest enters the warning. Unverified structural changes keep the
+ordinary diagnostic. Once a stock change publishes, it uses existing
+festival notifications and schedules no playlist refresh.
 
 Deploying this API does not change any selection. Default-mode release checks
 must read status only; exercise acquisition, selection and rollback on a disposable DB with mocked transport.
@@ -687,6 +725,10 @@ A single required archive entry can explicitly set `access.maxBytes` to
 786432 for one active embedded JSON script. Omitting either opt-in keeps the respective
 512 KiB or 64 KiB limit. Structured event JSON-LD keeps the 64 KiB limit,
 and the full acquired page still supplies the current and future year veto.
+A bounded archive entry may bind an exact same-origin `entryFetchPath` in
+a new reviewed revision. The original source URL still identifies the
+observation. Acquisition receipts and replay require the explicit physical
+URL for both request and response, with an empty redirect chain.
 
 The `mediaCohort` archive profile uses the exact canonical homepage.
 Its recipe declares separate media and news sections, a dated same-origin
@@ -734,7 +776,7 @@ Neither branch writes catalogue facts, subscription notifications or playlists.
 Production cutover requires an accepted exact comparison and a verified
 review destination.
 
-An executable candidate may take over an ordinary-size direct archive check
+An executable candidate may take over a direct archive check
 with `evidenceAuthority.archiveOnly: true` and an empty `allowedFields`.
 The source must still be a current, directly acquired `manual_review`-only
 binding. The protected scope receipt must approve an empty field set and the
@@ -747,7 +789,18 @@ An initial warning authorizes only this scope and does not create a healthy
 repair control. Fetch errors keep the archive failure audit and native backoff.
 Replacing a broken recognizer requires a reviewed program selection because
 its empty output alone cannot prove an automatic repair.
-The larger executable entry allowance remains available for offline replay.
+The approved archive-only scope can use the existing 1 MiB limit for one
+direct HTML entry when the immutable binding explicitly opts in. PostgreSQL
+verifies the exact V3 seal, entry bytes, approved route, active source and
+selection receipt, and the initial control or worker claim before accepting
+the entry and its single permitted worker result. The existing aggregate
+capture quota and expiry still apply.
+When replacing a declarative archive, selection compares both results on
+the same retained direct capture and binds the prior revision and pair for
+an exact DB-to-DB rollback. Operational attempts run the selected program.
+If the former route redirects, establish a working reviewed declarative
+revision on the new direct route first. Its historical predecessor and
+previously sealed captures retain their original route and digests.
 
 Offline diagnostics report a collected, failed or not-attempted outcome for
 each graph step. Linked steps are required unless the pinned recipe marks

@@ -46,7 +46,10 @@ import {
   inspectProgramCandidateReview,
 } from "@/lib/ingestion/recipes/program-candidate-review";
 import { reviewProgramCandidateHold } from "@/lib/ingestion/recipes/program-candidate-hold";
-import { programSelectionEvidence } from "@/lib/ingestion/recipes/program-selection";
+import {
+  isArchiveProgramScope,
+  programSelectionEvidence,
+} from "@/lib/ingestion/recipes/program-selection";
 import { RecipeReplayError } from "@/lib/ingestion/recipes/replay";
 import { reviewArchiveEvent } from "@/lib/ingestion/recipes/review-archive-event";
 import {
@@ -118,6 +121,13 @@ const selection = {
           z.tuple([captureInput, programCaptureInputSchema]),
         ]),
         programEvidence: programSelectionEvidence,
+      }),
+      z.strictObject({
+        revision,
+        captures: z.tuple([
+          captureInputFor(MAX_DECLARED_DOCUMENT_BYTES).extend({ format: z.literal("html") }),
+        ]),
+        programEvidence: programSelectionEvidence.refine(isArchiveProgramScope),
       }),
     ])
     .nullable(),

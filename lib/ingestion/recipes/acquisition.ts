@@ -214,7 +214,7 @@ export function createRecipeAcquirer(
       const url = binding.origin + recipeStepPath(binding, step);
       const result = await acquireOne(
         binding.origin,
-        url,
+        step.access.kind === "entry" ? recipeEntryFetchUrl(binding) : url,
         step.format,
         recipeStepByteLimit(step),
         signal,

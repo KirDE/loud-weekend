@@ -165,7 +165,10 @@ async function stageReview(
           parserVersions: { binding: preview.bindingRevision, recipe: preview.recipeRevision },
           status: archive || unchangedDates ? "UNCHANGED" : "REVIEW",
           error: outcome === "success" ? null : `Recipe collection: ${outcome}`,
-          ...((match.archiveWatch || match.datePlan) && { finalUrl: entryUrl, httpStatus: 200 }),
+          ...((match.archiveWatch || match.datePlan) && {
+            finalUrl: match.archiveEntryFetchUrl ?? entryUrl,
+            httpStatus: 200,
+          }),
         },
       });
       if (settled) {
