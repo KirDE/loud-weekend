@@ -27,7 +27,11 @@ import {
   programReviewPreview,
   readSealedProgramDateObservation,
 } from "./program-review-preview.ts";
-import { readProgramSelectionProof } from "./program-selection.ts";
+import {
+  matchesProgramDateAuthority,
+  readProgramSelectionProof,
+  readProgramSelectionSource,
+} from "./program-selection.ts";
 import { recipeCollectionOutcome } from "./replay.ts";
 import { projectDateReview } from "./review-date-plan.ts";
 import { readDateReviewApproval } from "./review-date-receipt.ts";
@@ -62,6 +66,7 @@ type ReviewBlocker =
   | "programDateIntervalUnproven"
   | "dateAcquisitionUnproven"
   | "dateSourceMismatch"
+  | "dateSourceScopeIncomplete"
   | "dateApplicationPending"
   | "admissionAcquisitionUnproven"
   | "admissionSourceMismatch"
@@ -107,6 +112,11 @@ async function replayProgramReview(
   );
   if (!selection) return { status: "blocked" as const, reason: "attemptNotCurrent" as const };
   const { authority } = selection;
+  if ("authorityAuditId" in selection) {
+    const source = await readProgramSelectionSource(tx, attempt.sourceId, { ...draft, editionId });
+    if (!source || !(await matchesProgramDateAuthority(tx, source, selection.authorityAuditId)))
+      return { status: "blocked" as const, reason: "dateSourceScopeIncomplete" as const };
+  }
   const projected = programReviewPreview(draft, capture.captures, capture.programResult, authority);
   if (projected.status === "blocked") return projected;
   const { preview } = projected;
