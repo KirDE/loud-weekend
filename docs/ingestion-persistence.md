@@ -145,6 +145,19 @@ digest of its own captured document. Conflicting or unproven fields block the
 combined proof. Native activation and automatic repair remain unavailable for
 this composed scope.
 
+An offline entry comparison can project a stored mixed candidate from two
+disjoint date scopes. Each has two `time` elements whose labels match their
+attributes, and the scopes agree on both endpoints. A conflicting current
+headline with the approved prefix in the reviewed editorial region blocks
+the proof. A screen-reader heading can corroborate an interval in an active
+DOM branch. Closed disclosure containers cannot provide date witnesses.
+The sealed acquisition pins the physical entry and the candidate keeps the
+registered source URL. The physical page's canonical metadata must agree
+with the sealed request. A separate exact navigation link can be proven
+independently. The report retains the original candidate
+and lists unsupported observations, including bill status and ticket stock.
+It grants no native selection or publication authority.
+
 The worker seals the original candidate with its collected inputs. It checks
 the candidate's source, observation time, edition and field coverage, then
 reads the claimed witnesses from the approved capture.
