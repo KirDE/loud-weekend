@@ -213,3 +213,20 @@ test("archive markers veto only the branches that supply the dates and city", ()
   );
   assert.equal(verify(unrelated).status, "verified");
 });
+
+test("edition markers on visible descendants follow the text they contribute", () => {
+  const primary = (value) => fixture.replace(dateCity, value);
+  const supporting = (value) => fixture.replace("<p>" + dateCity, "<p>" + value);
+  const marked = (year, value) => `<span data-edition-year="${year}">${value}</span>`;
+  assert.deepEqual(verify(primary(marked(2026, dateCity))), blocked);
+  assert.deepEqual(
+    verify(supporting(marked(2026, "<strong>7.–10.</strong>") + dateCity.slice(6))),
+    blocked,
+  );
+  assert.deepEqual(
+    verify(fixture.replace("Festival Information", marked(2026, "Festival Information"))),
+    blocked,
+  );
+  assert.equal(verify(primary(marked(2027, dateCity))).status, "verified");
+  assert.equal(verify(primary(marked(2026, "") + dateCity)).status, "verified");
+});

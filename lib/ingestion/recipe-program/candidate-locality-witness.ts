@@ -182,10 +182,15 @@ function readSite(
     contains(labelNode, statementNode)
   )
     return;
+  const textDescendants = label
+    .find("*")
+    .add(selected.find("*"))
+    .filter((_, node) => Boolean(text(html(node).text())));
   const branches = label
     .add(selected)
     .add(label.parentsUntil("html"))
-    .add(selected.parentsUntil("html"));
+    .add(selected.parentsUntil("html"))
+    .add(textDescendants);
   if (!hasCurrentEditionMarkers(html, branches, editionYear)) return;
   return { region, statement };
 }
