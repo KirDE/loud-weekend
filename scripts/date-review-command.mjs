@@ -5,6 +5,7 @@ export const inspectDateOperation = "inspectDateEvent";
 export const approveDateOperation = "approveDateEvent";
 export const inspectCandidateOperation = "inspectProgramCandidateEvent";
 export const approveCandidateOperation = "approveProgramCandidateEvent";
+export const holdCandidateOperation = "holdProgramCandidateEvent";
 
 const id = /^[a-zA-Z0-9_-]{1,160}$/;
 const digest = /^[a-f0-9]{64}$/;
@@ -23,6 +24,13 @@ export function validDateRequest(request) {
   )
     return false;
   const candidate = event.profile === "candidate";
+  if (event.decision === "warningHold") {
+    return operation === inspectCandidateOperation
+      ? keys(request) === "event,operation"
+      : operation === holdCandidateOperation &&
+          keys(request) === "decisionSha256,event,operation" &&
+          matches(decisionSha256, digest);
+  }
   if (operation === (candidate ? inspectCandidateOperation : inspectDateOperation))
     return keys(request) === "event,operation";
   return (
@@ -241,6 +249,37 @@ export function executeDateRequest(command, args, request, launch, blockedExit =
     matches(body.reason, /^[A-Za-z]{1,64}$/)
   )
     return { status: "blocked", reason: body.reason };
+  if (status === 0 && request.event.decision === "warningHold") {
+    if (body?.status === "held" && body.reason === "noFacts" && matches(body.auditId, id))
+      return { status: "held", reason: "noFacts", auditId: body.auditId };
+    if (
+      request.operation !== inspectCandidateOperation ||
+      body?.status !== "ready" ||
+      body.reason !== "noFacts" ||
+      !matches(body.decisionSha256, digest) ||
+      !Number.isInteger(body.editionYear) ||
+      body.editionYear < 2000 ||
+      body.editionYear > 2100 ||
+      !Number.isSafeInteger(body.revision) ||
+      body.revision < 1 ||
+      !Number.isSafeInteger(body.warningCount) ||
+      body.warningCount < 1 ||
+      body.warningCount > 80 ||
+      !Array.isArray(body.warnings) ||
+      body.warnings.length > Math.min(8, body.warningCount) ||
+      body.warnings.some((warning) => !matches(warning, /^[^\p{Cc}]{1,320}$/u))
+    )
+      throw new Error("Invalid candidate diagnostic proof");
+    return {
+      status: "ready",
+      reason: "noFacts",
+      decisionSha256: body.decisionSha256,
+      editionYear: body.editionYear,
+      revision: body.revision,
+      warningCount: body.warningCount,
+      warnings: body.warnings,
+    };
+  }
   if (status === 0 && body?.status === "ready") {
     if (request.operation === inspectDateOperation) return inspection(body, request.event);
     if (request.operation === inspectCandidateOperation)

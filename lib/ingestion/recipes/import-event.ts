@@ -17,6 +17,8 @@ import {
   readRecipeCatalogueContext,
 } from "./catalogue-context.ts";
 import { isArchiveWatchSource, RecipeNotApplicableError } from "./drafts.ts";
+import { readProgramDiagnosticAcknowledgement } from "./program-candidate-acknowledgement.ts";
+import { programDiagnosticEpisodeIsOpen } from "./program-candidate-receipt.ts";
 import { programRepairFailureIsCurrent } from "./program-repair-event.ts";
 import { readSealedProgramDateObservation } from "./program-review-preview.ts";
 import { programCatalogueVersion, programPairSha256 } from "./program-selection.ts";
@@ -57,7 +59,10 @@ const admissionDispatch = review.extend({
   manifestSha256: digest,
 });
 const dateDispatch = admissionDispatch.extend({ profile: z.literal("dates") });
-const candidateDispatch = admissionDispatch.extend({ profile: z.literal("candidate") });
+const candidateDispatch = admissionDispatch.extend({
+  profile: z.literal("candidate"),
+  decision: z.literal("warningHold").optional(),
+});
 const programRepairDispatch = failure.extend({
   profile: z.literal("program-repair"),
   notice: z.literal("parser_error"),
@@ -118,8 +123,8 @@ export function recipeImportEventProfile(recipe: ImporterRecipe) {
 }
 
 const eventIdentity = (attemptId: string) => "recipe-" + attemptId;
-const outboxKey = (attemptId: string, profile?: RecipeImportEvent["profile"]) =>
-  recipeEventPrefix(profile) + eventIdentity(attemptId);
+const outboxKey = (attemptId: string, route?: Parameters<typeof recipeEventPrefix>[0]) =>
+  recipeEventPrefix(route) + eventIdentity(attemptId);
 const dispatchIdentity = (
   { kind, sourceId, notice, profile }: RecipeImportEvent,
   generation: number,
@@ -156,8 +161,9 @@ export async function readRecipeImportEvent(db: Prisma.TransactionClient, attemp
       key: {
         in: [
           outboxKey(attemptId),
-          outboxKey(attemptId, "dates"),
-          outboxKey(attemptId, "candidate"),
+          outboxKey(attemptId, { profile: "dates" }),
+          outboxKey(attemptId, { profile: "candidate" }),
+          outboxKey(attemptId, { profile: "candidate", decision: "warningHold" }),
         ],
       },
     },
@@ -168,7 +174,7 @@ export async function readRecipeImportEvent(db: Prisma.TransactionClient, attemp
   const parsed = outbox.safeParse(row.payload);
   return parsed.success &&
     parsed.data.attemptId === attemptId &&
-    row.key === outboxKey(attemptId, parsed.data.profile)
+    row.key === outboxKey(attemptId, parsed.data)
     ? parsed.data
     : null;
 }
@@ -262,7 +268,7 @@ async function readProgramReviewEvent(
   const parsed = review.safeParse(event);
   if (!parsed.success) return null;
   const row = await tx.operationalState.findUnique({
-    where: { key: outboxKey(event.attemptId, event.profile) },
+    where: { key: outboxKey(event.attemptId, event) },
   });
   const schema = event.profile === "dates" ? dateOutbox : candidateOutbox;
   const stored = schema.extend({ status: z.enum(["pending", "done"]) }).safeParse(row?.payload);
@@ -383,7 +389,7 @@ export async function prepareRecipeImportEvent(
   if (!parsed.success) return {};
   const { completedAt, ...dispatch } = parsed.data;
   const { sourceId, attemptId, notice, profile } = dispatch;
-  if (expected.outboxKey && expected.outboxKey !== outboxKey(attemptId, profile)) return {};
+  if (expected.outboxKey && expected.outboxKey !== outboxKey(attemptId, dispatch)) return {};
   return db.$transaction(
     async (tx) => {
       const pin = await tx.recipeAttemptPin.findUnique({ where: { id: attemptId, sourceId } });
@@ -576,11 +582,27 @@ export async function prepareRecipeImportEvent(
             if (!observation || baseline.version !== 4) return {};
             const plan = projectDateReview(observation, source.url, baseline);
             if (plan.status !== "planned" || plan.changes.length === 0) return {};
-          } else if (
-            manifest.programResult?.outcome.status !== "candidate" ||
-            manifest.programResult.outcome.diagnostic
-          )
-            return {};
+          } else {
+            const warningHold = dispatch.decision === "warningHold";
+            if (
+              manifest.programResult?.outcome.status !== "candidate" ||
+              manifest.programResult.outcome.diagnostic !== warningHold
+            )
+              return {};
+            if (warningHold) {
+              const diagnostic = await readProgramDiagnosticAcknowledgement(
+                tx,
+                { ...dispatch, eventId },
+                baseline.year,
+                completedAt,
+              );
+              if (
+                !diagnostic ||
+                !(await programDiagnosticEpisodeIsOpen(tx, diagnostic.episodeSha256))
+              )
+                return {};
+            }
+          }
         }
         if (
           (profile === "lineup" || profile === "admission" || profile === "archive") &&

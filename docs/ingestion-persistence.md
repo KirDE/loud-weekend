@@ -130,6 +130,19 @@ reads the claimed witnesses from the approved capture.
 Absent stock produces no stock change. Conflicting evidence and established
 date or roster changes that require review cannot publish automatically.
 
+A successful native candidate with a diagnostic warning and no extracted
+facts is staged for a protected hold. Completion records a successful check
+and keeps the normal interval. Clawdbie can inspect and hold the exact sealed
+candidate without publishing. Identical diagnosed warnings within the same
+source, edition and active revision reuse one episode. A verified observation
+or a changed warning starts a new episode on the next diagnostic.
+
+A withheld diagnostic is never the healthy control for repairing a later
+parser failure. Repair skips only diagnostics backed by the sealed outcome
+and exact worker acknowledgement. It checks the prior verified capture against
+that attempt's own acknowledgement and the current edition. A warning paired
+with verified unchanged facts remains eligible as a repair control.
+
 A source may approve separate witnesses for its visible edition dates and
 ticket navigation. Structured city and ordered performers require an exact
 current Event identity corroborated by the visible dates. A city-authorized

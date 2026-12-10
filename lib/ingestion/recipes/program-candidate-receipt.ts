@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
+import { OPERATOR_ID } from "../../admin-operator-identity.ts";
 import { captureTimestamp } from "./capture.ts";
 import { dateReviewIntent } from "./review-date-plan.ts";
 import {
@@ -70,4 +71,41 @@ export async function readProgramCandidateApproval(
     ...(parsed.data.eventId && { eventId: parsed.data.eventId }),
     publicationId: publication.id,
   };
+}
+
+export const programCandidateHoldAction = "ingestion.recipe.hold-candidate-diagnostic";
+export const candidateHoldActorLabel = "candidate-event-operator";
+const digest = z.string().regex(/^[0-9a-f]{64}$/u);
+export const programCandidateHoldReceipt = z.strictObject({
+  event: z.unknown(),
+  completedAt: captureTimestamp,
+  decisionSha256: digest,
+  reason: z.literal("noFacts"),
+});
+export async function readWarningHold(
+  tx: Prisma.TransactionClient,
+  where: Prisma.AdminAuditEntryWhereInput,
+) {
+  const [audit, duplicate] = await tx.adminAuditEntry.findMany({
+    where: { ...where, action: programCandidateHoldAction },
+    select: { id: true, actorId: true, actorLabel: true, metadata: true },
+    take: 2,
+  });
+  if (!audit) return { status: "missing" as const };
+  const parsed = programCandidateHoldReceipt.safeParse(audit.metadata);
+  if (
+    duplicate ||
+    audit.actorId !== OPERATOR_ID ||
+    audit.actorLabel !== candidateHoldActorLabel ||
+    !parsed.success
+  )
+    return { status: "invalid" as const };
+  return { status: "recorded" as const, auditId: audit.id, ...parsed.data };
+}
+
+export async function programDiagnosticEpisodeIsOpen(
+  tx: Prisma.TransactionClient,
+  episodeSha256: string,
+) {
+  return (await readWarningHold(tx, { resourceKey: episodeSha256 })).status === "missing";
 }
