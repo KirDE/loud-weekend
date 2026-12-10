@@ -150,7 +150,17 @@ if [[ -e "$db_due_timer" || -L "$db_due_timer" ]]; then
 fi
 if [[ -f "$db_due_timer" ]]; then
   systemctl disable --now festival-radar-db-due.timer
-  systemctl stop festival-radar-db-due-scheduler.service festival-radar-db-due@tick.service
+  old_db_due_services=(festival-radar-db-due-scheduler.service festival-radar-db-due@tick.service)
+  systemctl stop "${old_db_due_services[@]}"
+  # A stopped unit can retain its previous failure. Clear it before replacing
+  # the units so the rearm guard can still refuse a failure on the new release.
+  if [[ "$db_due_timer_was_armed" == true ]]; then
+    for due_unit in "${old_db_due_services[@]}"; do
+      if [[ "$(systemctl is-active "$due_unit" 2>/dev/null || true)" == failed ]]; then
+        systemctl reset-failed "$due_unit"
+      fi
+    done
+  fi
 fi
 rm -f -- "$scheduler_state/last-tick"
 install -o root -g root -m 0600 "$env_source" "$staged_env"
