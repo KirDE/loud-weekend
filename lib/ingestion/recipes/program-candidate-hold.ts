@@ -36,7 +36,8 @@ export async function reviewProgramCandidateHold(
   db: PrismaClient,
   { actorId, event, ...command }: Command,
 ) {
-  if (actorId !== OPERATOR_ID || !event.decision) return blocked("eventMismatch");
+  if (actorId !== OPERATOR_ID || !event.decision || event.decision === "rosterAdditions")
+    return blocked("eventMismatch");
   const admissionHold = event.decision === "admissionWarningHold";
   const reason = admissionHold ? "ordinaryAdmissionUnproven" : "noFacts";
   const { candidateId, captureId, manifestSha256 } = event;

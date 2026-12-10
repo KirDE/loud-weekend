@@ -88,6 +88,14 @@ selection. The approval includes the fields and effects covered by the source
 and the current-edition and ordinary-admission evidence needed to check the
 program's output.
 
+A reviewed direct source may additionally opt into `reviewRosterAdditions` under
+`reviewOnly`. This scope requires an exact audit for publication, manual review
+and artist notifications. Only a signed candidate event can confirm additions
+with existing canonical identities in both independently verified billing groups.
+Current dates, status and existing roster order must still match. Publication
+appends the additions, records the observed clock and uses existing artist-follow
+notifications. It defers every playlist refresh.
+
 One direct HTML program may carry a separate `verification` source. The
 source authority audit and selection bind its SHA-256. The same sandbox
 executes each source independently on the exact documents. The verifier

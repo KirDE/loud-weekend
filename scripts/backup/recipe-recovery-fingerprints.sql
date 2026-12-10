@@ -2,7 +2,7 @@
 -- This returns aggregate SHA-256 values and counts, never identifiers or payloads.
 \if :{?recipe_recovery_version}
 \else
-\set recipe_recovery_version 4
+\set recipe_recovery_version 5
 \endif
 SET search_path TO pg_catalog, public;
 SET TIME ZONE 'UTC';
@@ -84,6 +84,7 @@ records(scope, payload) AS (
      OR key LIKE 'import-candidate-review-v1-recipe-%'
      OR (:'recipe_recovery_version'::integer >= 3 AND key LIKE 'import-candidate-diagnostic-v1-recipe-%')
      OR (:'recipe_recovery_version'::integer >= 4 AND key LIKE 'import-candidate-admission-warning-v1-recipe-%')
+     OR (:'recipe_recovery_version'::integer >= 5 AND key LIKE 'import-candidate-roster-v1-recipe-%')
      OR key LIKE 'recipe-early-observation-%'
      OR key LIKE 'recipe-archive-episode-%'
      OR key LIKE 'import-dispatch-%'

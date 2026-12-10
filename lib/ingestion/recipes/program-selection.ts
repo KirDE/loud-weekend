@@ -96,6 +96,11 @@ const matchesCandidateFields = ({
   allowedFields: ProgramCandidateAuthority["allowedFields"];
 }) =>
   Boolean(evidenceAuthority.archiveOnly) === (allowedFields.length === 0) &&
+  (!evidenceAuthority.storedVerification?.reviewRosterAdditions ||
+    (allowedFields.length === 5 &&
+      allowedFields.includes("headliners") &&
+      allowedFields.includes("lineup") &&
+      allowedFields.includes("status"))) &&
   (!evidenceAuthority.storedVerification ||
     coversStoredVerification(allowedFields, evidenceAuthority.storedVerification.documentRoles));
 
@@ -380,7 +385,7 @@ export async function matchesProgramSourceAuthority(
     scope.evidenceAuthority.linkedText || scope.evidenceAuthority.storedVerification?.documentRoles
       ? "composedDocuments"
       : "directEntry",
-    verification?.reviewOnly === true,
+    verification?.reviewRosterAdditions ? "rosterAdditions" : verification?.reviewOnly === true,
   );
 }
 

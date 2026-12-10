@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import {
   approveCandidateOperation,
   approveDateOperation,
+  approveRosterOperation,
   executeDateRequest,
   holdCandidateOperation,
   inspectCandidateOperation,
@@ -119,11 +120,14 @@ export function runDateReviewClient(args, config, launch) {
     admissionWarning ||
     action === "candidate-warning-inspect" ||
     action === "candidate-warning-hold";
-  const candidate = warning || action === "candidate-inspect" || action === "candidate-approve";
+  const roster = action === "candidate-roster-inspect" || action === "candidate-roster-approve";
+  const candidate =
+    roster || warning || action === "candidate-inspect" || action === "candidate-approve";
   const event = {
     kind: "recipe",
     profile: candidate ? "candidate" : "dates",
     ...(warning && { decision: admissionWarning ? "admissionWarningHold" : "warningHold" }),
+    ...(roster && { decision: "rosterAdditions" }),
     notice: "review",
     eventId,
     sourceId,
@@ -138,12 +142,14 @@ export function runDateReviewClient(args, config, launch) {
     [
       "dates-inspect",
       "candidate-inspect",
+      "candidate-roster-inspect",
       "candidate-warning-inspect",
       "candidate-admission-warning-inspect",
     ].includes(action) && args.length === 9;
   const hold =
     ["candidate-warning-hold", "candidate-admission-warning-hold"].includes(action) &&
     args.length === 10;
+  const rosterApproval = action === "candidate-roster-approve" && args.length === 10;
   const approval =
     ["dates-approve", "candidate-approve"].includes(action) &&
     args.length === 11 &&
@@ -154,14 +160,16 @@ export function runDateReviewClient(args, config, launch) {
     ? { operation: candidate ? inspectCandidateOperation : inspectDateOperation, event }
     : hold
       ? { operation: holdCandidateOperation, event, decisionSha256 }
-      : {
-          operation: candidate ? approveCandidateOperation : approveDateOperation,
-          event,
-          decisionSha256,
-          confirmDateCorrection: decision === "confirm-date-correction",
-        };
+      : rosterApproval
+        ? { operation: approveRosterOperation, event, decisionSha256 }
+        : {
+            operation: candidate ? approveCandidateOperation : approveDateOperation,
+            event,
+            decisionSha256,
+            confirmDateCorrection: decision === "confirm-date-correction",
+          };
   if (
-    (!inspection && !approval && !hold) ||
+    (!inspection && !approval && !hold && !rosterApproval) ||
     !/^[1-9]\d*$/.test(rawGeneration) ||
     !validDateRequest(request) ||
     !validReviewClientConfig(config, account)
@@ -178,6 +186,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     "dates-approve",
     "candidate-inspect",
     "candidate-approve",
+    "candidate-roster-inspect",
+    "candidate-roster-approve",
     "candidate-warning-inspect",
     "candidate-warning-hold",
     "candidate-admission-warning-inspect",

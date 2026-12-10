@@ -1,0 +1,126 @@
+import { isDeepStrictEqual } from "node:util";
+import type { Prisma } from "@prisma/client";
+import { artistAliasIndex } from "../../catalog/artist-aliases.ts";
+import type { RecipeCatalogueContext } from "./catalogue-context.ts";
+import type { planProgramCandidate } from "./program-candidate-plan.ts";
+import { finalLineupBlocksAdditions, MAX_ROSTER_PROOF_ARTISTS } from "./review-lineup-plan.ts";
+
+type Plan = Extract<Awaited<ReturnType<typeof planProgramCandidate>>, { status: "planned" }>;
+type Baseline = Extract<RecipeCatalogueContext, { version: 4 | 5 }>;
+const groups = [
+  { field: "headliners", billing: "HEADLINER", kind: "headliner_added" },
+  { field: "lineup", billing: "LINEUP", kind: "artist_added" },
+] as const;
+
+/** Derive ordered append-only groups from the entire approved roster and current canonical owners. */
+export async function planProgramRosterAdditions(
+  tx: Prisma.TransactionClient,
+  baseline: Baseline,
+  { result, artists }: Plan,
+) {
+  const { candidate, changes } = result;
+  const { headliners, lineup } = candidate;
+  if (
+    result.publishable ||
+    candidate.warnings.length ||
+    !headliners ||
+    !lineup ||
+    candidate.artistListMode !== "additive" ||
+    candidate.lineupScope !== "announcement" ||
+    candidate.status !== baseline.status.toLowerCase() ||
+    candidate.observedEditionYears.length !== 1 ||
+    candidate.observedEditionYears[0] !== baseline.year ||
+    candidate.startDate !== baseline.startDate ||
+    candidate.endDate !== baseline.endDate ||
+    baseline.status === "TBA" ||
+    artists.length > MAX_ROSTER_PROOF_ARTISTS ||
+    !changes.length ||
+    changes.some(
+      ({ field, kind, reviewRequired }) =>
+        reviewRequired || !groups.some((group) => group.field === field && group.kind === kind),
+    )
+  )
+    return null;
+
+  const owners = artistAliasIndex(artists, { orthography: true });
+  const identity = new Map(artists.map((artist) => [artist.id, artist]));
+  const resolve = (label: string) => {
+    const found = owners(label);
+    const artist = found.length === 1 ? identity.get(found[0].id) : undefined;
+    return artist && ["LINKED", "UNRESOLVED", "RETRYABLE"].includes(artist.identityState)
+      ? { id: artist.id, name: artist.name }
+      : null;
+  };
+  const labels = { headliners, lineup };
+  const existing = new Set(baseline.lineup.map(({ artistId }) => artistId));
+  const seen = new Set<string>();
+  const additions = [];
+  for (const { field, billing } of groups) {
+    const observed = labels[field].map(resolve);
+    if (observed.some((artist) => artist === null)) return null;
+    const roster = observed.filter((artist) => artist !== null);
+    for (const { id } of roster) {
+      if (seen.has(id)) return null;
+      seen.add(id);
+    }
+    const orderedCurrent = baseline.lineup
+      .filter((entry) => entry.billing === billing && entry.status === "ANNOUNCED")
+      .map(({ artistId }) => artistId);
+    if (
+      !isDeepStrictEqual(
+        roster.filter(({ id }) => existing.has(id)).map(({ id }) => id),
+        orderedCurrent,
+      )
+    )
+      return null;
+
+    const added = roster.filter(({ id }) => !existing.has(id));
+    const expected = changes
+      .filter((change) => change.field === field)
+      .map(({ after }) => after && resolve(after)?.id);
+    if (
+      !isDeepStrictEqual(
+        added.map(({ id }) => id),
+        expected,
+      )
+    )
+      return null;
+    const evidence = candidate.evidence.find((item) => item.field === field);
+    if (
+      evidence?.adapter !== "recipe-program" ||
+      evidence.sourceUrl !== result.sourceUrl ||
+      evidence.observedAt !== result.fetchedAt ||
+      !evidence.contentHash ||
+      !evidence.excerpt
+    )
+      return null;
+    if (added.length)
+      additions.push({
+        field,
+        artists: added,
+        evidence: {
+          field,
+          adapter: evidence.adapter,
+          sourceUrl: evidence.sourceUrl,
+          observedAt: evidence.observedAt,
+          contentHash: evidence.contentHash,
+          excerpt: evidence.excerpt,
+        },
+      });
+  }
+  if (!additions.length) return null;
+  const finality = await tx.festivalEdition.findUnique({
+    where: { id: baseline.editionId, recordState: "CURRENT", year: baseline.year },
+    select: { completeness: true, finalLineupFingerprint: true },
+  });
+  if (!finality || finalLineupBlocksAdditions(finality)) return null;
+  const fresher = await tx.editionProvenance.findFirst({
+    where: {
+      editionId: baseline.editionId,
+      field: { in: additions.map(({ field }) => field) },
+      checkedAt: { gt: new Date(result.fetchedAt) },
+    },
+    select: { id: true },
+  });
+  return fresher ? null : additions;
+}

@@ -33,7 +33,7 @@ export async function planProgramCandidate(
   if (!festival || (baseline.version === 5 && festival.city !== baseline.city))
     return { status: "blocked" as const, reason: "catalogueChanged" as const };
   const artists = await tx.artist.findMany({
-    select: { id: true, slug: true, name: true, aliases: true },
+    select: { id: true, slug: true, name: true, aliases: true, identityState: true },
   });
   const announced = baseline.lineup.filter(({ status }) => status === "ANNOUNCED");
   const current: Festival = {
@@ -74,6 +74,7 @@ export async function planProgramCandidate(
   return {
     status: "planned" as const,
     result,
+    artists,
     notificationEvents: notificationEventsForChanges(
       current,
       notificationChanges,

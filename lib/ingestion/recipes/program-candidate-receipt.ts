@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { OPERATOR_ID } from "../../admin-operator-identity.ts";
@@ -19,6 +20,16 @@ const receipt = z.strictObject({
   reviewedAt: captureTimestamp,
   completedAt: captureTimestamp,
   eventId: z.hash("sha256").optional(),
+  roster: z
+    .array(
+      z.strictObject({
+        field: z.enum(["headliners", "lineup"]),
+        artistIds: z.array(z.string().min(1).max(128)).min(1).max(300),
+      }),
+    )
+    .min(1)
+    .max(2)
+    .optional(),
 });
 
 export async function readProgramCandidateApproval(
@@ -56,12 +67,28 @@ export async function readProgramCandidateApproval(
     return { status: "invalid" as const };
   const publication = await tx.catalogPublication.findUnique({
     where: { sourceId: recipeReviewPublicationKey(candidateId) },
-    select: { id: true, source: true },
+    select: { id: true, source: true, fields: true, affectedArtistIds: true },
   });
   if (publication?.id !== parsed.data.publicationId || publication.source !== "INGESTION")
     return { status: "invalid" as const };
+  const { roster } = parsed.data;
+  if (
+    roster &&
+    (audit.actorId !== OPERATOR_ID ||
+      !parsed.data.eventId ||
+      !isDeepStrictEqual(
+        publication.fields,
+        roster.map(({ field }) => field),
+      ) ||
+      !isDeepStrictEqual(
+        publication.affectedArtistIds,
+        roster.flatMap(({ artistIds }) => artistIds).sort(),
+      ))
+  )
+    return { status: "invalid" as const };
   return {
     status: "approved" as const,
+    ...(roster && { roster }),
     auditId: audit.id,
     actorId: audit.actorId,
     intent: parsed.data.intent,

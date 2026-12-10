@@ -22,6 +22,7 @@ import {
 } from "./program-candidate-acknowledgement.ts";
 import { programDiagnosticEpisodeIsOpen } from "./program-candidate-receipt.ts";
 import { planProgramCandidate } from "./program-candidate-plan.ts";
+import { planProgramRosterAdditions } from "./program-roster-plan.ts";
 import { stageProgramCandidate } from "./program-candidate-staging.ts";
 import { recipeCollectionOutcome } from "./replay.ts";
 import { lockRecipeReviewInput } from "./review-preflight.ts";
@@ -349,8 +350,14 @@ export function completeStagedRecipeReview(
       const warningHold =
         diagnosticEpisode !== undefined &&
         (await programDiagnosticEpisodeIsOpen(tx, diagnosticEpisode));
+      const rosterAdditions =
+        match.programReviewRosterAdditions &&
+        candidatePlan?.status === "planned" &&
+        (match.baseline.version === 4 || match.baseline.version === 5) &&
+        (await planProgramRosterAdditions(tx, match.baseline, candidatePlan));
       if (
         warningHold ||
+        rosterAdditions ||
         (candidatePlan?.status === "planned" &&
           !match.programReviewOnly &&
           requiresProgramCandidateDateDecision(candidatePlan.result))
@@ -363,6 +370,7 @@ export function completeStagedRecipeReview(
             candidateId,
             notice: "review",
             profile: "candidate",
+            ...(rosterAdditions && { decision: "rosterAdditions" as const }),
             ...(warningHold && {
               decision: admissionWarning
                 ? ("admissionWarningHold" as const)
