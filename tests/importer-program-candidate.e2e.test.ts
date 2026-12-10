@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
+import { load } from "cheerio";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
 import { fingerprint } from "../lib/ingestion/agent-contract.ts";
@@ -12,6 +13,7 @@ import {
 } from "../lib/ingestion/import-events.ts";
 import { claimNextDueSource, claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import type { PublishedNotificationEvent } from "../lib/ingestion/notification-events.ts";
+import { stockStatementStructureSha256 } from "../lib/ingestion/recipe-program/candidate-stock-statement.ts";
 import { readProgramRepairCase } from "../lib/ingestion/recipe-program/repair-case.ts";
 import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
 import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
@@ -97,6 +99,7 @@ type Observation = {
   conflictingLocality?: boolean;
   competingLocalityStatement?: boolean;
   reopenedStock?: boolean;
+  concealedStock?: boolean;
 };
 
 const localityAuthority = {
@@ -120,11 +123,21 @@ const localityFields = ["startDate", "endDate", "city"] as const;
 const stockHeading = "Ordinary admission announcement for Example Festival 2027";
 const stockClaim = "All ordinary festival passes for Example Festival 2027 are sold out.";
 const stockPublishedAt = "2026-07-12T12:23:00+02:00";
+const stockArticle =
+  '<article id="notice"><h1>' +
+  stockHeading +
+  '</h1><p class="claim">' +
+  stockClaim +
+  "</p></article>";
+const stockStyle = "<style>.conceal-stock { display: none; }</style>";
 const stockAuthority = {
   stockStatement: {
     article: "#notice",
     editorialBoundary: { selector: "#editorial" },
-    stylesheetSha256: sha256Text("[]"),
+    stylesheetSha256: sha256Text(JSON.stringify([stockStyle])),
+    articleStructureSha256: stockStatementStructureSha256(
+      load('<main id="editorial">' + stockArticle + "</main>")("#notice"),
+    )!,
     heading: { selector: "h1", text: stockHeading },
     statement: { selector: ".claim", text: stockClaim },
     publishedAt: stockPublishedAt,
@@ -395,14 +408,17 @@ async function fixture(
     conflictingLocality = false,
     competingLocalityStatement = false,
     reopenedStock = false,
+    concealedStock = false,
   }: Observation = {}) => {
     if (stock) {
       return [
         `<head><link rel="canonical" href="${url}">`,
         `<meta property="og:url" content="${url}">`,
-        `<meta property="article:published_time" content="${stockPublishedAt}"></head>`,
-        `<body><main id="editorial"><article id="notice"><h1>${stockHeading}</h1><p class="claim">${stockClaim}</p>`,
-        "</article>",
+        `<meta property="article:published_time" content="${stockPublishedAt}">${stockStyle}</head>`,
+        '<body><main id="editorial">' +
+          (concealedStock
+            ? stockArticle.replace('id="notice"', 'id="notice" class="conceal-stock"')
+            : stockArticle),
         reopenedStock ? "<p>New ordinary passes have gone on sale.</p>" : "",
         "</main></body>",
       ].join("");
@@ -1106,27 +1122,32 @@ test("ticket navigation without ordinary stock updates the link without announci
   assert.equal(edition.ticketsUrl, new URL(path, f.url).href);
 });
 
-test("the direct stock statement holds a reopening and records one stock-only publication", async (t) => {
+test("the direct stock statement holds changed evidence and records one stock-only publication", async (t) => {
   const f = await fixture(t, undefined, undefined, "stockStatement");
   const initial = await f.baseline();
   const roster = await f.lineup();
-  const held = await f.observe({ reopenedStock: true });
-  assert.deepEqual(held.result, { status: "reviewPending" });
-  assert.deepEqual(held.manifest.programResult?.outcome, { status: "candidate", diagnostic: true });
-  const staged = held.capture.stagedAttempt;
-  assert.equal(staged?.status, "REVIEW");
-  assert.equal(staged.candidate?.reviewState, "PENDING");
-  assert.deepEqual(staged.candidate.diffs, []);
-  assert.deepEqual(staged.candidate.evidence, []);
-  assert.equal(Object.hasOwn(staged.candidate.normalized as object, "ticketStatus"), false);
-  assert.equal(held.current.consecutiveFailures, 0);
-  assert.equal(held.current.lastAttemptAt?.getTime(), held.current.lastSuccessAt?.getTime());
-  assert.equal(
-    held.current.nextRunAt!.getTime() - held.current.lastSuccessAt!.getTime(),
-    cadenceSeconds * 1000,
-  );
-  assert.deepEqual(await f.publications(), []);
-  assert.deepEqual(await f.baseline(), initial);
+  for (const observation of [{ reopenedStock: true }, { concealedStock: true }]) {
+    const held = await f.observe(observation);
+    assert.deepEqual(held.result, { status: "reviewPending" });
+    assert.deepEqual(held.manifest.programResult?.outcome, {
+      status: "candidate",
+      diagnostic: true,
+    });
+    const staged = held.capture.stagedAttempt;
+    assert.equal(staged?.status, "REVIEW");
+    assert.equal(staged.candidate?.reviewState, "PENDING");
+    assert.deepEqual(staged.candidate.diffs, []);
+    assert.deepEqual(staged.candidate.evidence, []);
+    assert.equal(Object.hasOwn(staged.candidate.normalized as object, "ticketStatus"), false);
+    assert.equal(held.current.consecutiveFailures, 0);
+    assert.equal(held.current.lastAttemptAt?.getTime(), held.current.lastSuccessAt?.getTime());
+    assert.equal(
+      held.current.nextRunAt!.getTime() - held.current.lastSuccessAt!.getTime(),
+      cadenceSeconds * 1000,
+    );
+    assert.deepEqual(await f.publications(), []);
+    assert.deepEqual(await f.baseline(), initial);
+  }
 
   const changed = await f.observe();
   assert.equal(changed.result.status, "published");

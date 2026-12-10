@@ -41,6 +41,7 @@ export const stockStatementAuthority = z.strictObject({
       .optional(),
   }),
   stylesheetSha256: z.hash("sha256"),
+  articleStructureSha256: z.hash("sha256"),
   heading: z.strictObject({ selector: programEvidenceLocator, text: label }),
   statement: z.strictObject({ selector: programEvidenceLocator, text: label }),
   publishedAt: z.iso.datetime({ offset: true }),
@@ -71,6 +72,8 @@ const headings = "h1,h2,h3,h4,h5,h6";
 const MAX_ARTICLE_TEXT = 6000;
 const MAX_STYLESHEETS = 64;
 const MAX_STYLESHEET_BYTES = 128 * 1024;
+const MAX_ARTICLE_STRUCTURE_BYTES = 64 * 1024;
+const MAX_ARTICLE_ANCESTORS = 24;
 const text = (element: Selection) => renderedTicketText(element).normalize("NFC");
 
 /** Pin the ordered stylesheet controls present in the reviewed HTML, including inline CSS. */
@@ -79,6 +82,33 @@ export function stockStatementStylesSha256(html: CheerioAPI) {
   if (sheets.length > MAX_STYLESHEETS) return;
   const serialized = JSON.stringify(sheets.toArray().map((node) => html.html(node)));
   if (Buffer.byteLength(serialized, "utf8") <= MAX_STYLESHEET_BYTES) return sha256Text(serialized);
+}
+
+/** Capture selector inputs along the admitted article, without hashing unrelated DOM or raw text. */
+export function stockStatementStructureSha256(article: Selection) {
+  if (article.length !== 1) return;
+  const ancestors = article.parents().toArray().reverse();
+  const descendants = article.find("*").toArray();
+  if (ancestors.length > MAX_ARTICLE_ANCESTORS || descendants.length > MAX_SCOPED_EVIDENCE_ELEMENTS)
+    return;
+
+  const nodes = [...ancestors, article[0], ...descendants];
+  const positions = new Map(nodes.map((node, position) => [node, position]));
+  const structure = [];
+  for (const node of nodes) {
+    if (!("attribs" in node) || !("name" in node)) return;
+    const attributes = Object.keys(node.attribs)
+      .sort()
+      .map((key) => [key, node.attribs[key]]);
+    structure.push([
+      node.name,
+      node.parent ? (positions.get(node.parent) ?? null) : null,
+      attributes,
+    ]);
+  }
+  const serialized = JSON.stringify(structure);
+  if (Buffer.byteLength(serialized, "utf8") <= MAX_ARTICLE_STRUCTURE_BYTES)
+    return sha256Text(serialized);
 }
 
 function hasClosedEditorialBoundary(
@@ -229,6 +259,7 @@ export function readStockStatement(
     !article.closest("body").length ||
     !hasClosedEditorialBoundary(html, article, authority) ||
     stockStatementStylesSha256(html) !== authority.stylesheetSha256 ||
+    stockStatementStructureSha256(article) !== authority.articleStructureSha256 ||
     !hasClosedArticleMarkup(html, article, authority) ||
     !hasCurrentEditionMarkers(
       html,

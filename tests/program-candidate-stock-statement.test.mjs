@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { load } from "cheerio";
+import { stockStatementStructureSha256 } from "../lib/ingestion/recipe-program/candidate-stock-statement.ts";
 import { verifyProgramCandidateEvidence } from "../lib/ingestion/recipe-program/candidate-evidence.ts";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
 import {
@@ -25,7 +27,8 @@ const article =
   `<p>${qualification}</p><p><a href="${asset}"><img src="${thumbnail}" alt="" ` +
   `srcset="${thumbnail} 320w, ${asset} 680w"></a></p></article>`;
 const navigation = '<div class="neighbors"><a href="/past/">Previous announcement</a></div>';
-const stylesheet = "<style>.somewhere { font-weight: bold; }</style>";
+const stylesheet =
+  "<style>.conceal, #conceal-content, [data-slot=hidden] { display: none; }</style>";
 const body =
   "<html><head>" +
   metadata +
@@ -41,6 +44,7 @@ const scope = {
     precedingNavigation: { locator: ".neighbors", markupSha256: sha256Text(navigation) },
   },
   stylesheetSha256: sha256Text(JSON.stringify([stylesheet])),
+  articleStructureSha256: stockStatementStructureSha256(load(body)("#notice")),
   heading: { selector: "h1", text: heading },
   statement: { selector: ".claim", text: statement },
   publishedAt,
@@ -98,7 +102,11 @@ test("the exact official whole-event notice proves only stock on its own direct 
     "<aside>Another festival is 7–9 July 2026.</aside></body>",
   );
   assert.equal(verify(neighboring).status, "verified");
-  assert.equal(verify(body.replace("<p class=", '<p id="wrapper" class=')).status, "verified");
+  const reordered = body.replace(
+    'src="' + thumbnail + '" alt=""',
+    'alt="" src="' + thumbnail + '"',
+  );
+  assert.equal(verify(reordered).status, "verified");
 });
 
 test("changed, hidden or contradictory stock prose remains a diagnostic without stock evidence", () => {
@@ -124,6 +132,11 @@ test("changed, hidden or contradictory stock prose remains a diagnostic without 
     ),
     body.replace("</head>", "<style>#notice {display:none!important}</style></head>"),
     body.replace(stylesheet, "<style>#notice {display:none!important}</style>"),
+    body.replace('<article id="notice">', '<article id="notice" class="conceal">'),
+    body.replace("<body>", '<body id="conceal-content">'),
+    body.replace("<h1>", '<h1 data-slot="hidden">'),
+    body.replace('<p class="claim">', '<p id="wrapper" class="claim">'),
+    body.replace(statement, '<span class="conceal">' + statement + "</span>"),
     body.replace("</head>", '<link rel="alternate stylesheet" href="/conceal.css"></head>'),
     body.replace("</article>", "<p inert>New ordinary passes have gone on sale.</p></article>"),
     body.replace(
@@ -157,6 +170,14 @@ test("changed, hidden or contradictory stock prose remains a diagnostic without 
 
 test("a stock notice cannot authorize sale, a ticket link, another capture or another proof scheme", () => {
   const proofError = { status: "blocked", reason: "programCandidateEvidenceUnproven" };
+  const brokenScope = { ...scope, articleStructureSha256: undefined };
+  assert.deepEqual(
+    verify(body, candidate, {
+      ...authority,
+      evidenceAuthority: { stockStatement: brokenScope },
+    }),
+    proofError,
+  );
   assert.deepEqual(verify(body, { ...candidate, ticketStatus: "available" }), proofError);
   assert.equal(
     verify(body, { ...candidate, ticketsUrl: "https://festival.example.test/tickets/" }).status,

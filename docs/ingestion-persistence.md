@@ -357,10 +357,13 @@ complete rendered text of the approved article. A unique editorial parent
 contains the article and can include one reviewed preceding navigation block.
 Additional material within this parent requires review. The witness verifies
 the official canonical and Open Graph URLs, the ordered captured stylesheet
-controls and any explicitly reviewed decorative images. The program output
-supplies its ordinary candidate. It cannot establish `available`, publish a
-ticket URL or change dates from
-this notice. Missing or changed evidence stages a diagnostic without stock
+controls, and a bounded structure digest for the article and its ancestors.
+The digest binds tag ancestry and every attribute, including IDs, classes
+and data attributes that existing CSS can match. The verifier checks the
+captured HTML. It cannot detect changed external stylesheet contents at an
+unchanged URL. Decorative images must also be explicitly reviewed. The program
+output supplies its ordinary candidate. This lane supports only a stock sellout
+from the notice. Missing or changed evidence stages a diagnostic without stock
 facts. Keep this lane inactive in production until its protected diagnostic
 handoff is verified. Once a stock change publishes, it uses existing
 festival notifications and schedules no playlist refresh.
