@@ -234,7 +234,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
   if (programCandidate) {
     if (application && scope !== "candidateApplication")
       return blocked("candidateApplicationPending");
-    if (baseline.version !== 4) return blocked("missingBaseline");
+    if (baseline.version !== 4 && baseline.version !== 5) return blocked("missingBaseline");
     if (scope === "staging" && !worker) return blocked("attemptNotCurrent");
   }
   const scopedLineup =
@@ -410,7 +410,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     const current = await readRecipeCatalogueContext(
       tx,
       attempt.editionId,
-      baseline.version === 4 ? 4 : 3,
+      baseline.version === 2 ? 3 : baseline.version,
     );
     if (scopedLineup) {
       const pinned = verifyScopedLineupInterval(lineup, entry.url, baseline);
@@ -694,7 +694,9 @@ export async function inspectStagedRecipeReview(
       "decision",
     );
     const candidatePlan =
-      match.status !== "blocked" && match.programCandidate && match.baseline.version === 4
+      match.status !== "blocked" &&
+      match.programCandidate &&
+      (match.baseline.version === 4 || match.baseline.version === 5)
         ? await planProgramCandidate(tx, match.baseline, match.programCandidate)
         : undefined;
     return match.status === "blocked"

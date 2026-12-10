@@ -115,7 +115,9 @@ async function readRepairCapture(
   if (
     capture.status !== "verified" ||
     !capture.catalogueContext ||
-    (capture.catalogueContext.version !== 3 && capture.catalogueContext.version !== 4)
+    (capture.catalogueContext.version !== 3 &&
+      capture.catalogueContext.version !== 4 &&
+      capture.catalogueContext.version !== 5)
   )
     return null;
   const row = await tx.importerRecipeCaptureRun.findUniqueOrThrow({
@@ -407,7 +409,7 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
   const scopeApproval =
     "authorityAuditId" in proof ? await readRecipeSourceAuthority(tx, registered.scopeKey) : null;
   if (
-    version === 4 &&
+    version !== 3 &&
     (!scopeApproval ||
       !("authorityAuditId" in proof) ||
       scopeApproval.id !== proof.authorityAuditId ||

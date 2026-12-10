@@ -83,7 +83,10 @@ async function stageReview(
         return { status: "blocked" as const, reason: "acquisitionDeferred" as const };
 
       if (match.programCandidate) {
-        if (!("worker" in authority) || match.baseline.version !== 4)
+        if (
+          !("worker" in authority) ||
+          (match.baseline.version !== 4 && match.baseline.version !== 5)
+        )
           throw new Error(
             "Native ingestion candidate needs the original worker and edition baseline",
           );
@@ -270,7 +273,9 @@ export function completeStagedRecipeReview(
       const dates = outcome === "success" && match.datePlan && match.datePlan.changes.length > 0;
       const archive = outcome === "success" && match.archiveEvidenceSha256;
       const candidatePlan =
-        outcome === "success" && match.programCandidate && match.baseline.version === 4
+        outcome === "success" &&
+        match.programCandidate &&
+        (match.baseline.version === 4 || match.baseline.version === 5)
           ? await planProgramCandidate(tx, match.baseline, match.programCandidate)
           : undefined;
       if (

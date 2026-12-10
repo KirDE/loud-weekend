@@ -192,7 +192,7 @@ async function isVerifiedProgramControl(
   const context = pin && decodeRecipeCatalogueContext(pin.catalogueContext, scope.editionId);
   if (program.outcome.status === "dates") return context?.version === 4;
   if (program.outcome.status === "candidate")
-    return !program.outcome.diagnostic && context?.version === 4;
+    return !program.outcome.diagnostic && (context?.version === 4 || context?.version === 5);
   const { candidate } = program.result.value;
   if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return false;
   return (

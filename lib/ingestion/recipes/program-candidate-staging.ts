@@ -13,7 +13,7 @@ import { planProgramCandidate, programCandidateAcknowledgement } from "./program
 import type { lockRecipeReviewInput } from "./review-preflight.ts";
 
 type Match = Extract<Awaited<ReturnType<typeof lockRecipeReviewInput>>, { status: "stagingMatch" }>;
-type CandidateMatch = Match & { baseline: Extract<RecipeCatalogueContext, { version: 4 }> };
+type CandidateMatch = Match & { baseline: Extract<RecipeCatalogueContext, { version: 4 | 5 }> };
 
 /** Persist the original candidate and its exact decision in the current native attempt transaction. */
 export async function stageProgramCandidate(

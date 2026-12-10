@@ -123,7 +123,7 @@ function repairMatchesEdition(
   if ("candidate" in observation) {
     const { candidate } = observation;
     return (
-      baseline.version === 4 &&
+      (baseline.version === 4 || baseline.version === 5) &&
       candidate.sourceUrl === entryUrl &&
       candidate.startDate === baseline.startDate &&
       candidate.endDate === baseline.endDate
