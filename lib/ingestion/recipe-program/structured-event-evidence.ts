@@ -90,15 +90,20 @@ function isEvent(record: JsonRecord) {
 
 const dateTime = z.iso.datetime({ offset: true, local: true });
 
-function eventDay(value: unknown) {
-  if (isCalendarDate(value)) return value;
+function eventDate(value: unknown): { day: string; instant?: number } | undefined {
+  if (isCalendarDate(value)) return { day: value };
   const parsed = dateTime.safeParse(value);
-  if (parsed.success && Number.isFinite(Date.parse(parsed.data))) return parsed.data.slice(0, 10);
+  if (!parsed.success) return;
+  const day = parsed.data.slice(0, 10);
+  // Calendar days retain the source's date. Only explicit offsets establish comparable instants.
+  if (!/(?:Z|[+-]\d{2}:?\d{2})$/i.test(parsed.data)) return { day };
+  const instant = Date.parse(parsed.data);
+  if (Number.isFinite(instant)) return { day, instant };
 }
 
 function archived(record: JsonRecord, year: number) {
-  const start = eventDay(record.startDate);
-  const end = eventDay(record.endDate);
+  const start = eventDate(record.startDate)?.day;
+  const end = eventDate(record.endDate)?.day;
   return start !== undefined && end !== undefined && start <= end && Number(end.slice(0, 4)) < year;
 }
 
@@ -138,6 +143,8 @@ export function readStructuredEvent(
   const events = records.filter((record) => isEvent(record) && !archived(record, interval.year));
   if (!pinned.length && !events.length) return absent;
   const [event] = pinned;
+  const start = eventDate(event?.startDate);
+  const end = eventDate(event?.endDate);
   if (
     pinned.length !== 1 ||
     events.length !== 1 ||
@@ -152,8 +159,10 @@ export function readStructuredEvent(
       (typeof event.eventStatus !== "string" ||
         !schemaNames(event.eventStatus).includes("EventScheduled"))) ||
     (event.url !== undefined && !resolvesToId(event.url, sourceUrl, sourceUrl)) ||
-    eventDay(event.startDate) !== interval.startDate ||
-    eventDay(event.endDate) !== interval.endDate
+    start?.day !== interval.startDate ||
+    end?.day !== interval.endDate ||
+    end.day < start.day ||
+    (start.instant !== undefined && end.instant !== undefined && end.instant < start.instant)
   )
     return invalid;
   const city = label.optional().safeParse(locality(event.location));

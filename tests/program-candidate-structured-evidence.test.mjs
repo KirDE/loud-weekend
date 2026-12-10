@@ -129,6 +129,51 @@ test("an Event with competing, stale or poisoned identity cannot justify structu
   );
 });
 
+test("the structured event must agree with the visible days and order explicit instants in UTC", () => {
+  const sameDay = (startDate, endDate) =>
+    fixture(script({ ...event, startDate, endDate })).replace(
+      "30 junio - 3 de julio",
+      "3 julio - 3 de julio",
+    );
+  const orderedInUtc = sameDay("2027-07-03T21:00:00+05:00", "2027-07-03T19:00:00Z");
+  const candidate = legacy(orderedInUtc);
+  assert.equal(candidate.startDate, "2027-07-03");
+  assert.equal(candidate.endDate, "2027-07-03");
+  assert.equal(candidate.city, "São Tomé");
+  assert.equal(verify(orderedInUtc, candidate).status, "verified");
+  assert.equal(
+    verify(sameDay("2027-07-03T20:00:00+02:00", "2027-07-03T18:00:00Z"), candidate).status,
+    "verified",
+  );
+  for (const body of [
+    sameDay("2027-07-03T22:00:00+00:00", "2027-07-03T18:00:00+00:00"),
+    sameDay("2027-07-03T18:00:00+02:00", "2027-07-03T19:00:00+05:00"),
+  ]) {
+    assert.match(legacy(body).warnings.join(" "), /end date precedes its start date/u);
+    assert.deepEqual(verify(body, candidate), blocked);
+  }
+  assert.deepEqual(
+    verify(sameDay("2027-07-03T24:15:00Z", "2027-07-03T21:00:00Z"), candidate),
+    blocked,
+  );
+});
+
+test("local and date-only evidence use calendar days without inferring an offset", () => {
+  for (const [startDate, endDate] of [
+    ["2027-07-03T22:00:00", "2027-07-03T18:00:00"],
+    ["2027-07-03T22:00:00+03:00", "2027-07-03T18:00:00"],
+    ["2027-07-03T22:00:00+03:00", "2027-07-03"],
+  ]) {
+    const body = fixture(script({ ...event, startDate, endDate })).replace(
+      "30 junio - 3 de julio",
+      "3 julio - 3 de julio",
+    );
+    const candidate = legacy(body);
+    assert.deepEqual(candidate.warnings, []);
+    assert.equal(verify(body, candidate).status, "verified");
+  }
+});
+
 test("an absent Event permits the proven visible facts and preserves a poster-only warning", () => {
   const noEvent = fixture(script({ "@type": "WebSite", url }));
   const poster = {
