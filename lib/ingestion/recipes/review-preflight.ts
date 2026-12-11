@@ -481,6 +481,10 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
           programReviewOnly: true as const,
         }),
       programDiagnostic: programReplay?.status === "replayed" && programReplay.programDiagnostic,
+      programRequiredHtml:
+        programReplay?.status === "replayed" &&
+        "profile" in programReplay.authority &&
+        Boolean(programReplay.authority.evidenceAuthority.storedVerification?.documentRoles),
       programEntryFetchUrl:
         programReplay?.status === "replayed" ? programReplay.programEntryFetchUrl : undefined,
     }),

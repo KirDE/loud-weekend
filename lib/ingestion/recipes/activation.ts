@@ -25,6 +25,7 @@ import {
 } from "./drafts.ts";
 import {
   isArchiveProgramScope,
+  isRequiredHtmlProgramScope,
   matchesProgramSourceAuthority,
   matchesProgramRegistration,
   prepareProgramSelection,
@@ -95,17 +96,19 @@ function prepareActivationIntent(input: ActivationChange) {
   const programEvidence = parsedProgram.data;
   const program = programEvidence !== undefined;
   const archiveProgram = program && isArchiveProgramScope(programEvidence);
+  const requiredHtmlProgram = program && isRequiredHtmlProgramScope(programEvidence);
   if (submitted.length > (archive || archiveProgram ? 1 : program ? 2 : MAX_DOCUMENTS))
     throw new RecipeSelectionInputError("Unexpected captured document count");
-  const captureLimit = archive || archiveProgram ? MAX_DECLARED_DOCUMENT_BYTES : MAX_DOCUMENT_BYTES;
-  const captures = submitted.map(({ url, format, observedAt, body }) => {
+  const captures = submitted.map(({ url, format, observedAt, body }, index) => {
+    const extended = archive || archiveProgram || (requiredHtmlProgram && index === 1);
+    const captureLimit = extended ? MAX_DECLARED_DOCUMENT_BYTES : MAX_DOCUMENT_BYTES;
     if (
       typeof body !== "string" ||
       Buffer.byteLength(body) > captureLimit ||
       typeof url !== "string" ||
       url.length > 2048 ||
       !["html", "json", ...(program ? ["text"] : [])].includes(format) ||
-      (archiveProgram && format !== "html") ||
+      ((archiveProgram || requiredHtmlProgram) && format !== "html") ||
       typeof observedAt !== "string" ||
       observedAt.length !== 24
     ) {

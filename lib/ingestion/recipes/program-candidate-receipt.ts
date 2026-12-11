@@ -80,7 +80,7 @@ export const programCandidateHoldReceipt = z.strictObject({
   event: z.unknown(),
   completedAt: captureTimestamp,
   decisionSha256: digest,
-  reason: z.literal("noFacts"),
+  reason: z.enum(["noFacts", "ordinaryAdmissionUnproven"]),
 });
 export async function readWarningHold(
   tx: Prisma.TransactionClient,

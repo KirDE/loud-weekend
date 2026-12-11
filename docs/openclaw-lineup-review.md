@@ -83,6 +83,8 @@ For a linked text parser repair, the scoped client saves the two sealed linked
 inputs as `healthy-linked.txt` and `failed-linked.txt` beside the HTML inputs.
 Read both as evidence, without executing the linked source. The program repair
 client and receiver must match the installed web release before selection.
+For a required HTML child, the same client saves `healthy-child.html` and
+`failed-child.html` with the bound role and both capture digests.
 
 Check that the reverse key rejects any other command and that a well-formed
 fabricated lineup event returns blocked. Those probes exercise the transport
@@ -182,6 +184,15 @@ The existing queue keeps date-capable candidates under
 leave them pending during a rollout. If the receiver still runs the older
 contract, failed delivery stays pending for the normal retry. Recovery
 fingerprints cover both keys.
+
+An unproven ordinary admission observation that still proves dates and
+billing uses `candidate-admission-warning-inspect` and
+`candidate-admission-warning-hold`. The held receipt records
+`ordinaryAdmissionUnproven` and leaves ticket values and publication alone.
+Repeated observations with the same warning and facts share the episode.
+The `import-candidate-admission-warning-v1-recipe-*` prefix keeps these holds
+pending during rollback to an older worker and is covered by recovery
+fingerprint version 4.
 
 ## Stored parser repair
 

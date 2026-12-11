@@ -16,6 +16,7 @@ import { findSharedOriginDenial } from "./capture.ts";
 import { completeEarlyObservation } from "./early-observation-receipt.ts";
 import { queueRecipeImportEvent } from "./import-event.ts";
 import {
+  isOrdinaryAdmissionWarning,
   nextProgramDiagnostic,
   recordProgramCandidateAcknowledgement,
 } from "./program-candidate-acknowledgement.ts";
@@ -308,21 +309,28 @@ export function completeStagedRecipeReview(
               match.programReviewOnly,
             )
           : undefined;
+      const admissionWarning =
+        match.programRequiredHtml &&
+        candidatePlan?.status === "planned" &&
+        !candidatePlan.result.publishable &&
+        isOrdinaryAdmissionWarning(candidatePlan.result.candidate);
       let diagnosticEpisode: string | undefined;
       if (
         successfulAttempt &&
         candidatePlan?.status === "planned" &&
-        candidatePlan.result.changes.length === 0 &&
+        (admissionWarning || candidatePlan.result.changes.length === 0) &&
         candidatePlan.result.candidate.warnings.length > 0
       ) {
         const diagnostic =
-          match.programDiagnostic && !candidatePlan.result.candidate.evidence.length
+          admissionWarning ||
+          (match.programDiagnostic && !candidatePlan.result.candidate.evidence.length)
             ? await nextProgramDiagnostic(tx, attempt, {
                 candidateId,
                 attemptPinId: attempt.id,
                 expectedYear: preview.editionYear,
                 completedAt: now,
                 normalized: JSON.parse(JSON.stringify(candidatePlan.result.candidate)),
+                ...(admissionWarning && { kind: "ordinaryAdmissionUnproven" as const }),
               })
             : undefined;
         diagnosticEpisode = diagnostic?.episodeSha256;
@@ -355,7 +363,11 @@ export function completeStagedRecipeReview(
             candidateId,
             notice: "review",
             profile: "candidate",
-            ...(warningHold && { decision: "warningHold" as const }),
+            ...(warningHold && {
+              decision: admissionWarning
+                ? ("admissionWarningHold" as const)
+                : ("warningHold" as const),
+            }),
             editionId: attempt.editionId,
             captureId,
             generation: attempt.generation,

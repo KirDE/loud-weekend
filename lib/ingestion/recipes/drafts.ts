@@ -1,7 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { isPrismaSerializationConflict } from "../../prisma-errors.ts";
 import { sha256Text } from "./capture.ts";
-import { programCaptureInput } from "./program-captures.ts";
+import { programCaptureInput, requiredProgramHtmlChild } from "./program-captures.ts";
 import { replayRecipe } from "./replay.ts";
 import {
   RecipeTargetError,
@@ -171,9 +171,13 @@ export function validateStoredRecipeDraft(
   const recipe = recipeProgram.parse(recipeInput);
   if (
     recipe.verification &&
-    (binding.documentPaths.length !== 1 || binding.entryFetchPath || binding.entryMaxBytes)
+    ((binding.documentPaths.length !== 1 && !requiredProgramHtmlChild(binding)) ||
+      binding.entryFetchPath ||
+      binding.entryMaxBytes)
   )
-    throw new RecipeTargetError("Stored verification requires a single direct HTML entry");
+    throw new RecipeTargetError(
+      "Stored verification requires a direct HTML entry or approved required HTML pair",
+    );
   const revision = resolveDraftRevision(binding, recipe, draftRevision);
   return {
     kind: "program" as const,

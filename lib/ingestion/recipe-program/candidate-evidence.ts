@@ -8,6 +8,7 @@ import { calendarInterval } from "../recipes/closed-date-range.ts";
 import type { RecipeCatalogueContext } from "../recipes/catalogue-context.ts";
 import { readClosedDateStatement } from "../recipes/date-range-evidence.ts";
 import { readVisibleLineupText } from "../recipes/scoped-lineup-links.ts";
+import type { RecipeBinding } from "../recipes/schema.ts";
 import {
   copyVisibleDescendants,
   hasConsistentDateHeadings,
@@ -30,7 +31,11 @@ import {
 } from "./candidate-title-witness.ts";
 import { linkedTextAuthority, verifyProgramLinkedTextEvidence } from "./linked-text-evidence.ts";
 import type { RecipeProgramDocument, RecipeProgramResult } from "./protocol.ts";
-import { storedVerificationAuthority, verifyStoredCandidate } from "./stored-verification.ts";
+import {
+  storedVerificationAuthority,
+  verifyRoleBoundStoredCandidate,
+  verifyStoredCandidate,
+} from "./stored-verification.ts";
 import { readStructuredEvent, structuredEventAuthority } from "./structured-event-evidence.ts";
 
 const normalize = (value: string) => value.normalize("NFC").replace(/\s+/gu, " ").trim();
@@ -545,11 +550,25 @@ export function verifyProgramCandidateEvidence(
   child?: RecipeProgramDocument,
   entryMaxBytes?: number,
   verification?: RecipeProgramResult,
+  binding?: RecipeBinding,
 ) {
   const evidence = programCandidateEvidenceAuthority.safeParse(authority.evidenceAuthority);
   if (!evidence.success) return blocked;
   const { archiveOnly } = evidence.data;
   if (Boolean(archiveOnly) !== (authority.allowedFields.length === 0)) return blocked;
+  const { storedVerification } = evidence.data;
+  if (storedVerification?.documentRoles) {
+    const parsed = proposal.safeParse(value);
+    if (!parsed.success || parsed.data.sourceProof || !binding || !child || baseline?.version !== 4)
+      return blocked;
+    return verifyRoleBoundStoredCandidate(
+      parsed.data.candidate,
+      [document, child],
+      binding,
+      { ...authority, evidenceAuthority: { storedVerification } },
+      verification,
+    );
+  }
   if (evidence.data.linkedText) {
     const linked = verifyProgramLinkedTextEvidence(
       value,

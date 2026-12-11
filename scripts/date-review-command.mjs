@@ -24,7 +24,7 @@ export function validDateRequest(request) {
   )
     return false;
   const candidate = event.profile === "candidate";
-  if (event.decision === "warningHold") {
+  if (event.decision) {
     return operation === inspectCandidateOperation
       ? keys(request) === "event,operation"
       : operation === holdCandidateOperation &&
@@ -249,13 +249,15 @@ export function executeDateRequest(command, args, request, launch, blockedExit =
     matches(body.reason, /^[A-Za-z]{1,64}$/)
   )
     return { status: "blocked", reason: body.reason };
-  if (status === 0 && request.event.decision === "warningHold") {
-    if (body?.status === "held" && body.reason === "noFacts" && matches(body.auditId, id))
-      return { status: "held", reason: "noFacts", auditId: body.auditId };
+  if (status === 0 && request.event.decision) {
+    const reason =
+      request.event.decision === "admissionWarningHold" ? "ordinaryAdmissionUnproven" : "noFacts";
+    if (body?.status === "held" && body.reason === reason && matches(body.auditId, id))
+      return { status: "held", reason, auditId: body.auditId };
     if (
       request.operation !== inspectCandidateOperation ||
       body?.status !== "ready" ||
-      body.reason !== "noFacts" ||
+      body.reason !== reason ||
       !matches(body.decisionSha256, digest) ||
       !Number.isInteger(body.editionYear) ||
       body.editionYear < 2000 ||
@@ -272,7 +274,7 @@ export function executeDateRequest(command, args, request, launch, blockedExit =
       throw new Error("Invalid candidate diagnostic proof");
     return {
       status: "ready",
-      reason: "noFacts",
+      reason,
       decisionSha256: body.decisionSha256,
       editionYear: body.editionYear,
       revision: body.revision,

@@ -15,6 +15,7 @@ import {
   type CaptureFailure,
 } from "./capture.ts";
 import { loadApplicableStoredRecipeDraft, requireRecipeAdministrator } from "./drafts.ts";
+import { nativeProgramDocumentCount } from "./program-captures.ts";
 import type { StoredProgramDraft } from "./program-selection.ts";
 import {
   acquisitionFailureList,
@@ -361,7 +362,7 @@ export async function storeApprovedProgramControl(
   now: string,
 ) {
   if (
-    captures.length !== (draft.binding.linkedText ? 2 : 1) ||
+    captures.length !== nativeProgramDocumentCount(draft.binding) ||
     captures.some(({ observedAt }) => observedAt > now)
   )
     throw new Error("Approved program control is outside the retention window");
@@ -499,7 +500,7 @@ export async function readApprovedProgramControl(
     stored.run.expiresAt.toISOString() !== expiresAt ||
     stored.manifest.version !== 3 ||
     stored.manifest.programResult ||
-    stored.manifest.documents.length !== (draft.binding.linkedText ? 2 : 1)
+    stored.manifest.documents.length !== nativeProgramDocumentCount(draft.binding)
   )
     return null;
   const verified = verifySealedProgramCaptures(

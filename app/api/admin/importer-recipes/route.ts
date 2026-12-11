@@ -35,6 +35,7 @@ import {
 } from "@/lib/ingestion/recipes/early-observation";
 import {
   admissionReviewEvent,
+  candidateWarningDecision,
   dateReviewEvent,
   lineupReviewEvent,
   organizerReviewEvent,
@@ -48,6 +49,7 @@ import {
 import { reviewProgramCandidateHold } from "@/lib/ingestion/recipes/program-candidate-hold";
 import {
   isArchiveProgramScope,
+  isRequiredHtmlProgramScope,
   programSelectionEvidence,
 } from "@/lib/ingestion/recipes/program-selection";
 import { RecipeReplayError } from "@/lib/ingestion/recipes/replay";
@@ -128,6 +130,14 @@ const selection = {
           captureInputFor(MAX_DECLARED_DOCUMENT_BYTES).extend({ format: z.literal("html") }),
         ]),
         programEvidence: programSelectionEvidence.refine(isArchiveProgramScope),
+      }),
+      z.strictObject({
+        revision,
+        captures: z.tuple([
+          captureInput.extend({ format: z.literal("html") }),
+          captureInputFor(MAX_DECLARED_DOCUMENT_BYTES).extend({ format: z.literal("html") }),
+        ]),
+        programEvidence: programSelectionEvidence.refine(isRequiredHtmlProgramScope),
       }),
     ])
     .nullable(),
@@ -215,7 +225,7 @@ const input = z.discriminatedUnion("operation", [
   }),
   z.strictObject({
     operation: z.literal("holdProgramCandidateEvent"),
-    event: programCandidateReviewEvent.extend({ decision: z.literal("warningHold") }),
+    event: programCandidateReviewEvent.extend({ decision: candidateWarningDecision }),
     decisionSha256: dateReviewIntent.shape.decisionSha256,
   }),
   z.strictObject({
@@ -420,7 +430,7 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       return decision(await reviewProgramCandidateHold(db, { ...command, actorId }));
     case "inspectProgramCandidateEvent": {
       const { event } = command;
-      if (event.decision === "warningHold")
+      if (event.decision)
         return decision(await reviewProgramCandidateHold(db, { ...command, actorId }));
       const { candidateId, captureId, manifestSha256 } = event;
       return decision(

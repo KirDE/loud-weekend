@@ -22,7 +22,11 @@ import {
   type ProgramLineupAuthority,
 } from "../recipe-program/evidence.ts";
 import { serializeCapturedProgramResult } from "../recipe-program/protocol.ts";
-import { coversStoredVerification } from "../recipe-program/stored-verification.ts";
+import {
+  coversStoredVerification,
+  matchesStoredVerificationRoles,
+  storedVerificationAuthority,
+} from "../recipe-program/stored-verification.ts";
 import { migrationDigest } from "../recipe-migration-parity.ts";
 import {
   captureAcquisition,
@@ -38,7 +42,11 @@ import {
   matchesProgramSourceTransport,
   type loadApplicableStoredRecipeDraft,
 } from "./drafts.ts";
-import { programCaptureInput } from "./program-captures.ts";
+import {
+  nativeProgramDocumentCount,
+  programCaptureInput,
+  requiredProgramHtmlChild,
+} from "./program-captures.ts";
 import { projectDateReview } from "./review-date-plan.ts";
 import { verifyScopedLineupInterval } from "./review-lineup-scope.ts";
 import { prepareProgramCaptureSet, readSealedRecipePair } from "./sealed-replay.ts";
@@ -49,7 +57,7 @@ import {
   recordsCompleteCandidateAuthority,
   recordsCompleteDateAuthority,
 } from "./source-authority.ts";
-import { recipeEntryFetchUrl } from "./schema.ts";
+import { recipeEntryFetchUrl, type RecipeBinding } from "./schema.ts";
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
@@ -81,11 +89,15 @@ const matchesCandidateFields = ({
   evidenceAuthority,
   allowedFields,
 }: {
-  evidenceAuthority: { archiveOnly?: true; storedVerification?: unknown };
+  evidenceAuthority: {
+    archiveOnly?: true;
+    storedVerification?: z.infer<typeof storedVerificationAuthority>;
+  };
   allowedFields: ProgramCandidateAuthority["allowedFields"];
 }) =>
   Boolean(evidenceAuthority.archiveOnly) === (allowedFields.length === 0) &&
-  (!evidenceAuthority.storedVerification || coversStoredVerification(allowedFields));
+  (!evidenceAuthority.storedVerification ||
+    coversStoredVerification(allowedFields, evidenceAuthority.storedVerification.documentRoles));
 
 const evidence = {
   version: z.literal(1),
@@ -119,12 +131,15 @@ const candidateSelection = z
     authorityAuditId: id,
     acquisition: z.union([
       z.tuple([entryAcquisition]),
-      z.tuple([entryAcquisition, textAcquisition]),
+      z.tuple([entryAcquisition, z.union([entryAcquisition, textAcquisition])]),
     ]),
   })
-  .refine(
-    ({ acquisition, evidenceAuthority }) =>
-      acquisition.length === (evidenceAuthority.linkedText ? 2 : 1),
+  .refine(({ acquisition: [, child], evidenceAuthority }) =>
+    evidenceAuthority.linkedText
+      ? textAcquisition.safeParse(child).success
+      : evidenceAuthority.storedVerification?.documentRoles
+        ? entryAcquisition.safeParse(child).success
+        : child === undefined,
   )
   .refine(matchesCandidateFields);
 export const programSelectionEvidence = z.union([
@@ -139,6 +154,9 @@ export const isArchiveProgramScope = (scope: {
   profile?: "candidate";
   evidenceAuthority?: { archiveOnly?: true };
 }) => scope.profile === "candidate" && scope.evidenceAuthority?.archiveOnly === true;
+export function isRequiredHtmlProgramScope(scope: ProgramSelectionEvidence) {
+  return "profile" in scope && Boolean(scope.evidenceAuthority.storedVerification?.documentRoles);
+}
 export type StoredProgramDraft = Extract<
   Awaited<ReturnType<typeof loadApplicableStoredRecipeDraft>>,
   { kind: "program" }
@@ -198,6 +216,18 @@ export type ProgramAuthority =
   | z.infer<typeof datesAuthority>
   | ProgramCardLineupAuthority
   | z.infer<typeof candidateAuthority>;
+
+function matchesProgramDocumentAuthority(
+  binding: RecipeBinding,
+  authority: { evidenceAuthority?: z.infer<typeof programCandidateEvidenceAuthority> },
+) {
+  const { evidenceAuthority } = authority;
+  return (
+    binding.documentPaths.length === nativeProgramDocumentCount(binding) &&
+    Boolean(binding.linkedText) === Boolean(evidenceAuthority?.linkedText) &&
+    matchesStoredVerificationRoles(binding, evidenceAuthority?.storedVerification)
+  );
+}
 
 export function programAuthorityReceipt(authority: ProgramAuthority) {
   if ("cardPair" in authority) {
@@ -347,7 +377,9 @@ export async function matchesProgramSourceAuthority(
   return recordsCompleteCandidateAuthority(
     review,
     scope.allowedFields,
-    scope.evidenceAuthority.linkedText ? "composedDocuments" : "directEntry",
+    scope.evidenceAuthority.linkedText || scope.evidenceAuthority.storedVerification?.documentRoles
+      ? "composedDocuments"
+      : "directEntry",
     verification?.reviewOnly === true,
   );
 }
@@ -389,7 +421,10 @@ export async function prepareProgramSelection(
 ) {
   if (draft.binding.entryMaxBytes !== undefined && !isArchiveProgramScope(approval))
     return blocked("Executable recipe with a larger entry requires reviewed activation support");
-  if (draft.binding.linkedHtml?.children[0].kind === "requiredDocument")
+  if (
+    requiredProgramHtmlChild(draft.binding) &&
+    (!approval || !isRequiredHtmlProgramScope(approval))
+  )
     return blocked(
       "Executable recipe with a required HTML child requires reviewed activation support",
     );
@@ -397,7 +432,9 @@ export async function prepareProgramSelection(
   if (
     verification?.sha256 !== draftVerificationSha256(draft) ||
     (verification &&
-      (draft.binding.entryFetchPath || draft.binding.linkedText || draft.binding.linkedHtml))
+      (draft.binding.entryFetchPath ||
+        draft.binding.linkedText ||
+        (draft.binding.linkedHtml && !matchesStoredVerificationRoles(draft.binding, verification))))
   )
     return blocked("Executable recipe verification does not match the reviewed direct source");
   if (
@@ -406,13 +443,10 @@ export async function prepareProgramSelection(
   )
     return blocked("Executable recipe catalogue baseline changed");
   const linkedText = draft.binding.linkedText;
-  const count = linkedText ? 2 : 1;
   if (
-    draft.binding.documentPaths.length !== count ||
+    !matchesProgramDocumentAuthority(draft.binding, "profile" in approval ? approval : {}) ||
     (isArchiveProgramScope(approval) && (linkedText || draft.binding.linkedHtml)) ||
-    captures.length !== count ||
-    Boolean(linkedText) !==
-      Boolean("profile" in approval && approval.evidenceAuthority.linkedText) ||
+    captures.length !== draft.binding.documentPaths.length ||
     captures[0].format !== "html" ||
     !captures[0].body.trim() ||
     draft.programSha256 !== approval.programSha256
@@ -480,10 +514,18 @@ export async function prepareProgramSelection(
       input.documents[1],
       draft.binding.entryMaxBytes,
       verification,
+      draft.binding,
     );
     if (proof.status === "blocked") return blocked(proof.reason);
     if (proof.status === "diagnostic" && !evidenceAuthority.archiveOnly)
       return blocked("Candidate cannot authorize selection");
+    if (
+      evidenceAuthority.storedVerification?.documentRoles &&
+      (!("ticketSupplement" in proof.candidate) ||
+        !proof.candidate.ticketSupplement ||
+        proof.candidate.warnings.length)
+    )
+      return blocked("Executable recipe selection requires verified ordinary admission");
     return {
       status: "verified" as const,
       documents: sealed.manifest.documents,
@@ -603,6 +645,8 @@ export async function readProgramSelectionProof(
     programProof,
   } = parsed.data;
   const { authority } = programProof;
+  const childPath =
+    draft.binding.linkedText?.documentPath ?? requiredProgramHtmlChild(draft.binding)?.targetPath;
   if (
     revision !== draft.revision ||
     parsed.data.generation !== generation ||
@@ -615,11 +659,10 @@ export async function readProgramSelectionProof(
     document.url !== authority.sourceUrl ||
     (draft.binding.entryMaxBytes !== undefined && !isArchiveProgramScope(authority)) ||
     (isArchiveProgramScope(authority) && (draft.binding.linkedText || draft.binding.linkedHtml)) ||
-    parsed.data.documents.length !== (draft.binding.linkedText ? 2 : 1) ||
-    Boolean(draft.binding.linkedText) !==
-      Boolean("profile" in authority && authority.evidenceAuthority.linkedText) ||
+    !matchesProgramDocumentAuthority(draft.binding, "profile" in authority ? authority : {}) ||
+    parsed.data.documents.length !== draft.binding.documentPaths.length ||
     (child &&
-      (child.url !== draft.binding.origin + draft.binding.linkedText?.documentPath ||
+      (child.url !== draft.binding.origin + childPath ||
         child.observedAt < document.observedAt ||
         child.observedAt > audit.createdAt.toISOString())) ||
     document.observedAt > audit.createdAt.toISOString() ||

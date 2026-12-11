@@ -158,8 +158,23 @@ step discards the collection. The child alone may opt into `maxBytes: 1048576`.
 The entry retains its 512 KiB limit, and the 2 MiB program aggregate cap applies.
 The sealed V3 manifest records the child's role, exact URL, response metadata,
 observation time, byte limit and digest. Administrator preview accepts the
-larger child after the entry. This binding remains unavailable for native
-selection and publication.
+larger child after the entry.
+
+Native selection for this exact two-document binding requires a separately
+reviewed stored verifier and source authority for the composed documents.
+The approval binds the executable pair, verifier digest and field-to-role
+map. The stored parser and verifier receive the same sealed documents. The
+verifier checks each fact in its approved role. The application checks that
+the facts match the original candidate and attests each field with that
+document's exact URL, observation time and digest. The catalogue writer
+applies its normal edition, identity and publication rules.
+
+Both inputs and the verified result are retained under the existing capture
+quota. If ordinary admission cannot be verified but the other reviewed
+fields still match, a warning stages a protected hold for Clawdbie and keeps
+the regular cadence. A held observation cannot replace the last verified
+control for a later repair. An acquisition failure still follows the
+existing backoff.
 
 The offline composed-candidate proof replays the same sealed program without
 changing its proposal. The registered entry proves the edition interval.

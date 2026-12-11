@@ -551,7 +551,12 @@ test("whole-candidate warning holds use the existing protected transport without
     const response = relayLineupRequest(JSON.parse(input), (_node, _arguments, opts) => {
       const request = JSON.parse(opts.input);
       recorded.push(request);
-      return request.operation === "inspectProgramCandidateEvent" ? reply(ready) : reply(held);
+      const result = request.operation === "inspectProgramCandidateEvent" ? ready : held;
+      return reply(
+        request.event.decision === "admissionWarningHold"
+          ? { ...result, reason: "ordinaryAdmissionUnproven" }
+          : result,
+      );
     });
     return reply(response);
   };
@@ -571,4 +576,33 @@ test("whole-candidate warning holds use the existing protected transport without
   assert.match(prompt, /candidate-warning-inspect/u);
   assert.match(prompt, /candidate-warning-hold/u);
   assert.doesNotMatch(prompt, /candidate-approve|confirm-date-correction/u);
+  const admissionEvent = { ...warningEvent, decision: "admissionWarningHold" };
+  assert.equal(validDispatchEvent(admissionEvent), true);
+  assert.equal(
+    validDateRequest({
+      operation: "approveProgramCandidateEvent",
+      event: admissionEvent,
+      decisionSha256: proofSha256,
+      confirmDateCorrection: true,
+    }),
+    false,
+  );
+  assert.deepEqual(
+    runDateReviewClient(["candidate-admission-warning-inspect", ...args], config, launch),
+    {
+      ...ready,
+      reason: "ordinaryAdmissionUnproven",
+    },
+  );
+  assert.deepEqual(
+    runDateReviewClient(["candidate-admission-warning-hold", ...args, proofSha256], config, launch),
+    { ...held, reason: "ordinaryAdmissionUnproven" },
+  );
+  assert.deepEqual(recorded.slice(2), [
+    { operation: "inspectProgramCandidateEvent", event: admissionEvent },
+    { operation: "holdProgramCandidateEvent", event: admissionEvent, decisionSha256: proofSha256 },
+  ]);
+  const admissionPrompt = eventPrompt(admissionEvent, "/fixture-runbook");
+  assert.match(admissionPrompt, /candidate-admission-warning-hold/u);
+  assert.doesNotMatch(admissionPrompt, /candidate-approve|confirm-date-correction/u);
 });

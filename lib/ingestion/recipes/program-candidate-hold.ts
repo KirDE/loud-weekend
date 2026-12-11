@@ -4,7 +4,10 @@ import { OPERATOR_ID } from "../../admin-operator-identity.ts";
 import { isPrismaSerializationConflict } from "../../prisma-errors.ts";
 import { migrationDigest } from "../recipe-migration-parity.ts";
 import { readProgramCandidateEvent, type ProgramCandidateReviewEvent } from "./import-event.ts";
-import { readProgramDiagnosticAcknowledgement } from "./program-candidate-acknowledgement.ts";
+import {
+  isOrdinaryAdmissionWarning,
+  readProgramDiagnosticAcknowledgement,
+} from "./program-candidate-acknowledgement.ts";
 import {
   candidateHoldActorLabel,
   programCandidateHoldAction,
@@ -25,15 +28,17 @@ type Command = {
   | { operation: "holdProgramCandidateEvent"; decisionSha256: string }
 );
 
-function held(auditId: string) {
-  return { status: "held" as const, reason: "noFacts" as const, auditId };
+function held(auditId: string, reason: "noFacts" | "ordinaryAdmissionUnproven") {
+  return { status: "held" as const, reason, auditId };
 }
 
 export async function reviewProgramCandidateHold(
   db: PrismaClient,
   { actorId, event, ...command }: Command,
 ) {
-  if (actorId !== OPERATOR_ID || event.decision !== "warningHold") return blocked("eventMismatch");
+  if (actorId !== OPERATOR_ID || !event.decision) return blocked("eventMismatch");
+  const admissionHold = event.decision === "admissionWarningHold";
+  const reason = admissionHold ? "ordinaryAdmissionUnproven" : "noFacts";
   const { candidateId, captureId, manifestSha256 } = event;
   const inspect = command.operation === "inspectProgramCandidateEvent";
   for (let retries = 0; ; retries++) {
@@ -46,10 +51,11 @@ export async function reviewProgramCandidateHold(
           const previous = await readWarningHold(tx, { target: candidateId });
           if (previous.status !== "missing") {
             return previous.status === "recorded" &&
+              previous.reason === reason &&
               previous.completedAt === completedAt &&
               isDeepStrictEqual(previous.event, event) &&
               (inspect || previous.decisionSha256 === command.decisionSha256)
-              ? held(previous.auditId)
+              ? held(previous.auditId, reason)
               : blocked("decisionConflict");
           }
 
@@ -69,7 +75,9 @@ export async function reviewProgramCandidateHold(
             event.generation !== attempt.generation ||
             completedAt !== match.completedAt ||
             !programCandidate ||
-            !programDiagnostic ||
+            (admissionHold
+              ? !match.programRequiredHtml || programDiagnostic
+              : !programDiagnostic) ||
             (baseline.version !== 4 && baseline.version !== 5) ||
             programCandidate.fetchedAt > completedAt ||
             completedAt > checkedAt
@@ -79,8 +87,9 @@ export async function reviewProgramCandidateHold(
           if (plan.status === "blocked") return plan;
           if (
             plan.result.publishable ||
-            plan.result.changes.length ||
-            plan.result.candidate.evidence.length ||
+            (admissionHold
+              ? !isOrdinaryAdmissionWarning(plan.result.candidate)
+              : plan.result.changes.length > 0 || plan.result.candidate.evidence.length > 0) ||
             !plan.result.candidate.warnings.length
           )
             return blocked("candidateDecisionUnproven");
@@ -108,7 +117,7 @@ export async function reviewProgramCandidateHold(
           if (inspect)
             return {
               status: "ready" as const,
-              reason: "noFacts" as const,
+              reason,
               decisionSha256,
               editionYear: baseline.year,
               revision: attempt.revision,
@@ -128,7 +137,7 @@ export async function reviewProgramCandidateHold(
             event,
             completedAt,
             decisionSha256,
-            reason: "noFacts",
+            reason,
           });
           const audit = await tx.adminAuditEntry.create({
             data: {
@@ -141,7 +150,7 @@ export async function reviewProgramCandidateHold(
             },
             select: { id: true },
           });
-          return held(audit.id);
+          return held(audit.id, reason);
         },
         { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
       );

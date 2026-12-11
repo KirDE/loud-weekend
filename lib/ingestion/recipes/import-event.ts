@@ -17,6 +17,7 @@ import {
   readRecipeCatalogueContext,
 } from "./catalogue-context.ts";
 import { isArchiveWatchSource, RecipeNotApplicableError } from "./drafts.ts";
+import { nativeProgramDocumentCount } from "./program-captures.ts";
 import { readProgramDiagnosticAcknowledgement } from "./program-candidate-acknowledgement.ts";
 import { programDiagnosticEpisodeIsOpen } from "./program-candidate-receipt.ts";
 import { programRepairFailureIsCurrent } from "./program-repair-event.ts";
@@ -59,9 +60,10 @@ const admissionDispatch = review.extend({
   manifestSha256: digest,
 });
 const dateDispatch = admissionDispatch.extend({ profile: z.literal("dates") });
+export const candidateWarningDecision = z.enum(["warningHold", "admissionWarningHold"]);
 const candidateDispatch = admissionDispatch.extend({
   profile: z.literal("candidate"),
-  decision: z.literal("warningHold").optional(),
+  decision: candidateWarningDecision.optional(),
 });
 const programRepairDispatch = failure.extend({
   profile: z.literal("program-repair"),
@@ -164,6 +166,7 @@ export async function readRecipeImportEvent(db: Prisma.TransactionClient, attemp
           outboxKey(attemptId, { profile: "dates" }),
           outboxKey(attemptId, { profile: "candidate" }),
           outboxKey(attemptId, { profile: "candidate", decision: "warningHold" }),
+          outboxKey(attemptId, { profile: "candidate", decision: "admissionWarningHold" }),
         ],
       },
     },
@@ -556,16 +559,21 @@ export async function prepareRecipeImportEvent(
             return {};
           const manifest = readSealedRecipeManifest(capture.manifest, capture.manifestSha256);
           const expectedDocuments =
-            dispatch.profile === "candidate" && selection.binding.linkedText ? 2 : 1;
+            dispatch.profile === "candidate" ? nativeProgramDocumentCount(selection.binding) : 1;
           if (
             manifest?.version !== 3 ||
             manifest.programSha256 !== selection.programSha256 ||
+            !expectedDocuments ||
             manifest.pairSha256 !== programPairSha256(selection) ||
             manifest.expiresAt !== capture.expiresAt.toISOString() ||
             manifest.documents.length !== expectedDocuments ||
             manifest.documents[0].url !== source.url ||
             manifest.documents[0].format !== "html" ||
-            !programAcquisitionMatches(selection.binding, manifest.documents) ||
+            !programAcquisitionMatches(
+              selection.binding,
+              manifest.documents,
+              manifest.linkedHtml,
+            ) ||
             manifest.documents.some(({ observedAt }) => observedAt > completedAt) ||
             (await tx.importerRecipeCaptureBody.count({ where: { runId: capture.id } })) !==
               expectedDocuments + 1 ||
@@ -583,13 +591,16 @@ export async function prepareRecipeImportEvent(
             const plan = projectDateReview(observation, source.url, baseline);
             if (plan.status !== "planned" || plan.changes.length === 0) return {};
           } else {
-            const warningHold = dispatch.decision === "warningHold";
+            const admissionHold = dispatch.decision === "admissionWarningHold";
             if (
               manifest.programResult?.outcome.status !== "candidate" ||
-              manifest.programResult.outcome.diagnostic !== warningHold
+              manifest.programResult.outcome.diagnostic !== (dispatch.decision === "warningHold") ||
+              (admissionHold &&
+                (!("profile" in selection.programAuthority) ||
+                  !selection.programAuthority.evidenceAuthority.storedVerification?.documentRoles))
             )
               return {};
-            if (warningHold) {
+            if (dispatch.decision) {
               const diagnostic = await readProgramDiagnosticAcknowledgement(
                 tx,
                 { ...dispatch, eventId },
