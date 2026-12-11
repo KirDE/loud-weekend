@@ -24,7 +24,9 @@ import {
 import { serializeCapturedProgramResult } from "../recipe-program/protocol.ts";
 import {
   coversStoredVerification,
+  hasStoredVerificationChild,
   matchesStoredVerificationRoles,
+  runStoredRecipeVerification,
   storedVerificationAuthority,
 } from "../recipe-program/stored-verification.ts";
 import { migrationDigest } from "../recipe-migration-parity.ts";
@@ -57,7 +59,7 @@ import {
   recordsCompleteCandidateAuthority,
   recordsCompleteDateAuthority,
 } from "./source-authority.ts";
-import { recipeEntryFetchUrl, type RecipeBinding } from "./schema.ts";
+import { recipeEntryFetchUrl } from "./schema.ts";
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
@@ -137,7 +139,7 @@ const candidateSelection = z
   .refine(({ acquisition: [, child], evidenceAuthority }) =>
     evidenceAuthority.linkedText
       ? textAcquisition.safeParse(child).success
-      : evidenceAuthority.storedVerification?.documentRoles
+      : hasStoredVerificationChild(evidenceAuthority.storedVerification)
         ? entryAcquisition.safeParse(child).success
         : child === undefined,
   )
@@ -155,7 +157,9 @@ export const isArchiveProgramScope = (scope: {
   evidenceAuthority?: { archiveOnly?: true };
 }) => scope.profile === "candidate" && scope.evidenceAuthority?.archiveOnly === true;
 export function isRequiredHtmlProgramScope(scope: ProgramSelectionEvidence) {
-  return "profile" in scope && Boolean(scope.evidenceAuthority.storedVerification?.documentRoles);
+  return (
+    "profile" in scope && hasStoredVerificationChild(scope.evidenceAuthority.storedVerification)
+  );
 }
 export type StoredProgramDraft = Extract<
   Awaited<ReturnType<typeof loadApplicableStoredRecipeDraft>>,
@@ -218,14 +222,17 @@ export type ProgramAuthority =
   | z.infer<typeof candidateAuthority>;
 
 function matchesProgramDocumentAuthority(
-  binding: RecipeBinding,
+  { binding, recipe }: StoredProgramDraft,
   authority: { evidenceAuthority?: z.infer<typeof programCandidateEvidenceAuthority> },
 ) {
   const { evidenceAuthority } = authority;
+  const verification = evidenceAuthority?.storedVerification;
+  const roleProof = Boolean(recipe.verificationExecution || requiredProgramHtmlChild(binding));
   return (
     binding.documentPaths.length === nativeProgramDocumentCount(binding) &&
     Boolean(binding.linkedText) === Boolean(evidenceAuthority?.linkedText) &&
-    matchesStoredVerificationRoles(binding, evidenceAuthority?.storedVerification)
+    Boolean(verification?.documentRoles) === roleProof &&
+    matchesStoredVerificationRoles(binding, verification)
   );
 }
 
@@ -377,7 +384,7 @@ export async function matchesProgramSourceAuthority(
   return recordsCompleteCandidateAuthority(
     review,
     scope.allowedFields,
-    scope.evidenceAuthority.linkedText || scope.evidenceAuthority.storedVerification?.documentRoles
+    scope.evidenceAuthority.linkedText || hasStoredVerificationChild(verification)
       ? "composedDocuments"
       : "directEntry",
     verification?.reviewOnly === true,
@@ -444,7 +451,7 @@ export async function prepareProgramSelection(
     return blocked("Executable recipe catalogue baseline changed");
   const linkedText = draft.binding.linkedText;
   if (
-    !matchesProgramDocumentAuthority(draft.binding, "profile" in approval ? approval : {}) ||
+    !matchesProgramDocumentAuthority(draft, "profile" in approval ? approval : {}) ||
     (isArchiveProgramScope(approval) && (linkedText || draft.binding.linkedHtml)) ||
     captures.length !== draft.binding.documentPaths.length ||
     captures[0].format !== "html" ||
@@ -501,9 +508,7 @@ export async function prepareProgramSelection(
       ...pins
     } = approval;
     const authority = { ...source, profile, allowedFields, evidenceAuthority };
-    const verification = draft.recipe.verification
-      ? await runRecipeProgram(draft.recipe.verification, input)
-      : undefined;
+    const verification = await runStoredRecipeVerification(draft.recipe, input);
     if (serializeCapturedProgramResult({ result, verification }) === null)
       return blocked("Executable recipe result exceeds its capture limit");
     const proof = verifyProgramCandidateEvidence(
@@ -520,7 +525,7 @@ export async function prepareProgramSelection(
     if (proof.status === "diagnostic" && !evidenceAuthority.archiveOnly)
       return blocked("Candidate cannot authorize selection");
     if (
-      evidenceAuthority.storedVerification?.documentRoles &&
+      isRequiredHtmlProgramScope(approval) &&
       (!("ticketSupplement" in proof.candidate) ||
         !proof.candidate.ticketSupplement ||
         proof.candidate.warnings.length)
@@ -659,7 +664,7 @@ export async function readProgramSelectionProof(
     document.url !== authority.sourceUrl ||
     (draft.binding.entryMaxBytes !== undefined && !isArchiveProgramScope(authority)) ||
     (isArchiveProgramScope(authority) && (draft.binding.linkedText || draft.binding.linkedHtml)) ||
-    !matchesProgramDocumentAuthority(draft.binding, "profile" in authority ? authority : {}) ||
+    !matchesProgramDocumentAuthority(draft, "profile" in authority ? authority : {}) ||
     parsed.data.documents.length !== draft.binding.documentPaths.length ||
     (child &&
       (child.url !== draft.binding.origin + childPath ||

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
 import { drainImportEvents, verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
@@ -39,7 +39,7 @@ import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());
 
-test("required HTML is sealed on selection and ordinary execution at the declared cap", async (t) => {
+async function exerciseRequiredHtml(t: TestContext, perDocument: boolean) {
   t.mock.method(globalThis, "fetch", async () => assert.fail("Unexpected external request"));
   const slug = "native-required-" + randomUUID();
   const origin = "https://" + slug + ".example.test";
@@ -182,12 +182,29 @@ test("required HTML is sealed on selection and ordinary execution at the declare
       claims:Object.entries(facts).map(([field,value])=>({field,value,role:roles[field],excerpt:String(value)})),
     };
   }`;
+  const perDocumentVerification = `function parse(input) {
+    const [document] = input.documents;
+    if (input.documents.length !== 1) return {status:"withheld"};
+    const isEntry = document.stepId === "entry";
+    if (!document.body.includes(isEntry ? "4 - 5 Juni 2027" : "June 4–5, 2027"))
+      return {status:"withheld"};
+    const facts = isEntry
+      ? ${JSON.stringify({ startDate, endDate, headliners, lineup })}
+      : document.body.includes("Buy now") ? {ticketsUrl:document.url,ticketStatus:"available"} : {};
+    return {
+      status:"confirmed", editionYear:input.editionYear,
+      documents:[{role:document.stepId,url:document.url,observedAt:document.observedAt}],
+      interval:Object.keys(facts).length ? ${JSON.stringify({ startDate, endDate })} : null,
+      claims:Object.entries(facts).map(([field,value])=>({field,value,role:document.stepId,excerpt:String(value)})),
+    };
+  }`;
   const recipe = {
     version: 2,
     recipeId: binding.bindingId,
     revision: 1,
     engine: RECIPE_PROGRAM_ENGINE,
-    verification,
+    verification: perDocument ? perDocumentVerification : verification,
+    ...(perDocument && { verificationExecution: "perDocument" }),
     source: `function parse(input) {
       const [entry,tickets] = input.documents;
       const warning = tickets.body.includes("Sold out");
@@ -411,4 +428,9 @@ test("required HTML is sealed on selection and ordinary execution at the declare
   });
   assert.deepEqual(publication.fields, ["ticketStatus"]);
   assert.equal(publication.playlistRefresh, null);
-});
+}
+
+test("required HTML is sealed on selection and ordinary execution at the declared cap", (t) =>
+  exerciseRequiredHtml(t, false));
+test("per-document proof preserves required HTML selection, ordinary work and warning hold", (t) =>
+  exerciseRequiredHtml(t, true));

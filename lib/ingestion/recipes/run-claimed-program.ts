@@ -7,6 +7,7 @@ import {
   type RecipeProgramResult,
 } from "../recipe-program/protocol.ts";
 import { runRecipeProgram } from "../recipe-program/runner.ts";
+import { runStoredRecipeVerification } from "../recipe-program/stored-verification.ts";
 import { createProgramAcquirer } from "./acquisition.ts";
 import {
   readWorkerProgramCaptures,
@@ -97,8 +98,8 @@ export async function runClaimedProgram(
     const input = programCaptureInput(draft.binding, collected.captures);
     const result = await runRecipeProgram(draft.recipe.source, input);
     const verification =
-      result.status === "parsed" && draft.recipe.verification
-        ? await runRecipeProgram(draft.recipe.verification, input)
+      result.status === "parsed"
+        ? await runStoredRecipeVerification(draft.recipe, input)
         : undefined;
     const execution = boundCapturedProgramResult(result, verification);
     const outcome = inspectOutcome(

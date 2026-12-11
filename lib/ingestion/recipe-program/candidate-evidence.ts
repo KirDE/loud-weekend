@@ -559,7 +559,7 @@ export function verifyProgramCandidateEvidence(
   const { storedVerification } = evidence.data;
   if (storedVerification?.documentRoles) {
     const parsed = proposal.safeParse(value);
-    if (!parsed.success || parsed.data.sourceProof || !binding || !child || baseline?.version !== 4)
+    if (!parsed.success || parsed.data.sourceProof || !binding || baseline?.version !== 4)
       return blocked;
     return verifyRoleBoundStoredCandidate(
       parsed.data.candidate,

@@ -38,6 +38,7 @@ import {
   verifyRepairResult,
 } from "./repair-case.ts";
 import { runRecipeProgram } from "./runner.ts";
+import { runStoredRecipeVerification } from "./stored-verification.ts";
 
 const preparedAction = "ingestion.recipe.program-repair.prepared";
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
@@ -110,6 +111,7 @@ async function loadReplacement(
       replacement.recipe.recipeId !== draft.recipe.recipeId ||
       replacement.recipe.engine !== draft.recipe.engine ||
       replacement.recipe.verification !== draft.recipe.verification ||
+      replacement.recipe.verificationExecution !== draft.recipe.verificationExecution ||
       replacement.programSha256 === draft.programSha256 ||
       !isDeepStrictEqual(replacement.binding, draft.binding) ||
       !(await matchesProgramRegistration(tx, sourceId, replacement, registrationAuditId))
@@ -193,11 +195,8 @@ export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
   // Replay outside source/edition locks. Both inputs and recorded results were independently sealed by the worker.
   const rawFailed = await runRecipeProgram(draft.recipe.source, failedInput);
   const rawHealthy = await runRecipeProgram(draft.recipe.source, healthyInput);
-  const verification = draft.recipe.verification;
-  const failedProof = verification ? await runRecipeProgram(verification, failedInput) : undefined;
-  const healthyProof = verification
-    ? await runRecipeProgram(verification, healthyInput)
-    : undefined;
+  const failedProof = await runStoredRecipeVerification(draft.recipe, failedInput);
+  const healthyProof = await runStoredRecipeVerification(draft.recipe, healthyInput);
   const oldFailed = boundCapturedProgramResult(
     rawFailed,
     rawFailed.status === "parsed" ? failedProof : undefined,

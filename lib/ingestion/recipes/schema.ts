@@ -134,19 +134,24 @@ export const recipeBinding = z
     );
   });
 
-export const recipeProgram = z.strictObject({
-  version: z.literal(2),
-  recipeId: id,
-  revision: z.number().int().positive().max(2147483647),
-  engine: z.literal(RECIPE_PROGRAM_ENGINE),
-  source: z
-    .string()
-    .refine(
-      isRecipeProgramSource,
-      "Parser program must be nonempty UTF-8 without NUL and within the program size limit",
-    ),
-  verification: z.string().refine(isRecipeProgramSource).optional(),
-});
+export const recipeProgram = z
+  .strictObject({
+    version: z.literal(2),
+    recipeId: id,
+    revision: z.number().int().positive().max(2147483647),
+    engine: z.literal(RECIPE_PROGRAM_ENGINE),
+    source: z
+      .string()
+      .refine(
+        isRecipeProgramSource,
+        "Parser program must be nonempty UTF-8 without NUL and within the program size limit",
+      ),
+    verification: z.string().refine(isRecipeProgramSource).optional(),
+    verificationExecution: z.literal("perDocument").optional(),
+  })
+  .refine(
+    ({ verification, verificationExecution }) => !verificationExecution || Boolean(verification),
+  );
 
 const yearAffix = z
   .string()

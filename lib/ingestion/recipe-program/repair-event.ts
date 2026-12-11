@@ -102,6 +102,7 @@ async function registerReplacement(
       saved.recipe.recipeId === recipe.recipeId &&
       saved.recipe.engine === recipe.engine &&
       saved.recipe.verification === recipe.verification &&
+      saved.recipe.verificationExecution === recipe.verificationExecution &&
       saved.recipe.revision > recipe.revision &&
       saved.recipe.source === source
     )

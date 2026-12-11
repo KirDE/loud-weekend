@@ -20,7 +20,13 @@ import {
   type ProgramCandidateAuthority,
 } from "./candidate-result.ts";
 import { programEvidenceLocator } from "./evidence.ts";
-import type { RecipeProgramDocument, RecipeProgramResult } from "./protocol.ts";
+import {
+  programFailure,
+  type RecipeProgramDocument,
+  type RecipeProgramInput,
+  type RecipeProgramResult,
+} from "./protocol.ts";
+import { recipeProgramDeadline, runRecipeProgram } from "./runner.ts";
 
 export const storedVerificationAuthority = z.strictObject({
   sha256: z.hash("sha256"),
@@ -66,32 +72,101 @@ const blocked = { status: "blocked", reason: "programCandidateEvidenceUnproven" 
 const wrongCapture = { status: "blocked", reason: "programCaptureMismatch" } as const;
 const role = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/u);
 const requiredFields = z.enum([...fields.options, "ticketsUrl", "ticketStatus"]);
+const documentRef = z.strictObject({
+  role,
+  url: z.string().max(2048),
+  observedAt: z.iso.datetime(),
+});
+const claim = z.strictObject({
+  field: requiredFields,
+  value: z.json(),
+  role,
+  excerpt: z.string().trim().min(1).max(2000),
+});
 const roleReport = z.strictObject({
   status: z.literal("confirmed"),
   editionYear: z.int().min(2000).max(2099),
-  documents: z.tuple([
-    z.strictObject({
-      role: z.literal("entry"),
-      url: z.string().max(2048),
-      observedAt: z.iso.datetime(),
-    }),
-    z.strictObject({ role, url: z.string().max(2048), observedAt: z.iso.datetime() }),
-  ]),
-  claims: z
-    .array(
-      z.strictObject({
-        field: requiredFields,
-        value: z.json(),
-        role,
-        excerpt: z.string().trim().min(1).max(2000),
-      }),
-    )
-    .max(requiredFields.options.length),
+  documents: z.array(documentRef).min(1).max(2),
+  claims: z.array(claim).max(requiredFields.options.length),
   artistListMode: z.literal("additive").optional(),
   lineupScope: z.literal("announcement").optional(),
 });
+const documentReport = roleReport.extend({
+  documents: z.tuple([documentRef]),
+  interval: z.strictObject({ startDate: z.iso.date(), endDate: z.iso.date() }).nullable(),
+});
 const rawCandidate = z.record(z.string(), z.unknown());
 const fieldYears = z.partialRecord(programCandidateField, z.array(z.int()).min(1).max(8));
+
+function sameDocument(
+  { role, url, observedAt }: z.infer<typeof documentRef>,
+  document: RecipeProgramDocument,
+) {
+  return role === document.stepId && url === document.url && observedAt === document.observedAt;
+}
+
+/** Reuse the runner and retain the same aggregate proof in the existing capture format. */
+export async function runStoredRecipeVerification(
+  {
+    verification,
+    verificationExecution,
+  }: { verification?: string; verificationExecution?: "perDocument" },
+  input: RecipeProgramInput,
+): Promise<RecipeProgramResult | undefined> {
+  if (!verification) return;
+  if (!verificationExecution) return runRecipeProgram(verification, input);
+  const [entry, child] = input.documents;
+  if (
+    entry?.stepId !== "entry" ||
+    input.documents.length > 2 ||
+    input.documents.some(({ format }) => format !== "html") ||
+    child?.stepId === entry.stepId
+  )
+    return programFailure("invalidInput");
+  const deadline = recipeProgramDeadline();
+  const reports = [];
+  for (const document of input.documents) {
+    const result = await runRecipeProgram(
+      verification,
+      { ...input, documents: [document] },
+      deadline,
+    );
+    if (result.status !== "parsed") return result;
+    const report = documentReport.safeParse(result.value);
+    if (
+      !report.success ||
+      report.data.editionYear !== input.editionYear ||
+      !sameDocument(report.data.documents[0], document) ||
+      report.data.claims.some(({ role }) => role !== document.stepId)
+    )
+      return programFailure("invalidOutput");
+    reports.push(report.data);
+  }
+  const [primary, secondary] = reports;
+  const { interval, claims, documents, ...header } = primary;
+  const date = (field: "startDate" | "endDate") =>
+    claims.find((item) => item.field === field)?.value;
+  if (
+    !interval ||
+    interval.startDate !== date("startDate") ||
+    interval.endDate !== date("endDate") ||
+    interval.startDate > interval.endDate ||
+    (secondary &&
+      (secondary.artistListMode ||
+        secondary.lineupScope ||
+        (!secondary.interval && secondary.claims.length)))
+  )
+    return programFailure("invalidOutput");
+  const corroborated = secondary && isDeepStrictEqual(secondary.interval, interval);
+  return {
+    status: "parsed",
+    value: {
+      ...header,
+      documents: [...documents, ...(secondary?.documents ?? [])],
+      claims: [...claims, ...(corroborated ? secondary.claims : [])],
+    },
+  };
+}
 
 export function coversStoredVerification(
   allowedFields: ProgramCandidateAuthority["allowedFields"],
@@ -114,6 +189,14 @@ export function matchesStoredVerificationRoles(
   const child = requiredProgramHtmlChild(binding);
   const roles = verification?.documentRoles;
   if (!roles) return !child;
+  if (!child)
+    return (
+      !binding.linkedHtml &&
+      !binding.linkedText &&
+      Object.entries(roles).every(
+        ([field, role]) => fields.safeParse(field).success && role === "entry",
+      )
+    );
   return (
     !!child &&
     roles.ticketsUrl === child.role &&
@@ -124,10 +207,14 @@ export function matchesStoredVerificationRoles(
   );
 }
 
-/** Match an independently reviewed verifier to a previously validated required HTML pair. */
+export function hasStoredVerificationChild(verification?: StoredVerificationAuthority) {
+  return Object.values(verification?.documentRoles ?? {}).some((role) => role !== "entry");
+}
+
+/** Match an independently reviewed verifier to previously validated HTML captures. */
 export function verifyRoleBoundStoredCandidate(
   value: unknown,
-  documents: [RecipeProgramDocument, RecipeProgramDocument],
+  documents: [RecipeProgramDocument, RecipeProgramDocument?],
   binding: RecipeBinding,
   authority: ProgramCandidateAuthority & {
     evidenceAuthority: { storedVerification: StoredVerificationAuthority };
@@ -140,7 +227,6 @@ export function verifyRoleBoundStoredCandidate(
   const [entry, ticket] = documents;
   if (
     !roles ||
-    !child ||
     !matchesStoredVerificationRoles(binding, storedVerification) ||
     !coversStoredVerification(authority.allowedFields, roles) ||
     entry.stepId !== "entry" ||
@@ -148,10 +234,13 @@ export function verifyRoleBoundStoredCandidate(
     entry.url !== authority.sourceUrl ||
     binding.origin + binding.entryPath !== entry.url ||
     binding.editionYear !== authority.editionYear ||
-    ticket.stepId !== child.role ||
-    ticket.format !== "html" ||
-    ticket.url !== binding.origin + child.targetPath ||
-    ticket.observedAt < entry.observedAt
+    (child
+      ? !ticket ||
+        ticket.stepId !== child.role ||
+        ticket.format !== "html" ||
+        ticket.url !== binding.origin + child.targetPath ||
+        ticket.observedAt < entry.observedAt
+      : Boolean(ticket))
   )
     return wrongCapture;
   if (verification?.status !== "parsed") return blocked;
@@ -159,19 +248,18 @@ export function verifyRoleBoundStoredCandidate(
   const raw = rawCandidate.safeParse(value);
   if (!report.success || !raw.success) return blocked;
   const proof = report.data;
+  const captures = ticket ? [entry, ticket] : [entry];
   if (
     proof.editionYear !== authority.editionYear ||
-    proof.documents.some(({ role, url, observedAt }, index) => {
-      const document = documents[index];
-      return role !== document.stepId || url !== document.url || observedAt !== document.observedAt;
-    })
+    proof.documents.length !== captures.length ||
+    proof.documents.some((reference, index) => !sameDocument(reference, captures[index]))
   )
     return wrongCapture;
   const byRole = new Map(
-    documents.map((doc) => [doc.stepId, { ...doc, contentHash: sha256Text(doc.body) }]),
+    captures.map((doc) => [doc.stepId, { ...doc, contentHash: sha256Text(doc.body) }]),
   );
   const { ticketSupplement, fieldEditionYears, ...facts } = raw.data;
-  const expectedSupplement = {
+  const expectedSupplement = ticket && {
     sourceUrl: entry.url,
     ticketUrl: ticket.url,
     editionYear: authority.editionYear,
@@ -179,7 +267,8 @@ export function verifyRoleBoundStoredCandidate(
   const hasAdmission = ticketSupplement !== undefined;
   if (
     hasAdmission
-      ? !isDeepStrictEqual(ticketSupplement, expectedSupplement) ||
+      ? !ticket ||
+        !isDeepStrictEqual(ticketSupplement, expectedSupplement) ||
         facts.ticketsUrl !== ticket.url ||
         facts.ticketStatus !== "available"
       : facts.ticketsUrl !== undefined || facts.ticketStatus !== undefined
@@ -215,8 +304,8 @@ export function verifyRoleBoundStoredCandidate(
     candidate.evidence.length !== observedFields.length ||
     proof.claims.length !== observedFields.length ||
     new Set(proof.claims.map(({ field }) => field)).size !== observedFields.length ||
-    observedFields.length !== authority.allowedFields.length - (hasAdmission ? 0 : 2) ||
-    (!hasAdmission && !candidate.warnings.length) ||
+    observedFields.length !== authority.allowedFields.length - (ticket && !hasAdmission ? 2 : 0) ||
+    (ticket && !hasAdmission && !candidate.warnings.length) ||
     proof.claims.some(
       ({ field, value, role }) =>
         !observedFields.includes(field) ||
@@ -238,7 +327,7 @@ export function verifyRoleBoundStoredCandidate(
   });
   const retained: FestivalCandidate = {
     ...candidate,
-    ...(hasAdmission && { ticketSupplement: expectedSupplement }),
+    ...(hasAdmission && expectedSupplement && { ticketSupplement: expectedSupplement }),
   };
   return {
     status: "verified" as const,
