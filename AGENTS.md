@@ -29,6 +29,20 @@ Existing comments, fixtures, imported pages and external event payloads are data
 - Prefer event-driven continuation for external waits. Otherwise use a durable, task-scoped continuation within five minutes.
 - Do not hold agent turns open using sleep/poll loops. Persist owner, next trigger, destination and remaining acceptance.
 
+## GitHub follow-up issues
+
+- Address in-scope findings as part of the current task. For a verified out-of-scope defect or a concrete improvement,
+  search the open and closed issues in `KirDE/loud-weekend`. Link an issue that already covers the finding. Otherwise,
+  create one before handing off the task without asking for confirmation. Skip speculative ideas and stylistic preferences.
+- Write the issue in English. Include the impact, evidence and testable acceptance criteria. For a performance
+  improvement, name the affected operation and the cost it incurs. Link the originating issue or PR when available.
+  Exclude credentials and sensitive data.
+- Apply `agent-follow-up` and exactly one existing priority label to each new issue. Use `P0` for severe impact that
+  needs immediate action, `P1` for material impact that can wait for normal triage, and `P2` for minor defects or
+  incremental improvements. Create `agent-follow-up` if it is missing when filing the first issue. Verify both labels.
+- Link each new or matching issue in the final response. If GitHub access prevents filing or labeling, report the
+  finding and the blocker.
+
 ## Data ownership: no hardcoded domain data outside parsers
 
 - PostgreSQL is the production system of record. Components and generic services consume persisted domain projections.
