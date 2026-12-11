@@ -280,6 +280,13 @@ Public MusicEvent metadata omits the organizer if the edition is not current or
 its dates no longer match. The terms reference remains provenance; it is not the
 organization's website. The migration does not register a source or seed data.
 
+### Motocultor dated announcements
+
+The dated French announcement format binds the next text paragraph to the
+edition and requires the stated number of names to match. It only proposes
+additions for protected review; it does not write dates, billing or ticket
+stock. The existing official ticket supplement remains independent.
+
 ### Roadburn lineup evidence
 
 The Roadburn adapter reads textual artist cards from the official homepage's

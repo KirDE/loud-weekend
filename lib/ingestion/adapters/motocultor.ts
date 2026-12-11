@@ -67,7 +67,7 @@ export function discoverMotocultorAnnouncement(
   return undefined;
 }
 
-function astroAnnouncement(article: string, source: FestivalSource) {
+function astroAnnouncement(article: string, source: FestivalSource, canonical: URL) {
   // Bind the article itself to this edition; site navigation and sibling links
   // must never supply a missing year or contribute artists.
   const body = article.replace(/<nav\b[^>]*>[\s\S]*?<\/nav>/gi, "");
@@ -86,6 +86,24 @@ function astroAnnouncement(article: string, source: FestivalSource) {
   const paragraphs = [...body.matchAll(/<p\b([^>]*)>([\s\S]*?)<\/p>/gi)]
     .filter((m) => !attr(m[1], "class"))
     .map((m) => text(m[2]));
+  const datedWave =
+    /^La \d+e édition du Motocultor continue de se dévoiler avec (\d+) nouveaux groupes\b/i;
+  const dated = paragraphs.findIndex((p) => datedWave.test(p));
+  const datedCount = paragraphs[dated]?.match(datedWave)?.[1];
+  if (
+    datedCount &&
+    (!new RegExp(
+      " qui vous donnent rendez-vous du \\d{1,2} au \\d{1,2} août " +
+        source.editionYear +
+        " à Carhaix !$",
+    ).test(paragraphs[dated]) ||
+      canonical.username ||
+      canonical.password ||
+      canonical.search ||
+      canonical.hash ||
+      !/^\/actualites\/[a-z0-9-]+\/$/.test(canonical.pathname))
+  )
+    return undefined;
   let names: string[];
   const next = paragraphs.findIndex(
     (p) =>
@@ -97,7 +115,15 @@ function astroAnnouncement(article: string, source: FestivalSource) {
         ).test(p)) &&
       /:\s*$/.test(p),
   );
-  if (next >= 0 && paragraphs[next + 1]) {
+  if (datedCount) {
+    if (!paragraphs[dated + 1]?.endsWith(".")) return undefined;
+    // The last comma-delimited entry carries the closing conjunction; don't
+    // split compound billings elsewhere in the paragraph.
+    names = paragraphs[dated + 1].slice(0, -1).split(/,\s*/);
+    const last = names.pop()!.match(/^(.+?)\s+et\s+(.+)$/i);
+    if (!last) return undefined;
+    names.push(last[1], last[2]);
+  } else if (next >= 0 && paragraphs[next + 1]) {
     names = paragraphs[next + 1].replace(/\.$/, "").split(/,\s*|\s+et\s+/i);
   } else {
     if (
@@ -128,6 +154,7 @@ function astroAnnouncement(article: string, source: FestivalSource) {
   const count = title.match(/\b(\d+) nouveaux (?:noms|groupes)\b/i);
   const introCount = next >= 0 ? paragraphs[next].match(/avec (\d+) nouveaux groupes/) : undefined;
   if (
+    (datedCount && Number(datedCount) !== lineup.length) ||
     (count && Number(count[1]) !== lineup.length) ||
     (introCount && Number(introCount[1]) !== lineup.length)
   )
@@ -149,6 +176,7 @@ function astroAnnouncement(article: string, source: FestivalSource) {
     lineup,
     lineupScope: "announcement" as const,
     status: "partial" as const,
+    ...(datedCount && { artistListMode: "additive" as const, lineupSourceUrl: canonical.href }),
     excerpt: `Motocultor Festival ${source.editionYear}: ${title}; announced acts: ${lineup.join(", ")}`,
   };
 }
@@ -160,8 +188,10 @@ export function motocultor(html: string, source: FestivalSource) {
   const canonical = [...clean.matchAll(/<link\b[^>]*>/gi)].find(
     (m) => attr(m[0], "rel") === "canonical",
   );
+  let canonicalUrl: URL;
   try {
-    if (new URL(attr(canonical?.[0] ?? "", "href") ?? "").origin !== origin) return undefined;
+    canonicalUrl = new URL(attr(canonical?.[0] ?? "", "href") ?? "");
+    if (canonicalUrl.origin !== origin) return undefined;
   } catch {
     return undefined;
   }
@@ -173,7 +203,7 @@ export function motocultor(html: string, source: FestivalSource) {
   if (articles.length !== 1) return undefined;
   const article = articles[0][2];
   if (attr(articles[0][1], "class")?.split(/\s+/).includes("news-article"))
-    return astroAnnouncement(article, source);
+    return astroAnnouncement(article, source, canonicalUrl);
   const paragraphs = [...article.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)];
   const index = paragraphs.findIndex(
     (m) =>

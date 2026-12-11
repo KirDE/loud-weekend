@@ -396,3 +396,43 @@ test(
       assert.equal(parse(doc).lineup, undefined);
   },
 );
+
+const datedWaveUrl = "https://www.motocultor-festival.com/actualites/25-nouveaux-groupes/";
+const datedWave = `
+<link rel="canonical" href="${datedWaveUrl}">
+<article class="news-article">
+  <h1>3 nouveaux noms rejoignent l'affiche !</h1>
+  <img alt="Affiche de l'édition 2027 avec les 3 nouveaux noms">
+  <p>La 18e édition du Motocultor continue de se dévoiler avec 3 nouveaux groupes
+     qui vous donnent rendez-vous du 19 au 22 août 2027 à Carhaix !</p>
+  <p>Avatar, And So I Watch You From Afar et Witchorious.</p>
+  <p>Retrouvez la répartition par jour sur la programmation, avec un filtre par journée.</p>
+</article>`;
+
+test("dated Motocultor wave is extracted from the fetched article and remains review gated", () => {
+  const c = parse(datedWave);
+  assert.deepEqual(c.lineup, ["Avatar", "And So I Watch You From Afar", "Witchorious"]);
+  assert.equal(c.evidence.find((e) => e.field === "lineup").sourceUrl, datedWaveUrl);
+  for (const field of ["headliners", "startDate", "endDate", "ticketStatus"])
+    assert.equal(c[field], undefined);
+  const review = evaluateCandidate(current, c);
+  assert.deepEqual(
+    review.changes.map((x) => x.kind),
+    Array(3).fill("artist_added"),
+  );
+  assert.equal(review.publishable, false);
+  assert.ok(review.reviewReasons.length);
+  const replay = evaluateCandidate({ ...current, lineup: [...current.lineup, ...c.lineup] }, c);
+  assert.deepEqual(replay.changes, []);
+  assert.deepEqual(replay.reviewReasons, []);
+});
+
+test("dated Motocultor wave rejects contradictory editions and mismatched artist counts", () => {
+  for (const h of [
+    datedWave.replace("août 2027", "août 2026"),
+    datedWave.replace("3 nouveaux groupes", "4 nouveaux groupes"),
+    datedWave.replace(" et Witchorious.", "."),
+    datedWave.replace("/actualites/25-nouveaux-groupes/", "/"),
+  ])
+    assert.equal(parse(h).lineup, undefined);
+});
