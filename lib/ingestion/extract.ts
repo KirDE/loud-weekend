@@ -16,7 +16,6 @@ import { extractInfernoCandidate } from "./adapters/inferno.ts";
 import { extractFrequencyCandidate } from "./adapters/frequency.ts";
 import { extractPaleoCandidate } from "./adapters/paleo.ts";
 import { extractLeedsCandidate } from "./adapters/leeds.ts";
-import { isFullForceArchivedEdition } from "./adapters/full-force-archive.ts";
 import { extractReadingCandidate } from "./adapters/reading.ts";
 import { isRockImperiumSource, extractRockImperiumCandidate } from "./adapters/rock-imperium.ts";
 import { isMadCoolArchivedEdition } from "./adapters/mad-cool-archive.ts";
@@ -172,9 +171,7 @@ function extractConfiguredCandidate(
     }
     if (
       strategy === "manual_review" &&
-      (isFullForceArchivedEdition(html, source) ||
-        isMadCoolArchivedEdition(html, source) ||
-        isPistoiaBluesArchivedEdition(html, source))
+      (isMadCoolArchivedEdition(html, source) || isPistoiaBluesArchivedEdition(html, source))
     )
       return [
         {

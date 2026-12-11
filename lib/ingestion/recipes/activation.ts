@@ -428,6 +428,23 @@ export async function changeRecipeActivation(
         });
         if (!source || !hasLegacySourceParser(source))
           throw new RecipeSelectionConflictError("The source has no supported legacy parser");
+        // A reviewed equivalent archive predecessor is the recovery lane. Manual-review metadata alone
+        // does not preserve the old archive recognizer. The approval survives a rollback to that recipe.
+        if (
+          source.parserKey === "manual_review" &&
+          (await tx.adminAuditEntry.findFirst({
+            where: {
+              action: recipeSelectionAction,
+              resourceKey: intent.sourceId,
+              actorLabel: "importer-recipe-operator",
+              afterValue: { path: ["programProof", "archivePredecessor", "revision"], gt: 0 },
+            },
+            select: { id: true },
+          }))
+        )
+          throw new RecipeSelectionConflictError(
+            "Archive source requires its reviewed database rollback",
+          );
       }
 
       let editionId: string | null = null;

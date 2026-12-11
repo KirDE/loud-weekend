@@ -1191,7 +1191,6 @@ for (const repairSlug of ["firenze-rocks", "leyendas-del-rock"])
 // Exercise the complete extractor -> persisted attempt -> protected inbox chain,
 // not just the archive recognizer that was already covered by PR301/PR319.
 for (const [slug, url, fixture] of [
-  ["full-force", "https://full-force.de/", "full-force-archive-home.html"],
   ["mad-cool", "https://madcoolfestival.es/", "mad-cool-archive-home.html"],
 ])
   test(`${slug} reviewed archive stays quiet; changed announcements and failures still wake agents`, async () => {
