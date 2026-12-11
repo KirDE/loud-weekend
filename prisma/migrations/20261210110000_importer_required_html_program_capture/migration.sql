@@ -44,13 +44,18 @@ $$;
 CREATE FUNCTION check_importer_required_html_program_body() RETURNS trigger
 LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
 BEGIN
-    IF NOT (NEW.position = 1 AND octet_length(NEW.body) > 524288) AND NOT EXISTS (
+    IF NOT EXISTS (
         SELECT 1 FROM "ImporterRecipeCaptureRun" run
         JOIN "ImporterRecipeDraft" draft USING ("sourceId", "revision")
         WHERE run.id = NEW."runId"
             AND draft.binding #>> '{linkedHtml,children,0,kind}' = 'requiredDocument'
             AND draft.binding #> '{linkedHtml,children,0,maxBytes}' = '1048576'::jsonb
     ) THEN
+        -- Slot one is larger only for the required document shape. Keep the existing archive rejection otherwise.
+        IF NEW.position = 1 AND octet_length(NEW.body) > 524288 THEN
+            RAISE EXCEPTION 'Oversized recipe capture requires its exact sealed archive entry'
+                USING ERRCODE = '23514';
+        END IF;
         RETURN NEW;
     END IF;
     IF NOT EXISTS (
