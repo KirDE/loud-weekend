@@ -4,7 +4,6 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { extractFestivalCandidate } from "../lib/ingestion/extract.ts";
 import { validDispatchEvent } from "../lib/ingestion/import-event-transport.mjs";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
 import { validateRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
@@ -34,13 +33,6 @@ const capture = (body) => ({ url, format: "html", observedAt: at, body });
 const acquisition = [
   { requestedUrl: url, finalUrl: url, redirects: [], status: 200, contentType: "text/html" },
 ];
-const source = {
-  festivalSlug: "full-force",
-  url,
-  editionYear: 2027,
-  strategies: ["manual_review"],
-  enabled: true,
-};
 
 test("the retained archive locales and coherent recent rollover prove only the older year", () => {
   for (const [body, observedYear, recoveredEventBrace] of [
@@ -48,7 +40,6 @@ test("the retained archive locales and coherent recent rollover prove only the o
     [english, 2024, true],
     [german.replaceAll("2024", "2026"), 2026, false],
   ]) {
-    assert.deepEqual(extractFestivalCandidate(body, source, at).warnings, []);
     const sealed = prepareRecipeCaptureSet(
       binding,
       archiveFixtureRecipe,
@@ -189,7 +180,6 @@ test("new, changed, foreign or broken homepage markers keep healthy manual revie
     english.replace('"name": "FULL FORCE Festival",', '"name":'),
     "<main>Current page has a new layout</main>",
   ]) {
-    assert.match(extractFestivalCandidate(body, source, at).warnings[0], /Manual review only/);
     const replay = diagnoseRecipeReplay(binding, archiveFixtureRecipe, [capture(body)]);
     assert.equal(replay.archiveWatch.outcome, "review");
     assert.equal(recipeCollectionOutcome(replay.steps), "success");
@@ -197,7 +187,6 @@ test("new, changed, foreign or broken homepage markers keep healthy manual revie
   }
   const hidden = german.replace("<p>21.", "<p hidden>21.");
   assert.notEqual(hidden, german);
-  assert.deepEqual(extractFestivalCandidate(hidden, source, at).warnings, []);
   assert.deepEqual(
     diagnoseRecipeReplay(binding, archiveFixtureRecipe, [capture(hidden)]).archiveWatch,
     {
@@ -238,7 +227,6 @@ test("decoded current-year claims and inert marker scripts require manual review
     '<a href="/news/20&#50;8/">Advance news</a>',
   ]) {
     const body = german.replace("</body>", claim + "</body>");
-    assert.deepEqual(extractFestivalCandidate(body, source, at).warnings, []);
     assert.deepEqual(
       diagnoseRecipeReplay(binding, archiveFixtureRecipe, [capture(body)]).archiveWatch,
       {

@@ -399,8 +399,9 @@ wire limit. Submit only public-source captures, not credentials or private data.
   (or null for legacy) and generation. After reviewing the diff, `select`
   takes `sourceId`, `expectedGeneration`, `reason` and
   `target: { revision, captures }` to select an exact revision, including a
-  previous revision for rollback. Use `target: null` only when the configured
-  legacy parser is still available. A source with a selected recipe stays out
+    previous revision for rollback. Use `target: null` only when the configured
+    legacy parser is still available and the source has no reviewed archive
+    predecessor that serves as its database rollback. A source with a selected recipe stays out
   of the legacy CLI, including forced, fixture and publication runs. The
   source monitor can still read its transport settings and retained parser key.
   A stale generation returns 409. On an uncertain response, first call
@@ -983,12 +984,16 @@ Selection records the document identity and verified archive proof without
 persisting the submitted body. It preserves the native due time and leaves
 existing review dispositions intact. The first ordinary claim decides
 whether there is a new archive case to deliver. Reconcile a lost selection
-response with the exact original input, including its evidence. Roll back
-with the current generation and `target: null`.
+response with the exact original input, including its evidence. When an
+executable archive has an audited equivalent declarative predecessor, roll back
+to that stored revision with the current generation and reviewed archive proof.
+The history still records the original manual-review key. Retired recognizers
+are unavailable for executable historical replay. Ordinary declarative archive
+sources with a supported legacy path can still use `target: null`.
 
-Before reverting to an application release that lacks the archive size opt-in,
-clear that active selection. Keep the additive storage migration and sealed
-history in place. The older application cannot replay the new revision.
+Before reverting the application, verify the target release supports the
+selected rollback recipe and its archive size and route. Keep the additive
+storage migration and sealed history in place.
 
 When an activation response is lost, the internal read-only receipt lookup
 requires the original administrator, source, expected generation, target,

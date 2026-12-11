@@ -723,6 +723,14 @@ test("a larger archive switches to the exact direct route and rolls back between
   );
   assert(approval && "archivePredecessor" in approval && approval.archivePredecessor);
   assert.equal(approval.archivePredecessor.revision, 2);
+  const activeProgram = await f.active();
+  const sourceWithProgram = await f.state();
+  await assert.rejects(
+    () => f.change(3, null),
+    /Archive source requires its reviewed database rollback/,
+  );
+  assert.deepEqual(await f.active(), activeProgram);
+  assert.deepEqual(await f.state(), sourceWithProgram);
   const control = approval.controlCapture;
   assert(control);
   const approved = await db.$transaction((tx) =>
@@ -861,6 +869,14 @@ test("a larger archive switches to the exact direct route and rolls back between
   await f.change(4, working(large));
   assert.equal((await f.active())?.revision, 2);
   assert.deepEqual((await f.observe(large)).result, { status: "unchanged" });
+  const activeFallback = await f.active();
+  const sourceWithFallback = await f.state();
+  await assert.rejects(
+    () => f.change(5, null),
+    /Archive source requires its reviewed database rollback/,
+  );
+  assert.deepEqual(await f.active(), activeFallback);
+  assert.deepEqual(await f.state(), sourceWithFallback);
   const historical = await replayStoredRecipeCaptures(
     db,
     { id: oldObservation.capture.id, actorId: OPERATOR_ID },
