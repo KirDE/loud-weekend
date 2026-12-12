@@ -42,13 +42,11 @@ function verify({
 } = {}) {
   return verifyProgramCandidateEvidence(
     { candidate: { ...candidate, ...change } },
-    { ...entry, ...document },
+    [{ ...entry, ...document }, child].filter(Boolean),
     { ...authority, ...scope },
     { version: 4, year },
-    child,
-    undefined,
-    { status: "parsed", value },
     { ...draft, ...binding },
+    { status: "parsed", value },
   );
 }
 

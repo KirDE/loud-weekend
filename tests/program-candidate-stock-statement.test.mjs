@@ -83,7 +83,7 @@ const candidate = {
 };
 const document = { stepId: "entry", format: "html", url, observedAt, body };
 const verify = (content = body, proposal = candidate, approved = authority, input = document) =>
-  verifyProgramCandidateEvidence({ candidate: proposal }, { ...input, body: content }, approved);
+  verifyProgramCandidateEvidence({ candidate: proposal }, [{ ...input, body: content }], approved);
 
 test("the exact official whole-event notice proves only stock on its own direct capture", () => {
   const result = verify();

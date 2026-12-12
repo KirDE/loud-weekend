@@ -55,7 +55,7 @@ const proof = { document: "entry", kind: "visibleLocality" };
 const verify = (body, claim = candidate, approved = authority, pinned = baseline) =>
   verifyProgramCandidateEvidence(
     { candidate: claim, sourceProof: proof },
-    { stepId: "entry", url, observedAt, body, format: "html" },
+    [{ stepId: "entry", url, observedAt, body, format: "html" }],
     approved,
     pinned,
   );

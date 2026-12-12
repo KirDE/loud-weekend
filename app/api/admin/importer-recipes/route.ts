@@ -18,8 +18,6 @@ import { archiveSelectionEvidence } from "@/lib/ingestion/recipes/archive-select
 import {
   captureInput,
   captureInputFor,
-  chainedHtmlCaptures,
-  supplementCaptures,
   pageSequenceCaptures,
   programCaptureInputSchema,
 } from "@/lib/ingestion/recipes/capture";
@@ -52,15 +50,7 @@ import {
 import { reviewProgramCandidateHold } from "@/lib/ingestion/recipes/program-candidate-hold";
 import { reviewProgramRosterEvent } from "@/lib/ingestion/recipes/program-roster-review";
 import { reviewProgramCampingEvent } from "@/lib/ingestion/recipes/program-camping-review";
-import {
-  isArchiveProgramScope,
-  isChainedHtmlProgramScope,
-  acceptsThreeHtmlCaptures,
-  isRequiredHtmlProgramScope,
-  isTicketDocumentScope,
-  isPageSequenceProgramScope,
-  programSelectionEvidence,
-} from "@/lib/ingestion/recipes/program-selection";
+import { programSelectionTarget } from "@/lib/ingestion/recipes/program-selection";
 import { RecipeReplayError } from "@/lib/ingestion/recipes/replay";
 import { reviewArchiveEvent } from "@/lib/ingestion/recipes/review-archive-event";
 import {
@@ -101,13 +91,13 @@ import { supersedeRecipeReview } from "@/lib/ingestion/recipes/review-supersessi
 import {
   MAX_DECLARED_DOCUMENT_BYTES,
   MAX_DOCUMENTS,
+  recipeRevision as revision,
   RecipeTargetError,
 } from "@/lib/ingestion/recipes/schema";
 import { inspectRecipeShadow } from "@/lib/ingestion/recipes/shadow";
 import { recipeSourceAuthorityReview } from "@/lib/ingestion/recipes/source-authority";
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
-const revision = z.int().min(1).max(2147483647);
 const captures = z.array(captureInput).min(1).max(MAX_DOCUMENTS);
 const selection = {
   sourceId: id,
@@ -125,46 +115,7 @@ const selection = {
         captures: z.array(captureInputFor(MAX_DECLARED_DOCUMENT_BYTES)).length(1),
         archiveEvidence: archiveSelectionEvidence,
       }),
-      z.strictObject({
-        revision,
-        captures: z.union([
-          z.tuple([captureInput]),
-          z.tuple([captureInput, programCaptureInputSchema]),
-        ]),
-        programEvidence: programSelectionEvidence.refine(
-          (scope) => !isChainedHtmlProgramScope(scope) && !isPageSequenceProgramScope(scope),
-        ),
-      }),
-      z.strictObject({
-        revision,
-        captures: z.tuple([
-          captureInputFor(MAX_DECLARED_DOCUMENT_BYTES).extend({ format: z.literal("html") }),
-        ]),
-        programEvidence: programSelectionEvidence.refine(isArchiveProgramScope),
-      }),
-      z.strictObject({
-        revision,
-        captures: z.tuple([
-          captureInput.extend({ format: z.literal("html") }),
-          captureInputFor(MAX_DECLARED_DOCUMENT_BYTES).extend({ format: z.literal("html") }),
-        ]),
-        programEvidence: programSelectionEvidence.refine(isRequiredHtmlProgramScope),
-      }),
-      z.strictObject({
-        revision,
-        captures: chainedHtmlCaptures,
-        programEvidence: programSelectionEvidence.refine(acceptsThreeHtmlCaptures),
-      }),
-      z.strictObject({
-        revision,
-        captures: supplementCaptures,
-        programEvidence: programSelectionEvidence.refine(isTicketDocumentScope),
-      }),
-      z.strictObject({
-        revision,
-        captures: pageSequenceCaptures,
-        programEvidence: programSelectionEvidence.refine(isPageSequenceProgramScope),
-      }),
+      programSelectionTarget,
     ])
     .nullable(),
 };

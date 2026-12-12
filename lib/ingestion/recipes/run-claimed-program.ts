@@ -6,8 +6,7 @@ import {
   type RecipeProgramDocument,
   type RecipeProgramResult,
 } from "../recipe-program/protocol.ts";
-import { runnerForBinding } from "../recipe-program/runner.ts";
-import { runStoredRecipeVerification } from "../recipe-program/stored-verification.ts";
+import { runStoredProgram } from "../recipe-program/stored-verification.ts";
 import { programAcquirerFor } from "./acquisition.ts";
 import {
   readWorkerProgramCaptures,
@@ -129,12 +128,7 @@ export async function runClaimedProgram(
       }
     }
     const input = programCaptureInput(draft.binding, collected.captures, chainProof);
-    const run = runnerForBinding(draft.binding);
-    const result = await run(draft.recipe.source, input);
-    const verification =
-      result.status === "parsed"
-        ? await runStoredRecipeVerification(draft.recipe, input, draft.binding)
-        : undefined;
+    const { result, verification } = await runStoredProgram(draft, input);
     const execution = boundCapturedProgramResult(result, verification);
     const outcome = inspectOutcome(
       execution.result,

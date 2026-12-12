@@ -1170,6 +1170,18 @@ async function fixture(
       include: { playlistRefresh: true, notificationOutbox: true },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     });
+  const refresh = () =>
+    db.$transaction((tx) =>
+      claimRefreshRecipeLease(tx, {
+        sourceId: source.id,
+        editionId: edition.id,
+        revision: 1,
+        generation: 1,
+        now: new Date(),
+        ttlMs: 120_000,
+        owner: randomUUID(),
+      }),
+    );
   async function claimFixtureSlot() {
     await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
     return claimRecipeSourceLease(db, {
@@ -1247,6 +1259,7 @@ async function fixture(
     second,
     addition,
     secondAddition,
+    refresh,
     observe,
     state,
     baseline,
@@ -1455,19 +1468,7 @@ test("camping stays review-only through signed approval, unchanged replay and pr
 test("admin refresh holds an otherwise publishable candidate until normal ingestion", async (t) => {
   const f = await fixture(t);
   const quiet = await f.observe();
-  const refresh = () =>
-    db.$transaction((tx) =>
-      claimRefreshRecipeLease(tx, {
-        sourceId: f.source.id,
-        editionId: f.edition.id,
-        revision: 1,
-        generation: 1,
-        now: new Date(),
-        ttlMs: 120_000,
-        owner: randomUUID(),
-      }),
-    );
-  const claim = await refresh();
+  const claim = await f.refresh();
   assert(claim);
   const before = await f.lineup();
   const change = { lineup: [f.addition.aliases[0], ...f.originalBill] };
@@ -1482,10 +1483,92 @@ test("admin refresh holds an otherwise publishable candidate until normal ingest
   assert.equal(checked.event, null);
   assert.deepEqual(await f.publications(), []);
   assert.deepEqual(await f.lineup(), before);
-  assert.equal(await refresh(), null);
+  assert.equal(await f.refresh(), null);
+  const inspected = await inspectStagedRecipeReview(db, {
+    actorId: f.admin.id,
+    candidateId: candidate.id,
+  });
+  assert(inspected.status === "pendingMatch" && inspected.programCandidate);
+  assert.equal(inspected.programCandidate.publishable, candidate.publishable);
+  assert.deepEqual(inspected.programCandidate.reviewReasons, [
+    "Administrator refresh requires review of changes",
+  ]);
+  assert.deepEqual(
+    inspected.programCandidate.changes.map((change) => change.reviewRequired),
+    candidate.diffs.map((diff) => diff.reviewRequired),
+  );
   const scheduled = await f.observe(change);
   assert.equal(scheduled.result.status, "published");
   assert.equal((await f.publications()).length, 1);
+});
+
+for (const kind of ["diagnostic", "verified warning", "proposed change"]) {
+  test("admin refresh preserves repair evidence for a " + kind, async (t) => {
+    const f = await fixture(t);
+    await db.user.upsert({
+      where: { id: OPERATOR_ID },
+      create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
+      update: { email: OPERATOR_EMAIL, role: "ADMIN" },
+    });
+    const healthy = await f.observe();
+    const claim = await f.refresh();
+    assert(claim);
+    const changed = kind === "proposed change";
+    const diagnostic = kind === "diagnostic";
+    const checked = await f.observe(
+      {
+        contradictoryEdition: diagnostic,
+        warningOnly: !diagnostic,
+        ...(changed && { lineup: [f.addition.aliases[0], ...f.originalBill] }),
+      },
+      claim,
+    );
+    const candidate = checked.capture.stagedAttempt?.candidate;
+    assert(candidate);
+    assert.equal(checked.result.status, "reviewPending");
+    assert.equal(candidate.diffs.length, changed ? 1 : 0);
+    assert.equal(candidate.evidence.length > 0, !diagnostic);
+    assert.equal(checked.event, null);
+    assert.deepEqual(checked.current.nextRunAt, healthy.current.nextRunAt);
+    const failed = await f.observe({ movedDateLocator: true });
+    assert(failed.event?.profile === "program-repair");
+    const event = programRepairEvent.parse((await prepareImportEvent(db, failed.event)).event);
+    const inspected = await reviewProgramRepairEvent(db, {
+      operation: "inspectProgramRepairEvent",
+      actorId: OPERATOR_ID,
+      event,
+    });
+    if (changed) {
+      assert.deepEqual(inspected, { status: "blocked", reason: "healthyCaptureUnavailable" });
+    } else {
+      assert(inspected.status === "ready", JSON.stringify(inspected));
+      const control = diagnostic ? healthy : checked;
+      assert.equal(inspected.healthy.sha256, control.manifest.documents[0].sha256);
+    }
+    assert.deepEqual(await f.publications(), []);
+  });
+}
+
+test("admin refresh does not consume an already due scheduled recipe slot", async (t) => {
+  const f = await fixture(t);
+  const where = { id: f.source.id };
+  const scope = { sourceId: f.source.id, editionId: f.edition.id };
+  for (const nextRunAt of [null, new Date(0)]) {
+    await db.festivalSource.update({ where, data: { nextRunAt } });
+    const lease = () => ({ ...scope, owner: randomUUID(), ttlMs: 120_000 });
+    const manual = await f.refresh();
+    assert(manual);
+    const observation = nextRunAt ? { lineup: [f.addition.aliases[0], ...f.originalBill] } : {};
+    const checked = await f.observe(observation, manual);
+    assert.deepEqual(checked.current.nextRunAt, nextRunAt);
+    assert.equal(checked.event, null);
+    const scheduled = await claimRecipeSourceLease(db, lease());
+    assert(scheduled);
+    assert.notEqual(scheduled.pin.attemptId, manual.pin.attemptId);
+    const result = await f.observe(observation, scheduled);
+    assert.equal(result.result.status, nextRunAt ? "published" : "unchanged");
+    assert.equal((await f.publications()).length, nextRunAt ? 1 : 0);
+  }
 });
 
 test("the stored whole candidate preserves identity and order and leaves unknown stock alone", async (t) => {

@@ -313,9 +313,6 @@ export function completeStagedRecipeReview(
           now,
           successfulAttempt.attemptId,
         );
-      // A console check stops at the fenced pending candidate. Only ordinary ingestion
-      // starts automated decisions or advances their diagnostic episodes.
-      if (adminRefresh) return { status: "completed" as const, outcome };
       const lineup = match.reviewScope === "scopedLineupAdditions";
       const admission = outcome === "success" && match.admissionObservation;
       const dates = outcome === "success" && match.datePlan && match.datePlan.changes.length > 0;
@@ -329,8 +326,17 @@ export function completeStagedRecipeReview(
               match.baseline,
               match.programCandidate,
               match.programCandidatePolicy ?? match.programReviewOnly,
+              adminRefresh ? "adminRefresh" : undefined,
             )
           : undefined;
+      // Only a warning without a proposed change can supply a manual repair receipt.
+      if (
+        adminRefresh &&
+        (candidatePlan?.status !== "planned" ||
+          candidatePlan.result.changes.length ||
+          !candidatePlan.result.candidate.warnings.length)
+      )
+        return { status: "completed" as const, outcome };
       const admissionWarning =
         !match.programCompleteCandidate &&
         match.programRequiredHtml &&
@@ -391,6 +397,8 @@ export function completeStagedRecipeReview(
           ...(diagnostic && { diagnostic }),
         });
       }
+      // Keep the exact acknowledgement above, but never start an automated decision from a refresh.
+      if (adminRefresh) return { status: "completed" as const, outcome };
       const warningHold =
         diagnosticEpisode !== undefined &&
         (await programDiagnosticEpisodeIsOpen(tx, diagnosticEpisode));

@@ -930,18 +930,13 @@ async function readStoredTicketPublication(
     ));
   if (sealed?.status !== "verified" || sealed.programResult?.status !== "parsed")
     throw new Error("Missing sealed ticket observation");
-  const [entry, child, terminal, ...remaining] = programCaptureInput(
-    binding,
-    sealed.captures,
-    sealed.chainProof,
-  ).documents;
+  const { documents } = programCaptureInput(binding, sealed.captures, sealed.chainProof);
   const proof = verifyRoleBoundStoredCandidate(
     sealed.programResult.value.candidate,
-    [entry, child, terminal],
+    documents,
     binding,
     { ...selection.programAuthority, evidenceAuthority: { storedVerification: verification } },
     sealed.verificationResult,
-    remaining,
   );
   if (
     proof.status !== "verified" ||

@@ -397,115 +397,79 @@ export function createProgramAcquirer(
         );
       return { captures, acquisition, failures: [] };
     }
-    const acquireHtml = async (
+    const tickets = ticketDocumentRoutes(binding);
+    if (
+      (binding.registeredFetchUrl || binding.linkedHtml || binding.linkedHtmlChain || tickets) &&
+      !receipt.contentType
+    )
+      return unavailable("entry", { reason: "unexpectedContentType" });
+    if (tickets && !parent.body.trim()) return unavailable("entry", { reason: "emptyBody" });
+
+    const captures = [parent];
+    const acquisition = [receipt];
+    const append = async (
       url: string,
-      from: Capture,
-    ): Promise<{ capture: Capture; receipt: CaptureAcquisition } | Failure> => {
+      format: Capture["format"],
+      from?: Capture,
+    ): Promise<Failure | undefined> => {
       const result = await acquireOne(
-        binding.origin,
+        tickets ? new URL(url).origin : binding.origin,
         url,
-        "html",
+        format,
         programDocumentMaxBytes(binding, url) ?? MAX_DOCUMENT_BYTES,
         signal,
         deadline,
         from,
       );
       if ("reason" in result) return result;
-      if (result.receipt.contentType === null) return { reason: "unexpectedContentType" };
+      if (!result.receipt.contentType) return { reason: "unexpectedContentType" };
       if (!result.body.trim()) return { reason: "emptyBody" };
-      if (result.observedAt < from.observedAt) return { reason: "transport" };
-      const { receipt, ...input } = result;
-      return { capture: { ...input, url }, receipt };
+      if (result.observedAt < captures.at(-1)!.observedAt) return { reason: "transport" };
+      const { receipt, ...capture } = result;
+      captures.push({ ...capture, url });
+      acquisition.push(receipt);
     };
-    if (binding.registeredFetchUrl && receipt.contentType === null)
-      return unavailable("entry", { reason: "unexpectedContentType" });
-    const tickets = ticketDocumentRoutes(binding);
-    if (tickets) {
-      if (!receipt.contentType) return unavailable("entry", { reason: "unexpectedContentType" });
-      if (!parent.body.trim()) return unavailable("entry", { reason: "emptyBody" });
-      const captures = [parent];
-      const acquisition = [receipt];
-      for (const { stepId, requestedUrl, format } of tickets.slice(1)) {
-        const previous = captures.at(-1)!;
-        const item = await acquireOne(
-          new URL(requestedUrl).origin,
-          requestedUrl,
-          format,
-          MAX_DOCUMENT_BYTES,
-          signal,
-          deadline,
-          previous,
-        );
-        if ("reason" in item) return unavailable(stepId, item);
-        if (!item.receipt.contentType)
-          return unavailable(stepId, { reason: "unexpectedContentType" });
-        if (!item.body.trim()) return unavailable(stepId, { reason: "emptyBody" });
-        if (item.observedAt < previous.observedAt)
-          return unavailable(stepId, { reason: "transport" });
-        const { receipt: proof, ...data } = item;
-        captures.push({ ...data, url: requestedUrl });
-        acquisition.push(proof);
-      }
-      return { captures, acquisition, failures: [] };
-    }
+
     if (binding.linkedHtmlChain) {
       const { first, second } = binding.linkedHtmlChain;
-      if (receipt.contentType === null)
-        return unavailable("entry", { reason: "unexpectedContentType" });
       const firstUrl = binding.origin + first.targetPath;
       if (!provesProgramHtmlChainLink(binding, parent, firstUrl))
         return unavailable(first.role, { reason: "linkEvidence" });
-      const intermediate = await acquireHtml(firstUrl, parent);
-      if ("reason" in intermediate) return unavailable(first.role, intermediate);
-      const secondUrl = await discoverProgramHtmlChainLink(binding, intermediate.capture, deadline);
+      const failure = await append(firstUrl, "html", parent);
+      if (failure) return unavailable(first.role, failure);
+      const intermediate = captures[1];
+      const secondUrl = await discoverProgramHtmlChainLink(binding, intermediate, deadline);
       if (!secondUrl)
         return unavailable(second.role, { reason: signal.aborted ? "deadline" : "linkEvidence" });
-      const final = await acquireHtml(secondUrl, intermediate.capture);
-      if ("reason" in final) return unavailable(second.role, final);
-      return {
-        captures: [parent, intermediate.capture, final.capture],
-        acquisition: [receipt, intermediate.receipt, final.receipt],
-        failures: [],
-      };
-    }
-    if (binding.linkedHtml) {
-      if (receipt.contentType === null)
-        return unavailable("entry", { reason: "unexpectedContentType" });
-      const discovery = await discoverLiveProgramHtmlChildren(binding, parent, deadline);
-      if (discovery.status !== "proved")
-        return unavailable(discovery.role, { reason: "linkEvidence" });
-      const captures = [parent];
-      const acquisition = [receipt];
-      for (const role of discovery.roles) {
-        if (role.outcome === "absent") continue;
-        const result = await acquireHtml(role.url, parent);
-        if ("reason" in result) return unavailable(role.role, result);
-        if (result.capture.observedAt < captures.at(-1)!.observedAt)
-          return unavailable(role.role, { reason: "transport" });
-        captures.push(result.capture);
-        acquisition.push(result.receipt);
+      const failed = await append(secondUrl, "html", intermediate);
+      if (failed) return unavailable(second.role, failed);
+    } else if (binding.linkedText) {
+      const child = routes[1];
+      if (!provesLinkedTextRoute(binding, parent))
+        return unavailable(child.stepId, { reason: "linkEvidence" });
+      const failure = await append(child.url, "text");
+      if (failure) return unavailable(child.stepId, failure);
+    } else {
+      const requests =
+        tickets?.slice(1).map(({ stepId, requestedUrl, format }) => ({
+          stepId,
+          url: requestedUrl,
+          format,
+        })) ?? [];
+      if (binding.linkedHtml) {
+        const discovery = await discoverLiveProgramHtmlChildren(binding, parent, deadline);
+        if (discovery.status !== "proved")
+          return unavailable(discovery.role, { reason: "linkEvidence" });
+        for (const link of discovery.roles)
+          if (link.outcome === "approved")
+            requests.push({ stepId: link.role, url: link.url, format: "html" });
       }
-      return { captures, acquisition, failures: [] };
+      for (const { stepId, url, format } of requests) {
+        // Fixed routes form a chain. Discovered siblings must each be present on the entry page.
+        const failure = await append(url, format, tickets ? captures.at(-1)! : parent);
+        if (failure) return unavailable(stepId, failure);
+      }
     }
-    if (!binding.linkedText) return { captures: [parent], acquisition: [receipt], failures: [] };
-    const child = routes[1];
-    if (!provesLinkedTextRoute(binding, parent))
-      return unavailable(child.stepId, { reason: "linkEvidence" });
-    const linked = await acquireOne(
-      binding.origin,
-      child.url,
-      "text",
-      MAX_DOCUMENT_BYTES,
-      signal,
-      deadline,
-    );
-    if ("reason" in linked) return unavailable(child.stepId, linked);
-    const { receipt: linkedReceipt, ...linkedCapture } = linked;
-    if (!linkedCapture.body.trim()) return unavailable(child.stepId, { reason: "emptyBody" });
-    return {
-      captures: [parent, { ...linkedCapture, url: child.url }],
-      acquisition: [receipt, linkedReceipt],
-      failures: [],
-    };
+    return { captures, acquisition, failures: [] };
   };
 }

@@ -43,8 +43,9 @@ export const adminTranslations = {
     assetReviewHelp: "Edits enter the review queue before they can be published.",
     playlistAddress: "Playlist URL",
     refreshFestivalAction: "Refresh {festival}",
-    refreshResult: "{festival}: source check finished. See parser diagnostics for the result.",
-    refreshWarning: "{festival}: source check finished with warnings. See parser diagnostics.",
+    refreshResult: "{festival} source check complete. Open Parser diagnostics for the latest log.",
+    refreshWarning:
+      "{festival} source check finished with warnings. Open Parser diagnostics for details.",
     draftRevisionSaved: "Draft revision {revision} persisted and queued for review.",
     accessDenied: "Access denied. Check your session and permissions.",
     invalidRequest: "Check the supplied values and try again.",
@@ -109,7 +110,9 @@ export const adminTranslations = {
     saveFestival: "Save festival draft",
     manualRefresh: "Manual refresh",
     refreshHelp:
-      "Run only this festival’s configured adapters. Any differences go to the review queue.",
+      "Changes from standard checks go to the Review queue. " +
+      "If an active recipe proposes a change, find its candidate ID in the Parser diagnostics log. " +
+      "Publication requires a separate decision in the protected review process.",
     refreshing: "Refreshing…",
     refresh: "Refresh",
     artistEditor: "Artist editor",
@@ -172,9 +175,10 @@ export const adminTranslations = {
       "Änderungen werden vor einer möglichen Veröffentlichung zur Prüfung vorgemerkt.",
     playlistAddress: "Playlist-URL",
     refreshFestivalAction: "{festival} aktualisieren",
-    refreshResult: "{festival}: Quellenprüfung beendet. Das Ergebnis steht in der Parser-Diagnose.",
+    refreshResult:
+      "Quellenprüfung für {festival} abgeschlossen. Das aktuelle Protokoll steht in der Parser-Diagnose.",
     refreshWarning:
-      "{festival}: Quellenprüfung mit Warnungen beendet. Details stehen in der Parser-Diagnose.",
+      "Quellenprüfung für {festival} mit Warnungen abgeschlossen. Details stehen in der Parser-Diagnose.",
     draftRevisionSaved: "Entwurfsversion {revision} gespeichert und zur Prüfung vorgemerkt.",
     accessDenied: "Zugriff verweigert. Anmeldung und Berechtigungen prüfen.",
     invalidRequest: "Eingaben prüfen und erneut versuchen.",
@@ -242,7 +246,9 @@ export const adminTranslations = {
     saveFestival: "Festivalentwurf speichern",
     manualRefresh: "Manuelle Aktualisierung",
     refreshHelp:
-      "Nur die konfigurierten Adapter dieses Festivals ausführen. Unterschiede kommen in die Prüfwarteschlange.",
+      "Änderungen aus regulären Prüfungen kommen in die Prüfwarteschlange. " +
+      "Schlägt ein aktives Rezept eine Änderung vor, steht die Kandidaten-ID im Protokoll der Parser-Diagnose. " +
+      "Die Veröffentlichung erfordert eine separate Freigabe im geschützten Prüfverfahren.",
     refreshing: "Aktualisierung…",
     refresh: "Aktualisieren:",
     artistEditor: "Künstlereditor",
@@ -307,9 +313,9 @@ export const adminTranslations = {
     playlistAddress: "URL плейлиста",
     refreshFestivalAction: "Обновить {festival}",
     refreshResult:
-      "{festival}: проверка источника завершена. Результат доступен в диагностике парсера.",
+      "Проверка источников для «{festival}» завершена. Откройте свежий журнал в разделе «Диагностика парсера».",
     refreshWarning:
-      "{festival}: проверка источника завершена с предупреждениями. Подробности в диагностике парсера.",
+      "Проверка источников для «{festival}» завершена с предупреждениями. См. «Диагностика парсера».",
     draftRevisionSaved: "Версия черновика {revision} сохранена и отправлена на проверку.",
     accessDenied: "Доступ запрещён. Проверьте сеанс и права доступа.",
     invalidRequest: "Проверьте введённые данные и повторите попытку.",
@@ -376,7 +382,9 @@ export const adminTranslations = {
     saveFestival: "Сохранить черновик фестиваля",
     manualRefresh: "Ручное обновление",
     refreshHelp:
-      "Запустить настроенные адаптеры только для этого фестиваля. Различия попадут в очередь проверки.",
+      "Изменения при обычной проверке попадают в раздел «Очередь проверки». " +
+      "Если активный рецепт предложит изменения, ID кандидата появится в журнале «Диагностика парсера». " +
+      "Для публикации нужно отдельное решение в защищённом процессе проверки.",
     refreshing: "Обновление…",
     refresh: "Обновить",
     artistEditor: "Редактор артистов",

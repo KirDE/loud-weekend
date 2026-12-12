@@ -314,7 +314,7 @@ test("reject uses exact revision and rereads; two same-frame decisions submit on
   assert.match(renderToStaticMarkup(h.render()), /Rejected/);
 });
 
-test("admin review section actually mounts canonical server-provided lifecycle targets", async () => {
+async function loadAdminConsole(hooks, refresh, fetcher) {
   const source = await readFile(new URL("../components/AdminConsole.tsx", import.meta.url), "utf8");
   const { code } = await transform(source, {
     loader: "tsx",
@@ -324,7 +324,8 @@ test("admin review section actually mounts canonical server-provided lifecycle t
   });
   const module = { exports: {} };
   const deps = {
-    react: { useState: (v) => [v, () => {}], useEffect() {}, useMemo: (fn) => fn() },
+    react: { useMemo: (fn) => fn(), ...hooks },
+    "next/navigation": { useRouter: () => ({ refresh }) },
     "react/jsx-runtime": require("react/jsx-runtime"),
     "./LanguageProvider": {
       useLanguage: () => ({ language: "ru", setLanguage() {}, ta: (v) => v }),
@@ -338,16 +339,22 @@ test("admin review section actually mounts canonical server-provided lifecycle t
         }),
     },
   };
-  new Function("require", "module", "exports", code)(
+  new Function("require", "module", "exports", "fetch", code)(
     (id) => {
       if (Object.hasOwn(deps, id)) return deps[id];
       return require(id.startsWith("./") ? "../components/" + id.slice(2) : id);
     },
     module,
     module.exports,
+    fetcher,
   );
+  return module.exports.AdminConsole;
+}
+
+test("admin review section actually mounts canonical server-provided lifecycle targets", async () => {
+  const render = await loadAdminConsole({ useState: (v) => [v, () => {}], useEffect() {} });
   const html = renderToStaticMarkup(
-    module.exports.AdminConsole({
+    render({
       festivals: [],
       artists: [],
       initialChanges: [],
@@ -365,3 +372,109 @@ test("admin review section actually mounts canonical server-provided lifecycle t
   );
   assert.match(html, /data-edition="canonical-test-edition" data-year="2027" lang="ru"/);
 });
+
+function elements(node, tag) {
+  if (!node || typeof node !== "object") return [];
+  if (Array.isArray(node)) return node.flatMap((item) => elements(item, tag));
+  return [...(node.type === tag ? [node.props] : []), ...elements(node.props?.children, tag)];
+}
+
+for (const [status, code, message] of [
+  ["SUCCEEDED", 201, "refreshResult"],
+  ["PARTIAL", 201, "refreshWarning"],
+  ["DENIED", 403, "accessDenied"],
+  ["DEFERRED", 409, "refreshFailed"],
+  ["FAILED", 502, "refreshFailed"],
+])
+  test("admin refresh keeps the expanded log tied to the same run after " + status, async () => {
+    const slots = [];
+    let cursor = 0;
+    let mount;
+    const run = (id) => ({
+      id,
+      festival: "example",
+      source: "adapter",
+      lastRun: "2027-01-01",
+      log: { candidateId: id },
+    });
+    const props = {
+      festivals: [{ name: "Example", slug: "example", editionYear: 2027, headliners: [] }],
+      artists: [],
+      initialChanges: [{ id: "old", status: "pending" }],
+      parserRuns: [run("previous")],
+      auditEntries: [],
+      submissions: [],
+    };
+    const calls = [];
+    let refreshes = 0;
+    const render = await loadAdminConsole(
+      {
+        useState(value) {
+          const i = cursor++;
+          if (!(i in slots)) slots[i] = value;
+          return [
+            slots[i],
+            (v) => {
+              slots[i] = typeof v === "function" ? v(slots[i]) : v;
+            },
+          ];
+        },
+        useEffect(effect) {
+          mount = effect;
+        },
+      },
+      () => {
+        refreshes++;
+        props.parserRuns = [run("latest"), ...props.parserRuns];
+        props.initialChanges = [{ id: "new", status: "pending" }, ...props.initialChanges];
+      },
+      async (url, options) => {
+        if (url === "/api/auth/me") return reply({ user: { role: "ADMIN" } });
+        if (url === "/api/admin/changes/old") return reply({ status: "APPROVED" });
+        calls.push([url, options.method]);
+        return reply({ status }, code);
+      },
+    );
+    function view() {
+      cursor = 0;
+      return render(props);
+    }
+    const buttons = () => elements(view(), "button");
+    const click = (label) =>
+      buttons()
+        .find((b) => [b.children].flat().includes(label))
+        .onClick();
+    view();
+    mount();
+    await new Promise((resolve) => setImmediate(resolve));
+    await click("approve");
+    click("diagnostics");
+    click("viewLog");
+    const original = elements(view(), "pre")[0].id;
+    click("content");
+    await click("refreshFestivalAction");
+    assert.deepEqual(calls, [["/api/admin/refresh/example?year=2027", "POST"]]);
+    const denied = status === "DENIED";
+    assert.equal(refreshes, denied ? 0 : 1);
+    const notice = elements(view(), "div").find((d) => d.role === "status");
+    assert.equal(notice.children[0], message);
+    click("diagnostics");
+    const logs = elements(view(), "pre");
+    assert.equal(logs.length, 1);
+    assert.equal(logs[0].id, original);
+    assert.equal(JSON.parse(logs[0].children).candidateId, "previous");
+    if (!denied) {
+      const controls = buttons().filter((b) => b.children === "viewLog");
+      assert.deepEqual(
+        controls.map((b) => b["aria-expanded"]),
+        [false, true],
+      );
+      controls[0].onClick();
+      assert.equal(JSON.parse(elements(view(), "pre")[0].children).candidateId, "latest");
+    }
+    click("review");
+    const cards = elements(view(), "article");
+    assert.equal(cards.length, denied ? 1 : 2);
+    assert.equal(cards.at(-1).className, "reviewCard approved");
+    if (!denied) assert.equal(cards[0].className, "reviewCard pending");
+  });

@@ -50,14 +50,10 @@ export async function stageProgramCandidate(
     match.baseline,
     programCandidate,
     match.programCandidatePolicy ?? match.programReviewOnly,
+    adminRefresh ? "adminRefresh" : undefined,
   );
   if (plan.status === "blocked") return plan;
   const { result } = plan;
-  if (adminRefresh && result.publishable) {
-    result.publishable = false;
-    result.reviewReasons.push("Administrator refresh requires review of changes");
-    for (const change of result.changes) change.reviewRequired = true;
-  }
   if (earlyRequestId && result.publishable)
     throw new Error("Early archive observation cannot publish");
   const status = result.publishable

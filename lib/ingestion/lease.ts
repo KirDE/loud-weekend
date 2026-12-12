@@ -35,7 +35,7 @@ export type SourceLeaseCompletion = {
 type Completion = SourceLeaseCompletion;
 
 type RecipeSelectionPin = { sourceId: string; revision: number; generation: number };
-export type AdminRecipeRefresh = { nextRunAt?: Date };
+export type AdminRecipeRefresh = { nextRunAt: Date | null };
 export type RecipeAttemptPin = RecipeSelectionPin & {
   attemptId: string;
   program?: { programSha256: string; authority: ProgramAuthority };
@@ -187,8 +187,7 @@ export async function claimRefreshRecipeLease(
   const claimed = await claimManualRecipeLease(tx, request, "refresh");
   if (!claimed) return null;
   const { nextRunAt, ...attempt } = claimed;
-  const adminRefresh = nextRunAt && nextRunAt > request.now ? { nextRunAt } : {};
-  return { ...attempt, adminRefresh };
+  return { ...attempt, adminRefresh: { nextRunAt } };
 }
 
 /** Admin admission and its request receipt must commit with this exact attempt. */
@@ -565,10 +564,10 @@ export async function completeRecipeSourceLease(
   completion: Completion,
   pin: RecipeAttemptPin,
   stagedCandidateId?: string,
-  earlyNextRunAt?: Date,
+  preservedNextRunAt?: Date | null,
 ): Promise<boolean> {
   if (!matchesRecipeSource(completion.id, pin)) return false;
-  if (earlyNextRunAt) validateNow(earlyNextRunAt);
+  if (preservedNextRunAt) validateNow(preservedNextRunAt);
 
   // Serialize with activation/rollback through the selection row. A snapshot read alone
   // would allow an acknowledgement to observe the old generation during an uncommitted switch.
@@ -579,9 +578,10 @@ export async function completeRecipeSourceLease(
     AND "leaseRecipeAttemptId" = ${pin.attemptId}
     AND "leaseRecipeRevision" = ${pin.revision} AND "leaseRecipeGeneration" = ${pin.generation}
     ${
-      earlyNextRunAt
-        ? Prisma.sql`AND "nextRunAt" = (${earlyNextRunAt.toISOString()}::timestamptz AT TIME ZONE 'UTC')`
-        : Prisma.empty
+      preservedNextRunAt === undefined
+        ? Prisma.empty
+        : Prisma.sql`AND "nextRunAt" IS NOT DISTINCT FROM
+            (${preservedNextRunAt?.toISOString() ?? null}::timestamptz AT TIME ZONE 'UTC')`
     }
     AND EXISTS (
       SELECT 1 FROM "ImporterRecipeActivation"
@@ -608,7 +608,7 @@ export async function completeRecipeSourceLease(
     }
   `,
     stagedCandidateId === undefined ? null : attemptReviewPin(pin, completion.outcome),
-    earlyNextRunAt !== undefined,
+    preservedNextRunAt !== undefined,
   );
 }
 

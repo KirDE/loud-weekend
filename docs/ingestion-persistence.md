@@ -684,12 +684,17 @@ wire limit. Submit only public-source captures, not credentials or private data.
 - The admin console's festival refresh (`POST /api/admin/refresh/[slug]`)
   checks the exact current edition. Selected sources use their pinned recipe
   revision and generation, sealed captures and shared transport budget. A
-  healthy early check retains the next scheduled slot. Busy, backed-off,
+  successful check preserves the original schedule, even when the ordinary
+  worker is already due or the initial slot is unset. Busy, backed-off,
   deprecated or pending-review recipe sources are skipped. A manual check
   cannot publish, start automated review or repair, or create legacy changes
-  for a recipe. The queued count includes one item per staged recipe candidate.
+  for a recipe. A warning with no proposed changes keeps its sealed acknowledgement
+  for later scheduled repair. A withheld diagnostic still requires an earlier
+  verified control. A pending manual change cannot serve as that control.
+  The queued count includes one item per staged recipe candidate.
   Read its `candidateId` from the parser run log. Use the protected `candidate`
-  operation to inspect the pending capture and its manifest digest. Apply only
+  operation to inspect the pending capture and its manifest digest. Inspection
+  retains the same manual review requirement as the stored change. Apply only
   a supported, separately authorized decision, or use `reject` with that exact
   candidate, capture, digest and reason. Ordinary scheduled ingestion can
   collect fresh evidence and apply its usual policy on the next due attempt.

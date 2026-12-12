@@ -8,6 +8,7 @@ import {
   RECIPE_PROGRAM_ENGINE,
 } from "../recipe-program/protocol.ts";
 
+export const recipeRevision = z.int().positive().max(2147483647);
 export const MAX_DOCUMENTS = 4;
 export const MAX_DOCUMENT_BYTES = 512 * 1024;
 export const MAX_DECLARED_DOCUMENT_BYTES = 1024 * 1024;
@@ -164,7 +165,7 @@ export const recipeBinding = z
   .strictObject({
     version: z.literal(1),
     bindingId: id,
-    revision: z.number().int().positive().max(2147483647),
+    revision: recipeRevision,
     editionYear: z.number().int().min(2000).max(2100),
     origin,
     entryPath: path,
@@ -283,7 +284,7 @@ export const recipeProgram = z
   .strictObject({
     version: z.literal(2),
     recipeId: id,
-    revision: z.number().int().positive().max(2147483647),
+    revision: recipeRevision,
     engine: z.literal(RECIPE_PROGRAM_ENGINE),
     source: z
       .string()
@@ -623,7 +624,7 @@ export const importerRecipe = z
   .strictObject({
     version: z.literal(1),
     recipeId: id,
-    revision: z.number().int().positive().max(2147483647),
+    revision: recipeRevision,
     linkedAdmission: z.literal(true).optional(),
     steps: z.array(step).min(1).max(MAX_DOCUMENTS),
   })

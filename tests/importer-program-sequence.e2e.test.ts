@@ -306,6 +306,19 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
   await changeRecipeActivation(db, select);
   const activation = await findRecipeActivationReceipt(db, select);
   assert.equal(activation?.generation, 1);
+  const reordered = captures.slice();
+  [reordered[2], reordered[3]] = [reordered[3], reordered[2]];
+  assert.equal(
+    await findRecipeActivationReceipt(db, {
+      ...select,
+      target: { ...target, captures: reordered },
+    }),
+    null,
+  );
+  await assert.rejects(
+    findRecipeActivationReceipt(db, { ...select, target: { ...target, revision: 2147483648 } }),
+    /revision/i,
+  );
   assert.equal((await readActiveStoredRecipe(db, source.id, "preview"))?.kind, "program");
   assert.deepEqual(
     (await db.festivalSource.findUniqueOrThrow({ where })).nextRunAt,

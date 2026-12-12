@@ -228,13 +228,11 @@ test("optional verifier confirms absence and cannot invent stock or swap sibling
   const check = (proof, data = candidate, secondary = article) =>
     verifyProgramCandidateEvidence(
       { candidate: data },
-      entry,
+      [entry, secondary].filter(Boolean),
       authority,
       { version: 4, year: 2027 },
-      secondary,
-      undefined,
-      { status: "parsed", value: proof },
       target,
+      { status: "parsed", value: proof },
     );
   assert.equal(check(report).status, "verified");
   assert.equal(check({ ...report, optionalHtml: [] }).status, "blocked");
@@ -316,13 +314,11 @@ test("localized ticket navigation stays separate from verified ordinary admissio
   const check = (proof, page = stock) =>
     verifyProgramCandidateEvidence(
       { candidate },
-      entry,
+      [entry, page].filter(Boolean),
       authority,
       { version: 4, year: 2027 },
-      page,
-      undefined,
-      { status: "parsed", value: proof },
       target,
+      { status: "parsed", value: proof },
     );
   const result = check(report);
   assert.equal(result.status, "verified");

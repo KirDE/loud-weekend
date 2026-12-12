@@ -22,32 +22,6 @@ export function verifyProgramDocuments(
   baseline: RecipeCatalogueContext | null | undefined,
   binding: RecipeBinding,
   verification?: RecipeProgramResult,
-) {
-  return verifyProgramObservation(
-    value,
-    documents[0],
-    authority,
-    baseline,
-    documents[1],
-    binding.entryMaxBytes,
-    verification,
-    binding,
-    documents[2],
-    documents.slice(3),
-  );
-}
-
-export function verifyProgramObservation(
-  value: unknown,
-  document: RecipeProgramDocument,
-  authority: ProgramAuthority,
-  baseline?: RecipeCatalogueContext | null,
-  child?: RecipeProgramDocument,
-  entryMaxBytes?: number,
-  verification?: RecipeProgramResult,
-  binding?: RecipeBinding,
-  terminal?: RecipeProgramDocument,
-  remaining: readonly RecipeProgramDocument[] = [],
 ):
   | ReturnType<typeof verifyProgramCardLineupEvidence>
   | ReturnType<typeof verifyProgramLineupEvidence>
@@ -56,16 +30,14 @@ export function verifyProgramObservation(
   if ("profile" in authority)
     return verifyProgramCandidateEvidence(
       value,
-      document,
+      documents,
       authority,
       baseline,
-      child,
-      entryMaxBytes,
-      verification,
       binding,
-      terminal,
-      remaining,
+      verification,
     );
+  const [document] = documents;
+  if (documents.length !== 1) return { status: "blocked", reason: "programCaptureMismatch" };
   if ("cardWitness" in authority)
     return verifyProgramCardLineupEvidence(value, document, authority);
   if ("artistPathPrefix" in authority)

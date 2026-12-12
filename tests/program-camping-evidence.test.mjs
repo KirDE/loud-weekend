@@ -39,10 +39,9 @@ test("a camping program needs a separate exact-edition confirmation of the whole
   const verify = (changes = {}) =>
     verifyProgramCandidateEvidence(
       { candidate: changes.value ?? value },
-      { ...document, ...changes.document },
+      [{ ...document, ...changes.document }, changes.child].filter(Boolean),
       { ...authority, ...changes.authority },
       { ...baseline, ...changes.baseline },
-      changes.child,
       undefined,
       { status: "parsed", value: changes.report ?? report },
     );

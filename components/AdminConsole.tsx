@@ -2,6 +2,7 @@
 
 import { TicketOfferReviewQueue } from "./TicketOfferReviewQueue";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { correctionQueueLabel } from "./CorrectionQueue";
 
 import { AdminBiographyReview } from "./AdminBiographyReview";
@@ -70,7 +71,7 @@ export function AdminConsole({
   festivals: Festival[];
   artists: EditableArtist[];
   initialChanges: ReviewChange[];
-  parserRuns: ParserRun[];
+  parserRuns: (ParserRun & { id: string })[];
   auditEntries: AuditEntry[];
   submissions: Submission[];
   editionOptions?: { slug: string; name: string; year: number; current: boolean }[];
@@ -86,7 +87,14 @@ export function AdminConsole({
   const [section, setSection] = useState<Section>("review");
   const [selectedSlug, setSelectedSlug] = useState(festivals[0]?.slug ?? "");
   const selected = festivals.find((item) => item.slug === selectedSlug) ?? festivals[0];
-  const [changes, setChanges] = useState(initialChanges);
+  const router = useRouter();
+  const [decisions, setDecisions] = useState<Record<string, ReviewChange["status"]>>({});
+  const changes = initialChanges.map((change) => {
+    const status = decisions[change.id];
+    return change.status === "pending" && status
+      ? { ...change, status, conflict: status === "conflict" }
+      : change;
+  });
   const [submissions, setSubmissions] = useState(initialSubmissions);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -130,16 +138,12 @@ export function AdminConsole({
       if (response.status === 409) {
         const body = await response.json();
         if (body?.status === "CONFLICT") {
-          setChanges((items) =>
-            items.map((item) =>
-              item.id === id ? { ...item, status: "conflict", conflict: true } : item,
-            ),
-          );
+          setDecisions((items) => ({ ...items, [id]: "conflict" }));
           return setNotice({ key: "conflict" });
         }
       }
       if (!response.ok) return setNotice({ key: failureKey(response.status, "decisionFailed") });
-      setChanges((items) => items.map((item) => (item.id === id ? { ...item, status } : item)));
+      setDecisions((items) => ({ ...items, [id]: status }));
       setNotice({ key: "decisionNotice" });
     } catch {
       setNotice({ key: "decisionFailed" });
@@ -172,6 +176,8 @@ export function AdminConsole({
       const response = await fetch(`/api/admin/refresh/${selected.slug}${query}`, {
         method: "POST",
       });
+      // Deferred and failed runs can also append a diagnostic record.
+      if (response.ok || response.status === 409 || response.status === 502) router.refresh();
       if (!response.ok) return setNotice({ key: failureKey(response.status, "refreshFailed") });
       const body = await response.json();
       setNotice({
@@ -788,8 +794,8 @@ export function AdminConsole({
                 </p>
               </article>
             ))}
-            {parserRuns.map((run, index) => {
-              const logId = `parser-log-${index}`;
+            {parserRuns.map((run) => {
+              const logId = `parser-log-${run.id}`;
               return (
                 <article className="adminPanel" key={logId}>
                   <div className="reviewMeta">

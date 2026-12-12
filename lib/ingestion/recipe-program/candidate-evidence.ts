@@ -549,17 +549,15 @@ function readVerifiedExcerpts(
 /** Check candidate witnesses against the approved captures without authorizing any new field. */
 export function verifyProgramCandidateEvidence(
   value: unknown,
-  document: RecipeProgramDocument,
+  documents: readonly RecipeProgramDocument[],
   authority: ProgramCandidateAuthority & { evidenceAuthority: EvidenceAuthority },
   baseline?: RecipeCatalogueContext | null,
-  child?: RecipeProgramDocument,
-  entryMaxBytes?: number,
-  verification?: RecipeProgramResult,
   binding?: RecipeBinding,
-  terminal?: RecipeProgramDocument,
-  remaining: readonly RecipeProgramDocument[] = [],
+  verification?: RecipeProgramResult,
 ) {
-  if (remaining.length && !binding?.pageSequence) return blocked;
+  const [document, child, terminal] = documents;
+  if (!document || (documents.length > 3 && !binding?.pageSequence)) return blocked;
+  const entryMaxBytes = binding?.entryMaxBytes;
   const evidence = programCandidateEvidenceAuthority.safeParse(authority.evidenceAuthority);
   if (!evidence.success) return blocked;
   const { archiveOnly } = evidence.data;
@@ -606,14 +604,14 @@ export function verifyProgramCandidateEvidence(
       return blocked;
     return verifyRoleBoundStoredCandidate(
       parsed.data.candidate,
-      [document, child, terminal],
+      documents,
       binding,
       { ...authority, evidenceAuthority: { storedVerification } },
       verification,
-      remaining,
     );
   }
   if (evidence.data.linkedText) {
+    if (terminal) return blocked;
     const linked = verifyProgramLinkedTextEvidence(
       value,
       document,

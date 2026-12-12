@@ -147,6 +147,7 @@ export async function planProgramCandidate(
   baseline: Baseline,
   candidate: FestivalCandidate,
   policy: CandidatePolicy = false,
+  reviewMode?: "adminRefresh",
 ) {
   if (candidate.city !== undefined && baseline.version !== 5)
     return { status: "blocked" as const, reason: "missingBaseline" as const };
@@ -245,6 +246,11 @@ export async function planProgramCandidate(
       result.reviewReasons.push("The partial announcement did not prove one eligible change group");
     else if (announcementDecision === "rosterAdditions" && !result.reviewReasons.length)
       result.reviewReasons.push("The approved announcement requires review of lineup additions");
+  }
+  if (reviewMode === "adminRefresh" && result.publishable) {
+    result.publishable = false;
+    result.reviewReasons.push("Administrator refresh requires review of changes");
+    for (const change of result.changes) change.reviewRequired = true;
   }
   // Navigation alone does not establish that ordinary admission is on sale.
   const notificationChanges =

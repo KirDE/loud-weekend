@@ -27,6 +27,7 @@ import {
   optionalProgramHtml,
   MAX_FIELD_VALUES,
   recipeEntryFetchUrl,
+  type recipeProgram,
   type RecipeBinding,
 } from "../recipes/schema.ts";
 import type { FestivalCandidate, FieldEvidence } from "../types.ts";
@@ -256,13 +257,26 @@ const documentReport = roleReport.extend({
   artistRoster: artistRoster.optional(),
 });
 const rawCandidate = z.record(z.string(), z.unknown());
-const fieldYears = z.partialRecord(programCandidateField, z.array(z.int()).max(8));
+const fieldYears = z.partialRecord(programCandidateField, z.array(z.int()).min(1).max(8));
 
 function sameDocument(
   { role, url, observedAt }: z.infer<typeof documentRef>,
   document: RecipeProgramDocument,
 ) {
   return role === document.stepId && url === document.url && observedAt === document.observedAt;
+}
+
+/** Preview, selection and scheduled ingestion run the same stored pair on the same input. */
+export async function runStoredProgram(
+  { binding, recipe }: { binding: RecipeBinding; recipe: z.infer<typeof recipeProgram> },
+  input: RecipeProgramInput,
+) {
+  const result = await runnerForBinding(binding)(recipe.source, input);
+  const verification =
+    result.status === "parsed"
+      ? await runStoredRecipeVerification(recipe, input, binding)
+      : undefined;
+  return { result, verification };
 }
 
 /** Reuse the runner and retain the same aggregate proof in the existing capture format. */
@@ -552,18 +566,13 @@ export function hasStoredVerificationChild(verification?: StoredVerificationAuth
   );
 }
 
-function storedRoleFacts(raw: Record<string, unknown>, editionYear: number, completePair = false) {
+function storedRoleFacts(raw: Record<string, unknown>, editionYear: number) {
   const { ticketSupplement, fieldEditionYears, ...facts } = raw;
   if (fieldEditionYears !== undefined) {
     const years = fieldYears.safeParse(fieldEditionYears);
     if (
       !years.success ||
-      Object.entries(years.data).some(
-        ([field, years]) =>
-          // A ticket-only legacy result can include empty year lists for absent homepage fields.
-          (!years.length && (!completePair || facts[field] !== undefined)) ||
-          years.some((year) => year !== editionYear),
-      )
+      Object.values(years.data).some((years) => years.some((year) => year !== editionYear))
     )
       return;
     facts.fieldEditionYears = Object.fromEntries(
@@ -662,7 +671,7 @@ export type ArtistCreationEvidence = NonNullable<ReturnType<typeof corroborateCr
 /** Match claims for a partial announcement and ordinary admission kept in separate roles. */
 function verifyChainedStoredCandidate(
   value: unknown,
-  documents: [RecipeProgramDocument, RecipeProgramDocument?, RecipeProgramDocument?],
+  documents: readonly RecipeProgramDocument[],
   binding: RecipeBinding,
   authority: ProgramCandidateAuthority & {
     evidenceAuthority: { storedVerification: StoredVerificationAuthority };
@@ -675,6 +684,7 @@ function verifyChainedStoredCandidate(
   const [entry, index, article] = documents;
   if (
     !chain ||
+    documents.length !== 3 ||
     !roles ||
     !matchesStoredVerificationRoles(binding, stored) ||
     !coversStoredVerification(authority.allowedFields, roles, partialAnnouncement) ||
@@ -780,16 +790,15 @@ function verifyChainedStoredCandidate(
 /** Match an independently reviewed verifier to previously validated HTML captures. */
 export function verifyRoleBoundStoredCandidate(
   value: unknown,
-  documents: [RecipeProgramDocument, RecipeProgramDocument?, RecipeProgramDocument?],
+  documents: readonly RecipeProgramDocument[],
   binding: RecipeBinding,
   authority: ProgramCandidateAuthority & {
     evidenceAuthority: { storedVerification: StoredVerificationAuthority };
   },
   verification: RecipeProgramResult | undefined,
-  remaining: readonly RecipeProgramDocument[] = [],
 ) {
   const sequence = binding.pageSequence;
-  if (!sequence && remaining.length) return wrongCapture;
+  if (!documents.length || (!sequence && documents.length > 3)) return wrongCapture;
   if (binding.linkedHtmlChain)
     return verifyChainedStoredCandidate(value, documents, binding, authority, verification);
   const optional = optionalProgramHtml(binding);
@@ -797,7 +806,7 @@ export function verifyRoleBoundStoredCandidate(
   const routes = ticketDocumentRoutes(binding);
   if (routes) {
     if (
-      routes.length !== documents.filter(Boolean).length ||
+      routes.length !== documents.length ||
       routes.some(({ stepId, format, url }, index) => {
         const doc = documents[index];
         return (
@@ -854,19 +863,15 @@ export function verifyRoleBoundStoredCandidate(
   if (verification?.status !== "parsed") return blocked;
   const raw = rawCandidate.safeParse(value);
   if (!raw.success) return blocked;
-  const captures = [
-    ...documents.filter((item): item is RecipeProgramDocument => Boolean(item)),
-    ...remaining,
-  ];
   if (
     sequence &&
-    (captures.length > sequence.maxPages ||
-      captures.some(
+    (documents.length > sequence.maxPages ||
+      documents.some(
         (page, i) =>
           page.stepId !== (i ? "page-" + i : "entry") ||
           !page.body.trim() ||
           (i > 0 && pageFormat(binding.origin, sequence.routes, page.url) !== page.format) ||
-          (i > 0 && page.observedAt < captures[i - 1].observedAt),
+          (i > 0 && page.observedAt < documents[i - 1].observedAt),
       ))
   )
     return wrongCapture;
@@ -878,14 +883,14 @@ export function verifyRoleBoundStoredCandidate(
     discovered = result.roles;
     const approved = discovered.filter((item) => item.outcome === "approved");
     if (
-      captures.length !== approved.length + 1 ||
+      documents.length !== approved.length + 1 ||
       approved.some(({ url, role }, index) => {
-        const item = captures[index + 1];
+        const item = documents[index + 1];
         return (
           item.stepId !== role ||
           item.url !== url ||
           item.format !== "html" ||
-          item.observedAt < captures[index].observedAt
+          item.observedAt < documents[index].observedAt
         );
       })
     )
@@ -894,14 +899,14 @@ export function verifyRoleBoundStoredCandidate(
   const inventory = inventoryRoute(sequence);
   const ticket = sequence
     ? inventory
-      ? captures.at(-1)
+      ? documents.at(-1)
       : undefined
     : optional
-      ? captures.find((item) => item.stepId === declaredRoles.ticketStatus)
+      ? documents.find((item) => item.stepId === declaredRoles.ticketStatus)
       : follow
         ? undefined
         : (terminal ?? linked);
-  const byRole = captureRoles(captures);
+  const byRole = captureRoles(documents);
   if (
     inventory &&
     (!ticket ||
@@ -912,11 +917,7 @@ export function verifyRoleBoundStoredCandidate(
     return wrongCapture;
   const product = inventory && inventoryPlan(inventory.inventory.source).scope;
   const { completeCandidate } = storedVerification;
-  const evidence = storedRoleFacts(
-    raw.data,
-    authority.editionYear,
-    Boolean(completeCandidate && ticket),
-  );
+  const evidence = storedRoleFacts(raw.data, authority.editionYear);
   if (!evidence) return wrongCapture;
   const { facts, ticketSupplement } = evidence;
   const expectedSupplement = ticket && {
@@ -933,7 +934,7 @@ export function verifyRoleBoundStoredCandidate(
   if (optional && !ticket && (facts.ticketStatus !== undefined || facts.ticketsUrl !== undefined))
     return wrongCapture;
   if (optional || (completeCandidate && ticket)) {
-    for (const { stepId: _step, ...capture } of captures)
+    for (const { stepId: _step, ...capture } of documents)
       if (!parseProgramCapture(binding, capture).success || !capture.body.trim())
         return wrongCapture;
   }
@@ -1048,8 +1049,8 @@ export function verifyRoleBoundStoredCandidate(
   const proof = report.data;
   if (
     proof.editionYear !== authority.editionYear ||
-    proof.documents.length !== captures.length ||
-    proof.documents.some((reference, index) => !sameDocument(reference, captures[index]))
+    proof.documents.length !== documents.length ||
+    proof.documents.some((reference, index) => !sameDocument(reference, documents[index]))
   )
     return wrongCapture;
   const { candidate, fields: observedFields } = decoded;

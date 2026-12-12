@@ -394,14 +394,8 @@ export async function previewRecipeDraft(
       draft.binding.pageSequence) &&
     (await proveProgramHtmlChainCaptures(draft.binding, captures));
   const input = programCaptureInput(draft.binding, captures, chainProof);
-  const { runnerForBinding } = await import("../recipe-program/runner.ts");
-  const run = runnerForBinding(draft.binding);
-  const result = await run(draft.recipe.source, input);
-  const { runStoredRecipeVerification } = await import("../recipe-program/stored-verification.ts");
-  const verification =
-    result.status === "parsed"
-      ? await runStoredRecipeVerification(draft.recipe, input, draft.binding)
-      : undefined;
+  const { runStoredProgram } = await import("../recipe-program/stored-verification.ts");
+  const { result, verification } = await runStoredProgram(draft, input);
   return { ...result, programSha256: draft.programSha256, ...(verification && { verification }) };
 }
 

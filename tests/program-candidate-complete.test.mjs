@@ -54,13 +54,11 @@ const report = {
 function check({ data = candidate, proof = report, scope = authority, version = 4 } = {}) {
   return verifyProgramCandidateEvidence(
     { candidate: data },
-    entry,
+    [entry],
     scope,
     { version, year: editionYear },
-    undefined,
-    undefined,
-    { status: "parsed", value: proof },
     binding,
+    { status: "parsed", value: proof },
   );
 }
 
@@ -148,15 +146,13 @@ test("undated lineup claims retain the registered source and use the exact fetch
     };
     return verifyProgramCandidateEvidence(
       { candidate },
-      linked ? parent : entry,
+      [linked ? parent : entry, linked ? { ...article, url: target } : undefined].filter(Boolean),
       scope,
       { version: 4, year: editionYear },
-      linked ? { ...article, url: target } : undefined,
-      undefined,
-      { status: "parsed", value },
       linked
         ? { ...binding, linkedHtml }
         : { ...binding, registeredFetchUrl: true, entryFetchPath: new URL(sourceUrl).pathname },
+      { status: "parsed", value },
     );
   };
   for (const linked of [true, false]) {
@@ -201,15 +197,14 @@ test("undated additions require ordered source credits and exactly one approved 
     };
     return verifyProgramCandidateEvidence(
       { candidate: facts },
-      parent,
+      [parent, target].filter(Boolean),
       {
         ...authority,
         allowedFields: requiredFields,
         evidenceAuthority: { storedVerification: verification },
       },
       { version: 4, year: editionYear },
-      target,
-      undefined,
+      { ...binding, linkedHtml },
       {
         status: "parsed",
         value: {
@@ -227,7 +222,6 @@ test("undated additions require ordered source credits and exactly one approved 
           ...proof,
         },
       },
-      { ...binding, linkedHtml },
     );
   };
   for (const navigation of [true, false]) {
@@ -340,7 +334,7 @@ test("a complete pair separates the public ticket destination from sealed admiss
   const verify = (changes = {}, verified = {}, scope = {}, stock = child, routes = pair) =>
     verifyProgramCandidateEvidence(
       { candidate: { ...data, ...changes } },
-      entry,
+      [entry, stock].filter(Boolean),
       {
         ...authority,
         allowedFields: Object.keys(documentRoles),
@@ -349,10 +343,8 @@ test("a complete pair separates the public ticket destination from sealed admiss
         },
       },
       { version: 4, year: editionYear },
-      stock,
-      undefined,
-      { status: "parsed", value: { ...proof, ...verified } },
       routes,
+      { status: "parsed", value: { ...proof, ...verified } },
     );
   const result = verify();
   assert.equal(result.status, "verified");
@@ -403,11 +395,7 @@ test("a complete pair separates the public ticket destination from sealed admiss
     { body: "null" },
   ])
     assert.equal(external({ ...api, ...change }).status, "blocked");
-  const missingDates = verify({
-    fieldEditionYears: { ...candidate.fieldEditionYears, startDate: [] },
-  });
-  assert.equal(missingDates.status, "verified");
-  assert.deepEqual(missingDates.candidate.fieldEditionYears, candidate.fieldEditionYears);
+  assert.deepEqual(result.candidate.fieldEditionYears, candidate.fieldEditionYears);
   for (const ticketStatus of ["sold_out", "not_on_sale"]) {
     const claims = proof.claims.map((item) =>
       item.field === "ticketStatus" ? { ...item, value: ticketStatus } : item,
@@ -430,6 +418,7 @@ test("a complete pair separates the public ticket destination from sealed admiss
     { evidence: [...data.evidence.slice(0, -1), { ...data.evidence.at(-1), sourceUrl: url }] },
     { fieldEditionYears: { ticketStatus: [2026] } },
     { fieldEditionYears: { ticketStatus: [] } },
+    { fieldEditionYears: { ...candidate.fieldEditionYears, startDate: [] } },
     { fieldEditionYears: { city: [2026] } },
   ])
     assert.equal(verify(change).status, "blocked");
@@ -595,13 +584,11 @@ test("repeated sequence claims bind both the entry and an actual child with dist
   const verify = (value, proposed = candidate, permission = scope) =>
     verifyProgramCandidateEvidence(
       { candidate: proposed },
-      entry,
+      [entry, child].filter(Boolean),
       permission,
       { version: 4 },
-      child,
-      undefined,
-      { status: "parsed", value },
       sequence,
+      { status: "parsed", value },
     );
   const result = verify(proof);
   assert.equal(result.status, "verified");

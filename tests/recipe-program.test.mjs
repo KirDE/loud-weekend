@@ -20,6 +20,7 @@ import { programCaptureInput } from "../lib/ingestion/recipes/program-captures.t
 import {
   prepareProgramSelection,
   programSelectionEvidence,
+  programSelectionTarget,
 } from "../lib/ingestion/recipes/program-selection.ts";
 import {
   MAX_DECLARED_DOCUMENT_BYTES,
@@ -181,6 +182,14 @@ test("reviewed single-entry role proof reaches native selection without admissio
     },
   };
   assert(programSelectionEvidence.safeParse(evidence).success);
+  const target = { revision: 1, programEvidence: evidence, captures: [capture] };
+  assert(programSelectionTarget.safeParse(target).success);
+  for (const captures of [
+    [capture, capture],
+    [{ ...capture, format: "json" }],
+    [{ ...capture, body: "x".repeat(MAX_DOCUMENT_BYTES + 1) }],
+  ])
+    assert(!programSelectionTarget.safeParse({ ...target, captures }).success);
   const select = (draft, approval) =>
     prepareProgramSelection(draft, approval, source, [capture], baseline, entry.observedAt);
   assert.equal((await select(draft, evidence)).status, "verified");

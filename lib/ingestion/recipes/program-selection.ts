@@ -35,12 +35,13 @@ import {
   reviewsDatedAnnouncement,
   reviewsUndatedAnnouncement,
   matchesStoredVerificationRoles,
-  runStoredRecipeVerification,
+  runStoredProgram,
 } from "../recipe-program/stored-verification.ts";
 import { migrationDigest } from "../recipe-migration-parity.ts";
 import {
   captureAcquisition,
   captureTimestamp,
+  programCaptureInputFor,
   MAX_RECIPE_CAPTURE_RETENTION_MS,
   sha256Text,
   supportsCaptureFormat,
@@ -80,9 +81,12 @@ import {
 } from "./source-authority.ts";
 import {
   followProgramHtmlChild,
+  MAX_DECLARED_DOCUMENT_BYTES,
+  MAX_DOCUMENT_BYTES,
   optionalProgramHtml,
   selectedProgramLink,
   recipeEntryFetchUrl,
+  recipeRevision,
 } from "./schema.ts";
 import { campingSourceHost } from "../../catalog/camping-facts.ts";
 
@@ -260,10 +264,8 @@ export function isPageSequenceProgramScope(scope: ProgramSelectionEvidence) {
     scope.evidenceAuthority.storedVerification?.completeCandidate?.pageSequence === true
   );
 }
-export function acceptsThreeHtmlCaptures(scope: ProgramSelectionEvidence) {
-  return isChainedHtmlProgramScope(scope) || isOptionalHtmlProgramScope(scope);
-}
-export function isTicketDocumentScope(scope: ProgramSelectionEvidence) {
+
+function isTicketDocumentScope(scope: ProgramSelectionEvidence) {
   return (
     "profile" in scope &&
     !isOptionalHtmlProgramScope(scope) &&
@@ -277,6 +279,37 @@ export function isChainedHtmlProgramScope(scope: ProgramSelectionEvidence | Prog
     "profile" in scope && scope.evidenceAuthority.storedVerification?.partialAnnouncement === true
   );
 }
+
+/** One document per approved receipt. The sealed replay still checks the exact route and order. */
+export const programSelectionTarget = z
+  .strictObject({
+    revision: recipeRevision,
+    captures: z
+      .array(programCaptureInputFor(MAX_DECLARED_DOCUMENT_BYTES))
+      .min(1)
+      .max(MAX_SEQUENCE_PAGES),
+    programEvidence: programSelectionEvidence,
+  })
+  .refine(({ captures, programEvidence: scope }) => {
+    if (captures.length !== scope.acquisition.length) return false;
+    const sequence = isPageSequenceProgramScope(scope);
+    const archive = isArchiveProgramScope(scope);
+    const extendedChild =
+      !sequence &&
+      isRequiredHtmlProgramScope(scope) &&
+      !isTicketDocumentScope(scope) &&
+      !isChainedHtmlProgramScope(scope);
+    return captures.every(({ format, body }, index) => {
+      const { contentType, requestedUrl, logo } = scope.acquisition[index];
+      const extended = archive || (extendedChild && index === 1);
+      if (!extended && Buffer.byteLength(body) > MAX_DOCUMENT_BYTES) return false;
+      if (index === 0 || extended || !contentType) return format === "html";
+      if (sequence)
+        return format !== "text" && supportsPageFormat(contentType, format, requestedUrl, logo);
+      return supportsCaptureFormat(contentType, format);
+    });
+  });
+
 export type StoredProgramDraft = Extract<
   Awaited<ReturnType<typeof loadApplicableStoredRecipeDraft>>,
   { kind: "program" }
@@ -309,7 +342,7 @@ const candidateAuthority = z
 >;
 const cardAuthority = z.strictObject({ ...directSource, ...cardScope });
 export const programArchivePredecessor = z.strictObject({
-  revision: z.int().positive(),
+  revision: recipeRevision,
   pairSha256: digest,
 });
 export type ProgramArchivePredecessor = z.infer<typeof programArchivePredecessor>;
@@ -405,7 +438,7 @@ export const recipeSelectionAction = "importer.recipe.selection.changed";
 
 const registration = z.strictObject({
   editionId: id,
-  revision: z.int().positive(),
+  revision: recipeRevision,
   programSha256: digest,
 });
 const approvalDocument = z.object({
@@ -414,7 +447,7 @@ const approvalDocument = z.object({
   sha256: digest,
 });
 const receipt = z.object({
-  revision: z.int().positive(),
+  revision: recipeRevision,
   generation: z.int().positive(),
   editionId: id,
   documents: z.array(approvalDocument).min(1).max(MAX_SEQUENCE_PAGES),
@@ -689,9 +722,7 @@ export async function prepareProgramSelection(
   if (sealed.sha256 !== approval.manifestSha256)
     return blocked("Invalid executable recipe selection manifest");
   const input = programCaptureInput(draft.binding, sealed.captures, chainProof);
-  const { runnerForBinding } = await import("../recipe-program/runner.ts");
-  const run = runnerForBinding(draft.binding);
-  const result = await run(draft.recipe.source, input);
+  const { result, verification: witness } = await runStoredProgram(draft, input);
   if (result.status !== "parsed" || migrationDigest(result.value) !== approval.outputSha256)
     return blocked("Executable recipe output differs from the reviewed output");
 
@@ -710,20 +741,15 @@ export async function prepareProgramSelection(
       ...pins
     } = approval;
     const authority = { ...source, profile, allowedFields, evidenceAuthority };
-    const verification = await runStoredRecipeVerification(draft.recipe, input, draft.binding);
-    if (serializeCapturedProgramResult({ result, verification }) === null)
+    if (serializeCapturedProgramResult({ result, verification: witness }) === null)
       return blocked("Executable recipe result exceeds its capture limit");
     const proof = verifyProgramCandidateEvidence(
       result.value,
-      input.documents[0],
+      input.documents,
       authority,
       baseline,
-      input.documents[1],
-      draft.binding.entryMaxBytes,
-      verification,
       draft.binding,
-      input.documents[2],
-      input.documents.slice(3),
+      witness,
     );
     if (proof.status === "blocked") return blocked(proof.reason);
     if (

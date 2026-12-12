@@ -51,6 +51,10 @@ test("admin edits, reviews, diagnostics and audit survive reload", async ({ page
         .evaluate((element) => Object.keys(element).some((key) => key.startsWith("__reactProps"))),
     )
     .toBe(true);
+  async function reloadAdmin() {
+    await page.reload();
+    await expect(page.locator(".adminRole")).toBeVisible();
+  }
   const adminUrl = page.url();
   await page.evaluate(() => {
     window.__adminLanguageDocument = 42;
@@ -62,7 +66,7 @@ test("admin edits, reviews, diagnostics and audit survive reload", async ({ page
     expect(await page.evaluate(() => window.__adminLanguageDocument)).toBe(42);
   }
   await page.locator(".adminLanguage select").selectOption("de");
-  await page.reload();
+  await reloadAdmin();
   await expect(page.locator("html")).toHaveAttribute("lang", "de");
   expect(page.url()).toBe(adminUrl);
   await page.locator(".adminLanguage select").selectOption("en");
@@ -76,7 +80,7 @@ test("admin edits, reviews, diagnostics and audit survive reload", async ({ page
   await expect(submission).toContainText("Browser-created durable submission");
   await submission.getByRole("button", { name: "Approve submission" }).click();
   await expect(submission).toContainText("approved");
-  await page.reload();
+  await reloadAdmin();
   await page.getByRole("button", { name: /Festival submissions/ }).click();
   await expect(
     page
@@ -112,7 +116,7 @@ test("admin edits, reviews, diagnostics and audit survive reload", async ({ page
       },
     ],
   });
-  await page.reload();
+  await reloadAdmin();
   await page.getByRole("button", { name: "Festivals & artists" }).click();
   await page.getByPlaceholder("Find an artist").fill("Sample Artist");
   await page.getByRole("button", { name: "Edit" }).first().click();
@@ -211,7 +215,7 @@ test("admin edits, reviews, diagnostics and audit survive reload", async ({ page
     page.getByRole("button", { name: "Save logo draft" }).click(),
   ]);
 
-  await page.reload();
+  await reloadAdmin();
   await page.getByRole("button", { name: "Review queue" }).click();
   const cityChange = page.locator("article.reviewCard").filter({ hasText: "Sample E2E City" });
   await expect(cityChange).toBeVisible();
@@ -234,7 +238,7 @@ test("admin edits, reviews, diagnostics and audit survive reload", async ({ page
   expect(publicArtist.ok()).toBe(true);
   expect(await publicArtist.text()).toContain("Sample Artist blends two guitar styles.");
 
-  await page.reload();
+  await reloadAdmin();
   await page.getByRole("button", { name: "Audit history" }).click();
   await expect(page.getByText("CHANGE_APPROVED").first()).toBeVisible();
   await expect(page.getByText("DRAFT_SAVED").first()).toBeVisible();
@@ -251,7 +255,7 @@ test("admin edits, reviews, diagnostics and audit survive reload", async ({ page
       log: [{ message: "fixture" }],
     },
   });
-  await page.reload();
+  await reloadAdmin();
   await page.getByRole("button", { name: "Parser diagnostics" }).click();
   await expect(page.getByText("E2E adapter failure")).toBeVisible();
   await page.getByRole("button", { name: "View parser log" }).click();

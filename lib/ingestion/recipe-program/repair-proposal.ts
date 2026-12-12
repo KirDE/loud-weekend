@@ -2,26 +2,15 @@ import { isDeepStrictEqual } from "node:util";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { migrationDigest } from "../recipe-migration-parity.ts";
-import {
-  captureInput,
-  captureInputFor,
-  chainedHtmlCaptures,
-  pageSequenceCaptures,
-  supplementCaptures,
-  programCaptureInputSchema,
-  sha256Text,
-} from "../recipes/capture.ts";
+import { programCaptureInputSchema, sha256Text } from "../recipes/capture.ts";
 import { loadApplicableStoredRecipeDraft, RecipeNotApplicableError } from "../recipes/drafts.ts";
 import { programCaptureInput } from "../recipes/program-captures.ts";
 import {
   matchesProgramRegistration,
-  isRequiredHtmlProgramScope,
-  isPageSequenceProgramScope,
-  isTicketDocumentScope,
-  acceptsThreeHtmlCaptures,
+  isArchiveProgramScope,
   programAuthorityReceipt,
   programPairSha256,
-  programSelectionEvidence,
+  programSelectionTarget,
   readProgramSelectionSource,
   type StoredProgramDraft,
 } from "../recipes/program-selection.ts";
@@ -29,7 +18,6 @@ import { lockRecipeReviewAdministrator } from "../recipes/review-preflight.ts";
 import { projectDateReview } from "../recipes/review-date-plan.ts";
 import { verifyScopedLineupInterval } from "../recipes/review-lineup-scope.ts";
 import { prepareProgramCaptureSet } from "../recipes/sealed-replay.ts";
-import { MAX_DECLARED_DOCUMENT_BYTES } from "../recipes/schema.ts";
 import {
   appendRecipeSourceAuthority,
   matchesSourceAuthorityReview,
@@ -48,39 +36,9 @@ import { runStoredRecipeVerification } from "./stored-verification.ts";
 
 const preparedAction = "ingestion.recipe.program-repair.prepared";
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
-const target = {
-  revision: z.int().positive(),
-  programEvidence: programSelectionEvidence,
-};
-const targetSchema = z.union([
-  z.strictObject({
-    ...target,
-    captures: pageSequenceCaptures,
-    programEvidence: programSelectionEvidence.refine(isPageSequenceProgramScope),
-  }),
-  z.strictObject({
-    ...target,
-    captures: z.union([
-      z.tuple([captureInput]),
-      z.tuple([captureInput, programCaptureInputSchema]),
-    ]),
-  }),
-  z.strictObject({
-    ...target,
-    captures: z.tuple([captureInput, captureInputFor(MAX_DECLARED_DOCUMENT_BYTES)]),
-    programEvidence: programSelectionEvidence.refine(isRequiredHtmlProgramScope),
-  }),
-  z.strictObject({
-    ...target,
-    captures: chainedHtmlCaptures,
-    programEvidence: programSelectionEvidence.refine(acceptsThreeHtmlCaptures),
-  }),
-  z.strictObject({
-    ...target,
-    captures: supplementCaptures,
-    programEvidence: programSelectionEvidence.refine(isTicketDocumentScope),
-  }),
-]);
+const targetSchema = programSelectionTarget.refine(
+  ({ programEvidence }) => !isArchiveProgramScope(programEvidence),
+);
 const preparation = z.strictObject({
   version: z.literal(1),
   caseId: z.string().min(1),

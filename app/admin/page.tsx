@@ -87,6 +87,7 @@ export default async function AdminPage() {
         conflict: item.status === "CONFLICT",
       }))}
       parserRuns={snapshot.runs.map((item) => ({
+        id: item.id,
         festival: item.festivalSlug,
         source: item.adapter,
         status:

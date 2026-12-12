@@ -53,7 +53,7 @@ const result = {
 const verify = (body) =>
   verifyProgramCandidateEvidence(
     result,
-    { stepId: "entry", url, observedAt, body, format: "html" },
+    [{ stepId: "entry", url, observedAt, body, format: "html" }],
     authority,
     baseline,
   );
