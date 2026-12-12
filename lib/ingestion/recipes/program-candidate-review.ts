@@ -58,7 +58,7 @@ async function lockCandidateDecision(
     return blocked("candidateDecisionUnproven");
   if (match.programReviewOnly || match.programCandidatePolicy)
     return blocked("candidateDecisionUnproven");
-  const plan = await planProgramCandidate(tx, baseline, programCandidate);
+  const plan = await planProgramCandidate(tx, baseline, programCandidate, false, undefined, match);
   if (plan.status === "blocked") return plan;
   const { result } = plan;
   const correction = result.changes.filter(({ kind }) => kind === "date_changed");

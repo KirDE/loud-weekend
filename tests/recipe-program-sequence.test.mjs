@@ -8,6 +8,7 @@ import {
   proveProgramHtmlChainCaptures,
 } from "../lib/ingestion/recipes/program-captures.ts";
 import { recipeBinding } from "../lib/ingestion/recipes/schema.ts";
+import { sequenceTargets } from "../lib/ingestion/recipes/program-page-sequence.ts";
 import {
   runRecipeProgram,
   runnerForBinding,
@@ -109,6 +110,24 @@ function fixture(changes = {}, deny) {
     ),
   };
 }
+
+test("siblings share only their parent document, never a previous link decision", () => {
+  const target = sequenceTargets(binding);
+  const parent = {
+    format: "html",
+    observedAt: page(0).observedAt,
+    url: origin + "/news/",
+    body: bodies["/news/"],
+  };
+  assert.equal(target(parent, origin + "/article/a/"), "html");
+  assert.equal(target(parent, origin + "/article/b/"), "html");
+  assert.equal(target(parent, origin + "/article/c/"), undefined);
+  parent.body = '<h2 hidden><a href="/article/b/">Second</a></h2>';
+  assert.equal(target(parent, origin + "/article/b/"), undefined);
+  parent.body = bodies["/news/"];
+  parent.url = "https://other.example.test/news/";
+  assert.equal(target(parent, origin + "/article/b/"), undefined);
+});
 
 test("the approved discovery program is replayed on the exact ordered capture set", async () => {
   const { collect, calls } = fixture();

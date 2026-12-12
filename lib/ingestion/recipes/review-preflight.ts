@@ -764,6 +764,7 @@ export async function inspectStagedRecipeReview(
             match.programCandidate,
             match.programCandidatePolicy ?? match.programReviewOnly,
             candidate.attempt.run.trigger === "MANUAL" ? "adminRefresh" : undefined,
+            match,
           )
         : undefined;
     return match.status === "blocked"

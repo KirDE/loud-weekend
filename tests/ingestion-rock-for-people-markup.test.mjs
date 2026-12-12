@@ -4,6 +4,8 @@ import { evaluateCandidate } from "../lib/ingestion/policy.ts";
 import { test } from "node:test";
 import { parserSource as getFestivalSource } from "./support/parser-source.ts";
 import { extractFestivalCandidate } from "../lib/ingestion/extract.ts";
+import { planProgramCandidate } from "../lib/ingestion/recipes/program-candidate-plan.ts";
+import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
 
 const card = (slug, name, country, tier = "white") => `
   <a href="https://rockforpeople.cz/lineup/${slug}/" class="card card--lineup ${tier}" rel="bookmark">
@@ -111,10 +113,11 @@ const reviewed = JSON.parse(
     "utf8",
   ),
 );
+const sourceUrl = "https://rockforpeople.cz/";
 const extractCurrent = (html = currentCapture) =>
   extractFestivalCandidate(
     html,
-    getFestivalSource("rock-for-people", { url: "https://rockforpeople.cz/" }),
+    getFestivalSource("rock-for-people", { url: sourceUrl }),
     "2026-11-03T17:47:21Z",
   );
 test("real November62-card partial announcement cannot remove the reviewed missing Neck Deep", () => {
@@ -265,4 +268,96 @@ test("RFP auto-publication retains provenance, edition and destructive-change ga
   const rerun = evaluateCandidate(accepted, c);
   assert.deepEqual(rerun.changes, []);
   assert.deepEqual(rerun.reviewReasons, []);
+});
+
+test("approved entry evidence preserves logical identity and additive billing across replay", async () => {
+  const { slug: festivalSlug, editionYear } = reviewed;
+  const observedAt = "2026-11-03T17:47:21.000Z";
+  const programEntryFetchUrl = new URL("/lineup/", sourceUrl).href;
+  const contentHash = sha256Text(currentCapture);
+  const document = { stepId: "entry", url: sourceUrl, observedAt, documentSha256: contentHash };
+  const preview = { editionYear, documents: [document], requiredCollectionComplete: true };
+  const evidence = {
+    sourceUrl: programEntryFetchUrl,
+    observedAt,
+    contentHash,
+    adapter: "recipe-program",
+  };
+  const [name] = reviewed.lineup;
+  const programCandidate = {
+    schemaVersion: 1,
+    festivalSlug,
+    sourceUrl,
+    fetchedAt: observedAt,
+    observedEditionYears: [editionYear],
+    warnings: [],
+    artistListMode: "additive",
+    lineupScope: "announcement",
+    lineup: [name],
+    status: "partial",
+    evidence: [
+      { ...evidence, field: "lineup", excerpt: name },
+      { ...evidence, field: "status", excerpt: "partial" },
+    ],
+  };
+  const baseline = {
+    version: 4,
+    year: editionYear,
+    status: "PARTIAL",
+    completeness: "PARTIAL",
+    lineup: [],
+    tickets: { ticketStatus: "UNKNOWN" },
+  };
+  const tx = {
+    festival: { findUnique: async () => ({ ...reviewed, updatedAt: new Date(observedAt) }) },
+    artist: { findMany: async () => [] },
+  };
+  const match = {
+    festivalSlug,
+    entryUrl: sourceUrl,
+    programCandidate,
+    preview,
+    programCompleteCandidate: true,
+    programDiagnostic: false,
+    programEntryFetchUrl,
+  };
+  const plan = async (replay, policy = false, mode) =>
+    (await planProgramCandidate(tx, baseline, replay.programCandidate, policy, mode, replay))
+      .result;
+  const accepted = await plan(match);
+  assert.equal(accepted.publishable, true, accepted.reviewReasons.join(", "));
+  assert.equal(accepted.candidate.sourceUrl, sourceUrl);
+  assert.ok(accepted.candidate.evidence.every((e) => e.sourceUrl === programEntryFetchUrl));
+  assert.equal(
+    (await planProgramCandidate(tx, baseline, programCandidate)).result.publishable,
+    false,
+  );
+  assert.equal((await plan(match, true)).publishable, false);
+  assert.equal((await plan(match, false, "adminRefresh")).publishable, false);
+  for (const change of [
+    (m) => (m.programEntryFetchUrl += "other/"),
+    (m) => (m.programCompleteCandidate = false),
+    (m) => (m.programDiagnostic = true),
+    (m) => m.preview.editionYear--,
+    (m) => (m.preview.documents[0].url = programEntryFetchUrl),
+    (m) => (m.preview.documents[0].observedAt = "2026-11-01T00:00:00.000Z"),
+    (m) => (m.programCandidate.evidence[0].sourceUrl = sourceUrl),
+    (m) => m.programCandidate.evidence.push(m.programCandidate.evidence[0]),
+    (m) => (m.programCandidate.evidence[0].contentHash = "f".repeat(64)),
+  ]) {
+    const altered = structuredClone(match);
+    change(altered);
+    assert.equal((await plan(altered)).publishable, false, String(change));
+  }
+  baseline.lineup = [{ billing: "LINEUP", status: "ANNOUNCED", artist: { name } }];
+  const repeated = await planProgramCandidate(
+    tx,
+    baseline,
+    programCandidate,
+    false,
+    undefined,
+    match,
+  );
+  assert.deepEqual(repeated.result.changes, []);
+  assert.deepEqual(repeated.notificationEvents, []);
 });

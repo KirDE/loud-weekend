@@ -327,6 +327,7 @@ export function completeStagedRecipeReview(
               match.programCandidate,
               match.programCandidatePolicy ?? match.programReviewOnly,
               adminRefresh ? "adminRefresh" : undefined,
+              match,
             )
           : undefined;
       // Only a warning without a proposed change can supply a manual repair receipt.

@@ -59,6 +59,7 @@ function sequence(slug: string, origin: string) {
     version: 1,
     revision: 1,
     bindingId: "page-sequence",
+    programCpuMs: 1500,
     editionYear: 2027,
     origin,
     entryPath: "/",

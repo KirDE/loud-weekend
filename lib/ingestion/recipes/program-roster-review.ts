@@ -51,6 +51,8 @@ export async function reviewProgramRosterEvent(
         baseline,
         programCandidate,
         match.programCandidatePolicy ?? true,
+        undefined,
+        match,
       );
       if (plan.status !== "planned") return plan;
       const additions = await planProgramRosterAdditions(tx, baseline, plan);
@@ -134,6 +136,8 @@ export async function reviewProgramRosterEvent(
           baseline,
           programCandidate,
           match.programCandidatePolicy,
+          undefined,
+          match,
         );
         if (
           current.status !== "planned" ||

@@ -109,7 +109,14 @@ export async function reviewProgramCandidateHold(
           )
             return blocked("candidateDecisionUnproven");
           const policy = complete && (match.programCandidatePolicy ?? match.programReviewOnly);
-          const plan = await planProgramCandidate(tx, baseline, programCandidate, policy);
+          const plan = await planProgramCandidate(
+            tx,
+            baseline,
+            programCandidate,
+            policy,
+            undefined,
+            match,
+          );
           if (plan.status === "blocked") return plan;
           if (
             !complete &&

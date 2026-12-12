@@ -51,6 +51,7 @@ export async function stageProgramCandidate(
     programCandidate,
     match.programCandidatePolicy ?? match.programReviewOnly,
     adminRefresh ? "adminRefresh" : undefined,
+    match,
   );
   if (plan.status === "blocked") return plan;
   const { result } = plan;

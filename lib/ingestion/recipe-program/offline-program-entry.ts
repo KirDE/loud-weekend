@@ -17,7 +17,7 @@ import {
 import { readVerifiedTicketLink, ticketLinkAuthority } from "./candidate-evidence.ts";
 import { readProgramCandidate } from "./candidate-result.ts";
 import { programEvidenceLocator } from "./evidence.ts";
-import { runRecipeProgram } from "./runner.ts";
+import { runnerForBinding } from "./runner.ts";
 
 const fields = ["startDate", "endDate", "status", "ticketStatus", "ticketsUrl"] as const;
 const proposal = z.strictObject({ candidate: z.unknown() });
@@ -228,7 +228,7 @@ export async function compareSealedProgramEntry(capture: Capture, input: unknown
   const physicalUrl = recipeEntryFetchUrl(binding.data);
   const html = load(entry.body);
   if (!matchesPhysicalDocument(html, physicalUrl)) return badCapture;
-  const result = await runRecipeProgram(recipe.data.source, guestInput);
+  const result = await runnerForBinding(binding.data)(recipe.data.source, guestInput);
   if (result.status !== "parsed" || (programResult && !isDeepStrictEqual(programResult, result)))
     return badWitness;
   const proposed = proposal.safeParse(result.value);

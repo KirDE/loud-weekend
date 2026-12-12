@@ -180,6 +180,8 @@ export function validateStoredRecipeDraft(
 
   const binding = recipeBinding.parse(bindingInput);
   const recipe = recipeProgram.parse(recipeInput);
+  if (binding.programCpuMs && !recipe.verification)
+    throw new RecipeTargetError("A CPU allowance requires independent verification");
   const verifiesChain = binding.linkedHtmlChain && recipe.verificationExecution === "perDocument";
   const optional = optionalProgramHtml(binding);
   if (optional && (recipe.verificationExecution || (optional.length === 1 && !recipe.verification)))

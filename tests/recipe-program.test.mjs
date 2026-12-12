@@ -9,6 +9,7 @@ import {
   MAX_RECIPE_PROGRAM_OUTPUT_BYTES,
   RECIPE_PROGRAM_ENGINE,
   runRecipeProgram,
+  runnerForBinding,
 } from "../lib/ingestion/recipe-program/runner.ts";
 import { runStoredRecipeVerification } from "../lib/ingestion/recipe-program/stored-verification.ts";
 import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
@@ -19,6 +20,7 @@ import { createLocalRecipeOriginBudget } from "../lib/ingestion/recipes/origin-b
 import { programCaptureInput } from "../lib/ingestion/recipes/program-captures.ts";
 import {
   prepareProgramSelection,
+  programPairSha256,
   programSelectionEvidence,
   programSelectionTarget,
 } from "../lib/ingestion/recipes/program-selection.ts";
@@ -116,6 +118,41 @@ test("stored role executions authenticate the sealed capture and well-defined co
       performance.now() - 1,
     ),
     failed("resourceLimit"),
+  );
+});
+
+test("the extended CPU limit is pinned to one verified program pair", async () => {
+  const binding = {
+    version: 1,
+    bindingId: "cpu",
+    revision: 1,
+    editionYear,
+    origin: new URL(entry.url).origin,
+    entryPath: new URL(entry.url).pathname,
+    documentPaths: [new URL(entry.url).pathname],
+  };
+  const recipe = {
+    version: 2,
+    recipeId: "cpu",
+    revision: 1,
+    engine: RECIPE_PROGRAM_ENGINE,
+    source: "function parse(){return {ok:true}}",
+    verification: 'function parse(){return {status:"withheld"}}',
+  };
+  const original = validateStoredRecipeDraft(binding, recipe);
+  const extended = validateStoredRecipeDraft({ ...binding, programCpuMs: 1500 }, recipe);
+  assert.notEqual(programPairSha256(original), programPairSha256(extended));
+  assert.throws(() =>
+    validateStoredRecipeDraft(extended.binding, { ...recipe, verification: undefined }),
+  );
+  for (const programCpuMs of [0, 600, 1501, "1500", null])
+    assert.throws(() => validateStoredRecipeDraft({ ...binding, programCpuMs }, recipe));
+  const run = runnerForBinding(extended.binding);
+  assert.deepEqual(await run(recipe.source, input), parsed({ ok: true }));
+  assert.deepEqual(await run(recipe.source, input, 0), failed("resourceLimit"));
+  assert.deepEqual(
+    await runStoredRecipeVerification(recipe, input, extended.binding),
+    parsed({ status: "withheld" }),
   );
 });
 
