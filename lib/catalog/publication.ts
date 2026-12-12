@@ -835,7 +835,12 @@ async function readStoredTicketPublication(
   if (!capture || !savedBinding.success)
     throw new Error("Recipe ticket publication lacks its current capture");
   const chained = Boolean(savedBinding.data.linkedHtmlChain);
-  if (!chained && !requiredProgramHtmlChild(savedBinding.data)) return;
+  if (
+    !chained &&
+    !requiredProgramHtmlChild(savedBinding.data) &&
+    !savedBinding.data.ticketSupplement
+  )
+    return;
   const selection = await readActiveStoredRecipe(db, capture.sourceId, "preview");
   if (
     selection?.kind !== "program" ||
@@ -848,7 +853,9 @@ async function readStoredTicketPublication(
     programAuthority: { evidenceAuthority, sourceUrl, festivalSlug },
   } = selection;
   const verification = evidenceAuthority.storedVerification;
-  const role = chained ? "entry" : requiredProgramHtmlChild(binding)?.role;
+  const role = chained
+    ? "entry"
+    : (binding.ticketSupplement?.role ?? requiredProgramHtmlChild(binding)?.role);
   const manifest = readSealedRecipeManifest(capture.manifest, capture.manifestSha256);
   if (
     !role ||
@@ -875,7 +882,7 @@ async function readStoredTicketPublication(
     !programAcquisitionMatches(binding, manifest.documents, manifest.linkedHtml)
   )
     throw new Error("Composed ticket publication lacks its current sealed candidate");
-  const document = manifest.documents[chained ? 0 : 1];
+  const document = chained ? manifest.documents[0] : manifest.documents.at(-1)!;
   if (!verification?.completeCandidate) return { document, chained, purchaseUrl: document.url };
 
   // The destination may differ from the stock page. Read it from the sealed, verified pair,
@@ -898,10 +905,10 @@ async function readStoredTicketPublication(
     );
   if (sealed?.status !== "verified" || sealed.programResult?.status !== "parsed")
     throw new Error("Missing sealed ticket observation");
-  const [entry, stock] = programCaptureInput(binding, sealed.captures).documents;
+  const [entry, child, terminal] = programCaptureInput(binding, sealed.captures).documents;
   const proof = verifyRoleBoundStoredCandidate(
     sealed.programResult.value.candidate,
-    [entry, stock],
+    [entry, child, terminal],
     binding,
     { ...selection.programAuthority, evidenceAuthority: { storedVerification: verification } },
     sealed.verificationResult,
