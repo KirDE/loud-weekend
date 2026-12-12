@@ -500,6 +500,42 @@ test("a complete pair separates the public ticket destination from sealed admiss
   );
 });
 
+test("direct stock requires explicit ordinary admission and cannot erase known stock", () => {
+  const scope = structuredClone(authority);
+  scope.allowedFields.push("ticketsUrl", "ticketStatus");
+  Object.assign(scope.evidenceAuthority.storedVerification.documentRoles, {
+    ticketsUrl: "entry",
+    ticketStatus: "entry",
+  });
+  const stock = (value, ordinaryAdmission) =>
+    check({
+      scope,
+      data: {
+        ...candidate,
+        ticketStatus: value,
+        evidence: [...candidate.evidence, { ...evidence, field: "ticketStatus" }],
+      },
+      proof: {
+        ...report,
+        ordinaryAdmission,
+        claims: [
+          ...report.claims,
+          {
+            field: "ticketStatus",
+            value,
+            role: "entry",
+            excerpt: "Current weekend admission",
+          },
+        ],
+      },
+    });
+  assert.equal(stock("unknown").status, "blocked");
+  assert.equal(stock("unknown", true).status, "blocked");
+  assert.equal(stock("available").status, "blocked");
+  assert.equal(stock("available", true).status, "verified");
+  assert.equal(check({ scope }).status, "verified");
+});
+
 test("repeated sequence claims bind both the entry and an actual child with distinct identities", () => {
   const child = {
     ...entry,

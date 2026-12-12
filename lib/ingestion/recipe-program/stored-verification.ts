@@ -900,8 +900,8 @@ export function verifyRoleBoundStoredCandidate(
   };
   const hasAdmission =
     ticketSupplement !== undefined || (!!optional && facts.ticketStatus !== undefined);
-  const sequenceAdmission = !!sequence && facts.ticketStatus !== undefined;
-  if (sequenceAdmission && !ordinaryStock.safeParse(facts.ticketStatus).success) return blocked;
+  const pageAdmission = !!completeCandidate && !ticket && facts.ticketStatus !== undefined;
+  if (pageAdmission && !ordinaryStock.safeParse(facts.ticketStatus).success) return blocked;
   let roles = declaredRoles;
   if (optional && !ticket && (facts.ticketStatus !== undefined || facts.ticketsUrl !== undefined))
     return wrongCapture;
@@ -1047,7 +1047,7 @@ export function verifyRoleBoundStoredCandidate(
         proof.ordinaryAdmission === false &&
         !(optional && ticket)) ||
       ("ordinaryAdmission" in proof && proof.ordinaryAdmission === true) !==
-        (hasAdmission || sequenceAdmission) ||
+        (hasAdmission || pageAdmission) ||
       !isDeepStrictEqual(completeCandidate.requiredFields, proof.requiredFields) ||
       !isDeepStrictEqual(candidate.warnings, proof.warnings) ||
       !completeCandidate.requiredFields.every((field) => observedFields.includes(field)) ||

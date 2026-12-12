@@ -113,6 +113,8 @@ artist. The original spelling may have no owner or only that same owner.
 The host rechecks ownership at decision time and includes the ordered mapping
 in the signed decision. A navigation change, conflicting owner or mixed diff
 prevents approval. The normal review flags stay on the stored diff.
+During repair both samples must still match the registered edition and
+its catalogue interval, including null dates. The parser cannot propose dates.
 
 These scopes preserve existing positions, record the observed clock and use
 existing artist-follow notifications. They defer every playlist refresh.
@@ -248,12 +250,15 @@ bytes during replay. The V3 manifest retains each page identity, receipt,
 byte count and digest. Up to three storage slots hold the ordered body bytes
 and slot three holds the result. The existing manifest and quota limits apply.
 
-Use the reviewed `composedDocuments` scope and set
+For both direct and multi-page complete candidates, omit unproven stock.
+An explicit `unknown` cannot overwrite the last known status. A stock claim
+on these pages needs independent `ordinaryAdmission: true` evidence.
+
+For a sequence use the reviewed `composedDocuments` scope and set
 `storedVerification.completeCandidate.pageSequence` to true. For each
 field map `documentRoles` to `entry`, a specific `page-N`, any child
 (`pages`), or both the entry and at least one child (`entry-and-pages`).
-The independent verifier identifies each actual document in order and
-confirms `ordinaryAdmission: true` for an ordinary stock claim. Check
+The independent verifier identifies each actual document in order. Check
 the registered pair using `shadow-program` with that scope before selection.
 Install the matching [repair client](openclaw-lineup-review.md) first.
 A repair preserves the discovery program, routes and independent verifier
