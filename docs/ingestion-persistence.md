@@ -532,6 +532,17 @@ Only the digest enters the warning. Unverified structural changes keep the
 ordinary diagnostic. Once a stock change publishes, it uses existing
 festival notifications and schedules no playlist refresh.
 
+For a stylesheet-only refresh, select an independently reviewed revision for
+the same direct source, immutable binding, executable code and stock-only
+fields and effects. The new capture must confirm the existing canonical stock
+value under the new stylesheet digest. The runner also compares the whole
+raw result with the prior approval, using the prior observation clock only
+in memory. The new control records the actual fresh observation time. An
+active lease blocks the refresh. Selection records both witness digests and
+the prior approval, preserving the existing schedule and review history.
+An inactive stock source can restore its last approved evidence authority for
+that edition. A stylesheet refresh requires the approved recipe to be selected.
+
 Deploying this API does not change any selection. Default-mode release checks
 must read status only; exercise acquisition, selection and rollback on a disposable DB with mocked transport.
 

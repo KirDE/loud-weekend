@@ -14,10 +14,15 @@ import {
   verifyDispatchEvent,
   type DispatchEvent,
 } from "../lib/ingestion/import-events.ts";
-import { claimNextDueSource, claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
+import {
+  claimNextDueSource,
+  claimRecipeSourceLease,
+  releaseOwnedSourceLease,
+} from "../lib/ingestion/lease.ts";
 import type { PublishedNotificationEvent } from "../lib/ingestion/notification-events.ts";
 import {
   stockStatementStructureSha256,
+  stockStatementStylesSha256,
   stockStatementTextSha256,
 } from "../lib/ingestion/recipe-program/candidate-stock-statement.ts";
 import { readProgramRepairCase } from "../lib/ingestion/recipe-program/repair-case.ts";
@@ -29,6 +34,7 @@ import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe
 import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
 import {
   changeRecipeActivation,
+  findRecipeActivationReceipt,
   readActiveStoredRecipe,
 } from "../lib/ingestion/recipes/activation.ts";
 import {
@@ -78,7 +84,10 @@ import {
   prepareProgramCaptureSet,
   readSealedRecipeManifest,
 } from "../lib/ingestion/recipes/sealed-replay.ts";
-import { recipeSourceAuthorityKey } from "../lib/ingestion/recipes/source-authority.ts";
+import {
+  recipeSourceAuthorityKey,
+  type RecipeSourceAuthorityReview,
+} from "../lib/ingestion/recipes/source-authority.ts";
 import type { FestivalCandidate } from "../lib/ingestion/types.ts";
 // @ts-expect-error Exercise the installed JavaScript review client in the real HTTP fixture.
 import { runDateReviewClient } from "../scripts/lineup-review-client.mjs";
@@ -116,6 +125,7 @@ type Observation = {
   competingLocalityStatement?: boolean;
   reopenedStock?: string;
   concealedStock?: boolean;
+  stockStylesheet?: string;
   oversizedPair?: boolean;
   canonicalHref?: string;
 };
@@ -161,7 +171,7 @@ const stockAuthority = {
     publishedAt: stockPublishedAt,
     articleTextSha256: stockStatementTextSha256(load(stockArticle)("#notice"))!,
   },
-} as const;
+};
 const rosterTitle = "Lineup - Example Festival 2027 - July 7-8-9-10";
 const rosterAuthority = {
   catalogueTitle: {
@@ -247,10 +257,13 @@ function storedProgram(slug: string, witness?: AlternateWitness) {
         const doc = input.documents[0];
         const html = cheerio.load(doc.body);
         if (html(".claim").text() !== ${JSON.stringify(stockClaim)}) throw new Error("Unmatched source");
+        const trace = html("meta[name=fixture-trace]").attr("content");
         return { candidate: {
           schemaVersion: 1, festivalSlug: ${JSON.stringify(slug)}, sourceUrl: doc.url, fetchedAt: doc.observedAt,
           ticketStatus: "sold_out",
-          evidence: [{ field: "ticketStatus", sourceUrl: doc.url, observedAt: doc.observedAt }],
+          evidence: [{ field: "ticketStatus", sourceUrl: doc.url, observedAt: doc.observedAt,
+            ...(trace && { excerpt: trace }),
+          }],
           warnings: [], observedEditionYears: [input.editionYear],
         } };
       }
@@ -491,6 +504,7 @@ async function fixture(
     competingLocalityStatement = false,
     reopenedStock,
     concealedStock = false,
+    stockStylesheet = stockStyle,
     oversizedPair = false,
     canonicalHref = url,
   }: Observation = {}) => {
@@ -498,7 +512,7 @@ async function fixture(
       return [
         `<head><link rel="canonical" href="${url}">`,
         `<meta property="og:url" content="${url}">`,
-        `<meta property="article:published_time" content="${stockPublishedAt}">${stockStyle}</head>`,
+        `<meta property="article:published_time" content="${stockPublishedAt}">${stockStylesheet}</head>`,
         '<body><main id="editorial">' +
           (concealedStock
             ? stockArticle.replace('id="notice"', 'id="notice" class="conceal-stock"')
@@ -939,7 +953,10 @@ async function fixture(
     slug,
     url,
     binding,
+    recipe,
+    html,
     acquisition,
+    captures,
     programEvidence,
     ticketsUrl,
     originalBill,
@@ -1376,6 +1393,291 @@ test("the direct stock statement holds changed evidence and records one stock-on
   assert.deepEqual(replay.result, { status: "unchanged" });
   assert.deepEqual(await f.baseline(), after);
   assert.deepEqual(await f.publications(), [publication]);
+});
+
+const refreshedStockStyle =
+  "<style>.conceal-stock { display: none; } .unrelated { color: red; }</style>";
+
+async function prepareStockStylesheetSelection(
+  f: Awaited<ReturnType<typeof fixture>>,
+  revision: number,
+  {
+    body = f.html({ stockStylesheet: refreshedStockStyle }),
+    binding = f.binding,
+    recipe = { ...f.recipe, revision },
+    witness = stockAuthority.stockStatement,
+    effects = [
+      "publication",
+      "otherNotifications",
+      "manualReview",
+    ] as RecipeSourceAuthorityReview["effects"],
+  } = {},
+) {
+  const identity = { sourceId: f.source.id, editionId: f.edition.id, actorId: f.admin.id };
+  const registered = await registerRecipeDraft(
+    db,
+    { ...identity, draftRevision: revision },
+    binding,
+    recipe,
+  );
+  assert("auditId" in registered);
+  const { sourceSha256, pairSha256 } = recipeSourceAuthorityKey(
+    f.source,
+    revision,
+    validateStoredRecipeDraft(binding, recipe, revision),
+  );
+  const { id: authorityAuditId } = await recordRecipeSourceAuthority(db, {
+    ...identity,
+    revision,
+    review: {
+      version: 1,
+      sourceSha256,
+      pairSha256,
+      legacyCommitSha: "3".repeat(40),
+      inventoryEvidenceSha256: "4".repeat(64),
+      transport: "directEntry",
+      fields: ["ticketStatus"],
+      effects,
+    },
+  });
+  const observedAt = new Date().toISOString();
+  const captures = [{ url: f.url, format: "html" as const, observedAt, body }];
+  const stylesheetSha256 = stockStatementStylesSha256(load(body));
+  assert(stylesheetSha256 && stylesheetSha256 !== stockAuthority.stockStatement.stylesheetSha256);
+  const expiresAt = new Date(Date.parse(observedAt) + 60_000).toISOString();
+  const sealed = prepareProgramCaptureSet(binding, recipe, captures, expiresAt, f.acquisition);
+  const raw = await runRecipeProgram(recipe.source, programCaptureInput(binding, captures));
+  assert.equal(raw.status, "parsed");
+  if (raw.status !== "parsed") assert.fail("Stock fixture did not produce an executable result");
+  const programEvidence: ProgramSelectionEvidence = {
+    version: 1,
+    profile: "candidate",
+    registrationAuditId: registered.auditId,
+    authorityAuditId,
+    allowedFields: ["ticketStatus"],
+    evidenceAuthority: { stockStatement: { ...witness, stylesheetSha256 } },
+    acquisition: f.acquisition,
+    expiresAt,
+    programSha256: sealed.manifest.programSha256,
+    manifestSha256: sealed.sha256,
+    baselineSha256: migrationDigest(await f.baseline()),
+    outputSha256: migrationDigest(raw.value),
+  };
+  return {
+    ...identity,
+    expectedGeneration: 1,
+    reason: "Refresh independently reviewed stock stylesheet",
+    target: { revision, captures, programEvidence },
+  };
+}
+
+test("the reviewed stylesheet witness alone can change without rewriting stock or history", async (t) => {
+  const f = await fixture(t, undefined, undefined, "stockStatement");
+  assert.equal((await f.observe()).result.status, "published");
+  const drift = await f.observe({ stockStylesheet: refreshedStockStyle });
+  assert.deepEqual(drift.result, { status: "reviewPending" });
+  assert(drift.capture.stagedAttempt?.candidate);
+  const historicalCandidate = drift.capture.stagedAttempt.candidate;
+  const old = await db.importerRecipeCaptureRun.findFirstOrThrow({
+    where: { sourceId: f.source.id, revision: 1, pinId: null },
+  });
+  assert.deepEqual(
+    await purgeExpiredRecipeCaptureBodies(
+      db,
+      { id: old.id, actorId: f.admin.id },
+      old.expiresAt.toISOString(),
+    ),
+    { count: 1 },
+  );
+  const original = await f.state();
+  assert(original.reviewPinId);
+  const published = await f.publications();
+  const baseline = await f.baseline();
+  const input = await prepareStockStylesheetSelection(f, 2);
+
+  await assert.rejects(
+    changeRecipeActivation(db, { ...input, expectedGeneration: 0 }),
+    /has changed/,
+  );
+  assert.equal(await findRecipeActivationReceipt(db, input), null);
+  assert.deepEqual(await changeRecipeActivation(db, input), {
+    sourceId: f.source.id,
+    revision: 2,
+    generation: 2,
+  });
+  const { id: auditId } = (await findRecipeActivationReceipt(db, input))!;
+  const audit = await db.adminAuditEntry.findUniqueOrThrow({ where: { id: auditId } });
+  const written = await db.importerRecipeCaptureRun.findFirstOrThrow({
+    where: { sourceId: f.source.id, revision: 2, pinId: null },
+  });
+  const manifest = readSealedRecipeManifest(written.manifest, written.manifestSha256);
+  assert.equal(manifest?.documents[0].observedAt, input.target.captures[0].observedAt);
+  assert.equal(manifest?.documents[0].sha256, sha256Text(input.target.captures[0].body));
+  const metadata = audit.metadata as { stockStylesheetRefresh: Record<string, unknown> };
+  assert.equal(metadata.stockStylesheetRefresh.revision, 1);
+  assert.equal(metadata.stockStylesheetRefresh.generation, 1);
+  assert.equal(metadata.stockStylesheetRefresh.manifestSha256, f.programEvidence.manifestSha256);
+  assert.equal(
+    metadata.stockStylesheetRefresh.stylesheetSha256,
+    stockAuthority.stockStatement.stylesheetSha256,
+  );
+  assert.equal(
+    metadata.stockStylesheetRefresh.replacementStylesheetSha256,
+    stockStatementStylesSha256(load(input.target.captures[0].body)),
+  );
+  assert.deepEqual(await findRecipeActivationReceipt(db, input), {
+    id: audit.id,
+    createdAt: audit.createdAt,
+    sourceId: f.source.id,
+    revision: 2,
+    generation: 2,
+  });
+  const state = await f.state();
+  assert.equal(state.reviewPinId, original.reviewPinId);
+  assert.deepEqual(state.nextRunAt, original.nextRunAt);
+  assert.deepEqual(state.lastAttemptAt, original.lastAttemptAt);
+  assert.deepEqual(state.lastSuccessAt, original.lastSuccessAt);
+  const remaining = await db.ingestionCandidate.findUniqueOrThrow({
+    where: { id: historicalCandidate.id },
+  });
+  assert.equal(remaining.reviewState, "PENDING");
+  assert.deepEqual(remaining.normalized, historicalCandidate.normalized);
+  assert.deepEqual(await f.baseline(), baseline);
+  assert.deepEqual(await f.publications(), published);
+  assert.deepEqual((await f.observe({ stockStylesheet: refreshedStockStyle })).result, {
+    status: "unchanged",
+  });
+  assert.deepEqual(await f.publications(), published);
+});
+
+test("an inactive stock source can restore its approved authority", async (t) => {
+  const f = await fixture(t, undefined, undefined, "stockStatement");
+  const where = { sourceId: f.source.id };
+  assert.deepEqual(await db.importerRecipeActivation.findUniqueOrThrow({ where }), {
+    ...where,
+    revision: 1,
+    generation: 1,
+  });
+  const inactive = { ...where, revision: null, generation: 2 };
+  assert.deepEqual(
+    await changeRecipeActivation(db, {
+      ...where,
+      actorId: f.admin.id,
+      expectedGeneration: 1,
+      reason: "Pause the approved stock recipe",
+      target: null,
+    }),
+    inactive,
+  );
+  const original = await f.state();
+  const baseline = await f.baseline();
+  const mismatched = { ...(await prepareStockStylesheetSelection(f, 2)), expectedGeneration: 2 };
+
+  await assert.rejects(
+    changeRecipeActivation(db, mismatched),
+    /must preserve the current source authority/,
+  );
+  assert.deepEqual(await db.importerRecipeActivation.findUniqueOrThrow({ where }), inactive);
+  assert.equal(await findRecipeActivationReceipt(db, mismatched), null);
+  assert.deepEqual(await f.state(), original);
+
+  assert.deepEqual(
+    await changeRecipeActivation(db, {
+      ...where,
+      actorId: f.admin.id,
+      expectedGeneration: 2,
+      reason: "Restore the previously approved stock recipe",
+      target: { revision: 1, captures: f.captures, programEvidence: f.programEvidence },
+    }),
+    { ...where, revision: 1, generation: 3 },
+  );
+  assert.deepEqual(await f.baseline(), baseline);
+  assert.deepEqual((await f.state()).nextRunAt, original.nextRunAt);
+  assert.deepEqual(await f.publications(), []);
+});
+
+test("stylesheet refresh rejects changed scope, changed output, unsafe evidence and a live lease", async (t) => {
+  const f = await fixture(t, undefined, undefined, "stockStatement");
+  const realStockChange = await prepareStockStylesheetSelection(f, 2);
+  const unchangedObservation = /must preserve the reviewed stock observation/;
+  // The refreshed evidence may not be used to select a different canonical stock value.
+  await assert.rejects(changeRecipeActivation(db, realStockChange), unchangedObservation);
+  assert.equal((await f.observe()).result.status, "published");
+  const originalPublications = await f.publications();
+
+  const changedOutput = await prepareStockStylesheetSelection(f, 3, {
+    body: f
+      .html({ stockStylesheet: refreshedStockStyle })
+      .replace("</head>", '<meta name="fixture-trace" content="different result"></head>'),
+  });
+  await assert.rejects(changeRecipeActivation(db, changedOutput), unchangedObservation);
+  const changedWitness = await prepareStockStylesheetSelection(f, 4, {
+    witness: { ...stockAuthority.stockStatement, statement: { selector: "p", text: stockClaim } },
+  });
+  const scopeChanged = /must preserve the current source authority/;
+  await assert.rejects(changeRecipeActivation(db, changedWitness), scopeChanged);
+  const changedEffects = await prepareStockStylesheetSelection(f, 5, {
+    effects: ["publication", "otherNotifications", "manualReview", "provider"],
+  });
+  await assert.rejects(changeRecipeActivation(db, changedEffects), scopeChanged);
+  const changedProgram = await prepareStockStylesheetSelection(f, 6, {
+    recipe: { ...f.recipe, revision: 6, source: f.recipe.source + "\n/* changed bytes */" },
+  });
+  await assert.rejects(changeRecipeActivation(db, changedProgram), scopeChanged);
+  const changedBinding = await prepareStockStylesheetSelection(f, 7, {
+    binding: { ...f.binding, revision: 7 },
+  });
+  await assert.rejects(changeRecipeActivation(db, changedBinding), scopeChanged);
+  const unclearStock = await prepareStockStylesheetSelection(f, 8, {
+    body: f.html({
+      stockStylesheet: refreshedStockStyle,
+      reopenedStock: "Ordinary passes are on sale again.",
+    }),
+  });
+  await assert.rejects(changeRecipeActivation(db, unclearStock), /Cannot authorize selection/i);
+
+  const active = await prepareStockStylesheetSelection(f, 9);
+  await db.festivalSource.update({ where: { id: f.source.id }, data: { nextRunAt: new Date(0) } });
+  const claim = await claimRecipeSourceLease(db, {
+    ...active,
+    owner: randomUUID(),
+    ttlMs: 120_000,
+  });
+  assert(claim);
+  await assert.rejects(changeRecipeActivation(db, active), /cannot replace a live lease/);
+  assert.equal(await releaseOwnedSourceLease(db, claim.lease), true);
+  const { sourceSha256, pairSha256 } = recipeSourceAuthorityKey(
+    f.source,
+    1,
+    validateStoredRecipeDraft(f.binding, f.recipe, 1),
+  );
+  await recordRecipeSourceAuthority(db, {
+    sourceId: f.source.id,
+    revision: 1,
+    actorId: f.admin.id,
+    review: {
+      version: 1,
+      sourceSha256,
+      pairSha256,
+      legacyCommitSha: "5".repeat(40),
+      inventoryEvidenceSha256: "6".repeat(64),
+      transport: "directEntry",
+      fields: ["ticketStatus"],
+      effects: ["publication", "otherNotifications", "manualReview"],
+    },
+  });
+  await assert.rejects(changeRecipeActivation(db, active), scopeChanged);
+  assert.deepEqual(
+    await db.importerRecipeActivation.findUniqueOrThrow({ where: { sourceId: f.source.id } }),
+    { sourceId: f.source.id, revision: 1, generation: 1 },
+  );
+  assert.deepEqual(await f.publications(), originalPublications);
+  assert.equal(
+    await db.importerRecipeCaptureRun.count({
+      where: { sourceId: f.source.id, revision: { gt: 1 } },
+    }),
+    0,
+  );
 });
 
 for (const scenario of [

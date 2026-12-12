@@ -591,6 +591,15 @@ export async function prepareProgramSelection(
       status: "verified" as const,
       documents: sealed.manifest.documents,
       ...(chainProof && { chainProof }),
+      ...(evidenceAuthority.stockStatement &&
+        proof.status === "verified" &&
+        baseline.version === 4 &&
+        proof.fields.length === 1 &&
+        proof.fields[0] === "ticketStatus" &&
+        proof.candidate.warnings.length === 0 &&
+        proof.candidate.ticketStatus?.toUpperCase() === baseline.tickets.ticketStatus && {
+          unchangedStockStatement: true as const,
+        }),
       programProof: {
         ...pins,
         pairSha256: sealed.manifest.pairSha256,
@@ -694,7 +703,7 @@ export async function readProgramSelectionProof(
       resourceKey: sourceId,
       afterValue: { path: ["generation"], equals: generation },
     },
-    select: { afterValue: true, metadata: true, createdAt: true },
+    select: { id: true, afterValue: true, metadata: true, createdAt: true },
     take: 2,
   });
   const parsed = receipt.safeParse(audit?.afterValue);
@@ -757,7 +766,11 @@ export async function readProgramSelectionProof(
     )
       return null;
   }
-  const capture = { documentSha256: document.sha256, observedAt: document.observedAt };
+  const capture = {
+    selectionAuditId: audit.id,
+    documentSha256: document.sha256,
+    observedAt: document.observedAt,
+  };
   if ("cardWitness" in authority) {
     const cardPair = await readProgramCardWitness(tx, sourceId, draft, authority.cardWitness);
     if (!cardPair) return null;

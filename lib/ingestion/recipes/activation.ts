@@ -43,6 +43,13 @@ import {
   type ProgramSelectionEvidence,
   type StoredProgramDraft,
 } from "./program-selection.ts";
+import {
+  matchesProgramStockStylesheetReplay,
+  preservesInactiveStockAuthority,
+  programStockStylesheet,
+  readProgramStockStylesheetRefresh,
+  type ProgramStockStylesheetRefresh,
+} from "./program-stock-refresh.ts";
 import { lockRecipeReviewAdministrator } from "./review-preflight.ts";
 import { replayRecipe } from "./replay.ts";
 import { verifyScopedLineupInterval } from "./review-lineup-scope.ts";
@@ -252,6 +259,38 @@ async function readProgramSelectionReview(
       const initialCardSelection =
         "cardWitness" in programEvidence &&
         active?.revision === programEvidence.cardWitness.revision;
+      let stockStylesheetRefresh: ProgramStockStylesheetRefresh | undefined;
+      if (active?.revision && !intent.programRepair && "profile" in programEvidence) {
+        const { profile, allowedFields, evidenceAuthority, authorityAuditId } = programEvidence;
+        const proposed = {
+          authority: { ...source.identity, profile, allowedFields, evidenceAuthority },
+          authorityAuditId,
+        };
+        if (programStockStylesheet(proposed)) {
+          const previous = await loadApplicableStoredRecipeDraft(tx, {
+            sourceId,
+            revision: active.revision,
+          });
+          if (previous.kind === "program") {
+            const approved = await readProgramSelectionProof(
+              tx,
+              sourceId,
+              previous,
+              active.generation,
+            );
+            if (approved)
+              stockStylesheetRefresh = await readProgramStockStylesheetRefresh(
+                tx,
+                sourceId,
+                active.generation,
+                previous,
+                approved,
+                draft,
+                proposed,
+              );
+          }
+        }
+      }
       return {
         draft,
         source: source.identity,
@@ -259,6 +298,7 @@ async function readProgramSelectionReview(
         checkedAt: await selectionClock(tx),
         cardPair,
         initialCardSelection,
+        stockStylesheetRefresh,
       };
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
@@ -275,6 +315,21 @@ async function readProgramSelectionReview(
     initialCardSelection,
   );
   if (proof.status === "blocked") throw new RecipeSelectionConflictError(proof.reason);
+  const { stockStylesheetRefresh } = context;
+  if (stockStylesheetRefresh) {
+    if (
+      !("unchangedStockStatement" in proof) ||
+      !(await matchesProgramStockStylesheetReplay(
+        draft,
+        intent.captures[0],
+        stockStylesheetRefresh,
+      ))
+    )
+      throw new RecipeSelectionConflictError(
+        "Executable stock stylesheet refresh must preserve the reviewed stock observation",
+      );
+    return { ...proof, stockStylesheetRefresh };
+  }
   return proof;
 }
 
@@ -284,6 +339,7 @@ async function requireEquivalentProgramPredecessor(
   current: { revision: number | null; generation: number } | null,
   proof: NonNullable<Awaited<ReturnType<typeof readProgramSelectionReview>>>["programProof"],
   replacement: StoredProgramDraft,
+  stockStylesheetRefresh?: ProgramStockStylesheetRefresh,
 ) {
   const wholeSource = "authorityAuditId" in proof;
   const conflict =
@@ -293,8 +349,15 @@ async function requireEquivalentProgramPredecessor(
         ? "Executable recipe must preserve the current dates authority"
         : "Executable recipe must preserve the current lineup authority";
   if (!current?.revision) {
-    if (wholeSource) return; // Reviewed authority covers the direct legacy source.
-    throw new RecipeSelectionConflictError(conflict);
+    if (!wholeSource) throw new RecipeSelectionConflictError(conflict);
+    if (
+      "profile" in proof.authority &&
+      !(await preservesInactiveStockAuthority(tx, intent.sourceId, replacement, {
+        authority: proof.authority,
+      }))
+    )
+      throw new RecipeSelectionConflictError(conflict);
+    return;
   }
   const previous = await loadApplicableStoredRecipeDraft(tx, {
     sourceId: intent.sourceId,
@@ -322,6 +385,25 @@ async function requireEquivalentProgramPredecessor(
         );
       return archivePredecessor;
     }
+    if (
+      stockStylesheetRefresh &&
+      !intent.programRepair &&
+      "profile" in proof.authority &&
+      "authorityAuditId" in proof &&
+      isDeepStrictEqual(
+        stockStylesheetRefresh,
+        await readProgramStockStylesheetRefresh(
+          tx,
+          intent.sourceId,
+          current.generation,
+          previous,
+          approved,
+          replacement,
+          { authority: proof.authority, authorityAuditId: proof.authorityAuditId },
+        ),
+      )
+    )
+      return;
     if (
       !intent.programRepair &&
       previous.binding.linkedText &&
@@ -407,6 +489,10 @@ export async function changeRecipeActivation(
 ) {
   const intent = prepareActivationIntent(input);
   const expectedProgram = await readProgramSelectionReview(db, intent);
+  const stockStylesheetRefresh =
+    expectedProgram && "stockStylesheetRefresh" in expectedProgram
+      ? expectedProgram.stockStylesheetRefresh
+      : undefined;
   return db.$transaction(
     async (tx) => {
       if (expectedProgram) await lockRecipeReviewAdministrator(tx, intent.actorId);
@@ -472,6 +558,7 @@ export async function changeRecipeActivation(
             current,
             expectedProgram.programProof,
             pair,
+            stockStylesheetRefresh,
           );
           programDraft = pair;
         } else {
@@ -557,11 +644,16 @@ export async function changeRecipeActivation(
         WHERE id = ${intent.sourceId}
           AND (${revision}::int IS NULL OR "leaseRecipeRevision" IS NOT NULL
             OR "leaseExpiresAt" IS NULL OR "leaseExpiresAt" <= (clock_timestamp() AT TIME ZONE 'UTC'))
+          AND (NOT ${Boolean(stockStylesheetRefresh)} OR "leaseExpiresAt" IS NULL
+            OR "leaseExpiresAt" <= (clock_timestamp() AT TIME ZONE 'UTC'))
       `;
-      if (fenced !== 1)
+      if (fenced !== 1) {
         throw new RecipeSelectionConflictError(
-          "Recipe selection cannot replace a live legacy lease",
+          stockStylesheetRefresh
+            ? "Executable stock stylesheet refresh cannot replace a live lease"
+            : "Recipe selection cannot replace a live legacy lease",
         );
+      }
 
       let lineupInterval: Prisma.InputJsonValue | undefined;
       let admissionProof: Prisma.InputJsonValue | undefined;
@@ -726,6 +818,7 @@ export async function changeRecipeActivation(
           metadata: {
             reason: intent.reason,
             [intent.receiptKey]: intent.digest,
+            ...(stockStylesheetRefresh && { stockStylesheetRefresh }),
             ...(intent.programRepair && { programRepair: intent.programRepair }),
           },
         },
