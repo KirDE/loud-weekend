@@ -1,7 +1,11 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { isPrismaSerializationConflict } from "../../prisma-errors.ts";
 import { sha256Text } from "./capture.ts";
-import { programCaptureInput, requiredProgramHtmlChild } from "./program-captures.ts";
+import {
+  programCaptureInput,
+  proveProgramHtmlChainCaptures,
+  requiredProgramHtmlChild,
+} from "./program-captures.ts";
 import { replayRecipe } from "./replay.ts";
 import {
   RecipeTargetError,
@@ -352,7 +356,9 @@ export async function previewRecipeDraft(
 ) {
   const draft = await loadStoredRecipeDraft(db, key);
   if (draft.kind === "declarative") return replayRecipe(draft.binding, draft.recipe, captures);
-  const input = programCaptureInput(draft.binding, captures);
+  const chainProof =
+    draft.binding.linkedHtmlChain && (await proveProgramHtmlChainCaptures(draft.binding, captures));
+  const input = programCaptureInput(draft.binding, captures, chainProof);
   const { runRecipeProgram } = await import("../recipe-program/runner.ts");
   const result = await runRecipeProgram(draft.recipe.source, input);
   const { runStoredRecipeVerification } = await import("../recipe-program/stored-verification.ts");

@@ -7,7 +7,7 @@ import { BlockList, isIP } from "node:net";
 import { Readable } from "node:stream";
 import { SOURCE_HTTP_HEADERS } from "../source-http-headers.ts";
 import type { RecipeDocumentRequestOptions } from "./acquisition.ts";
-import { discoverProgramHtmlChildren } from "./program-html-links.ts";
+import { discoverProgramHtmlChildren, provesProgramHtmlChainLink } from "./program-html-links.ts";
 import { recipeBinding } from "./schema.ts";
 
 const special = new BlockList();
@@ -104,6 +104,11 @@ export function createNativeRecipeRequest(
   const entryUrl = binding.origin + binding.entryPath;
   return async (url: string, { signal, linkedHtmlParent }: RecipeDocumentRequestOptions) => {
     let path = paths.get(url);
+    if (binding.linkedHtmlChain && url !== entryUrl)
+      path =
+        linkedHtmlParent && provesProgramHtmlChainLink(binding, linkedHtmlParent, url)
+          ? new URL(url).pathname
+          : undefined;
     if (binding.linkedHtml && url !== entryUrl) {
       const discovery = linkedHtmlParent && discoverProgramHtmlChildren(binding, linkedHtmlParent);
       path =

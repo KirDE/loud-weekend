@@ -1,5 +1,6 @@
 import { load, type CheerioAPI } from "cheerio";
 import { z } from "zod";
+import { recipeProgramDeadline, runRecipeProgram } from "../recipe-program/runner.ts";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
 import { admissionEnabled, admissionVisible } from "./admission-evidence.ts";
 import { captureInput, type Capture } from "./capture.ts";
@@ -148,4 +149,78 @@ export function discoverProgramHtmlChildren(binding: RecipeBinding, parent: Capt
   }
   const roles: ProgramHtmlDiscovery = [first, second];
   return { status: "proved" as const, roles };
+}
+
+export function chainedProgramHtmlTargetPath(binding: RecipeBinding, url: string) {
+  const chain = binding.linkedHtmlChain;
+  const destination = URL.parse(url);
+  if (!chain || !destination || destination.origin + destination.pathname !== url) return;
+  const { pathname, origin } = destination;
+  if (
+    origin !== binding.origin ||
+    pathname.length > MAX_DOCUMENT_PATH_LENGTH ||
+    pathname === binding.entryPath ||
+    pathname === chain.first.targetPath ||
+    !pathname.startsWith(chain.second.pathPrefix) ||
+    !/^[a-zA-Z0-9][a-zA-Z0-9._~-]*\/?$/u.test(pathname.slice(chain.second.pathPrefix.length))
+  )
+    return;
+  return pathname;
+}
+
+/** Network transport and replay both require the active anchor in the immediately preceding capture. */
+export function provesProgramHtmlChainLink(binding: RecipeBinding, parent: Capture, url: string) {
+  const chain = binding.linkedHtmlChain;
+  if (
+    !chain ||
+    parent.format !== "html" ||
+    !parent.body.trim() ||
+    !captureInput.safeParse(parent).success
+  )
+    return false;
+  let rule: LinkedChild;
+  if (
+    parent.url === binding.origin + binding.entryPath &&
+    url === binding.origin + chain.first.targetPath
+  ) {
+    rule = chain.first;
+  } else {
+    const targetPath = chainedProgramHtmlTargetPath(binding, url);
+    if (!targetPath || parent.url !== binding.origin + chain.first.targetPath) return false;
+    const { role, scope, selector } = chain.second;
+    rule = { kind: "pinnedLink", role, scope, selector, targetPath };
+  }
+  const html = load(parent.body);
+  if (html("base[href]").length) return false;
+  const link = discoverChild(html, binding, rule, parent);
+  return link?.outcome === "approved" && link.url === url;
+}
+
+/** Immutable, source-specific discovery runs inside the existing sandbox against the exact first hop. */
+export async function discoverProgramHtmlChainLink(
+  binding: RecipeBinding,
+  parent: Capture,
+  deadline?: number,
+) {
+  const chain = binding.linkedHtmlChain;
+  if (
+    !chain ||
+    parent.url !== binding.origin + chain.first.targetPath ||
+    parent.format !== "html" ||
+    !captureInput.safeParse(parent).success
+  )
+    return;
+  const result = await runRecipeProgram(
+    chain.second.discovery,
+    {
+      editionYear: binding.editionYear,
+      documents: [{ ...parent, stepId: chain.first.role }],
+    },
+    Math.min(recipeProgramDeadline(), deadline ?? Infinity),
+  );
+  if (result.status !== "parsed") return;
+  const { path } = result.value;
+  if (Object.keys(result.value).length !== 1 || typeof path !== "string") return;
+  const url = binding.origin + path;
+  if (provesProgramHtmlChainLink(binding, parent, url)) return url;
 }

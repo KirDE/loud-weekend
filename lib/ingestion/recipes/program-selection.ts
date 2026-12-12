@@ -431,6 +431,8 @@ export async function prepareProgramSelection(
   cardPair?: ProgramCardPair | null,
   initialCardSelection = false,
 ) {
+  if (draft.binding.linkedHtmlChain)
+    return blocked("Executable recipe with chained HTML requires reviewed activation support");
   if (draft.binding.entryMaxBytes !== undefined && !isArchiveProgramScope(approval))
     return blocked("Executable recipe with a larger entry requires reviewed activation support");
   if (

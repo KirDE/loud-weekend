@@ -84,6 +84,16 @@ const requiredProgramHtmlChild = z.strictObject({
   targetPath: path.refine((value) => value !== "/"),
   maxBytes: z.literal(MAX_DECLARED_DOCUMENT_BYTES).optional(),
 });
+const programHtmlChain = z.strictObject({
+  first: programHtmlChild.options[0],
+  second: z.strictObject({
+    role: programHtmlRole,
+    selector,
+    scope: selector.optional(),
+    pathPrefix: path.refine((value) => value !== "/" && value.endsWith("/")),
+    discovery: z.string().refine(isRecipeProgramSource),
+  }),
+});
 const programHtmlChildren = z.union([
   z
     .tuple([programHtmlChild, programHtmlChild])
@@ -104,6 +114,7 @@ export const recipeBinding = z
     entryMaxBytes: z.literal(MAX_DECLARED_DOCUMENT_BYTES).optional(),
     linkedText: z.strictObject({ documentPath: path, selector }).optional(),
     linkedHtml: z.strictObject({ children: programHtmlChildren }).optional(),
+    linkedHtmlChain: programHtmlChain.optional(),
   })
   .refine(
     (binding) =>
@@ -120,6 +131,19 @@ export const recipeBinding = z
           /\.m?js$/.test(binding.linkedText.documentPath))),
   )
   .refine((binding) => {
+    if (binding.linkedHtmlChain) {
+      const { first, second } = binding.linkedHtmlChain;
+      return (
+        !binding.linkedText &&
+        !binding.linkedHtml &&
+        !binding.entryFetchPath &&
+        !binding.entryMaxBytes &&
+        first.role !== second.role &&
+        binding.documentPaths.length === 2 &&
+        first.targetPath !== binding.entryPath &&
+        binding.documentPaths.includes(first.targetPath)
+      );
+    }
     if (!binding.linkedHtml) return true;
     const pinned = binding.linkedHtml.children.find(
       (child) => child.kind === "pinnedLink" || child.kind === "requiredDocument",
@@ -877,7 +901,7 @@ export function validateRecipePair(bindingInput: unknown, recipeInput: unknown) 
     throw new RecipeTargetError("A bound entry size is exclusive to executable recipes");
   if (binding.linkedText)
     throw new RecipeTargetError("Linked text is exclusive to executable recipes");
-  if (binding.linkedHtml)
+  if (binding.linkedHtml || binding.linkedHtmlChain)
     throw new RecipeTargetError("Linked HTML is exclusive to executable recipes");
   if (recipe.steps[0].organizerInterval && binding.documentPaths.length !== 1)
     throw new RecipeTargetError("Organizer interval requires a single authorized entry document");

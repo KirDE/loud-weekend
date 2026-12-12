@@ -31,8 +31,10 @@ import {
   prepareProgramCaptureInput,
   programDocumentMaxBytes,
   programDocumentRoutes,
+  type ProgramHtmlChainProof,
 } from "./program-captures.ts";
 import {
+  chainedProgramHtmlTargetPath,
   matchesProgramHtmlTarget,
   programHtmlDiscovery,
   type ProgramHtmlDiscovery,
@@ -482,10 +484,11 @@ export function prepareProgramCaptureSet(
   expiresAt: string,
   acquisition: readonly CaptureAcquisition[],
   program?: { payload: string; outcome: ProgramCaptureOutcome },
+  chainProof?: ProgramHtmlChainProof,
 ) {
   const binding = recipeBinding.parse(bindingInput);
   const recipe = recipeProgram.parse(recipeInput);
-  const input = prepareProgramCaptureInput(binding, captures);
+  const input = prepareProgramCaptureInput(binding, captures, chainProof);
   const ordered = input.documents.map(({ url, format, observedAt, body }) => ({
     url,
     format,
@@ -512,7 +515,7 @@ export function prepareProgramCaptureSet(
   });
   if (
     !directTransportMatches(manifest) ||
-    ((binding.linkedHtml || binding.entryMaxBytes) &&
+    ((binding.linkedHtml || binding.linkedHtmlChain || binding.entryMaxBytes) &&
       !programAcquisitionMatches(binding, manifest.documents, manifest.linkedHtml)) ||
     manifest.documents.some((doc) => doc.observedAt >= expiresAt)
   )
@@ -531,6 +534,24 @@ export function programAcquisitionMatches(
   documents: z.infer<typeof programManifest>["documents"],
   linkedHtml?: ProgramHtmlDiscovery,
 ) {
+  if (binding.linkedHtmlChain) {
+    const { first, second } = binding.linkedHtmlChain;
+    if (!linkedHtml || linkedHtml.length !== 2) return false;
+    const [intermediate, child] = linkedHtml;
+    return (
+      intermediate.outcome === "approved" &&
+      child.outcome === "approved" &&
+      intermediate.role === first.role &&
+      child.role === second.role &&
+      intermediate.url === binding.origin + first.targetPath &&
+      Boolean(chainedProgramHtmlTargetPath(binding, child.url)) &&
+      linkedHtmlTransportMatches(binding, documents, [
+        binding.origin + binding.entryPath,
+        intermediate.url,
+        child.url,
+      ])
+    );
+  }
   if (binding.linkedHtml) {
     if (!linkedHtml || linkedHtml.length !== binding.linkedHtml.children.length) return false;
     const urls = [binding.origin + binding.entryPath];
@@ -546,18 +567,7 @@ export function programAcquisitionMatches(
         return false;
       urls.push(role.url);
     }
-    return (
-      documents.length === urls.length &&
-      documents.every(
-        (doc, index) =>
-          doc.format === "html" &&
-          doc.maxBytes === programDocumentMaxBytes(binding, doc.url) &&
-          doc.url === urls[index] &&
-          doc.acquisition.requestedUrl === doc.url &&
-          doc.acquisition.contentType !== null &&
-          (index === 0 || documents[index - 1].observedAt <= doc.observedAt),
-      )
-    );
+    return linkedHtmlTransportMatches(binding, documents, urls);
   }
   if (linkedHtml) return false;
   const routes = programDocumentRoutes(binding);
@@ -580,6 +590,25 @@ export function programAcquisitionMatches(
   );
 }
 
+function linkedHtmlTransportMatches(
+  binding: RecipeBinding,
+  documents: z.infer<typeof programManifest>["documents"],
+  urls: readonly string[],
+) {
+  return (
+    documents.length === urls.length &&
+    documents.every(
+      (doc, index) =>
+        doc.format === "html" &&
+        doc.maxBytes === programDocumentMaxBytes(binding, doc.url) &&
+        doc.url === urls[index] &&
+        doc.acquisition.requestedUrl === doc.url &&
+        doc.acquisition.contentType !== null &&
+        (index === 0 || documents[index - 1].observedAt <= doc.observedAt),
+    )
+  );
+}
+
 export function verifySealedProgramCaptures(
   bindingInput: unknown,
   recipeInput: unknown,
@@ -588,6 +617,7 @@ export function verifySealedProgramCaptures(
   storedCaptures: readonly unknown[],
   now: string,
   storedProgramResult?: string,
+  chainProof?: ProgramHtmlChainProof,
 ) {
   if (!digest.safeParse(expectedSha256).success || !captureTimestamp.safeParse(now).success)
     return { status: "invalid" as const };
@@ -642,12 +672,13 @@ export function verifySealedProgramCaptures(
     const replay = prepareProgramCaptureSet(
       binding.data,
       recipe.data,
-      [...actual.values()],
+      manifest.documents.map(({ url }) => actual.get(url)!),
       manifest.expiresAt,
       manifest.documents.map(({ acquisition }) => acquisition),
       expectedResult && storedProgramResult !== undefined
         ? { payload: storedProgramResult, outcome: expectedResult.outcome }
         : undefined,
+      chainProof,
     );
     return expectedSha256 === replay.sha256
       ? {

@@ -1,17 +1,91 @@
 import { load } from "cheerio";
-import { programCaptureInputFor, type Capture } from "./capture.ts";
-import { discoverProgramHtmlChildren } from "./program-html-links.ts";
+import { z } from "zod";
+import { captureInput, programCaptureInputFor, sha256Text, type Capture } from "./capture.ts";
+import {
+  discoverProgramHtmlChainLink,
+  discoverProgramHtmlChildren,
+  provesProgramHtmlChainLink,
+  type ProgramHtmlDiscovery,
+} from "./program-html-links.ts";
 import { RecipeReplayError } from "./replay.ts";
 import type { RecipeBinding } from "./schema.ts";
 
 /** Match parser input against the immutable registered binding. */
-export function programCaptureInput(binding: RecipeBinding, captures: readonly Capture[]) {
-  const { editionYear, documents } = prepareProgramCaptureInput(binding, captures);
+export function programCaptureInput(
+  binding: RecipeBinding,
+  captures: readonly Capture[],
+  chainProof?: ProgramHtmlChainProof,
+) {
+  const { editionYear, documents } = prepareProgramCaptureInput(binding, captures, chainProof);
   return { editionYear, documents };
 }
 
-export function prepareProgramCaptureInput(binding: RecipeBinding, captures: readonly Capture[]) {
+const chainProofSignature = Symbol("ProgramHtmlChainProof");
+const chainedCaptureInputs = z.tuple([captureInput, captureInput, captureInput]);
+export type ProgramHtmlChainProof = {
+  readonly [chainProofSignature]: string;
+};
+
+function chainSignature(binding: RecipeBinding, captures: readonly Capture[]) {
+  const evidence = captures.map(({ url, format, observedAt, body }) => ({
+    url,
+    format,
+    observedAt,
+    sha256: sha256Text(body),
+  }));
+  return sha256Text(JSON.stringify({ binding, evidence }));
+}
+
+/** Re-run the stored chooser on exact captured bytes before trusting supplied or retained lineage. */
+export async function proveProgramHtmlChainCaptures(
+  binding: RecipeBinding,
+  captures: readonly unknown[],
+): Promise<ProgramHtmlChainProof> {
+  const chain = binding.linkedHtmlChain;
+  if (!chain || captures.length !== 3)
+    throw new RecipeReplayError("Executable recipe needs exactly three chained HTML captures");
+  const parsed = chainedCaptureInputs.safeParse(captures);
+  if (!parsed.success)
+    throw new RecipeReplayError("Executable recipe received an invalid chained HTML capture");
+  const documents = parsed.data;
+  const [entry, first, second] = documents;
+  if (
+    documents.some((doc) => doc.format !== "html" || !doc.body.trim()) ||
+    entry.url !== binding.origin + binding.entryPath ||
+    first.url !== binding.origin + chain.first.targetPath ||
+    entry.observedAt > first.observedAt ||
+    first.observedAt > second.observedAt ||
+    second.url === first.url ||
+    !provesProgramHtmlChainLink(binding, entry, first.url) ||
+    (await discoverProgramHtmlChainLink(binding, first)) !== second.url
+  )
+    throw new RecipeReplayError("Executable recipe cannot prove its chained HTML routes");
+  return Object.freeze({ [chainProofSignature]: chainSignature(binding, documents) });
+}
+
+export function prepareProgramCaptureInput(
+  binding: RecipeBinding,
+  captures: readonly Capture[],
+  chainProof?: ProgramHtmlChainProof,
+) {
   const { editionYear } = binding;
+  if (binding.linkedHtmlChain) {
+    if (
+      captures.length !== 3 ||
+      !chainProof ||
+      chainProof[chainProofSignature] !== chainSignature(binding, captures)
+    )
+      throw new RecipeReplayError("Executable recipe needs exact chained HTML discovery proof");
+    const { first: firstLink, second: secondLink } = binding.linkedHtmlChain;
+    const roles = ["entry", firstLink.role, secondLink.role];
+    const documents = captures.map((capture, index) => ({ ...capture, stepId: roles[index] }));
+    const [, first, second] = documents;
+    const linkedHtml: ProgramHtmlDiscovery = [
+      { role: first.stepId, outcome: "approved", url: first.url },
+      { role: second.stepId, outcome: "approved", url: second.url },
+    ];
+    return { editionYear, documents, linkedHtml };
+  }
   const routes = programDocumentRoutes(binding);
   const allowed = new Set(routes.map(({ url }) => url));
   const byUrl = new Map<string, Capture>();
@@ -91,7 +165,7 @@ export function requiredProgramHtmlChild(binding: RecipeBinding) {
 /** Expected count for immutable native program bindings that do not discover optional roles. */
 export function nativeProgramDocumentCount(binding: RecipeBinding) {
   const required = requiredProgramHtmlChild(binding);
-  if (binding.linkedHtml && !required) return;
+  if (binding.linkedHtmlChain || (binding.linkedHtml && !required)) return;
   return binding.linkedText || required ? 2 : 1;
 }
 
