@@ -35,6 +35,7 @@ export type SourceLeaseCompletion = {
 type Completion = SourceLeaseCompletion;
 
 type RecipeSelectionPin = { sourceId: string; revision: number; generation: number };
+export type AdminRecipeRefresh = { nextRunAt?: Date };
 export type RecipeAttemptPin = RecipeSelectionPin & {
   attemptId: string;
   program?: { programSha256: string; authority: ProgramAuthority };
@@ -174,10 +175,35 @@ export async function claimRecipeSourceLease(
   });
 }
 
+type ManualRecipeRequest = SourceScope &
+  RecipeSelectionPin &
+  Pick<ClaimOptions, "owner" | "now" | "ttlMs">;
+
+/** A scoped refresh can take a due probe or a healthy early slot, never a pending review. */
+export async function claimRefreshRecipeLease(
+  tx: Prisma.TransactionClient,
+  request: ManualRecipeRequest,
+) {
+  const claimed = await claimManualRecipeLease(tx, request, "refresh");
+  if (!claimed) return null;
+  const { nextRunAt, ...attempt } = claimed;
+  const adminRefresh = nextRunAt && nextRunAt > request.now ? { nextRunAt } : {};
+  return { ...attempt, adminRefresh };
+}
+
 /** Admin admission and its request receipt must commit with this exact attempt. */
 export async function claimEarlyRecipeLease(
   tx: Prisma.TransactionClient,
-  request: SourceScope & RecipeSelectionPin & { owner: string; now: Date; ttlMs: number },
+  request: ManualRecipeRequest,
+) {
+  const claimed = await claimManualRecipeLease(tx, request, "early");
+  return claimed?.nextRunAt ? { ...claimed, nextRunAt: claimed.nextRunAt } : null;
+}
+
+async function claimManualRecipeLease(
+  tx: Prisma.TransactionClient,
+  request: ManualRecipeRequest,
+  mode: "early" | "refresh",
 ) {
   const { sourceId, editionId, revision, generation, owner, now, ttlMs } = request;
   const { readActiveStoredRecipe } = await import("./recipes/activation.ts");
@@ -187,13 +213,15 @@ export async function claimEarlyRecipeLease(
     selection.editionId !== editionId ||
     selection.revision !== revision ||
     selection.generation !== generation ||
-    (selection.kind === "program"
-      ? !(
-          "profile" in selection.programAuthority &&
-          selection.programAuthority.evidenceAuthority.archiveOnly
-        )
-      : !selection.recipe.steps[0].organizerInterval)
+    (mode === "early" &&
+      (selection.kind === "program"
+        ? !(
+            "profile" in selection.programAuthority &&
+            selection.programAuthority.evidenceAuthority.archiveOnly
+          )
+        : !selection.recipe.steps[0].organizerInterval))
   ) {
+    if (mode === "refresh") return null;
     throw new RecipeNotApplicableError(
       "An exact active organizer or archive-only recipe is required",
     );
@@ -201,8 +229,8 @@ export async function claimEarlyRecipeLease(
   const pin = attemptPin(selection);
   const options = { owner, ttlMs, now, limit: 1 };
   validateClaimOptions(options);
-  const [claimed] = await claimSources(tx, options, { ...pin, editionId, early: true });
-  if (!claimed?.nextRunAt) return null;
+  const [claimed] = await claimSources(tx, options, { ...pin, editionId, manual: mode });
+  if (!claimed) return null;
   const lease = { id: claimed.id, updatedAt: claimed.updatedAt, owner };
   return {
     ...(await recordRecipeAttempt(tx, lease, pin, editionId, selection.recipe)),
@@ -298,7 +326,8 @@ function validateClaimOptions({ owner, now, limit, ttlMs }: ClaimOptions) {
 async function claimSources(
   db: LeaseWriteClient,
   { owner, now, limit, ttlMs, manualSource }: ClaimOptions,
-  mode: (RecipeAttemptPin & { editionId: string; early?: true }) | "scheduled" | null,
+  mode:
+    (RecipeAttemptPin & { editionId: string; manual?: "early" | "refresh" }) | "scheduled" | null,
 ): Promise<ClaimedSource[]> {
   const pin = typeof mode === "object" ? mode : null;
   const legacyOnly =
@@ -323,12 +352,13 @@ async function claimSources(
     ? Prisma.sql`OR "consecutiveFailures" = 0`
     : Prisma.empty;
   const clock = Prisma.sql`(${now.toISOString()}::timestamptz AT TIME ZONE 'UTC')`;
-  const timing = pin?.early
+  const timing = pin?.manual
     ? Prisma.sql`
-      "nextRunAt" > ${clock}
+      (${pin.manual === "refresh" ? Prisma.sql`"nextRunAt" IS NULL OR "nextRunAt" <= ${clock} OR` : Prisma.empty}
+      ("nextRunAt" > ${clock}
       AND "lastSuccessAt" IS NOT NULL AND "lastAttemptAt" = "lastSuccessAt"
       AND "nextRunAt" <= "lastSuccessAt" + make_interval(secs => "cadenceSeconds")
-      AND "consecutiveFailures" = 0 AND "lastError" IS NULL AND "failureStartedAt" IS NULL
+      AND "consecutiveFailures" = 0 AND "lastError" IS NULL AND "failureStartedAt" IS NULL))
       AND "deprecatedAt" IS NULL
       AND NOT EXISTS (
         SELECT 1 FROM "RecipeAttemptPin" prior
@@ -357,7 +387,7 @@ async function claimSources(
         AND ${timing}
         AND ("leaseExpiresAt" IS NULL OR "leaseExpiresAt" <= ${clock})
       ORDER BY "nextRunAt" ASC NULLS FIRST, id ASC
-      ${pin?.early ? Prisma.sql`FOR UPDATE` : Prisma.sql`FOR UPDATE SKIP LOCKED`}
+      ${pin?.manual === "early" ? Prisma.sql`FOR UPDATE` : Prisma.sql`FOR UPDATE SKIP LOCKED`}
       LIMIT ${limit}
     )
     UPDATE "FestivalSource" AS source

@@ -1,5 +1,9 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { completeRecipeSourceLease, type SourceLeaseCompletion } from "../lease.ts";
+import {
+  type AdminRecipeRefresh,
+  completeRecipeSourceLease,
+  type SourceLeaseCompletion,
+} from "../lease.ts";
 import {
   createIngestionRun,
   finishIngestionRun,
@@ -47,6 +51,7 @@ export function stageWorkerRecipeReview(
     sourceCommit: string;
     worker: CaptureAttempt;
     trigger: "SCHEDULE" | "MANUAL";
+    adminRefresh?: AdminRecipeRefresh;
     earlyRequestId?: string;
   },
 ) {
@@ -65,7 +70,9 @@ async function stageReview(
     captureId: id,
     sourceCommit,
     earlyRequestId,
+    adminRefresh,
   }: {
+    adminRefresh?: AdminRecipeRefresh;
     captureId: string;
     sourceCommit: string;
     earlyRequestId?: string;
@@ -111,6 +118,7 @@ async function stageReview(
           sourceCommit,
           trigger,
           earlyRequestId,
+          adminRefresh,
         });
       }
 
@@ -192,6 +200,8 @@ async function stageReview(
             generation: attempt.generation,
             attemptId: attempt.id,
           },
+          undefined,
+          adminRefresh?.nextRunAt,
         );
         if (!acknowledged) throw new Error("Recipe observation lost its lease");
         if (archive) await closeArchiveReviewEpisode(tx, attempt.sourceId);
@@ -250,10 +260,11 @@ export function completeStagedRecipeReview(
     captureId: string;
     candidateId: string;
     worker: CaptureAttempt;
+    adminRefresh?: AdminRecipeRefresh;
     earlyRequestId?: string;
   },
 ) {
-  const { captureId, candidateId, worker: identity, earlyRequestId } = input;
+  const { captureId, candidateId, worker: identity, earlyRequestId, adminRefresh } = input;
   const worker = { ...identity, updatedAt: new Date(identity.updatedAt) };
   return db.$transaction(
     async (tx) => {
@@ -279,7 +290,13 @@ export function completeStagedRecipeReview(
       };
       const acknowledged = earlyRequestId
         ? await completeEarlyObservation(tx, earlyRequestId, completion, pin, { candidateId })
-        : await completeRecipeSourceLease(tx, completion, pin, candidateId);
+        : await completeRecipeSourceLease(
+            tx,
+            completion,
+            pin,
+            candidateId,
+            adminRefresh?.nextRunAt,
+          );
       if (!acknowledged)
         return { status: "blocked" as const, reason: "candidateNotPending" as const };
       const successfulAttempt =
@@ -296,6 +313,9 @@ export function completeStagedRecipeReview(
           now,
           successfulAttempt.attemptId,
         );
+      // A console check stops at the fenced pending candidate. Only ordinary ingestion
+      // starts automated decisions or advances their diagnostic episodes.
+      if (adminRefresh) return { status: "completed" as const, outcome };
       const lineup = match.reviewScope === "scopedLineupAdditions";
       const admission = outcome === "success" && match.admissionObservation;
       const dates = outcome === "success" && match.datePlan && match.datePlan.changes.length > 0;

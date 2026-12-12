@@ -17,6 +17,7 @@ import {
 import {
   claimNextDueSource,
   claimRecipeSourceLease,
+  claimRefreshRecipeLease,
   releaseOwnedSourceLease,
 } from "../lib/ingestion/lease.ts";
 import type { PublishedNotificationEvent } from "../lib/ingestion/notification-events.ts";
@@ -1189,7 +1190,7 @@ async function fixture(
     const result = await executeDueRecipe(
       db,
       lease,
-      { trigger: "SCHEDULE", sourceCommit },
+      { trigger: "adminRefresh" in lease ? "MANUAL" : "SCHEDULE", sourceCommit },
       () => async (target, options) => {
         assert.equal(target, fetchUrl);
         assert.equal(options?.redirect, "manual");
@@ -1449,6 +1450,42 @@ test("camping stays review-only through signed approval, unchanged replay and pr
   assert.equal(publications[0].playlistRefresh, null);
   assert.deepEqual(publications[0].notificationOutbox, []);
   assert.deepEqual(await f.lineup(), before);
+});
+
+test("admin refresh holds an otherwise publishable candidate until normal ingestion", async (t) => {
+  const f = await fixture(t);
+  const quiet = await f.observe();
+  const refresh = () =>
+    db.$transaction((tx) =>
+      claimRefreshRecipeLease(tx, {
+        sourceId: f.source.id,
+        editionId: f.edition.id,
+        revision: 1,
+        generation: 1,
+        now: new Date(),
+        ttlMs: 120_000,
+        owner: randomUUID(),
+      }),
+    );
+  const claim = await refresh();
+  assert(claim);
+  const before = await f.lineup();
+  const change = { lineup: [f.addition.aliases[0], ...f.originalBill] };
+  const checked = await f.observe(change, claim);
+  const candidate = checked.capture.stagedAttempt?.candidate;
+  assert(candidate);
+  assert.deepEqual(checked.result, { status: "reviewPending", candidateId: candidate.id });
+  assert.equal(candidate.publishable, false);
+  assert.equal(candidate.reviewState, "PENDING");
+  assert.ok(candidate.diffs.length && candidate.diffs.every((diff) => diff.reviewRequired));
+  assert.deepEqual(checked.current.nextRunAt, quiet.current.nextRunAt);
+  assert.equal(checked.event, null);
+  assert.deepEqual(await f.publications(), []);
+  assert.deepEqual(await f.lineup(), before);
+  assert.equal(await refresh(), null);
+  const scheduled = await f.observe(change);
+  assert.equal(scheduled.result.status, "published");
+  assert.equal((await f.publications()).length, 1);
 });
 
 test("the stored whole candidate preserves identity and order and leaves unknown stock alone", async (t) => {

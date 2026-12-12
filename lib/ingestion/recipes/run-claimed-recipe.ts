@@ -1,5 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
-import type { claimRecipeSourceLease } from "../lease.ts";
+import type { AdminRecipeRefresh, claimRecipeSourceLease } from "../lease.ts";
 import { createRecipeAcquirer } from "./acquisition.ts";
 import { findSharedOriginDenial, type CaptureFailure } from "./capture.ts";
 import {
@@ -19,11 +19,11 @@ type Claim = NonNullable<Awaited<ReturnType<typeof claimRecipeSourceLease>>>;
 /** Execute only the immutable pair returned by the native claim; never fall back to a legacy parser. */
 export async function runClaimedRecipe(
   db: PrismaClient,
-  claim: Claim & { earlyRequestId?: string },
+  claim: Claim & { earlyRequestId?: string; adminRefresh?: AdminRecipeRefresh },
   input: { sourceCommit: string; trigger: "SCHEDULE" | "MANUAL" },
   requestForBinding = createNativeRecipeRequest,
 ) {
-  const { lease, pin, earlyRequestId } = claim;
+  const { lease, pin, earlyRequestId, adminRefresh } = claim;
   const worker = { id: pin.attemptId, owner: lease.owner, updatedAt: lease.updatedAt };
   if (pin.program) {
     const result = await runClaimedProgram(db, claim, requestForBinding);
@@ -56,6 +56,7 @@ export async function runClaimedRecipe(
       captureId,
       worker,
       earlyRequestId,
+      adminRefresh,
     });
     const dateDrift =
       staging.status === "blocked" && staging.reason === "recipeEditionDatesMismatch";
@@ -70,7 +71,12 @@ export async function runClaimedRecipe(
     if (denial && !resumed) return { status: "deferred" as const, denial, captureId, failures };
     // A prior worker may already have staged optional evidence before acknowledging
     // its lease. Finish that exact review handoff instead of orphaning the candidate.
-    const staging = await stageWorkerRecipeReview(db, { ...input, captureId, worker });
+    const staging = await stageWorkerRecipeReview(db, {
+      ...input,
+      captureId,
+      worker,
+      adminRefresh,
+    });
     return denial && staging.status !== "staged"
       ? { status: "deferred" as const, denial, captureId, failures }
       : { ...staging, ...(staging.status === "blocked" && failureEvent), captureId, failures };

@@ -679,6 +679,18 @@ wire limit. Submit only public-source captures, not credentials or private data.
   failure backoff are excluded. It uses the worker transport and shared origin budget.
   Only operator audits and that budget can change. HTTP `shadow` stays
   declarative and never serves the private page or executable result.
+- The admin console's festival refresh (`POST /api/admin/refresh/[slug]`)
+  checks the exact current edition. Selected sources use their pinned recipe
+  revision and generation, sealed captures and shared transport budget. A
+  healthy early check retains the next scheduled slot. Busy, backed-off,
+  deprecated or pending-review recipe sources are skipped. A manual check
+  cannot publish, start automated review or repair, or create legacy changes
+  for a recipe. The queued count includes one item per staged recipe candidate.
+  Read its `candidateId` from the parser run log. Use the protected `candidate`
+  operation to inspect the pending capture and its manifest digest. Apply only
+  a supported, separately authorized decision, or use `reject` with that exact
+  candidate, capture, digest and reason. Ordinary scheduled ingestion can
+  collect fresh evidence and apply its usual policy on the next due attempt.
 - `observeEarly` takes `requestId` (a UUID v4), `sourceId`, `editionId`,
   selected `revision`, `generation` and a short `reason`. It can make one
   real early attempt for a healthy direct organizer interval or a reviewed
