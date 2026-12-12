@@ -1,3 +1,12 @@
+import {
+  PAYLOGIC_API as API,
+  fetchPaylogicStock,
+  paylogicRoutes,
+  paylogicScope,
+  paylogicPeriod as period,
+  reducePaylogic,
+  type PaylogicConfig,
+} from "./providers/paylogic.ts";
 import { z } from "zod";
 import type { FestivalCandidate, FestivalSource } from "./types.ts";
 import { isProvinssiAnnouncement, PROVINSSI_HOME } from "./adapters/provinssi.ts";
@@ -5,15 +14,23 @@ import type { TicketObservation, TicketPublicationPolicy } from "./ticket-supple
 export const PROVINSSI_SALE = "f20f4130e7bd49b99eeb38ad7236ccd9";
 export const PROVINSSI_EVENT = "a406b7bdc0d74330bbb7a19e57766d96";
 export const PROVINSSI_PRODUCT = "5fb581dd9f104d0298c11bf2f38e5b11";
-const API = "https://shopping-api.paylogic.com";
-export const PROVINSSI_SALE_API = `${API}/sales/${PROVINSSI_SALE}`;
-export const PROVINSSI_STOCK =
-  API + "/storefront?" + new URLSearchParams({ event: `${API}/events/${PROVINSSI_EVENT}` });
-export const PROVINSSI_PURCHASE = "https://provinssi.fi/en/tickets-2027";
-export const PROVINSSI_SCOPE = { namespace: PROVINSSI_SALE, productId: PROVINSSI_PRODUCT };
-export const PROVINSSI_DOCUMENTS = "provinssi-public-ordinary-stock-v1";
+
 const edition = 2027;
-const eventName = `PROVINSSI ${edition}`;
+const eventName = "PROVINSSI " + edition;
+const config = {
+  provider: "paylogic",
+  by: "event",
+  eventName,
+  eventId: PROVINSSI_EVENT,
+  saleId: PROVINSSI_SALE,
+  productId: PROVINSSI_PRODUCT,
+  categoryId: "51df16042ca2429097b41a43feb2e105",
+  subcategoryId: "ecb7c54a27d14cf787d4b7fd1953b01e",
+} satisfies PaylogicConfig;
+export const { saleUrl: PROVINSSI_SALE_API, stockUrl: PROVINSSI_STOCK } = paylogicRoutes(config);
+export const PROVINSSI_SCOPE = paylogicScope(config);
+export const PROVINSSI_PURCHASE = "https://provinssi.fi/en/tickets-2027";
+export const PROVINSSI_DOCUMENTS = "provinssi-public-ordinary-stock-v1";
 export function isProvinssiStockSource(source: FestivalSource): boolean {
   return (
     source.festivalSlug === "provinssi" &&
@@ -54,175 +71,16 @@ function readEventDates(start: unknown, end: unknown) {
   return { startDate, endDate };
 }
 const productUrl = `${API}/products/${PROVINSSI_PRODUCT}`;
-const pick = (v: any, keys: string[]) =>
-  Object.fromEntries(keys.filter((k) => v?.[k] !== undefined).map((k) => [k, v[k]]));
-const title = (v: any) => ({ en: v?.en, fi: v?.fi });
-const period = (a: unknown, b: unknown) =>
-  typeof a === "string" &&
-  typeof b === "string" &&
-  timestamp.safeParse(a).success &&
-  timestamp.safeParse(b).success &&
-  Date.parse(a) <= Date.now() &&
-  Date.parse(b) > Date.now();
-/** API-issued anonymous storefront token is forwarded unchanged only to the
- * reviewed GET, never sign-in, customer, order, cart, voucher or reservation. */
-export async function fetchProvinssiStock(
-  fetchImpl: typeof fetch = fetch,
-): Promise<{ html: string; attempts: number }> {
-  let attempts = 0;
-  const get = async (url: string, token?: string) => {
-    attempts++;
-    const response = await fetchImpl(url, {
-      redirect: "error",
-      signal: AbortSignal.timeout(20_000),
-      headers: {
-        accept: "application/hal+json",
-        "user-agent": "LoudWeekendBot/1.1 (+https://loudweekend.eu/; public festival-data monitor)",
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
-      },
-    });
-    if (
-      !response.ok ||
-      (response.url && response.url !== url) ||
-      !/^application\/(?:hal\+)?json\b/i.test(response.headers.get("content-type") ?? "")
-    )
-      throw new Error("Provinssi public metadata acquisition failed");
-    const reader = response.body?.getReader();
-    if (!reader) throw new Error("Provinssi public body missing");
-    let bytes = 0;
-    const chunks: Uint8Array[] = [];
-    try {
-      for (;;) {
-        const p = await reader.read();
-        if (p.done) break;
-        bytes += p.value.byteLength;
-        if (bytes > 2_000_000) throw new Error("Provinssi public body exceeds limit");
-        chunks.push(p.value);
-      }
-    } finally {
-      await reader.cancel();
-    }
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  };
-  try {
-    const sale = await get(PROVINSSI_SALE_API),
-      event = sale?._embedded?.["shop:event"],
-      token = sale?.jwt_token;
-    if (
-      sale?.uid !== PROVINSSI_SALE ||
-      sale.event_uid !== PROVINSSI_EVENT ||
-      sale.state !== "Published" ||
-      sale.requires_approval !== false ||
-      sale.queue_enabled !== false ||
-      event?.uid !== PROVINSSI_EVENT ||
-      event.title?.en !== eventName ||
-      !period(sale.start_date, sale.end_date) ||
-      typeof token !== "string" ||
-      token.length > 8000 ||
-      !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)
-    )
-      throw new Error("Provinssi public current sale or anonymous read contract changed");
-    const store = await get(PROVINSSI_STOCK, token);
-    return { attempts, html: JSON.stringify(reduceProvinssiStock(sale, store)) };
-  } catch {
-    throw Object.assign(
-      new Error(
-        "Provinssi public ordinary inventory acquisition failed; no customer/cart/reservation attempted",
-      ),
-      { attempts },
-    );
-  }
+
+export async function fetchProvinssiStock(fetchImpl: typeof fetch = fetch) {
+  const { html, attempts } = await fetchPaylogicStock(config, fetchImpl);
+  return { html: JSON.stringify({ kind: PROVINSSI_DOCUMENTS, ...JSON.parse(html) }), attempts };
 }
-/** Keep only public source/ordinary product/category stock. No JWT, session,
- * customer, legal, organizer, payment or unrelated products reach evidence. */
-export function reduceProvinssiStock(sale: any, store: any) {
-  const products = Array.isArray(store?._embedded?.["shop:product"])
-    ? store._embedded["shop:product"].filter((p: any) => p?.uid === PROVINSSI_PRODUCT)
-    : [];
-  const parent = Array.isArray(store?.categories)
-    ? store.categories.filter((c: any) => c?.uid === "51df16042ca2429097b41a43feb2e105")
-    : [];
-  const categories = parent.map((p: any) => ({
-    uid: p.uid,
-    name: title(p.name),
-    categories: Array.isArray(p.categories)
-      ? p.categories
-          .filter((c: any) => c?.uid === "ecb7c54a27d14cf787d4b7fd1953b01e")
-          .map((c: any) => ({
-            uid: c.uid,
-            name: title(c.name),
-            items: Array.isArray(c.items)
-              ? c.items
-                  .filter((i: any) => i?.product === productUrl)
-                  .map((i: any) => ({
-                    ...pick(i, [
-                      "product",
-                      "min_quantity",
-                      "max_quantity",
-                      "is_sold_out",
-                      "combo",
-                      "unit_price",
-                      "total",
-                      "sections",
-                      "available_in_secondary_sale",
-                    ]),
-                    price_breakdown: pick(i.price_breakdown, [
-                      "unit_price_including_service_costs",
-                      "unit_price_excluding_service_costs",
-                      "unit_price_service_costs",
-                    ]),
-                  }))
-              : [],
-          }))
-      : [],
-  }));
-  const e = store?._embedded?.["shop:event"];
-  return {
-    kind: PROVINSSI_DOCUMENTS,
-    scope: PROVINSSI_SCOPE,
-    saleApi: PROVINSSI_SALE_API,
-    stockApi: PROVINSSI_STOCK,
-    sale: pick(sale, [
-      "uid",
-      "event_uid",
-      "state",
-      "requires_approval",
-      "queue_enabled",
-      "start_date",
-      "end_date",
-    ]),
-    store: {
-      is_sold_out: store?.is_sold_out,
-      uses_vouchers: store?.uses_vouchers,
-      self: store?._links?.self?.href,
-      event: {
-        ...pick(e, ["uid", "event_start", "event_end", "sold_out"]),
-        title: title(e?.title),
-      },
-      products: products.map((p: any) => ({
-        ...pick(p, [
-          "uid",
-          "price",
-          "type",
-          "sale_start",
-          "sale_end",
-          "min_per_order",
-          "max_per_order",
-          "separately_saleable",
-          "parents",
-          "combo",
-          "personalization_required",
-          "requires_membership",
-          "provides_membership",
-        ]),
-        name: title(p.name),
-        self: p._links?.self?.href,
-        event: p._links?.["shop:event"]?.href,
-      })),
-      categories,
-    },
-  };
+
+export function reduceProvinssiStock(sale: unknown, store: unknown) {
+  return { kind: PROVINSSI_DOCUMENTS, ...reducePaylogic(config, sale, store) };
 }
+
 export function observeProvinssiStock(
   body: string,
   primary?: Pick<FestivalCandidate, "startDate" | "endDate">,
@@ -309,11 +167,11 @@ export function observeProvinssiStock(
     p.combo !== null ||
     !one(p.min_per_order, p.max_per_order) ||
     st.categories?.length !== 1 ||
-    parent?.uid !== "51df16042ca2429097b41a43feb2e105" ||
+    parent?.uid !== config.categoryId ||
     // The exact category can have an undated display label; event identity and dates remain mandatory.
     !["PROVINSSI TICKETS", `PROVINSSI TICKETS ${edition}`].includes(parent.name?.en) ||
     parent.categories?.length !== 1 ||
-    cat?.uid !== "ecb7c54a27d14cf787d4b7fd1953b01e" ||
+    cat?.uid !== config.subcategoryId ||
     cat.name?.en !== "THREE DAYS" ||
     cat.items?.length !== 1 ||
     i?.product !== productUrl ||
