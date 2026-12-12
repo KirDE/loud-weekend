@@ -5,6 +5,7 @@ import { migrationDigest } from "../recipe-migration-parity.ts";
 import {
   captureInput,
   captureInputFor,
+  chainedHtmlCaptures,
   programCaptureInputSchema,
   sha256Text,
 } from "../recipes/capture.ts";
@@ -13,6 +14,7 @@ import { programCaptureInput } from "../recipes/program-captures.ts";
 import {
   matchesProgramRegistration,
   isRequiredHtmlProgramScope,
+  isChainedHtmlProgramScope,
   programAuthorityReceipt,
   programPairSha256,
   programSelectionEvidence,
@@ -58,6 +60,11 @@ const targetSchema = z.union([
     ...target,
     captures: z.tuple([captureInput, captureInputFor(MAX_DECLARED_DOCUMENT_BYTES)]),
     programEvidence: programSelectionEvidence.refine(isRequiredHtmlProgramScope),
+  }),
+  z.strictObject({
+    ...target,
+    captures: chainedHtmlCaptures,
+    programEvidence: programSelectionEvidence.refine(isChainedHtmlProgramScope),
   }),
 ]);
 const preparation = z.strictObject({
@@ -145,8 +152,8 @@ function repairMatchesEdition(
   baseline: RepairCase["baseline"],
 ) {
   if ("candidate" in observation) {
-    const { candidate, catalogueTitleInterval } = observation;
-    const { startDate, endDate } = catalogueTitleInterval ?? candidate;
+    const { candidate, catalogueTitleInterval, announcementInterval } = observation;
+    const { startDate, endDate } = announcementInterval ?? catalogueTitleInterval ?? candidate;
     return (
       (baseline.version === 4 || baseline.version === 5) &&
       candidate.sourceUrl === entryUrl &&
@@ -189,14 +196,14 @@ export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
   // An empty result cannot independently prove that a broken archive recognizer was repaired.
   if ("profile" in authority && authority.evidenceAuthority.archiveOnly)
     return repairBlocked("replacementUnproven");
-  const failedInput = programCaptureInput(draft.binding, failed.captures);
-  const healthyInput = programCaptureInput(draft.binding, healthy.captures);
+  const failedInput = programCaptureInput(draft.binding, failed.captures, failed.chainProof);
+  const healthyInput = programCaptureInput(draft.binding, healthy.captures, healthy.chainProof);
 
   // Replay outside source/edition locks. Both inputs and recorded results were independently sealed by the worker.
   const rawFailed = await runRecipeProgram(draft.recipe.source, failedInput);
   const rawHealthy = await runRecipeProgram(draft.recipe.source, healthyInput);
-  const failedProof = await runStoredRecipeVerification(draft.recipe, failedInput);
-  const healthyProof = await runStoredRecipeVerification(draft.recipe, healthyInput);
+  const failedProof = await runStoredRecipeVerification(draft.recipe, failedInput, draft.binding);
+  const healthyProof = await runStoredRecipeVerification(draft.recipe, healthyInput, draft.binding);
   const oldFailed = boundCapturedProgramResult(
     rawFailed,
     rawFailed.status === "parsed" ? failedProof : undefined,
@@ -263,6 +270,8 @@ export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
     failed.captures,
     expiresAt,
     acquisition,
+    undefined,
+    failed.chainProof,
   );
   const baselineSha256 = migrationDigest(baseline);
   const pairSha256 = programPairSha256(replacement);

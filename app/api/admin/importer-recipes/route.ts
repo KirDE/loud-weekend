@@ -18,6 +18,7 @@ import { archiveSelectionEvidence } from "@/lib/ingestion/recipes/archive-select
 import {
   captureInput,
   captureInputFor,
+  chainedHtmlCaptures,
   programCaptureInputSchema,
 } from "@/lib/ingestion/recipes/capture";
 import {
@@ -50,6 +51,7 @@ import { reviewProgramCandidateHold } from "@/lib/ingestion/recipes/program-cand
 import { reviewProgramRosterEvent } from "@/lib/ingestion/recipes/program-roster-review";
 import {
   isArchiveProgramScope,
+  isChainedHtmlProgramScope,
   isRequiredHtmlProgramScope,
   programSelectionEvidence,
 } from "@/lib/ingestion/recipes/program-selection";
@@ -123,7 +125,9 @@ const selection = {
           z.tuple([captureInput]),
           z.tuple([captureInput, programCaptureInputSchema]),
         ]),
-        programEvidence: programSelectionEvidence,
+        programEvidence: programSelectionEvidence.refine(
+          (scope) => !isChainedHtmlProgramScope(scope),
+        ),
       }),
       z.strictObject({
         revision,
@@ -139,6 +143,11 @@ const selection = {
           captureInputFor(MAX_DECLARED_DOCUMENT_BYTES).extend({ format: z.literal("html") }),
         ]),
         programEvidence: programSelectionEvidence.refine(isRequiredHtmlProgramScope),
+      }),
+      z.strictObject({
+        revision,
+        captures: chainedHtmlCaptures,
+        programEvidence: programSelectionEvidence.refine(isChainedHtmlProgramScope),
       }),
     ])
     .nullable(),

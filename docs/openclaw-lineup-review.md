@@ -222,6 +222,15 @@ successful official capture. For the first attempt it uses the exact input
 approved at selection. The client writes those files to a private per-event
 directory and returns their hashes and location.
 
+For chained HTML, the service returns `readyChain` only after validating
+both ordered sets of three source documents. The client also retains
+`healthy-first.html`, `healthy-terminal.html`, `failed-first.html` and
+`failed-terminal.html`. The output gives each file's role, URL, observation
+time and digest. The terminal URL may differ between captures if authorized
+discovery selected each URL from the intermediate document. Upgrade the
+receiver, relay and client together before selecting a chained source.
+Older relay or client versions reject the versioned response.
+
 Create `/var/lib/loud-weekend-program-repair` with the OpenClaw service
 account as its owner. Use the existing systemd tmpfiles cleanup on that
 host to discard case files after a day. Set the account and group to the

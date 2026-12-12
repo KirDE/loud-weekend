@@ -31,6 +31,7 @@ import {
   prepareProgramCaptureInput,
   programDocumentMaxBytes,
   programDocumentRoutes,
+  proveProgramHtmlChainCaptures,
   type ProgramHtmlChainProof,
 } from "./program-captures.ts";
 import {
@@ -696,6 +697,47 @@ export function verifySealedProgramCaptures(
   } catch {
     return { status: "invalid" as const };
   }
+}
+
+/** Reprove ordered discovery from retained bodies before trusting a chained manifest. */
+export async function verifyRetainedProgramCaptures(
+  binding: unknown,
+  recipe: unknown,
+  manifestSha256: string,
+  manifest: NonNullable<ReturnType<typeof readSealedRecipeManifest>>,
+  captures: readonly Capture[],
+  now: string,
+  programPayload?: string,
+) {
+  let chainProof: ProgramHtmlChainProof | undefined;
+  if (
+    binding &&
+    typeof binding === "object" &&
+    "linkedHtmlChain" in binding &&
+    captures.length === manifest.documents.length
+  ) {
+    // Payload rows can arrive in any order. Replay discovery against the recorded order.
+    const byUrl = new Map(captures.map((capture) => [capture.url, capture]));
+    const ordered = manifest.documents.map(({ url }) => byUrl.get(url));
+    try {
+      chainProof = await proveProgramHtmlChainCaptures(binding, ordered);
+    } catch {
+      return { status: "invalid" as const };
+    }
+  }
+  const verified = verifySealedProgramCaptures(
+    binding,
+    recipe,
+    manifestSha256,
+    manifest,
+    captures,
+    now,
+    programPayload,
+    chainProof,
+  );
+  return verified.status === "verified"
+    ? { ...verified, ...(chainProof && { chainProof }) }
+    : verified;
 }
 
 /** Read only after obtaining the expected digest from the trusted run record. */

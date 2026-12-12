@@ -182,8 +182,11 @@ admission-only change with current entry evidence can use automatic publication.
 A lineup-only change needs a signed roster decision over existing, unambiguous
 artist identities. It appends those artists in announcement order and leaves
 both existing billing groups intact. Mixed, stale or uncertain observations
-stay held. Neither decision requests playlist generation. Selection remains
-disabled until both paths and their retained evidence are verified end to end.
+stay held. Neither decision requests playlist generation. Selection requires an
+exact ordered three-document capture, the registered program and role verifier,
+and a current source authority audit. The same proof is required for a reviewed
+rollback to a previous version. Install and verify the corresponding OpenClaw
+repair transport before selecting a source with this binding.
 
 A binding may instead name one required HTML child using
 `linkedHtml.children: [{ kind: "requiredDocument", role, targetPath }]`.

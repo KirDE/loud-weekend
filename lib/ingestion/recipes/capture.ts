@@ -31,6 +31,8 @@ function captureAtLimit(maxBytes: number) {
 }
 
 export const captureInput = captureAtLimit(MAX_DOCUMENT_BYTES);
+const htmlCapture = captureInput.extend({ format: z.literal("html") });
+export const chainedHtmlCaptures = z.tuple([htmlCapture, htmlCapture, htmlCapture]);
 export const programCaptureFormat = z.enum(["html", "json", "text"]);
 export const programCaptureInputSchema = captureInput.extend({ format: programCaptureFormat });
 const declaredCaptureInput = captureAtLimit(MAX_DECLARED_DOCUMENT_BYTES);
