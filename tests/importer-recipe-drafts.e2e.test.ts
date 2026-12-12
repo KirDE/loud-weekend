@@ -478,6 +478,12 @@ test("registered program shadow replays an exact direct entry without selecting 
     data: { officialUrl: "https://another.example.test" },
   });
   await assert.rejects(inspect(), /unavailable/);
+  await db.festival.update({
+    where: { id: festival.id },
+    data: { officialUrl: "https://example.test" },
+  });
+  await assert.rejects(inspect(), /unavailable/);
+  assert.deepEqual(requests, []);
   await db.festival.update({ where: { id: festival.id }, data: { officialUrl: origin } });
   const linked = { ...binding, revision: 2, documentPaths: ["/edition", "/disallowed"] };
   const other = await registerRecipeDraft(db, scope, linked, { ...recipe, revision: 2 });

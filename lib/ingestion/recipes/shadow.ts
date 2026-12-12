@@ -74,6 +74,14 @@ function officialHost(value: string) {
   return url.hostname.replace(/^www\./, "");
 }
 
+function matchesOfficialHost(officialUrl: string, origin: string, reviewed: boolean) {
+  const parent = officialHost(officialUrl);
+  const host = officialHost(origin);
+  if (host === parent) return true;
+  // The registration and current authority audit already pin the exact child URL.
+  return reviewed && parent.includes(".") && host.slice(host.indexOf(".") + 1) === parent;
+}
+
 function readProgramShadow(
   db: PrismaClient,
   actorId: string,
@@ -150,7 +158,7 @@ function readProgramShadow(
       if (
         !status?.festival ||
         status.festival.slug !== source.identity.festivalSlug ||
-        officialHost(status.festival.officialUrl) !== officialHost(binding.origin) ||
+        !matchesOfficialHost(status.festival.officialUrl, binding.origin, !!pins.scope) ||
         (status.recipeActivation?.generation ?? 0) !== selection.generation ||
         (status.recipeActivation?.revision ?? null) !== selection.revision
       )

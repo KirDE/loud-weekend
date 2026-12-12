@@ -601,6 +601,18 @@ test("an inventory document past the third page binds the worker and the canonic
     selection: { revision: null, generation: 0 },
     scope: approval,
   };
+  const setOfficial = (host: string) =>
+    db.festival.update({
+      where: { id: edition.festivalId },
+      data: { officialUrl: "https://" + host },
+    });
+  await setOfficial("ample.test");
+  await assert.rejects(inspectProgramShadow(db, scope.actorId, pins, request), /unavailable/);
+  await setOfficial("www.example.test");
+  await assert.rejects(
+    inspectProgramShadow(db, scope.actorId, { ...pins, scope: undefined }, request),
+    /direct program/,
+  );
   const shadow = await inspectProgramShadow(db, scope.actorId, pins, request);
   assert(
     shadow.status === "captured",

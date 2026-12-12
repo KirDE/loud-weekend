@@ -68,7 +68,8 @@ stdin contains the current `release` SHA, `sourceId`, `editionId`, draft
 `revision`, `registrationAuditId`, `sourceSha256`, `pairSha256`, `programSha256`
 and current `selection` object (nullable `revision`, integer `generation`).
 Use the source authority key for the registered pair and the selection read
-above. For a reviewed multi-document or alternate-entry candidate include
+above. For a reviewed multi-document, alternate-entry or registered
+immediate subdomain candidate include
 `scope` with the exact `profile`, `allowedFields`, `evidenceAuthority` and
 `authorityAuditId` intended for selection. The audit must match the current
 source, immutable pair, verifier, transport and effects before and after the

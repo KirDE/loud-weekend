@@ -671,6 +671,8 @@ wire limit. Submit only public-source captures, not credentials or private data.
   acquires registered executable documents for private comparison on identical
   bytes. It checks the current administrator, exact registration, immutable pair,
   active selection and current official host before and after the acquisition.
+  A registered entry on an immediate subdomain of that host requires a
+  matching current authority audit for the exact source URL and verified pair.
   Without a scope it accepts one direct HTML entry up to 512 KiB. Linked
   documents and alternate fetch routes require the current matching reviewed
   candidate scope and verifier. Redirects, active source leases and pending
