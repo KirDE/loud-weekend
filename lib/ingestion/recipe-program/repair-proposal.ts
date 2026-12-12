@@ -43,7 +43,7 @@ import {
   repairTransaction,
   verifyRepairResult,
 } from "./repair-case.ts";
-import { runPageSequenceProgram, runRecipeProgram } from "./runner.ts";
+import { runnerForBinding } from "./runner.ts";
 import { runStoredRecipeVerification } from "./stored-verification.ts";
 
 const preparedAction = "ingestion.recipe.program-repair.prepared";
@@ -230,7 +230,7 @@ export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
   const healthyInput = programCaptureInput(draft.binding, healthy.captures, healthy.chainProof);
 
   // Replay outside source/edition locks. Both inputs and recorded results were independently sealed by the worker.
-  const run = draft.binding.pageSequence ? runPageSequenceProgram : runRecipeProgram;
+  const run = runnerForBinding(draft.binding);
   const rawFailed = await run(draft.recipe.source, failedInput);
   const rawHealthy = await run(draft.recipe.source, healthyInput);
   const failedProof = await runStoredRecipeVerification(draft.recipe, failedInput, draft.binding);

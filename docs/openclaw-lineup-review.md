@@ -53,6 +53,7 @@ mode to 0755.
 - `scripts/recipe-review-io.mjs`
 - `lib/ingestion/import-event-transport.mjs`
 - `lib/ingestion/registered-follow-route.mjs`
+- `lib/ingestion/public-page-route.mjs`
 
 Keep the dedicated private key under the OpenClaw service account with mode
 0600. Pin the verified web host key in a root-owned known-hosts file. Use

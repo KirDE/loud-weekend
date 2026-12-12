@@ -6,7 +6,7 @@ import {
   type RecipeProgramDocument,
   type RecipeProgramResult,
 } from "../recipe-program/protocol.ts";
-import { runRecipeProgram, runPageSequenceProgram } from "../recipe-program/runner.ts";
+import { runnerForBinding } from "../recipe-program/runner.ts";
 import { runStoredRecipeVerification } from "../recipe-program/stored-verification.ts";
 import { createProgramAcquirer } from "./acquisition.ts";
 import {
@@ -128,7 +128,7 @@ export async function runClaimedProgram(
       }
     }
     const input = programCaptureInput(draft.binding, collected.captures, chainProof);
-    const run = draft.binding.pageSequence ? runPageSequenceProgram : runRecipeProgram;
+    const run = runnerForBinding(draft.binding);
     const result = await run(draft.recipe.source, input);
     const verification =
       result.status === "parsed"

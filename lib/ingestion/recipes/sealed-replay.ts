@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { pageFormat, publicPagePin } from "../public-page-route.mjs";
 import { programDateFailureReason, programDateInterval } from "../recipe-program/date-evidence.ts";
 import {
   programEvidenceLocator,
@@ -200,7 +201,7 @@ function sequenceReceiptsMatch(documents: readonly ProgramDocument[]) {
       const target = URL.parse(url);
       return (
         target?.protocol === "https:" &&
-        url === origin + target.pathname &&
+        (url === origin + target.pathname || (index > 0 && publicPagePin(url))) &&
         bytes > 0 &&
         bytes <= SEQUENCE_PAGE_BYTES &&
         maxBytes === undefined &&
@@ -653,6 +654,11 @@ export function programAcquisitionMatches(
       !linkedHtml &&
       validNativeProgramCount(binding, documents.length) &&
       documents[0].url === binding.origin + binding.entryPath &&
+      documents
+        .slice(1)
+        .every(
+          (doc) => pageFormat(binding.origin, binding.pageSequence!.routes, doc.url) === doc.format,
+        ) &&
       sequenceReceiptsMatch(documents)
     );
   }

@@ -109,12 +109,14 @@ export function createNativeRecipeRequest(
   const entryUrl = recipeEntryFetchUrl(binding);
   return async (url: string, { signal, linkedHtmlParent }: RecipeDocumentRequestOptions) => {
     let path = paths.get(url);
-    if (binding.pageSequence && url !== entryUrl)
-      path =
-        linkedHtmlParent && sequenceTarget(binding, linkedHtmlParent, url)
-          ? new URL(url).pathname
-          : undefined;
     let { hostname } = new URL(binding.origin);
+    if (binding.pageSequence && url !== entryUrl) {
+      if (!linkedHtmlParent || !sequenceTarget(binding, linkedHtmlParent, url))
+        throw new Error("Recipe document is outside its registered binding");
+      const approved = new URL(url);
+      hostname = approved.hostname;
+      path = approved.pathname + approved.search;
+    }
     if (tickets) {
       const index = tickets.findIndex(({ requestedUrl }) => requestedUrl === url);
       if (index < 0 || (index > 0 && linkedHtmlParent?.url !== tickets[index - 1].url))

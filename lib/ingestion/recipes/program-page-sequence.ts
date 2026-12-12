@@ -4,7 +4,7 @@ import {
   MAX_SEQUENCE_PAGES,
   SEQUENCE_BODY_BYTES,
   recipeProgramDeadline,
-  runPageSequenceProgram,
+  runnerForBinding,
 } from "../recipe-program/runner.ts";
 import { admissionEnabled, admissionVisible } from "./admission-evidence.ts";
 import { captureInput, type Capture } from "./capture.ts";
@@ -14,7 +14,8 @@ const page = z.strictObject({
   path: z.string().min(1).max(MAX_DOCUMENT_PATH_LENGTH),
   parent: z.int().nonnegative().lt(MAX_SEQUENCE_PAGES),
 });
-const batch = z.strictObject({ next: z.array(page).max(MAX_SEQUENCE_PAGES - 1) });
+const pin = page.omit({ path: true }).extend({ url: z.string().max(455) });
+const batch = z.strictObject({ next: z.array(z.union([page, pin])).max(MAX_SEQUENCE_PAGES - 1) });
 const inactive = "textarea,select,dialog:not([open]),details:not([open])";
 
 export function sequenceDocuments(captures: readonly Capture[]) {
@@ -36,6 +37,9 @@ export function sequenceTarget(binding: RecipeBinding, parent: Capture, url: str
     return;
   const target = URL.parse(url);
   const from = URL.parse(parent.url);
+  const pin = scope.routes.find((route) => "url" in route && route.url === url);
+  if (pin && "url" in pin)
+    return parent.url === binding.origin + binding.entryPath ? pin.format : undefined;
   if (
     !target ||
     !from ||
@@ -102,7 +106,7 @@ export async function collectSequence(
   let remaining = SEQUENCE_BODY_BYTES - Buffer.byteLength(entry.body);
   for (let group = 0; group <= 8; group++) {
     if (performance.now() >= deadline) return;
-    const result = await runPageSequenceProgram(
+    const result = await runnerForBinding(binding)(
       scope.discovery,
       { editionYear: binding.editionYear, documents: sequenceDocuments(captures) },
       Math.min(deadline, recipeProgramDeadline()),
@@ -116,7 +120,9 @@ export async function collectSequence(
     const requests = [];
     for (const item of next) {
       const parent = captures[item.parent];
-      const url = binding.origin + item.path;
+      const url = "url" in item ? item.url : binding.origin + item.path;
+      if ("url" in item && !scope.routes.some((route) => "url" in route && route.url === url))
+        return;
       const format = parent && sequenceTarget(binding, parent, url);
       if (!format || seen.has(url)) return;
       seen.add(url);

@@ -228,6 +228,37 @@ the bound `pathPrefix` and repeats discovery on replay. A broken chooser,
 missing required scope or rejected link fails collection. Repair records
 the exact role outcomes separately for the healthy and failed captures.
 
+Use `pageSequence` for an ordered set of public documents. The entry is
+the only `documentPaths` item. Register `maxPages`, the sandboxed `discovery`
+program and up to 16 reviewed routes. The program returns a `next` array
+of requests, each naming a zero-based `parent` from the existing captures.
+An empty array ends discovery. A fixed `path` and `format` authorize a
+same-origin document from the entry. A `prefix` and simple `selector` require
+a matching visible, enabled link on the exact parent. For a public query
+or an external public document, pin the complete HTTPS `url` and `format`
+and request that exact URL from parent zero. Review every destination
+with the immutable binding. Never supply private or transient URLs.
+Each origin has its own existing budget. All pages share one deadline.
+
+The maximum is eight request groups and 96 documents including the entry.
+Each page is at most 512 KiB and all pages together at most 1.5 MiB.
+The host rejects repeats, incomplete responses, redirects, absent pages,
+changed order and unapproved destinations. It repeats discovery from sealed
+bytes during replay. The V3 manifest retains each page identity, receipt,
+byte count and digest. Up to three storage slots hold the ordered body bytes
+and slot three holds the result. The existing manifest and quota limits apply.
+
+Use the reviewed `composedDocuments` scope and set
+`storedVerification.completeCandidate.pageSequence` to true. For each
+field map `documentRoles` to `entry`, a specific `page-N`, any child
+(`pages`), or both the entry and at least one child (`entry-and-pages`).
+The independent verifier identifies each actual document in order and
+confirms `ordinaryAdmission: true` for an ordinary stock claim. Check
+the registered pair using `shadow-program` with that scope before selection.
+Install the matching [repair client](openclaw-lineup-review.md) first.
+A repair preserves the discovery program, routes and independent verifier
+and checks both healthy and failed document sets before changing the parser.
+
 For a chained capture, use `linkedHtmlChain`. Its first role is a pinned
 HTML link from the registered entry. The second role supplies a reviewed
 discovery program, path prefix and anchor selector for the intermediate page.

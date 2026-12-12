@@ -512,7 +512,10 @@ test("repeated sequence claims bind both the entry and an actual child with dist
     documents: [...report.documents, { role: child.stepId, url: child.url, observedAt }],
     claims: [claim, { ...claim, role: child.stepId }],
   };
-  const sequence = { ...binding, pageSequence: { maxPages: 5 } };
+  const sequence = {
+    ...binding,
+    pageSequence: { maxPages: 5, routes: [{ path: "/news/", format: "html" }] },
+  };
   const scope = {
     ...authority,
     evidenceAuthority: {

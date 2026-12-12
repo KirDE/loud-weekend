@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { validDispatchEvent } from "../lib/ingestion/import-event-transport.mjs";
 import { registeredFollowRoute } from "../lib/ingestion/registered-follow-route.mjs";
+import { pageFormat, publicPagePin } from "../lib/ingestion/public-page-route.mjs";
 import { runReviewProcess } from "./recipe-review-io.mjs";
 
 export const inspectProgramRepair = "inspectProgramRepairEvent";
@@ -94,18 +95,17 @@ function repairPages(
     routes.length > 16
   )
     reject();
-  const fixed = new Map(),
-    prefixes = [];
+  const fixed = new Set([sourceUrl]);
   for (const route of routes) {
-    if (hasKeys(route, "format,path")) {
+    if (hasKeys(route, "format,path") || hasKeys(route, "format,url")) {
+      const url = "url" in route ? route.url : origin + route.path;
       if (
-        !path(route.path) ||
-        route.path === entry.pathname ||
-        fixed.has(route.path) ||
+        ("url" in route ? !publicPagePin(url) : !path(route.path)) ||
+        fixed.has(url) ||
         !["html", "json"].includes(route.format)
       )
         reject();
-      fixed.set(route.path, route.format);
+      fixed.add(url);
     } else {
       if (
         !hasKeys(route, "prefix,selector") ||
@@ -114,7 +114,6 @@ function repairPages(
         !matches(route.selector, /^[a-zA-Z0-9_#. >-]{1,120}$/u)
       )
         reject();
-      prefixes.push(route.prefix);
     }
   }
   const validTime = (time) =>
@@ -137,18 +136,14 @@ function repairPages(
     const urls = new Set([sourceUrl]);
     const documents = extraDocuments.map((part, index) => {
       if (!hasKeys(part, "format,observedAt,role,sha256,text,url")) reject();
-      const doc = linkedArtifact(part, origin, { html: true, maxBytes: pageBytes });
+      const pin = fixed.has(part.url) && part.url !== sourceUrl;
+      const doc = linkedArtifact(part, pin ? new URL(part.url).origin : origin, {
+        html: true,
+        maxBytes: pageBytes,
+        exactUrl: pin ? part.url : undefined,
+      });
       const { role, url, sha256, text } = doc;
-      const pathname = new URL(url).pathname;
-      const format =
-        fixed.get(pathname) ??
-        (prefixes.some(
-          (prefix) =>
-            pathname.startsWith(prefix) &&
-            /^[a-zA-Z0-9][a-zA-Z0-9._~-]*\/?$/u.test(pathname.slice(prefix.length)),
-        )
-          ? "html"
-          : undefined);
+      const format = pageFormat(origin, routes, url);
       remaining -= Buffer.byteLength(text);
       if (
         remaining < 0 ||
@@ -157,8 +152,7 @@ function repairPages(
         !format ||
         part.format !== format ||
         urls.has(url) ||
-        url !== origin + pathname ||
-        pathname.length > 200 ||
+        (!pin && url.length - origin.length > 200) ||
         !validTime(doc.observedAt) ||
         doc.observedAt < vector.at(-1)[3]
       )

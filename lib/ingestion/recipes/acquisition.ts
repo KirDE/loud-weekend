@@ -294,7 +294,7 @@ export function createProgramAcquirer(
         parent,
         async ({ url, format, parent, remaining }) => {
           const result = await acquireOne(
-            binding.origin,
+            new URL(url).origin,
             url,
             format,
             Math.min(remaining, MAX_DOCUMENT_BYTES),

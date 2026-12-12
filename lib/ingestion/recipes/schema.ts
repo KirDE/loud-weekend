@@ -1,4 +1,4 @@
-import { isIP } from "node:net";
+import { publicOrigin, publicPagePin } from "../public-page-route.mjs";
 import { z } from "zod";
 import { registeredFollowRoute } from "../registered-follow-route.mjs";
 import {
@@ -29,24 +29,7 @@ const path = z
   .string()
   .max(MAX_DOCUMENT_PATH_LENGTH)
   .regex(/^\/(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]*(?:\/|$))*$/);
-const origin = z
-  .string()
-  .max(MAX_ORIGIN_LENGTH)
-  .refine((value) => {
-    try {
-      const url = new URL(value);
-      return (
-        url.protocol === "https:" &&
-        value === url.origin &&
-        !url.port &&
-        !isIP(url.hostname.replace(/^\[|\]$/g, "")) &&
-        /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/.test(url.hostname) &&
-        !/\.(?:local|localhost|internal|onion|lan|home|invalid)$/.test(url.hostname)
-      );
-    } catch {
-      return false;
-    }
-  });
+const origin = z.string().max(MAX_ORIGIN_LENGTH).refine(publicOrigin);
 
 const editionPathPrefix = z
   .string()
@@ -156,6 +139,7 @@ const pageSequence = z.strictObject({
     .array(
       z.union([
         z.strictObject({ path, format: z.enum(["html", "json"]) }),
+        z.strictObject({ url: z.string().refine(publicPagePin), format: z.enum(["html", "json"]) }),
         z.strictObject({ prefix: path.refine((value) => value.endsWith("/")), selector }),
       ]),
     )
@@ -199,7 +183,9 @@ export const recipeBinding = z
   .refine((binding) => {
     if (binding.pageSequence) {
       const { routes } = binding.pageSequence;
-      const fixed = routes.flatMap((route) => ("path" in route ? [route.path] : []));
+      const fixed = routes.flatMap((route) =>
+        "path" in route ? [binding.origin + route.path] : "url" in route ? [route.url] : [],
+      );
       return (
         binding.documentPaths.length === 1 &&
         !binding.entryMaxBytes &&
@@ -208,7 +194,7 @@ export const recipeBinding = z
         !binding.linkedHtml &&
         !binding.linkedHtmlChain &&
         !binding.ticketSupplement &&
-        new Set([binding.entryPath, ...fixed]).size === fixed.length + 1
+        new Set([binding.origin + binding.entryPath, ...fixed]).size === fixed.length + 1
       );
     }
     if (binding.ticketSupplement) {

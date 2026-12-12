@@ -2,6 +2,8 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import { z } from "zod";
 import { browserPreload } from "./browser-preload.ts";
+import type { RecipeBinding } from "../recipes/schema.ts";
+import { pageFormat } from "../public-page-route.mjs";
 import {
   isRecipeProgramSource,
   MAX_SEQUENCE_PAGES,
@@ -64,6 +66,12 @@ export function runPageSequenceProgram(
   return runProgram(source, input, deadline, true);
 }
 
+export function runnerForBinding(binding: RecipeBinding): typeof runRecipeProgram {
+  const sequence = binding.pageSequence;
+  if (!sequence) return runRecipeProgram;
+  return (source, input, deadline) => runProgram(source, input, deadline, true, binding);
+}
+
 /** Execute one immutable, self-contained script with exact captured input and no guest host bridge. */
 export function runRecipeProgram(source: string, input: RecipeProgramInput, deadline?: number) {
   return runProgram(source, input, deadline, false);
@@ -74,6 +82,7 @@ async function runProgram(
   input: RecipeProgramInput,
   deadline: number | undefined,
   sequence: boolean,
+  binding?: RecipeBinding,
 ): Promise<RecipeProgramResult> {
   if (!isRecipeProgramSource(source)) return programFailure("invalidProgram");
   if (
@@ -100,7 +109,12 @@ async function runProgram(
       const target = new URL(url);
       if (
         stepId !== (index ? "page-" + index : "entry") ||
-        target.origin !== new URL(documents[0].url).origin ||
+        (binding?.pageSequence
+          ? index === 0
+            ? url !== binding.origin + binding.entryPath
+            : pageFormat(binding.origin, binding.pageSequence.routes, url) !==
+              documents[index].format
+          : target.origin !== new URL(documents[0].url).origin) ||
         target.origin + target.pathname + target.search !== url ||
         (index && observedAt < documents[index - 1].observedAt)
       )

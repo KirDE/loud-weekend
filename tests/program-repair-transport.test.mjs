@@ -353,6 +353,17 @@ test("repair relay binds entire same-origin page sequences independently, includ
       ),
     }));
   assert.deepEqual(receive(sequence), sequence);
+  const url = "https://seller.example.test/events/2";
+  const pin = {
+    ...sequence,
+    pageSequence: { maxPages: 3, routes: [{ url, format: "json" }] },
+    failed: pages(ready.failed, [{ ...page(1, "stock", "json"), url }]),
+  };
+  assert.deepEqual(receive(pin), pin);
+  for (const other of [url + "?id=1", url + "/", ready.sourceUrl + "events/2"]) {
+    const failed = pages(ready.failed, [{ ...page(1, "stock", "json"), url: other }]);
+    assert.throws(() => receive({ ...pin, failed }));
+  }
   const max = pages(
     ready.healthy,
     Array.from({ length: 95 }, (_, i) => page(i + 1)),

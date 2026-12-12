@@ -49,6 +49,7 @@ const startDate = "2027-06-04";
 const endDate = "2027-06-05";
 const revised = "2027-06-06";
 const fields = ["startDate", "endDate"];
+const noticeUrl = "https://partner.example.test/reports?id=17";
 
 function sequence(slug: string, origin: string) {
   const binding = recipeBinding.parse({
@@ -64,12 +65,14 @@ function sequence(slug: string, origin: string) {
       routes: [
         { path: "/list/", format: "html" },
         { prefix: "/posts/", selector: "a" },
+        { url: noticeUrl, format: "html" },
       ],
       discovery: `function parse({documents}) {
         if (documents.length === 1) return {next:[{path:"/list/",parent:0}]};
         if (documents.length !== 2) return {next:[]};
         const $ = cheerio.load(documents[1].body);
-        return {next:$("a").toArray().map(node=>({path:$(node).attr("href"),parent:1}))};
+        const next=$("a").toArray().map(node=>({path:$(node).attr("href"),parent:1}));
+        return {next:[...next,{url:${JSON.stringify(noticeUrl)},parent:0}]};
       }`,
     },
   });
@@ -202,8 +205,8 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
       },
     },
   };
-  const posts = ["dates", "guest", "travel", "notice"].map((name) => "/posts/" + name + "/");
-  const urls = ["/", "/list/", ...posts].map((path) => origin + path);
+  const posts = ["dates", "guest", "travel"].map((name) => "/posts/" + name + "/");
+  const urls = [...["/", "/list/", ...posts].map((path) => origin + path), noticeUrl];
   const links = posts.map((path) => '<a href="' + path + '">Article</a>').join("");
   function bodies(change: boolean) {
     return [
@@ -432,6 +435,7 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
   assert.equal(reply.pageSequence.discovery, undefined);
   assert.equal(reply.healthy.extraDocuments.length, 5);
   assert.equal(reply.healthy.extraDocuments[4].text, bodies(false)[5]);
+  assert.equal(reply.healthy.extraDocuments[4].url, noticeUrl);
   assert.equal(reply.failed.extraDocuments[4].text, changed[5]);
   assert.equal(reply.failed.extraDocuments[4].role, "page-5");
   const fix = {

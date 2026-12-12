@@ -10,6 +10,7 @@ import {
 import { recipeBinding } from "../lib/ingestion/recipes/schema.ts";
 import {
   runRecipeProgram,
+  runnerForBinding,
   runPageSequenceProgram,
 } from "../lib/ingestion/recipe-program/runner.ts";
 
@@ -194,4 +195,91 @@ test("failed collection retains the shared pause and cannot certify a partial se
   assert.deepEqual(result.acquisition, []);
   assert.equal((await collect(binding)).failures[0]?.reason, "originPaused");
   assert.equal(calls.length, 3);
+});
+
+test("a reviewed public page pin binds the full query, media type, origin budget and replay", async () => {
+  const article = origin + "/story?view=post&id=2:music-2027&group=6";
+  const stock = "https://seller.example.test/events/2";
+  const routes = [
+    { url: article, format: "html" },
+    { url: stock, format: "json" },
+  ];
+  const scope = {
+    ...binding,
+    pageSequence: {
+      maxPages: 3,
+      routes,
+      discovery: `function parse({documents:d}){
+        return { next: d.length === 1 ? ${JSON.stringify(routes.map(({ url }) => ({ parent: 0, url })))} : [] };
+      }`,
+    },
+  };
+  const costs = [];
+  const budget = createLocalRecipeOriginBudget(() => 1700000000000);
+  const collect = createProgramAcquirer(
+    async (url) =>
+      new Response(url === stock ? "{}" : "<p>Official</p>", {
+        headers: { "content-type": url === stock ? "application/json" : "text/html" },
+      }),
+    async (host) => {
+      costs.push(host);
+      return budget(host);
+    },
+  );
+  const result = await collect(scope);
+  assert.deepEqual(result.failures, []);
+  assert.deepEqual(costs, [origin, origin, new URL(stock).origin]);
+  const { captures } = result;
+  assert.deepEqual(
+    captures.map((d) => d.url),
+    [origin + "/", article, stock],
+  );
+  const proof = await proveProgramHtmlChainCaptures(scope, captures);
+  const input = programCaptureInput(scope, captures, proof);
+  assert.deepEqual(await runPageSequenceProgram(source, input), invalid);
+  assert.equal((await runnerForBinding(scope)(source, input)).status, "parsed");
+  for (const url of [
+    article + "&more=1",
+    stock + "/next",
+    origin + "/events/2",
+    origin + "/story",
+    stock + "?id=2",
+  ]) {
+    await assert.rejects(
+      proveProgramHtmlChainCaptures(scope, captures.with(2, { ...captures[2], url })),
+    );
+  }
+  for (const url of [
+    article + "#more",
+    article + "&id=9",
+    stock + "/../post",
+    stock + "?go=https://other.test/",
+    "http://other.example.test/page",
+    "https://127.0.0.1/post",
+    origin + "/",
+  ]) {
+    assert.equal(
+      recipeBinding.safeParse({
+        ...scope,
+        pageSequence: { ...scope.pageSequence, routes: [{ url, format: "html" }] },
+      }).success,
+      false,
+    );
+  }
+  let resolutions = 0;
+  const native = createNativeRecipeRequest(scope, async () => {
+    resolutions++;
+    return [];
+  });
+  const parent = { signal: AbortSignal.timeout(1000), linkedHtmlParent: captures[0] };
+  for (const url of [stock + "?id=2", article + "&extra=1", new URL(stock).origin + "/post"]) {
+    await assert.rejects(native(url, parent), /outside its registered binding/);
+  }
+  await assert.rejects(
+    native(stock, { ...parent, linkedHtmlParent: captures[1] }),
+    /outside its registered binding/,
+  );
+  assert.equal(resolutions, 0);
+  await assert.rejects(native(stock, parent), /public addresses/);
+  assert.equal(resolutions, 1);
 });

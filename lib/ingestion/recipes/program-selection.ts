@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { pageFormat } from "../public-page-route.mjs";
 import { z } from "zod";
 import { MAX_SEQUENCE_PAGES } from "../recipe-program/protocol.ts";
 import {
@@ -680,8 +681,8 @@ export async function prepareProgramSelection(
   if (sealed.sha256 !== approval.manifestSha256)
     return blocked("Invalid executable recipe selection manifest");
   const input = programCaptureInput(draft.binding, sealed.captures, chainProof);
-  const { runRecipeProgram, runPageSequenceProgram } = await import("../recipe-program/runner.ts");
-  const run = draft.binding.pageSequence ? runPageSequenceProgram : runRecipeProgram;
+  const { runnerForBinding } = await import("../recipe-program/runner.ts");
+  const run = runnerForBinding(draft.binding);
   const result = await run(draft.recipe.source, input);
   if (result.status !== "parsed" || migrationDigest(result.value) !== approval.outputSha256)
     return blocked("Executable recipe output differs from the reviewed output");
@@ -903,7 +904,7 @@ export async function readProgramSelectionProof(
         parsed.data.documents.length ||
         parsed.data.documents.some(
           ({ url, observedAt }, index) =>
-            URL.parse(url)?.origin !== draft.binding.origin ||
+            (index > 0 && !pageFormat(draft.binding.origin, sequence.routes, url)) ||
             observedAt > audit.createdAt.toISOString() ||
             (index > 0 && observedAt < parsed.data.documents[index - 1].observedAt),
         ))) ||

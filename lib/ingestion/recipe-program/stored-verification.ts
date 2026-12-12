@@ -47,7 +47,8 @@ import {
   type RecipeProgramInput,
   type RecipeProgramResult,
 } from "./protocol.ts";
-import { recipeProgramDeadline, runPageSequenceProgram, runRecipeProgram } from "./runner.ts";
+import { recipeProgramDeadline, runnerForBinding, runRecipeProgram } from "./runner.ts";
+import { pageFormat } from "../public-page-route.mjs";
 import { MAX_SEQUENCE_PAGES } from "./protocol.ts";
 
 const requiredSubset = z
@@ -267,7 +268,7 @@ export async function runStoredRecipeVerification(
 ): Promise<RecipeProgramResult | undefined> {
   if (!verification) return;
   if (binding?.pageSequence && !verificationExecution)
-    return runPageSequenceProgram(verification, input);
+    return runnerForBinding(binding)(verification, input);
   if (!verificationExecution) return runRecipeProgram(verification, input);
   const [entry, child, terminal] = input.documents;
   const chain = binding?.linkedHtmlChain;
@@ -850,7 +851,7 @@ export function verifyRoleBoundStoredCandidate(
         (page, i) =>
           page.stepId !== (i ? "page-" + i : "entry") ||
           !page.body.trim() ||
-          URL.parse(page.url)?.origin !== binding.origin ||
+          (i > 0 && pageFormat(binding.origin, sequence.routes, page.url) !== page.format) ||
           (i > 0 && page.observedAt < captures[i - 1].observedAt),
       ))
   )
