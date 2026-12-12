@@ -262,65 +262,6 @@ function rockForPeople(html: string): AdapterResult | undefined {
   };
 }
 
-function meraLuna(html: string): AdapterResult | undefined {
-  const edition = html.match(/\bLine-Up\s+(20\d{2})\b/i);
-  if (!edition) return undefined;
-  const date = [
-    ...html.matchAll(
-      /\b(\d{1,2})\s*\.\s*(?:&amp;|&|[-–—])\s*(\d{1,2})\s*\.\s+August\s+(20\d{2})\b/gi,
-    ),
-  ].find((candidate) => candidate[3] === edition[1]);
-  if (!date) return undefined;
-
-  const lineup: string[] = [];
-  let incomplete = false;
-  let excerpt = edition[0];
-  for (const match of html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
-    const href = attribute(match[1], "href");
-    if (!href) continue;
-    let pathname: string;
-    try {
-      pathname = new URL(href, "https://festival.invalid/").pathname;
-    } catch {
-      continue;
-    }
-    if (!/^\/line-up\/act\/[^/]+\/?$/i.test(pathname)) continue;
-
-    const blockStart = html.lastIndexOf("<lineup-block", match.index);
-    const blockEnd = html.lastIndexOf("</lineup-block>", match.index);
-    if (blockStart < 0 || blockStart < blockEnd) continue;
-
-    const label = decode(match[2].replace(/<[^>]+>/g, " "));
-    // The official act grid includes a linked TBA slot, not an artist. Its
-    // unfinished bill is additive evidence, never confirmation of removals.
-    if (
-      /^\/line-up\/act\/tba\/?$/i.test(pathname) ||
-      /^[\s.\-–—]*t\.?\s*b\.?\s*a[\s.\-–—]*$/i.test(label)
-    ) {
-      incomplete = true;
-      continue;
-    }
-    const name = fkpArtistName(label);
-    if (
-      !name ||
-      lineup.some(
-        (existing) => existing.localeCompare(name, undefined, { sensitivity: "base" }) === 0,
-      )
-    )
-      continue;
-    lineup.push(name);
-    if (excerpt === edition[0]) excerpt = `${edition[0]} ${match[0]}`;
-  }
-  if (lineup.length === 0) return undefined;
-  return {
-    startDate: `${date[3]}-08-${pad(date[1])}`,
-    endDate: `${date[3]}-08-${pad(date[2])}`,
-    lineup,
-    ...(incomplete ? { artistListMode: "additive" as const } : {}),
-    excerpt,
-  };
-}
-
 function fkpLineup(html: string): AdapterResult | undefined {
   const edition = html.match(/\bLine-Up\s+(20\d{2})\b/i);
   const date = html.match(/\b(\d{1,2})\s*\.\s*(?:[-–—]\s*)?(\d{1,2})\s*\.\s+Juni\s+(20\d{2})\b/i);
@@ -777,7 +718,6 @@ const adapters: Record<
   greenfield: greenfield,
   "jera-on-air": jeraOnAir,
   hurricane: fkpLineup,
-  "mera-luna": meraLuna,
   pinkpop: pinkpop,
   "rock-am-ring": ringAndPark,
   "full-rewind": fullRewind,
@@ -816,10 +756,15 @@ export function extractOfficialMarkupCandidate(
     warnings: [],
     observedEditionYears: [],
   };
-  const result = adapters[source.festivalSlug]?.(html, source, fetchedAt);
+  const adapter = hasOfficialMarkupAdapter(source.festivalSlug)
+    ? adapters[source.festivalSlug]
+    : undefined;
+  const result = adapter?.(html, source, fetchedAt);
   if (!result) {
     candidate.warnings.push(
-      `Official markup adapter found no trustworthy fields for ${source.festivalSlug}`,
+      adapter
+        ? `Official markup adapter found no trustworthy fields for ${source.festivalSlug}`
+        : `Official markup adapter is unavailable for ${source.festivalSlug}`,
     );
     return candidate;
   }
