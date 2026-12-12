@@ -173,14 +173,15 @@ export function validateStoredRecipeDraft(
 
   const binding = recipeBinding.parse(bindingInput);
   const recipe = recipeProgram.parse(recipeInput);
+  const verifiesChain = binding.linkedHtmlChain && recipe.verificationExecution === "perDocument";
   if (
     recipe.verification &&
-    ((binding.documentPaths.length !== 1 && !requiredProgramHtmlChild(binding)) ||
+    ((binding.documentPaths.length !== 1 && !requiredProgramHtmlChild(binding) && !verifiesChain) ||
       binding.entryFetchPath ||
       binding.entryMaxBytes)
   )
     throw new RecipeTargetError(
-      "Stored verification requires a direct HTML entry or approved required HTML pair",
+      "Stored verification requires direct HTML, an approved required pair or per-document chained HTML",
     );
   const revision = resolveDraftRevision(binding, recipe, draftRevision);
   return {
@@ -363,7 +364,9 @@ export async function previewRecipeDraft(
   const result = await runRecipeProgram(draft.recipe.source, input);
   const { runStoredRecipeVerification } = await import("../recipe-program/stored-verification.ts");
   const verification =
-    result.status === "parsed" ? await runStoredRecipeVerification(draft.recipe, input) : undefined;
+    result.status === "parsed"
+      ? await runStoredRecipeVerification(draft.recipe, input, draft.binding)
+      : undefined;
   return { ...result, programSha256: draft.programSha256, ...(verification && { verification }) };
 }
 

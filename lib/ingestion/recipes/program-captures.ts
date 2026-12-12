@@ -38,7 +38,7 @@ function chainSignature(binding: RecipeBinding, captures: readonly Capture[]) {
 
 /** Re-run the stored chooser on exact captured bytes before trusting supplied or retained lineage. */
 export async function proveProgramHtmlChainCaptures(
-  bindingInput: RecipeBinding,
+  bindingInput: unknown,
   captures: readonly unknown[],
 ): Promise<ProgramHtmlChainProof> {
   const binding = recipeBinding.parse(bindingInput);
@@ -168,8 +168,9 @@ export function requiredProgramHtmlChild(binding: RecipeBinding) {
 
 /** Expected count for immutable native program bindings that do not discover optional roles. */
 export function nativeProgramDocumentCount(binding: RecipeBinding) {
+  if (binding.linkedHtmlChain) return 3;
   const required = requiredProgramHtmlChild(binding);
-  if (binding.linkedHtmlChain || (binding.linkedHtml && !required)) return;
+  if (binding.linkedHtml && !required) return;
   return binding.linkedText || required ? 2 : 1;
 }
 

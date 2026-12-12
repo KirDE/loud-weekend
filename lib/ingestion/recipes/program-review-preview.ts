@@ -5,7 +5,11 @@ import { verifyProgramLineupEvidence } from "../recipe-program/evidence.ts";
 import type { RecipeProgramDocument, RecipeProgramResult } from "../recipe-program/protocol.ts";
 import { sha256Text, type Capture } from "./capture.ts";
 import type { RecipeCatalogueContext } from "./catalogue-context.ts";
-import { nativeProgramDocumentCount, programCaptureInput } from "./program-captures.ts";
+import {
+  nativeProgramDocumentCount,
+  programCaptureInput,
+  type ProgramHtmlChainProof,
+} from "./program-captures.ts";
 import type { ProgramAuthority } from "./program-selection.ts";
 import { RecipeReplayError, type diagnoseRecipeReplay } from "./replay.ts";
 import type { RecipeBinding } from "./schema.ts";
@@ -20,6 +24,7 @@ export function verifyProgramObservation(
   entryMaxBytes?: number,
   verification?: RecipeProgramResult,
   binding?: RecipeBinding,
+  terminal?: RecipeProgramDocument,
 ):
   | ReturnType<typeof verifyProgramCardLineupEvidence>
   | ReturnType<typeof verifyProgramLineupEvidence>
@@ -35,6 +40,7 @@ export function verifyProgramObservation(
       entryMaxBytes,
       verification,
       binding,
+      terminal,
     );
   if ("cardWitness" in authority)
     return verifyProgramCardLineupEvidence(value, document, authority);
@@ -75,10 +81,11 @@ export function programReviewPreview(
   authority: ProgramAuthority,
   baseline?: RecipeCatalogueContext | null,
   verification?: RecipeProgramResult,
+  chainProof?: ProgramHtmlChainProof,
 ) {
   if (
-    binding.documentPaths.length !== nativeProgramDocumentCount(binding) ||
-    captures.length !== binding.documentPaths.length ||
+    captures.length !== nativeProgramDocumentCount(binding) ||
+    (!binding.linkedHtmlChain && captures.length !== binding.documentPaths.length) ||
     binding.editionYear !== authority.editionYear
   )
     return { status: "blocked" as const, reason: "programCaptureMismatch" as const };
@@ -87,12 +94,12 @@ export function programReviewPreview(
 
   let documents;
   try {
-    documents = programCaptureInput(binding, captures).documents;
+    documents = programCaptureInput(binding, captures, chainProof).documents;
   } catch (error) {
     if (!(error instanceof RecipeReplayError)) throw error;
     return { status: "blocked" as const, reason: "programCaptureMismatch" as const };
   }
-  const [document, child] = documents;
+  const [document, child, terminal] = documents;
   const verified = verifyProgramObservation(
     result.value,
     document,
@@ -102,6 +109,7 @@ export function programReviewPreview(
     binding.entryMaxBytes,
     verification,
     binding,
+    terminal,
   );
   if (verified.status === "blocked") return verified;
   const observation = "observation" in verified ? verified.observation : undefined;
@@ -113,12 +121,12 @@ export function programReviewPreview(
     observedAt: document.observedAt,
   };
   const retainedEvidence = [evidence];
-  if (child)
+  for (const linked of documents.slice(1))
     retainedEvidence.push({
-      stepId: child.stepId,
-      documentSha256: sha256Text(child.body),
-      url: child.url,
-      observedAt: child.observedAt,
+      stepId: linked.stepId,
+      documentSha256: sha256Text(linked.body),
+      url: linked.url,
+      observedAt: linked.observedAt,
     });
   const preview: ReturnType<typeof diagnoseRecipeReplay> = {
     bindingId: binding.bindingId,

@@ -551,6 +551,7 @@ export function verifyProgramCandidateEvidence(
   entryMaxBytes?: number,
   verification?: RecipeProgramResult,
   binding?: RecipeBinding,
+  terminal?: RecipeProgramDocument,
 ) {
   const evidence = programCandidateEvidenceAuthority.safeParse(authority.evidenceAuthority);
   if (!evidence.success) return blocked;
@@ -563,7 +564,7 @@ export function verifyProgramCandidateEvidence(
       return blocked;
     return verifyRoleBoundStoredCandidate(
       parsed.data.candidate,
-      [document, child],
+      [document, child, terminal],
       binding,
       { ...authority, evidenceAuthority: { storedVerification } },
       verification,
@@ -579,7 +580,7 @@ export function verifyProgramCandidateEvidence(
     );
     return linked.status === "verified" ? { ...linked, catalogueTitleInterval: undefined } : linked;
   }
-  if (child) return blocked;
+  if (child || terminal) return blocked;
   const parsed = proposal.safeParse(value);
   if (!parsed.success) return blocked;
   const { stepId, ...capture } = document;

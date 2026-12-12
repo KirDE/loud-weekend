@@ -47,8 +47,11 @@ import {
 import {
   nativeProgramDocumentCount,
   programCaptureInput,
+  proveProgramHtmlChainCaptures,
   requiredProgramHtmlChild,
+  type ProgramHtmlChainProof,
 } from "./program-captures.ts";
+import { chainedProgramHtmlTargetPath } from "./program-html-links.ts";
 import { projectDateReview } from "./review-date-plan.ts";
 import { verifyScopedLineupInterval } from "./review-lineup-scope.ts";
 import { prepareProgramCaptureSet, readSealedRecipePair } from "./sealed-replay.ts";
@@ -104,7 +107,11 @@ const matchesCandidateFields = ({
       allowedFields.includes("lineup") &&
       allowedFields.includes("status"))) &&
   (!evidenceAuthority.storedVerification ||
-    coversStoredVerification(allowedFields, evidenceAuthority.storedVerification.documentRoles));
+    coversStoredVerification(
+      allowedFields,
+      evidenceAuthority.storedVerification.documentRoles,
+      evidenceAuthority.storedVerification.partialAnnouncement,
+    ));
 
 const evidence = {
   version: z.literal(1),
@@ -122,6 +129,7 @@ const entryAcquisition = captureAcquisition.refine(
 const textAcquisition = captureAcquisition.refine(
   ({ contentType }) => contentType !== null && supportsCaptureFormat(contentType, "text"),
 );
+const chainedAcquisition = entryAcquisition.refine(({ contentType }) => contentType !== null);
 const selectionEvidence = { ...evidence, acquisition: z.tuple([entryAcquisition]) };
 const lineupSelection = z.strictObject({ ...selectionEvidence, ...lineupScope });
 const cardScope = { allowedFields: lineupScope.allowedFields, cardWitness: programCardWitnessRef };
@@ -139,15 +147,19 @@ const candidateSelection = z
     acquisition: z.union([
       z.tuple([entryAcquisition]),
       z.tuple([entryAcquisition, z.union([entryAcquisition, textAcquisition])]),
+      z.tuple([chainedAcquisition, chainedAcquisition, chainedAcquisition]),
     ]),
   })
-  .refine(({ acquisition: [, child], evidenceAuthority }) =>
-    evidenceAuthority.linkedText
+  .refine(({ acquisition, evidenceAuthority }) => {
+    const [, child] = acquisition;
+    if (evidenceAuthority.storedVerification?.partialAnnouncement) return acquisition.length === 3;
+    if (acquisition.length === 3) return false;
+    return evidenceAuthority.linkedText
       ? textAcquisition.safeParse(child).success
       : hasStoredVerificationChild(evidenceAuthority.storedVerification)
         ? entryAcquisition.safeParse(child).success
-        : child === undefined,
-  )
+        : child === undefined;
+  })
   .refine(matchesCandidateFields);
 export const programSelectionEvidence = z.union([
   lineupSelection,
@@ -164,6 +176,11 @@ export const isArchiveProgramScope = (scope: {
 export function isRequiredHtmlProgramScope(scope: ProgramSelectionEvidence) {
   return (
     "profile" in scope && hasStoredVerificationChild(scope.evidenceAuthority.storedVerification)
+  );
+}
+export function isChainedHtmlProgramScope(scope: ProgramSelectionEvidence | ProgramAuthority) {
+  return (
+    "profile" in scope && scope.evidenceAuthority.storedVerification?.partialAnnouncement === true
   );
 }
 export type StoredProgramDraft = Extract<
@@ -232,6 +249,11 @@ function matchesProgramDocumentAuthority(
 ) {
   const { evidenceAuthority } = authority;
   const verification = evidenceAuthority?.storedVerification;
+  if (binding.linkedHtmlChain)
+    return (
+      recipe.verificationExecution === "perDocument" &&
+      matchesStoredVerificationRoles(binding, verification)
+    );
   const roleProof = Boolean(recipe.verificationExecution || requiredProgramHtmlChild(binding));
   return (
     binding.documentPaths.length === nativeProgramDocumentCount(binding) &&
@@ -274,7 +296,11 @@ const receipt = z.object({
   revision: z.int().positive(),
   generation: z.int().positive(),
   editionId: id,
-  documents: z.union([z.tuple([approvalDocument]), z.tuple([approvalDocument, approvalDocument])]),
+  documents: z.union([
+    z.tuple([approvalDocument]),
+    z.tuple([approvalDocument, approvalDocument]),
+    z.tuple([approvalDocument, approvalDocument, approvalDocument]),
+  ]),
   programProof: selectionProof,
 });
 const programmedIntent = z.object({ [programSelectionReceiptKey]: digest });
@@ -381,6 +407,7 @@ export async function matchesProgramSourceAuthority(
   if (!("profile" in scope)) return recordsCompleteDateAuthority(review);
   if (isArchiveProgramScope(scope))
     return source.archiveEligible && recordsCompleteArchiveAuthority(review);
+  if (isChainedHtmlProgramScope(scope)) return false;
   if (
     review.review.fields.includes("ticketStatus") !==
     Boolean(scope.evidenceAuthority.stockStatement)
@@ -431,7 +458,8 @@ export async function prepareProgramSelection(
   cardPair?: ProgramCardPair | null,
   initialCardSelection = false,
 ) {
-  if (draft.binding.linkedHtmlChain)
+  const chain = draft.binding.linkedHtmlChain;
+  if (chain && (!approval || !isChainedHtmlProgramScope(approval)))
     return blocked("Executable recipe with chained HTML requires reviewed activation support");
   if (draft.binding.entryMaxBytes !== undefined && !isArchiveProgramScope(approval))
     return blocked("Executable recipe with a larger entry requires reviewed activation support");
@@ -459,8 +487,9 @@ export async function prepareProgramSelection(
   const linkedText = draft.binding.linkedText;
   if (
     !matchesProgramDocumentAuthority(draft, "profile" in approval ? approval : {}) ||
-    (isArchiveProgramScope(approval) && (linkedText || draft.binding.linkedHtml)) ||
-    captures.length !== draft.binding.documentPaths.length ||
+    (isArchiveProgramScope(approval) && (linkedText || draft.binding.linkedHtml || chain)) ||
+    captures.length !== nativeProgramDocumentCount(draft.binding) ||
+    (!chain && captures.length !== draft.binding.documentPaths.length) ||
     captures[0].format !== "html" ||
     !captures[0].body.trim() ||
     draft.programSha256 !== approval.programSha256
@@ -468,7 +497,9 @@ export async function prepareProgramSelection(
     return blocked(
       linkedText
         ? "Executable recipe requires the exact approved linked text pair"
-        : "Executable recipe requires one exact approved HTML document",
+        : chain
+          ? "Executable recipe requires the exact approved chained HTML captures"
+          : "Executable recipe requires one exact approved HTML document",
     );
   if (
     approval.expiresAt <= checkedAt ||
@@ -481,20 +512,24 @@ export async function prepareProgramSelection(
     return blocked("Executable recipe selection capture has expired or is outside retention");
 
   let sealed;
+  let chainProof: ProgramHtmlChainProof | undefined;
   try {
+    if (chain) chainProof = await proveProgramHtmlChainCaptures(draft.binding, captures);
     sealed = prepareProgramCaptureSet(
       draft.binding,
       draft.recipe,
       captures,
       approval.expiresAt,
       approval.acquisition,
+      undefined,
+      chainProof,
     );
   } catch {
     return blocked("Invalid executable recipe selection transport");
   }
   if (sealed.sha256 !== approval.manifestSha256)
     return blocked("Invalid executable recipe selection manifest");
-  const input = programCaptureInput(draft.binding, sealed.captures);
+  const input = programCaptureInput(draft.binding, sealed.captures, chainProof);
   const { runRecipeProgram } = await import("../recipe-program/runner.ts");
   const result = await runRecipeProgram(draft.recipe.source, input);
   if (result.status !== "parsed" || migrationDigest(result.value) !== approval.outputSha256)
@@ -515,7 +550,7 @@ export async function prepareProgramSelection(
       ...pins
     } = approval;
     const authority = { ...source, profile, allowedFields, evidenceAuthority };
-    const verification = await runStoredRecipeVerification(draft.recipe, input);
+    const verification = await runStoredRecipeVerification(draft.recipe, input, draft.binding);
     if (serializeCapturedProgramResult({ result, verification }) === null)
       return blocked("Executable recipe result exceeds its capture limit");
     const proof = verifyProgramCandidateEvidence(
@@ -527,12 +562,13 @@ export async function prepareProgramSelection(
       draft.binding.entryMaxBytes,
       verification,
       draft.binding,
+      input.documents[2],
     );
     if (proof.status === "blocked") return blocked(proof.reason);
     if (proof.status === "diagnostic" && !evidenceAuthority.archiveOnly)
       return blocked("Candidate cannot authorize selection");
     if (
-      isRequiredHtmlProgramScope(approval) &&
+      (isRequiredHtmlProgramScope(approval) || chain) &&
       (!("ticketSupplement" in proof.candidate) ||
         !proof.candidate.ticketSupplement ||
         proof.candidate.warnings.length)
@@ -541,6 +577,7 @@ export async function prepareProgramSelection(
     return {
       status: "verified" as const,
       documents: sealed.manifest.documents,
+      ...(chainProof && { chainProof }),
       programProof: {
         ...pins,
         pairSha256: sealed.manifest.pairSha256,
@@ -653,12 +690,15 @@ export async function readProgramSelectionProof(
   const {
     revision,
     editionId,
-    documents: [document, child],
+    documents: [document, child, terminal],
     programProof,
   } = parsed.data;
   const { authority } = programProof;
+  const chain = draft.binding.linkedHtmlChain;
   const childPath =
-    draft.binding.linkedText?.documentPath ?? requiredProgramHtmlChild(draft.binding)?.targetPath;
+    draft.binding.linkedText?.documentPath ??
+    requiredProgramHtmlChild(draft.binding)?.targetPath ??
+    chain?.first.targetPath;
   if (
     revision !== draft.revision ||
     parsed.data.generation !== generation ||
@@ -670,13 +710,20 @@ export async function readProgramSelectionProof(
     authority.editionYear !== draft.binding.editionYear ||
     document.url !== authority.sourceUrl ||
     (draft.binding.entryMaxBytes !== undefined && !isArchiveProgramScope(authority)) ||
-    (isArchiveProgramScope(authority) && (draft.binding.linkedText || draft.binding.linkedHtml)) ||
+    (isArchiveProgramScope(authority) &&
+      (draft.binding.linkedText || draft.binding.linkedHtml || chain)) ||
     !matchesProgramDocumentAuthority(draft, "profile" in authority ? authority : {}) ||
-    parsed.data.documents.length !== draft.binding.documentPaths.length ||
+    parsed.data.documents.length !== nativeProgramDocumentCount(draft.binding) ||
+    (!chain && parsed.data.documents.length !== draft.binding.documentPaths.length) ||
     (child &&
       (child.url !== draft.binding.origin + childPath ||
         child.observedAt < document.observedAt ||
         child.observedAt > audit.createdAt.toISOString())) ||
+    (terminal &&
+      (!child ||
+        !chainedProgramHtmlTargetPath(draft.binding, terminal.url) ||
+        terminal.observedAt < child.observedAt ||
+        terminal.observedAt > audit.createdAt.toISOString())) ||
     document.observedAt > audit.createdAt.toISOString() ||
     audit.createdAt.toISOString() >= programProof.expiresAt ||
     !(await matchesProgramRegistration(tx, sourceId, draft, programProof.registrationAuditId))

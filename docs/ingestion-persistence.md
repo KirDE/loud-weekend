@@ -165,9 +165,16 @@ the existing sandbox. It returns one root-relative path or withholds it.
 The transport follows only a visible, enabled link in the preceding
 capture to an exact path on the bound origin. A failed step discards the
 collection under the existing deadline, per-document limits and backoff.
-Preview and sealed replay reproduce discovery before accepting the three
-ordered roles. This binding is available for dormant verification. Native
-selection requires a reviewed composed-source publication scope.
+Protected preview, selection preflight and retained evidence reads reproduce
+discovery from the exact captures before accepting the three ordered roles.
+The stored verifier can check a partial lineup announcement and ordinary
+admission separately. It runs once per role with a single shared wall limit.
+The entry witnesses the ticket fields, the terminal article witnesses the
+lineup and its partial status, and the navigation page witnesses only its
+link. Every verified field carries the URL, observation time and digest of its
+own document. An unknown or conflicting report withholds publication.
+Selection stays unavailable until the composed-source publication scope is
+reviewed end to end.
 
 A binding may instead name one required HTML child using
 `linkedHtml.children: [{ kind: "requiredDocument", role, targetPath }]`.

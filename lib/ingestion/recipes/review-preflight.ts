@@ -138,6 +138,7 @@ async function replayProgramReview(
     authority,
     baseline,
     capture.verificationResult,
+    capture.chainProof,
   );
   if (projected.status === "blocked") return projected;
   if (
