@@ -2,18 +2,98 @@ import type { Prisma } from "@prisma/client";
 import type { Festival } from "../../domain/festival.ts";
 import { notificationEventsForChanges } from "../notification-events.ts";
 import { evaluateCandidate } from "../policy.ts";
-import type { FestivalCandidate } from "../types.ts";
+import {
+  matchesProgramAnnouncementInterval,
+  type ProgramAnnouncementInterval,
+} from "../recipe-program/stored-verification.ts";
+import type { FestivalCandidate, IngestionResult } from "../types.ts";
 import type { RecipeCatalogueContext } from "./catalogue-context.ts";
 
 type Baseline = Extract<RecipeCatalogueContext, { version: 4 | 5 }>;
+type CandidatePolicy = boolean | { announcementInterval: ProgramAnnouncementInterval | null };
+type AnnouncementDecision = "unchanged" | "rosterAdditions" | "ordinaryAdmission" | "held";
 const lower = <Status extends string>(value: Status) => value.toLowerCase() as Lowercase<Status>;
+
+async function decidePartialAnnouncement(
+  tx: Prisma.TransactionClient,
+  baseline: Baseline,
+  result: IngestionResult,
+  interval: ProgramAnnouncementInterval | null,
+): Promise<AnnouncementDecision> {
+  const { candidate, changes } = result;
+  const { evidence, fetchedAt, sourceUrl, observedEditionYears } = candidate;
+  if (
+    !matchesProgramAnnouncementInterval(baseline, interval) ||
+    candidate.warnings.length ||
+    candidate.artistListMode !== "additive" ||
+    candidate.lineupScope !== "announcement" ||
+    candidate.status !== "partial" ||
+    candidate.headliners !== undefined ||
+    candidate.startDate !== undefined ||
+    candidate.endDate !== undefined ||
+    !candidate.lineup?.length ||
+    observedEditionYears.length !== 1 ||
+    observedEditionYears[0] !== baseline.year ||
+    (candidate.ticketStatus !== "available" && candidate.ticketStatus !== "sold_out") ||
+    candidate.ticketsUrl !== sourceUrl ||
+    evidence.length !== 4 ||
+    changes.some(({ reviewRequired }) => reviewRequired)
+  )
+    return "held";
+  const [roster, status, link, stock] = ["lineup", "status", "ticketsUrl", "ticketStatus"].map(
+    (field) => evidence.find((item) => item.field === field),
+  );
+  if (
+    !roster ||
+    !status ||
+    !link ||
+    !stock ||
+    evidence.some(
+      (item) => item.adapter !== "recipe-program" || !item.contentHash || !item.excerpt,
+    ) ||
+    roster.sourceUrl === sourceUrl ||
+    roster.observedAt < fetchedAt ||
+    status.sourceUrl !== roster.sourceUrl ||
+    status.observedAt !== roster.observedAt ||
+    status.contentHash !== roster.contentHash ||
+    link.sourceUrl !== sourceUrl ||
+    stock.sourceUrl !== sourceUrl ||
+    link.observedAt !== fetchedAt ||
+    stock.observedAt !== fetchedAt ||
+    stock.contentHash !== link.contentHash
+  )
+    return "held";
+  if (!changes.length) return result.reviewReasons.length ? "held" : "unchanged";
+  if (changes.every(({ field, kind }) => field === "lineup" && kind === "artist_added"))
+    return "rosterAdditions";
+  if (
+    !result.publishable ||
+    changes.some(
+      ({ field, kind }) =>
+        !(
+          (field === "ticketStatus" && kind === "ticket_status_changed") ||
+          (field === "ticketsUrl" && kind === "tickets_changed")
+        ),
+    )
+  )
+    return "held";
+  const newer = await tx.editionProvenance.findFirst({
+    where: {
+      editionId: baseline.editionId,
+      field: { in: changes.map(({ field }) => field) },
+      checkedAt: { gt: new Date(link.observedAt) },
+    },
+    select: { id: true },
+  });
+  return newer ? "held" : "ordinaryAdmission";
+}
 
 /** Reconcile the original candidate with the edition and identity projection used by ingestion. */
 export async function planProgramCandidate(
   tx: Prisma.TransactionClient,
   baseline: Baseline,
   candidate: FestivalCandidate,
-  reviewOnly = false,
+  policy: CandidatePolicy = false,
 ) {
   if (candidate.city !== undefined && baseline.version !== 5)
     return { status: "blocked" as const, reason: "missingBaseline" as const };
@@ -55,9 +135,9 @@ export async function planProgramCandidate(
       .map(({ artist }) => artist.name),
   };
   const result = evaluateCandidate(current, candidate, artists);
-  if (reviewOnly && result.changes.length && !result.reviewReasons.length)
+  if (policy === true && result.changes.length && !result.reviewReasons.length)
     result.reviewReasons.push("The approved source scope requires review of changes");
-  if (reviewOnly) result.publishable = false;
+  if (policy === true) result.publishable = false;
   const cityChange = result.changes.find(({ field }) => field === "city");
   if (cityChange) {
     const reason = "The festival city is shared across editions and requires protected review";
@@ -65,6 +145,17 @@ export async function planProgramCandidate(
     cityChange.reason = reason;
     result.publishable = false;
     if (!result.reviewReasons.includes(reason)) result.reviewReasons.push(reason);
+  }
+  const announcementDecision =
+    typeof policy === "object"
+      ? await decidePartialAnnouncement(tx, baseline, result, policy.announcementInterval)
+      : undefined;
+  if (announcementDecision && announcementDecision !== "ordinaryAdmission") {
+    result.publishable = false;
+    if (announcementDecision === "held")
+      result.reviewReasons.push("The partial announcement did not prove one eligible change group");
+    else if (announcementDecision === "rosterAdditions" && !result.reviewReasons.length)
+      result.reviewReasons.push("The approved announcement requires review of lineup additions");
   }
   // Navigation alone does not establish that ordinary admission is on sale.
   const notificationChanges =
@@ -75,10 +166,10 @@ export async function planProgramCandidate(
     status: "planned" as const,
     result,
     artists,
-    notificationEvents: notificationEventsForChanges(
-      current,
-      notificationChanges,
-      result.fetchedAt,
-    ),
+    ...(announcementDecision && { announcementDecision }),
+    notificationEvents:
+      announcementDecision && announcementDecision !== "ordinaryAdmission"
+        ? []
+        : notificationEventsForChanges(current, notificationChanges, result.fetchedAt),
   };
 }

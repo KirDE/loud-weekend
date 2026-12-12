@@ -158,5 +158,8 @@ export function programReviewPreview(
       },
       diagnostic: verified.status === "diagnostic",
     }),
+    ...("announcementInterval" in verified && {
+      announcementInterval: verified.announcementInterval,
+    }),
   };
 }

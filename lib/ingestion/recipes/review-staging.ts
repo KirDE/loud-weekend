@@ -307,7 +307,7 @@ export function completeStagedRecipeReview(
               tx,
               match.baseline,
               match.programCandidate,
-              match.programReviewOnly,
+              match.programCandidatePolicy ?? match.programReviewOnly,
             )
           : undefined;
       const admissionWarning =
@@ -353,6 +353,8 @@ export function completeStagedRecipeReview(
       const rosterAdditions =
         match.programReviewRosterAdditions &&
         candidatePlan?.status === "planned" &&
+        (!match.programCandidatePolicy ||
+          candidatePlan.announcementDecision === "rosterAdditions") &&
         (match.baseline.version === 4 || match.baseline.version === 5) &&
         (await planProgramRosterAdditions(tx, match.baseline, candidatePlan));
       if (
@@ -360,6 +362,7 @@ export function completeStagedRecipeReview(
         rosterAdditions ||
         (candidatePlan?.status === "planned" &&
           !match.programReviewOnly &&
+          !match.programCandidatePolicy &&
           requiresProgramCandidateDateDecision(candidatePlan.result))
       ) {
         await queueRecipeImportEvent(

@@ -25,6 +25,7 @@ import { serializeCapturedProgramResult } from "../recipe-program/protocol.ts";
 import {
   coversStoredVerification,
   hasStoredVerificationChild,
+  matchesProgramAnnouncementInterval,
   matchesStoredVerificationRoles,
   runStoredRecipeVerification,
   storedVerificationAuthority,
@@ -407,7 +408,13 @@ export async function matchesProgramSourceAuthority(
   if (!("profile" in scope)) return recordsCompleteDateAuthority(review);
   if (isArchiveProgramScope(scope))
     return source.archiveEligible && recordsCompleteArchiveAuthority(review);
-  if (isChainedHtmlProgramScope(scope)) return false;
+  if (isChainedHtmlProgramScope(scope))
+    return recordsCompleteCandidateAuthority(
+      review,
+      scope.allowedFields,
+      "composedDocuments",
+      "partialAnnouncement",
+    );
   if (
     review.review.fields.includes("ticketStatus") !==
     Boolean(scope.evidenceAuthority.stockStatement)
@@ -567,6 +574,12 @@ export async function prepareProgramSelection(
     if (proof.status === "blocked") return blocked(proof.reason);
     if (proof.status === "diagnostic" && !evidenceAuthority.archiveOnly)
       return blocked("Candidate cannot authorize selection");
+    if (
+      chain &&
+      (!("announcementInterval" in proof) ||
+        !matchesProgramAnnouncementInterval(baseline, proof.announcementInterval))
+    )
+      return blocked("Executable announcement interval does not match the reviewed edition");
     if (
       (isRequiredHtmlProgramScope(approval) || chain) &&
       (!("ticketSupplement" in proof.candidate) ||

@@ -432,7 +432,9 @@ export async function prepareRecipeImportEvent(
                 ? !("profile" in selection.programAuthority) ||
                   (dispatch.decision === "rosterAdditions" &&
                     !selection.programAuthority.evidenceAuthority.storedVerification
-                      ?.reviewRosterAdditions)
+                      ?.reviewRosterAdditions &&
+                    !selection.programAuthority.evidenceAuthority.storedVerification
+                      ?.partialAnnouncement)
                 : "profile" in selection.programAuthority ||
                   selection.programAuthority.allowedFields[0] !== "startDate") ||
               dispatch.editionId !== selection.editionId ||

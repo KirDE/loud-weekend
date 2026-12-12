@@ -1,0 +1,249 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { planProgramCandidate } from "../lib/ingestion/recipes/program-candidate-plan.ts";
+import { planProgramRosterAdditions } from "../lib/ingestion/recipes/program-roster-plan.ts";
+import { recordsCompleteCandidateAuthority } from "../lib/ingestion/recipes/source-authority.ts";
+
+const sourceUrl = "https://festival.example.test/edition/";
+const articleUrl = "https://festival.example.test/news/announcement/";
+const entryAt = "2026-12-10T01:00:00.001Z";
+const articleAt = "2026-12-10T01:00:00.005Z";
+const dates = { startDate: "2027-08-19", endDate: "2027-08-22" };
+const policy = { announcementInterval: dates };
+const candidateFields = ["lineup", "status", "ticketsUrl", "ticketStatus"];
+const artists = ["Existing Headliner", "Existing Artist", "New Artist", "Another Artist"].map(
+  (name, index) => ({
+    id: "artist-" + index,
+    slug: "artist-" + index,
+    name,
+    identityState: "LINKED",
+    aliases: [],
+  }),
+);
+const baseline = {
+  editionId: "edition",
+  festivalId: "festival-id",
+  version: 4,
+  year: 2027,
+  ...dates,
+  status: "PARTIAL",
+  completeness: "PARTIAL",
+  organizerName: null,
+  organizerPublicationId: null,
+  lineup: artists.slice(0, 2).map((artist, index) => ({
+    artistId: artist.id,
+    artist: { name: artist.name, aliases: artist.aliases },
+    status: "ANNOUNCED",
+    billing: index === 0 ? "HEADLINER" : "LINEUP",
+    position: 0,
+  })),
+  tickets: { ticketStatus: "AVAILABLE", ticketsUrl: sourceUrl, provenanceSha256: "a".repeat(64) },
+};
+
+function fixture({ identities = artists, newer = false, final = false } = {}) {
+  const freshness = [];
+  const tx = {
+    festival: {
+      findUnique: async () => ({
+        slug: "example-festival",
+        name: "Example Festival",
+        country: "France",
+        countryCode: "FR",
+        officialUrl: sourceUrl,
+        updatedAt: new Date(entryAt),
+        genres: [],
+      }),
+    },
+    artist: { findMany: async () => identities },
+    festivalEdition: {
+      findUnique: async () =>
+        final
+          ? { completeness: "COMPLETE", finalLineupFingerprint: "locked" }
+          : { completeness: "PARTIAL", finalLineupFingerprint: null },
+    },
+    editionProvenance: {
+      findFirst: async ({ where }) => {
+        freshness.push(where);
+        return newer ? { id: "newer" } : null;
+      },
+    },
+  };
+  return { tx, freshness };
+}
+
+function candidate({
+  lineup = ["Existing Headliner", "Existing Artist"],
+  ticketStatus = "available",
+} = {}) {
+  return {
+    schemaVersion: 1,
+    festivalSlug: "example-festival",
+    sourceUrl,
+    fetchedAt: entryAt,
+    status: "partial",
+    artistListMode: "additive",
+    lineupScope: "announcement",
+    observedEditionYears: [2027],
+    lineup,
+    ticketsUrl: sourceUrl,
+    ticketStatus,
+    warnings: [],
+    ticketSupplement: { sourceUrl, ticketUrl: sourceUrl, editionYear: 2027 },
+    evidence: candidateFields.map((field) => {
+      const admission = field === "ticketsUrl" || field === "ticketStatus";
+      return {
+        field,
+        adapter: "recipe-program",
+        sourceUrl: admission ? sourceUrl : articleUrl,
+        observedAt: admission ? entryAt : articleAt,
+        contentHash: (admission ? "a" : "b").repeat(64),
+        excerpt: "Verified " + field,
+      };
+    }),
+  };
+}
+
+test("approved sparse announcements retain both billing groups and propose ordered new lineup identities", async () => {
+  const { tx, freshness } = fixture();
+  const observed = candidate({ lineup: ["Another Artist", "Existing Headliner", "New Artist"] });
+  const plan = await planProgramCandidate(tx, baseline, observed, policy);
+  assert.equal(plan.status, "planned");
+  assert.equal(plan.announcementDecision, "rosterAdditions");
+  assert.equal(plan.result.publishable, false);
+  assert.deepEqual(plan.notificationEvents, []);
+  assert.deepEqual(
+    plan.result.changes.map(({ field, kind, after }) => [field, kind, after]),
+    [
+      ["lineup", "artist_added", "Another Artist"],
+      ["lineup", "artist_added", "New Artist"],
+    ],
+  );
+  const added = await planProgramRosterAdditions(tx, baseline, plan);
+  assert.deepEqual(
+    added.map(({ field, artists, evidence }) => ({
+      field,
+      ids: artists.map(({ id }) => id),
+      source: evidence.sourceUrl,
+      at: evidence.observedAt,
+    })),
+    [{ field: "lineup", ids: ["artist-3", "artist-2"], source: articleUrl, at: articleAt }],
+  );
+  assert.deepEqual(freshness[0].field.in, ["lineup"]);
+  assert.equal(freshness[0].checkedAt.gt.toISOString(), articleAt);
+  const after = {
+    ...baseline,
+    lineup: [
+      ...baseline.lineup,
+      ...added[0].artists.map((artist, position) => ({
+        artistId: artist.id,
+        artist: { name: artist.name, aliases: [] },
+        billing: "LINEUP",
+        position: position + 1,
+        status: "ANNOUNCED",
+      })),
+    ],
+  };
+  const repeat = await planProgramCandidate(tx, after, observed, policy);
+  assert.equal(repeat.announcementDecision, "unchanged");
+  assert.deepEqual(repeat.result.changes, []);
+  assert.deepEqual(repeat.notificationEvents, []);
+});
+
+test("pure ordinary admission uses the existing ticket plan and mixes never publish", async () => {
+  const soldOut = candidate({ ticketStatus: "sold_out" });
+  const { tx, freshness } = fixture();
+  const plan = await planProgramCandidate(tx, baseline, soldOut, policy);
+  assert.equal(plan.announcementDecision, "ordinaryAdmission");
+  assert.equal(plan.result.publishable, true);
+  assert.deepEqual(
+    plan.result.changes.map(({ field, after }) => [field, after]),
+    [["ticketStatus", "sold_out"]],
+  );
+  assert.deepEqual(
+    plan.notificationEvents.map(({ type }) => type),
+    ["TICKETS_SOLD_OUT"],
+  );
+  assert.equal(freshness[0].checkedAt.gt.toISOString(), entryAt);
+  assert.equal(await planProgramRosterAdditions(tx, baseline, plan), null);
+  const sold = { ...baseline, tickets: { ...baseline.tickets, ticketStatus: "SOLD_OUT" } };
+  const resumed = await planProgramCandidate(tx, sold, candidate(), policy);
+  assert.equal(resumed.announcementDecision, "ordinaryAdmission");
+  assert.deepEqual(
+    resumed.notificationEvents.map(({ type }) => type),
+    ["TICKETS_ON_SALE"],
+  );
+  const mixed = await planProgramCandidate(
+    tx,
+    baseline,
+    candidate({ lineup: ["New Artist"], ticketStatus: "sold_out" }),
+    policy,
+  );
+  assert.equal(mixed.announcementDecision, "held");
+  assert.equal(mixed.result.publishable, false);
+  assert.deepEqual(mixed.notificationEvents, []);
+  assert.equal(await planProgramRosterAdditions(tx, baseline, mixed), null);
+});
+
+test("independent article dates, exact roles and unambiguous existing identities fence both decisions", async () => {
+  const { tx } = fixture();
+  const good = candidate({ lineup: ["New Artist"] });
+  const wrongRole = {
+    ...good,
+    evidence: good.evidence.map((item) =>
+      item.field === "status" ? { ...item, sourceUrl } : item,
+    ),
+  };
+  for (const [observed, reviewPolicy, catalogue] of [
+    [good, { announcementInterval: null }, baseline],
+    [good, policy, { ...baseline, endDate: "2027-08-21" }],
+    [wrongRole, policy, baseline],
+    [candidate({ ticketStatus: "unknown" }), policy, baseline],
+    [good, policy, { ...baseline, status: "TBA" }],
+  ]) {
+    const plan = await planProgramCandidate(tx, catalogue, observed, reviewPolicy);
+    assert.equal(plan.announcementDecision, "held");
+    assert.equal(plan.result.publishable, false);
+    assert.deepEqual(plan.notificationEvents, []);
+  }
+  for (const blocked of [
+    fixture({ identities: artists.slice(0, 2) }),
+    fixture({ identities: [...artists, { ...artists[2], id: "other-owner" }] }),
+    fixture({ newer: true }),
+    fixture({ final: true }),
+  ]) {
+    const plan = await planProgramCandidate(blocked.tx, baseline, good, policy);
+    assert.equal(await planProgramRosterAdditions(blocked.tx, baseline, plan), null);
+  }
+  const staleTickets = fixture({ newer: true });
+  const stale = await planProgramCandidate(
+    staleTickets.tx,
+    baseline,
+    candidate({ ticketStatus: "sold_out" }),
+    policy,
+  );
+  assert.equal(stale.announcementDecision, "held");
+  assert.deepEqual(stale.notificationEvents, []);
+});
+
+test("only explicit composed authority covers partial announcements and ordinary admission", () => {
+  const review = {
+    transport: "composedDocuments",
+    fields: ["lineup", "status", "ordinaryAdmission"],
+    effects: ["publication", "manualReview", "otherNotifications"],
+  };
+  const approved = (value) =>
+    recordsCompleteCandidateAuthority(
+      { id: "approved", review: value },
+      candidateFields,
+      "composedDocuments",
+      "partialAnnouncement",
+    );
+  assert.equal(approved(review), true);
+  assert.equal(approved({ ...review, transport: "directEntry" }), false);
+  assert.equal(
+    approved({ ...review, fields: ["lineup", "status", "ticketsUrl", "ticketStatus"] }),
+    false,
+  );
+  assert.equal(approved({ ...review, effects: [...review.effects, "provider"] }), false);
+  assert.equal(approved({ ...review, effects: ["publication", "otherNotifications"] }), false);
+});

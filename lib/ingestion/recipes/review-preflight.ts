@@ -163,6 +163,7 @@ async function replayProgramReview(
     authority,
     dateObservation: projected.dateObservation,
     programCandidate: projected.programCandidate,
+    announcementInterval: projected.announcementInterval,
     programDiagnostic: projected.diagnostic,
     programEntryFetchUrl: recipeEntryFetchUrl(draft.binding),
     dateWitnesses: projected.dateWitnesses,
@@ -460,6 +461,10 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
   if (expiresAt <= checkedAt) return blocked("captureExpired");
   if (!completed && (application || !source.leaseExpiresAt || source.leaseExpiresAt <= checkedAt))
     return blocked("attemptNotCurrent");
+  const storedVerification =
+    authority && "profile" in authority
+      ? authority.evidenceAuthority.storedVerification
+      : undefined;
   return {
     status: matched,
     checkedAt: checkedAt.toISOString(),
@@ -477,14 +482,16 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     admissionObservation,
     ...(programCandidate && {
       programCandidate,
-      ...(programReplay?.status === "replayed" &&
-        "profile" in programReplay.authority &&
-        programReplay.authority.evidenceAuthority.storedVerification?.reviewOnly && {
-          programReviewOnly: true as const,
-          ...(programReplay.authority.evidenceAuthority.storedVerification
-            .reviewRosterAdditions && {
-            programReviewRosterAdditions: true as const,
-          }),
+      ...(storedVerification?.reviewOnly && { programReviewOnly: true as const }),
+      ...((storedVerification?.reviewRosterAdditions ||
+        storedVerification?.partialAnnouncement) && {
+        programReviewRosterAdditions: true as const,
+      }),
+      ...(storedVerification?.partialAnnouncement &&
+        programReplay?.status === "replayed" && {
+          programCandidatePolicy: {
+            announcementInterval: programReplay.announcementInterval ?? null,
+          },
         }),
       programDiagnostic: programReplay?.status === "replayed" && programReplay.programDiagnostic,
       programRequiredHtml:
@@ -727,7 +734,7 @@ export async function inspectStagedRecipeReview(
             tx,
             match.baseline,
             match.programCandidate,
-            match.programReviewOnly,
+            match.programCandidatePolicy ?? match.programReviewOnly,
           )
         : undefined;
     return match.status === "blocked"
