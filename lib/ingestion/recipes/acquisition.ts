@@ -19,7 +19,7 @@ import {
 } from "./program-captures.ts";
 import {
   discoverProgramHtmlChainLink,
-  discoverProgramHtmlChildren,
+  discoverLiveProgramHtmlChildren,
   provesProgramHtmlChainLink,
 } from "./program-html-links.ts";
 import { diagnoseRecipeReplay } from "./replay.ts";
@@ -326,7 +326,6 @@ export function createProgramAcquirer(
     const acquireHtml = async (
       url: string,
       from: Capture,
-      requireMediaType: boolean,
     ): Promise<{ capture: Capture; receipt: CaptureAcquisition } | Failure> => {
       const result = await acquireOne(
         binding.origin,
@@ -338,8 +337,7 @@ export function createProgramAcquirer(
         from,
       );
       if ("reason" in result) return result;
-      if (requireMediaType && result.receipt.contentType === null)
-        return { reason: "unexpectedContentType" };
+      if (result.receipt.contentType === null) return { reason: "unexpectedContentType" };
       if (!result.body.trim()) return { reason: "emptyBody" };
       if (result.observedAt < from.observedAt) return { reason: "transport" };
       const { receipt, ...input } = result;
@@ -383,12 +381,12 @@ export function createProgramAcquirer(
       const firstUrl = binding.origin + first.targetPath;
       if (!provesProgramHtmlChainLink(binding, parent, firstUrl))
         return unavailable(first.role, { reason: "linkEvidence" });
-      const intermediate = await acquireHtml(firstUrl, parent, true);
+      const intermediate = await acquireHtml(firstUrl, parent);
       if ("reason" in intermediate) return unavailable(first.role, intermediate);
       const secondUrl = await discoverProgramHtmlChainLink(binding, intermediate.capture, deadline);
       if (!secondUrl)
         return unavailable(second.role, { reason: signal.aborted ? "deadline" : "linkEvidence" });
-      const final = await acquireHtml(secondUrl, intermediate.capture, true);
+      const final = await acquireHtml(secondUrl, intermediate.capture);
       if ("reason" in final) return unavailable(second.role, final);
       return {
         captures: [parent, intermediate.capture, final.capture],
@@ -397,17 +395,16 @@ export function createProgramAcquirer(
       };
     }
     if (binding.linkedHtml) {
-      const requiredDocument = binding.linkedHtml.children.length === 1;
-      if (requiredDocument && receipt.contentType === null)
+      if (receipt.contentType === null)
         return unavailable("entry", { reason: "unexpectedContentType" });
-      const discovery = discoverProgramHtmlChildren(binding, parent);
+      const discovery = await discoverLiveProgramHtmlChildren(binding, parent, deadline);
       if (discovery.status !== "proved")
         return unavailable(discovery.role, { reason: "linkEvidence" });
       const captures = [parent];
       const acquisition = [receipt];
       for (const role of discovery.roles) {
         if (role.outcome === "absent") continue;
-        const result = await acquireHtml(role.url, parent, requiredDocument);
+        const result = await acquireHtml(role.url, parent);
         if ("reason" in result) return unavailable(role.role, result);
         if (result.capture.observedAt < captures.at(-1)!.observedAt)
           return unavailable(role.role, { reason: "transport" });

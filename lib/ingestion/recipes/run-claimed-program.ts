@@ -26,7 +26,7 @@ import {
 import { verifyProgramObservation } from "./program-review-preview.ts";
 import type { ProgramAuthority } from "./program-selection.ts";
 import { RecipeReplayError } from "./replay.ts";
-import type { RecipeBinding } from "./schema.ts";
+import { selectedProgramLink, type RecipeBinding } from "./schema.ts";
 import type { ProgramCaptureOutcome } from "./sealed-replay.ts";
 
 type Claim = NonNullable<Awaited<ReturnType<typeof claimRecipeSourceLease>>>;
@@ -112,14 +112,17 @@ export async function runClaimedProgram(
       };
     const chain = draft.binding.linkedHtmlChain;
     let chainProof: ProgramHtmlChainProof | undefined;
-    if (chain) {
+    const chooser = selectedProgramLink(draft.binding);
+    if (chain || chooser) {
       try {
         chainProof = await proveProgramHtmlChainCaptures(draft.binding, collected.captures);
       } catch (error) {
         if (!(error instanceof RecipeReplayError)) throw error;
         return {
           status: "captureUnavailable" as const,
-          failures: [{ stepId: chain.second.role, reason: "linkEvidence" as const }],
+          failures: [
+            { stepId: chain?.second.role ?? chooser!.role, reason: "linkEvidence" as const },
+          ],
         };
       }
     }

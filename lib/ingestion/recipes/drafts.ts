@@ -10,6 +10,8 @@ import { replayRecipe } from "./replay.ts";
 import {
   RecipeTargetError,
   followProgramHtmlChild,
+  optionalProgramHtml,
+  selectedProgramLink,
   recipeBinding,
   recipeEntryFetchUrl,
   recipeProgram,
@@ -179,6 +181,9 @@ export function validateStoredRecipeDraft(
   const binding = recipeBinding.parse(bindingInput);
   const recipe = recipeProgram.parse(recipeInput);
   const verifiesChain = binding.linkedHtmlChain && recipe.verificationExecution === "perDocument";
+  const optional = optionalProgramHtml(binding);
+  if (optional && (recipe.verificationExecution || (optional.length === 1 && !recipe.verification)))
+    throw new RecipeTargetError("Optional HTML requires a verifier over the exact documents");
   const follow = followProgramHtmlChild(binding);
   if (binding.pageSequence && (!recipe.verification || recipe.verificationExecution))
     throw new RecipeTargetError("Page sequences require verification of the full capture set");
@@ -191,7 +196,10 @@ export function validateStoredRecipeDraft(
     throw new RecipeTargetError("Registered transport needs a verifier over the exact documents");
   if (
     recipe.verification &&
-    ((binding.documentPaths.length !== 1 && !requiredProgramHtmlChild(binding) && !verifiesChain) ||
+    ((binding.documentPaths.length !== 1 &&
+      !requiredProgramHtmlChild(binding) &&
+      !verifiesChain &&
+      !optional) ||
       (binding.entryFetchPath && !binding.registeredFetchUrl && recipe.verificationExecution) ||
       binding.entryMaxBytes)
   )
@@ -381,7 +389,9 @@ export async function previewRecipeDraft(
   const draft = await loadStoredRecipeDraft(db, key);
   if (draft.kind === "declarative") return replayRecipe(draft.binding, draft.recipe, captures);
   const chainProof =
-    (draft.binding.linkedHtmlChain || draft.binding.pageSequence) &&
+    (draft.binding.linkedHtmlChain ||
+      selectedProgramLink(draft.binding) ||
+      draft.binding.pageSequence) &&
     (await proveProgramHtmlChainCaptures(draft.binding, captures));
   const input = programCaptureInput(draft.binding, captures, chainProof);
   const { runRecipeProgram, runPageSequenceProgram } = await import("../recipe-program/runner.ts");

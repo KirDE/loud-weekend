@@ -50,13 +50,19 @@ import {
 } from "./drafts.ts";
 import {
   nativeProgramDocumentCount,
+  validNativeProgramCount,
   programCaptureInput,
   proveProgramHtmlChainCaptures,
   requiredProgramHtmlChild,
   ticketDocumentRoutes,
   type ProgramHtmlChainProof,
 } from "./program-captures.ts";
-import { chainedProgramHtmlTargetPath, matchesProgramHtmlTarget } from "./program-html-links.ts";
+import {
+  chainedProgramHtmlTargetPath,
+  matchesProgramHtmlTarget,
+  programHtmlDiscovery,
+  programHtmlUrls,
+} from "./program-html-links.ts";
 import { projectDateReview } from "./review-date-plan.ts";
 import { verifyScopedLineupInterval } from "./review-lineup-scope.ts";
 import { prepareProgramCaptureSet, readSealedRecipePair } from "./sealed-replay.ts";
@@ -67,7 +73,12 @@ import {
   recordsCompleteCandidateAuthority,
   recordsCompleteDateAuthority,
 } from "./source-authority.ts";
-import { followProgramHtmlChild, recipeEntryFetchUrl } from "./schema.ts";
+import {
+  followProgramHtmlChild,
+  optionalProgramHtml,
+  selectedProgramLink,
+  recipeEntryFetchUrl,
+} from "./schema.ts";
 import { campingSourceHost } from "../../catalog/camping-facts.ts";
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
@@ -175,6 +186,11 @@ const candidateSelection = z
     if (evidenceAuthority.storedVerification?.partialAnnouncement)
       return acquisition.length === 3 && chainedAcquisition.safeParse(acquisition[2]).success;
     const stored = evidenceAuthority.storedVerification;
+    if (stored?.completeCandidate?.optionalHtml)
+      return (
+        hasLinkedVerificationRole(stored) &&
+        acquisition.every((step) => chainedAcquisition.safeParse(step).success)
+      );
     if (stored?.completeCandidate && hasStoredVerificationChild(stored))
       return (
         acquisition.length >= 2 &&
@@ -203,12 +219,24 @@ export const isArchiveProgramScope = (scope: {
 }) => scope.profile === "candidate" && scope.evidenceAuthority?.archiveOnly === true;
 export function isRequiredHtmlProgramScope(scope: ProgramSelectionEvidence) {
   return (
-    "profile" in scope && hasStoredVerificationChild(scope.evidenceAuthority.storedVerification)
+    "profile" in scope &&
+    !isOptionalHtmlProgramScope(scope) &&
+    hasStoredVerificationChild(scope.evidenceAuthority.storedVerification)
   );
+}
+export function isOptionalHtmlProgramScope(scope: ProgramSelectionEvidence) {
+  return (
+    "profile" in scope &&
+    scope.evidenceAuthority.storedVerification?.completeCandidate?.optionalHtml === true
+  );
+}
+export function acceptsThreeHtmlCaptures(scope: ProgramSelectionEvidence) {
+  return isChainedHtmlProgramScope(scope) || isOptionalHtmlProgramScope(scope);
 }
 export function isTicketDocumentScope(scope: ProgramSelectionEvidence) {
   return (
     "profile" in scope &&
+    !isOptionalHtmlProgramScope(scope) &&
     !!scope.evidenceAuthority.storedVerification?.completeCandidate &&
     hasStoredVerificationChild(scope.evidenceAuthority.storedVerification) &&
     (scope.acquisition.length === 3 || !entryAcquisition.safeParse(scope.acquisition[1]).success)
@@ -265,6 +293,7 @@ const selectionProof = z.union([
       authority: candidateAuthority,
       authorityAuditId: id,
       initialDiagnostic: z.literal(true).optional(),
+      optionalHtml: programHtmlDiscovery.optional(),
       archivePredecessor: programArchivePredecessor.optional(),
     })
     .refine(
@@ -574,7 +603,7 @@ export async function prepareProgramSelection(
   if (
     !matchesProgramDocumentAuthority(draft, "profile" in approval ? approval : {}) ||
     (isArchiveProgramScope(approval) && (linkedText || draft.binding.linkedHtml || chain)) ||
-    captures.length !== nativeProgramDocumentCount(draft.binding) ||
+    !validNativeProgramCount(draft.binding, captures.length) ||
     captures[0].format !== "html" ||
     !captures[0].body.trim() ||
     draft.programSha256 !== approval.programSha256
@@ -599,7 +628,8 @@ export async function prepareProgramSelection(
   let sealed;
   let chainProof: ProgramHtmlChainProof | undefined;
   try {
-    if (chain) chainProof = await proveProgramHtmlChainCaptures(draft.binding, captures);
+    if (chain || selectedProgramLink(draft.binding))
+      chainProof = await proveProgramHtmlChainCaptures(draft.binding, captures);
     sealed = prepareProgramCaptureSet(
       draft.binding,
       draft.recipe,
@@ -687,6 +717,7 @@ export async function prepareProgramSelection(
         ...pins,
         pairSha256: sealed.manifest.pairSha256,
         authority,
+        ...(optionalProgramHtml(draft.binding) && { optionalHtml: sealed.manifest.linkedHtml }),
         ...(proof.status === "diagnostic" && { initialDiagnostic: true as const }),
       },
     };
@@ -802,6 +833,9 @@ export async function readProgramSelectionProof(
   const chain = draft.binding.linkedHtmlChain;
   const follow = followProgramHtmlChild(draft.binding);
   const tickets = ticketDocumentRoutes(draft.binding);
+  const optional = optionalProgramHtml(draft.binding);
+  const discovery = "optionalHtml" in programProof ? programProof.optionalHtml : undefined;
+  const urls = programHtmlUrls(draft.binding, discovery);
   const childPath =
     draft.binding.linkedText?.documentPath ??
     requiredProgramHtmlChild(draft.binding)?.targetPath ??
@@ -820,18 +854,24 @@ export async function readProgramSelectionProof(
     (isArchiveProgramScope(authority) &&
       (draft.binding.linkedText || draft.binding.linkedHtml || chain)) ||
     !matchesProgramDocumentAuthority(draft, "profile" in authority ? authority : {}) ||
-    parsed.data.documents.length !== nativeProgramDocumentCount(draft.binding) ||
+    !validNativeProgramCount(draft.binding, parsed.data.documents.length) ||
+    !!optional !== !!discovery ||
+    (optional &&
+      (!urls ||
+        urls.length !== parsed.data.documents.length ||
+        parsed.data.documents.some(({ url }, index) => url !== urls[index]))) ||
     (child &&
-      ((follow
-        ? !matchesProgramHtmlTarget(draft.binding, follow, child.url)
-        : child.url !== (tickets?.[1].url ?? draft.binding.origin + childPath)) ||
+      ((!optional &&
+        (follow
+          ? !matchesProgramHtmlTarget(draft.binding, follow, child.url)
+          : child.url !== (tickets?.[1].url ?? draft.binding.origin + childPath))) ||
         child.observedAt < document.observedAt ||
         child.observedAt > audit.createdAt.toISOString())) ||
     (terminal &&
       (!child ||
         (tickets
           ? terminal.url !== tickets[2]?.url
-          : !chainedProgramHtmlTargetPath(draft.binding, terminal.url)) ||
+          : !optional && !chainedProgramHtmlTargetPath(draft.binding, terminal.url)) ||
         terminal.observedAt < child.observedAt ||
         terminal.observedAt > audit.createdAt.toISOString())) ||
     document.observedAt > audit.createdAt.toISOString() ||

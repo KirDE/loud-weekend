@@ -10,12 +10,19 @@ import {
 } from "./capture.ts";
 import {
   discoverProgramHtmlChainLink,
+  discoverLiveProgramHtmlChildren,
   discoverProgramHtmlChildren,
   provesProgramHtmlChainLink,
   type ProgramHtmlDiscovery,
 } from "./program-html-links.ts";
 import { RecipeReplayError } from "./replay.ts";
-import { recipeBinding, recipeEntryFetchUrl, type RecipeBinding } from "./schema.ts";
+import {
+  optionalProgramHtml,
+  selectedProgramLink,
+  recipeBinding,
+  recipeEntryFetchUrl,
+  type RecipeBinding,
+} from "./schema.ts";
 
 /** Ordered public inputs pinned by the reviewed source pair. The checkout link is never a request. */
 export function ticketDocumentRoutes(binding: RecipeBinding) {
@@ -67,7 +74,7 @@ export async function proveProgramHtmlChainCaptures(
 ): Promise<ProgramHtmlChainProof> {
   const binding = recipeBinding.parse(bindingInput);
   if (binding.pageSequence) {
-    if (!matchesProgramDocumentCount(binding, captures.length))
+    if (!validNativeProgramCount(binding, captures.length))
       throw new RecipeReplayError("Invalid executable page count");
     const snapshot = captures.map((capture) => captureInput.parse(capture));
     const ordered = await collectSequence(
@@ -79,6 +86,28 @@ export async function proveProgramHtmlChainCaptures(
     if (!ordered || ordered.length !== snapshot.length)
       throw new RecipeReplayError("Executable recipe cannot prove its ordered pages");
     return Object.freeze({ [chainProofSignature]: chainSignature(binding, ordered) });
+  }
+  if (selectedProgramLink(binding)) {
+    const invalid = () =>
+      new RecipeReplayError("Executable recipe cannot prove the selected HTML link");
+    if (captures.length < 1 || captures.length > 2) throw invalid();
+    const documents = captures.map((capture) => {
+      const parsed = captureInput.safeParse(capture);
+      if (!parsed.success || parsed.data.format !== "html" || !parsed.data.body.trim())
+        throw invalid();
+      return parsed.data;
+    });
+    const [entry, child] = documents;
+    const result = await discoverLiveProgramHtmlChildren(binding, entry);
+    if (result.status !== "proved") throw invalid();
+    const [role] = result.roles;
+    if (
+      role.outcome === "approved"
+        ? role.url !== child?.url || child.observedAt < entry.observedAt
+        : child
+    )
+      throw invalid();
+    return Object.freeze({ [chainProofSignature]: chainSignature(binding, documents) });
   }
   const chain = binding.linkedHtmlChain;
   if (!chain || captures.length !== 3)
@@ -178,7 +207,13 @@ export function prepareProgramCaptureInput(
   const entry = byUrl.get(routes[0].url);
   if (!entry) throw new RecipeReplayError("Executable recipe needs the exact entry capture");
   if (binding.linkedHtml) {
-    const discovery = discoverProgramHtmlChildren(binding, entry);
+    if (
+      selectedProgramLink(binding) &&
+      (!chainProof ||
+        chainProof[chainProofSignature] !== chainSignature(recipeBinding.parse(binding), captures))
+    )
+      throw new RecipeReplayError("Executable recipe needs exact stored link discovery proof");
+    const discovery = discoverProgramHtmlChildren(binding, entry, captures[1]?.url ?? null);
     if (discovery.status !== "proved")
       throw new RecipeReplayError("Executable recipe cannot prove its linked HTML routes");
     const documents = [{ ...entry, stepId: "entry" }];
@@ -230,20 +265,25 @@ export function requiredProgramHtmlChild(binding: RecipeBinding) {
   return child?.kind === "requiredDocument" ? child : undefined;
 }
 
-/** Expected count for immutable native program bindings that do not discover optional roles. */
+/** Maximum captured count. Optional holes must also match the complete, sealed discovery vector. */
 export function nativeProgramDocumentCount(binding: RecipeBinding) {
   if (binding.pageSequence) return undefined;
   if (binding.ticketSupplement) return binding.ticketSupplement.primary ? 3 : 2;
   if (binding.linkedHtmlChain) return 3;
-  if (binding.linkedHtml) return binding.linkedHtml.children.length === 1 ? 2 : undefined;
+  if (binding.linkedHtml) return binding.linkedHtml.children.length + 1;
   if (binding.linkedText) return 2;
   if (binding.documentPaths.length === 1) return 1;
 }
 
-export function matchesProgramDocumentCount(binding: RecipeBinding, count: number) {
-  return binding.pageSequence
-    ? Number.isInteger(count) && count > 0 && count <= binding.pageSequence.maxPages
-    : nativeProgramDocumentCount(binding) === count;
+export function validNativeProgramCount(binding: RecipeBinding, count: number) {
+  if (binding.pageSequence)
+    return Number.isInteger(count) && count > 0 && count <= binding.pageSequence.maxPages;
+  const maximum = nativeProgramDocumentCount(binding);
+  return (
+    maximum !== undefined &&
+    count > 0 &&
+    (count === maximum || (!!optionalProgramHtml(binding) && count < maximum))
+  );
 }
 
 export function parseProgramCapture(binding: RecipeBinding, value: unknown) {

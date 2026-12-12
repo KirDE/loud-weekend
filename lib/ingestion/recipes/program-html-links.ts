@@ -5,12 +5,17 @@ import { renderedTicketText } from "../rendered-ticket-text.ts";
 import { registeredFollowRoute } from "../registered-follow-route.mjs";
 import { admissionEnabled, admissionVisible } from "./admission-evidence.ts";
 import { captureInput, type Capture } from "./capture.ts";
-import { MAX_DOCUMENT_PATH_LENGTH, MAX_DOCUMENT_URL_LENGTH, type RecipeBinding } from "./schema.ts";
+import {
+  MAX_DOCUMENT_PATH_LENGTH,
+  MAX_DOCUMENT_URL_LENGTH,
+  selectedProgramLink,
+  type RecipeBinding,
+} from "./schema.ts";
 import { readVisibleLineupText } from "./scoped-lineup-links.ts";
 
 type HtmlBinding = NonNullable<RecipeBinding["linkedHtml"]>;
 type Child = HtmlBinding["children"][number];
-type LinkedChild = Exclude<Child, { kind: "requiredDocument" | "followLink" }>;
+type LinkedChild = Exclude<Child, { kind: "requiredDocument" | "followLink" | "selectedLink" }>;
 const roleId = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/u);
 const childLink = z.discriminatedUnion("outcome", [
   z.strictObject({ role: roleId, outcome: z.literal("absent") }),
@@ -22,9 +27,27 @@ const childLink = z.discriminatedUnion("outcome", [
 ]);
 export const programHtmlDiscovery = z.union([
   z.tuple([childLink, childLink]),
-  z.tuple([childLink.options[1]]),
+  z.tuple([childLink]),
 ]);
 export type ProgramHtmlDiscovery = z.infer<typeof programHtmlDiscovery>;
+
+/** Reconstruct one ordered transport vector from sealed role outcomes. */
+export function programHtmlUrls(binding: RecipeBinding, discovery?: ProgramHtmlDiscovery) {
+  const children = binding.linkedHtml?.children;
+  if (!children || !discovery || discovery.length !== children.length) return;
+  const urls = [binding.origin + binding.entryPath];
+  for (const [index, rule] of children.entries()) {
+    const role = discovery[index];
+    if (rule.role !== role.role) return;
+    if (role.outcome === "absent") {
+      if (rule.kind === "requiredDocument" || rule.kind === "followLink") return;
+      continue;
+    }
+    if (urls.includes(role.url) || !matchesProgramHtmlTarget(binding, rule, role.url)) return;
+    urls.push(role.url);
+  }
+  return urls;
+}
 
 const MAX_LINK_MATCHES = 96;
 const MAX_SCOPES = 16;
@@ -50,6 +73,12 @@ export function matchesProgramHtmlTarget(binding: RecipeBinding, child: Child, u
     return (
       target.pathname !== binding.entryPath &&
       !!registeredFollowRoute(child.followLinkPattern, binding.editionYear)?.(target.pathname)
+    );
+  if (child.kind === "selectedLink")
+    return (
+      target.pathname !== binding.entryPath &&
+      target.pathname.startsWith(child.pathPrefix) &&
+      /^[a-zA-Z0-9][a-zA-Z0-9._~-]*\/?$/u.test(target.pathname.slice(child.pathPrefix.length))
     );
   if (child.kind !== "firstEditionLink") return target.pathname === child.targetPath;
   return child.pathPrefixes.some((template) => {
@@ -91,7 +120,7 @@ type Link = ProgramHtmlDiscovery[number];
 function discoverChild(
   html: CheerioAPI,
   binding: RecipeBinding,
-  rule: Exclude<Child, { kind: "requiredDocument" }>,
+  rule: Exclude<Child, { kind: "requiredDocument" | "selectedLink" }>,
   parent: Capture,
 ): Link | undefined {
   const scope = rule.kind === "followLink" ? html.root() : linkScope(html, rule);
@@ -132,7 +161,11 @@ function discoverChild(
 }
 
 /** Keep absence, a proven route, and a parent that cannot authorize discovery distinguishable. */
-export function discoverProgramHtmlChildren(binding: RecipeBinding, parent: Capture) {
+export function discoverProgramHtmlChildren(
+  binding: RecipeBinding,
+  parent: Capture,
+  chosen?: string | null,
+) {
   const rules = binding.linkedHtml?.children;
   if (
     !rules ||
@@ -146,6 +179,53 @@ export function discoverProgramHtmlChildren(binding: RecipeBinding, parent: Capt
   if (html("base[href]").length) return { status: "invalid" as const, role: "entry" };
   if (rules.length === 1) {
     const [required] = rules;
+    if (required.kind === "selectedLink") {
+      const { role, scope, selector } = required;
+      const invalid = { status: "invalid" as const, role };
+      if (chosen === null) {
+        if (
+          scope &&
+          !linkScope(html, {
+            kind: "pinnedLink",
+            role,
+            selector,
+            scope,
+            targetPath: required.pathPrefix,
+          })
+        )
+          return invalid;
+        const roles: ProgramHtmlDiscovery = [{ role, outcome: "absent" }];
+        return { status: "proved" as const, roles };
+      }
+      if (!chosen || !matchesProgramHtmlTarget(binding, required, chosen)) return invalid;
+      const link = discoverChild(
+        html,
+        binding,
+        {
+          kind: "pinnedLink",
+          role,
+          scope,
+          selector,
+          targetPath: new URL(chosen).pathname,
+        },
+        parent,
+      );
+      if (link?.outcome !== "approved" || link.url !== chosen) return invalid;
+      const roles: ProgramHtmlDiscovery = [link];
+      return { status: "proved" as const, roles };
+    }
+    if (required.kind === "pinnedLink") {
+      let link = discoverChild(html, binding, required, parent);
+      if (!link) return { status: "invalid" as const, role: required.role };
+      if (link.outcome === "absent" && required.acceptSlashlessLink) {
+        const short = { ...required, targetPath: required.targetPath.slice(0, -1) };
+        const alias = discoverChild(html, binding, short, parent);
+        if (alias?.outcome === "approved")
+          link = { ...alias, url: binding.origin + required.targetPath };
+      }
+      const roles: ProgramHtmlDiscovery = [link];
+      return { status: "proved" as const, roles };
+    }
     if (required.kind === "followLink") {
       const link = discoverChild(html, binding, required, parent);
       if (link?.outcome !== "approved") return { status: "invalid" as const, role: required.role };
@@ -170,6 +250,57 @@ export function discoverProgramHtmlChildren(binding: RecipeBinding, parent: Capt
   }
   const roles: ProgramHtmlDiscovery = [first, second];
   return { status: "proved" as const, roles };
+}
+
+export async function discoverLiveProgramHtmlChildren(
+  binding: RecipeBinding,
+  parent: Capture,
+  deadline?: number,
+) {
+  const chooser = selectedProgramLink(binding);
+  if (!chooser) return discoverProgramHtmlChildren(binding, parent);
+  const invalid = { status: "invalid" as const, role: chooser.role };
+  if (
+    !captureInput.safeParse(parent).success ||
+    parent.format !== "html" ||
+    parent.url !== binding.origin + binding.entryPath ||
+    !parent.body.trim()
+  )
+    return invalid;
+  const result = await runRecipeProgram(
+    chooser.discovery,
+    {
+      editionYear: binding.editionYear,
+      documents: [{ ...parent, stepId: "entry" }],
+    },
+    Math.min(recipeProgramDeadline(), deadline ?? Infinity),
+  );
+  if (result.status !== "parsed" || Object.keys(result.value).length !== 1) return invalid;
+  const { path } = result.value;
+  if (path !== null && typeof path !== "string") return invalid;
+  return discoverProgramHtmlChildren(binding, parent, path === null ? null : binding.origin + path);
+}
+
+/** A ticket page can identify a second, same-origin destination without requesting it. */
+export function provesProgramHtmlDestination(binding: RecipeBinding, page: Capture, url: string) {
+  const destination = URL.parse(url);
+  if (!destination || destination.origin !== binding.origin || destination.href !== url)
+    return false;
+  if (page.url === url) return true;
+  const html = load(page.body);
+  if (html("base[href]").length) return false;
+  const link = discoverChild(
+    html,
+    binding,
+    {
+      kind: "pinnedLink",
+      role: "destination",
+      selector: "a[href]",
+      targetPath: destination.pathname,
+    },
+    page,
+  );
+  return link?.outcome === "approved" && link.url === url;
 }
 
 export function chainedProgramHtmlTargetPath(binding: RecipeBinding, url: string) {

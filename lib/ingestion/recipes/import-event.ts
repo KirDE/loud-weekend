@@ -19,7 +19,7 @@ import {
   readRecipeCatalogueContext,
 } from "./catalogue-context.ts";
 import { isArchiveWatchSource, RecipeNotApplicableError } from "./drafts.ts";
-import { nativeProgramDocumentCount } from "./program-captures.ts";
+import { validNativeProgramCount } from "./program-captures.ts";
 import { readProgramDiagnosticAcknowledgement } from "./program-candidate-acknowledgement.ts";
 import { programDiagnosticEpisodeIsOpen } from "./program-candidate-receipt.ts";
 import { programRepairFailureIsCurrent } from "./program-repair-event.ts";
@@ -576,15 +576,14 @@ export async function prepareRecipeImportEvent(
           )
             return {};
           const manifest = readSealedRecipeManifest(capture.manifest, capture.manifestSha256);
-          const expectedDocuments =
-            dispatch.profile === "candidate" ? nativeProgramDocumentCount(selection.binding) : 1;
           if (
             manifest?.version !== 3 ||
             manifest.programSha256 !== selection.programSha256 ||
-            !expectedDocuments ||
+            !(dispatch.profile === "candidate"
+              ? validNativeProgramCount(selection.binding, manifest.documents.length)
+              : manifest.documents.length === 1) ||
             manifest.pairSha256 !== programPairSha256(selection) ||
             manifest.expiresAt !== capture.expiresAt.toISOString() ||
-            manifest.documents.length !== expectedDocuments ||
             manifest.documents[0].url !== source.url ||
             manifest.documents[0].format !== "html" ||
             !programAcquisitionMatches(
@@ -594,7 +593,7 @@ export async function prepareRecipeImportEvent(
             ) ||
             manifest.documents.some(({ observedAt }) => observedAt > completedAt) ||
             (await tx.importerRecipeCaptureBody.count({ where: { runId: capture.id } })) !==
-              expectedDocuments + 1 ||
+              manifest.documents.length + 1 ||
             !(await matchesRecipeStagingAudit(tx, candidate.id, {
               captureId: capture.id,
               manifestSha256: capture.manifestSha256,

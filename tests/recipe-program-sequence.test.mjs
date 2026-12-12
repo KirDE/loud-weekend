@@ -76,7 +76,9 @@ const binding = recipeBinding.parse({
     ],
     discovery: `function parse({documents:d}){
     if(d.length===1)return {next:[{parent:0,path:"/news/"}]};
-    if(d.length===2)return {next:[{parent:1,path:"/article/a/"},{parent:1,path:"/article/b/"},{parent:0,path:"/stock"}]};
+    if(d.length===2)return {next:[
+      {parent:1,path:"/article/a/"},{parent:1,path:"/article/b/"},{parent:0,path:"/stock"}
+    ]};
     return {next:[]};
    }`,
   },

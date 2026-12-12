@@ -3737,6 +3737,281 @@ test("a verified warning with no diffs remains an exact protected program repair
   assert.deepEqual(await f.baseline(), baseline);
 });
 
+for (const mode of ["siblings", "selected", "localized"]) {
+  test(
+    "optional HTML " + mode + " binds the current worker, missing roles, repair and replay",
+    async (t) => {
+      const f = await fixture(t);
+      const origin = new URL(f.url).origin;
+      const url = origin + "/optional/";
+      const localized = mode === "localized";
+      const selected = mode === "selected";
+      const entryUrl = localized ? origin + "/locale/" : url;
+      const news = "/news/2027-release/";
+      const article = selected
+        ? {
+            kind: "selectedLink",
+            role: "article",
+            selector: "a",
+            pathPrefix: "/news/",
+            discovery: `function parse({documents:[entry]}){
+        const path=cheerio.load(entry.body)("a.current").attr("href");
+        return {path:path||null};
+      }`,
+          }
+        : {
+            kind: "firstEditionLink",
+            role: "article",
+            selector: "a",
+            scope: { selector: "section", heading: "h2", text: "News" },
+            pathPrefixes: ["/news/{year}-"],
+          };
+      const stock = { kind: "pinnedLink", role: "stock", targetPath: "/tickets", selector: "a" };
+      const binding = recipeBinding.parse({
+        ...f.binding,
+        entryPath: "/optional/",
+        documentPaths: mode === "siblings" ? ["/optional/", "/tickets"] : ["/optional/"],
+        ...(localized && { entryFetchPath: "/locale/" }),
+        linkedHtml: { children: localized ? [stock] : selected ? [article] : [article, stock] },
+      });
+      const source = await db.festivalSource.create({
+        data: {
+          festivalId: f.edition.festivalId,
+          festivalSlug: f.slug,
+          editionId: f.edition.id,
+          editionYear,
+          url,
+          strategies: f.source.strategies,
+          parserKey: f.source.parserKey,
+          refreshPolicy: "daily",
+          cadenceSeconds,
+          enabled: true,
+          nextRunAt: new Date(0),
+          configurationBackfilledAt: new Date(),
+        },
+      });
+      const where = { id: source.id };
+      const scope = { sourceId: source.id, actorId: f.admin.id, editionId: f.edition.id };
+      await db.user.upsert({
+        where: { id: OPERATOR_ID },
+        create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
+        update: { email: OPERATOR_EMAIL, role: "ADMIN" },
+      });
+      t.after(async () => {
+        await db.importerRecipeCaptureBody.deleteMany({ where: { run: { sourceId: source.id } } });
+        await db.festivalSource.update({ where, data: { enabled: false } });
+      });
+      const recipe = {
+        ...f.recipe,
+        source: `function parse({editionYear,documents}){
+        const [entry]=documents, end=documents.find(d=>d.stepId==="article");
+        const stock=documents.find(d=>d.stepId==="stock");
+        if(entry.body.includes("changed"))throw new Error("Old layout");
+        const facts={startDate:entry.body.slice(0,10)};
+        if(end) facts.endDate=end.body;
+        if(stock) Object.assign(facts,{ticketsUrl:stock.url,ticketStatus:stock.body});
+        return {candidate:{
+          festivalSlug:${JSON.stringify(f.slug)},schemaVersion:1,sourceUrl:entry.url,fetchedAt:entry.observedAt,
+          ...facts,warnings:[],observedEditionYears:[editionYear],
+          evidence:Object.keys(facts).map(field=>({
+            field,sourceUrl:field==="startDate"?entry.url:field==="endDate"?end.url:stock.url,
+            observedAt:entry.observedAt,
+          })),
+        }};
+      }`,
+        verification: `function parse({editionYear,documents}){
+        const [entry]=documents;
+        const claims=[{field:"startDate",value:entry.body.split("<")[0],role:"entry",excerpt:"Current dates"}];
+        const optionalHtml=${JSON.stringify(binding.linkedHtml!.children.map(({ role }) => role))}.map(role=>{
+          const item=documents.find(doc=>doc.stepId===role);
+          if(!item) {
+            if(entry.body.includes(role==="article"?'href="/news/':'href="/tickets"'))throw Error("Missing");
+            return {role,outcome:"absent"};
+          }
+          if(!entry.body.includes('href="'+item.url.slice(new URL(entry.url).origin.length)+'"'))throw Error("Link");
+          if(role==="article") claims.push({field:"endDate",value:item.body,role,excerpt:"End of event"});
+          else claims.push({field:"ticketsUrl",value:item.url,role,excerpt:"Official pass"},
+            {field:"ticketStatus",value:item.body,role,excerpt:"Ordinary admission"});
+          return {role,outcome:"approved",url:item.url};
+        });
+        return {status:"confirmed",editionYear,requiredFields:["startDate"],warnings:[],optionalHtml,
+          documents:documents.map(doc=>({role:doc.stepId,url:doc.url,observedAt:doc.observedAt})),
+          claims,editionInterval:{startDate:"2027-07-07",endDate:"2027-07-10"},
+          ...(claims.some(({field})=>field==="ticketStatus")&&{ordinaryAdmission:true}),
+        };
+      }`,
+      };
+      const stored = await registerRecipeDraft(db, scope, binding, recipe);
+      assert("auditId" in stored);
+      const { sourceSha256, pairSha256, verificationSha256 } = recipeSourceAuthorityKey(
+        source,
+        1,
+        validateStoredRecipeDraft(binding, recipe, 1),
+      );
+      const authority = await recordRecipeSourceAuthority(db, {
+        ...scope,
+        revision: 1,
+        review: {
+          version: 1,
+          sourceSha256,
+          pairSha256,
+          verificationSha256,
+          legacyCommitSha: "1".repeat(40),
+          inventoryEvidenceSha256: "2".repeat(64),
+          transport: "composedDocuments",
+          fields: [
+            "startDate",
+            ...(localized ? [] : ["endDate"]),
+            ...(selected ? [] : ["ordinaryAdmission"]),
+          ],
+          effects: ["publication", "manualReview", "otherNotifications", "dateMovedNotification"],
+        },
+      });
+      const calls: string[] = [];
+      let include = true;
+      let changed = false;
+      let status = "available";
+      const request = async (target: string) => {
+        calls.push(target);
+        assert([entryUrl, f.ticketsUrl, origin + news].includes(target));
+        const body =
+          target === entryUrl
+            ? startDate +
+              "<main><section><h2>News</h2>" +
+              (include && !localized ? '<a class="current" href="' + news + '">Notice</a>' : "") +
+              "</section>" +
+              (include && !selected ? '<a href="/tickets">Tickets</a>' : "") +
+              (changed ? "changed" : "") +
+              "</main>"
+            : target === f.ticketsUrl
+              ? status
+              : endDate;
+        return new Response(body, { headers: { "content-type": "text/html" } });
+      };
+      const { captures, acquisition } = await createProgramAcquirer(
+        request,
+        createLocalRecipeOriginBudget(Date.now),
+      )(binding);
+      const expiresAt = new Date(Date.now() + 60_000).toISOString();
+      const chooser = selected ? await proveProgramHtmlChainCaptures(binding, captures) : undefined;
+      const sealed = prepareProgramCaptureSet(
+        binding,
+        recipe,
+        captures,
+        expiresAt,
+        acquisition,
+        undefined,
+        chooser,
+      );
+      const result = await runRecipeProgram(
+        recipe.source,
+        programCaptureInput(binding, captures, chooser),
+      );
+      assert(result.status === "parsed");
+      const documentRoles = {
+        startDate: "entry",
+        ...(!localized && { endDate: "article" }),
+        ...(!selected && { ticketsUrl: "stock", ticketStatus: "stock" }),
+      };
+      const programEvidence = programSelectionEvidence.parse({
+        version: 1,
+        profile: "candidate",
+        registrationAuditId: stored.auditId,
+        authorityAuditId: authority.id,
+        allowedFields: Object.keys(documentRoles),
+        acquisition,
+        expiresAt,
+        programSha256: sealed.manifest.programSha256,
+        evidenceAuthority: {
+          storedVerification: {
+            sha256: verificationSha256,
+            documentRoles,
+            completeCandidate: { requiredFields: ["startDate"], optionalHtml: true },
+          },
+        },
+        manifestSha256: sealed.sha256,
+        baselineSha256: migrationDigest(await f.baseline()),
+        outputSha256: migrationDigest(result.value),
+      });
+      const target = { revision: 1, captures, programEvidence };
+      const select = {
+        ...scope,
+        expectedGeneration: 0,
+        reason: "Verify optional linked HTML roles",
+        target,
+      };
+      await assert.rejects(
+        changeRecipeActivation(db, {
+          ...select,
+          target: { ...target, captures: captures.slice(0, 1) },
+        }),
+      );
+      await changeRecipeActivation(db, select);
+      assert.equal((await readActiveStoredRecipe(db, source.id, "preview"))?.kind, "program");
+      async function observe() {
+        calls.length = 0;
+        await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
+        const lease = await claimRecipeSourceLease(db, {
+          ...scope,
+          owner: randomUUID(),
+          ttlMs: 120_000,
+        });
+        assert(lease);
+        const result = await executeDueRecipe(
+          db,
+          lease,
+          { trigger: "SCHEDULE", sourceCommit },
+          () => request,
+        );
+        return { result, event: await readRecipeImportEvent(db, lease.pin.attemptId) };
+      }
+      include = false;
+      assert.deepEqual((await observe()).result, { status: "unchanged" });
+      assert.deepEqual(calls, [entryUrl]);
+      include = true;
+      changed = true;
+      const failure = await observe();
+      assert(failure.event?.profile === "program-repair");
+      const event = programRepairEvent.parse((await prepareImportEvent(db, failure.event)).event);
+      const ready = await reviewProgramRepairEvent(db, {
+        operation: "inspectProgramRepairEvent",
+        actorId: OPERATOR_ID,
+        event,
+      });
+      assert("caseId" in ready);
+      const current = await readProgramRepairCase(db, {
+        actorId: OPERATOR_ID,
+        sourceId: source.id,
+        caseId: ready.caseId,
+      });
+      assert(current.status === "ready");
+      assert(current.healthy.extraDocuments?.every((item) => "absent" in item));
+      assert(current.failed.extraDocuments?.every((item) => "sha256" in item));
+      const fix = {
+        operation: "applyProgramRepairEvent" as const,
+        actorId: OPERATOR_ID,
+        event,
+        caseId: ready.caseId,
+        source: recipe.source.replace('entry.body.includes("changed")', "false"),
+      };
+      const applied = await reviewProgramRepairEvent(db, fix);
+      assert.equal(applied.status, "applied", JSON.stringify(applied));
+      assert.deepEqual(await reviewProgramRepairEvent(db, fix), applied);
+      const again = await observe();
+      assert.deepEqual(again.result, { status: "unchanged" });
+      if (!selected) {
+        status = "sold_out";
+        await observe();
+        const publications = await f.publications();
+        assert.equal(publications.length, 1);
+        assert.deepEqual(publications[0].fields, ["ticketStatus"]);
+        assert.equal(publications[0].playlistRefresh, null);
+        assert.deepEqual((await observe()).result, { status: "unchanged" });
+      }
+    },
+  );
+}
+
 for (const mode of ["follow rule", "fetch URL", "canonical path"]) {
   const follow = mode === "follow rule";
   const canonical = mode === "canonical path";

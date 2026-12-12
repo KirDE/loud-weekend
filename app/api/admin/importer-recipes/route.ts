@@ -54,6 +54,7 @@ import { reviewProgramCampingEvent } from "@/lib/ingestion/recipes/program-campi
 import {
   isArchiveProgramScope,
   isChainedHtmlProgramScope,
+  acceptsThreeHtmlCaptures,
   isRequiredHtmlProgramScope,
   isTicketDocumentScope,
   programSelectionEvidence,
@@ -150,7 +151,7 @@ const selection = {
       z.strictObject({
         revision,
         captures: chainedHtmlCaptures,
-        programEvidence: programSelectionEvidence.refine(isChainedHtmlProgramScope),
+        programEvidence: programSelectionEvidence.refine(acceptsThreeHtmlCaptures),
       }),
       z.strictObject({
         revision,

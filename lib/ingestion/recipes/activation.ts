@@ -25,7 +25,7 @@ import {
 } from "./drafts.ts";
 import {
   isArchiveProgramScope,
-  isChainedHtmlProgramScope,
+  acceptsThreeHtmlCaptures,
   isRequiredHtmlProgramScope,
   isTicketDocumentScope,
   matchesProgramSourceAuthority,
@@ -105,9 +105,10 @@ function prepareActivationIntent(input: ActivationChange) {
   const programEvidence = parsedProgram.data;
   const program = programEvidence !== undefined;
   const archiveProgram = program && isArchiveProgramScope(programEvidence);
-  const chainedProgram = program && isChainedHtmlProgramScope(programEvidence);
+  const chainedProgram = program && acceptsThreeHtmlCaptures(programEvidence);
   const supplement = program && isTicketDocumentScope(programEvidence);
-  const requiredHtmlProgram = program && !supplement && isRequiredHtmlProgramScope(programEvidence);
+  const requiredHtmlProgram =
+    program && !supplement && !chainedProgram && isRequiredHtmlProgramScope(programEvidence);
   const maxCaptures =
     archive || archiveProgram ? 1 : chainedProgram || supplement ? 3 : program ? 2 : MAX_DOCUMENTS;
   if (submitted.length > maxCaptures)

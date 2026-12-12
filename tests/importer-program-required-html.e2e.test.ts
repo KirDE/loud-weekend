@@ -593,7 +593,9 @@ async function exerciseRequiredHtml(
         operation: "inspectProgramRepairEvent",
       });
       assert(inspection.status === "readyDocuments", inspection.status);
-      assert.equal(inspection.failed.extraDocuments?.at(-1)?.url, ticketsUrl);
+      const failedTicket = inspection.failed.extraDocuments?.at(-1);
+      assert(failedTicket && "url" in failedTicket);
+      assert.equal(failedTicket.url, ticketsUrl);
       const applied = await reviewProgramRepairEvent(db, {
         ...repair,
         operation: "applyProgramRepairEvent",

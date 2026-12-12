@@ -40,7 +40,11 @@ import {
 import { readDateReviewApproval } from "../recipes/review-date-receipt.ts";
 import { lockRecipeReviewAdministrator } from "../recipes/review-preflight.ts";
 import { matchesRecipeStagingAudit } from "../recipes/review-receipt.ts";
-import { followProgramHtmlChild, recipeEntryFetchUrl } from "../recipes/schema.ts";
+import {
+  followProgramHtmlChild,
+  optionalProgramHtml,
+  recipeEntryFetchUrl,
+} from "../recipes/schema.ts";
 import { readSealedRecipeManifest } from "../recipes/sealed-replay.ts";
 import { readRecipeSourceAuthority } from "../recipes/source-authority.ts";
 import { readProgramCandidate } from "./candidate-result.ts";
@@ -203,6 +207,7 @@ export function verifyRepairResult(
   if (proof.status === "blocked" || "observation" in proof) return proof;
   if (
     "profile" in authority &&
+    !optionalProgramHtml(draft.binding) &&
     hasStoredVerificationChild(authority.evidenceAuthority.storedVerification) &&
     isOrdinaryAdmissionWarning(proof.candidate)
   )
@@ -307,6 +312,7 @@ async function readHealthyCapture(
     let reviewWarnings;
     const admissionHold =
       "profile" in authority &&
+      !optionalProgramHtml(draft.binding) &&
       hasStoredVerificationChild(authority.evidenceAuthority.storedVerification) &&
       isOrdinaryAdmissionWarning(candidate.normalized);
     const completeReview =
@@ -763,9 +769,10 @@ export function readProgramRepairCase(db: PrismaClient, key: SourceKey & { caseI
       requiredProgramHtmlChild(draft.binding) ?? followProgramHtmlChild(draft.binding);
     const chain = draft.binding.linkedHtmlChain;
     const supplement = draft.binding.ticketSupplement;
+    const optional = optionalProgramHtml(draft.binding);
     const original = (
       ref: z.infer<typeof controlRef>,
-      capture: Pick<VerifiedCapture, "document" | "captures">,
+      capture: Pick<VerifiedCapture, "document" | "captures" | "chainProof">,
     ) => {
       const [entry, child, terminal] = capture.captures;
       const artifact = ({ url, observedAt, body }: (typeof capture.captures)[number]) => ({
@@ -775,6 +782,15 @@ export function readProgramRepairCase(db: PrismaClient, key: SourceKey & { caseI
         text: body,
       });
       const linked = child && artifact(child);
+      const inputs =
+        optional &&
+        programCaptureInput(draft.binding, capture.captures, capture.chainProof).documents;
+      const extraDocuments = optional?.map(({ role }) => {
+        const doc = inputs?.find(({ stepId }) => stepId === role);
+        return doc
+          ? { role, format: doc.format, ...artifact(doc) }
+          : { role, absent: true as const };
+      });
       return {
         ...ref,
         url: capture.document.url,
@@ -782,14 +798,14 @@ export function readProgramRepairCase(db: PrismaClient, key: SourceKey & { caseI
         observedAt: capture.document.observedAt,
         documentSha256: capture.document.sha256,
         body: entry.body,
-        linkedText: required || chain || supplement ? undefined : linked,
+        linkedText: required || chain || supplement || optional ? undefined : linked,
         extraDocuments: supplement
           ? capture.captures.slice(1).map((part, index) => ({
               ...artifact(part),
               format: part.format,
               role: index === 0 && supplement.primary ? supplement.primary.role : supplement.role,
             }))
-          : undefined,
+          : extraDocuments,
         requiredHtml: required && linked ? { ...linked, role: required.role } : undefined,
         chainedHtml:
           chain && linked && terminal
@@ -817,6 +833,7 @@ export function readProgramRepairCase(db: PrismaClient, key: SourceKey & { caseI
       sourceUrlSha256: sha256Text(authority.sourceUrl),
       followLinkPattern: followProgramHtmlChild(draft.binding)?.followLinkPattern,
       ticketSupplement: supplement,
+      optionalHtml: optional ? (true as const) : undefined,
       authority,
       program: {
         revision: draft.revision,

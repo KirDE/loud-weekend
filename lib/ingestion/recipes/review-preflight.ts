@@ -515,6 +515,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
       programDiagnostic: programReplay?.status === "replayed" && programReplay.programDiagnostic,
       programRequiredHtml:
         programReplay?.status === "replayed" &&
+        !storedVerification?.completeCandidate?.optionalHtml &&
         "profile" in programReplay.authority &&
         hasStoredVerificationChild(programReplay.authority.evidenceAuthority.storedVerification),
       programEntryFetchUrl:

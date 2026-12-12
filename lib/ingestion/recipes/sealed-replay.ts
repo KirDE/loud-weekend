@@ -37,8 +37,8 @@ import {
 } from "./program-captures.ts";
 import {
   chainedProgramHtmlTargetPath,
-  matchesProgramHtmlTarget,
   programHtmlDiscovery,
+  programHtmlUrls,
   type ProgramHtmlDiscovery,
 } from "./program-html-links.ts";
 import { diagnoseRecipeReplay } from "./replay.ts";
@@ -46,6 +46,7 @@ import {
   MAX_DECLARED_DOCUMENT_BYTES,
   MAX_DOCUMENT_BYTES,
   MAX_DOCUMENTS,
+  selectedProgramLink,
   recipeBinding,
   recipeEntryFetchUrl,
   recipeProgram,
@@ -576,21 +577,8 @@ export function programAcquisitionMatches(
     );
   }
   if (binding.linkedHtml) {
-    if (!linkedHtml || linkedHtml.length !== binding.linkedHtml.children.length) return false;
-    const urls = [binding.origin + binding.entryPath];
-    for (const [index, rule] of binding.linkedHtml.children.entries()) {
-      const role = linkedHtml[index];
-      if (
-        rule.role !== role.role ||
-        (binding.linkedHtml.children.length === 1 && role.outcome !== "approved")
-      )
-        return false;
-      if (role.outcome === "absent") continue;
-      if (urls.includes(role.url) || !matchesProgramHtmlTarget(binding, rule, role.url))
-        return false;
-      urls.push(role.url);
-    }
-    return linkedHtmlTransportMatches(binding, documents, urls);
+    const urls = programHtmlUrls(binding, linkedHtml);
+    return !!urls && linkedHtmlTransportMatches(binding, documents, urls);
   }
   if (linkedHtml) return false;
   const routes = programDocumentRoutes(binding);
@@ -627,7 +615,7 @@ function linkedHtmlTransportMatches(
         doc.format === "html" &&
         doc.maxBytes === programDocumentMaxBytes(binding, doc.url) &&
         doc.url === urls[index] &&
-        doc.acquisition.requestedUrl === doc.url &&
+        doc.acquisition.requestedUrl === (index === 0 ? recipeEntryFetchUrl(binding) : doc.url) &&
         doc.acquisition.contentType !== null &&
         (index === 0 || documents[index - 1].observedAt <= doc.observedAt),
     )
@@ -734,10 +722,10 @@ export async function verifyRetainedProgramCaptures(
   programPayload?: string,
 ) {
   let chainProof: ProgramHtmlChainProof | undefined;
+  const parsed = recipeBinding.safeParse(binding);
   if (
-    binding &&
-    typeof binding === "object" &&
-    "linkedHtmlChain" in binding &&
+    parsed.success &&
+    (parsed.data.linkedHtmlChain || selectedProgramLink(parsed.data)) &&
     captures.length === manifest.documents.length
   ) {
     // Payload rows can arrive in any order. Replay discovery against the recorded order.

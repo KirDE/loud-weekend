@@ -192,7 +192,7 @@ The verifier compares the exact dates, edition and locality, then
 records the child’s real URL, timestamp and hash as field evidence. The source
 still uses its original registered URL for selection, scheduling and rollback.
 
-An offline executable binding can describe two ordered same-origin HTML roles
+An executable binding can describe two ordered same-origin HTML roles
 under the existing V3 capture format. One role requires a link to a pinned
 path. The other chooses the first eligible link in a uniquely witnessed
 visible editorial section, from edition-year path prefixes stored in the
@@ -203,9 +203,27 @@ roles and routes from the sealed parent before accepting any child.
 
 All three documents share the existing acquisition deadline and origin budget
 and retain the ordinary per-document byte and aggregate slot limits. The
-parser receives only captured documents, keyed by their roles. These bindings
-are unavailable to native selection until their full source and publication
-scope can be reviewed and preserved.
+parser receives only captured documents, keyed by their roles. For native
+selection, review the exact binding, program and independent verifier with
+`composedDocuments` authority. Set `storedVerification.completeCandidate.optionalHtml`
+to true and map each allowed field to its role. The verifier repeats the ordered
+`optionalHtml` outcomes, each with a role and either `absent` or `approved`
+with its exact URL. An absent role supplies no facts. A captured ticket page
+with no admission claim or warning requires explicit `ordinaryAdmission: false`.
+A navigation link cannot establish availability. A different same-origin
+destination requires a visible, enabled link on the captured ticket page.
+
+For one optional role use a single `pinnedLink` or `selectedLink` child.
+A pinned link can explicitly accept the anchor without its trailing slash
+using `acceptSlashlessLink: true`. The request still uses the exact pinned
+path. For a localized home page, set `entryFetchPath` and declare only the
+registered entry in `documentPaths`. The linked path remains pinned.
+A selected link also declares only the entry. Its reviewed `discovery`
+program runs in the existing sandbox against the entry and returns a single
+`path` or an explicit null. The host checks a visible, enabled anchor under
+the bound `pathPrefix` and repeats discovery on replay. A broken chooser,
+missing required scope or rejected link fails collection. Repair records
+the exact role outcomes separately for the healthy and failed captures.
 
 For a chained capture, use `linkedHtmlChain`. Its first role is a pinned
 HTML link from the registered entry. The second role supplies a reviewed

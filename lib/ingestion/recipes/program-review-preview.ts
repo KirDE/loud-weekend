@@ -6,7 +6,7 @@ import type { RecipeProgramDocument, RecipeProgramResult } from "../recipe-progr
 import { sha256Text, type Capture } from "./capture.ts";
 import type { RecipeCatalogueContext } from "./catalogue-context.ts";
 import {
-  nativeProgramDocumentCount,
+  validNativeProgramCount,
   programCaptureInput,
   type ProgramHtmlChainProof,
 } from "./program-captures.ts";
@@ -84,7 +84,7 @@ export function programReviewPreview(
   chainProof?: ProgramHtmlChainProof,
 ) {
   if (
-    captures.length !== nativeProgramDocumentCount(binding) ||
+    !validNativeProgramCount(binding, captures.length) ||
     binding.editionYear !== authority.editionYear
   )
     return { status: "blocked" as const, reason: "programCaptureMismatch" as const };

@@ -3,7 +3,11 @@ import { z } from "zod";
 import type { readActiveStoredRecipe } from "./activation.ts";
 import { decodeRecipeCapturePayload, RECIPE_WORKER_LABEL } from "./capture-store.ts";
 import { decodeRecipeCatalogueContext } from "./catalogue-context.ts";
-import { nativeProgramDocumentCount, programCaptureInput } from "./program-captures.ts";
+import {
+  nativeProgramDocumentCount,
+  programCaptureInput,
+  validNativeProgramCount,
+} from "./program-captures.ts";
 import { verifyProgramObservation } from "./program-review-preview.ts";
 import { readSealedRecipeManifest, verifyRetainedProgramCaptures } from "./sealed-replay.ts";
 
@@ -127,9 +131,11 @@ export async function programRepairFailureIsCurrent(
       bodies: { select: { position: true, body: true }, take: expectedDocuments + 2 },
     },
   });
-  if (!capture || capture.bodies.length !== expectedDocuments + 1) return false;
+  if (!capture || !validNativeProgramCount(selection.binding, capture.bodies.length - 1))
+    return false;
   const manifest = readSealedRecipeManifest(capture.manifest, capture.manifestSha256);
-  if (manifest?.version !== 3 || manifest.documents.length !== expectedDocuments) return false;
+  if (manifest?.version !== 3 || manifest.documents.length !== capture.bodies.length - 1)
+    return false;
   const [{ url, format }] = manifest.documents;
   if (
     url !== programAuthority.sourceUrl ||

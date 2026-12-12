@@ -16,7 +16,7 @@ import {
   matchesProgramRegistration,
   isRequiredHtmlProgramScope,
   isTicketDocumentScope,
-  isChainedHtmlProgramScope,
+  acceptsThreeHtmlCaptures,
   programAuthorityReceipt,
   programPairSha256,
   programSelectionEvidence,
@@ -66,7 +66,7 @@ const targetSchema = z.union([
   z.strictObject({
     ...target,
     captures: chainedHtmlCaptures,
-    programEvidence: programSelectionEvidence.refine(isChainedHtmlProgramScope),
+    programEvidence: programSelectionEvidence.refine(acceptsThreeHtmlCaptures),
   }),
   z.strictObject({
     ...target,

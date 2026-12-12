@@ -60,7 +60,7 @@ import {
   requiredProgramHtmlChild,
 } from "../ingestion/recipes/program-captures.ts";
 import { programPairSha256 } from "../ingestion/recipes/program-selection.ts";
-import { recipeBinding } from "../ingestion/recipes/schema.ts";
+import { optionalProgramHtml, recipeBinding } from "../ingestion/recipes/schema.ts";
 import {
   programAcquisitionMatches,
   readSealedRecipeManifest,
@@ -835,10 +835,12 @@ async function readStoredTicketPublication(
   if (!capture || !savedBinding.success)
     throw new Error("Recipe ticket publication lacks its current capture");
   const chained = Boolean(savedBinding.data.linkedHtmlChain);
+  const optional = optionalProgramHtml(savedBinding.data);
   if (
     !chained &&
     !requiredProgramHtmlChild(savedBinding.data) &&
-    !savedBinding.data.ticketSupplement
+    !savedBinding.data.ticketSupplement &&
+    !optional
   )
     return;
   const selection = await readActiveStoredRecipe(db, capture.sourceId, "preview");
@@ -855,7 +857,9 @@ async function readStoredTicketPublication(
   const verification = evidenceAuthority.storedVerification;
   const role = chained
     ? "entry"
-    : (binding.ticketSupplement?.role ?? requiredProgramHtmlChild(binding)?.role);
+    : optional
+      ? optionalProgramHtml(binding)?.find((item) => item.kind === "pinnedLink")?.role
+      : (binding.ticketSupplement?.role ?? requiredProgramHtmlChild(binding)?.role);
   const manifest = readSealedRecipeManifest(capture.manifest, capture.manifestSha256);
   if (
     !role ||
@@ -882,7 +886,14 @@ async function readStoredTicketPublication(
     !programAcquisitionMatches(binding, manifest.documents, manifest.linkedHtml)
   )
     throw new Error("Composed ticket publication lacks its current sealed candidate");
-  const document = chained ? manifest.documents[0] : manifest.documents.at(-1)!;
+  const approved = optional && manifest.linkedHtml?.find((item) => item.role === role);
+  const document = optional
+    ? approved?.outcome === "approved" &&
+      manifest.documents.find((item) => item.url === approved.url)
+    : chained
+      ? manifest.documents[0]
+      : manifest.documents.at(-1);
+  if (!document) throw new Error("Missing verified ticket document");
   if (!verification?.completeCandidate) return { document, chained, purchaseUrl: document.url };
 
   // The destination may differ from the stock page. Read it from the sealed, verified pair,

@@ -14,9 +14,12 @@ import {
   chainedProgramHtmlTargetPath,
   discoverProgramHtmlChildren,
   matchesProgramHtmlTarget,
+  programHtmlDiscovery,
+  provesProgramHtmlDestination,
 } from "../recipes/program-html-links.ts";
 import {
   followProgramHtmlChild,
+  optionalProgramHtml,
   MAX_FIELD_VALUES,
   recipeEntryFetchUrl,
   type RecipeBinding,
@@ -67,6 +70,7 @@ export const storedVerificationAuthority = z
       .strictObject({
         requiredFields: requiredSubset,
         navigationFromEntry: z.literal(true).optional(),
+        optionalHtml: z.literal(true).optional(),
       })
       .optional(),
     documentRoles: z
@@ -201,7 +205,8 @@ const rosterNames = z
   .min(1)
   .max(MAX_FIELD_VALUES);
 const completeReport = roleReport.extend({
-  ordinaryAdmission: z.literal(true).optional(),
+  optionalHtml: programHtmlDiscovery.optional(),
+  ordinaryAdmission: z.boolean().optional(),
   requiredFields: requiredSubset,
   warnings: z.array(z.string().max(2000)).max(80),
   claims: z.array(claim.extend({ field: programCandidateField })).max(80),
@@ -371,6 +376,7 @@ export function matchesStoredVerificationRoles(
   const chain = binding.linkedHtmlChain;
   const follow = followProgramHtmlChild(binding);
   if (binding.ticketSupplement) {
+    if (verification?.completeCandidate?.optionalHtml) return false;
     const { role, primary } = binding.ticketSupplement;
     return (
       !!verification?.completeCandidate &&
@@ -384,6 +390,29 @@ export function matchesStoredVerificationRoles(
           source === "entry" ||
           source === primary?.role,
       )
+    );
+  }
+  const optional = optionalProgramHtml(binding);
+  if (verification?.completeCandidate?.optionalHtml || optional) {
+    if (
+      !optional ||
+      !roles ||
+      !verification?.completeCandidate?.optionalHtml ||
+      chain ||
+      binding.linkedText ||
+      binding.entryMaxBytes ||
+      binding.registeredFetchUrl
+    )
+      return false;
+    const mapped = Object.values(roles);
+    const stock = optional.find((item) => item.kind === "pinnedLink");
+    const hasTicketRoles = roles.ticketStatus !== undefined || roles.ticketsUrl !== undefined;
+    return (
+      optional.every(({ role }) => mapped.includes(role)) &&
+      mapped.every((role) => role === "entry" || optional.some((item) => item.role === role)) &&
+      (!hasTicketRoles ||
+        (!!stock && roles.ticketStatus === stock.role && roles.ticketsUrl === stock.role)) &&
+      (!verification.completeCandidate.navigationFromEntry || hasTicketRoles)
     );
   }
   if (verification?.completeCandidate && child)
@@ -706,6 +735,7 @@ export function verifyRoleBoundStoredCandidate(
 ) {
   if (binding.linkedHtmlChain)
     return verifyChainedStoredCandidate(value, documents, binding, authority, verification);
+  const optional = optionalProgramHtml(binding);
   const supplement = binding.ticketSupplement;
   const routes = ticketDocumentRoutes(binding);
   if (routes) {
@@ -723,7 +753,7 @@ export function verifyRoleBoundStoredCandidate(
       })
     )
       return wrongCapture;
-  } else if (documents[2]) return wrongCapture;
+  } else if (documents[2] && (!optional || !documents[1])) return wrongCapture;
   const { storedVerification } = authority.evidenceAuthority;
   const declaredRoles = storedVerification.documentRoles;
   const follow = followProgramHtmlChild(binding);
@@ -750,7 +780,7 @@ export function verifyRoleBoundStoredCandidate(
           linked.format !== "html" ||
           !matchesProgramHtmlTarget(binding, child, linked.url) ||
           linked.observedAt < entry.observedAt
-        : Boolean(linked)))
+        : !optional && Boolean(linked)))
   )
     return wrongCapture;
   if (follow) {
@@ -766,8 +796,33 @@ export function verifyRoleBoundStoredCandidate(
   if (verification?.status !== "parsed") return blocked;
   const raw = rawCandidate.safeParse(value);
   if (!raw.success) return blocked;
-  const captures = documents.filter((doc): doc is RecipeProgramDocument => !!doc);
-  const ticket = follow ? undefined : (terminal ?? linked);
+  const captures = documents.filter((item): item is RecipeProgramDocument => Boolean(item));
+  let discovered;
+  if (optional) {
+    const { stepId: _step, ...parent } = entry;
+    const result = discoverProgramHtmlChildren(binding, parent, linked?.url ?? null);
+    if (result.status !== "proved") return wrongCapture;
+    discovered = result.roles;
+    const approved = discovered.filter((item) => item.outcome === "approved");
+    if (
+      captures.length !== approved.length + 1 ||
+      approved.some(({ url, role }, index) => {
+        const item = captures[index + 1];
+        return (
+          item.stepId !== role ||
+          item.url !== url ||
+          item.format !== "html" ||
+          item.observedAt < captures[index].observedAt
+        );
+      })
+    )
+      return wrongCapture;
+  }
+  const ticket = optional
+    ? captures.find((item) => item.stepId === declaredRoles.ticketStatus)
+    : follow
+      ? undefined
+      : (terminal ?? linked);
   const byRole = captureRoles(captures);
   const { completeCandidate } = storedVerification;
   const evidence = storedRoleFacts(
@@ -782,12 +837,24 @@ export function verifyRoleBoundStoredCandidate(
     ticketUrl: ticket.url,
     editionYear: authority.editionYear,
   };
-  const hasAdmission = ticketSupplement !== undefined;
+  const hasAdmission =
+    ticketSupplement !== undefined || (!!optional && facts.ticketStatus !== undefined);
   let roles = declaredRoles;
-  if (completeCandidate && ticket) {
+  if (optional && !ticket && (facts.ticketStatus !== undefined || facts.ticketsUrl !== undefined))
+    return wrongCapture;
+  if (optional || (completeCandidate && ticket)) {
     for (const { stepId: _step, ...capture } of captures)
       if (!parseProgramCapture(binding, capture).success || !capture.body.trim())
         return wrongCapture;
+  }
+  if (completeCandidate && ticket) {
+    if (
+      optional &&
+      facts.ticketsUrl !== undefined &&
+      (typeof facts.ticketsUrl !== "string" ||
+        !provesProgramHtmlDestination(binding, ticket, facts.ticketsUrl))
+    )
+      return wrongCapture;
     if (hasAdmission) {
       if (ticket.format === "json") {
         try {
@@ -804,13 +871,14 @@ export function verifyRoleBoundStoredCandidate(
           ? destination.href !== supplement.purchaseUrl
           : destination.origin !== binding.origin) ||
         destination.href !== facts.ticketsUrl ||
-        !isDeepStrictEqual(ticketSupplement, expectedSupplement) ||
+        ((!optional || ticketSupplement !== undefined) &&
+          !isDeepStrictEqual(ticketSupplement, expectedSupplement)) ||
         !(supplement ? supplementStock : ordinaryStock).safeParse(facts.ticketStatus).success
       )
         return wrongCapture;
     } else {
       if (facts.ticketStatus !== undefined) return wrongCapture;
-      if (facts.ticketsUrl !== undefined) {
+      if (facts.ticketsUrl !== undefined && (!optional || completeCandidate.navigationFromEntry)) {
         // A retained homepage link can only support a warning, never admission.
         if (
           !completeCandidate.navigationFromEntry ||
@@ -831,12 +899,25 @@ export function verifyRoleBoundStoredCandidate(
       : facts.ticketsUrl !== undefined || facts.ticketStatus !== undefined)
   )
     return wrongCapture;
+  const optionalProof = optional && completeReport.safeParse(verification.value);
+  if (
+    optionalProof &&
+    (!optionalProof.success || !isDeepStrictEqual(discovered, optionalProof.data.optionalHtml))
+  )
+    return wrongCapture;
+  const optionalClaims = optionalProof?.success ? optionalProof.data.claims : undefined;
+  let position = 0;
   const decoded = readProgramCandidate(facts, entry, authority, (evidence) => {
-    const document = byRole.get(roles[evidence.field as keyof typeof roles] ?? "");
+    const role = optionalClaims?.[position++]?.role ?? roles[evidence.field as keyof typeof roles];
+    const document = byRole.get(role ?? "");
     return (
       !!document &&
       (document.url === evidence.sourceUrl ||
-        ((!!follow || document.stepId === supplement?.primary?.role) &&
+        (!!optional &&
+          document.stepId === ticket?.stepId &&
+          (evidence.field === "ticketsUrl" || evidence.field === "ticketStatus") &&
+          evidence.sourceUrl === facts.ticketsUrl) ||
+        ((!!follow || !!optional || document.stepId === supplement?.primary?.role) &&
           evidence.sourceUrl === entry.url &&
           evidence.observedAt === entry.observedAt)) &&
       [document.observedAt, entry.observedAt].includes(evidence.observedAt) &&
@@ -849,9 +930,11 @@ export function verifyRoleBoundStoredCandidate(
     withheldReport.safeParse(verification.value).success
   )
     return storedVerificationDiagnostic(decoded.candidate);
-  const report = completeCandidate
-    ? completeReport.safeParse(verification.value)
-    : roleReport.safeParse(verification.value);
+  const report =
+    optionalProof ??
+    (completeCandidate
+      ? completeReport.safeParse(verification.value)
+      : roleReport.safeParse(verification.value));
   if (!report.success || decoded.status !== "decoded") return blocked;
   const proof = report.data;
   if (
@@ -890,6 +973,10 @@ export function verifyRoleBoundStoredCandidate(
     if (
       !("requiredFields" in proof) ||
       !("warnings" in proof) ||
+      (!optional && "optionalHtml" in proof) ||
+      ("ordinaryAdmission" in proof &&
+        proof.ordinaryAdmission === false &&
+        !(optional && ticket)) ||
       ("ordinaryAdmission" in proof && proof.ordinaryAdmission === true) !== hasAdmission ||
       !isDeepStrictEqual(completeCandidate.requiredFields, proof.requiredFields) ||
       !isDeepStrictEqual(candidate.warnings, proof.warnings) ||
@@ -907,11 +994,27 @@ export function verifyRoleBoundStoredCandidate(
     (!completeCandidate &&
       observedFields.length !==
         authority.allowedFields.length - (ticket && !hasAdmission ? 2 : 0)) ||
-    (ticket && !hasAdmission && !candidate.warnings.length) ||
+    (ticket &&
+      !hasAdmission &&
+      !candidate.warnings.length &&
+      !(optionalProof?.success && optionalProof.data.ordinaryAdmission === false)) ||
+    (optionalClaims &&
+      observedFields.some(
+        (field) =>
+          !optionalClaims.some((item) => item.field === field && item.role === roles[field]),
+      )) ||
     proof.claims.some(
       ({ field, value, role }) =>
         !observedFields.includes(field) ||
-        role !== roles[field] ||
+        (role !== roles[field] &&
+          (!optionalClaims ||
+            !(
+              field === "ticketsUrl" &&
+              role === "entry" &&
+              hasAdmission &&
+              completeCandidate?.navigationFromEntry &&
+              candidate.ticketsUrl === ticket?.url
+            ))) ||
         !isDeepStrictEqual(candidate[field], value),
     )
   )

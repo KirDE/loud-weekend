@@ -115,6 +115,14 @@ const followLink = z.strictObject({
   role: programHtmlRole,
   followLinkPattern: z.string(),
 });
+const selectedLink = z.strictObject({
+  kind: z.literal("selectedLink"),
+  role: programHtmlRole,
+  selector,
+  scope: selector.optional(),
+  pathPrefix: path.refine((value) => value !== "/" && value.endsWith("/")),
+  discovery: z.string().refine(isRecipeProgramSource),
+});
 const programHtmlChain = z.strictObject({
   first: programHtmlChild.options[0],
   second: z.strictObject({
@@ -131,6 +139,14 @@ const programHtmlChildren = z.union([
     .refine(([first, second]) => first.kind !== second.kind && first.role !== second.role),
   z.tuple([requiredProgramHtmlChild]),
   z.tuple([followLink]),
+  z.tuple([
+    programHtmlChild.options[0]
+      .extend({ acceptSlashlessLink: z.literal(true).optional() })
+      .refine(
+        ({ targetPath, acceptSlashlessLink }) => !acceptSlashlessLink || targetPath.endsWith("/"),
+      ),
+  ]),
+  z.tuple([selectedLink]),
 ]);
 
 const pageSequence = z.strictObject({
@@ -223,6 +239,21 @@ export const recipeBinding = z
     }
     if (!binding.linkedHtml) return true;
     const [child] = binding.linkedHtml.children;
+    if (
+      child.kind === "selectedLink" ||
+      (child.kind === "pinnedLink" &&
+        binding.linkedHtml.children.length === 1 &&
+        binding.entryFetchPath)
+    )
+      return (
+        !binding.linkedText &&
+        !binding.registeredFetchUrl &&
+        !binding.entryMaxBytes &&
+        binding.documentPaths.length === 1 &&
+        (child.kind === "selectedLink"
+          ? !binding.entryFetchPath
+          : child.targetPath !== binding.entryPath && child.targetPath !== binding.entryFetchPath)
+      );
     if (child.kind === "followLink")
       return (
         !binding.linkedText &&
@@ -954,6 +985,18 @@ export function recipeEntryFetchUrl({ origin, entryPath, entryFetchPath }: Recip
 export function followProgramHtmlChild(binding: RecipeBinding) {
   const child = binding.linkedHtml?.children[0];
   return child?.kind === "followLink" ? child : undefined;
+}
+
+export function optionalProgramHtml(binding: RecipeBinding) {
+  const children = binding.linkedHtml?.children;
+  return children && children[0].kind !== "requiredDocument" && children[0].kind !== "followLink"
+    ? children
+    : undefined;
+}
+
+export function selectedProgramLink(binding: RecipeBinding) {
+  const child = binding.linkedHtml?.children[0];
+  return child?.kind === "selectedLink" ? child : undefined;
 }
 
 export function recipeStepPath(binding: RecipeBinding, { access }: RecipeStep) {
