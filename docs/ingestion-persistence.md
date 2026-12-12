@@ -531,6 +531,8 @@ raw result with the prior approval, using the prior observation clock only
 in memory. The new control records the actual fresh observation time. An
 active lease blocks the refresh. Selection records both witness digests and
 the prior approval, preserving the existing schedule and review history.
+An inactive stock source can restore its last approved evidence authority for
+that edition. A stylesheet refresh requires the approved recipe to be selected.
 
 Deploying this API does not change any selection. Default-mode release checks
 must read status only; exercise acquisition, selection and rollback on a disposable DB with mocked transport.

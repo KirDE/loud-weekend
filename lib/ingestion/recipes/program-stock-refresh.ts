@@ -1,11 +1,14 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Prisma } from "@prisma/client";
+import { z } from "zod";
 import { migrationDigest } from "../recipe-migration-parity.ts";
 import type { Capture } from "./capture.ts";
+import { loadApplicableStoredRecipeDraft } from "./drafts.ts";
 import { programCaptureInput } from "./program-captures.ts";
 import {
   readProgramSelectionProof,
   readProgramSelectionSource,
+  recipeSelectionAction,
   type ProgramAuthority,
   type StoredProgramDraft,
 } from "./program-selection.ts";
@@ -25,6 +28,45 @@ export function programStockStylesheet({ authority }: SelectionScope) {
     Object.keys(authority.evidenceAuthority).length === 1
   )
     return authority.evidenceAuthority.stockStatement;
+}
+
+const historicalSelection = z.object({
+  revision: z.int().positive(),
+  generation: z.int().positive(),
+});
+
+/** Inactive stock sources retain the last approved evidence authority for their edition. */
+export async function preservesInactiveStockAuthority(
+  tx: Prisma.TransactionClient,
+  sourceId: string,
+  replacement: StoredProgramDraft,
+  proposed: SelectionScope,
+) {
+  if (!programStockStylesheet(proposed)) return true;
+  const [historical] = await tx.$queryRaw<{ id: string; selection: Prisma.JsonValue }[]>`
+    SELECT id, "afterValue" AS selection
+    FROM "AdminAuditEntry"
+    WHERE action = ${recipeSelectionAction}
+      AND "resourceKey" = ${sourceId}
+      AND "actorLabel" = 'importer-recipe-operator' AND "actorId" IS NOT NULL
+      AND "afterValue" ->> 'editionId' = ${replacement.editionId}
+      AND jsonb_typeof("afterValue" #> '{programProof,authority,evidenceAuthority,stockStatement}') = 'object'
+    ORDER BY "afterValue" -> 'generation' DESC, "createdAt" DESC, id DESC
+    LIMIT 1
+  `;
+  if (!historical) return true;
+  const selected = historicalSelection.safeParse(historical.selection);
+  if (!selected.success) return false;
+  const { revision, generation } = selected.data;
+  const prior = await loadApplicableStoredRecipeDraft(tx, { sourceId, revision });
+  if (prior.kind !== "program") return false;
+  const approved = await readProgramSelectionProof(tx, sourceId, prior, generation);
+  return (
+    !!approved &&
+    approved.selectionAuditId === historical.id &&
+    !!programStockStylesheet(approved) &&
+    isDeepStrictEqual(approved.authority, proposed.authority)
+  );
 }
 
 export async function readProgramStockStylesheetRefresh(

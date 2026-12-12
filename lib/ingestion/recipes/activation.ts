@@ -45,6 +45,7 @@ import {
 } from "./program-selection.ts";
 import {
   matchesProgramStockStylesheetReplay,
+  preservesInactiveStockAuthority,
   programStockStylesheet,
   readProgramStockStylesheetRefresh,
   type ProgramStockStylesheetRefresh,
@@ -348,8 +349,15 @@ async function requireEquivalentProgramPredecessor(
         ? "Executable recipe must preserve the current dates authority"
         : "Executable recipe must preserve the current lineup authority";
   if (!current?.revision) {
-    if (wholeSource) return; // Reviewed authority covers the direct legacy source.
-    throw new RecipeSelectionConflictError(conflict);
+    if (!wholeSource) throw new RecipeSelectionConflictError(conflict);
+    if (
+      "profile" in proof.authority &&
+      !(await preservesInactiveStockAuthority(tx, intent.sourceId, replacement, {
+        authority: proof.authority,
+      }))
+    )
+      throw new RecipeSelectionConflictError(conflict);
+    return;
   }
   const previous = await loadApplicableStoredRecipeDraft(tx, {
     sourceId: intent.sourceId,

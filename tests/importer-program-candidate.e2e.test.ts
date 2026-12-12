@@ -956,6 +956,7 @@ async function fixture(
     recipe,
     html,
     acquisition,
+    captures,
     programEvidence,
     ticketsUrl,
     originalBill,
@@ -1547,6 +1548,52 @@ test("the reviewed stylesheet witness alone can change without rewriting stock o
     status: "unchanged",
   });
   assert.deepEqual(await f.publications(), published);
+});
+
+test("an inactive stock source can restore its approved authority", async (t) => {
+  const f = await fixture(t, undefined, undefined, "stockStatement");
+  const where = { sourceId: f.source.id };
+  assert.deepEqual(await db.importerRecipeActivation.findUniqueOrThrow({ where }), {
+    ...where,
+    revision: 1,
+    generation: 1,
+  });
+  const inactive = { ...where, revision: null, generation: 2 };
+  assert.deepEqual(
+    await changeRecipeActivation(db, {
+      ...where,
+      actorId: f.admin.id,
+      expectedGeneration: 1,
+      reason: "Pause the approved stock recipe",
+      target: null,
+    }),
+    inactive,
+  );
+  const original = await f.state();
+  const baseline = await f.baseline();
+  const mismatched = { ...(await prepareStockStylesheetSelection(f, 2)), expectedGeneration: 2 };
+
+  await assert.rejects(
+    changeRecipeActivation(db, mismatched),
+    /must preserve the current source authority/,
+  );
+  assert.deepEqual(await db.importerRecipeActivation.findUniqueOrThrow({ where }), inactive);
+  assert.equal(await findRecipeActivationReceipt(db, mismatched), null);
+  assert.deepEqual(await f.state(), original);
+
+  assert.deepEqual(
+    await changeRecipeActivation(db, {
+      ...where,
+      actorId: f.admin.id,
+      expectedGeneration: 2,
+      reason: "Restore the previously approved stock recipe",
+      target: { revision: 1, captures: f.captures, programEvidence: f.programEvidence },
+    }),
+    { ...where, revision: 1, generation: 3 },
+  );
+  assert.deepEqual(await f.baseline(), baseline);
+  assert.deepEqual((await f.state()).nextRunAt, original.nextRunAt);
+  assert.deepEqual(await f.publications(), []);
 });
 
 test("stylesheet refresh rejects changed scope, changed output, unsafe evidence and a live lease", async (t) => {
