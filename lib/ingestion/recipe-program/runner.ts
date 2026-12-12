@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { browserPreload } from "./browser-preload.ts";
 import type { RecipeBinding } from "../recipes/schema.ts";
-import { pageFormat } from "../public-page-route.mjs";
+import { logoProjection, pageFormat, pageLogo } from "../public-page-route.mjs";
 import {
   isRecipeProgramSource,
   MAX_SEQUENCE_PAGES,
@@ -107,6 +107,7 @@ async function runProgram(
       return programFailure("invalidInput");
     if (sequence) {
       const target = new URL(url);
+      const logo = binding?.pageSequence && pageLogo(binding.pageSequence.routes, url);
       if (
         stepId !== (index ? "page-" + index : "entry") ||
         (binding?.pageSequence
@@ -115,6 +116,9 @@ async function runProgram(
             : pageFormat(binding.origin, binding.pageSequence.routes, url) !==
               documents[index].format
           : target.origin !== new URL(documents[0].url).origin) ||
+        (logo &&
+          (!seen.has(binding!.origin + logo.parentPath) ||
+            body !== logoProjection(url, logo.sha256))) ||
         target.origin + target.pathname + target.search !== url ||
         (index && observedAt < documents[index - 1].observedAt)
       )

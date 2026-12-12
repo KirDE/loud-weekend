@@ -1,7 +1,14 @@
 import { createHash } from "node:crypto";
 import { validDispatchEvent } from "../lib/ingestion/import-event-transport.mjs";
 import { registeredFollowRoute } from "../lib/ingestion/registered-follow-route.mjs";
-import { pageFormat, publicPagePin } from "../lib/ingestion/public-page-route.mjs";
+import {
+  pageFormat,
+  publicPagePin,
+  pageLogo,
+  logoProjection,
+  logoOrderMatches,
+  publicLogoPin,
+} from "../lib/ingestion/public-page-route.mjs";
 import { runReviewProcess } from "./recipe-review-io.mjs";
 
 export const inspectProgramRepair = "inspectProgramRepairEvent";
@@ -96,8 +103,26 @@ function repairPages(
   )
     reject();
   const fixed = new Set([sourceUrl]);
+  let logoRoute;
   for (const route of routes) {
-    if (hasKeys(route, "format,path") || hasKeys(route, "format,url")) {
+    const pinnedLogo = hasKeys(route, "format,logo,url");
+    if (pinnedLogo) {
+      const { logo, url } = route;
+      if (
+        logoRoute ||
+        route.format !== "json" ||
+        !publicLogoPin(url) ||
+        !logo ||
+        !hasKeys(logo, "contentType,parentPath,selector,sha256") ||
+        !path(logo.parentPath) ||
+        !matches(logo.sha256, digest) ||
+        logo.contentType !== "image/png" ||
+        !matches(logo.selector, /^[a-zA-Z0-9_#. >-]{1,120}$/u)
+      )
+        reject();
+      logoRoute = route;
+    }
+    if (pinnedLogo || hasKeys(route, "format,path") || hasKeys(route, "format,url")) {
       const url = "url" in route ? route.url : origin + route.path;
       if (
         ("url" in route ? !publicPagePin(url) : !path(route.path)) ||
@@ -144,6 +169,8 @@ function repairPages(
       });
       const { role, url, sha256, text } = doc;
       const format = pageFormat(origin, routes, url);
+      const logo = pageLogo(routes, url);
+      if (logo && text !== logoProjection(url, logo.sha256)) reject();
       remaining -= Buffer.byteLength(text);
       if (
         remaining < 0 ||
@@ -161,6 +188,7 @@ function repairPages(
       vector.push([role, url, format, doc.observedAt, sha256]);
       return { ...doc, format };
     });
+    if (!logoOrderMatches(origin, routes, [...urls])) reject();
     if (textSha256(JSON.stringify(vector)) !== sequenceSha256) reject();
     return { ...first, observedAt, sequenceSha256, extraDocuments: documents };
   }

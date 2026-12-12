@@ -320,6 +320,9 @@ Each file has its own role, URL, format, observation time and digest. A sample
 may contain just the entry. Counts and URLs can differ between samples.
 Preserve the complete ordered input, including JSON pages. Only the parser
 source can change. Discovery, approved routes and the verifier remain fixed.
+For a route with `logo`, the file is a host-generated JSON projection
+containing the approved URL and SHA-256. Keep it after its bound parent.
+Never download the image or infer artist identity from a filename or hash.
 
 Create `/var/lib/loud-weekend-program-repair` with the OpenClaw service
 account as its owner. Use the existing systemd tmpfiles cleanup on that

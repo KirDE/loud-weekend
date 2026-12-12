@@ -1,5 +1,6 @@
 import { load } from "cheerio";
 import { z } from "zod";
+import { logoOrderMatches, logoProjection, pageFormat, pageLogo } from "../public-page-route.mjs";
 import {
   MAX_SEQUENCE_PAGES,
   SEQUENCE_BODY_BYTES,
@@ -40,6 +41,26 @@ export function sequenceTarget(binding: RecipeBinding, parent: Capture, url: str
   const from = URL.parse(parent.url);
   const entry = parent.url === binding.origin + binding.entryPath;
   const pin = scope.routes.find((route) => "url" in route && route.url === url);
+  if (pin && "logo" in pin) {
+    if (
+      parent.url !== binding.origin + pin.logo.parentPath ||
+      (!entry && pageFormat(binding.origin, scope.routes, parent.url) !== "html")
+    )
+      return;
+    const html = load(parent.body);
+    const image = html(pin.logo.selector);
+    if (
+      !html("base[href]").length &&
+      image.length === 1 &&
+      image.is("img[src]") &&
+      image.attr("src") === url &&
+      !image.closest(inactive).length &&
+      admissionVisible(html, image) &&
+      admissionEnabled(html, image)
+    )
+      return pin.format;
+    return;
+  }
   if (pin && "url" in pin) return entry ? pin.format : undefined;
   if (
     !target ||
@@ -128,7 +149,11 @@ export async function collectSequence(
     const parsed = batch.safeParse(result.value);
     if (!parsed.success) return;
     const { next } = parsed.data;
-    if (!next.length) return !inventory || seen.has(inventory.url) ? captures : undefined;
+    if (!next.length)
+      return (!inventory || seen.has(inventory.url)) &&
+        logoOrderMatches(binding.origin, scope.routes, [...seen])
+        ? captures
+        : undefined;
     // The independently approved public inventory is the last required document.
     if (inventory && seen.has(inventory.url)) return;
     if (group === 8 || captures.length + next.length > scope.maxPages) return;
@@ -149,11 +174,13 @@ export async function collectSequence(
       if (remaining <= 0 || performance.now() >= deadline) return;
       const doc = await read({ ...request, remaining }, captures.length);
       const parsed = captureInput.safeParse(doc);
+      const logo = pageLogo(scope.routes, request.url);
       if (
         !parsed.success ||
         !parsed.data.body.trim() ||
         parsed.data.url !== request.url ||
         parsed.data.format !== request.format ||
+        (logo && parsed.data.body !== logoProjection(request.url, logo.sha256)) ||
         (request.format === "json" && !isJsonDocument(parsed.data.body)) ||
         (request.url === inventory?.url &&
           !matchesInventoryDocument(inventory, parsed.data.body)) ||

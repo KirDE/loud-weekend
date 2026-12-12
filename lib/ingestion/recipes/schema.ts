@@ -1,4 +1,4 @@
-import { publicOrigin, publicPagePin } from "../public-page-route.mjs";
+import { publicOrigin, publicPagePin, publicLogoPin } from "../public-page-route.mjs";
 import { z } from "zod";
 import { registeredFollowRoute } from "../registered-follow-route.mjs";
 import { inventoryPage } from "./inventory-document.ts";
@@ -142,11 +142,22 @@ const pageSequence = z.strictObject({
         z.strictObject({ path, format: z.enum(["html", "json"]) }),
         z.strictObject({ url: z.string().refine(publicPagePin), format: z.enum(["html", "json"]) }),
         inventoryPage,
+        z.strictObject({
+          url: z.string().refine(publicLogoPin),
+          format: z.literal("json"),
+          logo: z.strictObject({
+            parentPath: path,
+            selector,
+            sha256: z.string().regex(/^[0-9a-f]{64}$/u),
+            contentType: z.literal("image/png"),
+          }),
+        }),
         z.strictObject({ prefix: path.refine((value) => value.endsWith("/")), selector }),
       ]),
     )
     .min(1)
-    .max(16),
+    .max(16)
+    .refine((routes) => routes.filter((route) => "logo" in route).length <= 1),
 });
 
 export const recipeBinding = z

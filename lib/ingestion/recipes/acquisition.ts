@@ -1,4 +1,7 @@
+import { createHash } from "node:crypto";
+import { logoProjection, pageLogo } from "../public-page-route.mjs";
 import {
+  MAX_LOGO_BYTES,
   captureContentType,
   supportsCaptureFormat,
   supportsPageFormat,
@@ -29,6 +32,7 @@ import { inventoryMediaType, inventoryRoute } from "./inventory-document.ts";
 import { acquireInventory, readInventoryOperation } from "./inventory-acquisition.ts";
 import { createNativeRecipeRequest } from "./native-transport.ts";
 import {
+  type RecipeBinding,
   MAX_DOCUMENT_BYTES,
   recipeBinding,
   recipeEntryFetchUrl,
@@ -47,13 +51,17 @@ export type RecipeDocumentRequestOptions = {
 type RequestDocument = (url: string, options: RecipeDocumentRequestOptions) => Promise<Response>;
 type AcquiredDocument = Omit<Capture, "url"> & { receipt: CaptureAcquisition };
 
+const pngSignature = Buffer.from("89504e470d0a1a0a", "hex");
+
 async function readBody(
   response: Response,
   signal: AbortSignal,
   maxBytes: number,
-): Promise<{ body: string } | Failure> {
+  logo?: { url: string; sha256: string },
+): Promise<{ body: string; logo?: CaptureAcquisition["logo"] } | Failure> {
   const reader = response.body?.getReader();
-  if (!reader) return { body: "" };
+  if (!reader) return logo ? { reason: "emptyBody" } : { body: "" };
+  const hash = logo && createHash("sha256");
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const chunks: string[] = [];
   let bytes = 0;
@@ -69,11 +77,24 @@ async function readBody(
       }
       bytes += chunk.value.byteLength;
       if (bytes > maxBytes) return { reason: "bodyTooLarge" };
+      if (hash) {
+        const offset = bytes - chunk.value.byteLength;
+        for (let i = offset; i < Math.min(pngSignature.length, bytes); i++) {
+          if (chunk.value[i - offset] !== pngSignature[i]) return { reason: "invalidEncoding" };
+        }
+        hash.update(chunk.value);
+        continue;
+      }
       try {
         chunks.push(decoder.decode(chunk.value, { stream: true }));
       } catch {
         return { reason: "invalidEncoding" };
       }
+    }
+    if (logo && hash) {
+      if (bytes < pngSignature.length || hash.digest("hex") !== logo.sha256)
+        return { reason: "linkEvidence" };
+      return { body: logoProjection(logo.url, logo.sha256), logo: { bytes, sha256: logo.sha256 } };
     }
     try {
       return { body: chunks.join("") + decoder.decode() };
@@ -101,7 +122,7 @@ function createBoundedRecipeRequest(
     signal: AbortSignal,
     pause: (value: string | null) => void,
     linkedHtmlParent?: Capture,
-    sequence = false,
+    sequence?: RecipeBinding["pageSequence"],
   ): Promise<AcquiredDocument | Failure> {
     try {
       signal.throwIfAborted();
@@ -124,6 +145,7 @@ function createBoundedRecipeRequest(
         await response.body?.cancel();
         return { reason: "http", status: response.status };
       }
+      const logo = sequence && pageLogo(sequence.routes, url);
       const declaredType = response.headers.get("content-type");
       const contentType = captureContentType(declaredType);
       const format =
@@ -137,21 +159,26 @@ function createBoundedRecipeRequest(
       // The pinned recipe still chooses the parser; an explicit contradictory header cannot authorize input.
       if (
         !format ||
-        (format === "text" && contentType === null) ||
+        ((format === "text" || logo) && contentType === null) ||
         (declaredType !== null &&
           (contentType === null ||
             !(sequence
-              ? supportsPageFormat(contentType, format, url)
+              ? supportsPageFormat(contentType, format, url, logo)
               : supportsCaptureFormat(contentType, format))))
       ) {
         await response.body?.cancel();
         return { reason: "unexpectedContentType" };
       }
-      const result = await readBody(response, signal, maxBytes);
+      const result = await readBody(
+        response,
+        signal,
+        logo ? Math.min(maxBytes, MAX_LOGO_BYTES) : maxBytes,
+        logo && { url, sha256: logo.sha256 },
+      );
       signal.throwIfAborted();
       if (!("body" in result)) return result;
       return {
-        ...result,
+        body: result.body,
         format,
         observedAt: new Date(now()).toISOString(),
         receipt: {
@@ -160,6 +187,7 @@ function createBoundedRecipeRequest(
           redirects: [],
           status: response.status,
           contentType,
+          ...(result.logo && { logo: result.logo }),
         },
       };
     } catch {
@@ -175,7 +203,7 @@ function createBoundedRecipeRequest(
     signal: AbortSignal,
     deadline: number,
     linkedHtmlParent?: Capture,
-    sequence = false,
+    sequence?: RecipeBinding["pageSequence"],
   ): Promise<AcquiredDocument | Failure> {
     if (signal.aborted || performance.now() >= deadline) return { reason: "deadline" };
     const claim = await claimOrigin(origin);
@@ -317,12 +345,17 @@ export function createProgramAcquirer(
       if (receipt.contentType === null)
         return unavailable("entry", { reason: "unexpectedContentType" });
       const acquisition = [receipt];
+      let logoOverhead = 0;
       let failed: Failure | undefined;
       const captures = await collectSequence(
         binding,
         parent,
         async ({ url, format, parent, remaining }) => {
-          const limit = Math.min(remaining, MAX_DOCUMENT_BYTES);
+          if (remaining <= logoOverhead) {
+            failed = { reason: "bodyTooLarge" };
+            return;
+          }
+          const limit = Math.min(remaining - logoOverhead, MAX_DOCUMENT_BYTES);
           const projected = inventory && inventory.url === url;
           if (projected && !readProvider) return;
           const result =
@@ -336,7 +369,7 @@ export function createProgramAcquirer(
                   signal,
                   deadline,
                   parent,
-                  true,
+                  binding.pageSequence,
                 );
           if ("reason" in result) {
             failed = result;
@@ -350,6 +383,8 @@ export function createProgramAcquirer(
             return;
           }
           const { receipt, ...doc } = result;
+          if (receipt.logo)
+            logoOverhead = Math.max(0, receipt.logo.bytes - Buffer.byteLength(doc.body));
           acquisition.push(receipt);
           return { ...doc, url };
         },

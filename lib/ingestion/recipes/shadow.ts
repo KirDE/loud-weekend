@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { programAcquirerFor, createRecipeAcquirer } from "./acquisition.ts";
+import { pageLogo } from "../public-page-route.mjs";
 import { sha256Text, supportsCaptureFormat, supportsPageFormat } from "./capture.ts";
 import {
   loadApplicableRecipeDraft,
@@ -198,7 +199,12 @@ export async function inspectProgramShadow(
         redirects.length ||
         !contentType ||
         !(before.binding.pageSequence
-          ? supportsPageFormat(contentType, format, url)
+          ? supportsPageFormat(
+              contentType,
+              format,
+              url,
+              pageLogo(before.binding.pageSequence.routes, url),
+            )
           : supportsCaptureFormat(contentType, format))
       );
     })

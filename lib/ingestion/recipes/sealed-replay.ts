@@ -1,6 +1,12 @@
 import { z } from "zod";
-import { pageFormat, publicPagePin } from "../public-page-route.mjs";
 import { inventoryMediaType, inventoryRoute } from "./inventory-document.ts";
+import {
+  pageFormat,
+  pageLogo,
+  logoProjection,
+  logoOrderMatches,
+  publicPagePin,
+} from "../public-page-route.mjs";
 import { programDateFailureReason, programDateInterval } from "../recipe-program/date-evidence.ts";
 import {
   programEvidenceLocator,
@@ -198,7 +204,10 @@ function sequenceReceiptsMatch(documents: readonly ProgramDocument[]) {
     !!origin &&
     documents[0].format === "html" &&
     new Set(documents.map((doc) => doc.url)).size === documents.length &&
-    documents.reduce((sum, doc) => sum + doc.bytes, 0) <= SEQUENCE_BODY_BYTES &&
+    documents.reduce(
+      (sum, doc) => sum + Math.max(doc.bytes, doc.acquisition.logo?.bytes ?? 0),
+      0,
+    ) <= SEQUENCE_BODY_BYTES &&
     documents.every(({ url, bytes, maxBytes, observedAt, acquisition, format }, index) => {
       const target = URL.parse(url);
       return (
@@ -211,7 +220,7 @@ function sequenceReceiptsMatch(documents: readonly ProgramDocument[]) {
         acquisition.requestedUrl === url &&
         acquisition.finalUrl === url &&
         acquisition.contentType !== null &&
-        supportsPageFormat(acquisition.contentType, format, url) &&
+        supportsPageFormat(acquisition.contentType, format, url, acquisition.logo) &&
         (!index || documents[index - 1].observedAt <= observedAt)
       );
     })
@@ -260,14 +269,22 @@ const storedPage = z
     captureAcquisition.shape.status,
     captureAcquisition.shape.redirects,
     captureAcquisition.shape.contentType,
+    captureAcquisition.shape.logo,
   ])
-  .transform(([bytes, url, format, observedAt, sha256, status, redirects, contentType]) => ({
+  .transform(([bytes, url, format, observedAt, sha256, status, redirects, contentType, logo]) => ({
     url,
     format,
     observedAt,
     bytes,
     sha256,
-    acquisition: { requestedUrl: url, finalUrl: url, redirects, status, contentType },
+    acquisition: {
+      requestedUrl: url,
+      finalUrl: url,
+      redirects,
+      status,
+      contentType,
+      ...(logo && { logo }),
+    },
   }));
 const storedPages = z.array(z.unknown()).min(1).max(MAX_SEQUENCE_PAGES).pipe(z.array(storedPage));
 
@@ -282,6 +299,7 @@ function compactPages(manifest: z.infer<typeof programDescriptors>) {
       acquisition.status,
       acquisition.redirects,
       acquisition.contentType,
+      ...(acquisition.logo ? [acquisition.logo] : []),
     ],
   );
   return { ...manifest, documents };
@@ -664,11 +682,20 @@ export function programAcquisitionMatches(
           (inventory?.url === doc.url) === (doc.acquisition.contentType === inventoryMediaType),
       ) &&
       documents[0].url === binding.origin + binding.entryPath &&
-      documents
-        .slice(1)
-        .every(
-          (doc) => pageFormat(binding.origin, binding.pageSequence!.routes, doc.url) === doc.format,
-        ) &&
+      logoOrderMatches(
+        binding.origin,
+        binding.pageSequence.routes,
+        documents.map((doc) => doc.url),
+      ) &&
+      documents.slice(1).every((doc) => {
+        const { routes } = binding.pageSequence!;
+        const logo = pageLogo(routes, doc.url);
+        return (
+          pageFormat(binding.origin, routes, doc.url) === doc.format &&
+          logo?.sha256 === doc.acquisition.logo?.sha256 &&
+          (!logo || doc.sha256 === sha256Text(logoProjection(doc.url, logo.sha256)))
+        );
+      }) &&
       sequenceReceiptsMatch(documents)
     );
   }

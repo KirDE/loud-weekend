@@ -13,6 +13,7 @@ import {
   provesProgramHtmlChainLink,
 } from "./program-html-links.ts";
 import { recipeBinding, recipeEntryFetchUrl } from "./schema.ts";
+import { pageLogo } from "../public-page-route.mjs";
 import { sequenceTarget } from "./program-page-sequence.ts";
 import { inventoryRoute } from "./inventory-document.ts";
 
@@ -171,9 +172,11 @@ export function createNativeRecipeRequest(
           headers: {
             ...SOURCE_HTTP_HEADERS,
             accept:
-              binding.linkedText?.documentPath === path
-                ? "text/javascript,application/javascript"
-                : "text/html,application/xhtml+xml,application/json,application/ld+json",
+              binding.pageSequence && pageLogo(binding.pageSequence.routes, url)
+                ? "image/png"
+                : binding.linkedText?.documentPath === path
+                  ? "text/javascript,application/javascript"
+                  : "text/html,application/xhtml+xml,application/json,application/ld+json",
             "accept-encoding": "identity",
             host: hostname,
           },

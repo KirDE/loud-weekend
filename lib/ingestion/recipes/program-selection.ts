@@ -163,10 +163,10 @@ const supplementAcquisition = captureAcquisition.refine(
     (supportsCaptureFormat(contentType, "json") || supportsCaptureFormat(contentType, "html")),
 );
 const sequenceAcquisition = captureAcquisition.refine(
-  ({ contentType, requestedUrl }) =>
+  ({ contentType, requestedUrl, logo }) =>
     !!contentType &&
     (supportsCaptureFormat(contentType, "html") ||
-      supportsPageFormat(contentType, "json", requestedUrl)),
+      supportsPageFormat(contentType, "json", requestedUrl, logo)),
 );
 const selectionEvidence = { ...evidence, acquisition: z.tuple([entryAcquisition]) };
 export const programShadowScope = z

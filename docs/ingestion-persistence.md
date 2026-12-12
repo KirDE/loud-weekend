@@ -246,6 +246,18 @@ A fixed `.js` product route declared as JSON may return a JavaScript media
 type. The host requires valid JSON object or array data during collection and
 replay. It never evaluates the response as code.
 
+A sequence may pin one previously reviewed PNG logo. Set the exact public
+HTTPS `url` ending in `.png` without a query, `format: "json"` and
+`logo: { parentPath, selector, sha256, contentType: "image/png" }`.
+Discovery must request it from the captured same-origin parent at that path.
+The selector must find exactly one visible, enabled image with that exact
+`src`. When the parent appears, its logo must follow. The host checks the
+PNG signature and SHA-256 while streaming at most 256,000 bytes. It stores
+the actual media type, byte count and hash in the receipt. The only guest
+document is the JSON projection `{url, sha256}`. Replay checks this exact
+projection and its parent. A changed asset needs fresh review. The host
+does not retain image bytes, decode pixels or infer billing.
+
 The maximum is eight request groups and 96 documents including the entry.
 Each page is at most 512 KiB and all pages together at most 1.5 MiB.
 The host rejects repeats, incomplete responses, redirects, absent pages,
