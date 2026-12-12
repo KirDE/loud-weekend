@@ -1,7 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { createProgramAcquirer, createRecipeAcquirer } from "./acquisition.ts";
-import { sha256Text, supportsCaptureFormat } from "./capture.ts";
+import { sha256Text, supportsCaptureFormat, supportsPageFormat } from "./capture.ts";
 import {
   loadApplicableRecipeDraft,
   loadApplicableStoredRecipeDraft,
@@ -196,7 +196,9 @@ export async function inspectProgramShadow(
         status !== 200 ||
         redirects.length ||
         !contentType ||
-        !supportsCaptureFormat(contentType, format)
+        !(before.binding.pageSequence
+          ? supportsPageFormat(contentType, format, url)
+          : supportsCaptureFormat(contentType, format))
       );
     })
   )

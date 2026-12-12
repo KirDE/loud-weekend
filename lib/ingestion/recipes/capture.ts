@@ -75,6 +75,14 @@ export function supportsCaptureFormat(contentType: string, format: Capture["form
         (contentType.startsWith("application/") && contentType.endsWith("+json"));
 }
 
+/** A sequence can pin a .js product feed as JSON. Collection and replay parse its bytes strictly as JSON. */
+export function supportsPageFormat(contentType: string, format: Capture["format"], url: string) {
+  return (
+    supportsCaptureFormat(contentType, format) ||
+    (format === "json" && url.endsWith(".js") && supportsCaptureFormat(contentType, "text"))
+  );
+}
+
 const acquisitionFailure = z.discriminatedUnion("reason", [
   z.strictObject({
     reason: z.enum([

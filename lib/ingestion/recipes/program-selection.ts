@@ -43,6 +43,7 @@ import {
   MAX_RECIPE_CAPTURE_RETENTION_MS,
   sha256Text,
   supportsCaptureFormat,
+  supportsPageFormat,
   type Capture,
 } from "./capture.ts";
 import type { RecipeCatalogueContext } from "./catalogue-context.ts";
@@ -160,6 +161,12 @@ const supplementAcquisition = captureAcquisition.refine(
     contentType !== null &&
     (supportsCaptureFormat(contentType, "json") || supportsCaptureFormat(contentType, "html")),
 );
+const sequenceAcquisition = captureAcquisition.refine(
+  ({ contentType, requestedUrl }) =>
+    !!contentType &&
+    (supportsCaptureFormat(contentType, "html") ||
+      supportsPageFormat(contentType, "json", requestedUrl)),
+);
 const selectionEvidence = { ...evidence, acquisition: z.tuple([entryAcquisition]) };
 export const programShadowScope = z
   .strictObject({ ...candidateScope, authorityAuditId: id })
@@ -182,7 +189,7 @@ const candidateSelection = z
       z.tuple([entryAcquisition, z.union([entryAcquisition, textAcquisition])]),
       z.tuple([chainedAcquisition, supplementAcquisition]),
       z.tuple([chainedAcquisition, chainedAcquisition, supplementAcquisition]),
-      z.array(supplementAcquisition).min(1).max(MAX_SEQUENCE_PAGES),
+      z.array(sequenceAcquisition).min(1).max(MAX_SEQUENCE_PAGES),
     ]),
   })
   .refine(({ acquisition, evidenceAuthority }) => {
@@ -190,7 +197,7 @@ const candidateSelection = z
     if (evidenceAuthority.storedVerification?.completeCandidate?.pageSequence)
       return (
         chainedAcquisition.safeParse(acquisition[0]).success &&
-        acquisition.every((receipt) => supplementAcquisition.safeParse(receipt).success)
+        acquisition.every((receipt) => sequenceAcquisition.safeParse(receipt).success)
       );
     if (acquisition.length > 3) return false;
     if (evidenceAuthority.camping || evidenceAuthority.storedVerification?.diagnosticOnly)

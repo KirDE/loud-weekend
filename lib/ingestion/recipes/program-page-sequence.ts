@@ -8,13 +8,13 @@ import {
 } from "../recipe-program/runner.ts";
 import { admissionEnabled, admissionVisible } from "./admission-evidence.ts";
 import { captureInput, type Capture } from "./capture.ts";
-import { MAX_DOCUMENT_PATH_LENGTH, type RecipeBinding } from "./schema.ts";
+import { MAX_DOCUMENT_PATH_LENGTH, MAX_DOCUMENT_URL_LENGTH, type RecipeBinding } from "./schema.ts";
 
 const page = z.strictObject({
   path: z.string().min(1).max(MAX_DOCUMENT_PATH_LENGTH),
   parent: z.int().nonnegative().lt(MAX_SEQUENCE_PAGES),
 });
-const pin = page.omit({ path: true }).extend({ url: z.string().max(455) });
+const pin = page.omit({ path: true }).extend({ url: z.string().max(MAX_DOCUMENT_URL_LENGTH) });
 const batch = z.strictObject({ next: z.array(z.union([page, pin])).max(MAX_SEQUENCE_PAGES - 1) });
 const inactive = "textarea,select,dialog:not([open]),details:not([open])";
 
@@ -44,7 +44,10 @@ export function sequenceTarget(binding: RecipeBinding, parent: Capture, url: str
     !target ||
     !from ||
     from.origin !== binding.origin ||
-    from.origin + from.pathname !== parent.url ||
+    (from.origin + from.pathname !== parent.url &&
+      !scope.routes.some(
+        (route) => "url" in route && route.url === parent.url && route.format === "html",
+      )) ||
     target.origin !== binding.origin ||
     url !== binding.origin + target.pathname ||
     target.pathname === binding.entryPath ||
@@ -84,6 +87,15 @@ export function sequenceTarget(binding: RecipeBinding, parent: Capture, url: str
 
 type Request = { url: string; format: "html" | "json"; parent: Capture; remaining: number };
 type ReadPage = (request: Request, index: number) => Promise<Capture | undefined>;
+
+function isJsonDocument(body: string) {
+  try {
+    const data = JSON.parse(body);
+    return data !== null && typeof data === "object";
+  } catch {
+    return false;
+  }
+}
 
 /** Discovery decides the next group. Transport and sealed replay share the same order and termination checks. */
 export async function collectSequence(
@@ -137,6 +149,7 @@ export async function collectSequence(
         !parsed.data.body.trim() ||
         parsed.data.url !== request.url ||
         parsed.data.format !== request.format ||
+        (request.format === "json" && !isJsonDocument(parsed.data.body)) ||
         parsed.data.observedAt < captures.at(-1)!.observedAt
       )
         return;

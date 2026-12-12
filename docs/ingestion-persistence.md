@@ -241,6 +241,10 @@ or an external public document, pin the complete HTTPS `url` and `format`
 and request that exact URL from parent zero. Review every destination
 with the immutable binding. Never supply private or transient URLs.
 Each origin has its own existing budget. All pages share one deadline.
+Only an exact same-origin HTML index can serve as a parent when it has a query.
+A fixed `.js` product route declared as JSON may return a JavaScript media
+type. The host requires valid JSON object or array data during collection and
+replay. It never evaluates the response as code.
 
 The maximum is eight request groups and 96 documents including the entry.
 Each page is at most 512 KiB and all pages together at most 1.5 MiB.

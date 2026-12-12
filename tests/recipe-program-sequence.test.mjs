@@ -283,3 +283,69 @@ test("a reviewed public page pin binds the full query, media type, origin budget
   await assert.rejects(native(stock, parent), /public addresses/);
   assert.equal(resolutions, 1);
 });
+
+test("a pinned same-origin index can prove an article and a JSON product must be data", async () => {
+  const index = origin + "/posts?view=latest";
+  const article = "/article/item/";
+  const stock = "/products/weekend.js";
+  const scope = {
+    ...binding,
+    pageSequence: {
+      maxPages: 4,
+      routes: [
+        { url: index, format: "html" },
+        { prefix: "/article/", selector: "a" },
+        { path: stock, format: "json" },
+      ],
+      discovery: `function parse({documents:d}){
+        if(d.length===1)return {next:[{url:"${index}",parent:0}]};
+        if(d.length===2)return {next:[{path:"${article}",parent:1},{path:"${stock}",parent:0}]};
+        return {next:[]};
+      }`,
+    },
+  };
+  const pageIndex = '<a href="' + article + '">New acts</a>';
+  const collect = async (body, contentType = "text/javascript") =>
+    createProgramAcquirer(
+      async (url) =>
+        new Response(url === index ? pageIndex : url.endsWith(stock) ? body : "<p>New acts</p>", {
+          headers: { "content-type": url.endsWith(stock) ? contentType : "text/html" },
+        }),
+      createLocalRecipeOriginBudget(Date.now),
+    )(scope);
+  const { captures, acquisition, failures } = await collect('{"available":true}');
+  assert.deepEqual(failures, []);
+  assert.equal(captures.at(-1).format, "json");
+  assert.equal(acquisition.at(-1).contentType, "text/javascript");
+  await proveProgramHtmlChainCaptures(scope, captures);
+  for (const body of ['callback({"available":true})', "let x=2", '"text"', "null"]) {
+    assert.deepEqual((await collect(body)).captures, []);
+    await assert.rejects(
+      proveProgramHtmlChainCaptures(scope, captures.with(3, { ...captures[3], body })),
+    );
+  }
+  assert.deepEqual((await collect("{}", "text/plain")).captures, []);
+  for (const url of [index + "&q=1", "https://seller.example.test/posts?view=latest"]) {
+    const changed = {
+      ...scope,
+      pageSequence: {
+        ...scope.pageSequence,
+        routes: [
+          ...scope.pageSequence.routes,
+          { url: "https://seller.example.test/posts?view=latest", format: "html" },
+        ],
+      },
+    };
+    const request = createNativeRecipeRequest(changed, async () => assert.fail("no resolution"));
+    await assert.rejects(
+      request(origin + article, {
+        signal: AbortSignal.timeout(1000),
+        linkedHtmlParent: {
+          ...captures[1],
+          url,
+        },
+      }),
+      /outside its registered binding/,
+    );
+  }
+});

@@ -1,6 +1,7 @@
 import {
   captureContentType,
   supportsCaptureFormat,
+  supportsPageFormat,
   type AcquisitionFailure as Failure,
   type Capture,
   type CaptureAcquisition,
@@ -97,6 +98,7 @@ function createBoundedRecipeRequest(
     signal: AbortSignal,
     pause: (value: string | null) => void,
     linkedHtmlParent?: Capture,
+    sequence = false,
   ): Promise<AcquiredDocument | Failure> {
     try {
       signal.throwIfAborted();
@@ -134,7 +136,10 @@ function createBoundedRecipeRequest(
         !format ||
         (format === "text" && contentType === null) ||
         (declaredType !== null &&
-          (contentType === null || !supportsCaptureFormat(contentType, format)))
+          (contentType === null ||
+            !(sequence
+              ? supportsPageFormat(contentType, format, url)
+              : supportsCaptureFormat(contentType, format))))
       ) {
         await response.body?.cancel();
         return { reason: "unexpectedContentType" };
@@ -167,6 +172,7 @@ function createBoundedRecipeRequest(
     signal: AbortSignal,
     deadline: number,
     linkedHtmlParent?: Capture,
+    sequence = false,
   ): Promise<AcquiredDocument | Failure> {
     if (signal.aborted || performance.now() >= deadline) return { reason: "deadline" };
     const claim = await claimOrigin(origin);
@@ -187,6 +193,7 @@ function createBoundedRecipeRequest(
                 retryAfter = value;
               },
               linkedHtmlParent,
+              sequence,
             );
     } finally {
       owned = await claim.finish(retryAfter);
@@ -301,6 +308,7 @@ export function createProgramAcquirer(
             signal,
             deadline,
             parent,
+            true,
           );
           if ("reason" in result) {
             failed = result;

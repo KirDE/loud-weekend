@@ -26,6 +26,7 @@ import {
   programCaptureFormat,
   sha256Text,
   supportsCaptureFormat,
+  supportsPageFormat,
   type Capture,
   type CaptureAcquisition,
   type CaptureFailure,
@@ -209,7 +210,7 @@ function sequenceReceiptsMatch(documents: readonly ProgramDocument[]) {
         acquisition.requestedUrl === url &&
         acquisition.finalUrl === url &&
         acquisition.contentType !== null &&
-        supportsCaptureFormat(acquisition.contentType, format) &&
+        supportsPageFormat(acquisition.contentType, format, url) &&
         (!index || documents[index - 1].observedAt <= observedAt)
       );
     })
@@ -297,6 +298,8 @@ export function captureStorageManifest(manifest: z.infer<typeof manifestSchema>)
 }
 
 function directTransportMatches(manifest: z.infer<typeof manifestSchema>) {
+  if (manifest.version === 3 && manifest.pageSequence)
+    return sequenceReceiptsMatch(manifest.documents);
   return (
     manifest.version !== 1 &&
     manifest.documents.every(
