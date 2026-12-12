@@ -25,6 +25,7 @@ import {
 } from "./drafts.ts";
 import {
   isArchiveProgramScope,
+  isChainedHtmlProgramScope,
   isRequiredHtmlProgramScope,
   matchesProgramSourceAuthority,
   matchesProgramRegistration,
@@ -96,8 +97,11 @@ function prepareActivationIntent(input: ActivationChange) {
   const programEvidence = parsedProgram.data;
   const program = programEvidence !== undefined;
   const archiveProgram = program && isArchiveProgramScope(programEvidence);
+  const chainedProgram = program && isChainedHtmlProgramScope(programEvidence);
   const requiredHtmlProgram = program && isRequiredHtmlProgramScope(programEvidence);
-  if (submitted.length > (archive || archiveProgram ? 1 : program ? 2 : MAX_DOCUMENTS))
+  const maxCaptures =
+    archive || archiveProgram ? 1 : chainedProgram ? 3 : program ? 2 : MAX_DOCUMENTS;
+  if (submitted.length > maxCaptures)
     throw new RecipeSelectionInputError("Unexpected captured document count");
   const captures = submitted.map(({ url, format, observedAt, body }, index) => {
     const extended = archive || archiveProgram || (requiredHtmlProgram && index === 1);
@@ -108,7 +112,7 @@ function prepareActivationIntent(input: ActivationChange) {
       typeof url !== "string" ||
       url.length > 2048 ||
       !["html", "json", ...(program ? ["text"] : [])].includes(format) ||
-      ((archiveProgram || requiredHtmlProgram) && format !== "html") ||
+      ((archiveProgram || requiredHtmlProgram || chainedProgram) && format !== "html") ||
       typeof observedAt !== "string" ||
       observedAt.length !== 24
     ) {
@@ -152,7 +156,7 @@ function prepareActivationIntent(input: ActivationChange) {
     expectedGeneration,
     revision,
     reason,
-    evidence.sort(),
+    chainedProgram ? evidence : evidence.sort(),
     ...(admissionEvidence
       ? [
           {
@@ -212,6 +216,10 @@ async function readProgramSelectionReview(
       const draft = await loadApplicableStoredRecipeDraft(tx, { sourceId, revision });
       if (draft.kind !== "program")
         throw new RecipeSelectionInputError("Program evidence requires an executable revision");
+      if (draft.binding.linkedHtmlChain)
+        throw new RecipeSelectionConflictError(
+          "Executable recipe with chained HTML requires reviewed publication support",
+        );
       const source = await readProgramSelectionSource(tx, sourceId, draft);
       if (
         !source ||
@@ -685,6 +693,7 @@ export async function changeRecipeActivation(
               intent.captures,
               intent.programEvidence.acquisition,
               now,
+              "chainProof" in expectedProgram ? expectedProgram.chainProof : undefined,
             );
             programProof = {
               ...approval,

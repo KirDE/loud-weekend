@@ -18,9 +18,14 @@ import {
 import type { RecipeCatalogueContext } from "./catalogue-context.ts";
 import { createNativeRecipeRequest } from "./native-transport.ts";
 import { createPostgresRecipeOriginBudget } from "./postgres-origin-budget.ts";
-import { programCaptureInput } from "./program-captures.ts";
+import {
+  programCaptureInput,
+  proveProgramHtmlChainCaptures,
+  type ProgramHtmlChainProof,
+} from "./program-captures.ts";
 import { verifyProgramObservation } from "./program-review-preview.ts";
 import type { ProgramAuthority } from "./program-selection.ts";
+import { RecipeReplayError } from "./replay.ts";
 import type { RecipeBinding } from "./schema.ts";
 import type { ProgramCaptureOutcome } from "./sealed-replay.ts";
 
@@ -44,6 +49,7 @@ function inspectOutcome(
     binding.entryMaxBytes,
     verification,
     binding,
+    documents[2],
   );
   if (proof.status === "blocked") return { status: "failed", reason: proof.reason };
   if ("candidate" in proof)
@@ -95,11 +101,24 @@ export async function runClaimedProgram(
     const collected = await acquire(draft.binding);
     if (!collected.captures.length)
       return { status: "captureUnavailable" as const, failures: collected.failures };
-    const input = programCaptureInput(draft.binding, collected.captures);
+    const chain = draft.binding.linkedHtmlChain;
+    let chainProof: ProgramHtmlChainProof | undefined;
+    if (chain) {
+      try {
+        chainProof = await proveProgramHtmlChainCaptures(draft.binding, collected.captures);
+      } catch (error) {
+        if (!(error instanceof RecipeReplayError)) throw error;
+        return {
+          status: "captureUnavailable" as const,
+          failures: [{ stepId: chain.second.role, reason: "linkEvidence" as const }],
+        };
+      }
+    }
+    const input = programCaptureInput(draft.binding, collected.captures, chainProof);
     const result = await runRecipeProgram(draft.recipe.source, input);
     const verification =
       result.status === "parsed"
-        ? await runStoredRecipeVerification(draft.recipe, input)
+        ? await runStoredRecipeVerification(draft.recipe, input, draft.binding)
         : undefined;
     const execution = boundCapturedProgramResult(result, verification);
     const outcome = inspectOutcome(
@@ -118,6 +137,7 @@ export async function runClaimedProgram(
       collected.acquisition,
       undefined,
       { ...execution, outcome },
+      chainProof,
     );
   }
 
@@ -128,7 +148,7 @@ export async function runClaimedProgram(
     return { status: "captureInvalid" as const, captureId: capture.id, failure: captured.status };
   if (captured.programSha256 !== draft.programSha256)
     throw new Error("Retained executable program differs from the native draft");
-  const input = programCaptureInput(draft.binding, captured.captures);
+  const input = programCaptureInput(draft.binding, captured.captures, captured.chainProof);
   const outcome = inspectOutcome(
     captured.programResult,
     input.documents,
