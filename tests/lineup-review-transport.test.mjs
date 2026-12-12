@@ -552,8 +552,20 @@ test("the roster decision crosses only the existing exact candidate capability",
     assert.throws(inspect);
   }
   ready.additions[0].reviewedCredits = reviewedCredits;
-  ready.interval = { ...interval, endDate: null };
-  assert.throws(inspect);
+  ready.interval = { startDate: "2027-12-30", endDate: "2028-01-02" };
+  assert.deepEqual(inspect(), ready);
+  for (const [startDate, endDate] of [
+    [interval.startDate, null],
+    [null, interval.endDate],
+    ["2027-11-30", "2028-01-02"],
+    ["2027-12-30", "2028-02-01"],
+    ["2027-02-29", "2027-03-01"],
+    ["2027-06-02", "2027-06-01"],
+    ["2028-01-01", "2028-01-02"],
+  ]) {
+    ready.interval = { startDate, endDate };
+    assert.throws(inspect, /Invalid roster review proof/);
+  }
   ready.interval = interval;
   assert.deepEqual(inspect(), ready);
   ready.additions = [original];

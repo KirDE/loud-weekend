@@ -386,7 +386,6 @@ function reviewedRosterCredits(credits, artists) {
 function rosterInspection(body, event) {
   const { binding, intent, interval, additions, requiresRosterApproval } = body;
   const editionYear = validateReviewBinding(body, event);
-  const editionDate = (value) => matches(value, date) && Number(value.slice(0, 4)) === editionYear;
   const unknownDates =
     additions?.[0]?.reviewedCredits !== undefined &&
     interval?.startDate === null &&
@@ -394,9 +393,9 @@ function rosterInspection(body, event) {
   if (
     requiresRosterApproval !== true ||
     (!unknownDates &&
-      (!editionDate(interval?.startDate) ||
-        !editionDate(interval?.endDate) ||
-        interval.startDate > interval.endDate)) ||
+      (!isCalendarDate(interval?.startDate) ||
+        !isCalendarDate(interval?.endDate) ||
+        editionDateProblem(editionYear, interval.startDate, interval.endDate))) ||
     !Array.isArray(additions) ||
     additions.length < 1 ||
     additions.length > 2
