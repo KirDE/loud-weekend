@@ -410,7 +410,7 @@ export function matchesStoredVerificationRoles(
       !!roles &&
       (!inventory ||
         (roles.ticketStatus === "pages" &&
-          roles.ticketsUrl === "pages" &&
+          (roles.ticketsUrl === "pages" || roles.ticketsUrl === "entry-and-pages") &&
           roles.startDate === "entry" &&
           roles.endDate === "entry")) &&
       !verification.completeCandidate.optionalHtml &&
@@ -1004,10 +1004,11 @@ export function verifyRoleBoundStoredCandidate(
   const sequenceClaims = sequenceProof?.success ? sequenceProof.data.claims : undefined;
   if (
     inventory &&
-    sequenceClaims?.some(
-      ({ field, role }) =>
-        (field === "ticketStatus" || field === "ticketsUrl") !== (role === ticket?.stepId),
-    )
+    sequenceClaims?.some(({ field, role }) => {
+      if (field === "ticketsUrl" && role === "entry" && roles.ticketsUrl === "entry-and-pages")
+        return false;
+      return (field === "ticketStatus" || field === "ticketsUrl") !== (role === ticket?.stepId);
+    })
   )
     return wrongCapture;
   let position = 0;
@@ -1019,11 +1020,12 @@ export function verifyRoleBoundStoredCandidate(
     return (
       !!document &&
       (document.url === evidence.sourceUrl ||
-        (!!optional &&
+        ((!!optional || !!inventory) &&
           document.stepId === ticket?.stepId &&
           (evidence.field === "ticketsUrl" || evidence.field === "ticketStatus") &&
           evidence.sourceUrl === facts.ticketsUrl) ||
-        ((!!follow || !!optional || !!sequence || document.stepId === supplement?.primary?.role) &&
+        ((!inventory || document.stepId !== ticket?.stepId) &&
+          (!!follow || !!optional || !!sequence || document.stepId === supplement?.primary?.role) &&
           evidence.sourceUrl === entry.url &&
           evidence.observedAt === entry.observedAt)) &&
       [document.observedAt, entry.observedAt].includes(evidence.observedAt) &&
@@ -1061,8 +1063,7 @@ export function verifyRoleBoundStoredCandidate(
       !candidate.endDate ||
       candidate.headliners ||
       (candidate.lineup &&
-        (candidate.lineupScope !== "announcement" ||
-          candidate.artistListMode !== "additive" ||
+        (Boolean(candidate.lineupScope) !== Boolean(candidate.artistListMode) ||
           candidate.status !== "partial")))
   )
     return blocked;

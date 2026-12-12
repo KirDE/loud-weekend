@@ -427,7 +427,9 @@ ordered successful method and endpoint digests. Session material, raw
 responses and request bodies stay out of captures and guest inputs.
 Selection requires complete ordinary admission evidence. The verifier
 must agree on the edition interval, identify both dates on the entry,
-and bind both ticket claims to the inventory document. A product scope
+and bind both ticket claims to the inventory document. For a corroborated
+link, `entry-and-pages` requires the same URL on both the entry and the
+inventory document. A product scope
 where applicable must match the reviewed provider coordinates. The
 writer replays the ordered pages and checks persisted evidence against
 the resulting edition before commit. No automatic playlist refresh is

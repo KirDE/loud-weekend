@@ -879,7 +879,8 @@ async function readStoredTicketPublication(
         (result.candidate.ticketStatus !== "available" &&
           result.candidate.ticketStatus !== "sold_out"))) ||
     role !== verification?.documentRoles?.ticketStatus ||
-    role !== verification?.documentRoles?.ticketsUrl ||
+    (role !== verification?.documentRoles?.ticketsUrl &&
+      !(inventory && verification?.documentRoles?.ticketsUrl === "entry-and-pages")) ||
     capture.recordedBy !== RECIPE_WORKER_LABEL ||
     capture.pin?.generation !== selection.generation ||
     capture.revision !== selection.revision ||

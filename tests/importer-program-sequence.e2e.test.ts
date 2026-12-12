@@ -515,8 +515,8 @@ test("an inventory document past the third page binds the worker and the canonic
         startDate,endDate,ticketStatus,ticketsUrl:${JSON.stringify(purchaseUrl)},
         warnings:[],observedEditionYears:[editionYear],
         ticketSupplement:{sourceUrl:entry.url,ticketUrl:stock.url,editionYear},
-        evidence:${JSON.stringify(fields)}.map((field,i)=>{
-          const doc=i<2?entry:stock; return {field,sourceUrl:doc.url,observedAt:doc.observedAt};
+        evidence:["startDate","endDate","ticketsUrl","ticketStatus","ticketsUrl"].map((field,i)=>{
+          const doc=i<3?entry:stock; return {field,sourceUrl:doc.url,observedAt:doc.observedAt};
         }),
       }};
     }`,
@@ -526,10 +526,13 @@ test("an inventory document past the third page binds the worker and the canonic
       if(!entry.body.includes(startDate+" "+endDate)||data.meta.status!=="published"||
         !cheerio.load(data.html)('select option[value="1"]').length)return {status:"withheld"};
       const fields=${JSON.stringify(fields)};
-      const values=[startDate,endDate,"available",${JSON.stringify(purchaseUrl)}];
+      const link=cheerio.load(entry.body)("a").attr("href");
+      if(link!==${JSON.stringify(purchaseUrl)})return {status:"withheld"};
+      const values=[startDate,endDate,link,"available",${JSON.stringify(purchaseUrl)}];
       return {status:"confirmed",editionYear,editionInterval:{startDate,endDate},requiredFields:fields,
         documents:documents.map(({stepId,url,observedAt})=>({role:stepId,url,observedAt})),
-        claims:fields.map((field,i)=>({field,role:i<2?"entry":"page-3",value:values[i],excerpt:values[i]})),
+        claims:[...fields.slice(0,2),"ticketsUrl",...fields.slice(2)].map((field,i)=>({
+          field,role:i<3?"entry":"page-3",value:values[i],excerpt:values[i]})),
         warnings:[],ordinaryAdmission:true};
     }`,
   };
@@ -567,7 +570,7 @@ test("an inventory document past the third page binds the worker and the canonic
         documentRoles: {
           startDate: "entry",
           endDate: "entry",
-          ticketsUrl: "pages",
+          ticketsUrl: "entry-and-pages",
           ticketStatus: "pages",
         },
         completeCandidate: { requiredFields: fields, pageSequence: true },
@@ -577,7 +580,8 @@ test("an inventory document past the third page binds the worker and the canonic
   const request = Object.assign(
     () => async (target: string) => {
       assert([url, origin + "/a", origin + "/b"].includes(target));
-      return new Response("<time>" + startDate + " " + endDate + "</time>", {
+      const html = `<time>${startDate} ${endDate}</time><a href="${purchaseUrl}">Tickets</a>`;
+      return new Response(html, {
         headers: { "content-type": "text/html" },
       });
     },

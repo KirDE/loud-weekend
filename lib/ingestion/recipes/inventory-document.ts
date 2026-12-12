@@ -57,7 +57,10 @@ export const inventoryPage = z
       purchaseUrl: z.string().refine(publicPagePin),
     }),
   })
-  .refine(({ url, inventory }) => url === inventoryPlan(inventory.source).url);
+  .refine(({ url, inventory }) => {
+    const source = provider.safeParse(inventory.source);
+    return source.success && url === inventoryPlan(source.data).url;
+  });
 export type InventoryPage = z.infer<typeof inventoryPage>;
 
 export function inventoryRoute(sequence: RecipeBinding["pageSequence"]) {

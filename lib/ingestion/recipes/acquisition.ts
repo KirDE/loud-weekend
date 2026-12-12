@@ -279,7 +279,7 @@ export function createRecipeAcquirer(
 
 /** Acquire the exact direct entry and any independently authorized linked documents. */
 export function programAcquirerFor(
-  binding: Parameters<typeof createNativeRecipeRequest>[0],
+  binding: RecipeBinding,
   claimOrigin: RecipeOriginBudget,
   requestForBinding: typeof createNativeRecipeRequest & {
     inventory?: typeof readInventoryOperation;
