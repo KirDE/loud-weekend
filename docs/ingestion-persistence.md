@@ -172,9 +172,18 @@ admission separately. It runs once per role with a single shared wall limit.
 The entry witnesses the ticket fields, the terminal article witnesses the
 lineup and its partial status, and the navigation page witnesses only its
 link. Every verified field carries the URL, observation time and digest of its
-own document. An unknown or conflicting report withholds publication.
-Selection stays unavailable until the composed-source publication scope is
-reviewed end to end.
+own document. The independently witnessed article dates must match the pinned
+catalogue interval. They establish the edition and never become writable fields.
+Older captures that lack this interval stay readable in dormant preview.
+
+The composed source authority covers lineup, partial status and ordinary
+admission, with publication, manual review and notifications. Only an
+admission-only change with current entry evidence can use automatic publication.
+A lineup-only change needs a signed roster decision over existing, unambiguous
+artist identities. It appends those artists in announcement order and leaves
+both existing billing groups intact. Mixed, stale or uncertain observations
+stay held. Neither decision requests playlist generation. Selection remains
+disabled until both paths and their retained evidence are verified end to end.
 
 A binding may instead name one required HTML child using
 `linkedHtml.children: [{ kind: "requiredDocument", role, targetPath }]`.

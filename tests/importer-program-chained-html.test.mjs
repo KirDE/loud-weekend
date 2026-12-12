@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { publishLockedProgramCandidate } from "../lib/catalog/publication.ts";
 import { serializeCapturedProgramResult } from "../lib/ingestion/recipe-program/protocol.ts";
 import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
 import { runStoredRecipeVerification } from "../lib/ingestion/recipe-program/stored-verification.ts";
@@ -13,9 +14,10 @@ import {
   RECIPE_WORKER_LABEL,
   storeApprovedProgramControl,
 } from "../lib/ingestion/recipes/capture-store.ts";
-import { previewRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
+import { previewRecipeDraft, validateStoredRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
 import { createNativeRecipeRequest } from "../lib/ingestion/recipes/native-transport.ts";
 import { createLocalRecipeOriginBudget } from "../lib/ingestion/recipes/origin-budget.ts";
+import { planProgramCandidate } from "../lib/ingestion/recipes/program-candidate-plan.ts";
 import {
   programCaptureInput,
   proveProgramHtmlChainCaptures,
@@ -24,12 +26,14 @@ import { programReviewPreview } from "../lib/ingestion/recipes/program-review-pr
 import {
   prepareProgramSelection,
   programSelectionEvidence,
+  programSelectionReceiptKey,
 } from "../lib/ingestion/recipes/program-selection.ts";
 import { recipeBinding } from "../lib/ingestion/recipes/schema.ts";
 import {
   prepareProgramCaptureSet,
   verifySealedProgramCaptures,
 } from "../lib/ingestion/recipes/sealed-replay.ts";
+import { recipeSourceAuthorityKey } from "../lib/ingestion/recipes/source-authority.ts";
 
 const origin = "https://festival.example.test";
 const paths = ["/edition/", "/updates/", "/updates/first-announcement/"];
@@ -110,6 +114,7 @@ const verifiedRecipe = {
     }
     if (stepId === "announcement" && body.includes("2027 announced artists") &&
         body.includes("<li>Synthetic Band</li>")) {
+      report.interval = {startDate: "2027-08-19", endDate: "2027-08-22"};
       report.claims = [claim("lineup", ["Synthetic Band"], "Synthetic Band"),
         claim("status", "partial", "2027 announced artists")];
       return {...report, artistListMode: "additive", lineupScope: "announcement"};
@@ -117,7 +122,7 @@ const verifiedRecipe = {
     return {status: "withheld"};
   }`,
 };
-const baseline = { version: 4, year: 2027 };
+const baseline = { version: 4, year: 2027, startDate: "2027-08-19", endDate: "2027-08-22" };
 const announcementWitness =
   "<article><h1>2027 announced artists</h1><ul><li>Synthetic Band</li></ul></article>";
 const admissionWitness = entry + "<p>Ordinary admission available</p>";
@@ -151,13 +156,7 @@ async function scopedFixture(
       },
     },
   };
-  const draft = {
-    binding,
-    recipe: currentRecipe,
-    revision: 1,
-    editionId: "example",
-    programSha256: sha256Text(currentRecipe.source),
-  };
+  const draft = { ...validateStoredRecipeDraft(binding, currentRecipe, 1), editionId: "example" };
   const control = prepareProgramCaptureSet(
     binding,
     currentRecipe,
@@ -240,6 +239,12 @@ test("protected chained preflight matches each claim to its own role and keeps a
   );
   assert.equal(projection.status, "projected");
   assert.equal(projection.diagnostic, false);
+  assert.deepEqual(projection.announcementInterval, {
+    startDate: baseline.startDate,
+    endDate: baseline.endDate,
+  });
+  assert.equal(projection.programCandidate.startDate, undefined);
+  assert.equal(projection.programCandidate.endDate, undefined);
   assert.deepEqual(
     projection.preview.documents.map(({ url }) => url),
     urls,
@@ -294,6 +299,41 @@ test("protected chained preflight matches each claim to its own role and keeps a
     }),
     /requires reviewed publication support/,
   );
+});
+
+test("dormant captures without edition dates stay readable but cannot authorize a selection", async () => {
+  const undated = {
+    ...verifiedRecipe,
+    verification: verifiedRecipe.verification.replace(/      report\.interval = .*\n/, ""),
+  };
+  const f = await scopedFixture(undated);
+  const preview = await previewRecipeDraft(
+    { importerRecipeDraft: { findUnique: async () => f.draft } },
+    { sourceId: "source", revision: 1 },
+    f.captures,
+  );
+  assert.equal(preview.verification.status, "parsed");
+  assert.equal(preview.verification.value.announcementInterval, undefined);
+  const wrongBaseline = { ...baseline, startDate: "2027-08-20" };
+  const fresh = await scopedFixture();
+  for (const [fixture, dates] of [
+    [f, baseline],
+    [fresh, wrongBaseline],
+  ]) {
+    const approval = { ...fixture.selection, baselineSha256: migrationDigest(dates) };
+    const preflight = await prepareProgramSelection(
+      fixture.draft,
+      approval,
+      sourceIdentity,
+      fixture.captures,
+      dates,
+      checkedAt,
+    );
+    assert.deepEqual(preflight, {
+      status: "blocked",
+      reason: "Executable announcement interval does not match the reviewed edition",
+    });
+  }
 });
 
 test("retained worker and control captures reconstruct chain proof in recorded order", async () => {
@@ -451,6 +491,219 @@ test("a withheld or role-mismatched verifier cannot authorize a chained selectio
       good.chainProof,
     ).status,
     "blocked",
+  );
+});
+
+test("the locked canonical writer uses the entry ticket proof and never writes the article fields", async () => {
+  const f = await scopedFixture();
+  const approval = programSelectionEvidence.parse(f.selection);
+  const selected = await prepareProgramSelection(
+    f.draft,
+    approval,
+    sourceIdentity,
+    f.captures,
+    baseline,
+    checkedAt,
+  );
+  assert.equal(selected.status, "verified");
+  const projected = programReviewPreview(
+    f.draft,
+    f.captures,
+    f.result,
+    f.authority,
+    baseline,
+    f.verification,
+    f.chainProof,
+  );
+  assert.equal(projected.status, "projected");
+  const artist = {
+    id: "artist",
+    slug: "synthetic-band",
+    name: "Synthetic Band",
+    identityState: "LINKED",
+    aliases: [],
+  };
+  const catalogue = {
+    ...baseline,
+    festivalId: "festival-id",
+    editionId: "example",
+    status: "PARTIAL",
+    completeness: "PARTIAL",
+    organizerName: null,
+    organizerPublicationId: null,
+    lineup: [{ artistId: "artist", artist, status: "ANNOUNCED", billing: "LINEUP", position: 0 }],
+    tickets: { ticketStatus: "SOLD_OUT", ticketsUrl: urls[0], provenanceSha256: "a".repeat(64) },
+  };
+  const source = {
+    id: "source",
+    parserKey: "official_markup",
+    editionId: "example",
+    editionYear: 2027,
+    festivalId: "festival-id",
+    festivalSlug: sourceIdentity.festivalSlug,
+    url: urls[0],
+    strategies: ["official_markup"],
+    fetchUrl: null,
+    followLinkPattern: null,
+    requestHeaders: null,
+    edition: { recordState: "CURRENT", festivalId: "festival-id", year: 2027 },
+  };
+  const policy = { announcementInterval: projected.announcementInterval };
+  const updates = [];
+  const clocks = [];
+  const effects = [];
+  const evidence = projected.programCandidate.evidence.map((item, index) => ({
+    ...item,
+    id: "evidence-" + index,
+    observedAt: new Date(item.observedAt),
+    observedValue: projected.programCandidate[item.field],
+  }));
+  const edition = {
+    id: "example",
+    year: 2027,
+    status: "PARTIAL",
+    completeness: "PARTIAL",
+    ticketStatus: "SOLD_OUT",
+    ticketsUrl: urls[0],
+    startDate: new Date(baseline.startDate),
+    endDate: new Date(baseline.endDate),
+  };
+  const festival = {
+    id: "festival-id",
+    slug: source.festivalSlug,
+    name: "Example Festival",
+    country: "France",
+    countryCode: "FR",
+    officialUrl: urls[0],
+    updatedAt: new Date(releaseDate),
+    genres: [],
+    editions: [edition],
+  };
+  const tx = {
+    festival: { findUnique: async () => festival },
+    artist: { findMany: async () => [artist] },
+    editionProvenance: { findFirst: async () => null },
+    festivalEdition: {
+      update: async ({ data }) => updates.push(data),
+      updateMany: async ({ data }) => clocks.push(data),
+    },
+    catalogPublication: {
+      findUnique: async () => null,
+      create: async ({ data }) => ({ id: "publication", ...data }),
+    },
+    ingestionNotificationOutbox: { createMany: async ({ data }) => effects.push(...data) },
+    importerRecipeActivation: { findUnique: async () => ({ revision: 1, generation: 1 }) },
+    importerRecipeDraft: { findUnique: async () => f.draft },
+    festivalSource: { findUnique: async () => source, findFirst: async () => source },
+  };
+  const plan = await planProgramCandidate(tx, catalogue, projected.programCandidate, policy);
+  assert.equal(plan.announcementDecision, "ordinaryAdmission");
+  const payload = serializeCapturedProgramResult(f);
+  const sealed = prepareProgramCaptureSet(
+    f.binding,
+    f.draft.recipe,
+    f.captures,
+    expiresAt,
+    f.acquisition,
+    { payload, outcome: { status: "candidate", diagnostic: false } },
+    f.chainProof,
+  );
+  tx.importerRecipeCaptureRun = {
+    findFirst: async () => ({
+      revision: 1,
+      sourceId: source.id,
+      recordedBy: RECIPE_WORKER_LABEL,
+      manifest: sealed.manifest,
+      manifestSha256: sealed.sha256,
+      pin: { generation: 1 },
+      draft: { binding: f.binding },
+    }),
+  };
+  const { sourceSha256, pairSha256, verificationSha256 } = recipeSourceAuthorityKey(
+    source,
+    1,
+    f.draft,
+  );
+  tx.adminAuditEntry = {
+    findMany: async () => [
+      {
+        createdAt: new Date(checkedAt),
+        afterValue: {
+          revision: 1,
+          generation: 1,
+          editionId: "example",
+          documents: selected.documents,
+          programProof: selected.programProof,
+        },
+        metadata: { [programSelectionReceiptKey]: "0".repeat(64) },
+      },
+    ],
+    findUnique: async () => ({
+      afterValue: { editionId: "example", revision: 1, programSha256: f.draft.programSha256 },
+    }),
+    findFirst: async () => ({
+      id: approval.authorityAuditId,
+      actorId: "admin",
+      afterValue: {
+        sourceSha256,
+        pairSha256,
+        verificationSha256,
+        version: 1,
+        legacyCommitSha: "0".repeat(40),
+        inventoryEvidenceSha256: "a".repeat(64),
+        transport: "composedDocuments",
+        fields: ["lineup", "status", "ordinaryAdmission"],
+        effects: ["publication", "manualReview", "otherNotifications"],
+      },
+    }),
+  };
+  const stored = {
+    id: "candidate",
+    festivalSlug: source.festivalSlug,
+    sourceYear: 2027,
+    publishable: true,
+    reviewState: "PENDING",
+    normalized: plan.result.candidate,
+    evidence,
+    attempt: {
+      festivalSlug: source.festivalSlug,
+      requestedUrl: source.url,
+      finalUrl: source.url,
+      httpStatus: 200,
+      endedAt: new Date(checkedAt),
+    },
+    diffs: plan.result.changes.map(({ field, before, after, reviewRequired }) => ({
+      field,
+      beforeValue: before,
+      afterValue: after,
+      reviewRequired,
+    })),
+  };
+  tx.ingestionCandidate = { findUnique: async () => stored, update: async () => undefined };
+  const input = {
+    result: plan.result,
+    notificationEvents: plan.notificationEvents,
+    sourceCommit: "0".repeat(40),
+    captureId: "capture",
+    attemptId: "attempt",
+    editionId: "example",
+  };
+  const entryProof = evidence.find(({ field }) => field === "ticketStatus");
+  entryProof.contentHash = sealed.manifest.documents[2].sha256;
+  await assert.rejects(
+    publishLockedProgramCandidate(tx, input),
+    /matching persisted official ticket evidence/,
+  );
+  assert.deepEqual(updates, []);
+  entryProof.contentHash = sealed.manifest.documents[0].sha256;
+  const publication = await publishLockedProgramCandidate(tx, input);
+  assert.deepEqual(updates, [{ ticketStatus: "AVAILABLE" }]);
+  assert.equal(clocks[0].sourceUpdatedAt.toISOString(), f.captures[0].observedAt);
+  assert.deepEqual(publication.fields, ["ticketStatus"]);
+  assert.equal(publication.playlistRefreshRequested, false);
+  assert.deepEqual(
+    effects.map(({ event }) => event.type),
+    ["TICKETS_ON_SALE"],
   );
 });
 

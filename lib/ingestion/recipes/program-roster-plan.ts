@@ -16,28 +16,32 @@ const groups = [
 export async function planProgramRosterAdditions(
   tx: Prisma.TransactionClient,
   baseline: Baseline,
-  { result, artists }: Plan,
+  { result, artists, announcementDecision }: Plan,
 ) {
   const { candidate, changes } = result;
   const { headliners, lineup } = candidate;
+  const partial = announcementDecision === "rosterAdditions";
+  if (announcementDecision && !partial) return null;
+  const reviewedGroups = partial ? groups.slice(1) : groups;
   if (
     result.publishable ||
     candidate.warnings.length ||
-    !headliners ||
+    (partial ? headliners !== undefined : !headliners) ||
     !lineup ||
     candidate.artistListMode !== "additive" ||
     candidate.lineupScope !== "announcement" ||
-    candidate.status !== baseline.status.toLowerCase() ||
+    (!partial && candidate.status !== baseline.status.toLowerCase()) ||
     candidate.observedEditionYears.length !== 1 ||
     candidate.observedEditionYears[0] !== baseline.year ||
-    candidate.startDate !== baseline.startDate ||
-    candidate.endDate !== baseline.endDate ||
+    (!partial &&
+      (candidate.startDate !== baseline.startDate || candidate.endDate !== baseline.endDate)) ||
     baseline.status === "TBA" ||
     artists.length > MAX_ROSTER_PROOF_ARTISTS ||
     !changes.length ||
     changes.some(
       ({ field, kind, reviewRequired }) =>
-        reviewRequired || !groups.some((group) => group.field === field && group.kind === kind),
+        reviewRequired ||
+        !reviewedGroups.some((group) => group.field === field && group.kind === kind),
     )
   )
     return null;
@@ -51,11 +55,11 @@ export async function planProgramRosterAdditions(
       ? { id: artist.id, name: artist.name }
       : null;
   };
-  const labels = { headliners, lineup };
+  const labels = { headliners: headliners ?? [], lineup };
   const existing = new Set(baseline.lineup.map(({ artistId }) => artistId));
   const seen = new Set<string>();
   const additions = [];
-  for (const { field, billing } of groups) {
+  for (const { field, billing } of reviewedGroups) {
     const observed = labels[field].map(resolve);
     if (observed.some((artist) => artist === null)) return null;
     const roster = observed.filter((artist) => artist !== null);
@@ -67,6 +71,7 @@ export async function planProgramRosterAdditions(
       .filter((entry) => entry.billing === billing && entry.status === "ANNOUNCED")
       .map(({ artistId }) => artistId);
     if (
+      !partial &&
       !isDeepStrictEqual(
         roster.filter(({ id }) => existing.has(id)).map(({ id }) => id),
         orderedCurrent,
@@ -88,8 +93,8 @@ export async function planProgramRosterAdditions(
     const evidence = candidate.evidence.find((item) => item.field === field);
     if (
       evidence?.adapter !== "recipe-program" ||
-      evidence.sourceUrl !== result.sourceUrl ||
-      evidence.observedAt !== result.fetchedAt ||
+      (!partial &&
+        (evidence.sourceUrl !== result.sourceUrl || evidence.observedAt !== result.fetchedAt)) ||
       !evidence.contentHash ||
       !evidence.excerpt
     )
@@ -118,7 +123,7 @@ export async function planProgramRosterAdditions(
     where: {
       editionId: baseline.editionId,
       field: { in: additions.map(({ field }) => field) },
-      checkedAt: { gt: new Date(result.fetchedAt) },
+      checkedAt: { gt: new Date(partial ? additions[0].evidence.observedAt : result.fetchedAt) },
     },
     select: { id: true },
   });

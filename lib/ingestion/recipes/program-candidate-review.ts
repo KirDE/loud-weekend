@@ -55,7 +55,8 @@ async function lockCandidateDecision(
     completedAt > match.checkedAt
   )
     return blocked("candidateDecisionUnproven");
-  if (match.programReviewOnly) return blocked("candidateDecisionUnproven");
+  if (match.programReviewOnly || match.programCandidatePolicy)
+    return blocked("candidateDecisionUnproven");
   const plan = await planProgramCandidate(tx, baseline, programCandidate);
   if (plan.status === "blocked") return plan;
   const { result } = plan;

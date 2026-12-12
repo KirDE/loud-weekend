@@ -102,9 +102,24 @@ const roleReport = z.strictObject({
   artistListMode: z.literal("additive").optional(),
   lineupScope: z.literal("announcement").optional(),
 });
+const announcementInterval = z
+  .strictObject({ startDate: z.iso.date(), endDate: z.iso.date() })
+  .refine(({ startDate, endDate }) => startDate <= endDate);
+export type ProgramAnnouncementInterval = z.infer<typeof announcementInterval>;
+export function matchesProgramAnnouncementInterval(
+  catalogue: { startDate: string | null; endDate: string | null },
+  interval: ProgramAnnouncementInterval | undefined | null,
+) {
+  return (
+    !!interval &&
+    catalogue.startDate === interval.startDate &&
+    catalogue.endDate === interval.endDate
+  );
+}
+const chainedReport = roleReport.extend({ announcementInterval: announcementInterval.optional() });
 const documentReport = roleReport.extend({
   documents: z.tuple([documentRef]),
-  interval: z.strictObject({ startDate: z.iso.date(), endDate: z.iso.date() }).nullable(),
+  interval: announcementInterval.nullable(),
 });
 const rawCandidate = z.record(z.string(), z.unknown());
 const fieldYears = z.partialRecord(programCandidateField, z.array(z.int()).min(1).max(8));
@@ -163,7 +178,8 @@ export async function runStoredRecipeVerification(
   if (chain) {
     const [home, intermediate, announcement] = reports;
     if (
-      reports.some(({ interval }) => interval !== null) ||
+      home.interval !== null ||
+      intermediate.interval !== null ||
       [home, intermediate].some(
         ({ artistListMode, lineupScope }) => artistListMode || lineupScope,
       ) ||
@@ -172,13 +188,14 @@ export async function runStoredRecipeVerification(
       announcement.lineupScope !== "announcement"
     )
       return programFailure("invalidOutput");
-    const { interval: _interval, ...header } = announcement;
+    const { interval, ...header } = announcement;
     return {
       status: "parsed",
       value: {
         ...header,
         documents: reports.flatMap(({ documents }) => documents),
         claims: reports.flatMap(({ claims }) => claims),
+        ...(interval && { announcementInterval: interval }),
       },
     };
   }
@@ -392,7 +409,7 @@ function verifyChainedStoredCandidate(
   const { candidate } = decoded;
   if (withheldReport.safeParse(verification.value).success)
     return storedVerificationDiagnostic(candidate);
-  const parsed = roleReport.safeParse(verification.value);
+  const parsed = chainedReport.safeParse(verification.value);
   if (!parsed.success || decoded.status !== "decoded") return blocked;
   const proof = parsed.data;
   const captures = [entry, index, article];
@@ -431,6 +448,7 @@ function verifyChainedStoredCandidate(
     fields: decoded.fields,
     catalogueTitleInterval: undefined,
     verifiedEvidence: verifiedRoleEvidence(proof.claims, byRole),
+    announcementInterval: proof.announcementInterval,
   };
 }
 

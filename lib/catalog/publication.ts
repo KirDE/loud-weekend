@@ -806,7 +806,7 @@ export function publishReviewedProgramCandidate(
   return applyPersistedIngestionResult(tx, input, input);
 }
 
-async function readRequiredHtmlTicketPublication(
+async function readStoredTicketPublication(
   db: Prisma.TransactionClient,
   { captureId, editionId }: { captureId: string; editionId: string },
   { attemptId, result }: IngestionPublicationInput,
@@ -826,24 +826,33 @@ async function readRequiredHtmlTicketPublication(
   const savedBinding = recipeBinding.safeParse(capture?.draft.binding);
   if (!capture || !savedBinding.success)
     throw new Error("Recipe ticket publication lacks its current capture");
-  if (!requiredProgramHtmlChild(savedBinding.data)) return;
+  const chained = Boolean(savedBinding.data.linkedHtmlChain);
+  if (!chained && !requiredProgramHtmlChild(savedBinding.data)) return;
   const selection = await readActiveStoredRecipe(db, capture.sourceId, "preview");
   if (
     selection?.kind !== "program" ||
     !("profile" in selection.programAuthority) ||
     !selection.programAuthority.evidenceAuthority.storedVerification?.documentRoles
   )
-    throw new Error("Required HTML ticket publication lacks its current sealed candidate");
+    throw new Error("Composed ticket publication lacks its current sealed candidate");
   const {
     binding,
     programAuthority: { evidenceAuthority, sourceUrl, festivalSlug },
   } = selection;
-  const role = requiredProgramHtmlChild(binding);
+  const verification = evidenceAuthority.storedVerification;
+  const role = chained ? "entry" : requiredProgramHtmlChild(binding)?.role;
   const manifest = readSealedRecipeManifest(capture.manifest, capture.manifestSha256);
   if (
     !role ||
-    role.role !== evidenceAuthority.storedVerification?.documentRoles?.ticketStatus ||
-    role.role !== evidenceAuthority.storedVerification?.documentRoles?.ticketsUrl ||
+    (chained &&
+      (!binding.linkedHtmlChain ||
+        !verification?.partialAnnouncement ||
+        !result.changes.length ||
+        result.changes.some(({ field }) => field !== "ticketStatus" && field !== "ticketsUrl") ||
+        (result.candidate.ticketStatus !== "available" &&
+          result.candidate.ticketStatus !== "sold_out"))) ||
+    role !== verification?.documentRoles?.ticketStatus ||
+    role !== verification?.documentRoles?.ticketsUrl ||
     capture.recordedBy !== RECIPE_WORKER_LABEL ||
     capture.pin?.generation !== selection.generation ||
     capture.revision !== selection.revision ||
@@ -857,8 +866,8 @@ async function readRequiredHtmlTicketPublication(
     manifest.programResult.outcome.diagnostic ||
     !programAcquisitionMatches(binding, manifest.documents, manifest.linkedHtml)
   )
-    throw new Error("Required HTML ticket publication lacks its current sealed candidate");
-  return manifest.documents[1];
+    throw new Error("Composed ticket publication lacks its current sealed candidate");
+  return { document: manifest.documents[chained ? 0 : 1], chained };
 }
 
 async function applyPersistedIngestionResult(
@@ -1126,7 +1135,15 @@ async function applyPersistedIngestionResult(
   }
   // Required ticket fields cannot bypass durable proof by omitting both markers.
   const ticketPolicy = ticketPublicationPolicy(input.result.festivalSlug);
+  const hasTicketChange = input.result.changes.some(
+    ({ field }) => field === "ticketStatus" || field === "ticketsUrl",
+  );
+  const storedTicket =
+    recipe && (hasTicketChange || observed.ticketSupplement || stored.ticketSupplement)
+      ? await readStoredTicketPublication(db, recipe, input)
+      : undefined;
   if (
+    storedTicket ||
     observed.ticketSupplement ||
     stored.ticketSupplement ||
     input.result.changes.some(({ field }) => ticketPolicy?.requiredFields.includes(field))
@@ -1139,7 +1156,7 @@ async function applyPersistedIngestionResult(
       refreshPolicy: "daily" as const,
       enabled: true,
     };
-    const requiredHtml = recipe && (await readRequiredHtmlTicketPublication(db, recipe, input));
+    const requiredHtml = storedTicket?.document;
     const ticketUrl = requiredHtml?.url ?? ticketSupplementUrl(registeredSource);
     const purchaseUrl = requiredHtml?.url ?? ticketSupplementPurchaseUrl(registeredSource);
     const scope = requiredHtml ? undefined : ticketSupplementScope(registeredSource);
@@ -1454,7 +1471,7 @@ async function applyPersistedIngestionResult(
     !verifiedDownloadAnnouncement
   )
     throw new Error("Download publication requires verified official announcement evidence");
-  const ticketPrimaryProof = ticketPolicy?.validatePrimary?.({
+  const ticketPrimaryProof = (storedTicket?.chained ? undefined : ticketPolicy)?.validatePrimary?.({
     result: input.result,
     requestedUrl: candidate.attempt.requestedUrl,
     candidateSlug: candidate.festivalSlug,

@@ -83,7 +83,12 @@ export async function reviewProgramRosterEvent(
         completedAt > match.checkedAt
       )
         return blocked("candidateDecisionUnproven");
-      const plan = await planProgramCandidate(tx, baseline, programCandidate, true);
+      const plan = await planProgramCandidate(
+        tx,
+        baseline,
+        programCandidate,
+        match.programCandidatePolicy ?? true,
+      );
       if (plan.status !== "planned") return plan;
       const additions = await planProgramRosterAdditions(tx, baseline, plan);
       if (!additions) return blocked("candidateDecisionUnproven");

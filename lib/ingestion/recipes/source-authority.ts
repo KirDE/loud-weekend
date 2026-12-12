@@ -190,7 +190,7 @@ export function recordsCompleteCandidateAuthority(
   authority: Awaited<ReturnType<typeof readRecipeSourceAuthority>>,
   allowedFields: ProgramCandidateAuthority["allowedFields"],
   transport: "directEntry" | "composedDocuments" = "directEntry",
-  reviewOnly: boolean | "rosterAdditions" = false,
+  reviewOnly: boolean | "rosterAdditions" | "partialAnnouncement" = false,
 ) {
   const review = authority?.review;
   if (!review || review.transport !== transport || review.effects.includes("other")) return false;
@@ -200,9 +200,12 @@ export function recordsCompleteCandidateAuthority(
   if (!isDeepStrictEqual(fields.toSorted(), allowedFields.toSorted())) return false;
 
   const effects = new Set(review.effects);
-  if (reviewOnly === "rosterAdditions")
+  if (reviewOnly === "rosterAdditions" || reviewOnly === "partialAnnouncement")
     return (
-      transport === "directEntry" &&
+      (reviewOnly === "rosterAdditions"
+        ? transport === "directEntry"
+        : transport === "composedDocuments" &&
+          isDeepStrictEqual(review.fields.toSorted(), ["lineup", "ordinaryAdmission", "status"])) &&
       effects.size === 3 &&
       effects.has("publication") &&
       effects.has("manualReview") &&
