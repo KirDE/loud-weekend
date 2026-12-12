@@ -195,3 +195,169 @@ test("a complete candidate requires an audited, nonempty subset of its allowed f
   assert.equal(read({ ...storedVerification, partialAnnouncement: true }), false);
   assert.equal(read({ ...storedVerification, documentRoles: { lineup: "entry" } }), false);
 });
+
+test("a complete pair separates the public ticket destination from sealed admission evidence", () => {
+  const child = {
+    ...entry,
+    stepId: "stock",
+    url: origin + "/stock",
+    body: "<main>2027 Full festival pass on sale</main>",
+    observedAt: "2026-12-10T00:00:02.000Z",
+  };
+  const pair = {
+    ...binding,
+    documentPaths: ["/", "/stock"],
+    linkedHtml: { children: [{ kind: "requiredDocument", role: "stock", targetPath: "/stock" }] },
+  };
+  const documentRoles = { lineup: "entry", ticketsUrl: "stock", ticketStatus: "stock" };
+  const ticketSupplement = { sourceUrl: url, ticketUrl: child.url, editionYear };
+  const data = {
+    ...candidate,
+    ticketsUrl: origin + "/buy",
+    ticketStatus: "available",
+    ticketSupplement,
+    warnings: [],
+    evidence: [
+      ...candidate.evidence,
+      ...["ticketStatus", "ticketsUrl"].map((field) => ({
+        field,
+        sourceUrl: child.url,
+        observedAt,
+      })),
+    ],
+  };
+  const proof = {
+    ...report,
+    ordinaryAdmission: true,
+    warnings: [],
+    documents: [
+      ...report.documents,
+      { role: "stock", url: child.url, observedAt: child.observedAt },
+    ],
+    claims: [
+      ...report.claims,
+      ...["ticketStatus", "ticketsUrl"].map((field) => ({
+        field,
+        value: data[field],
+        role: "stock",
+        excerpt: "2027 Full festival pass on sale",
+      })),
+    ],
+  };
+  const verify = (changes = {}, verified = {}, scope = {}, stock = child, routes = pair) =>
+    verifyProgramCandidateEvidence(
+      { candidate: { ...data, ...changes } },
+      entry,
+      {
+        ...authority,
+        allowedFields: Object.keys(documentRoles),
+        evidenceAuthority: {
+          storedVerification: { ...storedVerification, documentRoles, ...scope },
+        },
+      },
+      { version: 4, year: editionYear },
+      stock,
+      undefined,
+      { status: "parsed", value: { ...proof, ...verified } },
+      routes,
+    );
+  const result = verify();
+  assert.equal(result.status, "verified");
+  assert.deepEqual(result.candidate, data);
+  const missingDates = verify({
+    fieldEditionYears: { ...candidate.fieldEditionYears, startDate: [] },
+  });
+  assert.equal(missingDates.status, "verified");
+  assert.deepEqual(missingDates.candidate.fieldEditionYears, candidate.fieldEditionYears);
+  for (const ticketStatus of ["sold_out", "not_on_sale"]) {
+    const claims = proof.claims.map((item) =>
+      item.field === "ticketStatus" ? { ...item, value: ticketStatus } : item,
+    );
+    assert.equal(verify({ ticketStatus }, { claims }).status, "verified");
+  }
+  for (const item of result.verifiedEvidence.slice(-2)) {
+    assert.equal(item.sourceUrl, child.url);
+    assert.equal(item.contentHash, sha256Text(child.body));
+    assert.equal(item.observedAt, child.observedAt);
+  }
+  for (const change of [
+    { sourceUrl: child.url },
+    { ticketSupplement: undefined },
+    { ticketSupplement: { ...ticketSupplement, ticketUrl: data.ticketsUrl } },
+    { ticketSupplement: { ...ticketSupplement, editionYear: 2028 } },
+    { ticketSupplement: { ...ticketSupplement, scope: { productId: "parking" } } },
+    { ticketStatus: "sold_out" },
+    { ticketsUrl: child.url },
+    { evidence: [...data.evidence.slice(0, -1), { ...data.evidence.at(-1), sourceUrl: url }] },
+    { fieldEditionYears: { ticketStatus: [2026] } },
+    { fieldEditionYears: { ticketStatus: [] } },
+    { fieldEditionYears: { city: [2026] } },
+  ])
+    assert.equal(verify(change).status, "blocked");
+  for (const change of [
+    { ordinaryAdmission: undefined },
+    { ordinaryAdmission: "parking" },
+    { documents: [proof.documents[0], { ...proof.documents[1], observedAt }] },
+    { documents: proof.documents.toReversed() },
+    { documents: [proof.documents[0]] },
+    { claims: [...proof.claims.slice(0, -1), { ...proof.claims.at(-1), role: "entry" }] },
+    { claims: [...proof.claims.slice(0, -1), { ...proof.claims.at(-1), value: child.url }] },
+  ])
+    assert.equal(verify({}, change).status, "blocked");
+  for (const change of [
+    { body: "" },
+    { body: "x".repeat(512 * 1024 + 1) },
+    { url: "https://foreign.example/stock" },
+    { observedAt: "2025-12-10T00:00:02.000Z" },
+    { stepId: "entry" },
+    { format: "json" },
+  ])
+    assert.equal(verify({}, {}, {}, { ...child, ...change }).status, "blocked");
+  for (const change of [{ ticketStatus: "entry" }, { ticketsUrl: "entry" }, { lineup: "stock" }])
+    assert.equal(
+      verify({}, {}, { documentRoles: { ...documentRoles, ...change } }).status,
+      "blocked",
+    );
+  for (const [field, value] of [
+    ["ticketsUrl", "https://elsewhere.example/buy"],
+    ["ticketStatus", "unknown"],
+    ["ticketStatus", "free"],
+  ]) {
+    const claims = proof.claims.map((item) => (item.field === field ? { ...item, value } : item));
+    assert.equal(verify({ [field]: value }, { claims }).status, "blocked");
+  }
+
+  const warnings = ["Current availability requires review"];
+  const navigation = {
+    ticketSupplement: undefined,
+    ticketStatus: undefined,
+    ticketsUrl: child.url,
+    evidence: [...candidate.evidence, { field: "ticketsUrl", sourceUrl: url, observedAt }],
+    warnings,
+  };
+  const navigationProof = {
+    ordinaryAdmission: undefined,
+    claims: [
+      ...report.claims,
+      { field: "ticketsUrl", value: child.url, role: "entry", excerpt: "Tickets" },
+    ],
+    warnings,
+  };
+  const permission = {
+    completeCandidate: { requiredFields: ["lineup"], navigationFromEntry: true },
+  };
+  assert.equal(verify(navigation, navigationProof).status, "blocked");
+  const link = verify(navigation, navigationProof, permission);
+  assert.equal(link.status, "verified");
+  assert.equal(link.candidate.ticketStatus, undefined);
+  assert.equal(link.verifiedEvidence.at(-1).sourceUrl, url);
+  assert.equal(
+    verify(navigation, { ...navigationProof, ordinaryAdmission: true }, permission).status,
+    "blocked",
+  );
+  assert.equal(
+    verify({ ...navigation, warnings: [] }, { ...navigationProof, warnings: [] }, permission)
+      .status,
+    "blocked",
+  );
+});

@@ -265,8 +265,9 @@ the facts match the original candidate and attests each field with that
 document's exact URL, observation time and digest. The catalogue writer
 applies its normal edition, identity and publication rules.
 
-For a complete candidate, bind every allowed field to `entry` or, for a
-registered follow rule, to the followed article in `storedVerification.documentRoles`.
+For a complete candidate, bind every allowed field in `storedVerification.documentRoles`.
+Use `entry` for direct fields, the followed article for a registered follow
+rule, or the required admission role for the ticket fields described below.
 Set `completeCandidate.requiredFields`
 to a nonempty subset of that scope. The verifier runs independently over the
 same input and repeats the required subset, warnings and billing flags. It
@@ -276,6 +277,28 @@ from the sealed document. A missing required fact or conflicting claim
 blocks the result. Optional fields stay absent. A separately verified
 `editionInterval` can establish the edition for a repair without proposing
 dates. It must agree with any extracted dates and the repair baselines.
+
+For a required HTML pair, approve `composedDocuments` and `ordinaryAdmission`
+along with the actual entry fields and effects. Bind both `ticketStatus`
+and `ticketsUrl` to the required child and every other field to `entry`.
+The verifier runs once on both pages. It reports both document references
+in order and sets `ordinaryAdmission: true` only for unambiguous ordinary
+admission in the exact edition. Both ticket claims must come from the child.
+The supported states are `available`, `sold_out` and `not_on_sale`.
+The parser's `ticketSupplement` binds `sourceUrl` to the entry, `ticketUrl`
+to the child and `editionYear` to the approved year. The public `ticketsUrl`
+can be a different same-origin HTTPS destination confirmed by the verifier.
+Publication rechecks both sealed documents and the retained result. The
+stock evidence keeps the child's own observation time and digest.
+
+Selection requires a clean control. When admission is missing, conflicting
+or limited to add-ons, withhold the result or report a warning without
+stock, supplement or admission confirmation. If the source separately
+proves a link to the child on the homepage, an explicit
+`completeCandidate.navigationFromEntry: true` permits retaining that one
+navigation fact with role `entry` and a warning. It cannot authorize a sale
+or a publication. Keep the ticket fields optional in `requiredFields` if
+the source can report other facts while admission remains unresolved.
 
 An immutable executable recipe can opt into `verificationExecution: "perDocument"`.
 The original parser receives the complete sealed input. The same stored verifier

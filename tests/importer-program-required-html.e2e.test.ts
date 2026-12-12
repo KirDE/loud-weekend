@@ -39,13 +39,15 @@ import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());
 
-async function exerciseRequiredHtml(t: TestContext, perDocument: boolean) {
+async function exerciseRequiredHtml(t: TestContext, perDocument: boolean, complete = false) {
   t.mock.method(globalThis, "fetch", async () => assert.fail("Unexpected external request"));
   const slug = "native-required-" + randomUUID();
   const origin = "https://" + slug + ".example.test";
   const url = origin + "/";
   const ticketsUrl = origin + "/tickets";
   const seller = origin + "/seller";
+  const purchaseUrl = complete ? seller : ticketsUrl;
+  const completeCandidate = complete ? { requiredFields: ["startDate", "endDate"] } : undefined;
   const now = new Date();
   const startDate = "2027-06-04";
   const endDate = "2027-06-05";
@@ -72,7 +74,7 @@ async function exerciseRequiredHtml(t: TestContext, perDocument: boolean) {
       completeness: "PARTIAL",
       recordState: "CURRENT",
       ticketStatus: "AVAILABLE",
-      ticketsUrl,
+      ticketsUrl: purchaseUrl,
       sourceUpdatedAt: now,
     },
   });
@@ -174,10 +176,15 @@ async function exerciseRequiredHtml(t: TestContext, perDocument: boolean) {
       return {status:"withheld"};
     const facts = ${JSON.stringify({ startDate, endDate, headliners, lineup })};
     if (tickets.body.includes("Buy now"))
-      Object.assign(facts, {ticketsUrl:tickets.url, ticketStatus:"available"});
+      Object.assign(facts, {ticketsUrl:${JSON.stringify(purchaseUrl)}, ticketStatus:"available"});
     const roles = ${JSON.stringify(documentRoles)};
     return {
       status:"confirmed", editionYear:input.editionYear,
+      ...(${complete} && {
+        requiredFields:["startDate","endDate"],
+        warnings:facts.ticketStatus?[]:["Ordinary admission needs review"],
+        ...(facts.ticketStatus && tickets.body.includes("Ordinary admission") && {ordinaryAdmission:true}),
+      }),
       documents:input.documents.map(({stepId,url,observedAt})=>({role:stepId,url,observedAt})),
       claims:Object.entries(facts).map(([field,value])=>({field,value,role:roles[field],excerpt:String(value)})),
     };
@@ -209,7 +216,7 @@ async function exerciseRequiredHtml(t: TestContext, perDocument: boolean) {
       const [entry,tickets] = input.documents;
       const warning = tickets.body.includes("Sold out");
       const facts = ${JSON.stringify({ startDate, endDate, headliners, lineup })};
-      if (!warning) Object.assign(facts, {ticketsUrl:tickets.url, ticketStatus:"available"});
+      if (!warning) Object.assign(facts, {ticketsUrl:${JSON.stringify(purchaseUrl)}, ticketStatus:"available"});
       return {candidate:{
         schemaVersion:1, festivalSlug:${JSON.stringify(slug)}, sourceUrl:entry.url, fetchedAt:entry.observedAt,
         ...facts, observedEditionYears:[2027], warnings:warning?["Ordinary admission needs review"]:[],
@@ -274,7 +281,9 @@ async function exerciseRequiredHtml(t: TestContext, perDocument: boolean) {
     registrationAuditId: stored.auditId,
     authorityAuditId: approved.id,
     allowedFields: fields,
-    evidenceAuthority: { storedVerification: { sha256: verificationSha256, documentRoles } },
+    evidenceAuthority: {
+      storedVerification: { sha256: verificationSha256, documentRoles, completeCandidate },
+    },
     acquisition,
     expiresAt,
     programSha256: sealed.manifest.programSha256,
@@ -299,19 +308,43 @@ async function exerciseRequiredHtml(t: TestContext, perDocument: boolean) {
             evidenceAuthority: {
               storedVerification: {
                 sha256,
+                completeCandidate,
                 documentRoles: { ...documentRoles, ticketStatus: ticketRole },
               },
             },
           }),
         },
       }),
-      /verification|scope|registration or source did not match/iu,
+      complete && ticketRole === "entry"
+        ? /Invalid captured document/u
+        : /verification|scope|registration or source did not match/iu,
     );
     assert.equal(await db.importerRecipeCaptureRun.count({ where: { sourceId: source.id } }), 0);
   };
   assert(verificationSha256);
   await rejected(verificationSha256, "entry");
   await rejected("f".repeat(64), documentRoles.ticketStatus);
+  if (complete) {
+    // The parser still sees a purchase link. The independent verifier no longer finds admission.
+    const ancillary = [
+      captures[0],
+      { ...captures[1], body: captures[1].body.replace("Ordinary admission", "Parking") },
+    ];
+    const other = prepareProgramCaptureSet(binding, recipe, ancillary, expiresAt, acquisition);
+    await assert.rejects(
+      changeRecipeActivation(db, {
+        ...select,
+        target: {
+          ...select.target,
+          captures: ancillary,
+          programEvidence: { ...evidence, manifestSha256: other.sha256 },
+        },
+      }),
+      /programCandidateEvidenceUnproven/u,
+    );
+    assert.equal(await db.importerRecipeCaptureRun.count({ where: { sourceId: source.id } }), 0);
+    assert.deepEqual(await baseline(), before);
+  }
 
   await changeRecipeActivation(db, select);
   const active = await readActiveStoredRecipe(db, source.id, "preview");
@@ -417,7 +450,7 @@ async function exerciseRequiredHtml(t: TestContext, perDocument: boolean) {
   // Model an independent change in the disposable catalogue before the next ordinary observation.
   await db.festivalEdition.update({
     where: { id: edition.id },
-    data: { ticketStatus: "SOLD_OUT" },
+    data: { ticketStatus: "SOLD_OUT", ticketsUrl },
   });
   const stock = await run();
   assert.equal(stock.result.status, "published");
@@ -426,11 +459,35 @@ async function exerciseRequiredHtml(t: TestContext, perDocument: boolean) {
     where: { id: stock.result.publicationId },
     include: { playlistRefresh: true },
   });
-  assert.deepEqual(publication.fields, ["ticketStatus"]);
+  assert.deepEqual(
+    publication.fields.toSorted(),
+    complete ? ["ticketStatus", "ticketsUrl"] : ["ticketStatus"],
+  );
   assert.equal(publication.playlistRefresh, null);
+  if (complete) {
+    const updated = await db.festivalEdition.findUniqueOrThrow({ where: { id: edition.id } });
+    assert.equal(updated.ticketsUrl, seller);
+    assert.equal(updated.ticketStatus, "AVAILABLE");
+    const manifest = readSealedRecipeManifest(stock.stored.manifest, stock.stored.manifestSha256);
+    const saved = await db.ingestionCandidate.findUniqueOrThrow({
+      where: { attemptId: stock.stored.stagedAttempt!.id },
+      include: { evidence: true },
+    });
+    for (const field of ["ticketStatus", "ticketsUrl"]) {
+      const observed = saved.evidence.find((item) => item.field === field);
+      assert.equal(observed?.sourceUrl, ticketsUrl);
+      assert.equal(observed?.observedAt.toISOString(), manifest?.documents[1].observedAt);
+      assert.equal(observed?.contentHash, manifest?.documents[1].sha256);
+      assert.equal(observed?.observedValue, field === "ticketsUrl" ? seller : "available");
+    }
+    assert.deepEqual((await run()).result, { status: "unchanged" });
+    assert.equal(await db.catalogPublication.count({ where: { festivalSlug: slug } }), 1);
+  }
 }
 
 test("required HTML is sealed on selection and ordinary execution at the declared cap", (t) =>
   exerciseRequiredHtml(t, false));
 test("per-document proof preserves required HTML selection, ordinary work and warning hold", (t) =>
   exerciseRequiredHtml(t, true));
+test("complete pair publishes the verified destination and retains the actual stock page proof", (t) =>
+  exerciseRequiredHtml(t, false, true));

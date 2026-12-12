@@ -162,6 +162,12 @@ const candidateSelection = z
       return acquisition.length === 1 && acquisition[0].contentType === "text/html";
     if (evidenceAuthority.storedVerification?.partialAnnouncement) return acquisition.length === 3;
     if (acquisition.length === 3) return false;
+    const stored = evidenceAuthority.storedVerification;
+    if (stored?.completeCandidate && hasStoredVerificationChild(stored))
+      return (
+        acquisition.length === 2 &&
+        acquisition.every((step) => chainedAcquisition.safeParse(step).success)
+      );
     return evidenceAuthority.linkedText
       ? textAcquisition.safeParse(child).success
       : hasLinkedVerificationRole(evidenceAuthority.storedVerification)
@@ -457,6 +463,12 @@ export async function matchesProgramSourceAuthority(
       "composedDocuments",
       verification?.reviewArtistCreation ? "partialArtistCreation" : "partialAnnouncement",
     );
+  if (
+    verification?.completeCandidate &&
+    hasStoredVerificationChild(verification) &&
+    !review.review.fields.includes("ordinaryAdmission")
+  )
+    return false;
   if (
     review.review.fields.includes("ticketStatus") !==
     Boolean(scope.evidenceAuthority.stockStatement)

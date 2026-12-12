@@ -50,13 +50,21 @@ import {
 import type { AgentDecision } from "../ingestion/agent-contract.ts";
 import type { ReviewedDateChange } from "../ingestion/recipes/review-date-changes.ts";
 import { readActiveStoredRecipe } from "../ingestion/recipes/activation.ts";
-import { RECIPE_WORKER_LABEL } from "../ingestion/recipes/capture-store.ts";
-import { requiredProgramHtmlChild } from "../ingestion/recipes/program-captures.ts";
+import { verifyRoleBoundStoredCandidate } from "../ingestion/recipe-program/stored-verification.ts";
+import {
+  decodeRecipeCapturePayload,
+  RECIPE_WORKER_LABEL,
+} from "../ingestion/recipes/capture-store.ts";
+import {
+  programCaptureInput,
+  requiredProgramHtmlChild,
+} from "../ingestion/recipes/program-captures.ts";
 import { programPairSha256 } from "../ingestion/recipes/program-selection.ts";
 import { recipeBinding } from "../ingestion/recipes/schema.ts";
 import {
   programAcquisitionMatches,
   readSealedRecipeManifest,
+  verifySealedProgramCaptures,
 } from "../ingestion/recipes/sealed-replay.ts";
 import { isIdaysAnnouncement } from "../ingestion/adapters/idays.ts";
 import { isGraspopAnnouncement, GRASPOP_FAQ } from "../ingestion/adapters/graspop.ts";
@@ -867,7 +875,48 @@ async function readStoredTicketPublication(
     !programAcquisitionMatches(binding, manifest.documents, manifest.linkedHtml)
   )
     throw new Error("Composed ticket publication lacks its current sealed candidate");
-  return { document: manifest.documents[chained ? 0 : 1], chained };
+  const document = manifest.documents[chained ? 0 : 1];
+  if (!verification?.completeCandidate) return { document, chained, purchaseUrl: document.url };
+
+  // The destination may differ from the stock page. Read it from the sealed, verified pair,
+  // never from a caller's diff or a mutable catalogue link.
+  const rows = await db.importerRecipeCaptureBody.findMany({
+    where: { runId: captureId },
+    select: { position: true, body: true },
+  });
+  const payload = decodeRecipeCapturePayload(manifest, rows);
+  const sealed =
+    payload &&
+    verifySealedProgramCaptures(
+      binding,
+      selection.recipe,
+      capture.manifestSha256,
+      manifest,
+      payload.captures,
+      new Date().toISOString(),
+      payload.programPayload,
+    );
+  if (sealed?.status !== "verified" || sealed.programResult?.status !== "parsed")
+    throw new Error("Missing sealed ticket observation");
+  const [entry, stock] = programCaptureInput(binding, sealed.captures).documents;
+  const proof = verifyRoleBoundStoredCandidate(
+    sealed.programResult.value.candidate,
+    [entry, stock],
+    binding,
+    { ...selection.programAuthority, evidenceAuthority: { storedVerification: verification } },
+    sealed.verificationResult,
+  );
+  if (
+    proof.status !== "verified" ||
+    !proof.candidate.ticketSupplement ||
+    !proof.candidate.ticketsUrl ||
+    proof.candidate.warnings.length ||
+    proof.candidate.fetchedAt !== result.fetchedAt ||
+    proof.candidate.ticketStatus !== result.candidate.ticketStatus ||
+    !isDeepStrictEqual(proof.verifiedEvidence, result.candidate.evidence)
+  )
+    throw new Error("Ticket publication does not match the verified ordinary admission");
+  return { document, chained, purchaseUrl: proof.candidate.ticketsUrl, complete: true };
 }
 
 async function applyPersistedIngestionResult(
@@ -1158,7 +1207,7 @@ async function applyPersistedIngestionResult(
     };
     const requiredHtml = storedTicket?.document;
     const ticketUrl = requiredHtml?.url ?? ticketSupplementUrl(registeredSource);
-    const purchaseUrl = requiredHtml?.url ?? ticketSupplementPurchaseUrl(registeredSource);
+    const purchaseUrl = storedTicket?.purchaseUrl ?? ticketSupplementPurchaseUrl(registeredSource);
     const scope = requiredHtml ? undefined : ticketSupplementScope(registeredSource);
     const provenance = {
       sourceUrl: input.result.sourceUrl,
@@ -1180,6 +1229,9 @@ async function applyPersistedIngestionResult(
       same(stored.observedEditionYears, [expectedYear]) &&
       observed.ticketsUrl === purchaseUrl &&
       stored.ticketsUrl === purchaseUrl &&
+      (!storedTicket?.complete ||
+        (Date.parse(storedTicket.document.observedAt) <= candidate.attempt.endedAt.getTime() &&
+          isDeepStrictEqual(stored.evidence, observed.evidence))) &&
       same(stored.ticketStatus, observed.ticketStatus) &&
       ["ticketStatus", "ticketsUrl"].every((field) => {
         const value = observed[field as "ticketStatus" | "ticketsUrl"];
@@ -1332,7 +1384,9 @@ async function applyPersistedIngestionResult(
     if (!proofUrl) return false;
     const field = change.field as "ticketStatus" | "ticketsUrl",
       value = observed[field],
-      at = Date.parse(observed.fetchedAt);
+      at = Date.parse(
+        storedTicket?.complete ? storedTicket.document.observedAt : observed.fetchedAt,
+      );
     return (
       value !== undefined &&
       same(value, change.after) &&
