@@ -14,7 +14,7 @@ import {
 } from "./program-html-links.ts";
 import { recipeBinding, recipeEntryFetchUrl } from "./schema.ts";
 import { pageLogo } from "../public-page-route.mjs";
-import { sequenceTarget } from "./program-page-sequence.ts";
+import { sequenceTargets } from "./program-page-sequence.ts";
 import { inventoryRoute } from "./inventory-document.ts";
 
 const special = new BlockList();
@@ -121,13 +121,14 @@ export function createNativeRecipeRequest(
   const paths = new Map(fetchPaths.map((path) => [binding.origin + path, path]));
 
   const entryUrl = recipeEntryFetchUrl(binding);
+  const target = sequenceTargets(binding);
   return async (url: string, { signal, linkedHtmlParent }: RecipeDocumentRequestOptions) => {
     let path = paths.get(url);
     let { hostname } = new URL(binding.origin);
     if (binding.pageSequence && url !== entryUrl) {
       if (inventoryRoute(binding.pageSequence)?.url === url)
         throw new Error("Inventory is not an ordinary recipe GET");
-      if (!linkedHtmlParent || !sequenceTarget(binding, linkedHtmlParent, url))
+      if (!linkedHtmlParent || !target(linkedHtmlParent, url))
         throw new Error("Recipe document is outside its registered binding");
       const approved = new URL(url);
       hostname = approved.hostname;

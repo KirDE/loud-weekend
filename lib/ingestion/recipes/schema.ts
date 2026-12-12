@@ -3,6 +3,7 @@ import { z } from "zod";
 import { registeredFollowRoute } from "../registered-follow-route.mjs";
 import { inventoryPage } from "./inventory-document.ts";
 import {
+  EXTENDED_PROGRAM_CPU_MS,
   isRecipeProgramSource,
   MAX_SEQUENCE_PAGES,
   RECIPE_PROGRAM_ENGINE,
@@ -173,6 +174,7 @@ export const recipeBinding = z
     entryFetchPath: path.optional(),
     registeredFetchUrl: z.literal(true).optional(),
     entryMaxBytes: z.literal(MAX_DECLARED_DOCUMENT_BYTES).optional(),
+    programCpuMs: z.literal(EXTENDED_PROGRAM_CPU_MS).optional(),
     linkedText: z.strictObject({ documentPath: path, selector }).optional(),
     linkedHtml: z.strictObject({ children: programHtmlChildren }).optional(),
     linkedHtmlChain: programHtmlChain.optional(),
@@ -1028,6 +1030,8 @@ export class RecipeTargetError extends Error {}
 export function validateRecipePair(bindingInput: unknown, recipeInput: unknown) {
   const binding = recipeBinding.parse(bindingInput);
   const recipe = importerRecipe.parse(recipeInput);
+  if (binding.programCpuMs)
+    throw new RecipeTargetError("A CPU allowance requires a verified executable recipe");
   if (binding.registeredFetchUrl)
     throw new RecipeTargetError("Registered fetch overrides require an executable recipe");
   if (binding.ticketSupplement)

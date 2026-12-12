@@ -153,7 +153,7 @@ export async function matchesProgramStockStylesheetReplay(
   const input = programCaptureInput(draft.binding, [
     { ...capture, observedAt: previous.observedAt },
   ]);
-  const { runRecipeProgram } = await import("../recipe-program/runner.ts");
-  const result = await runRecipeProgram(draft.recipe.source, input);
+  const { runnerForBinding } = await import("../recipe-program/runner.ts");
+  const result = await runnerForBinding(draft.binding)(draft.recipe.source, input);
   return result.status === "parsed" && migrationDigest(result.value) === previous.outputSha256;
 }

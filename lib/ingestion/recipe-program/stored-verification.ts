@@ -289,9 +289,8 @@ export async function runStoredRecipeVerification(
   binding?: RecipeBinding,
 ): Promise<RecipeProgramResult | undefined> {
   if (!verification) return;
-  if (binding?.pageSequence && !verificationExecution)
-    return runnerForBinding(binding)(verification, input);
-  if (!verificationExecution) return runRecipeProgram(verification, input);
+  const run = binding ? runnerForBinding(binding) : runRecipeProgram;
+  if (!verificationExecution) return run(verification, input);
   const [entry, child, terminal] = input.documents;
   const chain = binding?.linkedHtmlChain;
   if (
@@ -308,11 +307,7 @@ export async function runStoredRecipeVerification(
   const deadline = recipeProgramDeadline();
   const reports = [];
   for (const document of input.documents) {
-    const result = await runRecipeProgram(
-      verification,
-      { ...input, documents: [document] },
-      deadline,
-    );
+    const result = await run(verification, { ...input, documents: [document] }, deadline);
     if (result.status !== "parsed") return result;
     if ((chain || !child) && withheldReport.safeParse(result.value).success) return result;
     const report = documentReport.safeParse(result.value);

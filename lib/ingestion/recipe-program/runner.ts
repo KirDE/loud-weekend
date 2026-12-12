@@ -67,9 +67,8 @@ export function runPageSequenceProgram(
 }
 
 export function runnerForBinding(binding: RecipeBinding): typeof runRecipeProgram {
-  const sequence = binding.pageSequence;
-  if (!sequence) return runRecipeProgram;
-  return (source, input, deadline) => runProgram(source, input, deadline, true, binding);
+  return (source, input, deadline) =>
+    runProgram(source, input, deadline, !!binding.pageSequence, binding);
 }
 
 /** Execute one immutable, self-contained script with exact captured input and no guest host bridge. */
@@ -141,6 +140,7 @@ async function runProgram(
       JSON.stringify(parsed.data),
       Date.parse(parsed.data.documents[0].observedAt),
       timeout,
+      binding?.programCpuMs,
     );
   } catch {
     return programFailure("executionFailed");
@@ -157,6 +157,7 @@ async function execute(
   input: string,
   observedAt: number,
   timeout: number,
+  programCpuMs?: number,
 ): Promise<RecipeProgramResult> {
   let child: ChildProcess;
   try {
@@ -178,7 +179,7 @@ async function execute(
       child.once("message", (result: RecipeProgramResult) => resolve(result));
       child.once("error", () => resolve(programFailure("executionFailed")));
       child.once("exit", () => resolve(programFailure("executionFailed")));
-      child.send({ source, compatibility, input, observedAt }, (error) => {
+      child.send({ source, compatibility, input, observedAt, programCpuMs }, (error) => {
         if (error) resolve(programFailure("executionFailed"));
       });
     });

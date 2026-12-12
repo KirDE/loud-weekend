@@ -1,6 +1,6 @@
 import { load, type CheerioAPI } from "cheerio";
 import { z } from "zod";
-import { recipeProgramDeadline, runRecipeProgram } from "../recipe-program/runner.ts";
+import { recipeProgramDeadline, runnerForBinding } from "../recipe-program/runner.ts";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
 import { registeredFollowRoute } from "../registered-follow-route.mjs";
 import { admissionEnabled, admissionVisible } from "./admission-evidence.ts";
@@ -267,7 +267,7 @@ export async function discoverLiveProgramHtmlChildren(
     !parent.body.trim()
   )
     return invalid;
-  const result = await runRecipeProgram(
+  const result = await runnerForBinding(binding)(
     chooser.discovery,
     {
       editionYear: binding.editionYear,
@@ -362,7 +362,7 @@ export async function discoverProgramHtmlChainLink(
     !captureInput.safeParse(parent).success
   )
     return;
-  const result = await runRecipeProgram(
+  const result = await runnerForBinding(binding)(
     chain.second.discovery,
     {
       editionYear: binding.editionYear,

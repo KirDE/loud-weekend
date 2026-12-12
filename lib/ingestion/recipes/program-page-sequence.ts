@@ -27,8 +27,23 @@ export function sequenceDocuments(captures: readonly Capture[]) {
   }));
 }
 
-/** Independently authorize a fixed route or one live anchor on the exact captured parent. */
-export function sequenceTarget(binding: RecipeBinding, parent: Capture, url: string) {
+/** Only the parse tree is reused. Each collector and transport checks its own exact parent. */
+export function sequenceTargets(binding: RecipeBinding) {
+  let last: { url: string; body: string; html: ReturnType<typeof load> } | undefined;
+  function document(parent: Capture) {
+    const { url, body } = parent;
+    if (last?.url !== url || last.body !== body) last = { url, body, html: load(body) };
+    return last.html;
+  }
+  return (parent: Capture, url: string) => sequenceTarget(binding, parent, url, document);
+}
+
+function sequenceTarget(
+  binding: RecipeBinding,
+  parent: Capture,
+  url: string,
+  document: (parent: Capture) => ReturnType<typeof load>,
+) {
   const scope = binding.pageSequence;
   if (
     !scope ||
@@ -48,7 +63,7 @@ export function sequenceTarget(binding: RecipeBinding, parent: Capture, url: str
       (!entry && pageFormat(binding.origin, scope.routes, parent.url) !== "html")
     )
       return;
-    const html = load(parent.body);
+    const html = document(parent);
     const image = html(pin.logo.selector);
     if (
       !html("base[href]").length &&
@@ -86,7 +101,7 @@ export function sequenceTarget(binding: RecipeBinding, parent: Capture, url: str
       /^[a-zA-Z0-9][a-zA-Z0-9._~-]*\/?$/u.test(target.pathname.slice(r.prefix.length)),
   );
   if (!possible.length) return;
-  const html = load(parent.body);
+  const html = document(parent);
   if (html("base[href]").length) return;
   for (const rule of possible) {
     if (!("selector" in rule)) continue;
@@ -136,6 +151,7 @@ export async function collectSequence(
   )
     return;
   const captures = [entry];
+  const target = sequenceTargets(binding);
   const inventory = inventoryRoute(scope);
   const seen = new Set([entry.url]);
   let remaining = SEQUENCE_BODY_BYTES - Buffer.byteLength(entry.body);
@@ -166,7 +182,7 @@ export async function collectSequence(
         return;
       if ("url" in item && !scope.routes.some((route) => "url" in route && route.url === url))
         return;
-      const format = parent && sequenceTarget(binding, parent, url);
+      const format = parent && target(parent, url);
       if (!format || seen.has(url)) return;
       seen.add(url);
       requests.push({ url, format, parent });

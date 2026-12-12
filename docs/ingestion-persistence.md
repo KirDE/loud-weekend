@@ -262,6 +262,10 @@ document is the JSON projection `{url, sha256}`. Replay checks this exact
 projection and its parent. A changed asset needs fresh review. The host
 does not retain image bytes, decode pixels or infer billing.
 
+Within one collection, sibling links can reuse the parsed parent only while
+its URL and exact body match. Each target still needs its own route and
+visibility checks. Transport and replay have separate parsers.
+
 The maximum is eight request groups and 96 documents including the entry.
 Each page is at most 512 KiB and all pages together at most 1.5 MiB.
 The host rejects repeats, incomplete responses, redirects, absent pages,
@@ -269,6 +273,23 @@ changed order and unapproved destinations. It repeats discovery from sealed
 bytes during replay. The V3 manifest retains each page identity, receipt,
 byte count and digest. Up to three storage slots hold the ordered body bytes
 and slot three holds the result. The existing manifest and quota limits apply.
+
+For a verified program that exceeds the default 600 ms of guest CPU on
+representative complete documents, the operator can propose a new binding
+revision with `programCpuMs: 1500`. This is the only supported override.
+It changes the pair digest and requires registration, source authority and
+fresh selection evidence. The allowance applies to discovery, extraction
+and independent verification, including replay. The 5 s worker deadline,
+32 MiB VM limit, origin budget, collection deadline and byte limits remain.
+An oversized or incomplete capture stays on hold. Never drop pages to fit.
+
+For a single complete candidate with a registered physical entry, the
+planner checks the replayed document URL, hash, observation time, edition
+and field evidence before attributing the fetch to its logical source.
+Changing origin is a separate [source repair](import-conflict-agent.md).
+Check the current case, approved host, schedule and lease first. Hold a
+destination outside the existing authority for explicit source review.
+Do not grant automatic redirects or replace the logical catalogue URL.
 
 For both direct and multi-page complete candidates, omit unproven stock.
 An explicit `unknown` cannot overwrite the last known status. A stock claim

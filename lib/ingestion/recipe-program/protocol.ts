@@ -4,6 +4,7 @@ export const MAX_RECIPE_PROGRAM_OUTPUT_BYTES = 128 * 1024;
 export const MAX_SEQUENCE_PAGES = 96;
 export const SEQUENCE_PAGE_BYTES = 512 * 1024;
 export const SEQUENCE_BODY_BYTES = 3 * SEQUENCE_PAGE_BYTES;
+export const EXTENDED_PROGRAM_CPU_MS = 1500;
 
 export function isRecipeProgramSource(source: unknown): source is string {
   return (

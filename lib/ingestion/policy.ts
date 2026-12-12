@@ -25,6 +25,7 @@ export function evaluateCandidate(
   current: Festival,
   candidate: FestivalCandidate,
   artists: AliasArtist[] = [],
+  entryEvidenceUrl: string | null = candidate.sourceUrl,
 ): IngestionResult {
   const observedCandidate = candidate;
   if (artists.length) {
@@ -282,7 +283,7 @@ export function evaluateCandidate(
           (change) =>
             ["artist_added", "headliner_added"].includes(change.kind) &&
             candidate.evidence.some(
-              (e) => e.field === change.field && e.sourceUrl === candidate.sourceUrl,
+              (e) => e.field === change.field && e.sourceUrl === entryEvidenceUrl,
             ),
         );
     if (!official)

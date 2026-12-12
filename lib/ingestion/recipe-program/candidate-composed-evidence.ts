@@ -24,7 +24,7 @@ import {
 import { programEvidenceLocator } from "./evidence.ts";
 import { readProgramCandidate, type ProgramCandidateAuthority } from "./candidate-result.ts";
 import type { RecipeProgramDocument } from "./protocol.ts";
-import { runRecipeProgram } from "./runner.ts";
+import { runnerForBinding } from "./runner.ts";
 
 export const composedHtmlCandidateAuthority = z
   .strictObject({
@@ -290,7 +290,7 @@ export async function verifySealedComposedProgramCandidate(
   )
     return blocked;
   const input = programCaptureInput(binding.data, retained.captures);
-  const result = await runRecipeProgram(recipe.data.source, input);
+  const result = await runnerForBinding(binding.data)(recipe.data.source, input);
   if (
     result.status !== "parsed" ||
     (retained.programResult && !isDeepStrictEqual(result, retained.programResult))
