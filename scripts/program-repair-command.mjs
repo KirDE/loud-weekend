@@ -6,6 +6,9 @@ import { runReviewProcess } from "./recipe-review-io.mjs";
 export const inspectProgramRepair = "inspectProgramRepairEvent";
 export const applyProgramRepair = "applyProgramRepairEvent";
 export const programRepairSourceLimit = 512 * 1024;
+export const programRepairMaxPages = 96;
+const pageBytes = 512 * 1024;
+const sequenceBytes = 3 * pageBytes;
 export const programRepairRequestLimit = 6 * programRepairSourceLimit + 4096;
 
 const digest = /^[a-f0-9]{64}$/u;
@@ -65,7 +68,113 @@ function linkedArtifact(item, origin, { html, maxBytes, exactUrl }) {
   return { url, observedAt, ...(html && { role }), ...artifact(item, maxBytes) };
 }
 
+function repairPages(
+  { pageSequence, sourceUrl, healthy, failed, optionalHtml, ticketSupplement },
+  origin,
+) {
+  const reject = () => {
+    throw new Error("Invalid page sequence repair evidence");
+  };
+  const { maxPages, routes } = pageSequence;
+  const path = (value) =>
+    matches(value, /^\/(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]*(?:\/|$))*$/u) && value.length <= 200;
+  const entry = new URL(sourceUrl);
+  if (
+    optionalHtml !== undefined ||
+    ticketSupplement !== undefined ||
+    sourceUrl !== origin + entry.pathname ||
+    entry.port ||
+    !path(entry.pathname) ||
+    !hasKeys(pageSequence, "maxPages,routes") ||
+    !Number.isInteger(maxPages) ||
+    maxPages < 2 ||
+    maxPages > programRepairMaxPages ||
+    !Array.isArray(routes) ||
+    !routes.length ||
+    routes.length > 16
+  )
+    reject();
+  const fixed = new Map(),
+    prefixes = [];
+  for (const route of routes) {
+    if (hasKeys(route, "format,path")) {
+      if (
+        !path(route.path) ||
+        route.path === entry.pathname ||
+        fixed.has(route.path) ||
+        !["html", "json"].includes(route.format)
+      )
+        reject();
+      fixed.set(route.path, route.format);
+    } else {
+      if (
+        !hasKeys(route, "prefix,selector") ||
+        !path(route.prefix) ||
+        !route.prefix.endsWith("/") ||
+        !matches(route.selector, /^[a-zA-Z0-9_#. >-]{1,120}$/u)
+      )
+        reject();
+      prefixes.push(route.prefix);
+    }
+  }
+  const validTime = (time) =>
+    matches(time, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/u) &&
+    Number.isFinite(Date.parse(time)) &&
+    new Date(time).toISOString() === time;
+  function capture(item) {
+    const { observedAt, sequenceSha256, extraDocuments } = item;
+    if (
+      !hasKeys(item, "extraDocuments,observedAt,sequenceSha256,sha256,text") ||
+      !validTime(observedAt) ||
+      !Array.isArray(extraDocuments) ||
+      extraDocuments.length >= maxPages
+    )
+      reject();
+    const first = artifact(item, pageBytes);
+    if (!first.text.trim()) reject();
+    let remaining = sequenceBytes - Buffer.byteLength(first.text);
+    const vector = [["entry", sourceUrl, "html", observedAt, first.sha256]];
+    const urls = new Set([sourceUrl]);
+    const documents = extraDocuments.map((part, index) => {
+      if (!hasKeys(part, "format,observedAt,role,sha256,text,url")) reject();
+      const doc = linkedArtifact(part, origin, { html: true, maxBytes: pageBytes });
+      const { role, url, sha256, text } = doc;
+      const pathname = new URL(url).pathname;
+      const format =
+        fixed.get(pathname) ??
+        (prefixes.some(
+          (prefix) =>
+            pathname.startsWith(prefix) &&
+            /^[a-zA-Z0-9][a-zA-Z0-9._~-]*\/?$/u.test(pathname.slice(prefix.length)),
+        )
+          ? "html"
+          : undefined);
+      remaining -= Buffer.byteLength(text);
+      if (
+        remaining < 0 ||
+        !text.trim() ||
+        role !== "page-" + (index + 1) ||
+        !format ||
+        part.format !== format ||
+        urls.has(url) ||
+        url !== origin + pathname ||
+        pathname.length > 200 ||
+        !validTime(doc.observedAt) ||
+        doc.observedAt < vector.at(-1)[3]
+      )
+        reject();
+      urls.add(url);
+      vector.push([role, url, format, doc.observedAt, sha256]);
+      return { ...doc, format };
+    });
+    if (textSha256(JSON.stringify(vector)) !== sequenceSha256) reject();
+    return { ...first, observedAt, sequenceSha256, extraDocuments: documents };
+  }
+  return { pageSequence, healthy: capture(healthy), failed: capture(failed) };
+}
+
 function repairDocuments(body, origin) {
+  if (body.pageSequence !== undefined) return repairPages(body, origin);
   const { optionalHtml, ticketSupplement, healthy, failed, sourceUrl } = body;
   const reject = () => {
     throw new Error("Invalid extra program repair evidence");
@@ -190,8 +299,13 @@ function repairInspection(body, event) {
   const origin = new URL(sourceUrl).origin;
   const documents = body.status === "readyDocuments";
   if (
+    (body.pageSequence === undefined &&
+      (healthy?.sequenceSha256 !== undefined || failed?.sequenceSha256 !== undefined)) ||
     documents !== (linkedKey === "extraDocuments") ||
-    (!documents && (body.ticketSupplement !== undefined || body.optionalHtml !== undefined))
+    (!documents &&
+      (body.ticketSupplement !== undefined ||
+        body.optionalHtml !== undefined ||
+        body.pageSequence !== undefined))
   )
     throw new Error("Invalid program repair document scope");
   const follow = registeredFollowRoute(body.followLinkPattern, editionYear);

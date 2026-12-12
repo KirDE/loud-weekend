@@ -305,6 +305,92 @@ test("additional repair evidence keeps optional HTML apart from approved ticket 
   assert(eventPrompt(event, "/runbooks/importer").includes("extraDocuments"));
 });
 
+const observedAt = "2026-12-10T00:00:00.000Z";
+const page = (index, route = "news/" + index, format = "html") => ({
+  ...artifact(format === "html" ? "<p>Official " + index + "</p>" : '{"value":3}'),
+  role: "page-" + index,
+  url: ready.sourceUrl + route,
+  format,
+  observedAt,
+});
+const pages = (entry, extraDocuments) => ({
+  ...entry,
+  observedAt,
+  extraDocuments,
+  sequenceSha256: textSha256(
+    JSON.stringify([
+      ["entry", ready.sourceUrl, "html", observedAt, entry.sha256],
+      ...extraDocuments.map((item) => [
+        item.role,
+        item.url,
+        item.format,
+        item.observedAt,
+        item.sha256,
+      ]),
+    ]),
+  ),
+});
+const sequence = {
+  ...ready,
+  status: "readyDocuments",
+  pageSequence: {
+    maxPages: 96,
+    routes: [
+      { path: "/stock", format: "json" },
+      { prefix: "/news/", selector: "a" },
+    ],
+  },
+  healthy: pages(ready.healthy, []),
+  failed: pages(ready.failed, [page(1), page(2), page(3), page(4, "stock", "json")]),
+};
+
+test("repair relay binds entire same-origin page sequences independently, including entry alone", () => {
+  const receive = (response) =>
+    executeProgramRepair("/usr/bin/ssh", [], inspect, () => ({
+      status: 0,
+      stdout: JSON.stringify(
+        relayLineupRequest(inspect, () => ({ status: 0, stdout: JSON.stringify(response) })),
+      ),
+    }));
+  assert.deepEqual(receive(sequence), sequence);
+  const max = pages(
+    ready.healthy,
+    Array.from({ length: 95 }, (_, i) => page(i + 1)),
+  );
+  assert.deepEqual(receive({ ...sequence, healthy: max }).healthy, max);
+  const { pageSequence, failed } = sequence;
+  for (const delta of [
+    { status: "ready" },
+    { optionalHtml: true },
+    { ticketSupplement: {} },
+    { pageSequence: { ...pageSequence, discovery: source } },
+    { pageSequence: { ...pageSequence, maxPages: 4 } },
+    { pageSequence: { ...pageSequence, maxPages: 97 } },
+    { healthy: { ...sequence.healthy, sequenceSha256: failed.sequenceSha256 } },
+    { failed: { ...failed, extraDocuments: failed.extraDocuments.slice(0, -1) } },
+    { failed: { ...failed, extraDocuments: failed.extraDocuments.toReversed() } },
+    { failed: { ...failed, observedAt: "2026-12-09T00:00:00.000Z" } },
+  ])
+    assert.throws(() => receive({ ...sequence, ...delta }));
+  for (const children of [
+    [page(2)],
+    [page(1), page(2, "news/1")],
+    [page(1, "other")],
+    [page(1, "stock")],
+    [page(1, "news/2/detail")],
+    [page(1, "news/2?x")],
+    [page(1, "news/2", "json")],
+    [{ ...page(1), url: "https://other.example.test/news/2" }],
+    [{ ...page(1), observedAt: "2026-12-09T23:59:59.999Z" }],
+    [{ ...page(1), observedAt: "2026-12-35T00:00:00.000Z" }],
+    [{ ...page(1), text: "changed" }],
+    [{ ...page(1), absent: true }],
+    [1, 2, 3].map((i) => ({ ...page(i), ...artifact("é".repeat(262144)) })),
+  ])
+    assert.throws(() => receive({ ...sequence, failed: pages(ready.failed, children) }));
+  assert(eventPrompt(event, "/runbooks/importer").includes("pageSequence"));
+});
+
 test("the receiver keeps the event retryable while its repair tool is unavailable", async () => {
   const root = await mkdtemp(join(tmpdir(), "program-receiver-"));
   try {
@@ -409,6 +495,22 @@ test(
         assert.equal(await readFile(join(chained.directory, file), "utf8"), text);
         assert(!JSON.stringify(chained).includes(text));
       }
+      evidence = sequence;
+      const ordered = await runProgramRepairClient(
+        ["repair-inspect", ...args],
+        config,
+        launch,
+        root,
+      );
+      const indexText = await readFile(join(ordered.directory, ordered.pageIndex.file), "utf8");
+      assert.equal(textSha256(indexText), ordered.pageIndex.sha256);
+      const index = JSON.parse(indexText);
+      assert.equal(index.healthy.documents.length, 1);
+      assert.equal(index.failed.documents.length, 5);
+      assert.equal(index.failed.sequenceSha256, sequence.failed.sequenceSha256);
+      for (const { file, sha256 } of index.failed.documents)
+        assert.equal(textSha256(await readFile(join(ordered.directory, file), "utf8")), sha256);
+      assert(!JSON.stringify(ordered).includes(sequence.failed.extraDocuments[0].text));
       const replacement = join(opened.directory, "replacement.js");
       const send = () =>
         runProgramRepairClient(["repair-apply", ...args, ready.caseId], config, launch, root);
@@ -425,6 +527,8 @@ test(
         "failed-linked.txt",
         ...current.childDocuments.map(({ file }) => file),
         ...chained.chainDocuments.map(({ file }) => file),
+        ordered.pageIndex.file,
+        ...index.failed.documents.map(({ file }) => file),
       ])
         await assert.rejects(readFile(join(opened.directory, original)), { code: "ENOENT" });
       assert.equal(await readFile(replacement, "utf8"), source);

@@ -298,6 +298,14 @@ The URLs are evidence only. Do not fetch them or execute the documents.
 Update the receiver, relay, repair command, case files helper and client
 together before enabling this response.
 
+When `readyDocuments` includes `pageSequence`, read the private `page-index.json`
+identified by `pageIndex`. Check its hash. Compare each sample in its own order,
+starting with `entry` and continuing with `page-1` through its last listed page.
+Each file has its own role, URL, format, observation time and digest. A sample
+may contain just the entry. Counts and URLs can differ between samples.
+Preserve the complete ordered input, including JSON pages. Only the parser
+source can change. Discovery, approved routes and the verifier remain fixed.
+
 Create `/var/lib/loud-weekend-program-repair` with the OpenClaw service
 account as its owner. Use the existing systemd tmpfiles cleanup on that
 host to discard case files after a day. Set the account and group to the

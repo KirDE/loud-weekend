@@ -7,6 +7,9 @@ import { prepareImportEvent, verifyDispatchEvent } from "../lib/ingestion/import
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
 import { RECIPE_PROGRAM_ENGINE } from "../lib/ingestion/recipe-program/protocol.ts";
+import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
+// @ts-expect-error Exercise the installed JavaScript relay with the protected repair inspection.
+import { relayLineupRequest } from "../scripts/lineup-review-relay.mjs";
 import {
   changeRecipeActivation,
   findRecipeActivationReceipt,
@@ -23,6 +26,7 @@ import {
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 import {
   programCandidateReviewEvent,
+  programRepairEvent,
   readRecipeImportEvent,
 } from "../lib/ingestion/recipes/import-event.ts";
 import { reviewProgramCandidateHold } from "../lib/ingestion/recipes/program-candidate-hold.ts";
@@ -103,7 +107,7 @@ function sequence(slug: string, origin: string) {
   return { binding, recipe };
 }
 
-test("six ordered pages bind selection, scheduled date evidence and an idempotent signed hold", async (t) => {
+test("six ordered pages bind selection, scheduled dates, signed hold and parser repair", async (t) => {
   t.mock.method(globalThis, "fetch", async () => assert.fail("Unexpected external request"));
   const slug = "sequence-" + randomUUID();
   const origin = "https://" + slug + ".example.test";
@@ -396,6 +400,64 @@ test("six ordered pages bind selection, scheduled date evidence and an idempoten
   assert.equal(held.reason, "unresolvedCandidate");
   assert.deepEqual(await verifyDispatchEvent(db, event), { ready: false, obsolete: true });
   assert.deepEqual(await reviewProgramCandidateHold(db, hold), held);
+  assert.deepEqual(await baseline(), before);
+  assert.equal(await db.catalogPublication.count({ where: { festivalSlug: slug } }), 0);
+
+  // A plain sentence on the final page must not become a warning for the current edition.
+  await observe();
+  await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
+  const lease = await claimRecipeSourceLease(db, { ...scope, owner: randomUUID(), ttlMs: 120_000 });
+  assert(lease);
+  const changed = bodies(false);
+  changed[5] = changed[5].replace("Confirmed", "Provisional guidance for visitors");
+  await executeDueRecipe(
+    db,
+    lease,
+    { trigger: "SCHEDULE", sourceCommit: "a".repeat(40) },
+    () => async (target) =>
+      new Response(changed[urls.indexOf(target)], { headers: { "content-type": "text/html" } }),
+  );
+  const failure = await readRecipeImportEvent(db, lease.pin.attemptId);
+  assert(failure?.profile === "program-repair");
+  const repair = programRepairEvent.parse((await prepareImportEvent(db, failure)).event);
+  assert.deepEqual(await verifyDispatchEvent(db, repair), { ready: true, obsolete: false });
+  const requestRepair = { operation: "inspectProgramRepairEvent" as const, event: repair };
+  const inspected = await reviewProgramRepairEvent(db, { ...requestRepair, actorId });
+  assert(inspected.status === "readyDocuments", inspected.status);
+  const reply = relayLineupRequest(requestRepair, () => ({
+    status: 0,
+    stdout: JSON.stringify(inspected),
+  }));
+  assert.deepEqual(reply.pageSequence.routes, binding.pageSequence?.routes);
+  assert.equal(reply.pageSequence.discovery, undefined);
+  assert.equal(reply.healthy.extraDocuments.length, 5);
+  assert.equal(reply.healthy.extraDocuments[4].text, bodies(false)[5]);
+  assert.equal(reply.failed.extraDocuments[4].text, changed[5]);
+  assert.equal(reply.failed.extraDocuments[4].role, "page-5");
+  const fix = {
+    operation: "applyProgramRepairEvent" as const,
+    actorId,
+    event: repair,
+    caseId: reply.caseId,
+    source: recipe.source.replace(
+      'includes("Provisional")',
+      'includes("<strong>Provisional</strong>")',
+    ),
+  };
+  const wrong = await reviewProgramRepairEvent(db, {
+    ...fix,
+    source: recipe.source.replace('includes("Provisional")', 'includes("Confirmed")'),
+  });
+  assert(wrong.status === "blocked" && wrong.reason === "healthyOutputChanged");
+  const applied = await reviewProgramRepairEvent(db, fix);
+  assert(applied.status === "applied", JSON.stringify(applied));
+  assert.deepEqual(await reviewProgramRepairEvent(db, fix), applied);
+  const active = await readActiveStoredRecipe(db, source.id, "preview");
+  assert(active?.kind === "program");
+  assert.deepEqual(active.binding, binding);
+  assert.equal(active.recipe.verification, recipe.verification);
+  assert.equal(active.recipe.source, fix.source);
+  await observe();
   assert.deepEqual(await baseline(), before);
   assert.equal(await db.catalogPublication.count({ where: { festivalSlug: slug } }), 0);
 });

@@ -102,6 +102,8 @@ function programRepairPrompt(event, runbook) {
     "For readyFollow, match each file to the exact article in childDocuments, even when their URLs differ. " +
     "For readyChain, compare the first and terminal HTML files from both captures in chainDocuments. " +
     "For readyDocuments, compare extraDocuments by role, honoring missing pages and formats. " +
+    "With pageSequence, read page-index.json for each sample's own ordered entry and page-N files. " +
+    "Page counts and addresses can differ. Keep discovery and verification unchanged. " +
     "Use only the supplied files. Do not fetch any addresses in this evidence. " +
     "Use their bound roles, URLs, times and hashes to identify the exact pages. " +
     "Preserve the previous parser's extraction and output contract. Write the smallest complete change " +

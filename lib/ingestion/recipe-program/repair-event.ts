@@ -145,6 +145,18 @@ export async function reviewProgramRepairEvent(db: PrismaClient, command: Repair
     if (opened.status === "blocked") return opened;
     const inspected = await readProgramRepairCase(db, { actorId, sourceId, caseId: opened.caseId });
     if (inspected.status === "blocked") return inspected;
+    const sample = (item: typeof inspected.healthy) => ({
+      sha256: item.documentSha256,
+      text: item.body,
+      ...(item.sequenceSha256 && {
+        sequenceSha256: item.sequenceSha256,
+        observedAt: item.observedAt,
+      }),
+      ...(item.linkedText && { linkedText: item.linkedText }),
+      ...(item.requiredHtml && { requiredHtml: item.requiredHtml }),
+      ...(item.chainedHtml && { chainedHtml: item.chainedHtml }),
+      ...(item.extraDocuments && { extraDocuments: item.extraDocuments }),
+    });
     return {
       status: inspected.healthy.extraDocuments
         ? ("readyDocuments" as const)
@@ -155,6 +167,7 @@ export async function reviewProgramRepairEvent(db: PrismaClient, command: Repair
             : ("ready" as const),
       ...(inspected.followLinkPattern && { followLinkPattern: inspected.followLinkPattern }),
       ...(inspected.ticketSupplement && { ticketSupplement: inspected.ticketSupplement }),
+      ...(inspected.pageSequence && { pageSequence: inspected.pageSequence }),
       ...("optionalHtml" in inspected && inspected.optionalHtml === true && { optionalHtml: true }),
       caseId: inspected.caseId,
       eventId,
@@ -163,24 +176,8 @@ export async function reviewProgramRepairEvent(db: PrismaClient, command: Repair
       generation: inspected.generation,
       revision: inspected.program.revision,
       program: { sha256: inspected.program.sha256, text: inspected.program.source },
-      healthy: {
-        sha256: inspected.healthy.documentSha256,
-        text: inspected.healthy.body,
-        ...(inspected.healthy.linkedText && { linkedText: inspected.healthy.linkedText }),
-        ...(inspected.healthy.requiredHtml && { requiredHtml: inspected.healthy.requiredHtml }),
-        ...(inspected.healthy.chainedHtml && { chainedHtml: inspected.healthy.chainedHtml }),
-        ...(inspected.healthy.extraDocuments && {
-          extraDocuments: inspected.healthy.extraDocuments,
-        }),
-      },
-      failed: {
-        sha256: inspected.failed.documentSha256,
-        text: inspected.failed.body,
-        ...(inspected.failed.linkedText && { linkedText: inspected.failed.linkedText }),
-        ...(inspected.failed.requiredHtml && { requiredHtml: inspected.failed.requiredHtml }),
-        ...(inspected.failed.chainedHtml && { chainedHtml: inspected.failed.chainedHtml }),
-        ...(inspected.failed.extraDocuments && { extraDocuments: inspected.failed.extraDocuments }),
-      },
+      healthy: sample(inspected.healthy),
+      failed: sample(inspected.failed),
     };
   }
 

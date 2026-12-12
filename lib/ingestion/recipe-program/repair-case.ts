@@ -27,7 +27,7 @@ import {
   requiredProgramHtmlChild,
 } from "../recipes/program-captures.ts";
 import { readProgramFailureAudit } from "../recipes/program-repair-event.ts";
-import { verifyProgramObservation } from "../recipes/program-review-preview.ts";
+import { verifyProgramDocuments } from "../recipes/program-review-preview.ts";
 import {
   matchesProgramSourceAuthority,
   programCatalogueVersion,
@@ -192,16 +192,13 @@ export function verifyRepairResult(
 ) {
   if (result.status !== "parsed") return repairBlocked(result.reason);
   const input = programCaptureInput(draft.binding, capture.captures, capture.chainProof);
-  const proof = verifyProgramObservation(
+  const proof = verifyProgramDocuments(
     result.value,
-    input.documents[0],
+    input.documents,
     authority,
     capture.baseline,
-    input.documents[1],
-    draft.binding.entryMaxBytes,
-    verification,
     draft.binding,
-    input.documents[2],
+    verification,
   );
   if (proof.status === "diagnostic") {
     if ("profile" in authority && authority.evidenceAuthority.storedVerification?.diagnosticOnly)
@@ -565,12 +562,11 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
   if (draft.kind !== "program") return repairBlocked("selectionChanged");
   const proof = await readProgramSelectionProof(tx, sourceId, draft, generation);
   const registered = await readProgramSelectionSource(tx, sourceId, draft);
-  const documentCount = nativeProgramDocumentCount(draft.binding);
   if (
     !proof ||
     !registered ||
     proof.authority.festivalSlug !== registered.identity.festivalSlug ||
-    !documentCount
+    (!draft.binding.pageSequence && !nativeProgramDocumentCount(draft.binding))
   )
     return repairBlocked("selectionChanged");
   const { authority } = proof;
@@ -787,6 +783,7 @@ export function readProgramRepairCase(db: PrismaClient, key: SourceKey & { caseI
     const chain = draft.binding.linkedHtmlChain;
     const supplement = draft.binding.ticketSupplement;
     const optional = optionalProgramHtml(draft.binding);
+    const sequence = draft.binding.pageSequence;
     const original = (
       ref: z.infer<typeof controlRef>,
       capture: Pick<VerifiedCapture, "document" | "captures" | "chainProof">,
@@ -800,14 +797,23 @@ export function readProgramRepairCase(db: PrismaClient, key: SourceKey & { caseI
       });
       const linked = child && artifact(child);
       const inputs =
-        optional &&
+        (optional || sequence) &&
         programCaptureInput(draft.binding, capture.captures, capture.chainProof).documents;
-      const extraDocuments = optional?.map(({ role }) => {
-        const doc = inputs?.find(({ stepId }) => stepId === role);
-        return doc
-          ? { role, format: doc.format, ...artifact(doc) }
-          : { role, absent: true as const };
-      });
+      const pages =
+        sequence &&
+        inputs?.map((part) => ({
+          ...artifact(part),
+          role: part.stepId,
+          format: part.format,
+        }));
+      const extraDocuments =
+        pages?.slice(1) ??
+        optional?.map(({ role }) => {
+          const doc = inputs?.find(({ stepId }) => stepId === role);
+          return doc
+            ? { role, format: doc.format, ...artifact(doc) }
+            : { role, absent: true as const };
+        });
       return {
         ...ref,
         url: capture.document.url,
@@ -815,7 +821,20 @@ export function readProgramRepairCase(db: PrismaClient, key: SourceKey & { caseI
         observedAt: capture.document.observedAt,
         documentSha256: capture.document.sha256,
         body: entry.body,
-        linkedText: required || chain || supplement || optional ? undefined : linked,
+        linkedText: required || chain || supplement || optional || sequence ? undefined : linked,
+        ...(pages && {
+          sequenceSha256: sha256Text(
+            JSON.stringify(
+              pages.map(({ role, url, format, observedAt, sha256 }) => [
+                role,
+                url,
+                format,
+                observedAt,
+                sha256,
+              ]),
+            ),
+          ),
+        }),
         extraDocuments: supplement
           ? capture.captures.slice(1).map((part, index) => ({
               ...artifact(part),
@@ -850,6 +869,7 @@ export function readProgramRepairCase(db: PrismaClient, key: SourceKey & { caseI
       sourceUrlSha256: sha256Text(authority.sourceUrl),
       followLinkPattern: followProgramHtmlChild(draft.binding)?.followLinkPattern,
       ticketSupplement: supplement,
+      pageSequence: sequence && { maxPages: sequence.maxPages, routes: sequence.routes },
       optionalHtml: optional ? (true as const) : undefined,
       authority,
       program: {

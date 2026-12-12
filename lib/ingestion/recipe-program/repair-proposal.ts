@@ -6,6 +6,7 @@ import {
   captureInput,
   captureInputFor,
   chainedHtmlCaptures,
+  pageSequenceCaptures,
   supplementCaptures,
   programCaptureInputSchema,
   sha256Text,
@@ -15,6 +16,7 @@ import { programCaptureInput } from "../recipes/program-captures.ts";
 import {
   matchesProgramRegistration,
   isRequiredHtmlProgramScope,
+  isPageSequenceProgramScope,
   isTicketDocumentScope,
   acceptsThreeHtmlCaptures,
   programAuthorityReceipt,
@@ -41,7 +43,7 @@ import {
   repairTransaction,
   verifyRepairResult,
 } from "./repair-case.ts";
-import { runRecipeProgram } from "./runner.ts";
+import { runPageSequenceProgram, runRecipeProgram } from "./runner.ts";
 import { runStoredRecipeVerification } from "./stored-verification.ts";
 
 const preparedAction = "ingestion.recipe.program-repair.prepared";
@@ -51,6 +53,11 @@ const target = {
   programEvidence: programSelectionEvidence,
 };
 const targetSchema = z.union([
+  z.strictObject({
+    ...target,
+    captures: pageSequenceCaptures,
+    programEvidence: programSelectionEvidence.refine(isPageSequenceProgramScope),
+  }),
   z.strictObject({
     ...target,
     captures: z.union([
@@ -223,8 +230,9 @@ export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
   const healthyInput = programCaptureInput(draft.binding, healthy.captures, healthy.chainProof);
 
   // Replay outside source/edition locks. Both inputs and recorded results were independently sealed by the worker.
-  const rawFailed = await runRecipeProgram(draft.recipe.source, failedInput);
-  const rawHealthy = await runRecipeProgram(draft.recipe.source, healthyInput);
+  const run = draft.binding.pageSequence ? runPageSequenceProgram : runRecipeProgram;
+  const rawFailed = await run(draft.recipe.source, failedInput);
+  const rawHealthy = await run(draft.recipe.source, healthyInput);
   const failedProof = await runStoredRecipeVerification(draft.recipe, failedInput, draft.binding);
   const healthyProof = await runStoredRecipeVerification(draft.recipe, healthyInput, draft.binding);
   const oldFailed = boundCapturedProgramResult(
@@ -246,10 +254,10 @@ export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
       : migrationDigest(healthyResult.value) !== healthy.outputSha256)
   )
     return repairBlocked("originalReplayChanged");
-  const newHealthy = await runRecipeProgram(replacement.recipe.source, healthyInput);
+  const newHealthy = await run(replacement.recipe.source, healthyInput);
   if (resultDigest(newHealthy) !== resultDigest(healthyResult))
     return repairBlocked("healthyOutputChanged");
-  const rawReplacement = await runRecipeProgram(replacement.recipe.source, failedInput);
+  const rawReplacement = await run(replacement.recipe.source, failedInput);
   const replacementRun = boundCapturedProgramResult(
     rawReplacement,
     rawReplacement.status === "parsed" ? failedProof : undefined,
