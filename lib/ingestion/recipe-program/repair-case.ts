@@ -211,6 +211,7 @@ export function verifyRepairResult(
     status: "verified" as const,
     observation: {
       candidate: proof.candidate,
+      ...("editionInterval" in proof && { editionInterval: proof.editionInterval }),
       ...(proof.catalogueTitleInterval && { catalogueTitleInterval: proof.catalogueTitleInterval }),
       ...("announcementInterval" in proof && { announcementInterval: proof.announcementInterval }),
     },

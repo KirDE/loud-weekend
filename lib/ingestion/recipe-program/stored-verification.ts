@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { load } from "cheerio";
 import { z } from "zod";
 import { artistOrthographyKey } from "../../catalog/artist-orthography.ts";
+import { editionDateProblem } from "../../domain/edition-dates.ts";
 import { admissionVisible } from "../recipes/admission-evidence.ts";
 import { sha256Text } from "../recipes/capture.ts";
 import { requiredProgramHtmlChild } from "../recipes/program-captures.ts";
@@ -30,6 +31,11 @@ import {
 } from "./protocol.ts";
 import { recipeProgramDeadline, runRecipeProgram } from "./runner.ts";
 
+const requiredSubset = z
+  .array(programCandidateField)
+  .min(1)
+  .max(programCandidateField.options.length)
+  .refine((fields) => new Set(fields).size === fields.length);
 const datedAnnouncementRoles = {
   startDate: "entry",
   endDate: "entry",
@@ -43,19 +49,9 @@ export const storedVerificationAuthority = z
     reviewRosterAdditions: z.literal(true).optional(),
     partialAnnouncement: z.literal(true).optional(),
     reviewArtistCreation: z.literal(true).optional(),
+    completeCandidate: z.strictObject({ requiredFields: requiredSubset }).optional(),
     documentRoles: z
-      .partialRecord(
-        z.enum([
-          "startDate",
-          "endDate",
-          "headliners",
-          "lineup",
-          "status",
-          "ticketsUrl",
-          "ticketStatus",
-        ]),
-        z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/u),
-      )
+      .partialRecord(programCandidateField, z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/u))
       .optional(),
   })
   .refine(
@@ -65,7 +61,11 @@ export const storedVerificationAuthority = z
       documentRoles,
       partialAnnouncement,
       reviewArtistCreation,
+      completeCandidate,
     }) =>
+      (completeCandidate
+        ? documentRoles && !partialAnnouncement && !reviewRosterAdditions
+        : !documentRoles?.city) &&
       (!reviewArtistCreation || !!partialAnnouncement) &&
       (!reviewRosterAdditions ||
         (reviewOnly &&
@@ -145,6 +145,12 @@ const roleReport = z.strictObject({
 const announcementInterval = z
   .strictObject({ startDate: z.iso.date(), endDate: z.iso.date() })
   .refine(({ startDate, endDate }) => startDate <= endDate);
+const completeReport = roleReport.extend({
+  requiredFields: requiredSubset,
+  warnings: z.array(z.string().max(2000)).max(80),
+  claims: z.array(claim.extend({ field: programCandidateField })).max(80),
+  editionInterval: announcementInterval.optional(),
+});
 export type ProgramAnnouncementInterval = z.infer<typeof announcementInterval>;
 export function matchesProgramAnnouncementInterval(
   catalogue: { startDate: string | null; endDate: string | null },
@@ -291,7 +297,15 @@ export function coversStoredVerification(
   allowedFields: ProgramCandidateAuthority["allowedFields"],
   documentRoles?: StoredVerificationAuthority["documentRoles"],
   partialAnnouncement?: true,
+  completeCandidate?: StoredVerificationAuthority["completeCandidate"],
 ) {
+  if (completeCandidate)
+    return (
+      !!documentRoles &&
+      Object.keys(documentRoles).length === allowedFields.length &&
+      allowedFields.every((field) => Object.hasOwn(documentRoles, field)) &&
+      completeCandidate.requiredFields.every((field) => allowedFields.includes(field))
+    );
   if (partialAnnouncement)
     return (
       documentRoles !== undefined &&
@@ -318,6 +332,14 @@ export function matchesStoredVerificationRoles(
   const child = requiredProgramHtmlChild(binding);
   const roles = verification?.documentRoles;
   const chain = binding.linkedHtmlChain;
+  if (verification?.completeCandidate)
+    return Boolean(
+      !chain &&
+      !binding.linkedHtml &&
+      !binding.linkedText &&
+      roles &&
+      Object.values(roles).every((role) => role === "entry"),
+    );
   if (chain)
     return Boolean(
       verification?.partialAnnouncement &&
@@ -394,7 +416,7 @@ function captureRoles(documents: readonly RecipeProgramDocument[]) {
 }
 
 function verifiedRoleEvidence(
-  claims: z.infer<typeof roleReport>["claims"],
+  claims: z.infer<typeof completeReport>["claims"],
   byRole: ReturnType<typeof captureRoles>,
 ): FieldEvidence[] {
   return claims.map(({ field, role, excerpt }) => {
@@ -592,7 +614,12 @@ export function verifyRoleBoundStoredCandidate(
   if (
     !roles ||
     !matchesStoredVerificationRoles(binding, storedVerification) ||
-    !coversStoredVerification(authority.allowedFields, roles) ||
+    !coversStoredVerification(
+      authority.allowedFields,
+      roles,
+      undefined,
+      storedVerification.completeCandidate,
+    ) ||
     entry.stepId !== "entry" ||
     entry.format !== "html" ||
     entry.url !== authority.sourceUrl ||
@@ -620,14 +647,17 @@ export function verifyRoleBoundStoredCandidate(
     ticketUrl: ticket.url,
     editionYear: authority.editionYear,
   };
+  const { completeCandidate } = storedVerification;
   const hasAdmission = ticketSupplement !== undefined;
+  if (completeCandidate && hasAdmission) return wrongCapture;
   if (
-    hasAdmission
+    !completeCandidate &&
+    (hasAdmission
       ? !ticket ||
         !isDeepStrictEqual(ticketSupplement, expectedSupplement) ||
         facts.ticketsUrl !== ticket.url ||
         facts.ticketStatus !== "available"
-      : facts.ticketsUrl !== undefined || facts.ticketStatus !== undefined
+      : facts.ticketsUrl !== undefined || facts.ticketStatus !== undefined)
   )
     return wrongCapture;
   const decoded = readProgramCandidate(facts, entry, authority, (evidence) => {
@@ -645,7 +675,9 @@ export function verifyRoleBoundStoredCandidate(
     withheldReport.safeParse(verification.value).success
   )
     return storedVerificationDiagnostic(decoded.candidate);
-  const report = roleReport.safeParse(verification.value);
+  const report = completeCandidate
+    ? completeReport.safeParse(verification.value)
+    : roleReport.safeParse(verification.value);
   if (!report.success || decoded.status !== "decoded") return blocked;
   const proof = report.data;
   if (
@@ -655,13 +687,34 @@ export function verifyRoleBoundStoredCandidate(
   )
     return wrongCapture;
   const { candidate, fields: observedFields } = decoded;
+  const interval = "editionInterval" in proof ? proof.editionInterval : undefined;
+  if (
+    interval &&
+    (editionDateProblem(authority.editionYear, interval.startDate, interval.endDate) ||
+      (candidate.startDate && candidate.startDate !== interval.startDate) ||
+      (candidate.endDate && candidate.endDate !== interval.endDate))
+  )
+    return wrongCapture;
+  if (completeCandidate) {
+    if (
+      !("requiredFields" in proof) ||
+      !("warnings" in proof) ||
+      !isDeepStrictEqual(completeCandidate.requiredFields, proof.requiredFields) ||
+      !isDeepStrictEqual(candidate.warnings, proof.warnings) ||
+      !completeCandidate.requiredFields.every((field) => observedFields.includes(field)) ||
+      proof.claims.some(({ field }, index) => candidate.evidence[index]?.field !== field)
+    )
+      return blocked;
+  }
   if (
     proof.artistListMode !== candidate.artistListMode ||
     proof.lineupScope !== candidate.lineupScope ||
-    candidate.evidence.length !== observedFields.length ||
-    proof.claims.length !== observedFields.length ||
+    candidate.evidence.length !== proof.claims.length ||
+    (!completeCandidate && proof.claims.length !== observedFields.length) ||
     new Set(proof.claims.map(({ field }) => field)).size !== observedFields.length ||
-    observedFields.length !== authority.allowedFields.length - (ticket && !hasAdmission ? 2 : 0) ||
+    (!completeCandidate &&
+      observedFields.length !==
+        authority.allowedFields.length - (ticket && !hasAdmission ? 2 : 0)) ||
     (ticket && !hasAdmission && !candidate.warnings.length) ||
     proof.claims.some(
       ({ field, value, role }) =>
@@ -679,6 +732,7 @@ export function verifyRoleBoundStoredCandidate(
     status: "verified" as const,
     candidate: retained,
     fields: observedFields,
+    ...(interval && { editionInterval: interval }),
     catalogueTitleInterval: undefined,
     verifiedEvidence: verifiedRoleEvidence(proof.claims, byRole),
   };

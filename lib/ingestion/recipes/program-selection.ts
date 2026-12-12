@@ -115,6 +115,7 @@ const matchesCandidateFields = ({
       allowedFields,
       evidenceAuthority.storedVerification.documentRoles,
       evidenceAuthority.storedVerification.partialAnnouncement,
+      evidenceAuthority.storedVerification.completeCandidate,
     ));
 
 const evidence = {
@@ -258,7 +259,12 @@ function matchesProgramDocumentAuthority(
       recipe.verificationExecution === "perDocument" &&
       matchesStoredVerificationRoles(binding, verification)
     );
-  const roleProof = Boolean(recipe.verificationExecution || requiredProgramHtmlChild(binding));
+  if (verification?.completeCandidate && recipe.verificationExecution) return false;
+  const roleProof = Boolean(
+    verification?.completeCandidate ||
+    recipe.verificationExecution ||
+    requiredProgramHtmlChild(binding),
+  );
   return (
     binding.documentPaths.length === nativeProgramDocumentCount(binding) &&
     Boolean(binding.linkedText) === Boolean(evidenceAuthority?.linkedText) &&

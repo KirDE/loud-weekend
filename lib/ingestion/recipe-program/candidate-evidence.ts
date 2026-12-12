@@ -560,7 +560,9 @@ export function verifyProgramCandidateEvidence(
   const { storedVerification } = evidence.data;
   if (storedVerification?.documentRoles) {
     const parsed = proposal.safeParse(value);
-    if (!parsed.success || parsed.data.sourceProof || !binding || baseline?.version !== 4)
+    const version =
+      storedVerification.completeCandidate && authority.allowedFields.includes("city") ? 5 : 4;
+    if (!parsed.success || parsed.data.sourceProof || !binding || baseline?.version !== version)
       return blocked;
     return verifyRoleBoundStoredCandidate(
       parsed.data.candidate,

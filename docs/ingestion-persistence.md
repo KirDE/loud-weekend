@@ -236,6 +236,17 @@ the facts match the original candidate and attests each field with that
 document's exact URL, observation time and digest. The catalogue writer
 applies its normal edition, identity and publication rules.
 
+For a complete candidate from a single entry, bind every allowed field to
+`entry` in `storedVerification.documentRoles`. Set `completeCandidate.requiredFields`
+to a nonempty subset of that scope. The verifier runs independently over the
+same input and repeats the required subset, warnings and billing flags. It
+confirms each evidence item in order, including repeated claims, with the
+same field, value and approved role. The host derives the URL, time and hash
+from the sealed document. A missing required fact or conflicting claim
+blocks the result. Optional fields stay absent. A separately verified
+`editionInterval` can establish the edition for a repair without proposing
+dates. It must agree with any extracted dates and the repair baselines.
+
 An immutable executable recipe can opt into `verificationExecution: "perDocument"`.
 The original parser receives the complete sealed input. The same stored verifier
 runs once per sealed HTML role through the existing engine. The verifier calls
