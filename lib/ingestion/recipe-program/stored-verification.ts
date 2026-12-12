@@ -29,6 +29,12 @@ import {
 } from "./protocol.ts";
 import { recipeProgramDeadline, runRecipeProgram } from "./runner.ts";
 
+const datedAnnouncementRoles = {
+  startDate: "entry",
+  endDate: "entry",
+  lineup: "entry",
+  status: "entry",
+};
 export const storedVerificationAuthority = z
   .strictObject({
     sha256: z.hash("sha256"),
@@ -52,10 +58,35 @@ export const storedVerificationAuthority = z
   })
   .refine(
     ({ reviewOnly, reviewRosterAdditions, documentRoles, partialAnnouncement }) =>
-      (!reviewRosterAdditions || (reviewOnly && !documentRoles)) &&
+      (!reviewRosterAdditions ||
+        (reviewOnly &&
+          (!documentRoles || isDeepStrictEqual(documentRoles, datedAnnouncementRoles)))) &&
       (!partialAnnouncement || (documentRoles && !reviewOnly && !reviewRosterAdditions)),
   );
 type StoredVerificationAuthority = z.infer<typeof storedVerificationAuthority>;
+
+export function reviewsDatedAnnouncement(verification?: StoredVerificationAuthority) {
+  return Boolean(verification?.reviewRosterAdditions && verification.documentRoles);
+}
+
+export function matchesDatedAnnouncement(
+  baseline: { startDate: string | null; endDate: string | null },
+  candidate: FestivalCandidate,
+) {
+  return (
+    !!candidate.startDate &&
+    !!candidate.endDate &&
+    candidate.startDate === baseline.startDate &&
+    candidate.endDate === baseline.endDate &&
+    candidate.status === "partial" &&
+    candidate.observedEditionYears.length === 1 &&
+    !candidate.warnings.length &&
+    candidate.headliners === undefined &&
+    !!candidate.lineup?.length &&
+    candidate.artistListMode === "additive" &&
+    candidate.lineupScope === "announcement"
+  );
+}
 
 const fields = z.enum(["startDate", "endDate", "headliners", "lineup", "status"]);
 const location = z.strictObject({
@@ -164,7 +195,7 @@ export async function runStoredRecipeVerification(
       deadline,
     );
     if (result.status !== "parsed") return result;
-    if (chain && withheldReport.safeParse(result.value).success) return result;
+    if ((chain || !child) && withheldReport.safeParse(result.value).success) return result;
     const report = documentReport.safeParse(result.value);
     if (
       !report.success ||
@@ -488,17 +519,9 @@ export function verifyRoleBoundStoredCandidate(
   )
     return wrongCapture;
   if (verification?.status !== "parsed") return blocked;
-  const report = roleReport.safeParse(verification.value);
   const raw = rawCandidate.safeParse(value);
-  if (!report.success || !raw.success) return blocked;
-  const proof = report.data;
+  if (!raw.success) return blocked;
   const captures = ticket ? [entry, ticket] : [entry];
-  if (
-    proof.editionYear !== authority.editionYear ||
-    proof.documents.length !== captures.length ||
-    proof.documents.some((reference, index) => !sameDocument(reference, captures[index]))
-  )
-    return wrongCapture;
   const byRole = captureRoles(captures);
   const evidence = storedRoleFacts(raw.data, authority.editionYear);
   if (!evidence) return wrongCapture;
@@ -527,7 +550,21 @@ export function verifyRoleBoundStoredCandidate(
       (evidence.contentHash === undefined || evidence.contentHash === document.contentHash)
     );
   });
-  if (decoded.status !== "decoded") return blocked;
+  if (decoded.status === "blocked") return blocked;
+  if (
+    reviewsDatedAnnouncement(storedVerification) &&
+    withheldReport.safeParse(verification.value).success
+  )
+    return storedVerificationDiagnostic(decoded.candidate);
+  const report = roleReport.safeParse(verification.value);
+  if (!report.success || decoded.status !== "decoded") return blocked;
+  const proof = report.data;
+  if (
+    proof.editionYear !== authority.editionYear ||
+    proof.documents.length !== captures.length ||
+    proof.documents.some((reference, index) => !sameDocument(reference, captures[index]))
+  )
+    return wrongCapture;
   const { candidate, fields: observedFields } = decoded;
   if (
     proof.artistListMode !== candidate.artistListMode ||
