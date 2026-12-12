@@ -157,6 +157,18 @@ parser receives only captured documents, keyed by their roles. These bindings
 are unavailable to native selection until their full source and publication
 scope can be reviewed and preserved.
 
+For a chained capture, use `linkedHtmlChain`. Its first role is a pinned
+HTML link from the registered entry. The second role supplies a reviewed
+discovery program, path prefix and anchor selector for the intermediate page.
+The discovery program receives only that intermediate capture and the edition year in
+the existing sandbox. It returns one root-relative path or withholds it.
+The transport follows only a visible, enabled link in the preceding
+capture to an exact path on the bound origin. A failed step discards the
+collection under the existing deadline, per-document limits and backoff.
+Preview and sealed replay reproduce discovery before accepting the three
+ordered roles. This binding is available for dormant verification. Native
+selection requires a reviewed composed-source publication scope.
+
 A binding may instead name one required HTML child using
 `linkedHtml.children: [{ kind: "requiredDocument", role, targetPath }]`.
 The immutable binding names the exact same-origin target. Entry markup does

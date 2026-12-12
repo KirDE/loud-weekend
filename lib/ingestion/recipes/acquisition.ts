@@ -16,7 +16,11 @@ import {
   programDocumentRoutes,
   provesLinkedTextRoute,
 } from "./program-captures.ts";
-import { discoverProgramHtmlChildren } from "./program-html-links.ts";
+import {
+  discoverProgramHtmlChainLink,
+  discoverProgramHtmlChildren,
+  provesProgramHtmlChainLink,
+} from "./program-html-links.ts";
 import { diagnoseRecipeReplay } from "./replay.ts";
 import {
   MAX_DOCUMENT_BYTES,
@@ -246,14 +250,19 @@ export function createProgramAcquirer(
     const route =
       requestedUrl === undefined ? routes[0] : routes.find(({ url }) => url === requestedUrl);
     if (!route) throw new Error("Program requested a document outside its bound public routes");
-    if ((binding.linkedText || binding.linkedHtml) && route.stepId !== "entry")
+    if (
+      (binding.linkedText || binding.linkedHtml || binding.linkedHtmlChain) &&
+      route.stepId !== "entry"
+    )
       throw new Error("Linked acquisition requires its approved parent");
     const signal = AbortSignal.timeout(RECIPE_ACQUISITION_MS);
     const deadline = performance.now() + RECIPE_ACQUISITION_MS;
     const result = await acquireOne(
       binding.origin,
       route.stepId === "entry" ? recipeEntryFetchUrl(binding) : route.url,
-      binding.linkedText || binding.linkedHtml || binding.entryMaxBytes ? "html" : undefined,
+      binding.linkedText || binding.linkedHtml || binding.linkedHtmlChain || binding.entryMaxBytes
+        ? "html"
+        : undefined,
       binding.entryMaxBytes ?? MAX_DOCUMENT_BYTES,
       signal,
       deadline,
@@ -267,6 +276,48 @@ export function createProgramAcquirer(
       acquisition: [],
       failures: [{ ...failure, stepId }],
     });
+    const acquireHtml = async (
+      url: string,
+      from: Capture,
+      requireMediaType: boolean,
+    ): Promise<{ capture: Capture; receipt: CaptureAcquisition } | Failure> => {
+      const result = await acquireOne(
+        binding.origin,
+        url,
+        "html",
+        programDocumentMaxBytes(binding, url) ?? MAX_DOCUMENT_BYTES,
+        signal,
+        deadline,
+        from,
+      );
+      if ("reason" in result) return result;
+      if (requireMediaType && result.receipt.contentType === null)
+        return { reason: "unexpectedContentType" };
+      if (!result.body.trim()) return { reason: "emptyBody" };
+      if (result.observedAt < from.observedAt) return { reason: "transport" };
+      const { receipt, ...input } = result;
+      return { capture: { ...input, url }, receipt };
+    };
+    if (binding.linkedHtmlChain) {
+      const { first, second } = binding.linkedHtmlChain;
+      if (receipt.contentType === null)
+        return unavailable("entry", { reason: "unexpectedContentType" });
+      const firstUrl = binding.origin + first.targetPath;
+      if (!provesProgramHtmlChainLink(binding, parent, firstUrl))
+        return unavailable(first.role, { reason: "linkEvidence" });
+      const intermediate = await acquireHtml(firstUrl, parent, true);
+      if ("reason" in intermediate) return unavailable(first.role, intermediate);
+      const secondUrl = await discoverProgramHtmlChainLink(binding, intermediate.capture, deadline);
+      if (!secondUrl)
+        return unavailable(second.role, { reason: signal.aborted ? "deadline" : "linkEvidence" });
+      const final = await acquireHtml(secondUrl, intermediate.capture, true);
+      if ("reason" in final) return unavailable(second.role, final);
+      return {
+        captures: [parent, intermediate.capture, final.capture],
+        acquisition: [receipt, intermediate.receipt, final.receipt],
+        failures: [],
+      };
+    }
     if (binding.linkedHtml) {
       const requiredDocument = binding.linkedHtml.children[0].kind === "requiredDocument";
       if (requiredDocument && receipt.contentType === null)
@@ -278,24 +329,12 @@ export function createProgramAcquirer(
       const acquisition = [receipt];
       for (const role of discovery.roles) {
         if (role.outcome === "absent") continue;
-        const result = await acquireOne(
-          binding.origin,
-          role.url,
-          "html",
-          programDocumentMaxBytes(binding, role.url) ?? MAX_DOCUMENT_BYTES,
-          signal,
-          deadline,
-          parent,
-        );
+        const result = await acquireHtml(role.url, parent, requiredDocument);
         if ("reason" in result) return unavailable(role.role, result);
-        const { receipt: linkedReceipt, ...linked } = result;
-        if (requiredDocument && linkedReceipt.contentType === null)
-          return unavailable(role.role, { reason: "unexpectedContentType" });
-        if (!linked.body.trim()) return unavailable(role.role, { reason: "emptyBody" });
-        if (linked.observedAt < captures.at(-1)!.observedAt)
+        if (result.capture.observedAt < captures.at(-1)!.observedAt)
           return unavailable(role.role, { reason: "transport" });
-        captures.push({ ...linked, url: role.url });
-        acquisition.push(linkedReceipt);
+        captures.push(result.capture);
+        acquisition.push(result.receipt);
       }
       return { captures, acquisition, failures: [] };
     }
