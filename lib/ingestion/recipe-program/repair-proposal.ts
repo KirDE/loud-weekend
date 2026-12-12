@@ -154,6 +154,14 @@ function repairMatchesEdition(
   if ("candidate" in observation) {
     const { candidate, catalogueTitleInterval, announcementInterval, editionInterval } =
       observation;
+    if ("camping" in candidate && candidate.camping)
+      return (
+        baseline.version === 5 &&
+        candidate.camping.editionId === baseline.editionId &&
+        candidate.camping.editionYear === baseline.year &&
+        candidate.camping.city === baseline.city &&
+        candidate.camping.sourceUrl === entryUrl
+      );
     const { startDate, endDate } =
       editionInterval ?? announcementInterval ?? catalogueTitleInterval ?? candidate;
     return (

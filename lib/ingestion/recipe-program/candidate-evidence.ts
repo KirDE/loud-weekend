@@ -37,6 +37,7 @@ import {
   verifyStoredCandidate,
 } from "./stored-verification.ts";
 import { readStructuredEvent, structuredEventAuthority } from "./structured-event-evidence.ts";
+import { campingAuthority, verifyCampingEvidence } from "./camping-evidence.ts";
 
 const normalize = (value: string) => value.normalize("NFC").replace(/\s+/gu, " ").trim();
 const fold = (value: string) => normalize(value).toLowerCase();
@@ -72,6 +73,7 @@ export const ticketLinkAuthority = z.strictObject({
 export const programCandidateEvidenceAuthority = z
   .strictObject({
     archiveOnly: z.literal(true).optional(),
+    camping: campingAuthority.optional(),
     editionText: label.optional(),
     catalogueTitle: catalogueTitleAuthority.optional(),
     visibleLocality: visibleLocalityAuthority.optional(),
@@ -113,6 +115,7 @@ export const programCandidateEvidenceAuthority = z
   .refine(
     ({
       archiveOnly,
+      camping,
       catalogueTitle,
       visibleLocality,
       linkedText,
@@ -124,6 +127,7 @@ export const programCandidateEvidenceAuthority = z
     }) => {
       const specialized = [
         archiveOnly,
+        camping,
         catalogueTitle,
         visibleLocality,
         linkedText,
@@ -556,6 +560,27 @@ export function verifyProgramCandidateEvidence(
   const evidence = programCandidateEvidenceAuthority.safeParse(authority.evidenceAuthority);
   if (!evidence.success) return blocked;
   const { archiveOnly } = evidence.data;
+  if (evidence.data.camping) {
+    const parsed = proposal.safeParse(value);
+    if (
+      !parsed.success ||
+      parsed.data.sourceProof ||
+      child ||
+      terminal ||
+      entryMaxBytes ||
+      binding?.entryFetchPath
+    )
+      return blocked;
+    return verifyCampingEvidence(
+      parsed.data.candidate,
+      document,
+      authority,
+      evidence.data.camping,
+      baseline,
+      verification,
+    );
+  }
+  if (authority.allowedFields.includes("camping")) return blocked;
   if (Boolean(archiveOnly) !== (authority.allowedFields.length === 0)) return blocked;
   const { storedVerification } = evidence.data;
   if (storedVerification?.documentRoles) {

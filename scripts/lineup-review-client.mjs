@@ -5,6 +5,7 @@ import {
   approveCandidateOperation,
   approveDateOperation,
   approveRosterOperation,
+  approveCampingOperation,
   executeDateRequest,
   holdCandidateOperation,
   inspectCandidateOperation,
@@ -126,13 +127,19 @@ export function runDateReviewClient(args, config, launch) {
     action === "candidate-warning-inspect" ||
     action === "candidate-warning-hold";
   const roster = action === "candidate-roster-inspect" || action === "candidate-roster-approve";
+  const camping = action === "candidate-camping-inspect" || action === "candidate-camping-approve";
   const candidate =
-    roster || warning || action === "candidate-inspect" || action === "candidate-approve";
+    camping ||
+    roster ||
+    warning ||
+    action === "candidate-inspect" ||
+    action === "candidate-approve";
   const event = {
     kind: "recipe",
     profile: candidate ? "candidate" : "dates",
     ...(warning && { decision: admissionWarning ? "admissionWarningHold" : "warningHold" }),
     ...(roster && { decision: "rosterAdditions" }),
+    ...(camping && { decision: "camping" }),
     notice: "review",
     eventId,
     sourceId,
@@ -148,13 +155,16 @@ export function runDateReviewClient(args, config, launch) {
       "dates-inspect",
       "candidate-inspect",
       "candidate-roster-inspect",
+      "candidate-camping-inspect",
       "candidate-warning-inspect",
       "candidate-admission-warning-inspect",
     ].includes(action) && args.length === 9;
   const hold =
     ["candidate-warning-hold", "candidate-admission-warning-hold"].includes(action) &&
     args.length === 10;
-  const rosterApproval = action === "candidate-roster-approve" && args.length === 10;
+  const scopedApproval =
+    ["candidate-roster-approve", "candidate-camping-approve"].includes(action) &&
+    args.length === 10;
   const approval =
     ["dates-approve", "candidate-approve"].includes(action) &&
     args.length === 11 &&
@@ -165,8 +175,12 @@ export function runDateReviewClient(args, config, launch) {
     ? { operation: candidate ? inspectCandidateOperation : inspectDateOperation, event }
     : hold
       ? { operation: holdCandidateOperation, event, decisionSha256 }
-      : rosterApproval
-        ? { operation: approveRosterOperation, event, decisionSha256 }
+      : scopedApproval
+        ? {
+            operation: camping ? approveCampingOperation : approveRosterOperation,
+            event,
+            decisionSha256,
+          }
         : {
             operation: candidate ? approveCandidateOperation : approveDateOperation,
             event,
@@ -174,7 +188,7 @@ export function runDateReviewClient(args, config, launch) {
             confirmDateCorrection: decision === "confirm-date-correction",
           };
   if (
-    (!inspection && !approval && !hold && !rosterApproval) ||
+    (!inspection && !approval && !hold && !scopedApproval) ||
     !/^[1-9]\d*$/.test(rawGeneration) ||
     !validDateRequest(request) ||
     !validReviewClientConfig(config, account)
@@ -193,6 +207,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     "candidate-approve",
     "candidate-roster-inspect",
     "candidate-roster-approve",
+    "candidate-camping-inspect",
+    "candidate-camping-approve",
     "candidate-warning-inspect",
     "candidate-warning-hold",
     "candidate-admission-warning-inspect",

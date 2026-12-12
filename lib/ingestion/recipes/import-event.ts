@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { fingerprint } from "../agent-contract.ts";
+import { currentCampingEvidence } from "../camping-candidate.ts";
 import { recipeEventPrefix, queueImportEvent } from "../import-event-queue.ts";
 import { hasStoredVerificationChild } from "../recipe-program/stored-verification.ts";
 import { readActiveStoredRecipe } from "./activation.ts";
@@ -64,7 +65,7 @@ const dateDispatch = admissionDispatch.extend({ profile: z.literal("dates") });
 export const candidateWarningDecision = z.enum(["warningHold", "admissionWarningHold"]);
 const candidateDispatch = admissionDispatch.extend({
   profile: z.literal("candidate"),
-  decision: z.union([candidateWarningDecision, z.literal("rosterAdditions")]).optional(),
+  decision: z.union([candidateWarningDecision, z.enum(["rosterAdditions", "camping"])]).optional(),
 });
 const programRepairDispatch = failure.extend({
   profile: z.literal("program-repair"),
@@ -166,6 +167,7 @@ export async function readRecipeImportEvent(db: Prisma.TransactionClient, attemp
           outboxKey(attemptId),
           outboxKey(attemptId, { profile: "dates" }),
           outboxKey(attemptId, { profile: "candidate" }),
+          outboxKey(attemptId, { profile: "candidate", decision: "camping" }),
           outboxKey(attemptId, { profile: "candidate", decision: "warningHold" }),
           outboxKey(attemptId, { profile: "candidate", decision: "admissionWarningHold" }),
           outboxKey(attemptId, { profile: "candidate", decision: "rosterAdditions" }),
@@ -430,6 +432,8 @@ export async function prepareRecipeImportEvent(
           ? dispatch.profile === "dates" || dispatch.profile === "candidate"
             ? (dispatch.profile === "candidate"
                 ? !("profile" in selection.programAuthority) ||
+                  (dispatch.decision === "camping") !==
+                    Boolean(selection.programAuthority.evidenceAuthority.camping) ||
                   (dispatch.decision === "rosterAdditions" &&
                     !selection.programAuthority.evidenceAuthority.storedVerification
                       ?.reviewRosterAdditions &&
@@ -601,6 +605,8 @@ export async function prepareRecipeImportEvent(
             const admissionHold = dispatch.decision === "admissionWarningHold";
             if (
               manifest.programResult?.outcome.status !== "candidate" ||
+              (dispatch.decision === "camping" &&
+                !currentCampingEvidence(manifest.documents[0].observedAt, now)) ||
               manifest.programResult.outcome.diagnostic !== (dispatch.decision === "warningHold") ||
               (admissionHold &&
                 (!("profile" in selection.programAuthority) ||
@@ -609,7 +615,7 @@ export async function prepareRecipeImportEvent(
                   )))
             )
               return {};
-            if (dispatch.decision && dispatch.decision !== "rosterAdditions") {
+            if (candidateWarningDecision.safeParse(dispatch.decision).success) {
               const diagnostic = await readProgramDiagnosticAcknowledgement(
                 tx,
                 { ...dispatch, eventId },

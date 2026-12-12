@@ -409,6 +409,37 @@ test("lineup admission checks readiness, suppresses replays and separates failur
   assert.doesNotMatch(sent[2].message, /lineup-review-client/);
 });
 
+test("the camping decision requires its exact event and cannot submit replacement facts", () => {
+  const event = { ...dateEvent, profile: "candidate", decision: "camping" };
+  const request = { operation: "approveProgramCampingEvent", event, decisionSha256: proofSha256 };
+  assert(validDispatchEvent(event));
+  assert(validDateRequest(request));
+  assert(!validDateRequest({ ...request, facts: [] }));
+  assert(!validDateRequest({ ...request, event: { ...event, decision: "rosterAdditions" } }));
+  for (const operation of [
+    "approveProgramRosterEvent",
+    "approveProgramCandidateEvent",
+    "holdProgramCandidateEvent",
+  ])
+    assert(!validDateRequest({ ...request, operation }));
+  const prompt = eventPrompt(event, "/fixture/runbook.md");
+  assert.match(prompt, /candidate-camping-inspect/);
+  assert.match(prompt, /candidate-camping-approve/);
+  assert.doesNotMatch(prompt, /candidate-(?:roster|warning)/);
+  const unchanged = { ...approved, decisionSource: "candidateEvent", publicationId: null };
+  assert.deepEqual(
+    runDateReviewClient(["candidate-camping-approve", ...dateArgs, proofSha256], config, () =>
+      reply(unchanged),
+    ),
+    unchanged,
+  );
+  assert.throws(() =>
+    runDateReviewClient(["candidate-roster-approve", ...dateArgs, proofSha256], config, () =>
+      reply(unchanged),
+    ),
+  );
+});
+
 test("the roster decision crosses only the existing exact candidate capability", () => {
   const rosterEvent = { ...dateEvent, profile: "candidate", decision: "rosterAdditions" };
   const ready = {

@@ -6,18 +6,20 @@ import type { RecipeImportEvent } from "./recipes/import-event.ts";
 type Database = PrismaClient | Prisma.TransactionClient;
 export const DATE_REVIEW_IMPORT_EVENT_PREFIX = "import-date-review-v1-";
 export const PROGRAM_CANDIDATE_EVENT_PREFIX = "import-candidate-review-v1-";
+export const PROGRAM_CANDIDATE_V2_EVENT_PREFIX = "import-candidate-review-v2-";
 export const PROGRAM_DIAGNOSTIC_EVENT_PREFIX = "import-candidate-diagnostic-v1-";
 export const PROGRAM_ADMISSION_WARNING_EVENT_PREFIX = "import-candidate-admission-warning-v1-";
 export const PROGRAM_ROSTER_EVENT_PREFIX = "import-candidate-roster-v1-";
 
 type RecipeEventRoute = {
   profile?: RecipeImportEvent["profile"];
-  decision?: "warningHold" | "admissionWarningHold" | "rosterAdditions";
+  decision?: "warningHold" | "admissionWarningHold" | "rosterAdditions" | "camping";
 };
 
 export function recipeEventPrefix({ profile, decision }: RecipeEventRoute = {}) {
   if (profile === "dates") return DATE_REVIEW_IMPORT_EVENT_PREFIX;
   if (profile === "candidate") {
+    if (decision === "camping") return PROGRAM_CANDIDATE_V2_EVENT_PREFIX;
     if (decision === "admissionWarningHold") return PROGRAM_ADMISSION_WARNING_EVENT_PREFIX;
     if (decision === "rosterAdditions") return PROGRAM_ROSTER_EVENT_PREFIX;
     return decision === "warningHold"

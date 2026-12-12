@@ -101,6 +101,15 @@ export async function runClaimedProgram(
     const collected = await acquire(draft.binding);
     if (!collected.captures.length)
       return { status: "captureUnavailable" as const, failures: collected.failures };
+    if (
+      "profile" in authority &&
+      authority.evidenceAuthority.camping &&
+      collected.acquisition[0].contentType !== "text/html"
+    )
+      return {
+        status: "captureUnavailable" as const,
+        failures: [{ stepId: "entry", reason: "unexpectedContentType" as const }],
+      };
     const chain = draft.binding.linkedHtmlChain;
     let chainProof: ProgramHtmlChainProof | undefined;
     if (chain) {

@@ -1,16 +1,14 @@
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { OPERATOR_ID } from "../../admin-operator-identity.ts";
 import {
   createReviewedLineupArtists,
   publishReviewedRosterAdditions,
 } from "../../catalog/publication.ts";
 import { migrationDigest } from "../recipe-migration-parity.ts";
-import { readProgramCandidateEvent, type ProgramCandidateReviewEvent } from "./import-event.ts";
+import type { ProgramCandidateReviewEvent } from "./import-event.ts";
 import { planProgramCandidate } from "./program-candidate-plan.ts";
-import { readProgramCandidateApproval } from "./program-candidate-receipt.ts";
+import { approvalSource, lockProgramReviewEvent } from "./program-candidate-event.ts";
 import { planProgramRosterAdditions } from "./program-roster-plan.ts";
-import { lockCompletedRecipeCandidate, lockRecipeReviewAdministrator } from "./review-preflight.ts";
 import {
   programCandidateApprovalAction,
   recipeReviewPublicationKey,
@@ -18,7 +16,6 @@ import {
 } from "./review-receipt.ts";
 
 const blocked = <Reason extends string>(reason: Reason) => ({ status: "blocked" as const, reason });
-const approvalSource = { decisionSource: "candidateEvent" } as const;
 
 export async function reviewProgramRosterEvent(
   db: PrismaClient,
@@ -32,51 +29,14 @@ export async function reviewProgramRosterEvent(
     decisionSha256?: string;
   },
 ) {
-  if (actorId !== OPERATOR_ID || event.decision !== "rosterAdditions")
-    return blocked("eventMismatch");
+  if (event.decision !== "rosterAdditions") return blocked("eventMismatch");
   const { candidateId, captureId, manifestSha256 } = event;
   return db.$transaction(
     async (tx) => {
-      await lockRecipeReviewAdministrator(tx, actorId);
-      const completedAt = await readProgramCandidateEvent(tx, event);
-      if (!completedAt) return blocked("eventMismatch");
-      const previous = await readProgramCandidateApproval(tx, candidateId);
-      if (previous.status !== "missing") {
-        return previous.status === "approved" &&
-          previous.roster &&
-          previous.actorId === actorId &&
-          previous.eventId === event.eventId &&
-          previous.completedAt === completedAt &&
-          previous.attemptPinId === event.attemptId &&
-          previous.intent.captureId === captureId &&
-          previous.intent.manifestSha256 === manifestSha256 &&
-          (decisionSha256 === undefined || previous.intent.decisionSha256 === decisionSha256)
-          ? {
-              status: "approved" as const,
-              auditId: previous.auditId,
-              publicationId: previous.publicationId,
-              ...approvalSource,
-            }
-          : blocked("decisionConflict");
-      }
-
-      const match = await lockCompletedRecipeCandidate(tx, {
-        actorId,
-        candidateId,
-        captureId,
-        manifestSha256,
-        profile: "candidate",
-      });
-      if (match.status !== "applicationMatch") return match;
+      const locked = await lockProgramReviewEvent(tx, actorId, event, decisionSha256);
+      if (locked.status !== "locked") return locked;
+      const { match, completedAt } = locked;
       const { attempt, baseline, programCandidate } = match;
-      if (
-        attempt.id !== event.attemptId ||
-        attempt.sourceId !== event.sourceId ||
-        attempt.editionId !== event.editionId ||
-        attempt.generation !== event.generation ||
-        completedAt !== match.completedAt
-      )
-        return blocked("eventMismatch");
       if (
         !match.programReviewRosterAdditions ||
         match.programDiagnostic ||

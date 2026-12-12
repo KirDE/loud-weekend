@@ -2,6 +2,8 @@ import type { Prisma } from "@prisma/client";
 import type { Festival } from "../../domain/festival.ts";
 import { notificationEventsForChanges } from "../notification-events.ts";
 import { evaluateCandidate } from "../policy.ts";
+import { campingReview } from "../camping-candidate.ts";
+import { campingSourceHost } from "../../catalog/camping-facts.ts";
 import {
   matchesDatedAnnouncement,
   matchesProgramAnnouncementInterval,
@@ -120,6 +122,21 @@ export async function planProgramCandidate(
   });
   if (!festival || (baseline.version === 5 && festival.city !== baseline.city))
     return { status: "blocked" as const, reason: "catalogueChanged" as const };
+  if (candidate.camping) {
+    if (
+      policy !== true ||
+      baseline.version !== 5 ||
+      festival.countryCode !== candidate.camping.countryCode ||
+      campingSourceHost(festival.officialUrl) !== candidate.camping.organizerHost
+    )
+      return { status: "blocked" as const, reason: "catalogueChanged" as const };
+    return {
+      status: "planned" as const,
+      result: campingReview(candidate),
+      artists: [],
+      notificationEvents: [],
+    };
+  }
   const artists = await tx.artist.findMany({
     select: { id: true, slug: true, name: true, aliases: true, identityState: true },
   });

@@ -46,7 +46,7 @@ export type ProgramCandidateAuthority = {
   sourceUrl: string;
   festivalSlug: string;
   editionYear: number;
-  allowedFields: readonly CandidateField[];
+  allowedFields: readonly (CandidateField | "camping")[];
 };
 
 function isPublicationUrl(value: string) {

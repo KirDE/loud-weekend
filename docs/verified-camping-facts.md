@@ -13,6 +13,28 @@ Publication checks the current edition, location, source and observation age aga
 updates only the evidenced camping fields and records the provenance and approval. Replaying the same
 approval does not create another publication. This change does not register or enable any source.
 
+## Executable recipes
+
+For an existing direct manual source, approve the exact parser and a separate
+verifier with the stored source authority. Use `directEntry`, the sole field
+`camping` and exactly `manualReview` and `publication` as effects. Select
+`profile: "candidate"`, `allowedFields: ["camping"]` and
+`evidenceAuthority.camping` containing the verifier `sha256`, `editionId`,
+`city`, `countryCode` and `organizerHost`. Use the version 5 catalogue baseline.
+The source must match the current edition and the approved place and organizer.
+
+Both programs receive the same single direct HTML capture. The parser returns
+`{candidate: {status: "parsed", facts}}`. The independent verifier checks the
+visible edition and conditions and returns `{status: "parsed", editionYear, facts}`.
+The facts must match in full, including order and all three locales. A withheld
+report or a disagreement follows the native parser failure and retry path.
+A protected parser repair retains the verifier and the approved scope.
+
+The worker supplies the source URL, digest, observed time and identity from the
+sealed capture and selection. It stages the existing review-only observation.
+Use [the signed candidate decision](openclaw-lineup-review.md#camping-guidance)
+for recipe observations. The original issue flow applies to legacy attempts.
+
 ## Directions from the saved discovery origin
 
 Festival planning links to Google Maps directions only when the edition has a

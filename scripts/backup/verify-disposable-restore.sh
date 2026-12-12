@@ -39,7 +39,7 @@ try:
     if 'recipeRecovery' in manifest:
         recipe = manifest['recipeRecovery']
         require(type(recipe) is dict and set(recipe) == {'version', 'fingerprints'})
-        require(type(recipe['version']) is int and recipe['version'] in (1, 2, 3, 4, 5))
+        require(type(recipe['version']) is int and recipe['version'] in (1, 2, 3, 4, 5, 6))
         fingerprints = recipe['fingerprints']
         require(type(fingerprints) is dict and set(fingerprints) == recipe_scopes)
         for value in fingerprints.values():

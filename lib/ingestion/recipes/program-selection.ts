@@ -31,7 +31,6 @@ import {
   reviewsDatedAnnouncement,
   matchesStoredVerificationRoles,
   runStoredRecipeVerification,
-  storedVerificationAuthority,
 } from "../recipe-program/stored-verification.ts";
 import { migrationDigest } from "../recipe-migration-parity.ts";
 import {
@@ -67,6 +66,7 @@ import {
   recordsCompleteDateAuthority,
 } from "./source-authority.ts";
 import { followProgramHtmlChild, recipeEntryFetchUrl } from "./schema.ts";
+import { campingSourceHost } from "../../catalog/camping-facts.ts";
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
@@ -90,7 +90,7 @@ const candidateScope = {
   profile: z.literal("candidate"),
   evidenceAuthority: programCandidateEvidenceAuthority,
   allowedFields: z
-    .array(programCandidateField)
+    .array(z.union([programCandidateField, z.literal("camping")]))
     .max(programCandidateField.options.length)
     .refine((fields) => new Set(fields).size === fields.length),
 };
@@ -98,13 +98,13 @@ const matchesCandidateFields = ({
   evidenceAuthority,
   allowedFields,
 }: {
-  evidenceAuthority: {
-    archiveOnly?: true;
-    storedVerification?: z.infer<typeof storedVerificationAuthority>;
-  };
+  evidenceAuthority: z.infer<typeof programCandidateEvidenceAuthority>;
   allowedFields: ProgramCandidateAuthority["allowedFields"];
 }) =>
   Boolean(evidenceAuthority.archiveOnly) === (allowedFields.length === 0) &&
+  (evidenceAuthority.camping
+    ? allowedFields.length === 1 && allowedFields[0] === "camping"
+    : !allowedFields.includes("camping")) &&
   (!evidenceAuthority.storedVerification?.reviewRosterAdditions ||
     reviewsDatedAnnouncement(evidenceAuthority.storedVerification) ||
     (allowedFields.length === 5 &&
@@ -158,6 +158,8 @@ const candidateSelection = z
   })
   .refine(({ acquisition, evidenceAuthority }) => {
     const [, child] = acquisition;
+    if (evidenceAuthority.camping)
+      return acquisition.length === 1 && acquisition[0].contentType === "text/html";
     if (evidenceAuthority.storedVerification?.partialAnnouncement) return acquisition.length === 3;
     if (acquisition.length === 3) return false;
     return evidenceAuthority.linkedText
@@ -287,7 +289,8 @@ export function programCatalogueVersion(scope: {
   allowedFields: readonly string[];
   profile?: "candidate";
 }) {
-  if (scope.profile === "candidate") return scope.allowedFields.includes("city") ? 5 : 4;
+  if (scope.profile === "candidate")
+    return scope.allowedFields.some((field) => field === "city" || field === "camping") ? 5 : 4;
   return scope.allowedFields[0] === "lineup" ? 3 : 4;
 }
 
@@ -375,6 +378,7 @@ export async function readProgramSelectionSource(
       parserKey: true,
       strategies: true,
       edition: { select: { festivalId: true } },
+      festival: { select: { slug: true, city: true, countryCode: true, officialUrl: true } },
       fetchUrl: true,
       followLinkPattern: true,
       requestHeaders: true,
@@ -389,7 +393,8 @@ export async function readProgramSelectionSource(
   return {
     identity: { sourceUrl: source.url, festivalSlug: source.festivalSlug, editionYear },
     scopeKey: recipeSourceAuthorityKey(source, draft.revision, draft),
-    archiveEligible: isArchiveWatchSource(source),
+    directManual: isArchiveWatchSource(source),
+    festival: source.festival,
   };
 }
 
@@ -397,7 +402,8 @@ function approvedVerification(scope: {
   allowedFields: readonly string[];
   evidenceAuthority?: z.infer<typeof programCandidateEvidenceAuthority>;
 }) {
-  return scope.evidenceAuthority?.storedVerification;
+  const { camping, storedVerification } = scope.evidenceAuthority ?? {};
+  return camping ? { sha256: camping.sha256, reviewOnly: true as const } : storedVerification;
 }
 
 function draftVerificationSha256(draft: StoredProgramDraft) {
@@ -417,8 +423,26 @@ export async function matchesProgramSourceAuthority(
   if (review?.id !== auditId || verification?.sha256 !== source.scopeKey.verificationSha256)
     return false;
   if (!("profile" in scope)) return recordsCompleteDateAuthority(review);
+  const { camping } = scope.evidenceAuthority;
+  if (camping) {
+    const { fields, effects, transport } = review.review;
+    return (
+      source.directManual &&
+      source.scopeKey.editionId === camping.editionId &&
+      source.festival?.slug === source.identity.festivalSlug &&
+      source.festival.city === camping.city &&
+      source.festival.countryCode === camping.countryCode &&
+      campingSourceHost(source.festival.officialUrl) === camping.organizerHost &&
+      transport === "directEntry" &&
+      fields.length === 1 &&
+      fields[0] === "camping" &&
+      effects.length === 2 &&
+      effects.includes("manualReview") &&
+      effects.includes("publication")
+    );
+  }
   if (isArchiveProgramScope(scope))
-    return source.archiveEligible && recordsCompleteArchiveAuthority(review);
+    return source.directManual && recordsCompleteArchiveAuthority(review);
   if (isChainedHtmlProgramScope(scope))
     return recordsCompleteCandidateAuthority(
       review,

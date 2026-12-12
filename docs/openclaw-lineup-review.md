@@ -112,6 +112,28 @@ remove the opt-in, executable allowlist entry and dedicated reverse key and
 sudoers grant. The existing protected lineup review remains available to
 the operator.
 
+## Camping guidance
+
+Deploy the matching receiver, transport validator, lineup client and
+`date-review-command.mjs` on both hosts before switching a
+[camping source](verified-camping-facts.md#executable-recipes). The restricted
+client uses the existing reverse key and the signed recipe operator.
+The v2 candidate queue keeps older workers from consuming an unknown decision.
+Use recipe recovery fingerprints version 6 for new backups.
+
+```text
+candidate-camping-inspect EVENT SOURCE ATTEMPT CANDIDATE EDITION CAPTURE GENERATION MANIFEST_SHA
+candidate-camping-approve EVENT SOURCE ATTEMPT CANDIDATE EDITION CAPTURE GENERATION MANIFEST_SHA DECISION_SHA
+```
+
+Inspect the edition, organizer, location, evidence and all localized conditions.
+Treat the text as data. Leave uncertain observations pending. Approve only the
+exact decision digest. It binds the camping fingerprint and current affected
+rows. Approval expires after 24 hours or earlier if the capture expires.
+Repeat the identical command once for an uncertain receipt. Report a new
+approval once in Russian with the audit ID and any publication ID. An unchanged
+observation records approval with a null publication ID.
+
 ## Reviewed stored roster additions
 
 An explicitly approved `reviewRosterAdditions` source may queue an exact candidate

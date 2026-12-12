@@ -134,6 +134,7 @@ export async function inspectProgramCandidateReview(
       if (
         previous.status !== "approved" ||
         previous.roster ||
+        previous.camping ||
         previous.intent.captureId !== key.captureId ||
         previous.intent.manifestSha256 !== key.manifestSha256 ||
         (event &&
@@ -213,6 +214,7 @@ export async function approveProgramCandidateReview(
       return previous.status === "approved" &&
         previous.actorId === actorId &&
         !previous.roster &&
+        !previous.camping &&
         confirmDateCorrection &&
         isDeepStrictEqual(previous.intent, intent) &&
         (!event ||

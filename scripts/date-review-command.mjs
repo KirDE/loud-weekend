@@ -6,6 +6,7 @@ export const approveDateOperation = "approveDateEvent";
 export const inspectCandidateOperation = "inspectProgramCandidateEvent";
 export const approveCandidateOperation = "approveProgramCandidateEvent";
 export const approveRosterOperation = "approveProgramRosterEvent";
+export const approveCampingOperation = "approveProgramCampingEvent";
 export const holdCandidateOperation = "holdProgramCandidateEvent";
 
 const id = /^[a-zA-Z0-9_-]{1,160}$/;
@@ -25,10 +26,11 @@ export function validDateRequest(request) {
   )
     return false;
   const candidate = event.profile === "candidate";
-  if (event.decision === "rosterAdditions")
+  if (event.decision === "rosterAdditions" || event.decision === "camping")
     return operation === inspectCandidateOperation
       ? keys(request) === "event,operation"
-      : operation === approveRosterOperation &&
+      : operation ===
+          (event.decision === "camping" ? approveCampingOperation : approveRosterOperation) &&
           keys(request) === "decisionSha256,event,operation" &&
           matches(decisionSha256, digest);
   if (event.decision) {
@@ -299,10 +301,8 @@ function artistCreationProof(proof, article, interval, proposed) {
   };
 }
 
-function rosterInspection(body, event) {
-  const { binding, intent, interval, additions, requiresRosterApproval } = body;
+function validateReviewBinding({ binding, intent }, event) {
   const { editionYear } = binding ?? {};
-  const editionDate = (value) => matches(value, date) && Number(value.slice(0, 4)) === editionYear;
   if (
     binding?.editionId !== event.editionId ||
     binding?.generation !== event.generation ||
@@ -314,7 +314,63 @@ function rosterInspection(body, event) {
     binding.revision < 1 ||
     intent?.captureId !== event.captureId ||
     intent?.manifestSha256 !== event.manifestSha256 ||
-    !matches(intent.decisionSha256, digest) ||
+    !matches(intent.decisionSha256, digest)
+  )
+    throw new Error("Invalid candidate review binding");
+  return editionYear;
+}
+
+function campingInspection(body, event) {
+  const { binding, intent, camping, campingFingerprint, evidence, requiresCampingApproval } = body;
+  const editionYear = validateReviewBinding(body, event);
+  const url = typeof camping?.sourceUrl === "string" ? URL.parse(camping.sourceUrl) : null;
+  if (
+    requiresCampingApproval !== true ||
+    !matches(campingFingerprint, digest) ||
+    camping?.editionId !== event.editionId ||
+    camping.editionYear !== editionYear ||
+    camping.festivalSlug !== binding.festivalSlug ||
+    !matches(camping.city, locator) ||
+    !matches(camping.countryCode, /^[A-Z]{2}$/) ||
+    url?.protocol !== "https:" ||
+    url.origin + url.pathname !== camping.sourceUrl ||
+    url.hostname.replace(/^www\./, "") !== camping.organizerHost ||
+    evidence?.field !== "camping" ||
+    evidence.sourceUrl !== camping.sourceUrl ||
+    !matches(evidence.contentHash, digest) ||
+    !matches(evidence.observedAt, /^\d{4}-\d{2}-\d{2}T[^\s]{1,32}$/) ||
+    evidence.observedAt.slice(0, 10) !== camping.checkedOn ||
+    evidence.adapter !== "camping-guidance-v1" ||
+    !Array.isArray(camping.facts) ||
+    !camping.facts.length ||
+    camping.facts.length > 16 ||
+    new Set(camping.facts.map((fact) => fact.field)).size !== camping.facts.length ||
+    camping.facts.some(({ field, description, earliestDate }) =>
+      field === "arrival"
+        ? !matches(earliestDate, date) || !earliestDate.startsWith(editionYear + "-")
+        : !matches(field, id) ||
+          !["en", "de", "ru"].every((locale) =>
+            matches(description?.[locale], /^[^\p{Cc}]{1,2000}$/u),
+          ),
+    )
+  )
+    throw new Error("Invalid camping review proof");
+  return {
+    status: "ready",
+    binding,
+    intent,
+    camping,
+    campingFingerprint,
+    evidence,
+    requiresCampingApproval,
+  };
+}
+
+function rosterInspection(body, event) {
+  const { binding, intent, interval, additions, requiresRosterApproval } = body;
+  const editionYear = validateReviewBinding(body, event);
+  const editionDate = (value) => matches(value, date) && Number(value.slice(0, 4)) === editionYear;
+  if (
     requiresRosterApproval !== true ||
     !editionDate(interval?.startDate) ||
     !editionDate(interval?.endDate) ||
@@ -396,7 +452,7 @@ export function executeDateRequest(command, args, request, launch, blockedExit =
     matches(body.reason, /^[A-Za-z]{1,64}$/)
   )
     return { status: "blocked", reason: body.reason };
-  if (status === 0 && request.event.decision && request.event.decision !== "rosterAdditions") {
+  if (status === 0 && ["warningHold", "admissionWarningHold"].includes(request.event.decision)) {
     const reason =
       request.event.decision === "admissionWarningHold" ? "ordinaryAdmissionUnproven" : "noFacts";
     if (body?.status === "held" && body.reason === reason && matches(body.auditId, id))
@@ -431,6 +487,8 @@ export function executeDateRequest(command, args, request, launch, blockedExit =
   }
   if (status === 0 && body?.status === "ready") {
     if (request.operation === inspectDateOperation) return inspection(body, request.event);
+    if (request.operation === inspectCandidateOperation && request.event.decision === "camping")
+      return campingInspection(body, request.event);
     if (request.operation === inspectCandidateOperation)
       return request.event.decision === "rosterAdditions"
         ? rosterInspection(body, request.event)
@@ -444,7 +502,8 @@ export function executeDateRequest(command, args, request, launch, blockedExit =
       "administrator",
     ].includes(body.decisionSource) &&
     matches(body.auditId, id) &&
-    matches(body.publicationId, id)
+    (matches(body.publicationId, id) ||
+      (request.event.decision === "camping" && body.publicationId === null))
   )
     return {
       status: "approved",

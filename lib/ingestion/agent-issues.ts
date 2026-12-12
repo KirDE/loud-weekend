@@ -1,7 +1,8 @@
 import { rosterFingerprint } from "../catalog/lineup-proof.ts";
 import { Prisma, type PrismaClient, type Prisma as PrismaTypes } from "@prisma/client";
 import { campingObservation } from "../catalog/camping-import.ts";
-import { CAMPING_ADAPTER, registeredCampingSource } from "./camping-collector.ts";
+import { registeredCampingSource } from "./camping-collector.ts";
+import { CAMPING_ADAPTER, currentCampingEvidence } from "./camping-candidate.ts";
 import { overviewObservation } from "../catalog/festival-overview-import.ts";
 import { OVERVIEW_ADAPTER, registeredOverviewSource } from "./overview-collector.ts";
 import { arrivalObservation } from "../catalog/arrival-import.ts";
@@ -703,8 +704,7 @@ TIME ZONE 'UTC')) FOR UPDATE
           campingDocuments.length !== 1 ||
           campingDocument.url !== i.source.url ||
           !/^[a-f0-9]{64}$/.test(campingDocument.contentHash) ||
-          campingDocument.observedAt > now ||
-          campingDocument.observedAt.getTime() < now.getTime() - 86_400_000 ||
+          !currentCampingEvidence(campingDocument.observedAt.toISOString(), now) ||
           campingDocument.observedAt.toISOString().slice(0, 10) !== candidateCamping.checkedOn)
       )
         throw new ImportAgentError("invalid");

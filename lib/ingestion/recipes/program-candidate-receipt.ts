@@ -17,7 +17,8 @@ const receipt = z.strictObject({
   version: z.literal(1),
   intent: dateReviewIntent,
   attemptPinId: z.uuidv4(),
-  publicationId: z.string().min(1),
+  publicationId: z.string().min(1).nullable(),
+  camping: z.literal(true).optional(),
   reviewedAt: captureTimestamp,
   completedAt: captureTimestamp,
   eventId: z.hash("sha256").optional(),
@@ -63,11 +64,12 @@ export async function readProgramCandidateApproval(
     !lineage ||
     !audit.actorId ||
     audit.actorLabel !== "administrator" ||
-    candidate.reviewState !== "PUBLISHED" ||
+    candidate.reviewState !== (parsed.data.publicationId ? "PUBLISHED" : "APPROVED") ||
     candidate.publishable ||
     candidate.reviewActor !== audit.actorId ||
     candidate.reviewedAt?.toISOString() !== parsed.data.reviewedAt ||
-    candidate.publishedAt?.toISOString() !== parsed.data.reviewedAt ||
+    (candidate.publishedAt?.toISOString() ?? null) !==
+      (parsed.data.publicationId ? parsed.data.reviewedAt : null) ||
     candidate.attempt.endedAt.toISOString() > parsed.data.completedAt ||
     parsed.data.completedAt > parsed.data.reviewedAt ||
     lineage.captureId !== parsed.data.intent.captureId ||
@@ -80,10 +82,29 @@ export async function readProgramCandidateApproval(
     where: { sourceId: recipeReviewPublicationKey(candidateId) },
     select: { id: true, source: true, fields: true, affectedArtistIds: true, evidence: true },
   });
-  if (publication?.id !== parsed.data.publicationId || publication.source !== "INGESTION")
+  const { roster, createdArtists, camping, publicationId, eventId, intent } = parsed.data;
+  if (
+    camping &&
+    (roster ||
+      createdArtists ||
+      !eventId ||
+      audit.actorId !== OPERATOR_ID ||
+      (publication &&
+        (!isDeepStrictEqual(publication.fields, ["camping"]) ||
+          publication.affectedArtistIds.length ||
+          !publication.evidence ||
+          typeof publication.evidence !== "object" ||
+          !("intent" in publication.evidence) ||
+          !isDeepStrictEqual(publication.evidence.intent, intent))))
+  )
     return { status: "invalid" as const };
-  const { roster, createdArtists } = parsed.data;
-  const proof = publication.evidence;
+  if (
+    publicationId === null
+      ? !camping || publication
+      : publication?.id !== publicationId || publication.source !== "INGESTION"
+  )
+    return { status: "invalid" as const };
+  const proof = publication?.evidence;
   const mapping =
     proof && typeof proof === "object" && "createdArtists" in proof
       ? proof.createdArtists
@@ -102,7 +123,8 @@ export async function readProgramCandidateApproval(
   }
   if (
     roster &&
-    (audit.actorId !== OPERATOR_ID ||
+    (!publication ||
+      audit.actorId !== OPERATOR_ID ||
       !parsed.data.eventId ||
       !isDeepStrictEqual(
         publication.fields,
@@ -117,6 +139,7 @@ export async function readProgramCandidateApproval(
   return {
     status: "approved" as const,
     ...(roster && { roster }),
+    ...(camping && { camping }),
     auditId: audit.id,
     actorId: audit.actorId,
     intent: parsed.data.intent,
@@ -124,7 +147,7 @@ export async function readProgramCandidateApproval(
     completedAt: parsed.data.completedAt,
     attemptPinId: parsed.data.attemptPinId,
     ...(parsed.data.eventId && { eventId: parsed.data.eventId }),
-    publicationId: publication.id,
+    publicationId,
   };
 }
 

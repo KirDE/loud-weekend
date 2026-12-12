@@ -357,7 +357,9 @@ export function completeStagedRecipeReview(
           candidatePlan.announcementDecision === "rosterAdditions") &&
         (match.baseline.version === 4 || match.baseline.version === 5) &&
         (await planProgramRosterAdditions(tx, match.baseline, candidatePlan));
+      const camping = candidatePlan?.status === "planned" && candidatePlan.result.candidate.camping;
       if (
+        camping ||
         warningHold ||
         rosterAdditions ||
         (candidatePlan?.status === "planned" &&
@@ -374,6 +376,7 @@ export function completeStagedRecipeReview(
             notice: "review",
             profile: "candidate",
             ...(rosterAdditions && { decision: "rosterAdditions" as const }),
+            ...(camping && { decision: "camping" as const }),
             ...(warningHold && {
               decision: admissionWarning
                 ? ("admissionWarningHold" as const)
