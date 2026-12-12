@@ -643,8 +643,8 @@ Use `POST /api/admin/importer-recipes` with a current administrator session,
 the trusted application `Origin` header and a JSON object with an `operation`
 field. Editors and ingestion-agent credentials do not grant access. Replies
 are not cacheable. The request envelope is capped at 5 MiB of UTF-8 JSON,
-independently of the four-document and per-document limits in the engine;
-for large comparisons, use two separate previews rather than exceeding the
+independently of the document count and byte limits of each binding.
+For large comparisons, use two separate previews rather than exceeding the
 wire limit. Submit only public-source captures, not credentials or private data.
 
 - `validate` accepts `binding` and `recipe` without saving. `register` also
@@ -653,7 +653,9 @@ wire limit. Submit only public-source captures, not credentials or private data.
   the component revisions differ. Without it, the shared component revision
   remains the draft revision, preserving older clients and stored drafts.
   The returned `revision` is the draft revision used in all later commands.
-- `preview` takes `sourceId`, `revision` and `captures`. `compare` takes
+- `preview` takes `sourceId`, `revision` and `captures`. A stored page sequence
+  can preview its full ordered set under the same discovery and byte limits
+  as selection. Other bindings keep their existing limits. `compare` takes
   `sourceId`, `revisions: { before, after }` and `input`: either
   `{ mode: "shared", captures }` or `{ mode: "per-revision", before, after }`.
   Each capture has `url`, `format` (`html` or `json`), UTC millisecond

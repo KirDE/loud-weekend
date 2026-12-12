@@ -2058,6 +2058,53 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
   });
   const foreignProgram = { ...captures[0], url: "https://foreign.example.test/edition" };
   assert.equal((await post(admin, { ...programPreview, captures: [foreignProgram] })).status, 422);
+  const paths = ["/one", "/two", "/three", "/four"];
+  const sequenceOrigin = new URL(source.url).origin;
+  const sequence = {
+    ...programPreview,
+    revision: 4,
+    captures: [
+      ...captures,
+      ...paths.map((path) => ({ ...captures[0], url: sequenceOrigin + path })),
+    ],
+  };
+  const registeredSequence = await post(admin, {
+    operation: "register",
+    sourceId: source.id,
+    editionId: edition.id,
+    draftRevision: 4,
+    binding: {
+      version: 1,
+      bindingId: "fixture-sequence",
+      revision: 1,
+      editionYear: edition.year,
+      origin: sequenceOrigin,
+      entryPath: "/edition",
+      documentPaths: ["/edition"],
+      pageSequence: {
+        maxPages: sequence.captures.length,
+        routes: paths.map((path) => ({ path, format: "html" })),
+        discovery: `function parse({documents}) {
+          return {next: documents.length > 1 ? [] : ${JSON.stringify(paths)}.map(path => ({parent: 0, path}))};
+        }`,
+      },
+    },
+    recipe: {
+      ...program,
+      recipeId: "fixture-sequence",
+      source: "function parse({documents}){return {count:documents.length}}",
+      verification: "function parse({documents:d}){return {last:d[d.length-1].url}}",
+    },
+  });
+  assert.equal(registeredSequence.status, 201);
+  const replay = await post(admin, sequence);
+  assert.equal(replay.status, 200);
+  const parsedSequence = await replay.json();
+  assert.deepEqual(parsedSequence.value, { count: 5 });
+  assert.equal(parsedSequence.verification.value.last, sequenceOrigin + "/four");
+  assert.equal((await post(admin, { ...sequence, revision: 3 })).status, 422);
+  const reversed = [captures[0], ...sequence.captures.slice(1).reverse()];
+  assert.equal((await post(admin, { ...sequence, captures: reversed })).status, 422);
   const readSelection = async () => {
     const response = await post(admin, { operation: "selection", sourceId: source.id });
     assert.equal(response.status, 200);
