@@ -14,6 +14,7 @@ import {
 } from "./program-html-links.ts";
 import { recipeBinding, recipeEntryFetchUrl } from "./schema.ts";
 import { sequenceTarget } from "./program-page-sequence.ts";
+import { inventoryRoute } from "./inventory-document.ts";
 
 const special = new BlockList();
 for (const [prefix, bits] of [
@@ -65,6 +66,18 @@ async function resolveWithDeadline(resolve: Resolve, host: string, signal: Abort
   }
 }
 
+export async function resolveRecipeAddress(
+  hostname: string,
+  signal: AbortSignal,
+  resolve: Resolve = (host) => lookup(host, { all: true }),
+) {
+  const answers = await resolveWithDeadline(resolve, hostname, signal);
+  if (!answers[0] || !answers.every(publicAddress))
+    throw new Error("Recipe origin did not resolve exclusively to public addresses");
+  signal.throwIfAborted();
+  return answers[0];
+}
+
 function toRecipeResponse(message: IncomingMessage): Response {
   const status = message.statusCode ?? 0;
   const encoding = message.headers["content-encoding"]?.toLowerCase();
@@ -111,6 +124,8 @@ export function createNativeRecipeRequest(
     let path = paths.get(url);
     let { hostname } = new URL(binding.origin);
     if (binding.pageSequence && url !== entryUrl) {
+      if (inventoryRoute(binding.pageSequence)?.url === url)
+        throw new Error("Inventory is not an ordinary recipe GET");
       if (!linkedHtmlParent || !sequenceTarget(binding, linkedHtmlParent, url))
         throw new Error("Recipe document is outside its registered binding");
       const approved = new URL(url);
@@ -140,12 +155,7 @@ export function createNativeRecipeRequest(
           : undefined;
     }
     if (!path) throw new Error("Recipe document is outside its registered binding");
-    const answers = await resolveWithDeadline(resolve, hostname, signal);
-    const address = answers[0];
-    if (!address || !answers.every(publicAddress)) {
-      throw new Error("Recipe origin did not resolve exclusively to public addresses");
-    }
-    signal.throwIfAborted();
+    const address = await resolveRecipeAddress(hostname, signal, resolve);
     return new Promise<Response>((resolveResponse, reject) => {
       // Dial the checked literal (no second DNS answer), but authenticate the configured DNS name.
       const request = getOnce(

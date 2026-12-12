@@ -393,6 +393,34 @@ program and verifier see exactly the approved inputs. Replay and publication
 check the retained URLs, hashes, formats, clocks and stock claim again.
 Repair may replace only the parser within the unchanged binding.
 
+### Public inventory as the last page
+
+For official sellers requiring multiple reads, `pageSequence` can pin one
+inventory route. Its `url` must be the exact provider document identity,
+its format is `json` and `inventory` contains the typed provider `source`
+and public `purchaseUrl`. The latter is evidence only. Select the route as
+the only member of the last group from parent zero. The normal GET
+transport cannot fetch the inventory projection.
+
+The installed public readers support Paylogic sale and storefront,
+eBilet event and limits, and Weezevent initial widget rendering. Only
+the existing read operations are available. The program cannot set
+methods, headers, bodies or targets. Each read charges its own origin,
+respects the common deadline and shared pauses, and must complete once
+in order. A failure discards the whole collection.
+
+The final document has type `application/vnd.loudweekend.inventory+json`.
+The sealed JSON contains the provider, version, reduced public data and
+ordered successful method and endpoint digests. Session material, raw
+responses and request bodies stay out of captures and guest inputs.
+Selection requires complete ordinary admission evidence. The verifier
+must agree on the edition interval, identify both dates on the entry,
+and bind both ticket claims to the inventory document. A product scope
+where applicable must match the reviewed provider coordinates. The
+writer replays the ordered pages and checks persisted evidence against
+the resulting edition before commit. No automatic playlist refresh is
+authorized by an inventory observation.
+
 An immutable executable recipe can opt into `verificationExecution: "perDocument"`.
 The original parser receives the complete sealed input. The same stored verifier
 runs once per sealed HTML role through the existing engine. The verifier calls

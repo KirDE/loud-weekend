@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import { heavyProvider, HEAVY_STOCK, HEAVY_PURCHASE } from "../lib/ingestion/heavy-ticket-stock.ts";
+import { heavyStockResponse } from "./support/heavy-stock-fixture.ts";
+import { inventoryMediaType } from "../lib/ingestion/recipes/inventory-document.ts";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
 import { prepareImportEvent, verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
@@ -110,7 +113,7 @@ function sequence(slug: string, origin: string) {
   return { binding, recipe };
 }
 
-test("six ordered pages bind selection, scheduled dates, signed hold and parser repair", async (t) => {
+async function sourceFixture(t: TestContext) {
   t.mock.method(globalThis, "fetch", async () => assert.fail("Unexpected external request"));
   const slug = "sequence-" + randomUUID();
   const origin = "https://" + slug + ".example.test";
@@ -167,6 +170,11 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
   });
   const scope = { sourceId: source.id, editionId: edition.id, actorId };
   const baseline = () => readRecipeCatalogueContext(db, edition.id, 4);
+  return { slug, origin, url, source, edition, actorId, scope, baseline, where };
+}
+
+test("six ordered pages bind selection, scheduled dates, signed hold and parser repair", async (t) => {
+  const { slug, origin, source, edition, actorId, scope, baseline, where } = await sourceFixture(t);
   const before = await baseline();
   const { binding, recipe } = sequence(slug, origin);
   const stored = await registerRecipeDraft(db, scope, binding, recipe);
@@ -464,4 +472,201 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
   await observe();
   assert.deepEqual(await baseline(), before);
   assert.equal(await db.catalogPublication.count({ where: { festivalSlug: slug } }), 0);
+});
+
+test("an inventory document past the third page binds the worker and the canonical readback", async (t) => {
+  const { slug, origin, url, source, edition, scope, baseline, where } = await sourceFixture(t);
+  const fields = ["startDate", "endDate", "ticketStatus", "ticketsUrl"];
+  const purchaseUrl = HEAVY_PURCHASE;
+  const stock = HEAVY_STOCK;
+  const binding = recipeBinding.parse({
+    version: 1,
+    bindingId: "inventory",
+    revision: 1,
+    editionYear: 2027,
+    origin,
+    entryPath: "/",
+    documentPaths: ["/"],
+    pageSequence: {
+      maxPages: 4,
+      routes: [
+        { path: "/a", format: "html" },
+        { path: "/b", format: "html" },
+        { url: stock, format: "json", inventory: { source: heavyProvider, purchaseUrl } },
+      ],
+      discovery: `function parse({documents:d}){
+        if(d.length===1)return {next:[{parent:0,path:"/a"},{parent:0,path:"/b"}]};
+        if(d.length===3)return {next:[{parent:0,url:${JSON.stringify(stock)}}]};
+        return {next:[]};
+      }`,
+    },
+  });
+  const recipe = {
+    version: 2,
+    recipeId: "inventory",
+    revision: 1,
+    engine: RECIPE_PROGRAM_ENGINE,
+    source: `function parse({documents:d,editionYear}){
+      const entry=d[0],stock=d[3],data=JSON.parse(stock.body).data;
+      const [startDate,endDate]=cheerio.load(entry.body)("time").text().split(" ");
+      const ticketStatus=data.html.includes('option value="1"')?"available":"unknown";
+      return {candidate:{
+        schemaVersion:1,festivalSlug:${JSON.stringify(slug)},sourceUrl:entry.url,fetchedAt:entry.observedAt,
+        startDate,endDate,ticketStatus,ticketsUrl:${JSON.stringify(purchaseUrl)},
+        warnings:[],observedEditionYears:[editionYear],
+        ticketSupplement:{sourceUrl:entry.url,ticketUrl:stock.url,editionYear},
+        evidence:${JSON.stringify(fields)}.map((field,i)=>{
+          const doc=i<2?entry:stock; return {field,sourceUrl:doc.url,observedAt:doc.observedAt};
+        }),
+      }};
+    }`,
+    verification: `function parse({documents,editionYear}){
+      const entry=documents[0],stock=documents[3],data=JSON.parse(stock.body).data;
+      const startDate=data.meta.startDate.slice(0,10),endDate="${endDate}";
+      if(!entry.body.includes(startDate+" "+endDate)||data.meta.status!=="published"||
+        !cheerio.load(data.html)('select option[value="1"]').length)return {status:"withheld"};
+      const fields=${JSON.stringify(fields)};
+      const values=[startDate,endDate,"available",${JSON.stringify(purchaseUrl)}];
+      return {status:"confirmed",editionYear,editionInterval:{startDate,endDate},requiredFields:fields,
+        documents:documents.map(({stepId,url,observedAt})=>({role:stepId,url,observedAt})),
+        claims:fields.map((field,i)=>({field,role:i<2?"entry":"page-3",value:values[i],excerpt:values[i]})),
+        warnings:[],ordinaryAdmission:true};
+    }`,
+  };
+  const draft = validateStoredRecipeDraft(binding, recipe);
+  assert(draft.kind === "program");
+  const registered = await registerRecipeDraft(db, scope, binding, recipe);
+  assert("auditId" in registered);
+  const { sourceSha256, pairSha256, verificationSha256 } = recipeSourceAuthorityKey(
+    source,
+    1,
+    draft,
+  );
+  const reviewed = await recordRecipeSourceAuthority(db, {
+    ...scope,
+    revision: 1,
+    review: {
+      version: 1,
+      sourceSha256,
+      pairSha256,
+      verificationSha256,
+      legacyCommitSha: "1".repeat(40),
+      inventoryEvidenceSha256: "2".repeat(64),
+      transport: "composedDocuments",
+      fields: ["startDate", "endDate", "ordinaryAdmission"],
+      effects: ["publication", "dateMovedNotification", "manualReview", "otherNotifications"],
+    },
+  });
+  const approval = {
+    profile: "candidate",
+    authorityAuditId: reviewed.id,
+    allowedFields: fields,
+    evidenceAuthority: {
+      storedVerification: {
+        sha256: verificationSha256,
+        documentRoles: {
+          startDate: "entry",
+          endDate: "entry",
+          ticketsUrl: "pages",
+          ticketStatus: "pages",
+        },
+        completeCandidate: { requiredFields: fields, pageSequence: true },
+      },
+    },
+  };
+  const request = Object.assign(
+    () => async (target: string) => {
+      assert([url, origin + "/a", origin + "/b"].includes(target));
+      return new Response("<time>" + startDate + " " + endDate + "</time>", {
+        headers: { "content-type": "text/html" },
+      });
+    },
+    {
+      inventory: async (url: string) =>
+        heavyStockResponse(url) ?? assert.fail("Unexpected inventory route"),
+    },
+  );
+  const pins = {
+    sourceId: source.id,
+    editionId: edition.id,
+    revision: 1,
+    registrationAuditId: registered.auditId,
+    sourceSha256,
+    pairSha256,
+    programSha256: draft.programSha256,
+    selection: { revision: null, generation: 0 },
+    scope: approval,
+  };
+  const shadow = await inspectProgramShadow(db, scope.actorId, pins, request);
+  assert(
+    shadow.status === "captured",
+    JSON.stringify(shadow.status === "unavailable" && shadow.failures),
+  );
+  const { captures, acquisition, preview } = shadow;
+  assert("status" in preview && preview.status === "parsed");
+  assert.equal(acquisition[3].contentType, inventoryMediaType);
+  assert.doesNotMatch(captures[3].body, /synthetic|csrf|cookie|<input|<form|widget_data/i);
+  const proof = await proveProgramHtmlChainCaptures(binding, captures);
+  const expiresAt = new Date(Date.now() + 120000).toISOString();
+  const sealed = prepareProgramCaptureSet(
+    binding,
+    recipe,
+    captures,
+    expiresAt,
+    acquisition,
+    undefined,
+    proof,
+  );
+  const programEvidence = programSelectionEvidence.parse({
+    ...approval,
+    version: 1,
+    registrationAuditId: registered.auditId,
+    programSha256: draft.programSha256,
+    acquisition,
+    expiresAt,
+    manifestSha256: sealed.sha256,
+    baselineSha256: migrationDigest(await baseline()),
+    outputSha256: migrationDigest(preview.value),
+  });
+  const select = {
+    ...scope,
+    expectedGeneration: 0,
+    reason: "Verify a public inventory replay",
+    target: { revision: 1, captures, programEvidence },
+  };
+  const other = acquisition.map((a, i) =>
+    i === 3 ? { ...a, contentType: "application/json" } : a,
+  );
+  assert.throws(() =>
+    prepareProgramCaptureSet(binding, recipe, captures, expiresAt, other, undefined, proof),
+  );
+  await changeRecipeActivation(db, select);
+  const run = async () => {
+    await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
+    const lease = await claimRecipeSourceLease(db, {
+      ...scope,
+      owner: randomUUID(),
+      ttlMs: 120000,
+    });
+    assert(lease);
+    return executeDueRecipe(
+      db,
+      lease,
+      { trigger: "SCHEDULE", sourceCommit: "a".repeat(40) },
+      request,
+    );
+  };
+  const result = await run();
+  assert(result.status === "published", JSON.stringify(result));
+  const changed = await db.festivalEdition.findUniqueOrThrow({ where: { id: edition.id } });
+  assert.equal(changed.ticketStatus, "AVAILABLE");
+  assert.equal(changed.ticketsUrl, purchaseUrl);
+  const publication = await db.catalogPublication.findUniqueOrThrow({
+    where: { id: result.publicationId },
+    include: { playlistRefresh: true },
+  });
+  assert.equal(publication.playlistRefresh, null);
+  assert.deepEqual(publication.fields.toSorted(), ["ticketStatus", "ticketsUrl"]);
+  assert.deepEqual(await run(), { status: "unchanged" });
+  assert.equal(await db.catalogPublication.count({ where: { festivalSlug: slug } }), 1);
 });

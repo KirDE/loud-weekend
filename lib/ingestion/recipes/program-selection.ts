@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { pageFormat } from "../public-page-route.mjs";
+import { inventoryRoute } from "./inventory-document.ts";
 import { z } from "zod";
 import { MAX_SEQUENCE_PAGES } from "../recipe-program/protocol.ts";
 import {
@@ -743,7 +744,9 @@ export async function prepareProgramSelection(
     )
       return blocked("Executable announcement interval does not match the reviewed edition");
     if (
-      (isRequiredHtmlProgramScope(approval) || chain) &&
+      (isRequiredHtmlProgramScope(approval) ||
+        chain ||
+        inventoryRoute(draft.binding.pageSequence)) &&
       (!("ticketSupplement" in proof.candidate) ||
         !proof.candidate.ticketSupplement ||
         proof.candidate.warnings.length)
@@ -887,6 +890,7 @@ export async function readProgramSelectionProof(
   const discovery = "optionalHtml" in programProof ? programProof.optionalHtml : undefined;
   const urls = programHtmlUrls(draft.binding, discovery);
   const sequence = draft.binding.pageSequence;
+  const inventory = inventoryRoute(sequence);
   const childPath =
     draft.binding.linkedText?.documentPath ??
     requiredProgramHtmlChild(draft.binding)?.targetPath ??
@@ -907,8 +911,9 @@ export async function readProgramSelectionProof(
     !matchesProgramDocumentAuthority(draft, "profile" in authority ? authority : {}) ||
     !validNativeProgramCount(draft.binding, parsed.data.documents.length) ||
     (sequence &&
-      (new Set(parsed.data.documents.map((item) => item.url)).size !==
-        parsed.data.documents.length ||
+      ((inventory && parsed.data.documents.at(-1)?.url !== inventory.url) ||
+        new Set(parsed.data.documents.map((item) => item.url)).size !==
+          parsed.data.documents.length ||
         parsed.data.documents.some(
           ({ url, observedAt }, index) =>
             (index > 0 && !pageFormat(draft.binding.origin, sequence.routes, url)) ||

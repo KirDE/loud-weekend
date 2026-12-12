@@ -8,6 +8,7 @@ import {
 } from "../recipe-program/runner.ts";
 import { admissionEnabled, admissionVisible } from "./admission-evidence.ts";
 import { captureInput, type Capture } from "./capture.ts";
+import { inventoryRoute, matchesInventoryDocument } from "./inventory-document.ts";
 import { MAX_DOCUMENT_PATH_LENGTH, MAX_DOCUMENT_URL_LENGTH, type RecipeBinding } from "./schema.ts";
 
 const page = z.strictObject({
@@ -113,6 +114,7 @@ export async function collectSequence(
   )
     return;
   const captures = [entry];
+  const inventory = inventoryRoute(scope);
   const seen = new Set([entry.url]);
   let remaining = SEQUENCE_BODY_BYTES - Buffer.byteLength(entry.body);
   for (let group = 0; group <= 8; group++) {
@@ -126,12 +128,16 @@ export async function collectSequence(
     const parsed = batch.safeParse(result.value);
     if (!parsed.success) return;
     const { next } = parsed.data;
-    if (!next.length) return captures;
+    if (!next.length) return !inventory || seen.has(inventory.url) ? captures : undefined;
+    // The independently approved public inventory is the last required document.
+    if (inventory && seen.has(inventory.url)) return;
     if (group === 8 || captures.length + next.length > scope.maxPages) return;
     const requests = [];
     for (const item of next) {
       const parent = captures[item.parent];
       const url = "url" in item ? item.url : binding.origin + item.path;
+      if (url === inventory?.url && (next.length !== 1 || item.parent !== 0 || !("url" in item)))
+        return;
       if ("url" in item && !scope.routes.some((route) => "url" in route && route.url === url))
         return;
       const format = parent && sequenceTarget(binding, parent, url);
@@ -149,6 +155,8 @@ export async function collectSequence(
         parsed.data.url !== request.url ||
         parsed.data.format !== request.format ||
         (request.format === "json" && !isJsonDocument(parsed.data.body)) ||
+        (request.url === inventory?.url &&
+          !matchesInventoryDocument(inventory, parsed.data.body)) ||
         parsed.data.observedAt < captures.at(-1)!.observedAt
       )
         return;

@@ -25,6 +25,9 @@ import {
 } from "./program-html-links.ts";
 import { diagnoseRecipeReplay } from "./replay.ts";
 import { collectSequence } from "./program-page-sequence.ts";
+import { inventoryMediaType, inventoryRoute } from "./inventory-document.ts";
+import { acquireInventory, readInventoryOperation } from "./inventory-acquisition.ts";
+import { createNativeRecipeRequest } from "./native-transport.ts";
 import {
   MAX_DOCUMENT_BYTES,
   recipeBinding,
@@ -247,10 +250,28 @@ export function createRecipeAcquirer(
 }
 
 /** Acquire the exact direct entry and any independently authorized linked documents. */
+export function programAcquirerFor(
+  binding: Parameters<typeof createNativeRecipeRequest>[0],
+  claimOrigin: RecipeOriginBudget,
+  requestForBinding: typeof createNativeRecipeRequest & {
+    inventory?: typeof readInventoryOperation;
+  },
+) {
+  return createProgramAcquirer(
+    requestForBinding(binding),
+    claimOrigin,
+    Date.now,
+    requestForBinding === createNativeRecipeRequest
+      ? readInventoryOperation
+      : requestForBinding.inventory,
+  );
+}
+
 export function createProgramAcquirer(
   request: RequestDocument,
   claimOrigin: RecipeOriginBudget,
   now: () => number = Date.now,
+  readProvider?: typeof readInventoryOperation,
 ) {
   const acquireOne = createBoundedRecipeRequest(request, now, claimOrigin);
   return async (bindingInput: unknown, requestedUrl?: string) => {
@@ -292,6 +313,7 @@ export function createProgramAcquirer(
       failures: [{ ...failure, stepId }],
     });
     if (binding.pageSequence) {
+      const inventory = inventoryRoute(binding.pageSequence);
       if (receipt.contentType === null)
         return unavailable("entry", { reason: "unexpectedContentType" });
       const acquisition = [receipt];
@@ -300,21 +322,30 @@ export function createProgramAcquirer(
         binding,
         parent,
         async ({ url, format, parent, remaining }) => {
-          const result = await acquireOne(
-            new URL(url).origin,
-            url,
-            format,
-            Math.min(remaining, MAX_DOCUMENT_BYTES),
-            signal,
-            deadline,
-            parent,
-            true,
-          );
+          const limit = Math.min(remaining, MAX_DOCUMENT_BYTES);
+          const projected = inventory && inventory.url === url;
+          if (projected && !readProvider) return;
+          const result =
+            projected && readProvider
+              ? await acquireInventory(inventory, readProvider, claimOrigin, signal, now, limit)
+              : await acquireOne(
+                  new URL(url).origin,
+                  url,
+                  format,
+                  limit,
+                  signal,
+                  deadline,
+                  parent,
+                  true,
+                );
           if ("reason" in result) {
             failed = result;
             return;
           }
-          if (!result.receipt.contentType) {
+          if (
+            !result.receipt.contentType ||
+            (result.receipt.contentType === inventoryMediaType) !== Boolean(projected)
+          ) {
             failed = { reason: "unexpectedContentType" };
             return;
           }

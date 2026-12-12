@@ -1,6 +1,7 @@
 import { publicOrigin, publicPagePin } from "../public-page-route.mjs";
 import { z } from "zod";
 import { registeredFollowRoute } from "../registered-follow-route.mjs";
+import { inventoryPage } from "./inventory-document.ts";
 import {
   isRecipeProgramSource,
   MAX_SEQUENCE_PAGES,
@@ -140,6 +141,7 @@ const pageSequence = z.strictObject({
       z.union([
         z.strictObject({ path, format: z.enum(["html", "json"]) }),
         z.strictObject({ url: z.string().refine(publicPagePin), format: z.enum(["html", "json"]) }),
+        inventoryPage,
         z.strictObject({ prefix: path.refine((value) => value.endsWith("/")), selector }),
       ]),
     )
@@ -183,6 +185,11 @@ export const recipeBinding = z
   .refine((binding) => {
     if (binding.pageSequence) {
       const { routes } = binding.pageSequence;
+      const sellers = routes.filter((route) => "inventory" in route);
+      if (sellers.length > 1) return false;
+      const seller = sellers[0]?.inventory.source;
+      if (seller && "editionYear" in seller && seller.editionYear !== binding.editionYear)
+        return false;
       const fixed = routes.flatMap((route) =>
         "path" in route ? [binding.origin + route.path] : "url" in route ? [route.url] : [],
       );

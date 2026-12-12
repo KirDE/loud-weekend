@@ -8,7 +8,7 @@ import {
 } from "../recipe-program/protocol.ts";
 import { runnerForBinding } from "../recipe-program/runner.ts";
 import { runStoredRecipeVerification } from "../recipe-program/stored-verification.ts";
-import { createProgramAcquirer } from "./acquisition.ts";
+import { programAcquirerFor } from "./acquisition.ts";
 import {
   readWorkerProgramCaptures,
   readWorkerProgramDraft,
@@ -91,9 +91,10 @@ export async function runClaimedProgram(
   });
   let capture = retained;
   if (!capture) {
-    const acquire = createProgramAcquirer(
-      requestForBinding(draft.binding),
+    const acquire = programAcquirerFor(
+      draft.binding,
       createPostgresRecipeOriginBudget(db),
+      requestForBinding,
     );
     const collected = await acquire(draft.binding);
     if (!collected.captures.length)

@@ -60,11 +60,12 @@ import {
   requiredProgramHtmlChild,
 } from "../ingestion/recipes/program-captures.ts";
 import { programPairSha256 } from "../ingestion/recipes/program-selection.ts";
+import { inventoryRoute } from "../ingestion/recipes/inventory-document.ts";
 import { optionalProgramHtml, recipeBinding } from "../ingestion/recipes/schema.ts";
 import {
   programAcquisitionMatches,
   readSealedRecipeManifest,
-  verifySealedProgramCaptures,
+  verifyRetainedProgramCaptures,
 } from "../ingestion/recipes/sealed-replay.ts";
 import { isIdaysAnnouncement } from "../ingestion/adapters/idays.ts";
 import { isGraspopAnnouncement, GRASPOP_FAQ } from "../ingestion/adapters/graspop.ts";
@@ -836,7 +837,9 @@ async function readStoredTicketPublication(
     throw new Error("Recipe ticket publication lacks its current capture");
   const chained = Boolean(savedBinding.data.linkedHtmlChain);
   const optional = optionalProgramHtml(savedBinding.data);
+  const inventory = inventoryRoute(savedBinding.data.pageSequence);
   if (
+    !inventory &&
     !chained &&
     !requiredProgramHtmlChild(savedBinding.data) &&
     !savedBinding.data.ticketSupplement &&
@@ -855,14 +858,19 @@ async function readStoredTicketPublication(
     programAuthority: { evidenceAuthority, sourceUrl, festivalSlug },
   } = selection;
   const verification = evidenceAuthority.storedVerification;
-  const role = chained
-    ? "entry"
-    : optional
-      ? optionalProgramHtml(binding)?.find((item) => item.kind === "pinnedLink")?.role
-      : (binding.ticketSupplement?.role ?? requiredProgramHtmlChild(binding)?.role);
+  const role = inventory
+    ? "pages"
+    : chained
+      ? "entry"
+      : optional
+        ? optionalProgramHtml(binding)?.find((item) => item.kind === "pinnedLink")?.role
+        : (binding.ticketSupplement?.role ?? requiredProgramHtmlChild(binding)?.role);
   const manifest = readSealedRecipeManifest(capture.manifest, capture.manifestSha256);
   if (
     !role ||
+    (inventory &&
+      (!verification?.completeCandidate?.pageSequence ||
+        !isDeepStrictEqual(inventory, inventoryRoute(binding.pageSequence)))) ||
     (chained &&
       (!binding.linkedHtmlChain ||
         !verification?.partialAnnouncement ||
@@ -910,7 +918,7 @@ async function readStoredTicketPublication(
   const payload = decodeRecipeCapturePayload(manifest, rows);
   const sealed =
     payload &&
-    verifySealedProgramCaptures(
+    (await verifyRetainedProgramCaptures(
       binding,
       selection.recipe,
       capture.manifestSha256,
@@ -918,16 +926,21 @@ async function readStoredTicketPublication(
       payload.captures,
       new Date().toISOString(),
       payload.programPayload,
-    );
+    ));
   if (sealed?.status !== "verified" || sealed.programResult?.status !== "parsed")
     throw new Error("Missing sealed ticket observation");
-  const [entry, child, terminal] = programCaptureInput(binding, sealed.captures).documents;
+  const [entry, child, terminal, ...remaining] = programCaptureInput(
+    binding,
+    sealed.captures,
+    sealed.chainProof,
+  ).documents;
   const proof = verifyRoleBoundStoredCandidate(
     sealed.programResult.value.candidate,
     [entry, child, terminal],
     binding,
     { ...selection.programAuthority, evidenceAuthority: { storedVerification: verification } },
     sealed.verificationResult,
+    remaining,
   );
   if (
     proof.status !== "verified" ||
@@ -939,7 +952,29 @@ async function readStoredTicketPublication(
     !isDeepStrictEqual(proof.verifiedEvidence, result.candidate.evidence)
   )
     throw new Error("Ticket publication does not match the verified ordinary admission");
-  return { document, chained, purchaseUrl: proof.candidate.ticketsUrl, complete: true };
+  if (
+    inventory &&
+    (!("editionInterval" in proof) ||
+      !proof.editionInterval ||
+      !isDeepStrictEqual(proof.candidate.ticketSupplement, result.candidate.ticketSupplement) ||
+      proof.candidate.ticketsUrl !== result.candidate.ticketsUrl ||
+      proof.candidate.startDate !== result.candidate.startDate ||
+      proof.candidate.endDate !== result.candidate.endDate)
+  )
+    throw new Error("Missing inventory edition evidence");
+  const supplement: FestivalCandidate["ticketSupplement"] = proof.candidate.ticketSupplement;
+  return {
+    document,
+    chained,
+    purchaseUrl: proof.candidate.ticketsUrl,
+    complete: true,
+    inventory: inventory
+      ? {
+          scope: supplement.scope,
+          interval: "editionInterval" in proof ? proof.editionInterval : undefined,
+        }
+      : undefined,
+  };
 }
 
 async function applyPersistedIngestionResult(
@@ -1231,7 +1266,9 @@ async function applyPersistedIngestionResult(
     const requiredHtml = storedTicket?.document;
     const ticketUrl = requiredHtml?.url ?? ticketSupplementUrl(registeredSource);
     const purchaseUrl = storedTicket?.purchaseUrl ?? ticketSupplementPurchaseUrl(registeredSource);
-    const scope = requiredHtml ? undefined : ticketSupplementScope(registeredSource);
+    const scope = requiredHtml
+      ? storedTicket?.inventory?.scope
+      : ticketSupplementScope(registeredSource);
     const provenance = {
       sourceUrl: input.result.sourceUrl,
       ticketUrl,
@@ -1548,17 +1585,53 @@ async function applyPersistedIngestionResult(
     !verifiedDownloadAnnouncement
   )
     throw new Error("Download publication requires verified official announcement evidence");
-  const ticketPrimaryProof = (storedTicket?.chained ? undefined : ticketPolicy)?.validatePrimary?.({
-    result: input.result,
-    requestedUrl: candidate.attempt.requestedUrl,
-    candidateSlug: candidate.festivalSlug,
-    stored,
-    evidence: candidate.evidence,
-    edition: {
-      year: applied.edition.year,
-      ...applied.resultingDates,
-    },
-  });
+  const inventory = storedTicket?.inventory;
+  if (
+    inventory &&
+    (!inventory.interval ||
+      !isDeepStrictEqual(inventory.interval, applied.resultingDates) ||
+      !isDeepStrictEqual(stored, observed) ||
+      !["startDate", "endDate"].every((field) =>
+        candidate.evidence.some(
+          (item) =>
+            item.field === field &&
+            item.sourceUrl === input.result.sourceUrl &&
+            same(item.observedValue, observed[field as "startDate" | "endDate"]),
+        ),
+      ) ||
+      input.result.changes.some(
+        (change) =>
+          ![
+            "startDate",
+            "endDate",
+            "lineup",
+            "city",
+            "status",
+            "ticketStatus",
+            "ticketsUrl",
+          ].includes(change.field) ||
+          (change.field === "lineup" && change.kind !== "artist_added"),
+      ))
+  )
+    throw new Error("Inventory does not match the persisted edition and primary facts");
+  const ticketPrimaryProof = inventory
+    ? {
+        markPartial:
+          observed.status === "partial" &&
+          input.result.changes.some((change) => change.kind === "artist_added"),
+        deferPlaylistRefreshFor: "reviewed announcement",
+      }
+    : (storedTicket?.chained ? undefined : ticketPolicy)?.validatePrimary?.({
+        result: input.result,
+        requestedUrl: candidate.attempt.requestedUrl,
+        candidateSlug: candidate.festivalSlug,
+        stored,
+        evidence: candidate.evidence,
+        edition: {
+          year: applied.edition.year,
+          ...applied.resultingDates,
+        },
+      });
   if (
     (graspopLineup || verifiedDownloadAnnouncement || ticketPrimaryProof?.markPartial) &&
     applied.edition.completeness === "TBA"

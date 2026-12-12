@@ -6,6 +6,11 @@ import { editionDateProblem } from "../../domain/edition-dates.ts";
 import { admissionVisible } from "../recipes/admission-evidence.ts";
 import { sha256Text } from "../recipes/capture.ts";
 import {
+  inventoryPlan,
+  inventoryRoute,
+  matchesInventoryDocument,
+} from "../recipes/inventory-document.ts";
+import {
   parseProgramCapture,
   requiredProgramHtmlChild,
   ticketDocumentRoutes,
@@ -398,10 +403,16 @@ export function matchesStoredVerificationRoles(
   const roles = verification?.documentRoles;
   if (binding.pageSequence || verification?.completeCandidate?.pageSequence) {
     const sequence = binding.pageSequence;
+    const inventory = inventoryRoute(sequence);
     return (
       !!sequence &&
       !!verification?.completeCandidate?.pageSequence &&
       !!roles &&
+      (!inventory ||
+        (roles.ticketStatus === "pages" &&
+          roles.ticketsUrl === "pages" &&
+          roles.startDate === "entry" &&
+          roles.endDate === "entry")) &&
       !verification.completeCandidate.optionalHtml &&
       !verification.completeCandidate.navigationFromEntry &&
       !verification.reviewRosterAdditions &&
@@ -880,14 +891,26 @@ export function verifyRoleBoundStoredCandidate(
     )
       return wrongCapture;
   }
+  const inventory = inventoryRoute(sequence);
   const ticket = sequence
-    ? undefined
+    ? inventory
+      ? captures.at(-1)
+      : undefined
     : optional
       ? captures.find((item) => item.stepId === declaredRoles.ticketStatus)
       : follow
         ? undefined
         : (terminal ?? linked);
   const byRole = captureRoles(captures);
+  if (
+    inventory &&
+    (!ticket ||
+      ticket.url !== inventory.url ||
+      ticket.format !== "json" ||
+      !matchesInventoryDocument(inventory, ticket.body))
+  )
+    return wrongCapture;
+  const product = inventory && inventoryPlan(inventory.inventory.source).scope;
   const { completeCandidate } = storedVerification;
   const evidence = storedRoleFacts(
     raw.data,
@@ -900,6 +923,7 @@ export function verifyRoleBoundStoredCandidate(
     sourceUrl: entry.url,
     ticketUrl: ticket.url,
     editionYear: authority.editionYear,
+    ...(product && { scope: product }),
   };
   const hasAdmission =
     ticketSupplement !== undefined || (!!optional && facts.ticketStatus !== undefined);
@@ -933,13 +957,16 @@ export function verifyRoleBoundStoredCandidate(
       const destination = typeof facts.ticketsUrl === "string" && URL.parse(facts.ticketsUrl);
       if (
         !destination ||
-        (supplement
-          ? destination.href !== supplement.purchaseUrl
-          : destination.origin !== binding.origin) ||
+        (inventory
+          ? destination.href !== inventory.inventory.purchaseUrl
+          : supplement
+            ? destination.href !== supplement.purchaseUrl
+            : destination.origin !== binding.origin) ||
         destination.href !== facts.ticketsUrl ||
         ((!optional || ticketSupplement !== undefined) &&
           !isDeepStrictEqual(ticketSupplement, expectedSupplement)) ||
-        !(supplement ? supplementStock : ordinaryStock).safeParse(facts.ticketStatus).success
+        !(supplement || inventory ? supplementStock : ordinaryStock).safeParse(facts.ticketStatus)
+          .success
       )
         return wrongCapture;
     } else {
@@ -975,6 +1002,14 @@ export function verifyRoleBoundStoredCandidate(
   const sequenceProof = sequence && completeReport.safeParse(verification.value);
   if (sequenceProof && !sequenceProof.success) return blocked;
   const sequenceClaims = sequenceProof?.success ? sequenceProof.data.claims : undefined;
+  if (
+    inventory &&
+    sequenceClaims?.some(
+      ({ field, role }) =>
+        (field === "ticketStatus" || field === "ticketsUrl") !== (role === ticket?.stepId),
+    )
+  )
+    return wrongCapture;
   let position = 0;
   const decoded = readProgramCandidate(facts, entry, authority, (evidence) => {
     const role =
@@ -1018,6 +1053,19 @@ export function verifyRoleBoundStoredCandidate(
   const { candidate, fields: observedFields } = decoded;
   const interval = "editionInterval" in proof ? proof.editionInterval : undefined;
   const sourceCredits = "sourceCredits" in proof ? proof.sourceCredits : undefined;
+  if (
+    inventory &&
+    hasAdmission &&
+    (!interval ||
+      !candidate.startDate ||
+      !candidate.endDate ||
+      candidate.headliners ||
+      (candidate.lineup &&
+        (candidate.lineupScope !== "announcement" ||
+          candidate.artistListMode !== "additive" ||
+          candidate.status !== "partial")))
+  )
+    return blocked;
   if (reviewsUndatedAnnouncement(storedVerification) !== Boolean(sourceCredits)) return blocked;
   if (
     sourceCredits &&

@@ -210,7 +210,8 @@ export function verifyRepairResult(
   if (
     "profile" in authority &&
     !optionalProgramHtml(draft.binding) &&
-    hasStoredVerificationChild(authority.evidenceAuthority.storedVerification) &&
+    (hasStoredVerificationChild(authority.evidenceAuthority.storedVerification) ||
+      draft.binding.pageSequence?.routes.some((route) => "inventory" in route)) &&
     isOrdinaryAdmissionWarning(proof.candidate)
   )
     return repairBlocked("programCandidateEvidenceUnproven");
@@ -875,7 +876,13 @@ export function readProgramRepairCase(db: PrismaClient, key: SourceKey & { caseI
       sourceUrlSha256: sha256Text(authority.sourceUrl),
       followLinkPattern: followProgramHtmlChild(draft.binding)?.followLinkPattern,
       ticketSupplement: supplement,
-      pageSequence: sequence && { maxPages: sequence.maxPages, routes: sequence.routes },
+      pageSequence: sequence && {
+        maxPages: sequence.maxPages,
+        // Repair can see the public evidence URL and projection. Only the reviewed binding owns provider settings.
+        routes: sequence.routes.map((route) =>
+          "inventory" in route ? { url: route.url, format: route.format } : route,
+        ),
+      },
       optionalHtml: optional ? (true as const) : undefined,
       authority,
       program: {

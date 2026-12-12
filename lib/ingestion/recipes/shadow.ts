@@ -1,6 +1,6 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
-import { createProgramAcquirer, createRecipeAcquirer } from "./acquisition.ts";
+import { programAcquirerFor, createRecipeAcquirer } from "./acquisition.ts";
 import { sha256Text, supportsCaptureFormat, supportsPageFormat } from "./capture.ts";
 import {
   loadApplicableRecipeDraft,
@@ -173,9 +173,10 @@ export async function inspectProgramShadow(
 ) {
   const pins = programShadowInput.parse(input);
   const before = await readProgramShadow(db, actorId, pins);
-  const acquire = createProgramAcquirer(
-    requestForBinding(before.binding),
+  const acquire = programAcquirerFor(
+    before.binding,
     createPostgresRecipeOriginBudget(db),
+    requestForBinding,
   );
   const { captures, acquisition, failures } = await acquire(before.binding);
   if (failures.length) return { status: "unavailable" as const, failures };

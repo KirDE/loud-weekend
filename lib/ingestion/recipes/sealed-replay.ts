@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { pageFormat, publicPagePin } from "../public-page-route.mjs";
+import { inventoryMediaType, inventoryRoute } from "./inventory-document.ts";
 import { programDateFailureReason, programDateInterval } from "../recipe-program/date-evidence.ts";
 import {
   programEvidenceLocator,
@@ -651,11 +652,17 @@ export function programAcquisitionMatches(
   pageSequence?: true,
 ) {
   if (binding.pageSequence || pageSequence !== undefined) {
+    const inventory = inventoryRoute(binding.pageSequence);
     return (
       !!binding.pageSequence &&
       pageSequence === true &&
       !linkedHtml &&
       validNativeProgramCount(binding, documents.length) &&
+      (!inventory || documents.at(-1)?.url === inventory.url) &&
+      documents.every(
+        (doc) =>
+          (inventory?.url === doc.url) === (doc.acquisition.contentType === inventoryMediaType),
+      ) &&
       documents[0].url === binding.origin + binding.entryPath &&
       documents
         .slice(1)
