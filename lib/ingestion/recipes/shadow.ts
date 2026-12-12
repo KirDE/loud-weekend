@@ -97,6 +97,7 @@ function readProgramShadow(
           (binding.documentPaths.length !== 1 ||
             binding.entryFetchPath ||
             binding.ticketSupplement ||
+            binding.pageSequence ||
             binding.linkedText ||
             binding.linkedHtml ||
             binding.linkedHtmlChain))

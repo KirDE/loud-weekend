@@ -474,9 +474,11 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
   const navigationChange =
     storedVerification?.completeCandidate?.optionalHtml &&
     (baseline.version === 4 || baseline.version === 5) &&
-    programCandidate?.ticketsUrl !== undefined &&
+    programCandidate &&
+    "ticketsUrl" in programCandidate &&
+    programCandidate.ticketsUrl !== undefined &&
     programCandidate.ticketsUrl !== baseline.tickets.ticketsUrl &&
-    !programCandidate.ticketSupplement;
+    !("ticketSupplement" in programCandidate && programCandidate.ticketSupplement);
   return {
     status: matched,
     checkedAt: checkedAt.toISOString(),

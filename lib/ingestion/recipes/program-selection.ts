@@ -314,6 +314,7 @@ export function matchesProgramDocumentAuthority(
 ) {
   const { evidenceAuthority } = authority;
   const verification = evidenceAuthority?.storedVerification;
+  if (binding.pageSequence) return false;
   if (binding.linkedHtmlChain)
     return (
       recipe.verificationExecution === "perDocument" &&
