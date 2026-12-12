@@ -883,7 +883,12 @@ async function readStoredTicketPublication(
     manifest.pairSha256 !== programPairSha256(selection) ||
     manifest.programResult?.outcome.status !== "candidate" ||
     manifest.programResult.outcome.diagnostic ||
-    !programAcquisitionMatches(binding, manifest.documents, manifest.linkedHtml)
+    !programAcquisitionMatches(
+      binding,
+      manifest.documents,
+      manifest.linkedHtml,
+      manifest.pageSequence,
+    )
   )
     throw new Error("Composed ticket publication lacks its current sealed candidate");
   const approved = optional && manifest.linkedHtml?.find((item) => item.role === role);

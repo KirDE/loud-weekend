@@ -12,7 +12,7 @@ import {
   archiveReviewEvidence,
   readArchiveReviewEpisode,
 } from "./archive-review-episode.ts";
-import { RECIPE_WORKER_LABEL } from "./capture-store.ts";
+import { programBodyCount, RECIPE_WORKER_LABEL } from "./capture-store.ts";
 import {
   catalogueContextMatches,
   decodeRecipeCatalogueContext,
@@ -590,10 +590,11 @@ export async function prepareRecipeImportEvent(
               selection.binding,
               manifest.documents,
               manifest.linkedHtml,
+              manifest.pageSequence,
             ) ||
             manifest.documents.some(({ observedAt }) => observedAt > completedAt) ||
             (await tx.importerRecipeCaptureBody.count({ where: { runId: capture.id } })) !==
-              manifest.documents.length + 1 ||
+              programBodyCount(manifest) ||
             !(await matchesRecipeStagingAudit(tx, candidate.id, {
               captureId: capture.id,
               manifestSha256: capture.manifestSha256,
