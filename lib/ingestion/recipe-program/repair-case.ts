@@ -181,13 +181,13 @@ function captureRef(captureId: string, captured: VerifiedCapture) {
 
 export function verifyRepairResult(
   draft: StoredProgramDraft,
-  capture: Pick<VerifiedCapture, "captures" | "baseline">,
+  capture: Pick<VerifiedCapture, "captures" | "baseline" | "chainProof">,
   result: RecipeProgramResult,
   authority: ProgramAuthority,
   verification?: RecipeProgramResult,
 ) {
   if (result.status !== "parsed") return repairBlocked(result.reason);
-  const input = programCaptureInput(draft.binding, capture.captures);
+  const input = programCaptureInput(draft.binding, capture.captures, capture.chainProof);
   const proof = verifyProgramObservation(
     result.value,
     input.documents[0],
@@ -197,6 +197,7 @@ export function verifyRepairResult(
     draft.binding.entryMaxBytes,
     verification,
     draft.binding,
+    input.documents[2],
   );
   if (proof.status === "diagnostic") return repairBlocked("programCandidateEvidenceUnproven");
   if (proof.status === "blocked" || "observation" in proof) return proof;
@@ -211,6 +212,7 @@ export function verifyRepairResult(
     observation: {
       candidate: proof.candidate,
       ...(proof.catalogueTitleInterval && { catalogueTitleInterval: proof.catalogueTitleInterval }),
+      ...("announcementInterval" in proof && { announcementInterval: proof.announcementInterval }),
     },
   };
 }
@@ -526,11 +528,13 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
   if (draft.kind !== "program") return repairBlocked("selectionChanged");
   const proof = await readProgramSelectionProof(tx, sourceId, draft, generation);
   const registered = await readProgramSelectionSource(tx, sourceId, draft);
+  const documentCount = nativeProgramDocumentCount(draft.binding);
   if (
     !proof ||
     !registered ||
     proof.authority.festivalSlug !== registered.identity.festivalSlug ||
-    draft.binding.documentPaths.length !== nativeProgramDocumentCount(draft.binding)
+    !documentCount ||
+    (!draft.binding.linkedHtmlChain && draft.binding.documentPaths.length !== documentCount)
   )
     return repairBlocked("selectionChanged");
   const { authority } = proof;
@@ -743,17 +747,19 @@ export function readProgramRepairCase(db: PrismaClient, key: SourceKey & { caseI
     if (current.status === "blocked") return current;
     const { metadata, draft, authority, baseline, failed, healthy } = current;
     const required = requiredProgramHtmlChild(draft.binding);
+    const chain = draft.binding.linkedHtmlChain;
     const original = (
       ref: z.infer<typeof controlRef>,
       capture: Pick<VerifiedCapture, "document" | "captures">,
     ) => {
-      const [entry, child] = capture.captures;
-      const linked = child && {
-        url: child.url,
-        observedAt: child.observedAt,
-        sha256: sha256Text(child.body),
-        text: child.body,
-      };
+      const [entry, child, terminal] = capture.captures;
+      const artifact = ({ url, observedAt, body }: (typeof capture.captures)[number]) => ({
+        url,
+        observedAt,
+        sha256: sha256Text(body),
+        text: body,
+      });
+      const linked = child && artifact(child);
       return {
         ...ref,
         url: capture.document.url,
@@ -761,8 +767,15 @@ export function readProgramRepairCase(db: PrismaClient, key: SourceKey & { caseI
         observedAt: capture.document.observedAt,
         documentSha256: capture.document.sha256,
         body: entry.body,
-        linkedText: required ? undefined : linked,
+        linkedText: required || chain ? undefined : linked,
         requiredHtml: required && linked ? { ...linked, role: required.role } : undefined,
+        chainedHtml:
+          chain && linked && terminal
+            ? [
+                { ...linked, role: chain.first.role },
+                { ...artifact(terminal), role: chain.second.role },
+              ]
+            : undefined,
       };
     };
     return {

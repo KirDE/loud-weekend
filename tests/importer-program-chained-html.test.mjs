@@ -211,7 +211,7 @@ function fixture(pages = [entry, news, article]) {
   return { calls, acquire };
 }
 
-test("protected chained preflight matches each claim to its own role and keeps activation dormant", async () => {
+test("protected chained preflight binds each claim to its role and requires a registered source", async () => {
   const f = await scopedFixture();
   const approval = programSelectionEvidence.parse(f.selection);
   const preflight = await prepareProgramSelection(
@@ -269,6 +269,7 @@ test("protected chained preflight matches each claim to its own role and keeps a
     importerRecipeActivation: { findUnique: async () => null },
     importerRecipeDraft: { findUnique: async () => f.draft },
     festivalSource: {
+      findFirst: async () => null,
       findUnique: async () => ({
         editionId: "example",
         edition: { recordState: "CURRENT", year: 2027, festivalId: "festival" },
@@ -297,7 +298,7 @@ test("protected chained preflight matches each claim to its own role and keeps a
       reason: "Reviewed capture",
       target: { revision: 1, captures: f.captures, programEvidence: approval },
     }),
-    /requires reviewed publication support/,
+    /registration or source did not match/,
   );
 });
 

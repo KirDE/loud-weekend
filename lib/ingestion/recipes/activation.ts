@@ -216,10 +216,6 @@ async function readProgramSelectionReview(
       const draft = await loadApplicableStoredRecipeDraft(tx, { sourceId, revision });
       if (draft.kind !== "program")
         throw new RecipeSelectionInputError("Program evidence requires an executable revision");
-      if (draft.binding.linkedHtmlChain)
-        throw new RecipeSelectionConflictError(
-          "Executable recipe with chained HTML requires reviewed publication support",
-        );
       const source = await readProgramSelectionSource(tx, sourceId, draft);
       if (
         !source ||

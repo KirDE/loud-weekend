@@ -9,6 +9,12 @@ const caseRoot = "/var/lib/loud-weekend-program-repair";
 const originals = ["program.js", "healthy.html", "failed.html"];
 const linkedOriginals = ["healthy-linked.txt", "failed-linked.txt"];
 const requiredHtmlOriginals = ["healthy-child.html", "failed-child.html"];
+const chainOriginals = [
+  "healthy-first.html",
+  "healthy-terminal.html",
+  "failed-first.html",
+  "failed-terminal.html",
+];
 
 async function privateDirectory(path, allowCreate) {
   if (allowCreate)
@@ -51,6 +57,11 @@ export async function saveRepairCase(result, root = caseRoot) {
     originalsToWrite.push(...requiredHtmlOriginals);
     contents.push(healthy.requiredHtml.text, failed.requiredHtml.text);
   }
+  const chain = healthy.chainedHtml ? [...healthy.chainedHtml, ...failed.chainedHtml] : [];
+  if (chain.length) {
+    originalsToWrite.push(...chainOriginals);
+    contents.push(...chain.map(({ text }) => text));
+  }
   await Promise.all(
     originalsToWrite.map((name, position) => replaceArtifact(directory, name, contents[position])),
   );
@@ -70,13 +81,22 @@ export async function saveRepairCase(result, root = caseRoot) {
       healthyChildSha256: healthy.requiredHtml.sha256,
       failedChildSha256: failed.requiredHtml.sha256,
     }),
+    ...(chain.length && {
+      chainDocuments: chain.map(({ role, url, observedAt, sha256 }, index) => ({
+        file: chainOriginals[index],
+        role,
+        url,
+        observedAt,
+        sha256,
+      })),
+    }),
   };
 }
 
 export async function removeRepairOriginals(eventId, root = caseRoot) {
   const directory = await caseDirectory(root, eventId, false);
   await Promise.all(
-    [...originals, ...linkedOriginals, ...requiredHtmlOriginals].map((name) =>
+    [...originals, ...linkedOriginals, ...requiredHtmlOriginals, ...chainOriginals].map((name) =>
       rm(join(directory, name), { force: true }),
     ),
   );

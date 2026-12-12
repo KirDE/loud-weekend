@@ -132,6 +132,52 @@ test("the repair transport verifies both linked artifacts and matches their exac
   assert(prompt.includes("failed-linked.txt") && prompt.includes("without executing"));
 });
 
+const chainCapture = (item, path) => ({
+  ...item,
+  chainedHtml: [
+    {
+      role: "updates",
+      url: ready.sourceUrl + "updates/",
+      observedAt: "2026-12-10T01:00:00.000Z",
+      ...artifact('<a href="' + path + '">Announcement</a>'),
+    },
+    {
+      role: "announcement",
+      url: ready.sourceUrl + path,
+      observedAt: "2026-12-10T01:00:01.000Z",
+      ...artifact("<h1>" + path + "</h1>"),
+    },
+  ],
+});
+
+const chainReady = {
+  ...ready,
+  status: "readyChain",
+  healthy: chainCapture(ready.healthy, "updates/first/"),
+  failed: chainCapture(ready.failed, "updates/second/"),
+};
+
+test("chained repair requires a versioned pair with ordered, untampered role evidence", () => {
+  const receive = (response) =>
+    executeProgramRepair("/usr/bin/ssh", [], inspect, () => ({
+      status: 0,
+      stdout: JSON.stringify(response),
+    }));
+  assert.deepEqual(receive(chainReady), chainReady);
+  assert.throws(() => receive({ ...chainReady, status: "ready" }), /Invalid chained/);
+  assert.throws(() => receive({ ...chainReady, failed: linkedReady.failed }), /Incomplete/);
+  const [updates, article] = chainReady.failed.chainedHtml;
+  for (const chainedHtml of [
+    [updates],
+    [article, updates],
+    [{ ...updates, url: ready.sourceUrl + "other/" }, article],
+    [updates, { ...article, url: "https://foreign.example.test/updates/" }],
+    [updates, { ...article, text: "tampered" }],
+  ])
+    assert.throws(() => receive({ ...chainReady, failed: { ...chainReady.failed, chainedHtml } }));
+  assert(eventPrompt(event, "/runbooks/importer").includes("chainDocuments"));
+});
+
 test("the receiver keeps the event retryable while its repair tool is unavailable", async () => {
   const root = await mkdtemp(join(tmpdir(), "program-receiver-"));
   try {
@@ -176,6 +222,7 @@ test(
   async () => {
     const root = await mkdtemp(join(tmpdir(), "program-repair-"));
     try {
+      let evidence = linkedReady;
       const launch = (command, ssh, { input }) => {
         assert.equal(command, "/usr/bin/ssh");
         assert.equal(ssh.at(-1), "festival-lineup-review");
@@ -183,9 +230,7 @@ test(
         assert.deepEqual(request, request.operation === inspectProgramRepair ? inspect : apply);
         return {
           status: 0,
-          stdout: JSON.stringify(
-            request.operation === inspectProgramRepair ? linkedReady : applied,
-          ),
+          stdout: JSON.stringify(request.operation === inspectProgramRepair ? evidence : applied),
         };
       };
       const opened = await runProgramRepairClient(
@@ -208,6 +253,21 @@ test(
         linkedReady.failed.linkedText.text,
       );
       assert(!JSON.stringify(opened).includes(linkedReady.failed.linkedText.text));
+      evidence = chainReady;
+      const chained = await runProgramRepairClient(
+        ["repair-inspect", ...args],
+        config,
+        launch,
+        root,
+      );
+      const chainDocuments = [...chainReady.healthy.chainedHtml, ...chainReady.failed.chainedHtml];
+      for (const [{ text, ...metadata }, { file, ...reported }] of chainDocuments.map(
+        (document, index) => [document, chained.chainDocuments[index]],
+      )) {
+        assert.deepEqual(reported, metadata);
+        assert.equal(await readFile(join(chained.directory, file), "utf8"), text);
+        assert(!JSON.stringify(chained).includes(text));
+      }
       const replacement = join(opened.directory, "replacement.js");
       const send = () =>
         runProgramRepairClient(["repair-apply", ...args, ready.caseId], config, launch, root);
@@ -222,6 +282,7 @@ test(
         "failed.html",
         "healthy-linked.txt",
         "failed-linked.txt",
+        ...chained.chainDocuments.map(({ file }) => file),
       ])
         await assert.rejects(readFile(join(opened.directory, original)), { code: "ENOENT" });
       assert.equal(await readFile(replacement, "utf8"), source);

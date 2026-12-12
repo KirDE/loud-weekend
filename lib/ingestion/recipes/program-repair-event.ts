@@ -5,7 +5,7 @@ import { decodeRecipeCapturePayload, RECIPE_WORKER_LABEL } from "./capture-store
 import { decodeRecipeCatalogueContext } from "./catalogue-context.ts";
 import { nativeProgramDocumentCount, programCaptureInput } from "./program-captures.ts";
 import { verifyProgramObservation } from "./program-review-preview.ts";
-import { readSealedRecipeManifest, verifySealedProgramCaptures } from "./sealed-replay.ts";
+import { readSealedRecipeManifest, verifyRetainedProgramCaptures } from "./sealed-replay.ts";
 
 export const nativeProgramFailureAction = "ingestion.recipe.program-failed";
 const failure = z.strictObject({
@@ -107,6 +107,8 @@ export async function programRepairFailureIsCurrent(
   )
     return false;
 
+  const expectedDocuments = nativeProgramDocumentCount(selection.binding);
+  if (!expectedDocuments) return false;
   const capture = await tx.importerRecipeCaptureRun.findUnique({
     where: {
       id: audit.captureId,
@@ -122,12 +124,10 @@ export async function programRepairFailureIsCurrent(
       manifest: true,
       manifestSha256: true,
       expiresAt: true,
-      bodies: { select: { position: true, body: true }, take: 3 },
+      bodies: { select: { position: true, body: true }, take: expectedDocuments + 2 },
     },
   });
-  const expectedDocuments = nativeProgramDocumentCount(selection.binding);
-  if (!capture || !expectedDocuments || capture.bodies.length !== expectedDocuments + 1)
-    return false;
+  if (!capture || capture.bodies.length !== expectedDocuments + 1) return false;
   const manifest = readSealedRecipeManifest(capture.manifest, capture.manifestSha256);
   if (manifest?.version !== 3 || manifest.documents.length !== expectedDocuments) return false;
   const [{ url, format }] = manifest.documents;
@@ -143,7 +143,7 @@ export async function programRepairFailureIsCurrent(
   const payload = decodeRecipeCapturePayload(manifest, capture.bodies);
   if (!payload) return false;
   const { binding, recipe, programSha256 } = selection;
-  const verified = verifySealedProgramCaptures(
+  const verified = await verifyRetainedProgramCaptures(
     binding,
     recipe,
     capture.manifestSha256,
@@ -162,7 +162,7 @@ export async function programRepairFailureIsCurrent(
     return false;
   const result = verified.programResult;
   if (result.status === "failed") return result.reason === audit.reason;
-  const input = programCaptureInput(binding, verified.captures);
+  const input = programCaptureInput(binding, verified.captures, verified.chainProof);
   const evidence = verifyProgramObservation(
     result.value,
     input.documents[0],
@@ -172,6 +172,7 @@ export async function programRepairFailureIsCurrent(
     binding.entryMaxBytes,
     verified.verificationResult,
     binding,
+    input.documents[2],
   );
   return evidence.status === "blocked" && evidence.reason === audit.reason;
 }

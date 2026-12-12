@@ -1,4 +1,3 @@
-import { createRequire } from "node:module";
 import { join } from "node:path";
 import type { BuildOptions } from "esbuild";
 
@@ -12,7 +11,8 @@ export function browserPreload() {
 
 async function buildPreload() {
   const cwd = process.cwd();
-  // Resolve from the release rather than the location of a bundled Next server chunk.
+  // Use native resolution from the release root inside both direct and bundled entry points.
+  const { createRequire } = process.getBuiltinModule("node:module");
   const requireRuntime = createRequire(join(cwd, "package.json"));
   const { build } = requireRuntime("esbuild") as typeof import("esbuild");
   const importPath = (name: string) =>

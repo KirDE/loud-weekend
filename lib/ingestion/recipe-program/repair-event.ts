@@ -146,7 +146,7 @@ export async function reviewProgramRepairEvent(db: PrismaClient, command: Repair
     const inspected = await readProgramRepairCase(db, { actorId, sourceId, caseId: opened.caseId });
     if (inspected.status === "blocked") return inspected;
     return {
-      status: "ready" as const,
+      status: inspected.healthy.chainedHtml ? ("readyChain" as const) : ("ready" as const),
       caseId: inspected.caseId,
       eventId,
       sourceUrl: inspected.authority.sourceUrl,
@@ -159,12 +159,14 @@ export async function reviewProgramRepairEvent(db: PrismaClient, command: Repair
         text: inspected.healthy.body,
         ...(inspected.healthy.linkedText && { linkedText: inspected.healthy.linkedText }),
         ...(inspected.healthy.requiredHtml && { requiredHtml: inspected.healthy.requiredHtml }),
+        ...(inspected.healthy.chainedHtml && { chainedHtml: inspected.healthy.chainedHtml }),
       },
       failed: {
         sha256: inspected.failed.documentSha256,
         text: inspected.failed.body,
         ...(inspected.failed.linkedText && { linkedText: inspected.failed.linkedText }),
         ...(inspected.failed.requiredHtml && { requiredHtml: inspected.failed.requiredHtml }),
+        ...(inspected.failed.chainedHtml && { chainedHtml: inspected.failed.chainedHtml }),
       },
     };
   }

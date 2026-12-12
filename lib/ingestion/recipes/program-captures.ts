@@ -1,6 +1,10 @@
 import { load } from "cheerio";
-import { z } from "zod";
-import { captureInput, programCaptureInputFor, sha256Text, type Capture } from "./capture.ts";
+import {
+  chainedHtmlCaptures,
+  programCaptureInputFor,
+  sha256Text,
+  type Capture,
+} from "./capture.ts";
 import {
   discoverProgramHtmlChainLink,
   discoverProgramHtmlChildren,
@@ -21,7 +25,6 @@ export function programCaptureInput(
 }
 
 const chainProofSignature = Symbol("ProgramHtmlChainProof");
-const chainedCaptureInputs = z.tuple([captureInput, captureInput, captureInput]);
 export type ProgramHtmlChainProof = {
   readonly [chainProofSignature]: string;
 };
@@ -45,7 +48,7 @@ export async function proveProgramHtmlChainCaptures(
   const chain = binding.linkedHtmlChain;
   if (!chain || captures.length !== 3)
     throw new RecipeReplayError("Executable recipe needs exactly three chained HTML captures");
-  const parsed = chainedCaptureInputs.safeParse(captures);
+  const parsed = chainedHtmlCaptures.safeParse(captures);
   if (!parsed.success)
     throw new RecipeReplayError("Executable recipe received an invalid chained HTML capture");
   const documents = parsed.data;

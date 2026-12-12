@@ -15,11 +15,7 @@ import {
   type CaptureFailure,
 } from "./capture.ts";
 import { loadApplicableStoredRecipeDraft, requireRecipeAdministrator } from "./drafts.ts";
-import {
-  nativeProgramDocumentCount,
-  proveProgramHtmlChainCaptures,
-  type ProgramHtmlChainProof,
-} from "./program-captures.ts";
+import { nativeProgramDocumentCount, type ProgramHtmlChainProof } from "./program-captures.ts";
 import type { StoredProgramDraft } from "./program-selection.ts";
 import {
   acquisitionFailureList,
@@ -27,7 +23,7 @@ import {
   replaySealedRecipe,
   prepareProgramCaptureSet,
   prepareRecipeCaptureSet,
-  verifySealedProgramCaptures,
+  verifyRetainedProgramCaptures,
   type ProgramCaptureOutcome,
   type SealedRecipeReplayResult,
 } from "./sealed-replay.ts";
@@ -446,8 +442,16 @@ export async function readProgramCaptureEvidence(
       : { id: key.id, recordedBy: RECIPE_WORKER_LABEL };
   const stored = await loadCaptureEnvelope(tx, where, now);
   if (stored.status !== "loaded") return stored;
-  const { run, catalogueContext } = stored;
-  const verified = await verifyRetainedProgramCaptures(stored, now, run.draft);
+  const { run, catalogueContext, manifest, captures, programPayload } = stored;
+  const verified = await verifyRetainedProgramCaptures(
+    run.draft.binding,
+    run.draft.recipe,
+    run.manifestSha256,
+    manifest,
+    captures,
+    now,
+    programPayload,
+  );
   if (verified.status !== "verified") return verified;
   const { programResult, programOutcome } = verified;
   if (!programResult || !programOutcome || !run.pin) return { status: "invalid" as const };
@@ -505,54 +509,20 @@ export async function readApprovedProgramControl(
     stored.manifest.documents.length !== nativeProgramDocumentCount(draft.binding)
   )
     return null;
-  const verified = await verifyRetainedProgramCaptures(stored, now, draft);
+  const verified = await verifyRetainedProgramCaptures(
+    draft.binding,
+    draft.recipe,
+    manifestSha256,
+    stored.manifest,
+    stored.captures,
+    now,
+  );
   if (verified.status !== "verified" || draft.programSha256 !== verified.programSha256) return null;
   return {
     captures: verified.captures,
     document: stored.manifest.documents[0],
     ...(verified.chainProof && { chainProof: verified.chainProof }),
   };
-}
-
-async function verifyRetainedProgramCaptures(
-  {
-    run: { manifestSha256 },
-    manifest,
-    captures,
-    programPayload,
-  }: Extract<Awaited<ReturnType<typeof loadCaptureEnvelope>>, { status: "loaded" }>,
-  now: string,
-  { binding, recipe }: { binding: unknown; recipe: unknown },
-) {
-  let chainProof: ProgramHtmlChainProof | undefined;
-  if (
-    binding &&
-    typeof binding === "object" &&
-    "linkedHtmlChain" in binding &&
-    captures.length === manifest.documents.length
-  ) {
-    // Payload rows can arrive in any order. Replay discovery against the recorded order.
-    const byUrl = new Map(captures.map((capture) => [capture.url, capture]));
-    const ordered = manifest.documents.map(({ url }) => byUrl.get(url));
-    try {
-      chainProof = await proveProgramHtmlChainCaptures(binding, ordered);
-    } catch {
-      return { status: "invalid" as const };
-    }
-  }
-  const verified = verifySealedProgramCaptures(
-    binding,
-    recipe,
-    manifestSha256,
-    manifest,
-    captures,
-    now,
-    programPayload,
-    chainProof,
-  );
-  return verified.status === "verified"
-    ? { ...verified, ...(chainProof && { chainProof }) }
-    : verified;
 }
 
 function workerCaptures(id: string, worker: CaptureAttempt, now: string) {

@@ -46,6 +46,24 @@ function artifact(item, limit) {
   return { sha256, text };
 }
 
+function linkedArtifact(item, origin, { html, maxBytes }) {
+  const { url, observedAt, role } = item ?? {};
+  const address = URL.parse(url ?? "");
+  if (
+    !matches(url, /^https:\/\/[^\s]{1,2048}$/u) ||
+    address?.origin !== origin ||
+    address.username ||
+    address.password ||
+    address.search ||
+    address.hash ||
+    address.href !== url ||
+    (html && !matches(role, /^[a-z][a-z0-9_-]{0,63}$/u)) ||
+    !matches(observedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u)
+  )
+    throw new Error("Invalid linked program repair evidence");
+  return { url, observedAt, ...(html && { role }), ...artifact(item, maxBytes) };
+}
+
 function repairInspection(body, event) {
   const {
     caseId,
@@ -65,45 +83,55 @@ function repairInspection(body, event) {
     ![editionYear, generation, revision].every((value) => Number.isSafeInteger(value) && value > 0)
   )
     throw new Error("Invalid program repair inspection");
-  const keys = ["linkedText", "requiredHtml"];
+  const keys = ["linkedText", "requiredHtml", "chainedHtml"];
   const pair = keys.filter((key) => healthy?.[key] !== undefined);
   if (pair.length > 1 || keys.some((key) => pair.includes(key) !== (failed?.[key] !== undefined)))
     throw new Error("Incomplete program repair pair");
   const [linkedKey] = pair;
+  if ((body.status === "readyChain") !== (linkedKey === "chainedHtml"))
+    throw new Error("Invalid chained program repair response");
   const linked = healthy?.[linkedKey];
+  const origin = new URL(sourceUrl).origin;
+  const captureChain = (item) => {
+    if (!Array.isArray(item.chainedHtml) || item.chainedHtml.length !== 2)
+      throw new Error("Invalid chained program repair evidence");
+    const [first, terminal] = item.chainedHtml.map((part) =>
+      linkedArtifact(part, origin, { html: true, maxBytes: programRepairSourceLimit }),
+    );
+    if (
+      first.role === "entry" ||
+      terminal.role === "entry" ||
+      first.role === terminal.role ||
+      first.url === sourceUrl ||
+      terminal.url === sourceUrl ||
+      first.url === terminal.url ||
+      first.observedAt > terminal.observedAt
+    )
+      throw new Error("Invalid chained program repair evidence");
+    return { ...artifact(item, programRepairSourceLimit), chainedHtml: [first, terminal] };
+  };
+  const chain = linkedKey === "chainedHtml" ? [captureChain(healthy), captureChain(failed)] : null;
+  if (chain) {
+    const [control, fault] = chain;
+    if (
+      control.chainedHtml[0].url !== fault.chainedHtml[0].url ||
+      control.chainedHtml.some(({ role }, index) => role !== fault.chainedHtml[index].role)
+    )
+      throw new Error("Chained program repair roles changed");
+  }
   const capture = (item) => {
     if (!linkedKey) return artifact(item, programRepairSourceLimit);
-    const { url, observedAt, role } = item[linkedKey] ?? {};
     const requiredHtml = linkedKey === "requiredHtml";
-    const address = URL.parse(url ?? "");
-    if (
-      !matches(url, /^https:\/\/[^\s]{1,2048}$/u) ||
-      address?.origin !== new URL(sourceUrl).origin ||
-      address.username ||
-      address.password ||
-      address.search ||
-      address.hash ||
-      address.href !== url ||
-      url !== linked.url ||
-      (requiredHtml && (!matches(role, /^[a-z][a-z0-9_-]{0,63}$/u) || role !== linked.role)) ||
-      !matches(observedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u)
-    )
+    const part = linkedArtifact(item[linkedKey], origin, {
+      html: requiredHtml,
+      maxBytes: requiredHtml ? 2 * programRepairSourceLimit : programRepairSourceLimit,
+    });
+    if (part.url !== linked.url || (requiredHtml && part.role !== linked.role))
       throw new Error("Invalid linked program repair evidence");
-    return {
-      ...artifact(item, programRepairSourceLimit),
-      [linkedKey]: {
-        url,
-        observedAt,
-        ...(requiredHtml && { role }),
-        ...artifact(
-          item[linkedKey],
-          requiredHtml ? 2 * programRepairSourceLimit : programRepairSourceLimit,
-        ),
-      },
-    };
+    return { ...artifact(item, programRepairSourceLimit), [linkedKey]: part };
   };
   return {
-    status: "ready",
+    status: body.status,
     caseId,
     eventId,
     sourceUrl,
@@ -111,8 +139,8 @@ function repairInspection(body, event) {
     generation,
     revision,
     program: artifact(program, programRepairSourceLimit),
-    healthy: capture(healthy),
-    failed: capture(failed),
+    healthy: chain?.[0] ?? capture(healthy),
+    failed: chain?.[1] ?? capture(failed),
   };
 }
 
@@ -137,7 +165,10 @@ export function executeProgramRepair(command, args, request, launch, blockedExit
       ...(body.noReply === true && { noReply: true }),
     };
   if (status !== 0) throw new Error("Unexpected program repair response");
-  if (request.operation === inspectProgramRepair && body?.status === "ready")
+  if (
+    request.operation === inspectProgramRepair &&
+    (body?.status === "ready" || body?.status === "readyChain")
+  )
     return repairInspection(body, request.event);
   if (
     body?.status === "applied" &&
