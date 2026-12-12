@@ -499,6 +499,15 @@ wire limit. Submit only public-source captures, not credentials or private data.
   worker. Only that limiter can change: a remote rate-limit response pauses
   the origin for the worker too. Shadow does not change source cadence,
   retry counters, freshness, selection, queues, captures or catalogue state.
+- The [local operator](production-deployment.md) command `shadow-program`
+  acquires one registered executable entry for private comparison on identical
+  bytes. It checks the current administrator, exact registration, immutable pair,
+  active selection and current official host before and after the acquisition.
+  Only a single direct HTML entry up to 512 KiB is eligible. Linked documents,
+  alternate fetch routes, redirects, active source leases and pending failure
+  backoff are excluded. It uses the worker transport and shared origin budget.
+  Only operator audits and that budget can change. HTTP `shadow` stays
+  declarative and never serves the private page or executable result.
 - `observeEarly` takes `requestId` (a UUID v4), `sourceId`, `editionId`,
   selected `revision`, `generation` and a short `reason`. It can make one
   real early attempt for a healthy direct organizer interval or a reviewed

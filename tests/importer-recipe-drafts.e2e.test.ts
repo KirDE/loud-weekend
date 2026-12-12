@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -85,7 +87,8 @@ import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 import { observeRecipeEarly } from "../lib/ingestion/recipes/early-observation.ts";
 import { earlyObservationPauseKey } from "../lib/ingestion/recipes/early-observation-receipt.ts";
 import { readRecipeImportEvent } from "../lib/ingestion/recipes/import-event.ts";
-import { inspectRecipeShadow } from "../lib/ingestion/recipes/shadow.ts";
+import { inspectProgramShadow, inspectRecipeShadow } from "../lib/ingestion/recipes/shadow.ts";
+import { recipeSourceAuthorityKey } from "../lib/ingestion/recipes/source-authority.ts";
 import { runClaimedRecipe } from "../lib/ingestion/recipes/run-claimed-recipe.ts";
 import { createPostgresRecipeOriginBudget } from "../lib/ingestion/recipes/postgres-origin-budget.ts";
 import {
@@ -403,6 +406,251 @@ test("drafts pin independent immutable component revisions through activation an
     4,
   );
 });
+
+test("registered program shadow replays an exact direct entry without selecting it", async () => {
+  const { scope, makeBinding, source, user, festival } = await createFixture(
+    "diagnostic-" + randomUUID(),
+  );
+  const origin = "https://shadow-" + randomUUID() + ".example.test";
+  const binding = { ...makeBinding(1), origin, documentPaths: ["/edition"] };
+  await db.festival.update({ where: { id: festival.id }, data: { officialUrl: origin } });
+  const recipe = {
+    version: 2,
+    recipeId: "direct",
+    revision: 1,
+    engine: "quickjs-wasm-v1",
+    source: "function parse({documents: [d]}) { return {candidate: {bytes: d.body}}; }",
+  };
+  const where = { id: source.id };
+  const snapshot = await db.festivalSource.update({
+    where,
+    data: {
+      url: origin + "/edition",
+      parserKey: "manual_review",
+      cadenceSeconds: 86400,
+      configurationBackfilledAt: new Date(),
+      nextRunAt: new Date(Date.now() + 86400000),
+    },
+  });
+  const registered = await registerRecipeDraft(db, scope, binding, recipe);
+  assert("auditId" in registered);
+  const body = "<p>Official entry 2027</p>";
+  const draft = validateStoredRecipeDraft(binding, recipe);
+  assert.equal(draft.kind, "program");
+  const { sourceSha256, pairSha256 } = recipeSourceAuthorityKey(snapshot, 1, draft);
+  const pins = {
+    sourceId: source.id,
+    editionId: scope.editionId,
+    revision: 1,
+    registrationAuditId: registered.auditId,
+    programSha256: draft.programSha256,
+    sourceSha256,
+    pairSha256,
+    selection: { generation: 0, revision: null },
+  };
+  const requests: string[] = [];
+  const mock = () => async (url: string) => {
+    requests.push(url);
+    return new Response(body, { headers: { "content-type": "text/html; charset=utf-8" } });
+  };
+  const inspect = (input: unknown = pins) => inspectProgramShadow(db, scope.actorId, input, mock);
+  await assert.rejects(
+    inspectRecipeShadow(db, { ...scope, revision: 1 }, mock),
+    /declarative path/,
+  );
+  await assert.rejects(inspectProgramShadow(db, user.id, pins, mock), /administrator/);
+  for (const changed of [
+    { url: snapshot.url },
+    { actorId: scope.actorId },
+    { editionId: "another" },
+    { registrationAuditId: "missing" },
+    { revision: 2 },
+    { sourceSha256: "1".repeat(64) },
+    { programSha256: "2".repeat(64) },
+    { pairSha256: "3".repeat(64) },
+    { selection: { generation: 1, revision: null } },
+    { selection: { generation: 0, revision: 1 } },
+  ])
+    await assert.rejects(inspect({ ...pins, ...changed }));
+  assert.deepEqual(requests, []);
+  await db.festival.update({
+    where: { id: festival.id },
+    data: { officialUrl: "https://another.example.test" },
+  });
+  await assert.rejects(inspect(), /unavailable/);
+  await db.festival.update({ where: { id: festival.id }, data: { officialUrl: origin } });
+  const linked = { ...binding, revision: 2, documentPaths: ["/edition", "/disallowed"] };
+  const other = await registerRecipeDraft(db, scope, linked, { ...recipe, revision: 2 });
+  assert("auditId" in other);
+  await assert.rejects(
+    inspect({ ...pins, revision: 2, registrationAuditId: other.auditId }),
+    /direct program/,
+  );
+  const result = await inspect();
+  assert.equal(result.status, "captured");
+  assert.deepEqual(requests, [snapshot.url]);
+  assert.deepEqual(result.pins, pins);
+  assert.equal(result.contentHash, createHash("sha256").update(body).digest("hex"));
+  assert.equal(result.captures[0].body, body);
+  assert.deepEqual(result.acquisition, [
+    {
+      requestedUrl: snapshot.url,
+      finalUrl: snapshot.url,
+      status: 200,
+      contentType: "text/html",
+      redirects: [],
+    },
+  ]);
+  assert.deepEqual(result.preview, {
+    status: "parsed",
+    programSha256: pins.programSha256,
+    value: { candidate: { bytes: body } },
+  });
+  assert.deepEqual(await db.festivalSource.findUnique({ where }), snapshot);
+  assert.equal(await db.importerRecipeActivation.count({ where: { sourceId: source.id } }), 0);
+  assert.equal(await db.importerRecipeCaptureRun.count({ where: { sourceId: source.id } }), 0);
+  for (const [data, reason] of [
+    [Buffer.alloc(512 * 1024 + 1), "bodyTooLarge"],
+    [Buffer.from([0xff]), "invalidEncoding"],
+  ] as const) {
+    const invalid = await inspectProgramShadow(
+      db,
+      scope.actorId,
+      pins,
+      () => async () => new Response(data, { headers: { "content-type": "text/html" } }),
+    );
+    assert.deepEqual(invalid, { status: "unavailable", failures: [{ stepId: "entry", reason }] });
+  }
+  await assert.rejects(
+    inspectProgramShadow(
+      db,
+      scope.actorId,
+      pins,
+      () => async () => new Response("{}", { headers: { "content-type": "application/json" } }),
+    ),
+    /direct HTML/,
+  );
+  await assert.rejects(
+    inspectProgramShadow(db, scope.actorId, pins, () => async () => {
+      await db.festivalSource.update({
+        where,
+        data: { nextRunAt: new Date(Date.now() + 3600000) },
+      });
+      return new Response(body, { headers: { "content-type": "text/html" } });
+    }),
+    /changed during shadow/,
+  );
+  const taken = await createPostgresRecipeOriginBudget(db)(origin);
+  assert("finish" in taken);
+  try {
+    assert.deepEqual(await inspect(), {
+      status: "unavailable",
+      failures: [{ stepId: "entry", reason: "originBusy" }],
+    });
+  } finally {
+    await taken.finish(undefined);
+  }
+  for (const [status, headers] of [
+    [302, { location: origin + "/other" }],
+    [429, { "retry-after": "120" }],
+  ] as const) {
+    const failure = await inspectProgramShadow(
+      db,
+      scope.actorId,
+      pins,
+      () => async () => new Response(null, { status, headers }),
+    );
+    assert.deepEqual(failure, {
+      status: "unavailable",
+      failures: [{ stepId: "entry", reason: "http", status }],
+    });
+  }
+  const paused = await inspect();
+  assert.equal(paused.status, "unavailable");
+  assert.equal(paused.failures[0].reason, "originPaused");
+  await checkProgramShadowOperator(pins, paused);
+  assert.deepEqual(requests, [snapshot.url]);
+  await db.festivalSource.update({ where, data: { consecutiveFailures: 1 } });
+  await assert.rejects(inspect(), /unavailable/);
+  await db.festivalSource.update({
+    where,
+    data: {
+      consecutiveFailures: 0,
+      leaseOwner: "other",
+      leaseExpiresAt: new Date(Date.now() + 60000),
+    },
+  });
+  await assert.rejects(inspect(), /unavailable/);
+  await db.festivalSource.update({
+    where,
+    data: { enabled: false, leaseOwner: null, leaseExpiresAt: null },
+  });
+});
+
+async function checkProgramShadowOperator(pins: { sourceId: string }, paused: object) {
+  const release = "d".repeat(40);
+  const health = createServer((req, res) => {
+    assert.equal(req.url, "/api/health/deployment/");
+    res.end(JSON.stringify({ commit: release }));
+  }).listen(0, "127.0.0.1");
+  await once(health, "listening");
+  const addr = health.address();
+  assert(addr && typeof addr !== "string");
+  const invoke = (input: object) => {
+    const result = promisify(execFile)(
+      process.execPath,
+      ["scripts/admin-operator.mjs", "shadow-program"],
+      {
+        env: {
+          ...process.env,
+          NODE_ENV: "test",
+          PORT: String(addr.port),
+          DEPLOYED_COMMIT: release,
+        },
+        windowsHide: true,
+        timeout: 15000,
+      },
+    );
+    result.child.stdin!.end(JSON.stringify(input));
+    return result;
+  };
+  try {
+    await db.user.upsert({
+      where: { id: OPERATOR_ID },
+      create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "USER" },
+      update: { role: "USER" },
+    });
+    await assert.rejects(invoke({ ...pins, release }), { code: 1, stdout: "" });
+    await db.user.update({ where: { id: OPERATOR_ID }, data: { role: "ADMIN" } });
+    await assert.rejects(invoke({ ...pins, release: "0".repeat(40) }), { code: 1, stdout: "" });
+    await assert.rejects(invoke({ ...pins, release, url: "https://other.example.test/" }), {
+      code: 1,
+      stdout: "",
+    });
+    await assert.rejects(invoke({ ...pins, release }), {
+      code: 3,
+      stdout: JSON.stringify({ deployment: release, ...paused }) + "\n",
+      stderr: "",
+    });
+    const audit = await db.adminAuditEntry.findMany({
+      where: { actorId: OPERATOR_ID, detail: { path: ["sourceId"], equals: pins.sourceId } },
+      select: { action: true, detail: true },
+      orderBy: { createdAt: "asc" },
+    });
+    const detail = {
+      method: "shadow-program",
+      sourceId: pins.sourceId,
+      revision: 1,
+      deployment: release,
+    };
+    assert.deepEqual(audit, [
+      { action: "admin.operator.dispatched", detail },
+      { action: "admin.operator.finished", detail: { ...detail, status: "unavailable" } },
+    ]);
+  } finally {
+    health.close();
+  }
+}
 
 test("shadow uses the shared transport budget without changing ingestion or publication state", async () => {
   const { source, user, scope, makeBinding, makeRecipe } = await createFixture("shadow");
