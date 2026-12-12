@@ -762,6 +762,7 @@ export function readProgramRepairCase(db: PrismaClient, key: SourceKey & { caseI
     const required =
       requiredProgramHtmlChild(draft.binding) ?? followProgramHtmlChild(draft.binding);
     const chain = draft.binding.linkedHtmlChain;
+    const supplement = draft.binding.ticketSupplement;
     const original = (
       ref: z.infer<typeof controlRef>,
       capture: Pick<VerifiedCapture, "document" | "captures">,
@@ -781,7 +782,14 @@ export function readProgramRepairCase(db: PrismaClient, key: SourceKey & { caseI
         observedAt: capture.document.observedAt,
         documentSha256: capture.document.sha256,
         body: entry.body,
-        linkedText: required || chain ? undefined : linked,
+        linkedText: required || chain || supplement ? undefined : linked,
+        extraDocuments: supplement
+          ? capture.captures.slice(1).map((part, index) => ({
+              ...artifact(part),
+              format: part.format,
+              role: index === 0 && supplement.primary ? supplement.primary.role : supplement.role,
+            }))
+          : undefined,
         requiredHtml: required && linked ? { ...linked, role: required.role } : undefined,
         chainedHtml:
           chain && linked && terminal
@@ -808,6 +816,7 @@ export function readProgramRepairCase(db: PrismaClient, key: SourceKey & { caseI
       },
       sourceUrlSha256: sha256Text(authority.sourceUrl),
       followLinkPattern: followProgramHtmlChild(draft.binding)?.followLinkPattern,
+      ticketSupplement: supplement,
       authority,
       program: {
         revision: draft.revision,

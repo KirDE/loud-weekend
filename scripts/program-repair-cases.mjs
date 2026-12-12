@@ -9,6 +9,7 @@ const caseRoot = "/var/lib/loud-weekend-program-repair";
 const originals = ["program.js", "healthy.html", "failed.html"];
 const linkedOriginals = ["healthy-linked.txt", "failed-linked.txt"];
 const requiredHtmlOriginals = ["healthy-child.html", "failed-child.html"];
+const extraOriginals = ["healthy-1.txt", "healthy-2.txt", "failed-1.txt", "failed-2.txt"];
 const chainOriginals = [
   "healthy-first.html",
   "healthy-terminal.html",
@@ -49,6 +50,16 @@ export async function saveRepairCase(result, root = caseRoot) {
   const directory = await caseDirectory(root, eventId, true);
   const contents = [program.text, healthy.text, failed.text];
   const originalsToWrite = [...originals];
+  const extraDocuments = [healthy, failed].flatMap((capture, group) =>
+    (capture.extraDocuments ?? []).map(({ text, ...part }, index) => {
+      const sample = group ? "failed" : "healthy";
+      if (part.absent) return { sample, ...part };
+      const file = extraOriginals[group * 2 + index];
+      originalsToWrite.push(file);
+      contents.push(text);
+      return { sample, file, ...part };
+    }),
+  );
   if (healthy.linkedText) {
     originalsToWrite.push(...linkedOriginals);
     contents.push(healthy.linkedText.text, failed.linkedText.text);
@@ -72,6 +83,7 @@ export async function saveRepairCase(result, root = caseRoot) {
     programSha256: program.sha256,
     healthyDocumentSha256: healthy.sha256,
     failedDocumentSha256: failed.sha256,
+    ...(extraDocuments.length && { extraDocuments }),
     ...(healthy.linkedText && {
       healthyLinkedTextSha256: healthy.linkedText.sha256,
       failedLinkedTextSha256: failed.linkedText.sha256,
@@ -107,9 +119,13 @@ export async function saveRepairCase(result, root = caseRoot) {
 export async function removeRepairOriginals(eventId, root = caseRoot) {
   const directory = await caseDirectory(root, eventId, false);
   await Promise.all(
-    [...originals, ...linkedOriginals, ...requiredHtmlOriginals, ...chainOriginals].map((name) =>
-      rm(join(directory, name), { force: true }),
-    ),
+    [
+      ...originals,
+      ...linkedOriginals,
+      ...requiredHtmlOriginals,
+      ...chainOriginals,
+      ...extraOriginals,
+    ].map((name) => rm(join(directory, name), { force: true })),
   );
 }
 

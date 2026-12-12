@@ -19,6 +19,7 @@ import {
   captureInput,
   captureInputFor,
   chainedHtmlCaptures,
+  supplementCaptures,
   programCaptureInputSchema,
 } from "@/lib/ingestion/recipes/capture";
 import {
@@ -54,6 +55,7 @@ import {
   isArchiveProgramScope,
   isChainedHtmlProgramScope,
   isRequiredHtmlProgramScope,
+  isTicketDocumentScope,
   programSelectionEvidence,
 } from "@/lib/ingestion/recipes/program-selection";
 import { RecipeReplayError } from "@/lib/ingestion/recipes/replay";
@@ -149,6 +151,11 @@ const selection = {
         revision,
         captures: chainedHtmlCaptures,
         programEvidence: programSelectionEvidence.refine(isChainedHtmlProgramScope),
+      }),
+      z.strictObject({
+        revision,
+        captures: supplementCaptures,
+        programEvidence: programSelectionEvidence.refine(isTicketDocumentScope),
       }),
     ])
     .nullable(),

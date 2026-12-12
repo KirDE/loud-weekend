@@ -68,12 +68,16 @@ stdin contains the current `release` SHA, `sourceId`, `editionId`, draft
 `revision`, `registrationAuditId`, `sourceSha256`, `pairSha256`, `programSha256`
 and current `selection` object (nullable `revision`, integer `generation`).
 Use the source authority key for the registered pair and the selection read
-above. No URL, code, actor or request headers can be supplied.
+above. For a reviewed multi-document or alternate-entry candidate include
+`scope` with the exact `profile`, `allowedFields`, `evidenceAuthority` and
+`authorityAuditId` intended for selection. The audit must match the current
+source, immutable pair, verifier, transport and effects before and after the
+request. The operator cannot override a request URL, code, actor or headers.
 
 Connect stdout directly to the private comparison process. The result contains
-the exact captured UTF-8 page, observation time, acquisition receipt, content
+the captured UTF-8 pages, observation times, acquisition receipts, entry
 hash and stored preview, including its verifier when present. Never print the
-page, log the result or forward it to an HTTP endpoint. Terminal or regular
+pages, log the result or forward it to an HTTP endpoint. Terminal or regular
 file output is refused. Exit 3 with `unavailable` means transport failure or
 an occupied or paused origin. Respect the shared retry window. Other errors
 return exit 1. A captured preview is diagnostic only and never authorizes a

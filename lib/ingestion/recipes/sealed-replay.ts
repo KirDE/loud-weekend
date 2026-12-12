@@ -32,6 +32,7 @@ import {
   programDocumentMaxBytes,
   programDocumentRoutes,
   proveProgramHtmlChainCaptures,
+  ticketDocumentRoutes,
   type ProgramHtmlChainProof,
 } from "./program-captures.ts";
 import {
@@ -263,9 +264,9 @@ function describeAcquisition(
   if (acquisition.length !== captures.length)
     throw new Error("Missing capture acquisition receipts");
   const byUrl = new Map(acquisition.map((receipt) => [receipt.requestedUrl, receipt]));
-  return captures.map((capture) => ({
+  return captures.map((capture, index) => ({
     ...describe(capture),
-    acquisition: byUrl.get(entryFetchUrl ?? capture.url),
+    acquisition: byUrl.get(index === 0 && entryFetchUrl ? entryFetchUrl : capture.url),
     ...(routes?.get(capture.url)?.maxBytes === MAX_DECLARED_DOCUMENT_BYTES && {
       maxBytes: MAX_DECLARED_DOCUMENT_BYTES,
     }),
@@ -517,6 +518,7 @@ export function prepareProgramCaptureSet(
   if (
     !directTransportMatches(manifest) ||
     ((binding.linkedHtml ||
+      binding.ticketSupplement ||
       binding.linkedHtmlChain ||
       binding.entryMaxBytes ||
       binding.registeredFetchUrl) &&
@@ -538,6 +540,23 @@ export function programAcquisitionMatches(
   documents: z.infer<typeof programManifest>["documents"],
   linkedHtml?: ProgramHtmlDiscovery,
 ) {
+  const tickets = ticketDocumentRoutes(binding);
+  if (tickets)
+    return (
+      !linkedHtml &&
+      documents.length === tickets.length &&
+      documents.every(
+        ({ url, format, acquisition, observedAt, maxBytes }, index) =>
+          url === tickets[index].url &&
+          format === tickets[index].format &&
+          maxBytes === undefined &&
+          acquisition.requestedUrl === tickets[index].requestedUrl &&
+          acquisition.finalUrl === acquisition.requestedUrl &&
+          acquisition.contentType !== null &&
+          supportsCaptureFormat(acquisition.contentType, format) &&
+          (index === 0 || documents[index - 1].observedAt <= observedAt),
+      )
+    );
   if (binding.linkedHtmlChain) {
     const { first, second } = binding.linkedHtmlChain;
     if (!linkedHtml || linkedHtml.length !== 2) return false;

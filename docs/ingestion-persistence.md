@@ -310,6 +310,28 @@ navigation fact with role `entry` and a warning. It cannot authorize a sale
 or a publication. Keep the ticket fields optional in `requiredFields` if
 the source can report other facts while admission remains unresolved.
 
+For a fixed HTML or JSON stock endpoint, including another origin, the
+reviewed pair may instead bind `ticketSupplement` with `role`, `url`,
+`format` and `purchaseUrl`. The latter pins the public checkout destination
+independently of the evidence URL. Only a fixed numeric query is supported.
+Keep `documentPaths` to the logical entry. An optional `primary` declaration
+inside the supplement specifies `role` and a same-origin `targetPath` for
+an additional **required** HTML page, such as a separate artist list.
+The verifier must map each primary fact to its actual page. Pin an alternate
+physical entry using `entryFetchPath` when needed. The document order is
+entry, additional primary if configured, then stock. Individual documents
+retain the 512 KiB cap and require explicit matching media types. The
+stock verifier can also confirm an explicit `unavailable` state.
+
+An audited `composedDocuments` scope with `ordinaryAdmission` must match
+the immutable pair. The native worker charges each GET to the requested
+origin under one deadline. No response can choose the next address. The
+worker never follows redirects, supplies request credentials or posts data.
+Failure of any required request discards the collection. The stored
+program and verifier see exactly the approved inputs. Replay and publication
+check the retained URLs, hashes, formats, clocks and stock claim again.
+Repair may replace only the parser within the unchanged binding.
+
 An immutable executable recipe can opt into `verificationExecution: "perDocument"`.
 The original parser receives the complete sealed input. The same stored verifier
 runs once per sealed HTML role through the existing engine. The verifier calls
@@ -543,12 +565,13 @@ wire limit. Submit only public-source captures, not credentials or private data.
   the origin for the worker too. Shadow does not change source cadence,
   retry counters, freshness, selection, queues, captures or catalogue state.
 - The [local operator](production-deployment.md) command `shadow-program`
-  acquires one registered executable entry for private comparison on identical
+  acquires registered executable documents for private comparison on identical
   bytes. It checks the current administrator, exact registration, immutable pair,
   active selection and current official host before and after the acquisition.
-  Only a single direct HTML entry up to 512 KiB is eligible. Linked documents,
-  alternate fetch routes, redirects, active source leases and pending failure
-  backoff are excluded. It uses the worker transport and shared origin budget.
+  Without a scope it accepts one direct HTML entry up to 512 KiB. Linked
+  documents and alternate fetch routes require the current matching reviewed
+  candidate scope and verifier. Redirects, active source leases and pending
+  failure backoff are excluded. It uses the worker transport and shared origin budget.
   Only operator audits and that budget can change. HTTP `shadow` stays
   declarative and never serves the private page or executable result.
 - `observeEarly` takes `requestId` (a UUID v4), `sourceId`, `editionId`,

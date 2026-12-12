@@ -356,6 +356,52 @@ test("a complete pair separates the public ticket destination from sealed admiss
   const result = verify();
   assert.equal(result.status, "verified");
   assert.deepEqual(result.candidate, data);
+  const api = {
+    ...child,
+    url: "https://inventory.example.test/item",
+    format: "json",
+    body: '{"pass":"open"}',
+  };
+  const checkout = "https://checkout.example.test/buy";
+  const approved = {
+    ...binding,
+    ticketSupplement: { role: "stock", url: api.url, format: "json", purchaseUrl: checkout },
+  };
+  const external = (stock = api, ticketsUrl = checkout, status = "available") =>
+    verify(
+      {
+        ticketsUrl,
+        ticketStatus: status,
+        ticketSupplement: { ...ticketSupplement, ticketUrl: stock.url },
+        evidence: data.evidence.map((item) =>
+          item.sourceUrl === child.url ? { ...item, sourceUrl: stock.url } : item,
+        ),
+      },
+      {
+        documents: [
+          ...report.documents,
+          { role: "stock", url: stock.url, observedAt: stock.observedAt },
+        ],
+        claims: proof.claims.map((item) =>
+          item.role === "stock"
+            ? { ...item, value: item.field === "ticketStatus" ? status : ticketsUrl }
+            : item,
+        ),
+      },
+      {},
+      stock,
+      approved,
+    );
+  assert.equal(external().status, "verified");
+  assert.equal(external(api, checkout, "unavailable").status, "verified");
+  assert.equal(external(api, checkout + "/other").status, "blocked");
+  for (const change of [
+    { url: api.url + "2" },
+    { format: "html" },
+    { body: "{" },
+    { body: "null" },
+  ])
+    assert.equal(external({ ...api, ...change }).status, "blocked");
   const missingDates = verify({
     fieldEditionYears: { ...candidate.fieldEditionYears, startDate: [] },
   });

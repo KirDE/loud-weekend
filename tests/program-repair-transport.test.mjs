@@ -231,6 +231,80 @@ test("chained repair requires a versioned pair with ordered, untampered role evi
   assert(eventPrompt(event, "/runbooks/importer").includes("chainDocuments"));
 });
 
+test("additional repair evidence keeps optional HTML apart from approved ticket endpoints", () => {
+  const inspectDocuments = (response) =>
+    executeProgramRepair("/usr/bin/ssh", [], inspect, () => ({
+      status: 0,
+      stdout: JSON.stringify(
+        relayLineupRequest(inspect, () => ({ status: 0, stdout: JSON.stringify(response) })),
+      ),
+    }));
+  const ticketSupplement = {
+    role: "stock",
+    format: "json",
+    url: "https://stock.example.test/stock?id=271",
+    purchaseUrl: "https://checkout.example.test/buy",
+    primary: { role: "artists", targetPath: "/artists" },
+  };
+  const artists = {
+    role: "artists",
+    format: "html",
+    url: ready.sourceUrl + "artists",
+    observedAt: "2026-12-10T00:00:00.000Z",
+    ...artifact("<main>Artists</main>"),
+  };
+  const stock = {
+    role: "stock",
+    format: "json",
+    url: ticketSupplement.url,
+    observedAt: "2026-12-10T00:00:01.000Z",
+    ...artifact('{"ordinary":"open"}'),
+  };
+  const response = {
+    ...ready,
+    status: "readyDocuments",
+    ticketSupplement,
+    healthy: { ...ready.healthy, extraDocuments: [artists, stock] },
+    failed: { ...ready.failed, extraDocuments: [artists, stock] },
+  };
+  assert.deepEqual(inspectDocuments(response), response);
+  for (const extraDocuments of [
+    [artists],
+    [stock, artists],
+    [artists, { role: "stock", absent: true }],
+    [artists, { ...stock, format: "html" }],
+    [artists, { ...stock, url: stock.url + "1" }],
+    [artists, { ...stock, text: "changed" }],
+    [artists, { ...stock, observedAt: "2026-12-09T01:00:00.000Z" }],
+    [{ ...artists, url: "https://other.example.test/artists" }, stock],
+  ])
+    assert.throws(() =>
+      inspectDocuments({ ...response, failed: { ...ready.failed, extraDocuments } }),
+    );
+  const optional = {
+    ...ready,
+    status: "readyDocuments",
+    optionalHtml: true,
+    healthy: { ...ready.healthy, extraDocuments: [artists] },
+    failed: { ...ready.failed, extraDocuments: [{ role: "artists", absent: true }] },
+  };
+  assert.deepEqual(inspectDocuments(optional), optional);
+  assert.throws(() => inspectDocuments({ ...optional, ticketSupplement }));
+  assert.throws(() => inspectDocuments({ ...optional, status: "ready" }));
+  for (const changed of [
+    { role: "stock" },
+    { format: "json" },
+    { url: "https://other.example.test/artists" },
+  ])
+    assert.throws(() =>
+      inspectDocuments({
+        ...optional,
+        failed: { ...ready.failed, extraDocuments: [{ ...artists, ...changed }] },
+      }),
+    );
+  assert(eventPrompt(event, "/runbooks/importer").includes("extraDocuments"));
+});
+
 test("the receiver keeps the event retryable while its repair tool is unavailable", async () => {
   const root = await mkdtemp(join(tmpdir(), "program-receiver-"));
   try {

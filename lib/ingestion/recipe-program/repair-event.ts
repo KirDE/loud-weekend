@@ -146,12 +146,16 @@ export async function reviewProgramRepairEvent(db: PrismaClient, command: Repair
     const inspected = await readProgramRepairCase(db, { actorId, sourceId, caseId: opened.caseId });
     if (inspected.status === "blocked") return inspected;
     return {
-      status: inspected.healthy.chainedHtml
-        ? ("readyChain" as const)
-        : inspected.followLinkPattern
-          ? ("readyFollow" as const)
-          : ("ready" as const),
+      status: inspected.healthy.extraDocuments
+        ? ("readyDocuments" as const)
+        : inspected.healthy.chainedHtml
+          ? ("readyChain" as const)
+          : inspected.followLinkPattern
+            ? ("readyFollow" as const)
+            : ("ready" as const),
       ...(inspected.followLinkPattern && { followLinkPattern: inspected.followLinkPattern }),
+      ...(inspected.ticketSupplement && { ticketSupplement: inspected.ticketSupplement }),
+      ...("optionalHtml" in inspected && inspected.optionalHtml === true && { optionalHtml: true }),
       caseId: inspected.caseId,
       eventId,
       sourceUrl: inspected.authority.sourceUrl,
@@ -165,6 +169,9 @@ export async function reviewProgramRepairEvent(db: PrismaClient, command: Repair
         ...(inspected.healthy.linkedText && { linkedText: inspected.healthy.linkedText }),
         ...(inspected.healthy.requiredHtml && { requiredHtml: inspected.healthy.requiredHtml }),
         ...(inspected.healthy.chainedHtml && { chainedHtml: inspected.healthy.chainedHtml }),
+        ...(inspected.healthy.extraDocuments && {
+          extraDocuments: inspected.healthy.extraDocuments,
+        }),
       },
       failed: {
         sha256: inspected.failed.documentSha256,
@@ -172,6 +179,7 @@ export async function reviewProgramRepairEvent(db: PrismaClient, command: Repair
         ...(inspected.failed.linkedText && { linkedText: inspected.failed.linkedText }),
         ...(inspected.failed.requiredHtml && { requiredHtml: inspected.failed.requiredHtml }),
         ...(inspected.failed.chainedHtml && { chainedHtml: inspected.failed.chainedHtml }),
+        ...(inspected.failed.extraDocuments && { extraDocuments: inspected.failed.extraDocuments }),
       },
     };
   }

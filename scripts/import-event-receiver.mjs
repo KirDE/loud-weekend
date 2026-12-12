@@ -101,6 +101,8 @@ function programRepairPrompt(event, runbook) {
     "Compare failed-child.html and healthy-child.html when a required HTML child was captured. " +
     "For readyFollow, match each file to the exact article in childDocuments, even when their URLs differ. " +
     "For readyChain, compare the first and terminal HTML files from both captures in chainDocuments. " +
+    "For readyDocuments, compare extraDocuments by role, honoring missing pages and formats. " +
+    "Use only the supplied files. Do not fetch any addresses in this evidence. " +
     "Use their bound roles, URLs, times and hashes to identify the exact pages. " +
     "Preserve the previous parser's extraction and output contract. Write the smallest complete change " +
     "to replacement.js in the same case directory, using the official evidence for both captures. " +

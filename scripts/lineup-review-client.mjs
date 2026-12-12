@@ -96,6 +96,7 @@ export async function runProgramRepairClient(args, config, launch, root) {
   if (
     result.status === "ready" ||
     result.status === "readyChain" ||
+    result.status === "readyDocuments" ||
     result.status === "readyFollow"
   )
     return saveRepairCase(result, root);

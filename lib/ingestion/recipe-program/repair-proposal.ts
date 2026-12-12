@@ -6,6 +6,7 @@ import {
   captureInput,
   captureInputFor,
   chainedHtmlCaptures,
+  supplementCaptures,
   programCaptureInputSchema,
   sha256Text,
 } from "../recipes/capture.ts";
@@ -14,6 +15,7 @@ import { programCaptureInput } from "../recipes/program-captures.ts";
 import {
   matchesProgramRegistration,
   isRequiredHtmlProgramScope,
+  isTicketDocumentScope,
   isChainedHtmlProgramScope,
   programAuthorityReceipt,
   programPairSha256,
@@ -65,6 +67,11 @@ const targetSchema = z.union([
     ...target,
     captures: chainedHtmlCaptures,
     programEvidence: programSelectionEvidence.refine(isChainedHtmlProgramScope),
+  }),
+  z.strictObject({
+    ...target,
+    captures: supplementCaptures,
+    programEvidence: programSelectionEvidence.refine(isTicketDocumentScope),
   }),
 ]);
 const preparation = z.strictObject({

@@ -289,6 +289,15 @@ discovery selected each URL from the intermediate document. Upgrade the
 receiver, relay and client together before selecting a chained source.
 Older relay or client versions reject the versioned response.
 
+For `readyDocuments`, use the `extraDocuments` list for each sample. Each
+present role names a private file with its URL, HTML or JSON format, observation
+time and hash. An optional HTML role can be explicitly absent. For a fixed
+ticket supplement, the primary page when configured and the stock response
+are required in both samples, in order, at the exact approved addresses.
+The URLs are evidence only. Do not fetch them or execute the documents.
+Update the receiver, relay, repair command, case files helper and client
+together before enabling this response.
+
 Create `/var/lib/loud-weekend-program-repair` with the OpenClaw service
 account as its owner. Use the existing systemd tmpfiles cleanup on that
 host to discard case files after a day. Set the account and group to the

@@ -7,6 +7,7 @@ import { BlockList, isIP } from "node:net";
 import { Readable } from "node:stream";
 import { SOURCE_HTTP_HEADERS } from "../source-http-headers.ts";
 import type { RecipeDocumentRequestOptions } from "./acquisition.ts";
+import { ticketDocumentRoutes } from "./program-captures.ts";
 import { discoverProgramHtmlChildren, provesProgramHtmlChainLink } from "./program-html-links.ts";
 import { recipeBinding } from "./schema.ts";
 
@@ -97,13 +98,22 @@ export function createNativeRecipeRequest(
   getOnce: Get = get,
 ) {
   const binding = recipeBinding.parse(bindingInput);
-  const { hostname } = new URL(binding.origin);
+  const tickets = ticketDocumentRoutes(binding);
   const fetchPaths = binding.entryFetchPath ? [binding.entryFetchPath] : binding.documentPaths;
   const paths = new Map(fetchPaths.map((path) => [binding.origin + path, path]));
 
   const entryUrl = binding.origin + binding.entryPath;
   return async (url: string, { signal, linkedHtmlParent }: RecipeDocumentRequestOptions) => {
     let path = paths.get(url);
+    let { hostname } = new URL(binding.origin);
+    if (tickets) {
+      const index = tickets.findIndex(({ requestedUrl }) => requestedUrl === url);
+      if (index < 0 || (index > 0 && linkedHtmlParent?.url !== tickets[index - 1].url))
+        throw new Error("Recipe document is outside its registered binding");
+      const approved = new URL(tickets[index].requestedUrl);
+      hostname = approved.hostname;
+      path = approved.pathname + approved.search;
+    }
     if (binding.linkedHtmlChain && url !== entryUrl)
       path =
         linkedHtmlParent && provesProgramHtmlChainLink(binding, linkedHtmlParent, url)

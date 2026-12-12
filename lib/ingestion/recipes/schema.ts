@@ -50,6 +50,27 @@ const editionPathPrefix = z
   .regex(/^(?:\/[a-z0-9][a-z0-9-]*)*\/(?:[a-z0-9][a-z0-9-]*)?\{year\}-$/u)
   .refine((value) => value !== "/{year}-");
 const programHtmlRole = id.refine((value) => value !== "entry");
+// Only exact public GET documents. A reviewed numeric product/category query is part of the URL.
+const ticketRoute = z
+  .string()
+  .max(MAX_DOCUMENT_URL_LENGTH)
+  .refine((value) => {
+    const url = URL.parse(value);
+    return (
+      !!url &&
+      origin.safeParse(url.origin).success &&
+      path.safeParse(url.pathname).success &&
+      (!url.search || /^\?[a-zA-Z][a-zA-Z0-9_-]{0,31}=\d{1,32}$/u.test(url.search)) &&
+      value === url.origin + url.pathname + url.search
+    );
+  });
+const ticketSupplement = z.strictObject({
+  role: programHtmlRole,
+  url: ticketRoute,
+  format: z.enum(["html", "json"]),
+  purchaseUrl: ticketRoute,
+  primary: z.strictObject({ role: programHtmlRole, targetPath: path }).optional(),
+});
 const programHtmlChild = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("pinnedLink"),
@@ -123,6 +144,7 @@ export const recipeBinding = z
     linkedText: z.strictObject({ documentPath: path, selector }).optional(),
     linkedHtml: z.strictObject({ children: programHtmlChildren }).optional(),
     linkedHtmlChain: programHtmlChain.optional(),
+    ticketSupplement: ticketSupplement.optional(),
   })
   .refine(
     (binding) =>
@@ -140,6 +162,19 @@ export const recipeBinding = z
           /\.m?js$/.test(binding.linkedText.documentPath))),
   )
   .refine((binding) => {
+    if (binding.ticketSupplement) {
+      const { role, url, primary } = binding.ticketSupplement;
+      const paths = new Set([binding.entryPath, binding.entryFetchPath]);
+      return (
+        binding.documentPaths.length === 1 &&
+        !binding.entryMaxBytes &&
+        !binding.linkedHtml &&
+        !binding.linkedHtmlChain &&
+        !binding.linkedText &&
+        (!primary || (primary.role !== role && !paths.has(primary.targetPath))) &&
+        ![...paths, primary?.targetPath].some((item) => item && binding.origin + item === url)
+      );
+    }
     if (binding.linkedHtmlChain) {
       const { first, second } = binding.linkedHtmlChain;
       return (
@@ -913,6 +948,8 @@ export function validateRecipePair(bindingInput: unknown, recipeInput: unknown) 
   const recipe = importerRecipe.parse(recipeInput);
   if (binding.registeredFetchUrl)
     throw new RecipeTargetError("Registered fetch overrides require an executable recipe");
+  if (binding.ticketSupplement)
+    throw new RecipeTargetError("Ticket supplements require a verified executable recipe");
   if (
     binding.entryFetchPath !== undefined &&
     (recipe.steps.length !== 1 ||

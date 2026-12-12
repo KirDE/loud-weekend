@@ -12,7 +12,25 @@ import {
   type ProgramHtmlDiscovery,
 } from "./program-html-links.ts";
 import { RecipeReplayError } from "./replay.ts";
-import { recipeBinding, type RecipeBinding } from "./schema.ts";
+import { recipeBinding, recipeEntryFetchUrl, type RecipeBinding } from "./schema.ts";
+
+/** Ordered public inputs pinned by the reviewed source pair. The checkout link is never a request. */
+export function ticketDocumentRoutes(binding: RecipeBinding) {
+  const supplement = binding.ticketSupplement;
+  if (!supplement) return;
+  const { primary, role, url, format } = supplement;
+  const html = (stepId: string, path: string) => ({
+    stepId,
+    format: "html" as const,
+    url: binding.origin + path,
+    requestedUrl: binding.origin + path,
+  });
+  return [
+    { ...html("entry", binding.entryPath), requestedUrl: recipeEntryFetchUrl(binding) },
+    ...(primary ? [html(primary.role, primary.targetPath)] : []),
+    { stepId: role, format, url, requestedUrl: url },
+  ];
+}
 
 /** Match parser input against the immutable registered binding. */
 export function programCaptureInput(
@@ -73,6 +91,24 @@ export function prepareProgramCaptureInput(
   chainProof?: ProgramHtmlChainProof,
 ) {
   const { editionYear } = binding;
+  const tickets = ticketDocumentRoutes(binding);
+  if (tickets) {
+    if (tickets.length !== captures.length)
+      throw new RecipeReplayError("Incomplete ticket supplement");
+    const documents = tickets.map(({ stepId, url, format }, index) => {
+      const parsed = parseProgramCapture(binding, captures[index]);
+      if (
+        !parsed.success ||
+        parsed.data.url !== url ||
+        parsed.data.format !== format ||
+        !parsed.data.body.trim() ||
+        (index && parsed.data.observedAt < captures[index - 1].observedAt)
+      )
+        throw new RecipeReplayError("Invalid ticket supplement document");
+      return { ...parsed.data, stepId };
+    });
+    return { editionYear, documents, linkedHtml: undefined };
+  }
   if (binding.linkedHtmlChain) {
     const snapshot = recipeBinding.parse(binding);
     const chain = snapshot.linkedHtmlChain;
@@ -171,6 +207,7 @@ export function requiredProgramHtmlChild(binding: RecipeBinding) {
 
 /** Expected count for immutable native program bindings that do not discover optional roles. */
 export function nativeProgramDocumentCount(binding: RecipeBinding) {
+  if (binding.ticketSupplement) return binding.ticketSupplement.primary ? 3 : 2;
   if (binding.linkedHtmlChain) return 3;
   if (binding.linkedHtml) return binding.linkedHtml.children.length === 1 ? 2 : undefined;
   if (binding.linkedText) return 2;

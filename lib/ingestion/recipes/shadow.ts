@@ -1,7 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { createProgramAcquirer, createRecipeAcquirer } from "./acquisition.ts";
-import { sha256Text } from "./capture.ts";
+import { sha256Text, supportsCaptureFormat } from "./capture.ts";
 import {
   loadApplicableRecipeDraft,
   loadApplicableStoredRecipeDraft,
@@ -10,7 +10,14 @@ import {
 } from "./drafts.ts";
 import { createNativeRecipeRequest } from "./native-transport.ts";
 import { createPostgresRecipeOriginBudget } from "./postgres-origin-budget.ts";
-import { matchesProgramRegistration, readProgramSelectionSource } from "./program-selection.ts";
+import {
+  matchesProgramDocumentAuthority,
+  matchesProgramRegistration,
+  matchesProgramSourceAuthority,
+  programShadowScope,
+  readProgramSelectionSource,
+} from "./program-selection.ts";
+import { recipeEntryFetchUrl } from "./schema.ts";
 import { recipeCollectionOutcome } from "./replay.ts";
 
 /** Administrator-only diagnostics. The transport limiter is the only mutable dependency. */
@@ -52,6 +59,7 @@ export const programShadowInput = z.strictObject({
   sourceSha256: z.hash("sha256"),
   pairSha256: z.hash("sha256"),
   programSha256: z.hash("sha256"),
+  scope: programShadowScope.optional(),
   selection: z.strictObject({
     generation: z.int().min(0).max(2147483647),
     revision: revision.nullable(),
@@ -84,12 +92,14 @@ function readProgramShadow(
         draft.kind !== "program" ||
         draft.editionId !== editionId ||
         draft.programSha256 !== pins.programSha256 ||
-        binding.documentPaths.length !== 1 ||
         binding.entryMaxBytes ||
-        binding.entryFetchPath ||
-        binding.linkedText ||
-        binding.linkedHtml ||
-        binding.linkedHtmlChain
+        (!pins.scope &&
+          (binding.documentPaths.length !== 1 ||
+            binding.entryFetchPath ||
+            binding.ticketSupplement ||
+            binding.linkedText ||
+            binding.linkedHtml ||
+            binding.linkedHtmlChain))
       )
         throw new Error("Expected the pinned direct program");
       const source = await readProgramSelectionSource(tx, sourceId, draft);
@@ -100,6 +110,18 @@ function readProgramShadow(
         !(await matchesProgramRegistration(tx, sourceId, draft, pins.registrationAuditId))
       )
         throw new Error("Program or registration changed");
+      if (pins.scope) {
+        const { authorityAuditId, ...scope } = pins.scope;
+        if (
+          !draft.recipe.verification ||
+          !matchesProgramDocumentAuthority(draft, scope) ||
+          !(await matchesProgramSourceAuthority(tx, source, authorityAuditId, {
+            ...source.identity,
+            ...scope,
+          }))
+        )
+          throw new Error("The current source approval does not cover this program");
+      }
 
       const [{ now }] = await tx.$queryRaw<
         [{ now: Date }]
@@ -159,18 +181,25 @@ export async function inspectProgramShadow(
   const [entry] = captures;
   const [receipt] = acquisition;
   if (
-    captures.length !== 1 ||
-    acquisition.length !== 1 ||
+    (!pins.scope && captures.length !== 1) ||
+    acquisition.length !== captures.length ||
     entry.format !== "html" ||
-    receipt.contentType !== "text/html" ||
+    (!pins.scope && receipt.contentType !== "text/html") ||
     entry.url !== before.source.sourceUrl ||
-    !entry.body.trim() ||
-    receipt.requestedUrl !== entry.url ||
-    receipt.finalUrl !== entry.url ||
-    receipt.status !== 200 ||
-    receipt.redirects.length
+    captures.some(({ url, format, body }, index) => {
+      const { requestedUrl, finalUrl, status, redirects, contentType } = acquisition[index];
+      return (
+        !body.trim() ||
+        requestedUrl !== (index === 0 ? recipeEntryFetchUrl(before.binding) : url) ||
+        finalUrl !== requestedUrl ||
+        status !== 200 ||
+        redirects.length ||
+        !contentType ||
+        !supportsCaptureFormat(contentType, format)
+      );
+    })
   )
-    throw new Error("Expected one direct HTML document");
+    throw new Error("Expected direct HTML entry and exactly the approved source documents");
   const preview = await previewRecipeDraft(
     db,
     { sourceId: pins.sourceId, revision: pins.revision },

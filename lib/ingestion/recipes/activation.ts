@@ -27,6 +27,7 @@ import {
   isArchiveProgramScope,
   isChainedHtmlProgramScope,
   isRequiredHtmlProgramScope,
+  isTicketDocumentScope,
   matchesProgramSourceAuthority,
   matchesProgramRegistration,
   prepareProgramSelection,
@@ -105,9 +106,10 @@ function prepareActivationIntent(input: ActivationChange) {
   const program = programEvidence !== undefined;
   const archiveProgram = program && isArchiveProgramScope(programEvidence);
   const chainedProgram = program && isChainedHtmlProgramScope(programEvidence);
-  const requiredHtmlProgram = program && isRequiredHtmlProgramScope(programEvidence);
+  const supplement = program && isTicketDocumentScope(programEvidence);
+  const requiredHtmlProgram = program && !supplement && isRequiredHtmlProgramScope(programEvidence);
   const maxCaptures =
-    archive || archiveProgram ? 1 : chainedProgram ? 3 : program ? 2 : MAX_DOCUMENTS;
+    archive || archiveProgram ? 1 : chainedProgram || supplement ? 3 : program ? 2 : MAX_DOCUMENTS;
   if (submitted.length > maxCaptures)
     throw new RecipeSelectionInputError("Unexpected captured document count");
   const captures = submitted.map(({ url, format, observedAt, body }, index) => {

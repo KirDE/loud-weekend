@@ -92,6 +92,123 @@ test("single pinned direct HTTPS GET uses the registered name for Host and certi
   assert.equal(http.headers["accept-encoding"], "identity");
 });
 
+test("the approved ticket document owns its exact GET, budget, identity and sealed proof", async () => {
+  const url = "https://inventory.example.test/passes?category=271";
+  const purchaseUrl = "https://orders.example.test/checkout";
+  const ticketSupplement = { url, purchaseUrl, role: "stock", format: "html" };
+  const pair = { ...programBinding, ticketSupplement };
+  const target = origin + programBinding.entryFetchPath;
+  for (const change of [
+    { role: "entry" },
+    { method: "POST" },
+    { headers: {} },
+    { format: "text" },
+    { url: entry },
+    { url: target },
+    { url: url + "&cat=1" },
+    { url: url + "#x" },
+    { url: "https://127.0.0.1/pass" },
+    { url: "https://user@catalog.example.test/pass" },
+    { purchaseUrl: "http://orders.example.test/" },
+    { primary: { role: "stock", targetPath: "/feed" } },
+  ])
+    assert(
+      !recipeBinding.safeParse({ ...pair, ticketSupplement: { ...ticketSupplement, ...change } })
+        .success,
+    );
+  const mock = transport({ headers: { "content-type": "text/html" } });
+  const hosts = [];
+  const request = createNativeRecipeRequest(
+    pair,
+    async (host) => {
+      hosts.push(host);
+      return [publicV4];
+    },
+    mock.get,
+  );
+  const parent = {
+    url: entry,
+    format: "html",
+    body: "Fixture",
+    observedAt: "2026-12-10T09:00:00.000Z",
+  };
+  await assert.rejects(request(url, options()));
+  for (const address of [entry, purchaseUrl, url + "1", new URL(url).origin + "/passes"])
+    await assert.rejects(request(address, { ...options(), linkedHtmlParent: parent }));
+  assert.deepEqual(hosts, []);
+  const now = () => Date.parse(parent.observedAt);
+  const calls = [];
+  const budget = createLocalRecipeOriginBudget(now);
+  const acquire = createProgramAcquirer(
+    request,
+    (origin) => {
+      calls.push(origin);
+      return budget(origin);
+    },
+    now,
+  );
+  const { captures, acquisition, failures } = await acquire(pair);
+  assert.deepEqual(failures, []);
+  assert.deepEqual(calls, [origin, new URL(url).origin]);
+  assert.deepEqual(hosts, [new URL(origin).hostname, new URL(url).hostname]);
+  const [first, child] = mock.calls;
+  assert.equal(first.signal, child.signal);
+  assert.equal(child.headers.host, hosts[1]);
+  assert.equal(child.servername, hosts[1]);
+  assert.equal(child.path, "/passes?category=271");
+  assert.equal(child.rejectUnauthorized, true);
+  assert.deepEqual(
+    captures.map((item) => item.url),
+    [entry, url],
+  );
+  assert.deepEqual(
+    acquisition.map((item) => item.finalUrl),
+    [target, url],
+  );
+  const expires = "2026-12-11T09:00:00.000Z";
+  const verified = { ...program, verification: program.source };
+  const sealed = prepareProgramCaptureSet(pair, verified, captures, expires, acquisition);
+  const replay = (binding, evidence) =>
+    verifySealedProgramCaptures(
+      binding,
+      verified,
+      sealed.sha256,
+      sealed.manifest,
+      evidence,
+      parent.observedAt,
+    );
+  assert.equal(replay(pair, captures).status, "verified");
+  assert.equal(
+    replay(pair, [captures[0], { ...captures[1], body: "different" }]).status,
+    "invalid",
+  );
+  assert.equal(
+    replay({ ...pair, ticketSupplement: { ...ticketSupplement, url: purchaseUrl } }, captures)
+      .status,
+    "invalid",
+  );
+  assert.throws(() =>
+    prepareProgramCaptureSet(pair, verified, captures, expires, [
+      acquisition[0],
+      { ...acquisition[1], finalUrl: purchaseUrl },
+    ]),
+  );
+  const paused = createProgramAcquirer(
+    async (address) =>
+      address === target
+        ? new Response("entry", { headers: { "content-type": "text/html" } })
+        : new Response(null, { status: 429, headers: { "retry-after": "120" } }),
+    budget,
+    now,
+  );
+  assert.equal((await paused(pair)).failures[0].reason, "http");
+  const held = await acquire(pair);
+  assert.equal(held.failures[0].stepId, "stock");
+  assert.equal(held.failures[0].reason, "originPaused");
+  assert.deepEqual(held.captures, []);
+  assert.deepEqual(hosts.slice(2), [new URL(origin).hostname]);
+});
+
 test("an executable entry keeps the logical source and seals the sole explicit HTTPS request", async () => {
   const target = origin + programBinding.entryFetchPath;
   const observedAt = "2026-12-10T09:00:00.000Z";

@@ -47,7 +47,7 @@ function artifact(item, limit) {
   return { sha256, text };
 }
 
-function linkedArtifact(item, origin, { html, maxBytes }) {
+function linkedArtifact(item, origin, { html, maxBytes, exactUrl }) {
   const { url, observedAt, role } = item ?? {};
   const address = URL.parse(url ?? "");
   if (
@@ -55,7 +55,7 @@ function linkedArtifact(item, origin, { html, maxBytes }) {
     address?.origin !== origin ||
     address.username ||
     address.password ||
-    address.search ||
+    (exactUrl ? url !== exactUrl : address.search) ||
     address.hash ||
     address.href !== url ||
     (html && !matches(role, /^[a-z][a-z0-9_-]{0,63}$/u)) ||
@@ -63,6 +63,101 @@ function linkedArtifact(item, origin, { html, maxBytes }) {
   )
     throw new Error("Invalid linked program repair evidence");
   return { url, observedAt, ...(html && { role }), ...artifact(item, maxBytes) };
+}
+
+function repairDocuments(body, origin) {
+  const { optionalHtml, ticketSupplement, healthy, failed, sourceUrl } = body;
+  const reject = () => {
+    throw new Error("Invalid extra program repair evidence");
+  };
+  if (
+    optionalHtml === true
+      ? ticketSupplement !== undefined
+      : optionalHtml !== undefined || !ticketSupplement
+  )
+    reject();
+  const validUrl = (value) => {
+    const url = URL.parse(value ?? "");
+    return (
+      url?.protocol === "https:" &&
+      !url.port &&
+      value === url.origin + url.pathname + url.search &&
+      (!url.search || /^\?[a-zA-Z][a-zA-Z0-9_-]{0,31}=\d{1,32}$/u.test(url.search))
+    );
+  };
+  const expected = [];
+  if (ticketSupplement) {
+    const { role, url, format, primary, purchaseUrl } = ticketSupplement;
+    if (
+      !hasKeys(
+        ticketSupplement,
+        primary ? "format,primary,purchaseUrl,role,url" : "format,purchaseUrl,role,url",
+      )
+    )
+      reject();
+    if (!validUrl(url) || !validUrl(purchaseUrl) || !["html", "json"].includes(format)) reject();
+    if (primary) {
+      if (
+        !hasKeys(primary, "role,targetPath") ||
+        !matches(primary.targetPath, /^\/[a-zA-Z0-9_~./-]{0,199}$/u)
+      )
+        reject();
+      expected.push({ role: primary.role, url: origin + primary.targetPath, format: "html" });
+    }
+    expected.push({ role, url, format });
+  }
+  const capture = (item) => {
+    const parts = item.extraDocuments;
+    if (
+      !Array.isArray(parts) ||
+      !parts.length ||
+      parts.length > 2 ||
+      (ticketSupplement && parts.length !== expected.length)
+    )
+      reject();
+    const roles = new Set(["entry"]);
+    const urls = new Set([sourceUrl]);
+    let previous;
+    const extraDocuments = parts.map((part, index) => {
+      const { role, format } = part;
+      if (!matches(role, /^[a-z][a-z0-9_-]{0,63}$/u) || roles.has(role)) reject();
+      roles.add(role);
+      if (optionalHtml && part.absent === true && hasKeys(part, "absent,role"))
+        return { role, absent: true };
+      const pin = expected[index];
+      if (
+        part.absent !== undefined ||
+        format !== (pin?.format ?? "html") ||
+        (pin && pin.role !== role) ||
+        urls.has(part.url) ||
+        (previous && part.observedAt < previous)
+      )
+        reject();
+      urls.add(part.url);
+      previous = part.observedAt;
+      return {
+        ...linkedArtifact(part, pin ? new URL(pin.url).origin : origin, {
+          html: true,
+          exactUrl: pin?.url,
+          maxBytes: programRepairSourceLimit,
+        }),
+        format,
+      };
+    });
+    return { ...artifact(item, programRepairSourceLimit), extraDocuments };
+  };
+  const control = capture(healthy);
+  const fault = capture(failed);
+  if (
+    control.extraDocuments.length !== fault.extraDocuments.length ||
+    control.extraDocuments.some(({ role }, i) => fault.extraDocuments[i].role !== role)
+  )
+    reject();
+  return {
+    ...(optionalHtml ? { optionalHtml } : { ticketSupplement }),
+    healthy: control,
+    failed: fault,
+  };
 }
 
 function repairInspection(body, event) {
@@ -84,7 +179,7 @@ function repairInspection(body, event) {
     ![editionYear, generation, revision].every((value) => Number.isSafeInteger(value) && value > 0)
   )
     throw new Error("Invalid program repair inspection");
-  const keys = ["linkedText", "requiredHtml", "chainedHtml"];
+  const keys = ["linkedText", "requiredHtml", "chainedHtml", "extraDocuments"];
   const pair = keys.filter((key) => healthy?.[key] !== undefined);
   if (pair.length > 1 || keys.some((key) => pair.includes(key) !== (failed?.[key] !== undefined)))
     throw new Error("Incomplete program repair pair");
@@ -93,6 +188,12 @@ function repairInspection(body, event) {
     throw new Error("Invalid chained program repair response");
   const linked = healthy?.[linkedKey];
   const origin = new URL(sourceUrl).origin;
+  const documents = body.status === "readyDocuments";
+  if (
+    documents !== (linkedKey === "extraDocuments") ||
+    (!documents && (body.ticketSupplement !== undefined || body.optionalHtml !== undefined))
+  )
+    throw new Error("Invalid program repair document scope");
   const follow = registeredFollowRoute(body.followLinkPattern, editionYear);
   if (
     body.status === "readyFollow"
@@ -152,8 +253,12 @@ function repairInspection(body, event) {
     generation,
     revision,
     program: artifact(program, programRepairSourceLimit),
-    healthy: chain?.[0] ?? capture(healthy),
-    failed: chain?.[1] ?? capture(failed),
+    ...(documents
+      ? repairDocuments(body, origin)
+      : {
+          healthy: chain?.[0] ?? capture(healthy),
+          failed: chain?.[1] ?? capture(failed),
+        }),
   };
 }
 
@@ -180,7 +285,7 @@ export function executeProgramRepair(command, args, request, launch, blockedExit
   if (status !== 0) throw new Error("Unexpected program repair response");
   if (
     request.operation === inspectProgramRepair &&
-    (body?.status === "ready" || body?.status === "readyChain" || body?.status === "readyFollow")
+    ["ready", "readyChain", "readyFollow", "readyDocuments"].includes(body?.status)
   )
     return repairInspection(body, request.event);
   if (

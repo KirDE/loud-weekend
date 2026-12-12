@@ -180,6 +180,8 @@ export function validateStoredRecipeDraft(
   const recipe = recipeProgram.parse(recipeInput);
   const verifiesChain = binding.linkedHtmlChain && recipe.verificationExecution === "perDocument";
   const follow = followProgramHtmlChild(binding);
+  if (binding.ticketSupplement && (!recipe.verification || recipe.verificationExecution))
+    throw new RecipeTargetError("Ticket supplements require a verifier over the exact documents");
   if (
     ((binding.registeredFetchUrl || follow) && !recipe.verification) ||
     (follow && recipe.verificationExecution)

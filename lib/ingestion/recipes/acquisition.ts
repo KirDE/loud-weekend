@@ -15,6 +15,7 @@ import {
   programDocumentMaxBytes,
   programDocumentRoutes,
   provesLinkedTextRoute,
+  ticketDocumentRoutes,
 } from "./program-captures.ts";
 import {
   discoverProgramHtmlChainLink,
@@ -261,6 +262,7 @@ export function createProgramAcquirer(
       binding.origin,
       route.stepId === "entry" ? recipeEntryFetchUrl(binding) : route.url,
       binding.linkedText ||
+        binding.ticketSupplement ||
         binding.linkedHtml ||
         binding.linkedHtmlChain ||
         binding.entryMaxBytes ||
@@ -304,6 +306,35 @@ export function createProgramAcquirer(
     };
     if (binding.registeredFetchUrl && receipt.contentType === null)
       return unavailable("entry", { reason: "unexpectedContentType" });
+    const tickets = ticketDocumentRoutes(binding);
+    if (tickets) {
+      if (!receipt.contentType) return unavailable("entry", { reason: "unexpectedContentType" });
+      if (!parent.body.trim()) return unavailable("entry", { reason: "emptyBody" });
+      const captures = [parent];
+      const acquisition = [receipt];
+      for (const { stepId, requestedUrl, format } of tickets.slice(1)) {
+        const previous = captures.at(-1)!;
+        const item = await acquireOne(
+          new URL(requestedUrl).origin,
+          requestedUrl,
+          format,
+          MAX_DOCUMENT_BYTES,
+          signal,
+          deadline,
+          previous,
+        );
+        if ("reason" in item) return unavailable(stepId, item);
+        if (!item.receipt.contentType)
+          return unavailable(stepId, { reason: "unexpectedContentType" });
+        if (!item.body.trim()) return unavailable(stepId, { reason: "emptyBody" });
+        if (item.observedAt < previous.observedAt)
+          return unavailable(stepId, { reason: "transport" });
+        const { receipt: proof, ...data } = item;
+        captures.push({ ...data, url: requestedUrl });
+        acquisition.push(proof);
+      }
+      return { captures, acquisition, failures: [] };
+    }
     if (binding.linkedHtmlChain) {
       const { first, second } = binding.linkedHtmlChain;
       if (receipt.contentType === null)
