@@ -312,6 +312,7 @@ export function completeStagedRecipeReview(
             )
           : undefined;
       const admissionWarning =
+        !match.programCompleteCandidate &&
         match.programRequiredHtml &&
         candidatePlan?.status === "planned" &&
         !candidatePlan.result.publishable &&
@@ -325,7 +326,6 @@ export function completeStagedRecipeReview(
         (await planProgramRosterAdditions(tx, match.baseline, candidatePlan));
       const completePlanSha256 =
         !rosterAdditions &&
-        !admissionWarning &&
         match.programCompleteCandidate &&
         !match.programDiagnostic &&
         match.programCandidate &&

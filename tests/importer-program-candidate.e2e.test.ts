@@ -123,6 +123,7 @@ type Observation = {
   stockUnknown?: boolean;
   hiddenDate?: boolean;
   movedDateLocator?: boolean;
+  movedArtistLocator?: boolean;
   city?: string;
   warningOnly?: boolean;
   rosterTitle?: string;
@@ -645,6 +646,7 @@ async function fixture(
     stockUnknown = false,
     hiddenDate = false,
     movedDateLocator = false,
+    movedArtistLocator = false,
     city = currentCity,
     warningOnly = false,
     rosterTitle: title = rosterTitle,
@@ -758,7 +760,7 @@ async function fixture(
       lineup
         .map(
           (name, index) =>
-            "<span data-fixture-artist" +
+            (movedArtistLocator ? "<span data-revised-artist" : "<span data-fixture-artist") +
             (storedVerification && index < headlinerCount ? " data-headliner" : "") +
             ">" +
             name +
@@ -4639,6 +4641,44 @@ test("stored verification bounds the paired UTF-8 capture before selection and d
   });
   assert.deepEqual(await f.publications(), []);
   assert.deepEqual({ lineup: await f.lineup(), context: await f.baseline() }, before);
+});
+
+test("an undated verified announcement permits a parser repair without inventing dates", async (t) => {
+  const f = await fixture(t, undefined, undefined, "undated", "/tickets", "rosterAdditions");
+  await db.user.upsert({
+    where: { id: OPERATOR_ID },
+    create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
+    update: { email: OPERATOR_EMAIL, role: "ADMIN" },
+  });
+  const where = { id: f.edition.id };
+  await db.festivalEdition.update({ where, data: { startDate: null, endDate: null } });
+  const before = await f.baseline();
+  assert.deepEqual((await f.observe()).result, { status: "unchanged" });
+  const drift = { movedArtistLocator: true };
+  const failed = await f.observe(drift);
+  assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
+  assert(failed.event?.profile === "program-repair");
+  const event = programRepairEvent.parse((await prepareImportEvent(db, failed.event)).event);
+  const review = { actorId: OPERATOR_ID, event };
+  const ready = await reviewProgramRepairEvent(db, {
+    operation: "inspectProgramRepairEvent",
+    ...review,
+  });
+  assert(ready.status === "ready");
+  const apply = {
+    ...review,
+    operation: "applyProgramRepairEvent" as const,
+    caseId: ready.caseId,
+    source: ready.program.text.replace("[data-fixture-artist]", ".acts > span"),
+  };
+  const receipt = await reviewProgramRepairEvent(db, apply);
+  assert(receipt.status === "applied", JSON.stringify(receipt));
+  assert.deepEqual(await reviewProgramRepairEvent(db, apply), receipt);
+  const replay = await f.observe(drift);
+  assert.equal(replay.lease.pin.revision, receipt.revision);
+  assert.deepEqual(replay.result, { status: "unchanged" });
+  assert.deepEqual(await f.baseline(), before);
+  assert.deepEqual(await f.publications(), []);
 });
 
 test("an undated announcement rechecks corrected credits before signed additions only", async (t) => {

@@ -220,6 +220,15 @@ export function verifyRepairResult(
     status: "verified" as const,
     observation: {
       candidate: proof.candidate,
+      ...("sourceCredits" in proof &&
+        proof.sourceCredits && {
+          undatedEdition: {
+            id: capture.baseline.editionId,
+            year: authority.editionYear,
+            startDate: capture.baseline.startDate,
+            endDate: capture.baseline.endDate,
+          },
+        }),
       ...("editionInterval" in proof && { editionInterval: proof.editionInterval }),
       ...(proof.catalogueTitleInterval && { catalogueTitleInterval: proof.catalogueTitleInterval }),
       ...("announcementInterval" in proof && { announcementInterval: proof.announcementInterval }),

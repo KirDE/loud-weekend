@@ -245,7 +245,8 @@ leave them pending during a rollout. If the receiver still runs the older
 contract, failed delivery stays pending for the normal retry. Recovery
 fingerprints cover both keys.
 
-An unproven ordinary admission observation that still proves dates and
+For a required page without a complete candidate scope, an unproven
+ordinary admission observation that still proves dates and
 billing uses `candidate-admission-warning-inspect` and
 `candidate-admission-warning-hold`. The held receipt records
 `ordinaryAdmissionUnproven` and leaves ticket values and publication alone.
@@ -255,6 +256,10 @@ pending during rollback to an older worker and is covered by recovery
 fingerprint version 4.
 
 For `completeCandidateHold`, use the same protected candidate transport.
+This includes missing ordinary admission in a complete candidate. The
+decision covers the full plan. A new catalogue difference, a change in
+ordered credits or new review reasons require a new decision even when
+the admission warning repeats. Earlier admission holds remain readable.
 Install the matching receiver, client, date command and transport validator
 before enabling the source. These events share the v2 candidate queue
 with camping and require recovery fingerprint version 6.

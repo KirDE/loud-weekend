@@ -174,6 +174,21 @@ function repairMatchesEdition(
       );
     const { candidate, catalogueTitleInterval, announcementInterval, editionInterval } =
       observation;
+    // Undated announcements prove the edition and ordered credits, never an interval.
+    // Keep the catalogue interval pinned to the snapshot for each replay.
+    if (observation.undatedEdition) {
+      const { id, year, startDate, endDate } = observation.undatedEdition;
+      return (
+        baseline.version === 4 &&
+        baseline.editionId === id &&
+        baseline.year === year &&
+        baseline.startDate === startDate &&
+        baseline.endDate === endDate &&
+        candidate.sourceUrl === entryUrl &&
+        candidate.startDate === undefined &&
+        candidate.endDate === undefined
+      );
+    }
     if ("camping" in candidate && candidate.camping)
       return (
         baseline.version === 5 &&

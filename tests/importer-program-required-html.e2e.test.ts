@@ -511,7 +511,8 @@ async function exerciseRequiredHtml(
   const warning = await run(true);
   assert.deepEqual(warning.result, { status: "reviewPending" });
   assert.equal(warning.stored.stagedAttempt?.status, "REVIEW");
-  const key = "import-candidate-admission-warning-v1-recipe-" + warning.attemptId;
+  const queue = complete ? "review-v2" : "admission-warning-v1";
+  const key = "import-candidate-" + queue + "-recipe-" + warning.attemptId;
   await db.operationalState.update({ where: { key }, data: { updatedAt: new Date(0) } });
   const events: unknown[] = [];
   assert.deepEqual(
@@ -525,7 +526,7 @@ async function exerciseRequiredHtml(
     { delivered: 1, failed: 0 },
   );
   const event = programCandidateReviewEvent.parse(events[0]);
-  assert.equal(event.decision, "admissionWarningHold");
+  assert.equal(event.decision, complete ? "completeCandidateHold" : "admissionWarningHold");
   const ready = await reviewProgramCandidateHold(db, {
     operation: "inspectProgramCandidateEvent",
     actorId: OPERATOR_ID,
@@ -540,10 +541,36 @@ async function exerciseRequiredHtml(
     decisionSha256: ready.decisionSha256,
   };
   const held = await reviewProgramCandidateHold(db, command);
-  assert.equal(held.reason, "ordinaryAdmissionUnproven");
+  assert.equal(held.reason, complete ? "unresolvedCandidate" : "ordinaryAdmissionUnproven");
   assert.deepEqual(await reviewProgramCandidateHold(db, command), held);
   assert.deepEqual(await verifyDispatchEvent(db, event), { ready: false, obsolete: true });
   assert.deepEqual(await baseline(), before);
+
+  if (complete && !supplement) {
+    const same = await run(true);
+    assert.equal(await readRecipeImportEvent(db, same.attemptId), null);
+    // The identical source warning now accompanies a new difference in the catalogue.
+    const where = { id: edition.id };
+    await db.festivalEdition.update({ where, data: { endDate: new Date("2027-06-07") } });
+    const changed = await run(true);
+    assert.deepEqual(changed.result, { status: "reviewPending" });
+    const pending = await readRecipeImportEvent(db, changed.attemptId);
+    assert(pending?.profile === "candidate" && pending.decision === "completeCandidateHold");
+    const fresh = programCandidateReviewEvent.parse((await prepareImportEvent(db, pending)).event);
+    const inspection = await reviewProgramCandidateHold(db, {
+      operation: "inspectProgramCandidateEvent",
+      actorId: OPERATOR_ID,
+      event: fresh,
+    });
+    assert(inspection.status === "ready" && "changeCount" in inspection && inspection.changeCount);
+    assert.notEqual(inspection.decisionSha256, ready.decisionSha256);
+    assert.equal(
+      (await reviewProgramCandidateHold(db, { ...command, event: fresh })).reason,
+      "intentMismatch",
+    );
+    await db.festivalEdition.update({ where, data: { endDate: new Date(endDate) } });
+    assert.deepEqual(await baseline(), before);
+  }
 
   // Model an independent change in the disposable catalogue before the next ordinary observation.
   await db.festivalEdition.update({
