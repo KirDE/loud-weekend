@@ -159,6 +159,12 @@ function repairMatchesEdition(
   baseline: RepairCase["baseline"],
 ) {
   if ("candidate" in observation) {
+    if ("diagnosticYear" in observation)
+      return (
+        baseline.version === 4 &&
+        observation.diagnosticYear === baseline.year &&
+        observation.candidate.sourceUrl === entryUrl
+      );
     const { candidate, catalogueTitleInterval, announcementInterval, editionInterval } =
       observation;
     if ("camping" in candidate && candidate.camping)

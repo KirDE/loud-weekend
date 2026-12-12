@@ -28,6 +28,7 @@ import type { FestivalCandidate, FieldEvidence } from "../types.ts";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
 import {
   copyVisibleDescendants,
+  hasCurrentEditionMarkers,
   hasCurrentLineupEdition,
   MAX_SCOPED_EVIDENCE_ELEMENTS,
   nonCreditMarkup,
@@ -64,6 +65,7 @@ export const storedVerificationAuthority = z
   .strictObject({
     sha256: z.hash("sha256"),
     reviewOnly: z.literal(true).optional(),
+    diagnosticOnly: z.literal(true).optional(),
     reviewRosterAdditions: z.literal(true).optional(),
     partialAnnouncement: z.literal(true).optional(),
     reviewArtistCreation: z.literal(true).optional(),
@@ -82,12 +84,14 @@ export const storedVerificationAuthority = z
   .refine(
     ({
       reviewOnly,
+      diagnosticOnly,
       reviewRosterAdditions,
       documentRoles,
       partialAnnouncement,
       reviewArtistCreation,
       completeCandidate,
     }) =>
+      (!diagnosticOnly || (reviewOnly && !documentRoles && !reviewRosterAdditions)) &&
       (completeCandidate ? documentRoles && !partialAnnouncement : !documentRoles?.city) &&
       (!reviewArtistCreation || !!partialAnnouncement) &&
       (!reviewRosterAdditions ||
@@ -102,6 +106,18 @@ export const storedVerificationAuthority = z
       (!partialAnnouncement || (documentRoles && !reviewOnly && !reviewRosterAdditions)),
   );
 type StoredVerificationAuthority = z.infer<typeof storedVerificationAuthority>;
+
+export function isDirectDiagnosticEntry(binding: RecipeBinding) {
+  return (
+    !binding.pageSequence &&
+    !binding.ticketSupplement &&
+    !binding.entryFetchPath &&
+    !binding.entryMaxBytes &&
+    !binding.linkedHtml &&
+    !binding.linkedHtmlChain &&
+    !binding.linkedText
+  );
+}
 
 export function reviewsDatedAnnouncement(verification?: StoredVerificationAuthority) {
   return Boolean(
@@ -1087,6 +1103,7 @@ export function verifyRoleBoundStoredCandidate(
 function observeLocations(
   document: RecipeProgramDocument,
   proof: Extract<z.infer<typeof report>, { status: "confirmed" }>,
+  diagnosticOnly = false,
 ) {
   const html = load(document.body);
   const scope = readLineupRegion(html, proof.scope);
@@ -1115,16 +1132,18 @@ function observeLocations(
   const located = [proof.edition, ...proof.claims.map(({ witness }) => witness)].map(matches);
   if (
     !new RegExp(`\\b${proof.editionYear}\\b`, "u").test(proof.edition.text) ||
-    located.some((node) => node.length !== 1) ||
-    !hasCurrentLineupEdition(
-      html,
-      scope,
-      new Set(located.flatMap((node) => node.toArray())),
-      proof.editionYear,
-    )
+    located.some((node) => node.length !== 1)
   )
     return;
-  return true;
+  // A no-fact notice can explicitly contrast this edition with a later one.
+  if (diagnosticOnly)
+    return hasCurrentEditionMarkers(html, located[0].add(located[0].parents()), proof.editionYear);
+  return hasCurrentLineupEdition(
+    html,
+    scope,
+    new Set(located.flatMap((node) => node.toArray())),
+    proof.editionYear,
+  );
 }
 
 /** Project independently matched facts using only the actual document's provenance. */
@@ -1133,12 +1152,15 @@ export function verifyStoredCandidate(
   document: RecipeProgramDocument,
   authority: ProgramCandidateAuthority,
   verification: RecipeProgramResult | undefined,
+  diagnosticOnly = false,
 ) {
   if (
     verification?.status !== "parsed" ||
     document.stepId !== "entry" ||
     document.format !== "html" ||
-    !coversStoredVerification(authority.allowedFields)
+    (diagnosticOnly
+      ? authority.allowedFields.length !== 0
+      : !coversStoredVerification(authority.allowedFields))
   )
     return blocked;
   const verified = report.safeParse(verification.value);
@@ -1147,6 +1169,21 @@ export function verifyStoredCandidate(
   if (decoded.status === "blocked") return blocked;
   const { candidate } = decoded;
   const proof = verified.data;
+  if (diagnosticOnly) {
+    if (
+      decoded.status !== "diagnostic" ||
+      proof.status !== "confirmed" ||
+      proof.editionYear !== authority.editionYear ||
+      proof.claims.length ||
+      proof.artistListMode ||
+      proof.lineupScope ||
+      !/^[^\p{Cc}<>]{1,320}$/u.test(proof.edition.text) ||
+      !isDeepStrictEqual(candidate.warnings, [proof.edition.text]) ||
+      !observeLocations(document, proof, true)
+    )
+      return blocked;
+    return decoded;
+  }
   if (proof.status === "withheld") return storedVerificationDiagnostic(candidate);
   if (
     decoded.status !== "decoded" ||

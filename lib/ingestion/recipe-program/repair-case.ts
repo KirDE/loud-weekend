@@ -203,7 +203,14 @@ export function verifyRepairResult(
     draft.binding,
     input.documents[2],
   );
-  if (proof.status === "diagnostic") return repairBlocked("programCandidateEvidenceUnproven");
+  if (proof.status === "diagnostic") {
+    if ("profile" in authority && authority.evidenceAuthority.storedVerification?.diagnosticOnly)
+      return {
+        status: "verified" as const,
+        observation: { candidate: proof.candidate, diagnosticYear: authority.editionYear },
+      };
+    return repairBlocked("programCandidateEvidenceUnproven");
+  }
   if (proof.status === "blocked" || "observation" in proof) return proof;
   if (
     "profile" in authority &&
@@ -405,6 +412,16 @@ async function readHealthyCapture(
           !diagnosticObservationMatches(acknowledgement, candidate.normalized, candidate.warnings)
         )
           return null;
+        if (
+          "profile" in authority &&
+          authority.evidenceAuthority.storedVerification?.diagnosticOnly
+        )
+          return {
+            captureId,
+            dateApproval: null,
+            reviewWarnings,
+            completedAt: acknowledgement.completedAt.toISOString(),
+          };
       } else {
         // Older receipts still bind the sealed no-fact outcome and exact staged candidate.
         const proof = readProgramCandidate(candidate.normalized, manifest.documents[0], authority);

@@ -1036,6 +1036,18 @@ Neither branch writes catalogue facts, subscription notifications or playlists.
 Production cutover requires an accepted exact comparison and a verified
 review destination.
 
+A scheduled direct HTML entry can carry an independently verified notice
+without proposing catalogue changes. Audit the sole field `diagnostic`, the sole
+effect `manualReview` and the verifier digest. Select an empty `allowedFields`
+with `storedVerification.reviewOnly` and `storedVerification.diagnosticOnly`.
+The original candidate must contain only one warning and no evidence, years,
+billing flags or facts. The warning repeats one visible, edition-specific
+statement of at most 320 characters. The verifier confirms the same text through
+its entry location, scope and year with an empty claims list. A mismatch fails
+collection. The normal signed warning hold handles each episode once.
+The exact verified notice can serve as a repair control. A parser replacement
+must preserve that control and match the pinned verifier on the failed document.
+
 An executable candidate may take over a direct archive check
 with `evidenceAuthority.archiveOnly: true` and an empty `allowedFields`.
 The source must still be a current, directly acquired `manual_review`-only

@@ -206,7 +206,15 @@ type AlternateWitness =
   | "complete"
   | "unranked"
   | "undated"
+  | "diagnostic"
   | "camping";
+const diagnosticVerification = `
+function parse({documents:[doc],editionYear}) {
+ const html=cheerio.load(doc.body);
+ const text=html("main p").text();
+ if(!text.includes("Announcement "+editionYear)) return {status:"withheld"};
+ return {status:"confirmed",editionYear,scope:"main",edition:{role:"entry",selector:"p",text},claims:[]};
+}`;
 const campingProgram = `
 function parse({documents:[doc],editionYear}) {
  const html=cheerio.load(doc.body);
@@ -304,6 +312,15 @@ const unrankedVerification = String.raw`
 const verifiedFields = ["startDate", "endDate", "headliners", "lineup", "status"] as const;
 
 function storedProgram(slug: string, witness?: AlternateWitness) {
+  if (witness === "diagnostic")
+    return `
+    function parse({documents:[doc]}) {
+      const notice = cheerio.load(doc.body)(".notice").text();
+      return {candidate:{
+        festivalSlug:${JSON.stringify(slug)},schemaVersion:1,sourceUrl:doc.url,fetchedAt:doc.observedAt,
+        evidence:[],observedEditionYears:[],warnings:[notice],
+      }};
+    }`;
   if (witness === "complete")
     return `
       function parse({editionYear,documents:[doc]}) {
@@ -511,6 +528,7 @@ async function fixture(
   const camping = witness === "camping";
   const unranked = witness === "unranked";
   const undated = witness === "undated";
+  const diagnostic = witness === "diagnostic";
   const complete = witness === "complete";
   const claimedFields = undated
     ? undatedFields
@@ -642,6 +660,13 @@ async function fixture(
     oversizedPair = false,
     canonicalHref = url,
   }: Observation = {}) => {
+    if (diagnostic)
+      return [
+        '<head><link rel="canonical" href="' + url + '"></head><main>',
+        '<p class="' + (movedDateLocator ? "revised" : "notice") + '">',
+        contradictoryEdition ? "Conflicting notice" : "Announcement 2027 pending",
+        '</p><a href="/store">Merchandise</a></main>',
+      ].join("");
     if (camping) {
       const tag = movedDateLocator ? "span" : "time";
       const year = contradictoryEdition ? 2026 : editionYear;
@@ -770,6 +795,7 @@ async function fixture(
     ...(complete && { verification: completeVerification }),
     ...(unranked && { verification: unrankedVerification, verificationExecution: "perDocument" }),
     ...(undated && { verification: undatedVerification }),
+    ...(diagnostic && { verification: diagnosticVerification }),
   } as const;
   const registered = await registerRecipeDraft(db, scope, binding, recipe);
   assert("auditId" in registered);
@@ -827,6 +853,7 @@ async function fixture(
         fields: ["camping" as const],
         effects: ["publication" as const, "manualReview" as const],
       }),
+      ...(diagnostic && { fields: ["diagnostic" as const], effects: ["manualReview" as const] }),
     },
   });
   const fetchUrl = recipeEntryFetchUrl(binding);
@@ -900,10 +927,11 @@ async function fixture(
           },
     ...(stock && { allowedFields: ["ticketStatus" as const], evidenceAuthority: stockAuthority }),
     ...(verificationSha256 && {
-      allowedFields: [...claimedFields],
+      allowedFields: diagnostic ? [] : [...claimedFields],
       evidenceAuthority: {
         storedVerification: {
           sha256: verificationSha256,
+          ...(diagnostic && { diagnosticOnly: true, reviewOnly: true }),
           ...((unranked || complete) && { documentRoles: entryRoles }),
           ...(complete && { completeCandidate: { requiredFields: ["lineup" as const] } }),
           ...(undated && {
@@ -2965,6 +2993,77 @@ test("complete candidate hold retains a review-only date and expires on rollback
   });
   assert.equal(result.status, "blocked");
   assert.deepEqual(await f.publications(), []);
+});
+
+test("a verified no-fact program holds once and repairs the parser with no publication authority", async (t) => {
+  const localFetch = globalThis.fetch.bind(globalThis);
+  const f = await fixture(t, undefined, undefined, "diagnostic");
+  await db.user.upsert({
+    where: { id: OPERATOR_ID },
+    create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
+    update: { email: OPERATOR_EMAIL, role: "ADMIN" },
+  });
+  const original = await f.baseline();
+  const pending = await f.observe();
+  assert.deepEqual(pending.result, { status: "reviewPending" });
+  assert(pending.event?.profile === "candidate" && pending.event.decision === "warningHold");
+  assert.deepEqual(pending.capture.stagedAttempt?.candidate?.diffs, []);
+  assert.deepEqual(pending.capture.stagedAttempt?.candidate?.evidence, []);
+  const event = programCandidateReviewEvent.parse(
+    (await prepareImportEvent(db, pending.event)).event,
+  );
+  const { operatorRequest, readiness } = await candidateOperator(t, localFetch);
+  assert.deepEqual(await readiness(event), { ready: true, obsolete: false });
+  const inspected = operatorRequest({ operation: "inspectProgramCandidateEvent", event });
+  assert.deepEqual(inspected.warnings, ["Announcement 2027 pending"]);
+  const hold = {
+    operation: "holdProgramCandidateEvent",
+    event,
+    decisionSha256: inspected.decisionSha256,
+  };
+  const receipt = operatorRequest(hold);
+  assert.equal(receipt.status, "held");
+  assert.equal(receipt.reason, "noFacts");
+  assert.deepEqual(operatorRequest(hold), receipt);
+  assert.deepEqual(await f.state(), pending.current);
+  const repeated = await f.observe();
+  assert.equal(repeated.event, null);
+  assert.deepEqual(repeated.result, { status: "reviewPending" });
+  const failed = await f.observe({ movedDateLocator: true });
+  assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
+  assert(failed.event?.profile === "program-repair");
+  const repair = programRepairEvent.parse((await prepareImportEvent(db, failed.event)).event);
+  const opened = operatorRequest({ operation: "inspectProgramRepairEvent", event: repair });
+  assert.equal(opened.status, "ready");
+  const apply = { operation: "applyProgramRepairEvent", event: repair, caseId: opened.caseId };
+  const fixed = f.recipe.source.replace(".notice", ".notice, .revised");
+  const widened = fixed.replace(
+    "warnings:[notice]",
+    'warnings:[notice],...(doc.body.includes("revised") && {ticketsUrl:doc.url})',
+  );
+  assert.equal(operatorRequest({ ...apply, source: widened }, 3).reason, "replacementUnproven");
+  assert.deepEqual(await f.state(), failed.current);
+  const applied = operatorRequest({ ...apply, source: fixed });
+  assert.equal(applied.status, "applied");
+  assert.deepEqual(operatorRequest({ ...apply, source: fixed }), applied);
+  assert.equal((await f.state()).nextRunAt?.toISOString(), failed.current.nextRunAt?.toISOString());
+  const restored = await f.observe({ movedDateLocator: true });
+  assert.equal(restored.lease.pin.revision, applied.revision);
+  assert.deepEqual(restored.result, { status: "reviewPending" });
+  const disagreement = await f.observe({ contradictoryEdition: true });
+  assert.deepEqual(disagreement.result, { status: "failed", reason: "parser_error" });
+  assert.equal(disagreement.capture.stagedAttempt, null);
+  assert(disagreement.event?.profile === "program-repair");
+  const veto = programRepairEvent.parse((await prepareImportEvent(db, disagreement.event)).event);
+  const fault = operatorRequest({ operation: "inspectProgramRepairEvent", event: veto });
+  assert.equal(fault.status, "ready");
+  assert.equal(
+    operatorRequest({ ...apply, event: veto, caseId: fault.caseId, source: fixed + "\n;" }, 3)
+      .reason,
+    "replacementUnproven",
+  );
+  assert.deepEqual(await f.publications(), []);
+  assert.deepEqual(await f.baseline(), original);
 });
 
 test("an exact no-fact diagnostic reaches the protected operator HTTP hold once per episode", async (t) => {

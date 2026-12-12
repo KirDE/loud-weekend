@@ -27,6 +27,7 @@ import {
   coversStoredVerification,
   hasLinkedVerificationRole,
   hasStoredVerificationChild,
+  isDirectDiagnosticEntry,
   matchesDatedAnnouncement,
   matchesProgramAnnouncementInterval,
   reviewsDatedAnnouncement,
@@ -115,7 +116,8 @@ const matchesCandidateFields = ({
   evidenceAuthority: z.infer<typeof programCandidateEvidenceAuthority>;
   allowedFields: ProgramCandidateAuthority["allowedFields"];
 }) =>
-  Boolean(evidenceAuthority.archiveOnly) === (allowedFields.length === 0) &&
+  Boolean(evidenceAuthority.archiveOnly || evidenceAuthority.storedVerification?.diagnosticOnly) ===
+    (allowedFields.length === 0) &&
   (evidenceAuthority.camping
     ? allowedFields.length === 1 && allowedFields[0] === "camping"
     : !allowedFields.includes("camping")) &&
@@ -127,6 +129,7 @@ const matchesCandidateFields = ({
       allowedFields.includes("lineup") &&
       allowedFields.includes("status"))) &&
   (!evidenceAuthority.storedVerification ||
+    evidenceAuthority.storedVerification.diagnosticOnly ||
     coversStoredVerification(
       allowedFields,
       evidenceAuthority.storedVerification.documentRoles,
@@ -189,7 +192,7 @@ const candidateSelection = z
         acquisition.every((receipt) => supplementAcquisition.safeParse(receipt).success)
       );
     if (acquisition.length > 3) return false;
-    if (evidenceAuthority.camping)
+    if (evidenceAuthority.camping || evidenceAuthority.storedVerification?.diagnosticOnly)
       return acquisition.length === 1 && acquisition[0].contentType === "text/html";
     if (evidenceAuthority.storedVerification?.partialAnnouncement)
       return (
@@ -317,6 +320,7 @@ const selectionProof = z.union([
     .refine(
       ({ authority, controlCapture, initialDiagnostic, archivePredecessor }) =>
         (!initialDiagnostic || (isArchiveProgramScope(authority) && !controlCapture)) &&
+        (!authority.evidenceAuthority.storedVerification?.diagnosticOnly || !!controlCapture) &&
         (!archivePredecessor || isArchiveProgramScope(authority)),
     ),
 ]);
@@ -332,6 +336,11 @@ export function matchesProgramDocumentAuthority(
 ) {
   const { evidenceAuthority } = authority;
   const verification = evidenceAuthority?.storedVerification;
+  if (
+    verification?.diagnosticOnly &&
+    (recipe.verificationExecution || !isDirectDiagnosticEntry(binding))
+  )
+    return false;
   if (binding.pageSequence || verification?.completeCandidate?.pageSequence)
     return (
       !!recipe.verification &&
@@ -508,6 +517,12 @@ export async function matchesProgramSourceAuthority(
     return false;
   if (!("profile" in scope)) return recordsCompleteDateAuthority(review);
   const { camping } = scope.evidenceAuthority;
+  if (scope.evidenceAuthority.storedVerification?.diagnosticOnly)
+    return (
+      source.directManual === false &&
+      !scope.allowedFields.length &&
+      review.review.fields.includes("diagnostic")
+    );
   if (camping) {
     const { fields, effects, transport } = review.review;
     return (
@@ -702,7 +717,11 @@ export async function prepareProgramSelection(
       input.documents.slice(3),
     );
     if (proof.status === "blocked") return blocked(proof.reason);
-    if (proof.status === "diagnostic" && !evidenceAuthority.archiveOnly)
+    if (
+      proof.status === "diagnostic" &&
+      !evidenceAuthority.archiveOnly &&
+      !evidenceAuthority.storedVerification?.diagnosticOnly
+    )
       return blocked("Candidate cannot authorize selection");
     if (
       reviewsDatedAnnouncement(evidenceAuthority.storedVerification) &&
@@ -740,7 +759,8 @@ export async function prepareProgramSelection(
         pairSha256: sealed.manifest.pairSha256,
         authority,
         ...(optionalProgramHtml(draft.binding) && { optionalHtml: sealed.manifest.linkedHtml }),
-        ...(proof.status === "diagnostic" && { initialDiagnostic: true as const }),
+        ...(proof.status === "diagnostic" &&
+          evidenceAuthority.archiveOnly && { initialDiagnostic: true as const }),
       },
     };
   }

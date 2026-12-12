@@ -32,6 +32,7 @@ import {
 import { linkedTextAuthority, verifyProgramLinkedTextEvidence } from "./linked-text-evidence.ts";
 import type { RecipeProgramDocument, RecipeProgramResult } from "./protocol.ts";
 import {
+  isDirectDiagnosticEntry,
   storedVerificationAuthority,
   verifyRoleBoundStoredCandidate,
   verifyStoredCandidate,
@@ -583,8 +584,20 @@ export function verifyProgramCandidateEvidence(
     );
   }
   if (authority.allowedFields.includes("camping")) return blocked;
-  if (Boolean(archiveOnly) !== (authority.allowedFields.length === 0)) return blocked;
   const { storedVerification } = evidence.data;
+  const diagnostic = storedVerification?.diagnosticOnly;
+  if (Boolean(archiveOnly || diagnostic) !== (authority.allowedFields.length === 0)) return blocked;
+  if (
+    diagnostic &&
+    (!binding ||
+      baseline?.version !== 4 ||
+      baseline.year !== authority.editionYear ||
+      binding.editionYear !== authority.editionYear ||
+      binding.origin + binding.entryPath !== document.url ||
+      !isDirectDiagnosticEntry(binding) ||
+      entryMaxBytes)
+  )
+    return blocked;
   if (storedVerification?.documentRoles) {
     const parsed = proposal.safeParse(value);
     const version =
@@ -620,7 +633,7 @@ export function verifyProgramCandidateEvidence(
   if (evidence.data.storedVerification)
     return parsed.data.sourceProof
       ? blocked
-      : verifyStoredCandidate(parsed.data.candidate, document, authority, verification);
+      : verifyStoredCandidate(parsed.data.candidate, document, authority, verification, diagnostic);
   const decoded = readProgramCandidate(parsed.data.candidate, document, authority);
   if (evidence.data.stockStatement) {
     if (

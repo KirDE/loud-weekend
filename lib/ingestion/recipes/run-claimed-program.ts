@@ -100,7 +100,8 @@ export async function runClaimedProgram(
       return { status: "captureUnavailable" as const, failures: collected.failures };
     if (
       "profile" in authority &&
-      authority.evidenceAuthority.camping &&
+      (authority.evidenceAuthority.camping ||
+        authority.evidenceAuthority.storedVerification?.diagnosticOnly) &&
       collected.acquisition[0].contentType !== "text/html"
     )
       return {

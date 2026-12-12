@@ -27,6 +27,7 @@ const sourceFields = z.enum([
   "camping",
   "arrival",
   "overview",
+  "diagnostic",
   "other",
 ]);
 const sourceEffects = z.enum([
@@ -52,6 +53,15 @@ export const recipeSourceAuthorityReview = z
     fields: z.array(sourceFields).max(sourceFields.options.length).refine(distinct),
     effects: z.array(sourceEffects).max(sourceEffects.options.length).refine(distinct),
   })
+  .refine(
+    ({ fields, effects, transport, verificationSha256 }) =>
+      !fields.includes("diagnostic") ||
+      (fields.length === 1 &&
+        transport === "directEntry" &&
+        !!verificationSha256 &&
+        effects.length === 1 &&
+        effects[0] === "manualReview"),
+  )
   .refine(
     ({ fields, effects, transport }) =>
       fields.length > 0 ||
