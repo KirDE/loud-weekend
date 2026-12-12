@@ -380,6 +380,7 @@ export function completeStagedRecipeReview(
         warningHold ||
         rosterAdditions ||
         (candidatePlan?.status === "planned" &&
+          !completePlanSha256 &&
           !match.programReviewOnly &&
           !match.programCandidatePolicy &&
           requiresProgramCandidateDateDecision(candidatePlan.result))

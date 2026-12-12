@@ -5,6 +5,7 @@ import { OPERATOR_ID } from "../../admin-operator-identity.ts";
 import { publishReviewedProgramCandidate } from "../../catalog/publication.ts";
 import { migrationDigest } from "../recipe-migration-parity.ts";
 import { requiresProgramCandidateDateDecision } from "../types.ts";
+import { candidateDatePayloadFits } from "../import-event-transport.mjs";
 import { readProgramCandidateApproval } from "./program-candidate-receipt.ts";
 import { planProgramCandidate } from "./program-candidate-plan.ts";
 import { readProgramCandidateEvent, type ProgramCandidateReviewEvent } from "./import-event.ts";
@@ -62,6 +63,11 @@ async function lockCandidateDecision(
   const { result } = plan;
   const correction = result.changes.filter(({ kind }) => kind === "date_changed");
   if (!requiresProgramCandidateDateDecision(result)) return blocked("candidateDecisionUnproven");
+  if (
+    match.programCompleteCandidate &&
+    !candidateDatePayloadFits(result.candidate, result.changes, result.candidate.evidence)
+  )
+    return blocked("candidateDecisionUnproven");
 
   const dateEvidence = correction.flatMap(({ field }) => {
     const item = programCandidate.evidence.find((evidence) => evidence.field === field);

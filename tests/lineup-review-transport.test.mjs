@@ -651,6 +651,17 @@ test("whole-candidate review carries every changed field under the same restrict
     requiresDateCorrection: true,
   };
   const approvedCandidate = { ...approved, decisionSource: "candidateEvent" };
+  const inspectMany = (evidence) =>
+    relayLineupRequest({ operation: "inspectProgramCandidateEvent", event: candidateEvent }, () =>
+      reply({ ...ready, evidence }),
+    );
+  const repeated = Array.from({ length: 80 }, (_, i) => ({
+    ...ready.evidence[0],
+    excerpt: "Date statement " + i,
+  }));
+  assert.deepEqual(inspectMany(repeated).evidence, repeated);
+  assert.throws(() => inspectMany([...repeated, repeated[0]]));
+  assert.throws(() => inspectMany(repeated.map((item) => ({ ...item, excerpt: "é".repeat(900) }))));
   const recorded = [];
   const launch = (_command, _options, { input }) => {
     const response = relayLineupRequest(JSON.parse(input), (_node, _arguments, opts) => {

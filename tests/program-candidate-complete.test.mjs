@@ -3,6 +3,7 @@ import test from "node:test";
 import { verifyProgramCandidateEvidence } from "../lib/ingestion/recipe-program/candidate-evidence.ts";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
 import { programSelectionEvidence } from "../lib/ingestion/recipes/program-selection.ts";
+import { completeCandidateHoldDigest } from "../lib/ingestion/recipes/program-candidate-acknowledgement.ts";
 
 const editionYear = 2027;
 const origin = "https://official.example";
@@ -498,6 +499,35 @@ test("a complete pair separates the public ticket destination from sealed admiss
       .status,
     "blocked",
   );
+});
+
+test("incomplete or oversized corrections use a complete hold instead of a partial date decision", () => {
+  const startDate = "2027-06-03",
+    endDate = "2027-06-05";
+  const changes = [
+    {
+      kind: "date_changed",
+      field: "endDate",
+      before: "2027-06-04",
+      after: endDate,
+      reviewRequired: true,
+    },
+  ];
+  const item = { ...evidence, field: "endDate", excerpt: "Current dates" };
+  const hold = (facts, items = [item]) => {
+    const observed = { ...candidate, ...facts, evidence: items, warnings: [] };
+    return completeCandidateHoldDigest(observed, {
+      changes,
+      candidate: observed,
+      publishable: false,
+      reviewReasons: ["date_changed requires review"],
+    });
+  };
+  const all = { startDate, endDate };
+  assert.equal(hold(all), undefined);
+  assert.equal(hold(all, Array(9).fill(item)), undefined);
+  assert.match(hold({ endDate }), /^[a-f0-9]{64}$/u);
+  assert.match(hold(all, Array(70).fill({ ...item, excerpt: "é".repeat(900) })), /^[a-f0-9]{64}$/u);
 });
 
 test("direct stock requires explicit ordinary admission and cannot erase known stock", () => {

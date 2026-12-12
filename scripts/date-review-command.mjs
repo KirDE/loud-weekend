@@ -1,4 +1,8 @@
-import { validDispatchEvent } from "../lib/ingestion/import-event-transport.mjs";
+import {
+  candidateDatePayloadFits,
+  candidateResponseLimit,
+  validDispatchEvent,
+} from "../lib/ingestion/import-event-transport.mjs";
 import { runReviewProcess } from "./recipe-review-io.mjs";
 
 export const inspectDateOperation = "inspectDateEvent";
@@ -193,23 +197,15 @@ function candidateInspection(body, event) {
     !dateInEdition(after?.startDate) ||
     !dateInEdition(after?.endDate) ||
     after.startDate > after.endDate ||
-    !Array.isArray(changes) ||
-    !changes.length ||
-    changes.length > 310 ||
-    !Array.isArray(evidence) ||
-    !evidence.length ||
-    evidence.length > fields.length
+    !candidateDatePayloadFits(after, changes, evidence)
   )
     throw new Error("Invalid whole candidate proof");
-  const validValue = (value) => value === undefined || matches(value, /^[^\p{Cc}]{1,2048}$/u);
   const changedDates = Object.keys(after).filter((field) => before[field] !== after[field]);
   if (
     !changedDates.some((field) => before[field] !== null) ||
     changes.some(
-      ({ field, before: was, after: value, reviewRequired, kind }) =>
+      ({ field, reviewRequired, kind }) =>
         !fields.includes(field) ||
-        !validValue(was) ||
-        !validValue(value) ||
         !matches(kind, /^[a-z_]{1,48}$/) ||
         typeof reviewRequired !== "boolean" ||
         (reviewRequired && !changedDates.includes(field)),
@@ -225,14 +221,12 @@ function candidateInspection(body, event) {
         ).length === 1,
     ) ||
     evidence.some(
-      ({ field, sourceUrl, observedAt, contentHash, adapter, excerpt }) =>
+      ({ field, sourceUrl, observedAt, contentHash, adapter }) =>
         !fields.includes(field) ||
         !matches(sourceUrl, /^https:\/\/[^\s]{1,2040}$/) ||
         !matches(observedAt, /^\d{4}-\d{2}-\d{2}T[^\s]{1,32}$/) ||
         !matches(contentHash, digest) ||
-        adapter !== "recipe-program" ||
-        !validValue(excerpt) ||
-        !excerpt,
+        adapter !== "recipe-program",
     )
   )
     throw new Error("Invalid whole candidate changes");
@@ -481,7 +475,7 @@ function rosterInspection(body, event) {
 
 export function executeDateRequest(command, args, request, launch, blockedExit = 0) {
   if (!validDateRequest(request)) throw new Error("Invalid date review request");
-  const limit = request.event.profile === "candidate" ? 98_304 : 32_768;
+  const limit = request.event.profile === "candidate" ? candidateResponseLimit : 32_768;
   const { status, body } = runReviewProcess(command, args, request, launch, blockedExit, limit);
   if (
     status === blockedExit &&

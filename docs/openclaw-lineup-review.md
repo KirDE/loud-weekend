@@ -260,6 +260,10 @@ This includes missing ordinary admission in a complete candidate. The
 decision covers the full plan. A new catalogue difference, a change in
 ordered credits or new review reasons require a new decision even when
 the admission warning repeats. Earlier admission holds remain readable.
+Date approval requires both observed dates. A complete candidate with a
+single observed boundary or a proof too large for the reverse client uses
+the signed hold. Keep all repeated witnesses when reviewing a correction.
+The client accepts up to 80 evidence items within the 96 KiB response limit.
 Install the matching receiver, client, date command and transport validator
 before enabling the source. These events share the v2 candidate queue
 with camping and require recovery fingerprint version 6.

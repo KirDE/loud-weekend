@@ -2882,8 +2882,13 @@ test("complete candidate hold binds facts and policy reasons without approving a
       where: { key: "import-candidate-review-v2-recipe-" + first.event.attemptId },
     }),
   );
-  const heldCandidate = pending.capture.stagedAttempt.candidate;
   const candidateWhere = { id: first.event.candidateId };
+  const readHeldCandidate = () =>
+    db.ingestionCandidate.findUniqueOrThrow({
+      where: candidateWhere,
+      include: { diffs: { orderBy: { id: "asc" } }, evidence: { orderBy: { id: "asc" } } },
+    });
+  const heldCandidate = await readHeldCandidate();
   await db.ingestionCandidate.update({
     where: candidateWhere,
     data: { warnings: ["Changed after staging"] },
@@ -2907,13 +2912,7 @@ test("complete candidate hold binds facts and policy reasons without approving a
     "intentMismatch",
   );
   const terminal = operatorRequest(first.hold);
-  assert.deepEqual(
-    await db.ingestionCandidate.findUniqueOrThrow({
-      where: candidateWhere,
-      include: { diffs: true, evidence: true },
-    }),
-    heldCandidate,
-  );
+  assert.deepEqual(await readHeldCandidate(), heldCandidate);
   assert.equal(terminal.status, "held");
   assert.equal(terminal.reason, "unresolvedCandidate");
   assert.deepEqual(await readiness(first.event), { ready: false, obsolete: true });

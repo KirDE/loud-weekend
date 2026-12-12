@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
+import { candidateDatePayloadFits } from "../import-event-transport.mjs";
 import { migrationDigest, type MigrationJson } from "../recipe-migration-parity.ts";
 import {
   requiresProgramCandidateDateDecision,
@@ -120,7 +121,9 @@ export function completeCandidateHoldDigest(
     result.publishable ||
     !result.reviewReasons.length ||
     !result.candidate.evidence.length ||
-    (!scopedReview && requiresProgramCandidateDateDecision(result))
+    (!scopedReview &&
+      requiresProgramCandidateDateDecision(result) &&
+      candidateDatePayloadFits(result.candidate, result.changes, result.candidate.evidence))
   )
     return undefined;
   return migrationDigest(
