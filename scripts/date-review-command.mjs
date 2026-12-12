@@ -5,6 +5,7 @@ export const inspectDateOperation = "inspectDateEvent";
 export const approveDateOperation = "approveDateEvent";
 export const inspectCandidateOperation = "inspectProgramCandidateEvent";
 export const approveCandidateOperation = "approveProgramCandidateEvent";
+export const approveRosterOperation = "approveProgramRosterEvent";
 export const holdCandidateOperation = "holdProgramCandidateEvent";
 
 const id = /^[a-zA-Z0-9_-]{1,160}$/;
@@ -24,6 +25,12 @@ export function validDateRequest(request) {
   )
     return false;
   const candidate = event.profile === "candidate";
+  if (event.decision === "rosterAdditions")
+    return operation === inspectCandidateOperation
+      ? keys(request) === "event,operation"
+      : operation === approveRosterOperation &&
+          keys(request) === "decisionSha256,event,operation" &&
+          matches(decisionSha256, digest);
   if (event.decision) {
     return operation === inspectCandidateOperation
       ? keys(request) === "event,operation"
@@ -239,6 +246,72 @@ function candidateInspection(body, event) {
   };
 }
 
+function rosterInspection(body, event) {
+  const { binding, intent, interval, additions, requiresRosterApproval } = body;
+  const { editionYear } = binding ?? {};
+  const editionDate = (value) => matches(value, date) && Number(value.slice(0, 4)) === editionYear;
+  if (
+    binding?.editionId !== event.editionId ||
+    binding?.generation !== event.generation ||
+    !matches(binding.festivalSlug, id) ||
+    !Number.isInteger(editionYear) ||
+    editionYear < 2000 ||
+    editionYear > 2100 ||
+    !Number.isSafeInteger(binding.revision) ||
+    binding.revision < 1 ||
+    intent?.captureId !== event.captureId ||
+    intent?.manifestSha256 !== event.manifestSha256 ||
+    !matches(intent.decisionSha256, digest) ||
+    requiresRosterApproval !== true ||
+    !editionDate(interval?.startDate) ||
+    !editionDate(interval?.endDate) ||
+    interval.startDate > interval.endDate ||
+    !Array.isArray(additions) ||
+    additions.length < 1 ||
+    additions.length > 2
+  )
+    throw new Error("Invalid roster review proof");
+  const fields = new Set();
+  const ids = new Set();
+  const groups = additions.map(({ field, artists, evidence }) => {
+    if (
+      !["headliners", "lineup"].includes(field) ||
+      fields.has(field) ||
+      !Array.isArray(artists) ||
+      artists.length < 1 ||
+      artists.length > 300 ||
+      evidence?.field !== field ||
+      evidence.adapter !== "recipe-program" ||
+      !matches(evidence.sourceUrl, /^https:\/\/[^\s]{1,2040}$/) ||
+      !matches(evidence.observedAt, /^\d{4}-\d{2}-\d{2}T[^\s]{1,32}$/) ||
+      !matches(evidence.contentHash, digest) ||
+      !matches(evidence.excerpt, /^[\P{Cc}\t\r\n]{1,2000}$/u)
+    )
+      throw new Error("Invalid roster review additions");
+    fields.add(field);
+    const names = artists.map(({ id: artistId, name }) => {
+      if (!matches(artistId, id) || ids.has(artistId) || !matches(name, /^[^\p{Cc}]{1,200}$/u))
+        throw new Error("Invalid roster review artist");
+      ids.add(artistId);
+      return { id: artistId, name };
+    });
+    const { sourceUrl, observedAt, contentHash, excerpt } = evidence;
+    return {
+      field,
+      artists: names,
+      evidence: { field, adapter: "recipe-program", sourceUrl, observedAt, contentHash, excerpt },
+    };
+  });
+  return {
+    status: "ready",
+    binding,
+    intent,
+    interval,
+    additions: groups,
+    requiresRosterApproval: true,
+  };
+}
+
 export function executeDateRequest(command, args, request, launch, blockedExit = 0) {
   if (!validDateRequest(request)) throw new Error("Invalid date review request");
   const limit = request.event.profile === "candidate" ? 98_304 : 32_768;
@@ -249,7 +322,7 @@ export function executeDateRequest(command, args, request, launch, blockedExit =
     matches(body.reason, /^[A-Za-z]{1,64}$/)
   )
     return { status: "blocked", reason: body.reason };
-  if (status === 0 && request.event.decision) {
+  if (status === 0 && request.event.decision && request.event.decision !== "rosterAdditions") {
     const reason =
       request.event.decision === "admissionWarningHold" ? "ordinaryAdmissionUnproven" : "noFacts";
     if (body?.status === "held" && body.reason === reason && matches(body.auditId, id))
@@ -285,7 +358,9 @@ export function executeDateRequest(command, args, request, launch, blockedExit =
   if (status === 0 && body?.status === "ready") {
     if (request.operation === inspectDateOperation) return inspection(body, request.event);
     if (request.operation === inspectCandidateOperation)
-      return candidateInspection(body, request.event);
+      return request.event.decision === "rosterAdditions"
+        ? rosterInspection(body, request.event)
+        : candidateInspection(body, request.event);
   }
   if (
     status === 0 &&

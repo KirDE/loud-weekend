@@ -7,6 +7,7 @@ import {
   PROGRAM_CANDIDATE_EVENT_PREFIX,
   PROGRAM_ADMISSION_WARNING_EVENT_PREFIX,
   PROGRAM_DIAGNOSTIC_EVENT_PREFIX,
+  PROGRAM_ROSTER_EVENT_PREFIX,
   repairRetryIdentity,
   type ImportEvent,
 } from "./import-event-queue.ts";
@@ -137,7 +138,8 @@ ${owner}
         WHERE (key LIKE 'import-event-%' OR key LIKE ${DATE_REVIEW_IMPORT_EVENT_PREFIX + "%"}
           OR key LIKE ${PROGRAM_CANDIDATE_EVENT_PREFIX + "%"}
           OR key LIKE ${PROGRAM_DIAGNOSTIC_EVENT_PREFIX + "%"}
-          OR key LIKE ${PROGRAM_ADMISSION_WARNING_EVENT_PREFIX + "%"})
+          OR key LIKE ${PROGRAM_ADMISSION_WARNING_EVENT_PREFIX + "%"}
+          OR key LIKE ${PROGRAM_ROSTER_EVENT_PREFIX + "%"})
         AND payload->>'status'='pending' AND (payload->>'notBefore')::timestamptz<=clock_timestamp()
         AND ("leaseExpiresAt" IS NULL OR "leaseExpiresAt"<=timezone('UTC',clock_timestamp()))
         ORDER BY "updatedAt" ASC LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING

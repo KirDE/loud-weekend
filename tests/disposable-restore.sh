@@ -126,6 +126,9 @@ INSERT INTO "OperationalState" VALUES
 INSERT INTO "OperationalState" VALUES
   ('import-candidate-admission-warning-v1-recipe-warning-pin', '{"status":"pending"}'),
   ('import-candidate-admission-warning-v0-recipe-warning-pin', '{"status":"pending"}');
+INSERT INTO "OperationalState" VALUES
+  ('import-candidate-roster-v1-recipe-roster-pin', '{"status":"pending"}'),
+  ('import-candidate-roster-v0-recipe-roster-pin', '{"status":"pending"}');
 INSERT INTO "OperationalState" VALUES ('import-dispatch-fixture', '{"accepted":true}');
 INSERT INTO "OperationalState" VALUES
   ('playlist-provider:v1:spotify:roster-refresh', '{"status":"PENDING"}'),
@@ -146,6 +149,8 @@ docker exec -i -u postgres "$container" psql -X -qAt -v ON_ERROR_STOP=1 -v recip
   -U postgres -f - < "$root/scripts/backup/recipe-recovery-fingerprints.sql" > "$tmp/recipe-fingerprints-v2.json"
 docker exec -i -u postgres "$container" psql -X -qAt -v ON_ERROR_STOP=1 -v recipe_recovery_version=3 \
   -U postgres -f - < "$root/scripts/backup/recipe-recovery-fingerprints.sql" > "$tmp/recipe-fingerprints-v3.json"
+docker exec -i -u postgres "$container" psql -X -qAt -v ON_ERROR_STOP=1 -v recipe_recovery_version=4 \
+  -U postgres -f - < "$root/scripts/backup/recipe-recovery-fingerprints.sql" > "$tmp/recipe-fingerprints-v4.json"
 docker exec -u postgres "$container" pg_dump -Fc -U postgres postgres > "$tmp/recipe.dump"
 docker exec -u postgres "$container" psql -X -v ON_ERROR_STOP=1 -U postgres \
   -c "UPDATE \"ImporterRecipeCaptureBody\" SET body = decode('646566', 'hex')" >/dev/null
@@ -180,6 +185,13 @@ UPDATE "OperationalState" SET payload = '{"status":"done"}'
 WHERE key = 'import-candidate-admission-warning-v1-recipe-warning-pin';
 SQL
 docker exec -u postgres "$container" pg_dump -Fc -U postgres postgres > "$tmp/changed-admission-warning.dump"
+docker exec -i -u postgres "$container" psql -X -v ON_ERROR_STOP=1 -U postgres <<'SQL' >/dev/null
+UPDATE "OperationalState" SET payload = '{"status":"pending"}'
+WHERE key = 'import-candidate-admission-warning-v1-recipe-warning-pin';
+UPDATE "OperationalState" SET payload = '{"status":"done"}'
+WHERE key = 'import-candidate-roster-v1-recipe-roster-pin';
+SQL
+docker exec -u postgres "$container" pg_dump -Fc -U postgres postgres > "$tmp/changed-roster.dump"
 chmod 0600 "$tmp/"*.dump
 python3 - "$tmp" <<'PY'
 import hashlib, json, pathlib, sys
@@ -187,13 +199,16 @@ root = pathlib.Path(sys.argv[1])
 manifest = json.loads((root / 'expected.json').read_text())
 manifest['counts']['FestivalSource'] = 1
 recipe = json.loads((root / 'recipe-fingerprints.json').read_text())
-assert recipe['version'] == 4
+assert recipe['version'] == 5
 expected_rows = dict.fromkeys(recipe['fingerprints'], 1)
 expected_rows.update(
     RecipeAttemptPin=2, ImporterRecipeCaptureRun=2, IngestionRun=2, IngestionAttempt=2, IngestionCandidate=2,
-    CatalogPublication=4, CatalogPlaylistRefresh=3, IngestionNotificationOutbox=3, OperationalState=10,
+    CatalogPublication=4, CatalogPlaylistRefresh=3, IngestionNotificationOutbox=3, OperationalState=11,
 )
 assert {scope: item['rows'] for scope, item in recipe['fingerprints'].items()} == expected_rows
+v4 = json.loads((root / 'recipe-fingerprints-v4.json').read_text())
+assert v4['version'] == 4
+assert {scope: item['rows'] for scope, item in v4['fingerprints'].items()} == dict(expected_rows, OperationalState=10)
 v3 = json.loads((root / 'recipe-fingerprints-v3.json').read_text())
 assert v3['version'] == 3
 assert {scope: item['rows'] for scope, item in v3['fingerprints'].items()} == dict(expected_rows, OperationalState=9)
@@ -207,16 +222,17 @@ previous_rows = dict(expected_rows, CatalogPublication=3, CatalogPlaylistRefresh
 assert {scope: item['rows'] for scope, item in v1['fingerprints'].items()} == previous_rows
 manifest['recipeRecovery'] = recipe
 for label in ['recipe', 'changed-body', 'changed-pause', 'changed-checkpoint', 'changed-native-publication',
-              'changed-diagnostic', 'changed-admission-warning']:
+              'changed-diagnostic', 'changed-admission-warning', 'changed-roster']:
     manifest['sha256'] = hashlib.sha256((root / f'{label}.dump').read_bytes()).hexdigest()
     (root / f'{label}.json').write_text(json.dumps(manifest))
 manifest['sha256'] = hashlib.sha256((root / 'recipe.dump').read_bytes()).hexdigest()
 (root / 'recipe-v1.json').write_text(json.dumps({**manifest, 'recipeRecovery': v1}))
 (root / 'recipe-v2.json').write_text(json.dumps({**manifest, 'recipeRecovery': v2}))
 (root / 'recipe-v3.json').write_text(json.dumps({**manifest, 'recipeRecovery': v3}))
-recipe['version'] = 5
+(root / 'recipe-v4.json').write_text(json.dumps({**manifest, 'recipeRecovery': v4}))
+recipe['version'] = 6
 (root / 'unsupported-version.json').write_text(json.dumps(manifest))
-recipe['version'] = 4
+recipe['version'] = 5
 recipe['fingerprints'].pop('ImporterRecipeCaptureBody')
 (root / 'missing-scope.json').write_text(json.dumps(manifest))
 PY
@@ -224,8 +240,9 @@ PY
 "$script" "$tmp/recipe.dump" "$tmp/recipe-v1.json"
 "$script" "$tmp/recipe.dump" "$tmp/recipe-v2.json"
 "$script" "$tmp/recipe.dump" "$tmp/recipe-v3.json"
+"$script" "$tmp/recipe.dump" "$tmp/recipe-v4.json"
 for changed in changed-body changed-pause changed-checkpoint changed-native-publication changed-diagnostic \
-  changed-admission-warning; do
+  changed-admission-warning changed-roster; do
   if "$script" "$tmp/$changed.dump" "$tmp/$changed.json" > "$tmp/recipe-error" 2>&1 ||
      ! grep -Fq 'restore recipe recovery fingerprint parity failed' "$tmp/recipe-error"; then
     echo "same-count recovery drift was not detected: $changed" >&2; exit 1

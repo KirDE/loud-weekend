@@ -28,24 +28,30 @@ import {
 } from "./protocol.ts";
 import { recipeProgramDeadline, runRecipeProgram } from "./runner.ts";
 
-export const storedVerificationAuthority = z.strictObject({
-  sha256: z.hash("sha256"),
-  reviewOnly: z.literal(true).optional(),
-  documentRoles: z
-    .partialRecord(
-      z.enum([
-        "startDate",
-        "endDate",
-        "headliners",
-        "lineup",
-        "status",
-        "ticketsUrl",
-        "ticketStatus",
-      ]),
-      z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/u),
-    )
-    .optional(),
-});
+export const storedVerificationAuthority = z
+  .strictObject({
+    sha256: z.hash("sha256"),
+    reviewOnly: z.literal(true).optional(),
+    reviewRosterAdditions: z.literal(true).optional(),
+    documentRoles: z
+      .partialRecord(
+        z.enum([
+          "startDate",
+          "endDate",
+          "headliners",
+          "lineup",
+          "status",
+          "ticketsUrl",
+          "ticketStatus",
+        ]),
+        z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/u),
+      )
+      .optional(),
+  })
+  .refine(
+    ({ reviewOnly, reviewRosterAdditions, documentRoles }) =>
+      !reviewRosterAdditions || (reviewOnly && !documentRoles),
+  );
 type StoredVerificationAuthority = z.infer<typeof storedVerificationAuthority>;
 
 const fields = z.enum(["startDate", "endDate", "headliners", "lineup", "status"]);

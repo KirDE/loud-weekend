@@ -47,6 +47,7 @@ import {
   inspectProgramCandidateReview,
 } from "@/lib/ingestion/recipes/program-candidate-review";
 import { reviewProgramCandidateHold } from "@/lib/ingestion/recipes/program-candidate-hold";
+import { reviewProgramRosterEvent } from "@/lib/ingestion/recipes/program-roster-review";
 import {
   isArchiveProgramScope,
   isRequiredHtmlProgramScope,
@@ -233,6 +234,11 @@ const input = z.discriminatedUnion("operation", [
     event: programCandidateReviewEvent,
     decisionSha256: dateReviewIntent.shape.decisionSha256,
     confirmDateCorrection: z.boolean(),
+  }),
+  z.strictObject({
+    operation: z.literal("approveProgramRosterEvent"),
+    event: programCandidateReviewEvent.extend({ decision: z.literal("rosterAdditions") }),
+    decisionSha256: dateReviewIntent.shape.decisionSha256,
   }),
   z.strictObject({ operation: z.literal("inspectDateEvent"), event: dateReviewEvent }),
   z.strictObject({
@@ -430,6 +436,8 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       return decision(await reviewProgramCandidateHold(db, { ...command, actorId }));
     case "inspectProgramCandidateEvent": {
       const { event } = command;
+      if (event.decision === "rosterAdditions")
+        return decision(await reviewProgramRosterEvent(db, { event, actorId }));
       if (event.decision)
         return decision(await reviewProgramCandidateHold(db, { ...command, actorId }));
       const { candidateId, captureId, manifestSha256 } = event;
@@ -446,6 +454,8 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
         ),
       );
     }
+    case "approveProgramRosterEvent":
+      return decision(await reviewProgramRosterEvent(db, { ...command, actorId }));
     case "approveProgramCandidateEvent": {
       const { event, decisionSha256, confirmDateCorrection } = command;
       const { candidateId, captureId, manifestSha256 } = event;

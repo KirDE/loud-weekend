@@ -64,7 +64,7 @@ const dateDispatch = admissionDispatch.extend({ profile: z.literal("dates") });
 export const candidateWarningDecision = z.enum(["warningHold", "admissionWarningHold"]);
 const candidateDispatch = admissionDispatch.extend({
   profile: z.literal("candidate"),
-  decision: candidateWarningDecision.optional(),
+  decision: z.union([candidateWarningDecision, z.literal("rosterAdditions")]).optional(),
 });
 const programRepairDispatch = failure.extend({
   profile: z.literal("program-repair"),
@@ -168,6 +168,7 @@ export async function readRecipeImportEvent(db: Prisma.TransactionClient, attemp
           outboxKey(attemptId, { profile: "candidate" }),
           outboxKey(attemptId, { profile: "candidate", decision: "warningHold" }),
           outboxKey(attemptId, { profile: "candidate", decision: "admissionWarningHold" }),
+          outboxKey(attemptId, { profile: "candidate", decision: "rosterAdditions" }),
         ],
       },
     },
@@ -428,7 +429,10 @@ export async function prepareRecipeImportEvent(
         selection.kind === "program"
           ? dispatch.profile === "dates" || dispatch.profile === "candidate"
             ? (dispatch.profile === "candidate"
-                ? !("profile" in selection.programAuthority)
+                ? !("profile" in selection.programAuthority) ||
+                  (dispatch.decision === "rosterAdditions" &&
+                    !selection.programAuthority.evidenceAuthority.storedVerification
+                      ?.reviewRosterAdditions)
                 : "profile" in selection.programAuthority ||
                   selection.programAuthority.allowedFields[0] !== "startDate") ||
               dispatch.editionId !== selection.editionId ||
@@ -603,7 +607,7 @@ export async function prepareRecipeImportEvent(
                   )))
             )
               return {};
-            if (dispatch.decision) {
+            if (dispatch.decision && dispatch.decision !== "rosterAdditions") {
               const diagnostic = await readProgramDiagnosticAcknowledgement(
                 tx,
                 { ...dispatch, eventId },

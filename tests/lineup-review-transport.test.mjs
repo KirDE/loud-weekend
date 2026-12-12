@@ -409,6 +409,95 @@ test("lineup admission checks readiness, suppresses replays and separates failur
   assert.doesNotMatch(sent[2].message, /lineup-review-client/);
 });
 
+test("the roster decision crosses only the existing exact candidate capability", () => {
+  const rosterEvent = { ...dateEvent, profile: "candidate", decision: "rosterAdditions" };
+  const ready = {
+    status: "ready",
+    binding: dateReady.binding,
+    intent: dateReady.intent,
+    interval: { startDate: proof.startDate, endDate: proof.endDate },
+    additions: [
+      {
+        field: "headliners",
+        artists: [{ id: "artist_1", name: "Reviewed Artist" }],
+        evidence: {
+          field: "headliners",
+          adapter: "recipe-program",
+          sourceUrl: proof.sourceUrl,
+          observedAt: proof.observedAt,
+          contentHash: proof.documentSha256,
+          excerpt: "Reviewed\r\n\tArtist",
+        },
+      },
+    ],
+    requiresRosterApproval: true,
+  };
+  const confirmation = { ...approved, decisionSource: "candidateEvent" };
+  const recorded = [];
+  const launch = (_command, _options, { input }) => {
+    const response = relayLineupRequest(JSON.parse(input), (_node, _arguments, opts) => {
+      const request = JSON.parse(opts.input);
+      recorded.push(request);
+      return request.operation === "inspectProgramCandidateEvent"
+        ? reply(ready)
+        : reply(confirmation);
+    });
+    return reply(response);
+  };
+  assert.equal(validDispatchEvent(rosterEvent), true);
+  assert.deepEqual(
+    runDateReviewClient(["candidate-roster-inspect", ...dateArgs], config, launch),
+    ready,
+  );
+  assert.deepEqual(
+    runDateReviewClient(["candidate-roster-approve", ...dateArgs, proofSha256], config, launch),
+    confirmation,
+  );
+  assert.deepEqual(recorded, [
+    { operation: "inspectProgramCandidateEvent", event: rosterEvent },
+    { operation: "approveProgramRosterEvent", event: rosterEvent, decisionSha256: proofSha256 },
+  ]);
+  assert.equal(
+    validDateRequest({
+      operation: "approveProgramCandidateEvent",
+      event: rosterEvent,
+      decisionSha256: proofSha256,
+      confirmDateCorrection: true,
+    }),
+    false,
+  );
+  assert.equal(
+    validDateRequest({
+      operation: "holdProgramCandidateEvent",
+      event: rosterEvent,
+      decisionSha256: proofSha256,
+    }),
+    false,
+  );
+  assert.equal(
+    validDateRequest({
+      operation: "approveProgramRosterEvent",
+      event: dateEvent,
+      decisionSha256: proofSha256,
+    }),
+    false,
+  );
+  assert.throws(() =>
+    relayLineupRequest({ operation: "inspectProgramCandidateEvent", event: rosterEvent }, () =>
+      reply({ ...ready, additions: [{ ...ready.additions[0], field: "startDate" }] }),
+    ),
+  );
+  const prompt = eventPrompt(rosterEvent, "/fixture/runbook.md");
+  assert.match(prompt, /candidate-roster-inspect/);
+  assert.match(prompt, /candidate-roster-approve/);
+  assert.doesNotMatch(prompt, /confirm-date-correction/);
+  ready.additions[0].evidence.excerpt = "Reviewed\u001bArtist";
+  assert.throws(
+    () => runDateReviewClient(["candidate-roster-inspect", ...dateArgs], config, launch),
+    /Invalid roster review additions/,
+  );
+});
+
 test("whole-candidate review carries every changed field under the same restricted decision", async (t) => {
   const candidateEvent = { ...dateEvent, profile: "candidate", eventId: "9".repeat(64) };
   const args = [candidateEvent.eventId, ...dateArgs.slice(1)];

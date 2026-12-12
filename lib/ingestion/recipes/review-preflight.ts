@@ -480,6 +480,10 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
         "profile" in programReplay.authority &&
         programReplay.authority.evidenceAuthority.storedVerification?.reviewOnly && {
           programReviewOnly: true as const,
+          ...(programReplay.authority.evidenceAuthority.storedVerification
+            .reviewRosterAdditions && {
+            programReviewRosterAdditions: true as const,
+          }),
         }),
       programDiagnostic: programReplay?.status === "replayed" && programReplay.programDiagnostic,
       programRequiredHtml:

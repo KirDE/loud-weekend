@@ -111,6 +111,25 @@ remove the opt-in, executable allowlist entry and dedicated reverse key and
 sudoers grant. The existing protected lineup review remains available to
 the operator.
 
+## Reviewed stored roster additions
+
+An explicitly approved `reviewRosterAdditions` source may queue an exact candidate
+event after ordinary collection. Install the matching web and reverse clients
+before selecting such a source. The existing candidate-review capability inspects
+the official evidence and exact ordered additions through the same reverse key.
+
+```text
+candidate-roster-inspect EVENT SOURCE ATTEMPT CANDIDATE EDITION CAPTURE GENERATION MANIFEST_SHA
+candidate-roster-approve EVENT SOURCE ATTEMPT CANDIDATE EDITION CAPTURE GENERATION MANIFEST_SHA DECISION_SHA
+```
+
+Check the exact current edition and unchanged dates, canonical identities, billing,
+and the sealed evidence. Submit the decision digest only for the displayed additions.
+Report a new result once with the audit and publication IDs. For an uncertain
+response, retry the same decision. An existing receipt stays quiet. These events
+use a separate outbox prefix so a preceding release leaves them pending. Recovery
+fingerprint version 5 includes the new pending rows.
+
 ## Executable date review
 
 A successful native date observation with a material change queues a `dates`

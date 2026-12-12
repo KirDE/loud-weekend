@@ -1641,8 +1641,9 @@ export function publishReviewedHeadlinerAdditions(
 export function publishReviewedRosterAdditions(
   db: Prisma.TransactionClient,
   input: ReviewedRosterGroups,
+  { advanceSourceClock = false } = {},
 ) {
-  return publishReviewedRoster(db, input);
+  return publishReviewedRoster(db, input, undefined, advanceSourceClock);
 }
 
 async function scopedLineupPublicationEffects(
@@ -1706,6 +1707,7 @@ async function publishReviewedRoster(
   db: Prisma.TransactionClient,
   input: ReviewedRosterGroups,
   effects?: ScopedLineupEffects,
+  advanceSourceClock = false,
 ) {
   const groups = [
     { field: "headliners", billing: LineupBilling.HEADLINER, group: input.headliners },
@@ -1724,15 +1726,18 @@ async function publishReviewedRoster(
     select: { artistId: true },
   });
   const fields: string[] = [];
+  let latestObservation = 0;
   for (const { field, billing, group } of groups) {
     if (!group?.artistIds.length) continue;
+    const observedAt = new Date(group.lineupSource.observedAt);
+    latestObservation = Math.max(latestObservation, observedAt.getTime());
     await appendLineupArtists(db, input.editionId, billing, group.artistIds);
     await db.editionProvenance.create({
       data: {
         editionId: input.editionId,
         field,
         url: group.lineupSource.url,
-        checkedAt: new Date(group.lineupSource.observedAt),
+        checkedAt: observedAt,
         note:
           billing === LineupBilling.HEADLINER
             ? "Reviewed official headliner additions"
@@ -1741,7 +1746,12 @@ async function publishReviewedRoster(
     });
     fields.push(field);
   }
-  if (scopedEffects) await advanceEditionSourceClock(db, input.editionId, scopedEffects.observedAt);
+  if (scopedEffects || advanceSourceClock)
+    await advanceEditionSourceClock(
+      db,
+      input.editionId,
+      scopedEffects?.observedAt ?? new Date(latestObservation),
+    );
   const publication = await createPublication(db, {
     source: CatalogPublicationSource.INGESTION,
     sourceId: input.sourceId,

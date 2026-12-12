@@ -62,6 +62,7 @@ import {
   inspectProgramCandidateReview,
 } from "../lib/ingestion/recipes/program-candidate-review.ts";
 import { programCaptureInput } from "../lib/ingestion/recipes/program-captures.ts";
+import { reviewProgramRosterEvent } from "../lib/ingestion/recipes/program-roster-review.ts";
 import { readProgramFailureAudit } from "../lib/ingestion/recipes/program-repair-event.ts";
 import {
   recipeSelectionAction,
@@ -79,6 +80,8 @@ import {
 } from "../lib/ingestion/recipes/sealed-replay.ts";
 import { recipeSourceAuthorityKey } from "../lib/ingestion/recipes/source-authority.ts";
 import type { FestivalCandidate } from "../lib/ingestion/types.ts";
+// @ts-expect-error Exercise the installed JavaScript review client in the real HTTP fixture.
+import { runDateReviewClient } from "../scripts/lineup-review-client.mjs";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
@@ -95,6 +98,7 @@ const ordinaryPass = "Weekend pass";
 
 type Observation = {
   lineup?: string[];
+  headlinerCount?: number;
   range?: string;
   replacement?: boolean;
   contradictoryEdition?: boolean;
@@ -186,7 +190,8 @@ const fixtureVerification = String.raw`
     const text = html(selector).text();
     const [first, last] = text.split("–");
     const day = (part) => editionYear + "-07-" + part.slice(0, 2);
-    const [headliner, ...lineup] = html(".acts > span").toArray().map((node) => html(node).text());
+    const headliners = html(".acts > span[data-headliner]").toArray().map((node) => html(node).text());
+    const lineup = html(".acts > span:not([data-headliner])").toArray().map((node) => html(node).text());
     const large = html(".expanded-bill").length;
     const names = (label) => Array.from({length:300},(_,i) => label + i + " " + "é".repeat(58));
     const location = (selector) => ({ role: "entry", selector, text: html(selector).text() });
@@ -196,7 +201,7 @@ const fixtureVerification = String.raw`
       claims: [
         {field: "startDate", value: day(first), witness: location(selector)},
         {field: "endDate", value: day(last), witness: location(selector)},
-        {field: "headliners", value: large ? names("Headline ") : [headliner], witness: location(".acts")},
+        {field: "headliners", value: large ? names("Headline ") : headliners, witness: location(".acts")},
         {field: "lineup", value: large ? names("Ordinary ") : lineup, witness: location(".acts")},
         {field: "status", value: "partial", witness: location(".acts")},
       ],
@@ -216,12 +221,13 @@ function storedProgram(slug: string, witness?: AlternateWitness) {
         const [doc] = documents;
         const html = cheerio.load(doc.body);
         const [, first, last] = /^(\d{2})–(\d{2})\.07\.2027$/.exec(html(".interval").text());
-        const [lead, ...acts] = html(".acts > span").toArray().map((node) => html(node).text());
+        const headliners = html(".acts > span[data-headliner]").toArray().map((node) => html(node).text());
+        const acts = html(".acts > span:not([data-headliner])").toArray().map((node) => html(node).text());
         const large = html(".expanded-bill").length;
         const names = (label) => Array.from({length:300},(_,i) => label + i + " " + "é".repeat(58));
         const facts = {
           startDate: editionYear + "-07-" + first, endDate: editionYear + "-07-" + last,
-          headliners: large ? names("Headline ") : [lead], lineup: large ? names("Ordinary ") : acts,
+          headliners: large ? names("Headline ") : headliners, lineup: large ? names("Ordinary ") : acts,
           status: "partial",
         };
         return { candidate: {
@@ -358,7 +364,7 @@ async function fixture(
   currentCity?: string,
   witness?: AlternateWitness,
   approvedTicketsPath = "/tickets",
-  reviewOnly = false,
+  reviewOnly: boolean | "rosterAdditions" = false,
   testCaptureLimit = false,
 ) {
   const titleRoster = witness === "catalogueTitle";
@@ -467,6 +473,7 @@ async function fixture(
   const originalBill = [headliner.aliases[0], first.aliases[0], second.name];
   const html = ({
     lineup = originalBill,
+    headlinerCount = 1,
     range = "07–10.07.2027",
     replacement = false,
     contradictoryEdition = false,
@@ -570,7 +577,16 @@ async function fixture(
       warningOnly ? '<p class="poster-review">See poster</p>' : "",
       oversizedPair ? '<p class="expanded-bill">Fixture official expanded bill.</p>' : "",
       '<div class="acts" data-mode="' + (replacement ? "replacement" : "announced") + '">',
-      ...lineup.map((name) => "<span data-fixture-artist>" + name + "</span>"),
+      lineup
+        .map(
+          (name, index) =>
+            "<span data-fixture-artist" +
+            (storedVerification && index < headlinerCount ? " data-headliner" : "") +
+            ">" +
+            name +
+            "</span>",
+        )
+        .join(reviewOnly === "rosterAdditions" ? "\n\t" : ""),
       '</div><a class="tickets" href="' + approvedTicketsPath + '">Tickets</a></main>',
       '<section class="admission"><h2>' + admissionHeading + '</h2><article class="ordinary">',
       "<h3>" + ordinaryPass + '</h3><span class="duration">4 days</span>',
@@ -641,7 +657,10 @@ async function fixture(
       ...(verificationSha256 && {
         verificationSha256,
         fields: [...verifiedFields],
-        ...(reviewOnly && { effects: ["manualReview" as const] }),
+        ...(reviewOnly === true && { effects: ["manualReview" as const] }),
+        ...(reviewOnly === "rosterAdditions" && {
+          effects: ["publication", "manualReview", "otherNotifications"],
+        }),
       }),
       ...(stock && {
         fields: ["ticketStatus" as const],
@@ -722,7 +741,11 @@ async function fixture(
     ...(verificationSha256 && {
       allowedFields: [...verifiedFields],
       evidenceAuthority: {
-        storedVerification: { sha256: verificationSha256, ...(reviewOnly && { reviewOnly: true }) },
+        storedVerification: {
+          sha256: verificationSha256,
+          ...(reviewOnly && { reviewOnly: true }),
+          ...(reviewOnly === "rosterAdditions" && { reviewRosterAdditions: true }),
+        },
       },
     }),
     acquisition,
@@ -1441,6 +1464,88 @@ for (const scenario of [
   });
 }
 
+async function candidateOperator(t: TestContext, localFetch: typeof fetch) {
+  const socket = createServer().listen(0, "127.0.0.1");
+  await once(socket, "listening");
+  const address = socket.address();
+  assert(address && typeof address !== "string");
+  const { port } = address;
+  await new Promise<void>((resolve) => socket.close(() => resolve()));
+  const base = "http://127.0.0.1:" + port;
+  const agentSecret = randomBytes(32).toString("hex");
+  const env = {
+    ...process.env,
+    APP_URL: base,
+    PORT: String(port),
+    NEXT_TELEMETRY_DISABLED: "1",
+    AUTH_SECRET: randomBytes(32).toString("hex"),
+    SUBMISSION_HASH_SALT: randomBytes(32).toString("hex"),
+    IMPORT_AGENT_SECRET: agentSecret,
+    DEPLOYED_COMMIT: sourceCommit,
+  };
+  const args = [
+    "node_modules/next/dist/bin/next",
+    "dev",
+    "--webpack",
+    "--hostname",
+    "127.0.0.1",
+    "--port",
+    String(port),
+  ];
+  const app = spawn(process.execPath, args, { env, stdio: "ignore", windowsHide: true });
+  t.after(async () => {
+    if (app.exitCode === null && app.signalCode === null) {
+      const exited = once(app, "exit");
+      app.kill("SIGTERM");
+      await exited;
+    }
+  });
+  const deadline = Date.now() + 55_000;
+  let ready = false;
+  do {
+    assert.equal(app.exitCode, null, "Disposable app exited");
+    try {
+      const health = await localFetch(base + "/api/health/deployment/", {
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (health.ok && (await health.json()).commit === sourceCommit) {
+        ready = true;
+        break;
+      }
+    } catch {
+      /* Wait for the loopback server to listen. */
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  } while (Date.now() < deadline);
+  assert(ready, "Disposable app did not confirm the release");
+
+  const endpoint = "/api/admin/importer-recipes/";
+  function operatorRequest(command: object, expectedExit = 0) {
+    const result = spawnSync(process.execPath, ["scripts/admin-operator.mjs", "POST", endpoint], {
+      env,
+      input: JSON.stringify(command),
+      encoding: "utf8",
+      timeout: 50_000,
+      windowsHide: true,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, expectedExit, result.stderr + result.stdout);
+    return JSON.parse(result.stdout);
+  }
+  async function readiness(value: object) {
+    const url = new URL("/api/ingestion/agent/", base);
+    url.searchParams.set("mode", "event");
+    url.searchParams.set("event", JSON.stringify(value));
+    const response = await localFetch(url, {
+      headers: { authorization: "Bearer " + agentSecret },
+      signal: AbortSignal.timeout(15_000),
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+  return { base, endpoint, operatorRequest, readiness };
+}
+
 test("an exact no-fact diagnostic reaches the protected operator HTTP hold once per episode", async (t) => {
   const localFetch = globalThis.fetch.bind(globalThis);
   const f = await fixture(t);
@@ -1531,84 +1636,7 @@ test("an exact no-fact diagnostic reaches the protected operator HTTP hold once 
     cadenceSeconds * 1_000,
   );
 
-  const socket = createServer().listen(0, "127.0.0.1");
-  await once(socket, "listening");
-  const address = socket.address();
-  assert(address && typeof address !== "string");
-  const { port } = address;
-  await new Promise<void>((resolve) => socket.close(() => resolve()));
-  const base = "http://127.0.0.1:" + port;
-  const agentSecret = randomBytes(32).toString("hex");
-  const env = {
-    ...process.env,
-    APP_URL: base,
-    PORT: String(port),
-    NEXT_TELEMETRY_DISABLED: "1",
-    AUTH_SECRET: randomBytes(32).toString("hex"),
-    SUBMISSION_HASH_SALT: randomBytes(32).toString("hex"),
-    IMPORT_AGENT_SECRET: agentSecret,
-    DEPLOYED_COMMIT: sourceCommit,
-  };
-  const args = [
-    "node_modules/next/dist/bin/next",
-    "dev",
-    "--webpack",
-    "--hostname",
-    "127.0.0.1",
-    "--port",
-    String(port),
-  ];
-  const app = spawn(process.execPath, args, { env, stdio: "ignore", windowsHide: true });
-  t.after(async () => {
-    if (app.exitCode === null && app.signalCode === null) {
-      const exited = once(app, "exit");
-      app.kill("SIGTERM");
-      await exited;
-    }
-  });
-  const deadline = Date.now() + 55_000;
-  let ready = false;
-  do {
-    assert.equal(app.exitCode, null, "Disposable app exited");
-    try {
-      const health = await localFetch(base + "/api/health/deployment/", {
-        signal: AbortSignal.timeout(8_000),
-      });
-      if (health.ok && (await health.json()).commit === sourceCommit) {
-        ready = true;
-        break;
-      }
-    } catch {
-      /* Wait for the loopback server to listen. */
-    }
-    await new Promise((resolve) => setTimeout(resolve, 200));
-  } while (Date.now() < deadline);
-  assert(ready, "Disposable app did not confirm the release");
-
-  const endpoint = "/api/admin/importer-recipes/";
-  function operatorRequest(command: object, expectedExit = 0) {
-    const result = spawnSync(process.execPath, ["scripts/admin-operator.mjs", "POST", endpoint], {
-      env,
-      input: JSON.stringify(command),
-      encoding: "utf8",
-      timeout: 50_000,
-      windowsHide: true,
-    });
-    assert.ifError(result.error);
-    assert.equal(result.status, expectedExit, result.stderr + result.stdout);
-    return JSON.parse(result.stdout);
-  }
-  async function readiness(value: typeof event) {
-    const url = new URL("/api/ingestion/agent/", base);
-    url.searchParams.set("mode", "event");
-    url.searchParams.set("event", JSON.stringify(value));
-    const response = await localFetch(url, {
-      headers: { authorization: "Bearer " + agentSecret },
-      signal: AbortSignal.timeout(15_000),
-    });
-    assert.equal(response.status, 200);
-    return response.json();
-  }
+  const { base, endpoint, operatorRequest, readiness } = await candidateOperator(t, localFetch);
   assert.deepEqual(await readiness(event), { ready: true, obsolete: false });
   const anonymous = await localFetch(base + endpoint, {
     method: "POST",
@@ -2548,6 +2576,183 @@ test("stored verification bounds the paired UTF-8 capture before selection and d
   });
   assert.deepEqual(await f.publications(), []);
   assert.deepEqual({ lineup: await f.lineup(), context: await f.baseline() }, before);
+});
+
+test("the stored reviewed roster capability adds only exact artists and replays its terminal receipt", async (t) => {
+  const localFetch = globalThis.fetch.bind(globalThis);
+  const f = await fixture(
+    t,
+    undefined,
+    undefined,
+    "storedVerification",
+    "/tickets",
+    "rosterAdditions",
+  );
+  await db.user.upsert({
+    where: { id: OPERATOR_ID },
+    create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
+    update: { email: OPERATOR_EMAIL, role: "ADMIN" },
+  });
+  await db.artist.update({ where: { id: f.addition.id }, data: { identityState: "LINKED" } });
+
+  const previous = await f.lineup();
+  const confirmed = await f.observe();
+  assert.deepEqual(confirmed.result, { status: "unchanged" });
+  assert.equal(confirmed.event, null);
+  const [lead, first, second] = f.originalBill;
+  const featured = f.addition.aliases[0];
+  const ordinary = f.secondAddition.aliases[0];
+  for (const observation of [
+    { lineup: [lead, featured, second, first, ordinary], headlinerCount: 2 },
+    { lineup: [lead, featured, first, ordinary], headlinerCount: 2 },
+    { lineup: [lead, first, second, ordinary], headlinerCount: 2 },
+    { lineup: [lead, featured, first, second, "Unknown Fixture Artist"], headlinerCount: 2 },
+    {
+      lineup: [lead, featured, first, second, ordinary],
+      headlinerCount: 2,
+      range: "08–11.07.2027",
+    },
+  ]) {
+    const held = await f.observe(observation);
+    assert.deepEqual(held.result, { status: "reviewPending" });
+    assert.equal(held.event, null);
+  }
+  assert.deepEqual(await f.lineup(), previous);
+  assert.deepEqual(await f.publications(), []);
+
+  const complete = { lineup: [lead, featured, first, second, ordinary], headlinerCount: 2 };
+  const reviewed = await f.observe(complete);
+  assert.deepEqual(reviewed.result, { status: "reviewPending" });
+  assert(reviewed.event?.profile === "candidate" && reviewed.event.decision === "rosterAdditions");
+  const event = programCandidateReviewEvent.parse(
+    (await prepareImportEvent(db, reviewed.event)).event,
+  );
+  const input = { actorId: OPERATOR_ID, event };
+  assert.deepEqual(await reviewProgramRosterEvent(db, { ...input, actorId: f.admin.id }), {
+    status: "blocked",
+    reason: "eventMismatch",
+  });
+  assert.deepEqual(
+    await reviewProgramRosterEvent(db, { ...input, event: { ...event, generation: 2 } }),
+    {
+      status: "blocked",
+      reason: "eventMismatch",
+    },
+  );
+  const { base, endpoint, operatorRequest, readiness } = await candidateOperator(t, localFetch);
+  assert.deepEqual(await readiness(event), { ready: true, obsolete: false });
+  const inspection = { operation: "inspectProgramCandidateEvent", event };
+  assert.equal(
+    (
+      await localFetch(base + endpoint, {
+        method: "POST",
+        headers: { origin: base, "content-type": "application/json" },
+        body: JSON.stringify(inspection),
+      })
+    ).status,
+    401,
+  );
+  const ready = await reviewProgramRosterEvent(db, input);
+  assert.deepEqual(operatorRequest(inspection), ready);
+  assert(ready.status === "ready", JSON.stringify(ready));
+  const reverseTransport = (_command: string, _args: string[], { input }: { input: string }) => ({
+    status: 0,
+    stdout: JSON.stringify(operatorRequest(JSON.parse(input))),
+  });
+  const reverseConfig = {
+    target: "festival-radar-lineup@example.test",
+    identityFile: "/keys/lineup",
+    knownHostsFile: "/etc/loud-weekend/lineup-known-hosts",
+  };
+  const reverseArgs = [
+    event.eventId,
+    event.sourceId,
+    event.attemptId,
+    event.candidateId,
+    event.editionId,
+    event.captureId,
+    String(event.generation),
+    event.manifestSha256,
+  ];
+  assert(ready.additions.every(({ evidence }) => evidence.excerpt.includes("\n\t")));
+  assert.deepEqual(
+    runDateReviewClient(
+      ["candidate-roster-inspect", ...reverseArgs],
+      reverseConfig,
+      reverseTransport,
+    ),
+    ready,
+  );
+  assert.deepEqual(
+    ready.additions.map(({ field, artists }) => [field, artists.map(({ id }) => id)]),
+    [
+      ["headliners", [f.addition.id]],
+      ["lineup", [f.secondAddition.id]],
+    ],
+  );
+  assert(
+    ready.additions.every(
+      ({ evidence }) => evidence.contentHash === reviewed.manifest.documents[0].sha256,
+    ),
+  );
+  assert.deepEqual(
+    await reviewProgramRosterEvent(db, { ...input, decisionSha256: "f".repeat(64) }),
+    {
+      status: "blocked",
+      reason: "intentMismatch",
+    },
+  );
+  assert.deepEqual(await f.publications(), []);
+  const selection = { ...input, decisionSha256: ready.intent.decisionSha256 };
+  const approval = ["candidate-roster-approve", ...reverseArgs, selection.decisionSha256];
+  const applied = runDateReviewClient(approval, reverseConfig, reverseTransport);
+  assert.equal(applied.status, "approved");
+  assert.deepEqual(await readiness(event), { ready: false, obsolete: true });
+  assert.equal(applied.decisionSource, "candidateEvent");
+  assert.deepEqual(await reviewProgramRosterEvent(db, selection), applied);
+
+  const roster = await f.lineup();
+  assert.deepEqual(
+    roster.filter(({ artistId }) => previous.some((entry) => entry.artistId === artistId)),
+    previous,
+  );
+  assert.deepEqual(
+    roster
+      .filter(({ artistId }) => !previous.some((entry) => entry.artistId === artistId))
+      .map(({ artistId, billing, position }) => ({ artistId, billing, position })),
+    [
+      { artistId: f.addition.id, billing: "HEADLINER", position: 1 },
+      { artistId: f.secondAddition.id, billing: "LINEUP", position: 2 },
+    ],
+  );
+  const [publication] = await f.publications();
+  assert.equal(publication?.id, applied.publicationId);
+  assert.deepEqual(publication.fields, ["headliners", "lineup"]);
+  assert.equal(publication.playlistRefresh, null);
+  assert.deepEqual(publication.notificationOutbox, []);
+  const notices = await db.notificationEvent.findMany({
+    where: { festivalId: f.slug + ":" + String(editionYear), type: "ARTIST_ADDED" },
+    select: { artistId: true },
+  });
+  assert.deepEqual(notices, [{ artistId: f.addition.id }]);
+  const edition = await db.festivalEdition.findUniqueOrThrow({ where: { id: f.edition.id } });
+  assert.equal(edition.sourceUpdatedAt.toISOString(), reviewed.manifest.documents[0].observedAt);
+  for (const field of ["nextRunAt", "lastAttemptAt", "lastSuccessAt"] as const) {
+    assert.deepEqual((await f.state())[field], reviewed.current[field]);
+  }
+  assert.deepEqual((await f.observe(complete)).result, { status: "unchanged" });
+  await changeRecipeActivation(db, {
+    sourceId: f.source.id,
+    actorId: f.admin.id,
+    expectedGeneration: 1,
+    reason: "Roll back this disposable source after the scoped publication",
+    target: null,
+  });
+  await db.importerRecipeCaptureBody.deleteMany({ where: { runId: reviewed.capture.id } });
+  assert.deepEqual(await reviewProgramRosterEvent(db, input), applied);
+  assert.deepEqual(await reviewProgramRosterEvent(db, selection), applied);
+  assert.deepEqual(runDateReviewClient(approval, reverseConfig, reverseTransport), applied);
+  assert.equal((await f.publications()).length, 1);
 });
 
 test("stored verification keeps reviewed sources pending without publication or provider effects", async (t) => {
