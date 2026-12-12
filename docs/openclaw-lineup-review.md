@@ -51,9 +51,14 @@ mode to 0755.
 - `scripts/program-repair-command.mjs`
 - `scripts/program-repair-cases.mjs`
 - `scripts/recipe-review-io.mjs`
+- `lib/domain/edition-dates.ts`
 - `lib/ingestion/import-event-transport.mjs`
 - `lib/ingestion/registered-follow-route.mjs`
 - `lib/ingestion/public-page-route.mjs`
+
+Use Node with native TypeScript stripping for the shared edition calendar.
+The client and relay validate a complete proposed interval with the same rule
+as ingestion, including December dates ending in the following January.
 
 Keep the dedicated private key under the OpenClaw service account with mode
 0600. Pin the verified web host key in a root-owned known-hosts file. Use

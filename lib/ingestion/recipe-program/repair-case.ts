@@ -200,15 +200,13 @@ export function verifyRepairResult(
     draft.binding,
     verification,
   );
-  if (proof.status === "diagnostic") {
-    if ("profile" in authority && authority.evidenceAuthority.storedVerification?.diagnosticOnly)
-      return {
-        status: "verified" as const,
-        observation: { candidate: proof.candidate, diagnosticYear: authority.editionYear },
-      };
-    return repairBlocked("programCandidateEvidenceUnproven");
-  }
   if (proof.status === "blocked" || "observation" in proof) return proof;
+  if ("profile" in authority && authority.evidenceAuthority.storedVerification?.diagnosticOnly)
+    return {
+      status: "verified" as const,
+      observation: { candidate: proof.candidate, diagnosticYear: authority.editionYear },
+    };
+  if (proof.status === "diagnostic") return repairBlocked("programCandidateEvidenceUnproven");
   if (
     "profile" in authority &&
     !optionalProgramHtml(draft.binding) &&
@@ -329,7 +327,6 @@ async function readHealthyCapture(
       hasStoredVerificationChild(authority.evidenceAuthority.storedVerification) &&
       isOrdinaryAdmissionWarning(candidate.normalized);
     const completeReview =
-      !admissionHold &&
       latest.status === "REVIEW" &&
       "profile" in authority &&
       authority.evidenceAuthority.storedVerification?.completeCandidate &&

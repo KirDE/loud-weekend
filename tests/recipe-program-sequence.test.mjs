@@ -285,7 +285,7 @@ test("a reviewed public page pin binds the full query, media type, origin budget
 });
 
 test("a pinned same-origin index can prove an article and a JSON product must be data", async () => {
-  const index = origin + "/posts?view=latest";
+  const index = origin + "/?view=latest";
   const article = "/article/item/";
   const stock = "/products/weekend.js";
   const scope = {
@@ -305,19 +305,28 @@ test("a pinned same-origin index can prove an article and a JSON product must be
     },
   };
   const pageIndex = '<a href="' + article + '">New acts</a>';
-  const collect = async (body, contentType = "text/javascript") =>
+  const collect = async (body, contentType = "text/javascript", approved = scope) =>
     createProgramAcquirer(
       async (url) =>
         new Response(url === index ? pageIndex : url.endsWith(stock) ? body : "<p>New acts</p>", {
           headers: { "content-type": url.endsWith(stock) ? contentType : "text/html" },
         }),
       createLocalRecipeOriginBudget(Date.now),
-    )(scope);
+    )(approved);
   const { captures, acquisition, failures } = await collect('{"available":true}');
   assert.deepEqual(failures, []);
   assert.equal(captures.at(-1).format, "json");
   assert.equal(acquisition.at(-1).contentType, "text/javascript");
   await proveProgramHtmlChainCaptures(scope, captures);
+  const wrongParent = {
+    ...scope,
+    pageSequence: {
+      ...scope.pageSequence,
+      discovery: scope.pageSequence.discovery.replace('js",parent:0', 'js",parent:1'),
+    },
+  };
+  assert.deepEqual((await collect("{}", "application/json", wrongParent)).captures, []);
+  await assert.rejects(proveProgramHtmlChainCaptures(wrongParent, captures));
   for (const body of ['callback({"available":true})', "let x=2", '"text"', "null"]) {
     assert.deepEqual((await collect(body)).captures, []);
     await assert.rejects(

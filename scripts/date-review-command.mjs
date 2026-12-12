@@ -1,3 +1,4 @@
+import { editionDateProblem, isCalendarDate } from "../lib/domain/edition-dates.ts";
 import {
   candidateDatePayloadFits,
   candidateResponseLimit,
@@ -167,8 +168,7 @@ function inspection(body, event) {
 function candidateInspection(body, event) {
   const { binding, intent, before, after, changes, evidence, requiresDateCorrection } = body;
   const edition = binding?.editionYear;
-  const dateInEdition = (value) => matches(value, date) && Number(value.slice(0, 4)) === edition;
-  const validBefore = (value) => value === null || matches(value, date);
+  const validBefore = (value) => value === null || isCalendarDate(value);
   const fields = [
     "startDate",
     "endDate",
@@ -194,9 +194,9 @@ function candidateInspection(body, event) {
     requiresDateCorrection !== true ||
     !validBefore(before?.startDate) ||
     !validBefore(before?.endDate) ||
-    !dateInEdition(after?.startDate) ||
-    !dateInEdition(after?.endDate) ||
-    after.startDate > after.endDate ||
+    !isCalendarDate(after?.startDate) ||
+    !isCalendarDate(after?.endDate) ||
+    editionDateProblem(edition, after.startDate, after.endDate) ||
     !candidateDatePayloadFits(after, changes, evidence)
   )
     throw new Error("Invalid whole candidate proof");

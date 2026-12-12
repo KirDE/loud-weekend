@@ -609,6 +609,24 @@ async function exerciseRequiredHtml(
     assert.equal(await db.catalogPublication.count({ where: { festivalSlug: slug } }), 1);
     if (supplement) {
       assert.equal(saved.evidence.find((item) => item.field === "lineup")?.sourceUrl, listUrl);
+      const last = await run(true);
+      const warning = await readRecipeImportEvent(db, last.attemptId);
+      assert(warning?.profile === "candidate" && warning.decision === "completeCandidateHold");
+      const fresh = programCandidateReviewEvent.parse(
+        (await prepareImportEvent(db, warning)).event,
+      );
+      const inspectionHold = await reviewProgramCandidateHold(db, {
+        operation: "inspectProgramCandidateEvent",
+        actorId: OPERATOR_ID,
+        event: fresh,
+      });
+      assert(inspectionHold.status === "ready" && "decisionSha256" in inspectionHold);
+      const receipt = await reviewProgramCandidateHold(db, {
+        ...command,
+        event: fresh,
+        decisionSha256: inspectionHold.decisionSha256,
+      });
+      assert.equal(receipt.reason, "unresolvedCandidate");
       const failed = await run(false, true);
       assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
       const pending = await readRecipeImportEvent(db, failed.attemptId);

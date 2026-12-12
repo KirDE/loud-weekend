@@ -1088,6 +1088,15 @@ collection. The normal signed warning hold handles each episode once.
 The exact verified notice can serve as a repair control. A parser replacement
 must preserve that control and match the pinned verifier on the failed document.
 
+For a recognized holding page without an edition announcement, additionally pin
+`storedVerification.noAnnouncement: true` in the same empty diagnostic scope.
+The parser must produce no warnings, claims, years or evidence. The independent
+verifier must identify the specific holding page and return exactly
+`{ "status": "noAnnouncement" }`. Only that agreement on a nonempty direct
+HTML capture records an unchanged observation without a notification. A new
+announcement, unknown markup or disagreement requires investigation through
+the normal parser failure path. Neither mode grants any publication rights.
+
 An executable candidate may take over a direct archive check
 with `evidenceAuthority.archiveOnly: true` and an empty `allowedFields`.
 The source must still be a current, directly acquired `manual_review`-only

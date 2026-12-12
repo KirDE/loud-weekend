@@ -34,6 +34,7 @@ function verify({
   document = {},
   change = {},
   proof = {},
+  value = { ...report, ...proof },
   binding = {},
   scope = {},
   child,
@@ -46,7 +47,7 @@ function verify({
     { version: 4, year },
     child,
     undefined,
-    { status: "parsed", value: { ...report, ...proof } },
+    { status: "parsed", value },
     { ...draft, ...binding },
   );
 }
@@ -77,6 +78,38 @@ test("a diagnostic needs one visible independent current edition notice and no c
     { scope: { allowedFields: ["ticketsUrl"] } },
   ])
     assert.equal(verify(input).status, "blocked", JSON.stringify(input));
+});
+
+test("a recognized holding page requires two empty results and a pinned quiet scope", () => {
+  const quiet = { ...storedVerification, noAnnouncement: true };
+  const change = { warnings: [] };
+  const value = { status: "noAnnouncement" };
+  const input = {
+    scope: { evidenceAuthority: { storedVerification: quiet } },
+    document: { body: "<main>Coming soon</main>" },
+    change,
+    value,
+  };
+  const observed = verify(input);
+  assert.equal(observed.status, "verified");
+  assert.deepEqual(observed.candidate, { ...candidate, ...change });
+  assert.deepEqual(observed.verifiedEvidence, []);
+  for (const extra of [
+    { scope: {} },
+    { scope: { allowedFields: ["lineup"] } },
+    { document: { body: " " } },
+    { document: { url: origin + "/other" } },
+    { year: 2026 },
+    { value: report },
+    { value: { status: "withheld" } },
+    { value: { ...value, editionYear } },
+    { change: {} },
+    { change: { ...change, observedEditionYears: [editionYear] } },
+    { change: { ...change, artistListMode: "additive" } },
+    { change: { ...change, ticketsUrl: url } },
+    { value: report, change: {}, document: {} },
+  ])
+    assert.equal(verify({ ...input, ...extra }).status, "blocked", JSON.stringify(extra));
 });
 
 test("only explicit direct diagnostic review can authorize this paired empty write scope", () => {
@@ -128,6 +161,8 @@ test("only explicit direct diagnostic review can authorize this paired empty wri
     ...[
       { reviewOnly: undefined },
       { diagnosticOnly: undefined },
+      { diagnosticOnly: undefined, noAnnouncement: true },
+      { reviewOnly: undefined, noAnnouncement: true },
       { documentRoles: {} },
       { reviewRosterAdditions: true },
     ].map((extra) => ({

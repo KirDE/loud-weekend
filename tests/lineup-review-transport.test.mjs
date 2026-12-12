@@ -660,6 +660,31 @@ test("whole-candidate review carries every changed field under the same restrict
     excerpt: "Date statement " + i,
   }));
   assert.deepEqual(inspectMany(repeated).evidence, repeated);
+  const inspectInterval = (startDate, endDate) => {
+    const body = {
+      ...ready,
+      before: { startDate, endDate: "2027-12-31" },
+      after: { startDate, endDate },
+      changes: [
+        {
+          field: "endDate",
+          kind: "date_changed",
+          before: "2027-12-31",
+          after: endDate,
+          reviewRequired: true,
+        },
+      ],
+    };
+    return relayLineupRequest(
+      { operation: "inspectProgramCandidateEvent", event: candidateEvent },
+      () => reply(body),
+    );
+  };
+  assert.equal(inspectInterval("2027-12-30", "2028-01-01").status, "ready");
+  assert.throws(() => inspectInterval("2027-11-30", "2028-01-01"));
+  assert.throws(() => inspectInterval("2027-12-30", "2028-02-01"));
+  assert.throws(() => inspectInterval("2027-12-30", "2029-01-01"));
+  assert.throws(() => inspectInterval("2027-12-30", "2028-01-32"));
   assert.throws(() => inspectMany([...repeated, repeated[0]]));
   assert.throws(() => inspectMany(repeated.map((item) => ({ ...item, excerpt: "é".repeat(900) }))));
   const recorded = [];

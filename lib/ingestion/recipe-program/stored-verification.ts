@@ -67,6 +67,7 @@ export const storedVerificationAuthority = z
     sha256: z.hash("sha256"),
     reviewOnly: z.literal(true).optional(),
     diagnosticOnly: z.literal(true).optional(),
+    noAnnouncement: z.literal(true).optional(),
     reviewRosterAdditions: z.literal(true).optional(),
     partialAnnouncement: z.literal(true).optional(),
     reviewArtistCreation: z.literal(true).optional(),
@@ -86,12 +87,14 @@ export const storedVerificationAuthority = z
     ({
       reviewOnly,
       diagnosticOnly,
+      noAnnouncement,
       reviewRosterAdditions,
       documentRoles,
       partialAnnouncement,
       reviewArtistCreation,
       completeCandidate,
     }) =>
+      (!noAnnouncement || diagnosticOnly) &&
       (!diagnosticOnly || (reviewOnly && !documentRoles && !reviewRosterAdditions)) &&
       (completeCandidate ? documentRoles && !partialAnnouncement : !documentRoles?.city) &&
       (!reviewArtistCreation || !!partialAnnouncement) &&
@@ -1164,13 +1167,18 @@ function observeLocations(
   );
 }
 
+const noAnnouncement = z.strictObject({ status: z.literal("noAnnouncement") });
+
 /** Project independently matched facts using only the actual document's provenance. */
 export function verifyStoredCandidate(
   value: unknown,
   document: RecipeProgramDocument,
   authority: ProgramCandidateAuthority,
   verification: RecipeProgramResult | undefined,
-  diagnosticOnly = false,
+  {
+    diagnosticOnly,
+    noAnnouncement: quiet,
+  }: Pick<StoredVerificationAuthority, "diagnosticOnly" | "noAnnouncement"> = {},
 ) {
   if (
     verification?.status !== "parsed" ||
@@ -1181,11 +1189,27 @@ export function verifyStoredCandidate(
       : !coversStoredVerification(authority.allowedFields))
   )
     return blocked;
-  const verified = report.safeParse(verification.value);
-  if (!verified.success) return blocked;
   const decoded = readProgramCandidate(value, document, authority);
   if (decoded.status === "blocked") return blocked;
   const { candidate } = decoded;
+  if (quiet) {
+    if (
+      !diagnosticOnly ||
+      decoded.status !== "decoded" ||
+      !document.body.trim() ||
+      !noAnnouncement.safeParse(verification.value).success
+    )
+      return blocked;
+    return {
+      status: "verified" as const,
+      candidate,
+      fields: decoded.fields,
+      catalogueTitleInterval: undefined,
+      verifiedEvidence: [],
+    };
+  }
+  const verified = report.safeParse(verification.value);
+  if (!verified.success) return blocked;
   const proof = verified.data;
   if (diagnosticOnly) {
     if (

@@ -633,7 +633,13 @@ export function verifyProgramCandidateEvidence(
   if (evidence.data.storedVerification)
     return parsed.data.sourceProof
       ? blocked
-      : verifyStoredCandidate(parsed.data.candidate, document, authority, verification, diagnostic);
+      : verifyStoredCandidate(
+          parsed.data.candidate,
+          document,
+          authority,
+          verification,
+          storedVerification,
+        );
   const decoded = readProgramCandidate(parsed.data.candidate, document, authority);
   if (evidence.data.stockStatement) {
     if (

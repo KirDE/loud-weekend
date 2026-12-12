@@ -208,7 +208,13 @@ type AlternateWitness =
   | "unranked"
   | "undated"
   | "diagnostic"
+  | "quiet"
   | "camping";
+const quietVerification = `
+function parse({documents:[doc]}) {
+ const html=cheerio.load(doc.body);
+ return {status:html("main").text()==="Coming soon"?"noAnnouncement":"withheld"};
+}`;
 const diagnosticVerification = `
 function parse({documents:[doc],editionYear}) {
  const html=cheerio.load(doc.body);
@@ -313,6 +319,15 @@ const unrankedVerification = String.raw`
 const verifiedFields = ["startDate", "endDate", "headliners", "lineup", "status"] as const;
 
 function storedProgram(slug: string, witness?: AlternateWitness) {
+  if (witness === "quiet")
+    return `
+    function parse({documents:[doc]}) {
+      const notice = cheerio.load(doc.body)(".notice").text();
+      return {candidate:{
+        festivalSlug:${JSON.stringify(slug)},schemaVersion:1,sourceUrl:doc.url,fetchedAt:doc.observedAt,
+        evidence:[],observedEditionYears:[],warnings:notice==="Coming soon"?[]:["Unrecognized page"],
+      }};
+    }`;
   if (witness === "diagnostic")
     return `
     function parse({documents:[doc]}) {
@@ -529,7 +544,8 @@ async function fixture(
   const camping = witness === "camping";
   const unranked = witness === "unranked";
   const undated = witness === "undated";
-  const diagnostic = witness === "diagnostic";
+  const quiet = witness === "quiet";
+  const diagnostic = witness === "diagnostic" || quiet;
   const complete = witness === "complete";
   const claimedFields = undated
     ? undatedFields
@@ -662,6 +678,10 @@ async function fixture(
     oversizedPair = false,
     canonicalHref = url,
   }: Observation = {}) => {
+    if (quiet) {
+      const label = contradictoryEdition ? "Archive 2026" : "Coming soon";
+      return `<main class="${movedDateLocator ? "revised" : "notice"}">${label}</main>`;
+    }
     if (diagnostic)
       return [
         '<head><link rel="canonical" href="' + url + '"></head><main>',
@@ -797,7 +817,7 @@ async function fixture(
     ...(complete && { verification: completeVerification }),
     ...(unranked && { verification: unrankedVerification, verificationExecution: "perDocument" }),
     ...(undated && { verification: undatedVerification }),
-    ...(diagnostic && { verification: diagnosticVerification }),
+    ...(diagnostic && { verification: quiet ? quietVerification : diagnosticVerification }),
   } as const;
   const registered = await registerRecipeDraft(db, scope, binding, recipe);
   assert("auditId" in registered);
@@ -934,6 +954,7 @@ async function fixture(
         storedVerification: {
           sha256: verificationSha256,
           ...(diagnostic && { diagnosticOnly: true, reviewOnly: true }),
+          ...(quiet && { noAnnouncement: true }),
           ...((unranked || complete) && { documentRoles: entryRoles }),
           ...(complete && { completeCandidate: { requiredFields: ["lineup" as const] } }),
           ...(undated && {
@@ -2994,6 +3015,42 @@ test("complete candidate hold retains a review-only date and expires on rollback
   });
   assert.equal(result.status, "blocked");
   assert.deepEqual(await f.publications(), []);
+});
+
+test("a recognized holding page stays quiet and repairs only with independent confirmation", async (t) => {
+  const localFetch = globalThis.fetch.bind(globalThis);
+  const f = await fixture(t, undefined, undefined, "quiet");
+  await db.user.upsert({
+    where: { id: OPERATOR_ID },
+    create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
+    update: { email: OPERATOR_EMAIL, role: "ADMIN" },
+  });
+  const original = await f.baseline();
+  const observed = await f.observe();
+  assert.deepEqual(observed.result, { status: "unchanged" });
+  assert.equal(observed.event, null);
+  assert.deepEqual(observed.capture.stagedAttempt?.candidate?.diffs, []);
+  assert.deepEqual(observed.capture.stagedAttempt?.candidate?.evidence, []);
+  const failed = await f.observe({ movedDateLocator: true });
+  assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
+  assert(failed.event?.profile === "program-repair");
+  const event = programRepairEvent.parse((await prepareImportEvent(db, failed.event)).event);
+  const { operatorRequest } = await candidateOperator(t, localFetch);
+  const opened = operatorRequest({ operation: "inspectProgramRepairEvent", event });
+  assert.equal(opened.status, "ready");
+  const apply = { operation: "applyProgramRepairEvent", event, caseId: opened.caseId };
+  const source = f.recipe.source.replace(".notice", ".notice, .revised");
+  const fixed = operatorRequest({ ...apply, source });
+  assert.equal(fixed.status, "applied");
+  assert.deepEqual(operatorRequest({ ...apply, source }), fixed);
+  const replay = await f.observe({ movedDateLocator: true });
+  assert.deepEqual(replay.result, { status: "unchanged" });
+  assert.equal(replay.event, null);
+  const other = await f.observe({ contradictoryEdition: true });
+  assert.deepEqual(other.result, { status: "failed", reason: "parser_error" });
+  assert.equal(other.capture.stagedAttempt, null);
+  assert.deepEqual(await f.publications(), []);
+  assert.deepEqual(await f.baseline(), original);
 });
 
 test("a verified no-fact program holds once and repairs the parser with no publication authority", async (t) => {

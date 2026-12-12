@@ -37,9 +37,9 @@ export function sequenceTarget(binding: RecipeBinding, parent: Capture, url: str
     return;
   const target = URL.parse(url);
   const from = URL.parse(parent.url);
+  const entry = parent.url === binding.origin + binding.entryPath;
   const pin = scope.routes.find((route) => "url" in route && route.url === url);
-  if (pin && "url" in pin)
-    return parent.url === binding.origin + binding.entryPath ? pin.format : undefined;
+  if (pin && "url" in pin) return entry ? pin.format : undefined;
   if (
     !target ||
     !from ||
@@ -55,8 +55,7 @@ export function sequenceTarget(binding: RecipeBinding, parent: Capture, url: str
   )
     return;
   const fixed = scope.routes.find((r) => "path" in r && r.path === target.pathname);
-  if (fixed && "path" in fixed)
-    return from.pathname === binding.entryPath ? fixed.format : undefined;
+  if (fixed && "path" in fixed) return entry ? fixed.format : undefined;
   const possible = scope.routes.filter(
     (r) =>
       "prefix" in r &&
