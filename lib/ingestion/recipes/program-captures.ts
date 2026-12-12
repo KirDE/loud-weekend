@@ -8,7 +8,7 @@ import {
   type ProgramHtmlDiscovery,
 } from "./program-html-links.ts";
 import { RecipeReplayError } from "./replay.ts";
-import type { RecipeBinding } from "./schema.ts";
+import { recipeBinding, type RecipeBinding } from "./schema.ts";
 
 /** Match parser input against the immutable registered binding. */
 export function programCaptureInput(
@@ -38,9 +38,10 @@ function chainSignature(binding: RecipeBinding, captures: readonly Capture[]) {
 
 /** Re-run the stored chooser on exact captured bytes before trusting supplied or retained lineage. */
 export async function proveProgramHtmlChainCaptures(
-  binding: RecipeBinding,
+  bindingInput: RecipeBinding,
   captures: readonly unknown[],
 ): Promise<ProgramHtmlChainProof> {
+  const binding = recipeBinding.parse(bindingInput);
   const chain = binding.linkedHtmlChain;
   if (!chain || captures.length !== 3)
     throw new RecipeReplayError("Executable recipe needs exactly three chained HTML captures");
@@ -70,13 +71,16 @@ export function prepareProgramCaptureInput(
 ) {
   const { editionYear } = binding;
   if (binding.linkedHtmlChain) {
+    const snapshot = recipeBinding.parse(binding);
+    const chain = snapshot.linkedHtmlChain;
     if (
+      !chain ||
       captures.length !== 3 ||
       !chainProof ||
-      chainProof[chainProofSignature] !== chainSignature(binding, captures)
+      chainProof[chainProofSignature] !== chainSignature(snapshot, captures)
     )
       throw new RecipeReplayError("Executable recipe needs exact chained HTML discovery proof");
-    const { first: firstLink, second: secondLink } = binding.linkedHtmlChain;
+    const { first: firstLink, second: secondLink } = chain;
     const roles = ["entry", firstLink.role, secondLink.role];
     const documents = captures.map((capture, index) => ({ ...capture, stepId: roles[index] }));
     const [, first, second] = documents;
@@ -84,7 +88,7 @@ export function prepareProgramCaptureInput(
       { role: first.stepId, outcome: "approved", url: first.url },
       { role: second.stepId, outcome: "approved", url: second.url },
     ];
-    return { editionYear, documents, linkedHtml };
+    return { editionYear: snapshot.editionYear, documents, linkedHtml };
   }
   const routes = programDocumentRoutes(binding);
   const allowed = new Set(routes.map(({ url }) => url));

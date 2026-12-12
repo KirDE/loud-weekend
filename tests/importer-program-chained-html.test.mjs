@@ -257,6 +257,25 @@ test("sealing and replay fail on changed route, exact body, chronology or acquis
   );
 });
 
+test("chained discovery signs the same binding snapshot that the chooser used", async () => {
+  const binding = recipeBinding.parse(bindingInput);
+  const reviewedBinding = structuredClone(binding);
+  const { captures, acquisition } = await fixture().acquire(binding);
+  const pending = proveProgramHtmlChainCaptures(binding, captures);
+  binding.linkedHtmlChain.second.discovery =
+    'function parse() { return { path: "/updates/archived/" }; }';
+  const proof = await pending;
+
+  assert.throws(
+    () =>
+      prepareProgramCaptureSet(binding, recipe, captures, expiresAt, acquisition, undefined, proof),
+    /exact chained HTML discovery proof/,
+  );
+  const input = programCaptureInput(reviewedBinding, captures, proof);
+  assert.equal(input.documents[2].url, urls[2]);
+  await assert.rejects(proveProgramHtmlChainCaptures(binding, captures), /cannot prove/);
+});
+
 test("the native request rejects a chained child without its exact active parent before DNS", async () => {
   const binding = recipeBinding.parse(bindingInput);
   const { captures } = await fixture().acquire(binding);
