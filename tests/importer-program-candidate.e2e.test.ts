@@ -80,6 +80,8 @@ import {
 } from "../lib/ingestion/recipes/sealed-replay.ts";
 import { recipeSourceAuthorityKey } from "../lib/ingestion/recipes/source-authority.ts";
 import type { FestivalCandidate } from "../lib/ingestion/types.ts";
+// @ts-expect-error Exercise the installed JavaScript review client in the real HTTP fixture.
+import { runDateReviewClient } from "../scripts/lineup-review-client.mjs";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
@@ -575,14 +577,16 @@ async function fixture(
       warningOnly ? '<p class="poster-review">See poster</p>' : "",
       oversizedPair ? '<p class="expanded-bill">Fixture official expanded bill.</p>' : "",
       '<div class="acts" data-mode="' + (replacement ? "replacement" : "announced") + '">',
-      ...lineup.map(
-        (name, index) =>
-          "<span data-fixture-artist" +
-          (storedVerification && index < headlinerCount ? " data-headliner" : "") +
-          ">" +
-          name +
-          "</span>",
-      ),
+      lineup
+        .map(
+          (name, index) =>
+            "<span data-fixture-artist" +
+            (storedVerification && index < headlinerCount ? " data-headliner" : "") +
+            ">" +
+            name +
+            "</span>",
+        )
+        .join(reviewOnly === "rosterAdditions" ? "\n\t" : ""),
       '</div><a class="tickets" href="' + approvedTicketsPath + '">Tickets</a></main>',
       '<section class="admission"><h2>' + admissionHeading + '</h2><article class="ordinary">',
       "<h3>" + ordinaryPass + '</h3><span class="duration">4 days</span>',
@@ -2651,6 +2655,34 @@ test("the stored reviewed roster capability adds only exact artists and replays 
   const ready = await reviewProgramRosterEvent(db, input);
   assert.deepEqual(operatorRequest(inspection), ready);
   assert(ready.status === "ready", JSON.stringify(ready));
+  const reverseTransport = (_command: string, _args: string[], { input }: { input: string }) => ({
+    status: 0,
+    stdout: JSON.stringify(operatorRequest(JSON.parse(input))),
+  });
+  const reverseConfig = {
+    target: "festival-radar-lineup@example.test",
+    identityFile: "/keys/lineup",
+    knownHostsFile: "/etc/loud-weekend/lineup-known-hosts",
+  };
+  const reverseArgs = [
+    event.eventId,
+    event.sourceId,
+    event.attemptId,
+    event.candidateId,
+    event.editionId,
+    event.captureId,
+    String(event.generation),
+    event.manifestSha256,
+  ];
+  assert(ready.additions.every(({ evidence }) => evidence.excerpt.includes("\n\t")));
+  assert.deepEqual(
+    runDateReviewClient(
+      ["candidate-roster-inspect", ...reverseArgs],
+      reverseConfig,
+      reverseTransport,
+    ),
+    ready,
+  );
   assert.deepEqual(
     ready.additions.map(({ field, artists }) => [field, artists.map(({ id }) => id)]),
     [
@@ -2672,12 +2704,8 @@ test("the stored reviewed roster capability adds only exact artists and replays 
   );
   assert.deepEqual(await f.publications(), []);
   const selection = { ...input, decisionSha256: ready.intent.decisionSha256 };
-  const approval = {
-    operation: "approveProgramRosterEvent",
-    event,
-    decisionSha256: selection.decisionSha256,
-  };
-  const applied = operatorRequest(approval);
+  const approval = ["candidate-roster-approve", ...reverseArgs, selection.decisionSha256];
+  const applied = runDateReviewClient(approval, reverseConfig, reverseTransport);
   assert.equal(applied.status, "approved");
   assert.deepEqual(await readiness(event), { ready: false, obsolete: true });
   assert.equal(applied.decisionSource, "candidateEvent");
@@ -2723,7 +2751,7 @@ test("the stored reviewed roster capability adds only exact artists and replays 
   await db.importerRecipeCaptureBody.deleteMany({ where: { runId: reviewed.capture.id } });
   assert.deepEqual(await reviewProgramRosterEvent(db, input), applied);
   assert.deepEqual(await reviewProgramRosterEvent(db, selection), applied);
-  assert.deepEqual(operatorRequest(approval), applied);
+  assert.deepEqual(runDateReviewClient(approval, reverseConfig, reverseTransport), applied);
   assert.equal((await f.publications()).length, 1);
 });
 

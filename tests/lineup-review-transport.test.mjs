@@ -426,7 +426,7 @@ test("the roster decision crosses only the existing exact candidate capability",
           sourceUrl: proof.sourceUrl,
           observedAt: proof.observedAt,
           contentHash: proof.documentSha256,
-          excerpt: "Reviewed Artist",
+          excerpt: "Reviewed\r\n\tArtist",
         },
       },
     ],
@@ -491,6 +491,11 @@ test("the roster decision crosses only the existing exact candidate capability",
   assert.match(prompt, /candidate-roster-inspect/);
   assert.match(prompt, /candidate-roster-approve/);
   assert.doesNotMatch(prompt, /confirm-date-correction/);
+  ready.additions[0].evidence.excerpt = "Reviewed\u001bArtist";
+  assert.throws(
+    () => runDateReviewClient(["candidate-roster-inspect", ...dateArgs], config, launch),
+    /Invalid roster review additions/,
+  );
 });
 
 test("whole-candidate review carries every changed field under the same restricted decision", async (t) => {

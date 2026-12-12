@@ -285,7 +285,7 @@ function rosterInspection(body, event) {
       !matches(evidence.sourceUrl, /^https:\/\/[^\s]{1,2040}$/) ||
       !matches(evidence.observedAt, /^\d{4}-\d{2}-\d{2}T[^\s]{1,32}$/) ||
       !matches(evidence.contentHash, digest) ||
-      !matches(evidence.excerpt, /^[^\p{Cc}]{1,2000}$/u)
+      !matches(evidence.excerpt, /^[\P{Cc}\t\r\n]{1,2000}$/u)
     )
       throw new Error("Invalid roster review additions");
     fields.add(field);
