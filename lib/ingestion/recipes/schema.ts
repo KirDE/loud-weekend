@@ -208,11 +208,12 @@ export const recipeBinding = z
       return (
         binding.documentPaths.length === 1 &&
         !binding.entryMaxBytes &&
-        !binding.entryFetchPath &&
+        !binding.registeredFetchUrl &&
         !binding.linkedText &&
         !binding.linkedHtml &&
         !binding.linkedHtmlChain &&
         !binding.ticketSupplement &&
+        (!binding.entryFetchPath || !fixed.includes(binding.origin + binding.entryFetchPath)) &&
         new Set([binding.origin + binding.entryPath, ...fixed]).size === fixed.length + 1
       );
     }

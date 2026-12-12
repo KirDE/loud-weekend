@@ -231,7 +231,11 @@ missing required scope or rejected link fails collection. Repair records
 the exact role outcomes separately for the healthy and failed captures.
 
 Use `pageSequence` for an ordered set of public documents. The entry is
-the only `documentPaths` item. Register `maxPages`, the sandboxed `discovery`
+the only `documentPaths` item. A reviewed same-origin `entryFetchPath`
+can supply the physical entry. The parser sees the logical entry URL.
+The sealed receipt, field evidence and replay preserve the actual direct
+address. Neither entry address can be requested again as a child.
+Register `maxPages`, the sandboxed `discovery`
 program and up to 16 reviewed routes. The program returns a `next` array
 of requests, each naming a zero-based `parent` from the existing captures.
 An empty array ends discovery. A fixed `path` and `format` authorize a
@@ -393,7 +397,10 @@ an additional **required** HTML page, such as a separate artist list.
 The verifier must map each primary fact to its actual page. Pin an alternate
 physical entry using `entryFetchPath` when needed. The document order is
 entry, additional primary if configured, then stock. Individual documents
-retain the 512 KiB cap and require explicit matching media types. The
+retain the 512 KiB cap and require explicit matching media types. A fixed
+`.js` supplement declared as JSON accepts the same JavaScript media types
+as a sequence product feed. Collection and replay require a JSON object or
+array and never evaluate the response. The
 stock verifier can also confirm an explicit `unavailable` state.
 
 An audited `composedDocuments` scope with `ordinaryAdmission` must match

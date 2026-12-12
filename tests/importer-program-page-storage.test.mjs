@@ -4,7 +4,9 @@ import {
   RECIPE_PROGRAM_ENGINE,
   SEQUENCE_PAGE_BYTES,
 } from "../lib/ingestion/recipe-program/protocol.ts";
+import { createProgramAcquirer } from "../lib/ingestion/recipes/acquisition.ts";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
+import { createLocalRecipeOriginBudget } from "../lib/ingestion/recipes/origin-budget.ts";
 import {
   decodeRecipeCapturePayload,
   readApprovedProgramControl,
@@ -89,6 +91,60 @@ function store(charged = 0) {
     importerRecipeCaptureBody: { findMany: async () => run.bodies.create.toReversed() },
   };
 }
+test("page sequences preserve the approved physical entry across compact storage and replay", async () => {
+  const pair = { ...binding, entryFetchPath: "/en/" };
+  const physical = origin + pair.entryFetchPath;
+  const urls = [];
+  const clock = () => Date.parse(now);
+  const collect = createProgramAcquirer(
+    async (url) => {
+      const i = urls.push(url) - 1;
+      return new Response(pages()[i].body, {
+        headers: { "content-type": receipts[i].contentType },
+      });
+    },
+    createLocalRecipeOriginBudget(clock),
+    clock,
+  );
+  const { captures, acquisition } = await collect(pair);
+  assert.deepEqual(urls, [physical, ...paths.slice(1).map((path) => origin + path)]);
+  assert.deepEqual(captures, pages());
+  const proof = await proveProgramHtmlChainCaptures(pair, captures);
+  const prepare = (rows) =>
+    prepareProgramCaptureSet(pair, recipe, captures, expiry, rows, undefined, proof);
+  const sealed = prepare(acquisition);
+  const stored = JSON.parse(JSON.stringify(captureStorageManifest(sealed.manifest)));
+  assert.equal(
+    readSealedRecipeManifest(stored, sealed.sha256).documents[0].acquisition.finalUrl,
+    physical,
+  );
+  const replay = () =>
+    verifySealedProgramCaptures(
+      pair,
+      recipe,
+      sealed.sha256,
+      stored,
+      captures,
+      now,
+      undefined,
+      proof,
+    );
+  assert.equal(replay().status, "verified");
+  stored.documents[0].pop();
+  assert.equal(replay().status, "invalid");
+  assert.equal(
+    programAcquisitionMatches(binding, sealed.manifest.documents, undefined, true),
+    false,
+  );
+  assert.throws(() => prepare(receipts));
+  for (const url of [origin + "/other/", "https://other.example/en/", origin + "/list/"]) {
+    assert.throws(() =>
+      prepare([{ ...acquisition[0], requestedUrl: url, finalUrl: url }, ...acquisition.slice(1)]),
+    );
+  }
+  await assert.rejects(collect({ ...pair, entryFetchPath: "/list/" }));
+});
+
 test("page controls preserve every receipt and exact UTF-8 bytes through three unordered slots", async () => {
   const size = SEQUENCE_PAGE_BYTES;
   const captures = pages([

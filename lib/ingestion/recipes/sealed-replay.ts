@@ -204,6 +204,7 @@ function sequenceReceiptsMatch(documents: readonly ProgramDocument[]) {
     !!origin &&
     documents[0].format === "html" &&
     new Set(documents.map((doc) => doc.url)).size === documents.length &&
+    new Set(documents.map((doc) => doc.acquisition.requestedUrl)).size === documents.length &&
     documents.reduce(
       (sum, doc) => sum + Math.max(doc.bytes, doc.acquisition.logo?.bytes ?? 0),
       0,
@@ -217,8 +218,9 @@ function sequenceReceiptsMatch(documents: readonly ProgramDocument[]) {
         bytes <= SEQUENCE_PAGE_BYTES &&
         maxBytes === undefined &&
         format !== "text" &&
-        acquisition.requestedUrl === url &&
-        acquisition.finalUrl === url &&
+        (acquisition.requestedUrl === url ||
+          (index === 0 && sameOriginDirectCapture(url, acquisition.requestedUrl))) &&
+        acquisition.finalUrl === acquisition.requestedUrl &&
         acquisition.contentType !== null &&
         supportsPageFormat(acquisition.contentType, format, url, acquisition.logo) &&
         (!index || documents[index - 1].observedAt <= observedAt)
@@ -257,8 +259,8 @@ const programManifest = programDescriptors.refine(
 );
 const manifestSchema = z.discriminatedUnion("version", [manifestV1, manifestV2, programManifest]);
 
-// Only direct, validated pages have requestedUrl === finalUrl === url. Keep the actual
-// status, redirects and media type. The digest always covers the expanded v3 descriptors.
+// The optional last slot holds a logo receipt or the physical entry URL. Old tuples
+// expand unchanged. The digest always covers the expanded v3 descriptors.
 const storedPage = z
   .tuple([
     acquisitionDescriptor.shape.bytes,
@@ -269,21 +271,21 @@ const storedPage = z
     captureAcquisition.shape.status,
     captureAcquisition.shape.redirects,
     captureAcquisition.shape.contentType,
-    captureAcquisition.shape.logo,
+    z.union([captureIdentity.shape.url, captureAcquisition.shape.logo]).optional(),
   ])
-  .transform(([bytes, url, format, observedAt, sha256, status, redirects, contentType, logo]) => ({
+  .transform(([bytes, url, format, observedAt, sha256, status, redirects, contentType, extra]) => ({
     url,
     format,
     observedAt,
     bytes,
     sha256,
     acquisition: {
-      requestedUrl: url,
-      finalUrl: url,
+      requestedUrl: typeof extra === "string" ? extra : url,
+      finalUrl: typeof extra === "string" ? extra : url,
       redirects,
       status,
       contentType,
-      ...(logo && { logo }),
+      ...(typeof extra === "object" && { logo: extra }),
     },
   }));
 const storedPages = z.array(z.unknown()).min(1).max(MAX_SEQUENCE_PAGES).pipe(z.array(storedPage));
@@ -299,6 +301,7 @@ function compactPages(manifest: z.infer<typeof programDescriptors>) {
       acquisition.status,
       acquisition.redirects,
       acquisition.contentType,
+      ...(acquisition.requestedUrl !== url ? [acquisition.requestedUrl] : []),
       ...(acquisition.logo ? [acquisition.logo] : []),
     ],
   );
@@ -316,14 +319,17 @@ export function captureStorageManifest(manifest: z.infer<typeof manifestSchema>)
   return manifest.version === 3 && manifest.pageSequence ? compactPages(manifest) : manifest;
 }
 
-function directTransportMatches(manifest: z.infer<typeof manifestSchema>) {
+function directTransportMatches(manifest: z.infer<typeof manifestSchema>, supplementUrl?: string) {
   if (manifest.version === 3 && manifest.pageSequence)
     return sequenceReceiptsMatch(manifest.documents);
   return (
     manifest.version !== 1 &&
     manifest.documents.every(
-      ({ format, acquisition: { contentType } }) =>
-        contentType === null || supportsCaptureFormat(contentType, format),
+      ({ format, url, acquisition: { contentType } }) =>
+        contentType === null ||
+        (url === supplementUrl
+          ? supportsPageFormat(contentType, format, url)
+          : supportsCaptureFormat(contentType, format)),
     )
   );
 }
@@ -619,7 +625,12 @@ export function prepareProgramCaptureSet(
   const preparedResult =
     program &&
     prepareProgramResult(program.payload, program.outcome, recipe.verification !== undefined);
-  if (binding.pageSequence && ordered.some(({ url }, i) => acquisition[i]?.requestedUrl !== url))
+  if (
+    binding.pageSequence &&
+    ordered.some(
+      ({ url }, i) => acquisition[i]?.requestedUrl !== (i ? url : recipeEntryFetchUrl(binding)),
+    )
+  )
     throw new Error("Missing or out-of-order page receipts");
   const manifest = programManifest.parse({
     version: 3,
@@ -638,7 +649,7 @@ export function prepareProgramCaptureSet(
     ),
   });
   if (
-    !directTransportMatches(manifest) ||
+    !directTransportMatches(manifest, binding.ticketSupplement?.url) ||
     ((binding.linkedHtml ||
       binding.pageSequence ||
       binding.ticketSupplement ||
@@ -682,6 +693,7 @@ export function programAcquisitionMatches(
           (inventory?.url === doc.url) === (doc.acquisition.contentType === inventoryMediaType),
       ) &&
       documents[0].url === binding.origin + binding.entryPath &&
+      documents[0].acquisition.requestedUrl === recipeEntryFetchUrl(binding) &&
       logoOrderMatches(
         binding.origin,
         binding.pageSequence.routes,
@@ -712,7 +724,7 @@ export function programAcquisitionMatches(
           acquisition.requestedUrl === tickets[index].requestedUrl &&
           acquisition.finalUrl === acquisition.requestedUrl &&
           acquisition.contentType !== null &&
-          supportsCaptureFormat(acquisition.contentType, format) &&
+          supportsPageFormat(acquisition.contentType, format, url) &&
           (index === 0 || documents[index - 1].observedAt <= observedAt),
       )
     );

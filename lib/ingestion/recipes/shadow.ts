@@ -206,12 +206,12 @@ export async function inspectProgramShadow(
         status !== 200 ||
         redirects.length ||
         !contentType ||
-        !(before.binding.pageSequence
+        !(before.binding.pageSequence || before.binding.ticketSupplement
           ? supportsPageFormat(
               contentType,
               format,
               url,
-              pageLogo(before.binding.pageSequence.routes, url),
+              pageLogo(before.binding.pageSequence?.routes ?? [], url),
             )
           : supportsCaptureFormat(contentType, format))
       );

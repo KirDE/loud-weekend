@@ -92,6 +92,45 @@ test("single pinned direct HTTPS GET uses the registered name for Host and certi
   assert.equal(http.headers["accept-encoding"], "identity");
 });
 
+test("a pinned .js ticket feed accepts JSON data only, including through sealed replay", async () => {
+  const url = origin + "/stock.js";
+  const ticketSupplement = { url, purchaseUrl: origin + "/tickets", role: "stock", format: "json" };
+  const pair = { ...programBinding, ticketSupplement };
+  const now = "2026-12-10T09:00:00.000Z";
+  const clock = () => Date.parse(now);
+  const verified = { ...program, verification: program.source };
+  const collect = (body, type, target = url) =>
+    createProgramAcquirer(
+      async (address) =>
+        address === target
+          ? new Response(body, { headers: { "content-type": type } })
+          : new Response("entry", { headers: { "content-type": "text/html" } }),
+      createLocalRecipeOriginBudget(clock),
+      clock,
+    )({ ...pair, ticketSupplement: { ...ticketSupplement, url: target } });
+  const prepare = (docs, receipts) =>
+    prepareProgramCaptureSet(pair, verified, docs, "2026-12-11T09:00:00.000Z", receipts);
+  for (const type of ["application/javascript", "text/javascript", "application/json"]) {
+    const { captures, acquisition } = await collect('{"available":false}', type);
+    assert.equal(captures.at(-1)?.format, "json");
+    const { sha256, manifest } = prepare(captures, acquisition);
+    assert.equal(
+      verifySealedProgramCaptures(pair, verified, sha256, manifest, captures, now).status,
+      "verified",
+    );
+    assert.throws(() =>
+      prepare([captures[0], { ...captures[1], body: "callback({})" }], acquisition),
+    );
+  }
+  for (const body of ["null", "true", "1", "{}", "callback({})", "[];"]) {
+    const { captures } = await collect(body, "text/javascript");
+    assert.equal(captures.length, body === "{}" ? 2 : 0);
+  }
+  assert.equal((await collect("[]", "text/javascript")).captures.length, 2);
+  assert.deepEqual((await collect("{}", "text/javascript", origin + "/stock")).captures, []);
+  assert.deepEqual((await collect("{}", "text/html")).captures, []);
+});
+
 test("the approved ticket document owns its exact GET, budget, identity and sealed proof", async () => {
   const url = "https://inventory.example.test/passes?category=271";
   const purchaseUrl = "https://orders.example.test/checkout";
