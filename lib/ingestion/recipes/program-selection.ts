@@ -263,6 +263,13 @@ function matchesProgramDocumentAuthority(
       matchesStoredVerificationRoles(binding, verification)
     );
   if (verification?.completeCandidate && recipe.verificationExecution) return false;
+  if (
+    verification &&
+    binding.entryFetchPath &&
+    !binding.registeredFetchUrl &&
+    !verification.completeCandidate
+  )
+    return false;
   const roleProof = Boolean(
     verification?.completeCandidate ||
     recipe.verificationExecution ||
@@ -516,8 +523,7 @@ export async function prepareProgramSelection(
   if (
     verification?.sha256 !== draftVerificationSha256(draft) ||
     (verification &&
-      ((draft.binding.entryFetchPath && !draft.binding.registeredFetchUrl) ||
-        draft.binding.linkedText ||
+      (draft.binding.linkedText ||
         (draft.binding.linkedHtml && !matchesStoredVerificationRoles(draft.binding, verification))))
   )
     return blocked("Executable recipe verification does not match the reviewed direct source");

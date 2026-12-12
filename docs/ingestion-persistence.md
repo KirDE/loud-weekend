@@ -129,6 +129,10 @@ When the official registered entry has a stable same-origin endpoint, the
 binding may name that exact direct fetch path. The source identity stays tied
 to its original registered URL. The capture records the actual requested and
 final URL. Transport still rejects any further redirect from the approved path.
+With stored verification, approve the direct endpoint as part of the exact
+binding and use `completeCandidate` with a single verifier invocation. The
+sealed acquisition must match this path. Verified evidence identifies the
+physical page while the source and candidate keep the registered identity.
 
 For a source with a registered `fetchUrl`, set `registeredFetchUrl: true`
 and `entryFetchPath` on the executable binding. The registered value must

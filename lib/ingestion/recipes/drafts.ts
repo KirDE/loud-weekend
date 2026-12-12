@@ -188,7 +188,7 @@ export function validateStoredRecipeDraft(
   if (
     recipe.verification &&
     ((binding.documentPaths.length !== 1 && !requiredProgramHtmlChild(binding) && !verifiesChain) ||
-      (binding.entryFetchPath && !binding.registeredFetchUrl) ||
+      (binding.entryFetchPath && !binding.registeredFetchUrl && recipe.verificationExecution) ||
       binding.entryMaxBytes)
   )
     throw new RecipeTargetError(

@@ -3509,8 +3509,9 @@ test("a verified warning with no diffs remains an exact protected program repair
   assert.deepEqual(await f.baseline(), baseline);
 });
 
-for (const follow of [true, false]) {
-  const mode = follow ? "follow rule" : "fetch URL";
+for (const mode of ["follow rule", "fetch URL", "canonical path"]) {
+  const follow = mode === "follow rule";
+  const canonical = mode === "canonical path";
   test("registered " + mode + " binds selection, scheduled evidence and replay", async (t) => {
     const f = await fixture(t);
     const origin = new URL(f.url).origin;
@@ -3518,7 +3519,7 @@ for (const follow of [true, false]) {
     const article = "/news/2027-release2";
     const followLinkPattern = "^/news/2027-release\\d+/?$";
     const fetchUrl = origin + "/official/";
-    const transport = follow ? { followLinkPattern } : { fetchUrl };
+    const transport = follow ? { followLinkPattern } : { fetchUrl: canonical ? null : fetchUrl };
     const changed = follow
       ? { followLinkPattern: "^/news/2027-release2/?$" }
       : { fetchUrl: fetchUrl + "new/" };
@@ -3551,7 +3552,7 @@ for (const follow of [true, false]) {
       documentPaths: ["/public/"],
       ...(follow
         ? { linkedHtml: { children: [{ kind: "followLink", role: "article", followLinkPattern }] } }
-        : { registeredFetchUrl: true, entryFetchPath: "/official/" }),
+        : { ...(!canonical && { registeredFetchUrl: true }), entryFetchPath: "/official/" }),
     });
     const recipe = {
       ...f.recipe,
@@ -3566,6 +3567,7 @@ for (const follow of [true, false]) {
       verification: `function parse({editionYear,documents}){
         const doc=documents[documents.length - 1], dates=doc.body.trim().split("/");
         return {status:"confirmed",editionYear,
+          ${canonical ? 'warnings:[],requiredFields:["startDate"],' : ""}
           documents:documents.map(doc=>({role:doc.stepId,url:doc.url,observedAt:doc.observedAt})),
           claims:["startDate","endDate"].map((field,index)=>({
             field,value:dates[index],excerpt:doc.body,role:doc.stepId,
@@ -3627,6 +3629,7 @@ for (const follow of [true, false]) {
         storedVerification: {
           sha256: verificationSha256,
           reviewOnly: true,
+          ...(canonical && { completeCandidate: { requiredFields: ["startDate"] } }),
           documentRoles: { startDate: role, endDate: role },
         },
       },
@@ -3648,6 +3651,29 @@ for (const follow of [true, false]) {
     assert.equal(await readProgramSelectionSource(db, source.id, scope), null);
     await assert.rejects(select, /approved current source/);
     await db.festivalSource.update({ where, data: transport });
+    if (canonical) {
+      const stale = acquisition.map((receipt) => ({
+        ...receipt,
+        requestedUrl: url,
+        finalUrl: url,
+      }));
+      await assert.rejects(
+        changeRecipeActivation(db, {
+          ...key,
+          expectedGeneration: 0,
+          reason: "Reject an unbound fetch receipt",
+          target: {
+            revision: 1,
+            captures,
+            programEvidence: programSelectionEvidence.parse({
+              ...programEvidence,
+              acquisition: stale,
+            }),
+          },
+        }),
+        /transport|manifest/,
+      );
+    }
     await select();
     assert.equal((await readActiveStoredRecipe(db, source.id, "preview"))?.kind, "program");
     requests.length = 0;
