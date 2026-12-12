@@ -499,3 +499,91 @@ test("a complete pair separates the public ticket destination from sealed admiss
     "blocked",
   );
 });
+
+test("repeated sequence claims bind both the entry and an actual child with distinct identities", () => {
+  const child = {
+    ...entry,
+    stepId: "page-1",
+    url: origin + "/news/",
+    body: "<h2>North, East</h2>Current weekend admission",
+  };
+  const proof = {
+    ...report,
+    documents: [...report.documents, { role: child.stepId, url: child.url, observedAt }],
+    claims: [claim, { ...claim, role: child.stepId }],
+  };
+  const sequence = { ...binding, pageSequence: { maxPages: 5 } };
+  const scope = {
+    ...authority,
+    evidenceAuthority: {
+      storedVerification: {
+        ...storedVerification,
+        documentRoles: { ...storedVerification.documentRoles, lineup: "entry-and-pages" },
+        completeCandidate: { ...storedVerification.completeCandidate, pageSequence: true },
+      },
+    },
+  };
+  const verify = (value, proposed = candidate, permission = scope) =>
+    verifyProgramCandidateEvidence(
+      { candidate: proposed },
+      entry,
+      permission,
+      { version: 4 },
+      child,
+      undefined,
+      { status: "parsed", value },
+      sequence,
+    );
+  const result = verify(proof);
+  assert.equal(result.status, "verified");
+  assert.deepEqual(
+    result.verifiedEvidence.map((item) => item.sourceUrl),
+    [entry.url, child.url],
+  );
+  for (const roles of [
+    ["entry", "entry"],
+    ["page-1", "page-1"],
+    ["entry", "page-3"],
+    ["entry", "pages"],
+  ]) {
+    const claims = proof.claims.map((item, i) => ({ ...item, role: roles[i] }));
+    assert.equal(verify({ ...proof, claims }).status, "blocked");
+  }
+  const status = {
+    field: "ticketStatus",
+    role: "page-1",
+    value: "available",
+    excerpt: "Current weekend admission",
+  };
+  const sale = { ...proof, claims: [...proof.claims, status] };
+  const withStock = {
+    ...candidate,
+    ticketStatus: "available",
+    evidence: [...candidate.evidence, { sourceUrl: child.url, field: "ticketStatus", observedAt }],
+  };
+  const withScope = structuredClone(scope);
+  withScope.allowedFields.push("ticketsUrl", "ticketStatus");
+  Object.assign(withScope.evidenceAuthority.storedVerification.documentRoles, {
+    ticketsUrl: "page-1",
+    ticketStatus: "page-1",
+  });
+  assert.equal(verify(sale, withStock, withScope).status, "blocked");
+  assert.equal(
+    verify({ ...sale, ordinaryAdmission: true }, withStock, withScope).status,
+    "verified",
+  );
+  const invalid = { ...withStock, ticketStatus: "unavailable" };
+  assert.equal(
+    verify(
+      {
+        ...sale,
+        claims: [...proof.claims, { ...status, value: "unavailable" }],
+        ordinaryAdmission: true,
+      },
+      invalid,
+      withScope,
+    ).status,
+    "blocked",
+  );
+  assert.equal(verify({ ...proof, ordinaryAdmission: true }).status, "blocked");
+});

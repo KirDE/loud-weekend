@@ -405,6 +405,7 @@ export function matchesStoredVerificationRoles(
         (role) =>
           role === "entry" ||
           role === "pages" ||
+          role === "entry-and-pages" ||
           (/^page-[1-9][0-9]?$/u.test(role) && Number(role.slice(5)) < sequence.maxPages),
       )
     );
@@ -898,6 +899,8 @@ export function verifyRoleBoundStoredCandidate(
   };
   const hasAdmission =
     ticketSupplement !== undefined || (!!optional && facts.ticketStatus !== undefined);
+  const sequenceAdmission = !!sequence && facts.ticketStatus !== undefined;
+  if (sequenceAdmission && !ordinaryStock.safeParse(facts.ticketStatus).success) return blocked;
   let roles = declaredRoles;
   if (optional && !ticket && (facts.ticketStatus !== undefined || facts.ticketsUrl !== undefined))
     return wrongCapture;
@@ -1042,7 +1045,8 @@ export function verifyRoleBoundStoredCandidate(
       ("ordinaryAdmission" in proof &&
         proof.ordinaryAdmission === false &&
         !(optional && ticket)) ||
-      ("ordinaryAdmission" in proof && proof.ordinaryAdmission === true) !== hasAdmission ||
+      ("ordinaryAdmission" in proof && proof.ordinaryAdmission === true) !==
+        (hasAdmission || sequenceAdmission) ||
       !isDeepStrictEqual(completeCandidate.requiredFields, proof.requiredFields) ||
       !isDeepStrictEqual(candidate.warnings, proof.warnings) ||
       !completeCandidate.requiredFields.every((field) => observedFields.includes(field)) ||
@@ -1068,11 +1072,24 @@ export function verifyRoleBoundStoredCandidate(
         (field) =>
           !optionalClaims.some((item) => item.field === field && item.role === roles[field]),
       )) ||
+    (sequenceClaims &&
+      observedFields.some((field) => {
+        if (roles[field] !== "entry-and-pages") return false;
+        const claims = sequenceClaims.filter((item) => item.field === field);
+        return (
+          !claims.some((item) => item.role === "entry") ||
+          !claims.some((item) => item.role !== "entry" && byRole.has(item.role))
+        );
+      })) ||
     proof.claims.some(
       ({ field, value, role }) =>
         !observedFields.includes(field) ||
         (role !== roles[field] &&
-          !(sequence && roles[field] === "pages" && role !== "entry" && byRole.has(role)) &&
+          !(
+            sequence &&
+            byRole.has(role) &&
+            (roles[field] === "entry-and-pages" || (roles[field] === "pages" && role !== "entry"))
+          ) &&
           (!optionalClaims ||
             !(
               field === "ticketsUrl" &&
