@@ -91,10 +91,21 @@ program's output.
 A reviewed direct source may additionally opt into `reviewRosterAdditions` under
 `reviewOnly`. This scope requires an exact audit for publication, manual review
 and artist notifications. Only a signed candidate event can confirm additions
-with existing canonical identities in both independently verified billing groups.
-Current dates, status and existing roster order must still match. Publication
-appends the additions, records the observed clock and uses existing artist-follow
-notifications. It defers every playlist refresh.
+with existing canonical identities. A source that asserts both billing groups
+must still match current dates, status and existing roster order.
+
+For an unranked partial announcement, use the same approval with
+`verificationExecution: "perDocument"` and bind exactly `startDate`, `endDate`,
+`lineup` and `status` to `entry` in `documentRoles`. The two dates must match the
+edition. An additive announcement may omit previously confirmed artists or
+repeat a headliner without changing their billing. Review can append only new
+ordinary lineup members, in source order. A conflicting interval, ambiguous
+identity or mixed change stays pending. A withheld verification uses the
+existing diagnostic hold without claiming facts. The decision never updates
+dates, status, ticket information or completeness.
+
+Both forms preserve existing positions, record the observed clock and use
+existing artist-follow notifications. They defer every playlist refresh.
 
 One direct HTML program may carry a separate `verification` source. The
 source authority audit and selection bind its SHA-256. The same sandbox

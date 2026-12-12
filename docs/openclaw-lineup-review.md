@@ -124,7 +124,9 @@ candidate-roster-approve EVENT SOURCE ATTEMPT CANDIDATE EDITION CAPTURE GENERATI
 ```
 
 Check the exact current edition and unchanged dates, canonical identities, billing,
-and the sealed evidence. Submit the decision digest only for the displayed additions.
+and the sealed evidence. A dated partial announcement without billing groups can
+add ordinary lineup members only. Keep all existing positions and headliner roles.
+Submit the decision digest only for the displayed additions.
 Report a new result once with the audit and publication IDs. For an uncertain
 response, retry the same decision. An existing receipt stays quiet. These events
 use a separate outbox prefix so a preceding release leaves them pending. Recovery

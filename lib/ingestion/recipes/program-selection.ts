@@ -25,7 +25,9 @@ import { serializeCapturedProgramResult } from "../recipe-program/protocol.ts";
 import {
   coversStoredVerification,
   hasStoredVerificationChild,
+  matchesDatedAnnouncement,
   matchesProgramAnnouncementInterval,
+  reviewsDatedAnnouncement,
   matchesStoredVerificationRoles,
   runStoredRecipeVerification,
   storedVerificationAuthority,
@@ -103,6 +105,7 @@ const matchesCandidateFields = ({
 }) =>
   Boolean(evidenceAuthority.archiveOnly) === (allowedFields.length === 0) &&
   (!evidenceAuthority.storedVerification?.reviewRosterAdditions ||
+    reviewsDatedAnnouncement(evidenceAuthority.storedVerification) ||
     (allowedFields.length === 5 &&
       allowedFields.includes("headliners") &&
       allowedFields.includes("lineup") &&
@@ -574,6 +577,11 @@ export async function prepareProgramSelection(
     if (proof.status === "blocked") return blocked(proof.reason);
     if (proof.status === "diagnostic" && !evidenceAuthority.archiveOnly)
       return blocked("Candidate cannot authorize selection");
+    if (
+      reviewsDatedAnnouncement(evidenceAuthority.storedVerification) &&
+      !matchesDatedAnnouncement(baseline, proof.candidate)
+    )
+      return blocked("Dated partial announcement does not match the reviewed edition");
     if (
       chain &&
       (!("announcementInterval" in proof) ||

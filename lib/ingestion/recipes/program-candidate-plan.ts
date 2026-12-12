@@ -3,6 +3,7 @@ import type { Festival } from "../../domain/festival.ts";
 import { notificationEventsForChanges } from "../notification-events.ts";
 import { evaluateCandidate } from "../policy.ts";
 import {
+  matchesDatedAnnouncement,
   matchesProgramAnnouncementInterval,
   type ProgramAnnouncementInterval,
 } from "../recipe-program/stored-verification.ts";
@@ -10,7 +11,8 @@ import type { FestivalCandidate, IngestionResult } from "../types.ts";
 import type { RecipeCatalogueContext } from "./catalogue-context.ts";
 
 type Baseline = Extract<RecipeCatalogueContext, { version: 4 | 5 }>;
-type CandidatePolicy = boolean | { announcementInterval: ProgramAnnouncementInterval | null };
+type CandidatePolicy =
+  boolean | "datedAnnouncement" | { announcementInterval: ProgramAnnouncementInterval | null };
 type AnnouncementDecision = "unchanged" | "rosterAdditions" | "ordinaryAdmission" | "held";
 const lower = <Status extends string>(value: Status) => value.toLowerCase() as Lowercase<Status>;
 
@@ -146,10 +148,23 @@ export async function planProgramCandidate(
     result.publishable = false;
     if (!result.reviewReasons.includes(reason)) result.reviewReasons.push(reason);
   }
-  const announcementDecision =
-    typeof policy === "object"
-      ? await decidePartialAnnouncement(tx, baseline, result, policy.announcementInterval)
-      : undefined;
+  let announcementDecision: AnnouncementDecision | undefined;
+  if (policy === "datedAnnouncement") {
+    const { changes } = result;
+    const eligible =
+      matchesDatedAnnouncement(baseline, result.candidate) &&
+      changes.every(
+        ({ field, kind, reviewRequired }) =>
+          field === "lineup" && kind === "artist_added" && !reviewRequired,
+      );
+    announcementDecision = !eligible ? "held" : changes.length ? "rosterAdditions" : "unchanged";
+  } else if (typeof policy === "object")
+    announcementDecision = await decidePartialAnnouncement(
+      tx,
+      baseline,
+      result,
+      policy.announcementInterval,
+    );
   if (announcementDecision && announcementDecision !== "ordinaryAdmission") {
     result.publishable = false;
     if (announcementDecision === "held")

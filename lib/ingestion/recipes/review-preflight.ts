@@ -1,6 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { hasStoredVerificationChild } from "../recipe-program/stored-verification.ts";
+import {
+  hasStoredVerificationChild,
+  reviewsDatedAnnouncement,
+} from "../recipe-program/stored-verification.ts";
 import { readArchiveEventHold, type ArchiveEventCase } from "./archive-event-hold.ts";
 import {
   archiveEpisodeEventId,
@@ -486,6 +489,9 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
       ...((storedVerification?.reviewRosterAdditions ||
         storedVerification?.partialAnnouncement) && {
         programReviewRosterAdditions: true as const,
+      }),
+      ...(reviewsDatedAnnouncement(storedVerification) && {
+        programCandidatePolicy: "datedAnnouncement" as const,
       }),
       ...(storedVerification?.partialAnnouncement &&
         programReplay?.status === "replayed" && {
