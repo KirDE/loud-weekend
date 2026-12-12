@@ -2008,10 +2008,28 @@ test("the shared capture quota counts expired bytes and fences concurrent writes
   const clock = { now, expiresAt };
   const fullRun = large(first);
   const halfRun = fullRun.slice(0, 1);
-  // Fill the shared 16 MiB budget except for one 512 KiB body.
+  const fullRunCount = 64 - 1;
+  // Fill the 64 MiB budget except for one 512 KiB body. Duplicate the validated
+  // historical payload in PostgreSQL so the fixture does not send 62 MiB over the client.
   assert.equal(await db.importerRecipeCaptureBody.count(), 0);
   const initial = await storeRecipeCaptures(db, key(first), fullRun, clock);
-  for (let i = 1; i < 15; i++) await storeRecipeCaptures(db, key(first), fullRun, clock);
+  const copies = await db.$executeRaw`
+    WITH runs AS (
+      INSERT INTO "ImporterRecipeCaptureRun"
+        (id, "sourceId", revision, "recordedBy", "recordedAt", "expiresAt", manifest, "manifestSha256")
+      SELECT gen_random_uuid()::text, "sourceId", revision, "recordedBy", "recordedAt",
+        "expiresAt", manifest, "manifestSha256"
+      FROM "ImporterRecipeCaptureRun" CROSS JOIN generate_series(1, ${fullRunCount - 1}::integer)
+      WHERE id = ${initial.id}
+      RETURNING id
+    )
+    INSERT INTO "ImporterRecipeCaptureBody" ("runId", position, body)
+    SELECT runs.id, payload.position, payload.body
+    FROM runs CROSS JOIN "ImporterRecipeCaptureBody" payload
+    WHERE payload."runId" = ${initial.id}
+  `;
+  assert.equal(copies, (fullRunCount - 1) * 2);
+  // An ordinary write still succeeds when existing usage has crossed the prior cap.
   await storeRecipeCaptures(db, key(first), halfRun, clock);
 
   // Both writers must read the available slot before either can insert. A sequential
@@ -2048,24 +2066,25 @@ test("the shared capture quota counts expired bytes and fences concurrent writes
   }
   const newInput = { ...large(second)[0], observedAt: expiresAt };
   const later = { now: expiresAt, expiresAt: "2026-12-03T10:00:00.000Z" };
-  assert.equal(await db.importerRecipeCaptureRun.count({ where: scopeFilter }), 17);
+  const fullRunRecords = fullRunCount + 2;
+  assert.equal(await db.importerRecipeCaptureRun.count({ where: scopeFilter }), fullRunRecords);
   await assert.rejects(
     storeRecipeCaptures(db, key(second), [{ ...newInput, body: "" }], later),
     /capture storage quota/i,
   );
-  assert.equal(await db.importerRecipeCaptureRun.count({ where: scopeFilter }), 17);
+  assert.equal(await db.importerRecipeCaptureRun.count({ where: scopeFilter }), fullRunRecords);
 
   const reader = { id: initial.id, actorId: first.scope.actorId };
   assert.equal((await purgeExpiredRecipeCaptureBodies(db, reader, expiresAt)).count, 2);
-  assert.equal(await db.importerRecipeCaptureRun.count({ where: scopeFilter }), 17);
+  assert.equal(await db.importerRecipeCaptureRun.count({ where: scopeFilter }), fullRunRecords);
   await storeRecipeCaptures(db, key(second), [newInput], later);
-  assert.equal(await db.importerRecipeCaptureRun.count({ where: scopeFilter }), 18);
+  assert.equal(await db.importerRecipeCaptureRun.count({ where: scopeFilter }), fullRunRecords + 1);
   const cleanup = await purgeExpiredRecipeCaptureBatch(
     db,
     { actorId: first.scope.actorId },
     later.expiresAt,
   );
-  assert.equal(cleanup.count, 31);
+  assert.equal(cleanup.count, 32);
 });
 
 test("batch purge is administrator-only, bounded, and preserves live and historical run records", async () => {

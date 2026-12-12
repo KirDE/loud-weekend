@@ -952,12 +952,13 @@ Use only inputs from an approved public acquisition;
 integrity verification does not screen content for private data or credentials.
 
 The storage boundary allows at most four inputs and 2 MiB per run and requires a
-future expiry at most seven days after **each** acquisition. The internal store
-shares a 16 MiB logical payload budget across all sources and revisions. Each
-document is charged its UTF-8 byte length or 32 KiB, whichever is greater, so
-even empty documents consume capacity. The manifest, charge and persisted
-bodies use the same validated snapshot. Stores fail atomically at the limit;
-concurrent stores may instead receive a serialization conflict. Expired bytes
+future expiry at most seven days after **each** ordinary acquisition. Verified
+program controls retain their existing eight-day bound. The internal store
+shares a 64 MiB logical payload budget across all sources and revisions. Each
+document and retained executable result is charged its UTF-8 byte length or
+32 KiB, whichever is greater. The manifest, charge and persisted bodies use
+the same validated snapshot. Writes that would exceed the cap fail atomically.
+Concurrent stores may instead receive a serialization conflict. Expired bytes
 count until purge actually removes them.
 
 At expiry, replay returns unavailable without reading the payload. Purge
@@ -968,7 +969,11 @@ count of zero means nothing was removed by that call, not proof that no
 expired bodies remain. The native due path runs this batch; see the native
 execution contract below. Restoring a
 pre-expiry snapshot does not extend the original expiry. The logical budget
-does not bound database files, audit manifests, WAL or backups. Before enabling
+does not bound database files, audit manifests, WAL or backups. The 64 MiB
+capacity covers the measured migration cohort. Re-measure retained usage before
+widening the cohort. A rollback to a release with a 16 MiB cap can refuse new
+captures while retained usage exceeds that cap. Keep the existing expiry and
+purge policy during recovery. Before enabling
 production capture, approve operational quotas and purge cadence, access and
 backup-retention controls, and verify an isolated restore under those controls.
 The excerpt-only policy still applies to the legacy path; retained recipe

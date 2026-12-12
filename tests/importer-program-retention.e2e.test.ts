@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
+import { Prisma } from "@prisma/client";
 import { OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
 import { prepareImportEvent } from "../lib/ingestion/import-events.ts";
@@ -373,7 +374,7 @@ test("the approved lineup receipt replays exactly after both capture payloads ar
 test("an executable result consumes the same atomic capture quota as input bodies", async (t) => {
   const f = await selectedFixture(t);
   const minimum = 32 * 1024;
-  const quota = 16 * 1024 * 1024;
+  const quota = 64 * 1024 * 1024;
   const [usage] = await db.$queryRaw<{ charged: bigint }[]>`
     SELECT COALESCE(SUM(GREATEST(octet_length("body"), ${minimum}::integer)), 0) AS charged
     FROM "ImporterRecipeCaptureBody"
@@ -382,7 +383,7 @@ test("an executable result consumes the same atomic capture quota as input bodie
   const rows = [];
   while (room >= minimum) {
     const length = Math.min(room, MAX_DOCUMENT_BYTES);
-    rows.push({ id: randomUUID(), body: Buffer.alloc(length) });
+    rows.push({ id: randomUUID(), length });
     room -= length;
   }
   assert(rows.length > 0);
@@ -401,18 +402,27 @@ test("an executable result consumes the same atomic capture quota as input bodie
         manifestSha256: "0".repeat(64),
       })),
     }),
-    db.importerRecipeCaptureBody.createMany({
-      data: rows.map(({ id, body }) => ({ runId: id, position: 0, body })),
-    }),
+    // Synthetic occupancy for quota accounting. Build the bytes in the disposable database.
+    db.$executeRaw`
+      INSERT INTO "ImporterRecipeCaptureBody" ("runId", position, body)
+      SELECT id, 0, convert_to(repeat('x', bytes), 'UTF8')
+      FROM (VALUES ${Prisma.join(rows.map(({ id, length }) => Prisma.sql`(${id}::text, ${length}::integer)`))})
+        AS fixture(id, bytes)
+    `,
   ]);
   t.after(async () => {
     await db.importerRecipeCaptureBody.deleteMany({ where: { runId: { in: ids } } });
   });
   const claim = await f.claim();
+  // This leaves room for either small row alone. The result and the input cannot both fit.
+  assert(room >= 0 && room < minimum);
+  const where = { run: { sourceId: f.scope.sourceId } };
+  const existingBodies = await db.importerRecipeCaptureBody.count({ where });
   await assert.rejects(f.run(claim), /capture storage quota exceeded/);
   assert.equal(
     await db.importerRecipeCaptureRun.count({ where: { pinId: claim.pin.attemptId } }),
     0,
   );
+  assert.equal(await db.importerRecipeCaptureBody.count({ where }), existingBodies);
   assert.equal(await readRecipeImportEvent(db, claim.pin.attemptId), null);
 });

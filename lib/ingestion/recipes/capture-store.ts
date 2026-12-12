@@ -32,7 +32,7 @@ import {
   type SealedRecipeReplayResult,
 } from "./sealed-replay.ts";
 
-const PAYLOAD_QUOTA_BYTES = 16 * 1024 * 1024;
+const PAYLOAD_QUOTA_BYTES = 64 * 1024 * 1024;
 const MIN_DOCUMENT_CHARGE_BYTES = 32 * 1024;
 const MAX_PURGE_DOCUMENTS = 32;
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
