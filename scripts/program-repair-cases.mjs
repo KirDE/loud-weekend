@@ -80,6 +80,17 @@ export async function saveRepairCase(result, root = caseRoot) {
       childRole: healthy.requiredHtml.role,
       healthyChildSha256: healthy.requiredHtml.sha256,
       failedChildSha256: failed.requiredHtml.sha256,
+      ...(proof.status === "readyFollow" && {
+        childDocuments: [healthy.requiredHtml, failed.requiredHtml].map(
+          ({ role, url, observedAt, sha256 }, index) => ({
+            file: requiredHtmlOriginals[index],
+            role,
+            url,
+            observedAt,
+            sha256,
+          }),
+        ),
+      }),
     }),
     ...(chain.length && {
       chainDocuments: chain.map(({ role, url, observedAt, sha256 }, index) => ({

@@ -172,9 +172,9 @@ export function requiredProgramHtmlChild(binding: RecipeBinding) {
 /** Expected count for immutable native program bindings that do not discover optional roles. */
 export function nativeProgramDocumentCount(binding: RecipeBinding) {
   if (binding.linkedHtmlChain) return 3;
-  const required = requiredProgramHtmlChild(binding);
-  if (binding.linkedHtml && !required) return;
-  return binding.linkedText || required ? 2 : 1;
+  if (binding.linkedHtml) return binding.linkedHtml.children.length === 1 ? 2 : undefined;
+  if (binding.linkedText) return 2;
+  if (binding.documentPaths.length === 1) return 1;
 }
 
 export function parseProgramCapture(binding: RecipeBinding, value: unknown) {

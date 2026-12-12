@@ -130,6 +130,31 @@ binding may name that exact direct fetch path. The source identity stays tied
 to its original registered URL. The capture records the actual requested and
 final URL. Transport still rejects any further redirect from the approved path.
 
+For a source with a registered `fetchUrl`, set `registeredFetchUrl: true`
+and `entryFetchPath` on the executable binding. The registered value must
+equal the origin plus that exact path. Use `directEntry` authority and
+assign each verified field to `entry`. A path alone remains the existing
+direct-source option and cannot authorize a configured override.
+
+For a source with a registered HTML follow rule, use `composedDocuments`
+authority. Set `linkedHtml.children` to a single object with
+`kind: "followLink"`, its role and the exact registered `followLinkPattern`.
+The pattern accepts a literal, anchored path containing the edition year,
+an optional decimal suffix expressed as `\d+` and an optional trailing
+slash expressed as `/?`. The host interprets this limited syntax as data.
+It requires the first eligible, visible and enabled same-origin anchor
+in the captured entry and repeats discovery on replay. The child has its
+own URL, timestamp and digest. Assign each field to the child role and
+verify both ordered documents in one stored verifier call.
+
+Both modes declare only the public entry in `documentPaths`, require a
+reviewed verifier with `documentRoles` and preserve the original public
+candidate URL. Field evidence uses the actual page that supplied the fact.
+The exact transport is part of the authority digest. A changed setting
+requires fresh review before new collection. Historical replay continues
+to use the original sealed binding and captures. The modes cannot be
+combined with each other, custom request headers or larger body limits.
+
 For offline parity, a single direct HTML entry may explicitly opt into the
 existing 1 MiB document allowance with `entryMaxBytes: 1048576`. The bound
 limit is checked during acquisition and carried in the V3 capture descriptor
@@ -236,8 +261,9 @@ the facts match the original candidate and attests each field with that
 document's exact URL, observation time and digest. The catalogue writer
 applies its normal edition, identity and publication rules.
 
-For a complete candidate from a single entry, bind every allowed field to
-`entry` in `storedVerification.documentRoles`. Set `completeCandidate.requiredFields`
+For a complete candidate, bind every allowed field to `entry` or, for a
+registered follow rule, to the followed article in `storedVerification.documentRoles`.
+Set `completeCandidate.requiredFields`
 to a nonempty subset of that scope. The verifier runs independently over the
 same input and repeats the required subset, warnings and billing flags. It
 confirms each evidence item in order, including repeated claims, with the

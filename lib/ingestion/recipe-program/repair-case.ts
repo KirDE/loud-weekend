@@ -40,7 +40,7 @@ import {
 import { readDateReviewApproval } from "../recipes/review-date-receipt.ts";
 import { lockRecipeReviewAdministrator } from "../recipes/review-preflight.ts";
 import { matchesRecipeStagingAudit } from "../recipes/review-receipt.ts";
-import { recipeEntryFetchUrl } from "../recipes/schema.ts";
+import { followProgramHtmlChild, recipeEntryFetchUrl } from "../recipes/schema.ts";
 import { readSealedRecipeManifest } from "../recipes/sealed-replay.ts";
 import { readRecipeSourceAuthority } from "../recipes/source-authority.ts";
 import { readProgramCandidate } from "./candidate-result.ts";
@@ -534,8 +534,7 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
     !proof ||
     !registered ||
     proof.authority.festivalSlug !== registered.identity.festivalSlug ||
-    !documentCount ||
-    (!draft.binding.linkedHtmlChain && draft.binding.documentPaths.length !== documentCount)
+    !documentCount
   )
     return repairBlocked("selectionChanged");
   const { authority } = proof;
@@ -747,7 +746,8 @@ export function readProgramRepairCase(db: PrismaClient, key: SourceKey & { caseI
     const current = await readBoundProgramRepairCase(tx, key);
     if (current.status === "blocked") return current;
     const { metadata, draft, authority, baseline, failed, healthy } = current;
-    const required = requiredProgramHtmlChild(draft.binding);
+    const required =
+      requiredProgramHtmlChild(draft.binding) ?? followProgramHtmlChild(draft.binding);
     const chain = draft.binding.linkedHtmlChain;
     const original = (
       ref: z.infer<typeof controlRef>,
@@ -794,6 +794,7 @@ export function readProgramRepairCase(db: PrismaClient, key: SourceKey & { caseI
         endDate: baseline.endDate,
       },
       sourceUrlSha256: sha256Text(authority.sourceUrl),
+      followLinkPattern: followProgramHtmlChild(draft.binding)?.followLinkPattern,
       authority,
       program: {
         revision: draft.revision,

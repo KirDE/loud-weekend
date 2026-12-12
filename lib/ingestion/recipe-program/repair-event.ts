@@ -146,7 +146,12 @@ export async function reviewProgramRepairEvent(db: PrismaClient, command: Repair
     const inspected = await readProgramRepairCase(db, { actorId, sourceId, caseId: opened.caseId });
     if (inspected.status === "blocked") return inspected;
     return {
-      status: inspected.healthy.chainedHtml ? ("readyChain" as const) : ("ready" as const),
+      status: inspected.healthy.chainedHtml
+        ? ("readyChain" as const)
+        : inspected.followLinkPattern
+          ? ("readyFollow" as const)
+          : ("ready" as const),
+      ...(inspected.followLinkPattern && { followLinkPattern: inspected.followLinkPattern }),
       caseId: inspected.caseId,
       eventId,
       sourceUrl: inspected.authority.sourceUrl,

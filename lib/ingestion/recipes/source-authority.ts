@@ -5,6 +5,7 @@ import type { ProgramCandidateAuthority } from "../recipe-program/candidate-resu
 import { migrationDigest } from "../recipe-migration-parity.ts";
 import { sha256Text } from "./capture.ts";
 import type { validateStoredRecipeDraft } from "./drafts.ts";
+import { followProgramHtmlChild } from "./schema.ts";
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const commitSha = z.string().regex(/^[0-9a-f]{40}$/);
@@ -113,7 +114,10 @@ export function recipeSourceAuthorityKey(
     fetchOverride: source.fetchUrl !== null,
     followLinkOverride: source.followLinkPattern !== null,
     headerOverride: source.requestHeaders !== null,
-    ...(pair.binding.linkedText && { legacyFollowLinkPattern: source.followLinkPattern }),
+    ...(pair.binding.registeredFetchUrl && { fetchUrl: source.fetchUrl }),
+    ...((pair.binding.linkedText || followProgramHtmlChild(pair.binding)) && {
+      legacyFollowLinkPattern: source.followLinkPattern,
+    }),
   });
   const pairSha256 = sha256Text(JSON.stringify({ binding: pair.binding, recipe: pair.recipe }));
   const verificationSha256 =

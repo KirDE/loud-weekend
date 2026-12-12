@@ -52,6 +52,7 @@ mode to 0755.
 - `scripts/program-repair-cases.mjs`
 - `scripts/recipe-review-io.mjs`
 - `lib/ingestion/import-event-transport.mjs`
+- `lib/ingestion/registered-follow-route.mjs`
 
 Keep the dedicated private key under the OpenClaw service account with mode
 0600. Pin the verified web host key in a root-owned known-hosts file. Use
@@ -269,3 +270,10 @@ the catalogue is reported through the existing lineup date notice for a
 separate catalogue review. The client removes the original working files
 after a confirmed repair. The submitted replacement stays available for
 an exact retry until the regular host cleanup.
+
+For `readyFollow`, compare `healthy-child.html` and `failed-child.html`
+against their separate entries in `childDocuments`. The URLs can differ
+when the first eligible article changes. Both must match the same approved
+edition rule, origin and role. The service reproduces each link from its
+own retained parent before selecting a replacement. Install the matching
+client, receiver and shared route checker before enabling these sources.

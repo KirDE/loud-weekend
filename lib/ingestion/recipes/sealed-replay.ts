@@ -516,7 +516,10 @@ export function prepareProgramCaptureSet(
   });
   if (
     !directTransportMatches(manifest) ||
-    ((binding.linkedHtml || binding.linkedHtmlChain || binding.entryMaxBytes) &&
+    ((binding.linkedHtml ||
+      binding.linkedHtmlChain ||
+      binding.entryMaxBytes ||
+      binding.registeredFetchUrl) &&
       !programAcquisitionMatches(binding, manifest.documents, manifest.linkedHtml)) ||
     manifest.documents.some((doc) => doc.observedAt >= expiresAt)
   )
@@ -560,7 +563,7 @@ export function programAcquisitionMatches(
       const role = linkedHtml[index];
       if (
         rule.role !== role.role ||
-        (rule.kind === "requiredDocument" && role.outcome !== "approved")
+        (binding.linkedHtml.children.length === 1 && role.outcome !== "approved")
       )
         return false;
       if (role.outcome === "absent") continue;
@@ -581,6 +584,8 @@ export function programAcquisitionMatches(
     (!linkedUrl || documents.length === 2) &&
     documents.every(({ url, format, acquisition, maxBytes }) => {
       const isLinkedText = url === linkedUrl;
+      if (binding.registeredFetchUrl && (format !== "html" || acquisition.contentType === null))
+        return false;
       if ((format === "text") !== isLinkedText) return false;
       if (maxBytes !== binding.entryMaxBytes) return false;
       if (seen.has(url) || expected.get(url) !== acquisition.requestedUrl) return false;

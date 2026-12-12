@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { validDispatchEvent } from "../lib/ingestion/import-event-transport.mjs";
+import { registeredFollowRoute } from "../lib/ingestion/registered-follow-route.mjs";
 import { runReviewProcess } from "./recipe-review-io.mjs";
 
 export const inspectProgramRepair = "inspectProgramRepairEvent";
@@ -92,6 +93,13 @@ function repairInspection(body, event) {
     throw new Error("Invalid chained program repair response");
   const linked = healthy?.[linkedKey];
   const origin = new URL(sourceUrl).origin;
+  const follow = registeredFollowRoute(body.followLinkPattern, editionYear);
+  if (
+    body.status === "readyFollow"
+      ? !follow || linkedKey !== "requiredHtml" || linked?.role === "entry"
+      : body.followLinkPattern !== undefined
+  )
+    throw new Error("Invalid registered follow rule");
   const captureChain = (item) => {
     if (!Array.isArray(item.chainedHtml) || item.chainedHtml.length !== 2)
       throw new Error("Invalid chained program repair evidence");
@@ -124,14 +132,19 @@ function repairInspection(body, event) {
     const requiredHtml = linkedKey === "requiredHtml";
     const part = linkedArtifact(item[linkedKey], origin, {
       html: requiredHtml,
-      maxBytes: requiredHtml ? 2 * programRepairSourceLimit : programRepairSourceLimit,
+      maxBytes: requiredHtml && !follow ? 2 * programRepairSourceLimit : programRepairSourceLimit,
     });
-    if (part.url !== linked.url || (requiredHtml && part.role !== linked.role))
+    const path = new URL(part.url).pathname;
+    const matchesRoute = follow
+      ? path.length <= 200 && part.url !== sourceUrl && part.url === origin + path && follow(path)
+      : part.url === linked.url;
+    if (!matchesRoute || (requiredHtml && part.role !== linked.role))
       throw new Error("Invalid linked program repair evidence");
     return { ...artifact(item, programRepairSourceLimit), [linkedKey]: part };
   };
   return {
     status: body.status,
+    ...(follow && { followLinkPattern: body.followLinkPattern }),
     caseId,
     eventId,
     sourceUrl,
@@ -167,7 +180,7 @@ export function executeProgramRepair(command, args, request, launch, blockedExit
   if (status !== 0) throw new Error("Unexpected program repair response");
   if (
     request.operation === inspectProgramRepair &&
-    (body?.status === "ready" || body?.status === "readyChain")
+    (body?.status === "ready" || body?.status === "readyChain" || body?.status === "readyFollow")
   )
     return repairInspection(body, request.event);
   if (

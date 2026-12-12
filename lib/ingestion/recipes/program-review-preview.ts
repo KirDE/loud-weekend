@@ -85,7 +85,6 @@ export function programReviewPreview(
 ) {
   if (
     captures.length !== nativeProgramDocumentCount(binding) ||
-    (!binding.linkedHtmlChain && captures.length !== binding.documentPaths.length) ||
     binding.editionYear !== authority.editionYear
   )
     return { status: "blocked" as const, reason: "programCaptureMismatch" as const };

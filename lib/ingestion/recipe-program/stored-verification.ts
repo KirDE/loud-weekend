@@ -6,8 +6,17 @@ import { editionDateProblem } from "../../domain/edition-dates.ts";
 import { admissionVisible } from "../recipes/admission-evidence.ts";
 import { sha256Text } from "../recipes/capture.ts";
 import { requiredProgramHtmlChild } from "../recipes/program-captures.ts";
-import { chainedProgramHtmlTargetPath } from "../recipes/program-html-links.ts";
-import { MAX_FIELD_VALUES, type RecipeBinding } from "../recipes/schema.ts";
+import {
+  chainedProgramHtmlTargetPath,
+  discoverProgramHtmlChildren,
+  matchesProgramHtmlTarget,
+} from "../recipes/program-html-links.ts";
+import {
+  followProgramHtmlChild,
+  MAX_FIELD_VALUES,
+  recipeEntryFetchUrl,
+  type RecipeBinding,
+} from "../recipes/schema.ts";
 import type { FestivalCandidate, FieldEvidence } from "../types.ts";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
 import {
@@ -332,13 +341,16 @@ export function matchesStoredVerificationRoles(
   const child = requiredProgramHtmlChild(binding);
   const roles = verification?.documentRoles;
   const chain = binding.linkedHtmlChain;
+  const follow = followProgramHtmlChild(binding);
   if (verification?.completeCandidate)
     return Boolean(
       !chain &&
-      !binding.linkedHtml &&
+      (!binding.linkedHtml || follow) &&
       !binding.linkedText &&
       roles &&
-      Object.values(roles).every((role) => role === "entry"),
+      Object.entries(roles).every(([field, role]) =>
+        follow ? fields.safeParse(field).success && role === follow.role : role === "entry",
+      ),
     );
   if (chain)
     return Boolean(
@@ -349,6 +361,15 @@ export function matchesStoredVerificationRoles(
       roles?.ticketStatus === "entry",
     );
   if (verification?.partialAnnouncement) return false;
+  if (follow)
+    return (
+      !!roles &&
+      roles.startDate === follow.role &&
+      roles.endDate === follow.role &&
+      Object.entries(roles).every(
+        ([field, role]) => fields.safeParse(field).success && role === follow.role,
+      )
+    );
   if (!roles) return !child;
   if (!child)
     return (
@@ -368,11 +389,17 @@ export function matchesStoredVerificationRoles(
   );
 }
 
-export function hasStoredVerificationChild(verification?: StoredVerificationAuthority) {
+export function hasLinkedVerificationRole(verification?: StoredVerificationAuthority) {
   return (
     !verification?.partialAnnouncement &&
     Object.values(verification?.documentRoles ?? {}).some((role) => role !== "entry")
   );
+}
+
+/** Keep the admission protocol separate from a followed article. Selection verifies each role. */
+export function hasStoredVerificationChild(verification?: StoredVerificationAuthority) {
+  const roles = verification?.documentRoles;
+  return !!roles?.ticketsUrl && !!roles.ticketStatus && hasLinkedVerificationRole(verification);
 }
 
 function storedRoleFacts(raw: Record<string, unknown>, editionYear: number) {
@@ -418,13 +445,14 @@ function captureRoles(documents: readonly RecipeProgramDocument[]) {
 function verifiedRoleEvidence(
   claims: z.infer<typeof completeReport>["claims"],
   byRole: ReturnType<typeof captureRoles>,
+  entryFetchUrl?: string,
 ): FieldEvidence[] {
   return claims.map(({ field, role, excerpt }) => {
     const capture = byRole.get(role)!;
     return {
       field,
       excerpt,
-      sourceUrl: capture.url,
+      sourceUrl: role === "entry" && entryFetchUrl ? entryFetchUrl : capture.url,
       observedAt: capture.observedAt,
       contentHash: capture.contentHash,
       adapter: "recipe-program",
@@ -609,8 +637,9 @@ export function verifyRoleBoundStoredCandidate(
   if (documents[2]) return wrongCapture;
   const { storedVerification } = authority.evidenceAuthority;
   const roles = storedVerification.documentRoles;
-  const child = requiredProgramHtmlChild(binding);
-  const [entry, ticket] = documents;
+  const follow = followProgramHtmlChild(binding);
+  const child = follow ?? requiredProgramHtmlChild(binding);
+  const [entry, linked] = documents;
   if (
     !roles ||
     !matchesStoredVerificationRoles(binding, storedVerification) ||
@@ -626,18 +655,29 @@ export function verifyRoleBoundStoredCandidate(
     binding.origin + binding.entryPath !== entry.url ||
     binding.editionYear !== authority.editionYear ||
     (child
-      ? !ticket ||
-        ticket.stepId !== child.role ||
-        ticket.format !== "html" ||
-        ticket.url !== binding.origin + child.targetPath ||
-        ticket.observedAt < entry.observedAt
-      : Boolean(ticket))
+      ? !linked ||
+        linked.stepId !== child.role ||
+        linked.format !== "html" ||
+        !matchesProgramHtmlTarget(binding, child, linked.url) ||
+        linked.observedAt < entry.observedAt
+      : Boolean(linked))
   )
     return wrongCapture;
+  if (follow) {
+    const { stepId: _step, ...parent } = entry;
+    const link = discoverProgramHtmlChildren(binding, parent);
+    if (
+      link.status !== "proved" ||
+      link.roles[0].outcome !== "approved" ||
+      link.roles[0].url !== linked?.url
+    )
+      return wrongCapture;
+  }
   if (verification?.status !== "parsed") return blocked;
   const raw = rawCandidate.safeParse(value);
   if (!raw.success) return blocked;
-  const captures = ticket ? [entry, ticket] : [entry];
+  const captures = linked ? [entry, linked] : [entry];
+  const ticket = follow ? undefined : linked;
   const byRole = captureRoles(captures);
   const evidence = storedRoleFacts(raw.data, authority.editionYear);
   if (!evidence) return wrongCapture;
@@ -664,7 +704,10 @@ export function verifyRoleBoundStoredCandidate(
     const document = byRole.get(roles[evidence.field as keyof typeof roles] ?? "");
     return (
       !!document &&
-      document.url === evidence.sourceUrl &&
+      (document.url === evidence.sourceUrl ||
+        (!!follow &&
+          evidence.sourceUrl === entry.url &&
+          evidence.observedAt === entry.observedAt)) &&
       [document.observedAt, entry.observedAt].includes(evidence.observedAt) &&
       (evidence.contentHash === undefined || evidence.contentHash === document.contentHash)
     );
@@ -734,7 +777,7 @@ export function verifyRoleBoundStoredCandidate(
     fields: observedFields,
     ...(interval && { editionInterval: interval }),
     catalogueTitleInterval: undefined,
-    verifiedEvidence: verifiedRoleEvidence(proof.claims, byRole),
+    verifiedEvidence: verifiedRoleEvidence(proof.claims, byRole, recipeEntryFetchUrl(binding)),
   };
 }
 

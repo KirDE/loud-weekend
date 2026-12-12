@@ -132,6 +132,59 @@ test("the repair transport verifies both linked artifacts and matches their exac
   assert(prompt.includes("failed-linked.txt") && prompt.includes("without executing"));
 });
 
+const followed = (item, number) => ({
+  ...item,
+  requiredHtml: {
+    role: "article",
+    url: ready.sourceUrl + "reports/2027-release" + number,
+    observedAt: "2026-12-10T01:00:00.000Z",
+    ...artifact("<main>Report " + number + "</main>"),
+  },
+});
+const followReady = {
+  ...ready,
+  status: "readyFollow",
+  followLinkPattern: "^/reports/2027-release\\d+/?$",
+  healthy: followed(ready.healthy, 1),
+  failed: followed(ready.failed, 2),
+};
+
+test("follow repair binds both changing articles to one exact role, edition and approved path rule", () => {
+  const receive = (response) =>
+    executeProgramRepair("/usr/bin/ssh", [], inspect, () => ({
+      status: 0,
+      stdout: JSON.stringify(
+        relayLineupRequest(inspect, () => ({ status: 0, stdout: JSON.stringify(response) })),
+      ),
+    }));
+  assert.deepEqual(receive(followReady), followReady);
+  for (const changed of [
+    { status: "ready" },
+    { status: "ready", followLinkPattern: undefined },
+    { editionYear: 2028 },
+    { followLinkPattern: "^/reports/2027-release.*$" },
+    { followLinkPattern: "^/reports/2027-release2/?$" },
+    { failed: ready.failed },
+  ])
+    assert.throws(() => receive({ ...followReady, ...changed }));
+  const child = followReady.failed.requiredHtml;
+  for (const changed of [
+    { role: "other" },
+    { url: child.url + "?" },
+    { url: child.url.replace("2027", "2026") },
+    { url: child.url.replace("official", "other") },
+    { text: "wrong" },
+    artifact("x".repeat(524289)),
+  ])
+    assert.throws(() =>
+      receive({
+        ...followReady,
+        failed: { ...followReady.failed, requiredHtml: { ...child, ...changed } },
+      }),
+    );
+  assert(eventPrompt(event, "/runbooks/importer").includes("childDocuments"));
+});
+
 const chainCapture = (item, path) => ({
   ...item,
   chainedHtml: [
@@ -253,6 +306,20 @@ test(
         linkedReady.failed.linkedText.text,
       );
       assert(!JSON.stringify(opened).includes(linkedReady.failed.linkedText.text));
+      evidence = followReady;
+      const current = await runProgramRepairClient(
+        ["repair-inspect", ...args],
+        config,
+        launch,
+        root,
+      );
+      for (const [index, item] of [followReady.healthy, followReady.failed].entries()) {
+        const { text, ...metadata } = item.requiredHtml;
+        const { file, ...reported } = current.childDocuments[index];
+        assert.deepEqual(reported, metadata);
+        assert.equal(await readFile(join(current.directory, file), "utf8"), text);
+        assert(!JSON.stringify(current).includes(text));
+      }
       evidence = chainReady;
       const chained = await runProgramRepairClient(
         ["repair-inspect", ...args],
@@ -282,6 +349,7 @@ test(
         "failed.html",
         "healthy-linked.txt",
         "failed-linked.txt",
+        ...current.childDocuments.map(({ file }) => file),
         ...chained.chainDocuments.map(({ file }) => file),
       ])
         await assert.rejects(readFile(join(opened.directory, original)), { code: "ENOENT" });

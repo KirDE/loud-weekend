@@ -92,7 +92,11 @@ export async function runProgramRepairClient(args, config, launch, root) {
     request,
     launch,
   );
-  if (result.status === "ready" || result.status === "readyChain")
+  if (
+    result.status === "ready" ||
+    result.status === "readyChain" ||
+    result.status === "readyFollow"
+  )
     return saveRepairCase(result, root);
   if (result.status === "applied")
     await removeRepairOriginals(eventId, root).catch(() => undefined);

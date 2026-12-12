@@ -9,7 +9,9 @@ import {
 import { replayRecipe } from "./replay.ts";
 import {
   RecipeTargetError,
+  followProgramHtmlChild,
   recipeBinding,
+  recipeEntryFetchUrl,
   recipeProgram,
   scopedLineupProfile,
   validateRecipePair,
@@ -54,9 +56,12 @@ export function matchesProgramSourceTransport(
   source: Parameters<typeof isDirectRecipeSource>[0],
   binding: RecipeBinding,
 ) {
-  return binding.linkedText
-    ? source.fetchUrl === null && source.requestHeaders === null
-    : isDirectRecipeSource(source);
+  return (
+    source.requestHeaders === null &&
+    source.fetchUrl === (binding.registeredFetchUrl ? recipeEntryFetchUrl(binding) : null) &&
+    (binding.linkedText !== undefined ||
+      source.followLinkPattern === (followProgramHtmlChild(binding)?.followLinkPattern ?? null))
+  );
 }
 
 export function isArchiveWatchSource(
@@ -174,10 +179,16 @@ export function validateStoredRecipeDraft(
   const binding = recipeBinding.parse(bindingInput);
   const recipe = recipeProgram.parse(recipeInput);
   const verifiesChain = binding.linkedHtmlChain && recipe.verificationExecution === "perDocument";
+  const follow = followProgramHtmlChild(binding);
+  if (
+    ((binding.registeredFetchUrl || follow) && !recipe.verification) ||
+    (follow && recipe.verificationExecution)
+  )
+    throw new RecipeTargetError("Registered transport needs a verifier over the exact documents");
   if (
     recipe.verification &&
     ((binding.documentPaths.length !== 1 && !requiredProgramHtmlChild(binding) && !verifiesChain) ||
-      binding.entryFetchPath ||
+      (binding.entryFetchPath && !binding.registeredFetchUrl) ||
       binding.entryMaxBytes)
   )
     throw new RecipeTargetError(
@@ -242,8 +253,16 @@ export async function registerRecipeDraft(
     async (tx) => {
       await requireRecipeAdministrator(tx, actorId);
       const source = await registeredSource(tx, sourceId);
-      if (pair.kind === "program") assertBoundSource(source, binding, editionId);
-      else assertSource(source, pair, editionId);
+      if (pair.kind === "program") {
+        const bound = assertBoundSource(source, binding, editionId);
+        if (
+          (binding.registeredFetchUrl || followProgramHtmlChild(binding)) &&
+          !matchesProgramSourceTransport(bound, binding)
+        )
+          throw new RecipeNotApplicableError(
+            "Executable recipe transport differs from the registered source",
+          );
+      } else assertSource(source, pair, editionId);
       // Reusing a component is safe only when its source-local identity keeps the same content.
       // Keep this predicate read and the insert in the same serializable transaction.
       const conflicting = await tx.$queryRaw<{ revision: number }[]>`

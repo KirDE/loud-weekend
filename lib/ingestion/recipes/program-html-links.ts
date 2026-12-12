@@ -2,6 +2,7 @@ import { load, type CheerioAPI } from "cheerio";
 import { z } from "zod";
 import { recipeProgramDeadline, runRecipeProgram } from "../recipe-program/runner.ts";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
+import { registeredFollowRoute } from "../registered-follow-route.mjs";
 import { admissionEnabled, admissionVisible } from "./admission-evidence.ts";
 import { captureInput, type Capture } from "./capture.ts";
 import { MAX_DOCUMENT_PATH_LENGTH, MAX_DOCUMENT_URL_LENGTH, type RecipeBinding } from "./schema.ts";
@@ -9,7 +10,7 @@ import { readVisibleLineupText } from "./scoped-lineup-links.ts";
 
 type HtmlBinding = NonNullable<RecipeBinding["linkedHtml"]>;
 type Child = HtmlBinding["children"][number];
-type LinkedChild = Exclude<Child, { kind: "requiredDocument" }>;
+type LinkedChild = Exclude<Child, { kind: "requiredDocument" | "followLink" }>;
 const roleId = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/u);
 const childLink = z.discriminatedUnion("outcome", [
   z.strictObject({ role: roleId, outcome: z.literal("absent") }),
@@ -45,6 +46,11 @@ export function matchesProgramHtmlTarget(binding: RecipeBinding, child: Child, u
   ) {
     return false;
   }
+  if (child.kind === "followLink")
+    return (
+      target.pathname !== binding.entryPath &&
+      !!registeredFollowRoute(child.followLinkPattern, binding.editionYear)?.(target.pathname)
+    );
   if (child.kind !== "firstEditionLink") return target.pathname === child.targetPath;
   return child.pathPrefixes.some((template) => {
     const prefix = template.replace("{year}", String(binding.editionYear));
@@ -85,12 +91,21 @@ type Link = ProgramHtmlDiscovery[number];
 function discoverChild(
   html: CheerioAPI,
   binding: RecipeBinding,
-  rule: LinkedChild,
+  rule: Exclude<Child, { kind: "requiredDocument" }>,
   parent: Capture,
 ): Link | undefined {
-  const scope = linkScope(html, rule);
+  const scope = rule.kind === "followLink" ? html.root() : linkScope(html, rule);
   if (!scope) return;
-  const selected = scope.find(rule.selector);
+  const selected =
+    rule.kind === "followLink"
+      ? scope.find("a[href]").filter((_, node) => {
+          const href = html(node).attr("href")!;
+          return (
+            href.length <= MAX_DOCUMENT_URL_LENGTH &&
+            matchesProgramHtmlTarget(binding, rule, URL.parse(href, parent.url)?.href ?? "")
+          );
+        })
+      : scope.find(rule.selector);
   if (selected.length > MAX_LINK_MATCHES) return;
   for (const node of selected.toArray()) {
     const anchor = html(node);
@@ -131,6 +146,12 @@ export function discoverProgramHtmlChildren(binding: RecipeBinding, parent: Capt
   if (html("base[href]").length) return { status: "invalid" as const, role: "entry" };
   if (rules.length === 1) {
     const [required] = rules;
+    if (required.kind === "followLink") {
+      const link = discoverChild(html, binding, required, parent);
+      if (link?.outcome !== "approved") return { status: "invalid" as const, role: required.role };
+      const roles: ProgramHtmlDiscovery = [link];
+      return { status: "proved" as const, roles };
+    }
     const url = binding.origin + required.targetPath;
     if (url === parent.url || !matchesProgramHtmlTarget(binding, required, url))
       return { status: "invalid" as const, role: required.role };

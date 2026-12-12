@@ -24,6 +24,7 @@ import {
 import { serializeCapturedProgramResult } from "../recipe-program/protocol.ts";
 import {
   coversStoredVerification,
+  hasLinkedVerificationRole,
   hasStoredVerificationChild,
   matchesDatedAnnouncement,
   matchesProgramAnnouncementInterval,
@@ -54,7 +55,7 @@ import {
   requiredProgramHtmlChild,
   type ProgramHtmlChainProof,
 } from "./program-captures.ts";
-import { chainedProgramHtmlTargetPath } from "./program-html-links.ts";
+import { chainedProgramHtmlTargetPath, matchesProgramHtmlTarget } from "./program-html-links.ts";
 import { projectDateReview } from "./review-date-plan.ts";
 import { verifyScopedLineupInterval } from "./review-lineup-scope.ts";
 import { prepareProgramCaptureSet, readSealedRecipePair } from "./sealed-replay.ts";
@@ -65,7 +66,7 @@ import {
   recordsCompleteCandidateAuthority,
   recordsCompleteDateAuthority,
 } from "./source-authority.ts";
-import { recipeEntryFetchUrl } from "./schema.ts";
+import { followProgramHtmlChild, recipeEntryFetchUrl } from "./schema.ts";
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
@@ -161,7 +162,7 @@ const candidateSelection = z
     if (acquisition.length === 3) return false;
     return evidenceAuthority.linkedText
       ? textAcquisition.safeParse(child).success
-      : hasStoredVerificationChild(evidenceAuthority.storedVerification)
+      : hasLinkedVerificationRole(evidenceAuthority.storedVerification)
         ? entryAcquisition.safeParse(child).success
         : child === undefined;
   })
@@ -263,10 +264,11 @@ function matchesProgramDocumentAuthority(
   const roleProof = Boolean(
     verification?.completeCandidate ||
     recipe.verificationExecution ||
-    requiredProgramHtmlChild(binding),
+    binding.linkedHtml ||
+    binding.registeredFetchUrl,
   );
   return (
-    binding.documentPaths.length === nativeProgramDocumentCount(binding) &&
+    nativeProgramDocumentCount(binding) !== undefined &&
     Boolean(binding.linkedText) === Boolean(evidenceAuthority?.linkedText) &&
     Boolean(verification?.documentRoles) === roleProof &&
     matchesStoredVerificationRoles(binding, verification)
@@ -432,7 +434,7 @@ export async function matchesProgramSourceAuthority(
   return recordsCompleteCandidateAuthority(
     review,
     scope.allowedFields,
-    scope.evidenceAuthority.linkedText || hasStoredVerificationChild(verification)
+    scope.evidenceAuthority.linkedText || hasLinkedVerificationRole(verification)
       ? "composedDocuments"
       : "directEntry",
     verification?.reviewRosterAdditions ? "rosterAdditions" : verification?.reviewOnly === true,
@@ -490,7 +492,7 @@ export async function prepareProgramSelection(
   if (
     verification?.sha256 !== draftVerificationSha256(draft) ||
     (verification &&
-      (draft.binding.entryFetchPath ||
+      ((draft.binding.entryFetchPath && !draft.binding.registeredFetchUrl) ||
         draft.binding.linkedText ||
         (draft.binding.linkedHtml && !matchesStoredVerificationRoles(draft.binding, verification))))
   )
@@ -505,7 +507,6 @@ export async function prepareProgramSelection(
     !matchesProgramDocumentAuthority(draft, "profile" in approval ? approval : {}) ||
     (isArchiveProgramScope(approval) && (linkedText || draft.binding.linkedHtml || chain)) ||
     captures.length !== nativeProgramDocumentCount(draft.binding) ||
-    (!chain && captures.length !== draft.binding.documentPaths.length) ||
     captures[0].format !== "html" ||
     !captures[0].body.trim() ||
     draft.programSha256 !== approval.programSha256
@@ -731,6 +732,7 @@ export async function readProgramSelectionProof(
   } = parsed.data;
   const { authority } = programProof;
   const chain = draft.binding.linkedHtmlChain;
+  const follow = followProgramHtmlChild(draft.binding);
   const childPath =
     draft.binding.linkedText?.documentPath ??
     requiredProgramHtmlChild(draft.binding)?.targetPath ??
@@ -750,9 +752,10 @@ export async function readProgramSelectionProof(
       (draft.binding.linkedText || draft.binding.linkedHtml || chain)) ||
     !matchesProgramDocumentAuthority(draft, "profile" in authority ? authority : {}) ||
     parsed.data.documents.length !== nativeProgramDocumentCount(draft.binding) ||
-    (!chain && parsed.data.documents.length !== draft.binding.documentPaths.length) ||
     (child &&
-      (child.url !== draft.binding.origin + childPath ||
+      ((follow
+        ? !matchesProgramHtmlTarget(draft.binding, follow, child.url)
+        : child.url !== draft.binding.origin + childPath) ||
         child.observedAt < document.observedAt ||
         child.observedAt > audit.createdAt.toISOString())) ||
     (terminal &&

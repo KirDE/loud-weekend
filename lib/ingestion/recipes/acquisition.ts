@@ -260,7 +260,11 @@ export function createProgramAcquirer(
     const result = await acquireOne(
       binding.origin,
       route.stepId === "entry" ? recipeEntryFetchUrl(binding) : route.url,
-      binding.linkedText || binding.linkedHtml || binding.linkedHtmlChain || binding.entryMaxBytes
+      binding.linkedText ||
+        binding.linkedHtml ||
+        binding.linkedHtmlChain ||
+        binding.entryMaxBytes ||
+        binding.registeredFetchUrl
         ? "html"
         : undefined,
       binding.entryMaxBytes ?? MAX_DOCUMENT_BYTES,
@@ -298,6 +302,8 @@ export function createProgramAcquirer(
       const { receipt, ...input } = result;
       return { capture: { ...input, url }, receipt };
     };
+    if (binding.registeredFetchUrl && receipt.contentType === null)
+      return unavailable("entry", { reason: "unexpectedContentType" });
     if (binding.linkedHtmlChain) {
       const { first, second } = binding.linkedHtmlChain;
       if (receipt.contentType === null)
@@ -319,7 +325,7 @@ export function createProgramAcquirer(
       };
     }
     if (binding.linkedHtml) {
-      const requiredDocument = binding.linkedHtml.children[0].kind === "requiredDocument";
+      const requiredDocument = binding.linkedHtml.children.length === 1;
       if (requiredDocument && receipt.contentType === null)
         return unavailable("entry", { reason: "unexpectedContentType" });
       const discovery = discoverProgramHtmlChildren(binding, parent);

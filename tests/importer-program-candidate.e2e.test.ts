@@ -3237,6 +3237,234 @@ test("a verified warning with no diffs remains an exact protected program repair
   assert.deepEqual(await f.baseline(), baseline);
 });
 
+for (const follow of [true, false]) {
+  const mode = follow ? "follow rule" : "fetch URL";
+  test("registered " + mode + " binds selection, scheduled evidence and replay", async (t) => {
+    const f = await fixture(t);
+    const origin = new URL(f.url).origin;
+    const url = origin + "/public/";
+    const article = "/news/2027-release2";
+    const followLinkPattern = "^/news/2027-release\\d+/?$";
+    const fetchUrl = origin + "/official/";
+    const transport = follow ? { followLinkPattern } : { fetchUrl };
+    const changed = follow
+      ? { followLinkPattern: "^/news/2027-release2/?$" }
+      : { fetchUrl: fetchUrl + "new/" };
+    const source = await db.festivalSource.create({
+      data: {
+        festivalId: f.edition.festivalId,
+        festivalSlug: f.slug,
+        editionId: f.edition.id,
+        editionYear,
+        url,
+        ...transport,
+        strategies: f.source.strategies,
+        parserKey: f.source.parserKey,
+        refreshPolicy: "daily",
+        cadenceSeconds,
+        enabled: true,
+        nextRunAt: new Date(0),
+        configurationBackfilledAt: new Date(),
+      },
+    });
+    const where = { id: source.id };
+    const key = { sourceId: source.id, actorId: f.admin.id, editionId: f.edition.id };
+    t.after(async () => {
+      await db.importerRecipeCaptureBody.deleteMany({ where: { run: { sourceId: source.id } } });
+      await db.festivalSource.update({ where, data: { enabled: false } });
+    });
+    const binding = recipeBinding.parse({
+      ...f.binding,
+      entryPath: "/public/",
+      documentPaths: ["/public/"],
+      ...(follow
+        ? { linkedHtml: { children: [{ kind: "followLink", role: "article", followLinkPattern }] } }
+        : { registeredFetchUrl: true, entryFetchPath: "/official/" }),
+    });
+    const recipe = {
+      ...f.recipe,
+      source: `function parse({editionYear,documents}){
+        const [entry]=documents, date=documents[documents.length - 1].body.split("/");
+        return {candidate:{
+          festivalSlug:${JSON.stringify(f.slug)},schemaVersion:1,sourceUrl:entry.url,fetchedAt:entry.observedAt,
+          startDate:date[0],endDate:date[1],warnings:[],observedEditionYears:[editionYear],
+          evidence:["startDate","endDate"].map(field=>({field,sourceUrl:entry.url,observedAt:entry.observedAt})),
+        }};
+      }`,
+      verification: `function parse({editionYear,documents}){
+        const doc=documents[documents.length - 1], dates=doc.body.trim().split("/");
+        return {status:"confirmed",editionYear,
+          documents:documents.map(doc=>({role:doc.stepId,url:doc.url,observedAt:doc.observedAt})),
+          claims:["startDate","endDate"].map((field,index)=>({
+            field,value:dates[index],excerpt:doc.body,role:doc.stepId,
+          })),
+        };
+      }`,
+    };
+    const registered = await registerRecipeDraft(db, key, binding, recipe);
+    assert("auditId" in registered);
+    const draft = validateStoredRecipeDraft(binding, recipe);
+    assert(draft.kind === "program");
+    const scope = { ...draft, editionId: f.edition.id };
+    const { sourceSha256, pairSha256, verificationSha256 } = recipeSourceAuthorityKey(
+      source,
+      1,
+      draft,
+    );
+    const { id: authorityAuditId } = await recordRecipeSourceAuthority(db, {
+      ...key,
+      revision: 1,
+      review: {
+        version: 1,
+        sourceSha256,
+        pairSha256,
+        verificationSha256,
+        legacyCommitSha: "1".repeat(40),
+        inventoryEvidenceSha256: "2".repeat(64),
+        transport: follow ? "composedDocuments" : "directEntry",
+        fields: ["startDate", "endDate"],
+        effects: ["manualReview"],
+      },
+    });
+    const requests: string[] = [];
+    let path = article;
+    const request = async (target: string) => {
+      requests.push(target);
+      assert([url, origin + path, fetchUrl].includes(target));
+      const body =
+        target === url
+          ? '<a href="' + path + '">Notice</a>'
+          : (path.endsWith("4") ? " " : "") + startDate + "/" + endDate;
+      return new Response(body, { headers: { "content-type": "text/html" } });
+    };
+    const acquire = createProgramAcquirer(request, createLocalRecipeOriginBudget(Date.now));
+    const { captures, acquisition } = await acquire(binding);
+    assert.deepEqual(requests, follow ? [url, origin + article] : [fetchUrl]);
+    const expiresAt = new Date(Date.now() + 60_000).toISOString();
+    const sealed = prepareProgramCaptureSet(binding, recipe, captures, expiresAt, acquisition);
+    const result = await runRecipeProgram(recipe.source, programCaptureInput(binding, captures));
+    assert(result.status === "parsed");
+    const role = follow ? "article" : "entry";
+    const programEvidence = programSelectionEvidence.parse({
+      version: 1,
+      profile: "candidate",
+      registrationAuditId: registered.auditId,
+      authorityAuditId,
+      allowedFields: ["startDate", "endDate"],
+      evidenceAuthority: {
+        storedVerification: {
+          sha256: verificationSha256,
+          reviewOnly: true,
+          documentRoles: { startDate: role, endDate: role },
+        },
+      },
+      acquisition,
+      expiresAt,
+      programSha256: draft.programSha256,
+      manifestSha256: sealed.sha256,
+      baselineSha256: migrationDigest(await f.baseline()),
+      outputSha256: migrationDigest(result.value),
+    });
+    const select = () =>
+      changeRecipeActivation(db, {
+        ...key,
+        expectedGeneration: 0,
+        reason: "Verify registered transport",
+        target: { revision: 1, captures, programEvidence },
+      });
+    await db.festivalSource.update({ where, data: changed });
+    assert.equal(await readProgramSelectionSource(db, source.id, scope), null);
+    await assert.rejects(select, /approved current source/);
+    await db.festivalSource.update({ where, data: transport });
+    await select();
+    assert.equal((await readActiveStoredRecipe(db, source.id, "preview"))?.kind, "program");
+    requests.length = 0;
+    path = "/news/2027-release3";
+    await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
+    const lease = await claimRecipeSourceLease(db, { ...key, owner: randomUUID(), ttlMs: 120_000 });
+    assert(lease);
+    const scheduled = await executeDueRecipe(
+      db,
+      lease,
+      { trigger: "SCHEDULE", sourceCommit },
+      () => request,
+    );
+    assert.deepEqual(scheduled, { status: "unchanged" });
+    assert.deepEqual(requests, follow ? [url, origin + path] : [fetchUrl]);
+    const run = await db.importerRecipeCaptureRun.findUniqueOrThrow({
+      where: { pinId: lease.pin.attemptId },
+      include: { stagedAttempt: { include: { candidate: { include: { evidence: true } } } } },
+    });
+    const manifest = readSealedRecipeManifest(run.manifest, run.manifestSha256);
+    assert(manifest?.version === 3);
+    const page = manifest.documents.at(-1)!;
+    const evidence = run.stagedAttempt?.candidate?.evidence;
+    assert.equal(run.stagedAttempt?.requestedUrl, url);
+    assert(evidence?.length === 2);
+    for (const proof of evidence) {
+      assert.equal(proof.sourceUrl, follow ? origin + path : fetchUrl);
+      assert.equal(proof.contentHash, page.sha256);
+      assert.equal(proof.observedAt.toISOString(), page.observedAt);
+    }
+    if (follow) {
+      await db.user.upsert({
+        where: { id: OPERATOR_ID },
+        create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
+        update: { role: "ADMIN" },
+      });
+      path = "/news/2027-release4";
+      await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
+      const retry = await claimRecipeSourceLease(db, {
+        ...key,
+        owner: randomUUID(),
+        ttlMs: 120_000,
+      });
+      assert(retry);
+      const fault = await executeDueRecipe(
+        db,
+        retry,
+        { trigger: "SCHEDULE", sourceCommit },
+        () => request,
+      );
+      assert.deepEqual(fault, { status: "failed", reason: "parser_error" });
+      const notice = await readRecipeImportEvent(db, retry.pin.attemptId);
+      assert(notice?.profile === "program-repair");
+      const event = programRepairEvent.parse((await prepareImportEvent(db, notice)).event);
+      const context = { event, actorId: OPERATOR_ID };
+      const repair = await reviewProgramRepairEvent(db, {
+        ...context,
+        operation: "inspectProgramRepairEvent",
+      });
+      assert(repair.status === "readyFollow", JSON.stringify(repair));
+      assert.equal(repair.followLinkPattern, followLinkPattern);
+      assert.equal(repair.healthy.requiredHtml?.url, page.url);
+      assert.equal(repair.failed.requiredHtml?.url, origin + path);
+      const apply = {
+        ...context,
+        operation: "applyProgramRepairEvent" as const,
+        caseId: repair.caseId,
+        source: repair.program.text.replace(".body.split", ".body.trim().split"),
+      };
+      const receipt = await reviewProgramRepairEvent(db, apply);
+      assert.equal(receipt.status, "applied", JSON.stringify(receipt));
+      assert.deepEqual(await reviewProgramRepairEvent(db, apply), receipt);
+      const active = await readActiveStoredRecipe(db, source.id, "preview");
+      assert.equal(active?.revision, 2);
+      assert.deepEqual(active?.binding, binding);
+    }
+    await db.festivalSource.update({ where, data: changed });
+    await assert.rejects(
+      readActiveStoredRecipe(db, source.id, "preview"),
+      /approved current source/,
+    );
+    const replay = await db.$transaction((tx) =>
+      readProgramCaptureEvidence(tx, { id: run.id, actorId: f.admin.id }, new Date().toISOString()),
+    );
+    assert.equal(replay.status, "verified");
+    assert.deepEqual(await f.publications(), []);
+  });
+}
+
 test("stored verification binds publication and survives a parser-only repair", async (t) => {
   const f = await fixture(t, undefined, undefined, "storedVerification");
   const sourceId = f.source.id;

@@ -124,6 +124,50 @@ test("a separately confirmed edition interval can support repair without proposi
     );
 });
 
+test("undated lineup claims retain the registered source and use the exact fetched document", () => {
+  const sourceUrl = origin + "/news/2027-release2/";
+  const article = { ...entry, stepId: "article", url: sourceUrl };
+  const parent = { ...entry, body: '<a href="/news/2027-release2/">Edition</a>' };
+  const followLinkPattern = "^/news/2027-release\\d+/?$";
+  const linkedHtml = { children: [{ kind: "followLink", role: "article", followLinkPattern }] };
+  const testCase = (linked, target = sourceUrl) => {
+    const role = linked ? "article" : "entry";
+    const documentRoles = { lineup: role };
+    const scope = {
+      ...authority,
+      allowedFields: ["lineup"],
+      evidenceAuthority: { storedVerification: { ...storedVerification, documentRoles } },
+    };
+    const documents = [...report.documents];
+    if (linked) documents.push({ role, url: target, observedAt });
+    const value = {
+      ...report,
+      documents,
+      claims: report.claims.map((item) => ({ ...item, role })),
+    };
+    return verifyProgramCandidateEvidence(
+      { candidate },
+      linked ? parent : entry,
+      scope,
+      { version: 4, year: editionYear },
+      linked ? { ...article, url: target } : undefined,
+      undefined,
+      { status: "parsed", value },
+      linked
+        ? { ...binding, linkedHtml }
+        : { ...binding, registeredFetchUrl: true, entryFetchPath: new URL(sourceUrl).pathname },
+    );
+  };
+  for (const linked of [true, false]) {
+    const result = testCase(linked);
+    assert.equal(result.status, "verified");
+    assert.equal(result.candidate.sourceUrl, url);
+    assert.equal(result.verifiedEvidence[0].sourceUrl, sourceUrl);
+    assert.equal(result.verifiedEvidence[0].contentHash, digest);
+  }
+  assert.equal(testCase(true, origin + "/news/2027-release3/").status, "blocked");
+});
+
 test("a complete candidate requires an audited, nonempty subset of its allowed fields", () => {
   const selection = {
     profile: "candidate",

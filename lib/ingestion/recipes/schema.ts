@@ -1,5 +1,6 @@
 import { isIP } from "node:net";
 import { z } from "zod";
+import { registeredFollowRoute } from "../registered-follow-route.mjs";
 import { isRecipeProgramSource, RECIPE_PROGRAM_ENGINE } from "../recipe-program/protocol.ts";
 
 export const MAX_DOCUMENTS = 4;
@@ -84,6 +85,11 @@ const requiredProgramHtmlChild = z.strictObject({
   targetPath: path.refine((value) => value !== "/"),
   maxBytes: z.literal(MAX_DECLARED_DOCUMENT_BYTES).optional(),
 });
+const followLink = z.strictObject({
+  kind: z.literal("followLink"),
+  role: programHtmlRole,
+  followLinkPattern: z.string(),
+});
 const programHtmlChain = z.strictObject({
   first: programHtmlChild.options[0],
   second: z.strictObject({
@@ -99,6 +105,7 @@ const programHtmlChildren = z.union([
     .tuple([programHtmlChild, programHtmlChild])
     .refine(([first, second]) => first.kind !== second.kind && first.role !== second.role),
   z.tuple([requiredProgramHtmlChild]),
+  z.tuple([followLink]),
 ]);
 
 export const recipeBinding = z
@@ -111,6 +118,7 @@ export const recipeBinding = z
     entryPath: path,
     documentPaths: z.array(path).min(1).max(MAX_DOCUMENTS),
     entryFetchPath: path.optional(),
+    registeredFetchUrl: z.literal(true).optional(),
     entryMaxBytes: z.literal(MAX_DECLARED_DOCUMENT_BYTES).optional(),
     linkedText: z.strictObject({ documentPath: path, selector }).optional(),
     linkedHtml: z.strictObject({ children: programHtmlChildren }).optional(),
@@ -121,6 +129,7 @@ export const recipeBinding = z
       new Set(binding.documentPaths).size === binding.documentPaths.length &&
       binding.documentPaths.includes(binding.entryPath) &&
       (binding.entryMaxBytes === undefined || binding.documentPaths.length === 1) &&
+      (!binding.registeredFetchUrl || (binding.entryFetchPath && !binding.entryMaxBytes)) &&
       (binding.entryFetchPath === undefined ||
         (binding.documentPaths.length === 1 && binding.entryFetchPath !== binding.entryPath)) &&
       (!binding.linkedText ||
@@ -145,6 +154,15 @@ export const recipeBinding = z
       );
     }
     if (!binding.linkedHtml) return true;
+    const [child] = binding.linkedHtml.children;
+    if (child.kind === "followLink")
+      return (
+        !binding.linkedText &&
+        !binding.entryFetchPath &&
+        !binding.entryMaxBytes &&
+        binding.documentPaths.length === 1 &&
+        !!registeredFollowRoute(child.followLinkPattern, binding.editionYear)
+      );
     const pinned = binding.linkedHtml.children.find(
       (child) => child.kind === "pinnedLink" || child.kind === "requiredDocument",
     );
@@ -865,6 +883,11 @@ export function recipeEntryFetchUrl({ origin, entryPath, entryFetchPath }: Recip
   return origin + (entryFetchPath ?? entryPath);
 }
 
+export function followProgramHtmlChild(binding: RecipeBinding) {
+  const child = binding.linkedHtml?.children[0];
+  return child?.kind === "followLink" ? child : undefined;
+}
+
 export function recipeStepPath(binding: RecipeBinding, { access }: RecipeStep) {
   return access.kind === "entry" ? binding.entryPath : access.targetPath;
 }
@@ -888,6 +911,8 @@ export class RecipeTargetError extends Error {}
 export function validateRecipePair(bindingInput: unknown, recipeInput: unknown) {
   const binding = recipeBinding.parse(bindingInput);
   const recipe = importerRecipe.parse(recipeInput);
+  if (binding.registeredFetchUrl)
+    throw new RecipeTargetError("Registered fetch overrides require an executable recipe");
   if (
     binding.entryFetchPath !== undefined &&
     (recipe.steps.length !== 1 ||
