@@ -10,11 +10,17 @@ import {
   RECIPE_PROGRAM_ENGINE,
   runRecipeProgram,
 } from "../lib/ingestion/recipe-program/runner.ts";
+import { runStoredRecipeVerification } from "../lib/ingestion/recipe-program/stored-verification.ts";
+import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
 import { createProgramAcquirer } from "../lib/ingestion/recipes/acquisition.ts";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
+import { validateStoredRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
 import { createLocalRecipeOriginBudget } from "../lib/ingestion/recipes/origin-budget.ts";
 import { programCaptureInput } from "../lib/ingestion/recipes/program-captures.ts";
-import { prepareProgramSelection } from "../lib/ingestion/recipes/program-selection.ts";
+import {
+  prepareProgramSelection,
+  programSelectionEvidence,
+} from "../lib/ingestion/recipes/program-selection.ts";
 import {
   MAX_DECLARED_DOCUMENT_BYTES,
   MAX_DOCUMENT_BYTES,
@@ -36,6 +42,164 @@ const document = {
 const input = { editionYear, documents: [document] };
 const failed = (reason) => ({ status: "failed", reason });
 const parsed = (value) => ({ status: "parsed", value });
+
+const interval = { startDate: "2027-06-04", endDate: "2027-06-05" };
+const entry = { ...document, stepId: "entry" };
+const admission = {
+  ...document,
+  stepId: "admission",
+  url: "https://festival.example.test/edition/tickets/",
+  observedAt: "2026-12-09T14:00:01.000Z",
+};
+const localProof = `function build(input) {
+  const [document] = input.documents;
+  if(input.documents.length !== 1) return {status:"withheld"};
+  const {stepId:role,url,observedAt} = document;
+  const interval = ${JSON.stringify(interval)};
+  const facts = role === "entry" ? interval : {ticketsUrl:url,ticketStatus:"available"};
+  return {status:"confirmed",editionYear:input.editionYear,interval,documents:[{role,url,observedAt}],
+    claims:Object.entries(facts).map(([field,value])=>({role,field,value,excerpt:String(value)}))};
+}`;
+
+test("stored role executions authenticate the sealed capture and well-defined common interval", async () => {
+  const documents = [entry, admission];
+  const verificationExecution = "perDocument";
+  const run = (change = "") =>
+    runStoredRecipeVerification(
+      {
+        verification:
+          localProof +
+          `function parse(input) { const result=build(input); ${change} return result; }`,
+        verificationExecution,
+      },
+      { editionYear, documents },
+    );
+  const healthy = await run();
+  assert.equal(healthy.status, "parsed");
+  assert.deepEqual(
+    healthy.value.documents,
+    documents.map(({ stepId: role, url, observedAt }) => ({
+      role,
+      url,
+      observedAt,
+    })),
+  );
+  assert.deepEqual(
+    healthy.value.claims.map(({ field }) => field),
+    ["startDate", "endDate", "ticketsUrl", "ticketStatus"],
+  );
+  assert(!("interval" in healthy.value));
+  for (const change of [
+    'if(input.documents[0].stepId !== "entry") result.documents[0].role="entry";',
+    'result.documents[0].url="https://example.test/other/";',
+    'result.documents[0].observedAt="2026-12-09T14:00:10.000Z";',
+    "result.editionYear=2028;",
+    'if(input.documents[0].stepId !== "entry") result.claims[0].role="entry";',
+    'if(input.documents[0].stepId !== "entry") result.interval=null;',
+    'if(input.documents[0].stepId !== "entry") result.artistListMode="additive";',
+  ]) {
+    assert.deepEqual(await run(change), failed("invalidOutput"), change);
+  }
+  for (const change of [
+    'if(input.documents[0].stepId !== "entry") {result.claims=[];result.interval=null;}',
+    'if(input.documents[0].stepId !== "entry") result.interval.endDate="2027-06-06";',
+  ]) {
+    const warning = await run(change);
+    assert.equal(warning.status, "parsed");
+    assert.equal(warning.value.claims.length, 2);
+  }
+  assert.deepEqual(
+    await runRecipeProgram(
+      localProof + "function parse(input){return build(input)}",
+      { editionYear, documents: [entry] },
+      performance.now() - 1,
+    ),
+    failed("resourceLimit"),
+  );
+});
+
+test("reviewed single-entry role proof reaches native selection without admission authority", async () => {
+  const binding = recipeBinding.parse({
+    version: 1,
+    bindingId: "fixture",
+    revision: 1,
+    editionYear,
+    origin: new URL(entry.url).origin,
+    entryPath: new URL(entry.url).pathname,
+    documentPaths: [new URL(entry.url).pathname],
+  });
+  const source = { festivalSlug: "fixture", sourceUrl: entry.url, editionYear };
+  const recipe = {
+    version: 2,
+    recipeId: "fixture",
+    revision: 1,
+    engine: RECIPE_PROGRAM_ENGINE,
+    source: `function parse({documents:[entry]}) {
+      const facts = ${JSON.stringify(interval)};
+      return {candidate:{schemaVersion:1, festivalSlug:"fixture", sourceUrl:entry.url, fetchedAt:entry.observedAt,
+        ...facts, observedEditionYears:[2027], warnings:[], evidence:Object.keys(facts).map(field=>({
+          field,sourceUrl:entry.url,observedAt:entry.observedAt,
+        })),
+      }};
+    }`,
+    verification: localProof + "function parse(input){return build(input)}",
+    verificationExecution: "perDocument",
+  };
+  const draft = { ...validateStoredRecipeDraft(binding, recipe), editionId: "fixture" };
+  const { stepId: _, ...capture } = entry;
+  const acquisition = [
+    {
+      requestedUrl: entry.url,
+      finalUrl: entry.url,
+      redirects: [],
+      status: 200,
+      contentType: "text/html",
+    },
+  ];
+  const expiresAt = "2026-12-09T15:00:00.000Z";
+  const baseline = { version: 4 };
+  const sealed = prepareProgramCaptureSet(binding, recipe, [capture], expiresAt, acquisition);
+  const output = await runRecipeProgram(recipe.source, { editionYear, documents: [entry] });
+  assert.equal(output.status, "parsed");
+  const evidence = {
+    version: 1,
+    profile: "candidate",
+    registrationAuditId: "registered",
+    authorityAuditId: "approved",
+    programSha256: draft.programSha256,
+    manifestSha256: sealed.sha256,
+    outputSha256: migrationDigest(output.value),
+    baselineSha256: migrationDigest(baseline),
+    expiresAt,
+    acquisition,
+    allowedFields: ["startDate", "endDate"],
+    evidenceAuthority: {
+      storedVerification: {
+        sha256: sha256Text(recipe.verification),
+        documentRoles: { startDate: "entry", endDate: "entry" },
+      },
+    },
+  };
+  assert(programSelectionEvidence.safeParse(evidence).success);
+  const select = (draft, approval) =>
+    prepareProgramSelection(draft, approval, source, [capture], baseline, entry.observedAt);
+  assert.equal((await select(draft, evidence)).status, "verified");
+  assert.equal(
+    (await select({ ...draft, recipe: { ...recipe, verificationExecution: undefined } }, evidence))
+      .status,
+    "blocked",
+  );
+  assert.equal(
+    (
+      await select(draft, {
+        ...evidence,
+        evidenceAuthority: { storedVerification: { sha256: sha256Text(recipe.verification) } },
+      })
+    ).status,
+    "blocked",
+  );
+  assert.throws(() => validateStoredRecipeDraft(binding, { ...recipe, verification: undefined }));
+});
 
 test("native program acquisition reuses the bounded origin lease and exact registered routes", async () => {
   const origin = "https://festival.example.test";

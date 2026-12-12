@@ -42,6 +42,7 @@ const programInput = z.strictObject({
 export async function runRecipeProgram(
   source: string,
   input: RecipeProgramInput,
+  deadline?: number,
 ): Promise<RecipeProgramResult> {
   if (!isRecipeProgramSource(source)) return programFailure("invalidProgram");
   if (!Array.isArray(input?.documents) || input.documents.length > 4)
@@ -61,11 +62,16 @@ export async function runRecipeProgram(
   if (activePrograms >= MAX_ACTIVE_PROGRAMS) return programFailure("resourceLimit");
   activePrograms++;
   try {
+    const compatibility = await browserPreload();
+    const timeout =
+      deadline === undefined ? MAX_WALL_TIME_MS : Math.floor(deadline - performance.now());
+    if (timeout <= 0) return programFailure("resourceLimit");
     return await execute(
       source,
-      await browserPreload(),
+      compatibility,
       JSON.stringify(parsed.data),
       Date.parse(parsed.data.documents[0].observedAt),
+      timeout,
     );
   } catch {
     return programFailure("executionFailed");
@@ -74,11 +80,14 @@ export async function runRecipeProgram(
   }
 }
 
+export const recipeProgramDeadline = () => performance.now() + MAX_WALL_TIME_MS;
+
 async function execute(
   source: string,
   compatibility: string,
   input: string,
   observedAt: number,
+  timeout: number,
 ): Promise<RecipeProgramResult> {
   let child: ChildProcess;
   try {
@@ -96,7 +105,7 @@ async function execute(
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await new Promise<RecipeProgramResult>((resolve) => {
-      timer = setTimeout(() => resolve(programFailure("resourceLimit")), MAX_WALL_TIME_MS);
+      timer = setTimeout(() => resolve(programFailure("resourceLimit")), timeout);
       child.once("message", (result: RecipeProgramResult) => resolve(result));
       child.once("error", () => resolve(programFailure("executionFailed")));
       child.once("exit", () => resolve(programFailure("executionFailed")));

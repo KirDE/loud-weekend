@@ -2,6 +2,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { fingerprint } from "../agent-contract.ts";
 import { recipeEventPrefix, queueImportEvent } from "../import-event-queue.ts";
+import { hasStoredVerificationChild } from "../recipe-program/stored-verification.ts";
 import { readActiveStoredRecipe } from "./activation.ts";
 import { readAdmissionEventHold } from "./admission-event-hold.ts";
 import { readArchiveEventHold } from "./archive-event-hold.ts";
@@ -597,7 +598,9 @@ export async function prepareRecipeImportEvent(
               manifest.programResult.outcome.diagnostic !== (dispatch.decision === "warningHold") ||
               (admissionHold &&
                 (!("profile" in selection.programAuthority) ||
-                  !selection.programAuthority.evidenceAuthority.storedVerification?.documentRoles))
+                  !hasStoredVerificationChild(
+                    selection.programAuthority.evidenceAuthority.storedVerification,
+                  )))
             )
               return {};
             if (dispatch.decision) {

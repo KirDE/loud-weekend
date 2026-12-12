@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { migrationDigest } from "../recipe-migration-parity.ts";
+import { hasStoredVerificationChild } from "./stored-verification.ts";
 import { captureTimestamp, sha256Text } from "../recipes/capture.ts";
 import {
   readApprovedProgramControl,
@@ -201,7 +202,7 @@ export function verifyRepairResult(
   if (proof.status === "blocked" || "observation" in proof) return proof;
   if (
     "profile" in authority &&
-    authority.evidenceAuthority.storedVerification?.documentRoles &&
+    hasStoredVerificationChild(authority.evidenceAuthority.storedVerification) &&
     isOrdinaryAdmissionWarning(proof.candidate)
   )
     return repairBlocked("programCandidateEvidenceUnproven");
@@ -303,7 +304,7 @@ async function readHealthyCapture(
     let reviewWarnings;
     const admissionHold =
       "profile" in authority &&
-      authority.evidenceAuthority.storedVerification?.documentRoles &&
+      hasStoredVerificationChild(authority.evidenceAuthority.storedVerification) &&
       isOrdinaryAdmissionWarning(candidate.normalized);
     if (latest.status === "REVIEW") {
       const approval = await readProgramCandidateApproval(tx, candidate.id);

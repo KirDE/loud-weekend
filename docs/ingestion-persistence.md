@@ -169,6 +169,18 @@ the facts match the original candidate and attests each field with that
 document's exact URL, observation time and digest. The catalogue writer
 applies its normal edition, identity and publication rules.
 
+An immutable executable recipe can opt into `verificationExecution: "perDocument"`.
+The original parser receives the complete sealed input. The same stored verifier
+runs once per sealed HTML role through the existing engine. The verifier calls
+share one wall-clock allowance and keep the standard per-call CPU limit. An
+approved direct entry can use this mode with an entry-only field-to-role map.
+For a required pair, both reports must independently identify the same edition
+and interval before the child can confirm any facts. The application assembles
+the reports into the existing aggregate result and applies the same publication
+and warning gates. The recipe pair digest binds the execution mode. Code-only
+repair preserves the mode and verifier, and previous recipes retain whole-input
+verification.
+
 Both inputs and the verified result are retained under the existing capture
 quota. If ordinary admission cannot be verified but the other reviewed
 fields still match, a warning stages a protected hold for Clawdbie and keeps

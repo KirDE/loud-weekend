@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { hasStoredVerificationChild } from "../recipe-program/stored-verification.ts";
 import { readArchiveEventHold, type ArchiveEventCase } from "./archive-event-hold.ts";
 import {
   archiveEpisodeEventId,
@@ -484,7 +485,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
       programRequiredHtml:
         programReplay?.status === "replayed" &&
         "profile" in programReplay.authority &&
-        Boolean(programReplay.authority.evidenceAuthority.storedVerification?.documentRoles),
+        hasStoredVerificationChild(programReplay.authority.evidenceAuthority.storedVerification),
       programEntryFetchUrl:
         programReplay?.status === "replayed" ? programReplay.programEntryFetchUrl : undefined,
     }),
