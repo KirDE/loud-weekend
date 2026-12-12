@@ -471,6 +471,12 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     authority && "profile" in authority
       ? authority.evidenceAuthority.storedVerification
       : undefined;
+  const navigationChange =
+    storedVerification?.completeCandidate?.optionalHtml &&
+    (baseline.version === 4 || baseline.version === 5) &&
+    programCandidate?.ticketsUrl !== undefined &&
+    programCandidate.ticketsUrl !== baseline.tickets.ticketsUrl &&
+    !programCandidate.ticketSupplement;
   return {
     status: matched,
     checkedAt: checkedAt.toISOString(),
@@ -489,7 +495,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     ...(programCandidate && {
       programCandidate,
       ...(storedVerification?.completeCandidate && { programCompleteCandidate: true as const }),
-      ...((storedVerification?.reviewOnly || "camping" in programCandidate) && {
+      ...((storedVerification?.reviewOnly || navigationChange || "camping" in programCandidate) && {
         programReviewOnly: true as const,
       }),
       ...((storedVerification?.reviewRosterAdditions ||

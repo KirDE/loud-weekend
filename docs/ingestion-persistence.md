@@ -212,6 +212,9 @@ with its exact URL. An absent role supplies no facts. A captured ticket page
 with no admission claim or warning requires explicit `ordinaryAdmission: false`.
 A navigation link cannot establish availability. A different same-origin
 destination requires a visible, enabled link on the captured ticket page.
+When the optional page changes ticket navigation without proving admission,
+keep the complete observation for signed review. Do not write a new link,
+send an availability notification or discard the attempt as a failed publication.
 
 For one optional role use a single `pinnedLink` or `selectedLink` child.
 A pinned link can explicitly accept the anchor without its trailing slash

@@ -3809,7 +3809,8 @@ for (const mode of ["siblings", "selected", "localized"]) {
         if(entry.body.includes("changed"))throw new Error("Old layout");
         const facts={startDate:entry.body.slice(0,10)};
         if(end) facts.endDate=end.body;
-        if(stock) Object.assign(facts,{ticketsUrl:stock.url,ticketStatus:stock.body});
+        if(stock?.body.startsWith("<a "))facts.ticketsUrl=new URL("/other",stock.url).href;
+        else if(stock) Object.assign(facts,{ticketsUrl:stock.url,ticketStatus:stock.body});
         return {candidate:{
           festivalSlug:${JSON.stringify(f.slug)},schemaVersion:1,sourceUrl:entry.url,fetchedAt:entry.observedAt,
           ...facts,warnings:[],observedEditionYears:[editionYear],
@@ -3830,6 +3831,10 @@ for (const mode of ["siblings", "selected", "localized"]) {
           }
           if(!entry.body.includes('href="'+item.url.slice(new URL(entry.url).origin.length)+'"'))throw Error("Link");
           if(role==="article") claims.push({field:"endDate",value:item.body,role,excerpt:"End of event"});
+          else if(item.body.startsWith("<a ")){
+            const href=cheerio.load(item.body)("a").attr("href");
+            claims.push({field:"ticketsUrl",value:new URL(href,item.url).href,role,excerpt:"Ticket information"});
+          }
           else claims.push({field:"ticketsUrl",value:item.url,role,excerpt:"Official pass"},
             {field:"ticketStatus",value:item.body,role,excerpt:"Ordinary admission"});
           return {role,outcome:"approved",url:item.url};
@@ -3837,7 +3842,9 @@ for (const mode of ["siblings", "selected", "localized"]) {
         return {status:"confirmed",editionYear,requiredFields:["startDate"],warnings:[],optionalHtml,
           documents:documents.map(doc=>({role:doc.stepId,url:doc.url,observedAt:doc.observedAt})),
           claims,editionInterval:{startDate:"2027-07-07",endDate:"2027-07-10"},
-          ...(claims.some(({field})=>field==="ticketStatus")&&{ordinaryAdmission:true}),
+          ...(claims.some(({field})=>field==="ticketsUrl")&&{
+            ordinaryAdmission:claims.some(({field})=>field==="ticketStatus")
+          }),
         };
       }`,
       };
@@ -4007,6 +4014,13 @@ for (const mode of ["siblings", "selected", "localized"]) {
         assert.deepEqual(publications[0].fields, ["ticketStatus"]);
         assert.equal(publications[0].playlistRefresh, null);
         assert.deepEqual((await observe()).result, { status: "unchanged" });
+        if (localized) {
+          status = '<a href="/other">Ticket information</a>';
+          const held = await observe();
+          assert(held.event?.profile === "candidate");
+          assert.equal(held.event.decision, "completeCandidateHold");
+          assert.equal((await f.publications()).length, 1);
+        }
       }
     },
   );
