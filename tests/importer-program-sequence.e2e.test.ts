@@ -62,6 +62,7 @@ function sequence(slug: string, origin: string) {
     editionYear: 2027,
     origin,
     entryPath: "/",
+    entryFetchPath: "/en/",
     documentPaths: ["/"],
     pageSequence: {
       maxPages: 6,
@@ -214,7 +215,7 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
     },
   };
   const posts = ["dates", "guest", "travel"].map((name) => "/posts/" + name + "/");
-  const urls = [...["/", "/list/", ...posts].map((path) => origin + path), noticeUrl];
+  const urls = [...["/en/", "/list/", ...posts].map((path) => origin + path), noticeUrl];
   const links = posts.map((path) => '<a href="' + path + '">Article</a>').join("");
   function bodies(change: boolean) {
     return [
@@ -264,6 +265,9 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
   );
   assert.deepEqual(seen.splice(0), urls);
   const { captures, acquisition, preview } = shadow;
+  assert.equal(captures[0].url, source.url);
+  assert.equal(acquisition[0].requestedUrl, urls[0]);
+  assert.equal(acquisition[0].finalUrl, urls[0]);
   assert("status" in preview && preview.status === "parsed");
   assert.equal(preview.verification?.status, "parsed");
   const proof = await proveProgramHtmlChainCaptures(binding, captures);
@@ -353,9 +357,10 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
     const manifest = readSealedRecipeManifest(run.manifest, run.manifestSha256);
     assert(manifest?.version === 3);
     assert.deepEqual(
-      manifest.documents.map((doc) => doc.url),
+      manifest.documents.map((doc) => doc.acquisition.requestedUrl),
       urls,
     );
+    assert.equal(manifest.documents[0].url, source.url);
     assert.deepEqual(
       manifest.documents.map((doc) => doc.sha256),
       bodies(change).map(sha256Text),

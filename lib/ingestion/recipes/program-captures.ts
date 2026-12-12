@@ -1,6 +1,6 @@
 import { load } from "cheerio";
 import { recipeProgramDeadline } from "../recipe-program/runner.ts";
-import { collectSequence, sequenceDocuments } from "./program-page-sequence.ts";
+import { collectSequence, isJsonDocument, sequenceDocuments } from "./program-page-sequence.ts";
 import {
   captureInput,
   chainedHtmlCaptures,
@@ -156,6 +156,7 @@ export function prepareProgramCaptureInput(
         parsed.data.url !== url ||
         parsed.data.format !== format ||
         !parsed.data.body.trim() ||
+        (format === "json" && url.endsWith(".js") && !isJsonDocument(parsed.data.body)) ||
         (index && parsed.data.observedAt < captures[index - 1].observedAt)
       )
         throw new RecipeReplayError("Invalid ticket supplement document");

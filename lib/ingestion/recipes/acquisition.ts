@@ -27,7 +27,7 @@ import {
   provesProgramHtmlChainLink,
 } from "./program-html-links.ts";
 import { diagnoseRecipeReplay } from "./replay.ts";
-import { collectSequence } from "./program-page-sequence.ts";
+import { collectSequence, isJsonDocument } from "./program-page-sequence.ts";
 import { inventoryMediaType, inventoryRoute } from "./inventory-document.ts";
 import { acquireInventory, readInventoryOperation } from "./inventory-acquisition.ts";
 import { createNativeRecipeRequest } from "./native-transport.ts";
@@ -162,7 +162,7 @@ function createBoundedRecipeRequest(
         ((format === "text" || logo) && contentType === null) ||
         (declaredType !== null &&
           (contentType === null ||
-            !(sequence
+            !(sequence || (linkedHtmlParent && format === "json")
               ? supportsPageFormat(contentType, format, url, logo)
               : supportsCaptureFormat(contentType, format))))
       ) {
@@ -424,6 +424,8 @@ export function createProgramAcquirer(
       if ("reason" in result) return result;
       if (!result.receipt.contentType) return { reason: "unexpectedContentType" };
       if (!result.body.trim()) return { reason: "emptyBody" };
+      if (format === "json" && url.endsWith(".js") && !isJsonDocument(result.body))
+        return { reason: "unexpectedContentType" };
       if (result.observedAt < captures.at(-1)!.observedAt) return { reason: "transport" };
       const { receipt, ...capture } = result;
       captures.push({ ...capture, url });

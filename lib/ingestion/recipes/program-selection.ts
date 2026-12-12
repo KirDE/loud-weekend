@@ -161,17 +161,13 @@ const textAcquisition = captureAcquisition.refine(
   ({ contentType }) => contentType !== null && supportsCaptureFormat(contentType, "text"),
 );
 const chainedAcquisition = entryAcquisition.refine(({ contentType }) => contentType !== null);
-const supplementAcquisition = captureAcquisition.refine(
-  ({ contentType }) =>
-    contentType !== null &&
-    (supportsCaptureFormat(contentType, "json") || supportsCaptureFormat(contentType, "html")),
-);
 const sequenceAcquisition = captureAcquisition.refine(
   ({ contentType, requestedUrl, logo }) =>
     !!contentType &&
     (supportsCaptureFormat(contentType, "html") ||
       supportsPageFormat(contentType, "json", requestedUrl, logo)),
 );
+const supplementAcquisition = sequenceAcquisition.refine(({ logo }) => !logo);
 const selectionEvidence = { ...evidence, acquisition: z.tuple([entryAcquisition]) };
 export const programShadowScope = z
   .strictObject({ ...candidateScope, authorityAuditId: id })
@@ -304,7 +300,7 @@ export const programSelectionTarget = z
       const extended = archive || (extendedChild && index === 1);
       if (!extended && Buffer.byteLength(body) > MAX_DOCUMENT_BYTES) return false;
       if (index === 0 || extended || !contentType) return format === "html";
-      if (sequence)
+      if (sequence || isTicketDocumentScope(scope))
         return format !== "text" && supportsPageFormat(contentType, format, requestedUrl, logo);
       return supportsCaptureFormat(contentType, format);
     });

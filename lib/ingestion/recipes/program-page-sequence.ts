@@ -41,6 +41,7 @@ export function sequenceTarget(binding: RecipeBinding, parent: Capture, url: str
   const from = URL.parse(parent.url);
   const entry = parent.url === binding.origin + binding.entryPath;
   const pin = scope.routes.find((route) => "url" in route && route.url === url);
+  if (binding.entryFetchPath && url === binding.origin + binding.entryFetchPath) return;
   if (pin && "logo" in pin) {
     if (
       parent.url !== binding.origin + pin.logo.parentPath ||
@@ -109,7 +110,7 @@ export function sequenceTarget(binding: RecipeBinding, parent: Capture, url: str
 type Request = { url: string; format: "html" | "json"; parent: Capture; remaining: number };
 type ReadPage = (request: Request, index: number) => Promise<Capture | undefined>;
 
-function isJsonDocument(body: string) {
+export function isJsonDocument(body: string) {
   try {
     const data = JSON.parse(body);
     return data !== null && typeof data === "object";

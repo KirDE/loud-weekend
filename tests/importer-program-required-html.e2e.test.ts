@@ -54,13 +54,15 @@ async function exerciseRequiredHtml(
   t: TestContext,
   perDocument: boolean,
   complete = false,
-  supplement = false,
+  feedType?: "json" | "js",
 ) {
   t.mock.method(globalThis, "fetch", async () => assert.fail("Unexpected external request"));
   const slug = "native-required-" + randomUUID();
   const origin = "https://" + slug + ".example.test";
   const url = origin + "/";
-  const ticketsUrl = supplement ? "https://inventory.example.test/data?id=27" : origin + "/tickets";
+  const supplement = !!feedType;
+  const feed = feedType === "js" ? "/data.js" : "/data?id=27";
+  const ticketsUrl = supplement ? "https://inventory.example.test" + feed : origin + "/tickets";
   const seller = supplement ? "https://checkout.example.test/buy" : origin + "/seller";
   const listUrl = origin + "/performers";
   const purchaseUrl = complete ? seller : ticketsUrl;
@@ -305,7 +307,8 @@ async function exerciseRequiredHtml(
     finalUrl: url,
     redirects: [],
     status: 200,
-    contentType: format === "json" ? "application/json" : "text/html",
+    contentType:
+      format === "html" ? "text/html" : feedType === "js" ? "text/javascript" : "application/json",
   }));
   const expiresAt = new Date(now.getTime() + 60_000).toISOString();
   const baseline = () => readRecipeCatalogueContext(db, edition.id, 4);
@@ -663,4 +666,6 @@ test("per-document proof preserves required HTML selection, ordinary work and wa
 test("complete pair publishes the verified destination and retains the actual stock page proof", (t) =>
   exerciseRequiredHtml(t, false, true));
 test("a pinned external JSON supplement keeps primary proof and supports parser-only repair", (t) =>
-  exerciseRequiredHtml(t, false, true, true));
+  exerciseRequiredHtml(t, false, true, "json"));
+test("a pinned .js JSON supplement keeps its media type through review, publication and repair", (t) =>
+  exerciseRequiredHtml(t, false, true, "js"));
