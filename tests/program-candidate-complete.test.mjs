@@ -168,6 +168,98 @@ test("undated lineup claims retain the registered source and use the exact fetch
   assert.equal(testCase(true, origin + "/news/2027-release3/").status, "blocked");
 });
 
+test("undated additions require ordered source credits and exactly one approved article role", () => {
+  const articleUrl = origin + "/news/2027-release2/";
+  const parent = { ...entry, body: '<a href="/news/2027-release2/">Edition</a>' };
+  const article = { ...entry, stepId: "article", url: articleUrl };
+  const followLinkPattern = "^/news/2027-release\\d+/?$";
+  const linkedHtml = { children: [{ kind: "followLink", role: "article", followLinkPattern }] };
+  const verify = ({
+    navigation = false,
+    change = {},
+    proof = {},
+    scope = {},
+    target = article,
+  } = {}) => {
+    const requiredFields = ["lineup", "status", ...(navigation ? ["ticketsUrl"] : [])];
+    const facts = {
+      ...candidate,
+      warnings: [],
+      status: "partial",
+      ...(navigation && { ticketsUrl: origin + "/tickets" }),
+      evidence: requiredFields.map((field) => ({ ...evidence, field })),
+      ...change,
+    };
+    const verification = {
+      ...storedVerification,
+      reviewRosterAdditions: true,
+      reviewOnly: true,
+      completeCandidate: { requiredFields },
+      documentRoles: Object.fromEntries(requiredFields.map((field) => [field, "article"])),
+      ...scope,
+    };
+    return verifyProgramCandidateEvidence(
+      { candidate: facts },
+      parent,
+      {
+        ...authority,
+        allowedFields: requiredFields,
+        evidenceAuthority: { storedVerification: verification },
+      },
+      { version: 4, year: editionYear },
+      target,
+      undefined,
+      {
+        status: "parsed",
+        value: {
+          ...report,
+          requiredFields,
+          sourceCredits: ["Nrth", "East"],
+          warnings: facts.warnings,
+          documents: [...report.documents, { role: "article", url: target.url, observedAt }],
+          claims: requiredFields.map((field) => ({
+            ...claim,
+            field,
+            role: "article",
+            value: facts[field],
+          })),
+          ...proof,
+        },
+      },
+      { ...binding, linkedHtml },
+    );
+  };
+  for (const navigation of [true, false]) {
+    const checked = verify({ navigation });
+    assert.equal(checked.status, "verified");
+    assert.deepEqual(checked.sourceCredits, ["Nrth", "East"]);
+    assert.deepEqual(checked.candidate.lineup, candidate.lineup);
+    assert(
+      checked.verifiedEvidence.every(
+        ({ sourceUrl, contentHash }) => sourceUrl === articleUrl && contentHash === digest,
+      ),
+    );
+  }
+  for (const change of [
+    { target: { ...article, url: origin + "/news/2027-release3/" } },
+    { scope: { reviewOnly: undefined } },
+    { scope: { reviewArtistCreation: true } },
+    { scope: { documentRoles: { lineup: "article", status: "entry" } } },
+    { scope: { completeCandidate: { requiredFields: ["lineup"] } } },
+    { change: { headliners: ["North"] } },
+    { change: { status: "confirmed" } },
+    { change: { warnings: ["Requires review"] } },
+    { change: { ticketStatus: "available" } },
+    { proof: { sourceCredits: undefined } },
+    { proof: { sourceCredits: ["North"] } },
+    { proof: { sourceCredits: ["North", "NORTH"] } },
+    { proof: { sourceCredits: [" North", "East"] } },
+    { proof: { editionInterval: { startDate: "2027-01-15", endDate: "2027-01-16" } } },
+  ])
+    assert.equal(verify(change).status, "blocked", JSON.stringify(change));
+  assert.equal(check({ proof: { ...report, sourceCredits: candidate.lineup } }).status, "blocked");
+});
+
 test("a complete candidate requires an audited, nonempty subset of its allowed fields", () => {
   const selection = {
     profile: "candidate",

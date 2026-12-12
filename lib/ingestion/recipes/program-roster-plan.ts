@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { Prisma } from "@prisma/client";
 import { artistAliasIndex } from "../../catalog/artist-aliases.ts";
 import { canCreateReviewedLineupNames } from "../../catalog/publication.ts";
+import { editionDateProblem } from "../../domain/edition-dates.ts";
 import type { RecipeCatalogueContext } from "./catalogue-context.ts";
 import type { planProgramCandidate } from "./program-candidate-plan.ts";
 import { finalLineupBlocksAdditions, MAX_ROSTER_PROOF_ARTISTS } from "./review-lineup-plan.ts";
@@ -18,7 +19,7 @@ const groups = [
 export async function planProgramRosterAdditions(
   tx: Prisma.TransactionClient,
   baseline: Baseline,
-  { result, artists, announcementDecision, creationEvidence }: Plan,
+  { result, artists, announcementDecision, creationEvidence, reviewedCredits }: Plan,
 ) {
   const { candidate, changes } = result;
   const { headliners, lineup } = candidate;
@@ -38,11 +39,14 @@ export async function planProgramRosterAdditions(
     (!partial &&
       (candidate.startDate !== baseline.startDate || candidate.endDate !== baseline.endDate)) ||
     baseline.status === "TBA" ||
+    (reviewedCredits &&
+      ((baseline.startDate === null) !== (baseline.endDate === null) ||
+        editionDateProblem(baseline.year, baseline.startDate, baseline.endDate))) ||
     artists.length > MAX_ROSTER_PROOF_ARTISTS ||
     !changes.length ||
     changes.some(
       ({ field, kind, reviewRequired }) =>
-        reviewRequired ||
+        (reviewRequired && !reviewedCredits) ||
         !reviewedGroups.some((group) => group.field === field && group.kind === kind),
     )
   )
@@ -115,6 +119,7 @@ export async function planProgramRosterAdditions(
       additions.push({
         field,
         artists: added,
+        ...(reviewedCredits && { reviewedCredits }),
         ...(pending.length && creationEvidence && { creationEvidence }),
         evidence: {
           field,

@@ -205,6 +205,7 @@ type AlternateWitness =
   | "storedVerification"
   | "complete"
   | "unranked"
+  | "undated"
   | "camping";
 const campingProgram = `
 function parse({documents:[doc],editionYear}) {
@@ -247,6 +248,21 @@ const fixtureVerification = String.raw`
   }
 `;
 const unrankedFields = ["startDate", "endDate", "lineup", "status"] as const;
+const undatedFields = ["lineup", "status", "ticketsUrl"] as const;
+const undatedVerification = String.raw`
+  function parse({editionYear,documents:[doc]}) {
+    const html = cheerio.load(doc.body);
+    const sourceCredits = html(".acts > span").toArray().map((node) => html(node).text());
+    const lineup = sourceCredits.map((name) => name.replace("Artiss", "Artist"));
+    const facts = { lineup, status: "partial", ticketsUrl: doc.url.slice(0,-1) + html(".tickets").attr("href") };
+    return {
+      status: "confirmed", editionYear, sourceCredits,
+      documents: [{role: doc.stepId, url: doc.url, observedAt: doc.observedAt}],
+      artistListMode: "additive", lineupScope: "announcement", requiredFields: Object.keys(facts), warnings: [],
+      claims: Object.entries(facts).map(([field,value]) => ({field,value,role:doc.stepId,excerpt:String(value)})),
+    };
+  }
+`;
 const entryRoles = Object.fromEntries(unrankedFields.map((field) => [field, "entry"]));
 const completeVerification = `
   function parse({ editionYear, documents: [doc] }) {
@@ -301,6 +317,18 @@ function storedProgram(slug: string, witness?: AlternateWitness) {
           ...facts, festivalSlug: ${JSON.stringify(slug)}, schemaVersion:1, sourceUrl:doc.url, fetchedAt:doc.observedAt,
           evidence:Object.keys(facts).map(field=>({field,sourceUrl:doc.url,observedAt:doc.observedAt})),
           observedEditionYears:[editionYear], warnings:doc.body.includes("See poster")?["Check poster"]:[],
+        }};
+      }`;
+  if (witness === "undated")
+    return `
+      function parse({editionYear,documents:[doc]}) {
+        const html=cheerio.load(doc.body);
+        const lineup=html("[data-fixture-artist]").toArray().map(n=>html(n).text().replace("Artiss","Artist"));
+        const facts={lineup,status:"partial",ticketsUrl:doc.url+"tickets"};
+        return {candidate:{
+          ...facts, festivalSlug: ${JSON.stringify(slug)}, schemaVersion:1, sourceUrl:doc.url, fetchedAt:doc.observedAt,
+          evidence:Object.keys(facts).map(field=>({field,sourceUrl:doc.url,observedAt:doc.observedAt})),
+          observedEditionYears:[editionYear], warnings:[], artistListMode:"additive", lineupScope:"announcement",
         }};
       }`;
   if (witness === "unranked")
@@ -482,8 +510,13 @@ async function fixture(
   const stock = witness === "stockStatement";
   const camping = witness === "camping";
   const unranked = witness === "unranked";
+  const undated = witness === "undated";
   const complete = witness === "complete";
-  const claimedFields = unranked || complete ? unrankedFields : verifiedFields;
+  const claimedFields = undated
+    ? undatedFields
+    : unranked || complete
+      ? unrankedFields
+      : verifiedFields;
   const storedVerification = witness === "storedVerification" || unranked || complete;
   t.mock.method(globalThis, "fetch", async () => assert.fail("Unexpected external request"));
   const key = randomUUID();
@@ -736,6 +769,7 @@ async function fixture(
     ...(storedVerification && { verification: fixtureVerification }),
     ...(complete && { verification: completeVerification }),
     ...(unranked && { verification: unrankedVerification, verificationExecution: "perDocument" }),
+    ...(undated && { verification: undatedVerification }),
   } as const;
   const registered = await registerRecipeDraft(db, scope, binding, recipe);
   assert("auditId" in registered);
@@ -872,6 +906,10 @@ async function fixture(
           sha256: verificationSha256,
           ...((unranked || complete) && { documentRoles: entryRoles }),
           ...(complete && { completeCandidate: { requiredFields: ["lineup" as const] } }),
+          ...(undated && {
+            documentRoles: Object.fromEntries(undatedFields.map((field) => [field, "entry"])),
+            completeCandidate: { requiredFields: [...undatedFields] },
+          }),
           ...(reviewOnly && { reviewOnly: true }),
           ...(reviewOnly === "rosterAdditions" && { reviewRosterAdditions: true }),
         },
@@ -4213,6 +4251,77 @@ test("stored verification bounds the paired UTF-8 capture before selection and d
   });
   assert.deepEqual(await f.publications(), []);
   assert.deepEqual({ lineup: await f.lineup(), context: await f.baseline() }, before);
+});
+
+test("an undated announcement rechecks corrected credits before signed additions only", async (t) => {
+  const localFetch = globalThis.fetch.bind(globalThis);
+  const f = await fixture(t, undefined, undefined, "undated", "/tickets", "rosterAdditions");
+  await db.user.upsert({
+    where: { id: OPERATOR_ID },
+    create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
+    update: { email: OPERATOR_EMAIL, role: "ADMIN" },
+  });
+  const before = await f.lineup();
+  const [lead, , second] = f.originalBill;
+  const raw = f.addition.name.replace("Artist", "Artiss");
+  const announcement = { lineup: [second, raw, lead] };
+  for (const [ticketsUrl, observation] of [
+    [f.url + "previous", announcement],
+    [f.ticketsUrl, { lineup: ["Unknown Fixture Artist"] }],
+  ] as const) {
+    await db.festivalEdition.update({
+      where: { id: f.edition.id },
+      data: { ticketsUrl, startDate: null, endDate: null },
+    });
+    const held = await f.observe({ lineup: [...observation.lineup] });
+    assert.deepEqual(held.result, { status: "reviewPending" });
+    assert.notEqual(
+      held.event && "decision" in held.event && held.event.decision,
+      "rosterAdditions",
+    );
+  }
+  const baseline = await f.baseline();
+  const reviewed = await f.observe(announcement);
+  assert.deepEqual(reviewed.result, { status: "reviewPending" });
+  assert(reviewed.event?.profile === "candidate" && reviewed.event.decision === "rosterAdditions");
+  const staged = reviewed.capture.stagedAttempt?.candidate;
+  assert(staged && !staged.publishable);
+  assert.deepEqual(staged.evidence.map(({ field }) => field).sort(), [...undatedFields].sort());
+  const event = programCandidateReviewEvent.parse(
+    (await prepareImportEvent(db, reviewed.event)).event,
+  );
+  const { operatorRequest, readiness } = await candidateOperator(t, localFetch);
+  assert.deepEqual(await readiness(event), { ready: true, obsolete: false });
+  const ready = operatorRequest({ operation: "inspectProgramCandidateEvent", event });
+  assert.equal(ready.status, "ready");
+  assert.deepEqual(ready.interval, { startDate: null, endDate: null });
+  assert.equal(ready.additions[0].reviewedCredits[1].raw, raw);
+  assert.deepEqual(ready.additions[0].artists, [{ id: f.addition.id, name: f.addition.name }]);
+  const approval = {
+    operation: "approveProgramRosterEvent",
+    event,
+    decisionSha256: ready.intent.decisionSha256,
+  };
+  const aliases = (aliases: string[]) =>
+    db.artist.update({ where: { id: f.secondAddition.id }, data: { aliases } });
+  await aliases([raw]);
+  assert.equal(operatorRequest(approval, 3).reason, "candidateDecisionUnproven");
+  assert.deepEqual(await f.lineup(), before);
+  assert.deepEqual(await f.publications(), []);
+  await aliases(f.secondAddition.aliases);
+  const receipt = operatorRequest(approval);
+  assert.equal(receipt.status, "approved");
+  assert.deepEqual(operatorRequest(approval), receipt);
+  const roster = await f.lineup();
+  assert.deepEqual(roster.slice(0, -1), before);
+  assert.equal(roster.at(-1)?.artistId, f.addition.id);
+  assert.deepEqual({ ...(await f.baseline()), lineup: baseline.lineup }, baseline);
+  assert.deepEqual((await f.observe(announcement)).result, { status: "unchanged" });
+  const publications = await f.publications();
+  assert.equal(publications.length, 1);
+  assert.deepEqual(publications[0].fields, ["lineup"]);
+  assert.equal(publications[0].playlistRefresh, null);
+  assert.deepEqual(publications[0].notificationOutbox, []);
 });
 
 test("a dated unranked entry appends reviewed artists without changing billing or dates", async (t) => {

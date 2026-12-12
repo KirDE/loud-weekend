@@ -151,6 +151,11 @@ and the sealed evidence. A dated partial announcement without billing groups can
 add ordinary lineup members only. Keep all existing positions and headliner roles.
 Submit the decision digest only for the displayed additions.
 
+For an undated announcement, compare the ordered `reviewedCredits` with the
+article, including each original spelling, resolved label and existing artist ID.
+The interval comes from the catalogue. Both dates may be null for this scope.
+Keep the dates unchanged. A ticket link alone provides no evidence of stock.
+
 For [reviewed creation](ingestion-persistence.md#executable-recipes-returning-an-ingestion-candidate),
 install the matching `date-review-command.mjs` on both hosts and the updated
 receiver before selecting the source. A null artist ID proposes a new

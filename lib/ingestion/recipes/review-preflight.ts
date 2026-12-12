@@ -3,6 +3,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import {
   hasStoredVerificationChild,
   reviewsDatedAnnouncement,
+  reviewsUndatedAnnouncement,
 } from "../recipe-program/stored-verification.ts";
 import { readArchiveEventHold, type ArchiveEventCase } from "./archive-event-hold.ts";
 import {
@@ -168,6 +169,7 @@ async function replayProgramReview(
     programCandidate: projected.programCandidate,
     announcementInterval: projected.announcementInterval,
     creationEvidence: projected.creationEvidence,
+    sourceCredits: projected.sourceCredits,
     programDiagnostic: projected.diagnostic,
     programEntryFetchUrl: recipeEntryFetchUrl(draft.binding),
     dateWitnesses: projected.dateWitnesses,
@@ -496,6 +498,12 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
       }),
       ...(reviewsDatedAnnouncement(storedVerification) && {
         programCandidatePolicy: "datedAnnouncement" as const,
+      }),
+      ...(reviewsUndatedAnnouncement(storedVerification) && {
+        programCandidatePolicy: {
+          sourceCredits:
+            programReplay?.status === "replayed" ? (programReplay.sourceCredits ?? []) : [],
+        },
       }),
       ...(storedVerification?.partialAnnouncement &&
         programReplay?.status === "replayed" && {

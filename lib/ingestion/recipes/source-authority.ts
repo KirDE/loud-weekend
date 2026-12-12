@@ -1,7 +1,10 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
-import type { ProgramCandidateAuthority } from "../recipe-program/candidate-result.ts";
+import {
+  type ProgramCandidateAuthority,
+  undatedAnnouncementFields,
+} from "../recipe-program/candidate-result.ts";
 import { migrationDigest } from "../recipe-migration-parity.ts";
 import { sha256Text } from "./capture.ts";
 import type { validateStoredRecipeDraft } from "./drafts.ts";
@@ -195,7 +198,12 @@ export function recordsCompleteCandidateAuthority(
   authority: Awaited<ReturnType<typeof readRecipeSourceAuthority>>,
   allowedFields: ProgramCandidateAuthority["allowedFields"],
   transport: "directEntry" | "composedDocuments" = "directEntry",
-  reviewOnly: boolean | "rosterAdditions" | "partialAnnouncement" | "partialArtistCreation" = false,
+  reviewOnly:
+    | boolean
+    | "rosterAdditions"
+    | "undatedAnnouncement"
+    | "partialAnnouncement"
+    | "partialArtistCreation" = false,
 ) {
   const review = authority?.review;
   if (!review || review.transport !== transport || review.effects.includes("other")) return false;
@@ -208,17 +216,22 @@ export function recordsCompleteCandidateAuthority(
   const creation = reviewOnly === "partialArtistCreation";
   if (effects.has("artistCreation") !== creation || (creation && !review.verificationSha256))
     return false;
-  if (reviewOnly === "rosterAdditions" || reviewOnly === "partialAnnouncement" || creation)
+  if (typeof reviewOnly === "string") {
+    const scoped =
+      reviewOnly === "undatedAnnouncement"
+        ? !!review.verificationSha256 && undatedAnnouncementFields(fields)
+        : reviewOnly === "rosterAdditions"
+          ? transport === "directEntry"
+          : transport === "composedDocuments" &&
+            isDeepStrictEqual(review.fields.toSorted(), ["lineup", "ordinaryAdmission", "status"]);
     return (
-      (reviewOnly === "rosterAdditions"
-        ? transport === "directEntry"
-        : transport === "composedDocuments" &&
-          isDeepStrictEqual(review.fields.toSorted(), ["lineup", "ordinaryAdmission", "status"])) &&
+      scoped &&
       effects.size === (creation ? 4 : 3) &&
       effects.has("publication") &&
       effects.has("manualReview") &&
       effects.has("otherNotifications")
     );
+  }
   if (reviewOnly) return effects.size === 1 && effects.has("manualReview");
   const stockOnly = review.fields.includes("ticketStatus");
   if (stockOnly && (transport !== "directEntry" || fields.length !== 1)) return false;

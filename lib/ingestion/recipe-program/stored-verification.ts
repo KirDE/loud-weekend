@@ -29,6 +29,7 @@ import {
 import {
   programCandidateField,
   readProgramCandidate,
+  undatedAnnouncementFields,
   type ProgramCandidateAuthority,
 } from "./candidate-result.ts";
 import { programEvidenceLocator } from "./evidence.ts";
@@ -77,19 +78,31 @@ export const storedVerificationAuthority = z
       reviewArtistCreation,
       completeCandidate,
     }) =>
-      (completeCandidate
-        ? documentRoles && !partialAnnouncement && !reviewRosterAdditions
-        : !documentRoles?.city) &&
+      (completeCandidate ? documentRoles && !partialAnnouncement : !documentRoles?.city) &&
       (!reviewArtistCreation || !!partialAnnouncement) &&
       (!reviewRosterAdditions ||
         (reviewOnly &&
-          (!documentRoles || isDeepStrictEqual(documentRoles, datedAnnouncementRoles)))) &&
+          (completeCandidate
+            ? documentRoles &&
+              undatedAnnouncementFields(completeCandidate.requiredFields) &&
+              completeCandidate.requiredFields.length === Object.keys(documentRoles).length &&
+              completeCandidate.requiredFields.every((field) => documentRoles[field]) &&
+              new Set(Object.values(documentRoles)).size === 1
+            : !documentRoles || isDeepStrictEqual(documentRoles, datedAnnouncementRoles)))) &&
       (!partialAnnouncement || (documentRoles && !reviewOnly && !reviewRosterAdditions)),
   );
 type StoredVerificationAuthority = z.infer<typeof storedVerificationAuthority>;
 
 export function reviewsDatedAnnouncement(verification?: StoredVerificationAuthority) {
-  return Boolean(verification?.reviewRosterAdditions && verification.documentRoles);
+  return Boolean(
+    verification?.reviewRosterAdditions &&
+    verification.documentRoles &&
+    !verification.completeCandidate,
+  );
+}
+
+export function reviewsUndatedAnnouncement(verification?: StoredVerificationAuthority) {
+  return Boolean(verification?.reviewRosterAdditions && verification.completeCandidate);
 }
 
 export function matchesDatedAnnouncement(
@@ -160,13 +173,6 @@ const roleReport = z.strictObject({
 const announcementInterval = z
   .strictObject({ startDate: z.iso.date(), endDate: z.iso.date() })
   .refine(({ startDate, endDate }) => startDate <= endDate);
-const completeReport = roleReport.extend({
-  ordinaryAdmission: z.literal(true).optional(),
-  requiredFields: requiredSubset,
-  warnings: z.array(z.string().max(2000)).max(80),
-  claims: z.array(claim.extend({ field: programCandidateField })).max(80),
-  editionInterval: announcementInterval.optional(),
-});
 export type ProgramAnnouncementInterval = z.infer<typeof announcementInterval>;
 export function matchesProgramAnnouncementInterval(
   catalogue: { startDate: string | null; endDate: string | null },
@@ -189,6 +195,14 @@ const rosterNames = z
   )
   .min(1)
   .max(MAX_FIELD_VALUES);
+const completeReport = roleReport.extend({
+  ordinaryAdmission: z.literal(true).optional(),
+  requiredFields: requiredSubset,
+  warnings: z.array(z.string().max(2000)).max(80),
+  claims: z.array(claim.extend({ field: programCandidateField })).max(80),
+  editionInterval: announcementInterval.optional(),
+  sourceCredits: rosterNames.optional(),
+});
 const artistRoster = z.strictObject({
   interval: announcementInterval,
   visible: rosterNames,
@@ -370,7 +384,11 @@ export function matchesStoredVerificationRoles(
       !binding.linkedText &&
       roles &&
       Object.entries(roles).every(([field, role]) =>
-        follow ? fields.safeParse(field).success && role === follow.role : role === "entry",
+        follow
+          ? (fields.safeParse(field).success ||
+              (reviewsUndatedAnnouncement(verification) && field === "ticketsUrl")) &&
+            role === follow.role
+          : role === "entry",
       ),
     );
   if (chain)
@@ -790,6 +808,23 @@ export function verifyRoleBoundStoredCandidate(
     return wrongCapture;
   const { candidate, fields: observedFields } = decoded;
   const interval = "editionInterval" in proof ? proof.editionInterval : undefined;
+  const sourceCredits = "sourceCredits" in proof ? proof.sourceCredits : undefined;
+  if (reviewsUndatedAnnouncement(storedVerification) !== Boolean(sourceCredits)) return blocked;
+  if (
+    sourceCredits &&
+    (interval ||
+      candidate.status !== "partial" ||
+      candidate.artistListMode !== "additive" ||
+      candidate.lineupScope !== "announcement" ||
+      candidate.warnings.length ||
+      candidate.observedEditionYears.length !== 1 ||
+      candidate.observedEditionYears[0] !== authority.editionYear ||
+      sourceCredits.length !== candidate.lineup?.length ||
+      new Set(sourceCredits.map((name) => name.normalize("NFC").toLowerCase())).size !==
+        sourceCredits.length ||
+      proof.claims.length !== observedFields.length)
+  )
+    return blocked;
   if (
     interval &&
     (editionDateProblem(authority.editionYear, interval.startDate, interval.endDate) ||
@@ -836,6 +871,7 @@ export function verifyRoleBoundStoredCandidate(
     candidate: retained,
     fields: observedFields,
     ...(interval && { editionInterval: interval }),
+    ...(sourceCredits && { sourceCredits }),
     catalogueTitleInterval: undefined,
     verifiedEvidence: verifiedRoleEvidence(proof.claims, byRole, recipeEntryFetchUrl(binding)),
   };

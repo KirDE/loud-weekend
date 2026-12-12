@@ -523,6 +523,40 @@ test("the roster decision crosses only the existing exact candidate capability",
   assert.match(prompt, /candidate-roster-approve/);
   assert.match(prompt, /creationEvidence/);
   assert.doesNotMatch(prompt, /confirm-date-correction/);
+  const original = ready.additions[0];
+  const inspect = () =>
+    runDateReviewClient(["candidate-roster-inspect", ...dateArgs], config, launch);
+  const interval = ready.interval;
+  ready.interval = { startDate: null, endDate: null };
+  assert.throws(inspect);
+  const reviewedCredits = [
+    { raw: "Existing", label: "Existing", id: "artist_0", name: "Existing" },
+    { raw: "Reviewed Artiss", label: "Reviewed Artist", ...original.artists[0] },
+  ];
+  ready.additions = [
+    {
+      ...original,
+      field: "lineup",
+      evidence: { ...original.evidence, field: "lineup" },
+      reviewedCredits,
+    },
+  ];
+  assert.deepEqual(inspect(), ready);
+  for (const change of [
+    { id: "other" },
+    { name: "Other" },
+    { label: "Another" },
+    { raw: "Injected\u001bcontrol" },
+  ]) {
+    ready.additions[0].reviewedCredits = [reviewedCredits[0], { ...reviewedCredits[1], ...change }];
+    assert.throws(inspect);
+  }
+  ready.additions[0].reviewedCredits = reviewedCredits;
+  ready.interval = { ...interval, endDate: null };
+  assert.throws(inspect);
+  ready.interval = interval;
+  assert.deepEqual(inspect(), ready);
+  ready.additions = [original];
   ready.additions[0].evidence.excerpt = "Reviewed\u001bArtist";
   assert.throws(
     () => runDateReviewClient(["candidate-roster-inspect", ...dateArgs], config, launch),

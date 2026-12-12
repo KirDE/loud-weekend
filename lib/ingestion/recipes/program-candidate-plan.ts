@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { artistAliasIndex, type AliasArtist } from "../../catalog/artist-aliases.ts";
 import type { Festival } from "../../domain/festival.ts";
 import { notificationEventsForChanges } from "../notification-events.ts";
 import { evaluateCandidate } from "../policy.ts";
@@ -17,12 +18,54 @@ type Baseline = Extract<RecipeCatalogueContext, { version: 4 | 5 }>;
 type CandidatePolicy =
   | boolean
   | "datedAnnouncement"
+  | { sourceCredits: string[] }
   | {
       announcementInterval: ProgramAnnouncementInterval | null;
       creationEvidence?: ArtistCreationEvidence;
     };
 type AnnouncementDecision = "unchanged" | "rosterAdditions" | "ordinaryAdmission" | "held";
 const lower = <Status extends string>(value: Status) => value.toLowerCase() as Lowercase<Status>;
+
+/** Bind the reviewed spellings to live owners, including credits already on the bill. */
+function resolveAnnouncementCredits(
+  result: IngestionResult,
+  sourceCredits: string[],
+  artists: AliasArtist[],
+) {
+  const { candidate, changes, reviewReasons } = result;
+  const { lineup } = candidate;
+  if (
+    !lineup?.length ||
+    lineup.length !== sourceCredits.length ||
+    candidate.warnings.length ||
+    candidate.status !== "partial" ||
+    candidate.startDate !== undefined ||
+    candidate.endDate !== undefined ||
+    candidate.headliners !== undefined ||
+    candidate.ticketStatus !== undefined ||
+    candidate.ticketSupplement !== undefined ||
+    candidate.artistListMode !== "additive" ||
+    candidate.lineupScope !== "announcement" ||
+    changes.some(({ field, kind }) => field !== "lineup" || kind !== "artist_added") ||
+    reviewReasons.some(
+      (reason) => !changes.some((change) => change.reviewRequired && change.reason === reason),
+    )
+  )
+    return;
+  const owners = artistAliasIndex(artists, { orthography: true });
+  const seen = new Set<string>();
+  const credits = [];
+  for (const [index, label] of lineup.entries()) {
+    const raw = sourceCredits[index];
+    const resolved = owners(label);
+    if (resolved.length !== 1 || seen.has(resolved[0].id)) return;
+    const [{ id, name }] = resolved;
+    if (raw !== label && (name !== label || owners(raw).some((artist) => artist.id !== id))) return;
+    seen.add(id);
+    credits.push({ raw, label, id, name });
+  }
+  return credits;
+}
 
 async function decidePartialAnnouncement(
   tx: Prisma.TransactionClient,
@@ -172,6 +215,7 @@ export async function planProgramCandidate(
     if (!result.reviewReasons.includes(reason)) result.reviewReasons.push(reason);
   }
   let announcementDecision: AnnouncementDecision | undefined;
+  let reviewedCredits: ReturnType<typeof resolveAnnouncementCredits>;
   if (policy === "datedAnnouncement") {
     const { changes } = result;
     const eligible =
@@ -181,6 +225,13 @@ export async function planProgramCandidate(
           field === "lineup" && kind === "artist_added" && !reviewRequired,
       );
     announcementDecision = !eligible ? "held" : changes.length ? "rosterAdditions" : "unchanged";
+  } else if (typeof policy === "object" && "sourceCredits" in policy) {
+    reviewedCredits = resolveAnnouncementCredits(result, policy.sourceCredits, artists);
+    announcementDecision = !reviewedCredits
+      ? "held"
+      : result.changes.length
+        ? "rosterAdditions"
+        : "unchanged";
   } else if (typeof policy === "object")
     announcementDecision = await decidePartialAnnouncement(
       tx,
@@ -205,8 +256,10 @@ export async function planProgramCandidate(
     result,
     artists,
     ...(announcementDecision && { announcementDecision }),
+    ...(reviewedCredits && { reviewedCredits }),
     ...(announcementDecision === "rosterAdditions" &&
       typeof policy === "object" &&
+      "creationEvidence" in policy &&
       policy.creationEvidence && { creationEvidence: policy.creationEvidence }),
     notificationEvents:
       announcementDecision && announcementDecision !== "ordinaryAdmission"

@@ -104,7 +104,17 @@ identity or mixed change stays pending. A withheld verification uses the
 existing diagnostic hold without claiming facts. The decision never updates
 dates, status, ticket information or completeness.
 
-Both forms preserve existing positions, record the observed clock and use
+For an undated partial announcement, combine `reviewOnly` and `reviewRosterAdditions`
+with `completeCandidate`. Require exactly `lineup`, `status` and, if present,
+`ticketsUrl`. Bind every field to the same entry or registered followed article.
+The verifier must return the original `sourceCredits` in lineup order before
+spelling corrections. A corrected label must be the exact name of one existing
+artist. The original spelling may have no owner or only that same owner.
+The host rechecks ownership at decision time and includes the ordered mapping
+in the signed decision. A navigation change, conflicting owner or mixed diff
+prevents approval. The normal review flags stay on the stored diff.
+
+These scopes preserve existing positions, record the observed clock and use
 existing artist-follow notifications. They defer every playlist refresh.
 
 One direct HTML program may carry a separate `verification` source. The

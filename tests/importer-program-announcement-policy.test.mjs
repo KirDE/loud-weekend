@@ -103,6 +103,72 @@ function candidate({
   };
 }
 
+test("undated additions have a distinct verified scope without provider, admission or creation", () => {
+  const fields = ["lineup", "status", "ticketsUrl"];
+  const effects = ["publication", "manualReview", "otherNotifications"];
+  for (const transport of ["composedDocuments", "directEntry"]) {
+    const permits = (override = {}) => {
+      const review = {
+        fields,
+        effects,
+        transport,
+        verificationSha256: "a".repeat(64),
+        ...override,
+      };
+      return recordsCompleteCandidateAuthority(
+        { review },
+        review.fields,
+        transport,
+        "undatedAnnouncement",
+      );
+    };
+    assert(permits());
+    assert(permits({ fields: ["lineup", "status"] }));
+    for (const extra of ["provider", "artistCreation", "dateMovedNotification"])
+      assert(!permits({ effects: [...effects, extra] }));
+    for (const extra of ["ticketStatus", "headliners", "startDate", "endDate"])
+      assert(!permits({ fields: [...fields, extra] }));
+    assert(!permits({ verificationSha256: undefined }));
+  }
+});
+
+test("an undated announcement can only sign a pure addition to one existing owner", async () => {
+  const {
+    ticketStatus: _stock,
+    ticketSupplement: _supplement,
+    ticketsUrl: _navigation,
+    ...observed
+  } = candidate({ lineup: ["Existing Headliner", "New Artist"] });
+  observed.evidence = observed.evidence.slice(0, 2);
+  const sourceCredits = ["Existing Headliner", "New Artiss"];
+  const undated = { sourceCredits };
+  const { tx } = fixture();
+  const plan = await planProgramCandidate(tx, baseline, observed, undated);
+  assert.equal(plan.announcementDecision, "rosterAdditions");
+  assert.equal(plan.result.publishable, false);
+  const [change] = plan.result.changes;
+  change.reviewRequired = true;
+  const [addition] = await planProgramRosterAdditions(tx, baseline, plan);
+  assert.equal(addition.reviewedCredits[1].raw, sourceCredits[1]);
+  assert.equal(addition.artists[0].id, artists[2].id);
+  assert.equal(change.reviewRequired, true);
+  for (const dates of [{ startDate: null }, { endDate: "2026-03-16" }])
+    assert.equal(await planProgramRosterAdditions(tx, { ...baseline, ...dates }, plan), null);
+  const { reviewedCredits: _credits, ...ordinary } = plan;
+  assert.equal(await planProgramRosterAdditions(tx, baseline, ordinary), null);
+  for (const identities of [
+    artists.slice(0, 2),
+    [...artists, { ...artists[2], id: "unrelated" }],
+    [...artists, { ...artists[3], id: "other", aliases: [sourceCredits[1]] }],
+    artists.map((a) => (a.id === artists[2].id ? { ...a, name: "Renamed", aliases: [a.name] } : a)),
+  ]) {
+    const blocked = fixture({ identities }).tx;
+    const held = await planProgramCandidate(blocked, baseline, observed, undated);
+    assert.equal(held.announcementDecision, "held");
+    assert.equal(await planProgramRosterAdditions(blocked, baseline, held), null);
+  }
+});
+
 test("approved sparse announcements retain both billing groups and propose ordered new lineup identities", async () => {
   const { tx, freshness } = fixture();
   const observed = candidate({ lineup: ["Another Artist", "Existing Headliner", "New Artist"] });

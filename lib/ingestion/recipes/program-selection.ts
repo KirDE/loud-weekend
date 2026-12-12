@@ -29,6 +29,7 @@ import {
   matchesDatedAnnouncement,
   matchesProgramAnnouncementInterval,
   reviewsDatedAnnouncement,
+  reviewsUndatedAnnouncement,
   matchesStoredVerificationRoles,
   runStoredRecipeVerification,
 } from "../recipe-program/stored-verification.ts";
@@ -107,6 +108,7 @@ const matchesCandidateFields = ({
     : !allowedFields.includes("camping")) &&
   (!evidenceAuthority.storedVerification?.reviewRosterAdditions ||
     reviewsDatedAnnouncement(evidenceAuthority.storedVerification) ||
+    reviewsUndatedAnnouncement(evidenceAuthority.storedVerification) ||
     (allowedFields.length === 5 &&
       allowedFields.includes("headliners") &&
       allowedFields.includes("lineup") &&
@@ -480,7 +482,11 @@ export async function matchesProgramSourceAuthority(
     scope.evidenceAuthority.linkedText || hasLinkedVerificationRole(verification)
       ? "composedDocuments"
       : "directEntry",
-    verification?.reviewRosterAdditions ? "rosterAdditions" : verification?.reviewOnly === true,
+    reviewsUndatedAnnouncement(verification)
+      ? "undatedAnnouncement"
+      : verification?.reviewRosterAdditions
+        ? "rosterAdditions"
+        : verification?.reviewOnly === true,
   );
 }
 

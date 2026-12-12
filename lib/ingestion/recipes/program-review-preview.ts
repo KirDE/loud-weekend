@@ -157,6 +157,7 @@ export function programReviewPreview(
       },
       diagnostic: verified.status === "diagnostic",
     }),
+    ...("sourceCredits" in verified && { sourceCredits: verified.sourceCredits }),
     ...("announcementInterval" in verified && {
       announcementInterval: verified.announcementInterval,
       creationEvidence: verified.creationEvidence,

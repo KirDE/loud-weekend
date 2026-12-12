@@ -366,15 +366,43 @@ function campingInspection(body, event) {
   };
 }
 
+function reviewedRosterCredits(credits, artists) {
+  const ids = new Set();
+  const rawNames = new Set();
+  let next = 0;
+  if (!Array.isArray(credits) || credits.length > 150) throw new Error("Invalid source credits");
+  const checked = credits.map(({ raw, label, id: artistId, name }) => {
+    if (
+      !matches(artistId, id) ||
+      ids.has(artistId) ||
+      ![raw, label, name].every((text) => matches(text, locator)) ||
+      (raw !== label && label !== name)
+    )
+      throw new Error("Invalid reviewed source credit");
+    ids.add(artistId);
+    rawNames.add(raw.normalize("NFC").toLowerCase());
+    if (artists[next]?.id === artistId && artists[next].name === name) next++;
+    return { raw, label, id: artistId, name };
+  });
+  if (rawNames.size !== credits.length || next !== artists.length)
+    throw new Error("Source credits do not match ordered additions");
+  return checked;
+}
+
 function rosterInspection(body, event) {
   const { binding, intent, interval, additions, requiresRosterApproval } = body;
   const editionYear = validateReviewBinding(body, event);
   const editionDate = (value) => matches(value, date) && Number(value.slice(0, 4)) === editionYear;
+  const unknownDates =
+    additions?.[0]?.reviewedCredits !== undefined &&
+    interval?.startDate === null &&
+    interval?.endDate === null;
   if (
     requiresRosterApproval !== true ||
-    !editionDate(interval?.startDate) ||
-    !editionDate(interval?.endDate) ||
-    interval.startDate > interval.endDate ||
+    (!unknownDates &&
+      (!editionDate(interval?.startDate) ||
+        !editionDate(interval?.endDate) ||
+        interval.startDate > interval.endDate)) ||
     !Array.isArray(additions) ||
     additions.length < 1 ||
     additions.length > 2
@@ -382,7 +410,8 @@ function rosterInspection(body, event) {
     throw new Error("Invalid roster review proof");
   const fields = new Set();
   const ids = new Set();
-  const groups = additions.map(({ field, artists, evidence, creationEvidence }) => {
+  const groups = additions.map((group) => {
+    const { field, artists, evidence, creationEvidence, reviewedCredits } = group;
     if (
       !["headliners", "lineup"].includes(field) ||
       fields.has(field) ||
@@ -422,10 +451,18 @@ function rosterInspection(body, event) {
     });
     if ((creationEvidence !== undefined) !== Boolean(proposed.length))
       throw new Error("Incomplete artist creation proof");
+    if (
+      reviewedCredits !== undefined &&
+      (field !== "lineup" || additions.length !== 1 || proposed.length)
+    )
+      throw new Error("Invalid source credit scope");
     const { sourceUrl, observedAt, contentHash, excerpt } = evidence;
     return {
       field,
       artists: names,
+      ...(reviewedCredits !== undefined && {
+        reviewedCredits: reviewedRosterCredits(reviewedCredits, names),
+      }),
       ...(proposed.length && {
         creationEvidence: artistCreationProof(creationEvidence, evidence, interval, proposed),
       }),
