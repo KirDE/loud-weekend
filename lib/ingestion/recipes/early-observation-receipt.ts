@@ -109,14 +109,35 @@ export async function completeEarlyObservation(
     },
   });
   if (outcome === "deferred" && retryAt) {
-    // Future early requests must wait for the same native retry deadline.
-    const key = earlyObservationPauseKey(pin.sourceId);
-    const payload = { retryAt };
-    await tx.operationalState.upsert({
-      where: { key },
-      create: { key, payload },
-      update: { payload },
-    });
+    await recordEarlyObservationPause(tx, pin.sourceId, retryAt);
   }
   return true;
+}
+
+export async function readEarlyObservationPause(
+  tx: Prisma.TransactionClient,
+  sourceId: string,
+  now: Date,
+) {
+  const pause = await tx.operationalState.findUnique({
+    where: { key: earlyObservationPauseKey(sourceId) },
+  });
+  if (!pause) return;
+  const { retryAt } = z.object({ retryAt: captureTimestamp }).parse(pause.payload);
+  if (retryAt > now.toISOString()) return retryAt;
+}
+
+/** All manual entry points must respect the same native retry deadline. */
+export async function recordEarlyObservationPause(
+  tx: Prisma.TransactionClient,
+  sourceId: string,
+  retryAt: string,
+) {
+  const key = earlyObservationPauseKey(sourceId);
+  const payload = { retryAt };
+  await tx.operationalState.upsert({
+    where: { key },
+    create: { key, payload },
+    update: { payload },
+  });
 }

@@ -26,14 +26,13 @@ import {
 import {
   isArchiveProgramScope,
   isChainedHtmlProgramScope,
-  isRequiredHtmlProgramScope,
+  programSelectionTarget,
   matchesProgramSourceAuthority,
   matchesProgramRegistration,
   prepareProgramSelection,
   programAuthorityReceipt,
   programCatalogueVersion,
   programPairSha256,
-  programSelectionEvidence,
   programSelectionReceiptKey,
   readProgramCardWitness,
   readProgramSelectionProof,
@@ -58,6 +57,7 @@ import {
   MAX_DOCUMENT_BYTES,
   MAX_DOCUMENTS,
   recipeEntryFetchUrl,
+  recipeRevision,
   scopedLineupProfile,
 } from "./schema.ts";
 import { prepareRecipeCaptureSet, readSealedRecipePair } from "./sealed-replay.ts";
@@ -88,7 +88,7 @@ function prepareActivationIntent(input: ActivationChange) {
   if (
     !Number.isSafeInteger(expectedGeneration) ||
     expectedGeneration < 0 ||
-    (target && (revision == null || !Number.isSafeInteger(revision) || revision < 1))
+    (target && !recipeRevision.safeParse(revision).success)
   ) {
     throw new RecipeSelectionInputError("Invalid recipe activation generation or revision");
   }
@@ -98,35 +98,44 @@ function prepareActivationIntent(input: ActivationChange) {
   }
   const submitted = target?.captures ?? [];
   const archive = target?.archiveEvidence !== undefined;
-  const parsedProgram = programSelectionEvidence.optional().safeParse(target?.programEvidence);
-  if (!parsedProgram.success)
-    throw new RecipeSelectionInputError("Invalid executable recipe selection evidence");
-  const programEvidence = parsedProgram.data;
-  const program = programEvidence !== undefined;
-  const archiveProgram = program && isArchiveProgramScope(programEvidence);
-  const chainedProgram = program && isChainedHtmlProgramScope(programEvidence);
-  const requiredHtmlProgram = program && isRequiredHtmlProgramScope(programEvidence);
-  const maxCaptures =
-    archive || archiveProgram ? 1 : chainedProgram ? 3 : program ? 2 : MAX_DOCUMENTS;
-  if (submitted.length > maxCaptures)
+  const program =
+    target?.programEvidence === undefined
+      ? undefined
+      : programSelectionTarget.safeParse({
+          revision,
+          captures: submitted,
+          programEvidence: target.programEvidence,
+        });
+  if (program && !program.success) {
+    if (program.error.issues.some((issue) => issue.path[0] === "programEvidence"))
+      throw new RecipeSelectionInputError("Invalid executable recipe selection evidence");
+    throw new RecipeSelectionInputError("Invalid captured document");
+  }
+  const programEvidence = program?.data.programEvidence;
+  // Legacy receipts sort captures. Chains and complete programs bind each position to a role.
+  const ordered =
+    programEvidence &&
+    "profile" in programEvidence &&
+    (isChainedHtmlProgramScope(programEvidence) ||
+      !!programEvidence.evidenceAuthority.storedVerification?.completeCandidate);
+  if (!program && submitted.length > (archive ? 1 : MAX_DOCUMENTS))
     throw new RecipeSelectionInputError("Unexpected captured document count");
-  const captures = submitted.map(({ url, format, observedAt, body }, index) => {
-    const extended = archive || archiveProgram || (requiredHtmlProgram && index === 1);
-    const captureLimit = extended ? MAX_DECLARED_DOCUMENT_BYTES : MAX_DOCUMENT_BYTES;
-    if (
-      typeof body !== "string" ||
-      Buffer.byteLength(body) > captureLimit ||
-      typeof url !== "string" ||
-      url.length > 2048 ||
-      !["html", "json", ...(program ? ["text"] : [])].includes(format) ||
-      ((archiveProgram || requiredHtmlProgram || chainedProgram) && format !== "html") ||
-      typeof observedAt !== "string" ||
-      observedAt.length !== 24
-    ) {
-      throw new RecipeSelectionInputError("Invalid captured document");
-    }
-    return { url, format, observedAt, body };
-  });
+  const captures =
+    program?.data.captures ??
+    submitted.map(({ url, format, observedAt, body }) => {
+      if (
+        typeof body !== "string" ||
+        Buffer.byteLength(body) > (archive ? MAX_DECLARED_DOCUMENT_BYTES : MAX_DOCUMENT_BYTES) ||
+        typeof url !== "string" ||
+        url.length > 2048 ||
+        !["html", "json"].includes(format) ||
+        typeof observedAt !== "string" ||
+        observedAt.length !== 24
+      ) {
+        throw new RecipeSelectionInputError("Invalid captured document");
+      }
+      return { url, format, observedAt, body };
+    });
   const evidence = captures.map(({ url, format, observedAt, body }) =>
     JSON.stringify([
       url,
@@ -163,7 +172,7 @@ function prepareActivationIntent(input: ActivationChange) {
     expectedGeneration,
     revision,
     reason,
-    chainedProgram ? evidence : evidence.sort(),
+    ordered ? evidence : evidence.sort(),
     ...(admissionEvidence
       ? [
           {

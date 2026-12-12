@@ -72,7 +72,7 @@ const scopeRejected = { status: "blocked", reason: "programCandidateOutOfScope" 
 const document = (body) => ({ stepId: "entry", url, format: "html", observedAt, body });
 const fromLegacy = (input = body) => extractFestivalCandidate(input, source, observedAt);
 const verify = (html, candidate = fromLegacy(html), proof = sourceProof, approved = authority) =>
-  verifyProgramCandidateEvidence({ candidate, sourceProof: proof }, document(html), approved);
+  verifyProgramCandidateEvidence({ candidate, sourceProof: proof }, [document(html)], approved);
 
 function rewrite(edit) {
   const html = load(body);
@@ -174,10 +174,12 @@ test("capture identity, observation time, document kind and unsupported fields f
   assert.deepEqual(
     verifyProgramCandidateEvidence(
       output,
-      {
-        ...document(body),
-        observedAt: "2026-12-09T14:01:00.000Z",
-      },
+      [
+        {
+          ...document(body),
+          observedAt: "2026-12-09T14:01:00.000Z",
+        },
+      ],
       authority,
     ),
     captureRejected,
@@ -185,20 +187,22 @@ test("capture identity, observation time, document kind and unsupported fields f
   assert.deepEqual(
     verifyProgramCandidateEvidence(
       output,
-      {
-        ...document(body),
-        url: "https://foreign.example.test/",
-      },
+      [
+        {
+          ...document(body),
+          url: "https://foreign.example.test/",
+        },
+      ],
       authority,
     ),
     captureRejected,
   );
   assert.deepEqual(
-    verifyProgramCandidateEvidence(output, { ...document(body), stepId: "child" }, authority),
+    verifyProgramCandidateEvidence(output, [{ ...document(body), stepId: "child" }], authority),
     captureRejected,
   );
   assert.deepEqual(
-    verifyProgramCandidateEvidence(output, { ...document(body), format: "json" }, authority),
+    verifyProgramCandidateEvidence(output, [{ ...document(body), format: "json" }], authority),
     captureRejected,
   );
   const city = {
@@ -372,8 +376,11 @@ test("a legacy diagnostic survives without publication evidence or claimed facts
   const candidate = fromLegacy(wrongYear);
   assert.deepEqual(candidate.observedEditionYears, [2028]);
   assert.equal(candidate.lineup, undefined);
-  assert.deepEqual(verifyProgramCandidateEvidence({ candidate }, document(wrongYear), authority), {
-    status: "diagnostic",
-    candidate,
-  });
+  assert.deepEqual(
+    verifyProgramCandidateEvidence({ candidate }, [document(wrongYear)], authority),
+    {
+      status: "diagnostic",
+      candidate,
+    },
+  );
 });

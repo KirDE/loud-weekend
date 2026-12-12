@@ -6,9 +6,8 @@ import {
   type RecipeProgramDocument,
   type RecipeProgramResult,
 } from "../recipe-program/protocol.ts";
-import { runRecipeProgram } from "../recipe-program/runner.ts";
-import { runStoredRecipeVerification } from "../recipe-program/stored-verification.ts";
-import { createProgramAcquirer } from "./acquisition.ts";
+import { runStoredProgram } from "../recipe-program/stored-verification.ts";
+import { programAcquirerFor } from "./acquisition.ts";
 import {
   readWorkerProgramCaptures,
   readWorkerProgramDraft,
@@ -23,10 +22,10 @@ import {
   proveProgramHtmlChainCaptures,
   type ProgramHtmlChainProof,
 } from "./program-captures.ts";
-import { verifyProgramObservation } from "./program-review-preview.ts";
+import { verifyProgramDocuments } from "./program-review-preview.ts";
 import type { ProgramAuthority } from "./program-selection.ts";
 import { RecipeReplayError } from "./replay.ts";
-import type { RecipeBinding } from "./schema.ts";
+import { selectedProgramLink, type RecipeBinding } from "./schema.ts";
 import type { ProgramCaptureOutcome } from "./sealed-replay.ts";
 
 type Claim = NonNullable<Awaited<ReturnType<typeof claimRecipeSourceLease>>>;
@@ -40,16 +39,13 @@ function inspectOutcome(
   verification?: RecipeProgramResult,
 ): ProgramCaptureOutcome {
   if (result.status === "failed") return result;
-  const proof = verifyProgramObservation(
+  const proof = verifyProgramDocuments(
     result.value,
-    documents[0],
+    documents,
     authority,
     baseline,
-    documents[1],
-    binding.entryMaxBytes,
-    verification,
     binding,
-    documents[2],
+    verification,
   );
   if (proof.status === "blocked") return { status: "failed", reason: proof.reason };
   if ("candidate" in proof)
@@ -94,32 +90,45 @@ export async function runClaimedProgram(
   });
   let capture = retained;
   if (!capture) {
-    const acquire = createProgramAcquirer(
-      requestForBinding(draft.binding),
+    const acquire = programAcquirerFor(
+      draft.binding,
       createPostgresRecipeOriginBudget(db),
+      requestForBinding,
     );
     const collected = await acquire(draft.binding);
     if (!collected.captures.length)
       return { status: "captureUnavailable" as const, failures: collected.failures };
+    if (
+      "profile" in authority &&
+      (authority.evidenceAuthority.camping ||
+        authority.evidenceAuthority.storedVerification?.diagnosticOnly) &&
+      collected.acquisition[0].contentType !== "text/html"
+    )
+      return {
+        status: "captureUnavailable" as const,
+        failures: [{ stepId: "entry", reason: "unexpectedContentType" as const }],
+      };
     const chain = draft.binding.linkedHtmlChain;
     let chainProof: ProgramHtmlChainProof | undefined;
-    if (chain) {
+    const chooser = selectedProgramLink(draft.binding);
+    if (chain || chooser || draft.binding.pageSequence) {
       try {
         chainProof = await proveProgramHtmlChainCaptures(draft.binding, collected.captures);
       } catch (error) {
         if (!(error instanceof RecipeReplayError)) throw error;
         return {
           status: "captureUnavailable" as const,
-          failures: [{ stepId: chain.second.role, reason: "linkEvidence" as const }],
+          failures: [
+            {
+              stepId: chain?.second.role ?? chooser?.role ?? "entry",
+              reason: "linkEvidence" as const,
+            },
+          ],
         };
       }
     }
     const input = programCaptureInput(draft.binding, collected.captures, chainProof);
-    const result = await runRecipeProgram(draft.recipe.source, input);
-    const verification =
-      result.status === "parsed"
-        ? await runStoredRecipeVerification(draft.recipe, input, draft.binding)
-        : undefined;
+    const { result, verification } = await runStoredProgram(draft, input);
     const execution = boundCapturedProgramResult(result, verification);
     const outcome = inspectOutcome(
       execution.result,

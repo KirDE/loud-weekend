@@ -2,22 +2,15 @@ import { isDeepStrictEqual } from "node:util";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { migrationDigest } from "../recipe-migration-parity.ts";
-import {
-  captureInput,
-  captureInputFor,
-  chainedHtmlCaptures,
-  programCaptureInputSchema,
-  sha256Text,
-} from "../recipes/capture.ts";
+import { programCaptureInputSchema, sha256Text } from "../recipes/capture.ts";
 import { loadApplicableStoredRecipeDraft, RecipeNotApplicableError } from "../recipes/drafts.ts";
 import { programCaptureInput } from "../recipes/program-captures.ts";
 import {
   matchesProgramRegistration,
-  isRequiredHtmlProgramScope,
-  isChainedHtmlProgramScope,
+  isArchiveProgramScope,
   programAuthorityReceipt,
   programPairSha256,
-  programSelectionEvidence,
+  programSelectionTarget,
   readProgramSelectionSource,
   type StoredProgramDraft,
 } from "../recipes/program-selection.ts";
@@ -25,7 +18,6 @@ import { lockRecipeReviewAdministrator } from "../recipes/review-preflight.ts";
 import { projectDateReview } from "../recipes/review-date-plan.ts";
 import { verifyScopedLineupInterval } from "../recipes/review-lineup-scope.ts";
 import { prepareProgramCaptureSet } from "../recipes/sealed-replay.ts";
-import { MAX_DECLARED_DOCUMENT_BYTES } from "../recipes/schema.ts";
 import {
   appendRecipeSourceAuthority,
   matchesSourceAuthorityReview,
@@ -39,34 +31,14 @@ import {
   repairTransaction,
   verifyRepairResult,
 } from "./repair-case.ts";
-import { runRecipeProgram } from "./runner.ts";
+import { runnerForBinding } from "./runner.ts";
 import { runStoredRecipeVerification } from "./stored-verification.ts";
 
 const preparedAction = "ingestion.recipe.program-repair.prepared";
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
-const target = {
-  revision: z.int().positive(),
-  programEvidence: programSelectionEvidence,
-};
-const targetSchema = z.union([
-  z.strictObject({
-    ...target,
-    captures: z.union([
-      z.tuple([captureInput]),
-      z.tuple([captureInput, programCaptureInputSchema]),
-    ]),
-  }),
-  z.strictObject({
-    ...target,
-    captures: z.tuple([captureInput, captureInputFor(MAX_DECLARED_DOCUMENT_BYTES)]),
-    programEvidence: programSelectionEvidence.refine(isRequiredHtmlProgramScope),
-  }),
-  z.strictObject({
-    ...target,
-    captures: chainedHtmlCaptures,
-    programEvidence: programSelectionEvidence.refine(isChainedHtmlProgramScope),
-  }),
-]);
+const targetSchema = programSelectionTarget.refine(
+  ({ programEvidence }) => !isArchiveProgramScope(programEvidence),
+);
 const preparation = z.strictObject({
   version: z.literal(1),
   caseId: z.string().min(1),
@@ -152,8 +124,39 @@ function repairMatchesEdition(
   baseline: RepairCase["baseline"],
 ) {
   if ("candidate" in observation) {
-    const { candidate, catalogueTitleInterval, announcementInterval } = observation;
-    const { startDate, endDate } = announcementInterval ?? catalogueTitleInterval ?? candidate;
+    if ("diagnosticYear" in observation)
+      return (
+        baseline.version === 4 &&
+        observation.diagnosticYear === baseline.year &&
+        observation.candidate.sourceUrl === entryUrl
+      );
+    const { candidate, catalogueTitleInterval, announcementInterval, editionInterval } =
+      observation;
+    // Undated announcements prove the edition and ordered credits, never an interval.
+    // Keep the catalogue interval pinned to the snapshot for each replay.
+    if (observation.undatedEdition) {
+      const { id, year, startDate, endDate } = observation.undatedEdition;
+      return (
+        baseline.version === 4 &&
+        baseline.editionId === id &&
+        baseline.year === year &&
+        baseline.startDate === startDate &&
+        baseline.endDate === endDate &&
+        candidate.sourceUrl === entryUrl &&
+        candidate.startDate === undefined &&
+        candidate.endDate === undefined
+      );
+    }
+    if ("camping" in candidate && candidate.camping)
+      return (
+        baseline.version === 5 &&
+        candidate.camping.editionId === baseline.editionId &&
+        candidate.camping.editionYear === baseline.year &&
+        candidate.camping.city === baseline.city &&
+        candidate.camping.sourceUrl === entryUrl
+      );
+    const { startDate, endDate } =
+      editionInterval ?? announcementInterval ?? catalogueTitleInterval ?? candidate;
     return (
       (baseline.version === 4 || baseline.version === 5) &&
       candidate.sourceUrl === entryUrl &&
@@ -200,8 +203,9 @@ export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
   const healthyInput = programCaptureInput(draft.binding, healthy.captures, healthy.chainProof);
 
   // Replay outside source/edition locks. Both inputs and recorded results were independently sealed by the worker.
-  const rawFailed = await runRecipeProgram(draft.recipe.source, failedInput);
-  const rawHealthy = await runRecipeProgram(draft.recipe.source, healthyInput);
+  const run = runnerForBinding(draft.binding);
+  const rawFailed = await run(draft.recipe.source, failedInput);
+  const rawHealthy = await run(draft.recipe.source, healthyInput);
   const failedProof = await runStoredRecipeVerification(draft.recipe, failedInput, draft.binding);
   const healthyProof = await runStoredRecipeVerification(draft.recipe, healthyInput, draft.binding);
   const oldFailed = boundCapturedProgramResult(
@@ -223,10 +227,10 @@ export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
       : migrationDigest(healthyResult.value) !== healthy.outputSha256)
   )
     return repairBlocked("originalReplayChanged");
-  const newHealthy = await runRecipeProgram(replacement.recipe.source, healthyInput);
+  const newHealthy = await run(replacement.recipe.source, healthyInput);
   if (resultDigest(newHealthy) !== resultDigest(healthyResult))
     return repairBlocked("healthyOutputChanged");
-  const rawReplacement = await runRecipeProgram(replacement.recipe.source, failedInput);
+  const rawReplacement = await run(replacement.recipe.source, failedInput);
   const replacementRun = boundCapturedProgramResult(
     rawReplacement,
     rawReplacement.status === "parsed" ? failedProof : undefined,

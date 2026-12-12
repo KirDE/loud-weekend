@@ -6,7 +6,10 @@ import {
 } from "../lease.ts";
 import { recordFailedArchiveCheck } from "./archive-watch-attempts.ts";
 import { RECIPE_WORKER_LABEL } from "./capture-store.ts";
-import { completeEarlyObservation } from "./early-observation-receipt.ts";
+import {
+  completeEarlyObservation,
+  recordEarlyObservationPause,
+} from "./early-observation-receipt.ts";
 import { queueRecipeImportEvent } from "./import-event.ts";
 import { nativeProgramFailureAction } from "./program-repair-event.ts";
 import { completeStagedRecipeReview } from "./review-staging.ts";
@@ -19,7 +22,7 @@ export async function executeDueRecipe(
   input: Parameters<typeof runClaimedRecipe>[2],
   requestForBinding?: Parameters<typeof runClaimedRecipe>[3],
 ) {
-  const { lease, pin, earlyRequestId } = claim;
+  const { lease, pin, earlyRequestId, adminRefresh } = claim;
   try {
     const result = await runClaimedRecipe(db, claim, input, requestForBinding);
     if (result.status === "archiveAcknowledged" || result.status === "datesAcknowledged")
@@ -35,11 +38,13 @@ export async function executeDueRecipe(
         candidateId: result.candidateId,
         worker: { id: pin.attemptId, owner: lease.owner, updatedAt: lease.updatedAt },
         earlyRequestId,
+        adminRefresh,
       });
       if (completed.status === "completed") {
+        const pending = adminRefresh ? { candidateId: result.candidateId } : {};
         return completed.outcome === "success"
-          ? { status: "reviewPending" as const }
-          : { status: "partialReview" as const, reason: completed.outcome };
+          ? { status: "reviewPending" as const, ...pending }
+          : { status: "partialReview" as const, reason: completed.outcome, ...pending };
       }
       throw new Error("Recipe review handoff is no longer current");
     }
@@ -61,7 +66,13 @@ export async function executeDueRecipe(
               reason: denial.reason,
             }),
           )
-        : await completeRecipeSourceLease(db, completion, pin);
+        : adminRefresh
+          ? await db.$transaction(async (tx) => {
+              if (!(await completeRecipeSourceLease(tx, completion, pin))) return false;
+              await recordEarlyObservationPause(tx, pin.sourceId, retryAt.toISOString());
+              return true;
+            })
+          : await completeRecipeSourceLease(db, completion, pin);
       if (!acknowledged) throw new Error("Recipe deferral lost its lease");
       return { status: "deferred" as const, reason: denial.reason };
     }
@@ -87,7 +98,8 @@ export async function executeDueRecipe(
         : await completeRecipeSourceLease(tx, completion, pin);
       if (!acknowledged) throw new Error("Recipe failure lost its lease");
     };
-    if (result.status === "noCapture" && "archiveWatchFailure" in result) {
+    if (adminRefresh) await acknowledgeFailure(db);
+    else if (result.status === "noCapture" && "archiveWatchFailure" in result) {
       await db.$transaction(async (tx) => {
         await acknowledgeFailure(tx);
         await recordFailedArchiveCheck(tx, {

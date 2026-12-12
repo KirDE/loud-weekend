@@ -1,7 +1,14 @@
-import { isIP } from "node:net";
+import { publicOrigin, publicPagePin, publicLogoPin } from "../public-page-route.mjs";
 import { z } from "zod";
-import { isRecipeProgramSource, RECIPE_PROGRAM_ENGINE } from "../recipe-program/protocol.ts";
+import { registeredFollowRoute } from "../registered-follow-route.mjs";
+import { inventoryPage } from "./inventory-document.ts";
+import {
+  isRecipeProgramSource,
+  MAX_SEQUENCE_PAGES,
+  RECIPE_PROGRAM_ENGINE,
+} from "../recipe-program/protocol.ts";
 
+export const recipeRevision = z.int().positive().max(2147483647);
 export const MAX_DOCUMENTS = 4;
 export const MAX_DOCUMENT_BYTES = 512 * 1024;
 export const MAX_DECLARED_DOCUMENT_BYTES = 1024 * 1024;
@@ -24,24 +31,7 @@ const path = z
   .string()
   .max(MAX_DOCUMENT_PATH_LENGTH)
   .regex(/^\/(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]*(?:\/|$))*$/);
-const origin = z
-  .string()
-  .max(MAX_ORIGIN_LENGTH)
-  .refine((value) => {
-    try {
-      const url = new URL(value);
-      return (
-        url.protocol === "https:" &&
-        value === url.origin &&
-        !url.port &&
-        !isIP(url.hostname.replace(/^\[|\]$/g, "")) &&
-        /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/.test(url.hostname) &&
-        !/\.(?:local|localhost|internal|onion|lan|home|invalid)$/.test(url.hostname)
-      );
-    } catch {
-      return false;
-    }
-  });
+const origin = z.string().max(MAX_ORIGIN_LENGTH).refine(publicOrigin);
 
 const editionPathPrefix = z
   .string()
@@ -49,6 +39,27 @@ const editionPathPrefix = z
   .regex(/^(?:\/[a-z0-9][a-z0-9-]*)*\/(?:[a-z0-9][a-z0-9-]*)?\{year\}-$/u)
   .refine((value) => value !== "/{year}-");
 const programHtmlRole = id.refine((value) => value !== "entry");
+// Only exact public GET documents. A reviewed numeric product/category query is part of the URL.
+const ticketRoute = z
+  .string()
+  .max(MAX_DOCUMENT_URL_LENGTH)
+  .refine((value) => {
+    const url = URL.parse(value);
+    return (
+      !!url &&
+      origin.safeParse(url.origin).success &&
+      path.safeParse(url.pathname).success &&
+      (!url.search || /^\?[a-zA-Z][a-zA-Z0-9_-]{0,31}=\d{1,32}$/u.test(url.search)) &&
+      value === url.origin + url.pathname + url.search
+    );
+  });
+const ticketSupplement = z.strictObject({
+  role: programHtmlRole,
+  url: ticketRoute,
+  format: z.enum(["html", "json"]),
+  purchaseUrl: ticketRoute,
+  primary: z.strictObject({ role: programHtmlRole, targetPath: path }).optional(),
+});
 const programHtmlChild = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("pinnedLink"),
@@ -84,6 +95,19 @@ const requiredProgramHtmlChild = z.strictObject({
   targetPath: path.refine((value) => value !== "/"),
   maxBytes: z.literal(MAX_DECLARED_DOCUMENT_BYTES).optional(),
 });
+const followLink = z.strictObject({
+  kind: z.literal("followLink"),
+  role: programHtmlRole,
+  followLinkPattern: z.string(),
+});
+const selectedLink = z.strictObject({
+  kind: z.literal("selectedLink"),
+  role: programHtmlRole,
+  selector,
+  scope: selector.optional(),
+  pathPrefix: path.refine((value) => value !== "/" && value.endsWith("/")),
+  discovery: z.string().refine(isRecipeProgramSource),
+});
 const programHtmlChain = z.strictObject({
   first: programHtmlChild.options[0],
   second: z.strictObject({
@@ -99,28 +123,68 @@ const programHtmlChildren = z.union([
     .tuple([programHtmlChild, programHtmlChild])
     .refine(([first, second]) => first.kind !== second.kind && first.role !== second.role),
   z.tuple([requiredProgramHtmlChild]),
+  z.tuple([followLink]),
+  z.tuple([
+    programHtmlChild.options[0]
+      .extend({ acceptSlashlessLink: z.literal(true).optional() })
+      .refine(
+        ({ targetPath, acceptSlashlessLink }) => !acceptSlashlessLink || targetPath.endsWith("/"),
+      ),
+  ]),
+  z.tuple([selectedLink]),
 ]);
+
+const pageSequence = z.strictObject({
+  maxPages: z.int().min(2).max(MAX_SEQUENCE_PAGES),
+  discovery: z.string().refine(isRecipeProgramSource),
+  routes: z
+    .array(
+      z.union([
+        z.strictObject({ path, format: z.enum(["html", "json"]) }),
+        z.strictObject({ url: z.string().refine(publicPagePin), format: z.enum(["html", "json"]) }),
+        inventoryPage,
+        z.strictObject({
+          url: z.string().refine(publicLogoPin),
+          format: z.literal("json"),
+          logo: z.strictObject({
+            parentPath: path,
+            selector,
+            sha256: z.string().regex(/^[0-9a-f]{64}$/u),
+            contentType: z.literal("image/png"),
+          }),
+        }),
+        z.strictObject({ prefix: path.refine((value) => value.endsWith("/")), selector }),
+      ]),
+    )
+    .min(1)
+    .max(16)
+    .refine((routes) => routes.filter((route) => "logo" in route).length <= 1),
+});
 
 export const recipeBinding = z
   .strictObject({
     version: z.literal(1),
     bindingId: id,
-    revision: z.number().int().positive().max(2147483647),
+    revision: recipeRevision,
     editionYear: z.number().int().min(2000).max(2100),
     origin,
     entryPath: path,
     documentPaths: z.array(path).min(1).max(MAX_DOCUMENTS),
     entryFetchPath: path.optional(),
+    registeredFetchUrl: z.literal(true).optional(),
     entryMaxBytes: z.literal(MAX_DECLARED_DOCUMENT_BYTES).optional(),
     linkedText: z.strictObject({ documentPath: path, selector }).optional(),
     linkedHtml: z.strictObject({ children: programHtmlChildren }).optional(),
     linkedHtmlChain: programHtmlChain.optional(),
+    ticketSupplement: ticketSupplement.optional(),
+    pageSequence: pageSequence.optional(),
   })
   .refine(
     (binding) =>
       new Set(binding.documentPaths).size === binding.documentPaths.length &&
       binding.documentPaths.includes(binding.entryPath) &&
       (binding.entryMaxBytes === undefined || binding.documentPaths.length === 1) &&
+      (!binding.registeredFetchUrl || (binding.entryFetchPath && !binding.entryMaxBytes)) &&
       (binding.entryFetchPath === undefined ||
         (binding.documentPaths.length === 1 && binding.entryFetchPath !== binding.entryPath)) &&
       (!binding.linkedText ||
@@ -131,6 +195,40 @@ export const recipeBinding = z
           /\.m?js$/.test(binding.linkedText.documentPath))),
   )
   .refine((binding) => {
+    if (binding.pageSequence) {
+      const { routes } = binding.pageSequence;
+      const sellers = routes.filter((route) => "inventory" in route);
+      if (sellers.length > 1) return false;
+      const seller = sellers[0]?.inventory.source;
+      if (seller && "editionYear" in seller && seller.editionYear !== binding.editionYear)
+        return false;
+      const fixed = routes.flatMap((route) =>
+        "path" in route ? [binding.origin + route.path] : "url" in route ? [route.url] : [],
+      );
+      return (
+        binding.documentPaths.length === 1 &&
+        !binding.entryMaxBytes &&
+        !binding.entryFetchPath &&
+        !binding.linkedText &&
+        !binding.linkedHtml &&
+        !binding.linkedHtmlChain &&
+        !binding.ticketSupplement &&
+        new Set([binding.origin + binding.entryPath, ...fixed]).size === fixed.length + 1
+      );
+    }
+    if (binding.ticketSupplement) {
+      const { role, url, primary } = binding.ticketSupplement;
+      const paths = new Set([binding.entryPath, binding.entryFetchPath]);
+      return (
+        binding.documentPaths.length === 1 &&
+        !binding.entryMaxBytes &&
+        !binding.linkedHtml &&
+        !binding.linkedHtmlChain &&
+        !binding.linkedText &&
+        (!primary || (primary.role !== role && !paths.has(primary.targetPath))) &&
+        ![...paths, primary?.targetPath].some((item) => item && binding.origin + item === url)
+      );
+    }
     if (binding.linkedHtmlChain) {
       const { first, second } = binding.linkedHtmlChain;
       return (
@@ -145,6 +243,30 @@ export const recipeBinding = z
       );
     }
     if (!binding.linkedHtml) return true;
+    const [child] = binding.linkedHtml.children;
+    if (
+      child.kind === "selectedLink" ||
+      (child.kind === "pinnedLink" &&
+        binding.linkedHtml.children.length === 1 &&
+        binding.entryFetchPath)
+    )
+      return (
+        !binding.linkedText &&
+        !binding.registeredFetchUrl &&
+        !binding.entryMaxBytes &&
+        binding.documentPaths.length === 1 &&
+        (child.kind === "selectedLink"
+          ? !binding.entryFetchPath
+          : child.targetPath !== binding.entryPath && child.targetPath !== binding.entryFetchPath)
+      );
+    if (child.kind === "followLink")
+      return (
+        !binding.linkedText &&
+        !binding.entryFetchPath &&
+        !binding.entryMaxBytes &&
+        binding.documentPaths.length === 1 &&
+        !!registeredFollowRoute(child.followLinkPattern, binding.editionYear)
+      );
     const pinned = binding.linkedHtml.children.find(
       (child) => child.kind === "pinnedLink" || child.kind === "requiredDocument",
     );
@@ -162,7 +284,7 @@ export const recipeProgram = z
   .strictObject({
     version: z.literal(2),
     recipeId: id,
-    revision: z.number().int().positive().max(2147483647),
+    revision: recipeRevision,
     engine: z.literal(RECIPE_PROGRAM_ENGINE),
     source: z
       .string()
@@ -502,7 +624,7 @@ export const importerRecipe = z
   .strictObject({
     version: z.literal(1),
     recipeId: id,
-    revision: z.number().int().positive().max(2147483647),
+    revision: recipeRevision,
     linkedAdmission: z.literal(true).optional(),
     steps: z.array(step).min(1).max(MAX_DOCUMENTS),
   })
@@ -865,6 +987,23 @@ export function recipeEntryFetchUrl({ origin, entryPath, entryFetchPath }: Recip
   return origin + (entryFetchPath ?? entryPath);
 }
 
+export function followProgramHtmlChild(binding: RecipeBinding) {
+  const child = binding.linkedHtml?.children[0];
+  return child?.kind === "followLink" ? child : undefined;
+}
+
+export function optionalProgramHtml(binding: RecipeBinding) {
+  const children = binding.linkedHtml?.children;
+  return children && children[0].kind !== "requiredDocument" && children[0].kind !== "followLink"
+    ? children
+    : undefined;
+}
+
+export function selectedProgramLink(binding: RecipeBinding) {
+  const child = binding.linkedHtml?.children[0];
+  return child?.kind === "selectedLink" ? child : undefined;
+}
+
 export function recipeStepPath(binding: RecipeBinding, { access }: RecipeStep) {
   return access.kind === "entry" ? binding.entryPath : access.targetPath;
 }
@@ -888,6 +1027,10 @@ export class RecipeTargetError extends Error {}
 export function validateRecipePair(bindingInput: unknown, recipeInput: unknown) {
   const binding = recipeBinding.parse(bindingInput);
   const recipe = importerRecipe.parse(recipeInput);
+  if (binding.registeredFetchUrl)
+    throw new RecipeTargetError("Registered fetch overrides require an executable recipe");
+  if (binding.ticketSupplement)
+    throw new RecipeTargetError("Ticket supplements require a verified executable recipe");
   if (
     binding.entryFetchPath !== undefined &&
     (recipe.steps.length !== 1 ||
@@ -901,7 +1044,7 @@ export function validateRecipePair(bindingInput: unknown, recipeInput: unknown) 
     throw new RecipeTargetError("A bound entry size is exclusive to executable recipes");
   if (binding.linkedText)
     throw new RecipeTargetError("Linked text is exclusive to executable recipes");
-  if (binding.linkedHtml || binding.linkedHtmlChain)
+  if (binding.linkedHtml || binding.linkedHtmlChain || binding.pageSequence)
     throw new RecipeTargetError("Linked HTML is exclusive to executable recipes");
   if (recipe.steps[0].organizerInterval && binding.documentPaths.length !== 1)
     throw new RecipeTargetError("Organizer interval requires a single authorized entry document");

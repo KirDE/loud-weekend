@@ -156,7 +156,7 @@ test("required child failures preserve existing media, byte and backoff restrict
 test("static source evidence is read only from the returned properties of the reviewed component", () => {
   const verify = (body, value = proposition) => {
     const { documents } = programCaptureInput(binding, captures(body));
-    return verifyProgramCandidateEvidence(value, documents[0], authority, undefined, documents[1]);
+    return verifyProgramCandidateEvidence(value, documents, authority);
   };
   const result = verify(childBody);
   assert(result.status === "verified");
@@ -196,13 +196,7 @@ test("static source evidence requires ordinary rendered hosts from the return to
     "r.jsx(" + JSON.stringify(tag) + ",{" + props + "children:" + children + "})";
   const verify = (expression, scope = authority) => {
     const { documents } = programCaptureInput(binding, captures(component(expression)));
-    return verifyProgramCandidateEvidence(
-      proposition,
-      documents[0],
-      scope,
-      undefined,
-      documents[1],
-    );
+    return verifyProgramCandidateEvidence(proposition, documents, scope);
   };
   const rendered = jsxHost("header", jsxHost("div", jsx));
   assert.equal(verify(rendered).status, "verified");

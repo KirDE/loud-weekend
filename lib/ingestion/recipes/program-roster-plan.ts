@@ -1,12 +1,15 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Prisma } from "@prisma/client";
 import { artistAliasIndex } from "../../catalog/artist-aliases.ts";
+import { canCreateReviewedLineupNames } from "../../catalog/publication.ts";
+import { editionDateProblem } from "../../domain/edition-dates.ts";
 import type { RecipeCatalogueContext } from "./catalogue-context.ts";
 import type { planProgramCandidate } from "./program-candidate-plan.ts";
 import { finalLineupBlocksAdditions, MAX_ROSTER_PROOF_ARTISTS } from "./review-lineup-plan.ts";
 
 type Plan = Extract<Awaited<ReturnType<typeof planProgramCandidate>>, { status: "planned" }>;
 type Baseline = Extract<RecipeCatalogueContext, { version: 4 | 5 }>;
+type RosterCredit = { id: string; name: string } | { id: null; name: string; ownerCount: 0 };
 const groups = [
   { field: "headliners", billing: "HEADLINER", kind: "headliner_added" },
   { field: "lineup", billing: "LINEUP", kind: "artist_added" },
@@ -16,7 +19,7 @@ const groups = [
 export async function planProgramRosterAdditions(
   tx: Prisma.TransactionClient,
   baseline: Baseline,
-  { result, artists, announcementDecision }: Plan,
+  { result, artists, announcementDecision, creationEvidence, reviewedCredits }: Plan,
 ) {
   const { candidate, changes } = result;
   const { headliners, lineup } = candidate;
@@ -36,11 +39,14 @@ export async function planProgramRosterAdditions(
     (!partial &&
       (candidate.startDate !== baseline.startDate || candidate.endDate !== baseline.endDate)) ||
     baseline.status === "TBA" ||
+    (reviewedCredits &&
+      ((baseline.startDate === null) !== (baseline.endDate === null) ||
+        editionDateProblem(baseline.year, baseline.startDate, baseline.endDate))) ||
     artists.length > MAX_ROSTER_PROOF_ARTISTS ||
     !changes.length ||
     changes.some(
       ({ field, kind, reviewRequired }) =>
-        reviewRequired ||
+        (reviewRequired && !reviewedCredits) ||
         !reviewedGroups.some((group) => group.field === field && group.kind === kind),
     )
   )
@@ -48,8 +54,23 @@ export async function planProgramRosterAdditions(
 
   const owners = artistAliasIndex(artists, { orthography: true });
   const identity = new Map(artists.map((artist) => [artist.id, artist]));
-  const resolve = (label: string) => {
+  const pending = lineup.filter((name) => owners(name).length === 0);
+  if (
+    pending.length &&
+    (!partial ||
+      !creationEvidence ||
+      artists.length + pending.length > MAX_ROSTER_PROOF_ARTISTS ||
+      !canCreateReviewedLineupNames(pending, artists) ||
+      !isDeepStrictEqual(
+        creationEvidence.credits.map(({ name }) => name).filter((name) => pending.includes(name)),
+        pending,
+      ))
+  )
+    return null;
+  const resolve = (label: string): RosterCredit | null => {
     const found = owners(label);
+    if (!found.length && pending.includes(label))
+      return { id: null, name: label, ownerCount: 0 as const };
     const artist = found.length === 1 ? identity.get(found[0].id) : undefined;
     return artist && ["LINKED", "UNRESOLVED", "RETRYABLE"].includes(artist.identityState)
       ? { id: artist.id, name: artist.name }
@@ -64,6 +85,7 @@ export async function planProgramRosterAdditions(
     if (observed.some((artist) => artist === null)) return null;
     const roster = observed.filter((artist) => artist !== null);
     for (const { id } of roster) {
+      if (id === null) continue;
       if (seen.has(id)) return null;
       seen.add(id);
     }
@@ -73,23 +95,17 @@ export async function planProgramRosterAdditions(
     if (
       !partial &&
       !isDeepStrictEqual(
-        roster.filter(({ id }) => existing.has(id)).map(({ id }) => id),
+        roster.filter(({ id }) => id !== null && existing.has(id)).map(({ id }) => id),
         orderedCurrent,
       )
     )
       return null;
 
-    const added = roster.filter(({ id }) => !existing.has(id));
+    const added = roster.filter(({ id }) => id === null || !existing.has(id));
     const expected = changes
       .filter((change) => change.field === field)
-      .map(({ after }) => after && resolve(after)?.id);
-    if (
-      !isDeepStrictEqual(
-        added.map(({ id }) => id),
-        expected,
-      )
-    )
-      return null;
+      .map(({ after }) => after && resolve(after));
+    if (!isDeepStrictEqual(added, expected)) return null;
     const evidence = candidate.evidence.find((item) => item.field === field);
     if (
       evidence?.adapter !== "recipe-program" ||
@@ -103,6 +119,8 @@ export async function planProgramRosterAdditions(
       additions.push({
         field,
         artists: added,
+        ...(reviewedCredits && { reviewedCredits }),
+        ...(pending.length && creationEvidence && { creationEvidence }),
         evidence: {
           field,
           adapter: evidence.adapter,

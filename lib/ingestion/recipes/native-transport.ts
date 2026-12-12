@@ -7,8 +7,15 @@ import { BlockList, isIP } from "node:net";
 import { Readable } from "node:stream";
 import { SOURCE_HTTP_HEADERS } from "../source-http-headers.ts";
 import type { RecipeDocumentRequestOptions } from "./acquisition.ts";
-import { discoverProgramHtmlChildren, provesProgramHtmlChainLink } from "./program-html-links.ts";
-import { recipeBinding } from "./schema.ts";
+import { ticketDocumentRoutes } from "./program-captures.ts";
+import {
+  discoverLiveProgramHtmlChildren,
+  provesProgramHtmlChainLink,
+} from "./program-html-links.ts";
+import { recipeBinding, recipeEntryFetchUrl } from "./schema.ts";
+import { pageLogo } from "../public-page-route.mjs";
+import { sequenceTarget } from "./program-page-sequence.ts";
+import { inventoryRoute } from "./inventory-document.ts";
 
 const special = new BlockList();
 for (const [prefix, bits] of [
@@ -60,6 +67,18 @@ async function resolveWithDeadline(resolve: Resolve, host: string, signal: Abort
   }
 }
 
+export async function resolveRecipeAddress(
+  hostname: string,
+  signal: AbortSignal,
+  resolve: Resolve = (host) => lookup(host, { all: true }),
+) {
+  const answers = await resolveWithDeadline(resolve, hostname, signal);
+  if (!answers[0] || !answers.every(publicAddress))
+    throw new Error("Recipe origin did not resolve exclusively to public addresses");
+  signal.throwIfAborted();
+  return answers[0];
+}
+
 function toRecipeResponse(message: IncomingMessage): Response {
   const status = message.statusCode ?? 0;
   const encoding = message.headers["content-encoding"]?.toLowerCase();
@@ -97,20 +116,39 @@ export function createNativeRecipeRequest(
   getOnce: Get = get,
 ) {
   const binding = recipeBinding.parse(bindingInput);
-  const { hostname } = new URL(binding.origin);
+  const tickets = ticketDocumentRoutes(binding);
   const fetchPaths = binding.entryFetchPath ? [binding.entryFetchPath] : binding.documentPaths;
   const paths = new Map(fetchPaths.map((path) => [binding.origin + path, path]));
 
-  const entryUrl = binding.origin + binding.entryPath;
+  const entryUrl = recipeEntryFetchUrl(binding);
   return async (url: string, { signal, linkedHtmlParent }: RecipeDocumentRequestOptions) => {
     let path = paths.get(url);
+    let { hostname } = new URL(binding.origin);
+    if (binding.pageSequence && url !== entryUrl) {
+      if (inventoryRoute(binding.pageSequence)?.url === url)
+        throw new Error("Inventory is not an ordinary recipe GET");
+      if (!linkedHtmlParent || !sequenceTarget(binding, linkedHtmlParent, url))
+        throw new Error("Recipe document is outside its registered binding");
+      const approved = new URL(url);
+      hostname = approved.hostname;
+      path = approved.pathname + approved.search;
+    }
+    if (tickets) {
+      const index = tickets.findIndex(({ requestedUrl }) => requestedUrl === url);
+      if (index < 0 || (index > 0 && linkedHtmlParent?.url !== tickets[index - 1].url))
+        throw new Error("Recipe document is outside its registered binding");
+      const approved = new URL(tickets[index].requestedUrl);
+      hostname = approved.hostname;
+      path = approved.pathname + approved.search;
+    }
     if (binding.linkedHtmlChain && url !== entryUrl)
       path =
         linkedHtmlParent && provesProgramHtmlChainLink(binding, linkedHtmlParent, url)
           ? new URL(url).pathname
           : undefined;
     if (binding.linkedHtml && url !== entryUrl) {
-      const discovery = linkedHtmlParent && discoverProgramHtmlChildren(binding, linkedHtmlParent);
+      const discovery =
+        linkedHtmlParent && (await discoverLiveProgramHtmlChildren(binding, linkedHtmlParent));
       path =
         discovery?.status === "proved" &&
         discovery.roles.some((role) => role.outcome === "approved" && role.url === url)
@@ -118,12 +156,7 @@ export function createNativeRecipeRequest(
           : undefined;
     }
     if (!path) throw new Error("Recipe document is outside its registered binding");
-    const answers = await resolveWithDeadline(resolve, hostname, signal);
-    const address = answers[0];
-    if (!address || !answers.every(publicAddress)) {
-      throw new Error("Recipe origin did not resolve exclusively to public addresses");
-    }
-    signal.throwIfAborted();
+    const address = await resolveRecipeAddress(hostname, signal, resolve);
     return new Promise<Response>((resolveResponse, reject) => {
       // Dial the checked literal (no second DNS answer), but authenticate the configured DNS name.
       const request = getOnce(
@@ -139,9 +172,11 @@ export function createNativeRecipeRequest(
           headers: {
             ...SOURCE_HTTP_HEADERS,
             accept:
-              binding.linkedText?.documentPath === path
-                ? "text/javascript,application/javascript"
-                : "text/html,application/xhtml+xml,application/json,application/ld+json",
+              binding.pageSequence && pageLogo(binding.pageSequence.routes, url)
+                ? "image/png"
+                : binding.linkedText?.documentPath === path
+                  ? "text/javascript,application/javascript"
+                  : "text/html,application/xhtml+xml,application/json,application/ld+json",
             "accept-encoding": "identity",
             host: hostname,
           },

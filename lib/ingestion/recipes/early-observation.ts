@@ -5,11 +5,10 @@ import { fingerprint } from "../agent-contract.ts";
 import { claimEarlyRecipeLease } from "../lease.ts";
 import { isPrismaSerializationConflict } from "../../prisma-errors.ts";
 import { RecipeSelectionConflictError } from "./activation.ts";
-import { captureTimestamp } from "./capture.ts";
 import { executeDueRecipe } from "./due-worker.ts";
 import {
   earlyObservationKey,
-  earlyObservationPauseKey,
+  readEarlyObservationPause,
   readEarlyObservationReceipt,
   type EarlyObservationReceipt,
 } from "./early-observation-receipt.ts";
@@ -88,17 +87,12 @@ export async function observeRecipeEarly(
                 },
           };
         }
-        const pause = await tx.operationalState.findUnique({
-          where: { key: earlyObservationPauseKey(sourceId) },
-        });
-        if (pause) {
-          const { retryAt } = z.object({ retryAt: captureTimestamp }).parse(pause.payload);
-          if (retryAt > now.toISOString())
-            return {
-              kind: "receipt" as const,
-              receipt: { status: "blocked" as const, reason: "deferred", retryAt },
-            };
-        }
+        const retryAt = await readEarlyObservationPause(tx, sourceId, now);
+        if (retryAt)
+          return {
+            kind: "receipt" as const,
+            receipt: { status: "blocked" as const, reason: "deferred", retryAt },
+          };
         const claim = await claimEarlyRecipeLease(tx, {
           sourceId,
           editionId,

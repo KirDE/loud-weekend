@@ -3,7 +3,12 @@ import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
-import { drainImportEvents, verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
+import {
+  drainImportEvents,
+  prepareImportEvent,
+  verifyDispatchEvent,
+} from "../lib/ingestion/import-events.ts";
+import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
 import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
@@ -24,7 +29,11 @@ import {
   validateStoredRecipeDraft,
 } from "../lib/ingestion/recipes/drafts.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
-import { programCandidateReviewEvent } from "../lib/ingestion/recipes/import-event.ts";
+import {
+  programCandidateReviewEvent,
+  programRepairEvent,
+  readRecipeImportEvent,
+} from "../lib/ingestion/recipes/import-event.ts";
 import { reviewProgramCandidateHold } from "../lib/ingestion/recipes/program-candidate-hold.ts";
 import { programCaptureInput } from "../lib/ingestion/recipes/program-captures.ts";
 import { programSelectionEvidence } from "../lib/ingestion/recipes/program-selection.ts";
@@ -34,18 +43,28 @@ import {
   readSealedRecipeManifest,
 } from "../lib/ingestion/recipes/sealed-replay.ts";
 import { recipeSourceAuthorityKey } from "../lib/ingestion/recipes/source-authority.ts";
+import { inspectProgramShadow } from "../lib/ingestion/recipes/shadow.ts";
+import { createPostgresRecipeOriginBudget } from "../lib/ingestion/recipes/postgres-origin-budget.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());
 
-async function exerciseRequiredHtml(t: TestContext, perDocument: boolean) {
+async function exerciseRequiredHtml(
+  t: TestContext,
+  perDocument: boolean,
+  complete = false,
+  supplement = false,
+) {
   t.mock.method(globalThis, "fetch", async () => assert.fail("Unexpected external request"));
   const slug = "native-required-" + randomUUID();
   const origin = "https://" + slug + ".example.test";
   const url = origin + "/";
-  const ticketsUrl = origin + "/tickets";
-  const seller = origin + "/seller";
+  const ticketsUrl = supplement ? "https://inventory.example.test/data?id=27" : origin + "/tickets";
+  const seller = supplement ? "https://checkout.example.test/buy" : origin + "/seller";
+  const listUrl = origin + "/performers";
+  const purchaseUrl = complete ? seller : ticketsUrl;
+  const completeCandidate = complete ? { requiredFields: ["startDate", "endDate"] } : undefined;
   const now = new Date();
   const startDate = "2027-06-04";
   const endDate = "2027-06-05";
@@ -72,7 +91,7 @@ async function exerciseRequiredHtml(t: TestContext, perDocument: boolean) {
       completeness: "PARTIAL",
       recordState: "CURRENT",
       ticketStatus: "AVAILABLE",
-      ticketsUrl,
+      ticketsUrl: purchaseUrl,
       sourceUpdatedAt: now,
     },
   });
@@ -130,17 +149,30 @@ async function exerciseRequiredHtml(t: TestContext, perDocument: boolean) {
     editionYear: 2027,
     origin,
     entryPath: "/",
-    documentPaths: ["/", "/tickets"],
-    linkedHtml: {
-      children: [
-        {
-          kind: "requiredDocument",
-          role: "admission",
-          targetPath: "/tickets",
-          maxBytes: MAX_DECLARED_DOCUMENT_BYTES,
-        },
-      ],
-    },
+    ...(supplement
+      ? {
+          documentPaths: ["/"],
+          ticketSupplement: {
+            role: "admission",
+            format: "json",
+            url: ticketsUrl,
+            purchaseUrl,
+            primary: { role: "artists", targetPath: "/performers" },
+          },
+        }
+      : {
+          documentPaths: ["/", "/tickets"],
+          linkedHtml: {
+            children: [
+              {
+                kind: "requiredDocument",
+                role: "admission",
+                targetPath: "/tickets",
+                maxBytes: MAX_DECLARED_DOCUMENT_BYTES,
+              },
+            ],
+          },
+        }),
   });
   const entry = `<head><title>Fixture | 4 - 5 Juni 2027 | Venue</title>
     <link rel="canonical" href="${url}"></head><main>
@@ -149,7 +181,12 @@ async function exerciseRequiredHtml(t: TestContext, perDocument: boolean) {
     <article><h3>Saturday, 5. Juni</h3><div aria-label="Support">
     <a href="/bands/second"><span>${lineup[0]}</span></a></div></article></main>`;
   const duration = "Pass valid on both days, June 4 and 5, 2027.";
-  const admission = (warning = false) => {
+  const admission = (warning = false, moved = false) => {
+    if (supplement)
+      return JSON.stringify({
+        title: "Ordinary admission June 4–5, 2027",
+        [moved ? "action" : "control"]: warning ? "Sold out" : "Buy now",
+      });
     const control = warning ? "<p>Sold out</p>" : `<a href="${seller}">Buy now</a>`;
     const body = `<head><title>Fixture | June 4–5, 2027 | Venue</title>
       <link rel="canonical" href="${ticketsUrl}"></head><main><h1>Tickets</h1>
@@ -164,20 +201,26 @@ async function exerciseRequiredHtml(t: TestContext, perDocument: boolean) {
     startDate: "entry",
     endDate: "entry",
     headliners: "entry",
-    lineup: "entry",
+    lineup: supplement ? "artists" : "entry",
     ticketsUrl: "admission",
     ticketStatus: "admission",
   };
   const verification = `function parse(input) {
-    const [entry,tickets] = input.documents;
+    const entry = input.documents[0], tickets = input.documents.at(-1);
+    if (${supplement} && !input.documents[1].body.includes(${JSON.stringify(lineup[0])})) return {status:"withheld"};
     if (!entry.body.includes("4 - 5 Juni 2027") || !tickets.body.includes("June 4–5, 2027"))
       return {status:"withheld"};
     const facts = ${JSON.stringify({ startDate, endDate, headliners, lineup })};
     if (tickets.body.includes("Buy now"))
-      Object.assign(facts, {ticketsUrl:tickets.url, ticketStatus:"available"});
+      Object.assign(facts, {ticketsUrl:${JSON.stringify(purchaseUrl)}, ticketStatus:"available"});
     const roles = ${JSON.stringify(documentRoles)};
     return {
       status:"confirmed", editionYear:input.editionYear,
+      ...(${complete} && {
+        requiredFields:["startDate","endDate"],
+        warnings:facts.ticketStatus?[]:["Ordinary admission needs review"],
+        ...(facts.ticketStatus && tickets.body.includes("Ordinary admission") && {ordinaryAdmission:true}),
+      }),
       documents:input.documents.map(({stepId,url,observedAt})=>({role:stepId,url,observedAt})),
       claims:Object.entries(facts).map(([field,value])=>({field,value,role:roles[field],excerpt:String(value)})),
     };
@@ -206,10 +249,11 @@ async function exerciseRequiredHtml(t: TestContext, perDocument: boolean) {
     verification: perDocument ? perDocumentVerification : verification,
     ...(perDocument && { verificationExecution: "perDocument" }),
     source: `function parse(input) {
-      const [entry,tickets] = input.documents;
+      const entry = input.documents[0], tickets = input.documents.at(-1);
+      if (${supplement} && !JSON.parse(tickets.body).control) return {candidate:{}};
       const warning = tickets.body.includes("Sold out");
       const facts = ${JSON.stringify({ startDate, endDate, headliners, lineup })};
-      if (!warning) Object.assign(facts, {ticketsUrl:tickets.url, ticketStatus:"available"});
+      if (!warning) Object.assign(facts, {ticketsUrl:${JSON.stringify(purchaseUrl)}, ticketStatus:"available"});
       return {candidate:{
         schemaVersion:1, festivalSlug:${JSON.stringify(slug)}, sourceUrl:entry.url, fetchedAt:entry.observedAt,
         ...facts, observedEditionYears:[2027], warnings:warning?["Ordinary admission needs review"]:[],
@@ -248,18 +292,20 @@ async function exerciseRequiredHtml(t: TestContext, perDocument: boolean) {
       ],
     },
   });
-  const captures: Capture[] = [entry, admission()].map((body, index) => ({
-    url: index === 0 ? url : ticketsUrl,
-    format: "html",
-    body,
+  const urls = supplement ? [url, listUrl, ticketsUrl] : [url, ticketsUrl];
+  const captures: Capture[] = urls.map((target, index) => ({
+    url: target,
+    format: supplement && target === ticketsUrl ? "json" : "html",
+    body:
+      target === url ? entry : target === listUrl ? "<main>" + lineup[0] + "</main>" : admission(),
     observedAt: new Date(now.getTime() - 3_000 + index * 1_000).toISOString(),
   }));
-  const acquisition: CaptureAcquisition[] = captures.map(({ url }) => ({
+  const acquisition: CaptureAcquisition[] = captures.map(({ url, format }) => ({
     requestedUrl: url,
     finalUrl: url,
     redirects: [],
     status: 200,
-    contentType: "text/html",
+    contentType: format === "json" ? "application/json" : "text/html",
   }));
   const expiresAt = new Date(now.getTime() + 60_000).toISOString();
   const baseline = () => readRecipeCatalogueContext(db, edition.id, 4);
@@ -274,7 +320,9 @@ async function exerciseRequiredHtml(t: TestContext, perDocument: boolean) {
     registrationAuditId: stored.auditId,
     authorityAuditId: approved.id,
     allowedFields: fields,
-    evidenceAuthority: { storedVerification: { sha256: verificationSha256, documentRoles } },
+    evidenceAuthority: {
+      storedVerification: { sha256: verificationSha256, documentRoles, completeCandidate },
+    },
     acquisition,
     expiresAt,
     programSha256: sealed.manifest.programSha256,
@@ -288,6 +336,61 @@ async function exerciseRequiredHtml(t: TestContext, perDocument: boolean) {
     reason: "Verify exact required HTML documents",
     target: { revision: 1, captures, programEvidence: evidence },
   };
+  if (supplement) {
+    const pins = {
+      sourceId: source.id,
+      editionId: edition.id,
+      registrationAuditId: stored.auditId,
+      programSha256: sealed.manifest.programSha256,
+      sourceSha256,
+      pairSha256,
+      revision: 1,
+      selection: { generation: 0, revision: null },
+    };
+    const documents = {
+      profile: "candidate",
+      allowedFields: fields,
+      evidenceAuthority: {
+        storedVerification: { sha256: verificationSha256, documentRoles, completeCandidate },
+      },
+      authorityAuditId: approved.id,
+    };
+    const seen: string[] = [];
+    const shadow = (scope?: unknown) =>
+      inspectProgramShadow(db, OPERATOR_ID, { ...pins, scope }, () => async (target) => {
+        seen.push(target);
+        const index = urls.indexOf(target);
+        return new Response(captures[index].body, {
+          headers: { "content-type": acquisition[index].contentType! },
+        });
+      });
+    await assert.rejects(shadow(), /direct program/);
+    await assert.rejects(shadow({ ...documents, authorityAuditId: "stale" }), /approval/);
+    await assert.rejects(shadow({ ...documents, allowedFields: fields.slice(0, -1) }));
+    assert.deepEqual(seen, []);
+    const lease = await createPostgresRecipeOriginBudget(db)(new URL(ticketsUrl).origin);
+    assert("finish" in lease);
+    try {
+      const paused = await shadow(documents);
+      assert.deepEqual(paused, {
+        status: "unavailable",
+        failures: [{ stepId: "admission", reason: "originBusy" }],
+      });
+      assert.deepEqual(seen.splice(0), [url, listUrl]);
+    } finally {
+      await lease.finish(undefined);
+    }
+    const compared = await shadow(documents);
+    assert(compared.status === "captured");
+    assert.deepEqual(seen, urls);
+    assert.deepEqual(compared.acquisition, acquisition);
+    assert.deepEqual(
+      compared.captures.map(({ body }) => body),
+      captures.map(({ body }) => body),
+    );
+    assert.equal(await db.importerRecipeCaptureRun.count({ where: { sourceId: source.id } }), 0);
+    assert.deepEqual(await baseline(), before);
+  }
   const rejected = async (sha256: string, ticketRole: string) => {
     await assert.rejects(
       changeRecipeActivation(db, {
@@ -299,19 +402,43 @@ async function exerciseRequiredHtml(t: TestContext, perDocument: boolean) {
             evidenceAuthority: {
               storedVerification: {
                 sha256,
+                completeCandidate,
                 documentRoles: { ...documentRoles, ticketStatus: ticketRole },
               },
             },
           }),
         },
       }),
-      /verification|scope|registration or source did not match/iu,
+      complete && ticketRole === "entry"
+        ? /Invalid captured document/u
+        : /verification|scope|registration or source did not match/iu,
     );
     assert.equal(await db.importerRecipeCaptureRun.count({ where: { sourceId: source.id } }), 0);
   };
   assert(verificationSha256);
-  await rejected(verificationSha256, "entry");
+  if (!supplement) await rejected(verificationSha256, "entry");
   await rejected("f".repeat(64), documentRoles.ticketStatus);
+  if (complete) {
+    // The parser still sees a purchase link. The independent verifier no longer finds admission.
+    const ancillary = captures.map((capture) => ({
+      ...capture,
+      body: capture.body.replace("Ordinary admission", "Parking"),
+    }));
+    const other = prepareProgramCaptureSet(binding, recipe, ancillary, expiresAt, acquisition);
+    await assert.rejects(
+      changeRecipeActivation(db, {
+        ...select,
+        target: {
+          ...select.target,
+          captures: ancillary,
+          programEvidence: { ...evidence, manifestSha256: other.sha256 },
+        },
+      }),
+      /programCandidateEvidenceUnproven/u,
+    );
+    assert.equal(await db.importerRecipeCaptureRun.count({ where: { sourceId: source.id } }), 0);
+    assert.deepEqual(await baseline(), before);
+  }
 
   await changeRecipeActivation(db, select);
   const active = await readActiveStoredRecipe(db, source.id, "preview");
@@ -326,18 +453,18 @@ async function exerciseRequiredHtml(t: TestContext, perDocument: boolean) {
     where: { sourceId: source.id, pinId: null },
     include: { bodies: true },
   });
-  assert.equal(control.bodies.length, 2);
+  assert.equal(control.bodies.length, urls.length);
   assert.equal(
-    control.bodies.find(({ position }) => position === 1)?.body.byteLength,
-    MAX_DECLARED_DOCUMENT_BYTES,
+    control.bodies.find(({ position }) => position === urls.length - 1)?.body.byteLength,
+    supplement ? Buffer.byteLength(admission()) : MAX_DECLARED_DOCUMENT_BYTES,
   );
   await assert.rejects(
     db.importerRecipeCaptureBody.create({
-      data: { runId: control.id, position: 2, body: Buffer.from("extra") },
+      data: { runId: control.id, position: supplement ? 4 : 2, body: Buffer.from("extra") },
     }),
   );
 
-  const run = async (warning = false) => {
+  const run = async (warning = false, moved = false) => {
     await db.festivalSource.update({ where: { id: source.id }, data: { nextRunAt: new Date(0) } });
     const claim = await claimRecipeSourceLease(db, {
       ...scope,
@@ -353,23 +480,27 @@ async function exerciseRequiredHtml(t: TestContext, perDocument: boolean) {
       { sourceCommit: "a".repeat(40), trigger: "SCHEDULE" },
       () => async (target) => {
         fetched.push(target);
-        return new Response(target === url ? entry : admission(warning), {
-          headers: { "content-type": "text/html" },
-        });
+        return new Response(
+          target === ticketsUrl ? admission(warning, moved) : captures[urls.indexOf(target)].body,
+          {
+            headers: { "content-type": acquisition[urls.indexOf(target)].contentType! },
+          },
+        );
       },
     );
-    assert.deepEqual(fetched, [url, ticketsUrl]);
+    assert.deepEqual(fetched, urls);
     const stored = await db.importerRecipeCaptureRun.findFirstOrThrow({
       where: { pinId: claim.pin.attemptId },
       include: { stagedAttempt: true, bodies: true },
     });
     const manifest = readSealedRecipeManifest(stored.manifest, stored.manifestSha256);
-    assert.equal(manifest?.documents[1].bytes, MAX_DECLARED_DOCUMENT_BYTES);
-    assert.equal(manifest?.documents[1].sha256, sha256Text(admission(warning)));
-    assert.equal(stored.bodies.length, 3);
+    assert.equal(manifest?.documents.at(-1)?.bytes, Buffer.byteLength(admission(warning, moved)));
+    assert.equal(manifest?.documents.at(-1)?.sha256, sha256Text(admission(warning, moved)));
+    assert.equal(stored.bodies.length, urls.length + 1);
     const completed = await db.festivalSource.findUniqueOrThrow({ where: { id: source.id } });
     assert(completed.nextRunAt && completed.lastSuccessAt);
-    assert.equal(completed.nextRunAt.getTime() - completed.lastSuccessAt.getTime(), 86_400_000);
+    if (result.status !== "failed")
+      assert.equal(completed.nextRunAt.getTime() - completed.lastSuccessAt.getTime(), 86_400_000);
     return { result, stored, attemptId: claim.pin.attemptId };
   };
   const quiet = await run();
@@ -380,7 +511,8 @@ async function exerciseRequiredHtml(t: TestContext, perDocument: boolean) {
   const warning = await run(true);
   assert.deepEqual(warning.result, { status: "reviewPending" });
   assert.equal(warning.stored.stagedAttempt?.status, "REVIEW");
-  const key = "import-candidate-admission-warning-v1-recipe-" + warning.attemptId;
+  const queue = complete ? "review-v2" : "admission-warning-v1";
+  const key = "import-candidate-" + queue + "-recipe-" + warning.attemptId;
   await db.operationalState.update({ where: { key }, data: { updatedAt: new Date(0) } });
   const events: unknown[] = [];
   assert.deepEqual(
@@ -394,7 +526,7 @@ async function exerciseRequiredHtml(t: TestContext, perDocument: boolean) {
     { delivered: 1, failed: 0 },
   );
   const event = programCandidateReviewEvent.parse(events[0]);
-  assert.equal(event.decision, "admissionWarningHold");
+  assert.equal(event.decision, complete ? "completeCandidateHold" : "admissionWarningHold");
   const ready = await reviewProgramCandidateHold(db, {
     operation: "inspectProgramCandidateEvent",
     actorId: OPERATOR_ID,
@@ -409,15 +541,41 @@ async function exerciseRequiredHtml(t: TestContext, perDocument: boolean) {
     decisionSha256: ready.decisionSha256,
   };
   const held = await reviewProgramCandidateHold(db, command);
-  assert.equal(held.reason, "ordinaryAdmissionUnproven");
+  assert.equal(held.reason, complete ? "unresolvedCandidate" : "ordinaryAdmissionUnproven");
   assert.deepEqual(await reviewProgramCandidateHold(db, command), held);
   assert.deepEqual(await verifyDispatchEvent(db, event), { ready: false, obsolete: true });
   assert.deepEqual(await baseline(), before);
 
+  if (complete && !supplement) {
+    const same = await run(true);
+    assert.equal(await readRecipeImportEvent(db, same.attemptId), null);
+    // The identical source warning now accompanies a new difference in the catalogue.
+    const where = { id: edition.id };
+    await db.festivalEdition.update({ where, data: { endDate: new Date("2027-06-07") } });
+    const changed = await run(true);
+    assert.deepEqual(changed.result, { status: "reviewPending" });
+    const pending = await readRecipeImportEvent(db, changed.attemptId);
+    assert(pending?.profile === "candidate" && pending.decision === "completeCandidateHold");
+    const fresh = programCandidateReviewEvent.parse((await prepareImportEvent(db, pending)).event);
+    const inspection = await reviewProgramCandidateHold(db, {
+      operation: "inspectProgramCandidateEvent",
+      actorId: OPERATOR_ID,
+      event: fresh,
+    });
+    assert(inspection.status === "ready" && "changeCount" in inspection && inspection.changeCount);
+    assert.notEqual(inspection.decisionSha256, ready.decisionSha256);
+    assert.equal(
+      (await reviewProgramCandidateHold(db, { ...command, event: fresh })).reason,
+      "intentMismatch",
+    );
+    await db.festivalEdition.update({ where, data: { endDate: new Date(endDate) } });
+    assert.deepEqual(await baseline(), before);
+  }
+
   // Model an independent change in the disposable catalogue before the next ordinary observation.
   await db.festivalEdition.update({
     where: { id: edition.id },
-    data: { ticketStatus: "SOLD_OUT" },
+    data: { ticketStatus: "SOLD_OUT", ticketsUrl },
   });
   const stock = await run();
   assert.equal(stock.result.status, "published");
@@ -426,11 +584,83 @@ async function exerciseRequiredHtml(t: TestContext, perDocument: boolean) {
     where: { id: stock.result.publicationId },
     include: { playlistRefresh: true },
   });
-  assert.deepEqual(publication.fields, ["ticketStatus"]);
+  assert.deepEqual(
+    publication.fields.toSorted(),
+    complete ? ["ticketStatus", "ticketsUrl"] : ["ticketStatus"],
+  );
   assert.equal(publication.playlistRefresh, null);
+  if (complete) {
+    const updated = await db.festivalEdition.findUniqueOrThrow({ where: { id: edition.id } });
+    assert.equal(updated.ticketsUrl, seller);
+    assert.equal(updated.ticketStatus, "AVAILABLE");
+    const manifest = readSealedRecipeManifest(stock.stored.manifest, stock.stored.manifestSha256);
+    const saved = await db.ingestionCandidate.findUniqueOrThrow({
+      where: { attemptId: stock.stored.stagedAttempt!.id },
+      include: { evidence: true },
+    });
+    for (const field of ["ticketStatus", "ticketsUrl"]) {
+      const observed = saved.evidence.find((item) => item.field === field);
+      assert.equal(observed?.sourceUrl, ticketsUrl);
+      assert.equal(observed?.observedAt.toISOString(), manifest?.documents.at(-1)?.observedAt);
+      assert.equal(observed?.contentHash, manifest?.documents.at(-1)?.sha256);
+      assert.equal(observed?.observedValue, field === "ticketsUrl" ? seller : "available");
+    }
+    assert.deepEqual((await run()).result, { status: "unchanged" });
+    assert.equal(await db.catalogPublication.count({ where: { festivalSlug: slug } }), 1);
+    if (supplement) {
+      assert.equal(saved.evidence.find((item) => item.field === "lineup")?.sourceUrl, listUrl);
+      const last = await run(true);
+      const warning = await readRecipeImportEvent(db, last.attemptId);
+      assert(warning?.profile === "candidate" && warning.decision === "completeCandidateHold");
+      const fresh = programCandidateReviewEvent.parse(
+        (await prepareImportEvent(db, warning)).event,
+      );
+      const inspectionHold = await reviewProgramCandidateHold(db, {
+        operation: "inspectProgramCandidateEvent",
+        actorId: OPERATOR_ID,
+        event: fresh,
+      });
+      assert(inspectionHold.status === "ready" && "decisionSha256" in inspectionHold);
+      const receipt = await reviewProgramCandidateHold(db, {
+        ...command,
+        event: fresh,
+        decisionSha256: inspectionHold.decisionSha256,
+      });
+      assert.equal(receipt.reason, "unresolvedCandidate");
+      const failed = await run(false, true);
+      assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
+      const pending = await readRecipeImportEvent(db, failed.attemptId);
+      assert(pending?.profile === "program-repair");
+      const event = programRepairEvent.parse((await prepareImportEvent(db, pending)).event);
+      const repair = { event, actorId: OPERATOR_ID };
+      const inspection = await reviewProgramRepairEvent(db, {
+        ...repair,
+        operation: "inspectProgramRepairEvent",
+      });
+      assert(inspection.status === "readyDocuments", inspection.status);
+      const failedTicket = inspection.failed.extraDocuments?.at(-1);
+      assert(failedTicket && "url" in failedTicket);
+      assert.equal(failedTicket.url, ticketsUrl);
+      const applied = await reviewProgramRepairEvent(db, {
+        ...repair,
+        operation: "applyProgramRepairEvent",
+        caseId: inspection.caseId,
+        source: recipe.source.replace(
+          "!JSON.parse(tickets.body).control",
+          "!(JSON.parse(tickets.body).control || JSON.parse(tickets.body).action)",
+        ),
+      });
+      assert(applied.status === "applied", JSON.stringify(applied));
+      assert.deepEqual((await run(false, true)).result, { status: "unchanged" });
+    }
+  }
 }
 
 test("required HTML is sealed on selection and ordinary execution at the declared cap", (t) =>
   exerciseRequiredHtml(t, false));
 test("per-document proof preserves required HTML selection, ordinary work and warning hold", (t) =>
   exerciseRequiredHtml(t, true));
+test("complete pair publishes the verified destination and retains the actual stock page proof", (t) =>
+  exerciseRequiredHtml(t, false, true));
+test("a pinned external JSON supplement keeps primary proof and supports parser-only repair", (t) =>
+  exerciseRequiredHtml(t, false, true, true));

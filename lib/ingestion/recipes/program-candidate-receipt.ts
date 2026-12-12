@@ -11,15 +11,27 @@ import {
   recipeCandidateLineage,
   recipeReviewPublicationKey,
 } from "./review-receipt.ts";
+import { MAX_FIELD_VALUES } from "./schema.ts";
 
 const receipt = z.strictObject({
   version: z.literal(1),
   intent: dateReviewIntent,
   attemptPinId: z.uuidv4(),
-  publicationId: z.string().min(1),
+  publicationId: z.string().min(1).nullable(),
+  camping: z.literal(true).optional(),
   reviewedAt: captureTimestamp,
   completedAt: captureTimestamp,
   eventId: z.hash("sha256").optional(),
+  createdArtists: z
+    .array(
+      z.strictObject({
+        id: z.string().min(1).max(128),
+        name: z.string().min(1).max(200),
+      }),
+    )
+    .min(1)
+    .max(MAX_FIELD_VALUES)
+    .optional(),
   roster: z
     .array(
       z.strictObject({
@@ -52,11 +64,12 @@ export async function readProgramCandidateApproval(
     !lineage ||
     !audit.actorId ||
     audit.actorLabel !== "administrator" ||
-    candidate.reviewState !== "PUBLISHED" ||
+    candidate.reviewState !== (parsed.data.publicationId ? "PUBLISHED" : "APPROVED") ||
     candidate.publishable ||
     candidate.reviewActor !== audit.actorId ||
     candidate.reviewedAt?.toISOString() !== parsed.data.reviewedAt ||
-    candidate.publishedAt?.toISOString() !== parsed.data.reviewedAt ||
+    (candidate.publishedAt?.toISOString() ?? null) !==
+      (parsed.data.publicationId ? parsed.data.reviewedAt : null) ||
     candidate.attempt.endedAt.toISOString() > parsed.data.completedAt ||
     parsed.data.completedAt > parsed.data.reviewedAt ||
     lineage.captureId !== parsed.data.intent.captureId ||
@@ -67,14 +80,51 @@ export async function readProgramCandidateApproval(
     return { status: "invalid" as const };
   const publication = await tx.catalogPublication.findUnique({
     where: { sourceId: recipeReviewPublicationKey(candidateId) },
-    select: { id: true, source: true, fields: true, affectedArtistIds: true },
+    select: { id: true, source: true, fields: true, affectedArtistIds: true, evidence: true },
   });
-  if (publication?.id !== parsed.data.publicationId || publication.source !== "INGESTION")
+  const { roster, createdArtists, camping, publicationId, eventId, intent } = parsed.data;
+  if (
+    camping &&
+    (roster ||
+      createdArtists ||
+      !eventId ||
+      audit.actorId !== OPERATOR_ID ||
+      (publication &&
+        (!isDeepStrictEqual(publication.fields, ["camping"]) ||
+          publication.affectedArtistIds.length ||
+          !publication.evidence ||
+          typeof publication.evidence !== "object" ||
+          !("intent" in publication.evidence) ||
+          !isDeepStrictEqual(publication.evidence.intent, intent))))
+  )
     return { status: "invalid" as const };
-  const { roster } = parsed.data;
+  if (
+    publicationId === null
+      ? !camping || publication
+      : publication?.id !== publicationId || publication.source !== "INGESTION"
+  )
+    return { status: "invalid" as const };
+  const proof = publication?.evidence;
+  const mapping =
+    proof && typeof proof === "object" && "createdArtists" in proof
+      ? proof.createdArtists
+      : undefined;
+  if (!isDeepStrictEqual(mapping, createdArtists)) return { status: "invalid" as const };
+  if (createdArtists) {
+    if (
+      roster?.length !== 1 ||
+      roster[0].field !== "lineup" ||
+      !isDeepStrictEqual(
+        roster[0].artistIds.filter((id) => createdArtists.some((artist) => artist.id === id)),
+        createdArtists.map(({ id }) => id),
+      )
+    )
+      return { status: "invalid" as const };
+  }
   if (
     roster &&
-    (audit.actorId !== OPERATOR_ID ||
+    (!publication ||
+      audit.actorId !== OPERATOR_ID ||
       !parsed.data.eventId ||
       !isDeepStrictEqual(
         publication.fields,
@@ -89,6 +139,7 @@ export async function readProgramCandidateApproval(
   return {
     status: "approved" as const,
     ...(roster && { roster }),
+    ...(camping && { camping }),
     auditId: audit.id,
     actorId: audit.actorId,
     intent: parsed.data.intent,
@@ -96,19 +147,22 @@ export async function readProgramCandidateApproval(
     completedAt: parsed.data.completedAt,
     attemptPinId: parsed.data.attemptPinId,
     ...(parsed.data.eventId && { eventId: parsed.data.eventId }),
-    publicationId: publication.id,
+    publicationId,
   };
 }
 
 export const programCandidateHoldAction = "ingestion.recipe.hold-candidate-diagnostic";
 export const candidateHoldActorLabel = "candidate-event-operator";
 const digest = z.string().regex(/^[0-9a-f]{64}$/u);
-export const programCandidateHoldReceipt = z.strictObject({
+const holdReceipt = z.strictObject({
   event: z.unknown(),
   completedAt: captureTimestamp,
   decisionSha256: digest,
-  reason: z.enum(["noFacts", "ordinaryAdmissionUnproven"]),
 });
+export const programCandidateHoldReceipt = z.union([
+  holdReceipt.extend({ reason: z.enum(["noFacts", "ordinaryAdmissionUnproven"]) }),
+  holdReceipt.extend({ reason: z.literal("unresolvedCandidate"), planSha256: digest }),
+]);
 export async function readWarningHold(
   tx: Prisma.TransactionClient,
   where: Prisma.AdminAuditEntryWhereInput,

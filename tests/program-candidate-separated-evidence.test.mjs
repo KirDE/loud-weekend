@@ -76,7 +76,7 @@ const legacy = (body) => extractFestivalCandidate(body, source, observedAt);
 const verify = (body, candidate = legacy(body), proof = sourceProof, approved = authority) =>
   verifyProgramCandidateEvidence(
     { candidate, sourceProof: proof },
-    { stepId: "entry", url: source.url, format: "html", observedAt, body },
+    [{ stepId: "entry", url: source.url, format: "html", observedAt, body }],
     approved,
   );
 

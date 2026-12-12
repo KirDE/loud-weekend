@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { publicLogoPin } from "../public-page-route.mjs";
+import { MAX_SEQUENCE_PAGES } from "../recipe-program/protocol.ts";
 import {
   MAX_DECLARED_DOCUMENT_BYTES,
   MAX_DOCUMENT_BYTES,
@@ -31,6 +33,7 @@ function captureAtLimit(maxBytes: number) {
 }
 
 export const captureInput = captureAtLimit(MAX_DOCUMENT_BYTES);
+export const pageSequenceCaptures = z.array(captureInput).min(1).max(MAX_SEQUENCE_PAGES);
 const htmlCapture = captureInput.extend({ format: z.literal("html") });
 export const chainedHtmlCaptures = z.tuple([htmlCapture, htmlCapture, htmlCapture]);
 export const programCaptureFormat = z.enum(["html", "json", "text"]);
@@ -53,13 +56,22 @@ const mediaType = z
   .string()
   .max(127)
   .regex(/^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/);
-export const captureAcquisition = z.strictObject({
-  requestedUrl: captureIdentity.shape.url,
-  finalUrl: captureIdentity.shape.url,
-  redirects: z.tuple([]),
-  status: z.literal(200),
-  contentType: mediaType.nullable(),
-});
+export const MAX_LOGO_BYTES = 256_000;
+export const captureAcquisition = z
+  .strictObject({
+    requestedUrl: captureIdentity.shape.url,
+    finalUrl: captureIdentity.shape.url,
+    redirects: z.tuple([]),
+    status: z.literal(200),
+    contentType: mediaType.nullable(),
+    logo: z
+      .strictObject({
+        bytes: z.int().min(8).max(MAX_LOGO_BYTES),
+        sha256: z.string().regex(/^[0-9a-f]{64}$/u),
+      })
+      .optional(),
+  })
+  .refine(({ logo, contentType }) => !logo || contentType === "image/png");
 
 export type CaptureAcquisition = z.infer<typeof captureAcquisition>;
 
@@ -70,6 +82,20 @@ export function supportsCaptureFormat(contentType: string, format: Capture["form
     ? contentType === "text/html" || contentType === "application/xhtml+xml"
     : contentType === "application/json" ||
         (contentType.startsWith("application/") && contentType.endsWith("+json"));
+}
+
+/** Guest JSON can also be a parsed .js feed or the digest projection of a reviewed PNG. */
+export function supportsPageFormat(
+  contentType: string,
+  format: Capture["format"],
+  url: string,
+  logo?: { sha256: string },
+) {
+  if (logo) return format === "json" && publicLogoPin(url) && contentType === "image/png";
+  return (
+    supportsCaptureFormat(contentType, format) ||
+    (format === "json" && url.endsWith(".js") && supportsCaptureFormat(contentType, "text"))
+  );
 }
 
 const acquisitionFailure = z.discriminatedUnion("reason", [

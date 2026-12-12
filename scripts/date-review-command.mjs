@@ -1,4 +1,9 @@
-import { validDispatchEvent } from "../lib/ingestion/import-event-transport.mjs";
+import { editionDateProblem, isCalendarDate } from "../lib/domain/edition-dates.ts";
+import {
+  candidateDatePayloadFits,
+  candidateResponseLimit,
+  validDispatchEvent,
+} from "../lib/ingestion/import-event-transport.mjs";
 import { runReviewProcess } from "./recipe-review-io.mjs";
 
 export const inspectDateOperation = "inspectDateEvent";
@@ -6,6 +11,7 @@ export const approveDateOperation = "approveDateEvent";
 export const inspectCandidateOperation = "inspectProgramCandidateEvent";
 export const approveCandidateOperation = "approveProgramCandidateEvent";
 export const approveRosterOperation = "approveProgramRosterEvent";
+export const approveCampingOperation = "approveProgramCampingEvent";
 export const holdCandidateOperation = "holdProgramCandidateEvent";
 
 const id = /^[a-zA-Z0-9_-]{1,160}$/;
@@ -25,10 +31,11 @@ export function validDateRequest(request) {
   )
     return false;
   const candidate = event.profile === "candidate";
-  if (event.decision === "rosterAdditions")
+  if (event.decision === "rosterAdditions" || event.decision === "camping")
     return operation === inspectCandidateOperation
       ? keys(request) === "event,operation"
-      : operation === approveRosterOperation &&
+      : operation ===
+          (event.decision === "camping" ? approveCampingOperation : approveRosterOperation) &&
           keys(request) === "decisionSha256,event,operation" &&
           matches(decisionSha256, digest);
   if (event.decision) {
@@ -161,8 +168,7 @@ function inspection(body, event) {
 function candidateInspection(body, event) {
   const { binding, intent, before, after, changes, evidence, requiresDateCorrection } = body;
   const edition = binding?.editionYear;
-  const dateInEdition = (value) => matches(value, date) && Number(value.slice(0, 4)) === edition;
-  const validBefore = (value) => value === null || matches(value, date);
+  const validBefore = (value) => value === null || isCalendarDate(value);
   const fields = [
     "startDate",
     "endDate",
@@ -188,26 +194,18 @@ function candidateInspection(body, event) {
     requiresDateCorrection !== true ||
     !validBefore(before?.startDate) ||
     !validBefore(before?.endDate) ||
-    !dateInEdition(after?.startDate) ||
-    !dateInEdition(after?.endDate) ||
-    after.startDate > after.endDate ||
-    !Array.isArray(changes) ||
-    !changes.length ||
-    changes.length > 310 ||
-    !Array.isArray(evidence) ||
-    !evidence.length ||
-    evidence.length > fields.length
+    !isCalendarDate(after?.startDate) ||
+    !isCalendarDate(after?.endDate) ||
+    editionDateProblem(edition, after.startDate, after.endDate) ||
+    !candidateDatePayloadFits(after, changes, evidence)
   )
     throw new Error("Invalid whole candidate proof");
-  const validValue = (value) => value === undefined || matches(value, /^[^\p{Cc}]{1,2048}$/u);
   const changedDates = Object.keys(after).filter((field) => before[field] !== after[field]);
   if (
     !changedDates.some((field) => before[field] !== null) ||
     changes.some(
-      ({ field, before: was, after: value, reviewRequired, kind }) =>
+      ({ field, reviewRequired, kind }) =>
         !fields.includes(field) ||
-        !validValue(was) ||
-        !validValue(value) ||
         !matches(kind, /^[a-z_]{1,48}$/) ||
         typeof reviewRequired !== "boolean" ||
         (reviewRequired && !changedDates.includes(field)),
@@ -223,14 +221,12 @@ function candidateInspection(body, event) {
         ).length === 1,
     ) ||
     evidence.some(
-      ({ field, sourceUrl, observedAt, contentHash, adapter, excerpt }) =>
+      ({ field, sourceUrl, observedAt, contentHash, adapter }) =>
         !fields.includes(field) ||
         !matches(sourceUrl, /^https:\/\/[^\s]{1,2040}$/) ||
         !matches(observedAt, /^\d{4}-\d{2}-\d{2}T[^\s]{1,32}$/) ||
         !matches(contentHash, digest) ||
-        adapter !== "recipe-program" ||
-        !validValue(excerpt) ||
-        !excerpt,
+        adapter !== "recipe-program",
     )
   )
     throw new Error("Invalid whole candidate changes");
@@ -246,10 +242,61 @@ function candidateInspection(body, event) {
   };
 }
 
-function rosterInspection(body, event) {
-  const { binding, intent, interval, additions, requiresRosterApproval } = body;
+function artistCreationProof(proof, article, interval, proposed) {
+  const { role, sourceUrl, observedAt, contentHash, verificationSha256, credits } = proof ?? {};
+  const origin = URL.parse(sourceUrl ?? "")?.origin;
+  if (
+    role !== "entry" ||
+    !matches(sourceUrl, /^https:\/\/[^\s]{1,2040}$/) ||
+    !origin ||
+    origin !== URL.parse(article.sourceUrl)?.origin ||
+    sourceUrl === article.sourceUrl ||
+    !matches(observedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/) ||
+    observedAt > article.observedAt ||
+    !matches(contentHash, digest) ||
+    !matches(verificationSha256, digest) ||
+    proof.interval?.startDate !== interval.startDate ||
+    proof.interval?.endDate !== interval.endDate ||
+    !Array.isArray(credits) ||
+    !credits.length ||
+    credits.length > 150
+  )
+    throw new Error("Invalid artist creation evidence");
+  const index = (value) => Number.isInteger(value) && value >= 0 && value < 150;
+  const names = new Set();
+  const visible = new Set();
+  const performers = new Set();
+  const confirmed = credits.map(({ name, visibleIndex, performerIndex }) => {
+    if (
+      !matches(name, locator) ||
+      names.has(name) ||
+      !index(visibleIndex) ||
+      visible.has(visibleIndex) ||
+      !index(performerIndex) ||
+      performers.has(performerIndex)
+    )
+      throw new Error("Invalid artist creation credit");
+    names.add(name);
+    visible.add(visibleIndex);
+    performers.add(performerIndex);
+    return { name, visibleIndex, performerIndex };
+  });
+  const ordered = confirmed.filter(({ name }) => proposed.includes(name));
+  if (ordered.length !== proposed.length || ordered.some(({ name }, i) => name !== proposed[i]))
+    throw new Error("Invalid artist creation order");
+  return {
+    role,
+    sourceUrl,
+    observedAt,
+    contentHash,
+    verificationSha256,
+    interval,
+    credits: confirmed,
+  };
+}
+
+function validateReviewBinding({ binding, intent }, event) {
   const { editionYear } = binding ?? {};
-  const editionDate = (value) => matches(value, date) && Number(value.slice(0, 4)) === editionYear;
   if (
     binding?.editionId !== event.editionId ||
     binding?.generation !== event.generation ||
@@ -261,11 +308,94 @@ function rosterInspection(body, event) {
     binding.revision < 1 ||
     intent?.captureId !== event.captureId ||
     intent?.manifestSha256 !== event.manifestSha256 ||
-    !matches(intent.decisionSha256, digest) ||
+    !matches(intent.decisionSha256, digest)
+  )
+    throw new Error("Invalid candidate review binding");
+  return editionYear;
+}
+
+function campingInspection(body, event) {
+  const { binding, intent, camping, campingFingerprint, evidence, requiresCampingApproval } = body;
+  const editionYear = validateReviewBinding(body, event);
+  const url = typeof camping?.sourceUrl === "string" ? URL.parse(camping.sourceUrl) : null;
+  if (
+    requiresCampingApproval !== true ||
+    !matches(campingFingerprint, digest) ||
+    camping?.editionId !== event.editionId ||
+    camping.editionYear !== editionYear ||
+    camping.festivalSlug !== binding.festivalSlug ||
+    !matches(camping.city, locator) ||
+    !matches(camping.countryCode, /^[A-Z]{2}$/) ||
+    url?.protocol !== "https:" ||
+    url.origin + url.pathname !== camping.sourceUrl ||
+    url.hostname.replace(/^www\./, "") !== camping.organizerHost ||
+    evidence?.field !== "camping" ||
+    evidence.sourceUrl !== camping.sourceUrl ||
+    !matches(evidence.contentHash, digest) ||
+    !matches(evidence.observedAt, /^\d{4}-\d{2}-\d{2}T[^\s]{1,32}$/) ||
+    evidence.observedAt.slice(0, 10) !== camping.checkedOn ||
+    evidence.adapter !== "camping-guidance-v1" ||
+    !Array.isArray(camping.facts) ||
+    !camping.facts.length ||
+    camping.facts.length > 16 ||
+    new Set(camping.facts.map((fact) => fact.field)).size !== camping.facts.length ||
+    camping.facts.some(({ field, description, earliestDate }) =>
+      field === "arrival"
+        ? !matches(earliestDate, date) || !earliestDate.startsWith(editionYear + "-")
+        : !matches(field, id) ||
+          !["en", "de", "ru"].every((locale) =>
+            matches(description?.[locale], /^[^\p{Cc}]{1,2000}$/u),
+          ),
+    )
+  )
+    throw new Error("Invalid camping review proof");
+  return {
+    status: "ready",
+    binding,
+    intent,
+    camping,
+    campingFingerprint,
+    evidence,
+    requiresCampingApproval,
+  };
+}
+
+function reviewedRosterCredits(credits, artists) {
+  const ids = new Set();
+  const rawNames = new Set();
+  let next = 0;
+  if (!Array.isArray(credits) || credits.length > 150) throw new Error("Invalid source credits");
+  const checked = credits.map(({ raw, label, id: artistId, name }) => {
+    if (
+      !matches(artistId, id) ||
+      ids.has(artistId) ||
+      ![raw, label, name].every((text) => matches(text, locator)) ||
+      (raw !== label && label !== name)
+    )
+      throw new Error("Invalid reviewed source credit");
+    ids.add(artistId);
+    rawNames.add(raw.normalize("NFC").toLowerCase());
+    if (artists[next]?.id === artistId && artists[next].name === name) next++;
+    return { raw, label, id: artistId, name };
+  });
+  if (rawNames.size !== credits.length || next !== artists.length)
+    throw new Error("Source credits do not match ordered additions");
+  return checked;
+}
+
+function rosterInspection(body, event) {
+  const { binding, intent, interval, additions, requiresRosterApproval } = body;
+  const editionYear = validateReviewBinding(body, event);
+  const unknownDates =
+    additions?.[0]?.reviewedCredits !== undefined &&
+    interval?.startDate === null &&
+    interval?.endDate === null;
+  if (
     requiresRosterApproval !== true ||
-    !editionDate(interval?.startDate) ||
-    !editionDate(interval?.endDate) ||
-    interval.startDate > interval.endDate ||
+    (!unknownDates &&
+      (!isCalendarDate(interval?.startDate) ||
+        !isCalendarDate(interval?.endDate) ||
+        editionDateProblem(editionYear, interval.startDate, interval.endDate))) ||
     !Array.isArray(additions) ||
     additions.length < 1 ||
     additions.length > 2
@@ -273,7 +403,8 @@ function rosterInspection(body, event) {
     throw new Error("Invalid roster review proof");
   const fields = new Set();
   const ids = new Set();
-  const groups = additions.map(({ field, artists, evidence }) => {
+  const groups = additions.map((group) => {
+    const { field, artists, evidence, creationEvidence, reviewedCredits } = group;
     if (
       !["headliners", "lineup"].includes(field) ||
       fields.has(field) ||
@@ -289,16 +420,45 @@ function rosterInspection(body, event) {
     )
       throw new Error("Invalid roster review additions");
     fields.add(field);
-    const names = artists.map(({ id: artistId, name }) => {
-      if (!matches(artistId, id) || ids.has(artistId) || !matches(name, /^[^\p{Cc}]{1,200}$/u))
+    const proposed = [];
+    const names = artists.map(({ id: artistId, name, ownerCount }) => {
+      if (
+        artistId === null &&
+        ownerCount === 0 &&
+        field === "lineup" &&
+        additions.length === 1 &&
+        matches(name, locator)
+      ) {
+        proposed.push(name);
+        return { id: null, name, ownerCount };
+      }
+      if (
+        !matches(artistId, id) ||
+        ids.has(artistId) ||
+        !matches(name, locator) ||
+        ownerCount !== undefined
+      )
         throw new Error("Invalid roster review artist");
       ids.add(artistId);
       return { id: artistId, name };
     });
+    if ((creationEvidence !== undefined) !== Boolean(proposed.length))
+      throw new Error("Incomplete artist creation proof");
+    if (
+      reviewedCredits !== undefined &&
+      (field !== "lineup" || additions.length !== 1 || proposed.length)
+    )
+      throw new Error("Invalid source credit scope");
     const { sourceUrl, observedAt, contentHash, excerpt } = evidence;
     return {
       field,
       artists: names,
+      ...(reviewedCredits !== undefined && {
+        reviewedCredits: reviewedRosterCredits(reviewedCredits, names),
+      }),
+      ...(proposed.length && {
+        creationEvidence: artistCreationProof(creationEvidence, evidence, interval, proposed),
+      }),
       evidence: { field, adapter: "recipe-program", sourceUrl, observedAt, contentHash, excerpt },
     };
   });
@@ -314,7 +474,7 @@ function rosterInspection(body, event) {
 
 export function executeDateRequest(command, args, request, launch, blockedExit = 0) {
   if (!validDateRequest(request)) throw new Error("Invalid date review request");
-  const limit = request.event.profile === "candidate" ? 98_304 : 32_768;
+  const limit = request.event.profile === "candidate" ? candidateResponseLimit : 32_768;
   const { status, body } = runReviewProcess(command, args, request, launch, blockedExit, limit);
   if (
     status === blockedExit &&
@@ -322,9 +482,16 @@ export function executeDateRequest(command, args, request, launch, blockedExit =
     matches(body.reason, /^[A-Za-z]{1,64}$/)
   )
     return { status: "blocked", reason: body.reason };
-  if (status === 0 && request.event.decision && request.event.decision !== "rosterAdditions") {
-    const reason =
-      request.event.decision === "admissionWarningHold" ? "ordinaryAdmissionUnproven" : "noFacts";
+  const complete = request.event.decision === "completeCandidateHold";
+  if (
+    status === 0 &&
+    (complete || ["warningHold", "admissionWarningHold"].includes(request.event.decision))
+  ) {
+    const reason = complete
+      ? "unresolvedCandidate"
+      : request.event.decision === "admissionWarningHold"
+        ? "ordinaryAdmissionUnproven"
+        : "noFacts";
     if (body?.status === "held" && body.reason === reason && matches(body.auditId, id))
       return { status: "held", reason, auditId: body.auditId };
     if (
@@ -338,8 +505,17 @@ export function executeDateRequest(command, args, request, launch, blockedExit =
       !Number.isSafeInteger(body.revision) ||
       body.revision < 1 ||
       !Number.isSafeInteger(body.warningCount) ||
-      body.warningCount < 1 ||
-      body.warningCount > 80 ||
+      body.warningCount < (complete ? 0 : 1) ||
+      (!complete && body.warningCount > 80) ||
+      (complete &&
+        (!matches(body.planSha256, digest) ||
+          !Number.isSafeInteger(body.changeCount) ||
+          body.changeCount < 0 ||
+          !Number.isSafeInteger(body.reasonCount) ||
+          body.reasonCount < 1 ||
+          !Array.isArray(body.reviewReasons) ||
+          body.reviewReasons.length > Math.min(8, body.reasonCount) ||
+          body.reviewReasons.some((reason) => !matches(reason, /^[^\p{Cc}]{1,320}$/u)))) ||
       !Array.isArray(body.warnings) ||
       body.warnings.length > Math.min(8, body.warningCount) ||
       body.warnings.some((warning) => !matches(warning, /^[^\p{Cc}]{1,320}$/u))
@@ -353,10 +529,18 @@ export function executeDateRequest(command, args, request, launch, blockedExit =
       revision: body.revision,
       warningCount: body.warningCount,
       warnings: body.warnings,
+      ...(complete && {
+        planSha256: body.planSha256,
+        changeCount: body.changeCount,
+        reasonCount: body.reasonCount,
+        reviewReasons: body.reviewReasons,
+      }),
     };
   }
   if (status === 0 && body?.status === "ready") {
     if (request.operation === inspectDateOperation) return inspection(body, request.event);
+    if (request.operation === inspectCandidateOperation && request.event.decision === "camping")
+      return campingInspection(body, request.event);
     if (request.operation === inspectCandidateOperation)
       return request.event.decision === "rosterAdditions"
         ? rosterInspection(body, request.event)
@@ -370,7 +554,8 @@ export function executeDateRequest(command, args, request, launch, blockedExit =
       "administrator",
     ].includes(body.decisionSource) &&
     matches(body.auditId, id) &&
-    matches(body.publicationId, id)
+    (matches(body.publicationId, id) ||
+      (request.event.decision === "camping" && body.publicationId === null))
   )
     return {
       status: "approved",

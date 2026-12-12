@@ -1,5 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import {
+  SEQUENCE_BODY_BYTES,
+  SEQUENCE_PAGE_BYTES,
   serializeCapturedProgramResult,
   type RecipeProgramResult,
 } from "../recipe-program/protocol.ts";
@@ -8,6 +10,7 @@ import { decodeRecipeCatalogueContext, type RecipeCatalogueContext } from "./cat
 import {
   captureAcquisition,
   captureTimestamp,
+  sha256Text,
   MAX_RECIPE_CAPTURE_RETENTION_MS,
   MAX_VERIFIED_PROGRAM_CAPTURE_RETENTION_MS,
   type Capture,
@@ -15,10 +18,11 @@ import {
   type CaptureFailure,
 } from "./capture.ts";
 import { loadApplicableStoredRecipeDraft, requireRecipeAdministrator } from "./drafts.ts";
-import { nativeProgramDocumentCount, type ProgramHtmlChainProof } from "./program-captures.ts";
+import { validNativeProgramCount, type ProgramHtmlChainProof } from "./program-captures.ts";
 import type { StoredProgramDraft } from "./program-selection.ts";
 import {
   acquisitionFailureList,
+  captureStorageManifest,
   readSealedRecipeManifest,
   replaySealedRecipe,
   prepareProgramCaptureSet,
@@ -31,6 +35,8 @@ import {
 const PAYLOAD_QUOTA_BYTES = 64 * 1024 * 1024;
 const MIN_DOCUMENT_CHARGE_BYTES = 32 * 1024;
 const MAX_PURGE_DOCUMENTS = 32;
+const SEQUENCE_RESULT_POSITION = 3;
+type Manifest = NonNullable<ReturnType<typeof readSealedRecipeManifest>>;
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 type ProgramCapture = {
   result: RecipeProgramResult;
@@ -327,31 +333,80 @@ async function persistCaptures(
   );
 }
 
-async function insertCapturePayload(
-  tx: Prisma.TransactionClient,
-  run: Omit<Prisma.ImporterRecipeCaptureRunUncheckedCreateInput, "bodies">,
-  captures: readonly Capture[],
-  programPayload?: string,
-) {
-  const bodies = captures.map(({ body }, position) => ({
-    position,
-    body: Buffer.from(body, "utf8"),
-  }));
-  if (programPayload !== undefined)
-    bodies.push({ position: captures.length, body: Buffer.from(programPayload, "utf8") });
-  // Count every retained row inside the same serializable transaction as the insert.
-  const [usage] = await tx.$queryRaw<{ charged: bigint }[]>`
-    SELECT COALESCE(SUM(GREATEST(octet_length("body"), ${MIN_DOCUMENT_CHARGE_BYTES}::integer)), 0) AS charged
-    FROM "ImporterRecipeCaptureBody"
-  `;
-  const charge = bodies.reduce(
+function payloadCharge(rows: readonly { body: Uint8Array }[]) {
+  return rows.reduce(
     (sum, { body }) => sum + Math.max(body.byteLength, MIN_DOCUMENT_CHARGE_BYTES),
     0,
   );
+}
+
+export function programBodyCount(manifest: {
+  pageSequence?: true;
+  documents: readonly { bytes: number }[];
+}) {
+  const pages = manifest.pageSequence
+    ? Math.ceil(manifest.documents.reduce((sum, page) => sum + page.bytes, 0) / SEQUENCE_PAGE_BYTES)
+    : manifest.documents.length;
+  return pages + 1;
+}
+
+function packPages(originals: readonly { body: Buffer }[]) {
+  const raw = Buffer.concat(originals.map(({ body }) => body));
+  if (!raw.length || raw.length > SEQUENCE_BODY_BYTES)
+    throw new Error("Invalid page payload length");
+  const chunks = [];
+  for (let offset = 0; offset < raw.length; offset += SEQUENCE_PAGE_BYTES) {
+    chunks.push({
+      position: chunks.length,
+      body: raw.subarray(offset, offset + SEQUENCE_PAGE_BYTES),
+    });
+  }
+  return chunks;
+}
+
+async function insertCapturePayload(
+  tx: Prisma.TransactionClient,
+  run: Omit<Prisma.ImporterRecipeCaptureRunUncheckedCreateInput, "bodies" | "manifest"> & {
+    manifest: Manifest;
+  },
+  captures: readonly Capture[],
+  programPayload?: string,
+) {
+  const originals = captures.map(({ body }, position) => ({
+    position,
+    body: Buffer.from(body, "utf8"),
+  }));
+  const sequence = run.manifest.version === 3 && run.manifest.pageSequence;
+  const bodies = sequence ? packPages(originals) : originals;
+  let charge = Math.max(payloadCharge(bodies), payloadCharge(originals));
+  if (programPayload !== undefined) {
+    const position = sequence ? SEQUENCE_RESULT_POSITION : captures.length;
+    const result = { position, body: Buffer.from(programPayload, "utf8") };
+    bodies.push(result);
+    charge += payloadCharge([result]);
+  }
+  // Keep the row floor and the original document floor, even when many pages share a slot.
+  // In the compact v3 tuple the first member is the page length in bytes.
+  const [usage] = await tx.$queryRaw<{ charged: bigint }[]>`
+    WITH bodies AS (
+      SELECT "runId", position, GREATEST(octet_length(body), ${MIN_DOCUMENT_CHARGE_BYTES}::integer) AS bytes
+      FROM "ImporterRecipeCaptureBody"
+    ), retained AS (
+      SELECT "runId", SUM(bytes) AS physical, SUM(bytes) FILTER (WHERE position = ${SEQUENCE_RESULT_POSITION}) AS result
+      FROM bodies GROUP BY "runId"
+    )
+    SELECT COALESCE(SUM(CASE WHEN manifest -> 'pageSequence' = 'true'::jsonb AND physical > COALESCE(result, 0)
+      THEN GREATEST(physical, COALESCE(result, 0) + (
+        SELECT SUM(GREATEST((page ->> 0)::integer, ${MIN_DOCUMENT_CHARGE_BYTES}::integer))
+        FROM jsonb_array_elements(manifest -> 'documents') AS page
+      ))
+      ELSE physical END), 0)::bigint AS charged
+    FROM retained JOIN "ImporterRecipeCaptureRun" run ON run.id = retained."runId"
+  `;
   if (!usage || usage.charged + BigInt(charge) > BigInt(PAYLOAD_QUOTA_BYTES))
     throw new Error("Recipe capture storage quota exceeded");
   return tx.importerRecipeCaptureRun.create({
-    data: { ...run, bodies: { create: bodies } },
+    data: { ...run, manifest: captureStorageManifest(run.manifest), bodies: { create: bodies } },
     select: { id: true, manifestSha256: true, expiresAt: true },
   });
 }
@@ -366,7 +421,7 @@ export async function storeApprovedProgramControl(
   chainProof?: ProgramHtmlChainProof,
 ) {
   if (
-    captures.length !== nativeProgramDocumentCount(draft.binding) ||
+    !validNativeProgramCount(draft.binding, captures.length) ||
     captures.some(({ observedAt }) => observedAt > now)
   )
     throw new Error("Approved program control is outside the retention window");
@@ -506,7 +561,7 @@ export async function readApprovedProgramControl(
     stored.run.expiresAt.toISOString() !== expiresAt ||
     stored.manifest.version !== 3 ||
     stored.manifest.programResult ||
-    stored.manifest.documents.length !== nativeProgramDocumentCount(draft.binding)
+    !validNativeProgramCount(draft.binding, stored.manifest.documents.length)
   )
     return null;
   const verified = await verifyRetainedProgramCaptures(
@@ -628,10 +683,48 @@ async function loadCaptureEnvelope(
   return { status: "loaded" as const, run, manifest, catalogueContext, ...payload };
 }
 
-export function decodeRecipeCapturePayload(
-  manifest: NonNullable<ReturnType<typeof readSealedRecipeManifest>>,
-  rows: readonly { position: number; body: Uint8Array }[],
-) {
+type PayloadRow = { position: number; body: Uint8Array };
+
+function decodePages(manifest: Extract<Manifest, { version: 3 }>, rows: readonly PayloadRow[]) {
+  const { documents, programResult } = manifest;
+  const total = documents.reduce((sum, { bytes }) => sum + bytes, 0);
+  const count = Math.ceil(total / SEQUENCE_PAGE_BYTES);
+  if (!total || total > SEQUENCE_BODY_BYTES || rows.length !== count + Number(!!programResult))
+    return null;
+  const slots = new Map(rows.map(({ position, body }) => [position, body]));
+  const parts = [];
+  for (let i = 0; i < count; i++) {
+    const part = slots.get(i);
+    if (!part || part.byteLength !== Math.min(SEQUENCE_PAGE_BYTES, total - i * SEQUENCE_PAGE_BYTES))
+      return null;
+    parts.push(part);
+  }
+  // A chunk can split a UTF-8 code point. Decode each original only after reassembling the bytes.
+  const raw = Buffer.concat(parts);
+  const captures: Capture[] = [];
+  let programPayload: string | undefined;
+  try {
+    let offset = 0;
+    for (const { url, format, observedAt, bytes, sha256 } of documents) {
+      const body = utf8.decode(raw.subarray(offset, offset + bytes));
+      if (sha256Text(body) !== sha256) return null;
+      captures.push({ url, format, observedAt, body });
+      offset += bytes;
+    }
+    if (programResult) {
+      const result = slots.get(SEQUENCE_RESULT_POSITION);
+      if (result?.byteLength !== programResult.bytes) return null;
+      programPayload = utf8.decode(result);
+      if (sha256Text(programPayload) !== programResult.sha256) return null;
+    }
+    return { captures, programPayload };
+  } catch {
+    return null;
+  }
+}
+
+export function decodeRecipeCapturePayload(manifest: Manifest, rows: readonly PayloadRow[]) {
+  if (manifest.version === 3 && manifest.pageSequence) return decodePages(manifest, rows);
   const captures: Capture[] = [];
   let programPayload: string | undefined;
   for (const { position, body } of rows) {

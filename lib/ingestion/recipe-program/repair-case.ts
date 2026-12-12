@@ -27,7 +27,7 @@ import {
   requiredProgramHtmlChild,
 } from "../recipes/program-captures.ts";
 import { readProgramFailureAudit } from "../recipes/program-repair-event.ts";
-import { verifyProgramObservation } from "../recipes/program-review-preview.ts";
+import { verifyProgramDocuments } from "../recipes/program-review-preview.ts";
 import {
   matchesProgramSourceAuthority,
   programCatalogueVersion,
@@ -40,7 +40,11 @@ import {
 import { readDateReviewApproval } from "../recipes/review-date-receipt.ts";
 import { lockRecipeReviewAdministrator } from "../recipes/review-preflight.ts";
 import { matchesRecipeStagingAudit } from "../recipes/review-receipt.ts";
-import { recipeEntryFetchUrl } from "../recipes/schema.ts";
+import {
+  followProgramHtmlChild,
+  optionalProgramHtml,
+  recipeEntryFetchUrl,
+} from "../recipes/schema.ts";
 import { readSealedRecipeManifest } from "../recipes/sealed-replay.ts";
 import { readRecipeSourceAuthority } from "../recipes/source-authority.ts";
 import { readProgramCandidate } from "./candidate-result.ts";
@@ -188,22 +192,26 @@ export function verifyRepairResult(
 ) {
   if (result.status !== "parsed") return repairBlocked(result.reason);
   const input = programCaptureInput(draft.binding, capture.captures, capture.chainProof);
-  const proof = verifyProgramObservation(
+  const proof = verifyProgramDocuments(
     result.value,
-    input.documents[0],
+    input.documents,
     authority,
     capture.baseline,
-    input.documents[1],
-    draft.binding.entryMaxBytes,
-    verification,
     draft.binding,
-    input.documents[2],
+    verification,
   );
-  if (proof.status === "diagnostic") return repairBlocked("programCandidateEvidenceUnproven");
   if (proof.status === "blocked" || "observation" in proof) return proof;
+  if ("profile" in authority && authority.evidenceAuthority.storedVerification?.diagnosticOnly)
+    return {
+      status: "verified" as const,
+      observation: { candidate: proof.candidate, diagnosticYear: authority.editionYear },
+    };
+  if (proof.status === "diagnostic") return repairBlocked("programCandidateEvidenceUnproven");
   if (
     "profile" in authority &&
-    hasStoredVerificationChild(authority.evidenceAuthority.storedVerification) &&
+    !optionalProgramHtml(draft.binding) &&
+    (hasStoredVerificationChild(authority.evidenceAuthority.storedVerification) ||
+      draft.binding.pageSequence?.routes.some((route) => "inventory" in route)) &&
     isOrdinaryAdmissionWarning(proof.candidate)
   )
     return repairBlocked("programCandidateEvidenceUnproven");
@@ -211,6 +219,16 @@ export function verifyRepairResult(
     status: "verified" as const,
     observation: {
       candidate: proof.candidate,
+      ...("sourceCredits" in proof &&
+        proof.sourceCredits && {
+          undatedEdition: {
+            id: capture.baseline.editionId,
+            year: authority.editionYear,
+            startDate: capture.baseline.startDate,
+            endDate: capture.baseline.endDate,
+          },
+        }),
+      ...("editionInterval" in proof && { editionInterval: proof.editionInterval }),
       ...(proof.catalogueTitleInterval && { catalogueTitleInterval: proof.catalogueTitleInterval }),
       ...("announcementInterval" in proof && { announcementInterval: proof.announcementInterval }),
     },
@@ -306,8 +324,14 @@ async function readHealthyCapture(
     let reviewWarnings;
     const admissionHold =
       "profile" in authority &&
+      !optionalProgramHtml(draft.binding) &&
       hasStoredVerificationChild(authority.evidenceAuthority.storedVerification) &&
       isOrdinaryAdmissionWarning(candidate.normalized);
+    const completeReview =
+      latest.status === "REVIEW" &&
+      "profile" in authority &&
+      authority.evidenceAuthority.storedVerification?.completeCandidate &&
+      candidate._count.evidence > 0;
     if (latest.status === "REVIEW") {
       const approval = await readProgramCandidateApproval(tx, candidate.id);
       if (approval.status === "approved") {
@@ -320,7 +344,8 @@ async function readHealthyCapture(
           ? {
               captureId,
               dateApproval: null,
-              approvedCandidateDateAuditId: approval.roster ? undefined : approval.auditId,
+              approvedCandidateDateAuditId:
+                approval.roster || approval.camping ? undefined : approval.auditId,
               completedAt: approval.completedAt,
             }
           : null;
@@ -332,8 +357,6 @@ async function readHealthyCapture(
         candidate.publishable ||
         candidate.publishedAt ||
         !Array.isArray(candidate.warnings) ||
-        !candidate.warnings.length ||
-        (!admissionHold && candidate._count.diffs !== 0) ||
         !(await matchesRecipeStagingAudit(
           tx,
           candidate.id,
@@ -372,12 +395,20 @@ async function readHealthyCapture(
       select: { id: true },
     });
     if ((publication?.id ?? null) !== acknowledgement.publicationId) return null;
-    if (manifest.programResult.outcome.diagnostic || admissionHold) {
+    const completeHold = completeReview && acknowledgement.diagnostic?.kind === "completeCandidate";
+    if (
+      reviewWarnings &&
+      !completeHold &&
+      (!reviewWarnings.length || (!admissionHold && candidate._count.diffs !== 0))
+    )
+      return null;
+    if (manifest.programResult.outcome.diagnostic || admissionHold || completeHold) {
       if (
         !reviewWarnings ||
-        (admissionHold
-          ? acknowledgement.diagnostic?.kind !== "ordinaryAdmissionUnproven"
-          : candidate._count.evidence !== 0 || acknowledgement.diagnostic?.kind !== undefined)
+        (!completeHold &&
+          (admissionHold
+            ? acknowledgement.diagnostic?.kind !== "ordinaryAdmissionUnproven"
+            : candidate._count.evidence !== 0 || acknowledgement.diagnostic?.kind !== undefined))
       )
         return null;
       if (acknowledgement.diagnostic) {
@@ -385,6 +416,16 @@ async function readHealthyCapture(
           !diagnosticObservationMatches(acknowledgement, candidate.normalized, candidate.warnings)
         )
           return null;
+        if (
+          "profile" in authority &&
+          authority.evidenceAuthority.storedVerification?.diagnosticOnly
+        )
+          return {
+            captureId,
+            dateApproval: null,
+            reviewWarnings,
+            completedAt: acknowledgement.completedAt.toISOString(),
+          };
       } else {
         // Older receipts still bind the sealed no-fact outcome and exact staged candidate.
         const proof = readProgramCandidate(candidate.normalized, manifest.documents[0], authority);
@@ -528,13 +569,11 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
   if (draft.kind !== "program") return repairBlocked("selectionChanged");
   const proof = await readProgramSelectionProof(tx, sourceId, draft, generation);
   const registered = await readProgramSelectionSource(tx, sourceId, draft);
-  const documentCount = nativeProgramDocumentCount(draft.binding);
   if (
     !proof ||
     !registered ||
     proof.authority.festivalSlug !== registered.identity.festivalSlug ||
-    !documentCount ||
-    (!draft.binding.linkedHtmlChain && draft.binding.documentPaths.length !== documentCount)
+    (!draft.binding.pageSequence && !nativeProgramDocumentCount(draft.binding))
   )
     return repairBlocked("selectionChanged");
   const { authority } = proof;
@@ -746,11 +785,15 @@ export function readProgramRepairCase(db: PrismaClient, key: SourceKey & { caseI
     const current = await readBoundProgramRepairCase(tx, key);
     if (current.status === "blocked") return current;
     const { metadata, draft, authority, baseline, failed, healthy } = current;
-    const required = requiredProgramHtmlChild(draft.binding);
+    const required =
+      requiredProgramHtmlChild(draft.binding) ?? followProgramHtmlChild(draft.binding);
     const chain = draft.binding.linkedHtmlChain;
+    const supplement = draft.binding.ticketSupplement;
+    const optional = optionalProgramHtml(draft.binding);
+    const sequence = draft.binding.pageSequence;
     const original = (
       ref: z.infer<typeof controlRef>,
-      capture: Pick<VerifiedCapture, "document" | "captures">,
+      capture: Pick<VerifiedCapture, "document" | "captures" | "chainProof">,
     ) => {
       const [entry, child, terminal] = capture.captures;
       const artifact = ({ url, observedAt, body }: (typeof capture.captures)[number]) => ({
@@ -760,6 +803,24 @@ export function readProgramRepairCase(db: PrismaClient, key: SourceKey & { caseI
         text: body,
       });
       const linked = child && artifact(child);
+      const inputs =
+        (optional || sequence) &&
+        programCaptureInput(draft.binding, capture.captures, capture.chainProof).documents;
+      const pages =
+        sequence &&
+        inputs?.map((part) => ({
+          ...artifact(part),
+          role: part.stepId,
+          format: part.format,
+        }));
+      const extraDocuments =
+        pages?.slice(1) ??
+        optional?.map(({ role }) => {
+          const doc = inputs?.find(({ stepId }) => stepId === role);
+          return doc
+            ? { role, format: doc.format, ...artifact(doc) }
+            : { role, absent: true as const };
+        });
       return {
         ...ref,
         url: capture.document.url,
@@ -767,7 +828,27 @@ export function readProgramRepairCase(db: PrismaClient, key: SourceKey & { caseI
         observedAt: capture.document.observedAt,
         documentSha256: capture.document.sha256,
         body: entry.body,
-        linkedText: required || chain ? undefined : linked,
+        linkedText: required || chain || supplement || optional || sequence ? undefined : linked,
+        ...(pages && {
+          sequenceSha256: sha256Text(
+            JSON.stringify(
+              pages.map(({ role, url, format, observedAt, sha256 }) => [
+                role,
+                url,
+                format,
+                observedAt,
+                sha256,
+              ]),
+            ),
+          ),
+        }),
+        extraDocuments: supplement
+          ? capture.captures.slice(1).map((part, index) => ({
+              ...artifact(part),
+              format: part.format,
+              role: index === 0 && supplement.primary ? supplement.primary.role : supplement.role,
+            }))
+          : extraDocuments,
         requiredHtml: required && linked ? { ...linked, role: required.role } : undefined,
         chainedHtml:
           chain && linked && terminal
@@ -793,6 +874,16 @@ export function readProgramRepairCase(db: PrismaClient, key: SourceKey & { caseI
         endDate: baseline.endDate,
       },
       sourceUrlSha256: sha256Text(authority.sourceUrl),
+      followLinkPattern: followProgramHtmlChild(draft.binding)?.followLinkPattern,
+      ticketSupplement: supplement,
+      pageSequence: sequence && {
+        maxPages: sequence.maxPages,
+        // Repair can see the public evidence URL and projection. Only the reviewed binding owns provider settings.
+        routes: sequence.routes.map((route) =>
+          "inventory" in route ? { url: route.url, format: route.format } : route,
+        ),
+      },
+      optionalHtml: optional ? (true as const) : undefined,
       authority,
       program: {
         revision: draft.revision,

@@ -409,6 +409,37 @@ test("lineup admission checks readiness, suppresses replays and separates failur
   assert.doesNotMatch(sent[2].message, /lineup-review-client/);
 });
 
+test("the camping decision requires its exact event and cannot submit replacement facts", () => {
+  const event = { ...dateEvent, profile: "candidate", decision: "camping" };
+  const request = { operation: "approveProgramCampingEvent", event, decisionSha256: proofSha256 };
+  assert(validDispatchEvent(event));
+  assert(validDateRequest(request));
+  assert(!validDateRequest({ ...request, facts: [] }));
+  assert(!validDateRequest({ ...request, event: { ...event, decision: "rosterAdditions" } }));
+  for (const operation of [
+    "approveProgramRosterEvent",
+    "approveProgramCandidateEvent",
+    "holdProgramCandidateEvent",
+  ])
+    assert(!validDateRequest({ ...request, operation }));
+  const prompt = eventPrompt(event, "/fixture/runbook.md");
+  assert.match(prompt, /candidate-camping-inspect/);
+  assert.match(prompt, /candidate-camping-approve/);
+  assert.doesNotMatch(prompt, /candidate-(?:roster|warning)/);
+  const unchanged = { ...approved, decisionSource: "candidateEvent", publicationId: null };
+  assert.deepEqual(
+    runDateReviewClient(["candidate-camping-approve", ...dateArgs, proofSha256], config, () =>
+      reply(unchanged),
+    ),
+    unchanged,
+  );
+  assert.throws(() =>
+    runDateReviewClient(["candidate-roster-approve", ...dateArgs, proofSha256], config, () =>
+      reply(unchanged),
+    ),
+  );
+});
+
 test("the roster decision crosses only the existing exact candidate capability", () => {
   const rosterEvent = { ...dateEvent, profile: "candidate", decision: "rosterAdditions" };
   const ready = {
@@ -490,12 +521,119 @@ test("the roster decision crosses only the existing exact candidate capability",
   const prompt = eventPrompt(rosterEvent, "/fixture/runbook.md");
   assert.match(prompt, /candidate-roster-inspect/);
   assert.match(prompt, /candidate-roster-approve/);
+  assert.match(prompt, /creationEvidence/);
   assert.doesNotMatch(prompt, /confirm-date-correction/);
+  const original = ready.additions[0];
+  const inspect = () =>
+    runDateReviewClient(["candidate-roster-inspect", ...dateArgs], config, launch);
+  const interval = ready.interval;
+  ready.interval = { startDate: null, endDate: null };
+  assert.throws(inspect);
+  const reviewedCredits = [
+    { raw: "Existing", label: "Existing", id: "artist_0", name: "Existing" },
+    { raw: "Reviewed Artiss", label: "Reviewed Artist", ...original.artists[0] },
+  ];
+  ready.additions = [
+    {
+      ...original,
+      field: "lineup",
+      evidence: { ...original.evidence, field: "lineup" },
+      reviewedCredits,
+    },
+  ];
+  assert.deepEqual(inspect(), ready);
+  for (const change of [
+    { id: "other" },
+    { name: "Other" },
+    { label: "Another" },
+    { raw: "Injected\u001bcontrol" },
+  ]) {
+    ready.additions[0].reviewedCredits = [reviewedCredits[0], { ...reviewedCredits[1], ...change }];
+    assert.throws(inspect);
+  }
+  ready.additions[0].reviewedCredits = reviewedCredits;
+  ready.interval = { startDate: "2027-12-30", endDate: "2028-01-02" };
+  assert.deepEqual(inspect(), ready);
+  for (const [startDate, endDate] of [
+    [interval.startDate, null],
+    [null, interval.endDate],
+    ["2027-11-30", "2028-01-02"],
+    ["2027-12-30", "2028-02-01"],
+    ["2027-02-29", "2027-03-01"],
+    ["2027-06-02", "2027-06-01"],
+    ["2028-01-01", "2028-01-02"],
+  ]) {
+    ready.interval = { startDate, endDate };
+    assert.throws(inspect, /Invalid roster review proof/);
+  }
+  ready.interval = interval;
+  assert.deepEqual(inspect(), ready);
+  ready.additions = [original];
   ready.additions[0].evidence.excerpt = "Reviewed\u001bArtist";
   assert.throws(
     () => runDateReviewClient(["candidate-roster-inspect", ...dateArgs], config, launch),
     /Invalid roster review additions/,
   );
+});
+
+test("signed roster inspection carries ordered zero-owner proposals with both source proofs", () => {
+  const event = { ...dateEvent, profile: "candidate", decision: "rosterAdditions" };
+  const interval = { startDate: proof.startDate, endDate: proof.endDate };
+  const entry = {
+    role: "entry",
+    sourceUrl: proof.sourceUrl,
+    observedAt: proof.observedAt,
+    contentHash: proof.documentSha256,
+    verificationSha256: "e".repeat(64),
+    interval,
+    credits: [
+      { name: "Act One", visibleIndex: 1, performerIndex: 0 },
+      { name: "Act Two", visibleIndex: 0, performerIndex: 1 },
+    ],
+  };
+  const evidence = {
+    field: "lineup",
+    adapter: "recipe-program",
+    sourceUrl: proof.sourceUrl + "/news/",
+    observedAt: proof.observedAt,
+    contentHash: "f".repeat(64),
+    excerpt: "Act One, Act Two",
+  };
+  const group = {
+    field: "lineup",
+    evidence,
+    creationEvidence: entry,
+    artists: entry.credits.map(({ name }) => ({ id: null, name, ownerCount: 0 })),
+  };
+  const ready = {
+    status: "ready",
+    binding: dateReady.binding,
+    intent: dateReady.intent,
+    interval,
+    additions: [group],
+    requiresRosterApproval: true,
+  };
+  const inspect = (addition) =>
+    runDateReviewClient(
+      ["candidate-roster-inspect", ...dateArgs],
+      config,
+      (_command, _args, { input }) =>
+        reply(
+          relayLineupRequest(JSON.parse(input), () => reply({ ...ready, additions: [addition] })),
+        ),
+    );
+  assert.equal(validDispatchEvent(event), true);
+  assert.deepEqual(inspect(group), ready);
+  for (const changed of [
+    { creationEvidence: undefined },
+    { creationEvidence: { ...entry, credits: entry.credits.slice(0, 1) } },
+    { creationEvidence: { ...entry, sourceUrl: evidence.sourceUrl } },
+    { creationEvidence: { ...entry, sourceUrl: "https://other.example.test/" } },
+    { creationEvidence: { ...entry, interval: { ...interval, startDate: "2027-08-19" } } },
+    { artists: group.artists.toReversed() },
+    { artists: [{ ...group.artists[0], ownerCount: 1 }] },
+  ])
+    assert.throws(() => inspect({ ...group, ...changed }));
 });
 
 test("whole-candidate review carries every changed field under the same restricted decision", async (t) => {
@@ -525,6 +663,42 @@ test("whole-candidate review carries every changed field under the same restrict
     requiresDateCorrection: true,
   };
   const approvedCandidate = { ...approved, decisionSource: "candidateEvent" };
+  const inspectMany = (evidence) =>
+    relayLineupRequest({ operation: "inspectProgramCandidateEvent", event: candidateEvent }, () =>
+      reply({ ...ready, evidence }),
+    );
+  const repeated = Array.from({ length: 80 }, (_, i) => ({
+    ...ready.evidence[0],
+    excerpt: "Date statement " + i,
+  }));
+  assert.deepEqual(inspectMany(repeated).evidence, repeated);
+  const inspectInterval = (startDate, endDate) => {
+    const body = {
+      ...ready,
+      before: { startDate, endDate: "2027-12-31" },
+      after: { startDate, endDate },
+      changes: [
+        {
+          field: "endDate",
+          kind: "date_changed",
+          before: "2027-12-31",
+          after: endDate,
+          reviewRequired: true,
+        },
+      ],
+    };
+    return relayLineupRequest(
+      { operation: "inspectProgramCandidateEvent", event: candidateEvent },
+      () => reply(body),
+    );
+  };
+  assert.equal(inspectInterval("2027-12-30", "2028-01-01").status, "ready");
+  assert.throws(() => inspectInterval("2027-11-30", "2028-01-01"));
+  assert.throws(() => inspectInterval("2027-12-30", "2028-02-01"));
+  assert.throws(() => inspectInterval("2027-12-30", "2029-01-01"));
+  assert.throws(() => inspectInterval("2027-12-30", "2028-01-32"));
+  assert.throws(() => inspectMany([...repeated, repeated[0]]));
+  assert.throws(() => inspectMany(repeated.map((item) => ({ ...item, excerpt: "é".repeat(900) }))));
   const recorded = [];
   const launch = (_command, _options, { input }) => {
     const response = relayLineupRequest(JSON.parse(input), (_node, _arguments, opts) => {
@@ -603,6 +777,55 @@ test("whole-candidate review carries every changed field under the same restrict
   assert.equal(sent.length, 1);
   assert.ok(sent[0].message.includes("candidate-inspect " + args.join(" ")));
   assert.match(sent[0].message, /entire change set/);
+});
+
+test("complete candidate hold accepts policy-only reasons and cannot approve facts", () => {
+  const event = { ...dateEvent, profile: "candidate", decision: "completeCandidateHold" };
+  assert.equal(validDispatchEvent(event), true);
+  assert.equal(
+    validDateRequest({
+      operation: "approveProgramCandidateEvent",
+      event,
+      decisionSha256: proofSha256,
+      confirmDateCorrection: true,
+    }),
+    false,
+  );
+  const ready = {
+    status: "ready",
+    reason: "unresolvedCandidate",
+    editionYear: 2027,
+    revision: 1,
+    decisionSha256: proofSha256,
+    planSha256: "c".repeat(64),
+    changeCount: 2,
+    warningCount: 0,
+    warnings: [],
+    reasonCount: 2,
+    reviewReasons: ["Date correction", "Artist removal"],
+  };
+  const held = { status: "held", reason: "unresolvedCandidate", auditId: "hold_1" };
+  const launch = (_command, _options, { input }) => {
+    const response = relayLineupRequest(JSON.parse(input), (_node, _arguments, opts) => {
+      const request = JSON.parse(opts.input);
+      assert.deepEqual(request.event, event);
+      return reply(request.operation === "inspectProgramCandidateEvent" ? ready : held);
+    });
+    return reply(response);
+  };
+  const inspect = ["candidate-complete-inspect", ...dateArgs];
+  assert.deepEqual(runDateReviewClient(inspect, config, launch), ready);
+  assert.deepEqual(
+    runDateReviewClient(["candidate-complete-hold", ...dateArgs, proofSha256], config, launch),
+    held,
+  );
+  assert.throws(() =>
+    runDateReviewClient(inspect, config, () => reply({ ...ready, reasonCount: 0 })),
+  );
+  const prompt = eventPrompt(event, "/fixture-runbook");
+  assert.match(prompt, /candidate-complete-inspect/u);
+  assert.match(prompt, /candidate-complete-hold/u);
+  assert.doesNotMatch(prompt, /candidate-approve|confirm-date-correction/u);
 });
 
 test("whole-candidate warning holds use the existing protected transport without date approval", () => {

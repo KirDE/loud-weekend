@@ -18,6 +18,14 @@ export const programCandidateField = z.enum([
 ] as const satisfies readonly (keyof typeof candidateFactsShape)[]);
 type CandidateField = z.infer<typeof programCandidateField>;
 
+export function undatedAnnouncementFields(fields: readonly string[]) {
+  return (
+    fields.includes("lineup") &&
+    fields.includes("status") &&
+    fields.length === (fields.includes("ticketsUrl") ? 3 : 2)
+  );
+}
+
 const url = z.string().max(MAX_DOCUMENT_URL_LENGTH);
 const editionYears = z.array(z.int().min(2000).max(2099)).max(8);
 const fieldEvidence = z.strictObject({
@@ -46,7 +54,7 @@ export type ProgramCandidateAuthority = {
   sourceUrl: string;
   festivalSlug: string;
   editionYear: number;
-  allowedFields: readonly CandidateField[];
+  allowedFields: readonly (CandidateField | "camping")[];
 };
 
 function isPublicationUrl(value: string) {

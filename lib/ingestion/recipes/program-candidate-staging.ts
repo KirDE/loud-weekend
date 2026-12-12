@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { publishLockedProgramCandidate } from "../../catalog/publication.ts";
-import { completeRecipeSourceLease } from "../lease.ts";
+import { type AdminRecipeRefresh, completeRecipeSourceLease } from "../lease.ts";
 import {
   createIngestionRun,
   finishIngestionRun,
@@ -26,7 +26,9 @@ export async function stageProgramCandidate(
     sourceCommit,
     trigger,
     earlyRequestId,
+    adminRefresh,
   }: {
+    adminRefresh?: AdminRecipeRefresh;
     sourceCommit: string;
     trigger: "SCHEDULE" | "MANUAL";
     earlyRequestId?: string;
@@ -48,6 +50,7 @@ export async function stageProgramCandidate(
     match.baseline,
     programCandidate,
     match.programCandidatePolicy ?? match.programReviewOnly,
+    adminRefresh ? "adminRefresh" : undefined,
   );
   if (plan.status === "blocked") return plan;
   const { result } = plan;
@@ -140,7 +143,7 @@ export async function stageProgramCandidate(
   };
   const completed = earlyRequestId
     ? await completeEarlyObservation(tx, earlyRequestId, completion, pin)
-    : await completeRecipeSourceLease(tx, completion, pin);
+    : await completeRecipeSourceLease(tx, completion, pin, undefined, adminRefresh?.nextRunAt);
   if (!completed) throw new Error("Native ingestion candidate lost its source lease");
   await recordSuccessfulIngestionCheck(tx, festivalSlug, endedAt, stored.id);
   await finishIngestionRun(tx, run.id, endedAt);

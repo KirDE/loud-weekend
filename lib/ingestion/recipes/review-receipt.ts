@@ -63,6 +63,7 @@ export function readStagedRecipeDecisionCandidate(
       festivalSlug: true,
       attempt: {
         select: {
+          run: { select: { trigger: true } },
           endedAt: true,
           requestedUrl: true,
           recipeCapture: {

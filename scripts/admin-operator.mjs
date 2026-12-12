@@ -1,3 +1,4 @@
+import { fstatSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import {
@@ -40,7 +41,8 @@ async function expectedRelease() {
 
 function command([method, target, ...extra]) {
   if (extra.length) throw new Error("Too many arguments.");
-  if (["enable", "disable"].includes(method) && target === undefined) return { method };
+  if (["enable", "disable", "shadow-program"].includes(method) && target === undefined)
+    return { method };
   if (!["GET", "POST", "PATCH", "PUT", "DELETE"].includes(method) || !target?.startsWith("/"))
     throw new Error("Invalid operator request.");
   if (/[#\s\\]/.test(target)) throw new Error("Invalid operator path.");
@@ -90,16 +92,10 @@ async function setOperatorEnabled(db, enabled) {
   });
 }
 
-async function sendAdminRequest(db, { method, pathname, query }) {
+async function runningRelease() {
   const port = Number(process.env.PORT ?? 3100);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid local port.");
   const loopback = `http://127.0.0.1:${port}`;
-  const origin = new URL(process.env.APP_URL).origin;
-  if (!/^https?:\/\//.test(origin)) throw new Error("Invalid application origin.");
-  const bytes = method === "GET" ? undefined : await readBytes(process.stdin, 5 * 1024 * 1024);
-  const body = bytes?.length ? bytes : undefined;
-  if (body) JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
-
   const deployment = await expectedRelease();
   if (deployment !== undefined) {
     const health = await fetch(`${loopback}/api/health/deployment/`, {
@@ -110,6 +106,55 @@ async function sendAdminRequest(db, { method, pathname, query }) {
       throw new Error("The running web release differs from the operator release.");
   }
 
+  return { loopback, deployment };
+}
+
+async function shadowProgram(db) {
+  if (process.stdout.isTTY || fstatSync(1).isFile())
+    throw new Error("A private output pipe is required.");
+  const { inspectProgramShadow, programShadowInput } =
+    await import("../lib/ingestion/recipes/shadow.ts");
+  const bytes = await readBytes(process.stdin, 4096);
+  const { release, ...input } = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  const pins = programShadowInput.parse(input);
+  const { deployment } = await runningRelease();
+  if (!/^[0-9a-f]{40}$/.test(deployment) || deployment !== release)
+    throw new Error("The release pin does not match.");
+  const detail = {
+    method: "shadow-program",
+    sourceId: pins.sourceId,
+    revision: pins.revision,
+    deployment,
+  };
+  await locked(db, async (tx, user) => {
+    if (user?.role !== "ADMIN") throw new Error("The automation administrator is disabled.");
+    await audit(tx, "dispatched", user.id, detail);
+  });
+  let result;
+  let enabled;
+  try {
+    const shadow = await inspectProgramShadow(db, OPERATOR_ID, pins);
+    if ((await runningRelease()).deployment !== deployment) throw new Error("The release changed.");
+    result = shadow;
+  } finally {
+    enabled = await locked(db, async (tx, user) => {
+      const status = user?.role === "ADMIN" ? (result?.status ?? "failed") : "revoked";
+      await audit(tx, "finished", OPERATOR_ID, { ...detail, status });
+      return user?.role === "ADMIN";
+    });
+  }
+  if (!enabled) throw new Error("The automation administrator is disabled.");
+  process.stdout.write(JSON.stringify({ deployment, ...result }) + "\n");
+  if (result.status !== "captured") process.exitCode = 3;
+}
+
+async function sendAdminRequest(db, { method, pathname, query }) {
+  const origin = new URL(process.env.APP_URL).origin;
+  if (!/^https?:\/\//.test(origin)) throw new Error("Invalid application origin.");
+  const bytes = method === "GET" ? undefined : await readBytes(process.stdin, 5 * 1024 * 1024);
+  const body = bytes?.length ? bytes : undefined;
+  if (body) JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
+  const { loopback } = await runningRelease();
   const token = newSessionToken();
   const { id } = await locked(db, async (tx, user) => {
     if (user?.role !== "ADMIN") throw new Error("The automation administrator is disabled.");
@@ -160,7 +205,9 @@ function fail() {
 try {
   const request = command(process.argv.slice(2));
   db = createPrismaClient();
-  if (request.pathname) {
+  if (request.method === "shadow-program") {
+    await shadowProgram(db);
+  } else if (request.pathname) {
     const { status, output } = await sendAdminRequest(db, request);
     if (output) console.log(output);
     process.exitCode = status >= 200 && status < 300 ? 0 : 3;

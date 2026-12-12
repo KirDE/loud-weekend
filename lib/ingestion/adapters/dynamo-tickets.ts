@@ -1,7 +1,8 @@
+import { PAYLOGIC_API as api, readPaylogicStock } from "../providers/paylogic.ts";
 // Official ticket announcements alone are not current inventory. Read only the
 // browser shop's public sale/storefront GETs; no basket, order or provider writes.
 const origin = "https://dynamo-metalfest.nl";
-const api = "https://shopping-api.paylogic.com";
+
 const bundleId = "festival-radar-dynamo-tickets";
 const text = (html: string) =>
   html
@@ -81,7 +82,7 @@ export async function discoverDynamoTickets(
         .filter((u) => /^https:\/\/dynamo-metalfest\.nl\/[a-z0-9-]+\/$/.test(u)),
     ),
   ].slice(0, 4);
-  const documents: TicketDocument[] = [];
+  const documents = [];
   for (const url of urls) {
     const article = await load(url),
       body = widget(article);
@@ -92,74 +93,19 @@ export async function discoverDynamoTickets(
     if (canonical !== url || !/\b2027\b/.test(text(body))) continue;
     const shopUrl = shopLink(body);
     if (!shopUrl) continue;
-    const saleUrl = api + "/sales/" + shopUrl.split("/").at(-1);
-    // Shop-issued anonymous bearer stays in memory and goes ONLY to this fixed
-    // API storefront. Never serialize raw sale data, JWT, prices or tracking tags.
-    const sale = JSON.parse(await load(saleUrl));
-    if (
-      sale._links?.self?.href !== saleUrl ||
-      typeof sale.jwt_token !== "string" ||
-      !sale.jwt_token ||
-      sale.jwt_token.length > 10000
-    )
-      throw new Error("Dynamo public sale identity missing");
-    const storefront = JSON.parse(
-      await load(api + "/storefront?" + new URLSearchParams({ sale: saleUrl }), {
-        authorization: "Bearer " + sale.jwt_token,
-      }),
+
+    const stock = await readPaylogicStock(
+      { provider: "paylogic", by: "sale", saleId: shopUrl.split("/").at(-1)! },
+      async (target, headers) => {
+        const payload = await load(target, headers);
+        try {
+          return JSON.parse(payload);
+        } catch {
+          throw new SyntaxError("Invalid public sale or storefront JSON");
+        }
+      },
     );
-    const event = sale._embedded?.["shop:event"],
-      shopEvent = storefront._embedded?.["shop:event"];
-    const products = storefront._embedded?.["shop:product"];
-    if (!Array.isArray(products) || products.length > 100 || !Array.isArray(storefront.categories))
-      throw new Error("Dynamo storefront structure missing");
-    const items: Item[] = [];
-    const collect = (categories: Record<string, unknown>[], depth = 0) => {
-      if (depth > 5 || categories.length > 100)
-        throw new Error("Dynamo storefront categories unbounded");
-      for (const category of categories) {
-        if (Array.isArray(category.items))
-          for (const item of category.items) {
-            if (items.length >= 100) throw new Error("Dynamo storefront items unbounded");
-            items.push({
-              product: item.product,
-              soldOut: item.is_sold_out,
-              max: item.max_quantity,
-              combo: item.combo,
-            });
-          }
-        if (Array.isArray(category.categories)) collect(category.categories, depth + 1);
-      }
-    };
-    collect(storefront.categories);
-    documents.push({
-      url,
-      body,
-      shopUrl,
-      saleUrl,
-      saleState: sale.state,
-      saleStart: sale.start_date,
-      saleEnd: sale.end_date,
-      eventUrl: event?._links?.self?.href,
-      eventTitle: event?.title?.en,
-      shopEventUrl: shopEvent?._links?.self?.href,
-      shopEventTitle: shopEvent?.title?.en,
-      eventShopUrl: shopEvent?._links?.["shop:ticketshop"]?.href,
-      city: shopEvent?.location?.city,
-      generated: storefront.generated_on,
-      soldOut: storefront.is_sold_out,
-      items,
-      products: products.map((p) => ({
-        url: p._links?.self?.href,
-        eventUrl: p._links?.["shop:event"]?.href,
-        name: p.name?.en,
-        type: p.type,
-        separate: p.separately_saleable,
-        membership: p.requires_membership,
-        start: p.sale_start,
-        end: p.sale_end,
-      })),
-    });
+    documents.push({ url, body, shopUrl, ...stock });
   }
   return (
     html +

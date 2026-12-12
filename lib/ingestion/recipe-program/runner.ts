@@ -2,14 +2,22 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import { z } from "zod";
 import { browserPreload } from "./browser-preload.ts";
+import type { RecipeBinding } from "../recipes/schema.ts";
+import { logoProjection, pageFormat, pageLogo } from "../public-page-route.mjs";
 import {
   isRecipeProgramSource,
+  MAX_SEQUENCE_PAGES,
+  SEQUENCE_PAGE_BYTES,
+  SEQUENCE_BODY_BYTES,
   programFailure,
   type RecipeProgramInput,
   type RecipeProgramResult,
 } from "./protocol.ts";
 
 export {
+  MAX_SEQUENCE_PAGES,
+  SEQUENCE_PAGE_BYTES,
+  SEQUENCE_BODY_BYTES,
   MAX_RECIPE_PROGRAM_BYTES,
   MAX_RECIPE_PROGRAM_OUTPUT_BYTES,
   RECIPE_PROGRAM_ENGINE,
@@ -37,28 +45,89 @@ const programInput = z.strictObject({
   editionYear: z.int().min(1900).max(9999),
   documents: z.array(document).min(1).max(4),
 });
+const sequenceInput = programInput.extend({
+  documents: z
+    .array(
+      document.extend({
+        format: z.enum(["html", "json"]),
+        body: z.string().max(SEQUENCE_PAGE_BYTES),
+      }),
+    )
+    .min(1)
+    .max(MAX_SEQUENCE_PAGES),
+});
 
-/** Execute one immutable, self-contained script with exact captured input and no guest host bridge. */
-export async function runRecipeProgram(
+/** The parser receives ordered, distinct captures. This check grants no network authority. */
+export function runPageSequenceProgram(
   source: string,
   input: RecipeProgramInput,
   deadline?: number,
+) {
+  return runProgram(source, input, deadline, true);
+}
+
+export function runnerForBinding(binding: RecipeBinding): typeof runRecipeProgram {
+  const sequence = binding.pageSequence;
+  if (!sequence) return runRecipeProgram;
+  return (source, input, deadline) => runProgram(source, input, deadline, true, binding);
+}
+
+/** Execute one immutable, self-contained script with exact captured input and no guest host bridge. */
+export function runRecipeProgram(source: string, input: RecipeProgramInput, deadline?: number) {
+  return runProgram(source, input, deadline, false);
+}
+
+async function runProgram(
+  source: string,
+  input: RecipeProgramInput,
+  deadline: number | undefined,
+  sequence: boolean,
+  binding?: RecipeBinding,
 ): Promise<RecipeProgramResult> {
   if (!isRecipeProgramSource(source)) return programFailure("invalidProgram");
-  if (!Array.isArray(input?.documents) || input.documents.length > 4)
+  if (
+    !Array.isArray(input?.documents) ||
+    input.documents.length > (sequence ? MAX_SEQUENCE_PAGES : 4)
+  )
     return programFailure("invalidInput");
-  const parsed = programInput.safeParse(input);
+  const parsed = (sequence ? sequenceInput : programInput).safeParse(input);
   if (!parsed.success) return programFailure("invalidInput");
   const seen = new Set<string>();
   let bytes = 0;
-  for (const { body, stepId } of parsed.data.documents) {
+  const { documents } = parsed.data;
+  for (const [index, { body, stepId, url, observedAt }] of documents.entries()) {
     const size = Buffer.byteLength(body);
-    if (size === 0 || size > MiB || !body.isWellFormed() || seen.has(stepId))
+    const identity = sequence ? url : stepId;
+    if (
+      size === 0 ||
+      size > (sequence ? SEQUENCE_PAGE_BYTES : MiB) ||
+      !body.isWellFormed() ||
+      seen.has(identity)
+    )
       return programFailure("invalidInput");
-    seen.add(stepId);
+    if (sequence) {
+      const target = new URL(url);
+      const logo = binding?.pageSequence && pageLogo(binding.pageSequence.routes, url);
+      if (
+        stepId !== (index ? "page-" + index : "entry") ||
+        (binding?.pageSequence
+          ? index === 0
+            ? url !== binding.origin + binding.entryPath
+            : pageFormat(binding.origin, binding.pageSequence.routes, url) !==
+              documents[index].format
+          : target.origin !== new URL(documents[0].url).origin) ||
+        (logo &&
+          (!seen.has(binding!.origin + logo.parentPath) ||
+            body !== logoProjection(url, logo.sha256))) ||
+        target.origin + target.pathname + target.search !== url ||
+        (index && observedAt < documents[index - 1].observedAt)
+      )
+        return programFailure("invalidInput");
+    }
+    seen.add(identity);
     bytes += size;
+    if (bytes > (sequence ? SEQUENCE_BODY_BYTES : 2 * MiB)) return programFailure("invalidInput");
   }
-  if (bytes > 2 * MiB) return programFailure("invalidInput");
   if (activePrograms >= MAX_ACTIVE_PROGRAMS) return programFailure("resourceLimit");
   activePrograms++;
   try {

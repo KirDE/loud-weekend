@@ -53,7 +53,7 @@ const legacy = (body) => extractFestivalCandidate(body, source, observedAt);
 const verify = (body, candidate, approved = authority) =>
   verifyProgramCandidateEvidence(
     { candidate, sourceProof: proof },
-    { stepId: "entry", url, format: "html", observedAt, body },
+    [{ stepId: "entry", url, format: "html", observedAt, body }],
     approved,
   );
 const blocked = { status: "blocked", reason: "programCandidateEvidenceUnproven" };

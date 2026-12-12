@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { fingerprint } from "../agent-contract.ts";
+import { currentCampingEvidence } from "../camping-candidate.ts";
 import { recipeEventPrefix, queueImportEvent } from "../import-event-queue.ts";
 import { hasStoredVerificationChild } from "../recipe-program/stored-verification.ts";
 import { readActiveStoredRecipe } from "./activation.ts";
@@ -11,14 +12,14 @@ import {
   archiveReviewEvidence,
   readArchiveReviewEpisode,
 } from "./archive-review-episode.ts";
-import { RECIPE_WORKER_LABEL } from "./capture-store.ts";
+import { programBodyCount, RECIPE_WORKER_LABEL } from "./capture-store.ts";
 import {
   catalogueContextMatches,
   decodeRecipeCatalogueContext,
   readRecipeCatalogueContext,
 } from "./catalogue-context.ts";
 import { isArchiveWatchSource, RecipeNotApplicableError } from "./drafts.ts";
-import { nativeProgramDocumentCount } from "./program-captures.ts";
+import { validNativeProgramCount } from "./program-captures.ts";
 import { readProgramDiagnosticAcknowledgement } from "./program-candidate-acknowledgement.ts";
 import { programDiagnosticEpisodeIsOpen } from "./program-candidate-receipt.ts";
 import { programRepairFailureIsCurrent } from "./program-repair-event.ts";
@@ -61,10 +62,14 @@ const admissionDispatch = review.extend({
   manifestSha256: digest,
 });
 const dateDispatch = admissionDispatch.extend({ profile: z.literal("dates") });
-export const candidateWarningDecision = z.enum(["warningHold", "admissionWarningHold"]);
+export const candidateWarningDecision = z.enum([
+  "warningHold",
+  "admissionWarningHold",
+  "completeCandidateHold",
+]);
 const candidateDispatch = admissionDispatch.extend({
   profile: z.literal("candidate"),
-  decision: z.union([candidateWarningDecision, z.literal("rosterAdditions")]).optional(),
+  decision: z.union([candidateWarningDecision, z.enum(["rosterAdditions", "camping"])]).optional(),
 });
 const programRepairDispatch = failure.extend({
   profile: z.literal("program-repair"),
@@ -166,6 +171,7 @@ export async function readRecipeImportEvent(db: Prisma.TransactionClient, attemp
           outboxKey(attemptId),
           outboxKey(attemptId, { profile: "dates" }),
           outboxKey(attemptId, { profile: "candidate" }),
+          outboxKey(attemptId, { profile: "candidate", decision: "camping" }),
           outboxKey(attemptId, { profile: "candidate", decision: "warningHold" }),
           outboxKey(attemptId, { profile: "candidate", decision: "admissionWarningHold" }),
           outboxKey(attemptId, { profile: "candidate", decision: "rosterAdditions" }),
@@ -430,6 +436,11 @@ export async function prepareRecipeImportEvent(
           ? dispatch.profile === "dates" || dispatch.profile === "candidate"
             ? (dispatch.profile === "candidate"
                 ? !("profile" in selection.programAuthority) ||
+                  (dispatch.decision === "camping") !==
+                    Boolean(selection.programAuthority.evidenceAuthority.camping) ||
+                  (dispatch.decision === "completeCandidateHold" &&
+                    !selection.programAuthority.evidenceAuthority.storedVerification
+                      ?.completeCandidate) ||
                   (dispatch.decision === "rosterAdditions" &&
                     !selection.programAuthority.evidenceAuthority.storedVerification
                       ?.reviewRosterAdditions &&
@@ -565,25 +576,25 @@ export async function prepareRecipeImportEvent(
           )
             return {};
           const manifest = readSealedRecipeManifest(capture.manifest, capture.manifestSha256);
-          const expectedDocuments =
-            dispatch.profile === "candidate" ? nativeProgramDocumentCount(selection.binding) : 1;
           if (
             manifest?.version !== 3 ||
             manifest.programSha256 !== selection.programSha256 ||
-            !expectedDocuments ||
+            !(dispatch.profile === "candidate"
+              ? validNativeProgramCount(selection.binding, manifest.documents.length)
+              : manifest.documents.length === 1) ||
             manifest.pairSha256 !== programPairSha256(selection) ||
             manifest.expiresAt !== capture.expiresAt.toISOString() ||
-            manifest.documents.length !== expectedDocuments ||
             manifest.documents[0].url !== source.url ||
             manifest.documents[0].format !== "html" ||
             !programAcquisitionMatches(
               selection.binding,
               manifest.documents,
               manifest.linkedHtml,
+              manifest.pageSequence,
             ) ||
             manifest.documents.some(({ observedAt }) => observedAt > completedAt) ||
             (await tx.importerRecipeCaptureBody.count({ where: { runId: capture.id } })) !==
-              expectedDocuments + 1 ||
+              programBodyCount(manifest) ||
             !(await matchesRecipeStagingAudit(tx, candidate.id, {
               captureId: capture.id,
               manifestSha256: capture.manifestSha256,
@@ -601,6 +612,8 @@ export async function prepareRecipeImportEvent(
             const admissionHold = dispatch.decision === "admissionWarningHold";
             if (
               manifest.programResult?.outcome.status !== "candidate" ||
+              (dispatch.decision === "camping" &&
+                !currentCampingEvidence(manifest.documents[0].observedAt, now)) ||
               manifest.programResult.outcome.diagnostic !== (dispatch.decision === "warningHold") ||
               (admissionHold &&
                 (!("profile" in selection.programAuthority) ||
@@ -609,7 +622,7 @@ export async function prepareRecipeImportEvent(
                   )))
             )
               return {};
-            if (dispatch.decision && dispatch.decision !== "rosterAdditions") {
+            if (candidateWarningDecision.safeParse(dispatch.decision).success) {
               const diagnostic = await readProgramDiagnosticAcknowledgement(
                 tx,
                 { ...dispatch, eventId },

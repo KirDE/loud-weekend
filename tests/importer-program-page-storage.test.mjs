@@ -1,0 +1,387 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  RECIPE_PROGRAM_ENGINE,
+  SEQUENCE_PAGE_BYTES,
+} from "../lib/ingestion/recipe-program/protocol.ts";
+import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
+import {
+  decodeRecipeCapturePayload,
+  readApprovedProgramControl,
+  storeApprovedProgramControl,
+  storeWorkerRecipeCaptures,
+} from "../lib/ingestion/recipes/capture-store.ts";
+import { proveProgramHtmlChainCaptures } from "../lib/ingestion/recipes/program-captures.ts";
+import {
+  prepareProgramCaptureSet,
+  captureStorageManifest,
+  programAcquisitionMatches,
+  readSealedRecipeManifest,
+  verifyRetainedProgramCaptures,
+  verifySealedProgramCaptures,
+} from "../lib/ingestion/recipes/sealed-replay.ts";
+
+const now = "2026-04-04T10:00:00.000Z";
+const expiry = "2026-04-05T10:00:00.000Z";
+const origin = "https://festival.example.test";
+const binding = {
+  version: 1,
+  bindingId: "pages",
+  revision: 1,
+  editionYear: 2027,
+  origin,
+  entryPath: "/",
+  documentPaths: ["/"],
+  pageSequence: {
+    maxPages: 9,
+    routes: [
+      { path: "/list/", format: "html" },
+      { path: "/data/", format: "json" },
+      { prefix: "/posts/", selector: "a" },
+    ],
+    discovery: `function parse({ documents }) {
+      if (documents.length === 1) return { next: [{path:"/list/",parent:0},{path:"/data/",parent:0}] };
+      return { next: documents.length === 3 ? ["one","two","three"].map(id => ({
+        path:"/posts/"+id+"/",parent:1
+      })) : [] };
+    }`,
+  },
+};
+const recipe = {
+  version: 2,
+  recipeId: "pages",
+  revision: 1,
+  engine: RECIPE_PROGRAM_ENGINE,
+  source: "function parse() { return {candidate:{}} }",
+  verification: "function parse({documents}) { return {count: documents.length} }",
+};
+const draft = { binding, recipe, revision: 1, programSha256: sha256Text(recipe.source) };
+const scope = { sourceId: "source", actorId: "admin", draft };
+const result = { status: "parsed", value: { candidate: {} } };
+const verification = { status: "parsed", value: { count: 6 } };
+const payload = JSON.stringify({ result, verification });
+const program = { payload, outcome: { status: "candidate", diagnostic: false } };
+const links = ["one", "two", "three"].map((id) => `<a href="/posts/${id}/">${id}</a>`).join("");
+const paths = ["/", "/list/", "/data/", "/posts/one/", "/posts/two/", "/posts/three/"];
+function pages(bodies = ["entry", links, "{}", "one", "two", "three"]) {
+  return paths.map((path, i) => ({
+    url: origin + path,
+    format: i === 2 ? "json" : "html",
+    body: bodies[i],
+    observedAt: now,
+  }));
+}
+const receipts = pages().map(({ url, format }) => ({
+  requestedUrl: url,
+  finalUrl: url,
+  redirects: [],
+  status: 200,
+  contentType: format === "html" ? "text/html" : "application/json",
+}));
+function store(charged = 0) {
+  let run;
+  return {
+    $queryRaw: async () => [{ charged: BigInt(charged) }],
+    importerRecipeCaptureRun: {
+      create: async ({ data }) => (run = { ...data, id: "capture", draft, pin: null }),
+      findUnique: async () => run,
+    },
+    importerRecipeCaptureBody: { findMany: async () => run.bodies.create.toReversed() },
+  };
+}
+test("page controls preserve every receipt and exact UTF-8 bytes through three unordered slots", async () => {
+  const size = SEQUENCE_PAGE_BYTES;
+  const captures = pages([
+    "x".repeat(size - 1),
+    "🎼" + links,
+    "{}",
+    "y".repeat(size - 6 - links.length),
+    "🎼",
+    "\uFEFFthree",
+  ]);
+  const proof = await proveProgramHtmlChainCaptures(binding, captures);
+  const db = store();
+  const run = await storeApprovedProgramControl(db, scope, captures, receipts, now, proof);
+  const rows = run.bodies.create;
+  assert.deepEqual(
+    rows.map((row) => row.position),
+    [0, 1, 2],
+  );
+  assert.deepEqual(
+    rows.map((row) => row.body.length),
+    [size, size, 11],
+  );
+  assert.deepEqual(
+    Buffer.concat(rows.map((row) => row.body)),
+    Buffer.from(captures.map((c) => c.body).join("")),
+  );
+  const manifest = readSealedRecipeManifest(run.manifest, run.manifestSha256);
+  assert.equal(manifest.pageSequence, true);
+  assert.deepEqual(
+    manifest.documents.map((d) => d.acquisition),
+    receipts,
+  );
+  assert.deepEqual(
+    manifest.documents.map((d) => d.sha256),
+    captures.map((c) => sha256Text(c.body)),
+  );
+  const key = {
+    ...scope,
+    id: run.id,
+    manifestSha256: run.manifestSha256,
+    expiresAt: run.expiresAt.toISOString(),
+  };
+  const restored = await readApprovedProgramControl(db, key, now);
+  assert.deepEqual(restored.captures, captures);
+  assert.ok(restored.chainProof);
+  assert.equal(await readApprovedProgramControl(db, key, key.expiresAt), null);
+  const [a, b, c] = rows;
+  for (const broken of [
+    [a, c],
+    [a, a, c],
+    [a, b, c, c],
+    [a, b, { ...c, position: 3 }],
+    [a, b, { ...c, body: c.body.subarray(1) }],
+    [a, b, { ...c, body: Buffer.concat([c.body, Buffer.from("x")]) }],
+    [{ ...a, body: b.body }, { ...b, body: a.body }, c],
+    [
+      { ...a, body: a.body.subarray(0, -1) },
+      { ...b, body: Buffer.concat([a.body.subarray(-1), b.body]) },
+      c,
+    ],
+  ])
+    assert.equal(decodeRecipeCapturePayload(manifest, broken), null);
+});
+
+test("page workers reserve position three for the checked result even with one populated chunk", async () => {
+  const observedAt = new Date(Date.now() - 1000).toISOString();
+  const captures = pages().map((c) => ({ ...c, observedAt }));
+  const proof = await proveProgramHtmlChainCaptures(binding, captures);
+  const db = store();
+  const editionId = "edition";
+  const source = {
+    editionId,
+    editionYear: binding.editionYear,
+    festivalId: "festival",
+    url: origin + "/",
+    edition: { year: binding.editionYear, festivalId: "festival", recordState: "CURRENT" },
+    requestHeaders: null,
+    fetchUrl: null,
+    followLinkPattern: null,
+  };
+  const claimedAt = new Date(observedAt);
+  const tx = {
+    ...db,
+    importerRecipeDraft: { findUnique: async () => ({ ...draft, editionId }) },
+    festivalSource: { findUnique: async () => source },
+    recipeAttemptPin: { findUnique: async () => null },
+    $queryRaw: async () => [{ claimedAt, active: true, charged: 0n }],
+  };
+  const run = await storeWorkerRecipeCaptures(
+    { $transaction: (callback) => callback(tx) },
+    { sourceId: scope.sourceId, revision: 1 },
+    captures,
+    { owner: "worker", id: "pin", updatedAt: claimedAt },
+    receipts,
+    undefined,
+    { result, verification, outcome: program.outcome },
+    proof,
+  );
+  const manifest = readSealedRecipeManifest(run.manifest, run.manifestSha256);
+  const [chunk, output] = run.bodies.create;
+  assert.deepEqual(
+    run.bodies.create.map((r) => r.position),
+    [0, 3],
+  );
+  const { captures: restored, programPayload } = decodeRecipeCapturePayload(manifest, [
+    output,
+    chunk,
+  ]);
+  assert.deepEqual(restored, captures);
+  assert.equal(programPayload, payload);
+  const verified = await verifyRetainedProgramCaptures(
+    binding,
+    recipe,
+    run.manifestSha256,
+    manifest,
+    restored,
+    run.recordedAt.toISOString(),
+    programPayload,
+  );
+  assert.equal(verified.status, "verified");
+  assert.deepEqual(verified.programResult, result);
+  assert.deepEqual(verified.verificationResult, verification);
+  const corrupt = (row, byte) => ({ ...row, body: Buffer.from(row.body).fill(byte, 0, 1) });
+  for (const rows of [
+    [chunk],
+    [chunk, chunk],
+    [chunk, output, output],
+    [chunk, { ...output, position: 1 }],
+    [corrupt(chunk, 0xff), output],
+    [corrupt(chunk, 65), output],
+    [chunk, corrupt(output, 65)],
+  ])
+    assert.equal(decodeRecipeCapturePayload(manifest, rows), null);
+});
+
+test("page authority, ordering, receipt replay, expiry and ordinary limits fail closed", async () => {
+  const captures = pages();
+  const proof = await proveProgramHtmlChainCaptures(binding, captures);
+  const prepare = (acquisition) =>
+    prepareProgramCaptureSet(binding, recipe, captures, expiry, acquisition, program, proof);
+  const { manifest, sha256 } = prepare(receipts);
+  const { pageSequence, ...direct } = binding;
+  assert.equal(programAcquisitionMatches(direct, manifest.documents, undefined, true), false);
+  assert.equal(programAcquisitionMatches(binding, manifest.documents), false);
+  assert.equal(
+    programAcquisitionMatches(
+      { ...binding, pageSequence: { ...pageSequence, maxPages: 5 } },
+      manifest.documents,
+      undefined,
+      true,
+    ),
+    false,
+  );
+  assert.throws(() => prepareProgramCaptureSet(binding, recipe, captures, expiry, receipts));
+  assert.throws(() => prepare(receipts.toReversed()));
+  assert.throws(() => prepare(receipts.slice(1)));
+  for (const change of [
+    { contentType: null },
+    { contentType: "text/html" },
+    { status: 204 },
+    { finalUrl: origin + "/other/" },
+  ])
+    assert.throws(() => prepare(receipts.map((r, i) => (i === 2 ? { ...r, ...change } : r))));
+  const verify = (docs, source = binding) =>
+    verifySealedProgramCaptures(source, recipe, sha256, manifest, docs, now, payload, proof);
+  assert.equal(verify(captures, direct).status, "invalid");
+  assert.equal(verify(captures.toReversed()).status, "invalid");
+  assert.equal(verify(captures.slice(0, -1)).reason, "missingDocument");
+  assert.equal(verify(captures.with(3, captures[4])).status, "invalid");
+  assert.equal(verify(captures.with(4, { ...captures[4], body: "changed" })).status, "invalid");
+  assert.equal(
+    verifySealedProgramCaptures(binding, recipe, sha256, manifest, captures, now, payload).status,
+    "invalid",
+  );
+  assert.equal(
+    (
+      await verifyRetainedProgramCaptures(
+        binding,
+        recipe,
+        sha256,
+        manifest,
+        captures,
+        expiry,
+        payload,
+      )
+    ).reason,
+    "expired",
+  );
+  const compact = captureStorageManifest(manifest);
+  // Even a freshly sealed set cannot invent an anchor missing from the recorded parent.
+  const replacement = links.replace("/posts/two/", "/posts/old/");
+  const forgedParent = structuredClone(manifest);
+  forgedParent.documents[1].sha256 = sha256Text(replacement);
+  const changed = captures.with(1, { ...captures[1], body: replacement });
+  const rechecked = await verifyRetainedProgramCaptures(
+    binding,
+    recipe,
+    sha256Text(JSON.stringify(forgedParent)),
+    forgedParent,
+    changed,
+    now,
+    payload,
+  );
+  assert.equal(rechecked.status, "invalid");
+  for (const field of [0, 1, 2, 3, 4, 5, 6, 7, 8]) {
+    const tampered = structuredClone(compact);
+    tampered.documents[2][field] = 44;
+    assert.equal(readSealedRecipeManifest(tampered, sha256), null);
+  }
+  for (const candidate of [
+    { ...manifest, pageSequence: undefined },
+    { ...manifest, pageSequence: false },
+    { ...compact, pageSequence: undefined },
+    { ...manifest, documents: manifest.documents.with(5, manifest.documents[2]) },
+    {
+      ...manifest,
+      documents: manifest.documents.map((doc) => ({ ...doc, bytes: SEQUENCE_PAGE_BYTES })),
+    },
+    {
+      ...manifest,
+      documents: manifest.documents.with(3, { ...manifest.documents[3], observedAt: expiry }),
+    },
+  ])
+    assert.equal(readSealedRecipeManifest(candidate, sha256Text(JSON.stringify(candidate))), null);
+  const directSeal = prepareProgramCaptureSet(
+    direct,
+    recipe,
+    captures.slice(0, 1),
+    expiry,
+    receipts.slice(0, 1),
+    program,
+  );
+  assert.equal("pageSequence" in directSeal.manifest, false);
+  assert.equal(captureStorageManifest(directSeal.manifest), directSeal.manifest);
+  assert.equal(
+    decodeRecipeCapturePayload(directSeal.manifest, [
+      { position: 0, body: Buffer.from("entry") },
+      { position: 1, body: Buffer.from(payload) },
+    ]).programPayload,
+    payload,
+  );
+  const forged = { ...directSeal.manifest, pageSequence: true };
+  assert.equal(
+    verifySealedProgramCaptures(
+      direct,
+      recipe,
+      sha256Text(JSON.stringify(forged)),
+      forged,
+      captures.slice(0, 1),
+      now,
+      payload,
+    ).status,
+    "invalid",
+  );
+});
+
+test("many tiny pages retain their individual storage charges and fit the JSONB manifest limit", async () => {
+  const captures = pages();
+  const proof = await proveProgramHtmlChainCaptures(binding, captures);
+  const room = 64 * 1024 * 1024 - captures.length * 32 * 1024;
+  await assert.rejects(
+    storeApprovedProgramControl(store(room + 1), scope, captures, receipts, now, proof),
+    /quota/,
+  );
+  await storeApprovedProgramControl(store(room), scope, captures, receipts, now, proof);
+  const { manifest } = prepareProgramCaptureSet(
+    binding,
+    recipe,
+    captures,
+    expiry,
+    receipts,
+    program,
+    proof,
+  );
+  function many(count, padding = "") {
+    const documents = Array.from({ length: count }, (_, index) => {
+      const doc = manifest.documents[0];
+      const url = index ? origin + "/posts/" + padding + index + "/" : doc.url;
+      return { ...doc, url, acquisition: { ...doc.acquisition, requestedUrl: url, finalUrl: url } };
+    });
+    return { ...manifest, documents };
+  }
+  const full = many(96);
+  const digest = sha256Text(JSON.stringify(full));
+  const stored = captureStorageManifest(full);
+  assert.equal(readSealedRecipeManifest(stored, digest)?.documents.length, 96);
+  assert.equal(readSealedRecipeManifest(many(97), sha256Text(JSON.stringify(many(97)))), null);
+  const tooLarge = many(96, "x".repeat(180));
+  assert.equal(
+    readSealedRecipeManifest(
+      captureStorageManifest(tooLarge),
+      sha256Text(JSON.stringify(tooLarge)),
+    ),
+    null,
+  );
+});

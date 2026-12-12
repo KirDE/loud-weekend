@@ -9,7 +9,11 @@ import {
 import { replayRecipe } from "./replay.ts";
 import {
   RecipeTargetError,
+  followProgramHtmlChild,
+  optionalProgramHtml,
+  selectedProgramLink,
   recipeBinding,
+  recipeEntryFetchUrl,
   recipeProgram,
   scopedLineupProfile,
   validateRecipePair,
@@ -54,9 +58,12 @@ export function matchesProgramSourceTransport(
   source: Parameters<typeof isDirectRecipeSource>[0],
   binding: RecipeBinding,
 ) {
-  return binding.linkedText
-    ? source.fetchUrl === null && source.requestHeaders === null
-    : isDirectRecipeSource(source);
+  return (
+    source.requestHeaders === null &&
+    source.fetchUrl === (binding.registeredFetchUrl ? recipeEntryFetchUrl(binding) : null) &&
+    (binding.linkedText !== undefined ||
+      source.followLinkPattern === (followProgramHtmlChild(binding)?.followLinkPattern ?? null))
+  );
 }
 
 export function isArchiveWatchSource(
@@ -174,10 +181,26 @@ export function validateStoredRecipeDraft(
   const binding = recipeBinding.parse(bindingInput);
   const recipe = recipeProgram.parse(recipeInput);
   const verifiesChain = binding.linkedHtmlChain && recipe.verificationExecution === "perDocument";
+  const optional = optionalProgramHtml(binding);
+  if (optional && (recipe.verificationExecution || (optional.length === 1 && !recipe.verification)))
+    throw new RecipeTargetError("Optional HTML requires a verifier over the exact documents");
+  const follow = followProgramHtmlChild(binding);
+  if (binding.pageSequence && (!recipe.verification || recipe.verificationExecution))
+    throw new RecipeTargetError("Page sequences require verification of the full capture set");
+  if (binding.ticketSupplement && (!recipe.verification || recipe.verificationExecution))
+    throw new RecipeTargetError("Ticket supplements require a verifier over the exact documents");
+  if (
+    ((binding.registeredFetchUrl || follow) && !recipe.verification) ||
+    (follow && recipe.verificationExecution)
+  )
+    throw new RecipeTargetError("Registered transport needs a verifier over the exact documents");
   if (
     recipe.verification &&
-    ((binding.documentPaths.length !== 1 && !requiredProgramHtmlChild(binding) && !verifiesChain) ||
-      binding.entryFetchPath ||
+    ((binding.documentPaths.length !== 1 &&
+      !requiredProgramHtmlChild(binding) &&
+      !verifiesChain &&
+      !optional) ||
+      (binding.entryFetchPath && !binding.registeredFetchUrl && recipe.verificationExecution) ||
       binding.entryMaxBytes)
   )
     throw new RecipeTargetError(
@@ -242,8 +265,16 @@ export async function registerRecipeDraft(
     async (tx) => {
       await requireRecipeAdministrator(tx, actorId);
       const source = await registeredSource(tx, sourceId);
-      if (pair.kind === "program") assertBoundSource(source, binding, editionId);
-      else assertSource(source, pair, editionId);
+      if (pair.kind === "program") {
+        const bound = assertBoundSource(source, binding, editionId);
+        if (
+          (binding.registeredFetchUrl || followProgramHtmlChild(binding)) &&
+          !matchesProgramSourceTransport(bound, binding)
+        )
+          throw new RecipeNotApplicableError(
+            "Executable recipe transport differs from the registered source",
+          );
+      } else assertSource(source, pair, editionId);
       // Reusing a component is safe only when its source-local identity keeps the same content.
       // Keep this predicate read and the insert in the same serializable transaction.
       const conflicting = await tx.$queryRaw<{ revision: number }[]>`
@@ -358,15 +389,13 @@ export async function previewRecipeDraft(
   const draft = await loadStoredRecipeDraft(db, key);
   if (draft.kind === "declarative") return replayRecipe(draft.binding, draft.recipe, captures);
   const chainProof =
-    draft.binding.linkedHtmlChain && (await proveProgramHtmlChainCaptures(draft.binding, captures));
+    (draft.binding.linkedHtmlChain ||
+      selectedProgramLink(draft.binding) ||
+      draft.binding.pageSequence) &&
+    (await proveProgramHtmlChainCaptures(draft.binding, captures));
   const input = programCaptureInput(draft.binding, captures, chainProof);
-  const { runRecipeProgram } = await import("../recipe-program/runner.ts");
-  const result = await runRecipeProgram(draft.recipe.source, input);
-  const { runStoredRecipeVerification } = await import("../recipe-program/stored-verification.ts");
-  const verification =
-    result.status === "parsed"
-      ? await runStoredRecipeVerification(draft.recipe, input, draft.binding)
-      : undefined;
+  const { runStoredProgram } = await import("../recipe-program/stored-verification.ts");
+  const { result, verification } = await runStoredProgram(draft, input);
   return { ...result, programSha256: draft.programSha256, ...(verification && { verification }) };
 }
 

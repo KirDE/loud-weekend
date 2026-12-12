@@ -18,7 +18,7 @@ import { archiveSelectionEvidence } from "@/lib/ingestion/recipes/archive-select
 import {
   captureInput,
   captureInputFor,
-  chainedHtmlCaptures,
+  pageSequenceCaptures,
   programCaptureInputSchema,
 } from "@/lib/ingestion/recipes/capture";
 import {
@@ -49,12 +49,8 @@ import {
 } from "@/lib/ingestion/recipes/program-candidate-review";
 import { reviewProgramCandidateHold } from "@/lib/ingestion/recipes/program-candidate-hold";
 import { reviewProgramRosterEvent } from "@/lib/ingestion/recipes/program-roster-review";
-import {
-  isArchiveProgramScope,
-  isChainedHtmlProgramScope,
-  isRequiredHtmlProgramScope,
-  programSelectionEvidence,
-} from "@/lib/ingestion/recipes/program-selection";
+import { reviewProgramCampingEvent } from "@/lib/ingestion/recipes/program-camping-review";
+import { programSelectionTarget } from "@/lib/ingestion/recipes/program-selection";
 import { RecipeReplayError } from "@/lib/ingestion/recipes/replay";
 import { reviewArchiveEvent } from "@/lib/ingestion/recipes/review-archive-event";
 import {
@@ -95,13 +91,13 @@ import { supersedeRecipeReview } from "@/lib/ingestion/recipes/review-supersessi
 import {
   MAX_DECLARED_DOCUMENT_BYTES,
   MAX_DOCUMENTS,
+  recipeRevision as revision,
   RecipeTargetError,
 } from "@/lib/ingestion/recipes/schema";
 import { inspectRecipeShadow } from "@/lib/ingestion/recipes/shadow";
 import { recipeSourceAuthorityReview } from "@/lib/ingestion/recipes/source-authority";
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
-const revision = z.int().min(1).max(2147483647);
 const captures = z.array(captureInput).min(1).max(MAX_DOCUMENTS);
 const selection = {
   sourceId: id,
@@ -119,36 +115,7 @@ const selection = {
         captures: z.array(captureInputFor(MAX_DECLARED_DOCUMENT_BYTES)).length(1),
         archiveEvidence: archiveSelectionEvidence,
       }),
-      z.strictObject({
-        revision,
-        captures: z.union([
-          z.tuple([captureInput]),
-          z.tuple([captureInput, programCaptureInputSchema]),
-        ]),
-        programEvidence: programSelectionEvidence.refine(
-          (scope) => !isChainedHtmlProgramScope(scope),
-        ),
-      }),
-      z.strictObject({
-        revision,
-        captures: z.tuple([
-          captureInputFor(MAX_DECLARED_DOCUMENT_BYTES).extend({ format: z.literal("html") }),
-        ]),
-        programEvidence: programSelectionEvidence.refine(isArchiveProgramScope),
-      }),
-      z.strictObject({
-        revision,
-        captures: z.tuple([
-          captureInput.extend({ format: z.literal("html") }),
-          captureInputFor(MAX_DECLARED_DOCUMENT_BYTES).extend({ format: z.literal("html") }),
-        ]),
-        programEvidence: programSelectionEvidence.refine(isRequiredHtmlProgramScope),
-      }),
-      z.strictObject({
-        revision,
-        captures: chainedHtmlCaptures,
-        programEvidence: programSelectionEvidence.refine(isChainedHtmlProgramScope),
-      }),
+      programSelectionTarget,
     ])
     .nullable(),
 };
@@ -168,6 +135,7 @@ const input = z.discriminatedUnion("operation", [
     revision,
     captures: z.union([
       z.array(programCaptureInputSchema).min(1).max(MAX_DOCUMENTS),
+      pageSequenceCaptures,
       z.tuple([captureInputFor(MAX_DECLARED_DOCUMENT_BYTES)]),
       z.tuple([captureInput, captureInputFor(MAX_DECLARED_DOCUMENT_BYTES)]),
     ]),
@@ -243,6 +211,11 @@ const input = z.discriminatedUnion("operation", [
     event: programCandidateReviewEvent,
     decisionSha256: dateReviewIntent.shape.decisionSha256,
     confirmDateCorrection: z.boolean(),
+  }),
+  z.strictObject({
+    operation: z.literal("approveProgramCampingEvent"),
+    event: programCandidateReviewEvent.extend({ decision: z.literal("camping") }),
+    decisionSha256: dateReviewIntent.shape.decisionSha256,
   }),
   z.strictObject({
     operation: z.literal("approveProgramRosterEvent"),
@@ -445,6 +418,8 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       return decision(await reviewProgramCandidateHold(db, { ...command, actorId }));
     case "inspectProgramCandidateEvent": {
       const { event } = command;
+      if (event.decision === "camping")
+        return decision(await reviewProgramCampingEvent(db, { event, actorId }));
       if (event.decision === "rosterAdditions")
         return decision(await reviewProgramRosterEvent(db, { event, actorId }));
       if (event.decision)
@@ -463,6 +438,8 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
         ),
       );
     }
+    case "approveProgramCampingEvent":
+      return decision(await reviewProgramCampingEvent(db, { ...command, actorId }));
     case "approveProgramRosterEvent":
       return decision(await reviewProgramRosterEvent(db, { ...command, actorId }));
     case "approveProgramCandidateEvent": {

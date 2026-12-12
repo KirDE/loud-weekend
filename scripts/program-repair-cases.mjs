@@ -2,13 +2,19 @@ import { constants } from "node:fs";
 import { lstat, mkdir, open, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { programRepairSourceLimit } from "./program-repair-command.mjs";
+import {
+  programRepairMaxPages,
+  programRepairSourceLimit,
+  textSha256,
+} from "./program-repair-command.mjs";
 import { readReviewText } from "./recipe-review-io.mjs";
 
 const caseRoot = "/var/lib/loud-weekend-program-repair";
 const originals = ["program.js", "healthy.html", "failed.html"];
 const linkedOriginals = ["healthy-linked.txt", "failed-linked.txt"];
 const requiredHtmlOriginals = ["healthy-child.html", "failed-child.html"];
+const pageIndexFile = "page-index.json";
+const extraFilename = (sample, index) => sample + "-" + (index + 1) + ".txt";
 const chainOriginals = [
   "healthy-first.html",
   "healthy-terminal.html",
@@ -49,6 +55,16 @@ export async function saveRepairCase(result, root = caseRoot) {
   const directory = await caseDirectory(root, eventId, true);
   const contents = [program.text, healthy.text, failed.text];
   const originalsToWrite = [...originals];
+  const extraDocuments = [healthy, failed].flatMap((capture, group) =>
+    (capture.extraDocuments ?? []).map(({ text, ...part }, index) => {
+      const sample = group ? "failed" : "healthy";
+      if (part.absent) return { sample, ...part };
+      const file = extraFilename(sample, index);
+      originalsToWrite.push(file);
+      contents.push(text);
+      return { sample, file, ...part };
+    }),
+  );
   if (healthy.linkedText) {
     originalsToWrite.push(...linkedOriginals);
     contents.push(healthy.linkedText.text, failed.linkedText.text);
@@ -65,6 +81,30 @@ export async function saveRepairCase(result, root = caseRoot) {
   await Promise.all(
     originalsToWrite.map((name, position) => replaceArtifact(directory, name, contents[position])),
   );
+  let pageIndex;
+  if (proof.pageSequence) {
+    const sample = (name, entry) => ({
+      sequenceSha256: entry.sequenceSha256,
+      documents: [
+        {
+          role: "entry",
+          file: name + ".html",
+          format: "html",
+          url: proof.sourceUrl,
+          observedAt: entry.observedAt,
+          sha256: entry.sha256,
+        },
+        ...extraDocuments.filter((item) => item.sample === name),
+      ],
+    });
+    const index = JSON.stringify(
+      { healthy: sample("healthy", healthy), failed: sample("failed", failed) },
+      null,
+      2,
+    );
+    await replaceArtifact(directory, pageIndexFile, index);
+    pageIndex = { file: pageIndexFile, sha256: textSha256(index) };
+  }
   return {
     ...proof,
     eventId,
@@ -72,6 +112,7 @@ export async function saveRepairCase(result, root = caseRoot) {
     programSha256: program.sha256,
     healthyDocumentSha256: healthy.sha256,
     failedDocumentSha256: failed.sha256,
+    ...(pageIndex ? { pageIndex } : extraDocuments.length && { extraDocuments }),
     ...(healthy.linkedText && {
       healthyLinkedTextSha256: healthy.linkedText.sha256,
       failedLinkedTextSha256: failed.linkedText.sha256,
@@ -80,6 +121,17 @@ export async function saveRepairCase(result, root = caseRoot) {
       childRole: healthy.requiredHtml.role,
       healthyChildSha256: healthy.requiredHtml.sha256,
       failedChildSha256: failed.requiredHtml.sha256,
+      ...(proof.status === "readyFollow" && {
+        childDocuments: [healthy.requiredHtml, failed.requiredHtml].map(
+          ({ role, url, observedAt, sha256 }, index) => ({
+            file: requiredHtmlOriginals[index],
+            role,
+            url,
+            observedAt,
+            sha256,
+          }),
+        ),
+      }),
     }),
     ...(chain.length && {
       chainDocuments: chain.map(({ role, url, observedAt, sha256 }, index) => ({
@@ -96,9 +148,18 @@ export async function saveRepairCase(result, root = caseRoot) {
 export async function removeRepairOriginals(eventId, root = caseRoot) {
   const directory = await caseDirectory(root, eventId, false);
   await Promise.all(
-    [...originals, ...linkedOriginals, ...requiredHtmlOriginals, ...chainOriginals].map((name) =>
-      rm(join(directory, name), { force: true }),
-    ),
+    [
+      ...originals,
+      ...linkedOriginals,
+      ...requiredHtmlOriginals,
+      ...chainOriginals,
+      pageIndexFile,
+      ...["healthy", "failed"].flatMap((sample) =>
+        Array.from({ length: programRepairMaxPages - 1 }, (_, index) =>
+          extraFilename(sample, index),
+        ),
+      ),
+    ].map((name) => rm(join(directory, name), { force: true })),
   );
 }
 

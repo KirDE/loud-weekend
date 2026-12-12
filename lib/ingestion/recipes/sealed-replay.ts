@@ -1,4 +1,12 @@
 import { z } from "zod";
+import { inventoryMediaType, inventoryRoute } from "./inventory-document.ts";
+import {
+  pageFormat,
+  pageLogo,
+  logoProjection,
+  logoOrderMatches,
+  publicPagePin,
+} from "../public-page-route.mjs";
 import { programDateFailureReason, programDateInterval } from "../recipe-program/date-evidence.ts";
 import {
   programEvidenceLocator,
@@ -6,6 +14,9 @@ import {
   programLineupFailureReason,
 } from "../recipe-program/evidence.ts";
 import {
+  MAX_SEQUENCE_PAGES,
+  SEQUENCE_BODY_BYTES,
+  SEQUENCE_PAGE_BYTES,
   MAX_SERIALIZED_RESULT_BYTES,
   programFailureReason,
   readCapturedProgramResult,
@@ -22,22 +33,25 @@ import {
   programCaptureFormat,
   sha256Text,
   supportsCaptureFormat,
+  supportsPageFormat,
   type Capture,
   type CaptureAcquisition,
   type CaptureFailure,
 } from "./capture.ts";
 import {
+  validNativeProgramCount,
   parseProgramCapture,
   prepareProgramCaptureInput,
   programDocumentMaxBytes,
   programDocumentRoutes,
   proveProgramHtmlChainCaptures,
+  ticketDocumentRoutes,
   type ProgramHtmlChainProof,
 } from "./program-captures.ts";
 import {
   chainedProgramHtmlTargetPath,
-  matchesProgramHtmlTarget,
   programHtmlDiscovery,
+  programHtmlUrls,
   type ProgramHtmlDiscovery,
 } from "./program-html-links.ts";
 import { diagnoseRecipeReplay } from "./replay.ts";
@@ -45,6 +59,7 @@ import {
   MAX_DECLARED_DOCUMENT_BYTES,
   MAX_DOCUMENT_BYTES,
   MAX_DOCUMENTS,
+  selectedProgramLink,
   recipeBinding,
   recipeEntryFetchUrl,
   recipeProgram,
@@ -181,24 +196,129 @@ const acquiredProgramDocument = acquisitionDescriptor
     if (requestedUrl === url) return true;
     return sameOriginDirectCapture(url, requestedUrl);
   });
-const programManifest = manifestV1
+type ProgramDocument = z.infer<typeof acquiredProgramDocument>;
+
+function sequenceReceiptsMatch(documents: readonly ProgramDocument[]) {
+  const origin = URL.parse(documents[0]?.url)?.origin;
+  return (
+    !!origin &&
+    documents[0].format === "html" &&
+    new Set(documents.map((doc) => doc.url)).size === documents.length &&
+    documents.reduce(
+      (sum, doc) => sum + Math.max(doc.bytes, doc.acquisition.logo?.bytes ?? 0),
+      0,
+    ) <= SEQUENCE_BODY_BYTES &&
+    documents.every(({ url, bytes, maxBytes, observedAt, acquisition, format }, index) => {
+      const target = URL.parse(url);
+      return (
+        target?.protocol === "https:" &&
+        (url === origin + target.pathname || (index > 0 && publicPagePin(url))) &&
+        bytes > 0 &&
+        bytes <= SEQUENCE_PAGE_BYTES &&
+        maxBytes === undefined &&
+        format !== "text" &&
+        acquisition.requestedUrl === url &&
+        acquisition.finalUrl === url &&
+        acquisition.contentType !== null &&
+        supportsPageFormat(acquisition.contentType, format, url, acquisition.logo) &&
+        (!index || documents[index - 1].observedAt <= observedAt)
+      );
+    })
+  );
+}
+
+const programDescriptors = manifestV1
   .extend({
     version: z.literal(3),
     engine: z.literal(RECIPE_PROGRAM_ENGINE),
     programSha256: digest,
     programResult: programResultDescriptor.optional(),
-    documents: z.array(acquiredProgramDocument).min(1).max(MAX_DOCUMENTS),
+    documents: z
+      .array(z.unknown())
+      .min(1)
+      .max(MAX_SEQUENCE_PAGES)
+      .pipe(z.array(acquiredProgramDocument)),
     linkedHtml: programHtmlDiscovery.optional(),
+    pageSequence: z.literal(true).optional(),
   })
-  .refine(
-    ({ documents, programResult }) =>
-      (!programResult || documents.length < MAX_DOCUMENTS) &&
-      documents.filter(({ maxBytes }) => maxBytes !== undefined).length <= 1 &&
-      documents.reduce((sum, { bytes }) => sum + bytes, 0) <= MAX_DOCUMENTS * MAX_DOCUMENT_BYTES,
+  .refine(({ documents, programResult, linkedHtml, pageSequence }) =>
+    pageSequence
+      ? !linkedHtml && sequenceReceiptsMatch(documents)
+      : documents.length <= MAX_DOCUMENTS &&
+        (!programResult || documents.length < MAX_DOCUMENTS) &&
+        documents.filter(({ maxBytes }) => maxBytes !== undefined).length <= 1 &&
+        documents.reduce((sum, { bytes }) => sum + bytes, 0) <= MAX_DOCUMENTS * MAX_DOCUMENT_BYTES,
   );
+const programManifest = programDescriptors.refine(
+  (manifest) => !manifest.pageSequence || pageStorageFits(compactPages(manifest)),
+  {
+    message: "Page manifest exceeds storage limit",
+  },
+);
 const manifestSchema = z.discriminatedUnion("version", [manifestV1, manifestV2, programManifest]);
 
+// Only direct, validated pages have requestedUrl === finalUrl === url. Keep the actual
+// status, redirects and media type. The digest always covers the expanded v3 descriptors.
+const storedPage = z
+  .tuple([
+    acquisitionDescriptor.shape.bytes,
+    captureIdentity.shape.url,
+    captureIdentity.shape.format,
+    captureTimestamp,
+    digest,
+    captureAcquisition.shape.status,
+    captureAcquisition.shape.redirects,
+    captureAcquisition.shape.contentType,
+    captureAcquisition.shape.logo,
+  ])
+  .transform(([bytes, url, format, observedAt, sha256, status, redirects, contentType, logo]) => ({
+    url,
+    format,
+    observedAt,
+    bytes,
+    sha256,
+    acquisition: {
+      requestedUrl: url,
+      finalUrl: url,
+      redirects,
+      status,
+      contentType,
+      ...(logo && { logo }),
+    },
+  }));
+const storedPages = z.array(z.unknown()).min(1).max(MAX_SEQUENCE_PAGES).pipe(z.array(storedPage));
+
+function compactPages(manifest: z.infer<typeof programDescriptors>) {
+  const documents = manifest.documents.map(
+    ({ bytes, url, format, observedAt, sha256, acquisition }) => [
+      bytes,
+      url,
+      format,
+      observedAt,
+      sha256,
+      acquisition.status,
+      acquisition.redirects,
+      acquisition.contentType,
+      ...(acquisition.logo ? [acquisition.logo] : []),
+    ],
+  );
+  return { ...manifest, documents };
+}
+
+function pageStorageFits(stored: unknown) {
+  // PostgreSQL jsonb::text inserts one space after each structural comma or colon.
+  const json = JSON.stringify(stored);
+  const spaces = json.replace(/"(?:[^"\\]|\\.)*"/gu, "").match(/[,:]/gu)?.length ?? 0;
+  return Buffer.byteLength(json) + spaces <= 32768;
+}
+
+export function captureStorageManifest(manifest: z.infer<typeof manifestSchema>) {
+  return manifest.version === 3 && manifest.pageSequence ? compactPages(manifest) : manifest;
+}
+
 function directTransportMatches(manifest: z.infer<typeof manifestSchema>) {
+  if (manifest.version === 3 && manifest.pageSequence)
+    return sequenceReceiptsMatch(manifest.documents);
   return (
     manifest.version !== 1 &&
     manifest.documents.every(
@@ -263,9 +383,9 @@ function describeAcquisition(
   if (acquisition.length !== captures.length)
     throw new Error("Missing capture acquisition receipts");
   const byUrl = new Map(acquisition.map((receipt) => [receipt.requestedUrl, receipt]));
-  return captures.map((capture) => ({
+  return captures.map((capture, index) => ({
     ...describe(capture),
-    acquisition: byUrl.get(entryFetchUrl ?? capture.url),
+    acquisition: byUrl.get(index === 0 && entryFetchUrl ? entryFetchUrl : capture.url),
     ...(routes?.get(capture.url)?.maxBytes === MAX_DECLARED_DOCUMENT_BYTES && {
       maxBytes: MAX_DECLARED_DOCUMENT_BYTES,
     }),
@@ -499,6 +619,8 @@ export function prepareProgramCaptureSet(
   const preparedResult =
     program &&
     prepareProgramResult(program.payload, program.outcome, recipe.verification !== undefined);
+  if (binding.pageSequence && ordered.some(({ url }, i) => acquisition[i]?.requestedUrl !== url))
+    throw new Error("Missing or out-of-order page receipts");
   const manifest = programManifest.parse({
     version: 3,
     engine: recipe.engine,
@@ -506,6 +628,7 @@ export function prepareProgramCaptureSet(
     programSha256: sha256Text(recipe.source),
     programResult: preparedResult?.descriptor,
     linkedHtml: input.linkedHtml,
+    ...(binding.pageSequence && { pageSequence: true }),
     expiresAt,
     documents: describeAcquisition(
       ordered,
@@ -516,8 +639,18 @@ export function prepareProgramCaptureSet(
   });
   if (
     !directTransportMatches(manifest) ||
-    ((binding.linkedHtml || binding.linkedHtmlChain || binding.entryMaxBytes) &&
-      !programAcquisitionMatches(binding, manifest.documents, manifest.linkedHtml)) ||
+    ((binding.linkedHtml ||
+      binding.pageSequence ||
+      binding.ticketSupplement ||
+      binding.linkedHtmlChain ||
+      binding.entryMaxBytes ||
+      binding.registeredFetchUrl) &&
+      !programAcquisitionMatches(
+        binding,
+        manifest.documents,
+        manifest.linkedHtml,
+        manifest.pageSequence,
+      )) ||
     manifest.documents.some((doc) => doc.observedAt >= expiresAt)
   )
     throw new Error("Invalid executable recipe transport or capture expiry");
@@ -534,7 +667,55 @@ export function programAcquisitionMatches(
   binding: RecipeBinding,
   documents: z.infer<typeof programManifest>["documents"],
   linkedHtml?: ProgramHtmlDiscovery,
+  pageSequence?: true,
 ) {
+  if (binding.pageSequence || pageSequence !== undefined) {
+    const inventory = inventoryRoute(binding.pageSequence);
+    return (
+      !!binding.pageSequence &&
+      pageSequence === true &&
+      !linkedHtml &&
+      validNativeProgramCount(binding, documents.length) &&
+      (!inventory || documents.at(-1)?.url === inventory.url) &&
+      documents.every(
+        (doc) =>
+          (inventory?.url === doc.url) === (doc.acquisition.contentType === inventoryMediaType),
+      ) &&
+      documents[0].url === binding.origin + binding.entryPath &&
+      logoOrderMatches(
+        binding.origin,
+        binding.pageSequence.routes,
+        documents.map((doc) => doc.url),
+      ) &&
+      documents.slice(1).every((doc) => {
+        const { routes } = binding.pageSequence!;
+        const logo = pageLogo(routes, doc.url);
+        return (
+          pageFormat(binding.origin, routes, doc.url) === doc.format &&
+          logo?.sha256 === doc.acquisition.logo?.sha256 &&
+          (!logo || doc.sha256 === sha256Text(logoProjection(doc.url, logo.sha256)))
+        );
+      }) &&
+      sequenceReceiptsMatch(documents)
+    );
+  }
+  const tickets = ticketDocumentRoutes(binding);
+  if (tickets)
+    return (
+      !linkedHtml &&
+      documents.length === tickets.length &&
+      documents.every(
+        ({ url, format, acquisition, observedAt, maxBytes }, index) =>
+          url === tickets[index].url &&
+          format === tickets[index].format &&
+          maxBytes === undefined &&
+          acquisition.requestedUrl === tickets[index].requestedUrl &&
+          acquisition.finalUrl === acquisition.requestedUrl &&
+          acquisition.contentType !== null &&
+          supportsCaptureFormat(acquisition.contentType, format) &&
+          (index === 0 || documents[index - 1].observedAt <= observedAt),
+      )
+    );
   if (binding.linkedHtmlChain) {
     const { first, second } = binding.linkedHtmlChain;
     if (!linkedHtml || linkedHtml.length !== 2) return false;
@@ -554,21 +735,8 @@ export function programAcquisitionMatches(
     );
   }
   if (binding.linkedHtml) {
-    if (!linkedHtml || linkedHtml.length !== binding.linkedHtml.children.length) return false;
-    const urls = [binding.origin + binding.entryPath];
-    for (const [index, rule] of binding.linkedHtml.children.entries()) {
-      const role = linkedHtml[index];
-      if (
-        rule.role !== role.role ||
-        (rule.kind === "requiredDocument" && role.outcome !== "approved")
-      )
-        return false;
-      if (role.outcome === "absent") continue;
-      if (urls.includes(role.url) || !matchesProgramHtmlTarget(binding, rule, role.url))
-        return false;
-      urls.push(role.url);
-    }
-    return linkedHtmlTransportMatches(binding, documents, urls);
+    const urls = programHtmlUrls(binding, linkedHtml);
+    return !!urls && linkedHtmlTransportMatches(binding, documents, urls);
   }
   if (linkedHtml) return false;
   const routes = programDocumentRoutes(binding);
@@ -581,6 +749,8 @@ export function programAcquisitionMatches(
     (!linkedUrl || documents.length === 2) &&
     documents.every(({ url, format, acquisition, maxBytes }) => {
       const isLinkedText = url === linkedUrl;
+      if (binding.registeredFetchUrl && (format !== "html" || acquisition.contentType === null))
+        return false;
       if ((format === "text") !== isLinkedText) return false;
       if (maxBytes !== binding.entryMaxBytes) return false;
       if (seen.has(url) || expected.get(url) !== acquisition.requestedUrl) return false;
@@ -603,7 +773,7 @@ function linkedHtmlTransportMatches(
         doc.format === "html" &&
         doc.maxBytes === programDocumentMaxBytes(binding, doc.url) &&
         doc.url === urls[index] &&
-        doc.acquisition.requestedUrl === doc.url &&
+        doc.acquisition.requestedUrl === (index === 0 ? recipeEntryFetchUrl(binding) : doc.url) &&
         doc.acquisition.contentType !== null &&
         (index === 0 || documents[index - 1].observedAt <= doc.observedAt),
     )
@@ -639,7 +809,12 @@ export function verifySealedProgramCaptures(
     sha256Text(JSON.stringify({ binding: binding.data, recipe: recipe.data })) !==
       manifest.pairSha256 ||
     sha256Text(recipe.data.source) !== manifest.programSha256 ||
-    !programAcquisitionMatches(binding.data, manifest.documents, manifest.linkedHtml)
+    !programAcquisitionMatches(
+      binding.data,
+      manifest.documents,
+      manifest.linkedHtml,
+      manifest.pageSequence,
+    )
   )
     return { status: "invalid" as const };
   if (now >= manifest.expiresAt)
@@ -651,6 +826,8 @@ export function verifySealedProgramCaptures(
     const parsed = parseProgramCapture(binding.data, payload);
     if (!parsed.success) return { status: "invalid" as const };
     const capture = parsed.data;
+    if (manifest.pageSequence && manifest.documents[actual.size]?.url !== capture.url)
+      return { status: "invalid" as const };
     const doc = expected.get(capture.url);
     if (!doc || actual.has(capture.url)) return { status: "invalid" as const };
     const descriptor = describe(capture);
@@ -710,12 +887,22 @@ export async function verifyRetainedProgramCaptures(
   programPayload?: string,
 ) {
   let chainProof: ProgramHtmlChainProof | undefined;
+  const parsed = recipeBinding.safeParse(binding);
   if (
-    binding &&
-    typeof binding === "object" &&
-    "linkedHtmlChain" in binding &&
+    parsed.success &&
+    (parsed.data.linkedHtmlChain || parsed.data.pageSequence || selectedProgramLink(parsed.data)) &&
     captures.length === manifest.documents.length
   ) {
+    if (parsed.data.pageSequence) {
+      if (
+        manifest.version !== 3 ||
+        !manifest.pageSequence ||
+        !captureTimestamp.safeParse(now).success
+      )
+        return { status: "invalid" as const };
+      if (now >= manifest.expiresAt)
+        return { status: "unavailable" as const, reason: "expired" as const };
+    }
     // Payload rows can arrive in any order. Replay discovery against the recorded order.
     const byUrl = new Map(captures.map((capture) => [capture.url, capture]));
     const ordered = manifest.documents.map(({ url }) => byUrl.get(url));
@@ -742,6 +929,19 @@ export async function verifyRetainedProgramCaptures(
 
 /** Read only after obtaining the expected digest from the trusted run record. */
 export function readSealedRecipeManifest(storedManifest: unknown, expectedSha256: string) {
+  if (
+    storedManifest &&
+    typeof storedManifest === "object" &&
+    "pageSequence" in storedManifest &&
+    storedManifest.pageSequence === true &&
+    "documents" in storedManifest &&
+    Array.isArray(storedManifest.documents) &&
+    Array.isArray(storedManifest.documents[0])
+  ) {
+    const pages = storedPages.safeParse(storedManifest.documents);
+    if (!pages.success) return null;
+    storedManifest = { ...storedManifest, documents: pages.data };
+  }
   const manifest = manifestSchema.safeParse(storedManifest);
   return manifest.success && sha256Text(JSON.stringify(manifest.data)) === expectedSha256
     ? manifest.data

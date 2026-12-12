@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto";
+import { campingCandidate, campingReview } from "./camping-candidate.ts";
+export { CAMPING_ADAPTER } from "./camping-candidate.ts";
 import { campingObservation } from "../catalog/camping-import.ts";
 import {
   campingSources,
@@ -40,10 +41,8 @@ async function readCampingPage(url: string, fetchImpl: typeof fetch) {
   return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
 }
 
-import { INGESTION_SCHEMA_VERSION, type IngestionResult } from "./types.ts";
+import type { IngestionResult } from "./types.ts";
 import type { ConfiguredSource } from "../sources/repository.ts";
-
-export const CAMPING_ADAPTER = "camping-guidance-v1";
 
 export function registeredCampingSource(source: {
   slug: string;
@@ -83,33 +82,5 @@ export async function collectCampingCandidate(
     checkedOn: fetchedAt.slice(0, 10),
     facts,
   });
-  const schemaVersion = INGESTION_SCHEMA_VERSION;
-  return {
-    schemaVersion,
-    festivalSlug,
-    sourceUrl: url,
-    fetchedAt,
-    candidate: {
-      schemaVersion,
-      festivalSlug,
-      sourceUrl: url,
-      fetchedAt,
-      camping,
-      warnings: [],
-      observedEditionYears: [editionYear],
-      evidence: [
-        {
-          field: "camping",
-          sourceUrl: url,
-          observedAt: fetchedAt,
-          contentHash: createHash("sha256").update(html).digest("hex"),
-          excerpt: "Organizer camping guidance",
-          adapter: CAMPING_ADAPTER,
-        },
-      ],
-    },
-    changes: [],
-    publishable: false,
-    reviewReasons: ["Festival camping requires protected importer review"],
-  };
+  return campingReview(campingCandidate(camping, html, fetchedAt));
 }

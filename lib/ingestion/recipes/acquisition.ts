@@ -1,6 +1,10 @@
+import { createHash } from "node:crypto";
+import { logoProjection, pageLogo } from "../public-page-route.mjs";
 import {
+  MAX_LOGO_BYTES,
   captureContentType,
   supportsCaptureFormat,
+  supportsPageFormat,
   type AcquisitionFailure as Failure,
   type Capture,
   type CaptureAcquisition,
@@ -15,14 +19,20 @@ import {
   programDocumentMaxBytes,
   programDocumentRoutes,
   provesLinkedTextRoute,
+  ticketDocumentRoutes,
 } from "./program-captures.ts";
 import {
   discoverProgramHtmlChainLink,
-  discoverProgramHtmlChildren,
+  discoverLiveProgramHtmlChildren,
   provesProgramHtmlChainLink,
 } from "./program-html-links.ts";
 import { diagnoseRecipeReplay } from "./replay.ts";
+import { collectSequence } from "./program-page-sequence.ts";
+import { inventoryMediaType, inventoryRoute } from "./inventory-document.ts";
+import { acquireInventory, readInventoryOperation } from "./inventory-acquisition.ts";
+import { createNativeRecipeRequest } from "./native-transport.ts";
 import {
+  type RecipeBinding,
   MAX_DOCUMENT_BYTES,
   recipeBinding,
   recipeEntryFetchUrl,
@@ -41,13 +51,17 @@ export type RecipeDocumentRequestOptions = {
 type RequestDocument = (url: string, options: RecipeDocumentRequestOptions) => Promise<Response>;
 type AcquiredDocument = Omit<Capture, "url"> & { receipt: CaptureAcquisition };
 
+const pngSignature = Buffer.from("89504e470d0a1a0a", "hex");
+
 async function readBody(
   response: Response,
   signal: AbortSignal,
   maxBytes: number,
-): Promise<{ body: string } | Failure> {
+  logo?: { url: string; sha256: string },
+): Promise<{ body: string; logo?: CaptureAcquisition["logo"] } | Failure> {
   const reader = response.body?.getReader();
-  if (!reader) return { body: "" };
+  if (!reader) return logo ? { reason: "emptyBody" } : { body: "" };
+  const hash = logo && createHash("sha256");
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const chunks: string[] = [];
   let bytes = 0;
@@ -63,11 +77,24 @@ async function readBody(
       }
       bytes += chunk.value.byteLength;
       if (bytes > maxBytes) return { reason: "bodyTooLarge" };
+      if (hash) {
+        const offset = bytes - chunk.value.byteLength;
+        for (let i = offset; i < Math.min(pngSignature.length, bytes); i++) {
+          if (chunk.value[i - offset] !== pngSignature[i]) return { reason: "invalidEncoding" };
+        }
+        hash.update(chunk.value);
+        continue;
+      }
       try {
         chunks.push(decoder.decode(chunk.value, { stream: true }));
       } catch {
         return { reason: "invalidEncoding" };
       }
+    }
+    if (logo && hash) {
+      if (bytes < pngSignature.length || hash.digest("hex") !== logo.sha256)
+        return { reason: "linkEvidence" };
+      return { body: logoProjection(logo.url, logo.sha256), logo: { bytes, sha256: logo.sha256 } };
     }
     try {
       return { body: chunks.join("") + decoder.decode() };
@@ -95,6 +122,7 @@ function createBoundedRecipeRequest(
     signal: AbortSignal,
     pause: (value: string | null) => void,
     linkedHtmlParent?: Capture,
+    sequence?: RecipeBinding["pageSequence"],
   ): Promise<AcquiredDocument | Failure> {
     try {
       signal.throwIfAborted();
@@ -117,6 +145,7 @@ function createBoundedRecipeRequest(
         await response.body?.cancel();
         return { reason: "http", status: response.status };
       }
+      const logo = sequence && pageLogo(sequence.routes, url);
       const declaredType = response.headers.get("content-type");
       const contentType = captureContentType(declaredType);
       const format =
@@ -130,18 +159,26 @@ function createBoundedRecipeRequest(
       // The pinned recipe still chooses the parser; an explicit contradictory header cannot authorize input.
       if (
         !format ||
-        (format === "text" && contentType === null) ||
+        ((format === "text" || logo) && contentType === null) ||
         (declaredType !== null &&
-          (contentType === null || !supportsCaptureFormat(contentType, format)))
+          (contentType === null ||
+            !(sequence
+              ? supportsPageFormat(contentType, format, url, logo)
+              : supportsCaptureFormat(contentType, format))))
       ) {
         await response.body?.cancel();
         return { reason: "unexpectedContentType" };
       }
-      const result = await readBody(response, signal, maxBytes);
+      const result = await readBody(
+        response,
+        signal,
+        logo ? Math.min(maxBytes, MAX_LOGO_BYTES) : maxBytes,
+        logo && { url, sha256: logo.sha256 },
+      );
       signal.throwIfAborted();
       if (!("body" in result)) return result;
       return {
-        ...result,
+        body: result.body,
         format,
         observedAt: new Date(now()).toISOString(),
         receipt: {
@@ -150,6 +187,7 @@ function createBoundedRecipeRequest(
           redirects: [],
           status: response.status,
           contentType,
+          ...(result.logo && { logo: result.logo }),
         },
       };
     } catch {
@@ -165,6 +203,7 @@ function createBoundedRecipeRequest(
     signal: AbortSignal,
     deadline: number,
     linkedHtmlParent?: Capture,
+    sequence?: RecipeBinding["pageSequence"],
   ): Promise<AcquiredDocument | Failure> {
     if (signal.aborted || performance.now() >= deadline) return { reason: "deadline" };
     const claim = await claimOrigin(origin);
@@ -185,6 +224,7 @@ function createBoundedRecipeRequest(
                 retryAfter = value;
               },
               linkedHtmlParent,
+              sequence,
             );
     } finally {
       owned = await claim.finish(retryAfter);
@@ -238,10 +278,28 @@ export function createRecipeAcquirer(
 }
 
 /** Acquire the exact direct entry and any independently authorized linked documents. */
+export function programAcquirerFor(
+  binding: RecipeBinding,
+  claimOrigin: RecipeOriginBudget,
+  requestForBinding: typeof createNativeRecipeRequest & {
+    inventory?: typeof readInventoryOperation;
+  },
+) {
+  return createProgramAcquirer(
+    requestForBinding(binding),
+    claimOrigin,
+    Date.now,
+    requestForBinding === createNativeRecipeRequest
+      ? readInventoryOperation
+      : requestForBinding.inventory,
+  );
+}
+
 export function createProgramAcquirer(
   request: RequestDocument,
   claimOrigin: RecipeOriginBudget,
   now: () => number = Date.now,
+  readProvider?: typeof readInventoryOperation,
 ) {
   const acquireOne = createBoundedRecipeRequest(request, now, claimOrigin);
   return async (bindingInput: unknown, requestedUrl?: string) => {
@@ -260,7 +318,13 @@ export function createProgramAcquirer(
     const result = await acquireOne(
       binding.origin,
       route.stepId === "entry" ? recipeEntryFetchUrl(binding) : route.url,
-      binding.linkedText || binding.linkedHtml || binding.linkedHtmlChain || binding.entryMaxBytes
+      binding.linkedText ||
+        binding.pageSequence ||
+        binding.ticketSupplement ||
+        binding.linkedHtml ||
+        binding.linkedHtmlChain ||
+        binding.entryMaxBytes ||
+        binding.registeredFetchUrl
         ? "html"
         : undefined,
       binding.entryMaxBytes ?? MAX_DOCUMENT_BYTES,
@@ -276,87 +340,136 @@ export function createProgramAcquirer(
       acquisition: [],
       failures: [{ ...failure, stepId }],
     });
-    const acquireHtml = async (
+    if (binding.pageSequence) {
+      const inventory = inventoryRoute(binding.pageSequence);
+      if (receipt.contentType === null)
+        return unavailable("entry", { reason: "unexpectedContentType" });
+      const acquisition = [receipt];
+      let logoOverhead = 0;
+      let failed: Failure | undefined;
+      const captures = await collectSequence(
+        binding,
+        parent,
+        async ({ url, format, parent, remaining }) => {
+          if (remaining <= logoOverhead) {
+            failed = { reason: "bodyTooLarge" };
+            return;
+          }
+          const limit = Math.min(remaining - logoOverhead, MAX_DOCUMENT_BYTES);
+          const projected = inventory && inventory.url === url;
+          if (projected && !readProvider) return;
+          const result =
+            projected && readProvider
+              ? await acquireInventory(inventory, readProvider, claimOrigin, signal, now, limit)
+              : await acquireOne(
+                  new URL(url).origin,
+                  url,
+                  format,
+                  limit,
+                  signal,
+                  deadline,
+                  parent,
+                  binding.pageSequence,
+                );
+          if ("reason" in result) {
+            failed = result;
+            return;
+          }
+          if (
+            !result.receipt.contentType ||
+            (result.receipt.contentType === inventoryMediaType) !== Boolean(projected)
+          ) {
+            failed = { reason: "unexpectedContentType" };
+            return;
+          }
+          const { receipt, ...doc } = result;
+          if (receipt.logo)
+            logoOverhead = Math.max(0, receipt.logo.bytes - Buffer.byteLength(doc.body));
+          acquisition.push(receipt);
+          return { ...doc, url };
+        },
+        deadline,
+      );
+      if (!captures)
+        return unavailable(
+          "page-" + acquisition.length,
+          failed ?? { reason: signal.aborted ? "deadline" : "linkEvidence" },
+        );
+      return { captures, acquisition, failures: [] };
+    }
+    const tickets = ticketDocumentRoutes(binding);
+    if (
+      (binding.registeredFetchUrl || binding.linkedHtml || binding.linkedHtmlChain || tickets) &&
+      !receipt.contentType
+    )
+      return unavailable("entry", { reason: "unexpectedContentType" });
+    if (tickets && !parent.body.trim()) return unavailable("entry", { reason: "emptyBody" });
+
+    const captures = [parent];
+    const acquisition = [receipt];
+    const append = async (
       url: string,
-      from: Capture,
-      requireMediaType: boolean,
-    ): Promise<{ capture: Capture; receipt: CaptureAcquisition } | Failure> => {
+      format: Capture["format"],
+      from?: Capture,
+    ): Promise<Failure | undefined> => {
       const result = await acquireOne(
-        binding.origin,
+        tickets ? new URL(url).origin : binding.origin,
         url,
-        "html",
+        format,
         programDocumentMaxBytes(binding, url) ?? MAX_DOCUMENT_BYTES,
         signal,
         deadline,
         from,
       );
       if ("reason" in result) return result;
-      if (requireMediaType && result.receipt.contentType === null)
-        return { reason: "unexpectedContentType" };
+      if (!result.receipt.contentType) return { reason: "unexpectedContentType" };
       if (!result.body.trim()) return { reason: "emptyBody" };
-      if (result.observedAt < from.observedAt) return { reason: "transport" };
-      const { receipt, ...input } = result;
-      return { capture: { ...input, url }, receipt };
+      if (result.observedAt < captures.at(-1)!.observedAt) return { reason: "transport" };
+      const { receipt, ...capture } = result;
+      captures.push({ ...capture, url });
+      acquisition.push(receipt);
     };
+
     if (binding.linkedHtmlChain) {
       const { first, second } = binding.linkedHtmlChain;
-      if (receipt.contentType === null)
-        return unavailable("entry", { reason: "unexpectedContentType" });
       const firstUrl = binding.origin + first.targetPath;
       if (!provesProgramHtmlChainLink(binding, parent, firstUrl))
         return unavailable(first.role, { reason: "linkEvidence" });
-      const intermediate = await acquireHtml(firstUrl, parent, true);
-      if ("reason" in intermediate) return unavailable(first.role, intermediate);
-      const secondUrl = await discoverProgramHtmlChainLink(binding, intermediate.capture, deadline);
+      const failure = await append(firstUrl, "html", parent);
+      if (failure) return unavailable(first.role, failure);
+      const intermediate = captures[1];
+      const secondUrl = await discoverProgramHtmlChainLink(binding, intermediate, deadline);
       if (!secondUrl)
         return unavailable(second.role, { reason: signal.aborted ? "deadline" : "linkEvidence" });
-      const final = await acquireHtml(secondUrl, intermediate.capture, true);
-      if ("reason" in final) return unavailable(second.role, final);
-      return {
-        captures: [parent, intermediate.capture, final.capture],
-        acquisition: [receipt, intermediate.receipt, final.receipt],
-        failures: [],
-      };
-    }
-    if (binding.linkedHtml) {
-      const requiredDocument = binding.linkedHtml.children[0].kind === "requiredDocument";
-      if (requiredDocument && receipt.contentType === null)
-        return unavailable("entry", { reason: "unexpectedContentType" });
-      const discovery = discoverProgramHtmlChildren(binding, parent);
-      if (discovery.status !== "proved")
-        return unavailable(discovery.role, { reason: "linkEvidence" });
-      const captures = [parent];
-      const acquisition = [receipt];
-      for (const role of discovery.roles) {
-        if (role.outcome === "absent") continue;
-        const result = await acquireHtml(role.url, parent, requiredDocument);
-        if ("reason" in result) return unavailable(role.role, result);
-        if (result.capture.observedAt < captures.at(-1)!.observedAt)
-          return unavailable(role.role, { reason: "transport" });
-        captures.push(result.capture);
-        acquisition.push(result.receipt);
+      const failed = await append(secondUrl, "html", intermediate);
+      if (failed) return unavailable(second.role, failed);
+    } else if (binding.linkedText) {
+      const child = routes[1];
+      if (!provesLinkedTextRoute(binding, parent))
+        return unavailable(child.stepId, { reason: "linkEvidence" });
+      const failure = await append(child.url, "text");
+      if (failure) return unavailable(child.stepId, failure);
+    } else {
+      const requests =
+        tickets?.slice(1).map(({ stepId, requestedUrl, format }) => ({
+          stepId,
+          url: requestedUrl,
+          format,
+        })) ?? [];
+      if (binding.linkedHtml) {
+        const discovery = await discoverLiveProgramHtmlChildren(binding, parent, deadline);
+        if (discovery.status !== "proved")
+          return unavailable(discovery.role, { reason: "linkEvidence" });
+        for (const link of discovery.roles)
+          if (link.outcome === "approved")
+            requests.push({ stepId: link.role, url: link.url, format: "html" });
       }
-      return { captures, acquisition, failures: [] };
+      for (const { stepId, url, format } of requests) {
+        // Fixed routes form a chain. Discovered siblings must each be present on the entry page.
+        const failure = await append(url, format, tickets ? captures.at(-1)! : parent);
+        if (failure) return unavailable(stepId, failure);
+      }
     }
-    if (!binding.linkedText) return { captures: [parent], acquisition: [receipt], failures: [] };
-    const child = routes[1];
-    if (!provesLinkedTextRoute(binding, parent))
-      return unavailable(child.stepId, { reason: "linkEvidence" });
-    const linked = await acquireOne(
-      binding.origin,
-      child.url,
-      "text",
-      MAX_DOCUMENT_BYTES,
-      signal,
-      deadline,
-    );
-    if ("reason" in linked) return unavailable(child.stepId, linked);
-    const { receipt: linkedReceipt, ...linkedCapture } = linked;
-    if (!linkedCapture.body.trim()) return unavailable(child.stepId, { reason: "emptyBody" });
-    return {
-      captures: [parent, { ...linkedCapture, url: child.url }],
-      acquisition: [receipt, linkedReceipt],
-      failures: [],
-    };
+    return { captures, acquisition, failures: [] };
   };
 }

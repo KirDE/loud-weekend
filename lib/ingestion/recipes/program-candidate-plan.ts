@@ -1,10 +1,14 @@
 import type { Prisma } from "@prisma/client";
+import { artistAliasIndex, type AliasArtist } from "../../catalog/artist-aliases.ts";
 import type { Festival } from "../../domain/festival.ts";
 import { notificationEventsForChanges } from "../notification-events.ts";
 import { evaluateCandidate } from "../policy.ts";
+import { campingReview } from "../camping-candidate.ts";
+import { campingSourceHost } from "../../catalog/camping-facts.ts";
 import {
   matchesDatedAnnouncement,
   matchesProgramAnnouncementInterval,
+  type ArtistCreationEvidence,
   type ProgramAnnouncementInterval,
 } from "../recipe-program/stored-verification.ts";
 import type { FestivalCandidate, IngestionResult } from "../types.ts";
@@ -12,9 +16,56 @@ import type { RecipeCatalogueContext } from "./catalogue-context.ts";
 
 type Baseline = Extract<RecipeCatalogueContext, { version: 4 | 5 }>;
 type CandidatePolicy =
-  boolean | "datedAnnouncement" | { announcementInterval: ProgramAnnouncementInterval | null };
+  | boolean
+  | "datedAnnouncement"
+  | { sourceCredits: string[] }
+  | {
+      announcementInterval: ProgramAnnouncementInterval | null;
+      creationEvidence?: ArtistCreationEvidence;
+    };
 type AnnouncementDecision = "unchanged" | "rosterAdditions" | "ordinaryAdmission" | "held";
 const lower = <Status extends string>(value: Status) => value.toLowerCase() as Lowercase<Status>;
+
+/** Bind the reviewed spellings to live owners, including credits already on the bill. */
+function resolveAnnouncementCredits(
+  result: IngestionResult,
+  sourceCredits: string[],
+  artists: AliasArtist[],
+) {
+  const { candidate, changes, reviewReasons } = result;
+  const { lineup } = candidate;
+  if (
+    !lineup?.length ||
+    lineup.length !== sourceCredits.length ||
+    candidate.warnings.length ||
+    candidate.status !== "partial" ||
+    candidate.startDate !== undefined ||
+    candidate.endDate !== undefined ||
+    candidate.headliners !== undefined ||
+    candidate.ticketStatus !== undefined ||
+    candidate.ticketSupplement !== undefined ||
+    candidate.artistListMode !== "additive" ||
+    candidate.lineupScope !== "announcement" ||
+    changes.some(({ field, kind }) => field !== "lineup" || kind !== "artist_added") ||
+    reviewReasons.some(
+      (reason) => !changes.some((change) => change.reviewRequired && change.reason === reason),
+    )
+  )
+    return;
+  const owners = artistAliasIndex(artists, { orthography: true });
+  const seen = new Set<string>();
+  const credits = [];
+  for (const [index, label] of lineup.entries()) {
+    const raw = sourceCredits[index];
+    const resolved = owners(label);
+    if (resolved.length !== 1 || seen.has(resolved[0].id)) return;
+    const [{ id, name }] = resolved;
+    if (raw !== label && (name !== label || owners(raw).some((artist) => artist.id !== id))) return;
+    seen.add(id);
+    credits.push({ raw, label, id, name });
+  }
+  return credits;
+}
 
 async function decidePartialAnnouncement(
   tx: Prisma.TransactionClient,
@@ -96,6 +147,7 @@ export async function planProgramCandidate(
   baseline: Baseline,
   candidate: FestivalCandidate,
   policy: CandidatePolicy = false,
+  reviewMode?: "adminRefresh",
 ) {
   if (candidate.city !== undefined && baseline.version !== 5)
     return { status: "blocked" as const, reason: "missingBaseline" as const };
@@ -114,6 +166,21 @@ export async function planProgramCandidate(
   });
   if (!festival || (baseline.version === 5 && festival.city !== baseline.city))
     return { status: "blocked" as const, reason: "catalogueChanged" as const };
+  if (candidate.camping) {
+    if (
+      policy !== true ||
+      baseline.version !== 5 ||
+      festival.countryCode !== candidate.camping.countryCode ||
+      campingSourceHost(festival.officialUrl) !== candidate.camping.organizerHost
+    )
+      return { status: "blocked" as const, reason: "catalogueChanged" as const };
+    return {
+      status: "planned" as const,
+      result: campingReview(candidate),
+      artists: [],
+      notificationEvents: [],
+    };
+  }
   const artists = await tx.artist.findMany({
     select: { id: true, slug: true, name: true, aliases: true, identityState: true },
   });
@@ -149,6 +216,7 @@ export async function planProgramCandidate(
     if (!result.reviewReasons.includes(reason)) result.reviewReasons.push(reason);
   }
   let announcementDecision: AnnouncementDecision | undefined;
+  let reviewedCredits: ReturnType<typeof resolveAnnouncementCredits>;
   if (policy === "datedAnnouncement") {
     const { changes } = result;
     const eligible =
@@ -158,6 +226,13 @@ export async function planProgramCandidate(
           field === "lineup" && kind === "artist_added" && !reviewRequired,
       );
     announcementDecision = !eligible ? "held" : changes.length ? "rosterAdditions" : "unchanged";
+  } else if (typeof policy === "object" && "sourceCredits" in policy) {
+    reviewedCredits = resolveAnnouncementCredits(result, policy.sourceCredits, artists);
+    announcementDecision = !reviewedCredits
+      ? "held"
+      : result.changes.length
+        ? "rosterAdditions"
+        : "unchanged";
   } else if (typeof policy === "object")
     announcementDecision = await decidePartialAnnouncement(
       tx,
@@ -172,6 +247,11 @@ export async function planProgramCandidate(
     else if (announcementDecision === "rosterAdditions" && !result.reviewReasons.length)
       result.reviewReasons.push("The approved announcement requires review of lineup additions");
   }
+  if (reviewMode === "adminRefresh" && result.publishable) {
+    result.publishable = false;
+    result.reviewReasons.push("Administrator refresh requires review of changes");
+    for (const change of result.changes) change.reviewRequired = true;
+  }
   // Navigation alone does not establish that ordinary admission is on sale.
   const notificationChanges =
     candidate.ticketStatus === "available"
@@ -182,6 +262,11 @@ export async function planProgramCandidate(
     result,
     artists,
     ...(announcementDecision && { announcementDecision }),
+    ...(reviewedCredits && { reviewedCredits }),
+    ...(announcementDecision === "rosterAdditions" &&
+      typeof policy === "object" &&
+      "creationEvidence" in policy &&
+      policy.creationEvidence && { creationEvidence: policy.creationEvidence }),
     notificationEvents:
       announcementDecision && announcementDecision !== "ordinaryAdmission"
         ? []

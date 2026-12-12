@@ -3,6 +3,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import {
   hasStoredVerificationChild,
   reviewsDatedAnnouncement,
+  reviewsUndatedAnnouncement,
 } from "../recipe-program/stored-verification.ts";
 import { readArchiveEventHold, type ArchiveEventCase } from "./archive-event-hold.ts";
 import {
@@ -167,6 +168,8 @@ async function replayProgramReview(
     dateObservation: projected.dateObservation,
     programCandidate: projected.programCandidate,
     announcementInterval: projected.announcementInterval,
+    creationEvidence: projected.creationEvidence,
+    sourceCredits: projected.sourceCredits,
     programDiagnostic: projected.diagnostic,
     programEntryFetchUrl: recipeEntryFetchUrl(draft.binding),
     dateWitnesses: projected.dateWitnesses,
@@ -468,6 +471,14 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     authority && "profile" in authority
       ? authority.evidenceAuthority.storedVerification
       : undefined;
+  const navigationChange =
+    storedVerification?.completeCandidate?.optionalHtml &&
+    (baseline.version === 4 || baseline.version === 5) &&
+    programCandidate &&
+    "ticketsUrl" in programCandidate &&
+    programCandidate.ticketsUrl !== undefined &&
+    programCandidate.ticketsUrl !== baseline.tickets.ticketsUrl &&
+    !("ticketSupplement" in programCandidate && programCandidate.ticketSupplement);
   return {
     status: matched,
     checkedAt: checkedAt.toISOString(),
@@ -485,7 +496,10 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     admissionObservation,
     ...(programCandidate && {
       programCandidate,
-      ...(storedVerification?.reviewOnly && { programReviewOnly: true as const }),
+      ...(storedVerification?.completeCandidate && { programCompleteCandidate: true as const }),
+      ...((storedVerification?.reviewOnly || navigationChange || "camping" in programCandidate) && {
+        programReviewOnly: true as const,
+      }),
       ...((storedVerification?.reviewRosterAdditions ||
         storedVerification?.partialAnnouncement) && {
         programReviewRosterAdditions: true as const,
@@ -493,15 +507,23 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
       ...(reviewsDatedAnnouncement(storedVerification) && {
         programCandidatePolicy: "datedAnnouncement" as const,
       }),
+      ...(reviewsUndatedAnnouncement(storedVerification) && {
+        programCandidatePolicy: {
+          sourceCredits:
+            programReplay?.status === "replayed" ? (programReplay.sourceCredits ?? []) : [],
+        },
+      }),
       ...(storedVerification?.partialAnnouncement &&
         programReplay?.status === "replayed" && {
           programCandidatePolicy: {
             announcementInterval: programReplay.announcementInterval ?? null,
+            creationEvidence: programReplay.creationEvidence,
           },
         }),
       programDiagnostic: programReplay?.status === "replayed" && programReplay.programDiagnostic,
       programRequiredHtml:
         programReplay?.status === "replayed" &&
+        !storedVerification?.completeCandidate?.optionalHtml &&
         "profile" in programReplay.authority &&
         hasStoredVerificationChild(programReplay.authority.evidenceAuthority.storedVerification),
       programEntryFetchUrl:
@@ -741,6 +763,7 @@ export async function inspectStagedRecipeReview(
             match.baseline,
             match.programCandidate,
             match.programCandidatePolicy ?? match.programReviewOnly,
+            candidate.attempt.run.trigger === "MANUAL" ? "adminRefresh" : undefined,
           )
         : undefined;
     return match.status === "blocked"

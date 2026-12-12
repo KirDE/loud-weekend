@@ -33,9 +33,13 @@ import { isDeepStrictEqual } from "node:util";
 import { mapSource } from "@/lib/sources/repository";
 import {
   claimDueSources,
+  claimRefreshRecipeLease,
   completeSourceLease,
   releaseOwnedSourceLease,
 } from "@/lib/ingestion/lease";
+import { executeDueRecipe } from "@/lib/ingestion/recipes/due-worker";
+import { readEarlyObservationPause } from "@/lib/ingestion/recipes/early-observation-receipt";
+import { lockRecipeReviewAdministrator } from "@/lib/ingestion/recipes/review-preflight";
 import { evaluateCandidate } from "@/lib/ingestion/policy";
 import type { Festival } from "@/lib/domain/festival";
 import { fetchSource } from "@/lib/ingestion/fetch";
@@ -874,6 +878,92 @@ export class FestivalRefreshError extends Error {
 
 type RefreshActor = { id: string; email: string };
 
+async function refreshSelectedRecipe(
+  refreshId: string,
+  sourceId: string,
+  editionId: string,
+  festival: Festival,
+  actor: RefreshActor,
+  revision: number,
+  generation: number,
+) {
+  const reservation = await db.$transaction(
+    async (tx) => {
+      await lockRecipeReviewAdministrator(tx, actor.id);
+      const now = new Date();
+      if (await readEarlyObservationPause(tx, sourceId, now)) return;
+      const claim = await claimRefreshRecipeLease(tx, {
+        sourceId,
+        editionId,
+        revision,
+        generation,
+        now,
+        owner: randomUUID(),
+        ttlMs: 30 * 60_000,
+      });
+      if (!claim) return;
+      const run = await tx.adminParserRun.create({
+        data: {
+          festivalSlug: festival.slug,
+          sourceId,
+          adapter: `recipe ${revision} (generation ${generation})`,
+          requestedById: actor.id,
+          log: json([{ at: now.toISOString(), message: "Fetch started" }]),
+        },
+      });
+      await tx.adminAuditEntry.create({
+        data: {
+          actorId: actor.id,
+          actorLabel: actor.email,
+          action: "FESTIVAL_REFRESHED",
+          resourceKind: AdminResourceKind.FESTIVAL,
+          resourceKey: festival.slug,
+          metadata: json({
+            refreshId,
+            runId: run.id,
+            sourceId,
+            editionId,
+            editionYear: festival.editionYear,
+            revision,
+            generation,
+            attemptId: claim.pin.attemptId,
+          }),
+        },
+      });
+      return { claim, run };
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+  );
+  if (!reservation) return { status: "skipped" as const };
+  const { claim, run } = reservation;
+  const result = await executeDueRecipe(db, claim, {
+    trigger: "MANUAL",
+    sourceCommit: process.env.DEPLOYED_COMMIT ?? "local",
+  }).catch(() => ({ status: "failed" as const }));
+  const finishedAt = new Date();
+  const queued = result.status === "reviewPending" || result.status === "partialReview" ? 1 : 0;
+  const status =
+    result.status === "failed"
+      ? AdminRunStatus.FAILED
+      : result.status === "deferred" || result.status === "partialReview"
+        ? AdminRunStatus.PARTIAL
+        : AdminRunStatus.SUCCEEDED;
+  await db.adminParserRun.update({
+    where: { id: run.id },
+    data: {
+      status,
+      finishedAt,
+      durationMs: finishedAt.getTime() - run.startedAt.getTime(),
+      extracted: queued,
+      message: `Recipe ${result.status} · ${queued} review(s) queued`,
+      log: json([{ at: finishedAt.toISOString(), attemptId: claim.pin.attemptId, ...result }]),
+    },
+  });
+  if (result.status === "deferred") return { status: "skipped" as const };
+  if (result.status === "failed") return { status: "failed" as const, id: run.id };
+  return { status: "checked" as const, id: run.id, queued, result: status };
+}
+
 async function refreshSource(
   refreshId: string,
   sourceId: string,
@@ -1107,7 +1197,7 @@ export async function refreshFestival(slug: string, actor: RefreshActor, edition
       editionYear: edition.year,
       configurationBackfilledAt: { not: null },
     },
-    select: { id: true },
+    select: { id: true, recipeActivation: { select: { revision: true, generation: true } } },
     orderBy: { id: "asc" },
   });
   if (!sources.length)
@@ -1120,8 +1210,20 @@ export async function refreshFestival(slug: string, actor: RefreshActor, edition
     throw new FestivalRefreshError("The festival edition changed during refresh.", 409);
   const refreshId = randomUUID();
   const results = [];
-  for (const { id } of sources)
-    results.push(await refreshSource(refreshId, id, edition.id, festival, actor, aliases));
+  for (const { id, recipeActivation } of sources)
+    results.push(
+      recipeActivation?.revision != null
+        ? await refreshSelectedRecipe(
+            refreshId,
+            id,
+            edition.id,
+            festival,
+            actor,
+            recipeActivation.revision,
+            recipeActivation.generation,
+          )
+        : await refreshSource(refreshId, id, edition.id, festival, actor, aliases),
+    );
   const checked = results.filter((result) => result.status === "checked");
   const failed = results.filter((result) => result.status === "failed");
   const skipped = results.length - checked.length - failed.length;

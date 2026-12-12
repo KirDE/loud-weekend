@@ -1,5 +1,9 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { completeRecipeSourceLease, type SourceLeaseCompletion } from "../lease.ts";
+import {
+  type AdminRecipeRefresh,
+  completeRecipeSourceLease,
+  type SourceLeaseCompletion,
+} from "../lease.ts";
 import {
   createIngestionRun,
   finishIngestionRun,
@@ -16,6 +20,7 @@ import { findSharedOriginDenial } from "./capture.ts";
 import { completeEarlyObservation } from "./early-observation-receipt.ts";
 import { queueRecipeImportEvent } from "./import-event.ts";
 import {
+  completeCandidateHoldDigest,
   isOrdinaryAdmissionWarning,
   nextProgramDiagnostic,
   recordProgramCandidateAcknowledgement,
@@ -46,6 +51,7 @@ export function stageWorkerRecipeReview(
     sourceCommit: string;
     worker: CaptureAttempt;
     trigger: "SCHEDULE" | "MANUAL";
+    adminRefresh?: AdminRecipeRefresh;
     earlyRequestId?: string;
   },
 ) {
@@ -64,7 +70,9 @@ async function stageReview(
     captureId: id,
     sourceCommit,
     earlyRequestId,
+    adminRefresh,
   }: {
+    adminRefresh?: AdminRecipeRefresh;
     captureId: string;
     sourceCommit: string;
     earlyRequestId?: string;
@@ -110,6 +118,7 @@ async function stageReview(
           sourceCommit,
           trigger,
           earlyRequestId,
+          adminRefresh,
         });
       }
 
@@ -191,6 +200,8 @@ async function stageReview(
             generation: attempt.generation,
             attemptId: attempt.id,
           },
+          undefined,
+          adminRefresh?.nextRunAt,
         );
         if (!acknowledged) throw new Error("Recipe observation lost its lease");
         if (archive) await closeArchiveReviewEpisode(tx, attempt.sourceId);
@@ -249,10 +260,11 @@ export function completeStagedRecipeReview(
     captureId: string;
     candidateId: string;
     worker: CaptureAttempt;
+    adminRefresh?: AdminRecipeRefresh;
     earlyRequestId?: string;
   },
 ) {
-  const { captureId, candidateId, worker: identity, earlyRequestId } = input;
+  const { captureId, candidateId, worker: identity, earlyRequestId, adminRefresh } = input;
   const worker = { ...identity, updatedAt: new Date(identity.updatedAt) };
   return db.$transaction(
     async (tx) => {
@@ -278,7 +290,13 @@ export function completeStagedRecipeReview(
       };
       const acknowledged = earlyRequestId
         ? await completeEarlyObservation(tx, earlyRequestId, completion, pin, { candidateId })
-        : await completeRecipeSourceLease(tx, completion, pin, candidateId);
+        : await completeRecipeSourceLease(
+            tx,
+            completion,
+            pin,
+            candidateId,
+            adminRefresh?.nextRunAt,
+          );
       if (!acknowledged)
         return { status: "blocked" as const, reason: "candidateNotPending" as const };
       const successfulAttempt =
@@ -308,21 +326,52 @@ export function completeStagedRecipeReview(
               match.baseline,
               match.programCandidate,
               match.programCandidatePolicy ?? match.programReviewOnly,
+              adminRefresh ? "adminRefresh" : undefined,
             )
           : undefined;
+      // Only a warning without a proposed change can supply a manual repair receipt.
+      if (
+        adminRefresh &&
+        (candidatePlan?.status !== "planned" ||
+          candidatePlan.result.changes.length ||
+          !candidatePlan.result.candidate.warnings.length)
+      )
+        return { status: "completed" as const, outcome };
       const admissionWarning =
+        !match.programCompleteCandidate &&
         match.programRequiredHtml &&
         candidatePlan?.status === "planned" &&
         !candidatePlan.result.publishable &&
         isOrdinaryAdmissionWarning(candidatePlan.result.candidate);
+      const rosterAdditions =
+        match.programReviewRosterAdditions &&
+        candidatePlan?.status === "planned" &&
+        (!match.programCandidatePolicy ||
+          candidatePlan.announcementDecision === "rosterAdditions") &&
+        (match.baseline.version === 4 || match.baseline.version === 5) &&
+        (await planProgramRosterAdditions(tx, match.baseline, candidatePlan));
+      const completePlanSha256 =
+        !rosterAdditions &&
+        match.programCompleteCandidate &&
+        !match.programDiagnostic &&
+        match.programCandidate &&
+        candidatePlan?.status === "planned"
+          ? completeCandidateHoldDigest(
+              match.programCandidate,
+              candidatePlan.result,
+              Boolean(match.programReviewOnly || match.programCandidatePolicy),
+            )
+          : undefined;
       let diagnosticEpisode: string | undefined;
       if (
         successfulAttempt &&
         candidatePlan?.status === "planned" &&
-        (admissionWarning || candidatePlan.result.changes.length === 0) &&
-        candidatePlan.result.candidate.warnings.length > 0
+        (completePlanSha256 ||
+          ((admissionWarning || candidatePlan.result.changes.length === 0) &&
+            candidatePlan.result.candidate.warnings.length > 0))
       ) {
         const diagnostic =
+          completePlanSha256 ||
           admissionWarning ||
           (match.programDiagnostic && !candidatePlan.result.candidate.evidence.length)
             ? await nextProgramDiagnostic(tx, attempt, {
@@ -331,6 +380,7 @@ export function completeStagedRecipeReview(
                 expectedYear: preview.editionYear,
                 completedAt: now,
                 normalized: JSON.parse(JSON.stringify(candidatePlan.result.candidate)),
+                completePlanSha256,
                 ...(admissionWarning && { kind: "ordinaryAdmissionUnproven" as const }),
               })
             : undefined;
@@ -347,20 +397,18 @@ export function completeStagedRecipeReview(
           ...(diagnostic && { diagnostic }),
         });
       }
+      // Keep the exact acknowledgement above, but never start an automated decision from a refresh.
+      if (adminRefresh) return { status: "completed" as const, outcome };
       const warningHold =
         diagnosticEpisode !== undefined &&
         (await programDiagnosticEpisodeIsOpen(tx, diagnosticEpisode));
-      const rosterAdditions =
-        match.programReviewRosterAdditions &&
-        candidatePlan?.status === "planned" &&
-        (!match.programCandidatePolicy ||
-          candidatePlan.announcementDecision === "rosterAdditions") &&
-        (match.baseline.version === 4 || match.baseline.version === 5) &&
-        (await planProgramRosterAdditions(tx, match.baseline, candidatePlan));
+      const camping = candidatePlan?.status === "planned" && candidatePlan.result.candidate.camping;
       if (
+        camping ||
         warningHold ||
         rosterAdditions ||
         (candidatePlan?.status === "planned" &&
+          !completePlanSha256 &&
           !match.programReviewOnly &&
           !match.programCandidatePolicy &&
           requiresProgramCandidateDateDecision(candidatePlan.result))
@@ -374,10 +422,13 @@ export function completeStagedRecipeReview(
             notice: "review",
             profile: "candidate",
             ...(rosterAdditions && { decision: "rosterAdditions" as const }),
+            ...(camping && { decision: "camping" as const }),
             ...(warningHold && {
-              decision: admissionWarning
-                ? ("admissionWarningHold" as const)
-                : ("warningHold" as const),
+              decision: completePlanSha256
+                ? ("completeCandidateHold" as const)
+                : admissionWarning
+                  ? ("admissionWarningHold" as const)
+                  : ("warningHold" as const),
             }),
             editionId: attempt.editionId,
             captureId,

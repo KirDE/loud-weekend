@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import dns from "node:dns/promises";
+import { EventEmitter } from "node:events";
+import https from "node:https";
+import { syncBuiltinESMExports } from "node:module";
+import { Readable } from "node:stream";
 import test, { type TestContext } from "node:test";
 import type { Prisma } from "@prisma/client";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
@@ -53,6 +58,8 @@ import {
   recipeSelectionAction,
 } from "../lib/ingestion/recipes/program-selection.ts";
 import { reviewRecipeLineupEvent } from "../lib/ingestion/recipes/review-lineup.ts";
+import { inspectStagedRecipeReview } from "../lib/ingestion/recipes/review-preflight.ts";
+import { rejectRecipeReview } from "../lib/ingestion/recipes/review-rejection.ts";
 import { recipeBinding } from "../lib/ingestion/recipes/schema.ts";
 import {
   prepareProgramCaptureSet,
@@ -364,6 +371,118 @@ test("the verified direct program selects and claims V3 without mutating schedul
     }),
     null,
   );
+});
+
+test("admin refresh checks the selected program and queues a fenced review without publishing", async (t) => {
+  const { refreshFestival } = await import("../lib/admin-store.ts");
+  await db.artist.create({
+    data: {
+      slug: "catalogue-" + randomUUID(),
+      name: "Catalogue artist",
+      identityState: "UNRESOLVED",
+      genres: [],
+      aliases: [],
+      recentSetlists: [],
+      freshness: {},
+    },
+  });
+  const f = await fixture(t);
+  await f.selectPredecessor();
+  await changeRecipeActivation(db, {
+    ...f.scope,
+    expectedGeneration: 1,
+    target: await f.target(),
+    reason: "Check the selected program from the admin console",
+  });
+  const actor = await db.user.findUniqueOrThrow({
+    where: { id: f.scope.actorId },
+    select: { id: true, email: true },
+  });
+  const refresh = () => refreshFestival(f.festival.slug, actor, editionYear);
+  const requests: string[] = [];
+  t.mock.method(dns, "lookup", async () => [{ address: "93.184.215.14", family: 4 }]);
+  t.mock.method(
+    https,
+    "get",
+    (options: https.RequestOptions, receive: (response: Readable) => void) => {
+      requests.push(`https://${options.servername}${options.path}`);
+      const message = Object.assign(Readable.from([Buffer.from(f.body)]), {
+        statusCode: 200,
+        headers: { "content-type": "text/html" },
+      });
+      queueMicrotask(() => receive(message));
+      return new EventEmitter();
+    },
+  );
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+
+  await assert.rejects(refresh(), { status: 409 }, "a refresh cannot override failure backoff");
+  assert.deepEqual(requests, []);
+  const where = { id: f.source.id };
+  const healthy = new Date(Date.now() - 3_600_000);
+  await db.festivalSource.update({
+    where,
+    data: { deprecatedAt: healthy, nextRunAt: new Date(0) },
+  });
+  await assert.rejects(
+    refresh(),
+    { status: 409 },
+    "only the normal scheduler probes deprecated sources",
+  );
+  assert.deepEqual(requests, []);
+  await db.festivalSource.update({
+    where,
+    data: {
+      deprecatedAt: null,
+      nextRunAt: f.source.nextRunAt,
+      lastAttemptAt: healthy,
+      lastSuccessAt: healthy,
+      consecutiveFailures: 0,
+      lastError: null,
+      failureStartedAt: null,
+    },
+  });
+  const result = await refresh();
+  assert.equal(result.checked, 1);
+  assert.equal(result.queued, 1);
+  const run = await db.adminParserRun.findUniqueOrThrow({ where: { id: result.id } });
+  const [{ candidateId, attemptId }] = run.log as { candidateId: string; attemptId: string }[];
+  const source = await db.festivalSource.findUniqueOrThrow({ where });
+  assert.equal(source.reviewPinId, attemptId);
+  assert.equal(source.leaseOwner, null);
+  assert.deepEqual(source.nextRunAt, f.source.nextRunAt);
+  const pin = await db.recipeAttemptPin.findUniqueOrThrow({ where: { id: attemptId } });
+  assert.equal(pin.generation, 2);
+  assert.equal(pin.revision, 2);
+  assert.equal(await readRecipeImportEvent(db, attemptId), null);
+  assert.equal(await db.adminChange.count({ where: { parserRunId: run.id } }), 0);
+  assert.equal(await db.catalogPublication.count({ where: { festivalSlug: f.festival.slug } }), 0);
+  await assert.rejects(refresh(), { status: 409 }, "a pending review cannot be replaced");
+  assert.deepEqual(requests, [f.source.url]);
+
+  const key = { candidateId, actorId: actor.id };
+  const pending = await inspectStagedRecipeReview(db, key);
+  assert.equal(pending.status, "pendingMatch");
+  const rejected = await rejectRecipeReview(db, {
+    ...key,
+    captureId: pending.captureId,
+    manifestSha256: pending.manifestSha256,
+    reason: "outOfScope",
+  });
+  assert.equal(rejected.status, "rejected");
+  await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
+  const next = await claimNextDueSource(db, {
+    owner: randomUUID(),
+    now: new Date(),
+    ttlMs: 120000,
+  });
+  assert(next?.kind === "recipe" && next.lease.id === f.source.id);
+  assert.notEqual(next.pin.attemptId, pin.id);
+  assert.equal(await releaseOwnedSourceLease(db, next.lease), true);
 });
 
 test("the ordinary program attempt can publish and replay its exact lineup event", async (t) => {

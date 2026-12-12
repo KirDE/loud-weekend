@@ -104,7 +104,19 @@ identity or mixed change stays pending. A withheld verification uses the
 existing diagnostic hold without claiming facts. The decision never updates
 dates, status, ticket information or completeness.
 
-Both forms preserve existing positions, record the observed clock and use
+For an undated partial announcement, combine `reviewOnly` and `reviewRosterAdditions`
+with `completeCandidate`. Require exactly `lineup`, `status` and, if present,
+`ticketsUrl`. Bind every field to the same entry or registered followed article.
+The verifier must return the original `sourceCredits` in lineup order before
+spelling corrections. A corrected label must be the exact name of one existing
+artist. The original spelling may have no owner or only that same owner.
+The host rechecks ownership at decision time and includes the ordered mapping
+in the signed decision. A navigation change, conflicting owner or mixed diff
+prevents approval. The normal review flags stay on the stored diff.
+During repair both samples must still match the registered edition and
+its catalogue interval, including null dates. The parser cannot propose dates.
+
+These scopes preserve existing positions, record the observed clock and use
 existing artist-follow notifications. They defer every playlist refresh.
 
 One direct HTML program may carry a separate `verification` source. The
@@ -129,6 +141,35 @@ When the official registered entry has a stable same-origin endpoint, the
 binding may name that exact direct fetch path. The source identity stays tied
 to its original registered URL. The capture records the actual requested and
 final URL. Transport still rejects any further redirect from the approved path.
+With stored verification, approve the direct endpoint as part of the exact
+binding and use `completeCandidate` with a single verifier invocation. The
+sealed acquisition must match this path. Verified evidence identifies the
+physical page while the source and candidate keep the registered identity.
+
+For a source with a registered `fetchUrl`, set `registeredFetchUrl: true`
+and `entryFetchPath` on the executable binding. The registered value must
+equal the origin plus that exact path. Use `directEntry` authority and
+assign each verified field to `entry`. A path alone remains the existing
+direct-source option and cannot authorize a configured override.
+
+For a source with a registered HTML follow rule, use `composedDocuments`
+authority. Set `linkedHtml.children` to a single object with
+`kind: "followLink"`, its role and the exact registered `followLinkPattern`.
+The pattern accepts a literal, anchored path containing the edition year,
+an optional decimal suffix expressed as `\d+` and an optional trailing
+slash expressed as `/?`. The host interprets this limited syntax as data.
+It requires the first eligible, visible and enabled same-origin anchor
+in the captured entry and repeats discovery on replay. The child has its
+own URL, timestamp and digest. Assign each field to the child role and
+verify both ordered documents in one stored verifier call.
+
+Both modes declare only the public entry in `documentPaths`, require a
+reviewed verifier with `documentRoles` and preserve the original public
+candidate URL. Field evidence uses the actual page that supplied the fact.
+The exact transport is part of the authority digest. A changed setting
+requires fresh review before new collection. Historical replay continues
+to use the original sealed binding and captures. The modes cannot be
+combined with each other, custom request headers or larger body limits.
 
 For offline parity, a single direct HTML entry may explicitly opt into the
 existing 1 MiB document allowance with `entryMaxBytes: 1048576`. The bound
@@ -153,7 +194,7 @@ The verifier compares the exact dates, edition and locality, then
 records the child’s real URL, timestamp and hash as field evidence. The source
 still uses its original registered URL for selection, scheduling and rollback.
 
-An offline executable binding can describe two ordered same-origin HTML roles
+An executable binding can describe two ordered same-origin HTML roles
 under the existing V3 capture format. One role requires a link to a pinned
 path. The other chooses the first eligible link in a uniquely witnessed
 visible editorial section, from edition-year path prefixes stored in the
@@ -164,9 +205,80 @@ roles and routes from the sealed parent before accepting any child.
 
 All three documents share the existing acquisition deadline and origin budget
 and retain the ordinary per-document byte and aggregate slot limits. The
-parser receives only captured documents, keyed by their roles. These bindings
-are unavailable to native selection until their full source and publication
-scope can be reviewed and preserved.
+parser receives only captured documents, keyed by their roles. For native
+selection, review the exact binding, program and independent verifier with
+`composedDocuments` authority. Set `storedVerification.completeCandidate.optionalHtml`
+to true and map each allowed field to its role. The verifier repeats the ordered
+`optionalHtml` outcomes, each with a role and either `absent` or `approved`
+with its exact URL. An absent role supplies no facts. A captured ticket page
+with no admission claim or warning requires explicit `ordinaryAdmission: false`.
+A navigation link cannot establish availability. A different same-origin
+destination requires a visible, enabled link on the captured ticket page.
+When the optional page changes ticket navigation without proving admission,
+keep the complete observation for signed review. Do not write a new link,
+send an availability notification or discard the attempt as a failed publication.
+
+For one optional role use a single `pinnedLink` or `selectedLink` child.
+A pinned link can explicitly accept the anchor without its trailing slash
+using `acceptSlashlessLink: true`. The request still uses the exact pinned
+path. For a localized home page, set `entryFetchPath` and declare only the
+registered entry in `documentPaths`. The linked path remains pinned.
+A selected link also declares only the entry. Its reviewed `discovery`
+program runs in the existing sandbox against the entry and returns a single
+`path` or an explicit null. The host checks a visible, enabled anchor under
+the bound `pathPrefix` and repeats discovery on replay. A broken chooser,
+missing required scope or rejected link fails collection. Repair records
+the exact role outcomes separately for the healthy and failed captures.
+
+Use `pageSequence` for an ordered set of public documents. The entry is
+the only `documentPaths` item. Register `maxPages`, the sandboxed `discovery`
+program and up to 16 reviewed routes. The program returns a `next` array
+of requests, each naming a zero-based `parent` from the existing captures.
+An empty array ends discovery. A fixed `path` and `format` authorize a
+same-origin document from the entry. A `prefix` and simple `selector` require
+a matching visible, enabled link on the exact parent. For a public query
+or an external public document, pin the complete HTTPS `url` and `format`
+and request that exact URL from parent zero. Review every destination
+with the immutable binding. Never supply private or transient URLs.
+Each origin has its own existing budget. All pages share one deadline.
+Only an exact same-origin HTML index can serve as a parent when it has a query.
+A fixed `.js` product route declared as JSON may return a JavaScript media
+type. The host requires valid JSON object or array data during collection and
+replay. It never evaluates the response as code.
+
+A sequence may pin one previously reviewed PNG logo. Set the exact public
+HTTPS `url` ending in `.png` without a query, `format: "json"` and
+`logo: { parentPath, selector, sha256, contentType: "image/png" }`.
+Discovery must request it from the captured same-origin parent at that path.
+The selector must find exactly one visible, enabled image with that exact
+`src`. When the parent appears, its logo must follow. The host checks the
+PNG signature and SHA-256 while streaming at most 256,000 bytes. It stores
+the actual media type, byte count and hash in the receipt. The only guest
+document is the JSON projection `{url, sha256}`. Replay checks this exact
+projection and its parent. A changed asset needs fresh review. The host
+does not retain image bytes, decode pixels or infer billing.
+
+The maximum is eight request groups and 96 documents including the entry.
+Each page is at most 512 KiB and all pages together at most 1.5 MiB.
+The host rejects repeats, incomplete responses, redirects, absent pages,
+changed order and unapproved destinations. It repeats discovery from sealed
+bytes during replay. The V3 manifest retains each page identity, receipt,
+byte count and digest. Up to three storage slots hold the ordered body bytes
+and slot three holds the result. The existing manifest and quota limits apply.
+
+For both direct and multi-page complete candidates, omit unproven stock.
+An explicit `unknown` cannot overwrite the last known status. A stock claim
+on these pages needs independent `ordinaryAdmission: true` evidence.
+
+For a sequence use the reviewed `composedDocuments` scope and set
+`storedVerification.completeCandidate.pageSequence` to true. For each
+field map `documentRoles` to `entry`, a specific `page-N`, any child
+(`pages`), or both the entry and at least one child (`entry-and-pages`).
+The independent verifier identifies each actual document in order. Check
+the registered pair using `shadow-program` with that scope before selection.
+Install the matching [repair client](openclaw-lineup-review.md) first.
+A repair preserves the discovery program, routes and independent verifier
+and checks both healthy and failed document sets before changing the parser.
 
 For a chained capture, use `linkedHtmlChain`. Its first role is a pinned
 HTML link from the registered entry. The second role supplies a reviewed
@@ -190,14 +302,31 @@ Older captures that lack this interval stay readable in dormant preview.
 The composed source authority covers lineup, partial status and ordinary
 admission, with publication, manual review and notifications. Only an
 admission-only change with current entry evidence can use automatic publication.
-A lineup-only change needs a signed roster decision over existing, unambiguous
-artist identities. It appends those artists in announcement order and leaves
-both existing billing groups intact. Mixed, stale or uncertain observations
-stay held. Neither decision requests playlist generation. Selection requires an
+A lineup-only change needs a signed roster decision. By default, every artist
+must have one existing canonical owner. The decision appends artists in
+announcement order and leaves both existing billing groups intact.
+Mixed, stale or uncertain observations stay held. Neither decision requests
+playlist generation. Selection requires an
 exact ordered three-document capture, the registered program and role verifier,
 and a current source authority audit. The same proof is required for a reviewed
 rollback to a previous version. Install and verify the corresponding OpenClaw
 repair transport before selecting a source with this binding.
+
+For a chained partial announcement only, the reviewed source may additionally
+enable `reviewArtistCreation: true` in `storedVerification`. Record the
+`artistCreation` effect alongside all three existing effects for the exact
+verifier digest. The entry report must then supply `artistRoster` with
+`interval`, `visible` and `performers`. The two independent lists come from
+the visible edition roster and the same edition's structured performer data.
+Each holds at most 150 names. Every announced credit must occur exactly once
+in both, with the same spelling. The interval must match the article and edition.
+
+Only zero-owner names without slug or orthographic collisions may be proposed.
+The [signed decision](openclaw-lineup-review.md#reviewed-stored-roster-additions)
+binds both captures and the ordered proposals. After approval, the transaction
+creates unresolved artists, checks the plan again and records the name-to-ID
+mapping with publication and its audit. A changed plan aborts all writes.
+Existing artist identities, provider bindings and playlists stay untouched.
 
 A binding may instead name one required HTML child using
 `linkedHtml.children: [{ kind: "requiredDocument", role, targetPath }]`.
@@ -218,6 +347,93 @@ verifier checks each fact in its approved role. The application checks that
 the facts match the original candidate and attests each field with that
 document's exact URL, observation time and digest. The catalogue writer
 applies its normal edition, identity and publication rules.
+
+For a complete candidate, bind every allowed field in `storedVerification.documentRoles`.
+Use `entry` for direct fields, the followed article for a registered follow
+rule, or the required admission role for the ticket fields described below.
+Set `completeCandidate.requiredFields`
+to a nonempty subset of that scope. The verifier runs independently over the
+same input and repeats the required subset, warnings and billing flags. It
+confirms each evidence item in order, including repeated claims, with the
+same field, value and approved role. The host derives the URL, time and hash
+from the sealed document. A missing required fact or conflicting claim
+blocks the result. Optional fields stay absent. A separately verified
+`editionInterval` can establish the edition for a repair without proposing
+dates. It must agree with any extracted dates and the repair baselines.
+
+For a required HTML pair, approve `composedDocuments` and `ordinaryAdmission`
+along with the actual entry fields and effects. Bind both `ticketStatus`
+and `ticketsUrl` to the required child and every other field to `entry`.
+The verifier runs once on both pages. It reports both document references
+in order and sets `ordinaryAdmission: true` only for unambiguous ordinary
+admission in the exact edition. Both ticket claims must come from the child.
+The supported states are `available`, `sold_out` and `not_on_sale`.
+The parser's `ticketSupplement` binds `sourceUrl` to the entry, `ticketUrl`
+to the child and `editionYear` to the approved year. The public `ticketsUrl`
+can be a different same-origin HTTPS destination confirmed by the verifier.
+Publication rechecks both sealed documents and the retained result. The
+stock evidence keeps the child's own observation time and digest.
+
+Selection requires a clean control. When admission is missing, conflicting
+or limited to add-ons, withhold the result or report a warning without
+stock, supplement or admission confirmation. If the source separately
+proves a link to the child on the homepage, an explicit
+`completeCandidate.navigationFromEntry: true` permits retaining that one
+navigation fact with role `entry` and a warning. It cannot authorize a sale
+or a publication. Keep the ticket fields optional in `requiredFields` if
+the source can report other facts while admission remains unresolved.
+
+For a fixed HTML or JSON stock endpoint, including another origin, the
+reviewed pair may instead bind `ticketSupplement` with `role`, `url`,
+`format` and `purchaseUrl`. The latter pins the public checkout destination
+independently of the evidence URL. Only a fixed numeric query is supported.
+Keep `documentPaths` to the logical entry. An optional `primary` declaration
+inside the supplement specifies `role` and a same-origin `targetPath` for
+an additional **required** HTML page, such as a separate artist list.
+The verifier must map each primary fact to its actual page. Pin an alternate
+physical entry using `entryFetchPath` when needed. The document order is
+entry, additional primary if configured, then stock. Individual documents
+retain the 512 KiB cap and require explicit matching media types. The
+stock verifier can also confirm an explicit `unavailable` state.
+
+An audited `composedDocuments` scope with `ordinaryAdmission` must match
+the immutable pair. The native worker charges each GET to the requested
+origin under one deadline. No response can choose the next address. The
+worker never follows redirects, supplies request credentials or posts data.
+Failure of any required request discards the collection. The stored
+program and verifier see exactly the approved inputs. Replay and publication
+check the retained URLs, hashes, formats, clocks and stock claim again.
+Repair may replace only the parser within the unchanged binding.
+
+### Public inventory as the last page
+
+For official sellers requiring multiple reads, `pageSequence` can pin one
+inventory route. Its `url` must be the exact provider document identity,
+its format is `json` and `inventory` contains the typed provider `source`
+and public `purchaseUrl`. The latter is evidence only. Select the route as
+the only member of the last group from parent zero. The normal GET
+transport cannot fetch the inventory projection.
+
+The installed public readers support Paylogic sale and storefront,
+eBilet event and limits, and Weezevent initial widget rendering. Only
+the existing read operations are available. The program cannot set
+methods, headers, bodies or targets. Each read charges its own origin,
+respects the common deadline and shared pauses, and must complete once
+in order. A failure discards the whole collection.
+
+The final document has type `application/vnd.loudweekend.inventory+json`.
+The sealed JSON contains the provider, version, reduced public data and
+ordered successful method and endpoint digests. Session material, raw
+responses and request bodies stay out of captures and guest inputs.
+Selection requires complete ordinary admission evidence. The verifier
+must agree on the edition interval, identify both dates on the entry,
+and bind both ticket claims to the inventory document. For a corroborated
+link, `entry-and-pages` requires the same URL on both the entry and the
+inventory document. A product scope
+where applicable must match the reviewed provider coordinates. The
+writer replays the ordered pages and checks persisted evidence against
+the resulting edition before commit. No automatic playlist refresh is
+authorized by an inventory observation.
 
 An immutable executable recipe can opt into `verificationExecution: "perDocument"`.
 The original parser receives the complete sealed input. The same stored verifier
@@ -278,11 +494,21 @@ candidate without publishing. Identical diagnosed warnings within the same
 source, edition and active revision reuse one episode. A verified observation
 or a changed warning starts a new episode on the next diagnostic.
 
+An approved `completeCandidate` with facts and unresolved review reasons
+also supports a protected hold, including a proposed diff or multiple policy
+reasons without parser warnings. Eligible date corrections, roster additions
+and admission holds keep their decisions. The worker seals the exact observation and
+separately fingerprints the ordered source facts, effective candidate,
+changes and reasons. A repeated fetch in the same episode stays quiet
+after a hold. Changed facts or reasons require a new decision.
+The signed hold leaves the candidate pending and grants no publication
+or provider authority. Repair skips these acknowledged unresolved captures.
+
 A withheld diagnostic is never the healthy control for repairing a later
 parser failure. Repair skips only diagnostics backed by the sealed outcome
 and exact worker acknowledgement. It checks the prior verified capture against
 that attempt's own acknowledgement and the current edition. A warning paired
-with verified unchanged facts remains eligible as a repair control.
+with verified unchanged facts outside this hold remains eligible as a repair control.
 
 A source may approve separate witnesses for its visible edition dates and
 ticket navigation. Structured city and ordered performers require an exact
@@ -417,8 +643,8 @@ Use `POST /api/admin/importer-recipes` with a current administrator session,
 the trusted application `Origin` header and a JSON object with an `operation`
 field. Editors and ingestion-agent credentials do not grant access. Replies
 are not cacheable. The request envelope is capped at 5 MiB of UTF-8 JSON,
-independently of the four-document and per-document limits in the engine;
-for large comparisons, use two separate previews rather than exceeding the
+independently of the document count and byte limits of each binding.
+For large comparisons, use two separate previews rather than exceeding the
 wire limit. Submit only public-source captures, not credentials or private data.
 
 - `validate` accepts `binding` and `recipe` without saving. `register` also
@@ -427,7 +653,9 @@ wire limit. Submit only public-source captures, not credentials or private data.
   the component revisions differ. Without it, the shared component revision
   remains the draft revision, preserving older clients and stored drafts.
   The returned `revision` is the draft revision used in all later commands.
-- `preview` takes `sourceId`, `revision` and `captures`. `compare` takes
+- `preview` takes `sourceId`, `revision` and `captures`. A stored page sequence
+  can preview its full ordered set under the same discovery and byte limits
+  as selection. Other bindings keep their existing limits. `compare` takes
   `sourceId`, `revisions: { before, after }` and `input`: either
   `{ mode: "shared", captures }` or `{ mode: "per-revision", before, after }`.
   Each capture has `url`, `format` (`html` or `json`), UTC millisecond
@@ -441,6 +669,35 @@ wire limit. Submit only public-source captures, not credentials or private data.
   worker. Only that limiter can change: a remote rate-limit response pauses
   the origin for the worker too. Shadow does not change source cadence,
   retry counters, freshness, selection, queues, captures or catalogue state.
+- The [local operator](production-deployment.md) command `shadow-program`
+  acquires registered executable documents for private comparison on identical
+  bytes. It checks the current administrator, exact registration, immutable pair,
+  active selection and current official host before and after the acquisition.
+  A registered entry on an immediate subdomain of that host requires a
+  matching current authority audit for the exact source URL and verified pair.
+  Without a scope it accepts one direct HTML entry up to 512 KiB. Linked
+  documents and alternate fetch routes require the current matching reviewed
+  candidate scope and verifier. Redirects, active source leases and pending
+  failure backoff are excluded. It uses the worker transport and shared origin budget.
+  Only operator audits and that budget can change. HTTP `shadow` stays
+  declarative and never serves the private page or executable result.
+- The admin console's festival refresh (`POST /api/admin/refresh/[slug]`)
+  checks the exact current edition. Selected sources use their pinned recipe
+  revision and generation, sealed captures and shared transport budget. A
+  successful check preserves the original schedule, even when the ordinary
+  worker is already due or the initial slot is unset. Busy, backed-off,
+  deprecated or pending-review recipe sources are skipped. A manual check
+  cannot publish, start automated review or repair, or create legacy changes
+  for a recipe. A warning with no proposed changes keeps its sealed acknowledgement
+  for later scheduled repair. A withheld diagnostic still requires an earlier
+  verified control. A pending manual change cannot serve as that control.
+  The queued count includes one item per staged recipe candidate.
+  Read its `candidateId` from the parser run log. Use the protected `candidate`
+  operation to inspect the pending capture and its manifest digest. Inspection
+  retains the same manual review requirement as the stored change. Apply only
+  a supported, separately authorized decision, or use `reject` with that exact
+  candidate, capture, digest and reason. Ordinary scheduled ingestion can
+  collect fresh evidence and apply its usual policy on the next due attempt.
 - `observeEarly` takes `requestId` (a UUID v4), `sourceId`, `editionId`,
   selected `revision`, `generation` and a short `reason`. It can make one
   real early attempt for a healthy direct organizer interval or a reviewed
@@ -881,6 +1138,27 @@ native failed attempt and backoff and cannot replace the last successful proof.
 Neither branch writes catalogue facts, subscription notifications or playlists.
 Production cutover requires an accepted exact comparison and a verified
 review destination.
+
+A scheduled direct HTML entry can carry an independently verified notice
+without proposing catalogue changes. Audit the sole field `diagnostic`, the sole
+effect `manualReview` and the verifier digest. Select an empty `allowedFields`
+with `storedVerification.reviewOnly` and `storedVerification.diagnosticOnly`.
+The original candidate must contain only one warning and no evidence, years,
+billing flags or facts. The warning repeats one visible, edition-specific
+statement of at most 320 characters. The verifier confirms the same text through
+its entry location, scope and year with an empty claims list. A mismatch fails
+collection. The normal signed warning hold handles each episode once.
+The exact verified notice can serve as a repair control. A parser replacement
+must preserve that control and match the pinned verifier on the failed document.
+
+For a recognized holding page without an edition announcement, additionally pin
+`storedVerification.noAnnouncement: true` in the same empty diagnostic scope.
+The parser must produce no warnings, claims, years or evidence. The independent
+verifier must identify the specific holding page and return exactly
+`{ "status": "noAnnouncement" }`. Only that agreement on a nonempty direct
+HTML capture records an unchanged observation without a notification. A new
+announcement, unknown markup or disagreement requires investigation through
+the normal parser failure path. Neither mode grants any publication rights.
 
 An executable candidate may take over a direct archive check
 with `evidenceAuthority.archiveOnly: true` and an empty `allowedFields`.

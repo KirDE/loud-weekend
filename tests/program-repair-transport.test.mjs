@@ -132,6 +132,59 @@ test("the repair transport verifies both linked artifacts and matches their exac
   assert(prompt.includes("failed-linked.txt") && prompt.includes("without executing"));
 });
 
+const followed = (item, number) => ({
+  ...item,
+  requiredHtml: {
+    role: "article",
+    url: ready.sourceUrl + "reports/2027-release" + number,
+    observedAt: "2026-12-10T01:00:00.000Z",
+    ...artifact("<main>Report " + number + "</main>"),
+  },
+});
+const followReady = {
+  ...ready,
+  status: "readyFollow",
+  followLinkPattern: "^/reports/2027-release\\d+/?$",
+  healthy: followed(ready.healthy, 1),
+  failed: followed(ready.failed, 2),
+};
+
+test("follow repair binds both changing articles to one exact role, edition and approved path rule", () => {
+  const receive = (response) =>
+    executeProgramRepair("/usr/bin/ssh", [], inspect, () => ({
+      status: 0,
+      stdout: JSON.stringify(
+        relayLineupRequest(inspect, () => ({ status: 0, stdout: JSON.stringify(response) })),
+      ),
+    }));
+  assert.deepEqual(receive(followReady), followReady);
+  for (const changed of [
+    { status: "ready" },
+    { status: "ready", followLinkPattern: undefined },
+    { editionYear: 2028 },
+    { followLinkPattern: "^/reports/2027-release.*$" },
+    { followLinkPattern: "^/reports/2027-release2/?$" },
+    { failed: ready.failed },
+  ])
+    assert.throws(() => receive({ ...followReady, ...changed }));
+  const child = followReady.failed.requiredHtml;
+  for (const changed of [
+    { role: "other" },
+    { url: child.url + "?" },
+    { url: child.url.replace("2027", "2026") },
+    { url: child.url.replace("official", "other") },
+    { text: "wrong" },
+    artifact("x".repeat(524289)),
+  ])
+    assert.throws(() =>
+      receive({
+        ...followReady,
+        failed: { ...followReady.failed, requiredHtml: { ...child, ...changed } },
+      }),
+    );
+  assert(eventPrompt(event, "/runbooks/importer").includes("childDocuments"));
+});
+
 const chainCapture = (item, path) => ({
   ...item,
   chainedHtml: [
@@ -176,6 +229,177 @@ test("chained repair requires a versioned pair with ordered, untampered role evi
   ])
     assert.throws(() => receive({ ...chainReady, failed: { ...chainReady.failed, chainedHtml } }));
   assert(eventPrompt(event, "/runbooks/importer").includes("chainDocuments"));
+});
+
+test("additional repair evidence keeps optional HTML apart from approved ticket endpoints", () => {
+  const inspectDocuments = (response) =>
+    executeProgramRepair("/usr/bin/ssh", [], inspect, () => ({
+      status: 0,
+      stdout: JSON.stringify(
+        relayLineupRequest(inspect, () => ({ status: 0, stdout: JSON.stringify(response) })),
+      ),
+    }));
+  const ticketSupplement = {
+    role: "stock",
+    format: "json",
+    url: "https://stock.example.test/stock?id=271",
+    purchaseUrl: "https://checkout.example.test/buy",
+    primary: { role: "artists", targetPath: "/artists" },
+  };
+  const artists = {
+    role: "artists",
+    format: "html",
+    url: ready.sourceUrl + "artists",
+    observedAt: "2026-12-10T00:00:00.000Z",
+    ...artifact("<main>Artists</main>"),
+  };
+  const stock = {
+    role: "stock",
+    format: "json",
+    url: ticketSupplement.url,
+    observedAt: "2026-12-10T00:00:01.000Z",
+    ...artifact('{"ordinary":"open"}'),
+  };
+  const response = {
+    ...ready,
+    status: "readyDocuments",
+    ticketSupplement,
+    healthy: { ...ready.healthy, extraDocuments: [artists, stock] },
+    failed: { ...ready.failed, extraDocuments: [artists, stock] },
+  };
+  assert.deepEqual(inspectDocuments(response), response);
+  for (const extraDocuments of [
+    [artists],
+    [stock, artists],
+    [artists, { role: "stock", absent: true }],
+    [artists, { ...stock, format: "html" }],
+    [artists, { ...stock, url: stock.url + "1" }],
+    [artists, { ...stock, text: "changed" }],
+    [artists, { ...stock, observedAt: "2026-12-09T01:00:00.000Z" }],
+    [{ ...artists, url: "https://other.example.test/artists" }, stock],
+  ])
+    assert.throws(() =>
+      inspectDocuments({ ...response, failed: { ...ready.failed, extraDocuments } }),
+    );
+  const optional = {
+    ...ready,
+    status: "readyDocuments",
+    optionalHtml: true,
+    healthy: { ...ready.healthy, extraDocuments: [artists] },
+    failed: { ...ready.failed, extraDocuments: [{ role: "artists", absent: true }] },
+  };
+  assert.deepEqual(inspectDocuments(optional), optional);
+  assert.throws(() => inspectDocuments({ ...optional, ticketSupplement }));
+  assert.throws(() => inspectDocuments({ ...optional, status: "ready" }));
+  for (const changed of [
+    { role: "stock" },
+    { format: "json" },
+    { url: "https://other.example.test/artists" },
+  ])
+    assert.throws(() =>
+      inspectDocuments({
+        ...optional,
+        failed: { ...ready.failed, extraDocuments: [{ ...artists, ...changed }] },
+      }),
+    );
+  assert(eventPrompt(event, "/runbooks/importer").includes("extraDocuments"));
+});
+
+const observedAt = "2026-12-10T00:00:00.000Z";
+const page = (index, route = "news/" + index, format = "html") => ({
+  ...artifact(format === "html" ? "<p>Official " + index + "</p>" : '{"value":3}'),
+  role: "page-" + index,
+  url: ready.sourceUrl + route,
+  format,
+  observedAt,
+});
+const pages = (entry, extraDocuments) => ({
+  ...entry,
+  observedAt,
+  extraDocuments,
+  sequenceSha256: textSha256(
+    JSON.stringify([
+      ["entry", ready.sourceUrl, "html", observedAt, entry.sha256],
+      ...extraDocuments.map((item) => [
+        item.role,
+        item.url,
+        item.format,
+        item.observedAt,
+        item.sha256,
+      ]),
+    ]),
+  ),
+});
+const sequence = {
+  ...ready,
+  status: "readyDocuments",
+  pageSequence: {
+    maxPages: 96,
+    routes: [
+      { path: "/stock", format: "json" },
+      { prefix: "/news/", selector: "a" },
+    ],
+  },
+  healthy: pages(ready.healthy, []),
+  failed: pages(ready.failed, [page(1), page(2), page(3), page(4, "stock", "json")]),
+};
+
+test("repair relay binds entire same-origin page sequences independently, including entry alone", () => {
+  const receive = (response) =>
+    executeProgramRepair("/usr/bin/ssh", [], inspect, () => ({
+      status: 0,
+      stdout: JSON.stringify(
+        relayLineupRequest(inspect, () => ({ status: 0, stdout: JSON.stringify(response) })),
+      ),
+    }));
+  assert.deepEqual(receive(sequence), sequence);
+  const url = "https://seller.example.test/events/2";
+  const pin = {
+    ...sequence,
+    pageSequence: { maxPages: 3, routes: [{ url, format: "json" }] },
+    failed: pages(ready.failed, [{ ...page(1, "stock", "json"), url }]),
+  };
+  assert.deepEqual(receive(pin), pin);
+  for (const other of [url + "?id=1", url + "/", ready.sourceUrl + "events/2"]) {
+    const failed = pages(ready.failed, [{ ...page(1, "stock", "json"), url: other }]);
+    assert.throws(() => receive({ ...pin, failed }));
+  }
+  const max = pages(
+    ready.healthy,
+    Array.from({ length: 95 }, (_, i) => page(i + 1)),
+  );
+  assert.deepEqual(receive({ ...sequence, healthy: max }).healthy, max);
+  const { pageSequence, failed } = sequence;
+  for (const delta of [
+    { status: "ready" },
+    { optionalHtml: true },
+    { ticketSupplement: {} },
+    { pageSequence: { ...pageSequence, discovery: source } },
+    { pageSequence: { ...pageSequence, maxPages: 4 } },
+    { pageSequence: { ...pageSequence, maxPages: 97 } },
+    { healthy: { ...sequence.healthy, sequenceSha256: failed.sequenceSha256 } },
+    { failed: { ...failed, extraDocuments: failed.extraDocuments.slice(0, -1) } },
+    { failed: { ...failed, extraDocuments: failed.extraDocuments.toReversed() } },
+    { failed: { ...failed, observedAt: "2026-12-09T00:00:00.000Z" } },
+  ])
+    assert.throws(() => receive({ ...sequence, ...delta }));
+  for (const children of [
+    [page(2)],
+    [page(1), page(2, "news/1")],
+    [page(1, "other")],
+    [page(1, "stock")],
+    [page(1, "news/2/detail")],
+    [page(1, "news/2?x")],
+    [page(1, "news/2", "json")],
+    [{ ...page(1), url: "https://other.example.test/news/2" }],
+    [{ ...page(1), observedAt: "2026-12-09T23:59:59.999Z" }],
+    [{ ...page(1), observedAt: "2026-12-35T00:00:00.000Z" }],
+    [{ ...page(1), text: "changed" }],
+    [{ ...page(1), absent: true }],
+    [1, 2, 3].map((i) => ({ ...page(i), ...artifact("é".repeat(262144)) })),
+  ])
+    assert.throws(() => receive({ ...sequence, failed: pages(ready.failed, children) }));
+  assert(eventPrompt(event, "/runbooks/importer").includes("pageSequence"));
 });
 
 test("the receiver keeps the event retryable while its repair tool is unavailable", async () => {
@@ -253,6 +477,20 @@ test(
         linkedReady.failed.linkedText.text,
       );
       assert(!JSON.stringify(opened).includes(linkedReady.failed.linkedText.text));
+      evidence = followReady;
+      const current = await runProgramRepairClient(
+        ["repair-inspect", ...args],
+        config,
+        launch,
+        root,
+      );
+      for (const [index, item] of [followReady.healthy, followReady.failed].entries()) {
+        const { text, ...metadata } = item.requiredHtml;
+        const { file, ...reported } = current.childDocuments[index];
+        assert.deepEqual(reported, metadata);
+        assert.equal(await readFile(join(current.directory, file), "utf8"), text);
+        assert(!JSON.stringify(current).includes(text));
+      }
       evidence = chainReady;
       const chained = await runProgramRepairClient(
         ["repair-inspect", ...args],
@@ -268,6 +506,22 @@ test(
         assert.equal(await readFile(join(chained.directory, file), "utf8"), text);
         assert(!JSON.stringify(chained).includes(text));
       }
+      evidence = sequence;
+      const ordered = await runProgramRepairClient(
+        ["repair-inspect", ...args],
+        config,
+        launch,
+        root,
+      );
+      const indexText = await readFile(join(ordered.directory, ordered.pageIndex.file), "utf8");
+      assert.equal(textSha256(indexText), ordered.pageIndex.sha256);
+      const index = JSON.parse(indexText);
+      assert.equal(index.healthy.documents.length, 1);
+      assert.equal(index.failed.documents.length, 5);
+      assert.equal(index.failed.sequenceSha256, sequence.failed.sequenceSha256);
+      for (const { file, sha256 } of index.failed.documents)
+        assert.equal(textSha256(await readFile(join(ordered.directory, file), "utf8")), sha256);
+      assert(!JSON.stringify(ordered).includes(sequence.failed.extraDocuments[0].text));
       const replacement = join(opened.directory, "replacement.js");
       const send = () =>
         runProgramRepairClient(["repair-apply", ...args, ready.caseId], config, launch, root);
@@ -282,7 +536,10 @@ test(
         "failed.html",
         "healthy-linked.txt",
         "failed-linked.txt",
+        ...current.childDocuments.map(({ file }) => file),
         ...chained.chainDocuments.map(({ file }) => file),
+        ordered.pageIndex.file,
+        ...index.failed.documents.map(({ file }) => file),
       ])
         await assert.rejects(readFile(join(opened.directory, original)), { code: "ENOENT" });
       assert.equal(await readFile(replacement, "utf8"), source);

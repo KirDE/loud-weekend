@@ -1,10 +1,15 @@
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import type { readActiveStoredRecipe } from "./activation.ts";
-import { decodeRecipeCapturePayload, RECIPE_WORKER_LABEL } from "./capture-store.ts";
+import {
+  decodeRecipeCapturePayload,
+  programBodyCount,
+  RECIPE_WORKER_LABEL,
+} from "./capture-store.ts";
 import { decodeRecipeCatalogueContext } from "./catalogue-context.ts";
-import { nativeProgramDocumentCount, programCaptureInput } from "./program-captures.ts";
-import { verifyProgramObservation } from "./program-review-preview.ts";
+import { programCaptureInput, validNativeProgramCount } from "./program-captures.ts";
+import { verifyProgramDocuments } from "./program-review-preview.ts";
+import { MAX_DOCUMENTS } from "./schema.ts";
 import { readSealedRecipeManifest, verifyRetainedProgramCaptures } from "./sealed-replay.ts";
 
 export const nativeProgramFailureAction = "ingestion.recipe.program-failed";
@@ -107,8 +112,6 @@ export async function programRepairFailureIsCurrent(
   )
     return false;
 
-  const expectedDocuments = nativeProgramDocumentCount(selection.binding);
-  if (!expectedDocuments) return false;
   const capture = await tx.importerRecipeCaptureRun.findUnique({
     where: {
       id: audit.captureId,
@@ -124,12 +127,19 @@ export async function programRepairFailureIsCurrent(
       manifest: true,
       manifestSha256: true,
       expiresAt: true,
-      bodies: { select: { position: true, body: true }, take: expectedDocuments + 2 },
+      bodies: { select: { position: true, body: true }, take: MAX_DOCUMENTS + 1 },
     },
   });
-  if (!capture || capture.bodies.length !== expectedDocuments + 1) return false;
+  if (!capture) return false;
   const manifest = readSealedRecipeManifest(capture.manifest, capture.manifestSha256);
-  if (manifest?.version !== 3 || manifest.documents.length !== expectedDocuments) return false;
+  // Packed sequences share physical slots. The decoder validates the exact slots and body boundaries.
+  if (
+    manifest?.version !== 3 ||
+    !manifest.programResult ||
+    !validNativeProgramCount(selection.binding, manifest.documents.length) ||
+    programBodyCount(manifest) !== capture.bodies.length
+  )
+    return false;
   const [{ url, format }] = manifest.documents;
   if (
     url !== programAuthority.sourceUrl ||
@@ -163,16 +173,13 @@ export async function programRepairFailureIsCurrent(
   const result = verified.programResult;
   if (result.status === "failed") return result.reason === audit.reason;
   const input = programCaptureInput(binding, verified.captures, verified.chainProof);
-  const evidence = verifyProgramObservation(
+  const evidence = verifyProgramDocuments(
     result.value,
-    input.documents[0],
+    input.documents,
     programAuthority,
     decodeRecipeCatalogueContext(latest.catalogueContext, editionId),
-    input.documents[1],
-    binding.entryMaxBytes,
-    verified.verificationResult,
     binding,
-    input.documents[2],
+    verified.verificationResult,
   );
   return evidence.status === "blocked" && evidence.reason === audit.reason;
 }
