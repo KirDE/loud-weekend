@@ -10,6 +10,7 @@ import type { RecipeDocumentRequestOptions } from "./acquisition.ts";
 import { ticketDocumentRoutes } from "./program-captures.ts";
 import { discoverProgramHtmlChildren, provesProgramHtmlChainLink } from "./program-html-links.ts";
 import { recipeBinding } from "./schema.ts";
+import { sequenceTarget } from "./program-page-sequence.ts";
 
 const special = new BlockList();
 for (const [prefix, bits] of [
@@ -105,6 +106,11 @@ export function createNativeRecipeRequest(
   const entryUrl = binding.origin + binding.entryPath;
   return async (url: string, { signal, linkedHtmlParent }: RecipeDocumentRequestOptions) => {
     let path = paths.get(url);
+    if (binding.pageSequence && url !== entryUrl)
+      path =
+        linkedHtmlParent && sequenceTarget(binding, linkedHtmlParent, url)
+          ? new URL(url).pathname
+          : undefined;
     let { hostname } = new URL(binding.origin);
     if (tickets) {
       const index = tickets.findIndex(({ requestedUrl }) => requestedUrl === url);

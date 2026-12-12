@@ -1,7 +1,11 @@
 import { isIP } from "node:net";
 import { z } from "zod";
 import { registeredFollowRoute } from "../registered-follow-route.mjs";
-import { isRecipeProgramSource, RECIPE_PROGRAM_ENGINE } from "../recipe-program/protocol.ts";
+import {
+  isRecipeProgramSource,
+  MAX_SEQUENCE_PAGES,
+  RECIPE_PROGRAM_ENGINE,
+} from "../recipe-program/protocol.ts";
 
 export const MAX_DOCUMENTS = 4;
 export const MAX_DOCUMENT_BYTES = 512 * 1024;
@@ -129,6 +133,20 @@ const programHtmlChildren = z.union([
   z.tuple([followLink]),
 ]);
 
+const pageSequence = z.strictObject({
+  maxPages: z.int().min(2).max(MAX_SEQUENCE_PAGES),
+  discovery: z.string().refine(isRecipeProgramSource),
+  routes: z
+    .array(
+      z.union([
+        z.strictObject({ path, format: z.enum(["html", "json"]) }),
+        z.strictObject({ prefix: path.refine((value) => value.endsWith("/")), selector }),
+      ]),
+    )
+    .min(1)
+    .max(16),
+});
+
 export const recipeBinding = z
   .strictObject({
     version: z.literal(1),
@@ -145,6 +163,7 @@ export const recipeBinding = z
     linkedHtml: z.strictObject({ children: programHtmlChildren }).optional(),
     linkedHtmlChain: programHtmlChain.optional(),
     ticketSupplement: ticketSupplement.optional(),
+    pageSequence: pageSequence.optional(),
   })
   .refine(
     (binding) =>
@@ -162,6 +181,20 @@ export const recipeBinding = z
           /\.m?js$/.test(binding.linkedText.documentPath))),
   )
   .refine((binding) => {
+    if (binding.pageSequence) {
+      const { routes } = binding.pageSequence;
+      const fixed = routes.flatMap((route) => ("path" in route ? [route.path] : []));
+      return (
+        binding.documentPaths.length === 1 &&
+        !binding.entryMaxBytes &&
+        !binding.entryFetchPath &&
+        !binding.linkedText &&
+        !binding.linkedHtml &&
+        !binding.linkedHtmlChain &&
+        !binding.ticketSupplement &&
+        new Set([binding.entryPath, ...fixed]).size === fixed.length + 1
+      );
+    }
     if (binding.ticketSupplement) {
       const { role, url, primary } = binding.ticketSupplement;
       const paths = new Set([binding.entryPath, binding.entryFetchPath]);
@@ -963,7 +996,7 @@ export function validateRecipePair(bindingInput: unknown, recipeInput: unknown) 
     throw new RecipeTargetError("A bound entry size is exclusive to executable recipes");
   if (binding.linkedText)
     throw new RecipeTargetError("Linked text is exclusive to executable recipes");
-  if (binding.linkedHtml || binding.linkedHtmlChain)
+  if (binding.linkedHtml || binding.linkedHtmlChain || binding.pageSequence)
     throw new RecipeTargetError("Linked HTML is exclusive to executable recipes");
   if (recipe.steps[0].organizerInterval && binding.documentPaths.length !== 1)
     throw new RecipeTargetError("Organizer interval requires a single authorized entry document");

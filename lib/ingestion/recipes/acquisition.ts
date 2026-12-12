@@ -23,6 +23,7 @@ import {
   provesProgramHtmlChainLink,
 } from "./program-html-links.ts";
 import { diagnoseRecipeReplay } from "./replay.ts";
+import { collectSequence } from "./program-page-sequence.ts";
 import {
   MAX_DOCUMENT_BYTES,
   recipeBinding,
@@ -262,6 +263,7 @@ export function createProgramAcquirer(
       binding.origin,
       route.stepId === "entry" ? recipeEntryFetchUrl(binding) : route.url,
       binding.linkedText ||
+        binding.pageSequence ||
         binding.ticketSupplement ||
         binding.linkedHtml ||
         binding.linkedHtmlChain ||
@@ -282,6 +284,45 @@ export function createProgramAcquirer(
       acquisition: [],
       failures: [{ ...failure, stepId }],
     });
+    if (binding.pageSequence) {
+      if (receipt.contentType === null)
+        return unavailable("entry", { reason: "unexpectedContentType" });
+      const acquisition = [receipt];
+      let failed: Failure | undefined;
+      const captures = await collectSequence(
+        binding,
+        parent,
+        async ({ url, format, parent, remaining }) => {
+          const result = await acquireOne(
+            binding.origin,
+            url,
+            format,
+            Math.min(remaining, MAX_DOCUMENT_BYTES),
+            signal,
+            deadline,
+            parent,
+          );
+          if ("reason" in result) {
+            failed = result;
+            return;
+          }
+          if (!result.receipt.contentType) {
+            failed = { reason: "unexpectedContentType" };
+            return;
+          }
+          const { receipt, ...doc } = result;
+          acquisition.push(receipt);
+          return { ...doc, url };
+        },
+        deadline,
+      );
+      if (!captures)
+        return unavailable(
+          "page-" + acquisition.length,
+          failed ?? { reason: signal.aborted ? "deadline" : "linkEvidence" },
+        );
+      return { captures, acquisition, failures: [] };
+    }
     const acquireHtml = async (
       url: string,
       from: Capture,

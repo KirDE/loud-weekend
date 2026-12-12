@@ -1,6 +1,9 @@
 export const RECIPE_PROGRAM_ENGINE = "quickjs-wasm-v1";
 export const MAX_RECIPE_PROGRAM_BYTES = 512 * 1024;
 export const MAX_RECIPE_PROGRAM_OUTPUT_BYTES = 128 * 1024;
+export const MAX_SEQUENCE_PAGES = 96;
+export const SEQUENCE_PAGE_BYTES = 512 * 1024;
+export const SEQUENCE_BODY_BYTES = 3 * SEQUENCE_PAGE_BYTES;
 
 export function isRecipeProgramSource(source: unknown): source is string {
   return (

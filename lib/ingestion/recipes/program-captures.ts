@@ -1,5 +1,8 @@
 import { load } from "cheerio";
+import { recipeProgramDeadline } from "../recipe-program/runner.ts";
+import { collectSequence, sequenceDocuments } from "./program-page-sequence.ts";
 import {
+  captureInput,
   chainedHtmlCaptures,
   programCaptureInputFor,
   sha256Text,
@@ -63,6 +66,20 @@ export async function proveProgramHtmlChainCaptures(
   captures: readonly unknown[],
 ): Promise<ProgramHtmlChainProof> {
   const binding = recipeBinding.parse(bindingInput);
+  if (binding.pageSequence) {
+    if (!matchesProgramDocumentCount(binding, captures.length))
+      throw new RecipeReplayError("Invalid executable page count");
+    const snapshot = captures.map((capture) => captureInput.parse(capture));
+    const ordered = await collectSequence(
+      binding,
+      snapshot[0],
+      async (_, index) => snapshot[index],
+      recipeProgramDeadline(),
+    );
+    if (!ordered || ordered.length !== snapshot.length)
+      throw new RecipeReplayError("Executable recipe cannot prove its ordered pages");
+    return Object.freeze({ [chainProofSignature]: chainSignature(binding, ordered) });
+  }
   const chain = binding.linkedHtmlChain;
   if (!chain || captures.length !== 3)
     throw new RecipeReplayError("Executable recipe needs exactly three chained HTML captures");
@@ -91,6 +108,14 @@ export function prepareProgramCaptureInput(
   chainProof?: ProgramHtmlChainProof,
 ) {
   const { editionYear } = binding;
+  if (binding.pageSequence) {
+    if (
+      !chainProof ||
+      chainProof[chainProofSignature] !== chainSignature(recipeBinding.parse(binding), captures)
+    )
+      throw new RecipeReplayError("Executable recipe needs exact page discovery proof");
+    return { editionYear, documents: sequenceDocuments(captures) };
+  }
   const tickets = ticketDocumentRoutes(binding);
   if (tickets) {
     if (tickets.length !== captures.length)
@@ -207,11 +232,18 @@ export function requiredProgramHtmlChild(binding: RecipeBinding) {
 
 /** Expected count for immutable native program bindings that do not discover optional roles. */
 export function nativeProgramDocumentCount(binding: RecipeBinding) {
+  if (binding.pageSequence) return undefined;
   if (binding.ticketSupplement) return binding.ticketSupplement.primary ? 3 : 2;
   if (binding.linkedHtmlChain) return 3;
   if (binding.linkedHtml) return binding.linkedHtml.children.length === 1 ? 2 : undefined;
   if (binding.linkedText) return 2;
   if (binding.documentPaths.length === 1) return 1;
+}
+
+export function matchesProgramDocumentCount(binding: RecipeBinding, count: number) {
+  return binding.pageSequence
+    ? Number.isInteger(count) && count > 0 && count <= binding.pageSequence.maxPages
+    : nativeProgramDocumentCount(binding) === count;
 }
 
 export function parseProgramCapture(binding: RecipeBinding, value: unknown) {

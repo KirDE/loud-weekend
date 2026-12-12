@@ -1,5 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createProgramAcquirer } from "../lib/ingestion/recipes/acquisition.ts";
+import { createNativeRecipeRequest } from "../lib/ingestion/recipes/native-transport.ts";
+import { createLocalRecipeOriginBudget } from "../lib/ingestion/recipes/origin-budget.ts";
+import {
+  programCaptureInput,
+  proveProgramHtmlChainCaptures,
+} from "../lib/ingestion/recipes/program-captures.ts";
+import { recipeBinding } from "../lib/ingestion/recipes/schema.ts";
 import {
   runRecipeProgram,
   runPageSequenceProgram,
@@ -48,4 +56,140 @@ test("page sequences reject ambiguous page identities, order, and excess bytes",
   const full = pages.slice(0, 3).map((doc) => ({ ...doc, body: "é".repeat(262144) }));
   assert.deepEqual(await run([...full, page(3)]), invalid);
   assert.equal((await run(full)).status, "parsed");
+});
+
+const origin = "https://source.example.test";
+const binding = recipeBinding.parse({
+  version: 1,
+  bindingId: "approved-pages",
+  revision: 1,
+  editionYear: 2027,
+  origin,
+  entryPath: "/",
+  documentPaths: ["/"],
+  pageSequence: {
+    maxPages: 5,
+    routes: [
+      { path: "/news/", format: "html" },
+      { path: "/stock", format: "json" },
+      { prefix: "/article/", selector: "h2 > a" },
+    ],
+    discovery: `function parse({documents:d}){
+    if(d.length===1)return {next:[{parent:0,path:"/news/"}]};
+    if(d.length===2)return {next:[{parent:1,path:"/article/a/"},{parent:1,path:"/article/b/"},{parent:0,path:"/stock"}]};
+    return {next:[]};
+   }`,
+  },
+});
+const bodies = {
+  "/": "<main>Current season</main>",
+  "/news/": '<h2><a href="/article/a/">First</a><a href="/article/b/">Second</a></h2>',
+  "/article/a/": "<article>First</article>",
+  "/article/b/": "<article>Second</article>",
+  "/stock": '{"count":3}',
+};
+function fixture(changes = {}, deny) {
+  const calls = [];
+  const read = async (url, { linkedHtmlParent }) => {
+    const path = new URL(url).pathname;
+    calls.push([path, linkedHtmlParent?.url]);
+    if (path === deny) return new Response(null, { status: 429, headers: { "retry-after": "60" } });
+    return new Response(changes[path] ?? bodies[path], {
+      headers: { "content-type": path === "/stock" ? "application/json" : "text/html" },
+    });
+  };
+  return {
+    calls,
+    collect: createProgramAcquirer(
+      read,
+      createLocalRecipeOriginBudget(() => 1700000000000),
+    ),
+  };
+}
+
+test("the approved discovery program is replayed on the exact ordered capture set", async () => {
+  const { collect, calls } = fixture();
+  const { captures, acquisition, failures } = await collect(binding);
+  assert.deepEqual(failures, []);
+  assert.deepEqual(
+    calls.map((c) => c[0]),
+    Object.keys(bodies),
+  );
+  assert.deepEqual(
+    calls.map((c) => c[1]),
+    [undefined, origin + "/", origin + "/news/", origin + "/news/", origin + "/"],
+  );
+  assert.deepEqual(
+    acquisition.map((r) => r.requestedUrl),
+    captures.map((c) => c.url),
+  );
+  const proof = await proveProgramHtmlChainCaptures(binding, captures);
+  const actual = programCaptureInput(binding, captures, proof);
+  assert.deepEqual(
+    actual.documents.map(({ stepId }) => stepId),
+    ["entry", "page-1", "page-2", "page-3", "page-4"],
+  );
+  assert.throws(() => programCaptureInput(binding, captures));
+  assert.throws(() =>
+    programCaptureInput(
+      binding,
+      [...captures.slice(0, -1), { ...captures.at(-1), body: "{}" }],
+      proof,
+    ),
+  );
+  assert.throws(() => programCaptureInput({ ...binding, revision: 2 }, captures, proof));
+  await assert.rejects(proveProgramHtmlChainCaptures(binding, captures.slice(0, -1)));
+  const swapped = [...captures];
+  [swapped[2], swapped[3]] = [swapped[3], swapped[2]];
+  await assert.rejects(proveProgramHtmlChainCaptures(binding, swapped));
+});
+
+test("discovery cannot enlarge a page grant or submit an unproved sibling", async () => {
+  for (const markup of [
+    '<base href="/other/">',
+    "<h2 hidden>",
+    '<h2><a href="/article/a/">Only</a></h2>',
+  ]) {
+    const { calls, collect } = fixture({
+      "/news/": markup.startsWith("<base") ? markup + bodies["/news/"] : markup,
+    });
+    const result = await collect(binding);
+    assert.deepEqual(result.captures, []);
+    assert.equal(result.failures[0]?.reason, "linkEvidence");
+    assert.equal(calls.length, 2);
+  }
+  let resolutions = 0;
+  const native = createNativeRecipeRequest(binding, async () => {
+    resolutions++;
+    return [];
+  });
+  for (const url of [origin + "/article/a/", origin + "/other/", origin + "/article/a/?other"]) {
+    await assert.rejects(
+      native(url, {
+        signal: AbortSignal.timeout(1000),
+        linkedHtmlParent: {
+          url: origin + "/news/",
+          observedAt: page(0).observedAt,
+          format: "html",
+          body: "<h2>No article</h2>",
+        },
+      }),
+      /outside its registered binding/,
+    );
+  }
+  assert.equal(resolutions, 0);
+  const forced = { ...binding, pageSequence: { ...binding.pageSequence, maxPages: 4 } };
+  const { collect, calls } = fixture();
+  assert.equal((await collect(forced)).failures[0]?.reason, "linkEvidence");
+  assert.equal(calls.length, 2);
+});
+
+test("failed collection retains the shared pause and cannot certify a partial set", async () => {
+  const { calls, collect } = fixture({}, "/article/a/");
+  const result = await collect(binding);
+  assert.equal(result.failures[0]?.status, 429);
+  assert.deepEqual(result.captures, []);
+  assert.deepEqual(result.acquisition, []);
+  assert.equal((await collect(binding)).failures[0]?.reason, "originPaused");
+  assert.equal(calls.length, 3);
 });

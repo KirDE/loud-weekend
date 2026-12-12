@@ -43,7 +43,7 @@ import {
   type RecipeProgramInput,
   type RecipeProgramResult,
 } from "./protocol.ts";
-import { recipeProgramDeadline, runRecipeProgram } from "./runner.ts";
+import { recipeProgramDeadline, runPageSequenceProgram, runRecipeProgram } from "./runner.ts";
 
 const requiredSubset = z
   .array(programCandidateField)
@@ -242,6 +242,8 @@ export async function runStoredRecipeVerification(
   binding?: RecipeBinding,
 ): Promise<RecipeProgramResult | undefined> {
   if (!verification) return;
+  if (binding?.pageSequence && !verificationExecution)
+    return runPageSequenceProgram(verification, input);
   if (!verificationExecution) return runRecipeProgram(verification, input);
   const [entry, child, terminal] = input.documents;
   const chain = binding?.linkedHtmlChain;

@@ -180,6 +180,8 @@ export function validateStoredRecipeDraft(
   const recipe = recipeProgram.parse(recipeInput);
   const verifiesChain = binding.linkedHtmlChain && recipe.verificationExecution === "perDocument";
   const follow = followProgramHtmlChild(binding);
+  if (binding.pageSequence && (!recipe.verification || recipe.verificationExecution))
+    throw new RecipeTargetError("Page sequences require verification of the full capture set");
   if (binding.ticketSupplement && (!recipe.verification || recipe.verificationExecution))
     throw new RecipeTargetError("Ticket supplements require a verifier over the exact documents");
   if (
@@ -379,10 +381,12 @@ export async function previewRecipeDraft(
   const draft = await loadStoredRecipeDraft(db, key);
   if (draft.kind === "declarative") return replayRecipe(draft.binding, draft.recipe, captures);
   const chainProof =
-    draft.binding.linkedHtmlChain && (await proveProgramHtmlChainCaptures(draft.binding, captures));
+    (draft.binding.linkedHtmlChain || draft.binding.pageSequence) &&
+    (await proveProgramHtmlChainCaptures(draft.binding, captures));
   const input = programCaptureInput(draft.binding, captures, chainProof);
-  const { runRecipeProgram } = await import("../recipe-program/runner.ts");
-  const result = await runRecipeProgram(draft.recipe.source, input);
+  const { runRecipeProgram, runPageSequenceProgram } = await import("../recipe-program/runner.ts");
+  const run = draft.binding.pageSequence ? runPageSequenceProgram : runRecipeProgram;
+  const result = await run(draft.recipe.source, input);
   const { runStoredRecipeVerification } = await import("../recipe-program/stored-verification.ts");
   const verification =
     result.status === "parsed"

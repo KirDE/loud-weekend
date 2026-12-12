@@ -4,12 +4,18 @@ import { z } from "zod";
 import { browserPreload } from "./browser-preload.ts";
 import {
   isRecipeProgramSource,
+  MAX_SEQUENCE_PAGES,
+  SEQUENCE_PAGE_BYTES,
+  SEQUENCE_BODY_BYTES,
   programFailure,
   type RecipeProgramInput,
   type RecipeProgramResult,
 } from "./protocol.ts";
 
 export {
+  MAX_SEQUENCE_PAGES,
+  SEQUENCE_PAGE_BYTES,
+  SEQUENCE_BODY_BYTES,
   MAX_RECIPE_PROGRAM_BYTES,
   MAX_RECIPE_PROGRAM_OUTPUT_BYTES,
   RECIPE_PROGRAM_ENGINE,
@@ -21,9 +27,6 @@ export {
 const MiB = 1024 * 1024;
 const MAX_ACTIVE_PROGRAMS = 4;
 const MAX_WALL_TIME_MS = 5_000;
-export const MAX_SEQUENCE_PAGES = 96;
-export const SEQUENCE_PAGE_BYTES = MiB / 2;
-export const SEQUENCE_BODY_BYTES = 3 * SEQUENCE_PAGE_BYTES;
 let activePrograms = 0;
 
 const document = z.strictObject({
