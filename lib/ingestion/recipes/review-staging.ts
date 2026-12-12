@@ -16,6 +16,7 @@ import { findSharedOriginDenial } from "./capture.ts";
 import { completeEarlyObservation } from "./early-observation-receipt.ts";
 import { queueRecipeImportEvent } from "./import-event.ts";
 import {
+  completeCandidateHoldDigest,
   isOrdinaryAdmissionWarning,
   nextProgramDiagnostic,
   recordProgramCandidateAcknowledgement,
@@ -315,14 +316,36 @@ export function completeStagedRecipeReview(
         candidatePlan?.status === "planned" &&
         !candidatePlan.result.publishable &&
         isOrdinaryAdmissionWarning(candidatePlan.result.candidate);
+      const rosterAdditions =
+        match.programReviewRosterAdditions &&
+        candidatePlan?.status === "planned" &&
+        (!match.programCandidatePolicy ||
+          candidatePlan.announcementDecision === "rosterAdditions") &&
+        (match.baseline.version === 4 || match.baseline.version === 5) &&
+        (await planProgramRosterAdditions(tx, match.baseline, candidatePlan));
+      const completePlanSha256 =
+        !rosterAdditions &&
+        !admissionWarning &&
+        match.programCompleteCandidate &&
+        !match.programDiagnostic &&
+        match.programCandidate &&
+        candidatePlan?.status === "planned"
+          ? completeCandidateHoldDigest(
+              match.programCandidate,
+              candidatePlan.result,
+              Boolean(match.programReviewOnly || match.programCandidatePolicy),
+            )
+          : undefined;
       let diagnosticEpisode: string | undefined;
       if (
         successfulAttempt &&
         candidatePlan?.status === "planned" &&
-        (admissionWarning || candidatePlan.result.changes.length === 0) &&
-        candidatePlan.result.candidate.warnings.length > 0
+        (completePlanSha256 ||
+          ((admissionWarning || candidatePlan.result.changes.length === 0) &&
+            candidatePlan.result.candidate.warnings.length > 0))
       ) {
         const diagnostic =
+          completePlanSha256 ||
           admissionWarning ||
           (match.programDiagnostic && !candidatePlan.result.candidate.evidence.length)
             ? await nextProgramDiagnostic(tx, attempt, {
@@ -331,6 +354,7 @@ export function completeStagedRecipeReview(
                 expectedYear: preview.editionYear,
                 completedAt: now,
                 normalized: JSON.parse(JSON.stringify(candidatePlan.result.candidate)),
+                completePlanSha256,
                 ...(admissionWarning && { kind: "ordinaryAdmissionUnproven" as const }),
               })
             : undefined;
@@ -350,13 +374,6 @@ export function completeStagedRecipeReview(
       const warningHold =
         diagnosticEpisode !== undefined &&
         (await programDiagnosticEpisodeIsOpen(tx, diagnosticEpisode));
-      const rosterAdditions =
-        match.programReviewRosterAdditions &&
-        candidatePlan?.status === "planned" &&
-        (!match.programCandidatePolicy ||
-          candidatePlan.announcementDecision === "rosterAdditions") &&
-        (match.baseline.version === 4 || match.baseline.version === 5) &&
-        (await planProgramRosterAdditions(tx, match.baseline, candidatePlan));
       const camping = candidatePlan?.status === "planned" && candidatePlan.result.candidate.camping;
       if (
         camping ||
@@ -378,9 +395,11 @@ export function completeStagedRecipeReview(
             ...(rosterAdditions && { decision: "rosterAdditions" as const }),
             ...(camping && { decision: "camping" as const }),
             ...(warningHold && {
-              decision: admissionWarning
-                ? ("admissionWarningHold" as const)
-                : ("warningHold" as const),
+              decision: completePlanSha256
+                ? ("completeCandidateHold" as const)
+                : admissionWarning
+                  ? ("admissionWarningHold" as const)
+                  : ("warningHold" as const),
             }),
             editionId: attempt.editionId,
             captureId,

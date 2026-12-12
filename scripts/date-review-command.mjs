@@ -452,9 +452,16 @@ export function executeDateRequest(command, args, request, launch, blockedExit =
     matches(body.reason, /^[A-Za-z]{1,64}$/)
   )
     return { status: "blocked", reason: body.reason };
-  if (status === 0 && ["warningHold", "admissionWarningHold"].includes(request.event.decision)) {
-    const reason =
-      request.event.decision === "admissionWarningHold" ? "ordinaryAdmissionUnproven" : "noFacts";
+  const complete = request.event.decision === "completeCandidateHold";
+  if (
+    status === 0 &&
+    (complete || ["warningHold", "admissionWarningHold"].includes(request.event.decision))
+  ) {
+    const reason = complete
+      ? "unresolvedCandidate"
+      : request.event.decision === "admissionWarningHold"
+        ? "ordinaryAdmissionUnproven"
+        : "noFacts";
     if (body?.status === "held" && body.reason === reason && matches(body.auditId, id))
       return { status: "held", reason, auditId: body.auditId };
     if (
@@ -468,8 +475,17 @@ export function executeDateRequest(command, args, request, launch, blockedExit =
       !Number.isSafeInteger(body.revision) ||
       body.revision < 1 ||
       !Number.isSafeInteger(body.warningCount) ||
-      body.warningCount < 1 ||
-      body.warningCount > 80 ||
+      body.warningCount < (complete ? 0 : 1) ||
+      (!complete && body.warningCount > 80) ||
+      (complete &&
+        (!matches(body.planSha256, digest) ||
+          !Number.isSafeInteger(body.changeCount) ||
+          body.changeCount < 0 ||
+          !Number.isSafeInteger(body.reasonCount) ||
+          body.reasonCount < 1 ||
+          !Array.isArray(body.reviewReasons) ||
+          body.reviewReasons.length > Math.min(8, body.reasonCount) ||
+          body.reviewReasons.some((reason) => !matches(reason, /^[^\p{Cc}]{1,320}$/u)))) ||
       !Array.isArray(body.warnings) ||
       body.warnings.length > Math.min(8, body.warningCount) ||
       body.warnings.some((warning) => !matches(warning, /^[^\p{Cc}]{1,320}$/u))
@@ -483,6 +499,12 @@ export function executeDateRequest(command, args, request, launch, blockedExit =
       revision: body.revision,
       warningCount: body.warningCount,
       warnings: body.warnings,
+      ...(complete && {
+        planSha256: body.planSha256,
+        changeCount: body.changeCount,
+        reasonCount: body.reasonCount,
+        reviewReasons: body.reviewReasons,
+      }),
     };
   }
   if (status === 0 && body?.status === "ready") {

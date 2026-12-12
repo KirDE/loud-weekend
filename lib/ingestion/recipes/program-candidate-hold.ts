@@ -5,6 +5,7 @@ import { isPrismaSerializationConflict } from "../../prisma-errors.ts";
 import { migrationDigest } from "../recipe-migration-parity.ts";
 import { readProgramCandidateEvent, type ProgramCandidateReviewEvent } from "./import-event.ts";
 import {
+  completeCandidateHoldDigest,
   isOrdinaryAdmissionWarning,
   readProgramDiagnosticAcknowledgement,
 } from "./program-candidate-acknowledgement.ts";
@@ -16,6 +17,7 @@ import {
   readWarningHold,
 } from "./program-candidate-receipt.ts";
 import { planProgramCandidate } from "./program-candidate-plan.ts";
+import { planProgramRosterAdditions } from "./program-roster-plan.ts";
 import { lockCompletedRecipeCandidate, lockRecipeReviewAdministrator } from "./review-preflight.ts";
 
 const blocked = <Reason extends string>(reason: Reason) => ({ status: "blocked" as const, reason });
@@ -28,21 +30,38 @@ type Command = {
   | { operation: "holdProgramCandidateEvent"; decisionSha256: string }
 );
 
-function held(auditId: string, reason: "noFacts" | "ordinaryAdmissionUnproven") {
+function held(
+  auditId: string,
+  reason: "noFacts" | "ordinaryAdmissionUnproven" | "unresolvedCandidate",
+) {
   return { status: "held" as const, reason, auditId };
+}
+
+function summary(values: string[]) {
+  return values
+    .slice(0, 8)
+    .map((value) =>
+      value
+        .replace(/\p{Cc}/gu, " ")
+        .trim()
+        .slice(0, 320),
+    )
+    .filter(Boolean);
 }
 
 export async function reviewProgramCandidateHold(
   db: PrismaClient,
   { actorId, event, ...command }: Command,
 ) {
-  if (
-    actorId !== OPERATOR_ID ||
-    (event.decision !== "warningHold" && event.decision !== "admissionWarningHold")
-  )
-    return blocked("eventMismatch");
+  const complete = event.decision === "completeCandidateHold";
   const admissionHold = event.decision === "admissionWarningHold";
-  const reason = admissionHold ? "ordinaryAdmissionUnproven" : "noFacts";
+  if (actorId !== OPERATOR_ID || (!complete && !admissionHold && event.decision !== "warningHold"))
+    return blocked("eventMismatch");
+  const reason = complete
+    ? "unresolvedCandidate"
+    : admissionHold
+      ? "ordinaryAdmissionUnproven"
+      : "noFacts";
   const { candidateId, captureId, manifestSha256 } = event;
   const inspect = command.operation === "inspectProgramCandidateEvent";
   for (let retries = 0; ; retries++) {
@@ -79,22 +98,26 @@ export async function reviewProgramCandidateHold(
             event.generation !== attempt.generation ||
             completedAt !== match.completedAt ||
             !programCandidate ||
-            (admissionHold
-              ? !match.programRequiredHtml || programDiagnostic
-              : !programDiagnostic) ||
+            (complete
+              ? !match.programCompleteCandidate || programDiagnostic
+              : admissionHold
+                ? !match.programRequiredHtml || programDiagnostic
+                : !programDiagnostic) ||
             (baseline.version !== 4 && baseline.version !== 5) ||
             programCandidate.fetchedAt > completedAt ||
             completedAt > checkedAt
           )
             return blocked("candidateDecisionUnproven");
-          const plan = await planProgramCandidate(tx, baseline, programCandidate);
+          const policy = complete && (match.programCandidatePolicy ?? match.programReviewOnly);
+          const plan = await planProgramCandidate(tx, baseline, programCandidate, policy);
           if (plan.status === "blocked") return plan;
           if (
-            plan.result.publishable ||
-            (admissionHold
-              ? !isOrdinaryAdmissionWarning(plan.result.candidate)
-              : plan.result.changes.length > 0 || plan.result.candidate.evidence.length > 0) ||
-            !plan.result.candidate.warnings.length
+            !complete &&
+            (plan.result.publishable ||
+              (admissionHold
+                ? !isOrdinaryAdmissionWarning(plan.result.candidate)
+                : plan.result.changes.length > 0 || plan.result.candidate.evidence.length > 0) ||
+              !plan.result.candidate.warnings.length)
           )
             return blocked("candidateDecisionUnproven");
           const diagnostic = await readProgramDiagnosticAcknowledgement(
@@ -109,6 +132,17 @@ export async function reviewProgramCandidateHold(
               migrationDigest(JSON.parse(JSON.stringify(plan.result.candidate)))
           )
             return blocked("candidateDecisionUnproven");
+          const planSha256 =
+            diagnostic.kind === "completeCandidate" ? diagnostic.planSha256 : undefined;
+          if (
+            complete &&
+            (!planSha256 ||
+              planSha256 !==
+                completeCandidateHoldDigest(programCandidate, plan.result, Boolean(policy)) ||
+              (match.programReviewRosterAdditions &&
+                (await planProgramRosterAdditions(tx, baseline, plan))))
+          )
+            return blocked("candidateDecisionUnproven");
           if (!(await programDiagnosticEpisodeIsOpen(tx, diagnostic.episodeSha256)))
             return blocked("episodeSettled");
           const decisionSha256 = migrationDigest({
@@ -117,6 +151,7 @@ export async function reviewProgramCandidateHold(
             revision: attempt.revision,
             baseline,
             observationSha256: diagnostic.observationSha256,
+            ...(planSha256 && { planSha256 }),
           });
           if (inspect)
             return {
@@ -126,15 +161,13 @@ export async function reviewProgramCandidateHold(
               editionYear: baseline.year,
               revision: attempt.revision,
               warningCount: plan.result.candidate.warnings.length,
-              warnings: plan.result.candidate.warnings
-                .slice(0, 8)
-                .map((warning) =>
-                  warning
-                    .replace(/\p{Cc}/gu, " ")
-                    .trim()
-                    .slice(0, 320),
-                )
-                .filter(Boolean),
+              warnings: summary(plan.result.candidate.warnings),
+              ...(complete && {
+                changeCount: plan.result.changes.length,
+                reasonCount: plan.result.reviewReasons.length,
+                reviewReasons: summary(plan.result.reviewReasons),
+                planSha256,
+              }),
             };
           if (command.decisionSha256 !== decisionSha256) return blocked("intentMismatch");
           const evidence = programCandidateHoldReceipt.parse({
@@ -142,6 +175,7 @@ export async function reviewProgramCandidateHold(
             completedAt,
             decisionSha256,
             reason,
+            ...(planSha256 && { planSha256 }),
           });
           const audit = await tx.adminAuditEntry.create({
             data: {

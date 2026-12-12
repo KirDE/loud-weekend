@@ -2,12 +2,18 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { migrationDigest, type MigrationJson } from "../recipe-migration-parity.ts";
+import {
+  requiresProgramCandidateDateDecision,
+  type FestivalCandidate,
+  type IngestionResult,
+} from "../types.ts";
 import { RECIPE_WORKER_LABEL } from "./capture-store.ts";
 import type { ProgramCandidateReviewEvent } from "./import-event.ts";
 
 export const programCandidateAcknowledgement = "ingestion.recipe.acknowledge-candidate";
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/u);
+const episode = z.strictObject({ observationSha256: digest, episodeSha256: digest });
 const acknowledgement = z.strictObject({
   candidateId: z.string().min(1),
   captureId: z.uuidv4(),
@@ -16,11 +22,10 @@ const acknowledgement = z.strictObject({
   expectedYear: z.int(),
   publicationId: z.string().min(1).nullable(),
   diagnostic: z
-    .strictObject({
-      observationSha256: digest,
-      episodeSha256: digest,
-      kind: z.literal("ordinaryAdmissionUnproven").optional(),
-    })
+    .union([
+      episode.extend({ kind: z.literal("ordinaryAdmissionUnproven").optional() }),
+      episode.extend({ kind: z.literal("completeCandidate"), planSha256: digest }),
+    ])
     .optional(),
 });
 type Acknowledgement = z.infer<typeof acknowledgement>;
@@ -74,11 +79,13 @@ export function diagnosticObservationMatches(
   normalized: Prisma.JsonValue,
   warnings: Prisma.JsonValue,
 ) {
-  const diagnostic = diagnosticSummary.safeParse(normalized);
+  const complete = ack.diagnostic?.kind === "completeCandidate";
+  const diagnostic = (complete ? completeSummary : diagnosticSummary).safeParse(normalized);
   return (
     diagnostic.success &&
     isDeepStrictEqual(diagnostic.data.warnings, warnings) &&
-    (!ack.diagnostic?.kind || isOrdinaryAdmissionWarning(normalized)) &&
+    (ack.diagnostic?.kind !== "ordinaryAdmissionUnproven" ||
+      isOrdinaryAdmissionWarning(normalized)) &&
     ack.publicationId === null &&
     ack.diagnostic?.observationSha256 === programDiagnosticDigest(normalized)
   );
@@ -88,6 +95,45 @@ const diagnosticSummary = z.object({
   warnings: z.array(z.string().max(2000)).min(1).max(80),
   observedEditionYears: z.array(z.int()).max(8),
 });
+
+const completeSummary = z.object({
+  warnings: z.array(z.string()),
+  evidence: z.array(z.unknown()).min(1),
+});
+
+// Keep ordered credits and the effective policy decision. A new fetch timestamp or
+// unrelated page markup changes the sealed observation, not the unresolved facts.
+function candidateFacts({ fetchedAt: _time, evidence, warnings, ...facts }: FestivalCandidate) {
+  return {
+    ...facts,
+    evidence: evidence.map(({ field, sourceUrl }) => ({ field, sourceUrl })),
+    warnings: [...new Set(warnings)].sort(),
+  };
+}
+
+export function completeCandidateHoldDigest(
+  observed: FestivalCandidate,
+  result: IngestionResult,
+  scopedReview = false,
+) {
+  if (
+    result.publishable ||
+    !result.reviewReasons.length ||
+    !result.candidate.evidence.length ||
+    (!scopedReview && requiresProgramCandidateDateDecision(result))
+  )
+    return undefined;
+  return migrationDigest(
+    JSON.parse(
+      JSON.stringify({
+        observed: candidateFacts(observed),
+        effective: candidateFacts(result.candidate),
+        changes: result.changes,
+        reviewReasons: [...new Set(result.reviewReasons)].sort(),
+      }),
+    ),
+  );
+}
 
 const heldAdmissionSummary = diagnosticSummary.extend({
   startDate: z.iso.date(),
@@ -141,6 +187,7 @@ export async function nextProgramDiagnostic(
     completedAt,
     normalized,
     kind,
+    completePlanSha256,
   }: {
     candidateId: string;
     attemptPinId: string;
@@ -148,9 +195,10 @@ export async function nextProgramDiagnostic(
     completedAt: Date;
     normalized: Prisma.JsonValue;
     kind?: "ordinaryAdmissionUnproven";
+    completePlanSha256?: string;
   },
 ) {
-  const signature = diagnosticSignature(normalized, kind);
+  const signature = completePlanSha256 ?? diagnosticSignature(normalized, kind);
   if (!signature) throw new Error("Missing staged program diagnostic");
   const current = await tx.ingestionCandidate.findUniqueOrThrow({
     where: { id: candidateId },
@@ -195,7 +243,10 @@ export async function nextProgramDiagnostic(
       },
     }));
   let priorEpisode: string | undefined;
-  if (previous && diagnosticSignature(previous.normalized, kind) === signature) {
+  if (
+    previous &&
+    (completePlanSha256 || diagnosticSignature(previous.normalized, kind) === signature)
+  ) {
     const capture = previous.attempt.recipeCapture;
     if (capture?.pinId) {
       const ack = await readProgramCandidateAcknowledgement(tx, {
@@ -208,7 +259,9 @@ export async function nextProgramDiagnostic(
       });
       if (
         ack &&
-        ack.diagnostic?.kind === kind &&
+        (completePlanSha256
+          ? ack.diagnostic?.kind === "completeCandidate" && ack.diagnostic.planSha256 === signature
+          : ack.diagnostic?.kind === kind) &&
         ack.completedAt >= previous.attempt.endedAt &&
         ack.completedAt <= completedAt &&
         diagnosticObservationMatches(ack, previous.normalized, previous.warnings)
@@ -218,7 +271,9 @@ export async function nextProgramDiagnostic(
   }
   return {
     observationSha256,
-    ...(kind && { kind }),
+    ...(completePlanSha256
+      ? { kind: "completeCandidate" as const, planSha256: completePlanSha256 }
+      : { kind }),
     episodeSha256:
       priorEpisode ??
       migrationDigest({
@@ -248,12 +303,15 @@ export async function readProgramDiagnosticAcknowledgement(
       _count: { select: { evidence: true, diffs: true } },
     },
   });
-  const kind = event.decision === "admissionWarningHold" ? "ordinaryAdmissionUnproven" : undefined;
+  const kind =
+    event.decision === "completeCandidateHold"
+      ? "completeCandidate"
+      : event.decision === "admissionWarningHold"
+        ? "ordinaryAdmissionUnproven"
+        : undefined;
   if (
     !candidate ||
-    (kind
-      ? !candidate._count.evidence || !isOrdinaryAdmissionWarning(candidate.normalized)
-      : candidate._count.evidence || candidate._count.diffs)
+    (kind ? !candidate._count.evidence : candidate._count.evidence || candidate._count.diffs)
   )
     return null;
   const ack = await readProgramCandidateAcknowledgement(tx, {

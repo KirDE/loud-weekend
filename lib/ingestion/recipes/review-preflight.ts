@@ -486,6 +486,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     admissionObservation,
     ...(programCandidate && {
       programCandidate,
+      ...(storedVerification?.completeCandidate && { programCompleteCandidate: true as const }),
       ...((storedVerification?.reviewOnly || "camping" in programCandidate) && {
         programReviewOnly: true as const,
       }),

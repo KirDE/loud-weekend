@@ -336,11 +336,21 @@ candidate without publishing. Identical diagnosed warnings within the same
 source, edition and active revision reuse one episode. A verified observation
 or a changed warning starts a new episode on the next diagnostic.
 
+An approved `completeCandidate` with facts and unresolved review reasons
+also supports a protected hold, including a proposed diff or multiple policy
+reasons without parser warnings. Eligible date corrections, roster additions
+and admission holds keep their decisions. The worker seals the exact observation and
+separately fingerprints the ordered source facts, effective candidate,
+changes and reasons. A repeated fetch in the same episode stays quiet
+after a hold. Changed facts or reasons require a new decision.
+The signed hold leaves the candidate pending and grants no publication
+or provider authority. Repair skips these acknowledged unresolved captures.
+
 A withheld diagnostic is never the healthy control for repairing a later
 parser failure. Repair skips only diagnostics backed by the sealed outcome
 and exact worker acknowledgement. It checks the prior verified capture against
 that attempt's own acknowledgement and the current edition. A warning paired
-with verified unchanged facts remains eligible as a repair control.
+with verified unchanged facts outside this hold remains eligible as a repair control.
 
 A source may approve separate witnesses for its visible edition dates and
 ticket navigation. Structured city and ordered performers require an exact

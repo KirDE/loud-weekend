@@ -62,7 +62,11 @@ const admissionDispatch = review.extend({
   manifestSha256: digest,
 });
 const dateDispatch = admissionDispatch.extend({ profile: z.literal("dates") });
-export const candidateWarningDecision = z.enum(["warningHold", "admissionWarningHold"]);
+export const candidateWarningDecision = z.enum([
+  "warningHold",
+  "admissionWarningHold",
+  "completeCandidateHold",
+]);
 const candidateDispatch = admissionDispatch.extend({
   profile: z.literal("candidate"),
   decision: z.union([candidateWarningDecision, z.enum(["rosterAdditions", "camping"])]).optional(),
@@ -434,6 +438,9 @@ export async function prepareRecipeImportEvent(
                 ? !("profile" in selection.programAuthority) ||
                   (dispatch.decision === "camping") !==
                     Boolean(selection.programAuthority.evidenceAuthority.camping) ||
+                  (dispatch.decision === "completeCandidateHold" &&
+                    !selection.programAuthority.evidenceAuthority.storedVerification
+                      ?.completeCandidate) ||
                   (dispatch.decision === "rosterAdditions" &&
                     !selection.programAuthority.evidenceAuthority.storedVerification
                       ?.reviewRosterAdditions &&

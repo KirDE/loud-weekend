@@ -122,6 +122,8 @@ export function runDateReviewClient(args, config, launch) {
     "candidate-admission-warning-inspect",
     "candidate-admission-warning-hold",
   ].includes(action);
+  const completeHold =
+    action === "candidate-complete-inspect" || action === "candidate-complete-hold";
   const warning =
     admissionWarning ||
     action === "candidate-warning-inspect" ||
@@ -129,6 +131,7 @@ export function runDateReviewClient(args, config, launch) {
   const roster = action === "candidate-roster-inspect" || action === "candidate-roster-approve";
   const camping = action === "candidate-camping-inspect" || action === "candidate-camping-approve";
   const candidate =
+    completeHold ||
     camping ||
     roster ||
     warning ||
@@ -138,6 +141,7 @@ export function runDateReviewClient(args, config, launch) {
     kind: "recipe",
     profile: candidate ? "candidate" : "dates",
     ...(warning && { decision: admissionWarning ? "admissionWarningHold" : "warningHold" }),
+    ...(completeHold && { decision: "completeCandidateHold" }),
     ...(roster && { decision: "rosterAdditions" }),
     ...(camping && { decision: "camping" }),
     notice: "review",
@@ -157,11 +161,15 @@ export function runDateReviewClient(args, config, launch) {
       "candidate-roster-inspect",
       "candidate-camping-inspect",
       "candidate-warning-inspect",
+      "candidate-complete-inspect",
       "candidate-admission-warning-inspect",
     ].includes(action) && args.length === 9;
   const hold =
-    ["candidate-warning-hold", "candidate-admission-warning-hold"].includes(action) &&
-    args.length === 10;
+    [
+      "candidate-warning-hold",
+      "candidate-admission-warning-hold",
+      "candidate-complete-hold",
+    ].includes(action) && args.length === 10;
   const scopedApproval =
     ["candidate-roster-approve", "candidate-camping-approve"].includes(action) &&
     args.length === 10;
@@ -211,6 +219,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     "candidate-camping-approve",
     "candidate-warning-inspect",
     "candidate-warning-hold",
+    "candidate-complete-inspect",
+    "candidate-complete-hold",
     "candidate-admission-warning-inspect",
     "candidate-admission-warning-hold",
   ].includes(args[0]);

@@ -13,13 +13,19 @@ export const PROGRAM_ROSTER_EVENT_PREFIX = "import-candidate-roster-v1-";
 
 type RecipeEventRoute = {
   profile?: RecipeImportEvent["profile"];
-  decision?: "warningHold" | "admissionWarningHold" | "rosterAdditions" | "camping";
+  decision?:
+    | "warningHold"
+    | "admissionWarningHold"
+    | "completeCandidateHold"
+    | "rosterAdditions"
+    | "camping";
 };
 
 export function recipeEventPrefix({ profile, decision }: RecipeEventRoute = {}) {
   if (profile === "dates") return DATE_REVIEW_IMPORT_EVENT_PREFIX;
   if (profile === "candidate") {
-    if (decision === "camping") return PROGRAM_CANDIDATE_V2_EVENT_PREFIX;
+    if (decision === "camping" || decision === "completeCandidateHold")
+      return PROGRAM_CANDIDATE_V2_EVENT_PREFIX;
     if (decision === "admissionWarningHold") return PROGRAM_ADMISSION_WARNING_EVENT_PREFIX;
     if (decision === "rosterAdditions") return PROGRAM_ROSTER_EVENT_PREFIX;
     return decision === "warningHold"

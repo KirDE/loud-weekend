@@ -203,6 +203,7 @@ type AlternateWitness =
   | "visibleLocality"
   | "stockStatement"
   | "storedVerification"
+  | "complete"
   | "unranked"
   | "camping";
 const campingProgram = `
@@ -247,6 +248,23 @@ const fixtureVerification = String.raw`
 `;
 const unrankedFields = ["startDate", "endDate", "lineup", "status"] as const;
 const entryRoles = Object.fromEntries(unrankedFields.map((field) => [field, "entry"]));
+const completeVerification = `
+  function parse({ editionYear, documents: [doc] }) {
+    const html = cheerio.load(doc.body);
+    const [first, last] = html(".interval").text().split("–");
+    const day = (part) => editionYear + "-07-" + part.slice(0, 2);
+    const lineup = html(".acts > span:not([data-headliner])").toArray().map((node) => html(node).text());
+    const facts = {startDate: day(first), endDate: day(last), lineup, status: "partial"};
+    return {
+      status: "confirmed", editionYear, requiredFields: ["lineup"],
+      warnings: html(".poster-review").length ? ["Check poster"] : [],
+      documents: [{ role: doc.stepId, url: doc.url, observedAt: doc.observedAt }],
+      claims: Object.entries(facts).map(([field, value]) => ({
+        field, value, role: doc.stepId, excerpt: String(value),
+      })),
+    };
+  }
+`;
 const unrankedVerification = String.raw`
   function parse({ editionYear, documents }) {
     const [doc] = documents;
@@ -270,6 +288,21 @@ const unrankedVerification = String.raw`
 const verifiedFields = ["startDate", "endDate", "headliners", "lineup", "status"] as const;
 
 function storedProgram(slug: string, witness?: AlternateWitness) {
+  if (witness === "complete")
+    return `
+      function parse({editionYear,documents:[doc]}) {
+        const html=cheerio.load(doc.body);
+        const [first,last]=html("[data-fixture-range]").text().split("–");
+        const facts={
+          startDate: editionYear+"-07-"+first, endDate: editionYear+"-07-"+last.slice(0,2),
+          lineup: html(".acts span").toArray().slice(1).map((n)=>html(n).text()),status:"partial",
+        };
+        return {candidate:{
+          ...facts, festivalSlug: ${JSON.stringify(slug)}, schemaVersion:1, sourceUrl:doc.url, fetchedAt:doc.observedAt,
+          evidence:Object.keys(facts).map(field=>({field,sourceUrl:doc.url,observedAt:doc.observedAt})),
+          observedEditionYears:[editionYear], warnings:doc.body.includes("See poster")?["Check poster"]:[],
+        }};
+      }`;
   if (witness === "unranked")
     return `
       function parse({editionYear,documents:[doc]}) {
@@ -449,8 +482,9 @@ async function fixture(
   const stock = witness === "stockStatement";
   const camping = witness === "camping";
   const unranked = witness === "unranked";
-  const claimedFields = unranked ? unrankedFields : verifiedFields;
-  const storedVerification = witness === "storedVerification" || unranked;
+  const complete = witness === "complete";
+  const claimedFields = unranked || complete ? unrankedFields : verifiedFields;
+  const storedVerification = witness === "storedVerification" || unranked || complete;
   t.mock.method(globalThis, "fetch", async () => assert.fail("Unexpected external request"));
   const key = randomUUID();
   const slug = "native-candidate-" + key;
@@ -700,6 +734,7 @@ async function fixture(
     source: camping ? campingProgram : storedProgram(slug, witness),
     ...(camping && { verification: campingVerification }),
     ...(storedVerification && { verification: fixtureVerification }),
+    ...(complete && { verification: completeVerification }),
     ...(unranked && { verification: unrankedVerification, verificationExecution: "perDocument" }),
   } as const;
   const registered = await registerRecipeDraft(db, scope, binding, recipe);
@@ -835,7 +870,8 @@ async function fixture(
       evidenceAuthority: {
         storedVerification: {
           sha256: verificationSha256,
-          ...(unranked && { documentRoles: entryRoles }),
+          ...((unranked || complete) && { documentRoles: entryRoles }),
+          ...(complete && { completeCandidate: { requiredFields: ["lineup" as const] } }),
           ...(reviewOnly && { reviewOnly: true }),
           ...(reviewOnly === "rosterAdditions" && { reviewRosterAdditions: true }),
         },
@@ -2738,6 +2774,160 @@ async function exerciseChainedSelection(t: TestContext, creation: boolean) {
   assert.deepEqual(await readEdition(), { ...before, ticketStatus: "AVAILABLE" });
   assert.deepEqual(await publications(), timeline);
 }
+
+test("complete candidate hold binds facts and policy reasons without approving any change", async (t) => {
+  const localFetch = globalThis.fetch.bind(globalThis);
+  const f = await fixture(t, undefined, undefined, "complete");
+  await db.user.upsert({
+    where: { id: OPERATOR_ID },
+    create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
+    update: { email: OPERATOR_EMAIL, role: "ADMIN" },
+  });
+  const original = await f.baseline();
+  const healthy = await f.observe();
+  assert.deepEqual(healthy.result, { status: "unchanged" });
+  const warning = { warningOnly: true, range: "06–10.07.2027" };
+  const pending = await f.observe(warning);
+  assert.deepEqual(pending.result, { status: "reviewPending" });
+  assert(pending.capture.stagedAttempt?.candidate?.diffs.length);
+  assert.equal(pending.event?.profile, "candidate");
+  const { operatorRequest, readiness } = await candidateOperator(t, localFetch);
+  async function inspect({ event: queued }: typeof pending) {
+    assert(queued?.profile === "candidate");
+    assert.equal(queued.decision, "completeCandidateHold");
+    const event = programCandidateReviewEvent.parse((await prepareImportEvent(db, queued)).event);
+    assert.deepEqual(await readiness(event), { ready: true, obsolete: false });
+    const inspect = { operation: "inspectProgramCandidateEvent", event };
+    const proof = operatorRequest(inspect);
+    assert.equal(proof.status, "ready");
+    assert.equal(proof.reason, "unresolvedCandidate");
+    const hold = {
+      operation: "holdProgramCandidateEvent",
+      event,
+      decisionSha256: proof.decisionSha256,
+    };
+    return { event, inspect, proof, hold };
+  }
+  const first = await inspect(pending);
+  assert(
+    await db.operationalState.findUnique({
+      where: { key: "import-candidate-review-v2-recipe-" + first.event.attemptId },
+    }),
+  );
+  const heldCandidate = pending.capture.stagedAttempt.candidate;
+  const candidateWhere = { id: first.event.candidateId };
+  await db.ingestionCandidate.update({
+    where: candidateWhere,
+    data: { warnings: ["Changed after staging"] },
+  });
+  assert.equal(operatorRequest(first.hold, 3).reason, "candidateDecisionUnproven");
+  await db.ingestionCandidate.update({
+    where: candidateWhere,
+    data: { warnings: ["Check poster"] },
+  });
+  assert.deepEqual(first.proof.warnings, ["Check poster"]);
+  assert.equal(first.proof.changeCount, 1);
+  assert.deepEqual(
+    operatorRequest(
+      { ...first.hold, operation: "approveProgramCandidateEvent", confirmDateCorrection: true },
+      3,
+    ),
+    { status: "blocked", reason: "eventMismatch" },
+  );
+  assert.equal(
+    operatorRequest({ ...first.hold, decisionSha256: "f".repeat(64) }, 3).reason,
+    "intentMismatch",
+  );
+  const terminal = operatorRequest(first.hold);
+  assert.deepEqual(
+    await db.ingestionCandidate.findUniqueOrThrow({
+      where: candidateWhere,
+      include: { diffs: true, evidence: true },
+    }),
+    heldCandidate,
+  );
+  assert.equal(terminal.status, "held");
+  assert.equal(terminal.reason, "unresolvedCandidate");
+  assert.deepEqual(await readiness(first.event), { ready: false, obsolete: true });
+  assert.deepEqual(await f.state(), pending.current);
+  await db.importerRecipeCaptureBody.deleteMany({ where: { runId: first.event.captureId } });
+  assert.deepEqual(operatorRequest(first.hold), terminal);
+  assert.deepEqual(operatorRequest(first.inspect), terminal);
+  assert.equal(
+    operatorRequest({ ...first.hold, decisionSha256: "f".repeat(64) }, 3).reason,
+    "decisionConflict",
+  );
+  assert.equal((await f.observe({ ...warning, stockUnknown: true })).event, null);
+  const noDiff = await inspect(await f.observe({ warningOnly: true }));
+  assert.equal(noDiff.proof.changeCount, 0);
+  assert.equal(operatorRequest(noDiff.hold).status, "held");
+  assert.equal((await f.observe({ warningOnly: true })).event, null);
+  const mixed = { range: warning.range, lineup: f.originalBill.slice(0, 2) };
+  const withWarning = await inspect(await f.observe({ ...mixed, warningOnly: true }));
+  assert.equal(operatorRequest(withWarning.hold).status, "held");
+  const policyOnly = await inspect(await f.observe(mixed));
+  assert.deepEqual(policyOnly.proof.warnings, []);
+  assert(policyOnly.proof.reviewReasons.length >= 2);
+  assert.equal(operatorRequest(policyOnly.hold).status, "held");
+  assert.equal((await f.observe(mixed)).event, null);
+  const failed = await f.observe({ movedDateLocator: true });
+  assert(failed.event?.profile === "program-repair");
+  const repair = await reviewProgramRepairEvent(db, {
+    operation: "inspectProgramRepairEvent",
+    actorId: OPERATOR_ID,
+    event: programRepairEvent.parse((await prepareImportEvent(db, failed.event)).event),
+  });
+  assert(repair.status === "ready", JSON.stringify(repair));
+  assert.equal(repair.healthy.sha256, healthy.manifest.documents[0].sha256);
+  const correction = await f.observe({ range: warning.range });
+  assert(correction.event?.profile === "candidate" && !correction.event.decision);
+  const returned = await inspect(await f.observe(warning));
+  await db.festivalSource.update({ where: { id: f.source.id }, data: { enabled: false } });
+  assert.deepEqual(await readiness(returned.event), { ready: false, obsolete: true });
+  assert.equal(operatorRequest(returned.hold, 3).status, "blocked");
+  assert.equal(await db.editionProvenance.count({ where: { editionId: f.edition.id } }), 0);
+  assert.deepEqual(await f.baseline(), original);
+  assert.deepEqual(await f.publications(), []);
+});
+
+test("complete candidate hold retains a review-only date and expires on rollback", async (t) => {
+  const f = await fixture(t, undefined, undefined, "complete", "/tickets", true);
+  await db.user.upsert({
+    where: { id: OPERATOR_ID },
+    create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
+    update: { email: OPERATOR_EMAIL, role: "ADMIN" },
+  });
+  const pending = await f.observe({ range: "06–10.07.2027" });
+  assert(
+    pending.event?.profile === "candidate" && pending.event.decision === "completeCandidateHold",
+  );
+  const event = programCandidateReviewEvent.parse(
+    (await prepareImportEvent(db, pending.event)).event,
+  );
+  const inspect = {
+    operation: "inspectProgramCandidateEvent" as const,
+    actorId: OPERATOR_ID,
+    event,
+  };
+  const proof = await reviewProgramCandidateHold(db, inspect);
+  assert(proof.status === "ready");
+  await changeRecipeActivation(db, {
+    sourceId: f.source.id,
+    actorId: f.admin.id,
+    expectedGeneration: event.generation,
+    target: null,
+    reason: "Retire the reviewed source before a hold is submitted",
+  });
+  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: false, obsolete: true });
+  const result = await reviewProgramCandidateHold(db, {
+    actorId: OPERATOR_ID,
+    event,
+    operation: "holdProgramCandidateEvent",
+    decisionSha256: proof.decisionSha256,
+  });
+  assert.equal(result.status, "blocked");
+  assert.deepEqual(await f.publications(), []);
+});
 
 test("an exact no-fact diagnostic reaches the protected operator HTTP hold once per episode", async (t) => {
   const localFetch = globalThis.fetch.bind(globalThis);

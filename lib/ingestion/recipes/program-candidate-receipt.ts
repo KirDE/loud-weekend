@@ -154,12 +154,15 @@ export async function readProgramCandidateApproval(
 export const programCandidateHoldAction = "ingestion.recipe.hold-candidate-diagnostic";
 export const candidateHoldActorLabel = "candidate-event-operator";
 const digest = z.string().regex(/^[0-9a-f]{64}$/u);
-export const programCandidateHoldReceipt = z.strictObject({
+const holdReceipt = z.strictObject({
   event: z.unknown(),
   completedAt: captureTimestamp,
   decisionSha256: digest,
-  reason: z.enum(["noFacts", "ordinaryAdmissionUnproven"]),
 });
+export const programCandidateHoldReceipt = z.union([
+  holdReceipt.extend({ reason: z.enum(["noFacts", "ordinaryAdmissionUnproven"]) }),
+  holdReceipt.extend({ reason: z.literal("unresolvedCandidate"), planSha256: digest }),
+]);
 export async function readWarningHold(
   tx: Prisma.TransactionClient,
   where: Prisma.AdminAuditEntryWhereInput,

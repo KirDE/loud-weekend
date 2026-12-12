@@ -697,6 +697,55 @@ test("whole-candidate review carries every changed field under the same restrict
   assert.match(sent[0].message, /entire change set/);
 });
 
+test("complete candidate hold accepts policy-only reasons and cannot approve facts", () => {
+  const event = { ...dateEvent, profile: "candidate", decision: "completeCandidateHold" };
+  assert.equal(validDispatchEvent(event), true);
+  assert.equal(
+    validDateRequest({
+      operation: "approveProgramCandidateEvent",
+      event,
+      decisionSha256: proofSha256,
+      confirmDateCorrection: true,
+    }),
+    false,
+  );
+  const ready = {
+    status: "ready",
+    reason: "unresolvedCandidate",
+    editionYear: 2027,
+    revision: 1,
+    decisionSha256: proofSha256,
+    planSha256: "c".repeat(64),
+    changeCount: 2,
+    warningCount: 0,
+    warnings: [],
+    reasonCount: 2,
+    reviewReasons: ["Date correction", "Artist removal"],
+  };
+  const held = { status: "held", reason: "unresolvedCandidate", auditId: "hold_1" };
+  const launch = (_command, _options, { input }) => {
+    const response = relayLineupRequest(JSON.parse(input), (_node, _arguments, opts) => {
+      const request = JSON.parse(opts.input);
+      assert.deepEqual(request.event, event);
+      return reply(request.operation === "inspectProgramCandidateEvent" ? ready : held);
+    });
+    return reply(response);
+  };
+  const inspect = ["candidate-complete-inspect", ...dateArgs];
+  assert.deepEqual(runDateReviewClient(inspect, config, launch), ready);
+  assert.deepEqual(
+    runDateReviewClient(["candidate-complete-hold", ...dateArgs, proofSha256], config, launch),
+    held,
+  );
+  assert.throws(() =>
+    runDateReviewClient(inspect, config, () => reply({ ...ready, reasonCount: 0 })),
+  );
+  const prompt = eventPrompt(event, "/fixture-runbook");
+  assert.match(prompt, /candidate-complete-inspect/u);
+  assert.match(prompt, /candidate-complete-hold/u);
+  assert.doesNotMatch(prompt, /candidate-approve|confirm-date-correction/u);
+});
+
 test("whole-candidate warning holds use the existing protected transport without date approval", () => {
   const warningEvent = {
     ...dateEvent,

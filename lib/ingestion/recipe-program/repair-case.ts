@@ -309,6 +309,12 @@ async function readHealthyCapture(
       "profile" in authority &&
       hasStoredVerificationChild(authority.evidenceAuthority.storedVerification) &&
       isOrdinaryAdmissionWarning(candidate.normalized);
+    const completeReview =
+      !admissionHold &&
+      latest.status === "REVIEW" &&
+      "profile" in authority &&
+      authority.evidenceAuthority.storedVerification?.completeCandidate &&
+      candidate._count.evidence > 0;
     if (latest.status === "REVIEW") {
       const approval = await readProgramCandidateApproval(tx, candidate.id);
       if (approval.status === "approved") {
@@ -334,8 +340,6 @@ async function readHealthyCapture(
         candidate.publishable ||
         candidate.publishedAt ||
         !Array.isArray(candidate.warnings) ||
-        !candidate.warnings.length ||
-        (!admissionHold && candidate._count.diffs !== 0) ||
         !(await matchesRecipeStagingAudit(
           tx,
           candidate.id,
@@ -374,12 +378,20 @@ async function readHealthyCapture(
       select: { id: true },
     });
     if ((publication?.id ?? null) !== acknowledgement.publicationId) return null;
-    if (manifest.programResult.outcome.diagnostic || admissionHold) {
+    const completeHold = completeReview && acknowledgement.diagnostic?.kind === "completeCandidate";
+    if (
+      reviewWarnings &&
+      !completeHold &&
+      (!reviewWarnings.length || (!admissionHold && candidate._count.diffs !== 0))
+    )
+      return null;
+    if (manifest.programResult.outcome.diagnostic || admissionHold || completeHold) {
       if (
         !reviewWarnings ||
-        (admissionHold
-          ? acknowledgement.diagnostic?.kind !== "ordinaryAdmissionUnproven"
-          : candidate._count.evidence !== 0 || acknowledgement.diagnostic?.kind !== undefined)
+        (!completeHold &&
+          (admissionHold
+            ? acknowledgement.diagnostic?.kind !== "ordinaryAdmissionUnproven"
+            : candidate._count.evidence !== 0 || acknowledgement.diagnostic?.kind !== undefined))
       )
         return null;
       if (acknowledgement.diagnostic) {
