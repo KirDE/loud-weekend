@@ -490,12 +490,73 @@ test("the roster decision crosses only the existing exact candidate capability",
   const prompt = eventPrompt(rosterEvent, "/fixture/runbook.md");
   assert.match(prompt, /candidate-roster-inspect/);
   assert.match(prompt, /candidate-roster-approve/);
+  assert.match(prompt, /creationEvidence/);
   assert.doesNotMatch(prompt, /confirm-date-correction/);
   ready.additions[0].evidence.excerpt = "Reviewed\u001bArtist";
   assert.throws(
     () => runDateReviewClient(["candidate-roster-inspect", ...dateArgs], config, launch),
     /Invalid roster review additions/,
   );
+});
+
+test("signed roster inspection carries ordered zero-owner proposals with both source proofs", () => {
+  const event = { ...dateEvent, profile: "candidate", decision: "rosterAdditions" };
+  const interval = { startDate: proof.startDate, endDate: proof.endDate };
+  const entry = {
+    role: "entry",
+    sourceUrl: proof.sourceUrl,
+    observedAt: proof.observedAt,
+    contentHash: proof.documentSha256,
+    verificationSha256: "e".repeat(64),
+    interval,
+    credits: [
+      { name: "Act One", visibleIndex: 1, performerIndex: 0 },
+      { name: "Act Two", visibleIndex: 0, performerIndex: 1 },
+    ],
+  };
+  const evidence = {
+    field: "lineup",
+    adapter: "recipe-program",
+    sourceUrl: proof.sourceUrl + "/news/",
+    observedAt: proof.observedAt,
+    contentHash: "f".repeat(64),
+    excerpt: "Act One, Act Two",
+  };
+  const group = {
+    field: "lineup",
+    evidence,
+    creationEvidence: entry,
+    artists: entry.credits.map(({ name }) => ({ id: null, name, ownerCount: 0 })),
+  };
+  const ready = {
+    status: "ready",
+    binding: dateReady.binding,
+    intent: dateReady.intent,
+    interval,
+    additions: [group],
+    requiresRosterApproval: true,
+  };
+  const inspect = (addition) =>
+    runDateReviewClient(
+      ["candidate-roster-inspect", ...dateArgs],
+      config,
+      (_command, _args, { input }) =>
+        reply(
+          relayLineupRequest(JSON.parse(input), () => reply({ ...ready, additions: [addition] })),
+        ),
+    );
+  assert.equal(validDispatchEvent(event), true);
+  assert.deepEqual(inspect(group), ready);
+  for (const changed of [
+    { creationEvidence: undefined },
+    { creationEvidence: { ...entry, credits: entry.credits.slice(0, 1) } },
+    { creationEvidence: { ...entry, sourceUrl: evidence.sourceUrl } },
+    { creationEvidence: { ...entry, sourceUrl: "https://other.example.test/" } },
+    { creationEvidence: { ...entry, interval: { ...interval, startDate: "2027-08-19" } } },
+    { artists: group.artists.toReversed() },
+    { artists: [{ ...group.artists[0], ownerCount: 1 }] },
+  ])
+    assert.throws(() => inspect({ ...group, ...changed }));
 });
 
 test("whole-candidate review carries every changed field under the same restricted decision", async (t) => {

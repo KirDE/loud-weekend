@@ -190,14 +190,31 @@ Older captures that lack this interval stay readable in dormant preview.
 The composed source authority covers lineup, partial status and ordinary
 admission, with publication, manual review and notifications. Only an
 admission-only change with current entry evidence can use automatic publication.
-A lineup-only change needs a signed roster decision over existing, unambiguous
-artist identities. It appends those artists in announcement order and leaves
-both existing billing groups intact. Mixed, stale or uncertain observations
-stay held. Neither decision requests playlist generation. Selection requires an
+A lineup-only change needs a signed roster decision. By default, every artist
+must have one existing canonical owner. The decision appends artists in
+announcement order and leaves both existing billing groups intact.
+Mixed, stale or uncertain observations stay held. Neither decision requests
+playlist generation. Selection requires an
 exact ordered three-document capture, the registered program and role verifier,
 and a current source authority audit. The same proof is required for a reviewed
 rollback to a previous version. Install and verify the corresponding OpenClaw
 repair transport before selecting a source with this binding.
+
+For a chained partial announcement only, the reviewed source may additionally
+enable `reviewArtistCreation: true` in `storedVerification`. Record the
+`artistCreation` effect alongside all three existing effects for the exact
+verifier digest. The entry report must then supply `artistRoster` with
+`interval`, `visible` and `performers`. The two independent lists come from
+the visible edition roster and the same edition's structured performer data.
+Each holds at most 150 names. Every announced credit must occur exactly once
+in both, with the same spelling. The interval must match the article and edition.
+
+Only zero-owner names without slug or orthographic collisions may be proposed.
+The [signed decision](openclaw-lineup-review.md#reviewed-stored-roster-additions)
+binds both captures and the ordered proposals. After approval, the transaction
+creates unresolved artists, checks the plan again and records the name-to-ID
+mapping with publication and its audit. A changed plan aborts all writes.
+Existing artist identities, provider bindings and playlists stay untouched.
 
 A binding may instead name one required HTML child using
 `linkedHtml.children: [{ kind: "requiredDocument", role, targetPath }]`.

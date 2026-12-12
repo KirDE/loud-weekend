@@ -160,6 +160,7 @@ export function programReviewPreview(
     }),
     ...("announcementInterval" in verified && {
       announcementInterval: verified.announcementInterval,
+      creationEvidence: verified.creationEvidence,
     }),
   };
 }

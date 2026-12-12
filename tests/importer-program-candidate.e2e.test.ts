@@ -1930,6 +1930,14 @@ async function candidateOperator(t: TestContext, localFetch: typeof fetch) {
 }
 
 test("protected chained selection, publication, repair and rollback retain all three roles", async (t) => {
+  await exerciseChainedSelection(t, false);
+});
+
+test("signed chained creation rechecks ownership, rolls back and appends unresolved names once", async (t) => {
+  await exerciseChainedSelection(t, true);
+});
+
+async function exerciseChainedSelection(t: TestContext, creation: boolean) {
   const slug = "fixture-chain-" + randomUUID();
   const origin = "https://" + slug + ".example.test";
   const articlePath = "/news/first/";
@@ -1937,6 +1945,8 @@ test("protected chained selection, publication, repair and rollback retain all t
   const sourceUrl = origin + "/edition/";
   const dates = { startDate, endDate };
   const newArtist = "Fixture Announced " + slug;
+  const missing = "Fixture Debut " + slug;
+  const credits = creation ? [newArtist, missing] : [newArtist];
   const oldArtist = "Fixture Headliner " + slug;
   const regularArtist = "Fixture Lineup " + slug;
   const binding = recipeBinding.parse({
@@ -1975,12 +1985,12 @@ test("protected chained selection, publication, repair and rollback retain all t
     engine: RECIPE_PROGRAM_ENGINE,
     source: `function parse({editionYear, documents: [entry, updates, article]}) {
       ${failureMarker}
-      const lineup = /<li>([^<]+)<\\/li>/.exec(article.body)?.[1];
+      const lineup = [...article.body.matchAll(/<li>([^<]+)<\\/li>/g)].map((item) => item[1]);
       return {candidate: {
         schemaVersion: 1, festivalSlug: ${JSON.stringify(slug)}, sourceUrl: entry.url,
         fetchedAt: entry.observedAt, warnings: [], observedEditionYears: [editionYear],
         fieldEditionYears: {lineup: [editionYear]}, status: "partial", lineupScope: "announcement",
-        artistListMode: "additive", lineup: [lineup], ticketStatus: "available", ticketsUrl: entry.url,
+        artistListMode: "additive", lineup, ticketStatus: "available", ticketsUrl: entry.url,
         ticketSupplement: {sourceUrl: entry.url, ticketUrl: entry.url, editionYear},
         evidence: ["lineup", "status", "ticketsUrl", "ticketStatus"].map((field) => ({
           field, sourceUrl: field === "lineup" ? article.url : entry.url, observedAt: entry.observedAt,
@@ -1996,13 +2006,23 @@ test("protected chained selection, publication, repair and rollback retain all t
       if (stepId === "entry" && body.includes(">Ordinary admission available<")) {
         report.claims = [claim("ticketsUrl", url, "Ordinary admission available"),
           claim("ticketStatus", "available", "Ordinary admission available")];
+        if (body.includes("<ol>")) {
+          const html = cheerio.load(body);
+          const event = JSON.parse(html("script").text());
+          report.artistRoster = {
+            interval: event.interval,
+            visible: html("ol li").toArray().map((n) => html(n).text()),
+            performers: event.performers
+          };
+        }
         return report;
       }
-      const announcement = /<li>([^<]+)<\\/li>/.exec(body)?.[1];
-      if (stepId !== "announcement" || !body.includes(">2027 announced artists<") || !announcement)
+      const html = cheerio.load(body);
+      const announcement = html("article ul li").toArray().map((n) => html(n).text());
+      if (stepId !== "announcement" || !body.includes(">2027 announced artists<") || !announcement.length)
         return {status: "withheld"};
       report.interval = ${JSON.stringify(dates)};
-      report.claims = [claim("lineup", [announcement], announcement),
+      report.claims = [claim("lineup", announcement, announcement.join(", ")),
         claim("status", "partial", "2027 announced artists")];
       return {...report, artistListMode: "additive", lineupScope: "announcement"};
     }`,
@@ -2010,13 +2030,21 @@ test("protected chained selection, publication, repair and rollback retain all t
   function fixtureTransport(revised = false) {
     const calls: string[] = [];
     const path = revised ? revisedPath : articlePath;
+    const listed = credits.map((name) => "<li>" + name + "</li>").join("");
+    const structured = JSON.stringify({ interval: dates, performers: credits.toReversed() });
+    const proof = creation
+      ? "<ol>" + listed + '</ol><script type="application/ld+json">' + structured + "</script>"
+      : "";
     const pages = new Map([
-      [sourceUrl, '<main><a href="/news/">News</a><p>Ordinary admission available</p></main>'],
+      [
+        sourceUrl,
+        '<main><a href="/news/">News</a><p>Ordinary admission available</p>' + proof + "</main>",
+      ],
       [origin + "/news/", `<main><a href="${path}">Announcement</a></main>`],
       [
         origin + path,
         `<article${revised ? ' class="revised-layout"' : ""}>
-        <h1>2027 announced artists</h1><p>${startDate} – ${endDate}</p><ul><li>${newArtist}</li></ul></article>`,
+        <h1>2027 announced artists</h1><p>${startDate} – ${endDate}</p><ul>${listed}</ul></article>`,
       ],
     ]);
     function request(url: string) {
@@ -2125,7 +2153,12 @@ test("protected chained selection, publication, repair and rollback retain all t
       inventoryEvidenceSha256: "a".repeat(64),
       transport: "composedDocuments",
       fields: ["lineup", "ordinaryAdmission", "status"],
-      effects: ["publication", "manualReview", "otherNotifications"],
+      effects: [
+        "publication",
+        "manualReview",
+        "otherNotifications",
+        ...(creation ? ["artistCreation"] : []),
+      ],
     },
   });
   async function selectOriginal(expectedGeneration: number) {
@@ -2169,6 +2202,7 @@ test("protected chained selection, publication, repair and rollback retain all t
         evidenceAuthority: {
           storedVerification: {
             partialAnnouncement: true,
+            ...(creation && { reviewArtistCreation: true }),
             sha256: verificationSha256,
             documentRoles: {
               lineup: "announcement",
@@ -2275,6 +2309,23 @@ test("protected chained selection, publication, repair and rollback retain all t
   assert.equal(ready.status, "ready");
   assert.equal(ready.additions[0].artists[0].id, added.id);
   assert.equal(ready.additions[0].evidence.sourceUrl, origin + articlePath);
+  const namesCreated = () =>
+    db.artist.findMany({
+      where: { name: missing },
+      select: { id: true, name: true, identityState: true, aliases: true },
+    });
+  if (creation) {
+    assert.deepEqual(ready.additions[0].artists[1], { id: null, name: missing, ownerCount: 0 });
+    const proof = ready.additions[0].creationEvidence;
+    assert.equal(proof.sourceUrl, sourceUrl);
+    assert.equal(proof.verificationSha256, verificationSha256);
+    assert.deepEqual(proof.interval, dates);
+    assert.deepEqual(
+      proof.credits,
+      credits.map((name, i) => ({ name, visibleIndex: i, performerIndex: 1 - i })),
+    );
+    assert.deepEqual(await namesCreated(), []);
+  }
   const approve = {
     operation: "approveProgramRosterEvent",
     event,
@@ -2285,10 +2336,69 @@ test("protected chained selection, publication, repair and rollback retain all t
     "intentMismatch",
   );
   assert.deepEqual(await lineup(), original);
+  if (creation) {
+    await db.artist.update({ where: { id: added.id }, data: { aliases: [missing] } });
+    assert.equal(operatorRequest(approve, 3).status, "blocked");
+    await db.artist.update({ where: { id: added.id }, data: { aliases: [] } });
+    const failing = db.$extends({
+      query: {
+        catalogPublication: {
+          create: async () => {
+            throw new Error("Fixture publication unavailable");
+          },
+        },
+      },
+    });
+    await assert.rejects(
+      reviewProgramRosterEvent(failing as unknown as typeof db, {
+        ...approve,
+        actorId: OPERATOR_ID,
+      }),
+      /Fixture publication unavailable/,
+    );
+    assert.deepEqual(await namesCreated(), []);
+    assert.deepEqual(await lineup(), original);
+    assert.deepEqual(await publications(), []);
+  }
   const rosterReceipt = operatorRequest(approve);
   assert.equal(rosterReceipt.status, "approved");
   assert.deepEqual(operatorRequest(approve), rosterReceipt);
   const canonical = await lineup();
+  if (creation) {
+    const [created, ...others] = await namesCreated();
+    assert.equal(others.length, 0);
+    assert.deepEqual(created, {
+      id: created.id,
+      name: missing,
+      aliases: [],
+      identityState: "UNRESOLVED",
+    });
+    assert.deepEqual(
+      canonical.filter(({ artistId }) => ![added.id, created.id].includes(artistId)),
+      original,
+    );
+    assert.deepEqual(
+      canonical.slice(-2).map(({ artistId, billing, position }) => [artistId, billing, position]),
+      [
+        [added.id, "LINEUP", 1],
+        [created.id, "LINEUP", 2],
+      ],
+    );
+    const [publication] = await publications();
+    const audit = await db.adminAuditEntry.findUniqueOrThrow({
+      where: { id: rosterReceipt.auditId },
+    });
+    for (const data of [publication.evidence, audit.metadata])
+      assert.deepEqual((data as { createdArtists: unknown }).createdArtists, [
+        { id: created.id, name: missing },
+      ]);
+    assert.equal(publication.playlistRefresh, null);
+    assert.deepEqual(publication.notificationOutbox, []);
+    assert.deepEqual((await observe()).result, { status: "unchanged" });
+    assert.deepEqual(await publications(), [publication]);
+    assert.deepEqual(await namesCreated(), [created]);
+    return;
+  }
   assert.deepEqual(
     canonical.filter(({ artistId }) => artistId !== added.id),
     original,
@@ -2355,7 +2465,7 @@ test("protected chained selection, publication, repair and rollback retain all t
   assert.deepEqual(await lineup(), canonical);
   assert.deepEqual(await readEdition(), { ...before, ticketStatus: "AVAILABLE" });
   assert.deepEqual(await publications(), timeline);
-});
+}
 
 test("an exact no-fact diagnostic reaches the protected operator HTTP hold once per episode", async (t) => {
   const localFetch = globalThis.fetch.bind(globalThis);

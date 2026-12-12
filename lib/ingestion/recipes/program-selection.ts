@@ -416,7 +416,7 @@ export async function matchesProgramSourceAuthority(
       review,
       scope.allowedFields,
       "composedDocuments",
-      "partialAnnouncement",
+      verification?.reviewArtistCreation ? "partialArtistCreation" : "partialAnnouncement",
     );
   if (
     review.review.fields.includes("ticketStatus") !==

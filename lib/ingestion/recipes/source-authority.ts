@@ -31,6 +31,7 @@ const sourceEffects = z.enum([
   "otherNotifications",
   "provider",
   "manualReview",
+  "artistCreation",
   "other",
 ]);
 const distinct = <Value>(values: Value[]) => new Set(values).size === values.length;
@@ -190,7 +191,7 @@ export function recordsCompleteCandidateAuthority(
   authority: Awaited<ReturnType<typeof readRecipeSourceAuthority>>,
   allowedFields: ProgramCandidateAuthority["allowedFields"],
   transport: "directEntry" | "composedDocuments" = "directEntry",
-  reviewOnly: boolean | "rosterAdditions" | "partialAnnouncement" = false,
+  reviewOnly: boolean | "rosterAdditions" | "partialAnnouncement" | "partialArtistCreation" = false,
 ) {
   const review = authority?.review;
   if (!review || review.transport !== transport || review.effects.includes("other")) return false;
@@ -200,13 +201,16 @@ export function recordsCompleteCandidateAuthority(
   if (!isDeepStrictEqual(fields.toSorted(), allowedFields.toSorted())) return false;
 
   const effects = new Set(review.effects);
-  if (reviewOnly === "rosterAdditions" || reviewOnly === "partialAnnouncement")
+  const creation = reviewOnly === "partialArtistCreation";
+  if (effects.has("artistCreation") !== creation || (creation && !review.verificationSha256))
+    return false;
+  if (reviewOnly === "rosterAdditions" || reviewOnly === "partialAnnouncement" || creation)
     return (
       (reviewOnly === "rosterAdditions"
         ? transport === "directEntry"
         : transport === "composedDocuments" &&
           isDeepStrictEqual(review.fields.toSorted(), ["lineup", "ordinaryAdmission", "status"])) &&
-      effects.size === 3 &&
+      effects.size === (creation ? 4 : 3) &&
       effects.has("publication") &&
       effects.has("manualReview") &&
       effects.has("otherNotifications")

@@ -11,6 +11,7 @@ import {
   recipeCandidateLineage,
   recipeReviewPublicationKey,
 } from "./review-receipt.ts";
+import { MAX_FIELD_VALUES } from "./schema.ts";
 
 const receipt = z.strictObject({
   version: z.literal(1),
@@ -20,6 +21,16 @@ const receipt = z.strictObject({
   reviewedAt: captureTimestamp,
   completedAt: captureTimestamp,
   eventId: z.hash("sha256").optional(),
+  createdArtists: z
+    .array(
+      z.strictObject({
+        id: z.string().min(1).max(128),
+        name: z.string().min(1).max(200),
+      }),
+    )
+    .min(1)
+    .max(MAX_FIELD_VALUES)
+    .optional(),
   roster: z
     .array(
       z.strictObject({
@@ -67,11 +78,28 @@ export async function readProgramCandidateApproval(
     return { status: "invalid" as const };
   const publication = await tx.catalogPublication.findUnique({
     where: { sourceId: recipeReviewPublicationKey(candidateId) },
-    select: { id: true, source: true, fields: true, affectedArtistIds: true },
+    select: { id: true, source: true, fields: true, affectedArtistIds: true, evidence: true },
   });
   if (publication?.id !== parsed.data.publicationId || publication.source !== "INGESTION")
     return { status: "invalid" as const };
-  const { roster } = parsed.data;
+  const { roster, createdArtists } = parsed.data;
+  const proof = publication.evidence;
+  const mapping =
+    proof && typeof proof === "object" && "createdArtists" in proof
+      ? proof.createdArtists
+      : undefined;
+  if (!isDeepStrictEqual(mapping, createdArtists)) return { status: "invalid" as const };
+  if (createdArtists) {
+    if (
+      roster?.length !== 1 ||
+      roster[0].field !== "lineup" ||
+      !isDeepStrictEqual(
+        roster[0].artistIds.filter((id) => createdArtists.some((artist) => artist.id === id)),
+        createdArtists.map(({ id }) => id),
+      )
+    )
+      return { status: "invalid" as const };
+  }
   if (
     roster &&
     (audit.actorId !== OPERATOR_ID ||

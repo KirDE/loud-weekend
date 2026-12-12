@@ -127,6 +127,16 @@ Check the exact current edition and unchanged dates, canonical identities, billi
 and the sealed evidence. A dated partial announcement without billing groups can
 add ordinary lineup members only. Keep all existing positions and headliner roles.
 Submit the decision digest only for the displayed additions.
+
+For [reviewed creation](ingestion-persistence.md#executable-recipes-returning-an-ingestion-candidate),
+install the matching `date-review-command.mjs` on both hosts and the updated
+receiver before selecting the source. A null artist ID proposes a new
+unresolved catalogue name. Check zero owners and the exact billing against
+the article evidence and the two entry positions in `creationEvidence.credits`.
+The visible and structured positions are zero-based. Confirm the same interval
+and distinct official URLs with their observed times and hashes. Leave any
+uncertainty pending. Approval never establishes a provider identity.
+
 Report a new result once with the audit and publication IDs. For an uncertain
 response, retry the same decision. An existing receipt stays quiet. These events
 use a separate outbox prefix so a preceding release leaves them pending. Recovery

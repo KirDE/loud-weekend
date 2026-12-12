@@ -5,6 +5,7 @@ import { evaluateCandidate } from "../policy.ts";
 import {
   matchesDatedAnnouncement,
   matchesProgramAnnouncementInterval,
+  type ArtistCreationEvidence,
   type ProgramAnnouncementInterval,
 } from "../recipe-program/stored-verification.ts";
 import type { FestivalCandidate, IngestionResult } from "../types.ts";
@@ -12,7 +13,12 @@ import type { RecipeCatalogueContext } from "./catalogue-context.ts";
 
 type Baseline = Extract<RecipeCatalogueContext, { version: 4 | 5 }>;
 type CandidatePolicy =
-  boolean | "datedAnnouncement" | { announcementInterval: ProgramAnnouncementInterval | null };
+  | boolean
+  | "datedAnnouncement"
+  | {
+      announcementInterval: ProgramAnnouncementInterval | null;
+      creationEvidence?: ArtistCreationEvidence;
+    };
 type AnnouncementDecision = "unchanged" | "rosterAdditions" | "ordinaryAdmission" | "held";
 const lower = <Status extends string>(value: Status) => value.toLowerCase() as Lowercase<Status>;
 
@@ -182,6 +188,9 @@ export async function planProgramCandidate(
     result,
     artists,
     ...(announcementDecision && { announcementDecision }),
+    ...(announcementDecision === "rosterAdditions" &&
+      typeof policy === "object" &&
+      policy.creationEvidence && { creationEvidence: policy.creationEvidence }),
     notificationEvents:
       announcementDecision && announcementDecision !== "ordinaryAdmission"
         ? []

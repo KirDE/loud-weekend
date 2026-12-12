@@ -211,6 +211,56 @@ function fixture(pages = [entry, news, article]) {
   return { calls, acquire };
 }
 
+test("the optional entry proof independently corroborates every exact announcement credit", async () => {
+  const f = await scopedFixture();
+  const roster = {
+    interval: { startDate: baseline.startDate, endDate: baseline.endDate },
+    visible: ["Synthetic Band", "Other Band"],
+    performers: ["Other Band", "Synthetic Band"],
+  };
+  const project = (artistRoster, reviewArtistCreation = true) => {
+    const storedVerification = {
+      ...f.authority.evidenceAuthority.storedVerification,
+      ...(reviewArtistCreation && { reviewArtistCreation }),
+    };
+    const authority = { ...f.authority, evidenceAuthority: { storedVerification } };
+    const verification = {
+      ...f.verification,
+      value: { ...f.verification.value, ...(artistRoster && { artistRoster }) },
+    };
+    return programReviewPreview(
+      f.draft,
+      f.captures,
+      f.result,
+      authority,
+      baseline,
+      verification,
+      f.chainProof,
+    );
+  };
+  assert.deepEqual(project(roster).creationEvidence, {
+    role: "entry",
+    sourceUrl: urls[0],
+    observedAt: f.captures[0].observedAt,
+    contentHash: sha256Text(f.captures[0].body),
+    verificationSha256: sha256Text(f.draft.recipe.verification),
+    interval: roster.interval,
+    credits: [{ name: "Synthetic Band", visibleIndex: 0, performerIndex: 1 }],
+  });
+  assert.equal(project(roster, false).status, "blocked");
+  assert.equal(project(null, false).status, "projected");
+  for (const invalid of [
+    null,
+    { ...roster, visible: ["Other Band"] },
+    { ...roster, performers: ["Other Band"] },
+    { ...roster, visible: ["Synthetic Band", "Synthetic Band"] },
+    { ...roster, performers: ["Synthetic Band", "SYNTHETIC BAND"] },
+    { ...roster, interval: { ...roster.interval, startDate: "2027-08-20" } },
+    { ...roster, visible: [...roster.visible, ...Array(149).fill("Other Band")] },
+  ])
+    assert.equal(project(invalid).status, "blocked");
+});
+
 test("protected chained preflight binds each claim to its role and requires a registered source", async () => {
   const f = await scopedFixture();
   const approval = programSelectionEvidence.parse(f.selection);

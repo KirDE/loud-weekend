@@ -149,6 +149,60 @@ test("approved sparse announcements retain both billing groups and propose order
   assert.deepEqual(repeat.notificationEvents, []);
 });
 
+test("only corroborated zero-owner credits can enter a signed creation decision", async () => {
+  const labels = ["Unlisted Act", "New Artist", "Another Unlisted Act"];
+  const observed = candidate({ lineup: labels });
+  const creationEvidence = {
+    role: "entry",
+    sourceUrl,
+    observedAt: entryAt,
+    contentHash: "a".repeat(64),
+    verificationSha256: "c".repeat(64),
+    interval: dates,
+    credits: labels.map((name, i) => ({ name, visibleIndex: i, performerIndex: 2 - i })),
+  };
+  const review = { ...policy, creationEvidence };
+  const predict = async (tx, options = review, data = observed) =>
+    planProgramRosterAdditions(
+      tx,
+      baseline,
+      await planProgramCandidate(tx, baseline, data, options),
+    );
+  const { tx } = fixture();
+  const proposals = await predict(tx);
+  assert.equal(proposals?.length, 1);
+  const [proposal] = proposals;
+  assert.deepEqual(proposal.artists, [
+    { id: null, name: labels[0], ownerCount: 0 },
+    { id: "artist-2", name: labels[1] },
+    { id: null, name: labels[2], ownerCount: 0 },
+  ]);
+  assert.deepEqual(proposal.creationEvidence, creationEvidence);
+  assert.equal(await predict(tx, policy), null);
+  for (const credits of [creationEvidence.credits.toReversed(), creationEvidence.credits.slice(1)])
+    assert.equal(
+      await predict(tx, { ...policy, creationEvidence: { ...creationEvidence, credits } }),
+      null,
+    );
+  assert.equal(await predict(fixture({ final: true }).tx), null);
+  assert.equal(await predict(fixture({ newer: true }).tx), null);
+  for (const extra of [
+    [
+      {
+        ...artists[2],
+        id: "alias-owner",
+        slug: "alias-owner",
+        name: "Other",
+        aliases: ["New Artist"],
+      },
+    ],
+    [{ ...artists[2], id: "collision", slug: "unlisted-act", name: "Other" }],
+  ]) {
+    const conflicting = fixture({ identities: [...artists, ...extra] });
+    assert.equal(await predict(conflicting.tx), null);
+  }
+});
+
 test("pure ordinary admission uses the existing ticket plan and mixes never publish", async () => {
   const soldOut = candidate({ ticketStatus: "sold_out" });
   const { tx, freshness } = fixture();
@@ -246,4 +300,21 @@ test("only explicit composed authority covers partial announcements and ordinary
   );
   assert.equal(approved({ ...review, effects: [...review.effects, "provider"] }), false);
   assert.equal(approved({ ...review, effects: ["publication", "otherNotifications"] }), false);
+  const explicit = {
+    ...review,
+    verificationSha256: "b".repeat(64),
+    effects: [...review.effects, "artistCreation"],
+  };
+  const creation = (value) =>
+    recordsCompleteCandidateAuthority(
+      { id: "approved", review: value },
+      candidateFields,
+      "composedDocuments",
+      "partialArtistCreation",
+    );
+  assert.equal(approved(explicit), false);
+  assert.equal(creation(review), false);
+  assert.equal(creation({ ...explicit, verificationSha256: undefined }), false);
+  assert.equal(creation({ ...explicit, effects: [...explicit.effects, "provider"] }), false);
+  assert.equal(creation(explicit), true);
 });

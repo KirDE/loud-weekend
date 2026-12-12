@@ -246,6 +246,59 @@ function candidateInspection(body, event) {
   };
 }
 
+function artistCreationProof(proof, article, interval, proposed) {
+  const { role, sourceUrl, observedAt, contentHash, verificationSha256, credits } = proof ?? {};
+  const origin = URL.parse(sourceUrl ?? "")?.origin;
+  if (
+    role !== "entry" ||
+    !matches(sourceUrl, /^https:\/\/[^\s]{1,2040}$/) ||
+    !origin ||
+    origin !== URL.parse(article.sourceUrl)?.origin ||
+    sourceUrl === article.sourceUrl ||
+    !matches(observedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/) ||
+    observedAt > article.observedAt ||
+    !matches(contentHash, digest) ||
+    !matches(verificationSha256, digest) ||
+    proof.interval?.startDate !== interval.startDate ||
+    proof.interval?.endDate !== interval.endDate ||
+    !Array.isArray(credits) ||
+    !credits.length ||
+    credits.length > 150
+  )
+    throw new Error("Invalid artist creation evidence");
+  const index = (value) => Number.isInteger(value) && value >= 0 && value < 150;
+  const names = new Set();
+  const visible = new Set();
+  const performers = new Set();
+  const confirmed = credits.map(({ name, visibleIndex, performerIndex }) => {
+    if (
+      !matches(name, locator) ||
+      names.has(name) ||
+      !index(visibleIndex) ||
+      visible.has(visibleIndex) ||
+      !index(performerIndex) ||
+      performers.has(performerIndex)
+    )
+      throw new Error("Invalid artist creation credit");
+    names.add(name);
+    visible.add(visibleIndex);
+    performers.add(performerIndex);
+    return { name, visibleIndex, performerIndex };
+  });
+  const ordered = confirmed.filter(({ name }) => proposed.includes(name));
+  if (ordered.length !== proposed.length || ordered.some(({ name }, i) => name !== proposed[i]))
+    throw new Error("Invalid artist creation order");
+  return {
+    role,
+    sourceUrl,
+    observedAt,
+    contentHash,
+    verificationSha256,
+    interval,
+    credits: confirmed,
+  };
+}
+
 function rosterInspection(body, event) {
   const { binding, intent, interval, additions, requiresRosterApproval } = body;
   const { editionYear } = binding ?? {};
@@ -273,7 +326,7 @@ function rosterInspection(body, event) {
     throw new Error("Invalid roster review proof");
   const fields = new Set();
   const ids = new Set();
-  const groups = additions.map(({ field, artists, evidence }) => {
+  const groups = additions.map(({ field, artists, evidence, creationEvidence }) => {
     if (
       !["headliners", "lineup"].includes(field) ||
       fields.has(field) ||
@@ -289,16 +342,37 @@ function rosterInspection(body, event) {
     )
       throw new Error("Invalid roster review additions");
     fields.add(field);
-    const names = artists.map(({ id: artistId, name }) => {
-      if (!matches(artistId, id) || ids.has(artistId) || !matches(name, /^[^\p{Cc}]{1,200}$/u))
+    const proposed = [];
+    const names = artists.map(({ id: artistId, name, ownerCount }) => {
+      if (
+        artistId === null &&
+        ownerCount === 0 &&
+        field === "lineup" &&
+        additions.length === 1 &&
+        matches(name, locator)
+      ) {
+        proposed.push(name);
+        return { id: null, name, ownerCount };
+      }
+      if (
+        !matches(artistId, id) ||
+        ids.has(artistId) ||
+        !matches(name, locator) ||
+        ownerCount !== undefined
+      )
         throw new Error("Invalid roster review artist");
       ids.add(artistId);
       return { id: artistId, name };
     });
+    if ((creationEvidence !== undefined) !== Boolean(proposed.length))
+      throw new Error("Incomplete artist creation proof");
     const { sourceUrl, observedAt, contentHash, excerpt } = evidence;
     return {
       field,
       artists: names,
+      ...(proposed.length && {
+        creationEvidence: artistCreationProof(creationEvidence, evidence, interval, proposed),
+      }),
       evidence: { field, adapter: "recipe-program", sourceUrl, observedAt, contentHash, excerpt },
     };
   });

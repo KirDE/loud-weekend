@@ -1,11 +1,12 @@
 import { isDeepStrictEqual } from "node:util";
 import { load } from "cheerio";
 import { z } from "zod";
+import { artistOrthographyKey } from "../../catalog/artist-orthography.ts";
 import { admissionVisible } from "../recipes/admission-evidence.ts";
 import { sha256Text } from "../recipes/capture.ts";
 import { requiredProgramHtmlChild } from "../recipes/program-captures.ts";
 import { chainedProgramHtmlTargetPath } from "../recipes/program-html-links.ts";
-import type { RecipeBinding } from "../recipes/schema.ts";
+import { MAX_FIELD_VALUES, type RecipeBinding } from "../recipes/schema.ts";
 import type { FestivalCandidate, FieldEvidence } from "../types.ts";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
 import {
@@ -41,6 +42,7 @@ export const storedVerificationAuthority = z
     reviewOnly: z.literal(true).optional(),
     reviewRosterAdditions: z.literal(true).optional(),
     partialAnnouncement: z.literal(true).optional(),
+    reviewArtistCreation: z.literal(true).optional(),
     documentRoles: z
       .partialRecord(
         z.enum([
@@ -57,7 +59,14 @@ export const storedVerificationAuthority = z
       .optional(),
   })
   .refine(
-    ({ reviewOnly, reviewRosterAdditions, documentRoles, partialAnnouncement }) =>
+    ({
+      reviewOnly,
+      reviewRosterAdditions,
+      documentRoles,
+      partialAnnouncement,
+      reviewArtistCreation,
+    }) =>
+      (!reviewArtistCreation || !!partialAnnouncement) &&
       (!reviewRosterAdditions ||
         (reviewOnly &&
           (!documentRoles || isDeepStrictEqual(documentRoles, datedAnnouncementRoles)))) &&
@@ -147,10 +156,30 @@ export function matchesProgramAnnouncementInterval(
     catalogue.endDate === interval.endDate
   );
 }
-const chainedReport = roleReport.extend({ announcementInterval: announcementInterval.optional() });
+const rosterNames = z
+  .array(
+    z
+      .string()
+      .min(1)
+      .max(200)
+      .regex(/^[^\p{Cc}<>]+$/u)
+      .refine((name) => name === name.trim()),
+  )
+  .min(1)
+  .max(MAX_FIELD_VALUES);
+const artistRoster = z.strictObject({
+  interval: announcementInterval,
+  visible: rosterNames,
+  performers: rosterNames,
+});
+const chainedReport = roleReport.extend({
+  announcementInterval: announcementInterval.optional(),
+  artistRoster: artistRoster.optional(),
+});
 const documentReport = roleReport.extend({
   documents: z.tuple([documentRef]),
   interval: announcementInterval.nullable(),
+  artistRoster: artistRoster.optional(),
 });
 const rawCandidate = z.record(z.string(), z.unknown());
 const fieldYears = z.partialRecord(programCandidateField, z.array(z.int()).min(1).max(8));
@@ -199,6 +228,7 @@ export async function runStoredRecipeVerification(
     const report = documentReport.safeParse(result.value);
     if (
       !report.success ||
+      (report.data.artistRoster && (!chain || document !== entry)) ||
       report.data.editionYear !== input.editionYear ||
       !sameDocument(report.data.documents[0], document) ||
       report.data.claims.some(({ role }) => role !== document.stepId)
@@ -227,6 +257,7 @@ export async function runStoredRecipeVerification(
         documents: reports.flatMap(({ documents }) => documents),
         claims: reports.flatMap(({ claims }) => claims),
         ...(interval && { announcementInterval: interval }),
+        ...(home.artistRoster && { artistRoster: home.artistRoster }),
       },
     };
   }
@@ -379,6 +410,50 @@ function verifiedRoleEvidence(
   });
 }
 
+/** The reviewed verifier owns the extraction. Bind both independent entry lists to the article. */
+function corroborateCredits(
+  roster: z.infer<typeof artistRoster>,
+  announcement: string[],
+  entry: RecipeProgramDocument & { contentHash: string },
+  verificationSha256: string,
+) {
+  const key = (name: string) => artistOrthographyKey(name.normalize("NFC"));
+  const positions = (labels: string[]) => {
+    const index = new Map<string, number>();
+    for (const [position, label] of labels.entries()) {
+      const owner = key(label);
+      index.set(owner, index.has(owner) ? -1 : position);
+    }
+    return index;
+  };
+  const visible = positions(roster.visible);
+  const performers = positions(roster.performers);
+  if (positions(announcement).size !== announcement.length) return;
+  const credits = [];
+  for (const name of announcement) {
+    const visibleIndex = visible.get(key(name));
+    const performerIndex = performers.get(key(name));
+    if (
+      visibleIndex === undefined ||
+      performerIndex === undefined ||
+      roster.visible[visibleIndex] !== name ||
+      roster.performers[performerIndex] !== name
+    )
+      return;
+    credits.push({ name, visibleIndex, performerIndex });
+  }
+  return {
+    role: "entry" as const,
+    sourceUrl: entry.url,
+    observedAt: entry.observedAt,
+    contentHash: entry.contentHash,
+    verificationSha256,
+    interval: roster.interval,
+    credits,
+  };
+}
+export type ArtistCreationEvidence = NonNullable<ReturnType<typeof corroborateCredits>>;
+
 /** Match claims for a partial announcement and ordinary admission kept in separate roles. */
 function verifyChainedStoredCandidate(
   value: unknown,
@@ -473,9 +548,23 @@ function verifyChainedStoredCandidate(
     )
   )
     return blocked;
+  const creationEvidence =
+    proof.artistRoster &&
+    corroborateCredits(proof.artistRoster, candidate.lineup, home, stored.sha256);
+  if (
+    Boolean(stored.reviewArtistCreation) !== Boolean(proof.artistRoster) ||
+    (proof.artistRoster &&
+      (!creationEvidence ||
+        !matchesProgramAnnouncementInterval(
+          proof.artistRoster.interval,
+          proof.announcementInterval,
+        )))
+  )
+    return blocked;
   return {
     status: "verified" as const,
     candidate: { ...candidate, ticketSupplement: canonicalSupplement },
+    ...(creationEvidence && { creationEvidence }),
     fields: decoded.fields,
     catalogueTitleInterval: undefined,
     verifiedEvidence: verifiedRoleEvidence(proof.claims, byRole),
