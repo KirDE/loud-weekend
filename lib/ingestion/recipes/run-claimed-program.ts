@@ -6,7 +6,7 @@ import {
   type RecipeProgramDocument,
   type RecipeProgramResult,
 } from "../recipe-program/protocol.ts";
-import { runRecipeProgram } from "../recipe-program/runner.ts";
+import { runRecipeProgram, runPageSequenceProgram } from "../recipe-program/runner.ts";
 import { runStoredRecipeVerification } from "../recipe-program/stored-verification.ts";
 import { createProgramAcquirer } from "./acquisition.ts";
 import {
@@ -23,7 +23,7 @@ import {
   proveProgramHtmlChainCaptures,
   type ProgramHtmlChainProof,
 } from "./program-captures.ts";
-import { verifyProgramObservation } from "./program-review-preview.ts";
+import { verifyProgramDocuments } from "./program-review-preview.ts";
 import type { ProgramAuthority } from "./program-selection.ts";
 import { RecipeReplayError } from "./replay.ts";
 import { selectedProgramLink, type RecipeBinding } from "./schema.ts";
@@ -40,16 +40,13 @@ function inspectOutcome(
   verification?: RecipeProgramResult,
 ): ProgramCaptureOutcome {
   if (result.status === "failed") return result;
-  const proof = verifyProgramObservation(
+  const proof = verifyProgramDocuments(
     result.value,
-    documents[0],
+    documents,
     authority,
     baseline,
-    documents[1],
-    binding.entryMaxBytes,
-    verification,
     binding,
-    documents[2],
+    verification,
   );
   if (proof.status === "blocked") return { status: "failed", reason: proof.reason };
   if ("candidate" in proof)
@@ -113,7 +110,7 @@ export async function runClaimedProgram(
     const chain = draft.binding.linkedHtmlChain;
     let chainProof: ProgramHtmlChainProof | undefined;
     const chooser = selectedProgramLink(draft.binding);
-    if (chain || chooser) {
+    if (chain || chooser || draft.binding.pageSequence) {
       try {
         chainProof = await proveProgramHtmlChainCaptures(draft.binding, collected.captures);
       } catch (error) {
@@ -121,13 +118,17 @@ export async function runClaimedProgram(
         return {
           status: "captureUnavailable" as const,
           failures: [
-            { stepId: chain?.second.role ?? chooser!.role, reason: "linkEvidence" as const },
+            {
+              stepId: chain?.second.role ?? chooser?.role ?? "entry",
+              reason: "linkEvidence" as const,
+            },
           ],
         };
       }
     }
     const input = programCaptureInput(draft.binding, collected.captures, chainProof);
-    const result = await runRecipeProgram(draft.recipe.source, input);
+    const run = draft.binding.pageSequence ? runPageSequenceProgram : runRecipeProgram;
+    const result = await run(draft.recipe.source, input);
     const verification =
       result.status === "parsed"
         ? await runStoredRecipeVerification(draft.recipe, input, draft.binding)

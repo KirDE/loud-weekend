@@ -556,7 +556,9 @@ export function verifyProgramCandidateEvidence(
   verification?: RecipeProgramResult,
   binding?: RecipeBinding,
   terminal?: RecipeProgramDocument,
+  remaining: readonly RecipeProgramDocument[] = [],
 ) {
+  if (remaining.length && !binding?.pageSequence) return blocked;
   const evidence = programCandidateEvidenceAuthority.safeParse(authority.evidenceAuthority);
   if (!evidence.success) return blocked;
   const { archiveOnly } = evidence.data;
@@ -595,6 +597,7 @@ export function verifyProgramCandidateEvidence(
       binding,
       { ...authority, evidenceAuthority: { storedVerification } },
       verification,
+      remaining,
     );
   }
   if (evidence.data.linkedText) {

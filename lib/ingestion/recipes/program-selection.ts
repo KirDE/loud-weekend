@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
+import { MAX_SEQUENCE_PAGES } from "../recipe-program/protocol.ts";
 import {
   programCandidateField,
   type ProgramCandidateAuthority,
@@ -177,14 +178,24 @@ const candidateSelection = z
       z.tuple([entryAcquisition, z.union([entryAcquisition, textAcquisition])]),
       z.tuple([chainedAcquisition, supplementAcquisition]),
       z.tuple([chainedAcquisition, chainedAcquisition, supplementAcquisition]),
+      z.array(supplementAcquisition).min(1).max(MAX_SEQUENCE_PAGES),
     ]),
   })
   .refine(({ acquisition, evidenceAuthority }) => {
     const [, child] = acquisition;
+    if (evidenceAuthority.storedVerification?.completeCandidate?.pageSequence)
+      return (
+        chainedAcquisition.safeParse(acquisition[0]).success &&
+        acquisition.every((receipt) => supplementAcquisition.safeParse(receipt).success)
+      );
+    if (acquisition.length > 3) return false;
     if (evidenceAuthority.camping)
       return acquisition.length === 1 && acquisition[0].contentType === "text/html";
     if (evidenceAuthority.storedVerification?.partialAnnouncement)
-      return acquisition.length === 3 && chainedAcquisition.safeParse(acquisition[2]).success;
+      return (
+        acquisition.length === 3 &&
+        acquisition.every((receipt) => chainedAcquisition.safeParse(receipt).success)
+      );
     const stored = evidenceAuthority.storedVerification;
     if (stored?.completeCandidate?.optionalHtml)
       return (
@@ -198,6 +209,7 @@ const candidateSelection = z
         supplementAcquisition.safeParse(acquisition.at(-1)).success
       );
     if (acquisition.length === 3) return false;
+    if (!entryAcquisition.safeParse(acquisition[0]).success) return false;
     return evidenceAuthority.linkedText
       ? textAcquisition.safeParse(child).success
       : hasLinkedVerificationRole(evidenceAuthority.storedVerification)
@@ -228,6 +240,12 @@ export function isOptionalHtmlProgramScope(scope: ProgramSelectionEvidence) {
   return (
     "profile" in scope &&
     scope.evidenceAuthority.storedVerification?.completeCandidate?.optionalHtml === true
+  );
+}
+export function isPageSequenceProgramScope(scope: ProgramSelectionEvidence) {
+  return (
+    "profile" in scope &&
+    scope.evidenceAuthority.storedVerification?.completeCandidate?.pageSequence === true
   );
 }
 export function acceptsThreeHtmlCaptures(scope: ProgramSelectionEvidence) {
@@ -314,7 +332,12 @@ export function matchesProgramDocumentAuthority(
 ) {
   const { evidenceAuthority } = authority;
   const verification = evidenceAuthority?.storedVerification;
-  if (binding.pageSequence) return false;
+  if (binding.pageSequence || verification?.completeCandidate?.pageSequence)
+    return (
+      !!recipe.verification &&
+      !recipe.verificationExecution &&
+      matchesStoredVerificationRoles(binding, verification)
+    );
   if (binding.linkedHtmlChain)
     return (
       recipe.verificationExecution === "perDocument" &&
@@ -376,11 +399,7 @@ const receipt = z.object({
   revision: z.int().positive(),
   generation: z.int().positive(),
   editionId: id,
-  documents: z.union([
-    z.tuple([approvalDocument]),
-    z.tuple([approvalDocument, approvalDocument]),
-    z.tuple([approvalDocument, approvalDocument, approvalDocument]),
-  ]),
+  documents: z.array(approvalDocument).min(1).max(MAX_SEQUENCE_PAGES),
   programProof: selectionProof,
 });
 const programmedIntent = z.object({ [programSelectionReceiptKey]: digest });
@@ -629,7 +648,7 @@ export async function prepareProgramSelection(
   let sealed;
   let chainProof: ProgramHtmlChainProof | undefined;
   try {
-    if (chain || selectedProgramLink(draft.binding))
+    if (chain || selectedProgramLink(draft.binding) || draft.binding.pageSequence)
       chainProof = await proveProgramHtmlChainCaptures(draft.binding, captures);
     sealed = prepareProgramCaptureSet(
       draft.binding,
@@ -646,8 +665,9 @@ export async function prepareProgramSelection(
   if (sealed.sha256 !== approval.manifestSha256)
     return blocked("Invalid executable recipe selection manifest");
   const input = programCaptureInput(draft.binding, sealed.captures, chainProof);
-  const { runRecipeProgram } = await import("../recipe-program/runner.ts");
-  const result = await runRecipeProgram(draft.recipe.source, input);
+  const { runRecipeProgram, runPageSequenceProgram } = await import("../recipe-program/runner.ts");
+  const run = draft.binding.pageSequence ? runPageSequenceProgram : runRecipeProgram;
+  const result = await run(draft.recipe.source, input);
   if (result.status !== "parsed" || migrationDigest(result.value) !== approval.outputSha256)
     return blocked("Executable recipe output differs from the reviewed output");
 
@@ -679,6 +699,7 @@ export async function prepareProgramSelection(
       verification,
       draft.binding,
       input.documents[2],
+      input.documents.slice(3),
     );
     if (proof.status === "blocked") return blocked(proof.reason);
     if (proof.status === "diagnostic" && !evidenceAuthority.archiveOnly)
@@ -837,6 +858,7 @@ export async function readProgramSelectionProof(
   const optional = optionalProgramHtml(draft.binding);
   const discovery = "optionalHtml" in programProof ? programProof.optionalHtml : undefined;
   const urls = programHtmlUrls(draft.binding, discovery);
+  const sequence = draft.binding.pageSequence;
   const childPath =
     draft.binding.linkedText?.documentPath ??
     requiredProgramHtmlChild(draft.binding)?.targetPath ??
@@ -856,12 +878,22 @@ export async function readProgramSelectionProof(
       (draft.binding.linkedText || draft.binding.linkedHtml || chain)) ||
     !matchesProgramDocumentAuthority(draft, "profile" in authority ? authority : {}) ||
     !validNativeProgramCount(draft.binding, parsed.data.documents.length) ||
+    (sequence &&
+      (new Set(parsed.data.documents.map((item) => item.url)).size !==
+        parsed.data.documents.length ||
+        parsed.data.documents.some(
+          ({ url, observedAt }, index) =>
+            URL.parse(url)?.origin !== draft.binding.origin ||
+            observedAt > audit.createdAt.toISOString() ||
+            (index > 0 && observedAt < parsed.data.documents[index - 1].observedAt),
+        ))) ||
     !!optional !== !!discovery ||
     (optional &&
       (!urls ||
         urls.length !== parsed.data.documents.length ||
         parsed.data.documents.some(({ url }, index) => url !== urls[index]))) ||
     (child &&
+      !sequence &&
       ((!optional &&
         (follow
           ? !matchesProgramHtmlTarget(draft.binding, follow, child.url)
@@ -869,6 +901,7 @@ export async function readProgramSelectionProof(
         child.observedAt < document.observedAt ||
         child.observedAt > audit.createdAt.toISOString())) ||
     (terminal &&
+      !sequence &&
       (!child ||
         (tickets
           ? terminal.url !== tickets[2]?.url

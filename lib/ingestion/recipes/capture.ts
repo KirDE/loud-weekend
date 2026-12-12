@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { MAX_SEQUENCE_PAGES } from "../recipe-program/protocol.ts";
 import {
   MAX_DECLARED_DOCUMENT_BYTES,
   MAX_DOCUMENT_BYTES,
@@ -31,6 +32,7 @@ function captureAtLimit(maxBytes: number) {
 }
 
 export const captureInput = captureAtLimit(MAX_DOCUMENT_BYTES);
+export const pageSequenceCaptures = z.array(captureInput).min(1).max(MAX_SEQUENCE_PAGES);
 const htmlCapture = captureInput.extend({ format: z.literal("html") });
 export const chainedHtmlCaptures = z.tuple([htmlCapture, htmlCapture, htmlCapture]);
 export const supplementCaptures = z.tuple([htmlCapture, htmlCapture, captureInput]);

@@ -15,6 +15,28 @@ import { RecipeReplayError, type diagnoseRecipeReplay } from "./replay.ts";
 import type { RecipeBinding } from "./schema.ts";
 import type { readSealedRecipeManifest } from "./sealed-replay.ts";
 
+export function verifyProgramDocuments(
+  value: unknown,
+  documents: readonly RecipeProgramDocument[],
+  authority: ProgramAuthority,
+  baseline: RecipeCatalogueContext | null | undefined,
+  binding: RecipeBinding,
+  verification?: RecipeProgramResult,
+) {
+  return verifyProgramObservation(
+    value,
+    documents[0],
+    authority,
+    baseline,
+    documents[1],
+    binding.entryMaxBytes,
+    verification,
+    binding,
+    documents[2],
+    documents.slice(3),
+  );
+}
+
 export function verifyProgramObservation(
   value: unknown,
   document: RecipeProgramDocument,
@@ -25,6 +47,7 @@ export function verifyProgramObservation(
   verification?: RecipeProgramResult,
   binding?: RecipeBinding,
   terminal?: RecipeProgramDocument,
+  remaining: readonly RecipeProgramDocument[] = [],
 ):
   | ReturnType<typeof verifyProgramCardLineupEvidence>
   | ReturnType<typeof verifyProgramLineupEvidence>
@@ -41,6 +64,7 @@ export function verifyProgramObservation(
       verification,
       binding,
       terminal,
+      remaining,
     );
   if ("cardWitness" in authority)
     return verifyProgramCardLineupEvidence(value, document, authority);
@@ -98,17 +122,14 @@ export function programReviewPreview(
     if (!(error instanceof RecipeReplayError)) throw error;
     return { status: "blocked" as const, reason: "programCaptureMismatch" as const };
   }
-  const [document, child, terminal] = documents;
-  const verified = verifyProgramObservation(
+  const [document] = documents;
+  const verified = verifyProgramDocuments(
     result.value,
-    document,
+    documents,
     authority,
     baseline,
-    child,
-    binding.entryMaxBytes,
-    verification,
     binding,
-    terminal,
+    verification,
   );
   if (verified.status === "blocked") return verified;
   const observation = "observation" in verified ? verified.observation : undefined;
