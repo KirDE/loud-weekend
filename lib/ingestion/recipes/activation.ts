@@ -16,6 +16,7 @@ import {
 } from "./archive-selection.ts";
 import { storeApprovedProgramControl } from "./capture-store.ts";
 import { readRecipeCatalogueContext } from "./catalogue-context.ts";
+import { restoreFirstCheck } from "./early-observation-receipt.ts";
 import {
   loadApplicableRecipeDraft,
   loadApplicableStoredRecipeDraft,
@@ -660,6 +661,8 @@ export async function changeRecipeActivation(
         );
       }
 
+      const restoredFirstCheck =
+        current?.generation === 1 && (await restoreFirstCheck(tx, intent.sourceId));
       let lineupInterval: Prisma.InputJsonValue | undefined;
       let admissionProof: Prisma.InputJsonValue | undefined;
       let archiveProof: Prisma.InputJsonValue | undefined;
@@ -823,6 +826,7 @@ export async function changeRecipeActivation(
           metadata: {
             reason: intent.reason,
             [intent.receiptKey]: intent.digest,
+            ...(restoredFirstCheck && { restoredFirstCheck }),
             ...(stockStylesheetRefresh && { stockStylesheetRefresh }),
             ...(intent.programRepair && { programRepair: intent.programRepair }),
           },

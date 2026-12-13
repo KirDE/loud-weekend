@@ -6,6 +6,46 @@ import {
   type SourceLeaseCompletion,
 } from "../lease.ts";
 import { captureTimestamp } from "./capture.ts";
+import { RecipeNotApplicableError } from "./drafts.ts";
+
+export const firstCheckAction = "ingestion.recipe.first-check-scheduled";
+const firstCheck = z.strictObject({
+  sourceId: z.string(),
+  editionId: z.string(),
+  revision: z.int().positive(),
+  generation: z.literal(1),
+  originalNextRunAt: captureTimestamp,
+  scheduledAt: captureTimestamp,
+  reason: z.string(),
+});
+
+export async function readFirstCheck(tx: Prisma.TransactionClient, sourceId: string) {
+  const [row, duplicate] = await tx.adminAuditEntry.findMany({
+    where: { action: firstCheckAction, resourceKind: null, resourceKey: sourceId },
+    select: { id: true, actorId: true, metadata: true },
+    take: 2,
+  });
+  if (!row) return null;
+  const parsed = firstCheck.safeParse(row.metadata);
+  if (duplicate || !parsed.success || parsed.data.sourceId !== sourceId)
+    throw new RecipeNotApplicableError("Inconsistent first check receipt");
+  return { ...parsed.data, auditId: row.id, actorId: row.actorId };
+}
+
+/** Under the activation and source locks, never carry an unclaimed early slot into a replacement. */
+export async function restoreFirstCheck(tx: Prisma.TransactionClient, sourceId: string) {
+  const receipt = await readFirstCheck(tx, sourceId);
+  if (
+    !receipt ||
+    (await tx.recipeAttemptPin.findFirst({ where: { sourceId }, select: { id: true } }))
+  )
+    return;
+  const { count } = await tx.festivalSource.updateMany({
+    where: { id: sourceId, nextRunAt: new Date(receipt.scheduledAt) },
+    data: { nextRunAt: new Date(receipt.originalNextRunAt) },
+  });
+  if (count) return receipt.auditId;
+}
 
 const requestPrefix = "recipe-early-observation-";
 export const earlyObservationKey = (requestId: string) => requestPrefix + requestId;

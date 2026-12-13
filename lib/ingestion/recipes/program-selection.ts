@@ -368,6 +368,25 @@ export type ProgramAuthority =
   | ProgramCardLineupAuthority
   | z.infer<typeof candidateAuthority>;
 
+export function hasVerifiedPageRoster({
+  binding,
+  programAuthority: authority,
+}: StoredProgramDraft & { programAuthority: ProgramAuthority }) {
+  if (!binding.pageSequence || !("profile" in authority) || authority.profile !== "candidate")
+    return false;
+  const proof = authority.evidenceAuthority.storedVerification;
+  const roster = (fields: readonly string[]) =>
+    fields.length === 2 && fields.includes("lineup") && fields.includes("status");
+  return Boolean(
+    proof?.completeCandidate?.pageSequence &&
+    !proof.reviewOnly &&
+    roster(authority.allowedFields) &&
+    roster(proof.completeCandidate.requiredFields) &&
+    proof.documentRoles?.status === "entry" &&
+    /^page-[1-9]\d*$/.test(proof.documentRoles.lineup ?? ""),
+  );
+}
+
 export function matchesProgramDocumentAuthority(
   { binding, recipe }: StoredProgramDraft,
   authority: { evidenceAuthority?: z.infer<typeof programCandidateEvidenceAuthority> },
