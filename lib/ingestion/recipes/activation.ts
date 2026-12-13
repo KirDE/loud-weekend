@@ -16,7 +16,7 @@ import {
 } from "./archive-selection.ts";
 import { storeApprovedProgramControl } from "./capture-store.ts";
 import { readRecipeCatalogueContext } from "./catalogue-context.ts";
-import { restoreFirstCheck } from "./early-observation-receipt.ts";
+import { readEarlyObservationPause, restoreFirstCheck } from "./early-observation-receipt.ts";
 import {
   loadApplicableRecipeDraft,
   loadApplicableStoredRecipeDraft,
@@ -25,6 +25,8 @@ import {
   type Captures,
 } from "./drafts.ts";
 import {
+  hasVerifiedFestivalProgram,
+  hasVerifiedPageRoster,
   isArchiveProgramScope,
   isChainedHtmlProgramScope,
   programSelectionTarget,
@@ -79,6 +81,7 @@ type ActivationChange = {
   actorId: string;
   reason: string;
   expectedGeneration: number;
+  replacesSelectionAuditId?: string;
   target: ActivationTarget;
   programRepair?: { preparationId: string; caseId: string; eventId: string };
 };
@@ -113,6 +116,15 @@ function prepareActivationIntent(input: ActivationChange) {
     throw new RecipeSelectionInputError("Invalid captured document");
   }
   const programEvidence = program?.data.programEvidence;
+  const { replacesSelectionAuditId } = input;
+  if (
+    replacesSelectionAuditId !== undefined &&
+    (!programEvidence ||
+      programRepair ||
+      typeof replacesSelectionAuditId !== "string" ||
+      !replacesSelectionAuditId.trim())
+  )
+    throw new RecipeSelectionInputError("Scope replacement requires an explicit program selection");
   // Legacy receipts sort captures. Chains and complete programs bind each position to a role.
   const ordered =
     programEvidence &&
@@ -187,6 +199,7 @@ function prepareActivationIntent(input: ActivationChange) {
     ...(archiveEvidence ? [archiveEvidence] : []),
     ...(programEvidence ? [programEvidence] : []),
     ...(programRepair ? [programRepair] : []),
+    ...(replacesSelectionAuditId ? [{ replacesSelectionAuditId }] : []),
   ];
   return {
     sourceId,
@@ -198,6 +211,7 @@ function prepareActivationIntent(input: ActivationChange) {
     archiveEvidence,
     programEvidence,
     programRepair,
+    replacesSelectionAuditId,
     receiptKey: archiveEvidence
       ? "selectionIntentArchiveV1"
       : admissionEvidence
@@ -354,8 +368,9 @@ async function requireEquivalentProgramPredecessor(
       : wholeSource
         ? "Executable recipe must preserve the current dates authority"
         : "Executable recipe must preserve the current lineup authority";
+  const { sourceId, replacesSelectionAuditId } = intent;
   if (!current?.revision) {
-    if (!wholeSource) throw new RecipeSelectionConflictError(conflict);
+    if (replacesSelectionAuditId || !wholeSource) throw new RecipeSelectionConflictError(conflict);
     if (
       "profile" in proof.authority &&
       !(await preservesInactiveStockAuthority(tx, intent.sourceId, replacement, {
@@ -369,6 +384,8 @@ async function requireEquivalentProgramPredecessor(
     sourceId: intent.sourceId,
     revision: current.revision,
   });
+  if (replacesSelectionAuditId && previous.kind !== "program")
+    throw new RecipeSelectionConflictError(conflict);
   if (previous.kind === "program") {
     const approved = await readProgramSelectionProof(
       tx,
@@ -379,6 +396,49 @@ async function requireEquivalentProgramPredecessor(
     if (!approved) throw new RecipeSelectionConflictError(conflict);
     const before = programAuthorityReceipt(approved.authority);
     const after = proof.authority;
+    if (replacesSelectionAuditId) {
+      const source = await readProgramSelectionSource(tx, sourceId, previous);
+      if (
+        approved.selectionAuditId !== replacesSelectionAuditId ||
+        previous.editionId !== replacement.editionId ||
+        !("profile" in after) ||
+        !source ||
+        source.identity.festivalSlug !== before.festivalSlug ||
+        !("authorityAuditId" in approved) ||
+        !(await matchesProgramSourceAuthority(
+          tx,
+          source,
+          approved.authorityAuditId,
+          approved.authority,
+        ))
+      )
+        throw new RecipeSelectionConflictError(conflict);
+      const from = { ...previous, programAuthority: approved.authority };
+      const to = { ...replacement, programAuthority: after };
+      if (hasVerifiedPageRoster(from) && hasVerifiedFestivalProgram(to)) return;
+      if (hasVerifiedFestivalProgram(from) && hasVerifiedPageRoster(to)) {
+        // A rollback must restore the exact selection displaced by this expansion.
+        const prior = await readProgramSelectionProof(
+          tx,
+          sourceId,
+          replacement,
+          current.generation - 1,
+        );
+        if (
+          prior &&
+          isDeepStrictEqual(prior.authority, after) &&
+          (await tx.adminAuditEntry.findUnique({
+            where: {
+              id: replacesSelectionAuditId,
+              metadata: { path: ["replacesSelectionAuditId"], equals: prior.selectionAuditId },
+            },
+            select: { id: true },
+          }))
+        )
+          return;
+      }
+      throw new RecipeSelectionConflictError(conflict);
+    }
     if (isDeepStrictEqual(before, after)) {
       const archivePredecessor =
         "archivePredecessor" in approved ? approved.archivePredecessor : undefined;
@@ -519,6 +579,7 @@ export async function changeRecipeActivation(
       if ((current?.generation ?? 0) !== intent.expectedGeneration)
         throw new RecipeSelectionConflictError("Recipe activation has changed");
       const { revision } = intent;
+      const { replacesSelectionAuditId } = intent;
       if ((current?.revision ?? null) === revision)
         throw new RecipeSelectionConflictError("Recipe activation is unchanged");
       if (revision === null) {
@@ -652,7 +713,15 @@ export async function changeRecipeActivation(
             OR "leaseExpiresAt" IS NULL OR "leaseExpiresAt" <= (clock_timestamp() AT TIME ZONE 'UTC'))
           AND (NOT ${Boolean(stockStylesheetRefresh)} OR "leaseExpiresAt" IS NULL
             OR "leaseExpiresAt" <= (clock_timestamp() AT TIME ZONE 'UTC'))
+          AND (NOT ${Boolean(replacesSelectionAuditId)} OR (
+            "leaseOwner" IS NULL AND "leaseExpiresAt" IS NULL AND "leaseRecipeAttemptId" IS NULL
+            AND "leaseRecipeRevision" IS NULL AND "leaseRecipeGeneration" IS NULL AND "reviewPinId" IS NULL
+            AND "deprecatedAt" IS NULL AND "lastError" IS NULL AND "failureStartedAt" IS NULL
+            AND "consecutiveFailures" = 0 AND "lastAttemptAt" = "lastSuccessAt"
+            AND "nextRunAt" <= "lastSuccessAt" + make_interval(secs => "cadenceSeconds")))
       `;
+      if (replacesSelectionAuditId && fenced !== 1)
+        throw new RecipeSelectionConflictError("Scope replacement requires an idle healthy source");
       if (fenced !== 1) {
         throw new RecipeSelectionConflictError(
           stockStylesheetRefresh
@@ -757,6 +826,8 @@ export async function changeRecipeActivation(
           const baseline = await readRecipeCatalogueContext(tx, edition.id, version);
           const now = await selectionClock(tx);
           if (
+            (replacesSelectionAuditId &&
+              (await readEarlyObservationPause(tx, intent.sourceId, new Date(now)))) ||
             !source ||
             !isDeepStrictEqual(source.identity, { sourceUrl, festivalSlug, editionYear }) ||
             ("authorityAuditId" in proof &&
@@ -827,6 +898,7 @@ export async function changeRecipeActivation(
             reason: intent.reason,
             [intent.receiptKey]: intent.digest,
             ...(restoredFirstCheck && { restoredFirstCheck }),
+            ...(replacesSelectionAuditId && { replacesSelectionAuditId }),
             ...(stockStylesheetRefresh && { stockStylesheetRefresh }),
             ...(intent.programRepair && { programRepair: intent.programRepair }),
           },

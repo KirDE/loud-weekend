@@ -61,11 +61,16 @@ import {
   requiredProgramHtmlChild,
 } from "../ingestion/recipes/program-captures.ts";
 import {
+  hasVerifiedFestivalProgram,
   hasVerifiedPageRoster,
   programPairSha256,
 } from "../ingestion/recipes/program-selection.ts";
 import { inventoryRoute } from "../ingestion/recipes/inventory-document.ts";
-import { optionalProgramHtml, recipeBinding } from "../ingestion/recipes/schema.ts";
+import {
+  optionalProgramHtml,
+  recipeBinding,
+  recipeEntryFetchUrl,
+} from "../ingestion/recipes/schema.ts";
 import {
   programAcquisitionMatches,
   readSealedRecipeManifest,
@@ -823,7 +828,7 @@ async function readStoredProgramPublication(
   db: Prisma.TransactionClient,
   { captureId, editionId }: { captureId: string; editionId: string },
   { attemptId, result }: IngestionPublicationInput,
-  kind: "ticket" | "roster",
+  ticket: boolean,
 ) {
   const capture = await db.importerRecipeCaptureRun.findFirst({
     where: { id: captureId, stagedAttempt: { id: attemptId }, draft: { editionId } },
@@ -840,14 +845,13 @@ async function readStoredProgramPublication(
   const savedBinding = recipeBinding.safeParse(capture?.draft.binding);
   if (!capture || !savedBinding.success)
     throw new Error("Recipe publication lacks its current capture");
-  const roster = kind === "roster";
-  if (roster && !savedBinding.data.pageSequence) return;
+  const sequence = savedBinding.data.pageSequence;
+  if (!ticket && !sequence) return;
   const chained = Boolean(savedBinding.data.linkedHtmlChain);
   const optional = optionalProgramHtml(savedBinding.data);
   const inventory = inventoryRoute(savedBinding.data.pageSequence);
   if (
-    !roster &&
-    !inventory &&
+    !sequence &&
     !chained &&
     !requiredProgramHtmlChild(savedBinding.data) &&
     !savedBinding.data.ticketSupplement &&
@@ -855,7 +859,10 @@ async function readStoredProgramPublication(
   )
     return;
   const selection = await readActiveStoredRecipe(db, capture.sourceId, "preview");
-  if (roster && selection?.kind === "program" && !hasVerifiedPageRoster(selection)) return;
+  const full = selection?.kind === "program" && hasVerifiedFestivalProgram(selection);
+  const announcement =
+    full || (!ticket && selection?.kind === "program" && hasVerifiedPageRoster(selection));
+  if (!announcement && (!ticket || (sequence && !inventory))) return;
   if (
     selection?.kind !== "program" ||
     !("profile" in selection.programAuthority) ||
@@ -891,7 +898,7 @@ async function readStoredProgramPublication(
     (role !== verification?.documentRoles?.ticketsUrl &&
       !(inventory && verification?.documentRoles?.ticketsUrl === "entry-and-pages"));
   if (
-    (!roster && invalidTicketRole) ||
+    (!announcement && invalidTicketRole) ||
     capture.recordedBy !== RECIPE_WORKER_LABEL ||
     capture.pin?.generation !== selection.generation ||
     capture.revision !== selection.revision ||
@@ -948,18 +955,37 @@ async function readStoredProgramPublication(
     { ...selection.programAuthority, evidenceAuthority: { storedVerification: verification } },
     sealed.verificationResult,
   );
-  if (roster) {
+  if (announcement) {
     if (
       proof.status !== "verified" ||
       proof.candidate.warnings.length ||
       proof.candidate.status !== "partial" ||
       proof.candidate.artistListMode !== "additive" ||
       proof.candidate.lineupScope !== "announcement" ||
-      result.changes.some(({ field, kind }) => field !== "lineup" || kind !== "artist_added") ||
+      result.changes.some(({ field, kind, after }) => {
+        if (field === "lineup") return kind !== "artist_added";
+        if (!full) return true;
+        if (field === "headliners") return kind !== "headliner_added";
+        if (field === "ticketsUrl" || field === "ticketStatus") {
+          const stock = proof.verifiedEvidence.find((e) => e.field === "ticketStatus");
+          const link = proof.verifiedEvidence.find((e) => e.field === "ticketsUrl");
+          return (
+            !stock ||
+            !link ||
+            !proof.candidate.ticketsUrl ||
+            stock.sourceUrl !== link.sourceUrl ||
+            !same(after, proof.candidate[field])
+          );
+        }
+        return (
+          (field !== "startDate" && field !== "endDate" && field !== "status") ||
+          !same(after, proof.candidate[field])
+        );
+      }) ||
       !isDeepStrictEqual({ ...proof.candidate, evidence: proof.verifiedEvidence }, result.candidate)
     )
       throw new Error("Roster publication does not match the verified announcement");
-    return "roster" as const;
+    return recipeEntryFetchUrl(binding);
   }
   if (
     proof.status !== "verified" ||
@@ -1265,18 +1291,14 @@ async function applyPersistedIngestionResult(
     ({ field }) => field === "ticketStatus" || field === "ticketsUrl",
   );
   const ticket = hasTicketChange || observed.ticketSupplement || stored.ticketSupplement;
-  const publication =
-    recipe && (ticket || artistChanges.some(({ field }) => field === "lineup"))
-      ? await readStoredProgramPublication(db, recipe, input, ticket ? "ticket" : "roster")
-      : undefined;
-  const sealedRoster = publication === "roster";
-  const storedTicket = sealedRoster ? undefined : publication;
+  const publication = recipe && (await readStoredProgramPublication(db, recipe, input, !!ticket));
+  const sealedAnnouncement = typeof publication === "string";
+  const storedTicket = sealedAnnouncement ? undefined : publication;
   if (
-    sealedRoster &&
+    sealedAnnouncement &&
     (candidate.sourceYear !== expectedYear ||
       candidate.attempt.httpStatus !== 200 ||
-      candidate.attempt.finalUrl !==
-        observed.evidence.find((e) => e.field === "status")?.sourceUrl ||
+      candidate.attempt.finalUrl !== publication ||
       !isDeepStrictEqual(stored, observed) ||
       candidate.evidence.length !== observed.evidence.length ||
       !observed.evidence.every((e) =>
@@ -1529,7 +1551,7 @@ async function applyPersistedIngestionResult(
       input.result.changes.every(
         (change) =>
           verifiedSupplementTicketChange(change) ||
-          (sealedRoster && change.field === "lineup") ||
+          sealedAnnouncement ||
           (["startDate", "endDate", "headliners", "lineup", "status"].includes(change.field) &&
             candidate.evidence.some(
               (e) => e.field === change.field && e.sourceUrl === input.result.sourceUrl,

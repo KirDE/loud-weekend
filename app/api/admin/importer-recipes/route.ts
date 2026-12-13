@@ -104,6 +104,7 @@ const captures = z.array(captureInput).min(1).max(MAX_DOCUMENTS);
 const selection = {
   sourceId: id,
   expectedGeneration: z.int().min(0).max(2147483646),
+  replacesSelectionAuditId: id.optional(),
   reason: z.string().max(300),
   target: z
     .union([
