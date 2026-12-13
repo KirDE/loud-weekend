@@ -50,6 +50,7 @@ import {
 import type { AgentDecision } from "../ingestion/agent-contract.ts";
 import type { ReviewedDateChange } from "../ingestion/recipes/review-date-changes.ts";
 import { readActiveStoredRecipe } from "../ingestion/recipes/activation.ts";
+import { MAX_EVIDENCE_EXCERPT } from "../ingestion/repository.ts";
 import { verifyRoleBoundStoredCandidate } from "../ingestion/recipe-program/stored-verification.ts";
 import {
   decodeRecipeCapturePayload,
@@ -59,7 +60,10 @@ import {
   programCaptureInput,
   requiredProgramHtmlChild,
 } from "../ingestion/recipes/program-captures.ts";
-import { programPairSha256 } from "../ingestion/recipes/program-selection.ts";
+import {
+  hasVerifiedPageRoster,
+  programPairSha256,
+} from "../ingestion/recipes/program-selection.ts";
 import { inventoryRoute } from "../ingestion/recipes/inventory-document.ts";
 import { optionalProgramHtml, recipeBinding } from "../ingestion/recipes/schema.ts";
 import {
@@ -815,10 +819,11 @@ export function publishReviewedProgramCandidate(
   return applyPersistedIngestionResult(tx, input, input);
 }
 
-async function readStoredTicketPublication(
+async function readStoredProgramPublication(
   db: Prisma.TransactionClient,
   { captureId, editionId }: { captureId: string; editionId: string },
   { attemptId, result }: IngestionPublicationInput,
+  kind: "ticket" | "roster",
 ) {
   const capture = await db.importerRecipeCaptureRun.findFirst({
     where: { id: captureId, stagedAttempt: { id: attemptId }, draft: { editionId } },
@@ -834,11 +839,14 @@ async function readStoredTicketPublication(
   });
   const savedBinding = recipeBinding.safeParse(capture?.draft.binding);
   if (!capture || !savedBinding.success)
-    throw new Error("Recipe ticket publication lacks its current capture");
+    throw new Error("Recipe publication lacks its current capture");
+  const roster = kind === "roster";
+  if (roster && !savedBinding.data.pageSequence) return;
   const chained = Boolean(savedBinding.data.linkedHtmlChain);
   const optional = optionalProgramHtml(savedBinding.data);
   const inventory = inventoryRoute(savedBinding.data.pageSequence);
   if (
+    !roster &&
     !inventory &&
     !chained &&
     !requiredProgramHtmlChild(savedBinding.data) &&
@@ -847,12 +855,13 @@ async function readStoredTicketPublication(
   )
     return;
   const selection = await readActiveStoredRecipe(db, capture.sourceId, "preview");
+  if (roster && selection?.kind === "program" && !hasVerifiedPageRoster(selection)) return;
   if (
     selection?.kind !== "program" ||
     !("profile" in selection.programAuthority) ||
     !selection.programAuthority.evidenceAuthority.storedVerification?.documentRoles
   )
-    throw new Error("Composed ticket publication lacks its current sealed candidate");
+    throw new Error("Composed publication lacks its current sealed candidate");
   const {
     binding,
     programAuthority: { evidenceAuthority, sourceUrl, festivalSlug },
@@ -866,7 +875,7 @@ async function readStoredTicketPublication(
         ? optionalProgramHtml(binding)?.find((item) => item.kind === "pinnedLink")?.role
         : (binding.ticketSupplement?.role ?? requiredProgramHtmlChild(binding)?.role);
   const manifest = readSealedRecipeManifest(capture.manifest, capture.manifestSha256);
-  if (
+  const invalidTicketRole =
     !role ||
     (inventory &&
       (!verification?.completeCandidate?.pageSequence ||
@@ -880,7 +889,9 @@ async function readStoredTicketPublication(
           result.candidate.ticketStatus !== "sold_out"))) ||
     role !== verification?.documentRoles?.ticketStatus ||
     (role !== verification?.documentRoles?.ticketsUrl &&
-      !(inventory && verification?.documentRoles?.ticketsUrl === "entry-and-pages")) ||
+      !(inventory && verification?.documentRoles?.ticketsUrl === "entry-and-pages"));
+  if (
+    (!roster && invalidTicketRole) ||
     capture.recordedBy !== RECIPE_WORKER_LABEL ||
     capture.pin?.generation !== selection.generation ||
     capture.revision !== selection.revision ||
@@ -899,7 +910,7 @@ async function readStoredTicketPublication(
       manifest.pageSequence,
     )
   )
-    throw new Error("Composed ticket publication lacks its current sealed candidate");
+    throw new Error("Composed publication lacks its current sealed candidate");
   const approved = optional && manifest.linkedHtml?.find((item) => item.role === role);
   const document = optional
     ? approved?.outcome === "approved" &&
@@ -910,8 +921,7 @@ async function readStoredTicketPublication(
   if (!document) throw new Error("Missing verified ticket document");
   if (!verification?.completeCandidate) return { document, chained, purchaseUrl: document.url };
 
-  // The destination may differ from the stock page. Read it from the sealed, verified pair,
-  // never from a caller's diff or a mutable catalogue link.
+  // Recover the evidence from the sealed pair, never from a caller's diff or a mutable link.
   const rows = await db.importerRecipeCaptureBody.findMany({
     where: { runId: captureId },
     select: { position: true, body: true },
@@ -929,7 +939,7 @@ async function readStoredTicketPublication(
       payload.programPayload,
     ));
   if (sealed?.status !== "verified" || sealed.programResult?.status !== "parsed")
-    throw new Error("Missing sealed ticket observation");
+    throw new Error("Missing sealed program observation");
   const { documents } = programCaptureInput(binding, sealed.captures, sealed.chainProof);
   const proof = verifyRoleBoundStoredCandidate(
     sealed.programResult.value.candidate,
@@ -938,6 +948,19 @@ async function readStoredTicketPublication(
     { ...selection.programAuthority, evidenceAuthority: { storedVerification: verification } },
     sealed.verificationResult,
   );
+  if (roster) {
+    if (
+      proof.status !== "verified" ||
+      proof.candidate.warnings.length ||
+      proof.candidate.status !== "partial" ||
+      proof.candidate.artistListMode !== "additive" ||
+      proof.candidate.lineupScope !== "announcement" ||
+      result.changes.some(({ field, kind }) => field !== "lineup" || kind !== "artist_added") ||
+      !isDeepStrictEqual({ ...proof.candidate, evidence: proof.verifiedEvidence }, result.candidate)
+    )
+      throw new Error("Roster publication does not match the verified announcement");
+    return "roster" as const;
+  }
   if (
     proof.status !== "verified" ||
     !proof.candidate.ticketSupplement ||
@@ -1241,10 +1264,36 @@ async function applyPersistedIngestionResult(
   const hasTicketChange = input.result.changes.some(
     ({ field }) => field === "ticketStatus" || field === "ticketsUrl",
   );
-  const storedTicket =
-    recipe && (hasTicketChange || observed.ticketSupplement || stored.ticketSupplement)
-      ? await readStoredTicketPublication(db, recipe, input)
+  const ticket = hasTicketChange || observed.ticketSupplement || stored.ticketSupplement;
+  const publication =
+    recipe && (ticket || artistChanges.some(({ field }) => field === "lineup"))
+      ? await readStoredProgramPublication(db, recipe, input, ticket ? "ticket" : "roster")
       : undefined;
+  const sealedRoster = publication === "roster";
+  const storedTicket = sealedRoster ? undefined : publication;
+  if (
+    sealedRoster &&
+    (candidate.sourceYear !== expectedYear ||
+      candidate.attempt.httpStatus !== 200 ||
+      candidate.attempt.finalUrl !==
+        observed.evidence.find((e) => e.field === "status")?.sourceUrl ||
+      !isDeepStrictEqual(stored, observed) ||
+      candidate.evidence.length !== observed.evidence.length ||
+      !observed.evidence.every((e) =>
+        candidate.evidence.some(
+          (saved) =>
+            saved.field === e.field &&
+            saved.sourceUrl === e.sourceUrl &&
+            saved.adapter === e.adapter &&
+            saved.contentHash === e.contentHash &&
+            saved.excerpt === e.excerpt?.slice(0, MAX_EVIDENCE_EXCERPT) &&
+            saved.observedAt.toISOString() === e.observedAt &&
+            saved.observedAt <= candidate.attempt.endedAt &&
+            same(saved.observedValue, observed[e.field]),
+        ),
+      ))
+  )
+    throw new Error("Roster publication does not match persisted announcement evidence");
   if (
     storedTicket ||
     observed.ticketSupplement ||
@@ -1480,6 +1529,7 @@ async function applyPersistedIngestionResult(
       input.result.changes.every(
         (change) =>
           verifiedSupplementTicketChange(change) ||
+          (sealedRoster && change.field === "lineup") ||
           (["startDate", "endDate", "headliners", "lineup", "status"].includes(change.field) &&
             candidate.evidence.some(
               (e) => e.field === change.field && e.sourceUrl === input.result.sourceUrl,

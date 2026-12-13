@@ -27,6 +27,7 @@ import {
   validateStoredRecipeDraft,
 } from "../lib/ingestion/recipes/drafts.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
+import { scheduleFirstCheck } from "../lib/ingestion/recipes/early-observation.ts";
 import {
   programCandidateReviewEvent,
   programRepairEvent,
@@ -43,6 +44,7 @@ import {
 import { inspectProgramShadow } from "../lib/ingestion/recipes/shadow.ts";
 import { recipeSourceAuthorityKey } from "../lib/ingestion/recipes/source-authority.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { assertFirstCheck, firstCheckCommand } from "./support/first-check.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());
@@ -51,7 +53,6 @@ const warning = "Check the revised programme";
 const startDate = "2027-06-04";
 const endDate = "2027-06-05";
 const revised = "2027-06-06";
-const fields = ["startDate", "endDate"];
 const noticeUrl = "https://partner.example.test/reports?id=17";
 
 function sequence(slug: string, origin: string) {
@@ -175,10 +176,13 @@ async function sourceFixture(t: TestContext) {
   return { slug, origin, url, source, edition, actorId, scope, baseline, where };
 }
 
-test("six ordered pages bind selection, scheduled dates, signed hold and parser repair", async (t) => {
-  const { slug, origin, source, edition, actorId, scope, baseline, where } = await sourceFixture(t);
-  const before = await baseline();
-  const { binding, recipe } = sequence(slug, origin);
+async function reviewSequence(
+  { scope, source, edition }: Awaited<ReturnType<typeof sourceFixture>>,
+  { binding, recipe }: ReturnType<typeof sequence>,
+  documentRoles: Record<string, string>,
+  effects: string[],
+) {
+  const fields = Object.keys(documentRoles);
   const stored = await registerRecipeDraft(db, scope, binding, recipe);
   assert("auditId" in stored);
   const draft = validateStoredRecipeDraft(binding, recipe, 1);
@@ -200,7 +204,7 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
       inventoryEvidenceSha256: "2".repeat(64),
       transport: "composedDocuments",
       fields,
-      effects: ["publication", "dateMovedNotification", "manualReview"],
+      effects,
     },
   });
   const approval = {
@@ -210,11 +214,65 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
     evidenceAuthority: {
       storedVerification: {
         sha256: verificationSha256,
-        documentRoles: { startDate: "entry", endDate: "page-2" },
+        documentRoles,
         completeCandidate: { requiredFields: fields, pageSequence: true },
       },
     },
   };
+  const pins = {
+    sourceId: source.id,
+    editionId: edition.id,
+    revision: 1,
+    sourceSha256,
+    pairSha256,
+    programSha256: draft.programSha256,
+    registrationAuditId: stored.auditId,
+    selection: { generation: 0, revision: null },
+  };
+  async function seal(
+    shadow: Extract<Awaited<ReturnType<typeof inspectProgramShadow>>, { status: "captured" }>,
+    before: Awaited<ReturnType<typeof readRecipeCatalogueContext>>,
+  ) {
+    const { captures, acquisition, preview } = shadow;
+    assert("status" in preview && preview.status === "parsed");
+    const proof = await proveProgramHtmlChainCaptures(binding, captures);
+    const expiresAt = new Date(Date.now() + 120_000).toISOString();
+    const sealed = prepareProgramCaptureSet(
+      binding,
+      recipe,
+      captures,
+      expiresAt,
+      acquisition,
+      undefined,
+      proof,
+    );
+    const programEvidence = programSelectionEvidence.parse({
+      ...approval,
+      version: 1,
+      registrationAuditId: pins.registrationAuditId,
+      programSha256: pins.programSha256,
+      acquisition,
+      expiresAt,
+      manifestSha256: sealed.sha256,
+      baselineSha256: migrationDigest(before),
+      outputSha256: migrationDigest(preview.value),
+    });
+    return { revision: 1, captures, programEvidence };
+  }
+  return { pins, approval, seal };
+}
+
+test("six ordered pages bind selection, scheduled dates, signed hold and parser repair", async (t) => {
+  const fixture = await sourceFixture(t);
+  const { slug, origin, source, actorId, scope, baseline, where } = fixture;
+  const before = await baseline();
+  const { binding, recipe } = sequence(slug, origin);
+  const { pins, approval, seal } = await reviewSequence(
+    fixture,
+    { binding, recipe },
+    { startDate: "entry", endDate: "page-2" },
+    ["publication", "dateMovedNotification", "manualReview"],
+  );
   const posts = ["dates", "guest", "travel"].map((name) => "/posts/" + name + "/");
   const urls = [...["/en/", "/list/", ...posts].map((path) => origin + path), noticeUrl];
   const links = posts.map((path) => '<a href="' + path + '">Article</a>').join("");
@@ -237,16 +295,6 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
       assert(index >= 0);
       return new Response(bodies(change)[index], { headers: { "content-type": "text/html" } });
     };
-  const pins = {
-    sourceId: source.id,
-    editionId: edition.id,
-    revision: 1,
-    sourceSha256,
-    pairSha256,
-    programSha256: draft.programSha256,
-    registrationAuditId: stored.auditId,
-    selection: { generation: 0, revision: null },
-  };
   await assert.rejects(
     inspectProgramShadow(
       db,
@@ -271,29 +319,7 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
   assert.equal(acquisition[0].finalUrl, urls[0]);
   assert("status" in preview && preview.status === "parsed");
   assert.equal(preview.verification?.status, "parsed");
-  const proof = await proveProgramHtmlChainCaptures(binding, captures);
-  const expiresAt = new Date(Date.now() + 120_000).toISOString();
-  const sealed = prepareProgramCaptureSet(
-    binding,
-    recipe,
-    captures,
-    expiresAt,
-    acquisition,
-    undefined,
-    proof,
-  );
-  const programEvidence = programSelectionEvidence.parse({
-    ...approval,
-    version: 1,
-    registrationAuditId: stored.auditId,
-    programSha256: draft.programSha256,
-    acquisition,
-    expiresAt,
-    manifestSha256: sealed.sha256,
-    baselineSha256: migrationDigest(before),
-    outputSha256: migrationDigest(preview.value),
-  });
-  const target = { revision: 1, captures, programEvidence };
+  const target = await seal(shadow, before);
   const select = {
     ...scope,
     expectedGeneration: 0,
@@ -311,6 +337,7 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
   await changeRecipeActivation(db, select);
   const activation = await findRecipeActivationReceipt(db, select);
   assert.equal(activation?.generation, 1);
+  await assert.rejects(scheduleFirstCheck(db, firstCheckCommand(scope), actorId), /first check/i);
   const reordered = captures.slice();
   [reordered[2], reordered[3]] = [reordered[3], reordered[2]];
   assert.equal(
@@ -704,4 +731,175 @@ test("an inventory document past the third page binds the worker and the canonic
   assert.deepEqual(publication.fields.toSorted(), ["ticketStatus", "ticketsUrl"]);
   assert.deepEqual(await run(), { status: "unchanged" });
   assert.equal(await db.catalogPublication.count({ where: { festivalSlug: slug } }), 1);
+});
+
+async function activateRoster(t: TestContext) {
+  const fixture = await sourceFixture(t);
+  const { scope, slug, origin, baseline, edition } = fixture;
+  const artist = await db.artist.create({
+    data: {
+      slug: "artist-" + randomUUID(),
+      name: "Original " + slug,
+      identityState: "LINKED",
+      aliases: [],
+      genres: [],
+      topTracks: [],
+      recentSetlists: [],
+      freshness: {},
+    },
+  });
+  await db.lineupEntry.create({
+    data: { editionId: edition.id, artistId: artist.id, billing: "HEADLINER", position: 0 },
+  });
+  const before = await baseline();
+  const { binding, recipe } = sequence(slug, origin);
+  binding.entryFetchPath = "/news/";
+  binding.pageSequence = recipeBinding.parse({
+    ...binding,
+    pageSequence: {
+      maxPages: 2,
+      routes: [{ path: "/artists/", format: "html" }],
+      discovery: `function parse({documents}){
+        return {next:documents.length===1?[{parent:0,path:"/artists/"}]:[]};
+      }`,
+    },
+  }).pageSequence;
+  recipe.source = `function parse({documents:[entry,page],editionYear}){
+    return {candidate:{
+      schemaVersion:1,festivalSlug:${JSON.stringify(slug)},sourceUrl:entry.url,fetchedAt:entry.observedAt,
+      lineup:cheerio.load(page.body)("li").toArray().map(node=>node.children[0].data),
+      status:"partial",artistListMode:"additive",lineupScope:"announcement",
+      observedEditionYears:[editionYear],warnings:[],
+      evidence:[page,entry].map((doc,i)=>({field:i?"status":"lineup",sourceUrl:doc.url,observedAt:doc.observedAt})),
+    }};
+  }`;
+  recipe.verification = `function parse({documents,editionYear}){
+    const [entry,page]=documents;
+    if(!entry.body.includes("First wave "+editionYear)||!page.body.includes("Roster "+editionYear))
+      return {status:"withheld"};
+    const lineup=Array.from(page.body.matchAll(/<li>([^<]+)<\\/li>/g),m=>m[1]);
+    return {status:"confirmed",editionYear,requiredFields:["lineup","status"],warnings:[],
+      artistListMode:"additive",lineupScope:"announcement",
+      documents:documents.map(({stepId,url,observedAt})=>({role:stepId,url,observedAt})),
+      claims:[{field:"lineup",role:page.stepId,value:lineup,excerpt:lineup.join(", ")},
+        {field:"status",role:entry.stepId,value:"partial",excerpt:"First wave "+editionYear}]};
+  }`;
+  const { pins, approval, seal } = await reviewSequence(
+    fixture,
+    { binding, recipe },
+    { lineup: "page-1", status: "entry" },
+    ["manualReview", "publication", "provider", "otherNotifications"],
+  );
+  const added = "New " + slug;
+  const request = () => async (target: string) => {
+    assert([origin + "/news/", origin + "/artists/"].includes(target));
+    const html = target.endsWith("/news/")
+      ? "First wave 2027"
+      : `Roster 2027<ul><li>${artist.name}</li><li>${added}</li></ul>`;
+    return new Response("<main>" + html + "</main>", { headers: { "content-type": "text/html" } });
+  };
+  const shadow = await inspectProgramShadow(
+    db,
+    scope.actorId,
+    { ...pins, scope: approval },
+    request,
+  );
+  assert(
+    shadow.status === "captured",
+    JSON.stringify(shadow.status === "unavailable" && shadow.failures),
+  );
+  await changeRecipeActivation(db, {
+    ...scope,
+    expectedGeneration: 0,
+    reason: "Verify a sealed announcement",
+    target: await seal(shadow, before),
+  });
+  return { ...fixture, request, before, added };
+}
+
+test("a sealed announcement publishes the reviewed roster once and retains billing", async (t) => {
+  const { scope, slug, actorId, request, before, baseline, where, added } = await activateRoster(t);
+  const { receipt, ask } = await assertFirstCheck(scope, actorId);
+  const run = async (client = db) => {
+    const lease = await claimRecipeSourceLease(db, {
+      ...scope,
+      owner: randomUUID(),
+      ttlMs: 120_000,
+    });
+    assert(lease);
+    return executeDueRecipe(
+      client,
+      lease,
+      { trigger: "SCHEDULE", sourceCommit: "a".repeat(40) },
+      request,
+    );
+  };
+  const corrupt = db.$extends({
+    query: {
+      ingestionEvidence: {
+        createMany({ args, query }) {
+          assert(Array.isArray(args.data));
+          args.data[0].observedValue = ["Unrelated name"];
+          return query(args);
+        },
+      },
+    },
+  });
+  await assert.rejects(run(corrupt as unknown as typeof db), /persisted announcement evidence/);
+  assert.deepEqual(await baseline(), before);
+  assert.equal(await db.catalogPublication.count({ where: { festivalSlug: slug } }), 0);
+  const result = await run();
+  assert(result.status === "published", JSON.stringify(result));
+  const completed = await db.festivalSource.findUniqueOrThrow({ where });
+  assert.deepEqual(await ask(), receipt);
+  assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), completed);
+  const after = await baseline();
+  assert.deepEqual(after.lineup.slice(0, -1), before.lineup);
+  assert.equal(after.lineup.at(-1)?.artist.name, added);
+  const newcomer = await db.artist.findUniqueOrThrow({
+    where: { id: after.lineup.at(-1)?.artistId },
+  });
+  assert.equal(newcomer.identityState, "UNRESOLVED");
+  await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
+  assert.deepEqual(await run(), { status: "unchanged" });
+  assert.deepEqual(await baseline(), after);
+  assert.equal(await db.catalogPublication.count({ where: { festivalSlug: slug } }), 1);
+  assert.deepEqual(
+    await db.catalogPlaylistRefresh.findMany({
+      where: { festivalSlug: slug },
+      select: { publicationId: true, status: true, attempts: true },
+    }),
+    [{ publicationId: result.publicationId, status: "PENDING", attempts: 0 }],
+  );
+});
+
+test("replacing a recipe before its first check restores the normal cadence", async (t) => {
+  const { scope, actorId, where } = await activateRoster(t);
+  const { receipt, ask } = await assertFirstCheck(scope, actorId);
+  await changeRecipeActivation(db, {
+    ...scope,
+    expectedGeneration: 1,
+    reason: "Cancel the selected recipe before collection",
+    target: null,
+  });
+  await assert.rejects(ask(), /first check/i);
+  const source = await db.festivalSource.findUniqueOrThrow({ where });
+  assert.equal(source.nextRunAt?.toISOString(), receipt.originalNextRunAt);
+});
+
+test("a previous claim consumes the first check even after the review pin clears", async (t) => {
+  const { scope, actorId, where } = await activateRoster(t);
+  const claimedAt = new Date();
+  const nextRunAt = new Date(claimedAt.getTime() + 60_000);
+  const pin = await db.recipeAttemptPin.create({
+    data: { id: randomUUID(), sourceId: scope.sourceId, revision: 1, generation: 1, claimedAt },
+  });
+  for (const reviewPinId of [pin.id, null]) {
+    const source = await db.festivalSource.update({
+      where,
+      data: { lastAttemptAt: claimedAt, lastSuccessAt: claimedAt, nextRunAt, reviewPinId },
+    });
+    await assert.rejects(scheduleFirstCheck(db, firstCheckCommand(scope), actorId), /first check/i);
+    assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), source);
+  }
 });

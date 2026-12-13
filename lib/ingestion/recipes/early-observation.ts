@@ -4,14 +4,17 @@ import { z } from "zod";
 import { fingerprint } from "../agent-contract.ts";
 import { claimEarlyRecipeLease } from "../lease.ts";
 import { isPrismaSerializationConflict } from "../../prisma-errors.ts";
-import { RecipeSelectionConflictError } from "./activation.ts";
+import { readActiveStoredRecipe, RecipeSelectionConflictError } from "./activation.ts";
 import { executeDueRecipe } from "./due-worker.ts";
 import {
   earlyObservationKey,
+  firstCheckAction,
+  readFirstCheck,
   readEarlyObservationPause,
   readEarlyObservationReceipt,
   type EarlyObservationReceipt,
 } from "./early-observation-receipt.ts";
+import { hasVerifiedPageRoster } from "./program-selection.ts";
 import { lockRecipeReviewAdministrator } from "./review-preflight.ts";
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
@@ -30,6 +33,104 @@ export const earlyObservationInput = z.strictObject({
     .max(300)
     .refine((value) => !/\p{Cc}/u.test(value)),
 });
+
+export const scheduleFirstCheckInput = earlyObservationInput.omit({ requestId: true }).extend({
+  operation: z.literal("scheduleFirstCheck"),
+});
+
+function reconcileReservation<T>(reserve: () => Promise<T>) {
+  return reserve().catch((error: unknown) => {
+    // The competing claim or receipt may have committed after our snapshot.
+    // Reconcile from a fresh snapshot once, before any network observation.
+    if (
+      isPrismaSerializationConflict(error) ||
+      (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")
+    )
+      return reserve();
+    throw error;
+  });
+}
+
+/** Advance a single healthy cadence slot. Only the normal due worker can claim and run it. */
+export async function scheduleFirstCheck(
+  db: PrismaClient,
+  value: z.input<typeof scheduleFirstCheckInput>,
+  actorId: string,
+) {
+  const { sourceId, editionId, revision, generation, reason } =
+    scheduleFirstCheckInput.parse(value);
+  const conflict = new RecipeSelectionConflictError("Recipe is not eligible for a first check");
+  const reserve = () =>
+    db.$transaction(
+      async (tx) => {
+        await lockRecipeReviewAdministrator(tx, actorId);
+        const active = await readActiveStoredRecipe(tx, sourceId, "lease-claim");
+        if (
+          generation !== 1 ||
+          active?.generation !== generation ||
+          active.revision !== revision ||
+          active.editionId !== editionId ||
+          active.kind !== "program" ||
+          !hasVerifiedPageRoster(active)
+        )
+          throw conflict;
+        const previous = await readFirstCheck(tx, sourceId);
+        if (previous) {
+          const { actorId: actor, reason: priorReason, ...receipt } = previous;
+          if (
+            actor !== actorId ||
+            priorReason !== reason ||
+            receipt.revision !== revision ||
+            receipt.editionId !== editionId
+          )
+            throw conflict;
+          return receipt;
+        }
+
+        const [{ now }] = await tx.$queryRaw<[{ now: Date }]>`
+        SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now
+      `;
+        if (await readEarlyObservationPause(tx, sourceId, now)) throw conflict;
+        const [source] = await tx.$queryRaw<{ nextRunAt: Date }[]>`
+        SELECT "nextRunAt" FROM "FestivalSource" s
+        WHERE s.id = ${sourceId} AND "editionId" = ${editionId}
+          AND EXISTS (SELECT 1 FROM "FestivalEdition" e WHERE e.id = s."editionId" AND e."recordState" = 'CURRENT'
+            AND e.year = s."editionYear" AND e."festivalId" = s."festivalId" FOR SHARE)
+          AND enabled AND "configurationBackfilledAt" IS NOT NULL AND "parserKey" IS NOT NULL
+          AND "deprecatedAt" IS NULL AND "cadenceSeconds" > 0 AND "nextRunAt" > ${now}
+          AND "lastSuccessAt" = "lastAttemptAt"
+          AND "nextRunAt" <= "lastSuccessAt" + make_interval(secs => "cadenceSeconds")
+          AND "consecutiveFailures" = 0 AND "lastError" IS NULL AND "failureStartedAt" IS NULL
+          AND "reviewPinId" IS NULL AND "leaseOwner" IS NULL AND "leaseExpiresAt" IS NULL
+          AND "leaseRecipeAttemptId" IS NULL AND "leaseRecipeRevision" IS NULL AND "leaseRecipeGeneration" IS NULL
+          AND NOT EXISTS (SELECT 1 FROM "RecipeAttemptPin" WHERE "sourceId" = s.id)
+        FOR UPDATE
+      `;
+        if (!source) throw conflict;
+        const receipt = {
+          sourceId,
+          editionId,
+          revision,
+          generation,
+          originalNextRunAt: source.nextRunAt.toISOString(),
+          scheduledAt: now.toISOString(),
+        };
+        await tx.festivalSource.update({ where: { id: sourceId }, data: { nextRunAt: now } });
+        const audit = await tx.adminAuditEntry.create({
+          data: {
+            actorId,
+            actorLabel: "administrator",
+            action: firstCheckAction,
+            resourceKey: sourceId,
+            metadata: { ...receipt, reason },
+          },
+        });
+        return { ...receipt, auditId: audit.id };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  return reconcileReservation(reserve);
+}
 
 function publicReceipt({ intentSha256: _digest, ...receipt }: EarlyObservationReceipt) {
   return receipt;
@@ -135,16 +236,7 @@ export async function observeRecipeEarly(
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
-  const reservation = await reserve().catch((error: unknown) => {
-    // The competing claim or receipt may have committed after our snapshot.
-    // Reconcile from a fresh snapshot once, before any network observation.
-    if (
-      isPrismaSerializationConflict(error) ||
-      (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")
-    )
-      return reserve();
-    throw error;
-  });
+  const reservation = await reconcileReservation(reserve);
   if (reservation.kind === "receipt") return reservation.receipt;
   await executeDueRecipe(
     db,
