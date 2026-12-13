@@ -368,10 +368,9 @@ export type ProgramAuthority =
   | ProgramCardLineupAuthority
   | z.infer<typeof candidateAuthority>;
 
-export function hasVerifiedPageRoster({
-  binding,
-  programAuthority: authority,
-}: StoredProgramDraft & { programAuthority: ProgramAuthority }) {
+type SelectedProgram = StoredProgramDraft & { programAuthority: ProgramAuthority };
+
+export function hasVerifiedPageRoster({ binding, programAuthority: authority }: SelectedProgram) {
   if (!binding.pageSequence || !("profile" in authority) || authority.profile !== "candidate")
     return false;
   const proof = authority.evidenceAuthority.storedVerification;
@@ -384,6 +383,29 @@ export function hasVerifiedPageRoster({
     roster(proof.completeCandidate.requiredFields) &&
     proof.documentRoles?.status === "entry" &&
     /^page-[1-9]\d*$/.test(proof.documentRoles.lineup ?? ""),
+  );
+}
+
+/** Additive edition announcements with independently witnessed ordinary admission. */
+export function hasVerifiedFestivalProgram({
+  binding,
+  programAuthority: authority,
+}: SelectedProgram) {
+  if (!binding.pageSequence || inventoryRoute(binding.pageSequence) || !("profile" in authority))
+    return false;
+  const proof = authority.evidenceAuthority.storedVerification;
+  const roles = proof?.documentRoles;
+  const complete = proof?.completeCandidate;
+  if (!complete?.pageSequence || proof?.reviewOnly || !roles) return false;
+  const required = ["startDate", "endDate", "headliners", "lineup", "status"] as const;
+  return (
+    authority.allowedFields.length === required.length + 2 &&
+    required.every((field) => complete.requiredFields.includes(field) && roles[field]) &&
+    roles.startDate === roles.endDate &&
+    roles.ticketStatus === roles.ticketsUrl &&
+    /^(pages|page-[1-9]\d*)$/.test(roles.ticketStatus ?? "") &&
+    authority.allowedFields.includes("ticketsUrl") &&
+    authority.allowedFields.includes("ticketStatus")
   );
 }
 

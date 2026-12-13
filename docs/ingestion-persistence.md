@@ -763,6 +763,20 @@ wire limit. Submit only public-source captures, not credentials or private data.
   source monitor can still read its transport settings and retained parser key.
   A stale generation returns 409. On an uncertain response, first call
   `selectionReceipt` with the same fields instead of resubmitting the write.
+- To expand a verified page roster to a separately approved full festival
+  recipe for the same source and edition, include `replacesSelectionAuditId`
+  alongside `expectedGeneration`. Use the current selection's `receipt.id`
+  from `selectionReceipt`. The replacement requires verified start and end
+  dates, headliners, lineup and status. Its scope also covers ordinary
+  admission. Ticket status and URL can be omitted when evidence is missing.
+  Keep the warning for review and never infer a sellout from missing stock.
+  Supply fresh captures and the target's own registration and source authority.
+  Rollback uses the full selection's receipt ID and restores only the
+  roster it displaced.
+  Both directions require an idle healthy source with no review pin or
+  retry pause. They preserve the normal schedule. Automatic repairs cannot
+  change scope. The audit and receipt digest bind this additional ID,
+  so include it when reconciling an uncertain response.
 - To inspect or decide a staged candidate, use the [recipe review API](ingestion-agent-review.md#administrator-recipe-review-api).
 
 Executable drafts use `recipe: { version: 2, recipeId, revision, engine:
