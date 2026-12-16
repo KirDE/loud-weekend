@@ -344,13 +344,14 @@ export function completeStagedRecipeReview(
         candidatePlan?.status === "planned" &&
         !candidatePlan.result.publishable &&
         isOrdinaryAdmissionWarning(candidatePlan.result.candidate);
+      const pageRoster = match.programReviewPageSequenceRoster && !match.programDiagnostic;
       const rosterAdditions =
-        match.programReviewRosterAdditions &&
+        (match.programReviewRosterAdditions || pageRoster) &&
         candidatePlan?.status === "planned" &&
         (!match.programCandidatePolicy ||
           candidatePlan.announcementDecision === "rosterAdditions") &&
         (match.baseline.version === 4 || match.baseline.version === 5) &&
-        (await planProgramRosterAdditions(tx, match.baseline, candidatePlan));
+        (await planProgramRosterAdditions(tx, match.baseline, candidatePlan, pageRoster));
       const completePlanSha256 =
         !rosterAdditions &&
         match.programCompleteCandidate &&
@@ -422,7 +423,11 @@ export function completeStagedRecipeReview(
             candidateId,
             notice: "review",
             profile: "candidate",
-            ...(rosterAdditions && { decision: "rosterAdditions" as const }),
+            ...(rosterAdditions && {
+              decision: pageRoster
+                ? ("pageRosterAdditions" as const)
+                : ("rosterAdditions" as const),
+            }),
             ...(camping && { decision: "camping" as const }),
             ...(warningHold && {
               decision: completePlanSha256

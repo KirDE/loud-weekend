@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { OPERATOR_ID } from "../../admin-operator-identity.ts";
+import { pageRosterEffects } from "../import-event-transport.mjs";
 import { captureTimestamp } from "./capture.ts";
 import { dateReviewIntent } from "./review-date-plan.ts";
 import {
@@ -19,6 +20,11 @@ const receipt = z.strictObject({
   attemptPinId: z.uuidv4(),
   publicationId: z.string().min(1).nullable(),
   camping: z.literal(true).optional(),
+  effects: z
+    .array(z.enum(["appendRoster", "createUnresolvedArtists"]))
+    .min(1)
+    .max(2)
+    .optional(),
   reviewedAt: captureTimestamp,
   completedAt: captureTimestamp,
   eventId: z.hash("sha256").optional(),
@@ -82,7 +88,7 @@ export async function readProgramCandidateApproval(
     where: { sourceId: recipeReviewPublicationKey(candidateId) },
     select: { id: true, source: true, fields: true, affectedArtistIds: true, evidence: true },
   });
-  const { roster, createdArtists, camping, publicationId, eventId, intent } = parsed.data;
+  const { roster, createdArtists, camping, publicationId, eventId, intent, effects } = parsed.data;
   if (
     camping &&
     (roster ||
@@ -110,12 +116,34 @@ export async function readProgramCandidateApproval(
       ? proof.createdArtists
       : undefined;
   if (!isDeepStrictEqual(mapping, createdArtists)) return { status: "invalid" as const };
+  if (effects) {
+    if (
+      !roster ||
+      !isDeepStrictEqual(effects, pageRosterEffects(Boolean(createdArtists))) ||
+      !proof ||
+      typeof proof !== "object" ||
+      !("effects" in proof) ||
+      !isDeepStrictEqual(proof.effects, effects) ||
+      !("intent" in proof) ||
+      !isDeepStrictEqual(proof.intent, intent) ||
+      !("event" in proof) ||
+      !proof.event ||
+      typeof proof.event !== "object" ||
+      !("eventId" in proof.event) ||
+      proof.event.eventId !== eventId ||
+      !("decision" in proof.event) ||
+      proof.event.decision !== "pageRosterAdditions"
+    )
+      return { status: "invalid" as const };
+  }
   if (createdArtists) {
     if (
-      roster?.length !== 1 ||
-      roster[0].field !== "lineup" ||
+      !roster ||
+      (!effects && (roster.length !== 1 || roster[0].field !== "lineup")) ||
       !isDeepStrictEqual(
-        roster[0].artistIds.filter((id) => createdArtists.some((artist) => artist.id === id)),
+        roster
+          .flatMap(({ artistIds }) => artistIds)
+          .filter((id) => createdArtists.some((artist) => artist.id === id)),
         createdArtists.map(({ id }) => id),
       )
     )
@@ -139,6 +167,7 @@ export async function readProgramCandidateApproval(
   return {
     status: "approved" as const,
     ...(roster && { roster }),
+    ...(effects && { effects }),
     ...(camping && { camping }),
     auditId: audit.id,
     actorId: audit.actorId,

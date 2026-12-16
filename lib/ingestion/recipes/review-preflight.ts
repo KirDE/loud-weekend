@@ -3,6 +3,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import {
   hasStoredVerificationChild,
   reviewsDatedAnnouncement,
+  reviewsPageSequenceRoster,
   reviewsUndatedAnnouncement,
 } from "../recipe-program/stored-verification.ts";
 import { readArchiveEventHold, type ArchiveEventCase } from "./archive-event-hold.ts";
@@ -503,6 +504,9 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
       ...((storedVerification?.reviewRosterAdditions ||
         storedVerification?.partialAnnouncement) && {
         programReviewRosterAdditions: true as const,
+      }),
+      ...(reviewsPageSequenceRoster(storedVerification) && {
+        programReviewPageSequenceRoster: true as const,
       }),
       ...(reviewsDatedAnnouncement(storedVerification) && {
         programCandidatePolicy: "datedAnnouncement" as const,

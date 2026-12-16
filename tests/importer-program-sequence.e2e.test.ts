@@ -1332,3 +1332,270 @@ test("a previous claim consumes the first check even after the review pin clears
     assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), source);
   }
 });
+
+for (const recovery of [false, true]) {
+  test(`manual page-sequence billing ${recovery ? "recovers a held" : "queues an exact"} roster review`, async (t) => {
+    const { PROVIDER_REVIEW_WARNING } = await import("../lib/ingestion/policy.ts");
+    const fixture = await sourceFixture(t);
+    const { actorId, scope, where, baseline, slug, edition } = fixture;
+    const { binding, recipe, roles, lead, act, link, requestFor } =
+      fullAnnouncementFixture(fixture);
+    const warning = JSON.stringify([PROVIDER_REVIEW_WARNING]);
+    recipe.source = recipe.source
+      .replace("lineup:[act]", 'lineup:act.split(";")')
+      .replace("warnings:[]", `warnings:${warning}`);
+    recipe.verification = recipe.verification
+      .replace("[lead],[act]", '[lead],act.split(";")')
+      .replace("warnings:[]", `warnings:${warning}`)
+      .replace(
+        "Object.keys(roles).slice(0,5)",
+        'Object.keys(roles).filter(field=>field!=="status")',
+      );
+
+    const retained = "Retained " + slug;
+    const existing = "Known " + slug;
+    const existingBilling = existing.toUpperCase();
+    const reordered = "Reordered " + slug;
+    const omitted = "Omitted " + slug;
+    for (const [name, billing, position] of [
+      [lead, "HEADLINER", 3],
+      [retained, "LINEUP", 1],
+      [reordered, "LINEUP", 2],
+      [omitted, "LINEUP", 4],
+      [existing, null, null],
+    ] as const) {
+      const artist = await db.artist.create({
+        data: {
+          slug: "artist-" + randomUUID(),
+          name,
+          identityState: "LINKED",
+          aliases: [],
+          genres: [],
+          topTracks: [],
+          recentSetlists: [],
+          freshness: {},
+        },
+      });
+      if (billing && position !== null) {
+        await db.lineupEntry.create({
+          data: { editionId: edition.id, artistId: artist.id, billing, position },
+        });
+      }
+    }
+    await db.festivalEdition.update({
+      where: { id: edition.id },
+      data: { ticketsUrl: link, ticketStatus: "AVAILABLE" },
+    });
+    const before = await baseline();
+    const { targetFor } = await reviewSequence(
+      fixture,
+      { binding, recipe },
+      roles,
+      ["manualReview"],
+      true,
+    );
+    const request =
+      (end = endDate): ReturnType<typeof requestFor> =>
+      () =>
+      async (url: string) => {
+        const response = await requestFor(end)()(url);
+        if (!url.endsWith("/artists/")) return response;
+        return new Response(
+          (await response.text()).replace(
+            act,
+            [reordered, existingBilling, act, retained].join(";"),
+          ),
+          {
+            headers: response.headers,
+          },
+        );
+      };
+    await changeRecipeActivation(db, {
+      ...scope,
+      expectedGeneration: 0,
+      reason: "Select a review-only complete billing page sequence",
+      target: await targetFor({ revision: null, generation: 0 }, request()),
+    });
+    async function observe(end = endDate) {
+      await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
+      assert.deepEqual(await scheduledRun(scope, request(end))(), { status: "reviewPending" });
+      const { reviewPinId } = await db.festivalSource.findUniqueOrThrow({ where });
+      assert(reviewPinId);
+      const queued = await readRecipeImportEvent(db, reviewPinId);
+      assert(queued?.profile === "candidate");
+      return {
+        queued,
+        event: programCandidateReviewEvent.parse((await prepareImportEvent(db, queued)).event),
+      };
+    }
+    const mixed = await observe(revised);
+    assert.equal(mixed.event.decision, "completeCandidateHold");
+    assert.deepEqual(await baseline(), before);
+
+    // Reproduce a durable legacy hold while blocking the new roster route without changing the baseline.
+    if (recovery) {
+      await db.festivalEdition.update({
+        where: { id: edition.id },
+        data: { finalLineupFingerprint: "f".repeat(64) },
+      });
+    }
+    const observed = await observe();
+    assert.equal(
+      observed.queued.decision,
+      recovery ? "completeCandidateHold" : "pageRosterAdditions",
+    );
+    const { reviewProgramRosterEvent, requeuePageSequenceRoster } =
+      await import("../lib/ingestion/recipes/program-roster-review.ts");
+    let event = observed.event;
+    let checkHold: (() => Promise<void>) | undefined;
+    if (recovery) {
+      const inspect = { operation: "inspectProgramCandidateEvent" as const, actorId, event };
+      const ready = await reviewProgramCandidateHold(db, inspect);
+      assert(ready.status === "ready");
+      const hold = {
+        ...inspect,
+        operation: "holdProgramCandidateEvent" as const,
+        decisionSha256: ready.decisionSha256,
+      };
+      const held = await reviewProgramCandidateHold(db, hold);
+      assert(held.status === "held");
+      const requeue = { actorId, event, holdAuditId: held.auditId };
+      assert.equal((await requeuePageSequenceRoster(db, requeue)).status, "blocked");
+      await db.festivalEdition.update({
+        where: { id: edition.id },
+        data: { finalLineupFingerprint: null },
+      });
+      assert.equal(
+        (await requeuePageSequenceRoster(db, { ...requeue, holdAuditId: "wrong" })).status,
+        "blocked",
+      );
+      const recovered = await requeuePageSequenceRoster(db, requeue);
+      assert(recovered.status === "queued");
+      assert.deepEqual(await requeuePageSequenceRoster(db, requeue), recovered);
+      const queued = await readRecipeImportEvent(db, event.attemptId);
+      assert(queued?.profile === "candidate" && queued.decision === "pageRosterAdditions");
+      event = programCandidateReviewEvent.parse((await prepareImportEvent(db, queued)).event);
+      checkHold = async () => {
+        assert.deepEqual(await requeuePageSequenceRoster(db, requeue), recovered);
+        assert.deepEqual(await reviewProgramCandidateHold(db, hold), held);
+        assert.deepEqual(await verifyDispatchEvent(db, hold.event), {
+          ready: false,
+          obsolete: true,
+        });
+      };
+      await checkHold();
+    }
+
+    assert.deepEqual(await verifyDispatchEvent(db, event), { ready: true, obsolete: false });
+    const inspect = { actorId, event };
+    assert.deepEqual(await baseline(), before);
+    assert.equal(await db.artist.count({ where: { name: act } }), 0);
+    assert.equal(await db.catalogPublication.count({ where: { festivalSlug: slug } }), 0);
+    assert.equal(
+      (await reviewProgramRosterEvent(db, { ...inspect, actorId: "other" })).status,
+      "blocked",
+    );
+    const ready = await reviewProgramRosterEvent(db, inspect);
+    assert(ready.status === "ready", JSON.stringify(ready));
+    assert.deepEqual(ready.interval, { startDate, endDate });
+    assert.deepEqual(
+      ready.pageEvidence?.map(({ field }) => field),
+      Object.keys(roles),
+    );
+    assert.deepEqual(
+      ready.additions.map(({ field }) => field),
+      ["lineup"],
+    );
+    assert.deepEqual(
+      ready.additions[0].artists.map(({ id, name, billingText }) => [
+        id === null,
+        name,
+        billingText,
+      ]),
+      [
+        [false, existing, existingBilling],
+        [true, act, act],
+      ],
+    );
+    assert.deepEqual(ready.effects, ["appendRoster", "createUnresolvedArtists"]);
+    const approval = { ...inspect, decisionSha256: ready.intent.decisionSha256 };
+    assert.equal(
+      (await reviewProgramRosterEvent(db, { ...approval, decisionSha256: "f".repeat(64) })).status,
+      "blocked",
+    );
+    const evidence = await db.ingestionEvidence.findFirstOrThrow({
+      where: { candidateId: event.candidateId },
+    });
+    const evidenceRow = (excerpt: string | null) =>
+      db.ingestionEvidence.update({
+        where: { id: evidence.id },
+        data: { excerpt },
+      });
+    await evidenceRow("Changed after inspection");
+    assert.equal((await reviewProgramRosterEvent(db, approval)).status, "blocked");
+    await evidenceRow(evidence.excerpt);
+    const failedPublication = db.$extends({
+      query: {
+        catalogPublication: {
+          create() {
+            throw new Error("Injected failure after roster and artist creation");
+          },
+        },
+      },
+    }) as unknown as typeof db;
+    await assert.rejects(reviewProgramRosterEvent(failedPublication, approval), /Injected failure/);
+    assert.deepEqual(await baseline(), before);
+    assert.equal(await db.artist.count({ where: { name: act } }), 0);
+    assert.equal(await db.catalogPublication.count({ where: { festivalSlug: slug } }), 0);
+    assert.equal(
+      await db.ingestionCandidate
+        .findUniqueOrThrow({
+          where: { id: event.candidateId },
+        })
+        .then(({ reviewState }) => reviewState),
+      "PENDING",
+    );
+    const source = await db.festivalSource.findUniqueOrThrow({ where });
+    const approved = await reviewProgramRosterEvent(db, approval);
+    assert(approved.status === "approved" && approved.publicationId, JSON.stringify(approved));
+    assert.deepEqual(await reviewProgramRosterEvent(db, approval), approved);
+    assert.deepEqual(await verifyDispatchEvent(db, event), { ready: false, obsolete: true });
+    const after = await baseline();
+    assert.deepEqual({ ...after, lineup: before.lineup }, before);
+    assert.deepEqual(
+      after.lineup.filter(({ position }) => position <= 4),
+      before.lineup,
+    );
+    assert.deepEqual(
+      after.lineup
+        .filter(({ position }) => position > 4)
+        .map(({ artist, position }) => [artist.name, position]),
+      [
+        [existing, 5],
+        [act, 6],
+      ],
+    );
+    const created = await db.artist.findFirstOrThrow({ where: { name: act } });
+    assert.equal(created.identityState, "UNRESOLVED");
+    const publication = await db.catalogPublication.findUniqueOrThrow({
+      where: { id: approved.publicationId },
+      include: { playlistRefresh: true },
+    });
+    assert.deepEqual(publication.fields, ["lineup"]);
+    assert.partialDeepStrictEqual(publication.evidence, {
+      effects: ready.effects,
+      intent: ready.intent,
+      additions: ready.additions,
+      createdArtists: [{ id: created.id, name: act }],
+    });
+    const audit = await db.adminAuditEntry.findUniqueOrThrow({ where: { id: approved.auditId } });
+    assert.partialDeepStrictEqual(audit.metadata, { effects: ready.effects, intent: ready.intent });
+    assert.equal(publication.playlistRefresh, null);
+    assert.equal(
+      await db.ingestionNotificationOutbox.count({ where: { publicationId: publication.id } }),
+      0,
+    );
+    assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), source);
+    await checkHold?.();
+  });
+}

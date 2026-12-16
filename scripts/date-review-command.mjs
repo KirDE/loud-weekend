@@ -2,7 +2,10 @@ import { editionDateProblem, isCalendarDate } from "../lib/domain/edition-dates.
 import {
   candidateDatePayloadFits,
   candidateResponseLimit,
+  pageRosterEffects,
   validDispatchEvent,
+  validRosterEvidence,
+  validRosterCreditText,
 } from "../lib/ingestion/import-event-transport.mjs";
 import { runReviewProcess } from "./recipe-review-io.mjs";
 
@@ -31,7 +34,7 @@ export function validDateRequest(request) {
   )
     return false;
   const candidate = event.profile === "candidate";
-  if (event.decision === "rosterAdditions" || event.decision === "camping")
+  if (["rosterAdditions", "pageRosterAdditions", "camping"].includes(event.decision))
     return operation === inspectCandidateOperation
       ? keys(request) === "event,operation"
       : operation ===
@@ -384,9 +387,12 @@ function reviewedRosterCredits(credits, artists) {
 }
 
 function rosterInspection(body, event) {
-  const { binding, intent, interval, additions, requiresRosterApproval } = body;
+  const { binding, intent, interval, additions, requiresRosterApproval, pageEvidence, effects } =
+    body;
+  const pageSequence = event.decision === "pageRosterAdditions";
   const editionYear = validateReviewBinding(body, event);
   const unknownDates =
+    !pageSequence &&
     additions?.[0]?.reviewedCredits !== undefined &&
     interval?.startDate === null &&
     interval?.endDate === null;
@@ -401,6 +407,28 @@ function rosterInspection(body, event) {
     additions.length > 2
   )
     throw new Error("Invalid roster review proof");
+  if (
+    pageSequence
+      ? !Array.isArray(pageEvidence) ||
+        pageEvidence.length > 80 ||
+        !pageEvidence.some((item) => item?.field === "startDate") ||
+        !pageEvidence.some((item) => item?.field === "endDate") ||
+        pageEvidence.some(
+          (item) =>
+            ![
+              "startDate",
+              "endDate",
+              "headliners",
+              "lineup",
+              "ticketsUrl",
+              "ticketStatus",
+              "status",
+              "city",
+            ].includes(item?.field) || !validRosterEvidence(item),
+        )
+      : pageEvidence !== undefined || effects !== undefined
+  )
+    throw new Error("Invalid page sequence evidence");
   const fields = new Set();
   const ids = new Set();
   const groups = additions.map((group) => {
@@ -412,25 +440,29 @@ function rosterInspection(body, event) {
       artists.length < 1 ||
       artists.length > 300 ||
       evidence?.field !== field ||
-      evidence.adapter !== "recipe-program" ||
-      !matches(evidence.sourceUrl, /^https:\/\/[^\s]{1,2040}$/) ||
-      !matches(evidence.observedAt, /^\d{4}-\d{2}-\d{2}T[^\s]{1,32}$/) ||
-      !matches(evidence.contentHash, digest) ||
-      !matches(evidence.excerpt, /^[\P{Cc}\t\r\n]{1,2000}$/u)
+      !validRosterEvidence(evidence) ||
+      (pageSequence &&
+        !pageEvidence.some(
+          (item) =>
+            keys(item) === keys(evidence) &&
+            Object.keys(evidence).every((key) => item[key] === evidence[key]),
+        ))
     )
       throw new Error("Invalid roster review additions");
     fields.add(field);
     const proposed = [];
-    const names = artists.map(({ id: artistId, name, ownerCount }) => {
+    const names = artists.map(({ id: artistId, name, ownerCount, billingText }) => {
+      if (pageSequence ? !validRosterCreditText(billingText) : billingText !== undefined)
+        throw new Error("Invalid roster review credit");
+      const credit = pageSequence ? { billingText } : {};
       if (
         artistId === null &&
         ownerCount === 0 &&
-        field === "lineup" &&
-        additions.length === 1 &&
+        (pageSequence ? billingText === name : field === "lineup" && additions.length === 1) &&
         matches(name, locator)
       ) {
         proposed.push(name);
-        return { id: null, name, ownerCount };
+        return { id: null, name, ownerCount, ...credit };
       }
       if (
         !matches(artistId, id) ||
@@ -440,13 +472,13 @@ function rosterInspection(body, event) {
       )
         throw new Error("Invalid roster review artist");
       ids.add(artistId);
-      return { id: artistId, name };
+      return { id: artistId, name, ...credit };
     });
-    if ((creationEvidence !== undefined) !== Boolean(proposed.length))
+    if ((creationEvidence !== undefined) !== (!pageSequence && Boolean(proposed.length)))
       throw new Error("Incomplete artist creation proof");
     if (
       reviewedCredits !== undefined &&
-      (field !== "lineup" || additions.length !== 1 || proposed.length)
+      (pageSequence || field !== "lineup" || additions.length !== 1 || proposed.length)
     )
       throw new Error("Invalid source credit scope");
     const { sourceUrl, observedAt, contentHash, excerpt } = evidence;
@@ -456,18 +488,30 @@ function rosterInspection(body, event) {
       ...(reviewedCredits !== undefined && {
         reviewedCredits: reviewedRosterCredits(reviewedCredits, names),
       }),
-      ...(proposed.length && {
-        creationEvidence: artistCreationProof(creationEvidence, evidence, interval, proposed),
-      }),
+      ...(!pageSequence &&
+        proposed.length && {
+          creationEvidence: artistCreationProof(creationEvidence, evidence, interval, proposed),
+        }),
       evidence: { field, adapter: "recipe-program", sourceUrl, observedAt, contentHash, excerpt },
     };
   });
+  const expectedEffects = pageRosterEffects(
+    groups.some(({ artists }) => artists.some(({ id }) => id === null)),
+  );
+  if (
+    pageSequence &&
+    (!Array.isArray(effects) ||
+      effects.length !== expectedEffects.length ||
+      expectedEffects.some((effect, index) => effects[index] !== effect))
+  )
+    throw new Error("Invalid page roster effects");
   return {
     status: "ready",
     binding,
     intent,
     interval,
     additions: groups,
+    ...(pageSequence && { pageEvidence, effects: expectedEffects }),
     requiresRosterApproval: true,
   };
 }
@@ -542,7 +586,7 @@ export function executeDateRequest(command, args, request, launch, blockedExit =
     if (request.operation === inspectCandidateOperation && request.event.decision === "camping")
       return campingInspection(body, request.event);
     if (request.operation === inspectCandidateOperation)
-      return request.event.decision === "rosterAdditions"
+      return ["rosterAdditions", "pageRosterAdditions"].includes(request.event.decision)
         ? rosterInspection(body, request.event)
         : candidateInspection(body, request.event);
   }

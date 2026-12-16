@@ -1,5 +1,10 @@
 import type { DispatchEvent } from "./import-events.ts";
 export const candidateResponseLimit: number;
+export function validRosterEvidence(item: unknown): boolean;
+export function validRosterCreditText(value: unknown): boolean;
+export function pageRosterEffects(
+  hasNewArtists: boolean,
+): ["appendRoster"] | ["appendRoster", "createUnresolvedArtists"];
 export function candidateDatePayloadFits(
   after: unknown,
   changes: unknown,

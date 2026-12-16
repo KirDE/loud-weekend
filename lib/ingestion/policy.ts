@@ -21,6 +21,10 @@ import type { FestivalCandidate, IngestionResult } from "./types.ts";
 import { INGESTION_SCHEMA_VERSION } from "./types.ts";
 import { diffFestival } from "./diff.ts";
 
+export const PROVIDER_REVIEW_WARNING =
+  "Agent review required before lineup-triggered provider activity";
+export const APPROVED_SCOPE_REVIEW = "The approved source scope requires review of changes";
+
 export function evaluateCandidate(
   current: Festival,
   candidate: FestivalCandidate,
@@ -100,8 +104,7 @@ export function evaluateCandidate(
     (warning) =>
       !(
         candidate.lineup?.every((name) => reviewedNames.has(name.toLocaleLowerCase())) &&
-        ((rockstadtAnnouncement &&
-          warning === "Agent review required before lineup-triggered provider activity") ||
+        ((rockstadtAnnouncement && warning === PROVIDER_REVIEW_WARNING) ||
           (rockharzGrid &&
             warning.startsWith(
               "New Rockharz captions are provisional and require independent artist review:",
@@ -183,10 +186,7 @@ export function evaluateCandidate(
         ) &&
         !(unchangedCopenhell && warning === COPENHELL_REVIEW) &&
         !(unchangedLeyendas && warning === LEYENDAS_ARTIST_REVIEW) &&
-        !(
-          unchangedNovaLineup &&
-          warning === "Agent review required before lineup-triggered provider activity"
-        ),
+        !(unchangedNovaLineup && warning === PROVIDER_REVIEW_WARNING),
     ),
   );
   if (candidate.festivalSlug === RELOAD_SLUG && changes.length) reviewReasons.add(RELOAD_REVIEW);
@@ -248,7 +248,7 @@ export function evaluateCandidate(
     ].includes(current.slug) &&
     changes.some((change) => change.kind === "artist_added" || change.kind === "headliner_added")
   )
-    reviewReasons.add("Agent review required before lineup-triggered provider activity");
+    reviewReasons.add(PROVIDER_REVIEW_WARNING);
   if (
     current.slug === "rock-imperium" &&
     candidate.festivalSlug === current.slug &&

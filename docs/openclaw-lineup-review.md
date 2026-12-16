@@ -176,6 +176,56 @@ response, retry the same decision. An existing receipt stays quiet. These events
 use a separate outbox prefix so a preceding release leaves them pending. Recovery
 fingerprint version 5 includes the new pending rows.
 
+### Complete page-sequence billing
+
+A complete page sequence approved for manual review can queue
+`pageRosterAdditions` when the independently verified candidate proves both
+unchanged edition dates and only ordered additions to the announced billing.
+The source authority permits collection and review. The protected reviewer
+authorizes publication and any unresolved artist creation for the exact
+candidate by approving its decision digest.
+
+```text
+candidate-page-roster-inspect EVENT SOURCE ATTEMPT CANDIDATE EDITION CAPTURE GENERATION MANIFEST_SHA
+candidate-page-roster-approve EVENT SOURCE ATTEMPT CANDIDATE EDITION CAPTURE GENERATION MANIFEST_SHA DECISION_SHA
+```
+
+Check the official evidence in `pageEvidence`, including each witness URL,
+observation time and hash. Compare the signed `billingText` with the source
+and the displayed owner with the canonical artist. Check `effects`.
+`appendRoster` appends the displayed additions in source order within each
+billing group. `createUnresolvedArtists` also creates the displayed names with
+a null ID and zero owners. Existing positions, billing and omissions in the
+announcement stay as recorded in the catalogue. New identities have no
+provider binding. Approval publishes only the roster additions and records
+the mapping and evidence in the audit and publication receipts. Dates,
+admission, importer notification jobs and provider queues stay outside this decision.
+
+The provider-review warning can accompany this review. A conflicting credit,
+finalized lineup, other warning, unsupported change or oversized evidence
+uses the existing hold path. A stale case blocks the decision. Follow the
+same exact retry and final-reply contract as for other roster reviews.
+
+#### Recover a retained complete-candidate hold
+
+After deploying the matching web service, receiver, client and command
+validator, the signed on-host operator can submit
+`requeuePageSequenceRoster` to `POST /api/admin/importer-recipes/`.
+Pass the original `completeCandidateHold` event object as `event` and its
+recorded `holdAuditId`. Use the exact current edition and capture. The
+service checks the hold, its acknowledged plan and persisted evidence,
+replays the sealed pages, and verifies that the same completed attempt
+still qualifies. A `queued` receipt is an audit of the handoff. The agent
+then inspects the new page roster event and makes a separate signed decision.
+The original hold and its receipt remain readable. An exact requeue replay
+returns the same audit ID.
+
+For an expired or superseded capture, use the next ordinary collection
+and its own review event. The requeue command leaves source cadence, leases
+and collection retry timing alone. These events use
+`import-candidate-page-roster-v1-recipe-*` so older workers leave them
+pending. Recipe recovery fingerprint version 7 includes this queue.
+
 ## Executable date review
 
 A successful native date observation with a material change queues a `dates`

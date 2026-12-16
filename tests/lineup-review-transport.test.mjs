@@ -918,3 +918,84 @@ test("whole-candidate warning holds use the existing protected transport without
   assert.match(admissionPrompt, /candidate-admission-warning-hold/u);
   assert.doesNotMatch(admissionPrompt, /candidate-approve|confirm-date-correction/u);
 });
+
+test("page roster transport carries source billing, sealed witnesses and the signed effects", () => {
+  const event = { ...dateEvent, profile: "candidate", decision: "pageRosterAdditions" };
+  const dateWitness = {
+    adapter: "recipe-program",
+    sourceUrl: proof.sourceUrl,
+    observedAt: proof.observedAt,
+    contentHash: proof.documentSha256,
+  };
+  const evidence = { ...dateWitness, field: "lineup", excerpt: "KNOWN ARTIST, New Artist" };
+  const ready = {
+    status: "ready",
+    binding: dateReady.binding,
+    intent: dateReady.intent,
+    interval: { startDate: proof.startDate, endDate: proof.endDate },
+    additions: [
+      {
+        field: "lineup",
+        evidence,
+        artists: [
+          { id: "artist_1", name: "Known Artist", billingText: "KNOWN ARTIST" },
+          { id: null, ownerCount: 0, name: "New Artist", billingText: "New Artist" },
+        ],
+      },
+    ],
+    pageEvidence: [
+      { ...dateWitness, field: "startDate", excerpt: proof.startDate },
+      { ...dateWitness, field: "endDate", excerpt: proof.endDate },
+      evidence,
+    ],
+    effects: ["appendRoster", "createUnresolvedArtists"],
+    requiresRosterApproval: true,
+  };
+  const confirmation = { ...approved, decisionSource: "candidateEvent" };
+  const recorded = [];
+  const launch =
+    (inspection) =>
+    (_command, _options, { input }) =>
+      reply(
+        relayLineupRequest(JSON.parse(input), (_node, _arguments, opts) => {
+          const request = JSON.parse(opts.input);
+          recorded.push(request);
+          return reply(
+            request.operation === "inspectProgramCandidateEvent" ? inspection : confirmation,
+          );
+        }),
+      );
+  const inspect = (inspection) =>
+    runDateReviewClient(["candidate-page-roster-inspect", ...dateArgs], config, launch(inspection));
+  assert.deepEqual(inspect(ready), ready);
+  assert.deepEqual(
+    runDateReviewClient(
+      ["candidate-page-roster-approve", ...dateArgs, proofSha256],
+      config,
+      launch(ready),
+    ),
+    confirmation,
+  );
+  const approval = { operation: "approveProgramRosterEvent", event, decisionSha256: proofSha256 };
+  assert.deepEqual(recorded, [{ operation: "inspectProgramCandidateEvent", event }, approval]);
+  assert(!validDateRequest({ ...approval, effects: ready.effects }));
+  assert(!validDateRequest({ ...approval, operation: "requeuePageSequenceRoster" }));
+  assert(!validDateRequest({ ...approval, operation: "approveProgramCandidateEvent" }));
+  for (const change of [
+    { effects: ["appendRoster"] },
+    { effects: [...ready.effects, "provider"] },
+    { pageEvidence: ready.pageEvidence.slice(0, 2) },
+    { pageEvidence: ready.pageEvidence.slice(1) },
+    {
+      additions: [
+        { ...ready.additions[0], artists: [{ ...ready.additions[0].artists[1], ownerCount: 1 }] },
+      ],
+    },
+  ])
+    assert.throws(() => inspect({ ...ready, ...change }));
+  const prompt = eventPrompt(event, "/fixture/runbook.md");
+  assert.match(prompt, /candidate-page-roster-inspect/);
+  assert.match(prompt, /candidate-page-roster-approve/);
+  assert.match(prompt, /proposed effects before signing the digest/);
+  assert.doesNotMatch(prompt, /candidate-complete-hold/);
+});

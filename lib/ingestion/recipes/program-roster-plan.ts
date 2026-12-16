@@ -2,38 +2,64 @@ import { isDeepStrictEqual } from "node:util";
 import type { Prisma } from "@prisma/client";
 import { artistAliasIndex } from "../../catalog/artist-aliases.ts";
 import { canCreateReviewedLineupNames } from "../../catalog/publication.ts";
+import {
+  candidateResponseLimit,
+  validRosterCreditText,
+  validRosterEvidence,
+} from "../import-event-transport.mjs";
+import { APPROVED_SCOPE_REVIEW, PROVIDER_REVIEW_WARNING } from "../policy.ts";
 import { editionDateProblem } from "../../domain/edition-dates.ts";
 import type { RecipeCatalogueContext } from "./catalogue-context.ts";
 import type { planProgramCandidate } from "./program-candidate-plan.ts";
 import { finalLineupBlocksAdditions, MAX_ROSTER_PROOF_ARTISTS } from "./review-lineup-plan.ts";
+import { MAX_FIELD_VALUES } from "./schema.ts";
 
 type Plan = Extract<Awaited<ReturnType<typeof planProgramCandidate>>, { status: "planned" }>;
 type Baseline = Extract<RecipeCatalogueContext, { version: 4 | 5 }>;
-type RosterCredit = { id: string; name: string } | { id: null; name: string; ownerCount: 0 };
+type RosterCredit = { billingText?: string } & (
+  { id: string; name: string } | { id: null; name: string; ownerCount: 0 }
+);
 const groups = [
   { field: "headliners", billing: "HEADLINER", kind: "headliner_added" },
   { field: "lineup", billing: "LINEUP", kind: "artist_added" },
 ] as const;
+
+// The diff may canonicalize the label. Only zero-owner names lack a canonical ID.
+function creditIdentity(credit: RosterCredit | null) {
+  return credit ? [credit.id, credit.id === null ? credit.name : null] : null;
+}
 
 /** Derive ordered append-only groups from the entire approved roster and current canonical owners. */
 export async function planProgramRosterAdditions(
   tx: Prisma.TransactionClient,
   baseline: Baseline,
   { result, artists, announcementDecision, creationEvidence, reviewedCredits }: Plan,
+  pageSequence = false,
 ) {
   const { candidate, changes } = result;
   const { headliners, lineup } = candidate;
   const partial = announcementDecision === "rosterAdditions";
   if (announcementDecision && !partial) return null;
-  const reviewedGroups = partial ? groups.slice(1) : groups;
+  const reviewedGroups = partial || (pageSequence && !headliners) ? groups.slice(1) : groups;
+  const pageEvidence = pageSequence ? candidate.evidence : undefined;
   if (
     result.publishable ||
-    candidate.warnings.length ||
-    (partial ? headliners !== undefined : !headliners) ||
+    candidate.warnings.some((warning) => !pageSequence || warning !== PROVIDER_REVIEW_WARNING) ||
+    (partial ? headliners !== undefined : !pageSequence && !headliners) ||
+    (pageEvidence &&
+      (!candidate.startDate ||
+        !candidate.endDate ||
+        editionDateProblem(baseline.year, candidate.startDate, candidate.endDate) ||
+        result.reviewReasons.some(
+          (reason) => reason !== PROVIDER_REVIEW_WARNING && reason !== APPROVED_SCOPE_REVIEW,
+        ) ||
+        !pageEvidence.every(validRosterEvidence))) ||
     !lineup ||
     candidate.artistListMode !== "additive" ||
     candidate.lineupScope !== "announcement" ||
-    (!partial && candidate.status !== baseline.status.toLowerCase()) ||
+    (!partial &&
+      (!pageSequence || candidate.status !== undefined) &&
+      candidate.status !== baseline.status.toLowerCase()) ||
     candidate.observedEditionYears.length !== 1 ||
     candidate.observedEditionYears[0] !== baseline.year ||
     (!partial &&
@@ -46,7 +72,7 @@ export async function planProgramRosterAdditions(
     !changes.length ||
     changes.some(
       ({ field, kind, reviewRequired }) =>
-        (reviewRequired && !reviewedCredits) ||
+        (reviewRequired && (pageSequence || !reviewedCredits)) ||
         !reviewedGroups.some((group) => group.field === field && group.kind === kind),
     )
   )
@@ -54,30 +80,37 @@ export async function planProgramRosterAdditions(
 
   const owners = artistAliasIndex(artists, { orthography: true });
   const identity = new Map(artists.map((artist) => [artist.id, artist]));
-  const pending = lineup.filter((name) => owners(name).length === 0);
+  const pending = (pageSequence ? [...(headliners ?? []), ...lineup] : lineup).filter(
+    (name) => owners(name).length === 0,
+  );
   if (
     pending.length &&
-    (!partial ||
-      !creationEvidence ||
-      artists.length + pending.length > MAX_ROSTER_PROOF_ARTISTS ||
+    (artists.length + pending.length > MAX_ROSTER_PROOF_ARTISTS ||
+      pending.length > MAX_FIELD_VALUES ||
       !canCreateReviewedLineupNames(pending, artists) ||
-      !isDeepStrictEqual(
-        creationEvidence.credits.map(({ name }) => name).filter((name) => pending.includes(name)),
-        pending,
-      ))
+      (!pageSequence &&
+        (!partial ||
+          !creationEvidence ||
+          !isDeepStrictEqual(
+            creationEvidence.credits
+              .map(({ name }) => name)
+              .filter((name) => pending.includes(name)),
+            pending,
+          ))))
   )
     return null;
   const resolve = (label: string): RosterCredit | null => {
     const found = owners(label);
+    const credit = pageSequence ? { billingText: label } : {};
     if (!found.length && pending.includes(label))
-      return { id: null, name: label, ownerCount: 0 as const };
+      return { ...credit, id: null, name: label, ownerCount: 0 as const };
     const artist = found.length === 1 ? identity.get(found[0].id) : undefined;
     return artist && ["LINKED", "UNRESOLVED", "RETRYABLE"].includes(artist.identityState)
-      ? { id: artist.id, name: artist.name }
+      ? { ...credit, id: artist.id, name: artist.name }
       : null;
   };
   const labels = { headliners: headliners ?? [], lineup };
-  const existing = new Set(baseline.lineup.map(({ artistId }) => artistId));
+  const existing = new Map(baseline.lineup.map((entry) => [entry.artistId, entry]));
   const seen = new Set<string>();
   const additions = [];
   for (const { field, billing } of reviewedGroups) {
@@ -86,7 +119,12 @@ export async function planProgramRosterAdditions(
     const roster = observed.filter((artist) => artist !== null);
     for (const { id } of roster) {
       if (id === null) continue;
-      if (seen.has(id)) return null;
+      const current = existing.get(id);
+      if (
+        seen.has(id) ||
+        (pageSequence && current && (current.status !== "ANNOUNCED" || current.billing !== billing))
+      )
+        return null;
       seen.add(id);
     }
     const orderedCurrent = baseline.lineup
@@ -94,6 +132,7 @@ export async function planProgramRosterAdditions(
       .map(({ artistId }) => artistId);
     if (
       !partial &&
+      !pageSequence &&
       !isDeepStrictEqual(
         roster.filter(({ id }) => id !== null && existing.has(id)).map(({ id }) => id),
         orderedCurrent,
@@ -104,15 +143,34 @@ export async function planProgramRosterAdditions(
     const added = roster.filter(({ id }) => id === null || !existing.has(id));
     const expected = changes
       .filter((change) => change.field === field)
-      .map(({ after }) => after && resolve(after));
-    if (!isDeepStrictEqual(added, expected)) return null;
-    const evidence = candidate.evidence.find((item) => item.field === field);
+      .map(({ after }) => (after ? resolve(after) : null));
+    if (
+      pageSequence
+        ? !isDeepStrictEqual(added.map(creditIdentity), expected.map(creditIdentity))
+        : !isDeepStrictEqual(added, expected)
+    )
+      return null;
+    // Every witness is returned for review. Use the oldest one for the freshness fence.
+    const evidence = pageEvidence
+      ? pageEvidence
+          .filter((item) => item.field === field)
+          .toSorted((left, right) => left.observedAt.localeCompare(right.observedAt))[0]
+      : candidate.evidence.find((item) => item.field === field);
     if (
       evidence?.adapter !== "recipe-program" ||
       (!partial &&
+        !pageSequence &&
         (evidence.sourceUrl !== result.sourceUrl || evidence.observedAt !== result.fetchedAt)) ||
       !evidence.contentHash ||
       !evidence.excerpt
+    )
+      return null;
+    if (
+      pageSequence &&
+      added.some(
+        ({ name, billingText }) =>
+          !validRosterCreditText(name) || !validRosterCreditText(billingText),
+      )
     )
       return null;
     if (added.length)
@@ -131,7 +189,13 @@ export async function planProgramRosterAdditions(
         },
       });
   }
-  if (!additions.length) return null;
+  if (
+    !additions.length ||
+    (pageEvidence &&
+      Buffer.byteLength(JSON.stringify({ additions, pageEvidence })) >
+        candidateResponseLimit - 4096)
+  )
+    return null;
   const finality = await tx.festivalEdition.findUnique({
     where: { id: baseline.editionId, recordState: "CURRENT", year: baseline.year },
     select: { completeness: true, finalLineupFingerprint: true },
@@ -140,8 +204,19 @@ export async function planProgramRosterAdditions(
   const fresher = await tx.editionProvenance.findFirst({
     where: {
       editionId: baseline.editionId,
-      field: { in: additions.map(({ field }) => field) },
-      checkedAt: { gt: new Date(partial ? additions[0].evidence.observedAt : result.fetchedAt) },
+      ...(pageSequence
+        ? {
+            OR: additions.map(({ field, evidence }) => ({
+              field,
+              checkedAt: { gt: new Date(evidence.observedAt) },
+            })),
+          }
+        : {
+            field: { in: additions.map(({ field }) => field) },
+            checkedAt: {
+              gt: new Date(partial ? additions[0].evidence.observedAt : result.fetchedAt),
+            },
+          }),
     },
     select: { id: true },
   });

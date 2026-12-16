@@ -50,7 +50,10 @@ import {
   inspectProgramCandidateReview,
 } from "@/lib/ingestion/recipes/program-candidate-review";
 import { reviewProgramCandidateHold } from "@/lib/ingestion/recipes/program-candidate-hold";
-import { reviewProgramRosterEvent } from "@/lib/ingestion/recipes/program-roster-review";
+import {
+  requeuePageSequenceRoster,
+  reviewProgramRosterEvent,
+} from "@/lib/ingestion/recipes/program-roster-review";
 import { reviewProgramCampingEvent } from "@/lib/ingestion/recipes/program-camping-review";
 import { programSelectionTarget } from "@/lib/ingestion/recipes/program-selection";
 import { RecipeReplayError } from "@/lib/ingestion/recipes/replay";
@@ -224,8 +227,15 @@ const input = z.discriminatedUnion("operation", [
   }),
   z.strictObject({
     operation: z.literal("approveProgramRosterEvent"),
-    event: programCandidateReviewEvent.extend({ decision: z.literal("rosterAdditions") }),
+    event: programCandidateReviewEvent.extend({
+      decision: z.enum(["rosterAdditions", "pageRosterAdditions"]),
+    }),
     decisionSha256: dateReviewIntent.shape.decisionSha256,
+  }),
+  z.strictObject({
+    operation: z.literal("requeuePageSequenceRoster"),
+    event: programCandidateReviewEvent.extend({ decision: z.literal("completeCandidateHold") }),
+    holdAuditId: id,
   }),
   z.strictObject({ operation: z.literal("inspectDateEvent"), event: dateReviewEvent }),
   z.strictObject({
@@ -427,7 +437,7 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       const { event } = command;
       if (event.decision === "camping")
         return decision(await reviewProgramCampingEvent(db, { event, actorId }));
-      if (event.decision === "rosterAdditions")
+      if (event.decision === "rosterAdditions" || event.decision === "pageRosterAdditions")
         return decision(await reviewProgramRosterEvent(db, { event, actorId }));
       if (event.decision)
         return decision(await reviewProgramCandidateHold(db, { ...command, actorId }));
@@ -447,6 +457,8 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
     }
     case "approveProgramCampingEvent":
       return decision(await reviewProgramCampingEvent(db, { ...command, actorId }));
+    case "requeuePageSequenceRoster":
+      return decision(await requeuePageSequenceRoster(db, { ...command, actorId }));
     case "approveProgramRosterEvent":
       return decision(await reviewProgramRosterEvent(db, { ...command, actorId }));
     case "approveProgramCandidateEvent": {

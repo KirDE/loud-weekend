@@ -15,7 +15,7 @@ export async function lockProgramReviewEvent(
 ) {
   if (
     actorId !== OPERATOR_ID ||
-    (event.decision !== "camping" && event.decision !== "rosterAdditions")
+    !["camping", "rosterAdditions", "pageRosterAdditions"].includes(event.decision ?? "")
   )
     return blocked("eventMismatch");
   const { candidateId, captureId, manifestSha256 } = event;
@@ -26,6 +26,7 @@ export async function lockProgramReviewEvent(
   if (previous.status !== "missing") {
     return previous.status === "approved" &&
       (event.decision === "camping" ? previous.camping : previous.roster) &&
+      Boolean(previous.effects) === (event.decision === "pageRosterAdditions") &&
       previous.actorId === actorId &&
       previous.eventId === event.eventId &&
       previous.completedAt === completedAt &&
@@ -42,6 +43,16 @@ export async function lockProgramReviewEvent(
       : blocked("decisionConflict");
   }
 
+  return lockCompletedProgramEvent(tx, actorId, event, completedAt);
+}
+
+export async function lockCompletedProgramEvent(
+  tx: Prisma.TransactionClient,
+  actorId: string,
+  event: ProgramCandidateReviewEvent,
+  completedAt: string,
+) {
+  const { candidateId, captureId, manifestSha256 } = event;
   const match = await lockCompletedRecipeCandidate(tx, {
     actorId,
     candidateId,

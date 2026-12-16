@@ -9,6 +9,7 @@ export const PROGRAM_CANDIDATE_EVENT_PREFIX = "import-candidate-review-v1-";
 export const PROGRAM_CANDIDATE_V2_EVENT_PREFIX = "import-candidate-review-v2-";
 export const PROGRAM_DIAGNOSTIC_EVENT_PREFIX = "import-candidate-diagnostic-v1-";
 export const PROGRAM_ADMISSION_WARNING_EVENT_PREFIX = "import-candidate-admission-warning-v1-";
+export const PROGRAM_PAGE_ROSTER_EVENT_PREFIX = "import-candidate-page-roster-v1-";
 export const PROGRAM_ROSTER_EVENT_PREFIX = "import-candidate-roster-v1-";
 
 type RecipeEventRoute = {
@@ -18,6 +19,7 @@ type RecipeEventRoute = {
     | "admissionWarningHold"
     | "completeCandidateHold"
     | "rosterAdditions"
+    | "pageRosterAdditions"
     | "camping";
 };
 
@@ -27,6 +29,7 @@ export function recipeEventPrefix({ profile, decision }: RecipeEventRoute = {}) 
     if (decision === "camping" || decision === "completeCandidateHold")
       return PROGRAM_CANDIDATE_V2_EVENT_PREFIX;
     if (decision === "admissionWarningHold") return PROGRAM_ADMISSION_WARNING_EVENT_PREFIX;
+    if (decision === "pageRosterAdditions") return PROGRAM_PAGE_ROSTER_EVENT_PREFIX;
     if (decision === "rosterAdditions") return PROGRAM_ROSTER_EVENT_PREFIX;
     return decision === "warningHold"
       ? PROGRAM_DIAGNOSTIC_EVENT_PREFIX
