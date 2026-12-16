@@ -4,7 +4,7 @@ import { z } from "zod";
 import { migrationDigest } from "../recipe-migration-parity.ts";
 import { programCaptureInputSchema, sha256Text } from "../recipes/capture.ts";
 import { loadApplicableStoredRecipeDraft, RecipeNotApplicableError } from "../recipes/drafts.ts";
-import { programCaptureInput } from "../recipes/program-captures.ts";
+import { nativeProgramDocumentCount, programCaptureInput } from "../recipes/program-captures.ts";
 import {
   matchesProgramRegistration,
   isArchiveProgramScope,
@@ -131,12 +131,23 @@ export async function readReviewedPageRepair(
     return repairBlocked("invalidReviewedPageReplacement");
   const before = authority.evidenceAuthority.storedVerification;
   const after = programEvidence.evidenceAuthority.storedVerification;
+  const complete = before?.completeCandidate;
+  const datedEntry =
+    nativeProgramDocumentCount(draft.binding) === 1 &&
+    scopeApproval.review.transport === "directEntry" &&
+    before?.documentRoles &&
+    Object.values(before.documentRoles).every((role) => role === "entry") &&
+    complete?.requiredFields.includes("startDate") &&
+    complete.requiredFields.includes("endDate");
+  const fullSequence =
+    before?.reviewOnly &&
+    complete?.pageSequence &&
+    (["startDate", "endDate", "headliners", "lineup", "ticketStatus", "ticketsUrl"] as const).every(
+      (field) => complete.requiredFields.includes(field),
+    );
   if (
-    !before?.reviewOnly ||
-    !before.completeCandidate?.pageSequence ||
-    !(
-      ["startDate", "endDate", "headliners", "lineup", "ticketStatus", "ticketsUrl"] as const
-    ).every((field) => before.completeCandidate?.requiredFields.includes(field)) ||
+    !before ||
+    !(datedEntry || fullSequence) ||
     !after ||
     !isDeepStrictEqual(authority.allowedFields, programEvidence.allowedFields) ||
     !isDeepStrictEqual(authority.evidenceAuthority, {
