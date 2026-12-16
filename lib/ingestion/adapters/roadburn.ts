@@ -1,4 +1,4 @@
-import { load } from "cheerio";
+import { load, type CheerioAPI } from "cheerio";
 import {
   INGESTION_SCHEMA_VERSION,
   type FestivalCandidate,
@@ -93,16 +93,20 @@ export function discoverRoadburnAnnouncements(html: string, year: number): strin
     throw new Error("Roadburn announcement discovery exceeded its bounded document limit");
   return [...urls];
 }
+function removeHiddenMarkup($: CheerioAPI) {
+  $("script, style, template, nav, header, footer, [hidden], [aria-hidden=true]").remove();
+  $("[style]").each((_, node) => {
+    if (/display\s*:\s*none|visibility\s*:\s*hidden/i.test($(node).attr("style") ?? ""))
+      $(node).remove();
+  });
+}
+
 // The homepage also carries a textual lineup alongside poster-only news.
 function homepageLineup(html: string, editionDate: string): string[] {
   const $ = load(html);
   if ($('head link[rel="canonical"]').length !== 1) return [];
   if (roadburnUrl($('head link[rel="canonical"]').attr("href") ?? "") !== origin + "/") return [];
-  $("script, template, nav, header, footer, [hidden], [aria-hidden=true]").remove();
-  $("[style]").each((_, node) => {
-    if (/display\s*:\s*none|visibility\s*:\s*hidden/i.test($(node).attr("style") ?? ""))
-      $(node).remove();
-  });
+  removeHiddenMarkup($);
   const article = $("article");
   if (article.length !== 1 || !article.text().replace(/\s+/g, " ").includes(editionDate)) return [];
   const section = article.find(".line-up-homepage");
@@ -130,6 +134,32 @@ function homepageLineup(html: string, editionDate: string): string[] {
     }
   }
   return names;
+}
+
+function corroboratedHeadline(html: string, year: number, cardNames: string[]): string | undefined {
+  if (!cardNames.length) return undefined;
+  const $ = load(html);
+  removeHiddenMarkup($);
+  const article = $("article");
+  const heading = article.find("h1");
+  if (article.length !== 1 || heading.length !== 1 || heading.closest("aside").length)
+    return undefined;
+  const title = heading.text().replace(/\s+/g, " ").trim();
+  // Keep the entire claim in the evidence excerpt and bound the whole-name matching work.
+  const prefix = "Homepage cards corroborate announcement headline: ";
+  if (prefix.length + title.length > 500) return undefined;
+  const match = title.match(new RegExp(`^(.+) and many more announced for Roadburn ${year}$`, "i"));
+  if (!match) return undefined;
+
+  // Match whole card names, including compound billings, before consuming a separator.
+  const names = cardNames.map((name) => name.toLowerCase()).sort((a, b) => b.length - a.length);
+  let remaining = match[1].toLowerCase();
+  while (remaining) {
+    const name = names.find((name) => remaining === name || remaining.startsWith(name + ", "));
+    if (!name) return undefined;
+    remaining = remaining.slice(name.length + 2);
+  }
+  return prefix + title;
 }
 
 export function roadburnDocuments(
@@ -237,6 +267,8 @@ export function extractRoadburnCandidate(
     } else
       candidate.warnings.push("Roadburn homepage dates do not match a valid configured edition");
   }
+  const homepageNames =
+    date && candidate.startDate && candidate.endDate ? homepageLineup(home, date[0]) : [];
   const names = new Map<string, string>();
   for (const document of documents) {
     const markup = clean(document.html);
@@ -367,31 +399,33 @@ export function extractRoadburnCandidate(
         }
     }
     for (const name of acts) names.set(name.toLowerCase(), name);
-    if (acts.size)
+    const headline = acts.size
+      ? undefined
+      : corroboratedHeadline(document.html, source.editionYear, homepageNames);
+    if (acts.size || headline)
       candidate.evidence.push({
         field: "lineup",
         sourceUrl: document.url,
         observedAt: fetchedAt,
-        excerpt: `${title}; ${[...acts].join(", ")}; Roadburn ${source.editionYear}`.slice(0, 500),
+        excerpt:
+          headline ??
+          `${title}; ${[...acts].join(", ")}; Roadburn ${source.editionYear}`.slice(0, 500),
       });
     else
       candidate.warnings.push(
         "Current Roadburn announcement exposes no supported artist assertion",
       );
   }
-  if (date && candidate.startDate && candidate.endDate) {
-    const homepageNames = homepageLineup(home, date[0]);
-    for (const name of homepageNames) {
-      if (!names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
-    }
-    if (homepageNames.length)
-      candidate.evidence.push({
-        field: "lineup",
-        sourceUrl: source.url,
-        observedAt: fetchedAt,
-        excerpt: `Current-edition homepage lineup: ${homepageNames.join(", ")}`.slice(0, 500),
-      });
+  for (const name of homepageNames) {
+    if (!names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
   }
+  if (homepageNames.length)
+    candidate.evidence.push({
+      field: "lineup",
+      sourceUrl: source.url,
+      observedAt: fetchedAt,
+      excerpt: `Current-edition homepage lineup: ${homepageNames.join(", ")}`.slice(0, 500),
+    });
   if (names.size) {
     candidate.lineup = [...names.values()];
     candidate.lineupScope = "announcement";
