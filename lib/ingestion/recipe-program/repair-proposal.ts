@@ -12,6 +12,7 @@ import {
   programPairSha256,
   programSelectionTarget,
   readProgramSelectionSource,
+  type ProgramAuthority,
   type StoredProgramDraft,
 } from "../recipes/program-selection.ts";
 import { lockRecipeReviewAdministrator } from "../recipes/review-preflight.ts";
@@ -63,6 +64,19 @@ type RepairCase = Extract<
   { status: "current" }
 >;
 
+function replacesProgram(draft: StoredProgramDraft, replacement: StoredProgramDraft) {
+  return (
+    replacement.editionId === draft.editionId &&
+    replacement.revision > draft.revision &&
+    replacement.recipe.revision > draft.recipe.revision &&
+    replacement.recipe.recipeId === draft.recipe.recipeId &&
+    replacement.recipe.engine === draft.recipe.engine &&
+    replacement.recipe.verificationExecution === draft.recipe.verificationExecution &&
+    replacement.programSha256 !== draft.programSha256 &&
+    isDeepStrictEqual(replacement.binding, draft.binding)
+  );
+}
+
 function selectionTargetDigest({ revision, captures, programEvidence }: RepairTarget) {
   return migrationDigest({
     revision,
@@ -84,15 +98,8 @@ async function loadReplacement(
     const { draft } = current;
     if (
       replacement.kind !== "program" ||
-      replacement.editionId !== draft.editionId ||
-      replacement.revision <= draft.revision ||
-      replacement.recipe.revision <= draft.recipe.revision ||
-      replacement.recipe.recipeId !== draft.recipe.recipeId ||
-      replacement.recipe.engine !== draft.recipe.engine ||
+      !replacesProgram(draft, replacement) ||
       replacement.recipe.verification !== draft.recipe.verification ||
-      replacement.recipe.verificationExecution !== draft.recipe.verificationExecution ||
-      replacement.programSha256 === draft.programSha256 ||
-      !isDeepStrictEqual(replacement.binding, draft.binding) ||
       !(await matchesProgramRegistration(tx, sourceId, replacement, registrationAuditId))
     )
       return null;
@@ -101,6 +108,86 @@ async function loadReplacement(
     if (error instanceof RecipeNotApplicableError) return null;
     throw error;
   }
+}
+
+/** Bind a separately reviewed page pair to the current native failure and its retained control. */
+export async function readReviewedPageRepair(
+  tx: Prisma.TransactionClient,
+  key: CaseKey,
+  replacement: StoredProgramDraft,
+  { captures, programEvidence }: RepairTarget,
+) {
+  const current = await readBoundProgramRepairCase(tx, key);
+  if (current.status === "blocked") return current;
+  const { authority, draft, scopeApproval, failed, metadata } = current;
+  if (
+    !("profile" in authority) ||
+    !("profile" in programEvidence) ||
+    !replacesProgram(draft, replacement) ||
+    !replacement.recipe.verification ||
+    replacement.recipe.verification === draft.recipe.verification ||
+    !scopeApproval
+  )
+    return repairBlocked("invalidReviewedPageReplacement");
+  const before = authority.evidenceAuthority.storedVerification;
+  const after = programEvidence.evidenceAuthority.storedVerification;
+  if (
+    !before?.reviewOnly ||
+    !before.completeCandidate?.pageSequence ||
+    !(
+      ["startDate", "endDate", "headliners", "lineup", "ticketStatus", "ticketsUrl"] as const
+    ).every((field) => before.completeCandidate?.requiredFields.includes(field)) ||
+    !after ||
+    !isDeepStrictEqual(authority.allowedFields, programEvidence.allowedFields) ||
+    !isDeepStrictEqual(authority.evidenceAuthority, {
+      ...programEvidence.evidenceAuthority,
+      storedVerification: { ...after, sha256: before.sha256 },
+    })
+  )
+    return repairBlocked("reviewedPageAuthorityChanged");
+  const source = await readProgramSelectionSource(tx, key.sourceId, replacement);
+  const approval = source && (await readRecipeSourceAuthority(tx, source.scopeKey));
+  if (
+    !approval ||
+    approval.id !== programEvidence.authorityAuditId ||
+    !isDeepStrictEqual(approval.review.fields.toSorted(), scopeApproval.review.fields.toSorted()) ||
+    !isDeepStrictEqual(
+      approval.review.effects.toSorted(),
+      scopeApproval.review.effects.toSorted(),
+    ) ||
+    approval.review.sourceSha256 !== scopeApproval.review.sourceSha256 ||
+    approval.review.transport !== scopeApproval.review.transport
+  )
+    return repairBlocked("reviewedPageAuthorityChanged");
+  if (
+    !isDeepStrictEqual(captures, failed.captures) ||
+    !isDeepStrictEqual(
+      programEvidence.acquisition,
+      failed.documents.map((doc) => doc.acquisition),
+    ) ||
+    programEvidence.expiresAt > metadata.failed.expiresAt ||
+    programEvidence.expiresAt > metadata.healthy.expiresAt
+  )
+    return repairBlocked("reviewedPageCapturesChanged");
+  return {
+    ...current,
+    replacement,
+    replacementAuthority: {
+      ...authority,
+      evidenceAuthority: programEvidence.evidenceAuthority,
+    },
+    receipt: {
+      caseId: key.caseId,
+      caseSha256: migrationDigest(metadata),
+      baselineSha256: migrationDigest(current.baseline),
+      previousPairSha256: metadata.pairSha256,
+      replacementPairSha256: programPairSha256(replacement),
+      previousAuthorityAuditId: scopeApproval.id,
+      replacementAuthorityAuditId: approval.id,
+      failedManifestSha256: metadata.failed.manifestSha256,
+      healthyManifestSha256: metadata.healthy.manifestSha256,
+    },
+  };
 }
 
 async function readProposal(tx: Prisma.TransactionClient, input: Proposal) {
@@ -191,10 +278,10 @@ async function replacementSourceAuthority(
   return (await appendRecipeSourceAuthority(tx, key, actorId, review)).id;
 }
 
-/** Rehearse the registered replacement with retained official inputs and seal its selection target. */
-export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
-  const snapshot = await repairTransaction(db, (tx) => readProposal(tx, input));
-  if (snapshot.status === "blocked") return snapshot;
+async function replayRepair(
+  snapshot: RepairCase & { replacement: StoredProgramDraft },
+  reviewedAuthority?: ProgramAuthority,
+) {
   const { failed, healthy, draft, replacement, authority, baseline, metadata } = snapshot;
   // An empty result cannot independently prove that a broken archive recognizer was repaired.
   if ("profile" in authority && authority.evidenceAuthority.archiveOnly)
@@ -230,26 +317,32 @@ export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
   const newHealthy = await run(replacement.recipe.source, healthyInput);
   if (resultDigest(newHealthy) !== resultDigest(healthyResult))
     return repairBlocked("healthyOutputChanged");
+  const replacementHealthyProof = reviewedAuthority
+    ? await runStoredRecipeVerification(replacement.recipe, healthyInput, replacement.binding)
+    : oldHealthy.verification;
+  if (reviewedAuthority && !isDeepStrictEqual(replacementHealthyProof, oldHealthy.verification))
+    return repairBlocked("healthyVerificationChanged");
   const rawReplacement = await run(replacement.recipe.source, failedInput);
-  const replacementRun = boundCapturedProgramResult(
-    rawReplacement,
-    rawReplacement.status === "parsed" ? failedProof : undefined,
-  );
+  if (rawReplacement.status !== "parsed") return repairBlocked("replacementUnproven");
+  const replacementFailedProof = reviewedAuthority
+    ? await runStoredRecipeVerification(replacement.recipe, failedInput, replacement.binding)
+    : failedProof;
+  const replacementRun = boundCapturedProgramResult(rawReplacement, replacementFailedProof);
   if (replacementRun.result.status !== "parsed") return repairBlocked("replacementUnproven");
   const newFailed = replacementRun.result;
   const fixed = verifyRepairResult(
     replacement,
     failed,
     newFailed,
-    authority,
+    reviewedAuthority ?? authority,
     replacementRun.verification,
   );
   const control = verifyRepairResult(
     replacement,
     healthy,
     newHealthy,
-    authority,
-    oldHealthy.verification,
+    reviewedAuthority ?? authority,
+    replacementHealthyProof,
   );
   if (fixed.status !== "verified" || control.status !== "verified")
     return repairBlocked("replacementUnproven");
@@ -262,6 +355,23 @@ export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
   )
     return repairBlocked("editionIntervalChanged");
 
+  return { status: "verified" as const, newFailed, healthyResult };
+}
+
+export function replayReviewedPageRepair(
+  snapshot: Extract<Awaited<ReturnType<typeof readReviewedPageRepair>>, { status: "current" }>,
+) {
+  return replayRepair(snapshot, snapshot.replacementAuthority);
+}
+
+/** Rehearse the registered parser-only replacement and seal its selection target. */
+export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
+  const snapshot = await repairTransaction(db, (tx) => readProposal(tx, input));
+  if (snapshot.status === "blocked") return snapshot;
+  const replay = await replayRepair(snapshot);
+  if (replay.status === "blocked") return replay;
+  const { failed, replacement, authority, baseline, metadata } = snapshot;
+  const { newFailed, healthyResult } = replay;
   const { registrationAuditId, caseId, sourceId, actorId } = input;
   const expiresAt =
     metadata.failed.expiresAt < metadata.healthy.expiresAt
