@@ -291,7 +291,11 @@ stock. The existing official ticket supplement remains independent.
 
 The Roadburn adapter reads textual artist cards from the official homepage's
 current-edition lineup section as well as supported linked news. Poster-only
-articles are not artist evidence. The two sources contribute additive claims:
+articles are not artist evidence. A current “and many more” headline can be
+corroborated only when every named act matches a whole validated homepage
+card. The headline adds no artists and does not change their order. Unmatched
+headlines without other supported assertions still require review. Both
+sources contribute additive claims:
 new names still require independent review, with no inference about billing,
 completeness or ticket availability.
 
