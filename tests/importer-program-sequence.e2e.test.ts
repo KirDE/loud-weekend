@@ -11,6 +11,7 @@ import { claimRecipeSourceLease, releaseOwnedSourceLease } from "../lib/ingestio
 import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
 import { RECIPE_PROGRAM_ENGINE } from "../lib/ingestion/recipe-program/protocol.ts";
 import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
+import { runStoredRecipeVerification } from "../lib/ingestion/recipe-program/stored-verification.ts";
 // @ts-expect-error Exercise the installed JavaScript relay with the protected repair inspection.
 import { relayLineupRequest } from "../scripts/lineup-review-relay.mjs";
 import {
@@ -25,6 +26,7 @@ import { readRecipeCatalogueContext } from "../lib/ingestion/recipes/catalogue-c
 import {
   recordRecipeSourceAuthority,
   registerRecipeDraft,
+  previewRecipeDraft,
   validateStoredRecipeDraft,
 } from "../lib/ingestion/recipes/drafts.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
@@ -35,7 +37,10 @@ import {
   readRecipeImportEvent,
 } from "../lib/ingestion/recipes/import-event.ts";
 import { reviewProgramCandidateHold } from "../lib/ingestion/recipes/program-candidate-hold.ts";
-import { proveProgramHtmlChainCaptures } from "../lib/ingestion/recipes/program-captures.ts";
+import {
+  programCaptureInput,
+  proveProgramHtmlChainCaptures,
+} from "../lib/ingestion/recipes/program-captures.ts";
 import { programSelectionEvidence } from "../lib/ingestion/recipes/program-selection.ts";
 import { recipeBinding } from "../lib/ingestion/recipes/schema.ts";
 import {
@@ -182,10 +187,16 @@ async function reviewSequence(
   { binding, recipe }: ReturnType<typeof sequence>,
   documentRoles: Record<string, string>,
   effects: string[],
+  reviewOnly = false,
 ) {
   const fields = Object.keys(documentRoles);
   const { revision } = recipe;
-  const stored = await registerRecipeDraft(db, scope, binding, recipe);
+  const stored = await registerRecipeDraft(
+    db,
+    { ...scope, draftRevision: revision },
+    binding,
+    recipe,
+  );
   assert("auditId" in stored);
   const draft = validateStoredRecipeDraft(binding, recipe, revision);
   assert(draft.kind === "program");
@@ -219,8 +230,11 @@ async function reviewSequence(
       storedVerification: {
         sha256: verificationSha256,
         documentRoles,
+        ...(reviewOnly && { reviewOnly: true }),
         completeCandidate: {
-          requiredFields: fields.filter((f) => f !== "ticketsUrl" && f !== "ticketStatus"),
+          requiredFields: reviewOnly
+            ? fields.filter((field) => field !== "status")
+            : fields.filter((field) => field !== "ticketsUrl" && field !== "ticketStatus"),
           pageSequence: true,
         },
       },
@@ -237,7 +251,10 @@ async function reviewSequence(
     selection: { generation: 0, revision: null },
   };
   async function seal(
-    shadow: Extract<Awaited<ReturnType<typeof inspectProgramShadow>>, { status: "captured" }>,
+    shadow: Pick<
+      Extract<Awaited<ReturnType<typeof inspectProgramShadow>>, { status: "captured" }>,
+      "captures" | "acquisition" | "preview"
+    >,
     before: Awaited<ReturnType<typeof readRecipeCatalogueContext>>,
   ) {
     const { captures, acquisition, preview } = shadow;
@@ -900,8 +917,7 @@ test("a sealed announcement publishes the reviewed roster once and retains billi
   );
 });
 
-async function fullAnnouncement(fixture: Awaited<ReturnType<typeof activateRoster>>) {
-  const { slug, origin } = fixture;
+function fullAnnouncementFixture({ slug, origin }: Awaited<ReturnType<typeof sourceFixture>>) {
   const { binding, recipe } = sequence(slug, origin);
   binding.revision = recipe.revision = 2;
   binding.pageSequence = recipeBinding.parse({
@@ -953,6 +969,28 @@ async function fullAnnouncement(fixture: Awaited<ReturnType<typeof activateRoste
       documents:documents.map(({stepId,url,observedAt})=>({role:stepId,url,observedAt})),
       claims:Object.keys(roles).map((field,i)=>({field,role:roles[field],value:values[i],excerpt:String(values[i])}))};
   }`;
+  const lead = "Lead " + slug,
+    act = "Support " + slug,
+    link = origin + "/tickets/";
+  const requestFor =
+    (end: string, repeated = false) =>
+    () =>
+    async (target: string) => {
+      const product = target === origin + "/product.js";
+      const body = product
+        ? JSON.stringify({ type: "Weekend 2027", link, stock: "available" })
+        : target === origin + "/artists/"
+          ? [lead, act, ...(repeated ? [act] : []), "Wave 2027"].join("|")
+          : startDate + " " + end;
+      return new Response(body, {
+        headers: { "content-type": product ? "application/json" : "text/html" },
+      });
+    };
+  return { binding, recipe, roles, lead, act, link, requestFor };
+}
+
+async function fullAnnouncement(fixture: Awaited<ReturnType<typeof activateRoster>>) {
+  const { binding, recipe, roles, lead, act, link, requestFor } = fullAnnouncementFixture(fixture);
   const { targetFor } = await reviewSequence(fixture, { binding, recipe }, roles, [
     "manualReview",
     "publication",
@@ -960,24 +998,223 @@ async function fullAnnouncement(fixture: Awaited<ReturnType<typeof activateRoste
     "otherNotifications",
     "dateMovedNotification",
   ]);
-  const lead = "Lead " + slug,
-    act = "Support " + slug,
-    link = origin + "/tickets/";
-  const requestFor = (end: string) => () => async (target: string) => {
-    const product = target === origin + "/product.js";
-    const body = product
-      ? JSON.stringify({ type: "Weekend 2027", link, stock: "available" })
-      : target === origin + "/artists/"
-        ? lead + "|" + act + "|Wave 2027"
-        : startDate + " " + end;
-    return new Response(body, {
-      headers: { "content-type": product ? "application/json" : "text/html" },
-    });
-  };
   const request = requestFor(endDate);
   const target = await targetFor({ revision: 1, generation: 1 }, request);
   return { lead, act, link, request, target, requestFor, targetFor };
 }
+
+test("only a reviewed administrator selection can repair a parser and verifier on a repeated card", async (t) => {
+  const fixture = await sourceFixture(t);
+  const { scope, source, where, baseline, slug } = fixture;
+  const { binding, recipe, roles, requestFor } = fullAnnouncementFixture(fixture);
+  const old = {
+    ...recipe,
+    source: recipe.source.replace(
+      "    const facts=",
+      '    if(artists.body.split("|").length!==3) throw new Error("Repeated card");\n    const facts=',
+    ),
+    verification: recipe.verification
+      .replace("if(start!==", 'if(artists.body.split("|").length!==3 || start!==')
+      .replace(
+        "Object.keys(roles).slice(0,5)",
+        'Object.keys(roles).filter(field=>field!=="status")',
+      ),
+  };
+  const registered = await reviewSequence(
+    fixture,
+    { binding, recipe: old },
+    roles,
+    ["manualReview"],
+    true,
+  );
+  const before = await baseline();
+  await changeRecipeActivation(db, {
+    ...scope,
+    expectedGeneration: 0,
+    reason: "Select the original review-only pair",
+    target: await registered.targetFor({ revision: null, generation: 0 }, requestFor(endDate)),
+  });
+  await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
+  const claim = await claimRecipeSourceLease(db, { ...scope, owner: randomUUID(), ttlMs: 120_000 });
+  assert(claim);
+  assert.deepEqual(
+    await executeDueRecipe(
+      db,
+      claim,
+      { trigger: "SCHEDULE", sourceCommit: "a".repeat(40) },
+      requestFor(endDate, true),
+    ),
+    { status: "failed", reason: "parser_error" },
+  );
+  const queued = await readRecipeImportEvent(db, claim.pin.attemptId);
+  assert(queued?.profile === "program-repair");
+  const event = programRepairEvent.parse((await prepareImportEvent(db, queued)).event);
+  const inspected = await reviewProgramRepairEvent(db, {
+    ...scope,
+    operation: "inspectProgramRepairEvent",
+    event,
+  });
+  assert(inspected.status === "readyDocuments", JSON.stringify({ status: inspected.status }));
+  const { caseId } = inspected;
+  const failure = await db.importerRecipeCaptureRun.findUniqueOrThrow({
+    where: { pinId: claim.pin.attemptId },
+  });
+  const retained = await readProgramCaptureEvidence(
+    db,
+    {
+      id: failure.id,
+      actorId: scope.actorId,
+    },
+    new Date().toISOString(),
+  );
+  const manifest = readSealedRecipeManifest(failure.manifest, failure.manifestSha256);
+  assert(retained.status === "verified" && manifest?.version === 3);
+  const { captures, chainProof } = retained;
+  assert.deepEqual(
+    await runStoredRecipeVerification(
+      old,
+      programCaptureInput(binding, captures, chainProof),
+      binding,
+    ),
+    { status: "parsed", value: { status: "withheld" } },
+  );
+
+  const deduplicate = (code: string) =>
+    code.replace('artists.body.split("|")', '[...new Set(artists.body.split("|"))]');
+  const sourceOnly = await reviewProgramRepairEvent(db, {
+    ...scope,
+    operation: "applyProgramRepairEvent",
+    caseId,
+    event,
+    source: deduplicate(recipe.source),
+  });
+  assert.partialDeepStrictEqual(sourceOnly, { status: "blocked", reason: "replacementUnproven" });
+  const fixed = {
+    ...old,
+    revision: 10,
+    source: deduplicate(recipe.source),
+    verification: deduplicate(old.verification).replace(
+      'const [lead,act]=artists.body.split("|")',
+      'const [lead,act]=[...new Set(artists.body.split("|"))]',
+    ),
+  };
+  const acquisition = manifest.documents.map((doc) => doc.acquisition);
+  async function replacementTarget(replacement: typeof fixed) {
+    const review = await reviewSequence(
+      fixture,
+      { binding, recipe: replacement },
+      roles,
+      ["manualReview"],
+      true,
+    );
+    const preview = await previewRecipeDraft(
+      db,
+      { sourceId: scope.sourceId, revision: replacement.revision },
+      captures,
+    );
+    return review.seal({ captures, acquisition, preview }, before);
+  }
+  const target = await replacementTarget(fixed);
+  const ordinary = { ...scope, expectedGeneration: 1, reason: "Repair both readers", target };
+  const command = { ...ordinary, reviewedPageRepairCaseId: caseId };
+  const backoff = await db.festivalSource.findUniqueOrThrow({ where });
+  const wrongControl = await replacementTarget({
+    ...fixed,
+    revision: 11,
+    verification: fixed.verification.replace(
+      "excerpt:String(values[i])",
+      'excerpt:"Changed witness"',
+    ),
+  });
+  const editor = await db.user.create({
+    data: { email: randomUUID() + "@example.test", role: "EDITOR" },
+  });
+  await assert.rejects(
+    changeRecipeActivation(db, ordinary),
+    /preserve the current source authority/,
+  );
+  await assert.rejects(
+    changeRecipeActivation(db, { ...command, actorId: editor.id }),
+    /administrator/,
+  );
+  await assert.rejects(
+    changeRecipeActivation(db, { ...command, reviewedPageRepairCaseId: "stale" }),
+    /invalidCase/,
+  );
+  await assert.rejects(
+    changeRecipeActivation(db, { ...command, target: wrongControl }),
+    /healthyVerificationChanged/,
+  );
+  const { programEvidence } = target;
+  assert("profile" in programEvidence);
+  const verification = programEvidence.evidenceAuthority.storedVerification;
+  assert(verification?.completeCandidate);
+  await assert.rejects(
+    changeRecipeActivation(db, {
+      ...command,
+      target: {
+        ...target,
+        programEvidence: {
+          ...programEvidence,
+          evidenceAuthority: {
+            ...programEvidence.evidenceAuthority,
+            storedVerification: {
+              ...verification,
+              completeCandidate: {
+                ...verification.completeCandidate,
+                requiredFields: verification.completeCandidate.requiredFields.toReversed(),
+              },
+            },
+          },
+        },
+      },
+    }),
+    /reviewedPageAuthorityChanged/,
+  );
+  await assert.rejects(
+    changeRecipeActivation(db, {
+      ...command,
+      target: {
+        ...target,
+        captures: [
+          captures[0],
+          { ...captures[1], body: captures[1].body + "\n" },
+          ...captures.slice(2),
+        ],
+      },
+    }),
+    /reviewedPageCapturesChanged/,
+  );
+  assert.equal((await readActiveStoredRecipe(db, source.id, "preview"))?.generation, 1);
+  assert.equal(await findRecipeActivationReceipt(db, command), null);
+  assert.equal((await changeRecipeActivation(db, command)).generation, 2);
+  const active = await readActiveStoredRecipe(db, source.id, "preview");
+  assert(active?.kind === "program");
+  assert.deepEqual(active.recipe, fixed);
+  assert.deepEqual(active.binding, binding);
+  const receipt = await findRecipeActivationReceipt(db, command);
+  assert(receipt);
+  const audit = await db.adminAuditEntry.findUniqueOrThrow({ where: { id: receipt.id } });
+  assert.partialDeepStrictEqual(audit.metadata, {
+    reviewedPageRepair: { caseId, failedManifestSha256: failure.manifestSha256 },
+  });
+  assert.equal(await findRecipeActivationReceipt(db, ordinary), null);
+  await assert.rejects(changeRecipeActivation(db, command), /activation has changed/);
+  assert.deepEqual(await findRecipeActivationReceipt(db, command), receipt);
+  assert.partialDeepStrictEqual(await db.festivalSource.findUniqueOrThrow({ where }), {
+    nextRunAt: backoff.nextRunAt,
+    lastAttemptAt: backoff.lastAttemptAt,
+    lastSuccessAt: backoff.lastSuccessAt,
+    lastError: backoff.lastError,
+    consecutiveFailures: backoff.consecutiveFailures,
+  });
+  assert.equal(
+    await db.ingestionCandidate.count({ where: { attempt: { festivalSlug: slug } } }),
+    0,
+  );
+  assert.equal(await db.catalogPublication.count({ where: { festivalSlug: slug } }), 0);
+  assert.deepEqual(await baseline(), before);
+});
 
 test("a full page recipe replaces only the approved roster and rolls back without legacy", async (t) => {
   const fixture = await activateRoster(t);

@@ -2,7 +2,11 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { hasLegacySourceParser } from "../../sources/repository.ts";
-import { checkPreparedProgramRepair } from "../recipe-program/repair-proposal.ts";
+import {
+  checkPreparedProgramRepair,
+  readReviewedPageRepair,
+  replayReviewedPageRepair,
+} from "../recipe-program/repair-proposal.ts";
 import { migrationDigest } from "../recipe-migration-parity.ts";
 import {
   admissionSelectionEvidence,
@@ -82,6 +86,7 @@ type ActivationChange = {
   reason: string;
   expectedGeneration: number;
   replacesSelectionAuditId?: string;
+  reviewedPageRepairCaseId?: string;
   target: ActivationTarget;
   programRepair?: { preparationId: string; caseId: string; eventId: string };
 };
@@ -116,7 +121,7 @@ function prepareActivationIntent(input: ActivationChange) {
     throw new RecipeSelectionInputError("Invalid captured document");
   }
   const programEvidence = program?.data.programEvidence;
-  const { replacesSelectionAuditId } = input;
+  const { replacesSelectionAuditId, reviewedPageRepairCaseId } = input;
   if (
     replacesSelectionAuditId !== undefined &&
     (!programEvidence ||
@@ -125,6 +130,17 @@ function prepareActivationIntent(input: ActivationChange) {
       !replacesSelectionAuditId.trim())
   )
     throw new RecipeSelectionInputError("Scope replacement requires an explicit program selection");
+  if (
+    reviewedPageRepairCaseId !== undefined &&
+    (!programEvidence ||
+      programRepair ||
+      replacesSelectionAuditId !== undefined ||
+      typeof reviewedPageRepairCaseId !== "string" ||
+      !reviewedPageRepairCaseId.trim())
+  )
+    throw new RecipeSelectionInputError(
+      "Reviewed page repair requires an explicit program selection",
+    );
   // Legacy receipts sort captures. Chains and complete programs bind each position to a role.
   const ordered =
     programEvidence &&
@@ -200,6 +216,7 @@ function prepareActivationIntent(input: ActivationChange) {
     ...(programEvidence ? [programEvidence] : []),
     ...(programRepair ? [programRepair] : []),
     ...(replacesSelectionAuditId ? [{ replacesSelectionAuditId }] : []),
+    ...(reviewedPageRepairCaseId ? [{ reviewedPageRepairCaseId }] : []),
   ];
   return {
     sourceId,
@@ -212,6 +229,7 @@ function prepareActivationIntent(input: ActivationChange) {
     programEvidence,
     programRepair,
     replacesSelectionAuditId,
+    reviewedPageRepairCaseId,
     receiptKey: archiveEvidence
       ? "selectionIntentArchiveV1"
       : admissionEvidence
@@ -235,11 +253,18 @@ async function readProgramSelectionReview(
   db: Pick<PrismaClient, "$transaction">,
   intent: ReturnType<typeof prepareActivationIntent>,
 ) {
-  const { sourceId, actorId, expectedGeneration, revision, programEvidence } = intent;
+  const {
+    sourceId,
+    actorId,
+    expectedGeneration,
+    revision,
+    programEvidence,
+    reviewedPageRepairCaseId,
+  } = intent;
   if (revision === null || !programEvidence) return;
   const context = await db.$transaction(
     async (tx) => {
-      await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+      if (!reviewedPageRepairCaseId) await tx.$executeRaw`SET TRANSACTION READ ONLY`;
       await requireRecipeAdministrator(tx, actorId);
       const active = await tx.importerRecipeActivation.findUnique({ where: { sourceId } });
       if ((active?.generation ?? 0) !== expectedGeneration || active?.revision === revision)
@@ -279,8 +304,23 @@ async function readProgramSelectionReview(
       const initialCardSelection =
         "cardWitness" in programEvidence &&
         active?.revision === programEvidence.cardWitness.revision;
+      const reviewedPageRepair = reviewedPageRepairCaseId
+        ? await readReviewedPageRepair(
+            tx,
+            { sourceId, actorId, caseId: reviewedPageRepairCaseId },
+            draft,
+            { revision, captures: intent.captures, programEvidence },
+          )
+        : undefined;
+      if (reviewedPageRepair?.status === "blocked")
+        throw new RecipeSelectionConflictError(reviewedPageRepair.reason);
       let stockStylesheetRefresh: ProgramStockStylesheetRefresh | undefined;
-      if (active?.revision && !intent.programRepair && "profile" in programEvidence) {
+      if (
+        active?.revision &&
+        !intent.programRepair &&
+        !reviewedPageRepair &&
+        "profile" in programEvidence
+      ) {
         const { profile, allowedFields, evidenceAuthority, authorityAuditId } = programEvidence;
         const proposed = {
           authority: { ...source.identity, profile, allowedFields, evidenceAuthority },
@@ -319,11 +359,16 @@ async function readProgramSelectionReview(
         cardPair,
         initialCardSelection,
         stockStylesheetRefresh,
+        reviewedPageRepair,
       };
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
   );
   const { draft, source, baseline, checkedAt, cardPair, initialCardSelection } = context;
+  if (context.reviewedPageRepair) {
+    const replay = await replayReviewedPageRepair(context.reviewedPageRepair);
+    if (replay.status === "blocked") throw new RecipeSelectionConflictError(replay.reason);
+  }
   const proof = await prepareProgramSelection(
     draft,
     programEvidence,
@@ -335,6 +380,8 @@ async function readProgramSelectionReview(
     initialCardSelection,
   );
   if (proof.status === "blocked") throw new RecipeSelectionConflictError(proof.reason);
+  if (context.reviewedPageRepair)
+    return { ...proof, reviewedPageRepair: context.reviewedPageRepair.receipt };
   const { stockStylesheetRefresh } = context;
   if (stockStylesheetRefresh) {
     if (
@@ -559,6 +606,10 @@ export async function changeRecipeActivation(
     expectedProgram && "stockStylesheetRefresh" in expectedProgram
       ? expectedProgram.stockStylesheetRefresh
       : undefined;
+  const reviewedPageRepair =
+    expectedProgram && "reviewedPageRepair" in expectedProgram
+      ? expectedProgram.reviewedPageRepair
+      : undefined;
   return db.$transaction(
     async (tx) => {
       if (expectedProgram) await lockRecipeReviewAdministrator(tx, intent.actorId);
@@ -619,14 +670,30 @@ export async function changeRecipeActivation(
             throw new RecipeSelectionConflictError(
               "Executable recipe requires exact reviewed direct evidence",
             );
-          archivePredecessor = await requireEquivalentProgramPredecessor(
-            tx,
-            intent,
-            current,
-            expectedProgram.programProof,
-            pair,
-            stockStylesheetRefresh,
-          );
+          if (reviewedPageRepair && intent.programEvidence) {
+            const checked = await readReviewedPageRepair(
+              tx,
+              { ...intent, caseId: reviewedPageRepair.caseId },
+              pair,
+              { revision, captures: intent.captures, programEvidence: intent.programEvidence },
+            );
+            if (
+              checked.status === "blocked" ||
+              !isDeepStrictEqual(checked.receipt, reviewedPageRepair)
+            )
+              throw new RecipeSelectionConflictError(
+                checked.status === "blocked" ? checked.reason : "Reviewed page repair case changed",
+              );
+          } else {
+            archivePredecessor = await requireEquivalentProgramPredecessor(
+              tx,
+              intent,
+              current,
+              expectedProgram.programProof,
+              pair,
+              stockStylesheetRefresh,
+            );
+          }
           programDraft = pair;
         } else {
           if (pair.recipe.linkedAdmission && !intent.admissionEvidence)
@@ -711,8 +778,9 @@ export async function changeRecipeActivation(
         WHERE id = ${intent.sourceId}
           AND (${revision}::int IS NULL OR "leaseRecipeRevision" IS NOT NULL
             OR "leaseExpiresAt" IS NULL OR "leaseExpiresAt" <= (clock_timestamp() AT TIME ZONE 'UTC'))
-          AND (NOT ${Boolean(stockStylesheetRefresh)} OR "leaseExpiresAt" IS NULL
+          AND (NOT ${Boolean(stockStylesheetRefresh || reviewedPageRepair)} OR "leaseExpiresAt" IS NULL
             OR "leaseExpiresAt" <= (clock_timestamp() AT TIME ZONE 'UTC'))
+          AND (NOT ${Boolean(reviewedPageRepair)} OR "deprecatedAt" IS NULL)
           AND (NOT ${Boolean(replacesSelectionAuditId)} OR (
             "leaseOwner" IS NULL AND "leaseExpiresAt" IS NULL AND "leaseRecipeAttemptId" IS NULL
             AND "leaseRecipeRevision" IS NULL AND "leaseRecipeGeneration" IS NULL AND "reviewPinId" IS NULL
@@ -724,14 +792,18 @@ export async function changeRecipeActivation(
         throw new RecipeSelectionConflictError("Scope replacement requires an idle healthy source");
       if (fenced !== 1) {
         throw new RecipeSelectionConflictError(
-          stockStylesheetRefresh
-            ? "Executable stock stylesheet refresh cannot replace a live lease"
-            : "Recipe selection cannot replace a live legacy lease",
+          reviewedPageRepair
+            ? "Reviewed page repair requires an active source without a live lease"
+            : stockStylesheetRefresh
+              ? "Executable stock stylesheet refresh cannot replace a live lease"
+              : "Recipe selection cannot replace a live legacy lease",
         );
       }
 
       const restoredFirstCheck =
-        current?.generation === 1 && (await restoreFirstCheck(tx, intent.sourceId));
+        !reviewedPageRepair &&
+        current?.generation === 1 &&
+        (await restoreFirstCheck(tx, intent.sourceId));
       let lineupInterval: Prisma.InputJsonValue | undefined;
       let admissionProof: Prisma.InputJsonValue | undefined;
       let archiveProof: Prisma.InputJsonValue | undefined;
@@ -900,6 +972,7 @@ export async function changeRecipeActivation(
             ...(restoredFirstCheck && { restoredFirstCheck }),
             ...(replacesSelectionAuditId && { replacesSelectionAuditId }),
             ...(stockStylesheetRefresh && { stockStylesheetRefresh }),
+            ...(reviewedPageRepair && { reviewedPageRepair }),
             ...(intent.programRepair && { programRepair: intent.programRepair }),
           },
         },

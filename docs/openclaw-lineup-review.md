@@ -318,8 +318,10 @@ identified by `pageIndex`. Check its hash. Compare each sample in its own order,
 starting with `entry` and continuing with `page-1` through its last listed page.
 Each file has its own role, URL, format, observation time and digest. A sample
 may contain just the entry. Counts and URLs can differ between samples.
-Preserve the complete ordered input, including JSON pages. Only the parser
-source can change. Discovery, approved routes and the verifier remain fixed.
+Preserve the complete ordered input, including JSON pages. Automated repair
+changes only the parser source and reuses the approved discovery, routes and
+verifier. If the independent verifier also needs a fix, hand the current case
+ID to an administrator for [reviewed pair selection](ingestion-persistence.md#administrator-recipe-api).
 For a route with `logo`, the file is a host-generated JSON projection
 containing the approved URL and SHA-256. Keep it after its bound parent.
 Never download the image or infer artist identity from a filename or hash.

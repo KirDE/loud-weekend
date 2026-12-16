@@ -777,6 +777,31 @@ wire limit. Submit only public-source captures, not credentials or private data.
   retry pause. They preserve the normal schedule. Automatic repairs cannot
   change scope. The audit and receipt digest bind this additional ID,
   so include it when reconciling an uncertain response.
+- When both the parser and verifier need repair, an administrator can use
+  `select` with `reviewedPageRepairCaseId`. This applies to an existing
+  `reviewOnly` complete page sequence whose required fields include start
+  date, end date, headliners, lineup, ticket status and ticket URL.
+  1. Use the case ID and generation from the current
+     [stored parser repair case](openclaw-lineup-review.md#stored-parser-repair).
+     Register both repaired programs with an explicit newer `draftRevision`
+     and recipe revision. Keep the existing binding and verifier execution
+     mode. Record source authority for the exact new pair with the existing
+     fields, evidence roles and effects.
+  2. Build the ordinary executable `target` from the exact failed capture
+     and its ordered acquisition receipts in the retained manifest. Use
+     the replacement's registration and source-authority audit IDs, its
+     sealed manifest and parser output digests, and the current catalogue
+     baseline digest. Set the target expiration within both snapshots'
+     retention windows.
+  3. Submit the target with the case ID, expected generation and audit
+     reason. The server replays both retained snapshots, checks that the
+     parser output and independent proof on the healthy control match the
+     original pair, and verifies the repaired result and edition dates on
+     the failed snapshot. A stale case, live lease or pending review
+     blocks selection. A successful selection preserves native backoff
+     and records the two manifest digests in the selection audit. To
+     reconcile an uncertain response, send the same fields, including the
+     case ID, to `selectionReceipt`.
 - To inspect or decide a staged candidate, use the [recipe review API](ingestion-agent-review.md#administrator-recipe-review-api).
 
 Executable drafts use `recipe: { version: 2, recipeId, revision, engine:

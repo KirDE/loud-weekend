@@ -105,6 +105,7 @@ const selection = {
   sourceId: id,
   expectedGeneration: z.int().min(0).max(2147483646),
   replacesSelectionAuditId: id.optional(),
+  reviewedPageRepairCaseId: id.optional(),
   reason: z.string().max(300),
   target: z
     .union([
