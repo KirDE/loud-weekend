@@ -131,8 +131,9 @@ would exceed that payload. Later observations record the size failure and
 follow the existing parser retry schedule. Prior recipes retain their
 original representation and digests.
 
-The protected repair operation replaces only the parser under the same
-verified scope. A different verifier requires its own authority review.
+Automated protected repair replaces only the parser under the same verified
+scope. A different verifier requires its own authority review and the
+administrator pair selection described below.
 A scope approved for manual review can stage an exact change for inspection.
 A mixed roster and dates decision still requires a supported protected
 approval before moving a source that relies on positive manual publication.
@@ -778,9 +779,14 @@ wire limit. Submit only public-source captures, not credentials or private data.
   change scope. The audit and receipt digest bind this additional ID,
   so include it when reconciling an uncertain response.
 - When both the parser and verifier need repair, an administrator can use
-  `select` with `reviewedPageRepairCaseId`. This applies to an existing
-  `reviewOnly` complete page sequence whose required fields include start
-  date, end date, headliners, lineup, ticket status and ticket URL.
+  `select` with `reviewedPageRepairCaseId` for either of these existing profiles.
+  - A single HTML page with `directEntry` source authority, including an
+    approved `entryFetchPath`. The `completeCandidate` verifier must require
+    `startDate` and `endDate` and assign all its field roles to `entry`.
+    `reviewOnly` is optional and its existing value is preserved.
+  - A `reviewOnly` complete page sequence whose required fields include start
+    date, end date, headliners, lineup, ticket status and ticket URL.
+
   1. Use the case ID and generation from the current
      [stored parser repair case](openclaw-lineup-review.md#stored-parser-repair).
      Register both repaired programs with an explicit newer `draftRevision`
