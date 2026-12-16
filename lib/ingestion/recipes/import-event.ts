@@ -3,7 +3,10 @@ import { z } from "zod";
 import { fingerprint } from "../agent-contract.ts";
 import { currentCampingEvidence } from "../camping-candidate.ts";
 import { recipeEventPrefix, queueImportEvent } from "../import-event-queue.ts";
-import { hasStoredVerificationChild } from "../recipe-program/stored-verification.ts";
+import {
+  hasStoredVerificationChild,
+  reviewsPageSequenceRoster,
+} from "../recipe-program/stored-verification.ts";
 import { readActiveStoredRecipe } from "./activation.ts";
 import { readAdmissionEventHold } from "./admission-event-hold.ts";
 import { readArchiveEventHold } from "./archive-event-hold.ts";
@@ -69,7 +72,12 @@ export const candidateWarningDecision = z.enum([
 ]);
 const candidateDispatch = admissionDispatch.extend({
   profile: z.literal("candidate"),
-  decision: z.union([candidateWarningDecision, z.enum(["rosterAdditions", "camping"])]).optional(),
+  decision: z
+    .union([
+      candidateWarningDecision,
+      z.enum(["rosterAdditions", "pageRosterAdditions", "camping"]),
+    ])
+    .optional(),
 });
 const programRepairDispatch = failure.extend({
   profile: z.literal("program-repair"),
@@ -175,18 +183,33 @@ export async function readRecipeImportEvent(db: Prisma.TransactionClient, attemp
           outboxKey(attemptId, { profile: "candidate", decision: "warningHold" }),
           outboxKey(attemptId, { profile: "candidate", decision: "admissionWarningHold" }),
           outboxKey(attemptId, { profile: "candidate", decision: "rosterAdditions" }),
+          outboxKey(attemptId, { profile: "candidate", decision: "pageRosterAdditions" }),
         ],
       },
     },
     select: { key: true, payload: true },
   });
-  if (rows.length !== 1) return null;
-  const [row] = rows;
-  const parsed = outbox.safeParse(row.payload);
-  return parsed.success &&
-    parsed.data.attemptId === attemptId &&
-    row.key === outboxKey(attemptId, parsed.data)
-    ? parsed.data
+  const events = rows.map((row) => {
+    const parsed = outbox.safeParse(row.payload);
+    return parsed.success &&
+      parsed.data.attemptId === attemptId &&
+      row.key === outboxKey(attemptId, parsed.data)
+      ? parsed.data
+      : null;
+  });
+  if (events.length === 1) return events[0];
+  if (events.length !== 2) return null;
+  // Recovery retains the original hold outbox for its durable audit receipt.
+  const roster = events.find(
+    (event) => event?.profile === "candidate" && event.decision === "pageRosterAdditions",
+  );
+  const hold = events.find(
+    (event) => event?.profile === "candidate" && event.decision === "completeCandidateHold",
+  );
+  return roster &&
+    hold &&
+    fingerprint({ ...hold, decision: "pageRosterAdditions" }) === fingerprint(roster)
+    ? roster
     : null;
 }
 
@@ -441,6 +464,10 @@ export async function prepareRecipeImportEvent(
                   (dispatch.decision === "completeCandidateHold" &&
                     !selection.programAuthority.evidenceAuthority.storedVerification
                       ?.completeCandidate) ||
+                  (dispatch.decision === "pageRosterAdditions" &&
+                    !reviewsPageSequenceRoster(
+                      selection.programAuthority.evidenceAuthority.storedVerification,
+                    )) ||
                   (dispatch.decision === "rosterAdditions" &&
                     !selection.programAuthority.evidenceAuthority.storedVerification
                       ?.reviewRosterAdditions &&

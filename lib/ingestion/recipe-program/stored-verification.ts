@@ -129,6 +129,20 @@ export function isDirectDiagnosticEntry(binding: RecipeBinding) {
   );
 }
 
+/** Manual-review scope for complete, independently verified page-sequence billing. */
+export function reviewsPageSequenceRoster(verification?: StoredVerificationAuthority) {
+  const complete = verification?.completeCandidate;
+  const roles = verification?.documentRoles;
+  return Boolean(
+    verification?.reviewOnly &&
+    complete?.pageSequence &&
+    complete.requiredFields.includes("startDate") &&
+    complete.requiredFields.includes("endDate") &&
+    complete.requiredFields.includes("lineup") &&
+    roles?.lineup,
+  );
+}
+
 export function reviewsDatedAnnouncement(verification?: StoredVerificationAuthority) {
   return Boolean(
     verification?.reviewRosterAdditions &&

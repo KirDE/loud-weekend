@@ -2,7 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { artistAliasIndex, type AliasArtist } from "../../catalog/artist-aliases.ts";
 import type { Festival } from "../../domain/festival.ts";
 import { notificationEventsForChanges } from "../notification-events.ts";
-import { evaluateCandidate } from "../policy.ts";
+import { APPROVED_SCOPE_REVIEW, evaluateCandidate } from "../policy.ts";
 import { campingReview } from "../camping-candidate.ts";
 import { campingSourceHost } from "../../catalog/camping-facts.ts";
 import {
@@ -248,7 +248,7 @@ export async function planProgramCandidate(
     entryEvidenceUrl(candidate, baseline.year, match),
   );
   if (policy === true && result.changes.length && !result.reviewReasons.length)
-    result.reviewReasons.push("The approved source scope requires review of changes");
+    result.reviewReasons.push(APPROVED_SCOPE_REVIEW);
   if (policy === true) result.publishable = false;
   const cityChange = result.changes.find(({ field }) => field === "city");
   if (cityChange) {

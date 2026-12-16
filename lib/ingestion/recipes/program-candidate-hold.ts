@@ -146,8 +146,13 @@ export async function reviewProgramCandidateHold(
             (!planSha256 ||
               planSha256 !==
                 completeCandidateHoldDigest(programCandidate, plan.result, Boolean(policy)) ||
-              (match.programReviewRosterAdditions &&
-                (await planProgramRosterAdditions(tx, baseline, plan))))
+              ((match.programReviewRosterAdditions || match.programReviewPageSequenceRoster) &&
+                (await planProgramRosterAdditions(
+                  tx,
+                  baseline,
+                  plan,
+                  match.programReviewPageSequenceRoster,
+                ))))
           )
             return blocked("candidateDecisionUnproven");
           if (!(await programDiagnosticEpisodeIsOpen(tx, diagnostic.episodeSha256)))

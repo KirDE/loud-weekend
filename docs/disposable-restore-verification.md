@@ -19,7 +19,7 @@ For a rehearsal that includes recipe recovery, add the object returned by
 as the top-level `recipeRecovery` field in the same manifest. Keep the existing
 `sha256` and `counts`. All versions require every scope, including scopes with
 zero rows. Each scope contains `rows` and a lowercase SHA-256 digest. Use the
-default version 6 for new snapshots. The restore verifier selects the recorded
+default version 7 for new snapshots. The restore verifier selects the recorded
 version for historical manifests.
 
 Obtain the fingerprints independently, before the restore, using an already
@@ -44,7 +44,8 @@ playlist, notification and provider checkpoints while version 1 retains its
 original publication scope. Version 3 includes queued native diagnostic holds,
 version 4 adds versioned native admission-warning holds, and version 5 adds
 reviewed roster-candidate state. Version 6 covers the second candidate queue
-used by camping approvals. Historical manifests retain their original
+used by camping approvals and complete candidate holds. Version 7 adds the
+page-sequence roster review queue. Historical manifests retain their original
 queue scope. The playlist refresh rows retain plans and write intents.
 The operational state scope includes each linked job's Spotify and YouTube
 provider checkpoints, Spotify discovery progress, recipe-specific state and

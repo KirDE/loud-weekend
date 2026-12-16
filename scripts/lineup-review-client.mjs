@@ -129,7 +129,10 @@ export function runDateReviewClient(args, config, launch) {
     admissionWarning ||
     action === "candidate-warning-inspect" ||
     action === "candidate-warning-hold";
-  const roster = action === "candidate-roster-inspect" || action === "candidate-roster-approve";
+  const pageRoster =
+    action === "candidate-page-roster-inspect" || action === "candidate-page-roster-approve";
+  const roster =
+    pageRoster || action === "candidate-roster-inspect" || action === "candidate-roster-approve";
   const camping = action === "candidate-camping-inspect" || action === "candidate-camping-approve";
   const candidate =
     completeHold ||
@@ -143,7 +146,7 @@ export function runDateReviewClient(args, config, launch) {
     profile: candidate ? "candidate" : "dates",
     ...(warning && { decision: admissionWarning ? "admissionWarningHold" : "warningHold" }),
     ...(completeHold && { decision: "completeCandidateHold" }),
-    ...(roster && { decision: "rosterAdditions" }),
+    ...(roster && { decision: pageRoster ? "pageRosterAdditions" : "rosterAdditions" }),
     ...(camping && { decision: "camping" }),
     notice: "review",
     eventId,
@@ -160,6 +163,7 @@ export function runDateReviewClient(args, config, launch) {
       "dates-inspect",
       "candidate-inspect",
       "candidate-roster-inspect",
+      "candidate-page-roster-inspect",
       "candidate-camping-inspect",
       "candidate-warning-inspect",
       "candidate-complete-inspect",
@@ -172,8 +176,11 @@ export function runDateReviewClient(args, config, launch) {
       "candidate-complete-hold",
     ].includes(action) && args.length === 10;
   const scopedApproval =
-    ["candidate-roster-approve", "candidate-camping-approve"].includes(action) &&
-    args.length === 10;
+    [
+      "candidate-roster-approve",
+      "candidate-page-roster-approve",
+      "candidate-camping-approve",
+    ].includes(action) && args.length === 10;
   const approval =
     ["dates-approve", "candidate-approve"].includes(action) &&
     args.length === 11 &&
@@ -215,7 +222,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     "candidate-inspect",
     "candidate-approve",
     "candidate-roster-inspect",
+    "candidate-page-roster-inspect",
     "candidate-roster-approve",
+    "candidate-page-roster-approve",
     "candidate-camping-inspect",
     "candidate-camping-approve",
     "candidate-warning-inspect",
