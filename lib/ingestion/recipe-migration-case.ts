@@ -1,6 +1,7 @@
 import { artistAliasIndex, type AliasArtist } from "../catalog/artist-aliases.ts";
 import { editionDateProblem, isCalendarDate } from "../domain/edition-dates.ts";
 import type { Festival } from "../domain/festival.ts";
+import { hasOfficialMarkupAdapter } from "./adapters/official-markup.ts";
 import { extractFestivalCandidate } from "./extract.ts";
 import { evaluateCandidate } from "./policy.ts";
 import {
@@ -51,6 +52,8 @@ type Case = {
     priorOrder?: MigrationJson;
   };
 };
+
+export class LegacyMigrationParserUnavailableError extends Error {}
 
 function compareLineupInterval(
   expected: { startDate: string | null; endDate: string | null },
@@ -227,6 +230,13 @@ export function replaySingleDocumentMigrationCase(input: Case) {
   ) {
     throw new Error("Migration fixture must pin one source and edition");
   }
+  if (
+    source.strategies.includes("official_markup") &&
+    !hasOfficialMarkupAdapter(source.festivalSlug)
+  )
+    throw new LegacyMigrationParserUnavailableError(
+      "Historical official markup adapter is unavailable for " + source.festivalSlug,
+    );
 
   const pair = validateRecipePair(binding, recipe);
   const primaryUrl = pair.binding.origin + pair.binding.entryPath;

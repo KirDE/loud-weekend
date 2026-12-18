@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  LegacyMigrationParserUnavailableError,
   replaySingleDocumentMigrationCase,
   reportSingleDocumentMigrationCase,
   resolveMigrationLineupLabels,
@@ -111,6 +112,28 @@ test("wrong edition is not filled from the configured year", () => {
 });
 
 const revisions = { legacy: "a".repeat(40), recipe: "b".repeat(40) };
+
+test("historical comparison reports an unavailable official adapter without running a partial dispatcher", () => {
+  const input = scenario(2027, ["Original Act", "New Act", "Third Act", "Fourth Act"]);
+  input.source.strategies = ["html_fallback", "official_markup"];
+  assert.throws(
+    () => reportSingleDocumentMigrationCase(input, revisions),
+    LegacyMigrationParserUnavailableError,
+  );
+  const binding = {
+    sourceId: input.sourceId,
+    editionId: input.editionId,
+    lane: "singleDocumentCatalogue",
+  };
+  const ledger = buildSingleDocumentMigrationLedger(binding, revisions, {
+    unchanged: { input, inputDigest: "1".repeat(64), baselineDigest: "2".repeat(64) },
+  });
+  assert.deepEqual(ledger.cases[0], {
+    scenario: "unchanged",
+    blocker: "legacyParserUnavailable",
+    report: null,
+  });
+});
 
 test("offline sealed billing distinguishes a new headliner, no-op, and rejected role changes", () => {
   const names = ["Original Act", "Featured Act"];

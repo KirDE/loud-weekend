@@ -242,6 +242,8 @@ failure cases separately. Supply the expected digests from the approved retained
 case and catalogue baseline independently of the replay payload. A missing case,
 context or digest mismatch, unexpected decision, or unreconciled difference is
 recorded as a blocker. Manual and unsupported lanes do not enter the runner.
+When an official markup adapter has been retired, the ledger records
+`legacyParserUnavailable` and leaves the historical comparison unavailable.
 The ledger remains diagnostic; it does not authorize cutover.
 
 The [organizer runner](../../lib/ingestion/recipe-migration-organizer.ts)

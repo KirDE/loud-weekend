@@ -1,4 +1,7 @@
-import { reportSingleDocumentMigrationCase } from "./recipe-migration-case.ts";
+import {
+  LegacyMigrationParserUnavailableError,
+  reportSingleDocumentMigrationCase,
+} from "./recipe-migration-case.ts";
 
 import { reportOrganizerMigrationCase } from "./recipe-migration-organizer.ts";
 
@@ -42,8 +45,13 @@ function reportScenario<Input>(
   let report: Report;
   try {
     report = replay(item.input, item.dispositions);
-  } catch {
-    return record(null, "caseNotReplayable");
+  } catch (error) {
+    return record(
+      null,
+      error instanceof LegacyMigrationParserUnavailableError
+        ? "legacyParserUnavailable"
+        : "caseNotReplayable",
+    );
   }
   const { legacy } = report.comparison.context;
   if (legacy.inputDigest !== item.inputDigest || legacy.baselineDigest !== item.baselineDigest)
