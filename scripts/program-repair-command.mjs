@@ -27,18 +27,22 @@ export const textSha256 = (text) => createHash("sha256").update(text, "utf8").di
 
 const validSource = (source) =>
   typeof source === "string" &&
-  source.length > 0 &&
+  !!source.trim() &&
+  !source.includes("\0") &&
   source.isWellFormed() &&
   Buffer.byteLength(source, "utf8") <= programRepairSourceLimit;
 
 export function validProgramRepairRequest(request) {
-  const { event, operation, caseId, source } = request ?? {};
+  const { event, operation, caseId, source, verification } = request ?? {};
   if (event?.kind !== "recipe" || event.profile !== "program-repair" || !validDispatchEvent(event))
     return false;
   if (operation === inspectProgramRepair) return hasKeys(request, "event,operation");
   return (
     operation === applyProgramRepair &&
-    hasKeys(request, "caseId,event,operation,source") &&
+    (verification === undefined
+      ? hasKeys(request, "caseId,event,operation,source")
+      : hasKeys(request, "caseId,event,operation,source,verification") &&
+        validSource(verification)) &&
     matches(caseId, identifier) &&
     validSource(source)
   );
@@ -315,6 +319,11 @@ function repairInspection(body, event) {
   if (pair.length > 1 || keys.some((key) => pair.includes(key) !== (failed?.[key] !== undefined)))
     throw new Error("Incomplete program repair pair");
   const [linkedKey] = pair;
+  if (
+    body.verification !== undefined &&
+    (linkedKey || body.status !== "ready" || !validSource(body.verification?.text))
+  )
+    throw new Error("Invalid program repair verifier");
   if ((body.status === "readyChain") !== (linkedKey === "chainedHtml"))
     throw new Error("Invalid chained program repair response");
   const linked = healthy?.[linkedKey];
@@ -389,6 +398,9 @@ function repairInspection(body, event) {
     generation,
     revision,
     program: artifact(program, programRepairSourceLimit),
+    ...(body.verification && {
+      verification: artifact(body.verification, programRepairSourceLimit),
+    }),
     ...(documents
       ? repairDocuments(body, origin)
       : {
@@ -428,7 +440,11 @@ export function executeProgramRepair(command, args, request, launch, blockedExit
     body?.status === "applied" &&
     body.eventId === request.event.eventId &&
     matches(body.caseId, identifier) &&
-    (request.operation !== applyProgramRepair || request.caseId === body.caseId) &&
+    (body.verificationSha256 === undefined || matches(body.verificationSha256, digest)) &&
+    (request.operation !== applyProgramRepair ||
+      (request.caseId === body.caseId &&
+        body.programSha256 === textSha256(request.source) &&
+        body.verificationSha256 === (request.verification && textSha256(request.verification)))) &&
     matches(body.auditId, identifier) &&
     matches(body.programSha256, digest) &&
     Number.isSafeInteger(body.revision) &&
@@ -445,6 +461,7 @@ export function executeProgramRepair(command, args, request, launch, blockedExit
       revision: body.revision,
       generation: body.generation,
       programSha256: body.programSha256,
+      ...(body.verificationSha256 && { verificationSha256: body.verificationSha256 }),
       terminalMessage: body.terminalMessage,
       ...(request.operation === inspectProgramRepair && { noReply: true }),
     };

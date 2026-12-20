@@ -779,6 +779,38 @@ export async function readBoundProgramRepairCase(
   return current;
 }
 
+/** An event can repair only a withheld single-page proof. Sequence pairs still need administrator review. */
+export function pageRepairVerification(
+  current: Extract<Awaited<ReturnType<typeof readBoundProgramRepairCase>>, { status: "current" }>,
+  mode: "event" | "administrator",
+) {
+  const { authority, draft, scopeApproval, failed } = current;
+  if (!scopeApproval || !("profile" in authority) || !draft.recipe.verification) return;
+  const before = authority.evidenceAuthority.storedVerification;
+  const complete = before?.completeCandidate;
+  const datedEntry =
+    nativeProgramDocumentCount(draft.binding) === 1 &&
+    scopeApproval.review.transport === "directEntry" &&
+    before?.documentRoles &&
+    Object.values(before.documentRoles).every((role) => role === "entry") &&
+    complete?.requiredFields.includes("startDate") &&
+    complete.requiredFields.includes("endDate");
+  if (mode === "event") {
+    const proof = failed.verificationResult;
+    return datedEntry &&
+      isDeepStrictEqual(proof, { status: "parsed", value: { status: "withheld" } })
+      ? before
+      : undefined;
+  }
+  const fullSequence =
+    before?.reviewOnly &&
+    complete?.pageSequence &&
+    (["startDate", "endDate", "headliners", "lineup", "ticketStatus", "ticketsUrl"] as const).every(
+      (field) => complete.requiredFields.includes(field),
+    );
+  return datedEntry || fullSequence ? before : undefined;
+}
+
 /** Protected operator input. Raw evidence and executable source are read only after both pins are revalidated. */
 export function readProgramRepairCase(db: PrismaClient, key: SourceKey & { caseId: string }) {
   return repairTransaction(db, async (tx) => {
@@ -874,6 +906,9 @@ export function readProgramRepairCase(db: PrismaClient, key: SourceKey & { caseI
         endDate: baseline.endDate,
       },
       sourceUrlSha256: sha256Text(authority.sourceUrl),
+      verification: pageRepairVerification(current, "event")
+        ? draft.recipe.verification
+        : undefined,
       followLinkPattern: followProgramHtmlChild(draft.binding)?.followLinkPattern,
       ticketSupplement: supplement,
       pageSequence: sequence && {

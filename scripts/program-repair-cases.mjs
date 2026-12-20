@@ -51,10 +51,14 @@ async function replaceArtifact(directory, name, text) {
 }
 
 export async function saveRepairCase(result, root = caseRoot) {
-  const { eventId, program, healthy, failed, ...proof } = result;
+  const { eventId, program, verification, healthy, failed, ...proof } = result;
   const directory = await caseDirectory(root, eventId, true);
   const contents = [program.text, healthy.text, failed.text];
   const originalsToWrite = [...originals];
+  if (verification) {
+    originalsToWrite.push("verification.js");
+    contents.push(verification.text);
+  }
   const extraDocuments = [healthy, failed].flatMap((capture, group) =>
     (capture.extraDocuments ?? []).map(({ text, ...part }, index) => {
       const sample = group ? "failed" : "healthy";
@@ -110,6 +114,7 @@ export async function saveRepairCase(result, root = caseRoot) {
     eventId,
     directory,
     programSha256: program.sha256,
+    ...(verification && { verificationSha256: verification.sha256 }),
     healthyDocumentSha256: healthy.sha256,
     failedDocumentSha256: failed.sha256,
     ...(pageIndex ? { pageIndex } : extraDocuments.length && { extraDocuments }),
@@ -150,6 +155,7 @@ export async function removeRepairOriginals(eventId, root = caseRoot) {
   await Promise.all(
     [
       ...originals,
+      "verification.js",
       ...linkedOriginals,
       ...requiredHtmlOriginals,
       ...chainOriginals,
@@ -163,10 +169,10 @@ export async function removeRepairOriginals(eventId, root = caseRoot) {
   );
 }
 
-export async function readRepairReplacement(eventId, root = caseRoot) {
+export async function readRepairReplacement(eventId, root = caseRoot, verifier = false) {
   const directory = await caseDirectory(root, eventId, false);
   const input = await open(
-    join(directory, "replacement.js"),
+    join(directory, verifier ? "replacement-verification.js" : "replacement.js"),
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
   );
   try {

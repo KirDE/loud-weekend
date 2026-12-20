@@ -17,7 +17,7 @@ import { prepareProgramRepair } from "./repair-proposal.ts";
 
 type RepairCommand = { actorId: string; event: ProgramRepairEvent } & (
   | { operation: "inspectProgramRepairEvent" }
-  | { operation: "applyProgramRepairEvent"; caseId: string; source: string }
+  | { operation: "applyProgramRepairEvent"; caseId: string; source: string; verification?: string }
 );
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/u);
@@ -29,6 +29,7 @@ const applied = z.object({
 const repairMetadata = z.object({
   programRepair: z.object({
     preparationId: z.string().min(1),
+    verificationSha256: digest.optional(),
     eventId: digest,
     caseId: z.string().min(1),
   }),
@@ -57,7 +58,8 @@ async function readAppliedRepair(db: PrismaClient, { sourceId, eventId }: Progra
   if (duplicate || !decision.success || !metadata.success)
     throw new RecipeSelectionConflictError("Program repair receipt is inconsistent");
   const { revision, generation, programProof } = decision.data;
-  const { caseId } = metadata.data.programRepair;
+  const { caseId, verificationSha256 } = metadata.data.programRepair;
+  const subject = verificationSha256 ? "Парсер и верификатор обновлены" : "Парсер обновлён";
   return {
     status: "applied" as const,
     caseId,
@@ -66,7 +68,8 @@ async function readAppliedRepair(db: PrismaClient, { sourceId, eventId }: Progra
     revision,
     generation,
     programSha256: programProof.programSha256,
-    terminalMessage: `Парсер обновлён в БД до версии ${revision}. Случай ${caseId}, аудит ${record.id}.`,
+    ...(verificationSha256 && { verificationSha256 }),
+    terminalMessage: `${subject} в БД до версии ${revision}. Случай ${caseId}, аудит ${record.id}.`,
   };
 }
 
@@ -75,6 +78,7 @@ async function registerReplacement(
   sourceId: string,
   previous: StoredProgramDraft,
   source: string,
+  verification = previous.recipe.verification,
 ) {
   const { editionId, binding, recipe } = previous;
   const programSha256 = sha256Text(source);
@@ -101,7 +105,7 @@ async function registerReplacement(
       isDeepStrictEqual(saved.binding, binding) &&
       saved.recipe.recipeId === recipe.recipeId &&
       saved.recipe.engine === recipe.engine &&
-      saved.recipe.verification === recipe.verification &&
+      saved.recipe.verification === verification &&
       saved.recipe.verificationExecution === recipe.verificationExecution &&
       saved.recipe.revision > recipe.revision &&
       saved.recipe.source === source
@@ -118,11 +122,27 @@ async function registerReplacement(
     db,
     { sourceId, editionId, actorId: OPERATOR_ID, draftRevision: revision },
     binding,
-    { ...recipe, revision, source },
+    { ...recipe, revision, source, ...(verification && { verification }) },
   );
   if (!("auditId" in registered))
     throw new RecipeSelectionConflictError("Program repair registration is incomplete");
   return registered;
+}
+
+function matchesSubmission(
+  receipt: NonNullable<Awaited<ReturnType<typeof readAppliedRepair>>>,
+  {
+    caseId,
+    source,
+    verification,
+  }: Extract<RepairCommand, { operation: "applyProgramRepairEvent" }>,
+) {
+  return (
+    receipt.caseId === caseId &&
+    receipt.programSha256 === sha256Text(source) &&
+    receipt.verificationSha256 ===
+      (verification === undefined ? undefined : sha256Text(verification))
+  );
 }
 
 export async function reviewProgramRepairEvent(db: PrismaClient, command: RepairCommand) {
@@ -132,11 +152,15 @@ export async function reviewProgramRepairEvent(db: PrismaClient, command: Repair
     throw new RecipeAdministratorRequiredError("Program repairs require the operator");
   if (!(await db.$transaction((tx) => readProgramRepairEvent(tx, event))))
     return blocked("eventNotCurrent", true);
+  if (
+    command.operation === "applyProgramRepairEvent" &&
+    (!isRecipeProgramSource(command.source) ||
+      (command.verification !== undefined && !isRecipeProgramSource(command.verification)))
+  )
+    return blocked("invalidReplacement");
   const completed = await readAppliedRepair(db, event);
   if (completed) {
-    return operation === "inspectProgramRepairEvent" ||
-      (completed.caseId === command.caseId &&
-        completed.programSha256 === sha256Text(command.source))
+    return operation === "inspectProgramRepairEvent" || matchesSubmission(completed, command)
       ? completed
       : blocked("repairAlreadyApplied", true);
   }
@@ -176,13 +200,15 @@ export async function reviewProgramRepairEvent(db: PrismaClient, command: Repair
       generation: inspected.generation,
       revision: inspected.program.revision,
       program: { sha256: inspected.program.sha256, text: inspected.program.source },
+      ...(inspected.verification && {
+        verification: { sha256: sha256Text(inspected.verification), text: inspected.verification },
+      }),
       healthy: sample(inspected.healthy),
       failed: sample(inspected.failed),
     };
   }
 
-  const { caseId, source } = command;
-  if (!isRecipeProgramSource(source)) return blocked("invalidReplacement");
+  const { caseId, source, verification } = command;
   const context = await readProgramRepairCase(db, { actorId, sourceId, caseId });
   if (context.status === "blocked") return context;
   if (context.failureAuditId !== failureAuditId) return blocked("caseMismatch");
@@ -193,13 +219,20 @@ export async function reviewProgramRepairEvent(db: PrismaClient, command: Repair
   if (previous.kind !== "program" || previous.programSha256 !== context.program.sha256)
     return blocked("selectionChanged");
   if (previous.recipe.source === source) return blocked("replacementUnchanged");
-  const registered = await registerReplacement(db, sourceId, previous, source);
+  if (
+    verification !== undefined &&
+    (!context.verification || context.verification === verification)
+  )
+    return blocked("invalidReviewedPageReplacement");
+  const verificationSha256 = verification && sha256Text(verification);
+  const registered = await registerReplacement(db, sourceId, previous, source, verification);
   const proof = await prepareProgramRepair(db, {
     actorId,
     sourceId,
     caseId,
     revision: registered.revision,
     registrationAuditId: registered.auditId,
+    replacementVerificationSha256: verificationSha256,
   });
   if (proof.status === "blocked") return proof;
   try {
@@ -209,16 +242,21 @@ export async function reviewProgramRepairEvent(db: PrismaClient, command: Repair
       expectedGeneration: proof.expectedGeneration,
       target: proof.target,
       reason: "Repair the exact native parser failure",
-      programRepair: { caseId, eventId, preparationId: proof.preparationId },
+      programRepair: {
+        caseId,
+        eventId,
+        preparationId: proof.preparationId,
+        ...(verificationSha256 && { verificationSha256 }),
+      },
     });
   } catch (error) {
     const replay = await readAppliedRepair(db, event);
-    if (replay?.caseId === caseId && replay.programSha256 === sha256Text(source)) return replay;
+    if (replay && matchesSubmission(replay, command)) return replay;
     if (error instanceof RecipeSelectionConflictError) return blocked("caseNotCurrent");
     throw error;
   }
   const receipt = await readAppliedRepair(db, event);
-  if (!receipt || receipt.caseId !== caseId || receipt.programSha256 !== sha256Text(source))
+  if (!receipt || !matchesSubmission(receipt, command))
     throw new RecipeSelectionConflictError("Program repair applied receipt disappeared");
   return receipt;
 }

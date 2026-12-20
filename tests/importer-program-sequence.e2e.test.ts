@@ -1104,6 +1104,18 @@ test("only a reviewed administrator selection can repair a parser and verifier o
       'const [lead,act]=[...new Set(artists.body.split("|"))]',
     ),
   };
+  assert(!inspected.verification);
+  assert.partialDeepStrictEqual(
+    await reviewProgramRepairEvent(db, {
+      ...scope,
+      operation: "applyProgramRepairEvent",
+      event,
+      caseId,
+      source: fixed.source,
+      verification: fixed.verification,
+    }),
+    { status: "blocked", reason: "invalidReviewedPageReplacement" },
+  );
   const acquisition = manifest.documents.map((doc) => doc.acquisition);
   async function replacementTarget(replacement: typeof fixed) {
     const review = await reviewCompleteProgram(
@@ -1222,7 +1234,7 @@ test("only a reviewed administrator selection can repair a parser and verifier o
   assert.deepEqual(await baseline(), before);
 });
 
-test("a reviewed pair repairs the single HTML entry while preserving its publication scope", async (t) => {
+async function singlePageFailure(t: TestContext, missingStock = false) {
   const fixture = await sourceFixture(t);
   const { slug, origin, scope, where, baseline, edition } = fixture;
   const initial = sequence(slug, origin);
@@ -1267,10 +1279,21 @@ test("a reviewed pair repairs the single HTML entry while preserving its publica
         }))};
     }`,
   };
+  // The parser still reads dates and the link. Only the independent witness relied on the removed layout.
+  if (missingStock)
+    old.source = old.source
+      .replace('if (!$("a.legacy-details").length)', 'if (!$("time").length)')
+      .replace(
+        "return {candidate:",
+        "if (!facts.ticketStatus) delete facts.ticketStatus; return {candidate:",
+      );
   const healthyPage = `<main><h1 data-status="partial">Edition 2027</h1>
     <time>${startDate}</time><time>${endDate}</time><a class="legacy-details" href="/old/">Details</a>
     <a class="admission" href="${ticketsUrl}" data-stock="available">Weekend admission available</a></main>`;
-  const failedPage = healthyPage.replace('<a class="legacy-details" href="/old/">Details</a>', "");
+  const changed = healthyPage.replace('<a class="legacy-details" href="/old/">Details</a>', "");
+  const failedPage = missingStock
+    ? changed.replace(' data-stock="available">Weekend admission available', ">Tickets")
+    : changed;
   const request = (body: string) => () => async (url: string) => {
     assert.equal(url, origin + "/en/");
     return new Response(body, { headers: { "content-type": "text/html" } });
@@ -1337,6 +1360,12 @@ test("a reviewed pair repairs the single HTML entry while preserving its publica
     source: old.source.replace('if (!$("a.legacy-details").length)', 'if ($("time").length !== 2)'),
     verification: old.verification.replace('!$("a.legacy-details").length || ', ""),
   };
+  if (missingStock) {
+    fixed.source = old.source.replace('!$("time").length', '$("time").length !== 2');
+    fixed.verification = fixed.verification
+      .replace("ordinaryAdmission:true", "...(values[3] && {ordinaryAdmission:true})")
+      .replace("}))};", "})).filter(claim=>claim.value!==undefined)};");
+  }
   assert.partialDeepStrictEqual(
     await reviewProgramRepairEvent(db, {
       ...scope,
@@ -1347,6 +1376,156 @@ test("a reviewed pair repairs the single HTML entry while preserving its publica
     }),
     { status: "blocked", reason: "replacementUnproven" },
   );
+  return {
+    fixture,
+    binding,
+    effects,
+    roles,
+    healthyPage,
+    fixed,
+    old,
+    inspected,
+    event,
+    caseId,
+    failed,
+    healthy,
+    failedPage,
+    captures,
+    acquisition,
+    before,
+    observe,
+    ticketsUrl,
+  };
+}
+
+test("a repair event selects both readers when only dates and the ticket link remain", async (t) => {
+  const {
+    fixture,
+    binding,
+    fixed,
+    old,
+    inspected,
+    event,
+    caseId,
+    failed,
+    healthy,
+    failedPage,
+    captures,
+    before,
+    observe,
+    ticketsUrl,
+  } = await singlePageFailure(t, true);
+  const { scope, where, baseline, slug } = fixture;
+  const apply = {
+    ...scope,
+    operation: "applyProgramRepairEvent" as const,
+    caseId,
+    event,
+    source: fixed.source,
+    verification: fixed.verification,
+  };
+  const { legacyReviewAfter: _fence, ...backoff } = await db.festivalSource.findUniqueOrThrow({
+    where,
+  });
+  assert.equal(
+    (await reviewProgramRepairEvent(db, { ...apply, caseId: "unrelated" })).status,
+    "blocked",
+  );
+  for (const [verification, reason] of [
+    [old.verification, "invalidReviewedPageReplacement"],
+    [
+      fixed.verification.replace("excerpt:String(values[i])", 'excerpt:"changed"'),
+      "healthyVerificationChanged",
+    ],
+    [fixed.verification.replace("values[3] &&", "true &&"), "replacementUnproven"],
+  ]) {
+    assert.partialDeepStrictEqual(await reviewProgramRepairEvent(db, { ...apply, verification }), {
+      status: "blocked",
+      reason,
+    });
+  }
+  assert.equal((await readActiveStoredRecipe(db, where.id, "preview"))?.generation, 1);
+  const inventedStock = (code: string) =>
+    code.replace('attr("data-stock")', 'attr("data-stock") || "available"');
+  assert.partialDeepStrictEqual(
+    await reviewProgramRepairEvent(db, {
+      ...apply,
+      source: inventedStock(fixed.source),
+      verification: inventedStock(fixed.verification),
+    }),
+    { status: "blocked", reason: "replacementUnproven" },
+  );
+  const result = await reviewProgramRepairEvent(db, apply);
+  assert(result.status === "applied", JSON.stringify(result));
+  assert.deepEqual(inspected.verification, {
+    text: old.verification,
+    sha256: sha256Text(old.verification),
+  });
+  assert.equal(result.verificationSha256, sha256Text(fixed.verification));
+  assert.equal(result.generation, 2);
+  assert.deepEqual(await reviewProgramRepairEvent(db, apply), result);
+  for (const verification of [undefined, old.verification, fixed.verification + " "])
+    assert.deepEqual(await reviewProgramRepairEvent(db, { ...apply, verification }), {
+      status: "blocked",
+      reason: "repairAlreadyApplied",
+      noReply: true,
+    });
+  const active = await readActiveStoredRecipe(db, where.id, "preview");
+  assert(active?.kind === "program");
+  assert.deepEqual(active.recipe, { ...fixed, revision: result.revision });
+  assert.deepEqual(active.binding, binding);
+  const audit = await db.adminAuditEntry.findUniqueOrThrow({ where: { id: result.auditId } });
+  assert.partialDeepStrictEqual(audit.metadata, {
+    programRepair: {
+      caseId,
+      eventId: event.eventId,
+      verificationSha256: result.verificationSha256,
+    },
+    reviewedPageRepair: {
+      caseId,
+      failedManifestSha256: failed.capture.manifestSha256,
+      healthyManifestSha256: healthy.capture.manifestSha256,
+    },
+  });
+  assert.deepEqual(
+    await db.festivalSource.findUniqueOrThrow({ where, omit: { legacyReviewAfter: true } }),
+    backoff,
+  );
+  const preview = await previewRecipeDraft(
+    db,
+    { sourceId: where.id, revision: result.revision },
+    captures,
+  );
+  assert("status" in preview && preview.status === "parsed");
+  assert.partialDeepStrictEqual(preview.value, { candidate: { startDate, endDate, ticketsUrl } });
+  assert.equal(
+    Reflect.has((preview.value as { candidate: object }).candidate, "ticketStatus"),
+    false,
+  );
+  assert.deepEqual((await observe(failedPage)).result, { status: "unchanged" });
+  assert.deepEqual(await baseline(), before);
+  assert.equal(await db.catalogPublication.count({ where: { festivalSlug: slug } }), 0);
+  assert.equal(await db.catalogPlaylistRefresh.count({ where: { festivalSlug: slug } }), 0);
+});
+
+test("a reviewed pair repairs the single HTML entry while preserving its publication scope", async (t) => {
+  const {
+    fixture,
+    binding,
+    effects,
+    roles,
+    healthyPage,
+    fixed,
+    caseId,
+    failed,
+    healthy,
+    failedPage,
+    captures,
+    acquisition,
+    before,
+    observe,
+  } = await singlePageFailure(t);
+  const { scope, where, baseline, slug } = fixture;
   async function replacementTarget(replacement: typeof fixed, approvedEffects = effects) {
     const review = await reviewCompleteProgram(
       fixture,
