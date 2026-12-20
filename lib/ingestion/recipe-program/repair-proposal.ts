@@ -4,7 +4,7 @@ import { z } from "zod";
 import { migrationDigest } from "../recipe-migration-parity.ts";
 import { programCaptureInputSchema, sha256Text } from "../recipes/capture.ts";
 import { loadApplicableStoredRecipeDraft, RecipeNotApplicableError } from "../recipes/drafts.ts";
-import { nativeProgramDocumentCount, programCaptureInput } from "../recipes/program-captures.ts";
+import { programCaptureInput } from "../recipes/program-captures.ts";
 import {
   matchesProgramRegistration,
   isArchiveProgramScope,
@@ -26,6 +26,7 @@ import {
 } from "../recipes/source-authority.ts";
 import { boundCapturedProgramResult, type RecipeProgramResult } from "./protocol.ts";
 import {
+  pageRepairVerification,
   readBoundProgramRepairCase,
   repairActorLabel,
   repairBlocked,
@@ -58,7 +59,11 @@ const preparation = z.strictObject({
 
 type RepairTarget = z.infer<typeof targetSchema>;
 type CaseKey = { actorId: string; sourceId: string; caseId: string };
-type Proposal = CaseKey & { revision: number; registrationAuditId: string };
+type Proposal = CaseKey & {
+  revision: number;
+  registrationAuditId: string;
+  replacementVerificationSha256?: string;
+};
 type RepairCase = Extract<
   Awaited<ReturnType<typeof readBoundProgramRepairCase>>,
   { status: "current" }
@@ -91,7 +96,7 @@ function selectionTargetDigest({ revision, captures, programEvidence }: RepairTa
 async function loadReplacement(
   tx: Prisma.TransactionClient,
   current: RepairCase,
-  { sourceId, revision, registrationAuditId }: Proposal,
+  { sourceId, revision, registrationAuditId, replacementVerificationSha256 }: Proposal,
 ) {
   try {
     const replacement = await loadApplicableStoredRecipeDraft(tx, { sourceId, revision });
@@ -99,7 +104,11 @@ async function loadReplacement(
     if (
       replacement.kind !== "program" ||
       !replacesProgram(draft, replacement) ||
-      replacement.recipe.verification !== draft.recipe.verification ||
+      (replacementVerificationSha256 === undefined
+        ? replacement.recipe.verification !== draft.recipe.verification
+        : !replacement.recipe.verification ||
+          replacement.recipe.verification === draft.recipe.verification ||
+          sha256Text(replacement.recipe.verification) !== replacementVerificationSha256) ||
       !(await matchesProgramRegistration(tx, sourceId, replacement, registrationAuditId))
     )
       return null;
@@ -129,25 +138,10 @@ export async function readReviewedPageRepair(
     !scopeApproval
   )
     return repairBlocked("invalidReviewedPageReplacement");
-  const before = authority.evidenceAuthority.storedVerification;
+  const before = pageRepairVerification(current, "administrator");
   const after = programEvidence.evidenceAuthority.storedVerification;
-  const complete = before?.completeCandidate;
-  const datedEntry =
-    nativeProgramDocumentCount(draft.binding) === 1 &&
-    scopeApproval.review.transport === "directEntry" &&
-    before?.documentRoles &&
-    Object.values(before.documentRoles).every((role) => role === "entry") &&
-    complete?.requiredFields.includes("startDate") &&
-    complete.requiredFields.includes("endDate");
-  const fullSequence =
-    before?.reviewOnly &&
-    complete?.pageSequence &&
-    (["startDate", "endDate", "headliners", "lineup", "ticketStatus", "ticketsUrl"] as const).every(
-      (field) => complete.requiredFields.includes(field),
-    );
   if (
     !before ||
-    !(datedEntry || fullSequence) ||
     !after ||
     !isDeepStrictEqual(authority.allowedFields, programEvidence.allowedFields) ||
     !isDeepStrictEqual(authority.evidenceAuthority, {
@@ -206,7 +200,23 @@ async function readProposal(tx: Prisma.TransactionClient, input: Proposal) {
   if (current.status === "blocked") return current;
   const replacement = await loadReplacement(tx, current, input);
   if (!replacement) return repairBlocked("invalidReplacement");
-  return { ...current, replacement };
+  const { authority } = current;
+  const sha256 = input.replacementVerificationSha256;
+  if (sha256 === undefined) return { ...current, replacement, replacementAuthority: undefined };
+  const verification = pageRepairVerification(current, "event");
+  if (!verification || !("profile" in authority))
+    return repairBlocked("invalidReviewedPageReplacement");
+  return {
+    ...current,
+    replacement,
+    replacementAuthority: {
+      ...authority,
+      evidenceAuthority: {
+        ...authority.evidenceAuthority,
+        storedVerification: { ...verification, sha256 },
+      },
+    },
+  };
 }
 
 function resultDigest(result: RecipeProgramResult) {
@@ -283,7 +293,11 @@ async function replacementSourceAuthority(
   if (!source || source.scopeKey.sourceSha256 !== prior.review.sourceSha256) return null;
   const key = source.scopeKey;
   // The repair changes the program, keeping the reviewed source fields and effects.
-  const review = { ...prior.review, pairSha256: key.pairSha256 };
+  const review = {
+    ...prior.review,
+    pairSha256: key.pairSha256,
+    ...(key.verificationSha256 && { verificationSha256: key.verificationSha256 }),
+  };
   const existing = await readRecipeSourceAuthority(tx, key);
   if (existing) return matchesSourceAuthorityReview(review, existing.review) ? existing.id : null;
   return (await appendRecipeSourceAuthority(tx, key, actorId, review)).id;
@@ -375,14 +389,30 @@ export function replayReviewedPageRepair(
   return replayRepair(snapshot, snapshot.replacementAuthority);
 }
 
-/** Rehearse the registered parser-only replacement and seal its selection target. */
+/** Rehearse the registered replacement and seal its selection target. */
 export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
   const snapshot = await repairTransaction(db, (tx) => readProposal(tx, input));
   if (snapshot.status === "blocked") return snapshot;
-  const replay = await replayRepair(snapshot);
+  const replay = await replayRepair(snapshot, snapshot.replacementAuthority);
   if (replay.status === "blocked") return replay;
   const { failed, replacement, authority, baseline, metadata } = snapshot;
   const { newFailed, healthyResult } = replay;
+  // A pair written in the same event cannot independently introduce a new admission claim.
+  if (snapshot.replacementAuthority) {
+    const original = failed.programResult;
+    const prior = original.status === "parsed" && original.value.candidate;
+    const next = newFailed.value.candidate;
+    if (
+      next &&
+      typeof next === "object" &&
+      "ticketStatus" in next &&
+      (!prior ||
+        typeof prior !== "object" ||
+        !("ticketStatus" in prior) ||
+        prior.ticketStatus !== next.ticketStatus)
+    )
+      return repairBlocked("replacementUnproven");
+  }
   const { registrationAuditId, caseId, sourceId, actorId } = input;
   const expiresAt =
     metadata.failed.expiresAt < metadata.healthy.expiresAt
@@ -416,7 +446,7 @@ export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
       festivalSlug: _slug,
       editionYear: _year,
       ...scope
-    } = programAuthorityReceipt(authority);
+    } = programAuthorityReceipt(snapshot.replacementAuthority ?? authority);
     const needsScopeApproval = "profile" in authority || authority.allowedFields[0] === "startDate";
     const authorityAuditId = needsScopeApproval
       ? await replacementSourceAuthority(tx, current, current.replacement, actorId)
@@ -494,12 +524,14 @@ export async function checkPreparedProgramRepair(
     preparationId,
     expectedGeneration,
     target: submitted,
+    replacementVerificationSha256,
   }: {
     actorId: string;
     sourceId: string;
     preparationId: string;
     expectedGeneration: number;
     target: unknown;
+    replacementVerificationSha256?: string;
   },
 ) {
   await lockRecipeReviewAdministrator(tx, actorId);
@@ -531,6 +563,7 @@ export async function checkPreparedProgramRepair(
     caseId: proof.caseId,
     revision: proof.revision,
     registrationAuditId: proof.registrationAuditId,
+    replacementVerificationSha256,
   });
   if (current.status === "blocked") return current;
   if (

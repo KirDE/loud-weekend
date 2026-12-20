@@ -88,7 +88,12 @@ type ActivationChange = {
   replacesSelectionAuditId?: string;
   reviewedPageRepairCaseId?: string;
   target: ActivationTarget;
-  programRepair?: { preparationId: string; caseId: string; eventId: string };
+  programRepair?: {
+    preparationId: string;
+    caseId: string;
+    eventId: string;
+    verificationSha256?: string;
+  };
 };
 
 function prepareActivationIntent(input: ActivationChange) {
@@ -229,7 +234,9 @@ function prepareActivationIntent(input: ActivationChange) {
     programEvidence,
     programRepair,
     replacesSelectionAuditId,
-    reviewedPageRepairCaseId,
+    reviewedPageRepairCaseId: programRepair?.verificationSha256
+      ? programRepair.caseId
+      : reviewedPageRepairCaseId,
     receiptKey: archiveEvidence
       ? "selectionIntentArchiveV1"
       : admissionEvidence
@@ -365,7 +372,8 @@ async function readProgramSelectionReview(
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
   );
   const { draft, source, baseline, checkedAt, cardPair, initialCardSelection } = context;
-  if (context.reviewedPageRepair) {
+  // The event path already replayed both pairs and rechecks its sealed preparation under lock.
+  if (context.reviewedPageRepair && !intent.programRepair) {
     const replay = await replayReviewedPageRepair(context.reviewedPageRepair);
     if (replay.status === "blocked") throw new RecipeSelectionConflictError(replay.reason);
   }
@@ -618,6 +626,7 @@ export async function changeRecipeActivation(
         const repair = await checkPreparedProgramRepair(tx, {
           ...intent,
           preparationId: intent.programRepair.preparationId,
+          replacementVerificationSha256: intent.programRepair.verificationSha256,
           target: input.target,
         });
         if (repair.status === "blocked" || repair.caseId !== intent.programRepair.caseId)

@@ -549,3 +549,58 @@ test(
     }
   },
 );
+
+test("only explicit paired apply sends the private verifier and accepts its exact receipt", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "paired-repair-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const original = artifact('function parse(){return {status:"withheld"}}');
+  const verification =
+    'function parse(input){return {status:"confirmed",editionYear:input.editionYear}}';
+  const pair = { ...apply, verification };
+  const receipt = { ...applied, verificationSha256: textSha256(verification) };
+  const respond = (body) => () => ({ status: 0, stdout: JSON.stringify(body) });
+  const launch = (_, __, { input }) => {
+    const request = JSON.parse(input);
+    const check = request.operation === inspectProgramRepair;
+    assert.deepEqual(request, check ? inspect : pair);
+    const reply = check ? { ...ready, verification: original } : receipt;
+    return respond(relayLineupRequest(request, respond(reply)))();
+  };
+  const opened = await runProgramRepairClient(["repair-inspect", ...args], config, launch, root);
+  assert.equal(opened.verificationSha256, original.sha256);
+  assert(!JSON.stringify(opened).includes(original.text));
+  const file = (name) => join(opened.directory, name);
+  assert.equal(await readFile(file("verification.js"), "utf8"), original.text);
+  await writeFile(file("replacement.js"), source, { mode: 0o600 });
+  const send = () =>
+    runProgramRepairClient(["repair-apply", ...args, ready.caseId, "--pair"], config, launch, root);
+  const replacement = file("replacement-verification.js");
+  await assert.rejects(send);
+  await symlink(file("verification.js"), replacement);
+  await assert.rejects(send);
+  await rm(replacement);
+  await writeFile(replacement, verification, { mode: 0o600 });
+  assert.deepEqual(await send(), receipt);
+  await assert.rejects(readFile(file("verification.js")), { code: "ENOENT" });
+  assert.deepEqual(await send(), receipt);
+  for (const bad of [
+    applied,
+    { ...receipt, verificationSha256: original.sha256 },
+    { ...receipt, programSha256: original.sha256 },
+  ])
+    assert.throws(() => relayLineupRequest(pair, respond(bad)));
+  assert.throws(() => relayLineupRequest(apply, respond(receipt)));
+  for (const value of ["", "  ", "\0", "\ud800", "é".repeat(262145), null, 1])
+    assert(!validProgramRepairRequest({ ...apply, verification: value }));
+  assert(!validProgramRepairRequest({ ...pair, authorityAuditId: "other" }));
+  for (const invalid of [{ ...original, text: source }, artifact("x".repeat(524289))])
+    assert.throws(() => relayLineupRequest(inspect, respond({ ...ready, verification: invalid })));
+  const prompt = eventPrompt(event, "/runbooks/importer");
+  for (const part of [
+    "verification.js",
+    "replacement-verification.js",
+    "--pair",
+    "replacementUnproven",
+  ])
+    assert(prompt.includes(part));
+});

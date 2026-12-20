@@ -275,6 +275,7 @@ const input = z.discriminatedUnion("operation", [
     event: programRepairEvent,
     caseId: id,
     source: z.string().refine(isRecipeProgramSource),
+    verification: z.string().refine(isRecipeProgramSource).optional(),
   }),
   z.strictObject({ operation: z.literal("inspectAdmissionEvent"), event: admissionReviewEvent }),
   z.strictObject({

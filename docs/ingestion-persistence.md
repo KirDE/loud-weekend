@@ -131,9 +131,12 @@ would exceed that payload. Later observations record the size failure and
 follow the existing parser retry schedule. Prior recipes retain their
 original representation and digests.
 
-Automated protected repair replaces only the parser under the same verified
-scope. A different verifier requires its own authority review and the
-administrator pair selection described below.
+Protected repair normally replaces only the parser. A [stored parser repair
+event](openclaw-lineup-review.md#stored-parser-repair) can also replace a
+withheld verifier for a dated single entry. The server derives the new
+pair authority from the unchanged source contract, not from caller input.
+Selection binds both manifests, the event, the preparation and the exact
+programs. Other verifier changes require administrator review.
 A scope approved for manual review can stage an exact change for inspection.
 A mixed roster and dates decision still requires a supported protected
 approval before moving a source that relies on positive manual publication.

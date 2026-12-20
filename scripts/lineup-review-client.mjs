@@ -67,7 +67,8 @@ export function runLineupClient(args, config, launch) {
 export async function runProgramRepairClient(args, config, launch, root) {
   const [action, eventId, sourceId, attemptId, failureAuditId, caseId] = args;
   const inspection = action === "repair-inspect" && args.length === 5;
-  const submission = action === "repair-apply" && args.length === 6;
+  const paired = args.length === 7 && args[6] === "--pair";
+  const submission = action === "repair-apply" && (args.length === 6 || paired);
   if ((!inspection && !submission) || !validReviewClientConfig(config, account))
     throw new Error("Invalid program repair command");
   const event = {
@@ -86,6 +87,7 @@ export async function runProgramRepairClient(args, config, launch, root) {
         event,
         caseId,
         source: await readRepairReplacement(eventId, root),
+        ...(paired && { verification: await readRepairReplacement(eventId, root, true) }),
       };
   const result = executeProgramRepair(
     "/usr/bin/ssh",
