@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { fork } from "node:child_process";
+import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -8,6 +10,7 @@ import {
   MAX_RECIPE_PROGRAM_BYTES,
   MAX_RECIPE_PROGRAM_OUTPUT_BYTES,
   RECIPE_PROGRAM_ENGINE,
+  recipeProgramDeadline,
   runRecipeProgram,
   runnerForBinding,
 } from "../lib/ingestion/recipe-program/runner.ts";
@@ -121,7 +124,43 @@ test("stored role executions authenticate the sealed capture and well-defined co
   );
 });
 
-test("the extended CPU limit is pinned to one verified program pair", async () => {
+test("the worker allows more than 600 ms and interrupts at 1500 ms of combined CPU", async () => {
+  // Give the real QuickJS interrupt handler deterministic CPU readings on fast and slow hosts.
+  async function runAt(user, system) {
+    const clock = `process.cpuUsage = () => ({user: ${user}, system: ${system}})`;
+    const worker = fork(new URL("../lib/ingestion/recipe-program/worker.ts", import.meta.url), {
+      execArgv: ["--import", "data:text/javascript," + encodeURIComponent(clock)],
+      timeout: 10_000,
+      killSignal: "SIGKILL",
+    });
+    const closed = once(worker, "close");
+    try {
+      const message = once(worker, "message");
+      worker.send({
+        source: "function parse(){let n=0; while(n<100000) n++; return {n}}",
+        compatibility: "",
+        observedAt: Date.parse(document.observedAt),
+        input: JSON.stringify(input),
+      });
+      const [result] = await Promise.race([message, closed]);
+      return result;
+    } finally {
+      worker.kill("SIGKILL");
+      await closed;
+    }
+  }
+  assert.deepEqual(await runAt(1_000_000, 499_999), parsed({ n: 100000 }));
+  assert.deepEqual(await runAt(1_000_000, 500_000), failed("resourceLimit"));
+});
+
+test("the shared deadline allows three verifier roles and remains bounded", () => {
+  const start = performance.now();
+  const deadline = recipeProgramDeadline();
+  assert(deadline >= start + 7_500);
+  assert(deadline <= performance.now() + 7_500);
+});
+
+test("the registered CPU setting stays pinned to its verified program pair", async () => {
   const binding = {
     version: 1,
     bindingId: "cpu",

@@ -1,14 +1,13 @@
 import QUICKJS_RELEASE from "@jitl/quickjs-wasmfile-release-sync";
 import { newQuickJSWASMModuleFromVariant, Scope } from "quickjs-emscripten-core";
 import {
-  EXTENDED_PROGRAM_CPU_MS,
   MAX_RECIPE_PROGRAM_OUTPUT_BYTES,
+  PROGRAM_CPU_MS,
   programFailure,
   type RecipeProgramObject,
   type RecipeProgramResult,
 } from "./protocol.ts";
 
-const DEFAULT_PROGRAM_CPU_MS = 600;
 const MAX_VM_MEMORY = 32 * 1024 * 1024;
 const MAX_VM_STACK = 512 * 1024;
 
@@ -131,7 +130,6 @@ type Request = {
   compatibility: string;
   input: string;
   observedAt: number;
-  programCpuMs?: number;
 };
 
 async function run({
@@ -139,9 +137,7 @@ async function run({
   compatibility,
   input,
   observedAt,
-  programCpuMs,
 }: Request): Promise<RecipeProgramResult> {
-  const cpuMs = programCpuMs === EXTENDED_PROGRAM_CPU_MS ? programCpuMs : DEFAULT_PROGRAM_CPU_MS;
   const module = await newQuickJSWASMModuleFromVariant(QUICKJS_RELEASE);
   let interrupted = false;
   try {
@@ -188,7 +184,7 @@ async function run({
       const cpuStart = process.cpuUsage();
       runtime.setInterruptHandler(() => {
         const { user, system } = process.cpuUsage(cpuStart);
-        return (interrupted ||= user + system >= cpuMs * 1000);
+        return (interrupted ||= user + system >= PROGRAM_CPU_MS * 1000);
       });
       const script = vm.evalCode('"use strict";\n' + source, "parser-program.js", {
         type: "global",

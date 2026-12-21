@@ -7,6 +7,7 @@ import { logoProjection, pageFormat, pageLogo } from "../public-page-route.mjs";
 import {
   isRecipeProgramSource,
   MAX_SEQUENCE_PAGES,
+  PROGRAM_WALL_MS,
   SEQUENCE_PAGE_BYTES,
   SEQUENCE_BODY_BYTES,
   programFailure,
@@ -28,7 +29,6 @@ export {
 
 const MiB = 1024 * 1024;
 const MAX_ACTIVE_PROGRAMS = 4;
-const MAX_WALL_TIME_MS = 5_000;
 let activePrograms = 0;
 
 const document = z.strictObject({
@@ -131,16 +131,15 @@ async function runProgram(
   activePrograms++;
   try {
     const compatibility = await browserPreload();
-    const timeout =
-      deadline === undefined ? MAX_WALL_TIME_MS : Math.floor(deadline - performance.now());
-    if (timeout <= 0) return programFailure("resourceLimit");
+    const remaining = deadline === undefined ? PROGRAM_WALL_MS : deadline - performance.now();
+    const timeout = Math.floor(Math.min(remaining, PROGRAM_WALL_MS));
+    if (!(timeout > 0)) return programFailure("resourceLimit");
     return await execute(
       source,
       compatibility,
       JSON.stringify(parsed.data),
       Date.parse(parsed.data.documents[0].observedAt),
       timeout,
-      binding?.programCpuMs,
     );
   } catch {
     return programFailure("executionFailed");
@@ -149,7 +148,7 @@ async function runProgram(
   }
 }
 
-export const recipeProgramDeadline = () => performance.now() + MAX_WALL_TIME_MS;
+export const recipeProgramDeadline = () => performance.now() + PROGRAM_WALL_MS;
 
 async function execute(
   source: string,
@@ -157,7 +156,6 @@ async function execute(
   input: string,
   observedAt: number,
   timeout: number,
-  programCpuMs?: number,
 ): Promise<RecipeProgramResult> {
   let child: ChildProcess;
   try {
@@ -179,7 +177,7 @@ async function execute(
       child.once("message", (result: RecipeProgramResult) => resolve(result));
       child.once("error", () => resolve(programFailure("executionFailed")));
       child.once("exit", () => resolve(programFailure("executionFailed")));
-      child.send({ source, compatibility, input, observedAt, programCpuMs }, (error) => {
+      child.send({ source, compatibility, input, observedAt }, (error) => {
         if (error) resolve(programFailure("executionFailed"));
       });
     });
