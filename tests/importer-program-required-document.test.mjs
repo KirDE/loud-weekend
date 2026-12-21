@@ -1,17 +1,18 @@
+import { DECLARED_PROGRAM_BYTES, PROGRAM_PAGE_BYTES } from "../lib/ingestion/program-budgets.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
+import { RECIPE_PROGRAM_ENGINE, runnerForBinding } from "../lib/ingestion/recipe-program/runner.ts";
+import { changeRecipeActivation } from "../lib/ingestion/recipes/activation.ts";
 import { createProgramAcquirer } from "../lib/ingestion/recipes/acquisition.ts";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
 import { createNativeRecipeRequest } from "../lib/ingestion/recipes/native-transport.ts";
 import { createLocalRecipeOriginBudget } from "../lib/ingestion/recipes/origin-budget.ts";
 import { programCaptureInput } from "../lib/ingestion/recipes/program-captures.ts";
-import { prepareProgramSelection } from "../lib/ingestion/recipes/program-selection.ts";
 import {
-  MAX_DECLARED_DOCUMENT_BYTES,
-  MAX_DOCUMENT_BYTES,
-  recipeBinding,
-} from "../lib/ingestion/recipes/schema.ts";
+  prepareProgramSelection,
+  programSelectionTarget,
+} from "../lib/ingestion/recipes/program-selection.ts";
+import { recipeBinding } from "../lib/ingestion/recipes/schema.ts";
 import {
   prepareProgramCaptureSet,
   verifySealedProgramCaptures,
@@ -34,7 +35,8 @@ const draftBinding = {
   documentPaths: ["/", role.targetPath],
 };
 const bound = (child = role) => ({ ...draftBinding, linkedHtml: { children: [child] } });
-const binding = recipeBinding.parse(bound({ ...role, maxBytes: MAX_DECLARED_DOCUMENT_BYTES }));
+const binding = recipeBinding.parse(bound({ ...role, maxBytes: DECLARED_PROGRAM_BYTES }));
+const legacy = recipeBinding.parse(bound({ ...role, maxBytes: 1_048_576 }));
 const recipe = {
   version: 2,
   recipeId: binding.bindingId,
@@ -51,7 +53,7 @@ function pageOfSize(size) {
   return "<!--" + "x".repeat(size - 7) + "-->";
 }
 
-function fixture({ entry = entryBody, admission = pageOfSize(MAX_DOCUMENT_BYTES + 1) } = {}) {
+function fixture({ entry = entryBody, admission = pageOfSize(PROGRAM_PAGE_BYTES + 1) } = {}) {
   const calls = [];
   let elapsed = 0;
   const now = () => time + elapsed++;
@@ -77,7 +79,7 @@ test("an explicit required document only authorizes its exact scoped HTML path",
     { ...role, targetPath: "//elsewhere.test/pass" },
     { ...role, targetPath: "/" },
     { ...role, role: "entry" },
-    { ...role, maxBytes: 2 * MAX_DECLARED_DOCUMENT_BYTES },
+    { ...role, maxBytes: 2 * DECLARED_PROGRAM_BYTES },
     { ...role, optional: true },
   ])
     assert.equal(recipeBinding.safeParse(bound(child)).success, false);
@@ -91,7 +93,7 @@ test("an explicit required document only authorizes its exact scoped HTML path",
     false,
   );
   assert.equal(
-    recipeBinding.safeParse({ ...binding, entryMaxBytes: MAX_DECLARED_DOCUMENT_BYTES }).success,
+    recipeBinding.safeParse({ ...binding, entryMaxBytes: DECLARED_PROGRAM_BYTES }).success,
     false,
   );
 
@@ -121,7 +123,7 @@ test("an explicit required document only authorizes its exact scoped HTML path",
 });
 
 test("one deadline acquires the entry and the required child without a discovery link", async () => {
-  const body = pageOfSize(MAX_DECLARED_DOCUMENT_BYTES);
+  const body = pageOfSize(DECLARED_PROGRAM_BYTES);
   const f = fixture({ admission: body });
   await assert.rejects(f.acquire(binding, ticketUrl), /requires its approved parent/);
   assert.equal(f.calls.length, 0);
@@ -141,11 +143,21 @@ test("one deadline acquires the entry and the required child without a discovery
     input.documents.map(({ stepId }) => stepId),
     ["entry", role.role],
   );
-  const guest = await runRecipeProgram(recipe.source, input);
+  const guest = await runnerForBinding(binding)(recipe.source, input);
   assert.deepEqual(guest, {
     status: "parsed",
-    value: { candidate: { role: role.role, bytes: MAX_DECLARED_DOCUMENT_BYTES } },
+    value: { candidate: { role: role.role, bytes: DECLARED_PROGRAM_BYTES } },
   });
+  const child = input.documents[1];
+  // The verifier can receive only the child, still pinned to the same role and URL.
+  const runChild = (change) =>
+    runnerForBinding(binding)(
+      "function parse({documents}) { return {role: documents[0].stepId}; }",
+      { ...input, documents: [{ ...child, ...change }] },
+    );
+  assert.deepEqual(await runChild({}), { status: "parsed", value: { role: role.role } });
+  for (const change of [{ stepId: "entry" }, { url: entryUrl }, { format: "json" }])
+    assert.deepEqual(await runChild(change), { status: "failed", reason: "invalidInput" });
   const payload = JSON.stringify(guest);
   const sealed = prepareProgramCaptureSet(
     binding,
@@ -165,7 +177,7 @@ test("one deadline acquires the entry and the required child without a discovery
     sealed.manifest.documents.map(({ maxBytes, sha256 }) => ({ maxBytes, sha256 })),
     [
       { maxBytes: undefined, sha256: sha256Text(entryBody) },
-      { maxBytes: MAX_DECLARED_DOCUMENT_BYTES, sha256: sha256Text(body) },
+      { maxBytes: DECLARED_PROGRAM_BYTES, sha256: sha256Text(body) },
     ],
   );
   assert.equal(
@@ -234,6 +246,124 @@ test("one deadline acquires the entry and the required child without a discovery
     assert.throws(() => programCaptureInput(binding, captures));
 });
 
+test("legacy required HTML keeps its declaration and its proof across the old byte boundary", async () => {
+  const run = runnerForBinding(legacy);
+  // Digests from the original 1 MiB fixture on #1078.
+  const pair = "a3765aedcc8f340a78027794c7ef2343075fe8001990a3293b859e4a77b3926b";
+  for (const size of [1_048_576, 1_048_577, 2_097_152]) {
+    const { captures, acquisition, failures } = await fixture({
+      admission: pageOfSize(size),
+    }).acquire(legacy);
+    assert.deepEqual(failures, []);
+    const sealed = prepareProgramCaptureSet(legacy, recipe, captures, expiresAt, acquisition);
+    const { manifest } = sealed;
+    if (size === 1_048_576)
+      assert.equal(
+        sealed.sha256,
+        "a6222297dbf804830426de6a5a7809265363898ff8675d8cdeb5be322ed9e1a1",
+      );
+    assert.equal(manifest.pairSha256, pair);
+    const [parent, child] = manifest.documents;
+    assert.equal(parent.maxBytes, undefined);
+    assert.equal(child.maxBytes, 1_048_576);
+    assert.equal(child.bytes, size);
+    const replay = (value) =>
+      verifySealedProgramCaptures(
+        legacy,
+        recipe,
+        sha256Text(JSON.stringify(value)),
+        value,
+        captures,
+        checkedAt,
+      );
+    assert.equal(replay(manifest).status, "verified");
+    assert.equal(
+      replay({ ...manifest, documents: [parent, { ...child, maxBytes: 2_097_152 }] }).status,
+      "invalid",
+    );
+    if (size === 2_097_152) {
+      const input = programCaptureInput(legacy, captures);
+      assert.deepEqual(await run(recipe.source, input), {
+        status: "parsed",
+        value: { candidate: { role: role.role, bytes: size } },
+      });
+      const childOnly = { ...input, documents: [input.documents[1]] };
+      assert.equal((await run("function parse() { return {}; }", childOnly)).status, "parsed");
+      for (const change of [{ stepId: "entry" }, { url: entryUrl }, { format: "text" }])
+        assert.equal(
+          (
+            await run(recipe.source, {
+              ...input,
+              documents: [{ ...input.documents[1], ...change }],
+            })
+          ).reason,
+          "invalidInput",
+        );
+    }
+  }
+});
+
+test("complete admission selection rejects split roles even on small captured pages", async () => {
+  const { captures, acquisition } = await fixture({ admission: "<main>Tickets</main>" }).acquire(
+    legacy,
+  );
+  const digest = "a".repeat(64);
+  const target = (ticketStatus) => ({
+    revision: 1,
+    captures,
+    programEvidence: {
+      version: 1,
+      profile: "candidate",
+      registrationAuditId: "registered",
+      authorityAuditId: "approved",
+      allowedFields: ["startDate", "endDate", "ticketsUrl", "ticketStatus"],
+      evidenceAuthority: {
+        storedVerification: {
+          sha256: digest,
+          completeCandidate: { requiredFields: ["startDate", "endDate"] },
+          documentRoles: {
+            startDate: "entry",
+            endDate: "entry",
+            ticketsUrl: role.role,
+            ticketStatus,
+          },
+        },
+      },
+      acquisition,
+      expiresAt,
+      programSha256: digest,
+      manifestSha256: digest,
+      baselineSha256: digest,
+      outputSha256: digest,
+    },
+  });
+  const approved = target(role.role);
+  assert(programSelectionTarget.safeParse(approved).success);
+  const larger = { ...captures[1], body: pageOfSize(2_097_152) };
+  assert(
+    programSelectionTarget.safeParse({ ...approved, captures: [captures[0], larger] }).success,
+  );
+  assert(
+    !programSelectionTarget.safeParse({
+      ...approved,
+      captures: [{ ...captures[0], body: larger.body }, captures[1]],
+    }).success,
+  );
+  const db = { $transaction: () => assert.fail("Invalid roles reached selection") };
+  for (const wrong of ["entry", "other"]) {
+    await assert.rejects(
+      changeRecipeActivation(db, {
+        sourceId: "source",
+        actorId: "admin",
+        expectedGeneration: 0,
+        reason: "Verify exact role assignment",
+        target: target(wrong),
+      }),
+      /Invalid captured document/u,
+    );
+  }
+});
+
 test("missing, oversized, foreign or retried required children discard the whole observation", async () => {
   const moved = new Response(null, {
     status: 302,
@@ -242,8 +372,9 @@ test("missing, oversized, foreign or retried required children discard the whole
   const mismatch = new Response("<body>Redirected body</body>", { headers: html });
   Object.defineProperty(mismatch, "url", { value: ticketUrl + "/" });
   for (const [response, expected, target] of [
-    [pageOfSize(MAX_DOCUMENT_BYTES + 1), { reason: "bodyTooLarge" }, bound()],
-    [pageOfSize(MAX_DECLARED_DOCUMENT_BYTES + 1), { reason: "bodyTooLarge" }, binding],
+    [pageOfSize(PROGRAM_PAGE_BYTES + 1), { reason: "bodyTooLarge" }, bound()],
+    [pageOfSize(DECLARED_PROGRAM_BYTES + 1), { reason: "bodyTooLarge" }, legacy],
+    [pageOfSize(DECLARED_PROGRAM_BYTES + 1), { reason: "bodyTooLarge" }, binding],
     [moved, { reason: "http", status: 302 }, binding],
     [mismatch, { reason: "destinationChanged" }, binding],
     [new Response("", { headers: html }), { reason: "emptyBody" }, binding],
@@ -269,7 +400,7 @@ test("missing, oversized, foreign or retried required children discard the whole
       assert.equal(f.calls.length, 2);
     }
   }
-  const f = fixture({ entry: pageOfSize(MAX_DOCUMENT_BYTES + 1) });
+  const f = fixture({ entry: pageOfSize(PROGRAM_PAGE_BYTES + 1) });
   assert.deepEqual(await f.acquire(binding), {
     captures: [],
     acquisition: [],

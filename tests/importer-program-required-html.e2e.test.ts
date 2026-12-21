@@ -10,7 +10,7 @@ import {
 } from "../lib/ingestion/import-events.ts";
 import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
-import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
+import { RECIPE_PROGRAM_ENGINE, runnerForBinding } from "../lib/ingestion/recipe-program/runner.ts";
 import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
 import {
   changeRecipeActivation,
@@ -37,7 +37,7 @@ import {
 import { reviewProgramCandidateHold } from "../lib/ingestion/recipes/program-candidate-hold.ts";
 import { programCaptureInput } from "../lib/ingestion/recipes/program-captures.ts";
 import { programSelectionEvidence } from "../lib/ingestion/recipes/program-selection.ts";
-import { MAX_DECLARED_DOCUMENT_BYTES, recipeBinding } from "../lib/ingestion/recipes/schema.ts";
+import { recipeBinding } from "../lib/ingestion/recipes/schema.ts";
 import {
   prepareProgramCaptureSet,
   readSealedRecipeManifest,
@@ -61,6 +61,7 @@ async function exerciseRequiredHtml(
   const origin = "https://" + slug + ".example.test";
   const url = origin + "/";
   const supplement = !!feedType;
+  const childDeclaration = perDocument ? 2_097_152 : 1_048_576;
   const feed = feedType === "js" ? "/data.js" : "/data?id=27";
   const ticketsUrl = supplement ? "https://inventory.example.test" + feed : origin + "/tickets";
   const seller = supplement ? "https://checkout.example.test/buy" : origin + "/seller";
@@ -170,7 +171,7 @@ async function exerciseRequiredHtml(
                 kind: "requiredDocument",
                 role: "admission",
                 targetPath: "/tickets",
-                maxBytes: MAX_DECLARED_DOCUMENT_BYTES,
+                maxBytes: childDeclaration,
               },
             ],
           },
@@ -183,7 +184,7 @@ async function exerciseRequiredHtml(
     <article><h3>Saturday, 5. Juni</h3><div aria-label="Support">
     <a href="/bands/second"><span>${lineup[0]}</span></a></div></article></main>`;
   const duration = "Pass valid on both days, June 4 and 5, 2027.";
-  const admission = (warning = false, moved = false) => {
+  const admission = (warning = false, moved = false, size: number = childDeclaration) => {
     if (supplement)
       return JSON.stringify({
         title: "Ordinary admission June 4–5, 2027",
@@ -195,9 +196,7 @@ async function exerciseRequiredHtml(
       <section><h2>Ordinary admission</h2><article><h3>Full pass</h3>
       <p class="duration">${duration}</p><div class="checkout">${control}</div>
       </article></section></main>`;
-    return (
-      body + "<!--" + " ".repeat(MAX_DECLARED_DOCUMENT_BYTES - Buffer.byteLength(body) - 7) + "-->"
-    );
+    return body + "<!--" + " ".repeat(size - Buffer.byteLength(body) - 7) + "-->";
   };
   const documentRoles = {
     startDate: "entry",
@@ -314,7 +313,10 @@ async function exerciseRequiredHtml(
   const baseline = () => readRecipeCatalogueContext(db, edition.id, 4);
   const before = await baseline();
   const sealed = prepareProgramCaptureSet(binding, recipe, captures, expiresAt, acquisition);
-  const output = await runRecipeProgram(recipe.source, programCaptureInput(binding, captures));
+  const output = await runnerForBinding(binding)(
+    recipe.source,
+    programCaptureInput(binding, captures),
+  );
   assert.equal(output.status, "parsed");
   assert("value" in output);
   const evidence = programSelectionEvidence.parse({
@@ -459,7 +461,7 @@ async function exerciseRequiredHtml(
   assert.equal(control.bodies.length, urls.length);
   assert.equal(
     control.bodies.find(({ position }) => position === urls.length - 1)?.body.byteLength,
-    supplement ? Buffer.byteLength(admission()) : MAX_DECLARED_DOCUMENT_BYTES,
+    Buffer.byteLength(admission()),
   );
   await assert.rejects(
     db.importerRecipeCaptureBody.create({
@@ -476,6 +478,8 @@ async function exerciseRequiredHtml(
     });
     assert.equal(claim?.catalogueContext?.version, 4);
     assert(claim);
+    // A worker can outgrow its original control without replacing the selected pair.
+    const liveAdmission = admission(warning, moved, complete ? 1_048_577 : 2_097_152);
     const fetched: string[] = [];
     const result = await executeDueRecipe(
       db,
@@ -484,7 +488,7 @@ async function exerciseRequiredHtml(
       () => async (target) => {
         fetched.push(target);
         return new Response(
-          target === ticketsUrl ? admission(warning, moved) : captures[urls.indexOf(target)].body,
+          target === ticketsUrl ? liveAdmission : captures[urls.indexOf(target)].body,
           {
             headers: { "content-type": acquisition[urls.indexOf(target)].contentType! },
           },
@@ -497,8 +501,11 @@ async function exerciseRequiredHtml(
       include: { stagedAttempt: true, bodies: true },
     });
     const manifest = readSealedRecipeManifest(stored.manifest, stored.manifestSha256);
-    assert.equal(manifest?.documents.at(-1)?.bytes, Buffer.byteLength(admission(warning, moved)));
-    assert.equal(manifest?.documents.at(-1)?.sha256, sha256Text(admission(warning, moved)));
+    assert(manifest?.version === 3);
+    if (!supplement) assert.equal(manifest.pairSha256, pairSha256);
+    assert.equal(manifest.documents.at(-1)?.maxBytes, supplement ? undefined : childDeclaration);
+    assert.equal(manifest.documents.at(-1)?.bytes, Buffer.byteLength(liveAdmission));
+    assert.equal(manifest.documents.at(-1)?.sha256, sha256Text(liveAdmission));
     assert.equal(stored.bodies.length, urls.length + 1);
     const completed = await db.festivalSource.findUniqueOrThrow({ where: { id: source.id } });
     assert(completed.nextRunAt && completed.lastSuccessAt);
@@ -659,7 +666,7 @@ async function exerciseRequiredHtml(
   }
 }
 
-test("required HTML is sealed on selection and ordinary execution at the declared cap", (t) =>
+test("required HTML grows past its legacy declaration without replacing the approved pair", (t) =>
   exerciseRequiredHtml(t, false));
 test("per-document proof preserves required HTML selection, ordinary work and warning hold", (t) =>
   exerciseRequiredHtml(t, true));

@@ -53,6 +53,7 @@ mode to 0755.
 - `scripts/recipe-review-io.mjs`
 - `lib/domain/edition-dates.ts`
 - `lib/ingestion/import-event-transport.mjs`
+- `lib/ingestion/program-budgets.ts`
 - `lib/ingestion/registered-follow-route.mjs`
 - `lib/ingestion/public-page-route.mjs`
 
@@ -345,11 +346,21 @@ successful official capture. For the first attempt it uses the exact input
 approved at selection. The client writes those files to a private per-event
 directory and returns their hashes and location.
 
-For a single direct HTML entry, the service passes the approved binding's
-optional `entryMaxBytes` in `ready`. Only the exact value `1048576` raises
-the limit for each snapshot above 512 KiB. Install the matching
-`program-repair-command.mjs` on both hosts so the relay and client enforce
-the same limit. [Archive-only sources](ingestion-persistence.md#homepage-archive-observations)
+Each ordinary document fits 1 MiB. The service passes the approved
+`entryMaxBytes` or `requiredMaxBytes` for the corresponding HTML role only.
+Either declaration (`1048576` or `2097152`) permits 2 MiB on that role.
+Keep the original declaration when transferring both snapshots, even if a
+new failure exceeds the old 1 MiB limit. No registration change is needed.
+Each sequence fits 3 MiB. Install the matching client, relay, shared budgets and
+SSH wrapper with the service before transferring larger snapshots. Allow
+43 MiB for escaped inspection responses. Each replacement program still
+fits 512 KiB. Joint repair may use eight execution windows across two
+samples plus two for selection. Both apply and a reviewed repair via
+`select` allow 90 s at the HTTP boundary. The apply command allows 105 s at
+the relay and 120 s at the client, with a 115 s service start timeout.
+These deadlines do not extend the operator session.
+
+[Archive-only sources](ingestion-persistence.md#homepage-archive-observations)
 still require reviewed program selection. Use the snapshots for diagnosis
 and hand the case to an administrator. An empty result cannot prove a repair.
 

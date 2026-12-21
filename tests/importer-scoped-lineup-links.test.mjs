@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { reconcileSealedRecipeReview } from "../lib/ingestion/recipes/review-observations.ts";
-import { diagnoseRecipeReplay } from "../lib/ingestion/recipes/replay.ts";
+import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
+import { diagnoseRecipeReplay, readProgramEntryWitness } from "../lib/ingestion/recipes/replay.ts";
 
 const origin = "https://event.example";
 const url = origin + "/lineup/";
@@ -78,6 +79,26 @@ test("scoped additive links record exact membership, date and continuation evide
   });
   assert.equal(result.batch.observations[0].evidence.section, ".current");
   assert.equal(result.batch.observations[0].evidence.valueLocation, 'html:a[href="/acts/first/"]');
+});
+
+test("linked predecessor comparison preserves exact ordered links and interval across the program budget", () => {
+  const prior = diagnoseRecipeReplay(binding, recipe, captures(html)).observations.lineup;
+  const read = (inputs) =>
+    readProgramEntryWitness(binding, recipe, inputs, { kind: "links" }).observations.lineup;
+  const body = html.padEnd(1048576);
+  assert.deepEqual(read(captures(body)), {
+    ...prior,
+    evidence: { ...prior.evidence, documentSha256: sha256Text(body) },
+  });
+  assert.throws(() => diagnoseRecipeReplay(binding, recipe, captures(body)), /Invalid captured/);
+  assert.throws(() => read(captures(body + " ")), /Invalid captured/);
+  assert.throws(() => read([...captures(html), ...captures(html)]), /Invalid captured/);
+  assert.throws(() => read([{ ...captures(body)[0], url: origin + "/" }]), /Invalid captured/);
+  assert.throws(() => read(captures(body.replace("Lineup 2027", "Lineup 2026"))));
+  assert.throws(
+    () => readProgramEntryWitness(binding, recipe, captures(body), { kind: "cards" }),
+    /Invalid program/,
+  );
 });
 
 test("linked billing preserves rendered boundaries and keeps split inline words together", () => {

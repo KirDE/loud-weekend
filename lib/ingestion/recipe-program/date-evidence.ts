@@ -1,6 +1,6 @@
 import { load } from "cheerio";
 import { z } from "zod";
-import { captureIdentity, captureInput, captureTimestamp, sha256Text } from "../recipes/capture.ts";
+import { captureIdentity, programPage, captureTimestamp, sha256Text } from "../recipes/capture.ts";
 import {
   closedDateStatementFormats,
   readDateRangeEvidence,
@@ -143,7 +143,7 @@ export function verifyProgramDateEvidence(
     source.origin + source.pathname !== authority.sourceUrl ||
     stepId !== sourceProof.document ||
     capture.format !== "html" ||
-    !captureInput.safeParse(capture).success ||
+    !programPage.safeParse(capture).success ||
     url !== authority.sourceUrl ||
     claim.sourceUrl !== url ||
     claim.fetchedAt !== observedAt ||

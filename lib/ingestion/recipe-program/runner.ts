@@ -2,7 +2,17 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import { z } from "zod";
 import { browserPreload } from "./browser-preload.ts";
-import type { RecipeBinding } from "../recipes/schema.ts";
+import {
+  DECLARED_PROGRAM_BYTES,
+  isProgramDeclaration,
+  programPageLimit,
+  PROGRAM_INPUT_BYTES,
+} from "../program-budgets.ts";
+import {
+  programDocumentMaxBytes,
+  requiredProgramHtmlChild,
+  type RecipeBinding,
+} from "../recipes/schema.ts";
 import { logoProjection, pageFormat, pageLogo } from "../public-page-route.mjs";
 import {
   isRecipeProgramSource,
@@ -27,7 +37,6 @@ export {
   type RecipeProgramResult,
 } from "./protocol.ts";
 
-const MiB = 1024 * 1024;
 const MAX_ACTIVE_PROGRAMS = 4;
 let activePrograms = 0;
 
@@ -39,7 +48,7 @@ const document = z.strictObject({
     .pipe(z.url({ protocol: /^https$/ })),
   format: z.enum(["html", "json", "text"]),
   observedAt: z.iso.datetime({ precision: 3 }),
-  body: z.string().max(MiB),
+  body: z.string().max(DECLARED_PROGRAM_BYTES),
 });
 const programInput = z.strictObject({
   editionYear: z.int().min(1900).max(9999),
@@ -96,10 +105,17 @@ async function runProgram(
   const { documents } = parsed.data;
   for (const [index, { body, stepId, url, observedAt }] of documents.entries()) {
     const size = Buffer.byteLength(body);
+    const declared = !sequence && binding ? programDocumentMaxBytes(binding, url) : undefined;
     const identity = sequence ? url : stepId;
     if (
       size === 0 ||
-      size > (sequence ? SEQUENCE_PAGE_BYTES : MiB) ||
+      size > programPageLimit(declared) ||
+      (declared !== undefined &&
+        (!isProgramDeclaration(declared) ||
+          documents[index].format !== "html" ||
+          (binding?.entryMaxBytes !== undefined
+            ? stepId !== "entry" || documents.length !== 1
+            : !binding || stepId !== requiredProgramHtmlChild(binding)?.role))) ||
       !body.isWellFormed() ||
       seen.has(identity)
     )
@@ -125,7 +141,8 @@ async function runProgram(
     }
     seen.add(identity);
     bytes += size;
-    if (bytes > (sequence ? SEQUENCE_BODY_BYTES : 2 * MiB)) return programFailure("invalidInput");
+    if (bytes > (sequence ? SEQUENCE_BODY_BYTES : PROGRAM_INPUT_BYTES))
+      return programFailure("invalidInput");
   }
   if (activePrograms >= MAX_ACTIVE_PROGRAMS) return programFailure("resourceLimit");
   activePrograms++;

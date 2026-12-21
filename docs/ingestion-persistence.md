@@ -175,12 +175,22 @@ requires fresh review before new collection. Historical replay continues
 to use the original sealed binding and captures. The modes cannot be
 combined with each other, custom request headers or larger body limits.
 
-For offline parity, a single direct HTML entry may explicitly opt into the
-existing 1 MiB document allowance with `entryMaxBytes: 1048576`. The bound
-limit is checked during acquisition and carried in the V3 capture descriptor
-for byte-for-byte replay. The default 512 KiB limit remains for ordinary
-entries and linked program documents. Native retention of the larger
-entry requires the protected archive-only scope below.
+Executable programs accept up to 1 MiB of UTF-8 per ordinary entry or linked
+document and 4 MiB across at most four inputs. Page sequences have their own
+aggregate below. A single direct HTML entry can declare `entryMaxBytes: 2097152`.
+Both this declaration and the original `1048576` authorize up to 2 MiB on the
+approved entry. The same rule applies to the required HTML child described
+below. Existing approved programs receive the increase without registration
+or reselection. Native retention of a declared entry still requires the
+protected archive-only scope.
+
+For V3, `maxBytes` preserves the exact declaration from the immutable binding.
+A descriptor can therefore have `maxBytes: 1048576` and `bytes: 1048577`.
+The actual UTF-8 count and digest cover the entire body. Acquisition, execution,
+verification, storage, replay and repair enforce the current limit for that
+role and URL. Never rewrite a binding, receipt or historical descriptor to
+substitute one declaration for the other. The pair and capture hashes remain
+stable. Declarative recipe limits are unchanged.
 
 A composed source may authorize one exact same-origin module path and a unique
 script locator in the entry HTML. The worker verifies the link before the second
@@ -271,12 +281,17 @@ its URL and exact body match. Each target still needs its own route and
 visibility checks. Transport and replay have separate parsers.
 
 The maximum is eight request groups and 96 documents including the entry.
-Each page is at most 512 KiB and all pages together at most 1.5 MiB.
+Each page is at most 1 MiB and all pages together at most 3 MiB, including
+the larger of the original logo size and its stored projection for each logo.
 The host rejects repeats, incomplete responses, redirects, absent pages,
 changed order and unapproved destinations. It repeats discovery from sealed
 bytes during replay. The V3 manifest retains each page identity, receipt,
 byte count and digest. Up to three storage slots hold the ordered body bytes
-and slot three holds the result. The existing manifest and quota limits apply.
+and slot three holds the result. The sealed sum of stored document lengths
+selects 512 KiB chunks through 1.5 MiB, including all historical captures,
+and 1 MiB chunks above it. Only the last chunk can be short. Check the exact
+layout before splitting the bytes at document boundaries and verifying hashes.
+The existing manifest and quota limits apply.
 
 Discovery, extraction and independent verification each have 1,500 ms of guest
 CPU per invocation, including replay. Each worker has at most 7.5 s of wall
@@ -284,7 +299,7 @@ time; per-document verification shares one 7.5 s deadline across all roles.
 Existing `programCpuMs: 1500` declarations remain part of the registered pair
 and its digest. They do not grant extra CPU. No binding change or reselection
 is needed to receive the global allowance. The 32 MiB VM limit, origin budget,
-collection deadline and byte limits remain.
+collection deadline, 512 KiB source cap and 128 KiB output cap remain.
 An oversized or incomplete capture stays on hold. Never drop pages to fit.
 
 For a single complete candidate with a registered physical entry, the
@@ -362,11 +377,13 @@ A binding may instead name one required HTML child using
 The immutable binding names the exact same-origin target. Entry markup does
 not supply the child URL. Both HTML responses are required and share one
 acquisition deadline and the existing origin budget. A failure at either
-step discards the collection. The child alone may opt into `maxBytes: 1048576`.
-The entry retains its 512 KiB limit, and the 2 MiB program aggregate cap applies.
-The sealed V3 manifest records the child's role, exact URL, response metadata,
-observation time, byte limit and digest. Administrator preview accepts the
-larger child after the entry.
+step discards the collection. The child alone receives the 2 MiB allowance
+with `maxBytes: 1048576` or `maxBytes: 2097152`. The entry stays at 1 MiB
+and the 4 MiB program aggregate cap applies. The sealed V3 manifest records
+the child's role, exact URL, response metadata, observation time, original
+declaration, byte count and digest. Administrator preview accepts the larger
+child after the entry. Selection checks the admission role for both ticket
+fields even when the document would fit the ordinary budget.
 
 Native selection for this exact two-document binding requires a separately
 reviewed stored verifier and source authority for the composed documents.
@@ -422,7 +439,7 @@ an additional **required** HTML page, such as a separate artist list.
 The verifier must map each primary fact to its actual page. Pin an alternate
 physical entry using `entryFetchPath` when needed. The document order is
 entry, additional primary if configured, then stock. Individual documents
-retain the 512 KiB cap and require explicit matching media types. A fixed
+retain the 1 MiB cap and require explicit matching media types. A fixed
 `.js` supplement declared as JSON accepts the same JavaScript media types
 as a sequence product feed. Collection and replay require a JSON object or
 array and never evaluate the response. The
@@ -674,8 +691,10 @@ recorded when the decision was made.
 Use `POST /api/admin/importer-recipes` with a current administrator session,
 the trusted application `Origin` header and a JSON object with an `operation`
 field. Editors and ingestion-agent credentials do not grant access. Replies
-are not cacheable. The request envelope is capped at 5 MiB of UTF-8 JSON,
-independently of the document count and byte limits of each binding.
+are not cacheable. The usual request envelope is 5 MiB of UTF-8 JSON.
+Validation, registration, preview, selection, selection receipts and repair
+application allow up to 25 MiB to accommodate escaped input. Decoded byte
+limits, document counts and binding checks still apply independently.
 For large comparisons, use two separate previews rather than exceeding the
 wire limit. Submit only public-source captures, not credentials or private data.
 
@@ -707,7 +726,7 @@ wire limit. Submit only public-source captures, not credentials or private data.
   active selection and current official host before and after the acquisition.
   A registered entry on an immediate subdomain of that host requires a
   matching current authority audit for the exact source URL and verified pair.
-  Without a scope it accepts one direct HTML entry up to 512 KiB. Linked
+  Without a scope it accepts one direct HTML entry up to 1 MiB. Linked
   documents and alternate fetch routes require the current matching reviewed
   candidate scope and verifier. Redirects, active source leases and pending
   failure backoff are excluded. It uses the worker transport and shared origin budget.
@@ -835,6 +854,12 @@ the approved card marker, title, edition and date grammar. A locator can
 move when its original witness disappears. Surviving original witnesses
 must identify the same nodes. Repair must also reproduce the original
 result on the retained healthy input.
+
+When verifying dated cards or comparing a linked-lineup predecessor, read
+the full program entry up to 1 MiB. The reviewed reader still checks the
+same HTML entry, edition, locators, interval and ordered credits. Its
+document digest covers every byte, including trailing whitespace. Ordinary
+declarative replay and rollback inputs keep their own 512 KiB limit.
 
 To move a source that supplies only dates, use `recordSourceAuthority` to audit its
 complete fields and effects for the exact proposed revision. An identical
@@ -1260,15 +1285,20 @@ An initial warning authorizes only this scope and does not create a healthy
 repair control. Fetch errors keep the archive failure audit and native backoff.
 Replacing a broken recognizer requires a reviewed program selection because
 its empty output alone cannot prove an automatic repair.
-The approved archive-only scope can use the existing 1 MiB limit for one
+The approved archive-only scope can use up to 2 MiB for one
 direct HTML entry when the immutable binding explicitly opts in. PostgreSQL
 verifies the exact V3 seal, entry bytes, approved route, active source and
 selection receipt, and the initial control or worker claim before accepting
 the entry and its single permitted worker result. The existing aggregate
 capture quota and expiry still apply.
 When replacing a declarative archive, selection compares both results on
-the same retained direct capture and binds the prior revision and pair for
-an exact DB-to-DB rollback. Operational attempts run the selected program.
+the same verified V3 entry at the program's page limit. The prior reader
+checks the entire page for current or future markers and retains its own
+embedded JSON limits. Selection requires the same logical and direct fetch
+URLs and binds the original declarative revision and pair digest for rollback.
+It creates no V2 capture for this comparison. Declarative rollback still
+requires evidence within the prior recipe's own limits. Operational
+attempts run the selected program.
 If the former route redirects, establish a working reviewed declarative
 revision on the new direct route first. Its historical predecessor and
 previously sealed captures retain their original route and digests.
@@ -1336,7 +1366,7 @@ checks it against the immutable pair. Existing pair and manifest digests
 keep their original format. Declared-child recipes remain offline-only
 until the protected composed review supports activation. The larger native
 archive entry instead uses the existing direct v2 descriptor with its explicit
-byte limit. PostgreSQL permits a body above 512 KiB only for that entry when
+byte limit. For v2, PostgreSQL permits a body above 512 KiB only for that entry when
 the sealed descriptor identifies the exact route, position, length and SHA-256.
 
 The internal capture store can append an immutable run record for a registered
@@ -1350,8 +1380,12 @@ store and stage only its own attempt-bound inputs. There is no public route.
 Use only inputs from an approved public acquisition;
 integrity verification does not screen content for private data or credentials.
 
-The storage boundary allows at most four inputs and 2 MiB per run and requires a
-future expiry at most seven days after **each** ordinary acquisition. Verified
+Declarative recipes retain at most four inputs and 2 MiB per run. For executable
+V3 captures, apply `20261221140000_importer_program_page_budgets` before allowing
+larger writes. The database checks larger bodies against their seal, selection,
+source authority and control or worker claim. Existing manifests and payloads
+need no rewrite. Keep a compatible reader while larger snapshots remain active.
+Each run requires a future expiry at most seven days after **each** ordinary acquisition. Verified
 program controls retain their existing eight-day bound. The internal store
 shares a 64 MiB logical payload budget across all sources and revisions. Each
 document and retained executable result is charged its UTF-8 byte length or

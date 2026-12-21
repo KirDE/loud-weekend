@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { rejectUntrustedOrigin, requireAdminActor } from "@/lib/admin-auth";
 import { db } from "@/lib/db";
+import { RECIPE_REQUEST_BYTES } from "@/lib/ingestion/program-budgets";
 import { isRecipeProgramSource } from "@/lib/ingestion/recipe-program/protocol";
 import { reviewProgramRepairEvent } from "@/lib/ingestion/recipe-program/repair-event";
 import { isPrismaSerializationConflict } from "@/lib/prisma-errors";
@@ -20,6 +21,8 @@ import {
   captureInputFor,
   pageSequenceCaptures,
   programCaptureInputSchema,
+  declaredProgramHtml,
+  htmlCapture,
 } from "@/lib/ingestion/recipes/capture";
 import {
   diffRecipeDrafts,
@@ -143,8 +146,8 @@ const input = z.discriminatedUnion("operation", [
     captures: z.union([
       z.array(programCaptureInputSchema).min(1).max(MAX_DOCUMENTS),
       pageSequenceCaptures,
-      z.tuple([captureInputFor(MAX_DECLARED_DOCUMENT_BYTES)]),
-      z.tuple([captureInput, captureInputFor(MAX_DECLARED_DOCUMENT_BYTES)]),
+      z.tuple([declaredProgramHtml]),
+      z.tuple([htmlCapture, declaredProgramHtml]),
     ]),
   }),
   z.strictObject({ operation: z.literal("shadow"), sourceId: id, revision }),
@@ -303,7 +306,7 @@ const input = z.discriminatedUnion("operation", [
 ]);
 
 // This caps the encoded JSON envelope independently of per-document parser limits.
-const maxRequestBytes = 5 * 1024 * 1024;
+const ordinaryRequestBytes = 5 * 1024 * 1024;
 
 function reply(payload: unknown, status = 200) {
   return Response.json(payload, { status, headers: { "Cache-Control": "no-store" } });
@@ -319,7 +322,7 @@ async function parse(request: Request) {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > maxRequestBytes) {
+      if (size > RECIPE_REQUEST_BYTES) {
         void reader.cancel().catch(() => undefined);
         return { error: reply({ error: "Recipe request is too large." }, 413) };
       }
@@ -329,6 +332,19 @@ async function parse(request: Request) {
       new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)),
     );
     const parsed = input.safeParse(value);
+    if (
+      size > ordinaryRequestBytes &&
+      (!parsed.success ||
+        ![
+          "preview",
+          "select",
+          "selectionReceipt",
+          "applyProgramRepairEvent",
+          "register",
+          "validate",
+        ].includes(parsed.data.operation))
+    )
+      return { error: reply({ error: "Recipe request is too large." }, 413) };
     if (parsed.success) return { data: parsed.data };
   } catch {
     // Invalid UTF-8/JSON or an incomplete stream. Never echo capture bytes.

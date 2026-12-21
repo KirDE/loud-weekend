@@ -909,6 +909,10 @@ export function readProgramRepairCase(db: PrismaClient, key: SourceKey & { caseI
       sourceUrlSha256: sha256Text(authority.sourceUrl),
       ...(isArchiveProgramScope(authority) &&
         draft.binding.entryMaxBytes && { entryMaxBytes: draft.binding.entryMaxBytes }),
+      ...(required?.kind === "requiredDocument" &&
+        required.maxBytes && {
+          requiredMaxBytes: required.maxBytes,
+        }),
       verification: pageRepairVerification(current, "event")
         ? draft.recipe.verification
         : undefined,

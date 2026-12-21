@@ -9,6 +9,7 @@ import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
 import { createLocalRecipeOriginBudget } from "../lib/ingestion/recipes/origin-budget.ts";
 import {
   decodeRecipeCapturePayload,
+  programBodyCount,
   readApprovedProgramControl,
   storeApprovedProgramControl,
   storeWorkerRecipeCaptures,
@@ -145,69 +146,78 @@ test("page sequences preserve the approved physical entry across compact storage
   await assert.rejects(collect({ ...pair, entryFetchPath: "/list/" }));
 });
 
-test("page controls preserve every receipt and exact UTF-8 bytes through three unordered slots", async () => {
-  const size = SEQUENCE_PAGE_BYTES;
-  const captures = pages([
-    "x".repeat(size - 1),
-    "🎼" + links,
-    "{}",
-    "y".repeat(size - 6 - links.length),
-    "🎼",
-    "\uFEFFthree",
-  ]);
-  const proof = await proveProgramHtmlChainCaptures(binding, captures);
-  const db = store();
-  const run = await storeApprovedProgramControl(db, scope, captures, receipts, now, proof);
-  const rows = run.bodies.create;
-  assert.deepEqual(
-    rows.map((row) => row.position),
-    [0, 1, 2],
-  );
-  assert.deepEqual(
-    rows.map((row) => row.body.length),
-    [size, size, 11],
-  );
-  assert.deepEqual(
-    Buffer.concat(rows.map((row) => row.body)),
-    Buffer.from(captures.map((c) => c.body).join("")),
-  );
-  const manifest = readSealedRecipeManifest(run.manifest, run.manifestSha256);
-  assert.equal(manifest.pageSequence, true);
-  assert.deepEqual(
-    manifest.documents.map((d) => d.acquisition),
-    receipts,
-  );
-  assert.deepEqual(
-    manifest.documents.map((d) => d.sha256),
-    captures.map((c) => sha256Text(c.body)),
-  );
-  const key = {
-    ...scope,
-    id: run.id,
-    manifestSha256: run.manifestSha256,
-    expiresAt: run.expiresAt.toISOString(),
-  };
-  const restored = await readApprovedProgramControl(db, key, now);
-  assert.deepEqual(restored.captures, captures);
-  assert.ok(restored.chainProof);
-  assert.equal(await readApprovedProgramControl(db, key, key.expiresAt), null);
-  const [a, b, c] = rows;
-  for (const broken of [
-    [a, c],
-    [a, a, c],
-    [a, b, c, c],
-    [a, b, { ...c, position: 3 }],
-    [a, b, { ...c, body: c.body.subarray(1) }],
-    [a, b, { ...c, body: Buffer.concat([c.body, Buffer.from("x")]) }],
-    [{ ...a, body: b.body }, { ...b, body: a.body }, c],
-    [
-      { ...a, body: a.body.subarray(0, -1) },
-      { ...b, body: Buffer.concat([a.body.subarray(-1), b.body]) },
-      c,
-    ],
-  ])
-    assert.equal(decodeRecipeCapturePayload(manifest, broken), null);
-});
+for (const size of [512 * 1024, SEQUENCE_PAGE_BYTES]) {
+  test(`page controls preserve UTF-8 across three unordered ${size}-byte slots`, async () => {
+    const captures = pages([
+      "x".repeat(size - 1),
+      "🎼" + links,
+      "{}",
+      "y".repeat(size - 6 - links.length),
+      "🎼",
+      "\uFEFFthree",
+    ]);
+    const proof = await proveProgramHtmlChainCaptures(binding, captures);
+    const db = store();
+    const run = await storeApprovedProgramControl(db, scope, captures, receipts, now, proof);
+    const rows = run.bodies.create;
+    assert.deepEqual(
+      rows.map((row) => row.position),
+      [0, 1, 2],
+    );
+    assert.deepEqual(
+      rows.map((row) => row.body.length),
+      [size, size, 11],
+    );
+    assert.deepEqual(
+      Buffer.concat(rows.map((row) => row.body)),
+      Buffer.from(captures.map((c) => c.body).join("")),
+    );
+    const manifest = readSealedRecipeManifest(run.manifest, run.manifestSha256);
+    assert.equal(manifest.pageSequence, true);
+    // A single, larger slot must never substitute for the exact legacy boundaries.
+    assert.equal(
+      decodeRecipeCapturePayload(manifest, [
+        { position: 0, body: Buffer.concat([rows[0].body, rows[1].body]) },
+        { position: 1, body: rows[2].body },
+      ]),
+      null,
+    );
+    assert.deepEqual(
+      manifest.documents.map((d) => d.acquisition),
+      receipts,
+    );
+    assert.deepEqual(
+      manifest.documents.map((d) => d.sha256),
+      captures.map((c) => sha256Text(c.body)),
+    );
+    const key = {
+      ...scope,
+      id: run.id,
+      manifestSha256: run.manifestSha256,
+      expiresAt: run.expiresAt.toISOString(),
+    };
+    const restored = await readApprovedProgramControl(db, key, now);
+    assert.deepEqual(restored.captures, captures);
+    assert.ok(restored.chainProof);
+    assert.equal(await readApprovedProgramControl(db, key, key.expiresAt), null);
+    const [a, b, c] = rows;
+    for (const broken of [
+      [a, c],
+      [a, a, c],
+      [a, b, c, c],
+      [a, b, { ...c, position: 3 }],
+      [a, b, { ...c, body: c.body.subarray(1) }],
+      [a, b, { ...c, body: Buffer.concat([c.body, Buffer.from("x")]) }],
+      [{ ...a, body: b.body }, { ...b, body: a.body }, c],
+      [
+        { ...a, body: a.body.subarray(0, -1) },
+        { ...b, body: Buffer.concat([a.body.subarray(-1), b.body]) },
+        c,
+      ],
+    ])
+      assert.equal(decodeRecipeCapturePayload(manifest, broken), null);
+  });
+}
 
 test("page workers reserve position three for the checked result even with one populated chunk", async () => {
   const observedAt = new Date(Date.now() - 1000).toISOString();
@@ -244,6 +254,7 @@ test("page workers reserve position three for the checked result even with one p
     proof,
   );
   const manifest = readSealedRecipeManifest(run.manifest, run.manifestSha256);
+  assert.equal(programBodyCount(manifest), 2);
   const [chunk, output] = run.bodies.create;
   assert.deepEqual(
     run.bodies.create.map((r) => r.position),

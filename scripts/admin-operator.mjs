@@ -9,6 +9,11 @@ import {
   OPERATOR_SESSION_MS,
   operatorTokenHash,
 } from "../lib/admin-operator-identity.ts";
+import {
+  RECIPE_REQUEST_BYTES,
+  REPAIR_HTTP_MS,
+  REPAIR_RESPONSE_BYTES,
+} from "../lib/ingestion/program-budgets.ts";
 import { newSessionToken } from "../lib/session-token.ts";
 
 const requestTimeout = 45_000;
@@ -151,9 +156,19 @@ async function shadowProgram(db) {
 async function sendAdminRequest(db, { method, pathname, query }) {
   const origin = new URL(process.env.APP_URL).origin;
   if (!/^https?:\/\//.test(origin)) throw new Error("Invalid application origin.");
-  const bytes = method === "GET" ? undefined : await readBytes(process.stdin, 5 * 1024 * 1024);
+  const recipe = method === "POST" && pathname === "/api/admin/importer-recipes/";
+  const limit = recipe ? RECIPE_REQUEST_BYTES : 5 * 1024 * 1024;
+  const bytes = method === "GET" ? undefined : await readBytes(process.stdin, limit);
   const body = bytes?.length ? bytes : undefined;
-  if (body) JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
+  const command = body && JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
+  const repair =
+    recipe &&
+    (command?.operation === "applyProgramRepairEvent" ||
+      (command?.operation === "select" && typeof command.reviewedPageRepairCaseId === "string"));
+  const responseLimit =
+    recipe && command?.operation === "inspectProgramRepairEvent"
+      ? REPAIR_RESPONSE_BYTES
+      : 32 * 1024 * 1024;
   const { loopback } = await runningRelease();
   const token = newSessionToken();
   const { id } = await locked(db, async (tx, user) => {
@@ -179,11 +194,11 @@ async function sendAdminRequest(db, { method, pathname, query }) {
       headers,
       body,
       redirect: "error",
-      signal: AbortSignal.timeout(requestTimeout),
+      signal: AbortSignal.timeout(repair ? REPAIR_HTTP_MS : requestTimeout),
     });
     status = response.status;
     const output = response.body
-      ? (await readBytes(response.body, 32 * 1024 * 1024)).toString("utf8")
+      ? (await readBytes(response.body, responseLimit)).toString("utf8")
       : "";
     return { status, output };
   } finally {

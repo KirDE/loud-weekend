@@ -86,12 +86,13 @@ export function runReviewProcess(
   launch = spawnSync,
   blockedExit = 0,
   maxBuffer = 16_384,
+  timeout = 55_000,
 ) {
   const { status, stdout, error } = launch(command, args, {
     input: JSON.stringify(request),
     encoding: "utf8",
     stdio: ["pipe", "pipe", "ignore"],
-    timeout: 55_000,
+    timeout,
     killSignal: "SIGKILL",
     maxBuffer,
   });

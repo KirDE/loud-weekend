@@ -2,7 +2,12 @@ import type { Prisma } from "@prisma/client";
 import { pageFormat } from "../public-page-route.mjs";
 import { inventoryRoute } from "./inventory-document.ts";
 import { z } from "zod";
-import { MAX_SEQUENCE_PAGES } from "../recipe-program/protocol.ts";
+import {
+  MAX_SEQUENCE_PAGES,
+  PROGRAM_PAGE_BYTES,
+  SEQUENCE_BODY_BYTES,
+  PROGRAM_INPUT_BYTES,
+} from "../program-budgets.ts";
 import {
   programCandidateField,
   type ProgramCandidateAuthority,
@@ -41,7 +46,8 @@ import { migrationDigest } from "../recipe-migration-parity.ts";
 import {
   captureAcquisition,
   captureTimestamp,
-  programCaptureInputFor,
+  declaredProgramHtml,
+  programCaptureInputSchema,
   MAX_RECIPE_CAPTURE_RETENTION_MS,
   sha256Text,
   supportsCaptureFormat,
@@ -81,8 +87,6 @@ import {
 } from "./source-authority.ts";
 import {
   followProgramHtmlChild,
-  MAX_DECLARED_DOCUMENT_BYTES,
-  MAX_DOCUMENT_BYTES,
   optionalProgramHtml,
   selectedProgramLink,
   recipeEntryFetchUrl,
@@ -281,7 +285,7 @@ export const programSelectionTarget = z
   .strictObject({
     revision: recipeRevision,
     captures: z
-      .array(programCaptureInputFor(MAX_DECLARED_DOCUMENT_BYTES))
+      .array(z.union([programCaptureInputSchema, declaredProgramHtml]))
       .min(1)
       .max(MAX_SEQUENCE_PAGES),
     programEvidence: programSelectionEvidence,
@@ -290,15 +294,26 @@ export const programSelectionTarget = z
     if (captures.length !== scope.acquisition.length) return false;
     const sequence = isPageSequenceProgramScope(scope);
     const archive = isArchiveProgramScope(scope);
+    const stored = "profile" in scope ? scope.evidenceAuthority.storedVerification : undefined;
+    // A complete admission pair must attribute both ticket fields to the same document.
+    // Sequences have separate role rules for admission and navigation.
+    if (!sequence && stored?.completeCandidate) {
+      const roles = stored.documentRoles;
+      if (roles?.ticketsUrl && roles.ticketStatus && roles.ticketsUrl !== roles.ticketStatus)
+        return false;
+    }
     const extendedChild =
       !sequence &&
       isRequiredHtmlProgramScope(scope) &&
       !isTicketDocumentScope(scope) &&
       !isChainedHtmlProgramScope(scope);
+    let remaining = sequence ? SEQUENCE_BODY_BYTES : PROGRAM_INPUT_BYTES;
     return captures.every(({ format, body }, index) => {
       const { contentType, requestedUrl, logo } = scope.acquisition[index];
       const extended = archive || (extendedChild && index === 1);
-      if (!extended && Buffer.byteLength(body) > MAX_DOCUMENT_BYTES) return false;
+      const bytes = Buffer.byteLength(body);
+      remaining -= Math.max(bytes, logo?.bytes ?? 0);
+      if (remaining < 0 || (!extended && bytes > PROGRAM_PAGE_BYTES)) return false;
       if (index === 0 || extended || !contentType) return format === "html";
       if (sequence || isTicketDocumentScope(scope))
         return format !== "text" && supportsPageFormat(contentType, format, requestedUrl, logo);

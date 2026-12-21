@@ -1,7 +1,6 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import {
   SEQUENCE_BODY_BYTES,
-  SEQUENCE_PAGE_BYTES,
   serializeCapturedProgramResult,
   type RecipeProgramResult,
 } from "../recipe-program/protocol.ts";
@@ -36,6 +35,8 @@ const PAYLOAD_QUOTA_BYTES = 64 * 1024 * 1024;
 const MIN_DOCUMENT_CHARGE_BYTES = 32 * 1024;
 const MAX_PURGE_DOCUMENTS = 32;
 const SEQUENCE_RESULT_POSITION = 3;
+const LEGACY_SEQUENCE_SLOT_BYTES = 512 * 1024;
+const SEQUENCE_SLOT_BYTES = SEQUENCE_BODY_BYTES / SEQUENCE_RESULT_POSITION;
 type Manifest = NonNullable<ReturnType<typeof readSealedRecipeManifest>>;
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 type ProgramCapture = {
@@ -340,25 +341,34 @@ function payloadCharge(rows: readonly { body: Uint8Array }[]) {
   );
 }
 
+// All historical sequences fit three 512 KiB slots. The sealed total selects one layout,
+// so a missing or mis-sized legacy slot cannot be reinterpreted as a new layout.
+function sequenceSlotBytes(total: number) {
+  return total <= SEQUENCE_RESULT_POSITION * LEGACY_SEQUENCE_SLOT_BYTES
+    ? LEGACY_SEQUENCE_SLOT_BYTES
+    : SEQUENCE_SLOT_BYTES;
+}
+
+/** Expected physical rows for a worker capture, including its mandatory result. */
 export function programBodyCount(manifest: {
   pageSequence?: true;
   documents: readonly { bytes: number }[];
 }) {
-  const pages = manifest.pageSequence
-    ? Math.ceil(manifest.documents.reduce((sum, page) => sum + page.bytes, 0) / SEQUENCE_PAGE_BYTES)
-    : manifest.documents.length;
-  return pages + 1;
+  if (!manifest.pageSequence) return manifest.documents.length + 1;
+  const total = manifest.documents.reduce((sum, page) => sum + page.bytes, 0);
+  return Math.ceil(total / sequenceSlotBytes(total)) + 1;
 }
 
 function packPages(originals: readonly { body: Buffer }[]) {
   const raw = Buffer.concat(originals.map(({ body }) => body));
   if (!raw.length || raw.length > SEQUENCE_BODY_BYTES)
     throw new Error("Invalid page payload length");
+  const slot = sequenceSlotBytes(raw.length);
   const chunks = [];
-  for (let offset = 0; offset < raw.length; offset += SEQUENCE_PAGE_BYTES) {
+  for (let offset = 0; offset < raw.length; offset += slot) {
     chunks.push({
       position: chunks.length,
-      body: raw.subarray(offset, offset + SEQUENCE_PAGE_BYTES),
+      body: raw.subarray(offset, offset + slot),
     });
   }
   return chunks;
@@ -688,15 +698,15 @@ type PayloadRow = { position: number; body: Uint8Array };
 function decodePages(manifest: Extract<Manifest, { version: 3 }>, rows: readonly PayloadRow[]) {
   const { documents, programResult } = manifest;
   const total = documents.reduce((sum, { bytes }) => sum + bytes, 0);
-  const count = Math.ceil(total / SEQUENCE_PAGE_BYTES);
+  const slot = sequenceSlotBytes(total);
+  const count = Math.ceil(total / slot);
   if (!total || total > SEQUENCE_BODY_BYTES || rows.length !== count + Number(!!programResult))
     return null;
   const slots = new Map(rows.map(({ position, body }) => [position, body]));
   const parts = [];
   for (let i = 0; i < count; i++) {
     const part = slots.get(i);
-    if (!part || part.byteLength !== Math.min(SEQUENCE_PAGE_BYTES, total - i * SEQUENCE_PAGE_BYTES))
-      return null;
+    if (!part || part.byteLength !== Math.min(slot, total - i * slot)) return null;
     parts.push(part);
   }
   // A chunk can split a UTF-8 code point. Decode each original only after reassembling the bytes.

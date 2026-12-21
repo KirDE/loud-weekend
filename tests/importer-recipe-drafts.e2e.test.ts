@@ -516,7 +516,7 @@ test("registered program shadow replays an exact direct entry without selecting 
   assert.equal(await db.importerRecipeActivation.count({ where: { sourceId: source.id } }), 0);
   assert.equal(await db.importerRecipeCaptureRun.count({ where: { sourceId: source.id } }), 0);
   for (const [data, reason] of [
-    [Buffer.alloc(512 * 1024 + 1), "bodyTooLarge"],
+    [Buffer.alloc(1024 * 1024 + 1), "bodyTooLarge"],
     [Buffer.from([0xff]), "invalidEncoding"],
   ] as const) {
     const invalid = await inspectProgramShadow(

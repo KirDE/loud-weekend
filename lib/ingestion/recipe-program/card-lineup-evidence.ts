@@ -1,8 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { FestivalCandidate } from "../types.ts";
-import { captureIdentity, captureInput, captureTimestamp } from "../recipes/capture.ts";
-import { replayRecipe, RecipeReplayError } from "../recipes/replay.ts";
+import { captureIdentity, programPage, captureTimestamp } from "../recipes/capture.ts";
+import { readProgramEntryWitness, RecipeReplayError } from "../recipes/replay.ts";
 import { MAX_FIELD_VALUES, type ImporterRecipe, type RecipeBinding } from "../recipes/schema.ts";
 import { programEvidenceLocator } from "./evidence.ts";
 import type { RecipeProgramDocument } from "./protocol.ts";
@@ -97,7 +97,7 @@ export function verifyProgramCardLineupEvidence(
   const { binding, recipe } = cardPair;
   const { observedAt, url, format } = capture;
   if (
-    !captureInput.safeParse(capture).success ||
+    !programPage.safeParse(capture).success ||
     format !== "html" ||
     stepId !== sourceProof.document ||
     url !== sourceUrl ||
@@ -135,11 +135,11 @@ export function verifyProgramCardLineupEvidence(
   };
   let replay;
   try {
-    replay = replayRecipe(
+    replay = readProgramEntryWitness(
       binding,
       stepWithWitness ? { ...recipe, steps: [stepWithWitness] } : recipe,
       [capture],
-      supplied ? step : undefined,
+      { kind: "cards", approvedStep: supplied ? step : undefined },
     );
   } catch (error) {
     if (!(error instanceof RecipeReplayError)) throw error;

@@ -1,3 +1,4 @@
+import { PROGRAM_PAGE_BYTES, programPageLimit } from "../program-budgets.ts";
 import { createHash } from "node:crypto";
 import { logoProjection, pageLogo } from "../public-page-route.mjs";
 import {
@@ -33,7 +34,6 @@ import { acquireInventory, readInventoryOperation } from "./inventory-acquisitio
 import { createNativeRecipeRequest } from "./native-transport.ts";
 import {
   type RecipeBinding,
-  MAX_DOCUMENT_BYTES,
   recipeBinding,
   recipeEntryFetchUrl,
   recipeStepByteLimit,
@@ -327,7 +327,7 @@ export function createProgramAcquirer(
         binding.registeredFetchUrl
         ? "html"
         : undefined,
-      binding.entryMaxBytes ?? MAX_DOCUMENT_BYTES,
+      programPageLimit(binding.entryMaxBytes),
       signal,
       deadline,
     );
@@ -355,7 +355,7 @@ export function createProgramAcquirer(
             failed = { reason: "bodyTooLarge" };
             return;
           }
-          const limit = Math.min(remaining - logoOverhead, MAX_DOCUMENT_BYTES);
+          const limit = Math.min(remaining - logoOverhead, PROGRAM_PAGE_BYTES);
           const projected = inventory && inventory.url === url;
           if (projected && !readProvider) return;
           const result =
@@ -416,7 +416,7 @@ export function createProgramAcquirer(
         tickets ? new URL(url).origin : binding.origin,
         url,
         format,
-        programDocumentMaxBytes(binding, url) ?? MAX_DOCUMENT_BYTES,
+        programPageLimit(programDocumentMaxBytes(binding, url)),
         signal,
         deadline,
         from,

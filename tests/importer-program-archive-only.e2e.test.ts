@@ -9,7 +9,11 @@ import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { openProgramRepairCase } from "../lib/ingestion/recipe-program/repair-case.ts";
 import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
 import { prepareProgramRepair } from "../lib/ingestion/recipe-program/repair-proposal.ts";
-import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
+import {
+  RECIPE_PROGRAM_ENGINE,
+  runnerForBinding,
+  runRecipeProgram,
+} from "../lib/ingestion/recipe-program/runner.ts";
 import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
 import {
   changeRecipeActivation,
@@ -216,7 +220,7 @@ async function fixture(
         expiresAt,
         draftAcquisition,
       );
-      const result = await runRecipeProgram(
+      const result = await runnerForBinding(draftBinding)(
         recipe.source,
         programCaptureInput(draftBinding, captures),
       );
@@ -612,11 +616,37 @@ test("initial and recurring archive warnings never become automatic repair contr
   );
 });
 
+for (const limit of [undefined, 1_048_576, 2_097_152]) {
+  test(`native archive persists the exact ${limit ?? "ordinary"} page and rejects unrelated slots`, async (t) => {
+    const f = await fixture(t, true, limit, "/en");
+    t.after(() =>
+      db.importerRecipeCaptureBody.deleteMany({ where: { run: { sourceId: f.source.id } } }),
+    );
+    const page = quiet.padEnd(limit ? 2_097_152 : 1_048_576);
+    const registered = await f.register(1);
+    const original = limit === 1_048_576 ? quiet.padEnd(limit) : page;
+    await f.change(0, await registered.reviewCapture(original));
+    const { capture, manifest, result } = await f.observe(page);
+    assert.deepEqual(result, { status: "unchanged" });
+    assert(capture && manifest?.version === 3);
+    assert.equal(manifest.documents[0].maxBytes, limit);
+    assert.equal(manifest.documents[0].sha256, sha256Text(page));
+    for (const body of [Buffer.from(page), Buffer.from("extra")])
+      await assert.rejects(
+        db.importerRecipeCaptureBody.create({ data: { runId: capture.id, position: 2, body } }),
+      );
+    assert.equal(await db.importerRecipeCaptureBody.count({ where: { runId: capture.id } }), 2);
+    const oversized = await f.observe(page + "!");
+    assert.equal(oversized.capture, null);
+    assert.equal(oversized.result.status, "failed");
+  });
+}
+
 test("large archive repair exposes the approved entry limit but still requires reviewed selection", async (t) => {
   const f = await fixture(t, true, 1_048_576, "/en");
   const registered = await f.register(1);
   const healthy = quiet.padEnd(628_131);
-  const failed = invalid.padEnd(628_131);
+  const failed = invalid.padEnd(1_048_577);
   await f.change(0, await registered.reviewCapture(healthy));
   const failure = await f.observe(failed);
   assert(failure.event?.profile === "program-repair");
@@ -743,17 +773,23 @@ test("a larger archive switches to the exact direct route and rolls back between
   assert.equal(workingObservation.capture?.stagedAttempt?.finalUrl, f.fetchUrl);
   const currentMarker = large.replace("</body>", "<h2>Official 2027 announcement</h2></body>");
   assert.equal(working(currentMarker).archiveEvidence.expectedOutcome.outcome, "review");
-  const contradictory = await program.reviewCapture(currentMarker);
+  const expanded = large + " ".repeat(1_048_577 - Buffer.byteLength(large));
+  const contradictory = await program.reviewCapture(
+    expanded + "<h2>Official 2027 announcement</h2>",
+  );
   await assert.rejects(
     () => f.change(2, contradictory),
     /Executable recipe changed the reviewed archive outcome/,
   );
-  await f.change(2, await program.reviewCapture(large));
+  await f.change(2, await program.reviewCapture(expanded));
   const approval = await db.$transaction((tx) =>
     readProgramSelectionProof(tx, f.source.id, program.draft, 3),
   );
   assert(approval && "archivePredecessor" in approval && approval.archivePredecessor);
-  assert.equal(approval.archivePredecessor.revision, 2);
+  assert.deepEqual(approval.archivePredecessor, {
+    revision: 2,
+    pairSha256: routedSeal.manifest.pairSha256,
+  });
   const control = approval.controlCapture;
   assert(control);
   const approved = await db.$transaction((tx) =>
@@ -767,7 +803,7 @@ test("a larger archive switches to the exact direct route and rolls back between
       new Date().toISOString(),
     ),
   );
-  assert.equal(approved?.document.sha256, sha256Text(large));
+  assert.equal(approved?.document.sha256, sha256Text(expanded));
 
   const lease = await f.claim();
   const observedAt = new Date().toISOString();
@@ -798,6 +834,7 @@ test("a larger archive switches to the exact direct route and rolls back between
     { position: 2 },
     { documents: [original, original] },
     { documents: [{ ...original, maxBytes: undefined }] },
+    { documents: [{ ...original, maxBytes: 2_097_152 }] },
     { documents: [{ ...original, acquisition: { ...original.acquisition, finalUrl: foreign } }] },
     { documents: [{ ...original, url: foreign }] },
     { pairSha256: "f".repeat(64) },
