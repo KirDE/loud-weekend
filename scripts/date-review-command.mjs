@@ -1,3 +1,4 @@
+import { PROGRAM_CLIENT_MS } from "../lib/ingestion/program-budgets.ts";
 import { editionDateProblem, isCalendarDate } from "../lib/domain/edition-dates.ts";
 import {
   candidateDatePayloadFits,
@@ -516,10 +517,25 @@ function rosterInspection(body, event) {
   };
 }
 
-export function executeDateRequest(command, args, request, launch, blockedExit = 0) {
+export function executeDateRequest(
+  command,
+  args,
+  request,
+  launch,
+  blockedExit = 0,
+  timeout = PROGRAM_CLIENT_MS,
+) {
   if (!validDateRequest(request)) throw new Error("Invalid date review request");
   const limit = request.event.profile === "candidate" ? candidateResponseLimit : 32_768;
-  const { status, body } = runReviewProcess(command, args, request, launch, blockedExit, limit);
+  const { status, body } = runReviewProcess(
+    command,
+    args,
+    request,
+    launch,
+    blockedExit,
+    limit,
+    timeout,
+  );
   if (
     status === blockedExit &&
     body?.status === "blocked" &&

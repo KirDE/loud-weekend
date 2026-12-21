@@ -85,7 +85,7 @@ test("linked predecessor comparison preserves exact ordered links and interval a
   const prior = diagnoseRecipeReplay(binding, recipe, captures(html)).observations.lineup;
   const read = (inputs) =>
     readProgramEntryWitness(binding, recipe, inputs, { kind: "links" }).observations.lineup;
-  const body = html.padEnd(1048576);
+  const body = html.padEnd(10_485_760);
   assert.deepEqual(read(captures(body)), {
     ...prior,
     evidence: { ...prior.evidence, documentSha256: sha256Text(body) },

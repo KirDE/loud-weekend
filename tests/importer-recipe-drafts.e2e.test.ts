@@ -516,7 +516,7 @@ test("registered program shadow replays an exact direct entry without selecting 
   assert.equal(await db.importerRecipeActivation.count({ where: { sourceId: source.id } }), 0);
   assert.equal(await db.importerRecipeCaptureRun.count({ where: { sourceId: source.id } }), 0);
   for (const [data, reason] of [
-    [Buffer.alloc(1024 * 1024 + 1), "bodyTooLarge"],
+    [Buffer.alloc(10 * 1024 * 1024 + 1), "bodyTooLarge"],
     [Buffer.from([0xff]), "invalidEncoding"],
   ] as const) {
     const invalid = await inspectProgramShadow(
@@ -2262,9 +2262,9 @@ test("the shared capture quota counts expired bytes and fences concurrent writes
   const clock = { now, expiresAt };
   const fullRun = large(first);
   const halfRun = fullRun.slice(0, 1);
-  const fullRunCount = 64 - 1;
-  // Fill the 64 MiB budget except for one 512 KiB body. Duplicate the validated
-  // historical payload in PostgreSQL so the fixture does not send 62 MiB over the client.
+  const fullRunCount = 256 - 1;
+  // Fill the 256 MiB budget except for one 512 KiB body. Duplicate the validated
+  // historical payload in PostgreSQL so the fixture does not send 254 MiB over the client.
   assert.equal(await db.importerRecipeCaptureBody.count(), 0);
   const initial = await storeRecipeCaptures(db, key(first), fullRun, clock);
   const copies = await db.$executeRaw`

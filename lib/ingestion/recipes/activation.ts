@@ -1,3 +1,4 @@
+import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
@@ -369,7 +370,10 @@ async function readProgramSelectionReview(
         reviewedPageRepair,
       };
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+      timeout: PROGRAM_TRANSACTION_MS,
+    },
   );
   const { draft, source, baseline, checkedAt, cardPair, initialCardSelection } = context;
   // The event path already replayed both pairs and rechecks its sealed preparation under lock.
@@ -988,7 +992,10 @@ export async function changeRecipeActivation(
       });
       return next;
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      timeout: PROGRAM_TRANSACTION_MS,
+    },
   );
 }
 
@@ -1019,7 +1026,10 @@ export async function findRecipeActivationReceipt(db: PrismaClient, input: Activ
           }
         : null;
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+      timeout: PROGRAM_TRANSACTION_MS,
+    },
   );
 }
 

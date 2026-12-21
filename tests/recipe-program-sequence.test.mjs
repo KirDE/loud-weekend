@@ -48,16 +48,21 @@ test("page sequences reject ambiguous page identities, order, and excess bytes",
     { observedAt: "2022-01-01T00:00:00.000Z" },
     { body: "" },
     { body: "\ud800" },
-    { body: "é".repeat(524289) },
+    { body: "é".repeat(5 * 1024 * 1024) + "!" },
     { format: "text" },
     { url: "https://another.example.test/post/" },
     { url: "https://source.example.test/1#clip" },
   ])
     assert.deepEqual(await run([page(0), { ...page(1), ...change }]), invalid);
   assert.deepEqual(await run(Array.from({ length: 97 }, (_, i) => page(i))), invalid);
-  const full = pages.slice(0, 3).map((doc) => ({ ...doc, body: "é".repeat(524288) }));
-  assert.deepEqual(await run([...full, page(3)]), invalid);
-  assert.equal((await run(full)).status, "parsed");
+  const body = "é".repeat(5 * 1024 * 1024);
+  const full = pages.slice(0, 5).map((doc) => ({ ...doc, body }));
+  assert.deepEqual(await run([...full, { ...page(5), body: "!" }]), invalid);
+  // The full success path runs separately in benchmark-stored-program-budgets.mjs.
+  assert.equal(
+    (await run([{ ...page(0), body: "x".repeat(3 * 1024 * 1024 + 1) }])).status,
+    "parsed",
+  );
 });
 
 const origin = "https://source.example.test";

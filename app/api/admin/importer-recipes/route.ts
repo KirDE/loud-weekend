@@ -1,3 +1,4 @@
+import { repairResponseJson } from "@/lib/ingestion/program-repair-wire";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { rejectUntrustedOrigin, requireAdminActor } from "@/lib/admin-auth";
@@ -21,8 +22,6 @@ import {
   captureInputFor,
   pageSequenceCaptures,
   programCaptureInputSchema,
-  declaredProgramHtml,
-  htmlCapture,
 } from "@/lib/ingestion/recipes/capture";
 import {
   diffRecipeDrafts,
@@ -146,8 +145,6 @@ const input = z.discriminatedUnion("operation", [
     captures: z.union([
       z.array(programCaptureInputSchema).min(1).max(MAX_DOCUMENTS),
       pageSequenceCaptures,
-      z.tuple([declaredProgramHtml]),
-      z.tuple([htmlCapture, declaredProgramHtml]),
     ]),
   }),
   z.strictObject({ operation: z.literal("shadow"), sourceId: id, revision }),
@@ -544,7 +541,13 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
     case "inspectLineupEvent":
     case "approveLineupEvent":
       return decision(await reviewRecipeLineupEvent(db, { ...command, actorId }));
-    case "inspectProgramRepairEvent":
+    case "inspectProgramRepairEvent": {
+      const result = await reviewProgramRepairEvent(db, { ...command, actorId });
+      return new Response(repairResponseJson(result), {
+        status: result.status === "blocked" ? 409 : 200,
+        headers: { "Cache-Control": "no-store", "Content-Type": "application/json" },
+      });
+    }
     case "applyProgramRepairEvent":
       return decision(await reviewProgramRepairEvent(db, { ...command, actorId }));
     case "inspectAdmissionEvent":

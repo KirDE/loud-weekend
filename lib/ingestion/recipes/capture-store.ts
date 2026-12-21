@@ -1,3 +1,4 @@
+import { PROGRAM_TRANSACTION_MS, CAPTURE_QUOTA_BYTES } from "../program-budgets.ts";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import {
   SEQUENCE_BODY_BYTES,
@@ -31,12 +32,11 @@ import {
   type SealedRecipeReplayResult,
 } from "./sealed-replay.ts";
 
-const PAYLOAD_QUOTA_BYTES = 64 * 1024 * 1024;
 const MIN_DOCUMENT_CHARGE_BYTES = 32 * 1024;
 const MAX_PURGE_DOCUMENTS = 32;
 const SEQUENCE_RESULT_POSITION = 3;
 const LEGACY_SEQUENCE_SLOT_BYTES = 512 * 1024;
-const SEQUENCE_SLOT_BYTES = SEQUENCE_BODY_BYTES / SEQUENCE_RESULT_POSITION;
+const SEQUENCE_SLOT_BYTES = Math.ceil(SEQUENCE_BODY_BYTES / SEQUENCE_RESULT_POSITION);
 type Manifest = NonNullable<ReturnType<typeof readSealedRecipeManifest>>;
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 type ProgramCapture = {
@@ -144,7 +144,10 @@ async function readClaimedStoredRecipeDraft(
       );
       return draft;
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+      timeout: PROGRAM_TRANSACTION_MS,
+    },
   );
 }
 
@@ -330,7 +333,10 @@ async function persistCaptures(
         payload?.payload,
       );
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      timeout: PROGRAM_TRANSACTION_MS,
+    },
   );
 }
 
@@ -341,12 +347,12 @@ function payloadCharge(rows: readonly { body: Uint8Array }[]) {
   );
 }
 
-// All historical sequences fit three 512 KiB slots. The sealed total selects one layout,
-// so a missing or mis-sized legacy slot cannot be reinterpreted as a new layout.
-function sequenceSlotBytes(total: number) {
-  return total <= SEQUENCE_RESULT_POSITION * LEGACY_SEQUENCE_SLOT_BYTES
-    ? LEGACY_SEQUENCE_SLOT_BYTES
-    : SEQUENCE_SLOT_BYTES;
+// The sealed total uniquely selects the layout, including both historical chunk widths.
+export function sequenceSlotBytes(total: number) {
+  if (total <= SEQUENCE_RESULT_POSITION * LEGACY_SEQUENCE_SLOT_BYTES)
+    return LEGACY_SEQUENCE_SLOT_BYTES;
+  const intermediate = 2 * LEGACY_SEQUENCE_SLOT_BYTES;
+  return total <= SEQUENCE_RESULT_POSITION * intermediate ? intermediate : SEQUENCE_SLOT_BYTES;
 }
 
 /** Expected physical rows for a worker capture, including its mandatory result. */
@@ -359,16 +365,23 @@ export function programBodyCount(manifest: {
   return Math.ceil(total / sequenceSlotBytes(total)) + 1;
 }
 
-function packPages(originals: readonly { body: Buffer }[]) {
-  const raw = Buffer.concat(originals.map(({ body }) => body));
-  if (!raw.length || raw.length > SEQUENCE_BODY_BYTES)
-    throw new Error("Invalid page payload length");
+function packPages(captures: readonly Capture[], lengths: readonly number[]) {
+  const total = lengths.reduce((sum, bytes) => sum + bytes, 0);
+  if (!total || total > SEQUENCE_BODY_BYTES) throw new Error("Invalid page payload length");
+  // Encode once into the backing buffer shared by all slots, even across a UTF-8 boundary.
+  const raw = Buffer.alloc(total);
+  let offset = 0;
+  for (const [index, { body }] of captures.entries()) {
+    const written = raw.write(body, offset, "utf8");
+    if (written !== lengths[index]) throw new Error("Invalid page payload length");
+    offset += written;
+  }
   const slot = sequenceSlotBytes(raw.length);
   const chunks = [];
-  for (let offset = 0; offset < raw.length; offset += slot) {
+  for (let start = 0; start < raw.length; start += slot) {
     chunks.push({
       position: chunks.length,
-      body: raw.subarray(offset, offset + slot),
+      body: raw.subarray(start, start + slot),
     });
   }
   return chunks;
@@ -382,13 +395,16 @@ async function insertCapturePayload(
   captures: readonly Capture[],
   programPayload?: string,
 ) {
-  const originals = captures.map(({ body }, position) => ({
-    position,
-    body: Buffer.from(body, "utf8"),
-  }));
   const sequence = run.manifest.version === 3 && run.manifest.pageSequence;
-  const bodies = sequence ? packPages(originals) : originals;
-  let charge = Math.max(payloadCharge(bodies), payloadCharge(originals));
+  const lengths = captures.map(({ body }) => Buffer.byteLength(body));
+  const bodies = sequence
+    ? packPages(captures, lengths)
+    : captures.map(({ body }, position) => ({ position, body: Buffer.from(body, "utf8") }));
+  const logical = lengths.reduce(
+    (sum, bytes) => sum + Math.max(bytes, MIN_DOCUMENT_CHARGE_BYTES),
+    0,
+  );
+  let charge = Math.max(payloadCharge(bodies), logical);
   if (programPayload !== undefined) {
     const position = sequence ? SEQUENCE_RESULT_POSITION : captures.length;
     const result = { position, body: Buffer.from(programPayload, "utf8") };
@@ -413,7 +429,7 @@ async function insertCapturePayload(
       ELSE physical END), 0)::bigint AS charged
     FROM retained JOIN "ImporterRecipeCaptureRun" run ON run.id = retained."runId"
   `;
-  if (!usage || usage.charged + BigInt(charge) > BigInt(PAYLOAD_QUOTA_BYTES))
+  if (!usage || usage.charged + BigInt(charge) > BigInt(CAPTURE_QUOTA_BYTES))
     throw new Error("Recipe capture storage quota exceeded");
   return tx.importerRecipeCaptureRun.create({
     data: { ...run, manifest: captureStorageManifest(run.manifest), bodies: { create: bodies } },

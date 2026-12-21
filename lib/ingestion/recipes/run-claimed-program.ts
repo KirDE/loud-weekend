@@ -1,3 +1,4 @@
+import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { isDeepStrictEqual } from "node:util";
 import type { PrismaClient } from "@prisma/client";
 import type { claimRecipeSourceLease } from "../lease.ts";
@@ -92,7 +93,7 @@ export async function runClaimedProgram(
   if (!capture) {
     const acquire = programAcquirerFor(
       draft.binding,
-      createPostgresRecipeOriginBudget(db),
+      createPostgresRecipeOriginBudget(db, "program"),
       requestForBinding,
     );
     const collected = await acquire(draft.binding);
@@ -150,8 +151,9 @@ export async function runClaimedProgram(
     );
   }
 
-  const captured = await db.$transaction((tx) =>
-    readWorkerProgramCaptures(tx, capture.id, worker, new Date().toISOString()),
+  const captured = await db.$transaction(
+    (tx) => readWorkerProgramCaptures(tx, capture.id, worker, new Date().toISOString()),
+    { timeout: PROGRAM_TRANSACTION_MS },
   );
   if (captured.status !== "verified")
     return { status: "captureInvalid" as const, captureId: capture.id, failure: captured.status };

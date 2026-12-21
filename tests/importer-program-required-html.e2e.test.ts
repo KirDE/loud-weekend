@@ -479,7 +479,7 @@ async function exerciseRequiredHtml(
     assert.equal(claim?.catalogueContext?.version, 4);
     assert(claim);
     // A worker can outgrow its original control without replacing the selected pair.
-    const liveAdmission = admission(warning, moved, complete ? 1_048_577 : 2_097_152);
+    const liveAdmission = admission(warning, moved, !warning && !moved ? 10_485_760 : 2_097_153);
     const fetched: string[] = [];
     const result = await executeDueRecipe(
       db,

@@ -287,7 +287,7 @@ export const recipeBinding = z
     );
   });
 
-/** Return the immutable declaration for the exact URL. Use programPageLimit for enforcement. */
+/** Return the immutable HTML declaration for the exact URL. All programs share the same page budget. */
 export function programDocumentMaxBytes(binding: RecipeBinding, url: unknown) {
   const child = requiredProgramHtmlChild(binding);
   if (child && url === binding.origin + child.targetPath) return child.maxBytes;

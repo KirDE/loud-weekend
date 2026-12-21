@@ -1,3 +1,4 @@
+import { request as requestLoopback } from "undici";
 import { fstatSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
@@ -11,6 +12,7 @@ import {
 } from "../lib/admin-operator-identity.ts";
 import {
   RECIPE_REQUEST_BYTES,
+  PROGRAM_HTTP_MS,
   REPAIR_HTTP_MS,
   REPAIR_RESPONSE_BYTES,
 } from "../lib/ingestion/program-budgets.ts";
@@ -163,7 +165,8 @@ async function sendAdminRequest(db, { method, pathname, query }) {
   const command = body && JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
   const repair =
     recipe &&
-    (command?.operation === "applyProgramRepairEvent" ||
+    (command?.operation === "inspectProgramRepairEvent" ||
+      command?.operation === "applyProgramRepairEvent" ||
       (command?.operation === "select" && typeof command.reviewedPageRepairCaseId === "string"));
   const responseLimit =
     recipe && command?.operation === "inspectProgramRepairEvent"
@@ -189,14 +192,18 @@ async function sendAdminRequest(db, { method, pathname, query }) {
   try {
     const headers = { origin, cookie: `${OPERATOR_COOKIE}=${token}` };
     if (body) headers["content-type"] = "application/json";
-    const response = await fetch(`${loopback}${pathname}${query}`, {
-      method,
-      headers,
-      body,
-      redirect: "error",
-      signal: AbortSignal.timeout(repair ? REPAIR_HTTP_MS : requestTimeout),
-    });
-    status = response.status;
+    const timeout = repair ? REPAIR_HTTP_MS : recipe ? PROGRAM_HTTP_MS : requestTimeout;
+    const url = loopback + pathname + query;
+    const options = { method, headers, body, signal: AbortSignal.timeout(timeout) };
+    // Repair can exceed fetch's default header deadline. Keep the loopback redirect prohibition.
+    const response = repair
+      ? await requestLoopback(url, { ...options, headersTimeout: timeout, bodyTimeout: timeout })
+      : await fetch(url, { ...options, redirect: "error" });
+    status = response.statusCode ?? response.status;
+    if (repair && status >= 300 && status < 400) {
+      response.body.destroy();
+      throw new Error("Unexpected operator redirect");
+    }
     const output = response.body
       ? (await readBytes(response.body, responseLimit)).toString("utf8")
       : "";

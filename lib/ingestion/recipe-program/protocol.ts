@@ -5,12 +5,12 @@ export {
   PROGRAM_PAGE_BYTES as SEQUENCE_PAGE_BYTES,
   SEQUENCE_BODY_BYTES,
   PROGRAM_WALL_MS,
+  PROGRAM_CPU_MS,
 } from "../program-budgets.ts";
 export const RECIPE_PROGRAM_ENGINE = "quickjs-wasm-v1";
 export const MAX_RECIPE_PROGRAM_OUTPUT_BYTES = 128 * 1024;
 // This literal is part of registered bindings and their digests. Keep it stable across budget changes.
 export const EXTENDED_PROGRAM_CPU_MS = 1_500;
-export const PROGRAM_CPU_MS = EXTENDED_PROGRAM_CPU_MS;
 
 export function isRecipeProgramSource(source: unknown): source is string {
   return (

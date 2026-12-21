@@ -1,3 +1,4 @@
+import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { fingerprint } from "../agent-contract.ts";
@@ -718,6 +719,9 @@ export async function prepareRecipeImportEvent(
         return {};
       return { event: { ...dispatch, eventId } };
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+      timeout: PROGRAM_TRANSACTION_MS,
+    },
   );
 }

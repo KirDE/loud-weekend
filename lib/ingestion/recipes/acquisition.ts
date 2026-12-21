@@ -1,4 +1,4 @@
-import { PROGRAM_PAGE_BYTES, programPageLimit } from "../program-budgets.ts";
+import { PROGRAM_PAGE_BYTES, PROGRAM_ACQUISITION_MS } from "../program-budgets.ts";
 import { createHash } from "node:crypto";
 import { logoProjection, pageLogo } from "../public-page-route.mjs";
 import {
@@ -17,7 +17,6 @@ import {
   type RecipeOriginBudget,
 } from "./origin-budget.ts";
 import {
-  programDocumentMaxBytes,
   programDocumentRoutes,
   provesLinkedTextRoute,
   ticketDocumentRoutes,
@@ -313,8 +312,8 @@ export function createProgramAcquirer(
       route.stepId !== "entry"
     )
       throw new Error("Linked acquisition requires its approved parent");
-    const signal = AbortSignal.timeout(RECIPE_ACQUISITION_MS);
-    const deadline = performance.now() + RECIPE_ACQUISITION_MS;
+    const signal = AbortSignal.timeout(PROGRAM_ACQUISITION_MS);
+    const deadline = performance.now() + PROGRAM_ACQUISITION_MS;
     const result = await acquireOne(
       binding.origin,
       route.stepId === "entry" ? recipeEntryFetchUrl(binding) : route.url,
@@ -327,7 +326,7 @@ export function createProgramAcquirer(
         binding.registeredFetchUrl
         ? "html"
         : undefined,
-      programPageLimit(binding.entryMaxBytes),
+      PROGRAM_PAGE_BYTES,
       signal,
       deadline,
     );
@@ -416,7 +415,7 @@ export function createProgramAcquirer(
         tickets ? new URL(url).origin : binding.origin,
         url,
         format,
-        programPageLimit(programDocumentMaxBytes(binding, url)),
+        PROGRAM_PAGE_BYTES,
         signal,
         deadline,
         from,

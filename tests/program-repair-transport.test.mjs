@@ -1,3 +1,4 @@
+import { repairResponseJson, repairArtifactText } from "../lib/ingestion/program-repair-wire.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -5,6 +6,8 @@ import { join } from "node:path";
 import test from "node:test";
 import {
   PROGRAM_WALL_MS,
+  PROGRAM_TRANSACTION_MS,
+  PROGRAM_INPUT_BYTES,
   REPAIR_HTTP_MS,
   REPAIR_REQUEST_BYTES,
   RECIPE_REQUEST_BYTES,
@@ -253,7 +256,7 @@ test("follow repair binds both changing articles to one exact role, edition and 
     { url: child.url.replace("2027", "2026") },
     { url: child.url.replace("official", "other") },
     { text: "wrong" },
-    artifact("x".repeat(1048577)),
+    artifact("x".repeat(10_485_761)),
   ])
     assert.throws(() =>
       receive({
@@ -453,7 +456,7 @@ test("repair-inspect carries the declared direct entry limit through both checks
   }
 });
 
-test("only an approved declaration can exceed the ordinary 1 MiB UTF-8 limit", () => {
+test("all repair samples share the page limit and preserve declared HTML roles", () => {
   const receive = (response) =>
     relayLineupRequest(inspect, () => ({ status: 0, stdout: JSON.stringify(response) }));
   const entryMaxBytes = 1_048_576;
@@ -461,10 +464,10 @@ test("only an approved declaration can exceed the ordinary 1 MiB UTF-8 limit", (
   const large = { ...ready, entryMaxBytes, healthy: full, failed: full };
   assert.deepEqual(receive(large), large);
   for (const key of ["healthy", "failed"]) {
-    assert.throws(() => receive({ ...ready, [key]: artifact("x".repeat(1_048_577)) }));
+    assert.throws(() => receive({ ...ready, [key]: artifact("x".repeat(10_485_761)) }));
     const grown = { ...large, [key]: artifact(full.text + "!") };
     assert.deepEqual(receive(grown), grown);
-    assert.throws(() => receive({ ...large, [key]: artifact(full.text + full.text + "!") }));
+    assert.throws(() => receive({ ...large, [key]: artifact("é".repeat(5_242_880) + "!") }));
     assert.throws(() => receive({ ...large, [key]: { ...full, sha256: "b".repeat(64) } }));
   }
   for (const limit of [null, true, "1048576", 524_288, entryMaxBytes + 1])
@@ -485,15 +488,23 @@ test("only an approved declaration can exceed the ordinary 1 MiB UTF-8 limit", (
   const legacyPair = { ...pair, requiredMaxBytes: 1_048_576 };
   assert.deepEqual(receive(legacyEntry), legacyEntry);
   assert.deepEqual(receive(legacyPair), legacyPair);
-  for (const change of [{ role: "entry" }, { url: ready.sourceUrl }, artifact(bigger.text + "!")]) {
+  for (const change of [
+    { role: "entry" },
+    { url: ready.sourceUrl },
+    artifact("x".repeat(10_485_761)),
+  ]) {
     const changed = { ...sample, requiredHtml: { ...sample.requiredHtml, ...change } };
     assert.throws(() => receive({ ...legacyPair, healthy: changed, failed: changed }));
   }
-  assert.throws(() => receive({ ...legacyPair, failed: { ...sample, ...bigger } }));
-  for (const requiredMaxBytes of [undefined, 1_048_577, 2_097_153, "2097152"])
+  const both = { ...legacyPair, failed: { ...sample, ...bigger } };
+  assert.deepEqual(receive(both), both);
+  const undeclared = { ...pair };
+  delete undeclared.requiredMaxBytes;
+  assert.deepEqual(receive(undeclared), undeclared);
+  for (const requiredMaxBytes of [1_048_577, 2_097_153, "2097152"])
     assert.throws(() => receive({ ...pair, requiredMaxBytes }));
   assert.throws(() => receive({ ...followReady, requiredMaxBytes: 2_097_152 }));
-  assert.throws(() => receive({ ...expanded, failed: artifact(bigger.text + "!") }));
+  assert.throws(() => receive({ ...expanded, failed: artifact("x".repeat(10_485_761)) }));
   for (const other of [
     linkedReady,
     required,
@@ -560,7 +571,7 @@ test("repair relay binds entire same-origin page sequences independently, includ
     [{ ...page(1), observedAt: "2026-12-35T00:00:00.000Z" }],
     [{ ...page(1), text: "changed" }],
     [{ ...page(1), absent: true }],
-    [1, 2, 3].map((i) => ({ ...page(i), ...artifact("é".repeat(524288)) })),
+    [{ ...page(1), ...artifact("x".repeat(10_485_761)) }],
   ])
     assert.throws(() => receive({ ...sequence, failed: pages(ready.failed, children) }));
   assert(eventPrompt(event, "/runbooks/importer").includes("pageSequence"));
@@ -784,9 +795,10 @@ test("repair envelopes fit escaped pages and both guarded execution passes", () 
   assert(validProgramRepairRequest(paired));
   assert(Buffer.byteLength(JSON.stringify(paired)) <= REPAIR_REQUEST_BYTES);
   assert(REPAIR_REQUEST_BYTES <= RECIPE_REQUEST_BYTES);
+  assert(RECIPE_REQUEST_BYTES > 6 * PROGRAM_INPUT_BYTES);
   const result = executeProgramRepair("/usr/bin/ssh", [], request, (_, __, client) => {
     const reply = relayLineupRequest(request, (_, __, relay) => {
-      assert(REPAIR_HTTP_MS > 8 * PROGRAM_WALL_MS);
+      assert(REPAIR_HTTP_MS >= 10 * PROGRAM_WALL_MS + 4 * PROGRAM_TRANSACTION_MS);
       assert(relay.timeout > REPAIR_HTTP_MS);
       assert(client.timeout > relay.timeout);
       return { status: 0, stdout: JSON.stringify(receipt) };
@@ -802,13 +814,29 @@ test("repair envelopes fit escaped pages and both guarded execution passes", () 
   const response = { ...sequence, healthy: sample, failed: sample };
   const inspected = executeProgramRepair("/usr/bin/ssh", [], inspect, (_, __, client) => {
     const reply = relayLineupRequest(inspect, (_, __, relay) => {
-      const stdout = JSON.stringify(response);
+      const stdout = repairResponseJson(response);
       assert(Buffer.byteLength(stdout) <= relay.maxBuffer);
       return { status: 0, stdout };
     });
-    const stdout = JSON.stringify(reply);
+    const stdout = repairResponseJson(reply);
     assert(Buffer.byteLength(stdout) <= client.maxBuffer);
     return { status: 0, stdout };
   });
   assert.equal(inspected.failed.sequenceSha256, sample.sequenceSha256);
+});
+
+test("repair transport decodes canonical UTF-8 before checking each digest and byte limit", () => {
+  const text = "\uFEFF" + "\0".repeat(5000) + "🎼";
+  const sample = artifact(text);
+  const wire = JSON.parse(repairResponseJson({ ...ready, healthy: sample }));
+  const encoded = wire.healthy.text;
+  assert.equal(typeof encoded.utf8Base64, "string");
+  const receive = () =>
+    relayLineupRequest(inspect, () => ({ status: 0, stdout: JSON.stringify(wire) }));
+  assert.equal(receive().healthy.text, text);
+  assert.throws(() => repairArtifactText(encoded, Buffer.byteLength(text) - 1));
+  assert.throws(() => repairArtifactText({ utf8Base64: "/w==" }));
+  assert.throws(() => repairArtifactText({ utf8Base64: encoded.utf8Base64 + "!" }));
+  wire.healthy.sha256 = "0".repeat(64);
+  assert.throws(receive);
 });

@@ -1,3 +1,4 @@
+import { repairArtifactText } from "../lib/ingestion/program-repair-wire.ts";
 import { createHash } from "node:crypto";
 import { validDispatchEvent } from "../lib/ingestion/import-event-transport.mjs";
 import { registeredFollowRoute } from "../lib/ingestion/registered-follow-route.mjs";
@@ -11,7 +12,6 @@ import {
 } from "../lib/ingestion/public-page-route.mjs";
 import {
   isProgramDeclaration,
-  programPageLimit,
   MAX_RECIPE_PROGRAM_BYTES,
   MAX_SEQUENCE_PAGES,
   PROGRAM_PAGE_BYTES as pageBytes,
@@ -59,7 +59,8 @@ export function validProgramRepairRequest(request) {
 }
 
 function artifact(item, limit) {
-  const { sha256, text } = item ?? {};
+  const { sha256 } = item ?? {};
+  const text = repairArtifactText(item?.text, limit);
   if (
     !matches(sha256, digest) ||
     typeof text !== "string" ||
@@ -340,10 +341,11 @@ function repairInspection(body, event) {
       body.verification !== undefined)
   )
     throw new Error("Invalid program repair entry limit");
-  if (
-    body.verification !== undefined &&
-    (linkedKey || body.status !== "ready" || !validSource(body.verification?.text))
-  )
+  const verifier =
+    body.verification === undefined
+      ? undefined
+      : artifact(body.verification, programRepairSourceLimit);
+  if (verifier && (linkedKey || body.status !== "ready" || !validSource(verifier.text)))
     throw new Error("Invalid program repair verifier");
   if ((body.status === "readyChain") !== (linkedKey === "chainedHtml"))
     throw new Error("Invalid chained program repair response");
@@ -402,11 +404,11 @@ function repairInspection(body, event) {
       throw new Error("Chained program repair roles changed");
   }
   const capture = (item) => {
-    if (!linkedKey) return artifact(item, programPageLimit(entryMaxBytes));
+    if (!linkedKey) return artifact(item, pageBytes);
     const requiredHtml = linkedKey === "requiredHtml";
     const part = linkedArtifact(item[linkedKey], origin, {
       html: requiredHtml,
-      maxBytes: programPageLimit(requiredMaxBytes),
+      maxBytes: pageBytes,
     });
     const path = new URL(part.url).pathname;
     const matchesRoute = follow
@@ -433,9 +435,7 @@ function repairInspection(body, event) {
     generation,
     revision,
     program: artifact(program, programRepairSourceLimit),
-    ...(body.verification && {
-      verification: artifact(body.verification, programRepairSourceLimit),
-    }),
+    ...(verifier && { verification: verifier }),
     ...(documents
       ? repairDocuments(body, origin)
       : {
@@ -543,7 +543,7 @@ export function executeProgramRepair(
   request,
   launch,
   blockedExit = 0,
-  applyTimeout = REPAIR_CLIENT_MS,
+  timeout = REPAIR_CLIENT_MS,
 ) {
   if (!validProgramRepairRequest(request)) throw new Error("Invalid program repair request");
   const { status, body } = runReviewProcess(
@@ -553,7 +553,7 @@ export function executeProgramRepair(
     launch,
     blockedExit,
     request.operation === inspectProgramRepair ? REPAIR_RESPONSE_BYTES : 10 * 1024 * 1024,
-    request.operation === applyProgramRepair ? applyTimeout : undefined,
+    timeout,
   );
   if (status === blockedExit && body?.status === "blocked" && matches(body.reason, reasonCode))
     return blockedRepair(request, body);

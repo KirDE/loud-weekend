@@ -1,3 +1,4 @@
+import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
@@ -94,7 +95,10 @@ export async function repairTransaction<T>(
   db: PrismaClient,
   read: (tx: Prisma.TransactionClient) => Promise<T>,
 ) {
-  const options = { isolationLevel: Prisma.TransactionIsolationLevel.Serializable };
+  const options = {
+    isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+    timeout: PROGRAM_TRANSACTION_MS,
+  };
   try {
     return await db.$transaction(read, options);
   } catch (error) {

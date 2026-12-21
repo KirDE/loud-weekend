@@ -1,3 +1,4 @@
+import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { isDeepStrictEqual } from "node:util";
 import { OPERATOR_ID } from "../../admin-operator-identity.ts";
 import { Prisma, type PrismaClient } from "@prisma/client";
@@ -272,7 +273,10 @@ export async function reviewProgramRosterEvent(
       });
       return { ...approval, ...approvalSource };
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      timeout: PROGRAM_TRANSACTION_MS,
+    },
   );
 }
 
@@ -358,6 +362,9 @@ export async function requeuePageSequenceRoster(
       });
       return { status: "queued" as const, auditId: audit.id };
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      timeout: PROGRAM_TRANSACTION_MS,
+    },
   );
 }

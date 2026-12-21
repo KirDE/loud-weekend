@@ -93,19 +93,18 @@ test("archive comparison uses the program entry budget and preserves the exact d
     acquisition,
   );
   const padded = (bytes) => german + " ".repeat(bytes - Buffer.byteLength(german));
-  const ordinary = padded(1048576);
-  const large = padded(2097152);
+  const large = padded(10_485_760);
   assert.deepEqual(
-    read(ordinary, binding, archiveFixtureRecipe).archiveWatch,
+    read(large, binding, archiveFixtureRecipe).archiveWatch,
     sealed.manifest.archiveWatch,
   );
-  assert.throws(() => read(ordinary + " ", binding), /Invalid captured/);
-  for (const entryMaxBytes of [1048576, 2097152]) {
+  assert.throws(() => read(large + " ", binding), /Invalid captured/);
+  for (const entryMaxBytes of [1048576, 2097152, 10485760]) {
     const program = { ...binding, entryMaxBytes };
     const prior = read(large, program);
     assert.deepEqual(prior.archiveWatch, sealed.manifest.archiveWatch);
     assert.equal(recipePairSha256(prior.pair), sealed.manifest.pairSha256);
-    assert.deepEqual(read(ordinary + " 2027", program).archiveWatch, {
+    assert.deepEqual(read(padded(2097152) + " 2027", program).archiveWatch, {
       outcome: "review",
       reason: "currentOrFutureMarker",
     });
@@ -118,7 +117,7 @@ test("archive comparison uses the program entry budget and preserves the exact d
       prepareRecipeCaptureSet(
         binding,
         boundedArchiveFixtureRecipe,
-        [capture(ordinary + " ")],
+        [capture(padded(1048577))],
         expiry,
         acquisition,
       ),

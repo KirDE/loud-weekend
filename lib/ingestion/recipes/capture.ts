@@ -2,10 +2,9 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { publicLogoPin } from "../public-page-route.mjs";
 import {
-  DECLARED_PROGRAM_BYTES,
   MAX_SEQUENCE_PAGES,
   PROGRAM_PAGE_BYTES,
-  programPageLimit,
+  isProgramDeclaration,
   SEQUENCE_BODY_BYTES,
 } from "../program-budgets.ts";
 import {
@@ -53,14 +52,9 @@ export const chainedHtmlCaptures = z.tuple([htmlCapture, htmlCapture, htmlCaptur
 export const programCaptureFormat = z.enum(["html", "json", "text"]);
 export const programCaptureInputSchema = programPage.extend({ format: programCaptureFormat });
 const declaredCaptureInput = captureAtLimit(MAX_DECLARED_DOCUMENT_BYTES);
-export const declaredProgramHtml = captureAtLimit(DECLARED_PROGRAM_BYTES).extend({
-  format: z.literal("html"),
-});
 
 export function programCaptureInputFor(declaration: number | undefined) {
-  return programPageLimit(declaration) === DECLARED_PROGRAM_BYTES
-    ? declaredProgramHtml
-    : programCaptureInputSchema;
+  return isProgramDeclaration(declaration) ? htmlCapture : programCaptureInputSchema;
 }
 
 export function captureInputFor(maxBytes: number | undefined) {

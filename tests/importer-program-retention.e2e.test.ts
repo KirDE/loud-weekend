@@ -374,7 +374,7 @@ test("the approved lineup receipt replays exactly after both capture payloads ar
 test("an executable result consumes the same atomic capture quota as input bodies", async (t) => {
   const f = await selectedFixture(t);
   const minimum = 32 * 1024;
-  const quota = 64 * 1024 * 1024;
+  const quota = 256 * 1024 * 1024;
   const [usage] = await db.$queryRaw<{ charged: bigint }[]>`
     SELECT COALESCE(SUM(GREATEST(octet_length("body"), ${minimum}::integer)), 0) AS charged
     FROM "ImporterRecipeCaptureBody"

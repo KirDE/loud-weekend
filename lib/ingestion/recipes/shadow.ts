@@ -184,7 +184,7 @@ export async function inspectProgramShadow(
   const before = await readProgramShadow(db, actorId, pins);
   const acquire = programAcquirerFor(
     before.binding,
-    createPostgresRecipeOriginBudget(db),
+    createPostgresRecipeOriginBudget(db, "program"),
     requestForBinding,
   );
   const { captures, acquisition, failures } = await acquire(before.binding);

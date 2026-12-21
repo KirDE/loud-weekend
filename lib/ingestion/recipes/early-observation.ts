@@ -1,3 +1,4 @@
+import { PROGRAM_LEASE_MS } from "../program-budgets.ts";
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
@@ -202,6 +203,7 @@ export async function observeRecipeEarly(
           owner: randomUUID(),
           now,
           ttlMs: 120_000,
+          programTtlMs: PROGRAM_LEASE_MS,
         });
         if (!claim)
           return {

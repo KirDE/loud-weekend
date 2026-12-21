@@ -616,15 +616,15 @@ test("initial and recurring archive warnings never become automatic repair contr
   );
 });
 
-for (const limit of [undefined, 1_048_576, 2_097_152]) {
+for (const limit of [undefined, 1_048_576, 2_097_152, 10_485_760]) {
   test(`native archive persists the exact ${limit ?? "ordinary"} page and rejects unrelated slots`, async (t) => {
     const f = await fixture(t, true, limit, "/en");
     t.after(() =>
       db.importerRecipeCaptureBody.deleteMany({ where: { run: { sourceId: f.source.id } } }),
     );
-    const page = quiet.padEnd(limit ? 2_097_152 : 1_048_576);
+    const page = quiet.padEnd(10_485_760);
     const registered = await f.register(1);
-    const original = limit === 1_048_576 ? quiet.padEnd(limit) : page;
+    const original = quiet.padEnd(limit ?? 1_048_576);
     await f.change(0, await registered.reviewCapture(original));
     const { capture, manifest, result } = await f.observe(page);
     assert.deepEqual(result, { status: "unchanged" });

@@ -1,9 +1,5 @@
 import { z } from "zod";
-import {
-  programPageLimit,
-  PROGRAM_INPUT_BYTES,
-  DECLARED_PROGRAM_BYTES,
-} from "../program-budgets.ts";
+import { PROGRAM_INPUT_BYTES, PROGRAM_PAGE_BYTES } from "../program-budgets.ts";
 import { inventoryMediaType, inventoryRoute } from "./inventory-document.ts";
 import {
   pageFormat,
@@ -186,17 +182,12 @@ const programResultDescriptor = z.strictObject({
 const acquiredProgramDocument = acquisitionDescriptor
   .extend({
     format: programCaptureFormat,
-    bytes: z.int().nonnegative().max(DECLARED_PROGRAM_BYTES),
+    bytes: z.int().nonnegative().max(PROGRAM_PAGE_BYTES),
     maxBytes: programByteDeclaration.optional(),
   })
-  .refine(({ url, acquisition, bytes, maxBytes, format }) => {
+  .refine(({ url, acquisition, maxBytes, format }) => {
     const { requestedUrl, finalUrl } = acquisition;
-    if (
-      bytes > programPageLimit(maxBytes) ||
-      (maxBytes !== undefined && format !== "html") ||
-      requestedUrl !== finalUrl
-    )
-      return false;
+    if ((maxBytes !== undefined && format !== "html") || requestedUrl !== finalUrl) return false;
     if (format === "text")
       return (
         requestedUrl === url &&

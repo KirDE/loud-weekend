@@ -1,4 +1,4 @@
-import { DECLARED_PROGRAM_BYTES, PROGRAM_PAGE_BYTES } from "../lib/ingestion/program-budgets.ts";
+import { PROGRAM_PAGE_BYTES } from "../lib/ingestion/program-budgets.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { RECIPE_PROGRAM_ENGINE, runnerForBinding } from "../lib/ingestion/recipe-program/runner.ts";
@@ -35,7 +35,7 @@ const draftBinding = {
   documentPaths: ["/", role.targetPath],
 };
 const bound = (child = role) => ({ ...draftBinding, linkedHtml: { children: [child] } });
-const binding = recipeBinding.parse(bound({ ...role, maxBytes: DECLARED_PROGRAM_BYTES }));
+const binding = recipeBinding.parse(bound({ ...role, maxBytes: PROGRAM_PAGE_BYTES }));
 const legacy = recipeBinding.parse(bound({ ...role, maxBytes: 1_048_576 }));
 const recipe = {
   version: 2,
@@ -53,7 +53,7 @@ function pageOfSize(size) {
   return "<!--" + "x".repeat(size - 7) + "-->";
 }
 
-function fixture({ entry = entryBody, admission = pageOfSize(PROGRAM_PAGE_BYTES + 1) } = {}) {
+function fixture({ entry = entryBody, admission = pageOfSize(1_048_577) } = {}) {
   const calls = [];
   let elapsed = 0;
   const now = () => time + elapsed++;
@@ -79,7 +79,7 @@ test("an explicit required document only authorizes its exact scoped HTML path",
     { ...role, targetPath: "//elsewhere.test/pass" },
     { ...role, targetPath: "/" },
     { ...role, role: "entry" },
-    { ...role, maxBytes: 2 * DECLARED_PROGRAM_BYTES },
+    { ...role, maxBytes: 2 * PROGRAM_PAGE_BYTES },
     { ...role, optional: true },
   ])
     assert.equal(recipeBinding.safeParse(bound(child)).success, false);
@@ -93,7 +93,7 @@ test("an explicit required document only authorizes its exact scoped HTML path",
     false,
   );
   assert.equal(
-    recipeBinding.safeParse({ ...binding, entryMaxBytes: DECLARED_PROGRAM_BYTES }).success,
+    recipeBinding.safeParse({ ...binding, entryMaxBytes: PROGRAM_PAGE_BYTES }).success,
     false,
   );
 
@@ -123,7 +123,7 @@ test("an explicit required document only authorizes its exact scoped HTML path",
 });
 
 test("one deadline acquires the entry and the required child without a discovery link", async () => {
-  const body = pageOfSize(DECLARED_PROGRAM_BYTES);
+  const body = pageOfSize(PROGRAM_PAGE_BYTES);
   const f = fixture({ admission: body });
   await assert.rejects(f.acquire(binding, ticketUrl), /requires its approved parent/);
   assert.equal(f.calls.length, 0);
@@ -146,7 +146,7 @@ test("one deadline acquires the entry and the required child without a discovery
   const guest = await runnerForBinding(binding)(recipe.source, input);
   assert.deepEqual(guest, {
     status: "parsed",
-    value: { candidate: { role: role.role, bytes: DECLARED_PROGRAM_BYTES } },
+    value: { candidate: { role: role.role, bytes: PROGRAM_PAGE_BYTES } },
   });
   const child = input.documents[1];
   // The verifier can receive only the child, still pinned to the same role and URL.
@@ -177,7 +177,7 @@ test("one deadline acquires the entry and the required child without a discovery
     sealed.manifest.documents.map(({ maxBytes, sha256 }) => ({ maxBytes, sha256 })),
     [
       { maxBytes: undefined, sha256: sha256Text(entryBody) },
-      { maxBytes: DECLARED_PROGRAM_BYTES, sha256: sha256Text(body) },
+      { maxBytes: PROGRAM_PAGE_BYTES, sha256: sha256Text(body) },
     ],
   );
   assert.equal(
@@ -344,7 +344,7 @@ test("complete admission selection rejects split roles even on small captured pa
     programSelectionTarget.safeParse({ ...approved, captures: [captures[0], larger] }).success,
   );
   assert(
-    !programSelectionTarget.safeParse({
+    programSelectionTarget.safeParse({
       ...approved,
       captures: [{ ...captures[0], body: larger.body }, captures[1]],
     }).success,
@@ -373,8 +373,8 @@ test("missing, oversized, foreign or retried required children discard the whole
   Object.defineProperty(mismatch, "url", { value: ticketUrl + "/" });
   for (const [response, expected, target] of [
     [pageOfSize(PROGRAM_PAGE_BYTES + 1), { reason: "bodyTooLarge" }, bound()],
-    [pageOfSize(DECLARED_PROGRAM_BYTES + 1), { reason: "bodyTooLarge" }, legacy],
-    [pageOfSize(DECLARED_PROGRAM_BYTES + 1), { reason: "bodyTooLarge" }, binding],
+    [pageOfSize(PROGRAM_PAGE_BYTES + 1), { reason: "bodyTooLarge" }, legacy],
+    [pageOfSize(PROGRAM_PAGE_BYTES + 1), { reason: "bodyTooLarge" }, binding],
     [moved, { reason: "http", status: 302 }, binding],
     [mismatch, { reason: "destinationChanged" }, binding],
     [new Response("", { headers: html }), { reason: "emptyBody" }, binding],

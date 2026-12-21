@@ -67,7 +67,7 @@ const padded = (bytes) => html + " ".repeat(bytes - Buffer.byteLength(html));
 
 test("an additive card witness reads the full program entry while declarative replay stays bounded", () => {
   const prior = replayRecipe(binding, recipe, [capture]).observations.lineup;
-  for (const bytes of [524288, 524289, 1048576]) {
+  for (const bytes of [524288, 524289, 1048576, 1048577, 10_485_760]) {
     const body = padded(bytes);
     const result = verify(body);
     assert.equal(result.status, "verified", String(bytes));
@@ -84,7 +84,7 @@ test("an additive card witness reads the full program entry while declarative re
       );
     }
   }
-  assert.deepEqual(verify(padded(1048577)), {
+  assert.deepEqual(verify(padded(10_485_761)), {
     status: "blocked",
     reason: "programCaptureMismatch",
   });

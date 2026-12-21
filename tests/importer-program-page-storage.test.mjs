@@ -9,6 +9,7 @@ import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
 import { createLocalRecipeOriginBudget } from "../lib/ingestion/recipes/origin-budget.ts";
 import {
   decodeRecipeCapturePayload,
+  sequenceSlotBytes,
   programBodyCount,
   readApprovedProgramControl,
   storeApprovedProgramControl,
@@ -146,7 +147,50 @@ test("page sequences preserve the approved physical entry across compact storage
   await assert.rejects(collect({ ...pair, entryFetchPath: "/list/" }));
 });
 
-for (const size of [512 * 1024, SEQUENCE_PAGE_BYTES]) {
+test("the sealed byte total pins the historical widths and the three-slot maximum", () => {
+  const MiB = 1024 * 1024;
+  for (const [bytes, width, count] of [
+    [1.5 * MiB, MiB / 2, 3],
+    [1.5 * MiB + 1, MiB, 2],
+    [3 * MiB, MiB, 3],
+    [3 * MiB + 1, 17_476_267, 1],
+    [50 * MiB, 17_476_267, 3],
+  ]) {
+    assert.equal(sequenceSlotBytes(bytes), width);
+    assert.equal(programBodyCount({ pageSequence: true, documents: [{ bytes }] }), count + 1);
+  }
+});
+
+test("V3 sequence receipts charge exactly 50 MiB, reject an extra byte and retain page limits", () => {
+  const documents = receipts.map((acquisition, index) => ({
+    url: acquisition.requestedUrl,
+    format: index === 2 ? "json" : "html",
+    observedAt: now,
+    bytes: index === 5 ? 1 : SEQUENCE_PAGE_BYTES - Number(index === 4),
+    sha256: "a".repeat(64),
+    acquisition,
+  }));
+  const read = () => {
+    const m = {
+      version: 3,
+      engine: RECIPE_PROGRAM_ENGINE,
+      pairSha256: "a".repeat(64),
+      expiresAt: expiry,
+      documents,
+      programSha256: draft.programSha256,
+      pageSequence: true,
+    };
+    return readSealedRecipeManifest(m, sha256Text(JSON.stringify(m)));
+  };
+  assert(read());
+  documents[5].bytes++;
+  assert.equal(read(), null);
+  documents[4].bytes -= 2;
+  documents[0].bytes++;
+  assert.equal(read(), null);
+});
+
+for (const size of [512 * 1024, 1024 * 1024]) {
   test(`page controls preserve UTF-8 across three unordered ${size}-byte slots`, async () => {
     const captures = pages([
       "x".repeat(size - 1),
@@ -415,7 +459,7 @@ test("page authority, ordering, receipt replay, expiry and ordinary limits fail 
 test("many tiny pages retain their individual storage charges and fit the JSONB manifest limit", async () => {
   const captures = pages();
   const proof = await proveProgramHtmlChainCaptures(binding, captures);
-  const room = 64 * 1024 * 1024 - captures.length * 32 * 1024;
+  const room = 256 * 1024 * 1024 - captures.length * 32 * 1024;
   await assert.rejects(
     storeApprovedProgramControl(store(room + 1), scope, captures, receipts, now, proof),
     /quota/,

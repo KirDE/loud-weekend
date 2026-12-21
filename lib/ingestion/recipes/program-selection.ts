@@ -2,12 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { pageFormat } from "../public-page-route.mjs";
 import { inventoryRoute } from "./inventory-document.ts";
 import { z } from "zod";
-import {
-  MAX_SEQUENCE_PAGES,
-  PROGRAM_PAGE_BYTES,
-  SEQUENCE_BODY_BYTES,
-  PROGRAM_INPUT_BYTES,
-} from "../program-budgets.ts";
+import { MAX_SEQUENCE_PAGES, PROGRAM_INPUT_BYTES } from "../program-budgets.ts";
 import {
   programCandidateField,
   type ProgramCandidateAuthority,
@@ -46,7 +41,6 @@ import { migrationDigest } from "../recipe-migration-parity.ts";
 import {
   captureAcquisition,
   captureTimestamp,
-  declaredProgramHtml,
   programCaptureInputSchema,
   MAX_RECIPE_CAPTURE_RETENTION_MS,
   sha256Text,
@@ -284,10 +278,7 @@ export function isChainedHtmlProgramScope(scope: ProgramSelectionEvidence | Prog
 export const programSelectionTarget = z
   .strictObject({
     revision: recipeRevision,
-    captures: z
-      .array(z.union([programCaptureInputSchema, declaredProgramHtml]))
-      .min(1)
-      .max(MAX_SEQUENCE_PAGES),
+    captures: z.array(programCaptureInputSchema).min(1).max(MAX_SEQUENCE_PAGES),
     programEvidence: programSelectionEvidence,
   })
   .refine(({ captures, programEvidence: scope }) => {
@@ -307,13 +298,13 @@ export const programSelectionTarget = z
       isRequiredHtmlProgramScope(scope) &&
       !isTicketDocumentScope(scope) &&
       !isChainedHtmlProgramScope(scope);
-    let remaining = sequence ? SEQUENCE_BODY_BYTES : PROGRAM_INPUT_BYTES;
+    let remaining = PROGRAM_INPUT_BYTES;
     return captures.every(({ format, body }, index) => {
       const { contentType, requestedUrl, logo } = scope.acquisition[index];
       const extended = archive || (extendedChild && index === 1);
       const bytes = Buffer.byteLength(body);
       remaining -= Math.max(bytes, logo?.bytes ?? 0);
-      if (remaining < 0 || (!extended && bytes > PROGRAM_PAGE_BYTES)) return false;
+      if (remaining < 0) return false;
       if (index === 0 || extended || !contentType) return format === "html";
       if (sequence || isTicketDocumentScope(scope))
         return format !== "text" && supportsPageFormat(contentType, format, requestedUrl, logo);
