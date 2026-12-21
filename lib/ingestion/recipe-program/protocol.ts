@@ -4,7 +4,10 @@ export const MAX_RECIPE_PROGRAM_OUTPUT_BYTES = 128 * 1024;
 export const MAX_SEQUENCE_PAGES = 96;
 export const SEQUENCE_PAGE_BYTES = 512 * 1024;
 export const SEQUENCE_BODY_BYTES = 3 * SEQUENCE_PAGE_BYTES;
-export const EXTENDED_PROGRAM_CPU_MS = 1500;
+// This literal is part of registered bindings and their digests. Keep it stable across budget changes.
+export const EXTENDED_PROGRAM_CPU_MS = 1_500;
+export const PROGRAM_CPU_MS = EXTENDED_PROGRAM_CPU_MS;
+export const PROGRAM_WALL_MS = 7_500;
 
 export function isRecipeProgramSource(source: unknown): source is string {
   return (

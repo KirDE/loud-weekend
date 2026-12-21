@@ -278,13 +278,13 @@ bytes during replay. The V3 manifest retains each page identity, receipt,
 byte count and digest. Up to three storage slots hold the ordered body bytes
 and slot three holds the result. The existing manifest and quota limits apply.
 
-For a verified program that exceeds the default 600 ms of guest CPU on
-representative complete documents, the operator can propose a new binding
-revision with `programCpuMs: 1500`. This is the only supported override.
-It changes the pair digest and requires registration, source authority and
-fresh selection evidence. The allowance applies to discovery, extraction
-and independent verification, including replay. The 5 s worker deadline,
-32 MiB VM limit, origin budget, collection deadline and byte limits remain.
+Discovery, extraction and independent verification each have 1,500 ms of guest
+CPU per invocation, including replay. Each worker has at most 7.5 s of wall
+time; per-document verification shares one 7.5 s deadline across all roles.
+Existing `programCpuMs: 1500` declarations remain part of the registered pair
+and its digest. They do not grant extra CPU. No binding change or reselection
+is needed to receive the global allowance. The 32 MiB VM limit, origin budget,
+collection deadline and byte limits remain.
 An oversized or incomplete capture stays on hold. Never drop pages to fit.
 
 For a single complete candidate with a registered physical entry, the
