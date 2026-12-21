@@ -34,7 +34,7 @@ import {
   verifyRepairResult,
 } from "./repair-case.ts";
 import { runnerForBinding } from "./runner.ts";
-import { runStoredRecipeVerification } from "./stored-verification.ts";
+import { runStoredProgram, runStoredRecipeVerification } from "./stored-verification.ts";
 
 const preparedAction = "ingestion.recipe.program-repair.prepared";
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
@@ -303,6 +303,13 @@ async function replacementSourceAuthority(
   return (await appendRecipeSourceAuthority(tx, key, actorId, review)).id;
 }
 
+function replayBlocked<Reason extends string>(reason: Reason, result?: RecipeProgramResult) {
+  return {
+    ...repairBlocked(reason),
+    ...(result?.status === "failed" && { failure: result.reason }),
+  };
+}
+
 async function replayRepair(
   snapshot: RepairCase & { replacement: StoredProgramDraft },
   reviewedAuthority?: ProgramAuthority,
@@ -314,41 +321,51 @@ async function replayRepair(
   const failedInput = programCaptureInput(draft.binding, failed.captures, failed.chainProof);
   const healthyInput = programCaptureInput(draft.binding, healthy.captures, healthy.chainProof);
 
-  // Replay outside source/edition locks. Both inputs and recorded results were independently sealed by the worker.
+  // Replay outside source/edition locks. Reuse the independent proof for a parser-only replacement.
   const run = runnerForBinding(draft.binding);
   const rawFailed = await run(draft.recipe.source, failedInput);
-  const rawHealthy = await run(draft.recipe.source, healthyInput);
   const failedProof = await runStoredRecipeVerification(draft.recipe, failedInput, draft.binding);
-  const healthyProof = await runStoredRecipeVerification(draft.recipe, healthyInput, draft.binding);
   const oldFailed = boundCapturedProgramResult(
     rawFailed,
     rawFailed.status === "parsed" ? failedProof : undefined,
   );
-  const oldHealthy = boundCapturedProgramResult(
-    rawHealthy,
-    rawHealthy.status === "parsed" ? healthyProof : undefined,
-  );
+  // A worker that exhausted its budget sealed no output or verifier result. A successful
+  // rerun cannot reproduce that timing and supplies no authority for the replacement.
+  const recoveredLimit =
+    metadata.reason === "resourceLimit" &&
+    failed.programResult.status === "failed" &&
+    failed.programResult.reason === "resourceLimit" &&
+    oldFailed.result.status === "parsed";
+  if (!recoveredLimit && resultDigest(oldFailed.result) !== resultDigest(failed.programResult))
+    return replayBlocked("failedReplayOutputChanged", oldFailed.result);
+  const expectedProof = recoveredLimit ? undefined : oldFailed.verification;
+  if (!isDeepStrictEqual(expectedProof, failed.verificationResult))
+    return replayBlocked("failedReplayVerificationChanged", expectedProof);
+
+  const original = await runStoredProgram(draft, healthyInput);
+  const oldHealthy = boundCapturedProgramResult(original.result, original.verification);
   const healthyResult = oldHealthy.result;
-  if (
-    resultDigest(oldFailed.result) !== resultDigest(failed.programResult) ||
-    !isDeepStrictEqual(oldFailed.verification, failed.verificationResult) ||
-    healthyResult.status !== "parsed" ||
-    ("programResult" in healthy
-      ? resultDigest(healthyResult) !== resultDigest(healthy.programResult) ||
-        !isDeepStrictEqual(oldHealthy.verification, healthy.verificationResult)
-      : migrationDigest(healthyResult.value) !== healthy.outputSha256)
-  )
-    return repairBlocked("originalReplayChanged");
+  if (healthyResult.status !== "parsed") return replayBlocked("healthyReplayFailed", healthyResult);
+  if ("programResult" in healthy) {
+    if (resultDigest(healthyResult) !== resultDigest(healthy.programResult))
+      return repairBlocked("healthyReplayOutputChanged");
+    if (!isDeepStrictEqual(oldHealthy.verification, healthy.verificationResult))
+      return replayBlocked("healthyReplayVerificationChanged", oldHealthy.verification);
+  } else if (migrationDigest(healthyResult.value) !== healthy.outputSha256)
+    return repairBlocked("selectionReplayOutputChanged");
+
   const newHealthy = await run(replacement.recipe.source, healthyInput);
+  if (newHealthy.status === "failed") return replayBlocked("healthyReplacementFailed", newHealthy);
   if (resultDigest(newHealthy) !== resultDigest(healthyResult))
     return repairBlocked("healthyOutputChanged");
   const replacementHealthyProof = reviewedAuthority
     ? await runStoredRecipeVerification(replacement.recipe, healthyInput, replacement.binding)
     : oldHealthy.verification;
   if (reviewedAuthority && !isDeepStrictEqual(replacementHealthyProof, oldHealthy.verification))
-    return repairBlocked("healthyVerificationChanged");
+    return replayBlocked("healthyVerificationChanged", replacementHealthyProof);
   const rawReplacement = await run(replacement.recipe.source, failedInput);
-  if (rawReplacement.status !== "parsed") return repairBlocked("replacementUnproven");
+  if (rawReplacement.status === "failed")
+    return replayBlocked("replacementExecutionFailed", rawReplacement);
   const replacementFailedProof = reviewedAuthority
     ? await runStoredRecipeVerification(replacement.recipe, failedInput, replacement.binding)
     : failedProof;

@@ -195,6 +195,7 @@ export async function reviewProgramRepairEvent(db: PrismaClient, command: Repair
       ...("optionalHtml" in inspected && inspected.optionalHtml === true && { optionalHtml: true }),
       caseId: inspected.caseId,
       eventId,
+      originalFailure: inspected.reason,
       sourceUrl: inspected.authority.sourceUrl,
       editionYear: inspected.edition.year,
       generation: inspected.generation,
@@ -234,7 +235,24 @@ export async function reviewProgramRepairEvent(db: PrismaClient, command: Repair
     registrationAuditId: registered.auditId,
     replacementVerificationSha256: verificationSha256,
   });
-  if (proof.status === "blocked") return proof;
+  if (proof.status === "blocked") {
+    // Keep the existing parser-only handoff to joint verification for an unproven pair.
+    if (proof.reason === "replacementUnproven" && context.reason !== "resourceLimit") return proof;
+    return {
+      ...proof,
+      replay: {
+        eventId,
+        caseId,
+        festivalSlug: context.authority.festivalSlug,
+        editionYear: context.edition.year,
+        previousRevision: previous.revision,
+        revision: registered.revision,
+        originalFailure: context.reason,
+        programSha256: sha256Text(source),
+        ...(verificationSha256 && { verificationSha256 }),
+      },
+    };
+  }
   try {
     await changeRecipeActivation(db, {
       sourceId,
