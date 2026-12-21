@@ -434,7 +434,7 @@ test("a complete pair separates the public ticket destination from sealed admiss
     assert.equal(verify({}, change).status, "blocked");
   for (const change of [
     { body: "" },
-    { body: "x".repeat(512 * 1024 + 1) },
+    { body: "x".repeat(10 * 1024 * 1024 + 1) },
     { url: "https://foreign.example/stock" },
     { observedAt: "2025-12-10T00:00:02.000Z" },
     { stepId: "entry" },

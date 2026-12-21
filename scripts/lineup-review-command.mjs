@@ -1,3 +1,4 @@
+import { PROGRAM_CLIENT_MS } from "../lib/ingestion/program-budgets.ts";
 import { validDispatchEvent } from "../lib/ingestion/import-event-transport.mjs";
 import { readReviewEnvelope, runReviewProcess } from "./recipe-review-io.mjs";
 
@@ -100,7 +101,14 @@ function inspectionProof(body) {
   };
 }
 
-export function executeLineupRequest(command, args, request, launch, blockedExit = 0) {
+export function executeLineupRequest(
+  command,
+  args,
+  request,
+  launch,
+  blockedExit = 0,
+  timeout = PROGRAM_CLIENT_MS,
+) {
   if (!validLineupRequest(request)) throw new Error("Invalid lineup review request");
   const { status, body } = runReviewProcess(
     command,
@@ -109,6 +117,7 @@ export function executeLineupRequest(command, args, request, launch, blockedExit
     launch,
     blockedExit,
     384 * 1024,
+    timeout,
   );
   if (
     status === blockedExit &&

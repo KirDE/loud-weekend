@@ -1,3 +1,4 @@
+import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
@@ -19,7 +20,10 @@ import {
 
 type ReviewKey = z.infer<typeof dateReviewKey> & { candidateId: string; actorId: string };
 type Intent = z.infer<typeof dateReviewIntent>;
-const transaction = { isolationLevel: Prisma.TransactionIsolationLevel.Serializable };
+const transaction = {
+  isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+  timeout: PROGRAM_TRANSACTION_MS,
+};
 const blocked = <Reason extends string>(reason: Reason) => ({ status: "blocked" as const, reason });
 function matchesCandidateEventKey(key: ReviewKey, event: ProgramCandidateReviewEvent) {
   return (

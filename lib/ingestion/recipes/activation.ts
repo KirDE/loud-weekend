@@ -1,3 +1,4 @@
+import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
@@ -57,7 +58,7 @@ import {
   type ProgramStockStylesheetRefresh,
 } from "./program-stock-refresh.ts";
 import { lockRecipeReviewAdministrator } from "./review-preflight.ts";
-import { replayRecipe } from "./replay.ts";
+import { readProgramEntryWitness, replayRecipe } from "./replay.ts";
 import { verifyScopedLineupInterval } from "./review-lineup-scope.ts";
 import {
   MAX_DECLARED_DOCUMENT_BYTES,
@@ -67,7 +68,7 @@ import {
   recipeRevision,
   scopedLineupProfile,
 } from "./schema.ts";
-import { prepareRecipeCaptureSet, readSealedRecipePair } from "./sealed-replay.ts";
+import { readSealedRecipePair, recipePairSha256 } from "./sealed-replay.ts";
 
 export class RecipeSelectionConflictError extends Error {}
 export class RecipeSelectionInputError extends Error {}
@@ -369,7 +370,10 @@ async function readProgramSelectionReview(
         reviewedPageRepair,
       };
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+      timeout: PROGRAM_TRANSACTION_MS,
+    },
   );
   const { draft, source, baseline, checkedAt, cardPair, initialCardSelection } = context;
   // The event path already replayed both pairs and rechecks its sealed preparation under lock.
@@ -550,20 +554,19 @@ async function requireEquivalentProgramPredecessor(
       recipeEntryFetchUrl(previous.binding) !== recipeEntryFetchUrl(replacement.binding)
     )
       throw new RecipeSelectionConflictError(conflict);
-    const sealed = prepareRecipeCaptureSet(
+    // Preflight verified the V3 seal and direct acquisition. Only the reader comes from the predecessor.
+    const { pair, archiveWatch: prior } = readProgramEntryWitness(
       previous.binding,
       previous.recipe,
       intent.captures,
-      intent.programEvidence.expiresAt,
-      intent.programEvidence.acquisition,
+      { kind: "archive", programBinding: replacement.binding },
     );
-    const prior = sealed.manifest.version === 2 ? sealed.manifest.archiveWatch : undefined;
     const diagnostic = "initialDiagnostic" in proof && proof.initialDiagnostic === true;
     if (!prior || (prior.outcome === "review") !== diagnostic)
       throw new RecipeSelectionConflictError(
         "Executable recipe changed the reviewed archive outcome",
       );
-    return { revision: previous.revision, pairSha256: sealed.manifest.pairSha256 };
+    return { revision: previous.revision, pairSha256: recipePairSha256(pair) };
   }
   if ("cardWitness" in proof.authority) {
     const { cardWitness, sourceUrl } = proof.authority;
@@ -587,8 +590,9 @@ async function requireEquivalentProgramPredecessor(
     links.continuationText !== proof.authority.continuationText
   )
     throw new RecipeSelectionConflictError(conflict);
-  const before = replayRecipe(previous.binding, previous.recipe, intent.captures).observations
-    .lineup;
+  const before = readProgramEntryWitness(previous.binding, previous.recipe, intent.captures, {
+    kind: "links",
+  }).observations.lineup;
   const { interval, scopedLinks } = proof.observation;
   if (
     !interval ||
@@ -988,7 +992,10 @@ export async function changeRecipeActivation(
       });
       return next;
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      timeout: PROGRAM_TRANSACTION_MS,
+    },
   );
 }
 
@@ -1019,7 +1026,10 @@ export async function findRecipeActivationReceipt(db: PrismaClient, input: Activ
           }
         : null;
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+      timeout: PROGRAM_TRANSACTION_MS,
+    },
   );
 }
 

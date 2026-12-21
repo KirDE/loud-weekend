@@ -8,7 +8,7 @@ import {
   runnerForBinding,
 } from "../recipe-program/runner.ts";
 import { admissionEnabled, admissionVisible } from "./admission-evidence.ts";
-import { captureInput, type Capture } from "./capture.ts";
+import { programPage, type Capture } from "./capture.ts";
 import { inventoryRoute, matchesInventoryDocument } from "./inventory-document.ts";
 import { MAX_DOCUMENT_PATH_LENGTH, MAX_DOCUMENT_URL_LENGTH, type RecipeBinding } from "./schema.ts";
 
@@ -49,7 +49,7 @@ function sequenceTarget(
     !scope ||
     parent.format !== "html" ||
     !parent.body.trim() ||
-    !captureInput.safeParse(parent).success
+    !programPage.safeParse(parent).success
   )
     return;
   const target = URL.parse(url);
@@ -147,7 +147,7 @@ export async function collectSequence(
     entry.url !== binding.origin + binding.entryPath ||
     entry.format !== "html" ||
     !entry.body.trim() ||
-    !captureInput.safeParse(entry).success
+    !programPage.safeParse(entry).success
   )
     return;
   const captures = [entry];
@@ -190,7 +190,7 @@ export async function collectSequence(
     for (const request of requests) {
       if (remaining <= 0 || performance.now() >= deadline) return;
       const doc = await read({ ...request, remaining }, captures.length);
-      const parsed = captureInput.safeParse(doc);
+      const parsed = programPage.safeParse(doc);
       const logo = pageLogo(scope.routes, request.url);
       if (
         !parsed.success ||

@@ -1,3 +1,4 @@
+import { PROGRAM_PAGE_BYTES } from "../lib/ingestion/program-budgets.ts";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { readFile } from "node:fs/promises";
@@ -11,7 +12,7 @@ import { createNativeRecipeRequest } from "../lib/ingestion/recipes/native-trans
 import { createLocalRecipeOriginBudget } from "../lib/ingestion/recipes/origin-budget.ts";
 import { programCaptureInput } from "../lib/ingestion/recipes/program-captures.ts";
 import { prepareProgramSelection } from "../lib/ingestion/recipes/program-selection.ts";
-import { MAX_DOCUMENT_BYTES, recipeBinding } from "../lib/ingestion/recipes/schema.ts";
+import { recipeBinding } from "../lib/ingestion/recipes/schema.ts";
 import {
   prepareProgramCaptureSet,
   verifySealedProgramCaptures,
@@ -383,7 +384,7 @@ test("failure of an accepted child discards the whole collection and retains the
     ],
     [
       f.ticketUrl,
-      new Response("x".repeat(MAX_DOCUMENT_BYTES + 1), { headers: html }),
+      new Response("x".repeat(PROGRAM_PAGE_BYTES + 1), { headers: html }),
       "bodyTooLarge",
       "admission",
     ],

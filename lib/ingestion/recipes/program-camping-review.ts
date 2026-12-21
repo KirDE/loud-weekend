@@ -1,3 +1,4 @@
+import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { publishAgentCampingResolution } from "../../catalog/publication.ts";
@@ -140,6 +141,9 @@ export async function reviewProgramCampingEvent(
       });
       return { ...approval, ...approvalSource };
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      timeout: PROGRAM_TRANSACTION_MS,
+    },
   );
 }

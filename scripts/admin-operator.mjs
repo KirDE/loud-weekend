@@ -1,3 +1,4 @@
+import { request as requestLoopback } from "undici";
 import { fstatSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
@@ -9,6 +10,12 @@ import {
   OPERATOR_SESSION_MS,
   operatorTokenHash,
 } from "../lib/admin-operator-identity.ts";
+import {
+  RECIPE_REQUEST_BYTES,
+  PROGRAM_HTTP_MS,
+  REPAIR_HTTP_MS,
+  REPAIR_RESPONSE_BYTES,
+} from "../lib/ingestion/program-budgets.ts";
 import { newSessionToken } from "../lib/session-token.ts";
 
 const requestTimeout = 45_000;
@@ -151,9 +158,20 @@ async function shadowProgram(db) {
 async function sendAdminRequest(db, { method, pathname, query }) {
   const origin = new URL(process.env.APP_URL).origin;
   if (!/^https?:\/\//.test(origin)) throw new Error("Invalid application origin.");
-  const bytes = method === "GET" ? undefined : await readBytes(process.stdin, 5 * 1024 * 1024);
+  const recipe = method === "POST" && pathname === "/api/admin/importer-recipes/";
+  const limit = recipe ? RECIPE_REQUEST_BYTES : 5 * 1024 * 1024;
+  const bytes = method === "GET" ? undefined : await readBytes(process.stdin, limit);
   const body = bytes?.length ? bytes : undefined;
-  if (body) JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
+  const command = body && JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
+  const repair =
+    recipe &&
+    (command?.operation === "inspectProgramRepairEvent" ||
+      command?.operation === "applyProgramRepairEvent" ||
+      (command?.operation === "select" && typeof command.reviewedPageRepairCaseId === "string"));
+  const responseLimit =
+    recipe && command?.operation === "inspectProgramRepairEvent"
+      ? REPAIR_RESPONSE_BYTES
+      : 32 * 1024 * 1024;
   const { loopback } = await runningRelease();
   const token = newSessionToken();
   const { id } = await locked(db, async (tx, user) => {
@@ -174,16 +192,20 @@ async function sendAdminRequest(db, { method, pathname, query }) {
   try {
     const headers = { origin, cookie: `${OPERATOR_COOKIE}=${token}` };
     if (body) headers["content-type"] = "application/json";
-    const response = await fetch(`${loopback}${pathname}${query}`, {
-      method,
-      headers,
-      body,
-      redirect: "error",
-      signal: AbortSignal.timeout(requestTimeout),
-    });
-    status = response.status;
+    const timeout = repair ? REPAIR_HTTP_MS : recipe ? PROGRAM_HTTP_MS : requestTimeout;
+    const url = loopback + pathname + query;
+    const options = { method, headers, body, signal: AbortSignal.timeout(timeout) };
+    // Repair can exceed fetch's default header deadline. Keep the loopback redirect prohibition.
+    const response = repair
+      ? await requestLoopback(url, { ...options, headersTimeout: timeout, bodyTimeout: timeout })
+      : await fetch(url, { ...options, redirect: "error" });
+    status = response.statusCode ?? response.status;
+    if (repair && status >= 300 && status < 400) {
+      response.body.destroy();
+      throw new Error("Unexpected operator redirect");
+    }
     const output = response.body
-      ? (await readBytes(response.body, 32 * 1024 * 1024)).toString("utf8")
+      ? (await readBytes(response.body, responseLimit)).toString("utf8")
       : "";
     return { status, output };
   } finally {

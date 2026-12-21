@@ -53,6 +53,8 @@ mode to 0755.
 - `scripts/recipe-review-io.mjs`
 - `lib/domain/edition-dates.ts`
 - `lib/ingestion/import-event-transport.mjs`
+- `lib/ingestion/program-budgets.ts`
+- `lib/ingestion/program-repair-wire.ts`
 - `lib/ingestion/registered-follow-route.mjs`
 - `lib/ingestion/public-page-route.mjs`
 
@@ -345,11 +347,25 @@ successful official capture. For the first attempt it uses the exact input
 approved at selection. The client writes those files to a private per-event
 directory and returns their hashes and location.
 
-For a single direct HTML entry, the service passes the approved binding's
-optional `entryMaxBytes` in `ready`. Only the exact value `1048576` raises
-the limit for each snapshot above 512 KiB. Install the matching
-`program-repair-command.mjs` on both hosts so the relay and client enforce
-the same limit. [Archive-only sources](ingestion-persistence.md#homepage-archive-observations)
+Each document fits 10 MiB and each sample fits 50 MiB. Keep the approved
+`entryMaxBytes` or `requiredMaxBytes` on its exact HTML role. The original
+values `1048576` and `2097152` and the new `10485760` receive the same budget.
+Install the matching client, relay, shared modules and SSH wrapper with the
+service before transferring larger snapshots. Allow 137 MiB for an inspection
+reply. Artifact `text` can be a plain string or an object with a single
+`utf8Base64` field for escape-heavy content. Decode canonical base64 as strict
+UTF-8 before checking byte counts and hashes. The client writes the original
+bytes. Each replacement program still fits 512 KiB.
+
+Joint repair may use eight 30-second execution windows across two samples
+plus two for selection and additional time for sealed evidence checks.
+Inspection, apply and reviewed repair via `select` allow 780 s at the HTTP
+boundary. The repair relay allows 810 s, the service start timeout is 825 s
+and the client allows 840 s. Other recipe requests allow 270 s over loopback.
+Lineup and date reviews have 285 s at the relay and 300 s at the client.
+These deadlines do not extend the operator session or change source cadence.
+
+[Archive-only sources](ingestion-persistence.md#homepage-archive-observations)
 still require reviewed program selection. Use the snapshots for diagnosis
 and hand the case to an administrator. An empty result cannot prove a repair.
 

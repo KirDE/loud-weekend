@@ -1,3 +1,4 @@
+import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { z } from "zod";
@@ -89,6 +90,9 @@ export async function rejectRecipeReview(db: PrismaClient, input: RejectionInput
       });
       return { status: "rejected" as const, auditId: audit.id };
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      timeout: PROGRAM_TRANSACTION_MS,
+    },
   );
 }

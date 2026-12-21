@@ -1,3 +1,4 @@
+import { PROGRAM_PAGE_BYTES } from "../lib/ingestion/program-budgets.ts";
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
 import { once } from "node:events";
@@ -19,6 +20,7 @@ import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
 import { createProgramAcquirer } from "../lib/ingestion/recipes/acquisition.ts";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
 import { validateStoredRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
+import { createPostgresRecipeOriginBudget } from "../lib/ingestion/recipes/postgres-origin-budget.ts";
 import { createLocalRecipeOriginBudget } from "../lib/ingestion/recipes/origin-budget.ts";
 import { programCaptureInput } from "../lib/ingestion/recipes/program-captures.ts";
 import {
@@ -27,11 +29,7 @@ import {
   programSelectionEvidence,
   programSelectionTarget,
 } from "../lib/ingestion/recipes/program-selection.ts";
-import {
-  MAX_DECLARED_DOCUMENT_BYTES,
-  MAX_DOCUMENT_BYTES,
-  recipeBinding,
-} from "../lib/ingestion/recipes/schema.ts";
+import { recipeBinding } from "../lib/ingestion/recipes/schema.ts";
 import {
   prepareProgramCaptureSet,
   verifySealedProgramCaptures,
@@ -124,7 +122,18 @@ test("stored role executions authenticate the sealed capture and well-defined co
   );
 });
 
-test("the worker allows more than 600 ms and interrupts at 1500 ms of combined CPU", async () => {
+test("the guest receives exact bodies including embedded NUL, BOM and supplementary characters", async () => {
+  const body = "\uFEFFé\0🎼\n!";
+  const source =
+    "function parse({documents:[d]}) { return {codes:Array.from(d.body,c=>c.codePointAt(0))}; }";
+  const result = await runRecipeProgram(source, {
+    editionYear,
+    documents: [{ ...document, body }],
+  });
+  assert.deepEqual(result, parsed({ codes: Array.from(body, (c) => c.codePointAt(0)) }));
+});
+
+test("the worker allows more than 1500 ms and interrupts at 5000 ms of combined CPU", async () => {
   // Give the real QuickJS interrupt handler deterministic CPU readings on fast and slow hosts.
   async function runAt(user, system) {
     const clock = `process.cpuUsage = () => ({user: ${user}, system: ${system}})`;
@@ -140,7 +149,7 @@ test("the worker allows more than 600 ms and interrupts at 1500 ms of combined C
         source: "function parse(){let n=0; while(n<100000) n++; return {n}}",
         compatibility: "",
         observedAt: Date.parse(document.observedAt),
-        input: JSON.stringify(input),
+        input,
       });
       const [result] = await Promise.race([message, closed]);
       return result;
@@ -149,15 +158,19 @@ test("the worker allows more than 600 ms and interrupts at 1500 ms of combined C
       await closed;
     }
   }
-  assert.deepEqual(await runAt(1_000_000, 499_999), parsed({ n: 100000 }));
-  assert.deepEqual(await runAt(1_000_000, 500_000), failed("resourceLimit"));
+  assert.deepEqual(await runAt(4_000_000, 999_999), parsed({ n: 100000 }));
+  assert.deepEqual(await runAt(4_000_000, 1_000_000), failed("resourceLimit"));
 });
 
-test("the shared deadline allows three verifier roles and remains bounded", () => {
+test("the shared deadline allows three verifier roles and remains bounded", async () => {
   const start = performance.now();
   const deadline = recipeProgramDeadline();
-  assert(deadline >= start + 7_500);
-  assert(deadline <= performance.now() + 7_500);
+  assert(deadline >= start + 30_000);
+  assert(deadline <= performance.now() + 30_000);
+  assert.deepEqual(
+    await runRecipeProgram("function parse(){return {}}", input, start),
+    failed("resourceLimit"),
+  );
 });
 
 test("the registered CPU setting stays pinned to its verified program pair", async () => {
@@ -263,7 +276,7 @@ test("reviewed single-entry role proof reaches native selection without admissio
   for (const captures of [
     [capture, capture],
     [{ ...capture, format: "json" }],
-    [{ ...capture, body: "x".repeat(MAX_DOCUMENT_BYTES + 1) }],
+    [{ ...capture, body: "x".repeat(PROGRAM_PAGE_BYTES + 1) }],
   ])
     assert(!programSelectionTarget.safeParse({ ...target, captures }).success);
   const select = (draft, approval) =>
@@ -284,6 +297,24 @@ test("reviewed single-entry role proof reaches native selection without admissio
     "blocked",
   );
   assert.throws(() => validateStoredRecipeDraft(binding, { ...recipe, verification: undefined }));
+});
+
+test("the origin slot outlives program acquisition and keeps the declarative lease unchanged", async () => {
+  const leases = [];
+  const db = {
+    $executeRaw: async (_query, _origin, owner, initial, updatedOwner, renewal) => {
+      assert.equal(owner, updatedOwner);
+      leases.push([initial, renewal]);
+      return 1;
+    },
+  };
+  const origin = new URL(document.url).origin;
+  await createPostgresRecipeOriginBudget(db)(origin);
+  await createPostgresRecipeOriginBudget(db, "program")(origin);
+  assert.deepEqual(leases, [
+    [30_000, 30_000],
+    [70_000, 70_000],
+  ]);
 });
 
 test("native program acquisition reuses the bounded origin lease and exact registered routes", async () => {
@@ -344,7 +375,7 @@ test("native program acquisition reuses the bounded origin lease and exact regis
   }
 });
 
-test("a larger direct program entry uses its exact sealed binding only for offline parity", async () => {
+test("direct entries share one budget and keep their original binding and seal", async () => {
   const origin = "https://festival.example.test";
   const defaultBinding = {
     version: 1,
@@ -355,7 +386,7 @@ test("a larger direct program entry uses its exact sealed binding only for offli
     entryPath: "/edition/",
     documentPaths: ["/edition/"],
   };
-  const binding = { ...defaultBinding, entryMaxBytes: MAX_DECLARED_DOCUMENT_BYTES };
+  const binding = { ...defaultBinding, entryMaxBytes: PROGRAM_PAGE_BYTES };
   const recipe = {
     version: 2,
     recipeId: "fixture",
@@ -363,7 +394,7 @@ test("a larger direct program entry uses its exact sealed binding only for offli
     engine: RECIPE_PROGRAM_ENGINE,
     source: "function parse({ documents }) { return { length: documents[0].body.length }; }",
   };
-  const body = "<article>" + "ä".repeat(MAX_DOCUMENT_BYTES / 2 + 100) + "</article>";
+  const body = "ä".repeat(PROGRAM_PAGE_BYTES / 2);
   const clock = () => Date.parse(document.observedAt);
   const response = (content, type = "text/html") =>
     createProgramAcquirer(
@@ -371,18 +402,79 @@ test("a larger direct program entry uses its exact sealed binding only for offli
       createLocalRecipeOriginBudget(clock),
       clock,
     );
+  const legacy = { ...defaultBinding, entryMaxBytes: 1_048_576 };
+  const full = "é".repeat(524_288);
+  for (const scope of [defaultBinding, { ...defaultBinding, entryMaxBytes: 2_097_152 }, legacy]) {
+    const { captures, acquisition, failures } = await response(full)(scope);
+    assert.deepEqual(failures, []);
+    const sealed = prepareProgramCaptureSet(
+      scope,
+      recipe,
+      captures,
+      "2026-12-10T14:00:00.000Z",
+      acquisition,
+    );
+    assert.equal(sealed.manifest.documents[0].maxBytes, scope.entryMaxBytes);
+    if (scope === legacy) {
+      // The original V3 field order includes the explicit 1 MiB declaration.
+      assert.equal(
+        sealed.manifest.pairSha256,
+        "26ceb3bda313679e36170242304ac5843cacfbfae113b23d5f7db9be91e69b2b",
+      );
+      assert.equal(
+        sealed.sha256,
+        "0ff75bfbcb11062ba05fffac71b8625565e9b6d975918b34d02eafa5cb35a7f7",
+      );
+    }
+    const replay = (target) =>
+      verifySealedProgramCaptures(
+        target,
+        recipe,
+        sealed.sha256,
+        sealed.manifest,
+        captures,
+        document.observedAt,
+      );
+    assert.equal(replay(scope).status, "verified");
+    assert.equal(replay(binding).status, "invalid");
+    const next = await response(full + "!")(scope);
+    assert.deepEqual(next.failures, []);
+    if (scope !== legacy) continue;
+    const larger = prepareProgramCaptureSet(
+      legacy,
+      recipe,
+      next.captures,
+      sealed.manifest.expiresAt,
+      next.acquisition,
+    );
+    assert.equal(larger.manifest.pairSha256, sealed.manifest.pairSha256);
+    assert.equal(larger.manifest.documents[0].maxBytes, legacy.entryMaxBytes);
+    assert.equal(larger.manifest.documents[0].bytes, 1_048_577);
+    const replayLarger = (manifest) =>
+      verifySealedProgramCaptures(
+        legacy,
+        recipe,
+        sha256Text(JSON.stringify(manifest)),
+        manifest,
+        next.captures,
+        document.observedAt,
+      );
+    assert.equal(replayLarger(larger.manifest).status, "verified");
+    const tampered = structuredClone(larger.manifest);
+    tampered.documents[0].maxBytes = PROGRAM_PAGE_BYTES;
+    assert.equal(replayLarger(tampered).status, "invalid");
+    assert.equal((await response(full + full)(legacy)).captures[0].body.length, full.length * 2);
+    assert.equal((await response(body + "!")(legacy)).failures[0].reason, "bodyTooLarge");
+  }
   const acquire = response(body);
-  assert.deepEqual(await acquire(defaultBinding), {
-    captures: [],
-    acquisition: [],
-    failures: [{ reason: "bodyTooLarge", stepId: "entry" }],
-  });
+  assert.deepEqual((await acquire(defaultBinding)).failures, []);
+  assert.equal((await response(body + "!")(defaultBinding)).failures[0].reason, "bodyTooLarge");
   assert.equal(
     (await response(body, "application/json")(binding)).failures[0].reason,
     "unexpectedContentType",
   );
   assert.equal(
-    (await response("x".repeat(MAX_DECLARED_DOCUMENT_BYTES + 1))(binding)).failures[0].reason,
+    (await response("x".repeat(PROGRAM_PAGE_BYTES + 1))(binding)).failures[0].reason,
     "bodyTooLarge",
   );
   assert.equal(
@@ -399,11 +491,16 @@ test("a larger direct program entry uses its exact sealed binding only for offli
   assert.equal(captures[0].body, body);
   const expiresAt = "2026-12-10T14:00:00.000Z";
   const now = "2026-12-09T14:01:00.000Z";
-  assert.throws(() =>
-    prepareProgramCaptureSet(defaultBinding, recipe, captures, expiresAt, acquisition),
+  const ordinary = prepareProgramCaptureSet(
+    defaultBinding,
+    recipe,
+    captures,
+    expiresAt,
+    acquisition,
   );
+  assert.equal(ordinary.manifest.documents[0].maxBytes, undefined);
   const sealed = prepareProgramCaptureSet(binding, recipe, captures, expiresAt, acquisition);
-  assert.equal(sealed.manifest.documents[0].maxBytes, MAX_DECLARED_DOCUMENT_BYTES);
+  assert.equal(sealed.manifest.documents[0].maxBytes, PROGRAM_PAGE_BYTES);
   const replay = (manifest, input = sealed.captures, effectiveBinding = binding) =>
     verifySealedProgramCaptures(
       effectiveBinding,
@@ -417,7 +514,11 @@ test("a larger direct program entry uses its exact sealed binding only for offli
   assert.equal(verified.status, "verified");
   assert.deepEqual(verified.captures, captures);
   assert.deepEqual(
-    await runRecipeProgram(recipe.source, programCaptureInput(binding, verified.captures)),
+    await runnerForBinding(binding)(recipe.source, programCaptureInput(binding, verified.captures)),
+    parsed({ length: body.length }),
+  );
+  assert.deepEqual(
+    await runnerForBinding(legacy)(recipe.source, programCaptureInput(legacy, verified.captures)),
     parsed({ length: body.length }),
   );
   const tampered = structuredClone(sealed.manifest);
@@ -438,6 +539,40 @@ test("a larger direct program entry uses its exact sealed binding only for offli
   );
   assert.equal(selected.status, "blocked");
   assert.match(JSON.stringify(selected), /larger entry requires reviewed activation/);
+});
+
+test("four ordinary documents fit the guest and an entry grant cannot be transferred", async () => {
+  const source = "function parse({documents}) { return {count: documents.length}; }";
+  const documents = Array.from({ length: 4 }, (_, index) => ({
+    ...document,
+    stepId: "page-" + index,
+    url: document.url + index,
+    body: "é".repeat(524_288),
+  }));
+  assert.deepEqual(
+    await runRecipeProgram(source, { editionYear, documents }),
+    parsed({ count: 4 }),
+  );
+  const binding = {
+    origin: new URL(entry.url).origin,
+    entryPath: new URL(entry.url).pathname,
+    entryMaxBytes: 1_048_576,
+  };
+  const full = { ...entry, body: "a".repeat(PROGRAM_PAGE_BYTES) };
+  const run = (documents) => runnerForBinding(binding)(source, { editionYear, documents });
+  assert.deepEqual(await run([full]), parsed({ count: 1 }));
+  for (const change of [
+    { stepId: "other" },
+    { url: entry.url + "elsewhere" },
+    { format: "text" },
+    { body: full.body + "!" },
+  ])
+    assert.deepEqual(await run([{ ...full, ...change }]), failed("invalidInput"));
+  assert.deepEqual(await run([full, admission]), failed("invalidInput"));
+  assert.deepEqual(
+    await runRecipeProgram(source, { editionYear, documents: [full] }),
+    parsed({ count: 1 }),
+  );
 });
 
 test("native program captures seal exact code, binding and body before any program runs", () => {
@@ -685,7 +820,7 @@ test("oversized inputs and exhausted runtime resources fail closed without losin
   assert.deepEqual(
     await runRecipeProgram(normal, {
       editionYear,
-      documents: [{ ...document, body: "é".repeat(1024 * 1024) }],
+      documents: [{ ...document, body: "é".repeat(PROGRAM_PAGE_BYTES / 2) + "!" }],
     }),
     failed("invalidInput"),
   );
@@ -693,7 +828,7 @@ test("oversized inputs and exhausted runtime resources fail closed without losin
     await runRecipeProgram("function parse() { while (true) {} }", input),
     failed("resourceLimit"),
   );
-  const memory = "function parse() { return { size: new Uint8Array(64 * 1024 * 1024).length }; }";
+  const memory = "function parse() { return { size: new Uint8Array(300 * 1024 * 1024).length }; }";
   assert.deepEqual(await runRecipeProgram(memory, input), failed("executionFailed"));
   assert.deepEqual(await runRecipeProgram(normal, input), parsed({ ok: true }));
 });

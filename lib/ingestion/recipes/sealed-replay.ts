@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PROGRAM_INPUT_BYTES, PROGRAM_PAGE_BYTES } from "../program-budgets.ts";
 import { inventoryMediaType, inventoryRoute } from "./inventory-document.ts";
 import {
   pageFormat,
@@ -57,6 +58,7 @@ import {
 import { diagnoseRecipeReplay } from "./replay.ts";
 import {
   MAX_DECLARED_DOCUMENT_BYTES,
+  programByteDeclaration,
   MAX_DOCUMENT_BYTES,
   MAX_DOCUMENTS,
   selectedProgramLink,
@@ -178,15 +180,14 @@ const programResultDescriptor = z.strictObject({
   outcome: programOutcome,
 });
 const acquiredProgramDocument = acquisitionDescriptor
-  .extend({ format: programCaptureFormat })
-  .refine(({ url, acquisition, bytes, maxBytes, format }) => {
+  .extend({
+    format: programCaptureFormat,
+    bytes: z.int().nonnegative().max(PROGRAM_PAGE_BYTES),
+    maxBytes: programByteDeclaration.optional(),
+  })
+  .refine(({ url, acquisition, maxBytes, format }) => {
     const { requestedUrl, finalUrl } = acquisition;
-    if (
-      bytes > (maxBytes ?? MAX_DOCUMENT_BYTES) ||
-      (maxBytes !== undefined && format !== "html") ||
-      requestedUrl !== finalUrl
-    )
-      return false;
+    if ((maxBytes !== undefined && format !== "html") || requestedUrl !== finalUrl) return false;
     if (format === "text")
       return (
         requestedUrl === url &&
@@ -249,7 +250,7 @@ const programDescriptors = manifestV1
       : documents.length <= MAX_DOCUMENTS &&
         (!programResult || documents.length < MAX_DOCUMENTS) &&
         documents.filter(({ maxBytes }) => maxBytes !== undefined).length <= 1 &&
-        documents.reduce((sum, { bytes }) => sum + bytes, 0) <= MAX_DOCUMENTS * MAX_DOCUMENT_BYTES,
+        documents.reduce((sum, { bytes }) => sum + bytes, 0) <= PROGRAM_INPUT_BYTES,
   );
 const programManifest = programDescriptors.refine(
   (manifest) => !manifest.pageSequence || pageStorageFits(compactPages(manifest)),
@@ -263,7 +264,7 @@ const manifestSchema = z.discriminatedUnion("version", [manifestV1, manifestV2, 
 // expand unchanged. The digest always covers the expanded v3 descriptors.
 const storedPage = z
   .tuple([
-    acquisitionDescriptor.shape.bytes,
+    z.int().positive().max(SEQUENCE_PAGE_BYTES),
     captureIdentity.shape.url,
     captureIdentity.shape.format,
     captureTimestamp,
@@ -389,13 +390,14 @@ function describeAcquisition(
   if (acquisition.length !== captures.length)
     throw new Error("Missing capture acquisition receipts");
   const byUrl = new Map(acquisition.map((receipt) => [receipt.requestedUrl, receipt]));
-  return captures.map((capture, index) => ({
-    ...describe(capture),
-    acquisition: byUrl.get(index === 0 && entryFetchUrl ? entryFetchUrl : capture.url),
-    ...(routes?.get(capture.url)?.maxBytes === MAX_DECLARED_DOCUMENT_BYTES && {
-      maxBytes: MAX_DECLARED_DOCUMENT_BYTES,
-    }),
-  }));
+  return captures.map((capture, index) => {
+    const maxBytes = routes?.get(capture.url)?.maxBytes;
+    return {
+      ...describe(capture),
+      acquisition: byUrl.get(index === 0 && entryFetchUrl ? entryFetchUrl : capture.url),
+      ...(maxBytes !== undefined && maxBytes !== MAX_DOCUMENT_BYTES && { maxBytes }),
+    };
+  });
 }
 
 function matchesFailedSteps(failures: CaptureFailure[], preview: Preview, requireAll = false) {
@@ -504,7 +506,7 @@ export function prepareRecipeCaptureSet(
     throw new Error("Invalid acquisition failures");
   const shared = {
     engine: RECIPE_DIAGNOSTICS_ENGINE,
-    pairSha256: sha256Text(JSON.stringify(pair)),
+    pairSha256: recipePairSha256(pair),
     expiresAt,
   };
   const manifest =
@@ -960,10 +962,14 @@ export function readSealedRecipeManifest(storedManifest: unknown, expectedSha256
     : null;
 }
 
+export function recipePairSha256({ binding, recipe }: Pair) {
+  return sha256Text(JSON.stringify({ binding, recipe }));
+}
+
 export function readSealedRecipePair(binding: unknown, recipe: unknown, pairSha256: string) {
   try {
     const pair = validateRecipePair(binding, recipe);
-    return pairSha256 === sha256Text(JSON.stringify(pair)) ? pair : null;
+    return pairSha256 === recipePairSha256(pair) ? pair : null;
   } catch {
     return null;
   }

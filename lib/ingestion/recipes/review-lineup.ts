@@ -1,3 +1,4 @@
+import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
@@ -239,7 +240,10 @@ const approved = (auditId: string, publicationId: string | null) => ({
   auditId,
   publicationId,
 });
-const transaction = { isolationLevel: Prisma.TransactionIsolationLevel.Serializable };
+const transaction = {
+  isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+  timeout: PROGRAM_TRANSACTION_MS,
+};
 
 async function readLineupPlan(
   tx: Prisma.TransactionClient,

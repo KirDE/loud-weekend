@@ -87,7 +87,7 @@ export async function readEarlyObservationReceipt(
 export async function completeEarlyObservation(
   tx: Prisma.TransactionClient,
   requestId: string,
-  completion: SourceLeaseCompletion,
+  attempt: SourceLeaseCompletion,
   pin: RecipeAttemptPin,
   { candidateId, reason }: { candidateId?: string; reason?: string } = {},
 ) {
@@ -98,20 +98,17 @@ export async function completeEarlyObservation(
     receipt.sourceId !== pin.sourceId ||
     receipt.revision !== pin.revision ||
     receipt.generation !== pin.generation ||
-    receipt.claimedAt !== completion.updatedAt.toISOString()
+    receipt.claimedAt !== attempt.updatedAt.toISOString()
   ) {
     return false;
   }
-  if (
-    !(await completeRecipeSourceLease(
-      tx,
-      completion,
-      pin,
-      candidateId,
-      new Date(receipt.originalNextRunAt),
-    ))
-  )
-    return false;
+  // A local storage refusal must not pull a future healthy cadence slot forward.
+  const original = new Date(receipt.originalNextRunAt);
+  const completion =
+    attempt.outcome === "deferred" && reason === "captureQuota" && original > attempt.retryAt
+      ? { ...attempt, retryAt: original }
+      : attempt;
+  if (!(await completeRecipeSourceLease(tx, completion, pin, candidateId, original))) return false;
 
   const { outcome, now } = completion;
   const status =

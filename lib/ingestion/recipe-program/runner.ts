@@ -2,14 +2,23 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import { z } from "zod";
 import { browserPreload } from "./browser-preload.ts";
-import type { RecipeBinding } from "../recipes/schema.ts";
+import {
+  PROGRAM_PAGE_BYTES,
+  isProgramDeclaration,
+  PROGRAM_WORKER_HEAP_MIB,
+  PROGRAM_INPUT_BYTES,
+} from "../program-budgets.ts";
+import {
+  programDocumentMaxBytes,
+  requiredProgramHtmlChild,
+  type RecipeBinding,
+} from "../recipes/schema.ts";
 import { logoProjection, pageFormat, pageLogo } from "../public-page-route.mjs";
 import {
   isRecipeProgramSource,
   MAX_SEQUENCE_PAGES,
   PROGRAM_WALL_MS,
   SEQUENCE_PAGE_BYTES,
-  SEQUENCE_BODY_BYTES,
   programFailure,
   type RecipeProgramInput,
   type RecipeProgramResult,
@@ -27,7 +36,6 @@ export {
   type RecipeProgramResult,
 } from "./protocol.ts";
 
-const MiB = 1024 * 1024;
 const MAX_ACTIVE_PROGRAMS = 4;
 let activePrograms = 0;
 
@@ -39,7 +47,7 @@ const document = z.strictObject({
     .pipe(z.url({ protocol: /^https$/ })),
   format: z.enum(["html", "json", "text"]),
   observedAt: z.iso.datetime({ precision: 3 }),
-  body: z.string().max(MiB),
+  body: z.string().max(PROGRAM_PAGE_BYTES),
 });
 const programInput = z.strictObject({
   editionYear: z.int().min(1900).max(9999),
@@ -83,6 +91,7 @@ async function runProgram(
   sequence: boolean,
   binding?: RecipeBinding,
 ): Promise<RecipeProgramResult> {
+  const expires = Math.min(deadline ?? Infinity, recipeProgramDeadline());
   if (!isRecipeProgramSource(source)) return programFailure("invalidProgram");
   if (
     !Array.isArray(input?.documents) ||
@@ -91,15 +100,30 @@ async function runProgram(
     return programFailure("invalidInput");
   const parsed = (sequence ? sequenceInput : programInput).safeParse(input);
   if (!parsed.success) return programFailure("invalidInput");
+  const required = binding && requiredProgramHtmlChild(binding);
   const seen = new Set<string>();
   let bytes = 0;
   const { documents } = parsed.data;
   for (const [index, { body, stepId, url, observedAt }] of documents.entries()) {
     const size = Buffer.byteLength(body);
+    const declared = !sequence && binding ? programDocumentMaxBytes(binding, url) : undefined;
     const identity = sequence ? url : stepId;
     if (
       size === 0 ||
-      size > (sequence ? SEQUENCE_PAGE_BYTES : MiB) ||
+      size > PROGRAM_PAGE_BYTES ||
+      (binding?.entryMaxBytes !== undefined && declared === undefined) ||
+      (binding &&
+        required &&
+        (documents[index].format !== "html" ||
+          (stepId === "entry"
+            ? url !== binding.origin + binding.entryPath
+            : stepId !== required.role || url !== binding.origin + required.targetPath))) ||
+      (declared !== undefined &&
+        (!isProgramDeclaration(declared) ||
+          documents[index].format !== "html" ||
+          (binding?.entryMaxBytes !== undefined
+            ? stepId !== "entry" || documents.length !== 1
+            : stepId !== required?.role))) ||
       !body.isWellFormed() ||
       seen.has(identity)
     )
@@ -125,21 +149,20 @@ async function runProgram(
     }
     seen.add(identity);
     bytes += size;
-    if (bytes > (sequence ? SEQUENCE_BODY_BYTES : 2 * MiB)) return programFailure("invalidInput");
+    if (bytes > PROGRAM_INPUT_BYTES) return programFailure("invalidInput");
   }
   if (activePrograms >= MAX_ACTIVE_PROGRAMS) return programFailure("resourceLimit");
   activePrograms++;
   try {
     const compatibility = await browserPreload();
-    const remaining = deadline === undefined ? PROGRAM_WALL_MS : deadline - performance.now();
-    const timeout = Math.floor(Math.min(remaining, PROGRAM_WALL_MS));
+    const timeout = Math.floor(expires - performance.now());
     if (!(timeout > 0)) return programFailure("resourceLimit");
     return await execute(
       source,
       compatibility,
-      JSON.stringify(parsed.data),
+      parsed.data,
       Date.parse(parsed.data.documents[0].observedAt),
-      timeout,
+      expires,
     );
   } catch {
     return programFailure("executionFailed");
@@ -153,19 +176,23 @@ export const recipeProgramDeadline = () => performance.now() + PROGRAM_WALL_MS;
 async function execute(
   source: string,
   compatibility: string,
-  input: string,
+  input: RecipeProgramInput,
   observedAt: number,
-  timeout: number,
+  expires: number,
 ): Promise<RecipeProgramResult> {
   let child: ChildProcess;
   try {
     const entry = join(process.cwd(), "lib/ingestion/recipe-program/worker.ts");
-    child = spawn(process.execPath, ["--max-old-space-size=64", "--max-semi-space-size=8", entry], {
-      env: { TZ: "UTC", NODE_ENV: "production" },
-      stdio: ["ignore", "ignore", "ignore", "ipc"],
-      serialization: "advanced",
-      windowsHide: true,
-    });
+    child = spawn(
+      process.execPath,
+      [`--max-old-space-size=${PROGRAM_WORKER_HEAP_MIB}`, "--max-semi-space-size=8", entry],
+      {
+        env: { TZ: "UTC", NODE_ENV: "production" },
+        stdio: ["ignore", "ignore", "ignore", "ipc"],
+        serialization: "advanced",
+        windowsHide: true,
+      },
+    );
   } catch {
     return programFailure("executionFailed");
   }
@@ -173,8 +200,12 @@ async function execute(
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await new Promise<RecipeProgramResult>((resolve) => {
-      timer = setTimeout(() => resolve(programFailure("resourceLimit")), timeout);
-      child.once("message", (result: RecipeProgramResult) => resolve(result));
+      const expired = () => resolve(programFailure("resourceLimit"));
+      timer = setTimeout(expired, Math.max(0, expires - performance.now()));
+      child.once("message", (result: RecipeProgramResult) => {
+        if (performance.now() >= expires) expired();
+        else resolve(result);
+      });
       child.once("error", () => resolve(programFailure("executionFailed")));
       child.once("exit", () => resolve(programFailure("executionFailed")));
       child.send({ source, compatibility, input, observedAt }, (error) => {

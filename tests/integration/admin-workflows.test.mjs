@@ -2056,6 +2056,20 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
     programSha256: createHash("sha256").update(program.source).digest("hex"),
     value: { year: 2027, text: true },
   });
+  const full = {
+    ...captures[0],
+    body: captures[0].body.padEnd(1_048_576, "\u0001").padEnd(10_485_760),
+  };
+  const largePreview = { ...programPreview, captures: [full] };
+  assert(Buffer.byteLength(JSON.stringify(largePreview)) > 5 * 1024 * 1024);
+  const largeResult = await post(admin, largePreview);
+  assert.equal(largeResult.status, 200);
+  assert.deepEqual((await largeResult.json()).value, { year: 2027, text: true });
+  const oversized = {
+    ...programPreview,
+    captures: [{ ...full, body: full.body.padEnd(10_485_761) }],
+  };
+  assert.equal((await post(admin, oversized)).status, 413);
   const foreignProgram = { ...captures[0], url: "https://foreign.example.test/edition" };
   assert.equal((await post(admin, { ...programPreview, captures: [foreignProgram] })).status, 422);
   const paths = ["/one", "/two", "/three", "/four"];

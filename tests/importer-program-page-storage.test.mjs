@@ -8,7 +8,10 @@ import { createProgramAcquirer } from "../lib/ingestion/recipes/acquisition.ts";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
 import { createLocalRecipeOriginBudget } from "../lib/ingestion/recipes/origin-budget.ts";
 import {
+  CaptureQuotaError,
   decodeRecipeCapturePayload,
+  sequenceSlotBytes,
+  programBodyCount,
   readApprovedProgramControl,
   storeApprovedProgramControl,
   storeWorkerRecipeCaptures,
@@ -80,10 +83,10 @@ const receipts = pages().map(({ url, format }) => ({
   status: 200,
   contentType: format === "html" ? "text/html" : "application/json",
 }));
-function store(charged = 0) {
+function store(charged = 0, sourceCharged = 0) {
   let run;
   return {
-    $queryRaw: async () => [{ charged: BigInt(charged) }],
+    $queryRaw: async () => [{ charged: BigInt(charged), sourceCharged: BigInt(sourceCharged) }],
     importerRecipeCaptureRun: {
       create: async ({ data }) => (run = { ...data, id: "capture", draft, pin: null }),
       findUnique: async () => run,
@@ -145,69 +148,121 @@ test("page sequences preserve the approved physical entry across compact storage
   await assert.rejects(collect({ ...pair, entryFetchPath: "/list/" }));
 });
 
-test("page controls preserve every receipt and exact UTF-8 bytes through three unordered slots", async () => {
-  const size = SEQUENCE_PAGE_BYTES;
-  const captures = pages([
-    "x".repeat(size - 1),
-    "🎼" + links,
-    "{}",
-    "y".repeat(size - 6 - links.length),
-    "🎼",
-    "\uFEFFthree",
-  ]);
-  const proof = await proveProgramHtmlChainCaptures(binding, captures);
-  const db = store();
-  const run = await storeApprovedProgramControl(db, scope, captures, receipts, now, proof);
-  const rows = run.bodies.create;
-  assert.deepEqual(
-    rows.map((row) => row.position),
-    [0, 1, 2],
-  );
-  assert.deepEqual(
-    rows.map((row) => row.body.length),
-    [size, size, 11],
-  );
-  assert.deepEqual(
-    Buffer.concat(rows.map((row) => row.body)),
-    Buffer.from(captures.map((c) => c.body).join("")),
-  );
-  const manifest = readSealedRecipeManifest(run.manifest, run.manifestSha256);
-  assert.equal(manifest.pageSequence, true);
-  assert.deepEqual(
-    manifest.documents.map((d) => d.acquisition),
-    receipts,
-  );
-  assert.deepEqual(
-    manifest.documents.map((d) => d.sha256),
-    captures.map((c) => sha256Text(c.body)),
-  );
-  const key = {
-    ...scope,
-    id: run.id,
-    manifestSha256: run.manifestSha256,
-    expiresAt: run.expiresAt.toISOString(),
-  };
-  const restored = await readApprovedProgramControl(db, key, now);
-  assert.deepEqual(restored.captures, captures);
-  assert.ok(restored.chainProof);
-  assert.equal(await readApprovedProgramControl(db, key, key.expiresAt), null);
-  const [a, b, c] = rows;
-  for (const broken of [
-    [a, c],
-    [a, a, c],
-    [a, b, c, c],
-    [a, b, { ...c, position: 3 }],
-    [a, b, { ...c, body: c.body.subarray(1) }],
-    [a, b, { ...c, body: Buffer.concat([c.body, Buffer.from("x")]) }],
-    [{ ...a, body: b.body }, { ...b, body: a.body }, c],
-    [
-      { ...a, body: a.body.subarray(0, -1) },
-      { ...b, body: Buffer.concat([a.body.subarray(-1), b.body]) },
-      c,
-    ],
-  ])
-    assert.equal(decodeRecipeCapturePayload(manifest, broken), null);
+test("the sealed byte total pins the historical widths and the three-slot maximum", () => {
+  const MiB = 1024 * 1024;
+  for (const [bytes, width, count] of [
+    [1.5 * MiB, MiB / 2, 3],
+    [1.5 * MiB + 1, MiB, 2],
+    [3 * MiB, MiB, 3],
+    [3 * MiB + 1, 17_476_267, 1],
+    [50 * MiB, 17_476_267, 3],
+  ]) {
+    assert.equal(sequenceSlotBytes(bytes), width);
+    assert.equal(programBodyCount({ pageSequence: true, documents: [{ bytes }] }), count + 1);
+  }
 });
+
+test("V3 sequence receipts charge exactly 50 MiB, reject an extra byte and retain page limits", () => {
+  const documents = receipts.map((acquisition, index) => ({
+    url: acquisition.requestedUrl,
+    format: index === 2 ? "json" : "html",
+    observedAt: now,
+    bytes: index === 5 ? 1 : SEQUENCE_PAGE_BYTES - Number(index === 4),
+    sha256: "a".repeat(64),
+    acquisition,
+  }));
+  const read = () => {
+    const m = {
+      version: 3,
+      engine: RECIPE_PROGRAM_ENGINE,
+      pairSha256: "a".repeat(64),
+      expiresAt: expiry,
+      documents,
+      programSha256: draft.programSha256,
+      pageSequence: true,
+    };
+    return readSealedRecipeManifest(m, sha256Text(JSON.stringify(m)));
+  };
+  assert(read());
+  documents[5].bytes++;
+  assert.equal(read(), null);
+  documents[4].bytes -= 2;
+  documents[0].bytes++;
+  assert.equal(read(), null);
+});
+
+for (const size of [512 * 1024, 1024 * 1024]) {
+  test(`page controls preserve UTF-8 across three unordered ${size}-byte slots`, async () => {
+    const captures = pages([
+      "x".repeat(size - 1),
+      "🎼" + links,
+      "{}",
+      "y".repeat(size - 6 - links.length),
+      "🎼",
+      "\uFEFFthree",
+    ]);
+    const proof = await proveProgramHtmlChainCaptures(binding, captures);
+    const db = store();
+    const run = await storeApprovedProgramControl(db, scope, captures, receipts, now, proof);
+    const rows = run.bodies.create;
+    assert.deepEqual(
+      rows.map((row) => row.position),
+      [0, 1, 2],
+    );
+    assert.deepEqual(
+      rows.map((row) => row.body.length),
+      [size, size, 11],
+    );
+    assert.deepEqual(
+      Buffer.concat(rows.map((row) => row.body)),
+      Buffer.from(captures.map((c) => c.body).join("")),
+    );
+    const manifest = readSealedRecipeManifest(run.manifest, run.manifestSha256);
+    assert.equal(manifest.pageSequence, true);
+    // A single, larger slot must never substitute for the exact legacy boundaries.
+    assert.equal(
+      decodeRecipeCapturePayload(manifest, [
+        { position: 0, body: Buffer.concat([rows[0].body, rows[1].body]) },
+        { position: 1, body: rows[2].body },
+      ]),
+      null,
+    );
+    assert.deepEqual(
+      manifest.documents.map((d) => d.acquisition),
+      receipts,
+    );
+    assert.deepEqual(
+      manifest.documents.map((d) => d.sha256),
+      captures.map((c) => sha256Text(c.body)),
+    );
+    const key = {
+      ...scope,
+      id: run.id,
+      manifestSha256: run.manifestSha256,
+      expiresAt: run.expiresAt.toISOString(),
+    };
+    const restored = await readApprovedProgramControl(db, key, now);
+    assert.deepEqual(restored.captures, captures);
+    assert.ok(restored.chainProof);
+    assert.equal(await readApprovedProgramControl(db, key, key.expiresAt), null);
+    const [a, b, c] = rows;
+    for (const broken of [
+      [a, c],
+      [a, a, c],
+      [a, b, c, c],
+      [a, b, { ...c, position: 3 }],
+      [a, b, { ...c, body: c.body.subarray(1) }],
+      [a, b, { ...c, body: Buffer.concat([c.body, Buffer.from("x")]) }],
+      [{ ...a, body: b.body }, { ...b, body: a.body }, c],
+      [
+        { ...a, body: a.body.subarray(0, -1) },
+        { ...b, body: Buffer.concat([a.body.subarray(-1), b.body]) },
+        c,
+      ],
+    ])
+      assert.equal(decodeRecipeCapturePayload(manifest, broken), null);
+  });
+}
 
 test("page workers reserve position three for the checked result even with one populated chunk", async () => {
   const observedAt = new Date(Date.now() - 1000).toISOString();
@@ -231,19 +286,37 @@ test("page workers reserve position three for the checked result even with one p
     importerRecipeDraft: { findUnique: async () => ({ ...draft, editionId }) },
     festivalSource: { findUnique: async () => source },
     recipeAttemptPin: { findUnique: async () => null },
-    $queryRaw: async () => [{ claimedAt, active: true, charged: 0n }],
   };
-  const run = await storeWorkerRecipeCaptures(
-    { $transaction: (callback) => callback(tx) },
-    { sourceId: scope.sourceId, revision: 1 },
-    captures,
-    { owner: "worker", id: "pin", updatedAt: claimedAt },
-    receipts,
-    undefined,
-    { result, verification, outcome: program.outcome },
-    proof,
+  const save = () =>
+    storeWorkerRecipeCaptures(
+      { $transaction: (callback) => callback(tx) },
+      { sourceId: scope.sourceId, revision: 1 },
+      captures,
+      { owner: "worker", id: "pin", updatedAt: claimedAt },
+      receipts,
+      undefined,
+      { result, verification, outcome: program.outcome },
+      proof,
+    );
+  const available = 160 * 1024 * 1024 - (captures.length + 1) * 32 * 1024;
+  const usage = (bytes) => async () => [
+    {
+      claimedAt,
+      active: true,
+      charged: BigInt(bytes),
+      sourceCharged: BigInt(bytes),
+    },
+  ];
+  tx.$queryRaw = usage(available + 1);
+  await assert.rejects(
+    save(),
+    (error) => error instanceof CaptureQuotaError && error.quota === "source",
   );
+  assert.equal(await db.importerRecipeCaptureRun.findUnique(), undefined);
+  tx.$queryRaw = usage(available);
+  const run = await save();
   const manifest = readSealedRecipeManifest(run.manifest, run.manifestSha256);
+  assert.equal(programBodyCount(manifest), 2);
   const [chunk, output] = run.bodies.create;
   assert.deepEqual(
     run.bodies.create.map((r) => r.position),
@@ -404,12 +477,20 @@ test("page authority, ordering, receipt replay, expiry and ordinary limits fail 
 test("many tiny pages retain their individual storage charges and fit the JSONB manifest limit", async () => {
   const captures = pages();
   const proof = await proveProgramHtmlChainCaptures(binding, captures);
-  const room = 64 * 1024 * 1024 - captures.length * 32 * 1024;
+  const room = 256 * 1024 * 1024 - captures.length * 32 * 1024;
   await assert.rejects(
     storeApprovedProgramControl(store(room + 1), scope, captures, receipts, now, proof),
-    /quota/,
+    (error) => error instanceof CaptureQuotaError && error.quota === "global",
   );
   await storeApprovedProgramControl(store(room), scope, captures, receipts, now, proof);
+  const sourceRoom = 214 * 1024 * 1024 - captures.length * 32 * 1024;
+  const replace = (bytes) =>
+    storeApprovedProgramControl(store(room, bytes), scope, captures, receipts, now, proof);
+  await replace(sourceRoom);
+  await assert.rejects(
+    replace(sourceRoom + 1),
+    (error) => error instanceof CaptureQuotaError && error.quota === "source",
+  );
   const { manifest } = prepareProgramCaptureSet(
     binding,
     recipe,

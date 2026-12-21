@@ -1,3 +1,4 @@
+import { PROGRAM_PAGE_BYTES, PROGRAM_ACQUISITION_MS } from "../program-budgets.ts";
 import { createHash } from "node:crypto";
 import { logoProjection, pageLogo } from "../public-page-route.mjs";
 import {
@@ -16,7 +17,6 @@ import {
   type RecipeOriginBudget,
 } from "./origin-budget.ts";
 import {
-  programDocumentMaxBytes,
   programDocumentRoutes,
   provesLinkedTextRoute,
   ticketDocumentRoutes,
@@ -33,7 +33,6 @@ import { acquireInventory, readInventoryOperation } from "./inventory-acquisitio
 import { createNativeRecipeRequest } from "./native-transport.ts";
 import {
   type RecipeBinding,
-  MAX_DOCUMENT_BYTES,
   recipeBinding,
   recipeEntryFetchUrl,
   recipeStepByteLimit,
@@ -313,8 +312,8 @@ export function createProgramAcquirer(
       route.stepId !== "entry"
     )
       throw new Error("Linked acquisition requires its approved parent");
-    const signal = AbortSignal.timeout(RECIPE_ACQUISITION_MS);
-    const deadline = performance.now() + RECIPE_ACQUISITION_MS;
+    const signal = AbortSignal.timeout(PROGRAM_ACQUISITION_MS);
+    const deadline = performance.now() + PROGRAM_ACQUISITION_MS;
     const result = await acquireOne(
       binding.origin,
       route.stepId === "entry" ? recipeEntryFetchUrl(binding) : route.url,
@@ -327,7 +326,7 @@ export function createProgramAcquirer(
         binding.registeredFetchUrl
         ? "html"
         : undefined,
-      binding.entryMaxBytes ?? MAX_DOCUMENT_BYTES,
+      PROGRAM_PAGE_BYTES,
       signal,
       deadline,
     );
@@ -355,7 +354,7 @@ export function createProgramAcquirer(
             failed = { reason: "bodyTooLarge" };
             return;
           }
-          const limit = Math.min(remaining - logoOverhead, MAX_DOCUMENT_BYTES);
+          const limit = Math.min(remaining - logoOverhead, PROGRAM_PAGE_BYTES);
           const projected = inventory && inventory.url === url;
           if (projected && !readProvider) return;
           const result =
@@ -416,7 +415,7 @@ export function createProgramAcquirer(
         tickets ? new URL(url).origin : binding.origin,
         url,
         format,
-        programDocumentMaxBytes(binding, url) ?? MAX_DOCUMENT_BYTES,
+        PROGRAM_PAGE_BYTES,
         signal,
         deadline,
         from,

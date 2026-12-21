@@ -1,3 +1,4 @@
+import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
@@ -94,7 +95,10 @@ export async function repairTransaction<T>(
   db: PrismaClient,
   read: (tx: Prisma.TransactionClient) => Promise<T>,
 ) {
-  const options = { isolationLevel: Prisma.TransactionIsolationLevel.Serializable };
+  const options = {
+    isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+    timeout: PROGRAM_TRANSACTION_MS,
+  };
   try {
     return await db.$transaction(read, options);
   } catch (error) {
@@ -909,6 +913,10 @@ export function readProgramRepairCase(db: PrismaClient, key: SourceKey & { caseI
       sourceUrlSha256: sha256Text(authority.sourceUrl),
       ...(isArchiveProgramScope(authority) &&
         draft.binding.entryMaxBytes && { entryMaxBytes: draft.binding.entryMaxBytes }),
+      ...(required?.kind === "requiredDocument" &&
+        required.maxBytes && {
+          requiredMaxBytes: required.maxBytes,
+        }),
       verification: pageRepairVerification(current, "event")
         ? draft.recipe.verification
         : undefined,

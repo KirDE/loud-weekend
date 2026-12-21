@@ -133,7 +133,9 @@ test("required child failures preserve existing media, byte and backoff restrict
       "unexpectedContentType",
     ],
     [
-      new Response("x".repeat(512 * 1024 + 1), { headers: { "content-type": "text/javascript" } }),
+      new Response("x".repeat(10 * 1024 * 1024 + 1), {
+        headers: { "content-type": "text/javascript" },
+      }),
       "bodyTooLarge",
     ],
   ]) {

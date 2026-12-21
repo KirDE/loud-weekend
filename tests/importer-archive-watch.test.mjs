@@ -8,9 +8,14 @@ import { extractFestivalCandidate } from "../lib/ingestion/extract.ts";
 import { validDispatchEvent } from "../lib/ingestion/import-event-transport.mjs";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
 import { validateRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
-import { diagnoseRecipeReplay, recipeCollectionOutcome } from "../lib/ingestion/recipes/replay.ts";
+import {
+  diagnoseRecipeReplay,
+  readProgramEntryWitness,
+  recipeCollectionOutcome,
+} from "../lib/ingestion/recipes/replay.ts";
 import {
   prepareRecipeCaptureSet,
+  recipePairSha256,
   replaySealedRecipe,
 } from "../lib/ingestion/recipes/sealed-replay.ts";
 import { eventPrompt, receiveEvent } from "../scripts/import-event-receiver.mjs";
@@ -75,6 +80,49 @@ test("the retained archive locales and coherent recent rollover prove only the o
     assert.deepEqual(replay.preview.observations, {});
     assert.equal(recipeCollectionOutcome(replay.preview.steps), "success");
   }
+});
+
+test("archive comparison uses the program entry budget and preserves the exact declarative pair", () => {
+  const read = (body, programBinding, recipe = boundedArchiveFixtureRecipe) =>
+    readProgramEntryWitness(binding, recipe, [capture(body)], { kind: "archive", programBinding });
+  const sealed = prepareRecipeCaptureSet(
+    binding,
+    boundedArchiveFixtureRecipe,
+    [capture(german)],
+    expiry,
+    acquisition,
+  );
+  const padded = (bytes) => german + " ".repeat(bytes - Buffer.byteLength(german));
+  const large = padded(10_485_760);
+  assert.deepEqual(
+    read(large, binding, archiveFixtureRecipe).archiveWatch,
+    sealed.manifest.archiveWatch,
+  );
+  assert.throws(() => read(large + " ", binding), /Invalid captured/);
+  for (const entryMaxBytes of [1048576, 2097152, 10485760]) {
+    const program = { ...binding, entryMaxBytes };
+    const prior = read(large, program);
+    assert.deepEqual(prior.archiveWatch, sealed.manifest.archiveWatch);
+    assert.equal(recipePairSha256(prior.pair), sealed.manifest.pairSha256);
+    assert.deepEqual(read(padded(2097152) + " 2027", program).archiveWatch, {
+      outcome: "review",
+      reason: "currentOrFutureMarker",
+    });
+    assert.throws(() => read(large + " ", program), /Invalid captured/);
+    assert.throws(() => read(large, { ...program, entryFetchPath: "/en" }), /Invalid program/);
+    assert.throws(() => read(large, { ...program, editionYear: 2028 }), /Invalid program/);
+  }
+  assert.throws(
+    () =>
+      prepareRecipeCaptureSet(
+        binding,
+        boundedArchiveFixtureRecipe,
+        [capture(padded(1048577))],
+        expiry,
+        acquisition,
+      ),
+    /Invalid captured/,
+  );
 });
 
 test("the archive entry and its embedded JSON opt in independently of other capture bounds", () => {

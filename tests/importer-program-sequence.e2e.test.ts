@@ -328,8 +328,8 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
       "<time>" + startDate + "</time>",
       links,
       "<time>" + (change ? revised : endDate) + "</time>",
-      "Guest",
-      "Travel",
+      "Guest".padEnd(change ? 2 * 1024 * 1024 : 5),
+      "Travel".padEnd(change ? 2 * 1024 * 1024 : 6),
       change ? "<strong>Provisional</strong>" : "Confirmed",
     ].map((text) => "<main><h1>Edition 2027</h1>" + text + "</main>");
   }

@@ -1,7 +1,12 @@
+import {
+  PROGRAM_TRANSACTION_MS,
+  CAPTURE_QUOTA_BYTES,
+  SOURCE_CAPTURE_BYTES,
+  SOURCE_CONTROL_RESERVE_BYTES,
+} from "../program-budgets.ts";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import {
   SEQUENCE_BODY_BYTES,
-  SEQUENCE_PAGE_BYTES,
   serializeCapturedProgramResult,
   type RecipeProgramResult,
 } from "../recipe-program/protocol.ts";
@@ -10,6 +15,7 @@ import { decodeRecipeCatalogueContext, type RecipeCatalogueContext } from "./cat
 import {
   captureAcquisition,
   captureTimestamp,
+  findSharedOriginDenial,
   sha256Text,
   MAX_RECIPE_CAPTURE_RETENTION_MS,
   MAX_VERIFIED_PROGRAM_CAPTURE_RETENTION_MS,
@@ -32,10 +38,11 @@ import {
   type SealedRecipeReplayResult,
 } from "./sealed-replay.ts";
 
-const PAYLOAD_QUOTA_BYTES = 64 * 1024 * 1024;
 const MIN_DOCUMENT_CHARGE_BYTES = 32 * 1024;
 const MAX_PURGE_DOCUMENTS = 32;
 const SEQUENCE_RESULT_POSITION = 3;
+const LEGACY_SEQUENCE_SLOT_BYTES = 512 * 1024;
+const SEQUENCE_SLOT_BYTES = Math.ceil(SEQUENCE_BODY_BYTES / SEQUENCE_RESULT_POSITION);
 type Manifest = NonNullable<ReturnType<typeof readSealedRecipeManifest>>;
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 type ProgramCapture = {
@@ -143,7 +150,10 @@ async function readClaimedStoredRecipeDraft(
       );
       return draft;
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+      timeout: PROGRAM_TRANSACTION_MS,
+    },
   );
 }
 
@@ -329,7 +339,10 @@ async function persistCaptures(
         payload?.payload,
       );
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      timeout: PROGRAM_TRANSACTION_MS,
+    },
   );
 }
 
@@ -340,71 +353,127 @@ function payloadCharge(rows: readonly { body: Uint8Array }[]) {
   );
 }
 
+// The sealed total uniquely selects the layout, including both historical chunk widths.
+export function sequenceSlotBytes(total: number) {
+  if (total <= SEQUENCE_RESULT_POSITION * LEGACY_SEQUENCE_SLOT_BYTES)
+    return LEGACY_SEQUENCE_SLOT_BYTES;
+  const intermediate = 2 * LEGACY_SEQUENCE_SLOT_BYTES;
+  return total <= SEQUENCE_RESULT_POSITION * intermediate ? intermediate : SEQUENCE_SLOT_BYTES;
+}
+
+/** Expected physical rows for a worker capture, including its mandatory result. */
 export function programBodyCount(manifest: {
   pageSequence?: true;
   documents: readonly { bytes: number }[];
 }) {
-  const pages = manifest.pageSequence
-    ? Math.ceil(manifest.documents.reduce((sum, page) => sum + page.bytes, 0) / SEQUENCE_PAGE_BYTES)
-    : manifest.documents.length;
-  return pages + 1;
+  if (!manifest.pageSequence) return manifest.documents.length + 1;
+  const total = manifest.documents.reduce((sum, page) => sum + page.bytes, 0);
+  return Math.ceil(total / sequenceSlotBytes(total)) + 1;
 }
 
-function packPages(originals: readonly { body: Buffer }[]) {
-  const raw = Buffer.concat(originals.map(({ body }) => body));
-  if (!raw.length || raw.length > SEQUENCE_BODY_BYTES)
-    throw new Error("Invalid page payload length");
+function packPages(captures: readonly Capture[], lengths: readonly number[]) {
+  const total = lengths.reduce((sum, bytes) => sum + bytes, 0);
+  if (!total || total > SEQUENCE_BODY_BYTES) throw new Error("Invalid page payload length");
+  // Encode once into the backing buffer shared by all slots, even across a UTF-8 boundary.
+  const raw = Buffer.alloc(total);
+  let offset = 0;
+  for (const [index, { body }] of captures.entries()) {
+    const written = raw.write(body, offset, "utf8");
+    if (written !== lengths[index]) throw new Error("Invalid page payload length");
+    offset += written;
+  }
+  const slot = sequenceSlotBytes(raw.length);
   const chunks = [];
-  for (let offset = 0; offset < raw.length; offset += SEQUENCE_PAGE_BYTES) {
+  for (let start = 0; start < raw.length; start += slot) {
     chunks.push({
       position: chunks.length,
-      body: raw.subarray(offset, offset + SEQUENCE_PAGE_BYTES),
+      body: raw.subarray(start, start + slot),
     });
   }
   return chunks;
 }
 
-async function insertCapturePayload(
-  tx: Prisma.TransactionClient,
-  run: Omit<Prisma.ImporterRecipeCaptureRunUncheckedCreateInput, "bodies" | "manifest"> & {
-    manifest: Manifest;
-  },
-  captures: readonly Capture[],
-  programPayload?: string,
-) {
-  const originals = captures.map(({ body }, position) => ({
-    position,
-    body: Buffer.from(body, "utf8"),
-  }));
-  const sequence = run.manifest.version === 3 && run.manifest.pageSequence;
-  const bodies = sequence ? packPages(originals) : originals;
-  let charge = Math.max(payloadCharge(bodies), payloadCharge(originals));
-  if (programPayload !== undefined) {
-    const position = sequence ? SEQUENCE_RESULT_POSITION : captures.length;
-    const result = { position, body: Buffer.from(programPayload, "utf8") };
-    bodies.push(result);
-    charge += payloadCharge([result]);
+export class CaptureQuotaError extends Error {
+  readonly quota: "source" | "global";
+  readonly originRetryAt?: number;
+
+  constructor(quota: "source" | "global", failures: readonly CaptureFailure[] = []) {
+    super("Recipe capture storage quota exceeded");
+    this.quota = quota;
+    const denial = findSharedOriginDenial(failures);
+    if (denial?.reason === "originPaused") this.originRetryAt = denial.retryAt;
   }
+}
+
+type CaptureRunInput = Omit<
+  Prisma.ImporterRecipeCaptureRunUncheckedCreateInput,
+  "bodies" | "manifest"
+> & {
+  manifest: Manifest;
+};
+
+async function checkCaptureQuota(
+  tx: Prisma.TransactionClient,
+  run: CaptureRunInput,
+  charge: number,
+) {
   // Keep the row floor and the original document floor, even when many pages share a slot.
   // In the compact v3 tuple the first member is the page length in bytes.
-  const [usage] = await tx.$queryRaw<{ charged: bigint }[]>`
+  const [usage] = await tx.$queryRaw<{ charged: bigint; sourceCharged: bigint }[]>`
     WITH bodies AS (
       SELECT "runId", position, GREATEST(octet_length(body), ${MIN_DOCUMENT_CHARGE_BYTES}::integer) AS bytes
       FROM "ImporterRecipeCaptureBody"
     ), retained AS (
       SELECT "runId", SUM(bytes) AS physical, SUM(bytes) FILTER (WHERE position = ${SEQUENCE_RESULT_POSITION}) AS result
       FROM bodies GROUP BY "runId"
+    ), charges AS (
+      SELECT run."sourceId", CASE WHEN manifest -> 'pageSequence' = 'true'::jsonb AND physical > COALESCE(result, 0)
+        THEN GREATEST(physical, COALESCE(result, 0) + (
+          SELECT SUM(GREATEST((page ->> 0)::integer, ${MIN_DOCUMENT_CHARGE_BYTES}::integer))
+          FROM jsonb_array_elements(manifest -> 'documents') AS page
+        ))
+        ELSE physical END AS bytes
+      FROM retained JOIN "ImporterRecipeCaptureRun" run ON run.id = retained."runId"
     )
-    SELECT COALESCE(SUM(CASE WHEN manifest -> 'pageSequence' = 'true'::jsonb AND physical > COALESCE(result, 0)
-      THEN GREATEST(physical, COALESCE(result, 0) + (
-        SELECT SUM(GREATEST((page ->> 0)::integer, ${MIN_DOCUMENT_CHARGE_BYTES}::integer))
-        FROM jsonb_array_elements(manifest -> 'documents') AS page
-      ))
-      ELSE physical END), 0)::bigint AS charged
-    FROM retained JOIN "ImporterRecipeCaptureRun" run ON run.id = retained."runId"
+    SELECT COALESCE(SUM(bytes), 0)::bigint AS charged,
+      COALESCE(SUM(bytes) FILTER (WHERE "sourceId" = ${run.sourceId}), 0)::bigint AS "sourceCharged"
+    FROM charges
   `;
-  if (!usage || usage.charged + BigInt(charge) > BigInt(PAYLOAD_QUOTA_BYTES))
-    throw new Error("Recipe capture storage quota exceeded");
+  if (!usage || typeof usage.charged !== "bigint" || typeof usage.sourceCharged !== "bigint")
+    throw new Error("Missing recipe capture usage");
+  const failures = run.manifest.version === 2 ? run.manifest.acquisitionFailures : undefined;
+  if (usage.charged + BigInt(charge) > BigInt(CAPTURE_QUOTA_BYTES))
+    throw new CaptureQuotaError("global", failures);
+  // Only storeApprovedProgramControl can supply an unpinned V3 run. Count all prior revisions.
+  const control = run.manifest.version === 3 && run.pinId == null && !run.manifest.programResult;
+  const sourceLimit = SOURCE_CAPTURE_BYTES + (control ? SOURCE_CONTROL_RESERVE_BYTES : 0);
+  if (usage.sourceCharged + BigInt(charge) > BigInt(sourceLimit))
+    throw new CaptureQuotaError("source", failures);
+}
+
+async function insertCapturePayload(
+  tx: Prisma.TransactionClient,
+  run: CaptureRunInput,
+  captures: readonly Capture[],
+  programPayload?: string,
+) {
+  const sequence = run.manifest.version === 3 && run.manifest.pageSequence;
+  const lengths = captures.map(({ body }) => Buffer.byteLength(body));
+  const bodies = sequence
+    ? packPages(captures, lengths)
+    : captures.map(({ body }, position) => ({ position, body: Buffer.from(body, "utf8") }));
+  const logical = lengths.reduce(
+    (sum, bytes) => sum + Math.max(bytes, MIN_DOCUMENT_CHARGE_BYTES),
+    0,
+  );
+  let charge = Math.max(payloadCharge(bodies), logical);
+  if (programPayload !== undefined) {
+    const position = sequence ? SEQUENCE_RESULT_POSITION : captures.length;
+    const result = { position, body: Buffer.from(programPayload, "utf8") };
+    bodies.push(result);
+    charge += payloadCharge([result]);
+  }
+  await checkCaptureQuota(tx, run, charge);
   return tx.importerRecipeCaptureRun.create({
     data: { ...run, manifest: captureStorageManifest(run.manifest), bodies: { create: bodies } },
     select: { id: true, manifestSha256: true, expiresAt: true },
@@ -688,15 +757,15 @@ type PayloadRow = { position: number; body: Uint8Array };
 function decodePages(manifest: Extract<Manifest, { version: 3 }>, rows: readonly PayloadRow[]) {
   const { documents, programResult } = manifest;
   const total = documents.reduce((sum, { bytes }) => sum + bytes, 0);
-  const count = Math.ceil(total / SEQUENCE_PAGE_BYTES);
+  const slot = sequenceSlotBytes(total);
+  const count = Math.ceil(total / slot);
   if (!total || total > SEQUENCE_BODY_BYTES || rows.length !== count + Number(!!programResult))
     return null;
   const slots = new Map(rows.map(({ position, body }) => [position, body]));
   const parts = [];
   for (let i = 0; i < count; i++) {
     const part = slots.get(i);
-    if (!part || part.byteLength !== Math.min(SEQUENCE_PAGE_BYTES, total - i * SEQUENCE_PAGE_BYTES))
-      return null;
+    if (!part || part.byteLength !== Math.min(slot, total - i * slot)) return null;
     parts.push(part);
   }
   // A chunk can split a UTF-8 code point. Decode each original only after reassembling the bytes.

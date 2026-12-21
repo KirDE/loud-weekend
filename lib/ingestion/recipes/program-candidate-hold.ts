@@ -1,3 +1,4 @@
+import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { OPERATOR_ID } from "../../admin-operator-identity.ts";
@@ -202,7 +203,10 @@ export async function reviewProgramCandidateHold(
           });
           return held(audit.id, reason);
         },
-        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+        {
+          isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+          timeout: PROGRAM_TRANSACTION_MS,
+        },
       );
     } catch (error) {
       if (retries >= 2 || !isPrismaSerializationConflict(error)) throw error;

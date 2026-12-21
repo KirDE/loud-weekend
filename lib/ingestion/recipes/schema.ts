@@ -1,4 +1,5 @@
 import { publicOrigin, publicPagePin, publicLogoPin } from "../public-page-route.mjs";
+import { PROGRAM_DECLARATIONS } from "../program-budgets.ts";
 import { z } from "zod";
 import { registeredFollowRoute } from "../registered-follow-route.mjs";
 import { inventoryPage } from "./inventory-document.ts";
@@ -10,6 +11,7 @@ import {
 } from "../recipe-program/protocol.ts";
 
 export const recipeRevision = z.int().positive().max(2147483647);
+
 export const MAX_DOCUMENTS = 4;
 export const MAX_DOCUMENT_BYTES = 512 * 1024;
 export const MAX_DECLARED_DOCUMENT_BYTES = 1024 * 1024;
@@ -90,11 +92,13 @@ const programHtmlChild = z.discriminatedUnion("kind", [
       .refine((prefixes) => new Set(prefixes).size === prefixes.length),
   }),
 ]);
-const requiredProgramHtmlChild = z.strictObject({
+// A declaration is part of the immutable binding, including the original 1 MiB value.
+export const programByteDeclaration = z.literal(PROGRAM_DECLARATIONS);
+const requiredHtmlSchema = z.strictObject({
   kind: z.literal("requiredDocument"),
   role: programHtmlRole,
   targetPath: path.refine((value) => value !== "/"),
-  maxBytes: z.literal(MAX_DECLARED_DOCUMENT_BYTES).optional(),
+  maxBytes: programByteDeclaration.optional(),
 });
 const followLink = z.strictObject({
   kind: z.literal("followLink"),
@@ -123,7 +127,7 @@ const programHtmlChildren = z.union([
   z
     .tuple([programHtmlChild, programHtmlChild])
     .refine(([first, second]) => first.kind !== second.kind && first.role !== second.role),
-  z.tuple([requiredProgramHtmlChild]),
+  z.tuple([requiredHtmlSchema]),
   z.tuple([followLink]),
   z.tuple([
     programHtmlChild.options[0]
@@ -173,7 +177,7 @@ export const recipeBinding = z
     documentPaths: z.array(path).min(1).max(MAX_DOCUMENTS),
     entryFetchPath: path.optional(),
     registeredFetchUrl: z.literal(true).optional(),
-    entryMaxBytes: z.literal(MAX_DECLARED_DOCUMENT_BYTES).optional(),
+    entryMaxBytes: programByteDeclaration.optional(),
     programCpuMs: z.literal(EXTENDED_PROGRAM_CPU_MS).optional(),
     linkedText: z.strictObject({ documentPath: path, selector }).optional(),
     linkedHtml: z.strictObject({ children: programHtmlChildren }).optional(),
@@ -282,6 +286,18 @@ export const recipeBinding = z
       binding.documentPaths.includes(pinned.targetPath)
     );
   });
+
+/** Return the immutable HTML declaration for the exact URL. All programs share the same page budget. */
+export function programDocumentMaxBytes(binding: RecipeBinding, url: unknown) {
+  const child = requiredProgramHtmlChild(binding);
+  if (child && url === binding.origin + child.targetPath) return child.maxBytes;
+  return url === binding.origin + binding.entryPath ? binding.entryMaxBytes : undefined;
+}
+
+export function requiredProgramHtmlChild(binding: RecipeBinding) {
+  const child = binding.linkedHtml?.children[0];
+  return child?.kind === "requiredDocument" ? child : undefined;
+}
 
 export const recipeProgram = z
   .strictObject({

@@ -1,3 +1,5 @@
+import { repairResponseJson } from "../lib/ingestion/program-repair-wire.ts";
+import { REPAIR_RELAY_MS, PROGRAM_RELAY_MS } from "../lib/ingestion/program-budgets.ts";
 import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { executeDateRequest, validDateRequest } from "./date-review-command.mjs";
@@ -10,22 +12,15 @@ import {
 import { readReviewEnvelope } from "./recipe-review-io.mjs";
 
 export function relayLineupRequest(request, launch) {
-  const execute = validDateRequest(request)
-    ? executeDateRequest
-    : validProgramRepairRequest(request)
-      ? executeProgramRepair
-      : executeLineupRequest;
-  return execute(
-    process.execPath,
-    [
-      fileURLToPath(new URL("./admin-operator.mjs", import.meta.url)),
-      "POST",
-      "/api/admin/importer-recipes/",
-    ],
-    request,
-    launch,
-    3,
-  );
+  const args = [
+    fileURLToPath(new URL("./admin-operator.mjs", import.meta.url)),
+    "POST",
+    "/api/admin/importer-recipes/",
+  ];
+  if (validProgramRepairRequest(request))
+    return executeProgramRepair(process.execPath, args, request, launch, 3, REPAIR_RELAY_MS);
+  const execute = validDateRequest(request) ? executeDateRequest : executeLineupRequest;
+  return execute(process.execPath, args, request, launch, 3, PROGRAM_RELAY_MS);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
@@ -37,7 +32,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     const request = await readReviewEnvelope(process.stdin, programRepairRequestLimit).finally(() =>
       clearTimeout(timer),
     );
-    console.log(JSON.stringify(relayLineupRequest(request)));
+    const response = relayLineupRequest(request);
+    console.log(
+      validProgramRepairRequest(request) ? repairResponseJson(response) : JSON.stringify(response),
+    );
   } catch {
     console.error("Lineup review request rejected or temporarily unavailable");
     process.exitCode = 1;

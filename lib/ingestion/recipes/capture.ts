@@ -1,7 +1,12 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { publicLogoPin } from "../public-page-route.mjs";
-import { MAX_SEQUENCE_PAGES } from "../recipe-program/protocol.ts";
+import {
+  MAX_SEQUENCE_PAGES,
+  PROGRAM_PAGE_BYTES,
+  isProgramDeclaration,
+  SEQUENCE_BODY_BYTES,
+} from "../program-budgets.ts";
 import {
   MAX_DECLARED_DOCUMENT_BYTES,
   MAX_DOCUMENT_BYTES,
@@ -33,18 +38,23 @@ function captureAtLimit(maxBytes: number) {
 }
 
 export const captureInput = captureAtLimit(MAX_DOCUMENT_BYTES);
-export const pageSequenceCaptures = z.array(captureInput).min(1).max(MAX_SEQUENCE_PAGES);
-const htmlCapture = captureInput.extend({ format: z.literal("html") });
+export const programPage = captureAtLimit(PROGRAM_PAGE_BYTES);
+export const pageSequenceCaptures = z
+  .array(programPage)
+  .min(1)
+  .max(MAX_SEQUENCE_PAGES)
+  .refine(
+    (pages) =>
+      pages.reduce((sum, page) => sum + Buffer.byteLength(page.body), 0) <= SEQUENCE_BODY_BYTES,
+  );
+export const htmlCapture = programPage.extend({ format: z.literal("html") });
 export const chainedHtmlCaptures = z.tuple([htmlCapture, htmlCapture, htmlCapture]);
 export const programCaptureFormat = z.enum(["html", "json", "text"]);
-export const programCaptureInputSchema = captureInput.extend({ format: programCaptureFormat });
+export const programCaptureInputSchema = programPage.extend({ format: programCaptureFormat });
 const declaredCaptureInput = captureAtLimit(MAX_DECLARED_DOCUMENT_BYTES);
-const declaredProgramCaptureInput = declaredCaptureInput.extend({ format: programCaptureFormat });
 
-export function programCaptureInputFor(maxBytes: number | undefined) {
-  return maxBytes === MAX_DECLARED_DOCUMENT_BYTES
-    ? declaredProgramCaptureInput
-    : programCaptureInputSchema;
+export function programCaptureInputFor(declaration: number | undefined) {
+  return isProgramDeclaration(declaration) ? htmlCapture : programCaptureInputSchema;
 }
 
 export function captureInputFor(maxBytes: number | undefined) {

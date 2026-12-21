@@ -8,8 +8,8 @@ import {
   readNamedDateRange,
   readPricedProducts,
 } from "./admission-evidence.ts";
-import { readArchiveWatch, type ArchiveWatchProof } from "./archive-watch.ts";
-import { captureInputFor, sha256Text } from "./capture.ts";
+import { archiveWatchProof, readArchiveWatch, type ArchiveWatchProof } from "./archive-watch.ts";
+import { captureInputFor, programCaptureInputFor, sha256Text } from "./capture.ts";
 import type { Capture } from "./capture.ts";
 import { readClosedDateRange } from "./closed-date-range.ts";
 import { readGroupedLineup } from "./grouped-lineup-evidence.ts";
@@ -17,11 +17,12 @@ import { readLinkedLineup } from "./linked-lineup-evidence.ts";
 import { readScopedLineupLinks, readVisibleLineupText } from "./scoped-lineup-links.ts";
 import {
   MAX_FIELD_VALUES,
+  recipeEntryFetchUrl,
   recipeStepByteLimit,
   recipeStepPath,
   validateRecipePair,
 } from "./schema.ts";
-import type { RecipeStep } from "./schema.ts";
+import type { RecipeBinding, RecipeStep } from "./schema.ts";
 
 type Document = {
   capture: Capture;
@@ -900,11 +901,10 @@ function collectStep(
   step: RecipeStep,
   expectedYear: number,
   url: string,
-  input: ReadonlyMap<string, Capture>,
+  capture: Capture | undefined,
   linked?: { entryRange?: DateRange; hiddenClasses?: string[] },
   approvedCardWitness?: RecipeStep,
 ) {
-  const capture = input.get(url);
   if (!capture || capture.format !== step.format)
     throw new StepError("captureUnavailable", "Missing authorized captured document");
 
@@ -921,11 +921,12 @@ function collectStep(
     if (!(error instanceof EvidenceError)) throw error;
     throw new DocumentFormatError(error.message, { format: capture.format, evidence });
   }
+  const observations: Observations = {};
   if (step.archiveWatch && doc.html && step.section && step.edition.kind === "html") {
     return {
       doc,
       evidence,
-      observations: {},
+      observations,
       archiveWatch: readArchiveWatch(
         doc.html,
         capture.body,
@@ -997,7 +998,6 @@ function collectStep(
   ) {
     return readField(field, reader, () => textValues(doc, reader, limit, step.section, strictText));
   }
-  const observations: Observations = {};
   const { groupedLineup, section, edition } = step;
   if (groupedLineup && edition.kind === "html") {
     const reader = { kind: "html" as const, selector: groupedLineup.anchorSelector };
@@ -1182,6 +1182,51 @@ function collectStep(
   return { doc, evidence, observations, dateRange, pricedAdmission };
 }
 
+type ProgramEntryWitness =
+  | { kind: "cards"; approvedStep?: RecipeStep }
+  | { kind: "links" }
+  | { kind: "archive"; programBinding: RecipeBinding };
+
+/** Read one program entry with the reviewed declarative reader, without creating a declarative capture. */
+export function readProgramEntryWitness(
+  bindingInput: unknown,
+  recipeInput: unknown,
+  captures: readonly Capture[],
+  witness: ProgramEntryWitness,
+) {
+  const pair = validateRecipePair(bindingInput, recipeInput);
+  const { binding, recipe } = pair;
+  const [step] = recipe.steps;
+  const url = binding.origin + binding.entryPath;
+  const [capture] = captures;
+  const archive = witness.kind === "archive" ? witness.programBinding : undefined;
+  const matches =
+    (witness.kind === "cards" && step.lineupCardInterval?.reviewPolicy === "additive") ||
+    (witness.kind === "links" && step.lineupLinkInterval) ||
+    (archive &&
+      step.archiveWatch &&
+      archive.editionYear === binding.editionYear &&
+      archive.origin + archive.entryPath === url &&
+      recipeEntryFetchUrl(archive) === recipeEntryFetchUrl(binding));
+  if (!matches) throw new RecipeReplayError("Invalid program entry witness");
+  if (
+    captures.length !== 1 ||
+    capture?.url !== url ||
+    capture.format !== "html" ||
+    !programCaptureInputFor(archive?.entryMaxBytes).safeParse(capture).success
+  )
+    throw new RecipeReplayError("Invalid captured document");
+  const { observations, archiveWatch } = collectStep(
+    step,
+    binding.editionYear,
+    url,
+    capture,
+    undefined,
+    witness.kind === "cards" ? witness.approvedStep : undefined,
+  );
+  return { pair, observations, archiveWatch: archive && archiveWatchProof.parse(archiveWatch) };
+}
+
 function executeReplay(
   bindingInput: unknown,
   recipeInput: unknown,
@@ -1238,7 +1283,7 @@ function executeReplay(
         step,
         binding.editionYear,
         url,
-        input,
+        input.get(url),
         linkScope && { entryRange, hiddenClasses: linkScope.hiddenClasses },
         approvedCardWitness,
       );

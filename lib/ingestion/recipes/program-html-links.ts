@@ -4,7 +4,7 @@ import { recipeProgramDeadline, runnerForBinding } from "../recipe-program/runne
 import { renderedTicketText } from "../rendered-ticket-text.ts";
 import { registeredFollowRoute } from "../registered-follow-route.mjs";
 import { admissionEnabled, admissionVisible } from "./admission-evidence.ts";
-import { captureInput, type Capture } from "./capture.ts";
+import { programPage, type Capture } from "./capture.ts";
 import {
   MAX_DOCUMENT_PATH_LENGTH,
   MAX_DOCUMENT_URL_LENGTH,
@@ -172,7 +172,7 @@ export function discoverProgramHtmlChildren(
     parent.format !== "html" ||
     !parent.body.trim() ||
     parent.url !== binding.origin + binding.entryPath ||
-    !captureInput.safeParse(parent).success
+    !programPage.safeParse(parent).success
   )
     return { status: "invalid" as const, role: "entry" };
   const html = load(parent.body);
@@ -261,7 +261,7 @@ export async function discoverLiveProgramHtmlChildren(
   if (!chooser) return discoverProgramHtmlChildren(binding, parent);
   const invalid = { status: "invalid" as const, role: chooser.role };
   if (
-    !captureInput.safeParse(parent).success ||
+    !programPage.safeParse(parent).success ||
     parent.format !== "html" ||
     parent.url !== binding.origin + binding.entryPath ||
     !parent.body.trim()
@@ -327,7 +327,7 @@ export function provesProgramHtmlChainLink(binding: RecipeBinding, parent: Captu
     !chain ||
     parent.format !== "html" ||
     !parent.body.trim() ||
-    !captureInput.safeParse(parent).success
+    !programPage.safeParse(parent).success
   )
     return false;
   let rule: LinkedChild;
@@ -359,7 +359,7 @@ export async function discoverProgramHtmlChainLink(
     !chain ||
     parent.url !== binding.origin + chain.first.targetPath ||
     parent.format !== "html" ||
-    !captureInput.safeParse(parent).success
+    !programPage.safeParse(parent).success
   )
     return;
   const result = await runnerForBinding(binding)(

@@ -1,3 +1,4 @@
+import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import {
@@ -548,7 +549,10 @@ function inReviewSnapshot<T>(db: PrismaClient, read: (tx: Prisma.TransactionClie
       await tx.$executeRaw`SET TRANSACTION READ ONLY`;
       return read(tx);
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+      timeout: PROGRAM_TRANSACTION_MS,
+    },
   );
 }
 
