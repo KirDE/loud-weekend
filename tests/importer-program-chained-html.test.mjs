@@ -391,7 +391,7 @@ test("retained worker and control captures reconstruct chain proof in recorded o
   const f = await scopedFixture();
   let inserted;
   const db = {
-    $queryRaw: async () => [{ charged: 0n }],
+    $queryRaw: async () => [{ charged: 0n, sourceCharged: 0n }],
     importerRecipeCaptureRun: {
       async create({ data }) {
         inserted = data;

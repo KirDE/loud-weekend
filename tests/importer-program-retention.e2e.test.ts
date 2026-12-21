@@ -17,6 +17,7 @@ import type { CaptureAcquisition } from "../lib/ingestion/recipes/capture.ts";
 import { readRecipeCatalogueContext } from "../lib/ingestion/recipes/catalogue-context.ts";
 import { registerRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
+import { readEarlyObservationPause } from "../lib/ingestion/recipes/early-observation-receipt.ts";
 import { lineupReviewEvent, readRecipeImportEvent } from "../lib/ingestion/recipes/import-event.ts";
 import { programCaptureInput } from "../lib/ingestion/recipes/program-captures.ts";
 import { reviewRecipeLineupEvent } from "../lib/ingestion/recipes/review-lineup.ts";
@@ -371,13 +372,15 @@ test("the approved lineup receipt replays exactly after both capture payloads ar
   assert.equal(await db.catalogPublication.count({ where: { id: receipt.publicationId } }), 1);
 });
 
-test("an executable result consumes the same atomic capture quota as input bodies", async (t) => {
+test("a full source defers without losing evidence or blocking another program", async (t) => {
   const f = await selectedFixture(t);
   const minimum = 32 * 1024;
-  const quota = 256 * 1024 * 1024;
+  const quota = 160 * 1024 * 1024;
   const [usage] = await db.$queryRaw<{ charged: bigint }[]>`
-    SELECT COALESCE(SUM(GREATEST(octet_length("body"), ${minimum}::integer)), 0) AS charged
-    FROM "ImporterRecipeCaptureBody"
+    SELECT COALESCE(SUM(GREATEST(octet_length(body.body), ${minimum}::integer)), 0) AS charged
+    FROM "ImporterRecipeCaptureBody" body
+    JOIN "ImporterRecipeCaptureRun" run ON run.id = body."runId"
+    WHERE run."sourceId" = ${f.scope.sourceId}
   `;
   let room = quota - Number(usage.charged) - minimum;
   const rows = [];
@@ -394,7 +397,7 @@ test("an executable result consumes the same atomic capture quota as input bodie
       data: ids.map((id) => ({
         id,
         sourceId: f.scope.sourceId,
-        revision: 2,
+        revision: 1, // The selected program cannot reset its source budget by replacing a recipe.
         recordedBy: f.scope.actorId,
         recordedAt: new Date(now.getTime() - 1000),
         expiresAt: now,
@@ -418,11 +421,33 @@ test("an executable result consumes the same atomic capture quota as input bodie
   assert(room >= 0 && room < minimum);
   const where = { run: { sourceId: f.scope.sourceId } };
   const existingBodies = await db.importerRecipeCaptureBody.count({ where });
-  await assert.rejects(f.run(claim), /capture storage quota exceeded/);
+  const source = () => db.festivalSource.findUniqueOrThrow({ where: { id: f.scope.sourceId } });
+  const before = await source();
+  assert.deepEqual(await f.run(claim), { status: "deferred", reason: "captureQuota" });
+  const after = await source();
+  assert(after.nextRunAt && after.nextRunAt > new Date());
+  assert.equal(
+    await readEarlyObservationPause(db, f.scope.sourceId, new Date()),
+    after.nextRunAt.toISOString(),
+  );
+  assert.equal(after.leaseOwner, null);
+  assert.equal(after.leaseRecipeAttemptId, null);
+  assert.equal(after.reviewPinId, null);
+  assert.deepEqual(after.lastSuccessAt, before.lastSuccessAt);
+  assert.deepEqual(after.lastAttemptAt, before.lastAttemptAt);
+  assert.equal(after.consecutiveFailures, before.consecutiveFailures);
+  assert.equal(after.lastError, before.lastError);
   assert.equal(
     await db.importerRecipeCaptureRun.count({ where: { pinId: claim.pin.attemptId } }),
     0,
   );
   assert.equal(await db.importerRecipeCaptureBody.count({ where }), existingBodies);
   assert.equal(await readRecipeImportEvent(db, claim.pin.attemptId), null);
+  const control = await db.importerRecipeCaptureBody.findFirstOrThrow({
+    where: { run: { sourceId: f.scope.sourceId, revision: 2, pinId: null } },
+  });
+  assert.equal(Buffer.from(control.body).toString("utf8"), f.body);
+  const other = await selectedFixture(t);
+  assert.deepEqual(await other.run(await other.claim()), { status: "reviewPending" });
+  assert.equal(await db.importerRecipeCaptureBody.count({ where }), existingBodies);
 });

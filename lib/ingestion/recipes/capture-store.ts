@@ -1,4 +1,9 @@
-import { PROGRAM_TRANSACTION_MS, CAPTURE_QUOTA_BYTES } from "../program-budgets.ts";
+import {
+  PROGRAM_TRANSACTION_MS,
+  CAPTURE_QUOTA_BYTES,
+  SOURCE_CAPTURE_BYTES,
+  SOURCE_CONTROL_RESERVE_BYTES,
+} from "../program-budgets.ts";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import {
   SEQUENCE_BODY_BYTES,
@@ -10,6 +15,7 @@ import { decodeRecipeCatalogueContext, type RecipeCatalogueContext } from "./cat
 import {
   captureAcquisition,
   captureTimestamp,
+  findSharedOriginDenial,
   sha256Text,
   MAX_RECIPE_CAPTURE_RETENTION_MS,
   MAX_VERIFIED_PROGRAM_CAPTURE_RETENTION_MS,
@@ -387,11 +393,67 @@ function packPages(captures: readonly Capture[], lengths: readonly number[]) {
   return chunks;
 }
 
+export class CaptureQuotaError extends Error {
+  readonly quota: "source" | "global";
+  readonly originRetryAt?: number;
+
+  constructor(quota: "source" | "global", failures: readonly CaptureFailure[] = []) {
+    super("Recipe capture storage quota exceeded");
+    this.quota = quota;
+    const denial = findSharedOriginDenial(failures);
+    if (denial?.reason === "originPaused") this.originRetryAt = denial.retryAt;
+  }
+}
+
+type CaptureRunInput = Omit<
+  Prisma.ImporterRecipeCaptureRunUncheckedCreateInput,
+  "bodies" | "manifest"
+> & {
+  manifest: Manifest;
+};
+
+async function checkCaptureQuota(
+  tx: Prisma.TransactionClient,
+  run: CaptureRunInput,
+  charge: number,
+) {
+  // Keep the row floor and the original document floor, even when many pages share a slot.
+  // In the compact v3 tuple the first member is the page length in bytes.
+  const [usage] = await tx.$queryRaw<{ charged: bigint; sourceCharged: bigint }[]>`
+    WITH bodies AS (
+      SELECT "runId", position, GREATEST(octet_length(body), ${MIN_DOCUMENT_CHARGE_BYTES}::integer) AS bytes
+      FROM "ImporterRecipeCaptureBody"
+    ), retained AS (
+      SELECT "runId", SUM(bytes) AS physical, SUM(bytes) FILTER (WHERE position = ${SEQUENCE_RESULT_POSITION}) AS result
+      FROM bodies GROUP BY "runId"
+    ), charges AS (
+      SELECT run."sourceId", CASE WHEN manifest -> 'pageSequence' = 'true'::jsonb AND physical > COALESCE(result, 0)
+        THEN GREATEST(physical, COALESCE(result, 0) + (
+          SELECT SUM(GREATEST((page ->> 0)::integer, ${MIN_DOCUMENT_CHARGE_BYTES}::integer))
+          FROM jsonb_array_elements(manifest -> 'documents') AS page
+        ))
+        ELSE physical END AS bytes
+      FROM retained JOIN "ImporterRecipeCaptureRun" run ON run.id = retained."runId"
+    )
+    SELECT COALESCE(SUM(bytes), 0)::bigint AS charged,
+      COALESCE(SUM(bytes) FILTER (WHERE "sourceId" = ${run.sourceId}), 0)::bigint AS "sourceCharged"
+    FROM charges
+  `;
+  if (!usage || typeof usage.charged !== "bigint" || typeof usage.sourceCharged !== "bigint")
+    throw new Error("Missing recipe capture usage");
+  const failures = run.manifest.version === 2 ? run.manifest.acquisitionFailures : undefined;
+  if (usage.charged + BigInt(charge) > BigInt(CAPTURE_QUOTA_BYTES))
+    throw new CaptureQuotaError("global", failures);
+  // Only storeApprovedProgramControl can supply an unpinned V3 run. Count all prior revisions.
+  const control = run.manifest.version === 3 && run.pinId == null && !run.manifest.programResult;
+  const sourceLimit = SOURCE_CAPTURE_BYTES + (control ? SOURCE_CONTROL_RESERVE_BYTES : 0);
+  if (usage.sourceCharged + BigInt(charge) > BigInt(sourceLimit))
+    throw new CaptureQuotaError("source", failures);
+}
+
 async function insertCapturePayload(
   tx: Prisma.TransactionClient,
-  run: Omit<Prisma.ImporterRecipeCaptureRunUncheckedCreateInput, "bodies" | "manifest"> & {
-    manifest: Manifest;
-  },
+  run: CaptureRunInput,
   captures: readonly Capture[],
   programPayload?: string,
 ) {
@@ -411,26 +473,7 @@ async function insertCapturePayload(
     bodies.push(result);
     charge += payloadCharge([result]);
   }
-  // Keep the row floor and the original document floor, even when many pages share a slot.
-  // In the compact v3 tuple the first member is the page length in bytes.
-  const [usage] = await tx.$queryRaw<{ charged: bigint }[]>`
-    WITH bodies AS (
-      SELECT "runId", position, GREATEST(octet_length(body), ${MIN_DOCUMENT_CHARGE_BYTES}::integer) AS bytes
-      FROM "ImporterRecipeCaptureBody"
-    ), retained AS (
-      SELECT "runId", SUM(bytes) AS physical, SUM(bytes) FILTER (WHERE position = ${SEQUENCE_RESULT_POSITION}) AS result
-      FROM bodies GROUP BY "runId"
-    )
-    SELECT COALESCE(SUM(CASE WHEN manifest -> 'pageSequence' = 'true'::jsonb AND physical > COALESCE(result, 0)
-      THEN GREATEST(physical, COALESCE(result, 0) + (
-        SELECT SUM(GREATEST((page ->> 0)::integer, ${MIN_DOCUMENT_CHARGE_BYTES}::integer))
-        FROM jsonb_array_elements(manifest -> 'documents') AS page
-      ))
-      ELSE physical END), 0)::bigint AS charged
-    FROM retained JOIN "ImporterRecipeCaptureRun" run ON run.id = retained."runId"
-  `;
-  if (!usage || usage.charged + BigInt(charge) > BigInt(CAPTURE_QUOTA_BYTES))
-    throw new Error("Recipe capture storage quota exceeded");
+  await checkCaptureQuota(tx, run, charge);
   return tx.importerRecipeCaptureRun.create({
     data: { ...run, manifest: captureStorageManifest(run.manifest), bodies: { create: bodies } },
     select: { id: true, manifestSha256: true, expiresAt: true },

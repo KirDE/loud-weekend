@@ -16,7 +16,10 @@ export function isProgramDeclaration(bytes: unknown) {
   return PROGRAM_DECLARATIONS.some((limit) => limit === bytes);
 }
 
-// Room for a retained control, a healthy run, a failure and the replacement control, including row floors.
+// One source can retain a control, healthy run and failure, including result and document floors.
+// Only an approved selection can use the additional space for a replacement control.
+export const SOURCE_CAPTURE_BYTES = 160 * MiB;
+export const SOURCE_CONTROL_RESERVE_BYTES = 54 * MiB;
 export const CAPTURE_QUOTA_BYTES = 256 * MiB;
 export const PROGRAM_TRANSACTION_MS = 3 * PROGRAM_WALL_MS + 30_000;
 export const PROGRAM_ACQUISITION_MS = 2 * PROGRAM_WALL_MS;

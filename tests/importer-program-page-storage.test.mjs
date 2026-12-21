@@ -8,6 +8,7 @@ import { createProgramAcquirer } from "../lib/ingestion/recipes/acquisition.ts";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
 import { createLocalRecipeOriginBudget } from "../lib/ingestion/recipes/origin-budget.ts";
 import {
+  CaptureQuotaError,
   decodeRecipeCapturePayload,
   sequenceSlotBytes,
   programBodyCount,
@@ -82,10 +83,10 @@ const receipts = pages().map(({ url, format }) => ({
   status: 200,
   contentType: format === "html" ? "text/html" : "application/json",
 }));
-function store(charged = 0) {
+function store(charged = 0, sourceCharged = 0) {
   let run;
   return {
-    $queryRaw: async () => [{ charged: BigInt(charged) }],
+    $queryRaw: async () => [{ charged: BigInt(charged), sourceCharged: BigInt(sourceCharged) }],
     importerRecipeCaptureRun: {
       create: async ({ data }) => (run = { ...data, id: "capture", draft, pin: null }),
       findUnique: async () => run,
@@ -285,18 +286,35 @@ test("page workers reserve position three for the checked result even with one p
     importerRecipeDraft: { findUnique: async () => ({ ...draft, editionId }) },
     festivalSource: { findUnique: async () => source },
     recipeAttemptPin: { findUnique: async () => null },
-    $queryRaw: async () => [{ claimedAt, active: true, charged: 0n }],
   };
-  const run = await storeWorkerRecipeCaptures(
-    { $transaction: (callback) => callback(tx) },
-    { sourceId: scope.sourceId, revision: 1 },
-    captures,
-    { owner: "worker", id: "pin", updatedAt: claimedAt },
-    receipts,
-    undefined,
-    { result, verification, outcome: program.outcome },
-    proof,
+  const save = () =>
+    storeWorkerRecipeCaptures(
+      { $transaction: (callback) => callback(tx) },
+      { sourceId: scope.sourceId, revision: 1 },
+      captures,
+      { owner: "worker", id: "pin", updatedAt: claimedAt },
+      receipts,
+      undefined,
+      { result, verification, outcome: program.outcome },
+      proof,
+    );
+  const available = 160 * 1024 * 1024 - (captures.length + 1) * 32 * 1024;
+  const usage = (bytes) => async () => [
+    {
+      claimedAt,
+      active: true,
+      charged: BigInt(bytes),
+      sourceCharged: BigInt(bytes),
+    },
+  ];
+  tx.$queryRaw = usage(available + 1);
+  await assert.rejects(
+    save(),
+    (error) => error instanceof CaptureQuotaError && error.quota === "source",
   );
+  assert.equal(await db.importerRecipeCaptureRun.findUnique(), undefined);
+  tx.$queryRaw = usage(available);
+  const run = await save();
   const manifest = readSealedRecipeManifest(run.manifest, run.manifestSha256);
   assert.equal(programBodyCount(manifest), 2);
   const [chunk, output] = run.bodies.create;
@@ -462,9 +480,17 @@ test("many tiny pages retain their individual storage charges and fit the JSONB 
   const room = 256 * 1024 * 1024 - captures.length * 32 * 1024;
   await assert.rejects(
     storeApprovedProgramControl(store(room + 1), scope, captures, receipts, now, proof),
-    /quota/,
+    (error) => error instanceof CaptureQuotaError && error.quota === "global",
   );
   await storeApprovedProgramControl(store(room), scope, captures, receipts, now, proof);
+  const sourceRoom = 214 * 1024 * 1024 - captures.length * 32 * 1024;
+  const replace = (bytes) =>
+    storeApprovedProgramControl(store(room, bytes), scope, captures, receipts, now, proof);
+  await replace(sourceRoom);
+  await assert.rejects(
+    replace(sourceRoom + 1),
+    (error) => error instanceof CaptureQuotaError && error.quota === "source",
+  );
   const { manifest } = prepareProgramCaptureSet(
     binding,
     recipe,

@@ -66,7 +66,7 @@ const draft = { binding, recipe, revision: 1, programSha256: sha256Text(recipe.s
 const scope = { actorId: "fixture", sourceId: "fixture", draft };
 let stored;
 const db = {
-  $queryRaw: async () => [{ charged: 0n }],
+  $queryRaw: async () => [{ charged: 0n, sourceCharged: 0n }],
   importerRecipeCaptureRun: {
     create: async ({ data }) => (stored = { ...data, id: "fixture", draft, pin: null }),
     findUnique: async () => stored,

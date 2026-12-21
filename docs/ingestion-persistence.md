@@ -786,8 +786,9 @@ wire limit. Submit only public-source captures, not credentials or private data.
   stages a candidate with its normal import event when review is needed.
   A quiet archive observation returns an unchanged receipt. Archive-only
   authority permits no publication. Other review or publication decisions
-  require their own authorization. After a failure or shared origin
-  deferral, the ordinary worker retries at the native deadline.
+  require their own authorization. After a failure, shared origin
+  deferral or storage quota refusal, the ordinary worker retries at the
+  native deadline.
   Repeat the exact request with the same administrator after an uncertain
   response. The durable receipt returns the original attempt, its current
   status and any completed candidate or retry time. An interrupted attempt
@@ -1408,12 +1409,27 @@ source authority and control or worker claim. Existing manifests and payloads
 need no rewrite. Keep a compatible reader while larger snapshots remain active.
 Each run requires a future expiry at most seven days after **each** ordinary acquisition. Verified
 program controls retain their existing eight-day bound. The internal store
-shares a 256 MiB logical payload budget across all sources and revisions. Each
-document and retained executable result is charged its UTF-8 byte length or
-32 KiB, whichever is greater. The manifest, charge and persisted bodies use
-the same validated snapshot. Writes that would exceed the cap fail atomically.
-Concurrent stores may instead receive a serialization conflict. Expired bytes
-count until purge actually removes them.
+enforces a shared 256 MiB logical payload ceiling and a second ceiling per
+`FestivalSource.id` across all revisions, attempts and administrators. Each
+document and retained executable result costs its UTF-8 byte length or
+32 KiB, whichever is greater. Packed sequences pay at least the sum of
+the original document charges and at least the physical row charges.
+
+Ordinary writes stop at 160 MiB per source, including prior controls.
+This fits an approved control, a healthy run and a failed run with 50 MiB
+of input each, including result and document charges. Only an approved
+program selection may use an additional 54 MiB for a replacement control,
+bringing that source's ceiling to 214 MiB. The shared ceiling still applies.
+A source at its ordinary ceiling leaves 96 MiB of shared capacity for
+other sources. At the higher ceiling it leaves 42 MiB. Other sources can
+consume shared capacity needed for a replacement.
+
+The manifest, charge and persisted bodies use the same validated snapshot.
+The serializable write checks both totals together. Exceeding either limit
+aborts the write, including any enclosing selection. Concurrent stores may
+instead receive a serialization conflict. Existing over-limit captures
+keep their original expiry and remain available for replay and repair.
+Expired bytes count until purge actually removes them.
 
 At expiry, replay returns unavailable without reading the payload. Purge
 removes only expired bodies and preserves audit lineage. The internal batch
@@ -1423,10 +1439,8 @@ count of zero means nothing was removed by that call, not proof that no
 expired bodies remain. The native due path runs this batch; see the native
 execution contract below. Restoring a
 pre-expiry snapshot does not extend the original expiry. The logical budget
-does not bound database files, audit manifests, WAL or backups. The capacity
-allows for a control, healthy run, failure and replacement control at 50 MiB
-each plus results and minimum charges. It is shared, with no reservation per
-source. Measure real retained usage before widening the cohort. A rollback to a smaller cap
+does not bound database files, audit manifests, WAL or backups.
+Measure real retained usage before widening the cohort. A rollback to a smaller cap
 can refuse new captures while retained usage exceeds that cap. Keep the existing expiry and
 purge policy during recovery. Before enabling
 production capture, approve operational quotas and purge cadence, access and
@@ -1535,8 +1549,19 @@ sources can proceed without a legacy fallback. When a busy or paused shared
 origin denies acquisition, the worker defers its next run without touching the
 previous success, last attempt or failure counters, even if it already captured
 a document. Any sealed inputs and diagnostics are retained for offline replay,
-but the deferred collection cannot create a new review candidate. If an earlier
-worker already staged the exact capture before interruption, the live fenced
+but the deferred collection cannot create a new review candidate.
+
+A capture quota refusal rolls back the entire snapshot. The worker records
+`deferred` with reason `captureQuota` only for its live lease, pinned attempt
+and active selection. It releases the lease and sets a retry one hour ahead,
+preserving a later scheduled slot even for early observations. A longer shared
+origin pause still applies with the existing weekly recheck. The same transaction
+blocks manual retries during the pause. The next due source can proceed without
+changing the refused source's freshness or failure counters. No review or
+repair event is created for missing evidence. Other database errors retain
+their normal recovery path.
+
+If an earlier worker already staged the exact capture before interruption, the live fenced
 attempt can finish that partial review handoff without reacquiring or refreshing
 the source. Version 1 remains readable
 without names or aliases, and older pins may have no baseline at all. Never fill these

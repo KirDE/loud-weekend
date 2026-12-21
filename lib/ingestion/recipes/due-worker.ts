@@ -5,7 +5,7 @@ import {
   type SourceLeaseCompletion,
 } from "../lease.ts";
 import { recordFailedArchiveCheck } from "./archive-watch-attempts.ts";
-import { RECIPE_WORKER_LABEL } from "./capture-store.ts";
+import { CaptureQuotaError, RECIPE_WORKER_LABEL } from "./capture-store.ts";
 import {
   completeEarlyObservation,
   recordEarlyObservationPause,
@@ -14,6 +14,9 @@ import { queueRecipeImportEvent } from "./import-event.ts";
 import { nativeProgramFailureAction } from "./program-repair-event.ts";
 import { completeStagedRecipeReview } from "./review-staging.ts";
 import { runClaimedRecipe } from "./run-claimed-recipe.ts";
+
+// Storage pressure can last until expiry. Avoid reacquiring large inputs on every scheduler tick.
+const CAPTURE_QUOTA_RETRY_MS = 60 * 60_000;
 
 /** Dispatch one already-claimed recipe and acknowledge only its original fenced lease. */
 export async function executeDueRecipe(
@@ -24,7 +27,13 @@ export async function executeDueRecipe(
 ) {
   const { lease, pin, earlyRequestId, adminRefresh } = claim;
   try {
-    const result = await runClaimedRecipe(db, claim, input, requestForBinding);
+    const result = await runClaimedRecipe(db, claim, input, requestForBinding).catch(
+      (error: unknown) => {
+        if (!(error instanceof CaptureQuotaError)) throw error;
+        const retryAt = Math.max(Date.now() + CAPTURE_QUOTA_RETRY_MS, error.originRetryAt ?? 0);
+        return { status: "deferred", denial: { reason: "captureQuota", retryAt } } as const;
+      },
+    );
     if (result.status === "archiveAcknowledged" || result.status === "datesAcknowledged")
       return { status: "unchanged" as const };
     if (result.status === "archiveReviewSettled") return { status: "reviewSettled" as const };
@@ -55,7 +64,7 @@ export async function executeDueRecipe(
       // Local contention isn't a source failure, even after a document was collected.
       // Long shared pauses are checked at most weekly without bypassing the budget.
       const retryAt = new Date(
-        denial.reason === "originPaused"
+        denial.reason === "originPaused" || denial.reason === "captureQuota"
           ? Math.min(now.getTime() + 7 * 86400_000, Math.max(now.getTime() + 1000, denial.retryAt))
           : now.getTime() + 30_000,
       );
@@ -66,7 +75,7 @@ export async function executeDueRecipe(
               reason: denial.reason,
             }),
           )
-        : adminRefresh
+        : adminRefresh || denial.reason === "captureQuota"
           ? await db.$transaction(async (tx) => {
               if (!(await completeRecipeSourceLease(tx, completion, pin))) return false;
               await recordEarlyObservationPause(tx, pin.sourceId, retryAt.toISOString());
