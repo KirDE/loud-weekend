@@ -417,6 +417,66 @@ const sequence = {
   failed: pages(ready.failed, [page(1), page(2), page(3), page(4, "stock", "json")]),
 };
 
+test("repair-inspect carries the declared direct entry limit through both checks and saves exact bytes", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "archive-repair-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const response = {
+    ...ready,
+    entryMaxBytes: 1_048_576,
+    healthy: artifact(ready.healthy.text.padEnd(628_131)),
+    failed: artifact(ready.failed.text.padEnd(628_131)),
+  };
+  const launch = (_, __, { input }) => {
+    const request = JSON.parse(input);
+    assert.deepEqual(request, inspect);
+    const result = relayLineupRequest(request, () => ({
+      status: 0,
+      stdout: JSON.stringify(response),
+    }));
+    return { status: 0, stdout: JSON.stringify(result) };
+  };
+  const opened = await runProgramRepairClient(["repair-inspect", ...args], config, launch, root);
+  assert.equal(opened.status, "ready");
+  assert.equal(opened.entryMaxBytes, response.entryMaxBytes);
+  for (const sample of ["healthy", "failed"]) {
+    const bytes = await readFile(join(opened.directory, sample + ".html"));
+    assert.equal(bytes.length, 628_131);
+    assert.equal(textSha256(bytes), response[sample].sha256);
+    assert.equal(opened[sample + "DocumentSha256"], response[sample].sha256);
+    assert(!JSON.stringify(opened).includes(response[sample].text.trim()));
+  }
+});
+
+test("only an explicit single-entry inspection can exceed 512 KiB, within the UTF-8 limit", () => {
+  const receive = (response) =>
+    relayLineupRequest(inspect, () => ({ status: 0, stdout: JSON.stringify(response) }));
+  const entryMaxBytes = 1_048_576;
+  const full = artifact("é".repeat(524_288));
+  const large = { ...ready, entryMaxBytes, healthy: full, failed: full };
+  assert.deepEqual(receive(large), large);
+  for (const key of ["healthy", "failed"]) {
+    assert.throws(() => receive({ ...ready, [key]: artifact("x".repeat(524_289)) }));
+    assert.throws(() => receive({ ...large, [key]: artifact(full.text + "!") }));
+    assert.throws(() => receive({ ...large, [key]: { ...full, sha256: "b".repeat(64) } }));
+  }
+  for (const limit of [null, true, "1048576", 524_288, entryMaxBytes + 1])
+    assert.throws(() => receive({ ...ready, entryMaxBytes: limit }));
+  const required = { ...followReady, status: "ready", followLinkPattern: undefined };
+  required.failed = required.healthy;
+  for (const other of [
+    linkedReady,
+    required,
+    followReady,
+    chainReady,
+    sequence,
+    { ...ready, verification: ready.program },
+  ])
+    assert.throws(() => receive({ ...other, entryMaxBytes }));
+  assert.throws(() => receive({ ...large, program: full }));
+  assert(!validProgramRepairRequest({ ...inspect, entryMaxBytes }));
+  assert(!validProgramRepairRequest({ ...apply, entryMaxBytes }));
+});
+
 test("repair relay binds entire same-origin page sequences independently, including entry alone", () => {
   const receive = (response) =>
     executeProgramRepair("/usr/bin/ssh", [], inspect, () => ({

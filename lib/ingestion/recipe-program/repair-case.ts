@@ -29,6 +29,7 @@ import {
 import { readProgramFailureAudit } from "../recipes/program-repair-event.ts";
 import { verifyProgramDocuments } from "../recipes/program-review-preview.ts";
 import {
+  isArchiveProgramScope,
   matchesProgramSourceAuthority,
   programCatalogueVersion,
   programPairSha256,
@@ -906,6 +907,8 @@ export function readProgramRepairCase(db: PrismaClient, key: SourceKey & { caseI
         endDate: baseline.endDate,
       },
       sourceUrlSha256: sha256Text(authority.sourceUrl),
+      ...(isArchiveProgramScope(authority) &&
+        draft.binding.entryMaxBytes && { entryMaxBytes: draft.binding.entryMaxBytes }),
       verification: pageRepairVerification(current, "event")
         ? draft.recipe.verification
         : undefined,

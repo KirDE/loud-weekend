@@ -345,6 +345,14 @@ successful official capture. For the first attempt it uses the exact input
 approved at selection. The client writes those files to a private per-event
 directory and returns their hashes and location.
 
+For a single direct HTML entry, the service passes the approved binding's
+optional `entryMaxBytes` in `ready`. Only the exact value `1048576` raises
+the limit for each snapshot above 512 KiB. Install the matching
+`program-repair-command.mjs` on both hosts so the relay and client enforce
+the same limit. [Archive-only sources](ingestion-persistence.md#homepage-archive-observations)
+still require reviewed program selection. Use the snapshots for diagnosis
+and hand the case to an administrator. An empty result cannot prove a repair.
+
 For chained HTML, the service returns `readyChain` only after validating
 both ordered sets of three source documents. The client also retains
 `healthy-first.html`, `healthy-terminal.html`, `failed-first.html` and

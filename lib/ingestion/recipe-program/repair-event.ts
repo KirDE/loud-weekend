@@ -189,6 +189,7 @@ export async function reviewProgramRepairEvent(db: PrismaClient, command: Repair
           : inspected.followLinkPattern
             ? ("readyFollow" as const)
             : ("ready" as const),
+      ...(inspected.entryMaxBytes && { entryMaxBytes: inspected.entryMaxBytes }),
       ...(inspected.followLinkPattern && { followLinkPattern: inspected.followLinkPattern }),
       ...(inspected.ticketSupplement && { ticketSupplement: inspected.ticketSupplement }),
       ...(inspected.pageSequence && { pageSequence: inspected.pageSequence }),
