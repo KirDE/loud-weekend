@@ -7,6 +7,7 @@ import { db } from "../lib/db.ts";
 import { prepareImportEvent, verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { openProgramRepairCase } from "../lib/ingestion/recipe-program/repair-case.ts";
+import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
 import { prepareProgramRepair } from "../lib/ingestion/recipe-program/repair-proposal.ts";
 import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
 import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
@@ -35,6 +36,7 @@ import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 import { observeRecipeEarly } from "../lib/ingestion/recipes/early-observation.ts";
 import {
   programCandidateReviewEvent,
+  programRepairEvent,
   readRecipeImportEvent,
 } from "../lib/ingestion/recipes/import-event.ts";
 import { reviewProgramCandidateHold } from "../lib/ingestion/recipes/program-candidate-hold.ts";
@@ -608,6 +610,35 @@ test("initial and recurring archive warnings never become automatic repair contr
     }),
     { status: "blocked", reason: "selectionChanged" },
   );
+});
+
+test("large archive repair exposes the approved entry limit but still requires reviewed selection", async (t) => {
+  const f = await fixture(t, true, 1_048_576, "/en");
+  const registered = await f.register(1);
+  const healthy = quiet.padEnd(628_131);
+  const failed = invalid.padEnd(628_131);
+  await f.change(0, await registered.reviewCapture(healthy));
+  const failure = await f.observe(failed);
+  assert(failure.event?.profile === "program-repair");
+  const event = programRepairEvent.parse((await prepareImportEvent(db, failure.event)).event);
+  const command = { actorId: OPERATOR_ID, event };
+  const inspection = await reviewProgramRepairEvent(db, {
+    ...command,
+    operation: "inspectProgramRepairEvent",
+  });
+  assert(inspection.status === "ready");
+  assert.equal(inspection.entryMaxBytes, 1_048_576);
+  assert.deepEqual(inspection.healthy, { text: healthy, sha256: sha256Text(healthy) });
+  assert.deepEqual(inspection.failed, { text: failed, sha256: sha256Text(failed) });
+  const result = await reviewProgramRepairEvent(db, {
+    ...command,
+    operation: "applyProgramRepairEvent",
+    caseId: inspection.caseId,
+    source: inspection.program.text.replace("Unexpected brochure", "Unknown layout"),
+  });
+  assert.deepEqual(result, { status: "blocked", reason: "replacementUnproven" });
+  assert.equal((await f.active())?.revision, 1);
+  assert.deepEqual(await f.state(), failure.source);
 });
 
 test("a larger archive switches to the exact direct route and rolls back between working recipes", async (t) => {

@@ -16,6 +16,7 @@ export const applyProgramRepair = "applyProgramRepairEvent";
 export const programRepairSourceLimit = 512 * 1024;
 export const programRepairMaxPages = 96;
 const pageBytes = 512 * 1024;
+const declaredDocumentBytes = 1024 * 1024;
 const sequenceBytes = 3 * pageBytes;
 export const programRepairRequestLimit = 6 * programRepairSourceLimit + 4096;
 
@@ -304,6 +305,7 @@ function repairInspection(body, event) {
     editionYear,
     generation,
     revision,
+    entryMaxBytes,
     program,
     healthy,
     failed,
@@ -321,6 +323,14 @@ function repairInspection(body, event) {
   if (pair.length > 1 || keys.some((key) => pair.includes(key) !== (failed?.[key] !== undefined)))
     throw new Error("Incomplete program repair pair");
   const [linkedKey] = pair;
+  if (
+    entryMaxBytes !== undefined &&
+    (entryMaxBytes !== declaredDocumentBytes ||
+      body.status !== "ready" ||
+      linkedKey ||
+      body.verification !== undefined)
+  )
+    throw new Error("Invalid program repair entry limit");
   if (
     body.verification !== undefined &&
     (linkedKey || body.status !== "ready" || !validSource(body.verification?.text))
@@ -376,11 +386,11 @@ function repairInspection(body, event) {
       throw new Error("Chained program repair roles changed");
   }
   const capture = (item) => {
-    if (!linkedKey) return artifact(item, programRepairSourceLimit);
+    if (!linkedKey) return artifact(item, entryMaxBytes ?? pageBytes);
     const requiredHtml = linkedKey === "requiredHtml";
     const part = linkedArtifact(item[linkedKey], origin, {
       html: requiredHtml,
-      maxBytes: requiredHtml && !follow ? 2 * programRepairSourceLimit : programRepairSourceLimit,
+      maxBytes: requiredHtml && !follow ? declaredDocumentBytes : pageBytes,
     });
     const path = new URL(part.url).pathname;
     const matchesRoute = follow
@@ -392,6 +402,7 @@ function repairInspection(body, event) {
   };
   return {
     status: body.status,
+    ...(entryMaxBytes && { entryMaxBytes }),
     ...(follow && { followLinkPattern: body.followLinkPattern }),
     caseId,
     eventId,
