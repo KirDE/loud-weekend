@@ -21,6 +21,7 @@ export const programRepairRequestLimit = 6 * programRepairSourceLimit + 4096;
 
 const digest = /^[a-f0-9]{64}$/u;
 const identifier = /^[a-zA-Z0-9_-]{1,160}$/u;
+const reasonCode = /^[A-Za-z]{1,64}$/u;
 const matches = (value, pattern) => typeof value === "string" && pattern.test(value);
 const hasKeys = (value, keys) => Object.keys(value).sort().join() === keys;
 export const textSha256 = (text) => createHash("sha256").update(text, "utf8").digest("hex");
@@ -310,6 +311,7 @@ function repairInspection(body, event) {
   if (
     eventId !== event.eventId ||
     !matches(caseId, identifier) ||
+    (body.originalFailure !== undefined && !matches(body.originalFailure, reasonCode)) ||
     !matches(sourceUrl, /^https:\/\/[^\s]{1,2048}$/u) ||
     ![editionYear, generation, revision].every((value) => Number.isSafeInteger(value) && value > 0)
   )
@@ -393,6 +395,7 @@ function repairInspection(body, event) {
     ...(follow && { followLinkPattern: body.followLinkPattern }),
     caseId,
     eventId,
+    ...(body.originalFailure && { originalFailure: body.originalFailure }),
     sourceUrl,
     editionYear,
     generation,
@@ -410,6 +413,98 @@ function repairInspection(body, event) {
   };
 }
 
+function matchesSubmission(request, { caseId, programSha256, verificationSha256 }) {
+  return (
+    request.operation === applyProgramRepair &&
+    request.caseId === caseId &&
+    programSha256 === textSha256(request.source) &&
+    verificationSha256 === (request.verification && textSha256(request.verification))
+  );
+}
+
+const originalReplayStops = {
+  failedReplayOutputChanged: "На сбойном снимке прежний парсер дал другой результат",
+  failedReplayVerificationChanged: "На сбойном снимке изменился результат прежнего верификатора",
+  healthyReplayFailed: "Прежний парсер завершился с ошибкой на контрольном снимке",
+  healthyReplayOutputChanged:
+    "На контрольном снимке прежний парсер не повторил сохранённый результат",
+  healthyReplayVerificationChanged:
+    "На контрольном снимке изменился результат прежнего верификатора",
+  selectionReplayOutputChanged:
+    "Прежний парсер не повторил результат, утверждённый при выборе версии",
+};
+const replacementStops = {
+  healthyReplacementFailed: "Новый парсер завершился с ошибкой на контрольном снимке",
+  healthyOutputChanged: "Новый парсер изменил результат на контрольном снимке",
+  healthyVerificationChanged: "Изменились доказательства верификатора на контрольном снимке",
+  replacementExecutionFailed: "Новый парсер завершился с ошибкой на сбойном снимке",
+  replacementUnproven: "Не удалось подтвердить данные замены по сохранённым снимкам",
+  editionIntervalChanged:
+    "Результат замены не соответствует выбранному году фестиваля или его датам",
+};
+
+function blockedRepair(request, { reason, noReply, replay, failure }) {
+  const result = { status: "blocked", reason };
+  if (noReply === true) return { ...result, noReply: true };
+  if (replay === undefined) return result;
+  const {
+    eventId,
+    caseId,
+    festivalSlug,
+    editionYear,
+    previousRevision,
+    revision,
+    originalFailure,
+    programSha256,
+    verificationSha256,
+  } = replay;
+  if (
+    !matchesSubmission(request, replay) ||
+    request.event.eventId !== eventId ||
+    !matches(festivalSlug, identifier) ||
+    !Number.isInteger(editionYear) ||
+    editionYear < 1900 ||
+    editionYear > 9999 ||
+    !Number.isSafeInteger(previousRevision) ||
+    previousRevision < 1 ||
+    !Number.isSafeInteger(revision) ||
+    revision <= previousRevision ||
+    !matches(originalFailure, reasonCode) ||
+    (failure !== undefined && !matches(failure, reasonCode))
+  )
+    throw new Error("Invalid program repair diagnostic");
+  const original = Object.hasOwn(originalReplayStops, reason);
+  if (!original && !Object.hasOwn(replacementStops, reason)) return result;
+  const cause = original ? originalReplayStops[reason] : replacementStops[reason];
+  const subject = verificationSha256 ? "парсер и верификатор" : "только парсер";
+  const fault =
+    originalFailure === "resourceLimit"
+      ? "исчерпан лимит ресурсов (resourceLimit)"
+      : originalFailure;
+  const terminalMessage =
+    `${festivalSlug} ${editionYear}. Исходный сбой версии ${previousRevision} — ${fault}. ` +
+    `Замена (${subject}, ${previousRevision} → ${revision}) не применена. ` +
+    `${cause}${failure ? " (" + failure + ")" : ""}. ` +
+    (original ? "Замену не проверяли. " : "") +
+    `Случай ${caseId}. Время следующей попытки не менялось.`;
+  return {
+    ...result,
+    replay: {
+      eventId,
+      caseId,
+      festivalSlug,
+      editionYear,
+      previousRevision,
+      revision,
+      originalFailure,
+      programSha256,
+      ...(verificationSha256 && { verificationSha256 }),
+    },
+    ...(failure && { failure }),
+    terminalMessage,
+  };
+}
+
 export function executeProgramRepair(command, args, request, launch, blockedExit = 0) {
   if (!validProgramRepairRequest(request)) throw new Error("Invalid program repair request");
   const { status, body } = runReviewProcess(
@@ -420,16 +515,8 @@ export function executeProgramRepair(command, args, request, launch, blockedExit
     blockedExit,
     10 * 1024 * 1024,
   );
-  if (
-    status === blockedExit &&
-    body?.status === "blocked" &&
-    matches(body.reason, /^[A-Za-z]{1,64}$/u)
-  )
-    return {
-      status: "blocked",
-      reason: body.reason,
-      ...(body.noReply === true && { noReply: true }),
-    };
+  if (status === blockedExit && body?.status === "blocked" && matches(body.reason, reasonCode))
+    return blockedRepair(request, body);
   if (status !== 0) throw new Error("Unexpected program repair response");
   if (
     request.operation === inspectProgramRepair &&
@@ -441,10 +528,7 @@ export function executeProgramRepair(command, args, request, launch, blockedExit
     body.eventId === request.event.eventId &&
     matches(body.caseId, identifier) &&
     (body.verificationSha256 === undefined || matches(body.verificationSha256, digest)) &&
-    (request.operation !== applyProgramRepair ||
-      (request.caseId === body.caseId &&
-        body.programSha256 === textSha256(request.source) &&
-        body.verificationSha256 === (request.verification && textSha256(request.verification)))) &&
+    (request.operation !== applyProgramRepair || matchesSubmission(request, body)) &&
     matches(body.auditId, identifier) &&
     matches(body.programSha256, digest) &&
     Number.isSafeInteger(body.revision) &&

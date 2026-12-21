@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { verifyProgramLineupEvidence } from "../lib/ingestion/recipe-program/evidence.ts";
+import { replayReviewedPageRepair } from "../lib/ingestion/recipe-program/repair-proposal.ts";
+import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
 import { programReviewPreview } from "../lib/ingestion/recipes/program-review-preview.ts";
 
 const sourceUrl = "https://festival.example.test/edition/";
@@ -84,6 +86,102 @@ const replace = (before, after) => {
   return { ...document, body: document.body.replace(before, after) };
 };
 
+const binding = {
+  bindingId: "fixture-binding",
+  revision: 3,
+  editionYear,
+  origin: new URL(sourceUrl).origin,
+  entryPath: "/edition/",
+  documentPaths: ["/edition/"],
+};
+
+function repairSnapshot() {
+  const { stepId: _stepId, ...capture } = document;
+  const baseline = { startDate, endDate };
+  const source = `function parse(input) {
+    const body = input.documents[0].body;
+    return body.includes("Lineup 2027") ? ${JSON.stringify(output)} : {};
+  }`;
+  const limit = { status: "failed", reason: "resourceLimit" };
+  return {
+    authority,
+    baseline,
+    metadata: { reason: limit.reason, healthy: {} },
+    draft: { binding, recipe: { source } },
+    replacement: { binding, recipe: { source: source.replace("Lineup 2027", "Lineup ") } },
+    failed: {
+      baseline,
+      captures: [{ ...capture, body: capture.body + "<!-- new layout -->" }],
+      programResult: limit,
+      programOutcome: limit,
+    },
+    healthy: { baseline, captures: [capture], programResult: { status: "parsed", value: output } },
+  };
+}
+
+test("a sealed resource limit need not recur for a verified replacement on both captures", async () => {
+  const snapshot = repairSnapshot();
+  // Only the control had a verifier result when the worker ran.
+  const verification = 'function parse() { return {status:"confirmed"}; }';
+  snapshot.draft.recipe.verification = verification;
+  snapshot.replacement.recipe.verification = verification;
+  snapshot.healthy.verificationResult = { status: "parsed", value: { status: "confirmed" } };
+  const replay = await replayReviewedPageRepair(snapshot);
+  assert.equal(replay.status, "verified", replay.reason);
+  assert.deepEqual(replay.newFailed, snapshot.healthy.programResult);
+  assert.equal(snapshot.failed.programResult.reason, "resourceLimit");
+
+  snapshot.replacement.recipe.source = `function parse(input) {
+    if (input.documents[0].body.includes("new layout")) return {};
+    return ${JSON.stringify(output)};
+  }`;
+  assert.deepEqual(await replayReviewedPageRepair(snapshot), blocked("replacementUnproven"));
+});
+
+test("a different execution error on either original capture still stops replay", async () => {
+  for (const [condition, reason] of [
+    ["true", "failedReplayOutputChanged"],
+    ['!body.includes("new layout")', "healthyReplayFailed"],
+  ]) {
+    const snapshot = repairSnapshot();
+    snapshot.draft.recipe.source = snapshot.draft.recipe.source.replace(
+      "return body",
+      `if (${condition}) throw new Error("private detail"); return body`,
+    );
+    assert.deepEqual(await replayReviewedPageRepair(snapshot), {
+      ...blocked(reason),
+      failure: "executionFailed",
+    });
+  }
+});
+
+test("a transient limit never waives failed proof, worker control or selection digest checks", async () => {
+  const snapshot = repairSnapshot();
+  const changed = { status: "parsed", value: {} };
+  const { failed, healthy } = snapshot;
+  const error = { status: "failed", reason: "executionFailed" };
+  for (const [changes, reason] of [
+    [
+      {
+        metadata: { reason: error.reason },
+        failed: { ...failed, programResult: error, programOutcome: error },
+      },
+      "failedReplayOutputChanged",
+    ],
+    [{ metadata: { reason: "executionFailed" } }, "failedReplayOutputChanged"],
+    [{ failed: { ...failed, programResult: changed } }, "failedReplayOutputChanged"],
+    [{ failed: { ...failed, verificationResult: changed } }, "failedReplayVerificationChanged"],
+    [{ healthy: { ...healthy, programResult: changed } }, "healthyReplayOutputChanged"],
+    [{ healthy: { ...healthy, verificationResult: changed } }, "healthyReplayVerificationChanged"],
+    [
+      { healthy: { captures: healthy.captures, outputSha256: migrationDigest({}) } },
+      "selectionReplayOutputChanged",
+    ],
+  ]) {
+    assert.deepEqual(await replayReviewedPageRepair({ ...snapshot, ...changes }), blocked(reason));
+  }
+});
+
 test("a bounded proposal preserves exact capture provenance, visible billing and source order", () => {
   const result = verify();
   assert.equal(result.status, "verified");
@@ -120,14 +218,7 @@ test("a bounded proposal preserves exact capture provenance, visible billing and
 test("the protected program projection retains only the verified lineup and source evidence", () => {
   const { stepId: _stepId, ...capture } = document;
   const draft = {
-    binding: {
-      bindingId: "fixture-binding",
-      revision: 3,
-      editionYear,
-      origin: new URL(sourceUrl).origin,
-      entryPath: "/edition/",
-      documentPaths: ["/edition/"],
-    },
+    binding,
     recipe: { recipeId: "fixture-recipe", revision: 2 },
   };
   const proposed = { status: "parsed", value: output };

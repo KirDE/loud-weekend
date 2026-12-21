@@ -56,6 +56,79 @@ const applied = {
 const inspect = { operation: inspectProgramRepair, event };
 const apply = { operation: applyProgramRepair, event, caseId: ready.caseId, source };
 
+test("the relay and client explain blocked repairs using only the bound submission", () => {
+  const replay = {
+    caseId: ready.caseId,
+    eventId: event.eventId,
+    festivalSlug: "test-festival",
+    editionYear: 2027,
+    previousRevision: 2,
+    revision: 5,
+    originalFailure: "resourceLimit",
+    programSha256: textSha256(source),
+  };
+  const response = {
+    status: "blocked",
+    reason: "healthyReplayFailed",
+    failure: "resourceLimit",
+    replay,
+    terminalMessage: "untrusted text from response",
+  };
+  const receive = (body, request = apply) =>
+    executeProgramRepair("/usr/bin/ssh", [], request, () => ({
+      status: 0,
+      stdout: JSON.stringify(
+        relayLineupRequest(request, () => ({ status: 3, stdout: JSON.stringify(body) })),
+      ),
+    }));
+  const result = receive(response);
+  assert.equal(result.reason, response.reason);
+  for (const part of [
+    "test-festival 2027",
+    "парсер",
+    "2 → 5",
+    "resourceLimit",
+    "контрольном снимке",
+    "Замену не проверяли",
+    "не применена",
+    ready.caseId,
+  ])
+    assert.ok(result.terminalMessage.includes(part), part);
+  assert.doesNotMatch(result.terminalMessage, /untrusted|function parse|https:/u);
+  const rejected = receive({ status: "blocked", reason: "replacementUnproven", replay });
+  assert.match(rejected.terminalMessage, /подтвердить данные замены/u);
+  assert.doesNotMatch(rejected.terminalMessage, /не проверяли/u);
+  const verification = "function parse() { return {}; }";
+  const pair = { ...apply, verification };
+  const paired = receive(
+    {
+      status: "blocked",
+      reason: "healthyVerificationChanged",
+      replay: { ...replay, verificationSha256: textSha256(verification) },
+    },
+    pair,
+  );
+  assert.match(paired.terminalMessage, /парсер и верификатор/u);
+  assert.match(paired.terminalMessage, /Изменил.*доказательств/iu);
+  assert.doesNotMatch(paired.terminalMessage, /не проверяли/u);
+  assert.deepEqual(receive({ ...response, noReply: true }), {
+    status: "blocked",
+    reason: response.reason,
+    noReply: true,
+  });
+  assert.throws(() => receive(response, pair));
+  assert.throws(() => receive(response, inspect));
+  for (const changes of [
+    { eventId: "b".repeat(64) },
+    { caseId: "other" },
+    { programSha256: "b".repeat(64) },
+    { revision: 2 },
+    { originalFailure: "bad\nmessage" },
+    { festivalSlug: "untrusted text" },
+  ])
+    assert.throws(() => receive({ ...response, replay: { ...replay, ...changes } }));
+});
+
 test("the existing relay accepts only the exact restricted repair commands", () => {
   const launch = (command, args, { input }) => {
     assert.equal(command, process.execPath);
@@ -446,7 +519,7 @@ test(
   async () => {
     const root = await mkdtemp(join(tmpdir(), "program-repair-"));
     try {
-      let evidence = linkedReady;
+      let evidence = { ...linkedReady, originalFailure: "resourceLimit" };
       const launch = (command, ssh, { input }) => {
         assert.equal(command, "/usr/bin/ssh");
         assert.equal(ssh.at(-1), "festival-lineup-review");
@@ -464,6 +537,7 @@ test(
         root,
       );
       assert.equal(opened.programSha256, ready.program.sha256);
+      assert.equal(opened.originalFailure, "resourceLimit");
       assert.equal(opened.failedDocumentSha256, ready.failed.sha256);
       assert.equal(await readFile(join(opened.directory, "program.js"), "utf8"), source);
       assert.equal(
@@ -601,6 +675,9 @@ test("only explicit paired apply sends the private verifier and accepts its exac
     "replacement-verification.js",
     "--pair",
     "replacementUnproven",
+    "originalFailure resourceLimit",
+    "specific change",
+    "terminalMessage verbatim",
   ])
     assert(prompt.includes(part));
 });
