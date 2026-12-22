@@ -120,14 +120,52 @@ export function observeRemainingTicket(
   const purchase = card.children("a");
   const href = purchase.attr("href");
   const price = text(purchase.find(".prixbill").text());
-  const availability = purchase.find("#blocdispomin .spandispo");
   if (
-    !card.hasClass("disponible") ||
     purchase.length !== 1 ||
     !enabled($, purchase) ||
     (href !== EUROCK_TICKET_CHECKOUT && href !== EUROCK_TICKET_CHECKOUT.slice(0, -1)) ||
+    !/^\d+\s*€$/.test(price)
+  )
+    return fail("ordinary pass availability/control missing or conflicting");
+
+  if (card.hasClass("bientotepuise")) {
+    const stock = purchase.find("#blocdispomin");
+    const badge = stock.children("span.spanepui");
+    const label = text(badge.text());
+    const reserve = purchase.find("#blocdispo");
+    if (
+      card.is(".disponible,.epuise,.complet") ||
+      card.find(".spandispo,.epuise,.complet").length ||
+      text(purchase.find(".datebilletjour").text()) !== "4 JOURS" ||
+      purchase.find(".prixbill").length !== 1 ||
+      stock.length !== 1 ||
+      badge.length !== 1 ||
+      !enabled($, badge) ||
+      label !== "Bientôt épuisé" ||
+      text(stock.text()) !== label ||
+      reserve.length !== 1 ||
+      !reserve.hasClass("lesderniersbill") ||
+      !enabled($, reserve) ||
+      text(reserve.text()) !== "Je réserve"
+    )
+      return fail("ordinary pass low stock/control missing or conflicting");
+
+    // Only the verified badge may contain the otherwise negative words “bientôt” and “épuisé”.
+    badge.remove();
+    const remaining = text(card.text());
+    if (negative.test(remaining) || /disponible|complet/i.test(remaining))
+      return fail("conflicting ordinary pass stock");
+    return {
+      status: "low",
+      ticketsUrl: EUROCK_TICKET_CHECKOUT,
+      excerpt: `${title}; 4 JOURS; ${price}; ${label}; Je réserve; ${href}`,
+    };
+  }
+
+  const availability = purchase.find("#blocdispomin .spandispo");
+  if (
+    !card.hasClass("disponible") ||
     negative.test(text(purchase.text())) ||
-    !/^\d+\s*€$/.test(price) ||
     availability.length !== 1 ||
     text(availability.text()) !== "Disponible"
   )
