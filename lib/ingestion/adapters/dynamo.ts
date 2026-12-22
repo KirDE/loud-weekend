@@ -68,12 +68,15 @@ export async function discoverDynamoBands(
       body.match(
         /<div\b[^>]*data-elementor-type=["']single-post["'][^>]*>([\s\S]*?)(?:<footer\b|$)/i,
       )?.[1] ?? "";
-    const eventJson = body.match(
-      /<script\b(?=[^>]*\bclass=["']dmf-schema["'])[^>]*>([\s\S]*?)<\/script>/i,
-    )?.[1];
+    const events = body.matchAll(
+      /<script\b(?=[^>]*\sclass=["']dmf-schema(?:-band)?["'])[^>]*>([\s\S]*?)<\/script>/gi,
+    );
+    const eventJson = events.next().value?.[1];
+    if (!eventJson || !events.next().done)
+      throw new Error("Dynamo artist event schema missing or ambiguous");
     let event: unknown;
     try {
-      event = JSON.parse(eventJson ?? "");
+      event = JSON.parse(eventJson);
     } catch {
       throw new Error("Dynamo artist event schema unavailable");
     }
@@ -109,6 +112,8 @@ export function extractDynamoBands(
   try {
     const docs = JSON.parse(json);
     if (!Array.isArray(docs) || !docs.length || docs.length > 80) return undefined;
+    const firstDay = Number(startDate.slice(8));
+    const lastDay = Number(endDate.slice(8));
     const names: string[] = [];
     for (const doc of docs) {
       const event = doc.event;
@@ -120,15 +125,9 @@ export function extractDynamoBands(
         !/^https:\/\/dynamo-metalfest\.nl\/bands\/[a-z0-9-]+\/$/.test(doc.url) ||
         doc.canonical !== doc.url ||
         doc.editionLink !== true ||
-        doc.title !==
-          `${doc.heading}` +
-            " - Dynamo Metalfest - " +
-            `${Number(startDate.slice(8))}` +
-            ", " +
-            `${Number(startDate.slice(8)) + 1}` +
-            " & " +
-            `${Number(endDate.slice(8))}` +
-            " August 2027" ||
+        typeof doc.title !== "string" ||
+        doc.title.replace(/ Augustus 2027$/, " August 2027") !==
+          `${doc.heading} - Dynamo Metalfest - ${firstDay}, ${firstDay + 1} & ${lastDay} August 2027` ||
         event?.["@type"] !== "MusicEvent" ||
         event.url !== doc.url ||
         event.eventStatus !== "https://schema.org/EventScheduled" ||
