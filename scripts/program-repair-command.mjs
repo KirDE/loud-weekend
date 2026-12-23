@@ -35,7 +35,7 @@ const matches = (value, pattern) => typeof value === "string" && pattern.test(va
 const hasKeys = (value, keys) => Object.keys(value).sort().join() === keys;
 export const textSha256 = (text) => createHash("sha256").update(text, "utf8").digest("hex");
 
-const validSource = (source) =>
+export const validSource = (source) =>
   typeof source === "string" &&
   !!source.trim() &&
   !source.includes("\0") &&
@@ -58,7 +58,7 @@ export function validProgramRepairRequest(request) {
   );
 }
 
-function artifact(item, limit) {
+export function artifact(item, limit) {
   const { sha256 } = item ?? {};
   const text = repairArtifactText(item?.text, limit);
   if (
