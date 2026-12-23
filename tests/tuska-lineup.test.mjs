@@ -444,3 +444,46 @@ test("Tuska ranked day bill retains review for a headliner moved to support", as
     assert.ok(result.changes.some((c) => c.after === "New Act"));
   }
 });
+
+for (const status of [
+  '<span aria-label="Loppuunmyyty">—</span>',
+  '<span title="Sold out">—</span>',
+  '<span data-status="sold-out">—</span>',
+  '<span data-sold-out="true">—</span>',
+  "Myyty loppuun",
+]) {
+  test(`Tuska holds conflicting price evidence: ${status}`, async () => {
+    const { html, parse } = await distributorPage();
+    for (const page of [html, await fixture("tickets-fi")]) {
+      assert.ok(page.includes("259 €"));
+      const c = parse(page.replace("259 €", status));
+      assert.equal(c.ticketStatus, undefined);
+      assert.ok(c.warnings.length);
+      assert.equal(evaluateCandidate(current, c).publishable, false);
+    }
+  });
+}
+
+test("Tuska reads the complete distributor lead, including text after nested blocks", async () => {
+  const { html, parse, notice } = await distributorPage();
+  const nested = html.replace(`<p>${notice}</p>`, `<div><p>${notice}</p></div>`);
+  assert.notEqual(nested, html);
+  assert.equal(parse(nested).ticketStatus, "available");
+  const conflict = parse(
+    nested.replace(
+      `${notice}</p></div>`,
+      `${notice}</p></div><p>3 päivän liput on loppuunmyyty.</p>`,
+    ),
+  );
+  assert.equal(conflict.ticketStatus, undefined);
+  assert.ok(conflict.warnings.length);
+  assert.equal(evaluateCandidate(current, conflict).publishable, false);
+});
+
+test("Tuska distinguishes seller-only status from ordinary card status", async () => {
+  const { html, parse } = await distributorPage();
+  const page = html.replace("<span>Lippu.fi</span>", "<span>Lippu.fi: Myyty loppuun</span>");
+  assert.notEqual(html, page);
+  assert.equal(parse(page).ticketStatus, "available");
+  assert.equal(parse(page.replace("259 €", "Myyty loppuun")).ticketStatus, undefined);
+});

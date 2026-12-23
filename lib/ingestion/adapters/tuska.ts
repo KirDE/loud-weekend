@@ -1,4 +1,4 @@
-import { load } from "cheerio";
+import { load, type CheerioAPI } from "cheerio";
 import { isCalendarDate } from "../../domain/edition-dates.ts";
 import type { FestivalSource } from "../types.ts";
 
@@ -87,15 +87,25 @@ function confirmsSale(lead: string, year: number) {
   );
 }
 
-function hasWeekendSale(section: string, year: number) {
-  const $ = load(section);
-  const cards = $("article.ticket-info__ticket").filter((_, node) =>
+const unavailable = /sold[\s_-]*out|loppuun[\s_-]*myyty|myyty[\s_-]*loppuun|disabled|unavailable/i;
+
+function hasWeekendSale($: CheerioAPI, year: number) {
+  const cards = $("section[data-ticket-info-title] article.ticket-info__ticket").filter((_, node) =>
     /^(?:3 PÄIVÄÄ|3 DAYS)$/i.test($(node).find("h3").text().trim()),
   );
   if (cards.length !== 1) return false;
   const tier = cards.find("h3").text().trim();
-  const unavailable = /sold[\s_-]*out|loppuunmyyty|disabled|unavailable/i;
-  if (unavailable.test(cards.text())) return false;
+  // A restriction within the other seller's link does not describe the card.
+  const evidence = cards.clone();
+  evidence
+    .find('a.ticket-info__ticket-link[data-link-label="Lippu.fi"][href^="https://www.lippu.fi/"]')
+    .remove();
+  if (unavailable.test(evidence.text())) return false;
+  for (const node of evidence.find("*").addBack().toArray()) {
+    if (!("attribs" in node)) continue;
+    if (Object.values(node.attribs).some((value) => unavailable.test(value))) return false;
+    if (node.attribs["data-sold-out"] === "true") return false;
+  }
   const links = cards.find("a.ticket-info__ticket-link").filter((_, node) => {
     try {
       const url = new URL($(node).attr("href") ?? "");
@@ -141,26 +151,23 @@ function hasWeekendSale(section: string, year: number) {
 
 function ticketFacts(document: { url: string; html: string } | undefined, source: FestivalSource) {
   if (!document) return {};
-  const html = clean(document.html);
-  const canonical = [...html.matchAll(/<link\b[^>]*>/gi)].find(
-    (m) => attr(m[0], "rel") === "canonical",
-  );
-  const section =
-    html.match(
-      /<section\b[^>]*\bdata-ticket-info-title=["'][^"']+["'][^>]*>([\s\S]*?)<\/section>/i,
-    )?.[0] ?? "";
-  const title = text(attr(section.split(">", 1)[0], "data-ticket-info-title") ?? "");
-  const lead = text(
-    section.match(
-      /<div\b[^>]*class=["']ticket-info__lead entry-content["'][^>]*>([\s\S]*?)<\/div>/i,
-    )?.[1] ?? "",
-  );
+  const $ = load(clean(document.html));
+  const canonical = $('link[rel="canonical"]');
+  const section = $("section[data-ticket-info-title]");
+  const title = section.attr("data-ticket-info-title")?.trim() ?? "";
+  const intro = section.find("div.ticket-info__lead.entry-content");
+  // Preserve block boundaries and every trailing paragraph, even after nested divs.
+  const content = intro.clone();
+  content.find("p, div, br").before(" ").after(" ");
+  const lead = content.text().replace(/\s+/g, " ").trim();
   const fail = () => ({
     warning: "Tuska ticket page has no trustworthy current sale status; review required",
   });
   if (
-    !canonical ||
-    attr(canonical[0], "href") !== document.url ||
+    canonical.length !== 1 ||
+    canonical.attr("href") !== document.url ||
+    section.length !== 1 ||
+    intro.length !== 1 ||
     ![
       `Liput vuoden ${source.editionYear} Tuskaan`,
       `Tickets to Tuska ${source.editionYear}`,
@@ -175,7 +182,7 @@ function ticketFacts(document: { url: string; html: string } | undefined, source
     ].includes(lead)
   )
     return { ticketsUrl, ticketStatus: "sold_out" as const, ticketsExcerpt: lead };
-  if (!confirmsSale(lead, source.editionYear) || !hasWeekendSale(section, source.editionYear))
+  if (!confirmsSale(lead, source.editionYear) || !hasWeekendSale($, source.editionYear))
     return fail();
   return {
     ticketsUrl,
