@@ -180,7 +180,8 @@ fingerprint version 5 includes the new pending rows.
 
 ### Complete page-sequence billing
 
-A complete page sequence approved for manual review can queue
+A complete page sequence approved for manual review, or any complete source with
+`reviewLineupChanges`, can queue
 `pageRosterAdditions` when the independently verified candidate proves both
 unchanged edition dates and only ordered additions to the announced billing.
 The source authority permits collection and review. The protected reviewer

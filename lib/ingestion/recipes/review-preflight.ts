@@ -506,6 +506,9 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
         storedVerification?.partialAnnouncement) && {
         programReviewRosterAdditions: true as const,
       }),
+      ...(storedVerification?.reviewLineupChanges && {
+        programReviewLineupChanges: true as const,
+      }),
       ...(reviewsPageSequenceRoster(storedVerification) && {
         programReviewPageSequenceRoster: true as const,
       }),

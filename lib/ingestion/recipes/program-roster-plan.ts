@@ -55,8 +55,9 @@ export async function planProgramRosterAdditions(
         ) ||
         !pageEvidence.every(validRosterEvidence))) ||
     !lineup ||
-    candidate.artistListMode !== "additive" ||
-    candidate.lineupScope !== "announcement" ||
+    // A complete page roster shows removals as changes, and only additions pass below.
+    (!pageSequence &&
+      (candidate.artistListMode !== "additive" || candidate.lineupScope !== "announcement")) ||
     (!partial &&
       (!pageSequence || candidate.status !== undefined) &&
       candidate.status !== baseline.status.toLowerCase()) ||

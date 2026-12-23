@@ -119,6 +119,14 @@ its catalogue interval, including null dates. The parser cannot propose dates.
 These scopes preserve existing positions, record the observed clock and use
 existing artist-follow notifications. They defer every playlist refresh.
 
+A source whose other facts may publish on their own can set `reviewLineupChanges`
+without `reviewOnly`. An observation that adds an artist then waits for review as
+a whole. Any other verified observation publishes normally. This stored choice
+replaces festival names in the publication policy. When the complete candidate
+also proves both edition dates, a signed `pageRosterAdditions` decision can append
+the new artists. A mix of added artists and other changes, including a removal,
+stays on hold.
+
 One direct HTML program may carry a separate `verification` source. The
 source authority audit and selection bind its SHA-256. The same sandbox
 executes each source independently on the exact documents. The verifier
