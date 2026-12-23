@@ -299,7 +299,7 @@ async function distributorPage() {
     `${sale}</p>`,
     `${sale}</p>\n<p>${notice}</p>`,
   );
-  const parse = (page) =>
+  const parse = (page, fetchedAt = observedAt) =>
     extractFestivalCandidate(
       JSON.stringify({
         kind: TUSKA_DOCUMENTS,
@@ -308,7 +308,7 @@ async function distributorPage() {
         tickets: { url: tuskaTicketsUrl(home, source("fi")), html: page },
       }),
       source("fi"),
-      observedAt,
+      fetchedAt,
     );
   return { html, parse, sale, notice };
 }
@@ -638,4 +638,76 @@ test("Tuska keeps ordinary sales separate from VIP availability and FAQ text", a
   assert.equal(candidate.ticketStatus, "available");
   assert.deepEqual(candidate.warnings, []);
   assert.equal(evaluateCandidate(current, candidate).publishable, true);
+});
+
+test("Tuska holds conflicting sibling weekend panels, even with an annotated heading", async () => {
+  const { html, parse } = await distributorPage();
+  const other =
+    '<section class="ticket-info__group-panel" data-ticket-info-panel data-sold-out="true">' +
+    '<p class="ticket-info__group-label">3 PÄIVÄÄ</p>' +
+    '<article class="ticket-info__ticket"><h3>3 PÄIVÄÄ – LOPPUUNMYYTY</h3></article></section>';
+  const changed = html.replace(/<section\s+class="ticket-info__group-panel/, `${other}$&`);
+  assert.notEqual(changed, html);
+  const c = parse(changed);
+  assert.equal(c.ticketStatus, undefined);
+  assert.equal(evaluateCandidate(current, c).publishable, false);
+});
+
+for (const details of [
+  "Kolmen päivän lippujen myynti päättyi 15.12.2026.",
+  "Kolmen päivän liput ovat loppuneet.",
+  "Tuska 2026.",
+  "VIP only.",
+]) {
+  test(`Tuska holds contradictory ticket details: ${details}`, async () => {
+    const { html, parse } = await distributorPage();
+    const changed = html.replace("Kolmen päivän lippu", `${details} $&`);
+    assert.notEqual(changed, html);
+    const c = parse(changed);
+    assert.equal(c.ticketStatus, undefined);
+    assert.equal(evaluateCandidate(current, c).publishable, false);
+  });
+}
+
+for (const [label, css] of [
+  ["transparent", "color:transparent"],
+  ["invisible alpha", "color:rgba(255,255,255,0)"],
+  ["clipped", "clip-path:inset(100%)"],
+]) {
+  test(`Tuska rejects ${label} continuation`, async () => {
+    const { html, parse, notice } = await distributorPage();
+    const c = parse(html.replace(notice, `<span style="${css}">$&</span>`));
+    assert.equal(c.ticketStatus, undefined);
+    assert.equal(evaluateCandidate(current, c).publishable, false);
+  });
+}
+
+test("Tuska evaluates embedded hiding styles on evidence, not unrelated page elements", async () => {
+  const { html, parse } = await distributorPage();
+  for (const selector of [
+    ".ticket-info__ticket-links",
+    ".ticket-info__lead p",
+    "article a[data-link-label=Tiketti]",
+  ]) {
+    const c = parse(`<style>${selector}{display:none}</style>${html}`);
+    assert.equal(c.ticketStatus, undefined, selector);
+    assert.equal(evaluateCandidate(current, c).publishable, false);
+  }
+  assert.equal(parse(`<style>.unrelated{display:none}</style>${html}`).ticketStatus, "available");
+  const decoration = ".bg-main::before,.ticket-info__ticket-links::before{display:none}";
+  assert.equal(parse(`<style>${decoration}</style>${html}`).ticketStatus, "available");
+  const hidden = ".bg-main::before,.ticket-info__ticket-links{display:none}";
+  assert.equal(parse(`<style>${hidden}</style>${html}`).ticketStatus, undefined);
+});
+
+test("Tuska sale evidence expires after the Helsinki festival end, not at a distributor cutoff", async () => {
+  const { html, parse } = await distributorPage();
+  for (const at of ["2027-01-03T11:00:00Z", "2027-07-04T20:59:59Z"]) {
+    assert.equal(parse(html, at).ticketStatus, "available");
+  }
+  for (const at of ["2027-07-14T09:00:00.000Z", "2027-07-04T21:00:00Z"]) {
+    const c = parse(html, at);
+    assert.equal(c.ticketStatus, undefined);
+    assert.equal(evaluateCandidate(current, c).publishable, false);
+  }
 });
