@@ -455,8 +455,12 @@ export async function prepareRecipeImportEvent(
           ? { event }
           : {};
       }
+      // Any selected recipe can lose its pages. Only typed reviews depend on its capabilities.
+      const collectionFailure =
+        profile === undefined && (notice === "fetch_error" || notice === "parser_error");
       if (
-        selection.kind === "program"
+        !collectionFailure &&
+        (selection.kind === "program"
           ? dispatch.profile === "dates" || dispatch.profile === "candidate"
             ? (dispatch.profile === "candidate"
                 ? !("profile" in selection.programAuthority) ||
@@ -485,7 +489,7 @@ export async function prepareRecipeImportEvent(
               dispatch.generation !== pin.generation
             : profile === "archive"
               ? !selection.recipe.steps[0].archiveWatch
-              : recipeImportEventProfile(selection.recipe) !== (profile ?? "organizer")
+              : recipeImportEventProfile(selection.recipe) !== (profile ?? "organizer"))
       )
         return {};
       const source = await tx.festivalSource.findUnique({

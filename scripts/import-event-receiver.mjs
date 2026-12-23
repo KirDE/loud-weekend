@@ -323,7 +323,7 @@ export function eventPrompt(
       : "Report the exact source's typed collection failure to the operator. " +
         "Native importer backoff owns all retries.";
     return (
-      `Loud Weekend organizer recipe wake-up. Read ${runbook}. ` +
+      `Loud Weekend ${review ? "organizer recipe wake-up" : "recipe collection failure"}. Read ${runbook}. ` +
       (review && organizerTool ? organizerReviewPrompt(event) : handoff + " ") +
       "Use only the verified identifiers below. The import-agent bearer grants readiness lookup only. " +
       "Do not claim a legacy issue or repair, change source configuration, select a recipe, " +
