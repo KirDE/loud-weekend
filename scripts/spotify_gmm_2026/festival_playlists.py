@@ -2,12 +2,10 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import time
 import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from html import unescape
 from pathlib import Path
 from typing import Callable
 
@@ -22,7 +20,6 @@ from track_policy import (
     BAD_VERSION_DESCRIPTOR_HINTS,
     FEATURE_CLAUSE_RE,
     validate_track_policy,
-    clean_name,
     simplify_name,
     token_overlap,
     setlist_lookup_name,
@@ -72,7 +69,6 @@ PERSISTENT_SETLIST_CACHE = (
 )
 PERSISTENT_MBID_CACHE = {}
 RECENT_SETLIST_DAYS = 365
-GRASPOP_DAYS = ("thursday", "friday", "saturday", "sunday")
 
 
 @dataclass
@@ -205,161 +201,6 @@ def should_exclude(name: str, festival: Festival) -> bool:
     if festival.extra_excludes and name in festival.extra_excludes:
         return True
     return looks_like_tribute(name, reviewed_identity=policy.get("reviewedOriginal", False))
-
-
-def fetch_graspop():
-    html = requests.get("https://www.graspop.be/en/line-up/a-z", timeout=30).text
-    matches = re.findall(r'<a[^>]*href="/en/bands/[^"]+"[^>]*>(.*?)</a>', html, flags=re.I | re.S)
-    artists = []
-    for match in matches:
-        name = clean_name(match)
-        if name and name not in artists:
-            artists.append(name)
-    headliners = fetch_graspop_headliners()
-    return artists, headliners
-
-
-def fetch_graspop_headliners() -> list[str]:
-    headliners = []
-    for day in GRASPOP_DAYS:
-        html = requests.get(f"https://www.graspop.be/en/line-up/{day}/stages", timeout=30).text
-        stage_artists = {}
-        for stage in ("South Stage", "North Stage"):
-            match = re.search(
-                rf'<section[^>]+id="{re.escape(stage)}".*?</section>', html, flags=re.I | re.S
-            )
-            if not match:
-                continue
-            names = [
-                clean_name(artist)
-                for artist in re.findall(
-                    r'<h3 class="artist__name">(.*?)</h3>', match.group(0), flags=re.I | re.S
-                )
-            ]
-            stage_artists[stage] = [name for name in names if name]
-
-        # Main-stage closers first, then the directly preceding main-stage acts.
-        # This mirrors how GMM announces the top-of-day acts and avoids the A-Z page order.
-        for idx in (-1, -2):
-            for stage in ("South Stage", "North Stage"):
-                names = stage_artists.get(stage, [])
-                if len(names) >= abs(idx):
-                    name = names[idx]
-                    if name not in headliners:
-                        headliners.append(name)
-    return headliners
-
-
-def fetch_rock_im_park():
-    html = requests.get("https://www.rock-im-park.com/en/lineup", timeout=30).text
-    items = re.findall(r'role="listitem" class="li ([^"]+)">(.*?)</span></span>', html, re.I | re.S)
-    artists = []
-    headliners = []
-    for cls, frag in items:
-        title_match = re.search(r'title="([^"]+)"', frag)
-        span_match = re.search(r"<span title>([^<]+)</span>", frag)
-        name = (
-            title_match.group(1) if title_match else (span_match.group(1) if span_match else None)
-        )
-        if not name:
-            continue
-        name = clean_name(name)
-        if name not in artists:
-            artists.append(name)
-            if cls == "first-in-line":
-                headliners.append(name)
-    if not artists:
-        raise RuntimeError("Live lineup unavailable; no historical catalogue fallback")
-    return artists, headliners[:8]
-
-
-def fetch_wacken():
-    data = requests.get(
-        "https://www.wacken.com/fileadmin/Json/bandlist-concert.json", timeout=30
-    ).json()
-    artists = []
-    for item in data:
-        name = clean_name(item["artist"]["title"])
-        name = re.sub(r"^Out\s+Of\s+The\s+Cage\s+-\s+", "", name, flags=re.I)
-        if name and name not in artists:
-            artists.append(name)
-    manual_headliners = [
-        "Sabaton",
-        "Def Leppard",
-        "Powerwolf",
-        "Judas Priest",
-        "In Flames",
-        "Savatage",
-        "Arch Enemy",
-        "Lamb of God",
-        "Sepultura",
-    ]
-    return artists, manual_headliners
-
-
-def fetch_summer_breeze():
-    home = requests.get("https://www.summer-breeze.de/", timeout=30).text
-    head_block = re.search(r"lineup-links__bandlist--headliners.*?</ul>", home, re.S)
-    headliners = (
-        [
-            clean_name(x)
-            for x in re.findall(
-                r'<a href="https://www\.summer-breeze\.de/de/bands/[^"]+/">\s*([^<]+)\s*',
-                head_block.group(0),
-            )
-        ]
-        if head_block
-        else []
-    )
-    bands_html = requests.get("https://www.summer-breeze.de/de/bands/", timeout=30).text
-    artists = []
-    for match in re.findall(r'<h3 class="teaser__title">(.*?)</h3>', bands_html, re.S):
-        name = clean_name(match)
-        if name and name not in artists:
-            artists.append(name)
-    return artists, headliners
-
-
-def fetch_impericon():
-    headliners = [
-        "Rise Against",
-        "Architects",
-        "BABYMETAL",
-        "Landmvrks",
-        "Black Veil Brides",
-        "We Came As Romans",
-    ]
-    artists = [
-        "Rise Against",
-        "Architects",
-        "BABYMETAL",
-        "Landmvrks",
-        "Black Veil Brides",
-        "We Came As Romans",
-        "Bloodywood",
-        "Catch Your Breath",
-        "Future Palace",
-        "Boundaries",
-        "Get The Shot",
-        "Nevertel",
-        "The Pretty Wild",
-        "Distant",
-        "Gutalax",
-        "TSS",
-        "Mehnersmoos",
-        "Lionheart",
-        "The Menzingers",
-        "Sleep Theory",
-        "Dying Wish",
-        "100 Kilo Herz",
-        "I Killed The Prom Queen",
-        "The Browning",
-        "Montreal",
-        "Siamese",
-        "Mental Cruelty",
-        "Cabal",
-    ]
-    return artists, headliners
 
 
 def search_artist_mbid(name):

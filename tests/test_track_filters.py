@@ -378,14 +378,6 @@ class TrackFilterTest(unittest.TestCase):
         with patch.object(playlists, "sl_get", return_value=response):
             self.assertEqual(playlists.search_artist_mbid("Force"), "force-mbid")
 
-    def test_rock_im_park_rejects_missing_lineup_without_historical_fallback(self):
-        class Response:
-            text = "<html><title>Rock im Park 2027</title></html>"
-
-        with patch.object(playlists.requests, "get", return_value=Response()):
-            with self.assertRaisesRegex(RuntimeError, "no historical catalogue fallback"):
-                playlists.fetch_rock_im_park()
-
     def test_refuses_to_overwrite_existing_playlist_with_empty_lineup(self):
         festival = playlists.Festival(
             key="empty_test",
@@ -736,16 +728,6 @@ class TrackFilterTest(unittest.TestCase):
             playlists.canonical_track_key("Fear of the Dark - 2015 Remaster"),
             playlists.canonical_track_key("Fear of the Dark"),
         )
-
-    def test_fetch_wacken_strips_out_of_the_cage_prefix(self):
-        class Response:
-            def json(self):
-                return [{"artist": {"title": "Out Of The Cage - Example Band"}}]
-
-        with patch.object(playlists.requests, "get", return_value=Response()):
-            artists, _ = playlists.fetch_wacken()
-
-        self.assertEqual(artists, ["Example Band"])
 
     def test_wacken_excludes_non_band_listing_entries(self):
         festival = playlists.Festival(
