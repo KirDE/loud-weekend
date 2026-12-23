@@ -28,6 +28,7 @@ export const moveSourceInput = z
     editionId: id,
     expectedUrl: z.string().max(2048),
     url: pageUrl,
+    clearFollowLink: z.literal(true).optional(),
     reason: z
       .string()
       .trim()
@@ -35,20 +36,22 @@ export const moveSourceInput = z
       .max(300)
       .refine((value) => !/\p{Cc}/u.test(value)),
   })
-  .refine(({ expectedUrl, url }) => expectedUrl !== url);
+  .refine(({ expectedUrl, url, clearFollowLink }) => clearFollowLink || expectedUrl !== url);
 
 export const sourceMoveAction = "importer.source.url.moved";
 
 /**
  * Follow an official page to its new address. A selected recipe binds the old address, so it must be
- * deselected first. Schedule, retry deadline and failure history stay with the source.
+ * deselected first. Schedule, retry deadline and failure history stay with the source. A stored page
+ * sequence finds its own pages, so the move can also drop the legacy follow pattern.
  */
 export async function moveRecipeSource(
   db: PrismaClient,
   value: z.input<typeof moveSourceInput>,
   actorId: string,
 ) {
-  const { sourceId, editionId, expectedUrl, url, reason } = moveSourceInput.parse(value);
+  const { sourceId, editionId, expectedUrl, url, clearFollowLink, reason } =
+    moveSourceInput.parse(value);
   return db.$transaction(
     async (tx) => {
       await lockRecipeReviewAdministrator(tx, actorId);
@@ -58,9 +61,15 @@ export async function moveRecipeSource(
       `;
       if (selection?.revision != null)
         throw new RecipeSelectionConflictError("Deselect the recipe before moving its source");
+      const previous = await tx.festivalSource.findUnique({
+        where: { id: sourceId },
+        select: { followLinkPattern: true },
+      });
       const moved = await tx.$executeRaw`
         UPDATE "FestivalSource" s
-        SET url = ${url}, "httpEtag" = NULL, "httpLastModified" = NULL,
+        SET url = ${url},
+          "followLinkPattern" = CASE WHEN ${Boolean(clearFollowLink)} THEN NULL ELSE "followLinkPattern" END,
+          "httpEtag" = NULL, "httpLastModified" = NULL,
           "updatedAt" = clock_timestamp() AT TIME ZONE 'UTC',
           "legacyReviewAfter" = greatest(clock_timestamp() AT TIME ZONE 'UTC', "lastAttemptAt")
         WHERE s.id = ${sourceId} AND s.url = ${expectedUrl} AND s."editionId" = ${editionId}
@@ -82,8 +91,8 @@ export async function moveRecipeSource(
           actorLabel: "administrator",
           action: sourceMoveAction,
           resourceKey: sourceId,
-          beforeValue: { url: expectedUrl },
-          afterValue: { url },
+          beforeValue: { url: expectedUrl, followLinkPattern: previous?.followLinkPattern ?? null },
+          afterValue: { url, followLinkPattern: source.followLinkPattern },
           metadata: { editionId, reason },
         },
         select: { id: true },

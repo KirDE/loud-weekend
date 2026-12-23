@@ -61,6 +61,7 @@ test("an administrator moves an idle source to its new address without touching 
       nextRunAt,
       consecutiveFailures: 2,
       lastError: "HTTP 404",
+      followLinkPattern: "^/news/\\d+/?$",
       httpEtag: "old",
       httpLastModified: "old",
     },
@@ -145,6 +146,7 @@ test("an administrator moves an idle source to its new address without touching 
   const row = await db.festivalSource.findUniqueOrThrow({ where });
   assert.equal(row.url, after);
   assert.equal(row.nextRunAt?.toISOString(), nextRunAt.toISOString());
+  assert.equal(row.followLinkPattern, "^/news/\\d+/?$");
   assert.equal(row.consecutiveFailures, 2);
   assert.equal(row.lastError, "HTTP 404");
   assert.equal(row.httpEtag, null);
@@ -164,10 +166,15 @@ test("an administrator moves an idle source to its new address without touching 
       {
         id: receipt.auditId,
         actorId: admin.id,
-        beforeValue: { url: before },
-        afterValue: { url: after },
+        beforeValue: { url: before, followLinkPattern: row.followLinkPattern },
+        afterValue: { url: after, followLinkPattern: row.followLinkPattern },
       },
     ],
   );
   await assert.rejects(move(), RecipeSelectionConflictError);
+
+  await move({ expectedUrl: after, clearFollowLink: true });
+  const cleared = await db.festivalSource.findUniqueOrThrow({ where });
+  assert.equal(cleared.url, after);
+  assert.equal(cleared.followLinkPattern, null);
 });
