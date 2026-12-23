@@ -70,7 +70,7 @@ export function tuskaTicketsUrl(home: string, source: FestivalSource): string | 
     : undefined;
 }
 
-function confirmsSale(lead: string, year: number) {
+function confirmsSale(lead: string, year: number, endDate: string) {
   const sale = `Kaikki lipputyypit vuoden ${year} Tuskaan ovat nyt myynnissä!`;
   if (lead === sale || lead === `All tickets for Tuska ${year} are now on sale!`) return true;
   const notice = `${sale} HUOM! Lippu.fi:stä voit ostaa ja päivittää Tuska-lippuja vain `;
@@ -82,8 +82,13 @@ function confirmsSale(lead: string, year: number) {
     );
   if (!cutoff) return false;
   const [, day, month, yyyy, hour, minute] = cutoff;
+  // A distributor can close in the preceding sales season. Its cutoff is
+  // not a deadline for the other seller, even if it has already elapsed.
+  const date = `${yyyy}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
   return (
-    isCalendarDate(`${yyyy}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`) &&
+    isCalendarDate(date) &&
+    Number(yyyy) >= year - 1 &&
+    date <= endDate &&
     Number(hour) < 24 &&
     Number(minute) < 60
   );
@@ -93,7 +98,7 @@ const unavailable = /sold[\s_-]*out|loppuun[\s_-]*myyty|myyty[\s_-]*loppuun|disa
 const finnishRestriction =
   /ei (?:ole )?(?:enää )?(?:myynnissä|saatavilla)|myynti (?:on )?(?:alkaa|päättynyt|suljettu|keskeytetty)/i;
 const englishRestriction =
-  /not (?:available|on sale)|no longer (?:available|on sale)|sales? (?:(?:has|have|is|are) )?(?:starts?|ended|closed)/i;
+  /(?:not|no longer) (?:available|on sale)|sales? (?:\w+ ){0,3}(?:starts?|ended|closed|suspended|paused|stopped)/i;
 
 function restricted(text: string) {
   const value = text.replace(/\s+/g, " ");
@@ -102,7 +107,7 @@ function restricted(text: string) {
   );
 }
 
-function hasRestriction(scope: Cheerio<AnyNode>) {
+function hasRestriction(scope: Cheerio<AnyNode>, tier?: string) {
   if (restricted(renderedTicketText(scope))) return true;
   return scope
     .find("*")
@@ -110,22 +115,32 @@ function hasRestriction(scope: Cheerio<AnyNode>) {
     .toArray()
     .some((node) => {
       if (!("attribs" in node)) return false;
-      const sold = node.attribs["data-sold-out"];
-      return (
-        (sold !== undefined && !/^(?:false|0)$/i.test(sold.trim())) ||
-        Object.values(node.attribs).some(restricted)
-      );
+      return Object.entries(node.attribs).some(([key, value]) => {
+        if (tier && (key === "data-group-name" || key === "data-ticket-name"))
+          return value !== tier;
+        if (/^data-(?:sold-out|soldout|unavailable|disabled)$/.test(key))
+          return !/^(?:false|0)$/i.test(value.trim());
+        if (/^data-(?:available|on-sale|enabled)$/.test(key))
+          return !/^(?:true|1)$/i.test(value.trim());
+        if (/^data-(?:status|stock|availability|sale-status|ticket-status)$/.test(key))
+          return !/^(?:available|on[ _-]?sale|in[ _-]?stock|active)$/i.test(value.trim());
+        return restricted(value);
+      });
     });
 }
 
 function inactive(el: Cheerio<AnyNode>) {
+  const style = (el.attr("style") ?? "").replace(/\/\*[\s\S]*?\*\//g, "");
   return (
-    el.is("[hidden], [disabled], [inert], template, noscript") ||
+    el.is("[hidden], [disabled], [inert], [popover], template, noscript, del, s, strike") ||
+    el.is("details:not([open]), dialog:not([open])") ||
     [el.attr("aria-disabled"), el.attr("aria-hidden")].some(
       (value) => value?.trim().toLowerCase() === "true",
     ) ||
-    /display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)|opacity\s*:\s*0(?:\.0+)?\s*(?:!|;|$)/i.test(
-      el.attr("style") ?? "",
+    /display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)|line-through/i.test(style) ||
+    /(?:opacity|font-size)\s*:\s*(?:0+(?:\.0*)?|\.0+)(?:%|px|em|rem)?\s*(?:!|;|$)/i.test(style) ||
+    /(?:^|\s)(?:is-)?(?:hidden|invisible|d-none|sr-only|visually-hidden)(?:\s|$)/i.test(
+      el.attr("class") ?? "",
     ) ||
     unavailable.test(el.attr("class") ?? "")
   );
@@ -153,6 +168,18 @@ function confirmedText($: CheerioAPI, scope: Cheerio<AnyNode>) {
   return renderedTicketText(scope);
 }
 
+// Keep general notices and status attributes on the full sales path. Other
+// panels, selector labels and the FAQ do not describe the selected offer.
+function clearSaleSection(section: Cheerio<AnyNode>) {
+  const common = section.clone();
+  common
+    .find("section[data-ticket-info-panel], button.ticket-info__group-tab, .ticket-info__faq")
+    .remove();
+  if (hasRestriction(common)) return false;
+  common.find("h2.ticket-info__title, div.ticket-info__lead.entry-content").remove();
+  return renderedTicketText(common) === "";
+}
+
 function ordinaryGroup($: CheerioAPI, card: Cheerio<AnyNode>, tier: string) {
   const panel = card.closest("section.ticket-info__group-panel[data-ticket-info-panel]");
   const label = panel.children(".ticket-info__group-label");
@@ -161,8 +188,13 @@ function ordinaryGroup($: CheerioAPI, card: Cheerio<AnyNode>, tier: string) {
   if (!id || !tabId || confirmedText($, label) !== tier) return false;
   // Check group notices independently of individual cards and other tiers.
   const group = panel.clone();
-  group.find("article.ticket-info__ticket, section[data-ticket-info-panel]").remove();
-  if (hasRestriction(group) || renderedTicketText(group) !== tier) return false;
+  group.find("section[data-ticket-info-panel]").remove();
+  // The ordinary panel has one offer. Never discard an annotated or
+  // contradictory second card just because its heading is not an exact match.
+  const offers = group.find("article.ticket-info__ticket");
+  if (offers.length !== 1) return false;
+  offers.remove();
+  if (hasRestriction(group, tier) || renderedTicketText(group) !== tier) return false;
   const tab = $("section[data-ticket-info-title] button.ticket-info__group-tab").filter(
     (_, node) => $(node).attr("id") === tabId || $(node).attr("aria-controls") === id,
   );
@@ -174,7 +206,7 @@ function ordinaryGroup($: CheerioAPI, card: Cheerio<AnyNode>, tier: string) {
     tab.attr("data-group-name") === tier &&
     confirmedText($, tab) === tier &&
     tab.attr("aria-label") === `Suodata lippuryhmä: ${tier}` &&
-    !hasRestriction(tab)
+    !hasRestriction(tab, tier)
   );
 }
 
@@ -199,7 +231,7 @@ function hasWeekendSale($: CheerioAPI, year: number) {
   evidence
     .find('a.ticket-info__ticket-link[data-link-label="Lippu.fi"][href^="https://www.lippu.fi/"]')
     .remove();
-  if (hasRestriction(evidence)) return false;
+  if (hasRestriction(evidence, tier)) return false;
   // Unrecognized notices outside the known card fields are not affirmative sale evidence.
   evidence.find("h3, .ticket-info__ticket-short, .ticket-info__ticket-price").remove();
   evidence
@@ -233,7 +265,11 @@ function hasWeekendSale($: CheerioAPI, year: number) {
   );
 }
 
-function ticketFacts(document: { url: string; html: string } | undefined, source: FestivalSource) {
+function ticketFacts(
+  document: { url: string; html: string } | undefined,
+  source: FestivalSource,
+  endDate: string,
+) {
   if (!document) return {};
   const $ = load(clean(document.html));
   const canonical = $('link[rel="canonical"]');
@@ -265,7 +301,13 @@ function ticketFacts(document: { url: string; html: string } | undefined, source
     ].includes(lead)
   )
     return { ticketsUrl, ticketStatus: "sold_out" as const, ticketsExcerpt: lead };
-  if (!confirmsSale(lead, source.editionYear) || !hasWeekendSale($, source.editionYear))
+  if (
+    !isCalendarDate(endDate) ||
+    !endDate.startsWith(`${source.editionYear}-`) ||
+    !confirmsSale(lead, source.editionYear, endDate) ||
+    !clearSaleSection(section) ||
+    !hasWeekendSale($, source.editionYear)
+  )
     return fail();
   return {
     ticketsUrl,
@@ -324,11 +366,12 @@ export function tuska(input: string, source: FestivalSource) {
     /Tuska Festival\s*[-–—]\s*(\d{1,2})\.[–-](\d{1,2})\.(\d{1,2})\.(20\d{2})/i,
   );
   if (!date) return undefined;
+  const endDate = `${date[4]}-${date[3].padStart(2, "0")}-${date[2].padStart(2, "0")}`;
   const result = {
     startDate: `${date[4]}-${date[3].padStart(2, "0")}-${date[1].padStart(2, "0")}`,
-    endDate: `${date[4]}-${date[3].padStart(2, "0")}-${date[2].padStart(2, "0")}`,
+    endDate,
     excerpt: date[0],
-    ...ticketFacts(tickets, source),
+    ...ticketFacts(tickets, source, endDate),
   };
   if (!article) return result; // Preserve the older date-only landing page.
   const fail = () => ({

@@ -588,3 +588,54 @@ test("Tuska isolates a different sold-out ticket panel and preserves visible inl
   assert.deepEqual(candidate.warnings, []);
   assert.equal(evaluateCandidate(current, candidate).publishable, true);
 });
+
+for (const [label, before, replacement] of [
+  ["section sellout", "data-ticket-info-title=", 'data-sold-out="true" $&'],
+  [
+    "weekend notice",
+    '<div class="ticket-info__group-selector-wrap"',
+    "<p>3 päivän liput on loppuunmyyty.</p>$&",
+  ],
+  [
+    "second weekend offer",
+    "</article>",
+    '$&<article class="ticket-info__ticket"><h3>3 PÄIVÄÄ – LOPPUUNMYYTY</h3></article>',
+  ],
+  ["VIP details", 'data-ticket-name="3 PÄIVÄÄ"', 'data-ticket-name="VIP-LIPUT"'],
+  ["suspended sales", "Kolmen päivän lippu", "Ticket sales suspended. $&"],
+  ["transparent notice", continuation, '<span style="opacity: 0%">$&</span>'],
+  ["popover price", "259 €", "<span popover>$&</span>"],
+  ["deleted price", "259 €", "<del>$&</del>"],
+  ["stale cutoff", "31.12.2026", "31.12.2024"],
+  ["future edition cutoff", "31.12.2026", "31.12.2031"],
+  ["post-festival cutoff", "31.12.2026", "31.12.2027"],
+  ["struck price", "259 €", "<s>$&</s>"],
+  ["closed details price", "259 €", "<details>$&</details>"],
+  ["hidden sale wrapper", continuation, '<span style="content-visibility:hidden">$&</span>'],
+  ["contradictory status", 'class="ticket-info__ticket-price"', '$& data-available="false"'],
+]) {
+  test(`Tuska holds ${label} on the full Finnish bill`, async () => {
+    const { html, parse } = await distributorPage();
+    const changed = html.replace(before, replacement);
+    assert.notEqual(changed, html, label);
+    const candidate = parse(changed);
+    assert.deepEqual(candidate.lineup, expected);
+    assert.equal(candidate.ticketStatus, undefined);
+    assert.ok(candidate.warnings.some((warning) => warning.includes("sale status")));
+    assert.equal(evaluateCandidate(current, candidate).publishable, false);
+  });
+}
+
+test("Tuska keeps ordinary sales separate from VIP availability and FAQ text", async () => {
+  const { html, parse } = await distributorPage();
+  const other =
+    '<section class="ticket-info__group-panel" data-ticket-info-panel data-sold-out="true">' +
+    '<article class="ticket-info__ticket"><h3>VIP-LIPUT</h3>Myyty loppuun</article></section>' +
+    '<div class="ticket-info__faq">What if VIP tickets are sold out?</div>';
+  const changed = html.replace(/<section\s+class="ticket-info__group-panel/, `${other}$&`);
+  assert.notEqual(changed, html);
+  const candidate = parse(changed);
+  assert.equal(candidate.ticketStatus, "available");
+  assert.deepEqual(candidate.warnings, []);
+  assert.equal(evaluateCandidate(current, candidate).publishable, true);
+});
