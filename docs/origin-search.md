@@ -4,7 +4,9 @@ The trip origin picker searches a site-local PostgreSQL gazetteer. It does
 not request the device's location or send the input to a geocoding provider.
 A search is sent to the site only when submitted; it is not added to a
 share URL. Selecting a result saves the public location centroid with
-discovery preferences. Calculated distances are straight-line.
+discovery preferences. Calculated distances are straight-line. Result cards show
+them with the current origin only while a distance limit or the distance sort is
+active; a festival without coordinates says that its distance is unavailable.
 
 Many countries share postal codes. The optional country picker narrows a search
 without raising the bounded 15-result limit. A country-code index supports scoped
