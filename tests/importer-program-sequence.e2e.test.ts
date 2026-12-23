@@ -187,7 +187,7 @@ async function reviewCompleteProgram(
   { binding, recipe }: ReturnType<typeof sequence>,
   documentRoles: Record<string, string>,
   effects: string[],
-  reviewOnly = false,
+  reviewOnly: boolean | "lineupChanges" = false,
 ) {
   const fields = Object.keys(documentRoles);
   const { revision } = recipe;
@@ -230,7 +230,9 @@ async function reviewCompleteProgram(
       storedVerification: {
         sha256: verificationSha256,
         documentRoles,
-        ...(reviewOnly && { reviewOnly: true }),
+        ...(reviewOnly && {
+          [reviewOnly === true ? "reviewOnly" : "reviewLineupChanges"]: true,
+        }),
         completeCandidate: {
           requiredFields: binding.pageSequence
             ? fields.filter((field) =>
@@ -1724,14 +1726,20 @@ test("a previous claim consumes the first check even after the review pin clears
   }
 });
 
-for (const recovery of [false, true]) {
-  test(`manual page-sequence billing ${recovery ? "recovers a held" : "queues an exact"} roster review`, async (t) => {
+for (const mode of [
+  "queues an exact",
+  "recovers a held",
+  "with publishing facts queues an exact",
+]) {
+  test(`manual page-sequence billing ${mode} roster review`, async (t) => {
+    const recovery = mode === "recovers a held";
+    const publishes = mode.startsWith("with");
     const { PROVIDER_REVIEW_WARNING } = await import("../lib/ingestion/policy.ts");
     const fixture = await sourceFixture(t);
     const { actorId, scope, where, baseline, slug, edition } = fixture;
     const { binding, recipe, roles, lead, act, link, requestFor } =
       fullAnnouncementFixture(fixture);
-    const warning = JSON.stringify([PROVIDER_REVIEW_WARNING]);
+    const warning = JSON.stringify(publishes ? [] : [PROVIDER_REVIEW_WARNING]);
     recipe.source = recipe.source
       .replace("lineup:[act]", 'lineup:act.split(";")')
       .replace("warnings:[]", `warnings:${warning}`);
@@ -1782,8 +1790,10 @@ for (const recovery of [false, true]) {
       fixture,
       { binding, recipe },
       roles,
-      ["manualReview"],
-      true,
+      publishes
+        ? ["manualReview", "publication", "provider", "otherNotifications", "dateMovedNotification"]
+        : ["manualReview"],
+      publishes ? "lineupChanges" : true,
     );
     const request =
       (end = endDate): ReturnType<typeof requestFor> =>

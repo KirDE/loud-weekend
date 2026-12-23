@@ -247,9 +247,6 @@ export async function planProgramCandidate(
     artists,
     entryEvidenceUrl(candidate, baseline.year, match),
   );
-  if (policy === true && result.changes.length && !result.reviewReasons.length)
-    result.reviewReasons.push(APPROVED_SCOPE_REVIEW);
-  if (policy === true) result.publishable = false;
   if (
     match?.programReviewLineupChanges &&
     result.changes.some(({ kind }) => kind === "artist_added" || kind === "headliner_added")
@@ -258,6 +255,9 @@ export async function planProgramCandidate(
     if (!result.reviewReasons.includes(PROVIDER_REVIEW_WARNING))
       result.reviewReasons.push(PROVIDER_REVIEW_WARNING);
   }
+  if (policy === true && result.changes.length && !result.reviewReasons.length)
+    result.reviewReasons.push(APPROVED_SCOPE_REVIEW);
+  if (policy === true) result.publishable = false;
   const cityChange = result.changes.find(({ field }) => field === "city");
   if (cityChange) {
     const reason = "The festival city is shared across editions and requires protected review";

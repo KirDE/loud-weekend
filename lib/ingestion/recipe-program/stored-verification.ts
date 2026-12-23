@@ -136,14 +136,13 @@ export function isDirectDiagnosticEntry(binding: RecipeBinding) {
   );
 }
 
-/** Manual-review scope for complete, independently verified page-sequence billing. */
+/** Complete, independently verified billing whose additions a signed decision may append. */
 export function reviewsPageSequenceRoster(verification?: StoredVerificationAuthority) {
   const complete = verification?.completeCandidate;
   const roles = verification?.documentRoles;
   return Boolean(
-    verification?.reviewOnly &&
-    complete?.pageSequence &&
-    complete.requiredFields.includes("startDate") &&
+    (verification?.reviewLineupChanges || (verification?.reviewOnly && complete?.pageSequence)) &&
+    complete?.requiredFields.includes("startDate") &&
     complete.requiredFields.includes("endDate") &&
     complete.requiredFields.includes("lineup") &&
     roles?.lineup,
