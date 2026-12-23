@@ -2,6 +2,8 @@
 
 import type { PlaylistRefreshFailures } from "@/lib/catalog/playlist-refresh-readback";
 import type { Festival, PlaylistStatus } from "@/lib/domain/festival";
+import { editionOnHiatus } from "@/lib/edition-lifecycle";
+import { announcedArtists } from "@/lib/festival-lineup";
 import { useLanguage } from "./LanguageProvider";
 import { PlaylistCoverageLabel } from "./PlaylistCoverageLabel";
 
@@ -12,7 +14,8 @@ export function FestivalPlaylistActions({
   showPlaceholder = false,
   standalone = false,
 }: {
-  item: Pick<Festival, "reviewedPlaylistLinks" | "playlistUrl">;
+  item: Pick<Festival, "reviewedPlaylistLinks" | "playlistUrl"> &
+    Parameters<typeof announcedArtists>[0];
   playlist?: PlaylistStatus;
   playlistRefreshFailures?: PlaylistRefreshFailures;
   showPlaceholder?: boolean;
@@ -44,6 +47,7 @@ export function FestivalPlaylistActions({
           <strong>{t(title)}</strong>
           <PlaylistCoverageLabel
             coverage={href === managedUrl ? playlist?.coverage?.[key] : undefined}
+            announcedArtists={editionOnHiatus(item) ? undefined : announcedArtists(item).length}
             failed={failed}
           />
         </a>,

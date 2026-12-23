@@ -16,7 +16,10 @@ const copy = {
     recorded: "Last recorded sync",
     failed: "Latest refresh failed",
     matched: (matched: string, eligible: string) => `Artists matched: ${matched} / ${eligible}`,
+    eligible: "Artists eligible at the recorded sync",
+    announced: "Artists currently announced",
     unmatched: "Without a verified match",
+    breakdown: "Breakdown by reason",
     partial: "Partial coverage",
     complete: "All eligible artists matched",
   },
@@ -33,7 +36,10 @@ const copy = {
     failed: "Letzte Aktualisierung fehlgeschlagen",
     matched: (matched: string, eligible: string) =>
       `Zugeordnete Künstler: ${matched} / ${eligible}`,
+    eligible: "Beim erfassten Abgleich berücksichtigte Künstler",
+    announced: "Derzeit angekündigte Künstler",
     unmatched: "Ohne bestätigte Zuordnung",
+    breakdown: "Aufschlüsselung nach Grund",
     partial: "Teilweise Abdeckung",
     complete: "Alle berücksichtigten Künstler zugeordnet",
   },
@@ -49,7 +55,10 @@ const copy = {
     recorded: "Последняя зафиксированная синхронизация",
     failed: "Последнее обновление не удалось",
     matched: (matched: string, eligible: string) => `Подобрано артистов: ${matched} / ${eligible}`,
+    eligible: "Учтено артистов на момент зафиксированной синхронизации",
+    announced: "Сейчас объявлено артистов",
     unmatched: "Без подтверждённого совпадения",
+    breakdown: "Разбивка по причинам",
     partial: "Частичный охват",
     complete: "Все учтённые артисты подобраны",
   },
@@ -57,9 +66,11 @@ const copy = {
 
 export function PlaylistCoverageLabel({
   coverage,
+  announcedArtists,
   failed,
 }: {
   coverage?: PlaylistCoverage;
+  announcedArtists?: number;
   failed?: boolean;
 }) {
   const { language, locale } = useLanguage();
@@ -78,21 +89,37 @@ export function PlaylistCoverageLabel({
           : `${t.reported}: ${format(coverage.reportedArtists)}`}{" "}
         · {t.tracks}: {format(coverage.tracks)}
       </span>
+      {verified && (
+        <span>
+          {t.eligible}: {format(verified.eligibleArtists)}
+        </span>
+      )}
+      {verified &&
+        announcedArtists !== undefined &&
+        announcedArtists !== verified.eligibleArtists && (
+          <span>
+            {t.announced}: {format(announcedArtists)}
+          </span>
+        )}
       <span>{verified ? (missing ? t.partial : t.complete) : t.unknown}</span>
       {missing > 0 && (
         <span>
           {t.unmatched}: {format(missing)}
+          {verified?.unmatchedReasons && (
+            <span className="playlistCoverageReasons">
+              <span>{t.breakdown}:</span>
+              {(Object.keys(t.reasons) as (keyof typeof t.reasons)[]).map((reason) => {
+                const count = verified.unmatchedReasons?.[reason];
+                return count ? (
+                  <span key={reason}>
+                    {t.reasons[reason]}: {format(count)}
+                  </span>
+                ) : null;
+              })}
+            </span>
+          )}
         </span>
       )}
-      {verified?.unmatchedReasons &&
-        (Object.keys(t.reasons) as (keyof typeof t.reasons)[]).map((reason) => {
-          const count = verified.unmatchedReasons?.[reason];
-          return count ? (
-            <span key={reason}>
-              {t.reasons[reason]}: {format(count)}
-            </span>
-          ) : null;
-        })}
       <span>
         {t.recorded}:{" "}
         <time dateTime={coverage.recordedAt}>{date.format(new Date(coverage.recordedAt))}</time>

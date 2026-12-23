@@ -3856,6 +3856,13 @@ summary:focus-visible {
   font-size: 13px;
 }
 
+.playlistCoverageReasons {
+  display: grid;
+  gap: 3px;
+  margin-block-start: 3px;
+  padding-inline-start: 12px;
+}
+
 .siteFooterLinks {
   display: flex;
   flex-wrap: wrap;
