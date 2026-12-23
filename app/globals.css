@@ -543,10 +543,16 @@
   gap: 1px;
   background: var(--line);
   border: 1px solid var(--line);
-  margin-bottom: 22px;
+  margin: 0 0 22px;
+  padding: 0;
+  list-style: none;
 }
 
-.calendarGrid > a {
+.calendarGrid > li {
+  display: grid;
+}
+
+.calendarGrid a {
   display: flex;
   gap: 14px;
   padding: 17px;
@@ -3532,7 +3538,7 @@ summary:is(:hover, :focus-visible),
 .playlistFestivalGrid label:is(:hover, :focus-within),
 .toggle:is(:hover, :focus-within),
 .recommendations a:is(:hover, :focus-visible),
-.calendarGrid > a:is(:hover, :focus-visible),
+.calendarGrid a:is(:hover, :focus-visible),
 .festivalLocationPopup :where(a):is(:hover, :focus-visible),
 /* stylelint-disable-next-line no-descending-specificity
    -- Preserve component cascade against earlier .mapMarker > div a:is(:hover, :focus-visible).
