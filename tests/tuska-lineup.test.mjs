@@ -487,3 +487,47 @@ test("Tuska distinguishes seller-only status from ordinary card status", async (
   assert.equal(parse(page).ticketStatus, "available");
   assert.equal(parse(page.replace("259 €", "Myyty loppuun")).ticketStatus, undefined);
 });
+
+test("Tuska needs an affirmative ordinary weekend price, not a status or future offer", async () => {
+  const { html, parse } = await distributorPage();
+  for (const price of [
+    "Ei myynnissä",
+    "Ei saatavilla",
+    "Myynti päättynyt",
+    "Myynti alkaa 1.2.2027",
+    "",
+    "0 €",
+    "TBA",
+    "259 € VIP",
+    "259 €<span>Ei saatavilla</span>",
+  ]) {
+    const candidate = parse(html.replace("259 €", price));
+    assert.equal(candidate.ticketStatus, undefined, price);
+    assert.equal(evaluateCandidate(current, candidate).publishable, false);
+  }
+  assert.equal(parse(html.replace("259 €", "275,50 €")).ticketStatus, "available");
+});
+
+test("Tuska requires consistent visible edition, ordinary panel, tab and weekend label", async () => {
+  const { html, parse } = await distributorPage();
+  const vip = html.replace(/(class="ticket-info__group-label">\s*)3 PÄIVÄÄ/, "$1VIP-LIPUT");
+  for (const page of [
+    html.replace(/(class="ticket-info__title">\s*)Liput vuoden 2027/, "$1Liput vuoden 2026"),
+    vip,
+    vip.replace('aria-labelledby="ticket-info-1-tab-0"', 'aria-labelledby="ticket-info-1-tab-3"'),
+    html.replace('aria-labelledby="ticket-info-1-tab-0"', 'aria-labelledby="ticket-info-1-tab-3"'),
+    html.replace('aria-controls="ticket-info-1-panel-0"', 'aria-controls="ticket-info-1-panel-3"'),
+    html.replace("<span>3 PÄIVÄÄ</span>", "<span>VIP-LIPUT</span>"),
+    html.replace("PE-SU", "PE-LA"),
+    html.replace('class="ticket-info__ticket-price"', 'class="ticket-info__ticket-price" hidden'),
+    html.replace(
+      'class="ticket-info__ticket-price"',
+      'class="ticket-info__ticket-price" title="Ei myynnissä"',
+    ),
+  ]) {
+    assert.notEqual(page, html);
+    const candidate = parse(page);
+    assert.equal(candidate.ticketStatus, undefined);
+    assert.ok(candidate.warnings.length);
+  }
+});
