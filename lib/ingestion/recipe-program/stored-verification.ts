@@ -136,7 +136,10 @@ export function isDirectDiagnosticEntry(binding: RecipeBinding) {
   );
 }
 
-/** Complete, independently verified billing whose additions a signed decision may append. */
+/**
+ * Independently verified dates and billing whose additions a signed decision may append.
+ * The billing itself may be optional: without it there is nothing to append.
+ */
 export function reviewsPageSequenceRoster(verification?: StoredVerificationAuthority) {
   const complete = verification?.completeCandidate;
   const roles = verification?.documentRoles;
@@ -144,8 +147,7 @@ export function reviewsPageSequenceRoster(verification?: StoredVerificationAutho
     (verification?.reviewLineupChanges || (verification?.reviewOnly && complete?.pageSequence)) &&
     complete?.requiredFields.includes("startDate") &&
     complete.requiredFields.includes("endDate") &&
-    complete.requiredFields.includes("lineup") &&
-    roles?.lineup,
+    (roles?.lineup || roles?.headliners),
   );
 }
 
