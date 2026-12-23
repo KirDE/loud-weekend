@@ -124,8 +124,10 @@ without `reviewOnly`. An observation that adds an artist then waits for review a
 a whole. Any other verified observation publishes normally. This stored choice
 replaces festival names in the publication policy. When the complete candidate
 also proves both edition dates, a signed `pageRosterAdditions` decision can append
-the new artists. A mix of added artists and other changes, including a removal,
-stays on hold.
+the new artists. It also covers the first line-up of a `TBA` edition whose dates
+are already published. A changed status, city or ticket fact does not block the
+decision and stays unpublished until the next ordinary run. A removal, a billing
+change or a changed date still blocks it.
 
 One direct HTML program may carry a separate `verification` source. The
 source authority audit and selection bind its SHA-256. The same sandbox
