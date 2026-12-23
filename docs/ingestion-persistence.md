@@ -782,6 +782,16 @@ wire limit. Submit only public-source captures, not credentials or private data.
   for the active selection to recover its `auditId`, `originalNextRunAt` and
   `scheduledAt`. Changing selection before claim restores the original time
   if the slot is still unchanged. The receipt alone proves only scheduling.
+- `moveSource` follows an official page to a new address. Supply `sourceId`,
+  `editionId`, the registered `expectedUrl`, the new `url` and a short
+  `reason`. A binding names the registered address, so select `target: null`
+  first, move the source, then register and select a revision for the new
+  address. A live lease, review pin, fetch override or deprecated source blocks
+  the move. The schedule, retry deadline and failure history do not change.
+  A page sequence finds its own pages, so its source must not keep a legacy
+  follow pattern: add `clearFollowLink: true`, with the same address if only
+  the pattern has to go. The audit entry keeps the previous pattern.
+  Check that the new page belongs to the same organizer before you move it.
 - `observeEarly` takes `requestId` (a UUID v4), `sourceId`, `editionId`,
   selected `revision`, `generation` and a short `reason`. It can make one
   real early attempt for a healthy direct organizer interval or a reviewed
