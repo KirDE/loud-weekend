@@ -290,6 +290,7 @@ test("Tuska preserves existing date-only pages and does not follow explicit sour
 
 async function distributorPage() {
   const home = await fixture("home-fi");
+  const article = { url: discoverTuskaAnnouncement(home, 2027), html: await fixture("news-fi") };
   const sale = "Kaikki lipputyypit vuoden 2027 Tuskaan ovat nyt myynnissä!";
   const notice =
     "HUOM! Lippu.fi:stä voit ostaa ja päivittää Tuska-lippuja vain 31.12.2026 klo 23.59 asti. " +
@@ -303,6 +304,7 @@ async function distributorPage() {
       JSON.stringify({
         kind: TUSKA_DOCUMENTS,
         home,
+        article,
         tickets: { url: tuskaTicketsUrl(home, source("fi")), html: page },
       }),
       source("fi"),
@@ -530,4 +532,59 @@ test("Tuska requires consistent visible edition, ordinary panel, tab and weekend
     assert.equal(candidate.ticketStatus, undefined);
     assert.ok(candidate.warnings.length);
   }
+});
+
+const continuation = "Muuten lipunmyynti jatkuu normaalisti.";
+for (const [label, before, after] of [
+  ["group status", "data-ticket-info-panel>", 'data-ticket-info-panel data-sold-out="true">'],
+  [
+    "group notice",
+    '<div class="ticket-info__tickets">',
+    "<p>3 päivän liput on loppuunmyyty.</p>$&",
+  ],
+  ["closed sales", "</article>", "<p>Lipunmyynti on päättynyt.</p>$&"],
+  ["split closure", "</article>", "<p>Lipunmyynti on <strong>suljettu</strong>.</p>$&"],
+  ...[
+    "hidden",
+    'aria-hidden="true"',
+    'style="display: none"',
+    'style="visibility:hidden"',
+    "inert",
+  ].map((attr) => [
+    `hidden confirmation (${attr})`,
+    continuation,
+    `<span ${attr}><b>$&</b></span>`,
+  ]),
+  ["tab status", "data-ticket-info-tab", 'data-ticket-info-tab data-sold-out="true"'],
+  ["unknown notice", "</article>", "<p>Tarkista saatavuus.</p>$&"],
+  ["transparent confirmation", continuation, '<span style="opacity: 0">$&</span>'],
+  ["hidden price digits", "259 €", "<span hidden>259</span> €"],
+  ["hidden Tiketti label", "<span>Tiketti</span>", "<span hidden>Tiketti</span>"],
+]) {
+  test(`Tuska rejects ${label} despite a distributor notice`, async () => {
+    const { html, parse } = await distributorPage();
+    const changed = html.replace(before, after);
+    assert.notEqual(changed, html, label);
+    const candidate = parse(changed);
+    assert.deepEqual(candidate.lineup, expected);
+    assert.equal(candidate.ticketStatus, undefined);
+    assert.ok(candidate.warnings.some((warning) => warning.includes("sale status")));
+    assert.equal(evaluateCandidate(current, candidate).publishable, false);
+  });
+}
+
+test("Tuska isolates a different sold-out ticket panel and preserves visible inline text", async () => {
+  const { html, parse } = await distributorPage();
+  const changed = html
+    .replace(continuation, `<strong style="opacity: 0.9">${continuation}</strong>`)
+    .replace(
+      "data-ticket-info-panel>",
+      'data-ticket-info-panel><section class="ticket-info__group-panel" data-ticket-info-panel ' +
+        'data-sold-out="true">VIP-liput on loppuunmyyty.</section>',
+    );
+  assert.ok(changed.includes("VIP-liput"));
+  const candidate = parse(changed);
+  assert.equal(candidate.ticketStatus, "available");
+  assert.deepEqual(candidate.warnings, []);
+  assert.equal(evaluateCandidate(current, candidate).publishable, true);
 });
