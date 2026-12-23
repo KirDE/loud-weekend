@@ -47,6 +47,8 @@ export async function planProgramRosterAdditions(
   const reviewedGroups = partial
     ? groups.slice(1)
     : groups.filter(({ field }) => !pageSequence || candidate[field]);
+  // A bill without ranks may repeat a known headliner. That is not a billing change.
+  const unranked = !headliners && candidate.lineupScope === "announcement";
   const pageEvidence = pageSequence ? candidate.evidence : undefined;
   if (
     result.publishable ||
@@ -133,7 +135,9 @@ export async function planProgramRosterAdditions(
       const current = existing.get(id);
       if (
         seen.has(id) ||
-        (pageSequence && current && (current.status !== "ANNOUNCED" || current.billing !== billing))
+        (pageSequence &&
+          current &&
+          (current.status !== "ANNOUNCED" || (current.billing !== billing && !unranked)))
       )
         return null;
       seen.add(id);

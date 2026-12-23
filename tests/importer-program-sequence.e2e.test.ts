@@ -1033,6 +1033,15 @@ test("a sealed announcement publishes the reviewed roster once and retains billi
 
 const announcementMode = 'artistListMode:"additive",lineupScope:"announcement",';
 
+const emptyArtist = {
+  identityState: "LINKED" as const,
+  aliases: [],
+  genres: [],
+  topTracks: [],
+  recentSetlists: [],
+  freshness: {},
+};
+
 function fullAnnouncementFixture({ slug, origin }: Awaited<ReturnType<typeof sourceFixture>>) {
   const { binding, recipe } = sequence(slug, origin);
   binding.revision = recipe.revision = 2;
@@ -1872,48 +1881,69 @@ test("a previous claim consumes the first check even after the review pin clears
   }
 });
 
-test("a bill that names only headliners gets the roster decision", async (t) => {
-  const fixture = await sourceFixture(t);
-  const { actorId, scope, where, baseline } = fixture;
-  const { binding, recipe, roles, lead, requestFor } = fullAnnouncementFixture(fixture);
-  const { lineup: _lineup, ...billed } = roles;
-  recipe.source = recipe.source.replace("lineup:[act],", "").replace("i<5", "i<4");
-  recipe.verification = recipe.verification
-    .replace(JSON.stringify(roles), JSON.stringify(billed))
-    .replace("[lead],[act]", "[lead]")
-    .replace("Object.keys(roles).slice(0,5)", 'Object.keys(roles).filter(field=>field!=="status")');
-  const { targetFor } = await reviewCompleteProgram(
-    fixture,
-    { binding, recipe },
-    billed,
-    ["manualReview", "publication", "provider", "otherNotifications", "dateMovedNotification"],
-    "lineupChanges",
-  );
-  const request = requestFor(endDate);
-  await changeRecipeActivation(db, {
-    ...scope,
-    expectedGeneration: 0,
-    reason: "Select a source that names headliners only",
-    target: await targetFor({ revision: null, generation: 0 }, request),
+for (const billed of ["headliners", "lineup"] as const) {
+  test(`a bill that names only ${billed} gets the roster decision`, async (t) => {
+    const fixture = await sourceFixture(t);
+    const { actorId, scope, where, baseline, edition } = fixture;
+    const { binding, recipe, roles, lead, act, requestFor } = fullAnnouncementFixture(fixture);
+    const { headliners, lineup, ...common } = roles;
+    const { startDate: start, endDate: end, ...rest } = common;
+    const bill: Record<string, string> = billed === "lineup" ? { lineup } : { headliners };
+    const documentRoles = { startDate: start, endDate: end, ...bill, ...rest };
+    // An unranked page repeats the known headliner next to the new act.
+    const names = billed === "lineup" ? "[lead,act]" : "[lead]";
+    recipe.source = recipe.source
+      .replace("headliners:[lead],lineup:[act]", `${billed}:${names}`)
+      .replace("i<5", "i<4");
+    recipe.verification = recipe.verification
+      .replace(JSON.stringify(roles), JSON.stringify(documentRoles))
+      .replace("[lead],[act]", names)
+      .replace(
+        "Object.keys(roles).slice(0,5)",
+        'Object.keys(roles).filter(field=>field!=="status")',
+      );
+    if (billed === "lineup")
+      await db.lineupEntry.create({
+        data: {
+          edition: { connect: { id: edition.id } },
+          artist: { create: { slug: "artist-" + randomUUID(), name: lead, ...emptyArtist } },
+          billing: "HEADLINER",
+          position: 0,
+        },
+      });
+    const { targetFor } = await reviewCompleteProgram(
+      fixture,
+      { binding, recipe },
+      documentRoles,
+      ["manualReview", "publication", "provider", "otherNotifications", "dateMovedNotification"],
+      "lineupChanges",
+    );
+    const request = requestFor(endDate);
+    await changeRecipeActivation(db, {
+      ...scope,
+      expectedGeneration: 0,
+      reason: "Select a source with one billing group",
+      target: await targetFor({ revision: null, generation: 0 }, request),
+    });
+    await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
+    assert.deepEqual(await scheduledRun(scope, request)(), { status: "reviewPending" });
+    const { reviewPinId } = await db.festivalSource.findUniqueOrThrow({ where });
+    const queued = await readRecipeImportEvent(db, reviewPinId!);
+    assert(queued?.profile === "candidate" && queued.decision === "pageRosterAdditions");
+    const event = programCandidateReviewEvent.parse((await prepareImportEvent(db, queued)).event);
+    const { reviewProgramRosterEvent } =
+      await import("../lib/ingestion/recipes/program-roster-review.ts");
+    const ready = await reviewProgramRosterEvent(db, { actorId, event });
+    assert(ready.status === "ready", JSON.stringify(ready));
+    const { decisionSha256 } = ready.intent;
+    const approved = await reviewProgramRosterEvent(db, { actorId, event, decisionSha256 });
+    assert.equal(approved.status, "approved");
+    assert.deepEqual(
+      (await baseline()).lineup.map(({ artist, billing }) => [artist.name, billing]).sort(),
+      [[lead, "HEADLINER"], ...(billed === "lineup" ? [[act, "LINEUP"]] : [])],
+    );
   });
-  await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
-  assert.deepEqual(await scheduledRun(scope, request)(), { status: "reviewPending" });
-  const { reviewPinId } = await db.festivalSource.findUniqueOrThrow({ where });
-  const queued = await readRecipeImportEvent(db, reviewPinId!);
-  assert(queued?.profile === "candidate" && queued.decision === "pageRosterAdditions");
-  const event = programCandidateReviewEvent.parse((await prepareImportEvent(db, queued)).event);
-  const { reviewProgramRosterEvent } =
-    await import("../lib/ingestion/recipes/program-roster-review.ts");
-  const ready = await reviewProgramRosterEvent(db, { actorId, event });
-  assert(ready.status === "ready", JSON.stringify(ready));
-  const { decisionSha256 } = ready.intent;
-  const approved = await reviewProgramRosterEvent(db, { actorId, event, decisionSha256 });
-  assert.equal(approved.status, "approved");
-  assert.deepEqual(
-    (await baseline()).lineup.map(({ artist, billing }) => [artist.name, billing]),
-    [[lead, "HEADLINER"]],
-  );
-});
+}
 
 for (const mode of [
   "queues an exact",
@@ -1968,12 +1998,7 @@ for (const mode of [
         data: {
           slug: "artist-" + randomUUID(),
           name,
-          identityState: "LINKED",
-          aliases: [],
-          genres: [],
-          topTracks: [],
-          recentSetlists: [],
-          freshness: {},
+          ...emptyArtist,
         },
       });
       if (billing && position !== null) {
