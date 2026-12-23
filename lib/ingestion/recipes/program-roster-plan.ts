@@ -44,7 +44,11 @@ export async function planProgramRosterAdditions(
   const partial = announcementDecision === "rosterAdditions";
   const firstLineup = pageSequence && baseline.status === "TBA" && candidate.status === "partial";
   if (announcementDecision && !partial) return null;
-  const reviewedGroups = partial || (pageSequence && !headliners) ? groups.slice(1) : groups;
+  const reviewedGroups = partial
+    ? groups.slice(1)
+    : groups.filter(({ field }) => !pageSequence || candidate[field]);
+  // A bill without ranks may repeat a known headliner. That is not a billing change.
+  const unranked = !headliners && candidate.lineupScope === "announcement";
   const pageEvidence = pageSequence ? candidate.evidence : undefined;
   if (
     result.publishable ||
@@ -58,7 +62,7 @@ export async function planProgramRosterAdditions(
           (reason) => reason !== PROVIDER_REVIEW_WARNING && reason !== APPROVED_SCOPE_REVIEW,
         ) ||
         !pageEvidence.every(validRosterEvidence))) ||
-    !lineup ||
+    (!lineup && !(pageSequence && headliners)) ||
     // A complete page roster shows removals as changes, and only additions pass below.
     (!pageSequence &&
       (candidate.artistListMode !== "additive" || candidate.lineupScope !== "announcement")) ||
@@ -89,7 +93,8 @@ export async function planProgramRosterAdditions(
 
   const owners = artistAliasIndex(artists, { orthography: true });
   const identity = new Map(artists.map((artist) => [artist.id, artist]));
-  const pending = (pageSequence ? [...(headliners ?? []), ...lineup] : lineup).filter(
+  const labels = { headliners: headliners ?? [], lineup: lineup ?? [] };
+  const pending = [...(pageSequence ? labels.headliners : []), ...labels.lineup].filter(
     (name) => owners(name).length === 0,
   );
   if (
@@ -118,7 +123,6 @@ export async function planProgramRosterAdditions(
       ? { ...credit, id: artist.id, name: artist.name }
       : null;
   };
-  const labels = { headliners: headliners ?? [], lineup };
   const existing = new Map(baseline.lineup.map((entry) => [entry.artistId, entry]));
   const seen = new Set<string>();
   const additions = [];
@@ -131,7 +135,9 @@ export async function planProgramRosterAdditions(
       const current = existing.get(id);
       if (
         seen.has(id) ||
-        (pageSequence && current && (current.status !== "ANNOUNCED" || current.billing !== billing))
+        (pageSequence &&
+          current &&
+          (current.status !== "ANNOUNCED" || (current.billing !== billing && !unranked)))
       )
         return null;
       seen.add(id);
