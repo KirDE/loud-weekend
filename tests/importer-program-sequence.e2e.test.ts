@@ -1943,7 +1943,9 @@ for (const billed of ["headliners", "lineup"] as const) {
     const { reviewPinId } = await db.festivalSource.findUniqueOrThrow({ where });
     const queued = await readRecipeImportEvent(db, reviewPinId!);
     assert(queued?.profile === "candidate" && queued.decision === "pageRosterAdditions");
-    const event = programCandidateReviewEvent.parse((await prepareImportEvent(db, queued)).event);
+    const event = programCandidateReviewEvent.parse(
+      (await prepareRecipeImportEvent(db, queued)).event,
+    );
     const { reviewProgramRosterEvent } =
       await import("../lib/ingestion/recipes/program-roster-review.ts");
     const ready = await reviewProgramRosterEvent(db, { actorId, event });

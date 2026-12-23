@@ -1432,7 +1432,7 @@ attempt even if the pointer changes later.
 Linked admission selection also requires `target.admissionEvidence` from the
 reviewed retained acquisition. Supply `version: 1`, the retained v2
 `manifestSha256`, its `expiresAt`, the two direct `acquisition` receipts,
-and `baselineSha256` computed with `migrationDigest` over the frozen
+and `baselineSha256` computed with `jsonDigest` over the frozen
 version 4 catalogue context. The service rebuilds the exact manifest from the
 submitted homepage and approved child bytes. It checks capture age, edition
 dates, direct routes and verified ordinary stock under the current edition
