@@ -783,3 +783,60 @@ test("Tuska checks each selector in long layout rules independently", async () =
   titles.push(".ticket-info__ticket-price");
   assert.equal(parse(page()).ticketStatus, undefined);
 });
+
+const beforeTicketSection = /<section\b[^>]*data-ticket-info-title=/;
+const ticketPriceClass = 'class="ticket-info__ticket-price"';
+for (const [label, before, replacement] of [
+  ...[
+    "VIP-liput ja kolmen päivän liput on loppuunmyyty.",
+    "VIP tickets and ordinary 3-day tickets sold out.",
+    "VIP tickets sold out. Weekend passes also sold out.",
+  ].map((text) => [text, beforeTicketSection, `<p role="alert">${text}</p>$&`]),
+  [
+    "nested CSS",
+    "<section",
+    "<style>.ticket-info__ticket-price{@media all{display:none}}</style>$&",
+  ],
+  [
+    "nested supports",
+    "<section",
+    "<style>.ticket-info__lead{@supports (display:grid){opacity:0}}</style>$&",
+  ],
+  ...[
+    'aria-label="1 päivän lippu 259 €"',
+    'data-ticket-type="VIP"',
+    'data-ticket-year="2026"',
+    'data-product-tier="1 DAY"',
+    'data-product-year="2028"',
+  ].map((attribute) => [attribute, ticketPriceClass, `$& ${attribute}`]),
+  ...['data-sold-out="true"', 'data-edition-year="2026"', 'data-available="false"'].map(
+    (attribute) => [`ancestor ${attribute}`, beforeTicketSection, `<main ${attribute}><div>$&`],
+  ),
+]) {
+  test(`Tuska holds conflicting context: ${label}`, async () => {
+    const { html, parse } = await distributorPage();
+    const changed = html.replace(before, replacement);
+    assert.notEqual(changed, html, label);
+    const c = parse(changed, "2027-01-03T11:00:00Z");
+    assert.deepEqual(c.lineup, expected);
+    assert.equal(c.ticketStatus, undefined);
+    assert.ok(c.warnings.some((warning) => warning.includes("sale status")));
+    assert.equal(evaluateCandidate(current, c).publishable, false);
+  });
+}
+
+test("Tuska preserves other-tier-only notices and positive parent and product metadata", async () => {
+  const { html, parse } = await distributorPage();
+  const page = html
+    .replace(beforeTicketSection, '<main data-edition-year="2027" data-sold-out="false">$&')
+    .replace(ticketPriceClass, '$& data-ticket-year="2027" data-ticket-type="3 PÄIVÄÄ"');
+  for (const text of [
+    "VIP tickets sold out.",
+    "VIP-liput on loppuunmyyty.",
+    "1 päivän liput on loppuunmyyty.",
+  ]) {
+    const c = parse(`<p role="alert">${text}</p>${page}`, "2027-01-03T11:00:00Z");
+    assert.equal(c.ticketStatus, "available");
+    assert.deepEqual(c.warnings, []);
+  }
+});

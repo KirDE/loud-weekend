@@ -112,38 +112,63 @@ function restricted(text: string) {
   );
 }
 
+const weekendTier = /^(?:3 PÄIVÄÄ|3 DAYS)$/;
+const conflictingTier =
+  /(?:^|[^\p{L}\d])(?:vip|premium|(?:[12]|one|two|yhden|kahden)[ -]?(?:day|päiv)|single[ -]day)/iu;
+
+// Validate semantic attributes on the full path, without reading unrelated
+// descendants of the page's ancestors (e.g. other sellers and products).
+function conflictingAttributes(node: AnyNode, year: number, tier?: string) {
+  if (!("attribs" in node)) return false;
+  return Object.entries(node.attribs).some(([key, raw]) => {
+    const value = raw.trim();
+    if (/^data-(?:[\w-]+-)?year$/.test(key)) return value !== String(year);
+    if (
+      /^data-(?:(?:ticket|product|offer|group|admission)-)?(?:type|tier|category|duration)$/.test(
+        key,
+      ) ||
+      key === "data-group-name" ||
+      key === "data-ticket-name"
+    )
+      return tier ? value !== tier : !weekendTier.test(value);
+    if (/^data-(?:[\w-]+-)?(?:sold-out|soldout|unavailable|disabled)$/.test(key))
+      return !/^(?:false|0)$/i.test(value);
+    if (/^data-(?:[\w-]+-)?(?:available|on-sale|enabled)$/.test(key))
+      return !/^(?:true|1)$/i.test(value);
+    if (/^data-(?:[\w-]+-)?(?:status|stock|availability)$/.test(key))
+      return !/^(?:available|on[ _-]?sale|in[ _-]?stock|active)$/i.test(value);
+    if (/^(?:title|aria-label|aria-description|alt|data-.+)$/.test(key)) {
+      if (Array.from(value.matchAll(/\b20\d\d\b/g)).some(([date]) => date !== String(year)))
+        return true;
+      if (conflictingTier.test(value)) return true;
+    }
+    return restricted(value);
+  });
+}
+
 function hasRestriction(scope: Cheerio<AnyNode>, year: number, tier?: string) {
-  if (restricted(renderedTicketText(scope))) return true;
-  return scope
-    .find("*")
-    .addBack()
-    .toArray()
-    .some((node) => {
-      if (!("attribs" in node)) return false;
-      return Object.entries(node.attribs).some(([key, value]) => {
-        if (/^data-(?:(?:edition|festival|event)-)?year$/.test(key))
-          return value.trim() !== String(year);
-        if (
-          /^(?:title|aria-label|aria-description|alt|data-(?:edition|event|label|description))$/.test(
-            key,
-          )
-        ) {
-          if (Array.from(value.matchAll(/\b20\d\d\b/g)).some(([date]) => date !== String(year)))
-            return true;
-          if (/\b(?:vip|premium|[12][ -]?(?:days?|päivää?)|soldout)(?=\s|$|[-,:])/i.test(value))
-            return true;
-        }
-        if (tier && (key === "data-group-name" || key === "data-ticket-name"))
-          return value !== tier;
-        if (/^data-(?:sold-out|soldout|unavailable|disabled)$/.test(key))
-          return !/^(?:false|0)$/i.test(value.trim());
-        if (/^data-(?:available|on-sale|enabled)$/.test(key))
-          return !/^(?:true|1)$/i.test(value.trim());
-        if (/^data-(?:status|stock|availability|sale-status|ticket-status)$/.test(key))
-          return !/^(?:available|on[ _-]?sale|in[ _-]?stock|active)$/i.test(value.trim());
-        return restricted(value);
-      });
-    });
+  return (
+    restricted(renderedTicketText(scope)) ||
+    scope
+      .find("*")
+      .addBack()
+      .toArray()
+      .some((node) => conflictingAttributes(node, year, tier))
+  );
+}
+
+// Exempt only a complete, single-tier sellout statement. A VIP prefix alone
+// does not identify the subject of every clause in a mixed notice.
+function onlyOtherTierSoldOut(message: string) {
+  const normalized = message
+    .replace(/[\s-]+/g, " ")
+    .replace(/[.!]+$/, "")
+    .trim();
+  return (
+    /^(?:vip|[12] päivän) liput (?:(?:on|ovat) )?(?:loppuun ?myyty|myyty loppuun|loppuneet)$/i.test(
+      normalized,
+    ) || /^(?:vip|[12] day) (?:tickets|passes) (?:are )?sold out$/i.test(normalized)
+  );
 }
 
 // These labels identify distinct products on the Finnish and English pages.
@@ -151,6 +176,13 @@ const otherTier =
   /^(?:[12] (?:PÄIVÄÄ?|DAYS?)|(?:TUSKA )?VIP(?:[- ](?:LIPUT|TICKETS))?|.*\(TUSKA VIP\))(?=\s|$)/i;
 
 function clearSaleSection($: CheerioAPI, section: Cheerio<Element>, year: number) {
+  if (
+    section
+      .parents()
+      .toArray()
+      .some((node) => conflictingAttributes(node, year))
+  )
+    return false;
   // Sale alerts may precede the purchase block. Do not treat an unrelated
   // tier announcement as a restriction on the ordinary weekend pass.
   const alerts = $('[role="alert"], [role="status"], [aria-live], .alert, .notice')
@@ -160,8 +192,7 @@ function clearSaleSection($: CheerioAPI, section: Cheerio<Element>, year: number
     const alert = $(node);
     if (alert.closest(section).length || alert.find(section).length) continue;
     const message = renderedTicketText(alert);
-    if (otherTier.test(message) && !/3 (?:päiv|day)/i.test(message)) continue;
-    if (restricted(message)) return false;
+    if (restricted(message) && !onlyOtherTierSoldOut(message)) return false;
   }
   const common = section.clone();
   common
@@ -225,7 +256,7 @@ function ordinaryGroup($: CheerioAPI, card: Cheerio<AnyNode>, tier: string, year
 
 function hasWeekendSale($: CheerioAPI, year: number) {
   const cards = $("section[data-ticket-info-title] article.ticket-info__ticket").filter((_, node) =>
-    /^(?:3 PÄIVÄÄ|3 DAYS)$/.test($(node).find("h3").text().trim()),
+    weekendTier.test($(node).find("h3").text().trim()),
   );
   if (cards.length !== 1) return false;
   const heading = cards.find("h3");

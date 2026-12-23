@@ -1,6 +1,6 @@
 import type { AnyNode } from "domhandler";
 import type { CheerioAPI, Cheerio } from "cheerio";
-import postcss from "postcss";
+import postcss, { type Rule } from "postcss";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
 
 // Apply the same conservative rules to inline and embedded declarations.
@@ -53,11 +53,16 @@ export function markConcealedEvidence($: CheerioAPI) {
       sheet.walkAtRules((rule) => {
         if (/^import$/i.test(rule.name)) throw new Error("Unresolved import");
       });
-      sheet.walkRules((rule) => {
-        const risky = rule.nodes.some(
-          (node) => node.type === "decl" && !safeDeclaration(node.prop, node.value),
-        );
-        if (!risky) return;
+      // Declarations inside nested @media / @supports still belong to the
+      // enclosing selector. Never assume an unknown condition is inactive.
+      const riskyRules = new Set<Rule>();
+      sheet.walkDecls((decl) => {
+        if (safeDeclaration(decl.prop, decl.value)) return;
+        let owner = decl.parent;
+        while (owner?.type === "atrule") owner = owner.parent;
+        if (owner?.type === "rule") riskyRules.add(owner);
+      });
+      for (const rule of riskyRules) {
         // A comma-separated list may contain both decoration and evidence.
         for (const selector of rule.selectors) {
           if (/::(?:before|after)$/i.test(selector)) continue;
@@ -73,7 +78,7 @@ export function markConcealedEvidence($: CheerioAPI) {
             throw new Error("Unsupported selector");
           for (const node of $.root().find(selector).toArray()) hidden.add(node);
         }
-      });
+      }
     }
   } catch {
     return false;
