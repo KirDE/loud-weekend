@@ -8,20 +8,28 @@ import {
   registerRecipeDraft,
 } from "../lib/ingestion/recipes/drafts.ts";
 import { RECIPE_PROGRAM_ENGINE } from "../lib/ingestion/recipe-program/protocol.ts";
-import { moveRecipeSource, sourceMoveAction } from "../lib/ingestion/recipes/source-move.ts";
+import {
+  moveRecipeSource,
+  registerRecipeSource,
+  sourceMoveAction,
+  sourceRegisterAction,
+} from "../lib/ingestion/recipes/source-move.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 
-test("an administrator moves an idle source to its new address without touching its schedule", async (t) => {
-  const key = "source-move-" + randomUUID();
-  const before = "https://festival.example.test/old/article/";
-  const after = "https://festival.example.test/new/article/";
+test.after(() => db.$disconnect());
+
+/** A fixture festival with a current 2027 edition and an administrator. */
+async function fixture(name: string) {
+  const key = `${name}-${randomUUID()}`;
   const admin = await db.user.create({ data: { email: key + "@example.test", role: "ADMIN" } });
+  const edition = { status: "TBA", ticketStatus: "UNKNOWN", completeness: "TBA" } as const;
+  const sourceUpdatedAt = new Date();
   const festival = await db.festival.create({
     data: {
       slug: key,
-      name: "Synthetic moved source",
+      name: "Synthetic source",
       city: "Fixture city",
       country: "Fixture country",
       countryCode: "DE",
@@ -29,19 +37,22 @@ test("an administrator moves an idle source to its new address without touching 
       genres: [],
       catalogOrder: 9100,
       editions: {
-        create: {
-          year: 2027,
-          recordState: "CURRENT",
-          status: "TBA",
-          ticketStatus: "UNKNOWN",
-          completeness: "TBA",
-          sourceUpdatedAt: new Date(),
-        },
+        create: [
+          { ...edition, sourceUpdatedAt, year: 2027, recordState: "CURRENT" },
+          { ...edition, sourceUpdatedAt, year: 2026, recordState: "ARCHIVED" },
+        ],
       },
     },
-    include: { editions: true },
+    include: { editions: { orderBy: { year: "desc" } } },
   });
-  const editionId = festival.editions[0].id;
+  return { key, admin, festival, editions: festival.editions };
+}
+
+test("an administrator moves an idle source to its new address without touching its schedule", async (t) => {
+  const { key, admin, festival, editions } = await fixture("source-move");
+  const before = "https://festival.example.test/old/article/";
+  const after = "https://festival.example.test/new/article/";
+  const editionId = editions[0].id;
   const nextRunAt = new Date(Date.now() + 86_400_000);
   const settings = {
     festivalId: festival.id,
@@ -75,7 +86,6 @@ test("an administrator moves an idle source to its new address without touching 
       where: { id: { in: [sourceId, other.id] } },
       data: { enabled: false },
     });
-    await db.$disconnect();
   });
   const command = {
     operation: "moveSource" as const,
@@ -177,4 +187,66 @@ test("an administrator moves an idle source to its new address without touching 
   const cleared = await db.festivalSource.findUniqueOrThrow({ where });
   assert.equal(cleared.url, after);
   assert.equal(cleared.followLinkPattern, null);
+});
+
+test("an administrator registers a page of the current edition once, without a fetch or parser", async (t) => {
+  const { key, admin, festival, editions } = await fixture("source-register");
+  const [{ id: editionId }, { id: archivedId }] = editions;
+  const url = "https://festival.example.test/news/";
+  t.after(() => db.festivalSource.deleteMany({ where: { festivalSlug: key } }));
+  const command = {
+    operation: "registerSource" as const,
+    festivalSlug: key,
+    editionId,
+    url,
+    refreshPolicy: "every_3_days" as const,
+    reason: "The organizer opened a news page",
+  };
+  const register = (change = {}, actorId = admin.id) =>
+    registerRecipeSource(db, { ...command, ...change }, actorId);
+
+  await assert.rejects(register({}, "no-admin"), RecipeAdministratorRequiredError);
+  for (const change of [{ editionId: archivedId }, { festivalSlug: "other-festival" }])
+    await assert.rejects(register(change), RecipeSelectionConflictError);
+  for (const change of [
+    { url: "http://festival.example.test/" },
+    { url: url + "?page=1" },
+    { refreshPolicy: "hourly" },
+    { reason: " " },
+    { parserKey: "json_ld_event" },
+  ])
+    await assert.rejects(register(change), { name: "ZodError" });
+  const where = { festivalSlug: key };
+  assert.equal(await db.festivalSource.count({ where }), 0);
+
+  const started = Date.now();
+  const receipt = await register();
+  const row = await db.festivalSource.findUniqueOrThrow({ where: { id: receipt.sourceId } });
+  assert.equal(row.enabled, true);
+  assert.equal(row.festivalId, festival.id);
+  assert.equal(row.editionId, editionId);
+  assert.equal(row.editionYear, 2027);
+  assert.equal(row.parserKey, "manual_review");
+  assert.equal(row.cadenceSeconds, 259_200);
+  assert.equal(row.lastAttemptAt, null);
+  assert.ok(row.nextRunAt && row.nextRunAt.getTime() >= started + 259_200_000);
+  assert.deepEqual(await register(), receipt, "a retry returns the registered source");
+  await assert.rejects(register({ refreshPolicy: "daily" }), RecipeSelectionConflictError);
+  assert.deepEqual(await db.festivalSource.findMany({ where }), [row]);
+  const audits = await db.adminAuditEntry.findMany({
+    where: { action: sourceRegisterAction, resourceKey: row.id },
+  });
+  assert.deepEqual(
+    audits.map(({ id, actorId, afterValue, metadata }) => ({ id, actorId, afterValue, metadata })),
+    [
+      {
+        id: receipt.auditId,
+        actorId: admin.id,
+        afterValue: { url, refreshPolicy: "every_3_days" },
+        metadata: { festivalSlug: key, editionId, reason: command.reason },
+      },
+    ],
+  );
+  await db.festivalSource.update({ where: { id: row.id }, data: { enabled: false } });
+  await assert.rejects(register(), RecipeSelectionConflictError, "a retired source stays retired");
 });

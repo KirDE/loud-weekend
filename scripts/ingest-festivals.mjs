@@ -8,21 +8,15 @@ import { purgeDueRecipeCaptureBodies } from "../lib/ingestion/recipes/capture-st
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 
 const args = process.argv.slice(2);
-const option = (name) => args.find((value) => value.startsWith(name + "="))?.slice(name.length + 1);
 if (!process.env.DATABASE_URL || !args.includes("--db-due") || !args.includes("--publish"))
   throw new Error("The importer requires DATABASE_URL, --db-due and --publish");
-const unknown = args.find(
-  (value) => !/^--(?:db-due|publish|output=.*|max-fetch-errors=.*)$/.test(value),
+// One source runs per call, so any failure fails the call: no other limit is accepted.
+const known = /^--(?:db-due|publish|output=.+|max-fetch-errors=0)$/;
+if (!args.every((value) => known.test(value))) throw new Error("Unknown importer option");
+const outputDirectory = path.resolve(
+  args.find((value) => value.startsWith("--output="))?.slice("--output=".length) ??
+    "outputs/ingestion",
 );
-if (unknown) throw new Error("Unknown importer option");
-// Reject malformed controls before acquiring a lease; no invalid invocation
-// should strand a claimed source until its TTL expires.
-const maxFetchErrors = Number(
-  option("--max-fetch-errors") ?? process.env.INGESTION_MAX_FETCH_ERRORS ?? 0,
-);
-if (!Number.isInteger(maxFetchErrors) || maxFetchErrors < 0)
-  throw new Error("Invalid maximum fetch error count");
-const outputDirectory = path.resolve(option("--output") || "outputs/ingestion");
 await mkdir(outputDirectory, { recursive: true });
 
 /** Host scripts read only these fixed labels, never a source URL or exception text. */

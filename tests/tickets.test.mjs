@@ -4,7 +4,6 @@ import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ticketPresentation, hasAvailableTickets } from "../lib/tickets.ts";
 import { festivalMusicEvent } from "../lib/seo.ts";
-import { factsSchema } from "../lib/ingestion/agent-contract.ts";
 import { FestivalComparisonTicket } from "../components/FestivalComparison.tsx";
 import { FestivalDetail } from "../components/FestivalDetail.tsx";
 import { LanguageProvider, translate } from "../components/LanguageProvider.tsx";
@@ -29,7 +28,6 @@ for (const [status, label] of cases) {
       ticketsUrl: "https://festival.example.test/tickets",
     };
     const before = structuredClone(item);
-    assert.equal(factsSchema.parse({ ticketStatus: status }).ticketStatus, status);
     assert.deepEqual(ticketPresentation(item), { status, href: item.ticketsUrl, label });
     assert.equal(hasAvailableTickets(item), ["available", "low"].includes(status));
     const event = festivalMusicEvent(item);
@@ -73,13 +71,11 @@ test("missing links and legacy unavailable never invent sold-out or actionable o
       undefined,
     );
   }
-  assert.equal(factsSchema.safeParse({ ticketStatus: "maybe_sold_out" }).success, false);
 });
 
 test("unticketed admission is explicit across ingestion, EN/DE/RU, filters and SEO", () => {
   for (const ticketsUrl of [undefined, "https://festival.example.test/camping"]) {
     const item = { ...festival, ticketStatus: "free", ticketsUrl };
-    assert.equal(factsSchema.parse({ ticketStatus: "free" }).ticketStatus, "free");
     assert.deepEqual(ticketPresentation(item), {
       status: "free",
       href: item.officialUrl,

@@ -1,10 +1,10 @@
 import { claimRecipeSourceLease } from "../../lib/ingestion/lease.ts";
-import { prepareImportEvent } from "../../lib/ingestion/import-events.ts";
 import { changeRecipeActivation } from "../../lib/ingestion/recipes/activation.ts";
 import { registerRecipeDraft } from "../../lib/ingestion/recipes/drafts.ts";
 import { executeDueRecipe } from "../../lib/ingestion/recipes/due-worker.ts";
 import {
   lineupReviewEvent,
+  prepareRecipeImportEvent,
   readRecipeImportEvent,
 } from "../../lib/ingestion/recipes/import-event.ts";
 import { readCatalog } from "../../lib/catalog/repository.ts";
@@ -28,8 +28,8 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { createServer } from "node:http";
 import test from "node:test";
+import sharp from "sharp";
 
 const databaseUrl = process.env.DATABASE_URL;
 requireLocalDisposableDatabase(databaseUrl);
@@ -37,72 +37,8 @@ const db = createPrismaClient();
 const port = 3244;
 const origin = `http://127.0.0.1:${port}`;
 let app;
-const sourceOrigin = "http://127.0.0.1:3250";
-const requests = [];
+const sourceOrigin = "https://source.example.test";
 const ticketsUrl = "https://tickets.example.test/integration";
-let primaryFails = false;
-let primaryOffersWithoutEdition = false;
-let primaryHasDatedFallback = false;
-let observedTicketsUrl = ticketsUrl;
-let includePerformer = false;
-let includeAnotherEvent = false;
-let primaryStartDate;
-let observedCity = "Wacken Preview";
-const performer = "Example Metal Band";
-const replacementTicketsUrl = "https://tickets.example.test/replacement";
-let originalStartDate = "2027-07-28";
-let datesChanged = false;
-const correctedStartDate = "2027-07-29";
-const sourceServer = createServer((request, response) => {
-  requests.push(request.url);
-  if (request.url === "/failing" || primaryFails) {
-    response.writeHead(503, { "retry-after": "0" });
-    response.end("unavailable");
-    return;
-  }
-  assert.ok(request.url === "/primary" || request.url === "/dates");
-  const startDate =
-    request.url === "/primary"
-      ? (primaryStartDate ?? originalStartDate)
-      : datesChanged
-        ? correctedStartDate
-        : originalStartDate;
-  const event = {
-    "@context": "https://schema.org",
-    "@type": "MusicEvent",
-    name: "Wacken Open Air",
-    startDate,
-    ...(includePerformer && { performer: [{ "@type": "MusicGroup", name: performer }] }),
-    endDate: "2027-07-31",
-    location: { "@type": "Place", address: { addressLocality: observedCity } },
-    offers: {
-      "@type": "Offer",
-      url: observedTicketsUrl,
-      ...(request.url === "/primary" && { availability: "https://schema.org/SoldOut" }),
-    },
-  };
-  if (request.url === "/primary" && primaryOffersWithoutEdition) {
-    delete event.startDate;
-    delete event.endDate;
-    event.offers.availability = "https://schema.org/InStock";
-  }
-  response.setHeader("content-type", "text/html");
-  const fallback =
-    request.url === "/primary" && primaryOffersWithoutEdition && primaryHasDatedFallback
-      ? `<meta property="event:start_time" content="${startDate}">`
-      : "";
-  const otherEvent =
-    request.url === "/primary" && includeAnotherEvent
-      ? `<script type="application/ld+json">${JSON.stringify({
-          "@type": "MusicEvent",
-          name: "Another event",
-          startDate: "2027-08-01",
-        })}</script>`
-      : "";
-  response.end(
-    `${fallback}<script type="application/ld+json">${JSON.stringify(event)}</script>${otherEvent}`,
-  );
-});
 
 class Client {
   cookies = new Map();
@@ -216,8 +152,6 @@ test.before(async () => {
       { ...configured, url: sourceOrigin + "/archived", editionId: archive.id, editionYear: 2026 },
     ],
   });
-  sourceServer.listen(3250, "127.0.0.1");
-  await once(sourceServer, "listening");
   app = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "-p", String(port)], {
     env: {
       ...process.env,
@@ -247,8 +181,6 @@ test.after(async () => {
     app.kill("SIGTERM");
     await once(app, "exit");
   }
-  sourceServer.close();
-  await once(sourceServer, "close");
   await db.$disconnect();
 });
 
@@ -1422,35 +1354,57 @@ test("persisted admin drafts, decisions, conflicts, authorization and audit inva
 
   const refreshPath = "/api/admin/refresh/wacken-open-air";
   assert.equal((await admin.json(`${refreshPath}?year=2026`, "POST")).status, 404);
-  assert.deepEqual(requests, []);
 
-  const refresh = await admin.json(`${refreshPath}?year=2027`, "POST");
-  assert.equal(refresh.status, 201);
-  const successfulRun = await refresh.json();
-  assert.equal(successfulRun.editionYear, 2027);
-  assert.equal(successfulRun.status, "PARTIAL");
-  assert.equal(successfulRun.checked, 2);
-  assert.equal(successfulRun.failed, 1);
-  assert.equal(successfulRun.queued, 1);
-  assert.deepEqual([...new Set(requests)].sort(), ["/dates", "/failing", "/primary"]);
-  datesChanged = true;
-  const followup = await admin.json(`${refreshPath}?year=2027`, "POST");
-  assert.equal(followup.status, 201);
-  assert.equal((await followup.json()).queued, 1);
-  const observations = await db.adminChange.findMany({
-    where: { resourceKey: "wacken-open-air", parserRunId: { not: null } },
+  // Only a selected recipe can check a source; without one nothing runs or is recorded.
+  const unselected = await admin.json(`${refreshPath}?year=2027`, "POST");
+  assert.equal(unselected.status, 409);
+  assert.match(await unselected.text(), /has a selected recipe/);
+  assert.equal(await db.adminParserRun.count(), 0);
+
+  // Proposals queued by an earlier refresh stay decidable.
+  const observedEdition = await db.festivalEdition.findFirstOrThrow({
+    where: { festival: { slug: "wacken-open-air" }, year: 2027 },
   });
-  const ticketChange = observations.find(({ field }) => field === "ticketStatus");
-  const datesChange = observations.find(({ field }) => field === "startDate");
-  assert.equal(observations.length, 2);
-  assert.ok(ticketChange && datesChange);
-  assert.notEqual(ticketChange.parserRunId, datesChange.parserRunId);
-  assert.notEqual(ticketChange.sourceEvidence.refreshId, datesChange.sourceEvidence.refreshId);
-  assert.equal(ticketChange.field, "ticketStatus");
-  assert.equal(ticketChange.beforeValue, "unknown");
-  assert.equal(ticketChange.afterValue, "sold_out");
-  assert.equal(ticketChange.sourceEvidence.editionYear, 2027);
-  assert.equal(ticketChange.sourceEvidence.evidence[0].sourceUrl, sourceOrigin + "/primary");
+  const observedUrl = sourceOrigin + "/primary";
+  const queuedRun = await db.adminParserRun.create({
+    data: {
+      festivalSlug: "wacken-open-air",
+      sourceId: "earlier-source",
+      adapter: "json_ld_event",
+      status: "SUCCEEDED",
+      startedAt: new Date("2026-01-01T10:00:00Z"),
+      finishedAt: new Date("2026-01-01T10:01:00Z"),
+      log: [{ message: "Parse completed" }],
+    },
+  });
+  const resource = await db.adminResourceState.findUnique({
+    where: {
+      resourceKind_resourceKey: { resourceKind: "FESTIVAL", resourceKey: "wacken-open-air" },
+    },
+  });
+  const queueObserved = (field, beforeValue, afterValue) =>
+    db.adminChange.create({
+      data: {
+        resourceKind: "FESTIVAL",
+        resourceKey: "wacken-open-air",
+        field,
+        beforeValue,
+        afterValue,
+        baseRevision: resource?.revision ?? 0,
+        parserRunId: queuedRun.id,
+        sourceEvidence: {
+          kind: "scoped-refresh",
+          refreshId: randomUUID(),
+          editionId: observedEdition.id,
+          editionYear: 2027,
+          evidence: [
+            { field, sourceUrl: observedUrl, observedAt: "2026-01-01T10:00:00Z", excerpt: field },
+          ],
+        },
+      },
+    });
+  const ticketChange = await queueObserved("ticketStatus", "unknown", "sold_out");
+  const datesChange = await queueObserved("startDate", "2027-07-28", "2027-07-29");
 
   async function publicTicketStatus() {
     const response = await anonymous.json("/festivals/wacken-open-air/");
@@ -1469,17 +1423,6 @@ test("persisted admin drafts, decisions, conflicts, authorization and audit inva
 
   // Legacy proposals could accidentally publish to a later edition whose prior
   // value happened to match. Even an otherwise valid review cannot bind them.
-  const legacyRun = await db.adminParserRun.create({
-    data: {
-      festivalSlug: "wacken-open-air",
-      sourceId: sourceOrigin + "/primary",
-      adapter: "json_ld_event",
-      status: "SUCCEEDED",
-      startedAt: new Date("2026-01-01T10:00:00Z"),
-      finishedAt: new Date("2026-01-01T10:01:00Z"),
-      log: [],
-    },
-  });
   const legacyChange = await db.adminChange.create({
     data: {
       resourceKind: "FESTIVAL",
@@ -1488,7 +1431,7 @@ test("persisted admin drafts, decisions, conflicts, authorization and audit inva
       beforeValue: ticketChange.beforeValue,
       afterValue: ticketChange.afterValue,
       baseRevision: ticketChange.baseRevision,
-      parserRunId: legacyRun.id,
+      parserRunId: queuedRun.id,
       sourceEvidence: ticketChange.sourceEvidence.evidence,
     },
   });
@@ -1507,18 +1450,10 @@ test("persisted admin drafts, decisions, conflicts, authorization and audit inva
   assert.equal(await publicTicketStatus(), "unknown");
   assert.equal((await admin.json(legacyPath, "POST", { decision: "reject" })).status, 200);
 
-  const attempts = requests.filter((path) => path === "/failing").length;
-  const replay = await admin.json(`${refreshPath}?year=2027`, "POST");
-  assert.equal(replay.status, 201);
-  const repeated = await replay.json();
-  assert.equal(repeated.skipped, 1);
-  assert.equal(repeated.queued, 0);
-  assert.equal(requests.filter((path) => path === "/failing").length, attempts);
-
   // Normal ingestion may already have applied a reviewed value.
   await db.festivalEdition.update({
     where: { id: datesChange.sourceEvidence.editionId },
-    data: { startDate: new Date(`${correctedStartDate}T00:00:00Z`) },
+    data: { startDate: new Date("2027-07-29T00:00:00Z") },
   });
   const approveDates = await admin.json(`/api/admin/changes/${datesChange.id}`, "POST", {
     decision: "approve",
@@ -1539,207 +1474,19 @@ test("persisted admin drafts, decisions, conflicts, authorization and audit inva
     await db.catalogPlaylistRefresh.count({ where: { publicationId: publication.id } }),
     0,
   );
-  originalStartDate = correctedStartDate;
-  const afterApproval = await admin.json(`${refreshPath}?year=2027`, "POST");
-  assert.equal(afterApproval.status, 201);
-  assert.equal((await afterApproval.json()).queued, 0);
-
-  const configuredSource = await db.festivalSource.findUniqueOrThrow({
-    where: {
-      festivalSlug_url: { festivalSlug: "wacken-open-air", url: sourceOrigin + "/primary" },
-    },
-  });
   await db.festivalSource.updateMany({
     where: { festivalSlug: "wacken-open-air", editionYear: 2027 },
     data: { enabled: false },
   });
-  const beforeDisabledRuns = await db.adminParserRun.count();
   assert.equal((await admin.json(refreshPath, "POST")).status, 409);
-  assert.equal(await db.adminParserRun.count(), beforeDisabledRuns);
-  await db.festivalSource.update({ where: { id: configuredSource.id }, data: { enabled: true } });
-  // A current source configuration cannot establish the year of a dateless offer.
-  primaryOffersWithoutEdition = true;
-  observedTicketsUrl = replacementTicketsUrl;
-  const unscopedStock = await admin.json(`${refreshPath}?year=2027`, "POST");
-  assert.equal(unscopedStock.status, 201);
-  const stockRun = await unscopedStock.json();
-  assert.equal(stockRun.queued, 0);
-  assert.equal(stockRun.status, "PARTIAL");
-  const stockLog = await (await admin.json(`/api/admin/parser-runs/${stockRun.id}/log`)).json();
-  assert.ok(
-    stockLog.log.some(({ reviewReasons }) =>
-      reviewReasons?.includes(
-        "Ticket availability could not be verified for the selected edition.",
-      ),
-    ),
-  );
-  assert.equal(
-    await db.adminChange.count({ where: { parserRunId: stockRun.id, field: "ticketStatus" } }),
-    0,
-  );
-  assert.equal(await publicTicketStatus(), "sold_out");
-  assert.equal(
-    await db.adminChange.count({ where: { parserRunId: stockRun.id, field: "ticketsUrl" } }),
-    0,
-  );
-  assert.ok(
-    stockLog.log.some(({ reviewReasons }) =>
-      reviewReasons?.includes("Ticket URL could not be verified for the selected edition."),
-    ),
-  );
-  assert.equal(
-    (await db.festivalEdition.findUniqueOrThrow({ where: { id: configuredSource.editionId } }))
-      .ticketsUrl,
-    ticketsUrl,
-  );
+  assert.equal(await db.adminParserRun.count(), 1);
 
-  // A separate parser can date the page without dating the offer it did not extract.
-  primaryHasDatedFallback = true;
-  const mixedOffer = await admin.json(`${refreshPath}?year=2027`, "POST");
-  assert.equal(mixedOffer.status, 201);
-  const mixedRun = await mixedOffer.json();
-  assert.equal(mixedRun.queued, 0);
-  assert.equal(mixedRun.status, "PARTIAL");
-
-  // The same link is eligible once the official event establishes the selected year.
-  primaryOffersWithoutEdition = false;
-  const scopedLink = await admin.json(`${refreshPath}?year=2027`, "POST");
-  assert.equal(scopedLink.status, 201);
-  const linkRun = await scopedLink.json();
-  assert.equal(linkRun.queued, 1);
-  const linkChange = await db.adminChange.findFirstOrThrow({
-    where: { parserRunId: linkRun.id, field: "ticketsUrl" },
-  });
-  assert.equal(linkChange.afterValue, replacementTicketsUrl);
-  assert.equal(
-    (await admin.json(`/api/admin/changes/${linkChange.id}`, "POST", { decision: "approve" }))
-      .status,
-    200,
-  );
-  assert.equal(
-    (await db.festivalEdition.findUniqueOrThrow({ where: { id: configuredSource.editionId } }))
-      .ticketsUrl,
-    replacementTicketsUrl,
-  );
-
-  // A date from the HTML parser does not establish the edition of a JSON-LD roster.
-  primaryOffersWithoutEdition = true;
-  includePerformer = true;
-  const unscopedLineup = await admin.json(`${refreshPath}?year=2027`, "POST");
-  assert.equal(unscopedLineup.status, 201);
-  const unscopedLineupRun = await unscopedLineup.json();
-  assert.equal(unscopedLineupRun.queued, 0);
-  assert.equal(unscopedLineupRun.status, "PARTIAL");
-  const lineupLog = await (
-    await admin.json(`/api/admin/parser-runs/${unscopedLineupRun.id}/log`)
-  ).json();
-  assert.ok(
-    lineupLog.log.some(({ reviewReasons }) =>
-      reviewReasons?.includes("Lineup could not be verified for the selected edition."),
-    ),
-  );
-
-  primaryOffersWithoutEdition = false;
-  const scopedLineup = await admin.json(`${refreshPath}?year=2027`, "POST");
-  assert.equal(scopedLineup.status, 201);
-  const scopedLineupRun = await scopedLineup.json();
-  assert.equal(scopedLineupRun.queued, 1);
-  const scopedLineupChange = await db.adminChange.findFirstOrThrow({
-    where: { parserRunId: scopedLineupRun.id, field: "lineup" },
-  });
-  assert.deepEqual(scopedLineupChange.afterValue, [performer]);
-  assert.equal(
-    (
-      await admin.json(`/api/admin/changes/${scopedLineupChange.id}`, "POST", {
-        decision: "approve",
-      })
-    ).status,
-    200,
-  );
-  assert.match(
-    await (await anonymous.json("/festivals/wacken-open-air/")).text(),
-    /Example Metal Band/,
-  );
-  includePerformer = false;
-
-  // A date from the HTML parser does not date a different parser's venue.
-  primaryOffersWithoutEdition = true;
-  observedCity = "Example Festival City";
-  const unscopedCity = await admin.json(`${refreshPath}?year=2027`, "POST");
-  assert.equal(unscopedCity.status, 201);
-  const unscopedCityRun = await unscopedCity.json();
-  assert.equal(unscopedCityRun.queued, 0);
-  assert.equal(unscopedCityRun.status, "PARTIAL");
-  const cityLog = await (
-    await admin.json(`/api/admin/parser-runs/${unscopedCityRun.id}/log`)
-  ).json();
-  assert.ok(
-    cityLog.log.some(({ reviewReasons }) =>
-      reviewReasons?.includes("City could not be verified for the selected edition."),
-    ),
-  );
-
-  primaryOffersWithoutEdition = false;
-  primaryStartDate = "2027-02-29";
-  const invalidDate = await admin.json(`${refreshPath}?year=2027`, "POST");
-  assert.equal(invalidDate.status, 201);
-  const invalidDateRun = await invalidDate.json();
-  assert.equal(invalidDateRun.queued, 0);
-  const invalidDateLog = await (
-    await admin.json(`/api/admin/parser-runs/${invalidDateRun.id}/log`)
-  ).json();
-  assert.ok(
-    invalidDateLog.log.some(({ reviewReasons }) =>
-      reviewReasons?.includes("JSON-LD Event contains an invalid start date"),
-    ),
-  );
-  primaryStartDate = undefined;
-
-  includeAnotherEvent = true;
-  const ambiguousCity = await admin.json(`${refreshPath}?year=2027`, "POST");
-  assert.equal(ambiguousCity.status, 201);
-  const ambiguousRun = await ambiguousCity.json();
-  assert.equal(ambiguousRun.queued, 0);
-  assert.equal(ambiguousRun.status, "PARTIAL");
-  const ambiguousLog = await (
-    await admin.json(`/api/admin/parser-runs/${ambiguousRun.id}/log`)
-  ).json();
-  assert.ok(
-    ambiguousLog.log.some(({ reviewReasons }) =>
-      reviewReasons?.some((reason) => reason.includes("Multiple JSON-LD Events")),
-    ),
-  );
-  includeAnotherEvent = false;
-
-  const scopedCity = await admin.json(`${refreshPath}?year=2027`, "POST");
-  assert.equal(scopedCity.status, 201);
-  const scopedCityRun = await scopedCity.json();
-  assert.equal(scopedCityRun.queued, 1);
-  const scopedCityChange = await db.adminChange.findFirstOrThrow({
-    where: { parserRunId: scopedCityRun.id, field: "city" },
-  });
-  assert.equal(scopedCityChange.afterValue, observedCity);
-  assert.equal(
-    (await admin.json(`/api/admin/changes/${scopedCityChange.id}`, "POST", { decision: "approve" }))
-      .status,
-    200,
-  );
-  assert.equal(
-    (await db.festival.findUniqueOrThrow({ where: { slug: "wacken-open-air" } })).city,
-    observedCity,
-  );
-
-  primaryFails = true;
-  assert.equal((await admin.json(refreshPath, "POST")).status, 502);
-  const failedRun = await db.adminParserRun.findFirstOrThrow({ orderBy: { startedAt: "desc" } });
-  assert.equal(failedRun.status, "FAILED");
-  assert.equal(await publicTicketStatus(), "sold_out");
-  const logResponse = await admin.json(`/api/admin/parser-runs/${failedRun.id}/log`);
+  const logResponse = await admin.json(`/api/admin/parser-runs/${queuedRun.id}/log`);
   assert.equal(logResponse.status, 200);
   const storedLog = await logResponse.json();
-  assert.equal(storedLog.id, failedRun.id);
-  assert.equal(storedLog.status, "FAILED");
-  assert.deepEqual(storedLog.log, failedRun.log);
+  assert.equal(storedLog.id, queuedRun.id);
+  assert.equal(storedLog.status, "SUCCEEDED");
+  assert.deepEqual(storedLog.log, queuedRun.log);
   assert.equal((await admin.json("/api/admin/parser-runs/missing/log")).status, 404);
 
   const conflictA = await db.adminChange.create({
@@ -2497,7 +2244,7 @@ test("protected lineup events approve the due proof only through the automation 
     assert.deepEqual(result, { status: "reviewPending" });
     const outbox = await readRecipeImportEvent(db, claim.pin.attemptId);
     assert(outbox);
-    return lineupReviewEvent.parse((await prepareImportEvent(db, outbox)).event);
+    return lineupReviewEvent.parse((await prepareRecipeImportEvent(db, outbox)).event);
   };
   const postInspect = (event) => ({ operation: "inspectLineupEvent", event });
   const postApprove = (event, proofSha256) => ({
