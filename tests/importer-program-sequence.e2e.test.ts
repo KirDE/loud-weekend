@@ -188,6 +188,7 @@ async function reviewCompleteProgram(
   documentRoles: Record<string, string>,
   effects: string[],
   reviewOnly: boolean | "lineupChanges" = false,
+  optional = ["status"],
 ) {
   const fields = Object.keys(documentRoles);
   const { revision } = recipe;
@@ -237,7 +238,7 @@ async function reviewCompleteProgram(
           requiredFields: binding.pageSequence
             ? fields.filter((field) =>
                 reviewOnly
-                  ? field !== "status"
+                  ? !optional.includes(field)
                   : field !== "ticketsUrl" && field !== "ticketStatus",
               )
             : ["startDate", "endDate"],
@@ -1871,6 +1872,49 @@ test("a previous claim consumes the first check even after the review pin clears
   }
 });
 
+test("a bill that names only headliners gets the roster decision", async (t) => {
+  const fixture = await sourceFixture(t);
+  const { actorId, scope, where, baseline } = fixture;
+  const { binding, recipe, roles, lead, requestFor } = fullAnnouncementFixture(fixture);
+  const { lineup: _lineup, ...billed } = roles;
+  recipe.source = recipe.source.replace("lineup:[act],", "").replace("i<5", "i<4");
+  recipe.verification = recipe.verification
+    .replace(JSON.stringify(roles), JSON.stringify(billed))
+    .replace("[lead],[act]", "[lead]")
+    .replace("Object.keys(roles).slice(0,5)", 'Object.keys(roles).filter(field=>field!=="status")');
+  const { targetFor } = await reviewCompleteProgram(
+    fixture,
+    { binding, recipe },
+    billed,
+    ["manualReview", "publication", "provider", "otherNotifications", "dateMovedNotification"],
+    "lineupChanges",
+  );
+  const request = requestFor(endDate);
+  await changeRecipeActivation(db, {
+    ...scope,
+    expectedGeneration: 0,
+    reason: "Select a source that names headliners only",
+    target: await targetFor({ revision: null, generation: 0 }, request),
+  });
+  await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
+  assert.deepEqual(await scheduledRun(scope, request)(), { status: "reviewPending" });
+  const { reviewPinId } = await db.festivalSource.findUniqueOrThrow({ where });
+  const queued = await readRecipeImportEvent(db, reviewPinId!);
+  assert(queued?.profile === "candidate" && queued.decision === "pageRosterAdditions");
+  const event = programCandidateReviewEvent.parse((await prepareImportEvent(db, queued)).event);
+  const { reviewProgramRosterEvent } =
+    await import("../lib/ingestion/recipes/program-roster-review.ts");
+  const ready = await reviewProgramRosterEvent(db, { actorId, event });
+  assert(ready.status === "ready", JSON.stringify(ready));
+  const { decisionSha256 } = ready.intent;
+  const approved = await reviewProgramRosterEvent(db, { actorId, event, decisionSha256 });
+  assert.equal(approved.status, "approved");
+  assert.deepEqual(
+    (await baseline()).lineup.map(({ artist, billing }) => [artist.name, billing]),
+    [[lead, "HEADLINER"]],
+  );
+});
+
 for (const mode of [
   "queues an exact",
   "recovers a held",
@@ -1883,6 +1927,8 @@ for (const mode of [
     const publishes = mode.startsWith("with");
     const complete = mode.includes("complete");
     const first = mode.includes("first");
+    // A page may show no artists yet, so its approved scope cannot require them.
+    const optional = first ? ["status", "lineup"] : ["status"];
     const { PROVIDER_REVIEW_WARNING } = await import("../lib/ingestion/policy.ts");
     const fixture = await sourceFixture(t);
     const { actorId, scope, where, baseline, slug, edition } = fixture;
@@ -1897,7 +1943,7 @@ for (const mode of [
       .replace("warnings:[]", `warnings:${warning}`)
       .replace(
         "Object.keys(roles).slice(0,5)",
-        'Object.keys(roles).filter(field=>field!=="status")',
+        `Object.keys(roles).filter(field=>!${JSON.stringify(optional)}.includes(field))`,
       );
 
     if (complete)
@@ -1949,6 +1995,7 @@ for (const mode of [
         ? ["manualReview", "publication", "provider", "otherNotifications", "dateMovedNotification"]
         : ["manualReview"],
       publishes ? "lineupChanges" : true,
+      optional,
     );
     const request =
       (end = endDate): ReturnType<typeof requestFor> =>

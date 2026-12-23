@@ -122,12 +122,13 @@ existing artist-follow notifications. They defer every playlist refresh.
 A source whose other facts may publish on their own can set `reviewLineupChanges`
 without `reviewOnly`. An observation that adds an artist then waits for review as
 a whole. Any other verified observation publishes normally. This stored choice
-replaces festival names in the publication policy. When the complete candidate
-also proves both edition dates, a signed `pageRosterAdditions` decision can append
-the new artists. It also covers the first line-up of a `TBA` edition whose dates
-are already published. A changed status, city or ticket fact does not block the
-decision and stays unpublished until the next ordinary run. A removal, a billing
-change or a changed date still blocks it.
+replaces festival names in the publication policy. When the approved scope requires
+both edition dates, a signed `pageRosterAdditions` decision can append the new
+artists. The lineup and headliner fields may stay optional. The decision also
+covers the first line-up of a `TBA` edition whose dates are already published. A
+changed status, city or ticket fact does not block the decision and stays
+unpublished until the next ordinary run. A removal, a billing change or a changed
+date still blocks it.
 
 One direct HTML program may carry a separate `verification` source. The
 source authority audit and selection bind its SHA-256. The same sandbox
