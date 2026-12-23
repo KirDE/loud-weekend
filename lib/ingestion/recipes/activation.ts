@@ -815,8 +815,8 @@ export async function changeRecipeActivation(
 
       const restoredFirstCheck =
         !reviewedPageRepair &&
-        current?.generation === 1 &&
-        (await restoreFirstCheck(tx, intent.sourceId));
+        current !== null &&
+        (await restoreFirstCheck(tx, intent.sourceId, current.generation));
       let lineupInterval: Prisma.InputJsonValue | undefined;
       let admissionProof: Prisma.InputJsonValue | undefined;
       let archiveProof: Prisma.InputJsonValue | undefined;

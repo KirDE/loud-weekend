@@ -779,13 +779,13 @@ wire limit. Submit only public-source captures, not credentials or private data.
   a supported, separately authorized decision, or use `reject` with that exact
   candidate, capture, digest and reason. Ordinary scheduled ingestion can
   collect fresh evidence and apply its usual policy on the next due attempt.
-- `scheduleFirstCheck` moves the next healthy cadence slot to now for the
-  first selection (`generation: 1`) before any recipe claim. Supply the
+- `scheduleFirstCheck` moves the next cadence slot to now, once for each
+  selection and only before a worker claims that generation. Supply the
   exact `sourceId`, `editionId`, `revision`, `generation` and a short `reason`.
-  The selected executable must have a verified page sequence for exactly
-  `status` on the entry and `lineup` on a child page, with publication
-  permitted by its approval. A lease, review pin, manual pause, failure or
-  retry deadline blocks scheduling. Only the normal due worker can collect
+  The selection must be an executable program. A lease, manual pause or retry
+  deadline blocks scheduling. A failure recorded before the first claim
+  belongs to the replaced recipe, so it does not block, and its count stays
+  until a run succeeds. The run keeps the shared origin budget. Only the normal due worker can collect
   and process the observation. The same administrator can repeat the request
   for the active selection to recover its `auditId`, `originalNextRunAt` and
   `scheduledAt`. Changing selection before claim restores the original time
