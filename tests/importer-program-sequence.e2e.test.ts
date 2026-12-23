@@ -1829,6 +1829,44 @@ test("replacing a recipe before its first check restores the normal cadence", as
   assert.equal(source.nextRunAt?.toISOString(), receipt.originalNextRunAt);
 });
 
+test("each new selection gets one first check, also after a failure of the replaced recipe", async (t) => {
+  const { scope, actorId, where, request, targetFor } = await activateRoster(t);
+  const attemptedAt = new Date();
+  await db.recipeAttemptPin.create({
+    data: {
+      id: randomUUID(),
+      sourceId: scope.sourceId,
+      revision: 1,
+      generation: 1,
+      claimedAt: attemptedAt,
+    },
+  });
+  const change = { ...scope, reason: "Replace the failing recipe" };
+  await changeRecipeActivation(db, { ...change, expectedGeneration: 1, target: null });
+  const target = await targetFor({ revision: null, generation: 2 }, request);
+  await changeRecipeActivation(db, { ...change, expectedGeneration: 2, target });
+  const failed = await db.festivalSource.update({
+    where,
+    data: {
+      lastAttemptAt: attemptedAt,
+      lastError: "fetch_error",
+      failureStartedAt: attemptedAt,
+      consecutiveFailures: 3,
+      nextRunAt: new Date(attemptedAt.getTime() + 7 * 86400_000),
+    },
+  });
+  const command = { ...firstCheckCommand(scope), generation: 3 };
+  const receipt = await scheduleFirstCheck(db, command, actorId);
+  const due = await db.festivalSource.findUniqueOrThrow({ where });
+  assert.equal(due.nextRunAt?.toISOString(), receipt.scheduledAt);
+  assert.equal(due.consecutiveFailures, failed.consecutiveFailures);
+  assert.equal((await scheduledRun(scope, request)()).status, "published");
+  const done = await db.festivalSource.findUniqueOrThrow({ where });
+  assert.equal(done.consecutiveFailures, 0);
+  assert.deepEqual(await scheduleFirstCheck(db, command, actorId), receipt);
+  assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), done);
+});
+
 test("a previous claim consumes the first check even after the review pin clears", async (t) => {
   const { scope, actorId, where } = await activateRoster(t);
   const claimedAt = new Date();
@@ -1851,11 +1889,13 @@ for (const mode of [
   "recovers a held",
   "with publishing facts queues an exact",
   "with a complete roster queues an exact",
+  "with a first line-up queues an exact",
 ]) {
   test(`manual page-sequence billing ${mode} roster review`, async (t) => {
     const recovery = mode === "recovers a held";
     const publishes = mode.startsWith("with");
     const complete = mode.includes("complete");
+    const first = mode.includes("first");
     const { PROVIDER_REVIEW_WARNING } = await import("../lib/ingestion/policy.ts");
     const fixture = await sourceFixture(t);
     const { actorId, scope, where, baseline, slug, edition } = fixture;
@@ -1911,7 +1951,7 @@ for (const mode of [
     }
     await db.festivalEdition.update({
       where: { id: edition.id },
-      data: { ticketsUrl: link, ticketStatus: "AVAILABLE" },
+      data: first ? { status: "TBA" } : { ticketsUrl: link, ticketStatus: "AVAILABLE" },
     });
     const before = await baseline();
     const { targetFor } = await reviewCompleteProgram(
@@ -2128,5 +2168,17 @@ for (const mode of [
     );
     assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), source);
     await checkHold?.();
+    if (!first) return;
+    // The remaining verified facts no longer wait for the line-up.
+    await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
+    assert.equal((await scheduledRun(scope, request())()).status, "published");
+    const next = await baseline();
+    assert.equal(next.status, "PARTIAL");
+    assert.deepEqual(next.tickets, {
+      ...next.tickets,
+      ticketsUrl: link,
+      ticketStatus: "AVAILABLE",
+    });
+    assert.deepEqual(next.lineup, after.lineup);
   });
 }

@@ -87,8 +87,10 @@ without `reviewOnly`. An observation that adds an artist then waits for review a
 a whole. Any other verified observation publishes normally. This stored choice
 replaces festival names in the publication policy. When the complete candidate
 also proves both edition dates, a signed `pageRosterAdditions` decision can append
-the new artists. A mix of added artists and other changes, including a removal,
-stays on hold.
+the new artists. It also covers the first line-up of a `TBA` edition whose dates
+are already published. A changed status, city or ticket fact does not block the
+decision and stays unpublished until the next ordinary run. A removal, a billing
+change or a changed date still blocks it.
 
 One direct HTML program may carry a separate `verification` source. The
 source authority audit and selection bind its SHA-256. The same sandbox
@@ -723,13 +725,13 @@ wire limit. Submit only public-source captures, not credentials or private data.
   a supported, separately authorized decision, or use `reject` with that exact
   candidate, capture, digest and reason. Ordinary scheduled ingestion can
   collect fresh evidence and apply its usual policy on the next due attempt.
-- `scheduleFirstCheck` moves the next healthy cadence slot to now for the
-  first selection (`generation: 1`) before any recipe claim. Supply the
+- `scheduleFirstCheck` moves the next cadence slot to now, once for each
+  selection and only before a worker claims that generation. Supply the
   exact `sourceId`, `editionId`, `revision`, `generation` and a short `reason`.
-  The selected executable must have a verified page sequence for exactly
-  `status` on the entry and `lineup` on a child page, with publication
-  permitted by its approval. A lease, review pin, manual pause, failure or
-  retry deadline blocks scheduling. Only the normal due worker can collect
+  The selection must be an executable program. A lease, manual pause or retry
+  deadline blocks scheduling. A failure recorded before the first claim
+  belongs to the replaced recipe, so it does not block, and its count stays
+  until a run succeeds. The run keeps the shared origin budget. Only the normal due worker can collect
   and process the observation. The same administrator can repeat the request
   for the active selection to recover its `auditId`, `originalNextRunAt` and
   `scheduledAt`. Changing selection before claim restores the original time
@@ -1258,6 +1260,7 @@ verifier must identify the specific holding page and return exactly
 HTML capture records an unchanged observation without a notification. A new
 announcement, unknown markup or disagreement requires investigation through
 the normal parser failure path. Neither mode grants any publication rights.
+Both modes also serve a `manual_review` source.
 
 An executable candidate may take over a direct archive check
 with `evidenceAuthority.archiveOnly: true` and an empty `allowedFields`.

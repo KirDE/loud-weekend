@@ -539,6 +539,7 @@ async function fixture(
   const locality = witness === "visibleLocality";
   const stock = witness === "stockStatement";
   const camping = witness === "camping";
+  const manual = camping || witness === "quiet";
   const unranked = witness === "unranked";
   const undated = witness === "undated";
   const quiet = witness === "quiet";
@@ -590,8 +591,8 @@ async function fixture(
       editionId: edition.id,
       editionYear,
       url,
-      strategies: camping ? ["manual_review"] : ["json_ld_event", "html_fallback"],
-      parserKey: camping ? "manual_review" : "json_ld_event+html_fallback",
+      strategies: manual ? ["manual_review"] : ["json_ld_event", "html_fallback"],
+      parserKey: manual ? "manual_review" : "json_ld_event+html_fallback",
       refreshPolicy: "daily",
       cadenceSeconds,
       nextRunAt: new Date(Date.now() + 60_000),
