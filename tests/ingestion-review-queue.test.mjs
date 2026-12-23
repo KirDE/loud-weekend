@@ -609,11 +609,16 @@ test("distinct evidence fingerprints remain separate and older evidence stays li
   const oldCase = result.entries.find((e) => e.candidate.id === "old");
   assert.deepEqual(oldCase.candidate.staleReasons, ["importer_retired"]);
   assert.equal(oldCase.actionable, false);
-  await assert.rejects(
-    readReviewQueue(fakeDb([source()], [older, newer], [older.attempt, newer.attempt]), {
-      limit: 1,
-    }),
-    /exceeds limit/,
+  const bounded = await readReviewQueue(
+    fakeDb([source()], [older, newer], [older.attempt, newer.attempt]),
+    { limit: 1 },
+  );
+  assert.deepEqual(
+    [
+      bounded.entries.map(({ kind, actionable }) => [kind, actionable]),
+      bounded.omittedHistoryCount,
+    ],
+    [[["unverified_source", true]], 2],
   );
 });
 

@@ -25,7 +25,7 @@ Configure `DATABASE_URL` through the scheduler's secret environment, preferably 
 a PostgreSQL role permitted only SELECT on the relevant tables. Never include it in prompts or artifacts.
 The CLI uses a RepeatableRead transaction and `SET TRANSACTION READ ONLY`, so PostgreSQL
 also rejects writes. It has no fetch, model, publication, decision, notification, or filesystem
-write paths. JSON goes only to stdout; exit 0 means a complete export. Exit 1 returns a fixed,
+write paths. JSON goes only to stdout; exit 0 means that all open work is exported. Exit 1 returns a fixed,
 sanitized JSON error on stdout, without driver diagnostics, URLs, credentials, or a partial
 queue. Do not treat errors as an empty queue. Capture output only in an access-controlled
 review artifact; this export is not intended for public publication.
@@ -150,15 +150,15 @@ capture lineage rather than using the candidate's mutable normalized payload.
 This preflight itself does not change catalogue data. Historical replay remains
 subject to capture retention.
 
-All scans have sentinel bounds: 1,000 sources, 1,000 pending REVIEW candidates, and 100
-evidence rows and 100 diff rows per scanned candidate. At most 2,000 identities receive one
-latest-attempt lookup each (`findFirst`, not an unbounded history read). Any sentinel overflow aborts the
-whole export, even if some rows might later be suppressed. If the deduplicated queue exceeds
-`--limit`, the whole export also fails; there is no silent slicing or incomplete-success mode.
-An operator can raise the output limit up to 100 or investigate backlog through a separate
-approved workflow. Transaction max wait is 5 seconds and timeout 30 seconds. Row counts are
-bounded; existing JSON normalized payload sizes are not bounded by this CLI. No schema or
-index changes are made.
+All scans have sentinel bounds: 1,000 sources, 1,000 pending REVIEW candidates, and 100 evidence rows and
+100 diff rows per scanned candidate. At most 2,000 identities receive one latest-attempt lookup each
+(`findFirst`, not an unbounded history read). Any sentinel overflow aborts the whole export, even if some
+rows might later be suppressed. If the open work exceeds `--limit`, the whole export also fails. Read-only
+history of the retired importer fills the remaining space, and `omittedHistoryCount` states how many of its
+entries are left out. An operator can raise the output limit up to 100 or investigate backlog through a
+separate approved workflow. Transaction max wait is 5 seconds and timeout 30 seconds. Row counts are
+bounded; existing JSON normalized payload sizes are not bounded by this CLI. No schema or index changes are
+made.
 
 ## Provenance and safe output
 
