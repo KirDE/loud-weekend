@@ -68,8 +68,10 @@ export function spotifyArtistFetcher(
     try {
       return await fetchArtist(id);
     } catch (error) {
-      if ((error as Error).message !== "spotify_artist_not_found") unavailable = true;
-      throw new Error("spotify_stats_unavailable");
+      const notFound = (error as Error).message === "spotify_artist_not_found";
+      if (!notFound) unavailable = true;
+      // Tells a batch whether requests for other artists can still succeed.
+      throw new Error("spotify_stats_unavailable", { cause: { continueBatch: notFound } });
     }
   };
 }

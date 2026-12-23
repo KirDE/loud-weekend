@@ -16,7 +16,18 @@ Stats refresh runs hourly through the `spotify-stats` collection timer, with a
 24-hour gate on each verified artist observation and the shared artist-enrichment
 lease. `scripts/refresh-spotify-stats.mjs` is independent of MusicBrainz completed
 checkpoints, so introduction of stats and later identity resolutions are not
-silently skipped. It retains a durable numeric run summary in OperationalState.
+silently skipped. It retains a durable run summary in OperationalState.
+Each run requests at most 200 artists, oldest check first and never-checked artists
+before all others. A run that reaches this limit succeeds, counts the artists that
+are still due as `deferred`, and the next run continues with them. When a request
+stores no observation (removed artist, conflict, provider failure), the summary keeps
+its time in `failedChecks`, so the artist waits behind older checks instead of filling
+every batch. `providerStopped` is true when a rate limit, missing or rejected credentials
+or a transport failure ended the requests of the run. This order, the request limit and
+the failed checks live in `lib/catalog/artist-batch.ts`, which knows no provider; other
+jobs that work through all artists should use it too. A failed run logs one line with a
+known reason or the error type and codes; it never logs driver messages, connection
+details or provider responses.
 The original artist-enrichment integration remains available for ad-hoc refreshes.
 Only existing SPOTIFY_CLIENT_ID / SPOTIFY_CLIENT_SECRET configuration is used.
 
