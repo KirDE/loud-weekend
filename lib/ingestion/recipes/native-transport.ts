@@ -4,7 +4,8 @@ import { addAbortListener } from "node:events";
 import { get, type RequestOptions } from "node:https";
 import type { ClientRequest, IncomingMessage } from "node:http";
 import { BlockList, isIP } from "node:net";
-import { Readable } from "node:stream";
+import { pipeline, Readable } from "node:stream";
+import { createGunzip } from "node:zlib";
 import { SOURCE_HTTP_HEADERS } from "../source-http-headers.ts";
 import type { RecipeDocumentRequestOptions } from "./acquisition.ts";
 import { ticketDocumentRoutes } from "./program-captures.ts";
@@ -89,9 +90,9 @@ function toRecipeResponse(message: IncomingMessage): Response {
   if (
     status >= 200 &&
     status < 300 &&
-    (status !== 200 || partial || (encoding && encoding !== "identity"))
+    (status !== 200 || partial || (encoding && !["identity", "gzip"].includes(encoding)))
   ) {
-    throw new Error("Recipe document must be a complete, unencoded HTTP 200 response");
+    throw new Error("Recipe document must be a complete, readable HTTP 200 response");
   }
   const headers = new Headers();
   // Only metadata used by acquisition. In particular, never follow Location.
@@ -103,7 +104,10 @@ function toRecipeResponse(message: IncomingMessage): Response {
     message.destroy();
     return new Response(null, { status, headers });
   }
-  const body = Readable.toWeb(message, {
+  // Some caches send gzip although the request asks for identity. The reader's size limit applies to the
+  // decoded stream, so a small response cannot expand without bound. A damaged stream fails the read.
+  const decoded = encoding === "gzip" ? pipeline(message, createGunzip(), () => {}) : message;
+  const body = Readable.toWeb(decoded, {
     strategy: { highWaterMark: 16_384, size: (chunk: Uint8Array) => chunk.byteLength },
   }) as ReadableStream<Uint8Array>;
   return new Response(body, { status, headers });

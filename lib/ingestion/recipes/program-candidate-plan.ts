@@ -297,7 +297,7 @@ export async function planProgramCandidate(
   }
   // Navigation alone does not establish that ordinary admission is on sale.
   const notificationChanges =
-    candidate.ticketStatus === "available"
+    candidate.ticketStatus === "available" || candidate.ticketStatus === "low"
       ? result.changes
       : result.changes.filter(({ kind }) => kind !== "tickets_changed");
   return {
