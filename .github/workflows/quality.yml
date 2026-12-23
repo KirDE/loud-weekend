@@ -243,8 +243,8 @@ jobs:
           node-version-file: ".node-version"
       - name: Run browser smoke tests in the prebuilt Playwright image
         env:
-          PLAYWRIGHT_IMAGE_NAME: mcr.microsoft.com/playwright:v1.66.0-noble
-          PLAYWRIGHT_IMAGE_DIGEST: sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
+          PLAYWRIGHT_IMAGE_NAME: mcr.microsoft.com/playwright:v1.66.1-noble
+          PLAYWRIGHT_IMAGE_DIGEST: sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
         run: |
           node_root="$(dirname "$(dirname "$(command -v node)")")"
           # Host networking keeps the isolated Postgres service at loopback,
@@ -252,7 +252,7 @@ jobs:
           docker run --rm --init --ipc=host --network=host \
             -v "$GITHUB_WORKSPACE:/work" -w /work \
             -v "$node_root:/node-runtime:ro" \
-            -e CI=true -e PLAYWRIGHT_IMAGE_VERSION=1.66.0 \
+            -e CI=true -e PLAYWRIGHT_IMAGE_VERSION=1.66.1 \
             -e DATABASE_URL=postgresql://festival:festival@127.0.0.1:5432/festival_integration \
             "$PLAYWRIGHT_IMAGE_NAME@$PLAYWRIGHT_IMAGE_DIGEST" bash scripts/ci-browser-tests.sh
 
