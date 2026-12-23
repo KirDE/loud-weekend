@@ -655,7 +655,11 @@ test("only a current sealed native parser failure emits its exact repair event",
   assert.deepEqual(await db.festivalSource.findUnique({ where: { id: f.source.id } }), oldSource);
 
   const fetchAttemptId = await attempt("fetch");
-  assert.equal(await readRecipeImportEvent(db, fetchAttemptId), null);
+  // The third consecutive failure is reported without claiming that captured pages can be repaired.
+  const unavailable = await readRecipeImportEvent(db, fetchAttemptId);
+  assert(unavailable);
+  assert.equal(unavailable.notice, "fetch_error");
+  assert.equal(unavailable.profile, undefined);
   assert.deepEqual(await verifyDispatchEvent(db, event), obsolete);
   const replacementId = await attempt("runtime");
   const replacement = await readRecipeImportEvent(db, replacementId);

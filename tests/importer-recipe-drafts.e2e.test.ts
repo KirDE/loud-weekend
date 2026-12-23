@@ -4666,7 +4666,11 @@ test("direct scoped lineup reviews unchanged and explicitly enabled additive ros
     ),
     { status: "failed", reason: "parser_error" },
   );
-  assert.equal(await readRecipeImportEvent(db, incomplete.pin.attemptId), null);
+  assert.equal(
+    (await readRecipeImportEvent(db, incomplete.pin.attemptId))?.notice,
+    "parser_error",
+    "The third consecutive failure is reported",
+  );
   const shifted = datedLineupFixtureHtml(
     [unresolved, linked].map(({ name }) => ({ name, date: "13 ● 14 ● 15 August" })),
   );
@@ -4680,7 +4684,10 @@ test("direct scoped lineup reviews unchanged and explicitly enabled additive ros
     }),
     { status: "failed", reason: "parser_error" },
   );
-  assert.equal(await readRecipeImportEvent(db, shiftedClaim.pin.attemptId), null);
+  assert.equal(
+    (await readRecipeImportEvent(db, shiftedClaim.pin.attemptId))?.notice,
+    "parser_error",
+  );
   const failed = await db.festivalSource.findUniqueOrThrow({ where: sourceWhere });
   assert.equal(failed.consecutiveFailures, 4);
   assert.equal(failed.lastError, "parser_error");

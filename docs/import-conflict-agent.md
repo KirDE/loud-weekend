@@ -80,6 +80,16 @@ typed failure notice, with a separate code for an observed edition date mismatch
 The source's native backoff still schedules the next attempt. An identical
 failure code within the same selection and failure episode shares one delivery ID.
 
+### Recipe collection failures
+
+Every other selected recipe, including stored programs, uses the same typed notice
+when its pages cannot be collected: a moved or missing page, a refused request or a
+link that no longer matches the binding. The first two failures stay with the native
+hourly and six-hour retries. The third consecutive failure queues one notice for the
+episode. Each failed attempt records its step and reason in the
+`ingestion.recipe.collection-failed` audit entry, because no capture exists to inspect.
+An executed parser that fails on captured pages still uses its repair event.
+
 ### Dated additive lineup recipes
 
 The scoped additive lineup worker emits the `lineup` review profile when it
