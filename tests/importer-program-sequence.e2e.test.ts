@@ -1876,11 +1876,13 @@ for (const mode of [
   "recovers a held",
   "with publishing facts queues an exact",
   "with a complete roster queues an exact",
+  "with a first line-up queues an exact",
 ]) {
   test(`manual page-sequence billing ${mode} roster review`, async (t) => {
     const recovery = mode === "recovers a held";
     const publishes = mode.startsWith("with");
     const complete = mode.includes("complete");
+    const first = mode.includes("first");
     const { PROVIDER_REVIEW_WARNING } = await import("../lib/ingestion/policy.ts");
     const fixture = await sourceFixture(t);
     const { actorId, scope, where, baseline, slug, edition } = fixture;
@@ -1936,7 +1938,7 @@ for (const mode of [
     }
     await db.festivalEdition.update({
       where: { id: edition.id },
-      data: { ticketsUrl: link, ticketStatus: "AVAILABLE" },
+      data: first ? { status: "TBA" } : { ticketsUrl: link, ticketStatus: "AVAILABLE" },
     });
     const before = await baseline();
     const { targetFor } = await reviewCompleteProgram(
@@ -2151,5 +2153,17 @@ for (const mode of [
     );
     assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), source);
     await checkHold?.();
+    if (!first) return;
+    // The remaining verified facts no longer wait for the line-up.
+    await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
+    assert.equal((await scheduledRun(scope, request())()).status, "published");
+    const next = await baseline();
+    assert.equal(next.status, "PARTIAL");
+    assert.deepEqual(next.tickets, {
+      ...next.tickets,
+      ticketsUrl: link,
+      ticketStatus: "AVAILABLE",
+    });
+    assert.deepEqual(next.lineup, after.lineup);
   });
 }
