@@ -133,7 +133,8 @@ checked-in Prisma migrations.
 The catalogue, source configuration, logo bytes, and operational progress live in
 PostgreSQL. Live catalogue files and one-off Git import/backfill commands have
 been retired. Collection jobs require database-backed input; database failures
-fail closed. Generic parsers and small synthetic fixtures remain in the test suite.
+fail closed. Source parsers are recipes stored in PostgreSQL;
+only small synthetic fixtures remain in the test suite.
 
 For a migrated **local disposable test/integration database**, `npm run test:seed`
 resets the test catalogue to synthetic browser-test content. This helper is not packaged in releases

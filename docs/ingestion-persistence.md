@@ -6,8 +6,8 @@ exports. The workflow requires `DATABASE_URL` and creates the run before any net
 
 Database backups follow the production PostgreSQL encrypted daily-backup policy, with restore
 tests at least quarterly. Run and candidate metadata is retained indefinitely for audit lineage.
-Evidence excerpts are limited to 2,000 characters and must not contain credentials or user data;
-full HTML is not stored. Operators may delete diagnostic artifacts after 30 days. A scheduled
+Evidence excerpts are limited to 2,000 characters and must not contain credentials or user data.
+Full pages are kept only as [sealed captures](#universal-importer-configuration-and-replay) with an expiry. Operators may delete diagnostic artifacts after 30 days. A scheduled
 cleanup may remove evidence excerpts older than 24 months only after preserving hashes, diffs,
 decisions, candidate lineage, and run counters. Review/publication rows must never be rewritten;
 new decisions supersede prior candidate versions.
@@ -19,49 +19,12 @@ updated in the same transaction as every successful attempt, so scheduling survi
 For bounded, read-only agent triage exports and the independent verification workflow,
 see [Agent-owned ingestion review queue](ingestion-agent-review.md).
 
-## Register an official organizer guidance source
+## Published facts without a collector
 
-Operators can register a missing camping, overview, admission, rail-shuttle or organizer-terms source.
-Use the deployed runtime's DB capability; this is not a new public endpoint or an agent role grant.
-The exact URL must already be registered in the relevant adapter. Festival identity, official host and current edition
-must match; camping and overview also check location. Arbitrary URLs, archive editions and caller facts are rejected.
-For Pol’and’Rock, use `--kind=admission` with the exact [newsroom URL](polandrock-admission-source.md).
-This creates a separate weekly `html_fallback` source without fetch overrides or changes to the roster source.
-For Graspop rail transfers, use `--kind=rail-shuttle` with the adapter's exact
-[organizer shuttle page](https://www.graspop.be/en/info/shuttles). This creates a separate
-`manual_review` source; it does not replace the festival essentials binding.
-The operator timetable is corroborating evidence, not a registrable source.
-The collector requires a verified edition date interval and will not publish guidance automatically.
-For edition organizer evidence, use `--kind=organizer-terms` with the exact terms URL from the
-[edition organizer adapter](../lib/ingestion/adapters/edition-organizer.ts). This adds a separate weekly
-`manual_review` binding for the current edition without fetch overrides. The native worker checks the
-terms against the edition dates and stages evidence for [protected review](ingestion-agent-review.md#edition-organizer-decisions).
-
-Run a read-only plan with the real slug, edition ID/year, adapter URL and deployed commit:
-
-```sh
-cd /opt/festival-radar/current
-.runtime/node --env-file=/opt/festival-radar/shared/production.env \
-  scripts/register-organizer-guidance.mjs --kind=camping --slug="$festival_slug" \
-  --edition="$edition_id" --year="$edition_year" --source="$adapter_url" --commit="$deployed_commit"
-```
-
-The CLI reads the deployed commit marker when it is not already set in the environment.
-The environment file is loaded by the runtime without printing credentials.
-
-Review the returned configuration and fingerprint. Repeat the same command with
-`--apply="$plan_fingerprint"` to create only the missing source, its native due schedule and an audit receipt.
-Apply rechecks the deployed commit and edition/configuration in a serializable transaction.
-It never fetches a page, approves a candidate, changes canonical facts or creates provider jobs.
-Existing conflicting, disabled, leased, failing or legacy configurations require their own recovery workflow.
-An identical configuration is a read-only no-op; its schedule, history and backoff are never reset.
-If the outcome is uncertain, reconcile the exact source and audit receipt before retrying. A concurrent
-serialization failure can be retried only after this reconciliation and a fresh plan.
-
-After registration, let the existing native worker collect normally. Inspect only the exact new case;
-use protected candidate review/publication and public readback before calling the task delivered.
-Registration alone is not evidence of published camping facts or a complete editorial overview.
-The native CLI tests use a disposable database; never exercise registration on production as a test.
+The site still shows published arrival, overview and venue facts of an edition, reviewed ticket categories
+and hiatus notices. No collector writes new ones. See [ticket categories](ticket-states.md) and
+[editions on hiatus](design/festival-hiatus-display.md). Organizer terms and
+[camping guidance](verified-camping-facts.md) come from recipes.
 
 ## Universal importer configuration and replay
 
@@ -265,8 +228,8 @@ a matching visible, enabled link on the exact parent. With `format: "text"`
 the selector must instead find the single active module script of that parent,
 and its `.js` or `.mjs` address must match the prefix. Use this for a page
 whose build renames its script. The programs receive the script as text and
-the host never evaluates it. The source may keep its legacy follow pattern
-for rollback; the reviewed source scope pins it. For a public query
+the host never evaluates it. The source may keep its stored follow pattern;
+the reviewed source scope pins it. For a public query
 or an external public document, pin the complete HTTPS `url` and `format`
 and request that exact URL from parent zero. Review every destination
 with the immutable binding. Never supply private or transient URLs.
@@ -335,7 +298,7 @@ including transaction duration, peak memory, retained bytes and WAL.
 For a single complete candidate with a registered physical entry, the
 planner checks the replayed document URL, hash, observation time, edition
 and field evidence before attributing the fetch to its logical source.
-Changing origin is a separate [source repair](import-conflict-agent.md).
+Changing origin is a separate [`moveSource`](#administrator-recipe-api) operation.
 Check the current case, approved host, schedule and lease first. Hold a
 destination outside the existing authority for explicit source review.
 Do not grant automatic redirects or replace the logical catalogue URL.
@@ -547,19 +510,6 @@ digest of its own captured document. Conflicting or unproven fields block the
 combined proof. Native activation and automatic repair remain unavailable for
 this composed scope.
 
-An offline entry comparison can project a stored mixed candidate from two
-disjoint date scopes. Each has two `time` elements whose labels match their
-attributes, and the scopes agree on both endpoints. A conflicting current
-headline with the approved prefix in the reviewed editorial region blocks
-the proof. A screen-reader heading can corroborate an interval in an active
-DOM branch. Closed disclosure containers cannot provide date witnesses.
-The sealed acquisition pins the physical entry and the candidate keeps the
-registered source URL. The physical page's canonical metadata must agree
-with the sealed request. A separate exact navigation link can be proven
-independently. The report retains the original candidate
-and lists unsupported observations, including bill status and ticket stock.
-It grants no native selection or publication authority.
-
 The worker seals the original candidate with its collected inputs. It checks
 the candidate's source, observation time, edition and field coverage, then
 reads the claimed witnesses from the approved capture.
@@ -629,9 +579,8 @@ publication before taking action. Keep unrelated source and provider work out
 of the recovery.
 
 - **Future runs:** use the protected selection action and its expected
-  generation. During migration, return to a validated recipe revision or the
-  still-supported legacy selection. After legacy retirement, recover to a
-  validated prior recipe; do not assume legacy execution is available.
+  generation. Return to a validated prior recipe revision. There is no other parser to
+  return to: a source without a selected recipe is not checked at all.
 - **Unpublished work:** an old attempt or decision must not be resumed under
   the new selection. Keep the historical candidate and audit. Use protected
   rejection when the candidate is still eligible. After the selection advances,
@@ -671,16 +620,11 @@ cases; the fixtures do not establish recovery for a production source.
 
 For recipe-to-recipe recovery, pin the previous validated binding and recipe
 revision with fresh replay proof and the expected selection generation. The
-suite rehearses revision 2 → revision 1 without routing through legacy.
-This does not simulate removal of legacy code. If an old execution path
-has been retired, retain the readable receipt and classify its executable
-replay as unavailable; don't run an unrelated recipe against those bytes
-and count it as equivalent.
+suite rehearses revision 2 → revision 1.
+Receipts of the retired importer stay readable, but its runs cannot be replayed.
+Don't run an unrelated recipe against those bytes and count it as equivalent.
 
-Before #881, select an admitted source, record its deployed rollback target
-and receipts, then rehearse that source's protected configuration rollback
-without synthetic production publications or provider writes. A local
-rehearsal does not substitute for the source-specific check.
+A local rehearsal does not substitute for a check of the source's own rollback target and receipts.
 
 ### Direct organizer interval proof
 
@@ -763,13 +707,13 @@ wire limit. Submit only public-source captures, not credentials or private data.
   Only operator audits and that budget can change. HTTP `shadow` stays
   declarative and never serves the private page or executable result.
 - The admin console's festival refresh (`POST /api/admin/refresh/[slug]`)
-  checks the exact current edition. Selected sources use their pinned recipe
+  checks the exact current edition. It runs only sources with a selected recipe and
+  answers 409 if the edition has none. Each source uses its pinned recipe
   revision and generation, sealed captures and shared transport budget. A
   successful check preserves the original schedule, even when the ordinary
   worker is already due or the initial slot is unset. Busy, backed-off,
   deprecated or pending-review recipe sources are skipped. A manual check
-  cannot publish, start automated review or repair, or create legacy changes
-  for a recipe. A warning with no proposed changes keeps its sealed acknowledgement
+  cannot publish or start automated review or repair. A warning with no proposed changes keeps its sealed acknowledgement
   for later scheduled repair. A withheld diagnostic still requires an earlier
   verified control. A pending manual change cannot serve as that control.
   The queued count includes one item per staged recipe candidate.
@@ -796,10 +740,16 @@ wire limit. Submit only public-source captures, not credentials or private data.
   first, move the source, then register and select a revision for the new
   address. A live lease, review pin, fetch override or deprecated source blocks
   the move. The schedule, retry deadline and failure history do not change.
-  A page sequence finds its own pages, so its source must not keep a legacy
+  A page sequence finds its own pages, so its source must not keep a stored
   follow pattern: add `clearFollowLink: true`, with the same address if only
   the pattern has to go. The audit entry keeps the previous pattern.
   Check that the new page belongs to the same organizer before you move it.
+- `registerSource` adds an official page to a current edition. Supply `festivalSlug`,
+  `editionId`, the HTTPS `url`, a `refreshPolicy` and a short `reason`. The source stays
+  unclaimed until a recipe is selected and first becomes due one regular cadence later.
+  It fetches and publishes nothing. Repeating the request returns the stored source and
+  its audit entry. A disabled source or other settings at the same address return 409.
+  Check first that the page belongs to the organizer of this edition.
 - `observeEarly` takes `requestId` (a UUID v4), `sourceId`, `editionId`,
   selected `revision`, `generation` and a short `reason`. It can make one
   real early attempt for a healthy direct organizer interval or a reviewed
@@ -818,13 +768,11 @@ wire limit. Submit only public-source captures, not credentials or private data.
   is never reissued by replaying the old request. A completed early attempt
   is distinct from an observation made by the ordinary cadence.
 - `selection` takes `sourceId` and returns the edition ID, selected revision
-  (or null for legacy) and generation. After reviewing the diff, `select`
+  (or null) and generation. After reviewing the diff, `select`
   takes `sourceId`, `expectedGeneration`, `reason` and
   `target: { revision, captures }` to select an exact revision, including a
-  previous revision for rollback. Use `target: null` only when the configured
-  legacy parser is still available. A source with a selected recipe stays out
-  of the legacy CLI, including forced, fixture and publication runs. The
-  source monitor can still read its transport settings and retained parser key.
+  previous revision for rollback. `target: null` stops the checks of the source,
+  because the importer claims only selected recipes. Use it before `moveSource`.
   A stale generation returns 409. On an uncertain response, first call
   `selectionReceipt` with the same fields instead of resubmitting the write.
 - To expand a verified page roster to a separately approved full festival
@@ -1012,12 +960,11 @@ does not establish that the chosen container is authoritative. Document-wide
 readers remain available for existing previews, but do not produce section
 proof. Neither preview is permission to publish.
 
-Offline migration diagnostics may read a section-scoped HTML heading using
+A declarative recipe may read a section-scoped HTML heading using
 literal `yearAffixes` around one four-digit year, and read lineup labels from
 the selected elements' `title` attributes. Missing or ambiguous edition
 evidence, missing titles, and explicitly hidden matches fail closed. These
-readers do not establish canonical artist identity or reproduce legacy
-markup and publication guards. For selected titles, optional `assetPins`
+readers do not establish canonical artist identity. For selected titles, optional `assetPins`
 require one exact caption, an anchor URL and exactly one direct visible
 image with the matching URL. Pins are literal same-origin paths; replay
 matches the captured attributes without fetching assets or reinterpreting
@@ -1054,8 +1001,7 @@ The protected path requires one exact registered source URL and no fetch
 alias, discovery or header override. Selection compares the supplied capture
 with the current edition interval. Staging and approval require native
 acquisition evidence from that URL without redirects and compare both date
-endpoints with the frozen and current catalogue. The #889 comparison retains
-coherent date shifts for diagnosis. Missing or contradictory interval evidence
+endpoints with the frozen and current catalogue. Missing or contradictory interval evidence
 blocks the decision.
 
 A reviewer maps each sealed label to its one current canonical owner. The
@@ -1263,8 +1209,8 @@ edition. The reader decodes bounded active JSON strings and routes unreadable
 JSON, contradictions and missing evidence to review. The sealed proof uses
 the existing archive outcome and supplies no catalogue facts.
 The normal protected archive selection requires exact direct evidence for
-this profile. Select a registered source only after its retained-source
-comparison and operator destination are verified.
+this profile. Select a registered source only after its operator destination
+is verified.
 
 The `reviewedRecap` archive profile covers a page whose responsive recap
 images have immutable reviewed paths but do not encode an edition year.
@@ -1279,9 +1225,8 @@ proves only the past year and supplies no catalogue facts.
 
 A confirmed archive completes the native schedule as successful `UNCHANGED`
 and records the sealed observation and acknowledgement. The recipe skips the
-empty pending candidate written by the old archive adapter. Hidden hero
-markup, inert marker scripts and encoded current-year claims may now trigger
-manual review under the stricter proof. An uncertain page with HTTP 200 keeps
+empty pending candidate. Hidden hero markup, inert marker scripts and
+encoded current-year claims lead to manual review. An uncertain page with HTTP 200 keeps
 the same healthy cadence. Its exact source, immutable recipe and sealed
 document evidence identify a review case, with the latest completed `REVIEW`
 candidate behind the [manual handoff](import-conflict-agent.md#homepage-archive-observations).
@@ -1292,8 +1237,6 @@ another candidate. Changed sealed evidence, a new generation or a confirmed
 quiet archive ends the previous case. A required fetch failure records the
 native failed attempt and backoff and cannot replace the last successful proof.
 Neither branch writes catalogue facts, subscription notifications or playlists.
-Production cutover requires an accepted exact comparison and a verified
-review destination.
 
 A scheduled direct HTML entry can carry an independently verified notice
 without proposing catalogue changes. Audit the sole field `diagnostic`, the sole
@@ -1468,8 +1411,6 @@ can refuse new captures while retained usage exceeds that cap. Keep the existing
 purge policy during recovery. Before enabling
 production capture, approve operational quotas and purge cadence, access and
 backup-retention controls, and verify an isolated restore under those controls.
-The excerpt-only policy still applies to the legacy path; retained recipe
-captures are governed by the separate policy above.
 
 The internal activation operation requires an administrator, the expected
 selection generation, a concise non-sensitive audit reason, and successful offline replay against the exact target
@@ -1568,7 +1509,7 @@ does not snapshot credentials, source bodies or private user data. The exact cla
 2,048 roster entries or 256 KiB of serialized JSON. The ordered due worker
 records an inapplicable selection or unusable baseline as a pre-attempt
 error and applies native backoff in the same transaction, so later due
-sources can proceed without a legacy fallback. When a busy or paused shared
+sources can proceed. When a busy or paused shared
 origin denies acquisition, the worker defers its next run without touching the
 previous success, last attempt or failure counters, even if it already captured
 a document. Any sealed inputs and diagnostics are retained for offline replay,
@@ -1622,8 +1563,6 @@ Recipe-mode workers acknowledge success or failure with the source, revision,
 selection generation and attempt ID from the original claim. Completion locks
 the matching selection and checks the live attempt ID, owner, source revision
 and expiry. Rollback to the same revision does not revive an old attempt.
-Legacy leased persistence, publication and acknowledgement reject recipe
-leases; ordinary legacy leases keep their existing behavior.
 
 Internal [recipe review staging and rejection](ingestion-agent-review.md) link a
 nonpublishable candidate and its audit history to the original attempt and sealed
@@ -1638,15 +1577,13 @@ its run is recorded as partial, not successful. Sealed replay distinguishes a
 missing acquired input (fetch) from invalid extraction evidence even after
 interrupted staging. Completion does not apply the candidate or update canonical
 field freshness. The native due scheduler dispatches the
-exact pinned recipe for explicitly activated sources and otherwise keeps the
-legacy worker. Before claiming work, each native non-fixture due invocation uses
+exact pinned recipe of explicitly activated sources only. Before claiming work, each due invocation uses
 the database clock to remove up to 32 expired capture bodies without deleting
 manifests or audit rows. This also runs on idle ticks, without a separate timer.
 The protected decision is separate: the organizer-only path
 records the producing document's observation time even for a no-op, without
 refreshing unrelated fields or the source's last success. The reference
-fixtures cover a lineup page and a multi-step organizer source. No source
-migration or legacy cleanup is enabled by these changes.
+fixtures cover a lineup page and a multi-step organizer source.
 
 The separate acquisition preflight accepts an injected one-request transport (no
 default network adapter). It requests validated routes only when the existing
@@ -1658,7 +1595,7 @@ This preflight does not persist responses, provide DNS/connection policy, or
 change the native scheduler, source freshness, or publication.
 
 The native acquisition capability takes an authorized binding revision, performs
-one direct HTTPS GET to an exact listed path, and reuses the legacy transport's
+one direct HTTPS GET to an exact listed path, and uses the importer's
 public request identity without inheriting source headers, redirect behavior or
 retries. It rejects non-public or mixed DNS answers and dials one checked literal
 with TLS and the HTTP Host tied to the registered DNS name. It takes only a

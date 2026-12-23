@@ -115,8 +115,7 @@ stays quiet. An `administrator` receipt identifies a previous exact decision
 by the same service actor and stays quiet as well. The receiver suppresses
 duplicate admissions. Skip progress updates and separate messaging tools.
 Missing service configuration or unresolved proof gets one precise escalation.
-Native source retry behavior and the legacy import and provider paths keep
-their own routing.
+Source retries and provider jobs keep their own routing.
 
 To disable this lane, remove the receiver's opt-in or set it to false, then
 remove the agent's exact executable allowlist entry and the reverse key and

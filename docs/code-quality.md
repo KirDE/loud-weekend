@@ -16,7 +16,7 @@ The Quality workflow runs independent jobs on pushes and pull requests:
 
 - `lint`: lint, line-length and dependency audit.
 - `core`: TypeScript and fast authentication and locale tests. No database, provider services, Python or build.
-- `fixture-tests`: offline JavaScript/TypeScript and Python regression suites, including festival/parser fixtures.
+- `fixture-tests`: offline JavaScript/TypeScript and Python regression suites, including recipe fixtures.
 - `integration-tests`: disposable PostgreSQL, local app/API and worker tests, including mocked Spotify and YouTube.
 - `release-tests`: build, container and archive checks, and localized route smoke against a seeded disposable database.
 - `browser-tests`: Playwright `@smoke` tests in the pinned image: keyboard and mobile behavior, catalogue
@@ -45,6 +45,10 @@ Immutable applied SQL migration history is not rewritten: doing so would invalid
 Lockfiles, external/vendor payloads and isolated source-data formats are not maintained application source.
 Executable fixtures (including Python provider mocks) are maintained source and are checked.
 New schema migrations must remain structural and new source must satisfy the same quality rules.
+
+`tests/domain-boundary.test.ts` type-checks the modules the importer can load and rejects a decision that
+compares a festival, edition or source with a literal name, identifier or address. Put such a rule into the
+stored recipe or its approved settings.
 
 Intentional late CSS cascade overrides have narrowly scoped duplicate-selector and descending-specificity
 annotations that identify the earlier selector. Selector/declaration ordering is preserved; the rules remain

@@ -9,6 +9,8 @@ JSON output directories. The offline API is a live database export, not a fallba
 
 - Source ingestion: `festival-radar-db-due.timer`, serialized root scheduler and
   bounded `db-due-tick.mjs`; source and publication leases fence each operation.
+  It runs only the recipe revision selected in PostgreSQL for a source. The release contains
+  no parser of its own, and a source without a selected recipe is not claimed.
 - Spotify: `festival-radar-collection-playlists-db.timer` invokes only the Spotify
   provider worker.
 - YouTube: `festival-radar-collection-playlists-youtube.timer` invokes only the
