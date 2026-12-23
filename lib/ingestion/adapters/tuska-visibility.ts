@@ -1,0 +1,121 @@
+import type { AnyNode } from "domhandler";
+import type { CheerioAPI, Cheerio } from "cheerio";
+import postcss from "postcss";
+import { renderedTicketText } from "../rendered-ticket-text.ts";
+
+// Apply the same conservative rules to inline and embedded declarations.
+// A normal layout is not evidence of concealment. Unknown geometry, clipping,
+// positioning, or transparency cannot supply positive stock evidence.
+function safeDeclaration(property: string, raw: string) {
+  const prop = property.toLowerCase();
+  const value = raw.trim().toLowerCase();
+  if (prop.startsWith("--")) return true;
+  if (prop === "display")
+    return /^(?:inline|block|inline-block|(?:inline-)?(?:flex|grid))$/.test(value);
+  if (prop === "opacity") return /^(?:1(?:\.0+)?|0?\.\d{1,8})$/.test(value) && Number(value) > 0;
+  if (prop === "visibility" || prop === "overflow") return value === "visible";
+  if (prop === "font-size") return /^[1-9]\d*(?:\.\d+)?(?:px|rem|em|%)$/.test(value);
+  if (prop === "line-height")
+    return value === "normal" || (/^\d+(?:\.\d+)?$/.test(value) && Number(value) > 0);
+  if (/^(?:margin|padding|gap)(?:-|$)/.test(prop))
+    return /^(?:\d+(?:\.\d+)?(?:px|rem|em)?|auto)$/.test(value);
+  return /^(?:font-family|font-weight|font-style|text-align|border-radius|justify-content|align-items)$/.test(
+    prop,
+  );
+}
+
+function safePresentation(style: string) {
+  if (!style.trim()) return true;
+  try {
+    const rule = postcss.parse(`a{${style}}`);
+    return (
+      rule.nodes.length === 1 &&
+      rule.first?.type === "rule" &&
+      rule.first.nodes.every(
+        (node) =>
+          node.type === "comment" ||
+          (node.type === "decl" && safeDeclaration(node.prop, node.value)),
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+
+// Evaluate embedded visibility rules before dropping stylesheet text. Bound
+// selector complexity and fail closed on unsupported visibility controls.
+export function markConcealedEvidence($: CheerioAPI) {
+  const hidden = new Set<AnyNode>();
+  let count = 0;
+  try {
+    for (const style of $("style").toArray()) {
+      const sheet = postcss.parse($(style).text());
+      sheet.walkAtRules((rule) => {
+        if (/^import$/i.test(rule.name)) throw new Error("Unresolved import");
+      });
+      sheet.walkRules((rule) => {
+        const risky = rule.nodes.some(
+          (node) => node.type === "decl" && !safeDeclaration(node.prop, node.value),
+        );
+        if (!risky) return;
+        // A comma-separated list may contain both decoration and evidence.
+        for (const selector of rule.selectors) {
+          if (/::(?:before|after)$/i.test(selector)) continue;
+          const simpleChild = /:has\(\s*>\s*:nth-child\(\d{1,3}\)\s*\)$/i;
+          if (
+            ++count > 256 ||
+            selector.length > 256 ||
+            /[\\&]/.test(selector) ||
+            /:has\s*\(/i.test(selector.replace(simpleChild, "")) ||
+            (selector.match(/:/g)?.length ?? 0) > 8 ||
+            (count === 1 && $("*").length > 4096)
+          )
+            throw new Error("Unsupported selector");
+          for (const node of $.root().find(selector).toArray()) hidden.add(node);
+        }
+      });
+    }
+  } catch {
+    return false;
+  }
+  for (const node of hidden) $(node).attr("hidden", "");
+  $("script,style").remove();
+  return true;
+}
+
+function inactive(el: Cheerio<AnyNode>) {
+  return (
+    el.is("[hidden], [disabled], [inert], [popover], template, noscript, del, s, strike") ||
+    el.is("details:not([open]), dialog:not([open])") ||
+    [el.attr("aria-disabled"), el.attr("aria-hidden")].some(
+      (value) => value?.trim().toLowerCase() === "true",
+    ) ||
+    !safePresentation(el.attr("style") ?? "") ||
+    /(?:^|\s)(?:is-)?(?:hidden|invisible|d-none|sr-only|visually-hidden)(?:\s|$)/i.test(
+      el.attr("class") ?? "",
+    ) ||
+    /(?:disabled|unavailable|sold[-_]?out)/i.test(el.attr("class") ?? "")
+  );
+}
+
+// A hidden fragment cannot supply a required word, or conceal a conflicting notice.
+// Empty decorative icons in the seller link do not contribute text.
+export function confirmedText($: CheerioAPI, scope: Cheerio<AnyNode>) {
+  if (
+    scope.length !== 1 ||
+    scope
+      .parents()
+      .addBack()
+      .toArray()
+      .some((node) => inactive($(node)))
+  )
+    return "";
+  if (
+    scope
+      .find("*")
+      .toArray()
+      .some((node) => inactive($(node)) && $(node).text().trim())
+  )
+    return "";
+  return renderedTicketText(scope);
+}

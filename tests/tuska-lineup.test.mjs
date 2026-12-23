@@ -711,3 +711,75 @@ test("Tuska sale evidence expires after the Helsinki festival end, not at a dist
     assert.equal(evaluateCandidate(current, c).publishable, false);
   }
 });
+
+const conflictingTab =
+  '<button class="ticket-info__group-tab" id="other-tab" aria-controls="other-panel" ' +
+  'data-panel-id="other-panel" data-group-name="3 PÄIVÄÄ" data-sold-out="true">' +
+  "3 PÄIVÄÄ – LOPPUUNMYYTY</button>";
+for (const [label, before, replacement] of [
+  [
+    "collapsed price",
+    "<section",
+    "<style>.ticket-info__ticket-price{height:0;overflow:hidden}</style>$&",
+  ],
+  [
+    "offscreen notice",
+    "<section",
+    "<style>.ticket-info__lead{position:absolute;left:-9999px}</style>$&",
+  ],
+  ["out of stock", 'href="https://www.tiketti.fi', 'title="Out of stock" $&'],
+  [
+    "Finnish close date",
+    'href="https://www.tiketti.fi',
+    'title="Lipunmyynti päättyi 15.12.2026" $&',
+  ],
+  ["stale VIP price", 'class="ticket-info__ticket-price"', '$& aria-label="Tuska 2026 VIP only"'],
+  ["VIP price", 'class="ticket-info__ticket-price"', '$& aria-label="VIP only"'],
+  ["wrong edition", 'class="ticket-info__ticket"', '$& data-edition-year="2026"'],
+  ["duplicate weekend selector", "</button>", `$&${conflictingTab}`],
+  [
+    "festival alert",
+    /<section\b[^>]*data-ticket-info-title=/,
+    '<p role="alert">Tuska 2027 on loppuunmyyty!</p>$&',
+  ],
+  [
+    "ordinary alert",
+    /<section\b[^>]*data-ticket-info-title=/,
+    '<p role="alert">3 päivän liput ovat loppuneet.</p>$&',
+  ],
+]) {
+  test(`Tuska holds ${label} after the distributor cutoff`, async () => {
+    const { html, parse } = await distributorPage();
+    const changed = html.replace(before, replacement);
+    assert.notEqual(changed, html, label);
+    const candidate = parse(changed, "2027-01-03T11:00:00Z");
+    assert.equal(candidate.ticketStatus, undefined);
+    assert.deepEqual(candidate.lineup, expected);
+    assert.ok(candidate.warnings.some((warning) => warning.includes("sale status")));
+    assert.equal(evaluateCandidate(current, candidate).publishable, false);
+  });
+}
+
+test("Tuska treats visible layouts consistently and keeps unrelated alerts separate", async () => {
+  const { html, parse } = await distributorPage();
+  for (const page of [
+    `<style>.ticket-info__ticket-links{display:flex}</style>${html}`,
+    html.replace('class="ticket-info__ticket-links"', '$& style="display:flex"'),
+    `<p role="alert">VIP-liput on loppuunmyyty.</p>${html}`,
+  ]) {
+    assert.notEqual(page, html);
+    const candidate = parse(page, "2027-01-03T11:00:00Z");
+    assert.equal(candidate.ticketStatus, "available");
+    assert.deepEqual(candidate.warnings, []);
+  }
+});
+
+test("Tuska checks each selector in long layout rules independently", async () => {
+  const { html, parse } = await distributorPage();
+  const titles = Array.from({ length: 24 }, (_, i) => `.article-title-${i}[style*=writing-mode]`);
+  const layout = ".wrapper:has(> :nth-child(2)){padding:1.5rem;background:var(--color-black)}";
+  const page = () => `<style>${layout}${titles.join(",")}{height:0;overflow:hidden}</style>${html}`;
+  assert.equal(parse(page()).ticketStatus, "available");
+  titles.push(".ticket-info__ticket-price");
+  assert.equal(parse(page()).ticketStatus, undefined);
+});
