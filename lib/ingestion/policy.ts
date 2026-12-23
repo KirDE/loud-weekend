@@ -192,6 +192,16 @@ export function evaluateCandidate(
         !(unchangedNovaLineup && warning === PROVIDER_REVIEW_WARNING),
     ),
   );
+  // Ranked Tuska day bills distinguish support from headliners. The generic
+  // announcement diff omits repeated headliners for unranked announcements.
+  if (
+    current.slug === TUSKA_SLUG &&
+    candidate.festivalSlug === current.slug &&
+    candidate.lineupScope === "announcement" &&
+    candidate.headliners?.length &&
+    candidate.lineup?.some((name) => reviewedHeadliners.has(name.toLocaleLowerCase()))
+  )
+    reviewReasons.add("Billing changes require reviewed reclassification");
   if (candidate.festivalSlug === RELOAD_SLUG && changes.length) reviewReasons.add(RELOAD_REVIEW);
   if (candidate.festivalSlug === NUMMIROCK_SLUG && changes.length)
     reviewReasons.add(NUMMIROCK_REVIEW);

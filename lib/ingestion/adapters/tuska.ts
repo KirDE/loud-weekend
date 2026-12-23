@@ -1,3 +1,5 @@
+import { load } from "cheerio";
+import { isCalendarDate } from "../../domain/edition-dates.ts";
 import type { FestivalSource } from "../types.ts";
 
 export const TUSKA_SLUG = "tuska";
@@ -66,6 +68,77 @@ export function tuskaTicketsUrl(home: string, source: FestivalSource): string | 
     : undefined;
 }
 
+function confirmsSale(lead: string, year: number) {
+  const sale = `Kaikki lipputyypit vuoden ${year} Tuskaan ovat nyt myynnissä!`;
+  if (lead === sale || lead === `All tickets for Tuska ${year} are now on sale!`) return true;
+  const notice = `${sale} HUOM! Lippu.fi:stä voit ostaa ja päivittää Tuska-lippuja vain `;
+  if (!lead.startsWith(notice)) return false;
+  const cutoff = lead
+    .slice(notice.length)
+    .match(
+      /^(\d{1,2})\.(\d{1,2})\.(20\d{2}) klo (\d{1,2})\.(\d{2}) asti\. Muuten lipunmyynti jatkuu normaalisti\.$/,
+    );
+  if (!cutoff) return false;
+  const [, day, month, yyyy, hour, minute] = cutoff;
+  return (
+    isCalendarDate(`${yyyy}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`) &&
+    Number(hour) < 24 &&
+    Number(minute) < 60
+  );
+}
+
+function hasWeekendSale(section: string, year: number) {
+  const $ = load(section);
+  const cards = $("article.ticket-info__ticket").filter((_, node) =>
+    /^(?:3 PÄIVÄÄ|3 DAYS)$/i.test($(node).find("h3").text().trim()),
+  );
+  if (cards.length !== 1) return false;
+  const tier = cards.find("h3").text().trim();
+  const unavailable = /sold[\s_-]*out|loppuunmyyty|disabled|unavailable/i;
+  if (unavailable.test(cards.text())) return false;
+  const links = cards.find("a.ticket-info__ticket-link").filter((_, node) => {
+    try {
+      const url = new URL($(node).attr("href") ?? "");
+      return (
+        url.origin === "https://www.tiketti.fi" &&
+        !url.username &&
+        !url.password &&
+        !url.search &&
+        !url.hash &&
+        new RegExp(
+          `^/tuska-festival-${year}-suvilahti-helsinki-(?:lippuja|tickets)/[0-9]+/?$`,
+        ).test(url.pathname)
+      );
+    } catch {
+      return false;
+    }
+  });
+  if (
+    links.length !== 1 ||
+    links.attr("data-link-label") !== "Tiketti" ||
+    links.attr("data-group-name") !== tier ||
+    links.attr("data-ticket-name") !== tier ||
+    links.attr("aria-label") !== `Tiketti: ${tier}, ${tier}` ||
+    links.text().trim() !== "Tiketti"
+  )
+    return false;
+  // Check the whole Tiketti path, not the disabled state of a sibling seller.
+  return !links
+    .parents()
+    .addBack()
+    .toArray()
+    .some((node) => {
+      const el = $(node);
+      return (
+        el.is("[hidden], [disabled], [inert]") ||
+        [el.attr("aria-disabled"), el.attr("aria-hidden")].some(
+          (value) => value?.trim().toLowerCase() === "true",
+        ) ||
+        unavailable.test(el.attr("class") ?? "")
+      );
+    });
+}
+
 function ticketFacts(document: { url: string; html: string } | undefined, source: FestivalSource) {
   if (!document) return {};
   const html = clean(document.html);
@@ -102,47 +175,13 @@ function ticketFacts(document: { url: string; html: string } | undefined, source
     ].includes(lead)
   )
     return { ticketsUrl, ticketStatus: "sold_out" as const, ticketsExcerpt: lead };
-  // Lippu.fi's cutoff is not a festival sellout. Accept only the explicit
-  // continuation notice alongside the sale statement and a live Tiketti card.
-  const finnishSale = `Kaikki lipputyypit vuoden ${source.editionYear} Tuskaan ovat nyt myynnissä!`;
-  const notice = `${finnishSale} HUOM! Lippu.fi:stä voit ostaa ja päivittää Tuska-lippuja vain `;
-  const continuedSales =
-    /^\d{1,2}\.\d{1,2}\.20\d{2} klo \d{1,2}\.\d{2} asti\. Muuten lipunmyynti jatkuu normaalisti\.$/;
-  if (
-    lead !== finnishSale &&
-    lead !== `All tickets for Tuska ${source.editionYear} are now on sale!` &&
-    !(lead.startsWith(notice) && continuedSales.test(lead.slice(notice.length)))
-  )
+  if (!confirmsSale(lead, source.editionYear) || !hasWeekendSale(section, source.editionYear))
     return fail();
-  const weekend = [...section.matchAll(/<article\b[^>]*>([\s\S]*?)<\/article>/gi)].find((m) =>
-    /^(?:3 PÄIVÄÄ|3 DAYS)$/i.test(text(m[1].match(/<h3\b[^>]*>([\s\S]*?)<\/h3>/i)?.[1] ?? "")),
-  )?.[1];
-  if (!weekend || /sold out|loppuunmyyty|aria-disabled=["']true["']/i.test(weekend)) return fail();
-  const liveLink = [...weekend.matchAll(/<a\b([^>]*)>/gi)].some((a) => {
-    try {
-      const url = new URL(attr(a[1], "href") ?? "");
-      return (
-        attr(a[1], "class")?.split(/\s+/).includes("ticket-info__ticket-link") &&
-        url.origin === "https://www.tiketti.fi" &&
-        !url.username &&
-        !url.password &&
-        !url.search &&
-        !url.hash &&
-        new RegExp(
-          `^/tuska-festival-${source.editionYear}-suvilahti-helsinki-(?:lippuja|tickets)/[0-9]+/?$`,
-        ).test(url.pathname)
-      );
-    } catch {
-      return false;
-    }
-  });
-  return liveLink
-    ? {
-        ticketsUrl,
-        ticketStatus: "available" as const,
-        ticketsExcerpt: `${lead} Current official weekend ticket card links to Tiketti.`,
-      }
-    : fail();
+  return {
+    ticketsUrl,
+    ticketStatus: "available" as const,
+    ticketsExcerpt: `${lead} Current official weekend ticket card links to Tiketti.`,
+  };
 }
 
 export function discoverTuskaAnnouncement(html: string, year: number): string | undefined {

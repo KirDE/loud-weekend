@@ -288,7 +288,7 @@ test("Tuska preserves existing date-only pages and does not follow explicit sour
   }
 });
 
-test("Tuska: a distributor cutoff does not end confirmed ordinary weekend sales", async () => {
+async function distributorPage() {
   const home = await fixture("home-fi");
   const sale = "Kaikki lipputyypit vuoden 2027 Tuskaan ovat nyt myynnissä!";
   const notice =
@@ -308,6 +308,11 @@ test("Tuska: a distributor cutoff does not end confirmed ordinary weekend sales"
       source("fi"),
       observedAt,
     );
+  return { html, parse, sale, notice };
+}
+
+test("Tuska: a distributor cutoff does not end confirmed ordinary weekend sales", async () => {
+  const { html, parse, sale, notice } = await distributorPage();
   for (const page of [html, html.replace("31.12.2026 klo 23.59", "5.1.2027 klo 10.00")]) {
     const candidate = parse(page);
     assert.equal(candidate.ticketStatus, "available");
@@ -371,4 +376,71 @@ test("Tuska: equivalent apostrophes retain evidence without inventing a lineup a
   ]);
   assert.ok(ambiguous.reviewReasons.some((reason) => reason.includes("Ambiguous artist alias")));
   assert.equal(ambiguous.publishable, false);
+});
+
+for (const [label, before, after] of [
+  ["invalid calendar day", "31.12.2026", "31.02.2026"],
+  ["invalid hour", "23.59", "25.59"],
+  ["invalid minute", "23.59", "23.88"],
+  [
+    "sold-out card",
+    '<article class="ticket-info__ticket"',
+    '<article class="ticket-info__ticket sold-out"',
+  ],
+  [
+    "disabled Tiketti",
+    'href="https://www.tiketti.fi',
+    'aria-disabled = "true" href="https://www.tiketti.fi',
+  ],
+  ["VIP Tiketti label", "Tiketti: 3 PÄIVÄÄ, 3 PÄIVÄÄ", "Tiketti: VIP, 3 PÄIVÄÄ"],
+  [
+    "VIP Tiketti tier",
+    'data-ticket-name="3 PÄIVÄÄ" data-link-label="Tiketti"',
+    'data-ticket-name="VIP" data-link-label="Tiketti"',
+  ],
+  [
+    "one-day Tiketti group",
+    'data-group-name="3 PÄIVÄÄ" data-ticket-name="3 PÄIVÄÄ" data-link-label="Tiketti"',
+    'data-group-name="1 PÄIVÄ" data-ticket-name="3 PÄIVÄÄ" data-link-label="Tiketti"',
+  ],
+]) {
+  test(`Tuska holds a distributor notice with ${label}`, async () => {
+    const { html, parse } = await distributorPage();
+    const changed = html.replace(/\s+/g, " ").replace(before, after);
+    assert.notEqual(changed, html.replace(/\s+/g, " "));
+    const c = parse(changed);
+    assert.equal(c.ticketStatus, undefined);
+    assert.ok(c.warnings.length);
+  });
+}
+
+test("Tuska keeps a verified Tiketti sale when only Lippu.fi is disabled", async () => {
+  const { html, parse } = await distributorPage();
+  const c = parse(
+    html.replace('href="https://www.lippu.fi', 'aria-disabled="true" href="https://www.lippu.fi'),
+  );
+  assert.equal(c.ticketStatus, "available");
+  assert.deepEqual(c.warnings, []);
+});
+
+test("Tuska ranked day bill retains review for a headliner moved to support", async () => {
+  const original = extractFestivalCandidate(
+    envelope(await fixture("home-fi"), await fixture("news-fi")),
+    source("fi"),
+    observedAt,
+  );
+  const name = "Humanity's Last Breath";
+  const artist = { id: "one", slug: "humanitys-last-breath", name, aliases: [] };
+  const published = {
+    ...current,
+    headliners: [...original.headliners, name],
+    lineup: original.lineup,
+  };
+  for (const spelling of [name, "Humanity’s Last Breath"]) {
+    const moved = { ...original, lineup: [...original.lineup, spelling, "New Act"] };
+    const result = evaluateCandidate(published, moved, [artist]);
+    assert.equal(result.publishable, false);
+    assert.ok(result.reviewReasons.some((reason) => reason.includes("Billing changes")));
+    assert.ok(result.changes.some((c) => c.after === "New Act"));
+  }
 });
