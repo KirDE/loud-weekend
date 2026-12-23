@@ -287,3 +287,88 @@ test("Tuska preserves existing date-only pages and does not follow explicit sour
     assert.equal(calls, 1);
   }
 });
+
+test("Tuska: a distributor cutoff does not end confirmed ordinary weekend sales", async () => {
+  const home = await fixture("home-fi");
+  const sale = "Kaikki lipputyypit vuoden 2027 Tuskaan ovat nyt myynnissä!";
+  const notice =
+    "HUOM! Lippu.fi:stä voit ostaa ja päivittää Tuska-lippuja vain 31.12.2026 klo 23.59 asti. " +
+    "Muuten lipunmyynti jatkuu normaalisti.";
+  const html = (await fixture("tickets-fi")).replace(
+    `${sale}</p>`,
+    `${sale}</p>\n<p>${notice}</p>`,
+  );
+  const parse = (page) =>
+    extractFestivalCandidate(
+      JSON.stringify({
+        kind: TUSKA_DOCUMENTS,
+        home,
+        tickets: { url: tuskaTicketsUrl(home, source("fi")), html: page },
+      }),
+      source("fi"),
+      observedAt,
+    );
+  for (const page of [html, html.replace("31.12.2026 klo 23.59", "5.1.2027 klo 10.00")]) {
+    const candidate = parse(page);
+    assert.equal(candidate.ticketStatus, "available");
+    assert.deepEqual(candidate.warnings, []);
+    assert.match(
+      candidate.evidence.find((e) => e.field === "ticketStatus").excerpt,
+      /lipunmyynti jatkuu normaalisti/,
+    );
+  }
+  for (const page of [
+    html.replace(sale, ""),
+    html.replace("jatkuu normaalisti", "on päättynyt"),
+    html.replace(notice, notice + " 3 päivän liput on loppuunmyyty."),
+    html.replaceAll("www.tiketti.fi", "example.test"),
+    html.replaceAll("3 PÄIVÄÄ", "3 PÄIVÄÄ VIP"),
+    html.replaceAll("2027", "2026"),
+  ]) {
+    const candidate = parse(page);
+    assert.equal(candidate.ticketStatus, undefined);
+    assert.ok(candidate.warnings.length);
+  }
+});
+
+test("Tuska: equivalent apostrophes retain evidence without inventing a lineup addition", async () => {
+  const canonical = "Humanity's Last Breath";
+  const billed = "Humanity’s Last Breath";
+  const artist = { id: "one", slug: "humanitys-last-breath", name: canonical, aliases: [] };
+  const candidate = extractFestivalCandidate(
+    envelope(
+      await fixture("home-fi"),
+      (await fixture("news-fi")).replace(
+        "Fit For A King, Cenobia, SUN",
+        `Fit For A King, Cenobia, SUN, ${billed}`,
+      ),
+    ),
+    source("fi"),
+    observedAt,
+  );
+  assert.ok(candidate.lineup.includes(billed));
+  const published = {
+    ...current,
+    headliners: candidate.headliners,
+    lineup: [...expected, canonical],
+  };
+  const replay = evaluateCandidate(published, candidate, [artist]);
+  assert.deepEqual(replay.changes, []);
+  assert.deepEqual(replay.reviewReasons, []);
+  assert.ok(replay.candidate.lineup.includes(billed));
+  const added = evaluateCandidate(
+    published,
+    { ...candidate, lineup: [...candidate.lineup, "New Act"] },
+    [artist],
+  );
+  assert.deepEqual(
+    added.changes.map((c) => c.after),
+    ["New Act"],
+  );
+  const ambiguous = evaluateCandidate(published, candidate, [
+    artist,
+    { ...artist, id: "two", name: billed },
+  ]);
+  assert.ok(ambiguous.reviewReasons.some((reason) => reason.includes("Ambiguous artist alias")));
+  assert.equal(ambiguous.publishable, false);
+});

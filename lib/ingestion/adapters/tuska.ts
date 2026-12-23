@@ -1,5 +1,6 @@
 import type { FestivalSource } from "../types.ts";
 
+export const TUSKA_SLUG = "tuska";
 export const TUSKA_DOCUMENTS = "tuska-announcement-v1";
 const origin = "https://tuska.fi";
 const clean = (html: string) =>
@@ -44,7 +45,7 @@ export function tuskaArticleUrl(value: string, year: number): string | undefined
 
 export function isTuskaHomepage(source: FestivalSource): boolean {
   return (
-    source.festivalSlug === "tuska" &&
+    source.festivalSlug === TUSKA_SLUG &&
     source.strategies.includes("official_markup") &&
     !source.fetchUrl &&
     !source.followLinkPattern &&
@@ -101,11 +102,16 @@ function ticketFacts(document: { url: string; html: string } | undefined, source
     ].includes(lead)
   )
     return { ticketsUrl, ticketStatus: "sold_out" as const, ticketsExcerpt: lead };
+  // Lippu.fi's cutoff is not a festival sellout. Accept only the explicit
+  // continuation notice alongside the sale statement and a live Tiketti card.
+  const finnishSale = `Kaikki lipputyypit vuoden ${source.editionYear} Tuskaan ovat nyt myynnissä!`;
+  const notice = `${finnishSale} HUOM! Lippu.fi:stä voit ostaa ja päivittää Tuska-lippuja vain `;
+  const continuedSales =
+    /^\d{1,2}\.\d{1,2}\.20\d{2} klo \d{1,2}\.\d{2} asti\. Muuten lipunmyynti jatkuu normaalisti\.$/;
   if (
-    ![
-      `Kaikki lipputyypit vuoden ${source.editionYear} Tuskaan ovat nyt myynnissä!`,
-      `All tickets for Tuska ${source.editionYear} are now on sale!`,
-    ].includes(lead)
+    lead !== finnishSale &&
+    lead !== `All tickets for Tuska ${source.editionYear} are now on sale!` &&
+    !(lead.startsWith(notice) && continuedSales.test(lead.slice(notice.length)))
   )
     return fail();
   const weekend = [...section.matchAll(/<article\b[^>]*>([\s\S]*?)<\/article>/gi)].find((m) =>

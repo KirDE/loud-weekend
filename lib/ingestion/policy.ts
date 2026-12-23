@@ -1,4 +1,5 @@
 import { NUMMIROCK_REVIEW, NUMMIROCK_SLUG } from "./adapters/nummirock.ts";
+import { TUSKA_SLUG } from "./adapters/tuska.ts";
 import { RELOAD_REVIEW, RELOAD_SLUG } from "./adapters/reload.ts";
 import { editionDateProblem } from "../domain/edition-dates.ts";
 import {
@@ -33,9 +34,11 @@ export function evaluateCandidate(
 ): IngestionResult {
   const observedCandidate = candidate;
   if (artists.length) {
-    // Match the reviewed Reload publisher's formatting-only artist lookup.
+    // Match the publisher's formatting-only artist lookup for these sources.
     const options = {
-      orthography: current.slug === RELOAD_SLUG && candidate.festivalSlug === RELOAD_SLUG,
+      orthography:
+        current.slug === candidate.festivalSlug &&
+        (current.slug === RELOAD_SLUG || current.slug === TUSKA_SLUG),
     };
     const before = canonicalArtistNames(
       [...current.headliners, ...current.lineup],
