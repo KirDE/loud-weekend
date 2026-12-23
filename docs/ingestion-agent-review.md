@@ -156,8 +156,8 @@ latest-attempt lookup each (`findFirst`, not an unbounded history read). Any sen
 whole export, even if some rows might later be suppressed. If the open work exceeds
 `--limit`, the whole export also fails. Read-only history of the retired importer fills the remaining
 space, and `omittedHistoryCount` states how many of its entries are left out. An operator can raise
-the output limit up to 100 or investigate backlog through a separate approved workflow. Transaction max wait is 5 seconds and timeout 30 seconds. Row counts are
-bounded; existing JSON normalized payload sizes are not bounded by this CLI. No schema or
+the output limit up to 100 or investigate backlog through a separate approved workflow.
+Transaction max wait is 5 seconds and timeout 30 seconds. Row counts are bounded; existing JSON normalized payload sizes are not bounded by this CLI. No schema or
 index changes are made.
 
 ## Provenance and safe output
