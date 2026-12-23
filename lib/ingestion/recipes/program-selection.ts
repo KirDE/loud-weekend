@@ -607,11 +607,7 @@ export async function matchesProgramSourceAuthority(
   if (!("profile" in scope)) return recordsCompleteDateAuthority(review);
   const { camping } = scope.evidenceAuthority;
   if (scope.evidenceAuthority.storedVerification?.diagnosticOnly)
-    return (
-      source.directManual === false &&
-      !scope.allowedFields.length &&
-      review.review.fields.includes("diagnostic")
-    );
+    return !scope.allowedFields.length && review.review.fields.includes("diagnostic");
   if (camping) {
     const { fields, effects, transport } = review.review;
     return (

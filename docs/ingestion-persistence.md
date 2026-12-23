@@ -1307,6 +1307,7 @@ verifier must identify the specific holding page and return exactly
 HTML capture records an unchanged observation without a notification. A new
 announcement, unknown markup or disagreement requires investigation through
 the normal parser failure path. Neither mode grants any publication rights.
+Both modes also serve a `manual_review` source.
 
 An executable candidate may take over a direct archive check
 with `evidenceAuthority.archiveOnly: true` and an empty `allowedFields`.
