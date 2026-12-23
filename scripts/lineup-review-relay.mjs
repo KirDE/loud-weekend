@@ -9,6 +9,10 @@ import {
   programRepairRequestLimit,
   validProgramRepairRequest,
 } from "./program-repair-command.mjs";
+import {
+  executeProgramRevision,
+  validProgramRevisionRequest,
+} from "./program-revision-command.mjs";
 import { readReviewEnvelope } from "./recipe-review-io.mjs";
 
 export function relayLineupRequest(request, launch) {
@@ -19,6 +23,8 @@ export function relayLineupRequest(request, launch) {
   ];
   if (validProgramRepairRequest(request))
     return executeProgramRepair(process.execPath, args, request, launch, 3, REPAIR_RELAY_MS);
+  if (validProgramRevisionRequest(request))
+    return executeProgramRevision(process.execPath, args, request, launch, 3, REPAIR_RELAY_MS);
   const execute = validDateRequest(request) ? executeDateRequest : executeLineupRequest;
   return execute(process.execPath, args, request, launch, 3, PROGRAM_RELAY_MS);
 }
@@ -34,7 +40,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     );
     const response = relayLineupRequest(request);
     console.log(
-      validProgramRepairRequest(request) ? repairResponseJson(response) : JSON.stringify(response),
+      validProgramRepairRequest(request) || validProgramRevisionRequest(request)
+        ? repairResponseJson(response)
+        : JSON.stringify(response),
     );
   } catch {
     console.error("Lineup review request rejected or temporarily unavailable");

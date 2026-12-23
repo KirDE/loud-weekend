@@ -281,15 +281,15 @@ function repairMatchesEdition(
   return verifyScopedLineupInterval(observation, entryUrl, baseline).status === "matched";
 }
 
-async function replacementSourceAuthority(
+export async function replacementSourceAuthority(
   tx: Prisma.TransactionClient,
-  current: RepairCase,
+  current: { sourceId: string; scopeApproval: RepairCase["scopeApproval"] },
   replacement: StoredProgramDraft,
   actorId: string,
 ) {
   const prior = current.scopeApproval;
   if (!prior) return null;
-  const source = await readProgramSelectionSource(tx, current.metadata.sourceId, replacement);
+  const source = await readProgramSelectionSource(tx, current.sourceId, replacement);
   if (!source || source.scopeKey.sourceSha256 !== prior.review.sourceSha256) return null;
   const key = source.scopeKey;
   // The repair changes the program, keeping the reviewed source fields and effects.
@@ -466,7 +466,12 @@ export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
     } = programAuthorityReceipt(snapshot.replacementAuthority ?? authority);
     const needsScopeApproval = "profile" in authority || authority.allowedFields[0] === "startDate";
     const authorityAuditId = needsScopeApproval
-      ? await replacementSourceAuthority(tx, current, current.replacement, actorId)
+      ? await replacementSourceAuthority(
+          tx,
+          { sourceId, scopeApproval: current.scopeApproval },
+          current.replacement,
+          actorId,
+        )
       : null;
     if (needsScopeApproval && !authorityAuditId) return repairBlocked("replacementUnproven");
     const target = targetSchema.parse({

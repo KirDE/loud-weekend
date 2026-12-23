@@ -122,7 +122,7 @@ async function lockRepairSource(tx: Prisma.TransactionClient, { actorId, sourceI
   return locked ? { revision: selected.revision, generation: selected.generation } : null;
 }
 
-async function readRepairCapture(
+export async function readRepairCapture(
   tx: Prisma.TransactionClient,
   actorId: string,
   captureId: string,
@@ -516,7 +516,8 @@ async function readHealthyCapture(
   return { captureId, dateApproval: null };
 }
 
-async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey) {
+/** Read the current native parser failure with its sealed input and approved recipe. */
+export async function readCurrentRepairFailure(tx: Prisma.TransactionClient, key: CaseKey) {
   const { actorId, sourceId, failureAuditId } = key;
   const selection = await lockRepairSource(tx, key);
   if (!selection) return repairBlocked("selectionChanged");
@@ -542,7 +543,7 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
   });
   const now = new Date();
   if (source.leaseExpiresAt && source.leaseExpiresAt > now) return repairBlocked("sourceLeased");
-  const { lastAttemptAt, lastSuccessAt, nextRunAt } = source;
+  const { lastAttemptAt, nextRunAt } = source;
   if (
     !lastAttemptAt ||
     !nextRunAt ||
@@ -616,9 +617,35 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
   );
   if (fault.status !== "blocked" || fault.reason !== reason)
     return repairBlocked("failedCaptureMismatch");
-  if (lastSuccessAt && lastSuccessAt >= latest.claimedAt)
-    return repairBlocked("healthyCaptureUnavailable");
   const baseline = await readRecipeCatalogueContext(tx, draft.editionId, version);
+  return {
+    status: "failure" as const,
+    pin,
+    reason,
+    captureId,
+    source,
+    claimedAt: latest.claimedAt,
+    now,
+    draft,
+    proof,
+    authority,
+    version,
+    scopeApproval,
+    baseline,
+    failed,
+    nextRunAt,
+  };
+}
+
+async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey) {
+  const { actorId, sourceId, failureAuditId } = key;
+  const failure = await readCurrentRepairFailure(tx, key);
+  if (failure.status === "blocked") return failure;
+  const { pin, reason, captureId, source, claimedAt, now, draft, proof, authority } = failure;
+  const { version, scopeApproval, baseline, failed, nextRunAt } = failure;
+  const { lastSuccessAt } = source;
+  if (lastSuccessAt && lastSuccessAt >= claimedAt)
+    return repairBlocked("healthyCaptureUnavailable");
   const nativeControl = lastSuccessAt
     ? await readHealthyCapture(tx, pin, authority, lastSuccessAt, draft)
     : undefined;
@@ -675,7 +702,7 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
     proof.controlCapture &&
     selectedControl.document.sha256 === proof.documentSha256 &&
     selectedControl.document.observedAt === proof.observedAt &&
-    selectedControl.document.observedAt <= latest.claimedAt.toISOString()
+    selectedControl.document.observedAt <= claimedAt.toISOString()
       ? {
           ref: {
             captureId: proof.controlCapture.id,

@@ -23,12 +23,18 @@ import {
   readRepairReplacement,
   removeRepairOriginals,
   saveRepairCase,
+  saveRevisionCase,
 } from "./program-repair-cases.mjs";
 import {
   applyProgramRepair,
   executeProgramRepair,
   inspectProgramRepair,
 } from "./program-repair-command.mjs";
+import {
+  applyProgramRevision,
+  executeProgramRevision,
+  inspectProgramRevision,
+} from "./program-revision-command.mjs";
 import {
   readReviewClientConfig,
   reviewSshArgs,
@@ -105,6 +111,70 @@ export async function runProgramRepairClient(args, config, launch, root) {
   if (result.status === "applied")
     await removeRepairOriginals(eventId, root).catch(() => undefined);
   return result;
+}
+
+function revisionEvent(kind, ids) {
+  const [eventId, sourceId, attemptId, subject] = ids;
+  if (kind === "repair")
+    return {
+      kind: "recipe",
+      profile: "program-repair",
+      notice: "parser_error",
+      eventId,
+      sourceId,
+      attemptId,
+      failureAuditId: subject,
+    };
+  const [, , , candidateId, editionId, captureId, generation, manifestSha256] = ids;
+  return {
+    kind: "recipe",
+    profile: "candidate",
+    ...(kind !== "candidate" && { decision: kind }),
+    notice: "review",
+    eventId,
+    sourceId,
+    attemptId,
+    candidateId,
+    editionId,
+    captureId,
+    generation: Number(generation),
+    manifestSha256,
+  };
+}
+
+/** Correct the stored parser behind one observation. The kind selects the event and its IDs. */
+export async function runProgramRevisionClient(args, config, launch, root) {
+  const [action, kind, ...rest] = args;
+  const count = kind === "repair" ? 4 : 8;
+  const ids = rest.slice(0, count);
+  const [caseSha256, pair, ...extra] = rest.slice(count);
+  const inspection = action === "revise-inspect" && caseSha256 === undefined;
+  const submission =
+    action === "revise-apply" && caseSha256 && [undefined, "--pair"].includes(pair);
+  if (
+    ids.length !== count ||
+    extra.length ||
+    (!inspection && !submission) ||
+    !validReviewClientConfig(config, account)
+  )
+    throw new Error("Invalid program revision command");
+  const event = revisionEvent(kind, ids);
+  const request = inspection
+    ? { operation: inspectProgramRevision, event }
+    : {
+        operation: applyProgramRevision,
+        event,
+        caseSha256,
+        source: await readRepairReplacement(event.eventId, root),
+        ...(pair && { verification: await readRepairReplacement(event.eventId, root, true) }),
+      };
+  const result = executeProgramRevision(
+    "/usr/bin/ssh",
+    reviewSshArgs(config, sshCommand),
+    request,
+    launch,
+  );
+  return result.status === "readyRevision" ? saveRevisionCase(result, root) : result;
 }
 
 export function runDateReviewClient(args, config, launch) {
@@ -236,7 +306,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     "candidate-admission-warning-inspect",
     "candidate-admission-warning-hold",
   ].includes(args[0]);
-  const tool = repair ? "programRepair" : dates ? "dateReview" : "lineup";
+  const revision = args[0] === "revise-inspect" || args[0] === "revise-apply";
+  const tool = repair || revision ? "programRepair" : dates ? "dateReview" : "lineup";
   let config;
   try {
     config = await readReviewClientConfig(configPath, account);
@@ -247,11 +318,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   }
   if (config) {
     try {
-      const result = repair
-        ? await runProgramRepairClient(args, config)
-        : dates
-          ? runDateReviewClient(args, config)
-          : runLineupClient(args, config);
+      const result = revision
+        ? await runProgramRevisionClient(args, config)
+        : repair
+          ? await runProgramRepairClient(args, config)
+          : dates
+            ? runDateReviewClient(args, config)
+            : runLineupClient(args, config);
       console.log(JSON.stringify(result));
     } catch {
       const reason = tool + "ToolUnavailable";
