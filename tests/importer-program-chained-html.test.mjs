@@ -743,7 +743,7 @@ test("the locked canonical writer uses the entry ticket proof and never writes t
   entryProof.contentHash = sealed.manifest.documents[2].sha256;
   await assert.rejects(
     publishLockedProgramCandidate(tx, input),
-    /matching persisted official ticket evidence/,
+    /does not match the persisted candidate evidence/,
   );
   assert.deepEqual(updates, []);
   entryProof.contentHash = sealed.manifest.documents[0].sha256;

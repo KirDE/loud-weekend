@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { TUSKA_DOCUMENTS } from "../lib/ingestion/adapters/tuska.ts";
-import { extractFestivalCandidate } from "../lib/ingestion/extract.ts";
 import { verifySealedComposedProgramCandidate } from "../lib/ingestion/recipe-program/candidate-composed-evidence.ts";
 import { programCandidateEvidenceAuthority } from "../lib/ingestion/recipe-program/candidate-evidence.ts";
 import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
@@ -10,6 +8,7 @@ import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
 import { programCaptureInput } from "../lib/ingestion/recipes/program-captures.ts";
 import { recipeBinding } from "../lib/ingestion/recipes/schema.ts";
 import { prepareProgramCaptureSet } from "../lib/ingestion/recipes/sealed-replay.ts";
+import { proposedCandidate } from "./support/proposed-candidate.ts";
 
 const time = Date.parse("2026-10-29T10:00:00.000Z");
 const at = (delta) => new Date(time + delta).toISOString();
@@ -62,6 +61,44 @@ const locales = {
   },
 };
 
+const facts = {
+  startDate: "2027-07-02",
+  endDate: "2027-07-04",
+  headliners: ["Children Of Bodom", "Judas Priest", "Lorna Shore"],
+  lineup: [
+    "Heaven Shall Burn",
+    "Stratovarius",
+    "Smash Into Pieces",
+    "Guilt Trip",
+    "Gaerea",
+    "Fox Lake",
+    "Conan",
+    "The Baboon Show",
+    "Sinizter",
+    "I Prevail",
+    "Turmion Kätilöt",
+    "Danko Jones",
+    "Kanonenfieber",
+    "Speed",
+    "Tukkanuotta",
+    "Atlas",
+    "Celestial Sanctuary",
+    "Green Lung",
+    "Avralize",
+    "Split Dogs",
+    "Orbit Culture",
+    "The Devil Wears Prada",
+    "Paradise Lost",
+    "Fit For A King",
+    "Cenobia",
+    "SUN",
+  ],
+  status: "partial",
+  ticketStatus: "available",
+  artistListMode: "additive",
+  lineupScope: "announcement",
+};
+
 async function fixture(language = "fi") {
   const local = locales[language];
   const bodies = await Promise.all(
@@ -86,16 +123,15 @@ async function fixture(language = "fi") {
   const [entry, news, tickets] = bodies;
   const sourceUrl = entry.url;
   const festivalSlug = "tuska";
-  const candidate = extractFestivalCandidate(
-    JSON.stringify({
-      kind: TUSKA_DOCUMENTS,
-      home: entry.body,
-      article: { url: news.url, html: news.body },
-      tickets: { url: tickets.url, html: tickets.body },
-    }),
-    { url: sourceUrl, festivalSlug, editionYear, strategies: ["official_markup"] },
+  const candidate = proposedCandidate(
+    { festivalSlug, editionYear, url: sourceUrl },
     entry.observedAt,
+    { ...facts, ticketsUrl: tickets.url },
   );
+  for (const item of candidate.evidence) {
+    if (["headliners", "lineup", "status"].includes(item.field)) item.sourceUrl = news.url;
+    if (item.field.startsWith("ticket")) item.sourceUrl = tickets.url;
+  }
   const binding = recipeBinding.parse({
     version: 1,
     bindingId: `composed-${language}`,
@@ -219,7 +255,7 @@ function replaceBody(f, index, search, replacement) {
   return { ...f, bodies };
 }
 
-test("retained Finnish and English markup independently proves the exact ordered legacy candidate", async () => {
+test("retained Finnish and English markup independently proves the exact ordered candidate", async () => {
   for (const language of Object.keys(locales)) {
     const f = await fixture(language);
     const sealed = await seal(f);

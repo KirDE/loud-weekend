@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { load } from "cheerio";
-import { extractFestivalCandidate } from "../lib/ingestion/extract.ts";
 import {
   programCandidateEvidenceAuthority,
   verifyProgramCandidateEvidence,
 } from "../lib/ingestion/recipe-program/candidate-evidence.ts";
 import { readProgramCandidate } from "../lib/ingestion/recipe-program/candidate-result.ts";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
+import { proposedCandidate } from "./support/proposed-candidate.ts";
 
 const body = await readFile(
   new URL("./fixtures/masters-of-rock-2027-home.html", import.meta.url),
@@ -20,9 +20,6 @@ const source = {
   festivalSlug: "masters-of-rock",
   url,
   editionYear: 2027,
-  strategies: ["json_ld_event", "html_fallback"],
-  refreshPolicy: "every_3_days",
-  enabled: true,
 };
 const allowedFields = ["startDate", "endDate", "lineup", "status", "ticketsUrl", "ticketStatus"];
 const evidenceAuthority = programCandidateEvidenceAuthority.parse({
@@ -70,8 +67,42 @@ const evidenceRejected = { status: "blocked", reason: "programCandidateEvidenceU
 const captureRejected = { status: "blocked", reason: "programCaptureMismatch" };
 const scopeRejected = { status: "blocked", reason: "programCandidateOutOfScope" };
 const document = (body) => ({ stepId: "entry", url, format: "html", observedAt, body });
-const fromLegacy = (input = body) => extractFestivalCandidate(input, source, observedAt);
-const verify = (html, candidate = fromLegacy(html), proof = sourceProof, approved = authority) =>
+const facts = {
+  startDate: "2027-07-08",
+  endDate: "2027-07-11",
+  lineup: [
+    "Judas Priest",
+    "Slash",
+    "Bruce Dickinson",
+    "Skillet",
+    "Alestorm",
+    "Amaranthe",
+    "Lord Of The Lost",
+    "Therion",
+    "Dartagnan",
+    "Septicflesh",
+    "Freedom Call",
+    "Gaerea",
+    "Eclipse",
+    "Crematory",
+    "Nervosa",
+    "April Art",
+    "Emil Bulls",
+    "Samurai Pizza Cats",
+    "Vindicta",
+    "Die Happy",
+    "Melissa Bonny",
+    "Wizardthrone",
+    "Roses of Thieves",
+    "Seasons In Black",
+    "Doga",
+  ],
+  status: "partial",
+  ticketsUrl: url + "cs/masters-of-rock-vstupenky",
+  ticketStatus: "available",
+};
+const proposed = (changed) => proposedCandidate(source, observedAt, { ...facts, ...changed });
+const verify = (html, candidate = proposed(), proof = sourceProof, approved = authority) =>
   verifyProgramCandidateEvidence({ candidate, sourceProof: proof }, [document(html)], approved);
 
 function rewrite(edit) {
@@ -84,23 +115,20 @@ const checkout = 'a[href="/cs/koncerty/2027-masters-of-rock"]';
 const ordinary = ".mor-price-card.is-primary";
 
 test("the complete retained candidate is unchanged and each bounded proof is visible", () => {
-  const candidate = fromLegacy();
-  assert.equal(candidate.lineup.length, 25);
-  assert.equal(candidate.ticketStatus, "available");
+  const candidate = proposed();
   const verified = verify(body);
   assert.equal(verified.status, "verified");
   assert.deepEqual(verified.candidate, candidate);
   assert.deepEqual(new Set(verified.fields), new Set(allowedFields));
 
   const moved = body.replace("08–11.07.2027", "09–12.07.2027");
-  const changed = fromLegacy(moved);
-  assert.deepEqual([changed.startDate, changed.endDate], ["2027-07-09", "2027-07-12"]);
-  assert.equal(verify(moved).status, "verified");
+  const changed = proposed({ startDate: "2027-07-09", endDate: "2027-07-12" });
+  assert.equal(verify(moved, changed).status, "verified");
   assert.deepEqual(verify(moved, candidate), evidenceRejected);
 });
 
 test("durable evidence comes from visible captured witnesses regardless of guest metadata", () => {
-  const candidate = fromLegacy();
+  const candidate = proposed();
   const mutated = {
     ...candidate,
     evidence: candidate.evidence.map((item) => ({
@@ -149,7 +177,7 @@ test("durable evidence comes from visible captured witnesses regardless of guest
 });
 
 test("alternate locators cannot override a competing rendered interval in the active edition", () => {
-  const candidate = fromLegacy();
+  const candidate = proposed();
   const alternate = { ...sourceProof, interval: ".alternate-date" };
   const fixture = (competing) =>
     rewrite((html) => {
@@ -169,7 +197,7 @@ test("alternate locators cannot override a competing rendered interval in the ac
 });
 
 test("capture identity, observation time, document kind and unsupported fields fail closed", () => {
-  const candidate = fromLegacy();
+  const candidate = proposed();
   const output = { candidate, sourceProof };
   assert.deepEqual(
     verifyProgramCandidateEvidence(
@@ -238,7 +266,7 @@ test("capture identity, observation time, document kind and unsupported fields f
 });
 
 test("hidden edition and artist witnesses, competing scope and omitted credits cannot establish a full result", () => {
-  const candidate = fromLegacy();
+  const candidate = proposed();
   const bad = [
     rewrite((html) => html(".mor-hero-side").attr("data-mor-state", "archived")),
     rewrite((html) => html(".mor-hero-meta strong").attr("style", "opacity:.0%")),
@@ -271,15 +299,18 @@ test("hidden edition and artist witnesses, competing scope and omitted credits c
       ...candidate,
       ...Object.fromEntries(fields.map((field) => [field, undefined])),
       evidence: candidate.evidence.filter(({ field }) => !fields.includes(field)),
+      fieldEditionYears: undefined,
     };
   }
   assert.deepEqual(verify(body, without("endDate")), evidenceRejected);
   assert.deepEqual(verify(body, without("lineup", "status")), evidenceRejected);
   const missingLineup = rewrite((html) => html(".mor-hero-lineup").remove());
-  const warning = fromLegacy(missingLineup);
-  assert.equal(warning.lineup, undefined);
-  assert(warning.warnings.length);
-  assert.deepEqual(verify(missingLineup).candidate, warning);
+  const warning = proposed({
+    lineup: undefined,
+    status: undefined,
+    warnings: ["The current artist list is missing"],
+  });
+  assert.deepEqual(verify(missingLineup, warning).candidate, warning);
 });
 
 test("an explicitly sold-out ordinary pass requires no competing enabled checkout", () => {
@@ -287,12 +318,11 @@ test("an explicitly sold-out ordinary pass requires no competing enabled checkou
     html(ordinary + " h3").append(" vyprodáno");
     html(checkout).remove();
   });
-  const candidate = fromLegacy(sold);
-  assert.equal(candidate.ticketStatus, "sold_out");
-  assert.equal(verify(sold).status, "verified");
+  const candidate = proposed({ ticketStatus: "sold_out" });
+  assert.equal(verify(sold, candidate).status, "verified");
   const opposite = rewrite((html) => html(ordinary + " h3").append(" vyprodáno"));
   assert.deepEqual(verify(opposite, candidate), evidenceRejected);
-  assert.deepEqual(verify(opposite, fromLegacy()), evidenceRejected);
+  assert.deepEqual(verify(opposite, proposed()), evidenceRejected);
   const negated = rewrite((html) => {
     html(ordinary).append("<p>zatím není <b>vyprodáno</b></p>");
     html(checkout).remove();
@@ -306,7 +336,7 @@ test("an explicitly sold-out ordinary pass requires no competing enabled checkou
 });
 
 test("stock claims require the visible regular product, paid price and exact enabled checkout", () => {
-  const candidate = fromLegacy();
+  const candidate = proposed();
   const bad = [
     rewrite((html) => html(ordinary).attr("hidden", "")),
     rewrite((html) => html(ordinary + " .mor-price-note").text("1 den")),
@@ -328,8 +358,7 @@ test("stock claims require the visible regular product, paid price and exact ena
   ];
   for (const html of bad) assert.deepEqual(verify(html, candidate), evidenceRejected);
   const noCheckout = rewrite((html) => html(checkout).remove());
-  const withoutStock = fromLegacy(noCheckout);
-  assert.equal(withoutStock.ticketStatus, undefined);
+  const withoutStock = proposed({ ticketStatus: undefined });
   const { admission: _admission, ...withoutAdmissionPolicy } = evidenceAuthority;
   const accepted = verify(noCheckout, withoutStock, sourceProof, {
     ...authority,
@@ -342,7 +371,7 @@ test("stock claims require the visible regular product, paid price and exact ena
 });
 
 test("the approved current section cannot be selected around a competing current heading", () => {
-  const candidate = fromLegacy();
+  const candidate = proposed();
   const competing = (heading) =>
     rewrite((html) => {
       const section = html(".mor-price-section");
@@ -364,18 +393,19 @@ test("the public website ticket link and its checkout witness are independent", 
   const wrongPublicLink = rewrite((html) =>
     html(".mor-hero-side a").attr("href", evidenceAuthority.admission.checkoutUrl),
   );
-  assert.deepEqual(verify(wrongPublicLink, fromLegacy()), evidenceRejected);
+  assert.deepEqual(verify(wrongPublicLink, proposed()), evidenceRejected);
   const wrongCheckout = rewrite((html) =>
     html(checkout).attr("href", evidenceAuthority.tickets.url),
   );
-  assert.deepEqual(verify(wrongCheckout, fromLegacy()), evidenceRejected);
+  assert.deepEqual(verify(wrongCheckout, proposed()), evidenceRejected);
 });
 
-test("a legacy diagnostic survives without publication evidence or claimed facts", () => {
+test("a program diagnostic survives without publication evidence or claimed facts", () => {
   const wrongYear = body.replaceAll("2027", "2028");
-  const candidate = fromLegacy(wrongYear);
-  assert.deepEqual(candidate.observedEditionYears, [2028]);
-  assert.equal(candidate.lineup, undefined);
+  const candidate = proposedCandidate(source, observedAt, {
+    warnings: ["The page announces another edition"],
+    observedEditionYears: [2028],
+  });
   assert.deepEqual(
     verifyProgramCandidateEvidence({ candidate }, [document(wrongYear)], authority),
     {

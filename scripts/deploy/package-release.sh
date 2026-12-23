@@ -20,7 +20,7 @@ cp scripts/add-artist-aliases.mjs scripts/ingest-festivals.mjs\
  scripts/drain-ingestion-notifications.mjs scripts/export-ingestion-review-queue.mjs "$stage/app/scripts/"
 cp scripts/configure-spotify-repertoire.ts scripts/configure-artist-track-policy.ts "$stage/app/scripts/"
 cp scripts/import-event-receiver.mjs "$stage/app/scripts/"
-cp scripts/register-organizer-guidance.mjs scripts/admin-operator.mjs "$stage/app/scripts/"
+cp scripts/admin-operator.mjs "$stage/app/scripts/"
 cp scripts/organizer-review-command.mjs scripts/organizer-review-relay.mjs "$stage/app/scripts/"
 cp scripts/recipe-review-io.mjs scripts/lineup-review-command.mjs scripts/lineup-review-relay.mjs "$stage/app/scripts/"
 cp scripts/program-repair-command.mjs "$stage/app/scripts/"
@@ -28,8 +28,7 @@ cp scripts/date-review-command.mjs "$stage/app/scripts/"
 cp scripts/admission-review-command.mjs scripts/admission-review-relay.mjs "$stage/app/scripts/"
 cp scripts/archive-review-command.mjs scripts/archive-review-relay.mjs "$stage/app/scripts/"
 cp scripts/db-due-tick.mjs scripts/report-db-due-health.mjs scripts/report-db-due-run.mjs "$stage/app/scripts/"
-cp scripts/bootstrap-parser-repairs.mjs scripts/import-agent-client.mjs\
- scripts/refresh-spotify-stats.mjs scripts/audit-catalog.ts scripts/import-timetable.mjs\
+cp scripts/refresh-spotify-stats.mjs scripts/audit-catalog.ts scripts/import-timetable.mjs\
  scripts/enrich-artists.mjs scripts/playlist-provider-worker.ts scripts/playlist-lease-guard.ts\
  scripts/resolve-artist-identities.mjs scripts/check-festival-sources.mjs\
  scripts/export-playlist-catalog.mjs "$stage/app/scripts/"
@@ -79,6 +78,9 @@ grep -Fxq 'app/scripts/deploy/check-db-due-tick-ready' "$archive_contents"
 if grep -Eq '^app/(data/|public/(logos|offline)/|lib/catalog/(seed|backfill|logo-import)\.ts)' "$archive_contents"; then
   echo 'dynamic catalogue leaked into archive' >&2; exit 1
 fi
+if grep -Eq '^app/(lib/ingestion/adapters/|scripts/collect-)' "$archive_contents"; then
+  echo 'retired source importer leaked into archive' >&2; exit 1
+fi
 grep -Fxq 'app/scripts/drain-ingestion-notifications.mjs' "$archive_contents"
 grep -Fxq 'app/scripts/export-ingestion-review-queue.mjs' "$archive_contents"
 grep -Fxq 'app/lib/ingestion/review-queue.mjs' "$archive_contents"
@@ -103,7 +105,6 @@ grep -Fxq 'app/scripts/deploy/provider-timers.sh' "$archive_contents"
 grep -Fxq 'app/scripts/deploy/check-python-release.sh' "$archive_contents"
 
 grep -Fxq 'app/scripts/add-artist-aliases.mjs' "$archive_contents"
-grep -Fxq 'app/scripts/register-organizer-guidance.mjs' "$archive_contents"
 grep -Fxq 'app/scripts/admin-operator.mjs' "$archive_contents"
 grep -Fxq 'app/scripts/organizer-review-command.mjs' "$archive_contents"
 grep -Fxq 'app/scripts/organizer-review-relay.mjs' "$archive_contents"
@@ -120,6 +121,4 @@ grep -Fxq 'app/scripts/deploy/admission-review-ssh' "$archive_contents"
 grep -Fxq 'app/scripts/archive-review-command.mjs' "$archive_contents"
 grep -Fxq 'app/scripts/archive-review-relay.mjs' "$archive_contents"
 grep -Fxq 'app/scripts/deploy/archive-review-ssh' "$archive_contents"
-grep -Fxq 'app/lib/catalog/festival-overview-import.ts' "$archive_contents"
-grep -Fxq 'app/lib/catalog/arrival-import.ts' "$archive_contents"
 grep -Fxq 'app/lib/catalog/camping-import.ts' "$archive_contents"

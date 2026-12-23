@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
-import { prepareImportEvent, verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
+import { verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { openProgramRepairCase } from "../lib/ingestion/recipe-program/repair-case.ts";
 import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
@@ -42,6 +42,7 @@ import {
   programCandidateReviewEvent,
   programRepairEvent,
   readRecipeImportEvent,
+  prepareRecipeImportEvent,
 } from "../lib/ingestion/recipes/import-event.ts";
 import { reviewProgramCandidateHold } from "../lib/ingestion/recipes/program-candidate-hold.ts";
 import { programCaptureInput } from "../lib/ingestion/recipes/program-captures.ts";
@@ -366,7 +367,9 @@ test("early archive observation preserves the normal slot and replays its exact 
   const warning = await readRecipeImportEvent(db, pending.attemptId);
   assert(warning?.profile === "candidate");
   assert.equal(warning.decision, "warningHold");
-  const event = programCandidateReviewEvent.parse((await prepareImportEvent(db, warning)).event);
+  const event = programCandidateReviewEvent.parse(
+    (await prepareRecipeImportEvent(db, warning)).event,
+  );
   const ready = await reviewProgramCandidateHold(db, {
     operation: "inspectProgramCandidateEvent",
     actorId: OPERATOR_ID,
@@ -505,7 +508,7 @@ test("quiet archive and ambiguous warning reuse native cadence, exact holds and 
   );
   assert(firstWarning.event?.profile === "candidate");
   const event = programCandidateReviewEvent.parse(
-    (await prepareImportEvent(db, firstWarning.event)).event,
+    (await prepareRecipeImportEvent(db, firstWarning.event)).event,
   );
   assert.equal(event.decision, "warningHold");
   assert.deepEqual(await verifyDispatchEvent(db, event), { ready: true, obsolete: false });
@@ -650,7 +653,7 @@ test("large archive repair exposes the approved entry limit but still requires r
   await f.change(0, await registered.reviewCapture(healthy));
   const failure = await f.observe(failed);
   assert(failure.event?.profile === "program-repair");
-  const event = programRepairEvent.parse((await prepareImportEvent(db, failure.event)).event);
+  const event = programRepairEvent.parse((await prepareRecipeImportEvent(db, failure.event)).event);
   const command = { actorId: OPERATOR_ID, event };
   const inspection = await reviewProgramRepairEvent(db, {
     ...command,

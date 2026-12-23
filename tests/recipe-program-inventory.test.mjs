@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { heavyProvider } from "../lib/ingestion/heavy-ticket-stock.ts";
-import { summerProvider } from "../lib/ingestion/summer-ticket-stock.ts";
 import { createProgramAcquirer } from "../lib/ingestion/recipes/acquisition.ts";
 import { acquireInventory } from "../lib/ingestion/recipes/inventory-acquisition.ts";
 import {
@@ -14,24 +12,13 @@ import { createNativeRecipeRequest } from "../lib/ingestion/recipes/native-trans
 import { createLocalRecipeOriginBudget } from "../lib/ingestion/recipes/origin-budget.ts";
 import { proveProgramHtmlChainCaptures } from "../lib/ingestion/recipes/program-captures.ts";
 import { recipeBinding } from "../lib/ingestion/recipes/schema.ts";
-import { heavyStockResponse } from "./support/heavy-stock-fixture.ts";
-import { summerStockResponse } from "./support/summer-stock-fixture.ts";
+import { heavyProvider, heavyStockResponse } from "./support/heavy-stock-fixture.ts";
+import { summerProvider, summerStockResponse } from "./support/summer-stock-fixture.ts";
 import {
+  provinssiProvider as sale,
   provinssiStockResponse,
-  provinssiStore,
-  provinssiSale,
 } from "./support/provinssi-stock-fixture.ts";
 
-const sale = {
-  provider: "paylogic",
-  by: "event",
-  saleId: provinssiSale.uid,
-  eventId: provinssiSale.event_uid,
-  eventName: provinssiSale._embedded["shop:event"].title.en,
-  productId: provinssiStore._embedded["shop:product"][0].uid,
-  categoryId: provinssiStore.categories[0].uid,
-  subcategoryId: provinssiStore.categories[0].categories[0].uid,
-};
 const origin = "https://official.example.test";
 const endpoint = (source) => ({
   url: inventoryPlan(source).url,

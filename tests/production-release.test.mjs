@@ -78,6 +78,7 @@ printf '%s' '# synthetic wheel' > "$1/requests/__init__.py"
       contents,
       /^app\/(?:data\/|tests\/|public\/(?:logos|offline)\/|lib\/catalog\/(?:seed|backfill|logo-import)\.ts)/m,
     );
+    assert.doesNotMatch(contents, /^app\/(?:lib\/ingestion\/adapters\/|scripts\/collect-)/m);
     for (const file of [
       "lib/catalog/repository.ts",
       "lib/catalog/logo-assets.ts",
@@ -85,7 +86,6 @@ printf '%s' '# synthetic wheel' > "$1/requests/__init__.py"
       "lib/ingestion/recipe-program/worker.ts",
       "scripts/add-artist-aliases.mjs",
       "scripts/ingest-festivals.mjs",
-      "scripts/register-organizer-guidance.mjs",
       "scripts/playlist-provider-worker.ts",
       "scripts/audit-catalog.ts",
       "scripts/admission-review-command.mjs",

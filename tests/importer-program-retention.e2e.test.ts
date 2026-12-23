@@ -4,7 +4,7 @@ import test, { type TestContext } from "node:test";
 import { Prisma } from "@prisma/client";
 import { OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
-import { prepareImportEvent } from "../lib/ingestion/import-events.ts";
+
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
 import { jsonDigest } from "../lib/ingestion/recipes/json-digest.ts";
@@ -18,7 +18,11 @@ import { readRecipeCatalogueContext } from "../lib/ingestion/recipes/catalogue-c
 import { registerRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 import { readEarlyObservationPause } from "../lib/ingestion/recipes/early-observation-receipt.ts";
-import { lineupReviewEvent, readRecipeImportEvent } from "../lib/ingestion/recipes/import-event.ts";
+import {
+  lineupReviewEvent,
+  readRecipeImportEvent,
+  prepareRecipeImportEvent,
+} from "../lib/ingestion/recipes/import-event.ts";
 import { programCaptureInput } from "../lib/ingestion/recipes/program-captures.ts";
 import { reviewRecipeLineupEvent } from "../lib/ingestion/recipes/review-lineup.ts";
 import { MAX_DOCUMENT_BYTES, recipeBinding } from "../lib/ingestion/recipes/schema.ts";
@@ -348,7 +352,7 @@ test("the approved lineup receipt replays exactly after both capture payloads ar
   assert(!JSON.stringify(stored.manifest).includes(f.artistName));
   const queued = await readRecipeImportEvent(db, claim.pin.attemptId);
   assert(queued);
-  const event = lineupReviewEvent.parse((await prepareImportEvent(db, queued)).event);
+  const event = lineupReviewEvent.parse((await prepareRecipeImportEvent(db, queued)).event);
   const inspected = await reviewRecipeLineupEvent(db, {
     actorId: OPERATOR_ID,
     operation: "inspectLineupEvent",

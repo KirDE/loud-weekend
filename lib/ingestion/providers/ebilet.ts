@@ -20,9 +20,9 @@ export const ebiletScope = z.strictObject({
     .max(8)
     .refine((ids) => new Set(ids).size === ids.length),
 });
-export type EbiletScope = z.infer<typeof ebiletScope>;
+type EbiletScope = z.infer<typeof ebiletScope>;
 
-export const EBILET_ORIGIN = "https://sklep.ebilet.pl";
+const EBILET_ORIGIN = "https://sklep.ebilet.pl";
 const api = EBILET_ORIGIN + "/api/event/";
 
 export function ebiletRoutes(input: EbiletScope) {
@@ -61,10 +61,7 @@ const warsaw = new Intl.DateTimeFormat("sv-SE", {
   second: "2-digit",
   hourCycle: "h23",
 });
-export function readEbiletDates(
-  event: unknown,
-  { editionYear: edition, durationDays }: EbiletScope,
-) {
+function readEbiletDates(event: unknown, { editionYear: edition, durationDays }: EbiletScope) {
   const clock = eventClock.safeParse(event);
   if (!clock.success) return;
   const { sd, ed, ssd, sed } = clock.data;
@@ -118,7 +115,7 @@ const rateFields = [
 ];
 /** Discard anonymous session/CSRF, organizer/customer/legal and unrelated rate
  * data before normalized evidence. IDs arrive as strings: never coerce 64-bit IDs. */
-export function reduceEbiletEvent(data: any, { rateId, zoneId, distribution }: EbiletScope) {
+function reduceEbiletEvent(data: any, { rateId, zoneId, distribution }: EbiletScope) {
   const event = data?.e;
   const rates = Array.isArray(event?.tt) ? event.tt.filter((r: any) => r?.id === rateId) : [];
   const zones = Array.isArray(event?.pz) ? event.pz.filter((z: any) => z?.id === zoneId) : [];
@@ -164,7 +161,6 @@ async function bounded(response: Response, max = 2_000_000) {
 export async function fetchEbiletStock(
   input: EbiletScope,
   fetchImpl: typeof fetch,
-  kind = "ebilet-public-ordinary-stock-v1",
 ): Promise<{ html: string; attempts: number }> {
   const pin = ebiletScope.parse(input);
   const { eventId, eventName, rateId, zoneId, distribution } = pin;
@@ -252,7 +248,7 @@ export async function fetchEbiletStock(
     return {
       attempts,
       html: JSON.stringify({
-        kind,
+        kind: "ebilet-public-ordinary-stock-v1",
         scope,
         eventApi: eventUrl,
         stockApi: stockUrl,

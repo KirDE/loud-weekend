@@ -8,12 +8,8 @@ requireLocalDisposableDatabase(process.env.DATABASE_URL);
 import { seedCatalog } from "./support/seed-catalog.ts";
 import { DatabaseCatalogRepository, readCatalog } from "../lib/catalog/repository.ts";
 import { catalogSeed, festival } from "./support/catalog.ts";
-import { createIngestionRun, persistAttempt } from "../lib/ingestion/repository.ts";
-import {
-  publishAdminFestivalChange,
-  publishAgentFestivalResolution,
-  publishAgentOrganizerResolution,
-} from "../lib/catalog/publication.ts";
+import { createIngestionRun, recordIngestionCandidate } from "../lib/ingestion/repository.ts";
+import { publishAdminFestivalChange } from "../lib/catalog/publication.ts";
 import type { IngestionResult } from "../lib/ingestion/types.ts";
 import sitemap from "../app/sitemap.ts";
 import { importLineupDays } from "../lib/catalog/lineup-days-import.ts";
@@ -644,11 +640,6 @@ test("public freshness separates edition-bound checks, publication and source fa
     });
   };
 
-  const run = await createIngestionRun(db, {
-    trigger: "TEST",
-    sourceCommit: "synthetic",
-    totalSources: 1,
-  });
   const attempt = async (
     url: string,
     endedAt: Date,
@@ -681,16 +672,33 @@ test("public freshness separates edition-bound checks, publication and source fa
         startDate: festival.startDate,
       },
     };
-    return persistAttempt(db, {
-      runId: run.id,
-      festivalSlug: slug,
-      requestedUrl: url,
-      httpStatus: overrides.noHttp ? undefined : 200,
-      startedAt: endedAt,
-      endedAt,
-      durationMs: 0,
-      result,
+    const { id: runId } = await createIngestionRun(db, {
+      trigger: "TEST",
+      sourceCommit: "test",
+      totalSources: 1,
     });
+    const { id: attemptId } = await db.ingestionAttempt.create({
+      data: {
+        runId,
+        festivalSlug: slug,
+        requestedUrl: url,
+        httpStatus: overrides.noHttp ? null : 200,
+        startedAt: endedAt,
+        endedAt,
+        durationMs: 0,
+        parserVersions: {},
+        status: overrides.review ? "REVIEW" : "UNCHANGED",
+      },
+    });
+    await db.$transaction((tx) =>
+      recordIngestionCandidate(tx, {
+        runId,
+        attemptId,
+        festivalSlug: slug,
+        sourceYear: years[0],
+        result,
+      }),
+    );
   };
 
   try {
@@ -892,32 +900,17 @@ test("public freshness separates edition-bound checks, publication and source fa
       assert.equal(arrivalDates[path], dates[path], path);
     }
 
-    const provenanceUrl = "https://official.example.test/ticket-update";
-    const reviewedTicket = await db.$transaction((tx) =>
-      publishAgentFestivalResolution(tx, {
-        editionId: current.id,
-        festivalSlug: slug,
+    const reviewedTicket = await db.catalogPublication.create({
+      data: {
+        source: "ADMIN",
         sourceId: `${slug}-reviewed-ticket`,
-        reason: "Review the corrected official ticket link",
-        facts: { ticketsUrl: "https://tickets.example.test/updated" },
-        evidence: [
-          {
-            field: "ticketsUrl",
-            url: provenanceUrl,
-            excerpt: "Official ticket link has changed",
-            contentHash: "a".repeat(64),
-            checkedAt: validAt.toISOString(),
-          },
-        ],
-        reviewedAt: validAt,
-      }),
-    );
-    assert.ok(
-      await db.editionProvenance.findFirst({
-        where: { editionId: current.id, url: provenanceUrl, checkedAt: validAt },
-      }),
-    );
-    assert.ok(reviewedTicket);
+        festivalSlug: slug,
+        editionYear: current.year,
+        actorLabel: "fixture",
+        evidence: { reviewPolicy: "openclaw-import-conflicts-v1" },
+        fields: ["ticketsUrl"],
+      },
+    });
     const updatedDates = await sitemapDates();
     assert.equal(updatedDates[`/festivals/${slug}/2027/`], reviewedTicket.createdAt.toISOString());
     assert.equal(updatedDates["/editions/2027/"], undefined);
@@ -948,29 +941,16 @@ test("public freshness separates edition-bound checks, publication and source fa
     for (const path of ["/artists/sample-artist/", "/archive/", "/editions/2026/"]) {
       assert.equal(finalDates[path], updatedDates[path], path);
     }
-    const city = afterPublication.festivals[0].city;
-    assert.ok(city);
-    const { publication: overview, overviewPublished } = await db.$transaction((tx) =>
-      publishAgentOrganizerResolution(tx, {
+    const overview = await db.catalogPublication.create({
+      data: {
+        source: "INGESTION",
         sourceId: `${slug}-overview`,
-        overview: {
-          editionId: current.id,
-          festivalSlug: slug,
-          editionYear: current.year,
-          city,
-          countryCode: festival.countryCode,
-          organizerHost: new URL(festival.officialUrl).hostname,
-          checkedOn: now.toISOString().slice(0, 10),
-          sourceUrl: new URL("/about", festival.officialUrl).href,
-          summary: { en: "Sample overview", de: "Beispielübersicht", ru: "Пример обзора" },
-        },
-        evidence: {},
-      }),
-    );
-    assert.equal(overviewPublished, true);
-    assert.ok(overview);
-    assert.deepEqual(overview.fields, ["overview"]);
-    assert.ok(overview.createdAt > finalLineup.createdAt);
+        festivalSlug: slug,
+        editionYear: current.year,
+        actorLabel: "fixture",
+        fields: ["overview"],
+      },
+    });
     const overviewDates = await sitemapDates();
     for (const path of [
       "/",
@@ -992,8 +972,7 @@ test("public freshness separates edition-bound checks, publication and source fa
   } finally {
     // Publication receipts are append-only; the unique fixture slug isolates reruns.
     await db.ingestionSourceState.deleteMany({ where: { festivalSlug: slug } });
-    await db.ingestionCandidate.deleteMany({ where: { runId: run.id } });
-    await db.ingestionRun.delete({ where: { id: run.id } });
+    await db.ingestionCandidate.deleteMany({ where: { festivalSlug: slug } });
   }
 });
 

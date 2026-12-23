@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { db } from "../lib/db.ts";
-import {
-  publishAgentFestivalResolution,
-  publishAdminFestivalChange,
-} from "../lib/catalog/publication.ts";
+import { publishAdminFestivalChange } from "../lib/catalog/publication.ts";
 import { recordArtistLineupAdditions } from "../lib/catalog/artist-notifications.ts";
 import { dispatchDue, recordChange } from "../lib/notifications.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
@@ -39,24 +37,43 @@ const artist = (slug: string, name: string, aliases: string[] = []) => ({
   freshness: {},
 });
 
-async function publish(headliners: string[], lineup: string[], sourceId = randomUUID()) {
-  return db.$transaction((tx) =>
-    publishAgentFestivalResolution(tx, {
-      editionId,
-      festivalSlug: slug,
-      sourceId,
-      reason: "Reviewed synthetic official announcement",
-      facts: { headliners, lineup },
-      reviewedAt: now,
-      evidence: ["headliners", "lineup"].map((field) => ({
-        field,
-        url: "https://official.example.test/lineup",
-        excerpt: "Verified synthetic roster",
-        checkedAt: now.toISOString(),
-        contentHash: "a".repeat(64),
-      })),
-    }),
-  );
+/** Reviewed roster replacement; a promoted act leaves the lineup before it becomes a headliner. */
+async function publish(
+  headliners: string[],
+  lineup: string[],
+  sourceId: string = randomUUID(),
+  afterwards = () => {},
+) {
+  return db.$transaction(async (tx) => {
+    const publications = [];
+    for (const [field, afterValue] of Object.entries({ lineup, headliners })) {
+      const billing = field === "lineup" ? "LINEUP" : "HEADLINER";
+      const before = await tx.lineupEntry.findMany({
+        where: { editionId, billing, status: "ANNOUNCED" },
+        include: { artist: true },
+        orderBy: { position: "asc" },
+      });
+      const beforeValue = before.map((entry) => entry.artist.name);
+      if (isDeepStrictEqual(beforeValue, afterValue)) continue;
+      const id = `${sourceId}-${field}`;
+      publications.push(
+        await publishAdminFestivalChange(tx, {
+          actorLabel: "fixture-editor",
+          change: {
+            id,
+            resourceKey: slug,
+            field,
+            beforeValue,
+            afterValue,
+            parserRunId: null,
+            sourceEvidence: { url: "https://official.example.test/lineup" },
+          },
+        }),
+      );
+    }
+    afterwards();
+    return publications.at(-1);
+  });
 }
 
 async function stagedCutoff(at: Date) {
@@ -166,22 +183,7 @@ test("removal, unchanged billing and unrelated IDs never alert; publication roll
   });
   await db.artistWatch.create({ data: prefs(added.id) });
   await assert.rejects(
-    db.$transaction(async (tx) => {
-      await publishAgentFestivalResolution(tx, {
-        editionId,
-        festivalSlug: slug,
-        sourceId: randomUUID(),
-        reason: "Fixture rollback",
-        facts: { headliners: [], lineup: [`Other Artist ${prefix}`, `Rollback Artist ${prefix}`] },
-        reviewedAt: now,
-        evidence: ["lineup"].map((field) => ({
-          field,
-          url: "https://official.example.test/lineup",
-          excerpt: "Synthetic roster",
-          checkedAt: now.toISOString(),
-          contentHash: "a".repeat(64),
-        })),
-      });
+    publish([], [`Other Artist ${prefix}`, `Rollback Artist ${prefix}`], undefined, () => {
       throw new Error("injected-rollback");
     }),
     /injected-rollback/,

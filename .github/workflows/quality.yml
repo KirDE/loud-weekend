@@ -96,7 +96,6 @@ jobs:
           node --import tsx --test tests/importer-program-sequence.e2e.test.ts
           node --import tsx --test tests/importer-catalogue-city-context.e2e.test.ts
           node --import tsx --test tests/importer-program-retention.e2e.test.ts
-          node --import tsx --test tests/source-execution-lanes.e2e.test.ts
           node --import tsx --test tests/importer-program-archive-only.e2e.test.ts
       - run: node --import tsx --test tests/prisma-adapter.e2e.test.mjs
       - run: ARTIST_ENRICHMENT_TEST_DATABASE_URL="$DATABASE_URL" npm run test:artist-enrichment-db
@@ -109,14 +108,9 @@ jobs:
       - run: npm run test:sources
       - run: npm run test:catalog-db
       - run: node --import tsx --test tests/ticket-offer-proposals.e2e.test.ts
-      - run: >-
-          node --import tsx --test --test-concurrency=1
-          tests/ingestion-repository.e2e.test.mjs tests/*ticket-publication.e2e.test.ts
+      - run: npm run test:ingestion-db
       - run: node --import tsx --test tests/initial-playlist-publication.e2e.test.ts
-      - run: node --import tsx --test tests/import-agent.e2e.test.ts
       - run: node --import tsx --test tests/import-events.e2e.test.ts
-      - run: node --import tsx --test tests/impericon-current.e2e.test.ts
-      - run: node --import tsx --test tests/source-failure-policy.e2e.test.ts
       - run: npm run test:seed
       - run: node --import tsx --test tests/offline-catalog.e2e.test.ts
       - run: npm run test:logo-serving-db

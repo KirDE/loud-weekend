@@ -15,7 +15,7 @@ export const weezeventScope = z.strictObject({
   subcategory: label,
   rate: label,
 });
-export type WeezeventScope = z.infer<typeof weezeventScope>;
+type WeezeventScope = z.infer<typeof weezeventScope>;
 
 const widgetAction = "https://www.weezevent.com/widget_billeterie.php";
 export function weezeventRoutes(input: WeezeventScope) {
@@ -32,12 +32,12 @@ export function weezeventRoutes(input: WeezeventScope) {
   };
 }
 const timestamp = z.iso.datetime({ offset: true });
-export const isWeezeventStart = (value: unknown, year: number): value is string =>
+const isWeezeventStart = (value: unknown, year: number): value is string =>
   typeof value === "string" && value.startsWith(year + "-") && timestamp.safeParse(value).success;
 const text = (s: string) => s.replace(/\s+/g, " ").trim();
 /** Validate the public initial-render action before forwarding its unchanged
  * provider-issued token. This never constructs a token or selects a ticket. */
-export function weezeventRenderAction(
+function weezeventRenderAction(
   data: any,
   { widget, eventId, eventName, editionYear }: WeezeventScope,
 ): {
@@ -163,7 +163,7 @@ export function weezeventRenderAction(
 }
 
 // Bind the ordinary rate to its actual category hierarchy, not seeded IDs.
-export function weezeventRate($: ReturnType<typeof load>, pin: WeezeventScope) {
+function weezeventRate($: ReturnType<typeof load>, pin: WeezeventScope) {
   const category = $(".billetterie_tb_titre_categorie").filter(
     (_, el) => text($(el).text()) === pin.category,
   );
@@ -193,7 +193,7 @@ export function weezeventRate($: ReturnType<typeof load>, pin: WeezeventScope) {
 
 /** Reduce before persistence: keep actual provider DOM, not form/session/token,
  * customer or unrelated-category data. Preserve visibility and disabled state. */
-export function reduceWeezeventDocument(body: string, pin: WeezeventScope): string {
+function reduceWeezeventDocument(body: string, pin: WeezeventScope): string {
   const $ = load(body);
   const { category: dayHeader, standard: standardHeader, table } = weezeventRate($, pin);
   const blocked =
@@ -244,7 +244,7 @@ export function reduceWeezeventDocument(body: string, pin: WeezeventScope): stri
   return nodes.map((n) => $.html(n)).join("\n");
 }
 
-export type WeezeventTransport = {
+type WeezeventTransport = {
   fetchWithRetry: (url: string, headers: Record<string, string>) => Promise<Response>;
   fetchOnce: (url: string, init: RequestInit) => Promise<Response>;
   readText: (response: Response) => Promise<string>;
@@ -254,7 +254,6 @@ export type WeezeventTransport = {
 export async function fetchWeezeventStock(
   input: WeezeventScope,
   { fetchOnce, fetchWithRetry, readText }: WeezeventTransport,
-  kind = "weezevent-public-initial-render-v1",
 ): Promise<{ response: Response } | { html: string }> {
   const pin = weezeventScope.parse(input);
   const { widgetUrl, stockUrl } = weezeventRoutes(pin);
@@ -287,7 +286,7 @@ export async function fetchWeezeventStock(
   if (!/^text\/html\b|^application\/xhtml\+xml\b/i.test(render.headers.get("content-type") ?? ""))
     throw new Error("Weezevent public initial render media type changed");
   const html = JSON.stringify({
-    kind,
+    kind: "weezevent-public-initial-render-v1",
     apiUrl: widgetUrl,
     renderUrl: stockUrl,
     meta: action.meta,

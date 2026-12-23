@@ -417,8 +417,8 @@ async function hasScopedReviewCapture(
 export async function prepareRecipeImportEvent(
   db: PrismaClient,
   value: RecipeImportEvent,
-  now: Date,
-  expected: { outboxKey?: string; dispatchId?: string },
+  now = new Date(),
+  expected: { outboxKey?: string; dispatchId?: string } = {},
 ): Promise<{ event?: RecipeDispatchEvent; defer?: Date }> {
   const parsed = outbox.safeParse(value);
   if (!parsed.success) return {};

@@ -1,9 +1,8 @@
 import type { PrismaClient } from "@prisma/client";
-import { sourceParserKey } from "../sources/repository.ts";
 
 // Aggregate only; never expose source identifiers, URLs, parser keys, errors or event payloads.
-// A parser key is valid only for this row's slug and ordered strategy list,
-// as in mapSource. Inventory membership alone does not validate a DB row.
+// `unknownParserKeys` keeps its deployed name. It counts enabled sources the importer
+// cannot claim, because no recipe is selected or the configuration is incomplete.
 
 export async function dueWorkerHealth(db: PrismaClient, now = new Date()) {
   if (!Number.isFinite(now.getTime())) throw new Error("Invalid health clock");
@@ -15,9 +14,10 @@ export async function dueWorkerHealth(db: PrismaClient, now = new Date()) {
     editionId: { not: null },
     parserKey: { not: null },
     cadenceSeconds: { gt: 0 },
+    recipeActivation: { is: { revision: { not: null } } },
   } as const;
-  const [due, queueLagged, active, expired, error, pending, lagged, parserKeys] = await Promise.all(
-    [
+  const [due, queueLagged, active, expired, error, pending, lagged, enabled, claimable] =
+    await Promise.all([
       db.festivalSource.count({
         where: {
           ...eligible,
@@ -43,34 +43,9 @@ export async function dueWorkerHealth(db: PrismaClient, now = new Date()) {
       db.ingestionNotificationOutbox.count({
         where: { deliveredAt: null, createdAt: { lte: hourAgo } },
       }),
-      db.festivalSource.findMany({
-        where: { enabled: true },
-        select: {
-          festivalSlug: true,
-          strategies: true,
-          parserKey: true,
-          recipeActivation: { select: { revision: true } },
-        },
-      }),
-    ],
-  );
-  const unknownParserKeys = parserKeys.reduce((sum, row) => {
-    let valid = false;
-    try {
-      valid =
-        !!row.parserKey &&
-        sourceParserKey(
-          {
-            festivalSlug: row.festivalSlug,
-            strategies: row.strategies as Parameters<typeof sourceParserKey>[0]["strategies"],
-          },
-          row.recipeActivation?.revision == null ? "legacy" : "recipe",
-        ) === row.parserKey;
-    } catch {
-      /* invalid strategy or festival/adapter pairing */
-    }
-    return sum + (valid ? 0 : 1);
-  }, 0);
+      db.festivalSource.count({ where: { enabled: true } }),
+      db.festivalSource.count({ where: eligible }),
+    ]);
   return {
     due,
     queueLaggedOverHour: queueLagged,
@@ -79,6 +54,6 @@ export async function dueWorkerHealth(db: PrismaClient, now = new Date()) {
     error,
     outboxPending: pending,
     outboxLaggedOverHour: lagged,
-    unknownParserKeys,
+    unknownParserKeys: enabled - claimable,
   };
 }

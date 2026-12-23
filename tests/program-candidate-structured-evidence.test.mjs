@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { extractFestivalCandidate } from "../lib/ingestion/extract.ts";
 import { verifyProgramCandidateEvidence } from "../lib/ingestion/recipe-program/candidate-evidence.ts";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
+import { proposedCandidate } from "./support/proposed-candidate.ts";
 
 const url = "https://festival.example.test/";
 const observedAt = "2026-12-10T01:45:42.022Z";
@@ -10,9 +10,6 @@ const source = {
   festivalSlug: "program-structured-fixture",
   editionYear: 2027,
   url,
-  strategies: ["json_ld_event", "html_fallback"],
-  refreshPolicy: "daily",
-  enabled: true,
 };
 const event = {
   "@type": "MusicEvent",
@@ -49,7 +46,12 @@ const fixture = (head = "", body = "") =>
   `<body><section id="current"><h1>Official Festival 2027. 30 junio - 3 de julio de 2027</h1></section>` +
   body +
   "</body>";
-const legacy = (body) => extractFestivalCandidate(body, source, observedAt);
+const facts = {
+  startDate: "2027-06-30",
+  endDate: "2027-07-03",
+  city: "São Tomé",
+  lineup: ["Last But First", "Iron & Friends"],
+};
 const verify = (body, candidate, approved = authority) =>
   verifyProgramCandidateEvidence(
     { candidate, sourceProof: proof },
@@ -58,11 +60,10 @@ const verify = (body, candidate, approved = authority) =>
   );
 const blocked = { status: "blocked", reason: "programCandidateEvidenceUnproven" };
 const current = fixture(script({ "@graph": [event] }));
-const original = legacy(current);
+const original = proposedCandidate(source, observedAt, facts);
+const oneDay = proposedCandidate(source, observedAt, { ...facts, startDate: facts.endDate });
 
 test("the approved current Event corroborates the exact captured locality and ordered names", () => {
-  assert.equal(original.city, "São Tomé");
-  assert.deepEqual(original.lineup, ["Last But First", "Iron & Friends"]);
   const result = verify(current, original);
   assert.equal(result.status, "verified");
   assert.deepEqual(result.candidate, original);
@@ -136,24 +137,19 @@ test("the structured event must agree with the visible days and order explicit i
       "3 julio - 3 de julio",
     );
   const orderedInUtc = sameDay("2027-07-03T21:00:00+05:00", "2027-07-03T19:00:00Z");
-  const candidate = legacy(orderedInUtc);
-  assert.equal(candidate.startDate, "2027-07-03");
-  assert.equal(candidate.endDate, "2027-07-03");
-  assert.equal(candidate.city, "São Tomé");
-  assert.equal(verify(orderedInUtc, candidate).status, "verified");
+  assert.equal(verify(orderedInUtc, oneDay).status, "verified");
   assert.equal(
-    verify(sameDay("2027-07-03T20:00:00+02:00", "2027-07-03T18:00:00Z"), candidate).status,
+    verify(sameDay("2027-07-03T20:00:00+02:00", "2027-07-03T18:00:00Z"), oneDay).status,
     "verified",
   );
   for (const body of [
     sameDay("2027-07-03T22:00:00+00:00", "2027-07-03T18:00:00+00:00"),
     sameDay("2027-07-03T18:00:00+02:00", "2027-07-03T19:00:00+05:00"),
   ]) {
-    assert.match(legacy(body).warnings.join(" "), /end date precedes its start date/u);
-    assert.deepEqual(verify(body, candidate), blocked);
+    assert.deepEqual(verify(body, oneDay), blocked);
   }
   assert.deepEqual(
-    verify(sameDay("2027-07-03T24:15:00Z", "2027-07-03T21:00:00Z"), candidate),
+    verify(sameDay("2027-07-03T24:15:00Z", "2027-07-03T21:00:00Z"), oneDay),
     blocked,
   );
 });
@@ -168,9 +164,7 @@ test("local and date-only evidence use calendar days without inferring an offset
       "30 junio - 3 de julio",
       "3 julio - 3 de julio",
     );
-    const candidate = legacy(body);
-    assert.deepEqual(candidate.warnings, []);
-    assert.equal(verify(body, candidate).status, "verified");
+    assert.equal(verify(body, oneDay).status, "verified");
   }
 });
 

@@ -1,6 +1,8 @@
+import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
-import { mapSource } from "../../sources/repository.ts";
+import { mapSource, refreshCadence } from "../../sources/repository.ts";
+import type { RefreshPolicy } from "../types.ts";
 import { RecipeSelectionConflictError } from "./activation.ts";
 import { lockRecipeReviewAdministrator } from "./review-preflight.ts";
 
@@ -21,6 +23,13 @@ const pageUrl = z
     );
   });
 
+const reviewReason = z
+  .string()
+  .trim()
+  .min(1)
+  .max(300)
+  .refine((value) => !/\p{Cc}/u.test(value));
+
 export const moveSourceInput = z
   .strictObject({
     operation: z.literal("moveSource"),
@@ -29,16 +38,24 @@ export const moveSourceInput = z
     expectedUrl: z.string().max(2048),
     url: pageUrl,
     clearFollowLink: z.literal(true).optional(),
-    reason: z
-      .string()
-      .trim()
-      .min(1)
-      .max(300)
-      .refine((value) => !/\p{Cc}/u.test(value)),
+    reason: reviewReason,
   })
   .refine(({ expectedUrl, url, clearFollowLink }) => clearFollowLink || expectedUrl !== url);
 
+export const registerSourceInput = z.strictObject({
+  operation: z.literal("registerSource"),
+  festivalSlug: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9-]*$/)
+    .max(160),
+  editionId: id,
+  url: pageUrl,
+  refreshPolicy: z.enum(Object.keys(refreshCadence) as [RefreshPolicy, ...RefreshPolicy[]]),
+  reason: reviewReason,
+});
+
 export const sourceMoveAction = "importer.source.url.moved";
+export const sourceRegisterAction = "importer.source.registered";
 
 /**
  * Follow an official page to its new address. A selected recipe binds the old address, so it must be
@@ -98,6 +115,88 @@ export async function moveRecipeSource(
         select: { id: true },
       });
       return { sourceId, url, nextRunAt: source.nextRunAt, auditId: audit.id };
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+  );
+}
+
+/**
+ * Add an official page to its current edition. The source has no parser of its own: it stays
+ * unclaimed until a recipe is selected and first becomes due one regular cadence from now.
+ */
+export async function registerRecipeSource(
+  db: PrismaClient,
+  value: z.input<typeof registerSourceInput>,
+  actorId: string,
+) {
+  const { festivalSlug, editionId, url, refreshPolicy, reason } = registerSourceInput.parse(value);
+  return db.$transaction(
+    async (tx) => {
+      await lockRecipeReviewAdministrator(tx, actorId);
+      const edition = await tx.festivalEdition.findFirst({
+        where: { id: editionId, recordState: "CURRENT", festival: { slug: festivalSlug } },
+        select: { festivalId: true, year: true },
+      });
+      if (!edition) throw new RecipeSelectionConflictError("Select the current festival edition");
+      const configuration = {
+        festivalId: edition.festivalId,
+        editionId,
+        editionYear: edition.year,
+        strategies: ["manual_review"],
+        parserKey: "manual_review",
+        refreshPolicy,
+        cadenceSeconds: refreshCadence[refreshPolicy],
+        enabled: true,
+      };
+      const registered = await tx.festivalSource.findUnique({
+        where: { festivalSlug_url: { festivalSlug, url } },
+      });
+      if (registered) {
+        const { fetchUrl, followLinkPattern, requestHeaders, deprecatedAt } = registered;
+        if (
+          fetchUrl ||
+          followLinkPattern ||
+          requestHeaders ||
+          deprecatedAt ||
+          !registered.configurationBackfilledAt ||
+          !isDeepStrictEqual({ ...registered, ...configuration }, registered)
+        )
+          throw new RecipeSelectionConflictError("Source is registered with other settings");
+        const audit = await tx.adminAuditEntry.findFirst({
+          where: { action: sourceRegisterAction, resourceKey: registered.id },
+          select: { id: true },
+        });
+        return {
+          sourceId: registered.id,
+          url,
+          nextRunAt: registered.nextRunAt,
+          auditId: audit?.id ?? null,
+        };
+      }
+      const now = new Date();
+      const source = await tx.festivalSource.create({
+        data: {
+          ...configuration,
+          festivalSlug,
+          url,
+          nextRunAt: new Date(now.getTime() + configuration.cadenceSeconds * 1000),
+          configurationBackfilledAt: now,
+        },
+        include: { edition: { select: { festivalId: true, year: true } } },
+      });
+      mapSource(source);
+      const audit = await tx.adminAuditEntry.create({
+        data: {
+          actorId,
+          actorLabel: "administrator",
+          action: sourceRegisterAction,
+          resourceKey: source.id,
+          afterValue: { url, refreshPolicy },
+          metadata: { festivalSlug, editionId, reason },
+        },
+        select: { id: true },
+      });
+      return { sourceId: source.id, url, nextRunAt: source.nextRunAt, auditId: audit.id };
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
   );

@@ -6,8 +6,8 @@ import { seedCatalog } from "./support/seed-catalog.ts";
 import { catalogSeed } from "./support/catalog.ts";
 import { addArtistAliases } from "../lib/catalog/artist-alias-repository.ts";
 import { evaluateCandidate } from "../lib/ingestion/policy.ts";
-import { publishAdminFestivalChange, publishIngestionResult } from "../lib/catalog/publication.ts";
-import { createIngestionRun, persistAttempt } from "../lib/ingestion/repository.ts";
+import { publishAdminFestivalChange } from "../lib/catalog/publication.ts";
+import { publishStaged, stageCandidate } from "./support/staged-candidate.ts";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
 const other = createPrismaClient();
@@ -27,23 +27,6 @@ test.after(async () => {
   await other.$disconnect();
   await db.$disconnect();
 });
-async function persist(value) {
-  const run = await createIngestionRun(db, {
-    trigger: "TEST",
-    sourceCommit: "alias-test",
-    totalSources: 1,
-  });
-  return persistAttempt(db, {
-    runId: run.id,
-    festivalSlug: value.festivalSlug,
-    requestedUrl: value.sourceUrl,
-    httpStatus: 200,
-    durationMs: 1,
-    startedAt: new Date(value.fetchedAt),
-    endedAt: new Date(value.fetchedAt),
-    result: value,
-  });
-}
 function result(name) {
   const fetchedAt = new Date().toISOString();
   return {
@@ -61,7 +44,14 @@ function result(name) {
       headliners: [name],
       warnings: [],
       observedEditionYears: [2027],
-      evidence: [],
+      evidence: [
+        {
+          field: "headliners",
+          sourceUrl: "https://festival.example.test/",
+          observedAt: fetchedAt,
+          excerpt: name,
+        },
+      ],
     },
     publishable: true,
     reviewReasons: [],
@@ -125,8 +115,8 @@ test("publication through a Unicode alias reuses artist ID, no duplicates or pro
   const count = await db.artist.count();
   const jobs = await db.catalogPlaylistRefresh.count();
   const value = result("別名");
-  const attempt = await persist(value);
-  const published = await publishIngestionResult(db, {
+  const attempt = await stageCandidate(db, value);
+  const published = await publishStaged(db, {
     attemptId: attempt.id,
     result: value,
     sourceCommit: "alias-test",
@@ -190,8 +180,8 @@ test("valid aliases beat unrelated derived slugs and a roster reads identities o
       after: "Other New Act",
       reviewRequired: false,
     });
-    const attempt = await persist(value);
-    await publishIngestionResult(measured, {
+    const attempt = await stageCandidate(db, value);
+    await publishStaged(measured, {
       attemptId: attempt.id,
       result: value,
       sourceCommit: "alias-test",
@@ -221,7 +211,7 @@ test("Unicode-normalized registration collision rolls back audit", async () => {
 test("persisted observed artist list retains the exact extracted alias", async () => {
   const c = result("別名").candidate;
   const evaluated = evaluateCandidate(catalogSeed.festivals[0], c, await other.artist.findMany());
-  const attempt = await persist(evaluated);
+  const attempt = await stageCandidate(db, evaluated);
   const stored = await other.ingestionCandidate.findUniqueOrThrow({
     where: { attemptId: attempt.id },
   });
@@ -231,12 +221,13 @@ test("publication refuses alias-driven cross-billing changes and global collisio
   let value = result("Alternate Name");
   value.candidate.headliners = undefined;
   value.candidate.lineup = ["Alternate Name"];
+  value.candidate.evidence[0].field = "lineup";
   value.changes = [
     { kind: "artist_added", field: "lineup", after: "Alternate Name", reviewRequired: false },
   ];
-  let attempt = await persist(value);
+  let attempt = await stageCandidate(db, value);
   await assert.rejects(
-    publishIngestionResult(db, {
+    publishStaged(db, {
       attemptId: attempt.id,
       result: value,
       sourceCommit: "alias-test",
@@ -248,9 +239,9 @@ test("publication refuses alias-driven cross-billing changes and global collisio
     data: { aliases: { push: "Alternate Name" } },
   });
   value = result("Alternate Name");
-  attempt = await persist(value);
+  attempt = await stageCandidate(db, value);
   await assert.rejects(
-    publishIngestionResult(db, {
+    publishStaged(db, {
       attemptId: attempt.id,
       result: value,
       sourceCommit: "alias-test",
@@ -269,8 +260,8 @@ test("a canonical addition accepts an unambiguous alias in both raw observations
   try {
     const value = result(alias);
     value.changes[0].after = name;
-    const attempt = await persist(value);
-    const publication = await publishIngestionResult(db, {
+    const attempt = await stageCandidate(db, value);
+    const publication = await publishStaged(db, {
       attemptId: attempt.id,
       result: value,
       sourceCommit: "alias-test",

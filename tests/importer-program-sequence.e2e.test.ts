@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
-import { heavyProvider, HEAVY_STOCK, HEAVY_PURCHASE } from "../lib/ingestion/heavy-ticket-stock.ts";
-import { heavyStockResponse } from "./support/heavy-stock-fixture.ts";
+import {
+  HEAVY_PURCHASE,
+  HEAVY_STOCK,
+  heavyProvider,
+  heavyStockResponse,
+} from "./support/heavy-stock-fixture.ts";
 import { inventoryMediaType } from "../lib/ingestion/recipes/inventory-document.ts";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
-import { prepareImportEvent, verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
+import { verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
 import { claimRecipeSourceLease, releaseOwnedSourceLease } from "../lib/ingestion/lease.ts";
 import { jsonDigest } from "../lib/ingestion/recipes/json-digest.ts";
 import { RECIPE_PROGRAM_ENGINE } from "../lib/ingestion/recipe-program/protocol.ts";
@@ -35,6 +39,7 @@ import {
   programCandidateReviewEvent,
   programRepairEvent,
   readRecipeImportEvent,
+  prepareRecipeImportEvent,
 } from "../lib/ingestion/recipes/import-event.ts";
 import { reviewProgramCandidateHold } from "../lib/ingestion/recipes/program-candidate-hold.ts";
 import {
@@ -454,7 +459,9 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
   const { run, event: queued, documents } = await observe(true);
   assert(queued?.profile === "candidate");
   assert.equal(queued.decision, "completeCandidateHold");
-  const event = programCandidateReviewEvent.parse((await prepareImportEvent(db, queued)).event);
+  const event = programCandidateReviewEvent.parse(
+    (await prepareRecipeImportEvent(db, queued)).event,
+  );
   assert.deepEqual(await verifyDispatchEvent(db, event), { ready: true, obsolete: false });
   const candidate = run.stagedAttempt?.candidate;
   assert(candidate);
@@ -525,7 +532,7 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
   );
   const failure = await readRecipeImportEvent(db, lease.pin.attemptId);
   assert(failure?.profile === "program-repair");
-  const repair = programRepairEvent.parse((await prepareImportEvent(db, failure)).event);
+  const repair = programRepairEvent.parse((await prepareRecipeImportEvent(db, failure)).event);
   assert.deepEqual(await verifyDispatchEvent(db, repair), { ready: true, obsolete: false });
   const requestRepair = { operation: "inspectProgramRepairEvent" as const, event: repair };
   const inspected = await reviewProgramRepairEvent(db, { ...requestRepair, actorId });
@@ -1002,7 +1009,10 @@ test("a sealed announcement publishes the reviewed roster once and retains billi
   const { scope, slug, actorId, request, before, baseline, where, added } = await activateRoster(t);
   const { receipt, ask } = await assertFirstCheck(scope, actorId);
   const run = scheduledRun(scope, request);
-  await assert.rejects(run(corruptEvidence("lineup")), /persisted announcement evidence/);
+  await assert.rejects(
+    run(corruptEvidence("lineup")),
+    /does not match the persisted candidate evidence/,
+  );
   assert.deepEqual(await baseline(), before);
   assert.equal(await db.catalogPublication.count({ where: { festivalSlug: slug } }), 0);
   const result = await run();
@@ -1161,7 +1171,7 @@ test("only a reviewed administrator selection can repair a parser and verifier o
   );
   const queued = await readRecipeImportEvent(db, claim.pin.attemptId);
   assert(queued?.profile === "program-repair");
-  const event = programRepairEvent.parse((await prepareImportEvent(db, queued)).event);
+  const event = programRepairEvent.parse((await prepareRecipeImportEvent(db, queued)).event);
   const inspected = await reviewProgramRepairEvent(db, {
     ...scope,
     operation: "inspectProgramRepairEvent",
@@ -1438,7 +1448,7 @@ async function singlePageFailure(t: TestContext, missingStock = false) {
   assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
   const queued = await readRecipeImportEvent(db, failed.attemptId);
   assert(queued?.profile === "program-repair");
-  const event = programRepairEvent.parse((await prepareImportEvent(db, queued)).event);
+  const event = programRepairEvent.parse((await prepareRecipeImportEvent(db, queued)).event);
   const inspected = await reviewProgramRepairEvent(db, {
     ...scope,
     operation: "inspectProgramRepairEvent",
@@ -1755,7 +1765,10 @@ test("a full page recipe replaces only the approved roster and rolls back withou
   assert.deepEqual((await db.festivalSource.findUniqueOrThrow({ where })).nextRunAt, nextRunAt);
   const run = scheduledRun(scope, request);
   await due();
-  await assert.rejects(run(corruptEvidence("ticketStatus")), /persisted announcement evidence/);
+  await assert.rejects(
+    run(corruptEvidence("ticketStatus")),
+    /does not match the persisted candidate evidence/,
+  );
   assert.deepEqual(await baseline(), before);
   const result = await run();
   assert.equal(result.status, "published");
@@ -1931,7 +1944,9 @@ for (const mode of [
       assert(queued?.profile === "candidate");
       return {
         queued,
-        event: programCandidateReviewEvent.parse((await prepareImportEvent(db, queued)).event),
+        event: programCandidateReviewEvent.parse(
+          (await prepareRecipeImportEvent(db, queued)).event,
+        ),
       };
     }
     const mixed = await observe(revised);
@@ -1980,7 +1995,7 @@ for (const mode of [
       assert.deepEqual(await requeuePageSequenceRoster(db, requeue), recovered);
       const queued = await readRecipeImportEvent(db, event.attemptId);
       assert(queued?.profile === "candidate" && queued.decision === "pageRosterAdditions");
-      event = programCandidateReviewEvent.parse((await prepareImportEvent(db, queued)).event);
+      event = programCandidateReviewEvent.parse((await prepareRecipeImportEvent(db, queued)).event);
       checkHold = async () => {
         assert.deepEqual(await requeuePageSequenceRoster(db, requeue), recovered);
         assert.deepEqual(await reviewProgramCandidateHold(db, hold), held);

@@ -143,3 +143,54 @@ test("repeated headliners in an unranked announcement do not claim a new billing
     ["Another Band"],
   );
 });
+
+test("a source that ranks its acts may not contradict the reviewed bill", () => {
+  const billed = { ...current, headliners: ["Example Band"], lineup: ["Another Band"] };
+  const ranked = {
+    ...candidate,
+    artistListMode: "additive",
+    lineupScope: "announcement",
+    headliners: ["New Headliner"],
+  };
+  // The additive diff alone reports only the new headliner.
+  for (const observation of [
+    { ...ranked, lineup: ["example band"] },
+    { ...ranked, headliners: ["New Headliner", "ANOTHER BAND"], lineup: undefined },
+  ]) {
+    const result = evaluateCandidate(billed, observation);
+    assert.equal(result.publishable, false);
+    assert.deepEqual(result.reviewReasons, ["Billing changes require reviewed reclassification"]);
+  }
+  assert.equal(
+    evaluateCandidate(billed, { ...ranked, lineup: ["Support Band"] }).publishable,
+    true,
+  );
+});
+
+test("the festival identity never changes the disposition of the same observation", () => {
+  const artist = { id: "act", slug: "act", name: "The Fixture’s Act", aliases: [] };
+  const observations = [
+    { ...candidate, artistListMode: "additive", lineup: ["The Fixture's Act."] },
+    { ...candidate, warnings: ["The source reported an ambiguity"] },
+    { ...candidate, artistListMode: "additive", status: "partial", headliners: ["Headliner"] },
+    { ...candidate, lineup: [] },
+  ];
+  const outcome = (slug, observation) => {
+    const sourceUrl = `https://${slug}.example.test/`;
+    const { changes, publishable, reviewReasons, ...rest } = evaluateCandidate(
+      { ...current, slug, lineup: [artist.name] },
+      { ...observation, festivalSlug: slug, sourceUrl },
+      [artist],
+    );
+    assert.equal(rest.candidate.sourceUrl, sourceUrl);
+    return { changes, publishable, reviewReasons };
+  };
+  for (const observation of observations)
+    assert.deepEqual(outcome("first-fest", observation), outcome("second-fest", observation));
+  // The formatting variant is the same artist, and an unchanged roster does not silence a warning.
+  assert.deepEqual(
+    outcome("first-fest", observations[0]).changes.filter(({ field }) => field === "lineup"),
+    [],
+  );
+  assert.equal(outcome("first-fest", observations[1]).publishable, false);
+});

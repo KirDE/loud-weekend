@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { extractHtmlFallbackCandidate } from "../lib/ingestion/adapters/html-fallback.ts";
-import { extractJsonLdCandidate } from "../lib/ingestion/adapters/json-ld.ts";
 import {
   previewAnnouncementRoster,
   reconcileRecipeObservations,
@@ -194,53 +192,29 @@ test("paired HTML and linked JSON-LD capture fixtures retain distinct lineup evi
     performer: [{ name }],
   })}</script>`;
   const steps = [collected("entry"), collected("structured")];
-  const source = {
-    festivalSlug: "fixture-fest",
-    refreshPolicy: "daily",
-    enabled: true,
-    editionYear: context.expectedYear,
-  };
   const observations = [
     {
       body: html,
-      parse: extractHtmlFallbackCandidate,
-      path: "/lineup",
-      strategy: "html_fallback",
       valueLocation: ".lineup-artist",
       editionLocation: 'meta[property="event:start_time"]',
     },
     {
       body: structured,
-      parse: extractJsonLdCandidate,
-      path: "/schedule",
-      strategy: "json_ld_event",
       valueLocation: "performer[0].name",
       editionLocation: "startDate",
     },
-  ].map(({ body, parse, path, strategy, valueLocation, editionLocation }, index) => {
+  ].map(({ body, valueLocation, editionLocation }, index) => {
     const { stepId, capture } = steps[index];
     capture.documentSha256 = createHash("sha256").update(body).digest("hex");
-    const result = parse(
-      body,
-      {
-        ...source,
-        url: "https://festival.example" + path,
-        strategies: [strategy],
-      },
-      capture.observedAt,
-    );
-    assert.deepEqual(result.lineup, [name]);
-    assert.deepEqual(result.observedEditionYears, [2027]);
-    // These locators and the identity mapping are fixture-owned, not inferred from a legacy candidate.
     const claim = artist(1, { stepId });
     return {
       ...claim,
-      value: { ...claim.value, billingText: result.lineup[0] },
+      value: { ...claim.value, billingText: name },
       evidence: {
-        ...evidence(stepId, result.observedEditionYears),
+        ...evidence(stepId, [2027]),
         valueLocation,
         editionLocation,
-        rawValue: result.lineup[0],
+        rawValue: name,
       },
     };
   });

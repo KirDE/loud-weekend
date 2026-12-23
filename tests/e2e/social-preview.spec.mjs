@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { publishAgentFestivalResolution } from "../../lib/catalog/publication.ts";
 import { expect, test } from "@playwright/test";
 import sharp from "sharp";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
@@ -101,25 +100,34 @@ test("public festival and artist URLs advertise distinct localized, cacheable pr
     const unconfirmed = await request.get(editionPath);
     expect(unconfirmed.status()).toBe(200);
     const staleTag = unconfirmed.headers().etag;
-    const evidenceAt = new Date();
-    const facts = { startDate: "2027-06-11", endDate: "2027-06-13" };
-    await db.$transaction((tx) =>
-      publishAgentFestivalResolution(tx, {
-        editionId: fixtureFestival.editions[0].id,
-        festivalSlug: slug,
+    // A date published by an earlier review keeps its receipt and provenance.
+    const checkedAt = new Date();
+    const url = "https://festival.example.test/dates";
+    const fields = ["startDate", "endDate"];
+    await db.festivalEdition.update({
+      where: { id: fixtureFestival.editions[0].id },
+      data: {
+        startDate: new Date("2027-06-11"),
+        endDate: new Date("2027-06-13"),
+        provenance: {
+          create: fields.map((field) => ({ field, url, checkedAt, note: "Synthetic date proof" })),
+        },
+      },
+    });
+    await db.catalogPublication.create({
+      data: {
+        source: "ADMIN",
         sourceId: `openclaw:social-preview-fixture:${slug}`,
-        reason: "Synthetic edition date proof",
-        facts,
-        reviewedAt: evidenceAt,
-        evidence: Object.keys(facts).map((field) => ({
-          field,
-          url: "https://festival.example.test/dates",
-          checkedAt: evidenceAt.toISOString(),
-          contentHash: "a".repeat(64),
-          excerpt: "Synthetic official date evidence",
-        })),
-      }),
-    );
+        festivalSlug: slug,
+        editionYear: 2027,
+        actorLabel: "fixture",
+        fields,
+        evidence: {
+          reviewPolicy: "openclaw-import-conflicts-v1",
+          officialEvidence: fields.map((field) => ({ field, url })),
+        },
+      },
+    });
     const confirmed = await request.get(editionPath, { headers: { "if-none-match": staleTag } });
     expect(confirmed.status()).toBe(200);
     expect(confirmed.headers().etag).not.toBe(staleTag);

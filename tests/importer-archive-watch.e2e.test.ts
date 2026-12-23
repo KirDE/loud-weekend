@@ -4,16 +4,8 @@ import { readFile } from "node:fs/promises";
 import { test, type TestContext } from "node:test";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
-import {
-  drainImportEvents,
-  verifyDispatchEvent,
-  type DispatchEvent,
-} from "../lib/ingestion/import-events.ts";
-import {
-  claimDueSources,
-  claimRecipeSourceLease,
-  releaseOwnedSourceLease,
-} from "../lib/ingestion/lease.ts";
+import { drainImportEvents, verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
+import { claimRecipeSourceLease, releaseOwnedSourceLease } from "../lib/ingestion/lease.ts";
 import {
   changeRecipeActivation,
   findRecipeActivationReceipt,
@@ -32,6 +24,7 @@ import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 import {
   prepareRecipeImportEvent,
   readRecipeImportEvent,
+  type RecipeDispatchEvent,
 } from "../lib/ingestion/recipes/import-event.ts";
 import { reviewArchiveEvent } from "../lib/ingestion/recipes/review-archive-event.ts";
 import {
@@ -216,7 +209,7 @@ async function archiveFixture(t: TestContext, recipe: { revision: number } = arc
   };
   const drain = async (
     attemptId: string,
-    send: (event: DispatchEvent) => Promise<void | "obsolete">,
+    send: (event: RecipeDispatchEvent) => Promise<void | "obsolete">,
   ) => {
     await db.operationalState.update({
       where: {
@@ -297,7 +290,7 @@ test("reviewed recap preserves quiet and actionable native attempts with unchang
   await fixture.noEffects();
 });
 
-test("archive selection preserves native cadence, exact receipts, and legacy lease fencing", async (t) => {
+test("archive selection preserves native cadence, exact receipts, and live lease fencing", async (t) => {
   const fixture = await archiveFixture(t);
   const { where, scope, url } = fixture;
   await db.festivalSource.update({ where, data: { fetchUrl: url + "alternate" } });
@@ -305,19 +298,16 @@ test("archive selection preserves native cadence, exact receipts, and legacy lea
   await db.festivalSource.update({ where, data: { fetchUrl: null } });
   await fixture.register();
   const change = fixture.selection();
+  // A worker of the previous release may still hold a lease without a recipe pin.
   const owner = randomUUID();
-  const [legacy] = await claimDueSources(db, {
-    owner,
-    now: new Date(),
-    ttlMs: 120_000,
-    limit: 1,
-    manualSource: scope,
+  await db.festivalSource.update({
+    where,
+    data: { leaseOwner: owner, leaseExpiresAt: new Date(Date.now() + 120_000) },
   });
-  assert(legacy);
   await assert.rejects(changeRecipeActivation(db, change), /live legacy lease/);
   assert.equal(await pinActiveRecipe(db, scope.sourceId), null);
   assert.equal(await findRecipeActivationReceipt(db, change), null);
-  assert.equal(await releaseOwnedSourceLease(db, { id: legacy.id, owner }), true);
+  assert.equal(await releaseOwnedSourceLease(db, { ...where, owner }), true);
   const before = await db.festivalSource.update({
     where,
     data: {
@@ -897,8 +887,8 @@ test("one archive notice follows identical evidence to its latest exact candidat
     status: "notFound",
   });
 
-  const sent: DispatchEvent[] = [];
-  const send = async (value: DispatchEvent) => {
+  const sent: RecipeDispatchEvent[] = [];
+  const send = async (value: RecipeDispatchEvent) => {
     sent.push(value);
   };
   assert.deepEqual(await fixture.drain(notice.attemptId, send), { delivered: 1, failed: 0 });
@@ -1026,7 +1016,7 @@ test("an archive case recovers a delayed or ambiguous handoff after a native fet
   };
   let submissions = 0;
   const acceptedByGateway = new Set<string>();
-  const send = async (value: DispatchEvent) => {
+  const send = async (value: RecipeDispatchEvent) => {
     submissions++;
     acceptedByGateway.add(value.eventId);
     if (submissions === 1) throw new Error("Gateway acknowledgement lost after acceptance");

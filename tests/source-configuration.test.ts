@@ -1,29 +1,32 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parserSource } from "./support/parser-source.ts";
+import type { FestivalSource } from "../lib/ingestion/types.ts";
 import { validateSource } from "../lib/sources/repository.ts";
 
-const source = parserSource("2000trees");
-test("source options validate without a repository inventory", () => {
-  assert.equal(validateSource(source), "official_markup:2000trees");
+const source: FestivalSource = {
+  festivalSlug: "synthetic-festival",
+  url: "https://source.example.test/",
+  editionYear: 2027,
+  strategies: ["official_markup"],
+  refreshPolicy: "daily",
+  enabled: true,
+};
+test("the stored parser key repeats the stored strategies", () => {
+  assert.equal(validateSource(source), "official_markup:synthetic-festival");
   assert.equal(
-    validateSource(
-      parserSource("synthetic", {
-        strategies: ["json_ld_event", "html_fallback"],
-        fetchUrl: "https://feed.example.test/",
-        headers: { "x-test": "fixture" },
-        followLinkPattern: "^/news/[a-z]+/$",
-      }),
-    ),
+    validateSource({
+      ...source,
+      strategies: ["json_ld_event", "html_fallback"],
+      fetchUrl: "https://feed.example.test/",
+      headers: { "x-test": "fixture" },
+      followLinkPattern: "^/news/[a-z]+/$",
+    }),
     "json_ld_event+html_fallback",
   );
 });
-test("configuration rejects unknown parser, invalid URL, regex and edition", () => {
+test("configuration rejects a wrong parser key, invalid URL, regex and edition", () => {
   assert.throws(() => validateSource({ ...source, parserKey: "unknown" }), /parser key/);
-  assert.throws(
-    () => validateSource({ ...source, festivalSlug: "unknown" }),
-    /Unknown official parser/,
-  );
+  assert.throws(() => validateSource({ ...source, festivalSlug: "Not A Slug" }), /festival slug/);
   assert.throws(() => validateSource({ ...source, url: "file:///tmp/test" }), /URL/);
   assert.throws(
     () => validateSource({ ...source, fetchUrl: "https://user:pass@example.test/" }),

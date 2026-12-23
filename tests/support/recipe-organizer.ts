@@ -1,5 +1,4 @@
-import { ROCK_WERCHTER_TERMS as terms } from "../../lib/ingestion/adapters/edition-organizer.ts";
-
+const terms = "https://www.organizer-fixture.example.test/en/conditions-of-sale";
 const { origin, pathname: termsPath } = new URL(terms);
 export const organizerTermsUrl = terms;
 export const organizerFixtureName = "Sample Festivals SA/NV";
@@ -24,7 +23,7 @@ export const organizerFixtureRecipe = {
       edition: {
         kind: "html",
         selector: "head > title",
-        yearAffixes: { before: "Conditions of sale | Rock Werchter ", after: "" },
+        yearAffixes: { before: "Conditions of sale | Sample Festival ", after: "" },
       },
       fields: { organizerName: { kind: "html", selector: ".row__inner > div > p" } },
       organizerInterval: {
@@ -45,7 +44,7 @@ export const organizerFixtureRecipe = {
 /** Reduced terms DOM with the real header path and a plain, labelled organizer paragraph. */
 export function organizerTermsHtml(interval = "1-2-3-4 July 2027", name = organizerFixtureName) {
   return (
-    "<!doctype html><html><head><title>Conditions of sale | Rock Werchter 2027</title>" +
+    "<!doctype html><html><head><title>Conditions of sale | Sample Festival 2027</title>" +
     `<link rel="canonical" href="${terms}"></head><body>` +
     `<header><div class="header__content"><time>${interval}</time></div></header>` +
     '<main><h1>Conditions of sale</h1><div class="page__wrapper"><div><div class="row">' +

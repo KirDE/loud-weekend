@@ -2,7 +2,6 @@ import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { hasLegacySourceParser } from "../../sources/repository.ts";
 import {
   checkPreparedProgramRepair,
   readReviewedPageRepair,
@@ -646,15 +645,6 @@ export async function changeRecipeActivation(
       const { replacesSelectionAuditId } = intent;
       if ((current?.revision ?? null) === revision)
         throw new RecipeSelectionConflictError("Recipe activation is unchanged");
-      if (revision === null) {
-        const source = await tx.festivalSource.findUnique({
-          where: { id: intent.sourceId },
-          select: { festivalSlug: true, strategies: true, parserKey: true },
-        });
-        if (!source || !hasLegacySourceParser(source))
-          throw new RecipeSelectionConflictError("The source has no supported legacy parser");
-      }
-
       let editionId: string | null = null;
       let documents: Prisma.InputJsonValue = [];
       let linkedAdmission: Awaited<ReturnType<typeof loadApplicableRecipeDraft>> | undefined;

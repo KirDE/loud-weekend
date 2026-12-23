@@ -1,6 +1,4 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
-
-import { fingerprint } from "./agent-contract.ts";
 import type { RecipeImportEvent } from "./recipes/import-event.ts";
 
 type Database = PrismaClient | Prisma.TransactionClient;
@@ -37,23 +35,14 @@ export function recipeEventPrefix({ profile, decision }: RecipeEventRoute = {}) 
   }
   return "import-event-";
 }
-export type ImportEvent =
-  | { kind: "source"; sourceId: string; attemptId: string }
-  | { kind: "repair"; repairId: string }
-  | RecipeImportEvent;
-export function repairRetryIdentity(repairId: string, hash: string, retryAt: string): string {
-  return repairId + "-" + fingerprint({ hash, retryAt });
-}
-
 export async function queueImportEvent(
   db: Database,
   identity: string,
-  event: ImportEvent,
+  event: RecipeImportEvent,
   notBefore = new Date(),
 ) {
-  const prefix = recipeEventPrefix(event.kind === "recipe" ? event : undefined);
-  const key = prefix + identity;
-  // Called inside the transaction that persists the failed/reviewed attempt or repair.
+  const key = recipeEventPrefix(event) + identity;
+  // Called inside the transaction that persists the failed or reviewed attempt.
   // A replay cannot reset an already delivered event.
   await db.operationalState.upsert({
     where: { key },

@@ -2,13 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  observeProvinssiStock,
-  PROVINSSI_SALE_API,
-  PROVINSSI_STOCK,
-  PROVINSSI_SCOPE,
-  reduceProvinssiStock,
-} from "../lib/ingestion/provinssi-ticket-stock.ts";
-import { provinssiSale, provinssiStore } from "./support/provinssi-stock-fixture.ts";
+  provinssiProvider as event,
+  provinssiSale,
+  provinssiStore,
+} from "./support/provinssi-stock-fixture.ts";
 import {
   fetchPaylogicStock,
   paylogicConfig,
@@ -26,25 +23,9 @@ test("the public inventory drops nested fields from prices and nonempty restrict
   item.unit_price.metadata = marker;
   item.price_breakdown.unit_price_service_costs.metadata = marker;
   item.combo = [{ metadata: marker }];
-  const reduced = reduceProvinssiStock(provinssiSale, store);
-  const html = JSON.stringify(reduced);
-  assert(!html.includes(marker));
-  assert.equal(
-    observeProvinssiStock(html, { startDate: "2027-07-01", endDate: "2027-07-03" }).status,
-    undefined,
-  );
+  assert(!JSON.stringify(reducePaylogic(event, provinssiSale, store)).includes(marker));
 });
 
-const event = {
-  provider: "paylogic",
-  by: "event",
-  saleId: provinssiSale.uid,
-  eventId: provinssiSale.event_uid,
-  eventName: provinssiSale._embedded["shop:event"].title.en,
-  productId: provinssiStore._embedded["shop:product"][0].uid,
-  categoryId: provinssiStore.categories[0].uid,
-  subcategoryId: provinssiStore.categories[0].categories[0].uid,
-};
 const sample = JSON.parse(
   readFileSync(
     new URL("./fixtures/official-markup/dynamo-live-sale-2027.json", import.meta.url),
@@ -61,10 +42,14 @@ test("only typed approved identifiers determine the public resources", async () 
     stockUrl: origin + "/storefront?sale=" + encodeURIComponent(saleUrl),
   });
   assert.deepEqual(paylogicRoutes(event), {
-    saleUrl: PROVINSSI_SALE_API,
-    stockUrl: PROVINSSI_STOCK,
+    saleUrl: origin + "/sales/" + event.saleId,
+    stockUrl:
+      origin + "/storefront?event=" + encodeURIComponent(origin + "/events/" + event.eventId),
   });
-  assert.deepEqual(paylogicScope(event), PROVINSSI_SCOPE);
+  assert.deepEqual(paylogicScope(event), {
+    namespace: event.saleId,
+    productId: event.productId,
+  });
   assert.deepEqual(paylogicScope(sale), { namespace: sale.saleId });
   let called = false;
   for (const invalid of [
@@ -113,9 +98,7 @@ test("event inventory enforces ordinary product scope, period and title", async 
   const { html, attempts } = await fetchPaylogicStock(event, read);
   assert.equal(attempts, 2);
   assert.equal(calls.length, 2);
-  const { kind, ...old } = reduceProvinssiStock(provinssiSale, provinssiStore);
-  assert(kind);
-  assert.deepEqual(JSON.parse(html), old);
+  assert.deepEqual(JSON.parse(html), reducePaylogic(event, provinssiSale, provinssiStore));
   const captured = JSON.parse(html);
   assert.equal(captured.store.products.length, 1);
   assert.equal(captured.store.categories[0].categories[0].items.length, 1);

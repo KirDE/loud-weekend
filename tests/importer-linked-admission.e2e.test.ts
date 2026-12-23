@@ -3,18 +3,9 @@ import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
-import { isPrismaSerializationConflict } from "../lib/prisma-errors.ts";
 import { validDispatchEvent } from "../lib/ingestion/import-event-transport.mjs";
-import {
-  drainImportEvents,
-  prepareImportEvent,
-  verifyDispatchEvent,
-} from "../lib/ingestion/import-events.ts";
-import {
-  claimDueSources,
-  claimRecipeSourceLease,
-  releaseOwnedSourceLease,
-} from "../lib/ingestion/lease.ts";
+import { drainImportEvents, verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
+import { claimRecipeSourceLease, releaseOwnedSourceLease } from "../lib/ingestion/lease.ts";
 import { drainIngestionNotificationOutbox } from "../lib/ingestion/notification-outbox.ts";
 import { jsonDigest } from "../lib/ingestion/recipes/json-digest.ts";
 import {
@@ -38,6 +29,7 @@ import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 import {
   admissionReviewEvent,
   readRecipeImportEvent,
+  prepareRecipeImportEvent,
 } from "../lib/ingestion/recipes/import-event.ts";
 import {
   approveLinkedAdmissionReview,
@@ -320,21 +312,16 @@ test("linked selection uses direct no-change proof without changing the source s
     data: { ticketStatus: "AVAILABLE" },
   });
   const change = await admissionSelectionInput(fixture);
+  // A worker of the previous release may still hold a lease without a recipe pin.
   const owner = randomUUID();
-  const manual = () =>
-    claimDueSources(db, {
-      owner,
-      now: new Date(),
-      ttlMs: 120_000,
-      limit: 1,
-      manualSource: fixture.scope,
-    });
-  const [legacy] = await manual();
-  assert(legacy);
+  await db.festivalSource.update({
+    where,
+    data: { leaseOwner: owner, leaseExpiresAt: new Date(Date.now() + 120_000) },
+  });
   await assert.rejects(changeRecipeActivation(db, change), /live legacy lease/);
   assert.equal(await pinActiveRecipe(db, fixture.source.id), null);
   assert.equal(await findRecipeActivationReceipt(db, change), null);
-  assert.equal(await releaseOwnedSourceLease(db, { id: legacy.id, owner }), true);
+  assert.equal(await releaseOwnedSourceLease(db, { ...where, owner }), true);
 
   const scheduled = await db.festivalSource.update({
     where,
@@ -473,46 +460,6 @@ test("native linked admission selects and seals an explicitly agreed route", asy
     await db.festivalEdition.findUnique({ where: { id: fixture.edition.id } }),
     current,
   );
-});
-
-test("linked selection and a concurrent legacy claim cannot both commit", async (t) => {
-  const fixture = await admissionFixture(t);
-  await fixture.register();
-  await db.festivalEdition.update({
-    where: { id: fixture.edition.id },
-    data: { ticketStatus: "AVAILABLE" },
-  });
-  const change = await admissionSelectionInput(fixture);
-  const owner = randomUUID();
-  const [selection, claim] = await Promise.allSettled([
-    changeRecipeActivation(db, change),
-    claimDueSources(db, {
-      owner,
-      now: new Date(),
-      ttlMs: 120_000,
-      limit: 1,
-      manualSource: fixture.scope,
-    }),
-  ]);
-  const legacyLease = claim.status === "fulfilled" ? claim.value[0] : undefined;
-  assert.equal(Boolean(legacyLease), selection.status === "rejected");
-  if (selection.status === "fulfilled") {
-    assert.equal(
-      (await pinActiveRecipe(db, fixture.source.id))?.generation,
-      selection.value.generation,
-    );
-    assert(await findRecipeActivationReceipt(db, change));
-    if (claim.status === "rejected") assert(isPrismaSerializationConflict(claim.reason));
-  } else {
-    assert(legacyLease);
-    assert(
-      isPrismaSerializationConflict(selection.reason) ||
-        /cannot replace a live legacy lease/.test(String(selection.reason)),
-    );
-    assert.equal(await pinActiveRecipe(db, fixture.source.id), null);
-    assert.equal(await findRecipeActivationReceipt(db, change), null);
-    assert.equal(await releaseOwnedSourceLease(db, { id: legacyLease.id, owner }), true);
-  }
 });
 
 test("linked selection rejects unreviewable direct proof and stale v4 baselines", async (t) => {
@@ -889,7 +836,7 @@ async function exactAdmissionEvent(
 ) {
   const queued = await readRecipeImportEvent(db, staged.attempt.pin.attemptId);
   assert(queued?.profile === "admission");
-  const { event } = await prepareImportEvent(db, queued);
+  const { event } = await prepareRecipeImportEvent(db, queued);
   assert(validDispatchEvent(event));
   return { event: admissionReviewEvent.parse(event), queued };
 }
@@ -924,7 +871,7 @@ test("the exact admission event applies through the operator and replays its sta
   );
   assert.deepEqual(await verifyDispatchEvent(db, event), { ready: true, obsolete: false });
   assert.deepEqual(
-    await prepareImportEvent(db, queued, new Date(staged.run.expiresAt.getTime() + 1)),
+    await prepareRecipeImportEvent(db, queued, new Date(staged.run.expiresAt.getTime() + 1)),
     {},
   );
   for (const tampered of [

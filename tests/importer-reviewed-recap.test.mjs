@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { extractFestivalCandidate } from "../lib/ingestion/extract.ts";
 import { validateRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
 import { diagnoseRecipeReplay, recipeCollectionOutcome } from "../lib/ingestion/recipes/replay.ts";
 import {
@@ -19,7 +18,6 @@ const origin = "https://madcoolfestival.es";
 const url = origin + "/";
 const observedAt = "2026-12-09T17:35:14.363Z";
 const expiresAt = "2026-12-10T17:35:14.363Z";
-const source = { festivalSlug: "mad-cool", editionYear: 2027, url, strategies: ["manual_review"] };
 const binding = {
   version: 1,
   revision: 1,
@@ -39,7 +37,6 @@ const fixture = await readFile(
 const capture = (body) => ({ url, format: "html", observedAt, body });
 
 test("the reviewed responsive artwork and coherent recap prove only the older edition", () => {
-  assert.deepEqual(extractFestivalCandidate(fixture, source, observedAt).warnings, []);
   assert.equal(validateRecipeDraft(binding, recipe).revision, 1);
   const sealed = prepareRecipeCaptureSet(
     binding,
