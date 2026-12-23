@@ -1816,6 +1816,44 @@ test("replacing a recipe before its first check restores the normal cadence", as
   assert.equal(source.nextRunAt?.toISOString(), receipt.originalNextRunAt);
 });
 
+test("each new selection gets one first check, also after a failure of the replaced recipe", async (t) => {
+  const { scope, actorId, where, request, targetFor } = await activateRoster(t);
+  const attemptedAt = new Date();
+  await db.recipeAttemptPin.create({
+    data: {
+      id: randomUUID(),
+      sourceId: scope.sourceId,
+      revision: 1,
+      generation: 1,
+      claimedAt: attemptedAt,
+    },
+  });
+  const change = { ...scope, reason: "Replace the failing recipe" };
+  await changeRecipeActivation(db, { ...change, expectedGeneration: 1, target: null });
+  const target = await targetFor({ revision: null, generation: 2 }, request);
+  await changeRecipeActivation(db, { ...change, expectedGeneration: 2, target });
+  const failed = await db.festivalSource.update({
+    where,
+    data: {
+      lastAttemptAt: attemptedAt,
+      lastError: "fetch_error",
+      failureStartedAt: attemptedAt,
+      consecutiveFailures: 3,
+      nextRunAt: new Date(attemptedAt.getTime() + 7 * 86400_000),
+    },
+  });
+  const command = { ...firstCheckCommand(scope), generation: 3 };
+  const receipt = await scheduleFirstCheck(db, command, actorId);
+  const due = await db.festivalSource.findUniqueOrThrow({ where });
+  assert.equal(due.nextRunAt?.toISOString(), receipt.scheduledAt);
+  assert.equal(due.consecutiveFailures, failed.consecutiveFailures);
+  assert.equal((await scheduledRun(scope, request)()).status, "published");
+  const done = await db.festivalSource.findUniqueOrThrow({ where });
+  assert.equal(done.consecutiveFailures, 0);
+  assert.deepEqual(await scheduleFirstCheck(db, command, actorId), receipt);
+  assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), done);
+});
+
 test("a previous claim consumes the first check even after the review pin clears", async (t) => {
   const { scope, actorId, where } = await activateRoster(t);
   const claimedAt = new Date();
