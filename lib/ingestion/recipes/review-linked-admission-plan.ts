@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { ReviewedAdmissionChange } from "../../catalog/publication.ts";
 import { editionDateProblem } from "../../domain/edition-dates.ts";
-import { migrationDigest } from "../recipe-migration-parity.ts";
+import { jsonDigest } from "./json-digest.ts";
 import { captureIdentity } from "./capture.ts";
 import type { RecipeCatalogueContext } from "./catalogue-context.ts";
 import type { diagnoseRecipeReplay } from "./replay.ts";
@@ -52,7 +52,7 @@ export function linkedAdmissionDecisionDigest(input: {
   observation: SealedAdmission;
   changes: ReviewedAdmissionChange[];
 }) {
-  return migrationDigest(input);
+  return jsonDigest(input);
 }
 
 type AdmissionProofInput = {

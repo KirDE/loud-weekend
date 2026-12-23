@@ -1,6 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import { OPERATOR_ID } from "../../admin-operator-identity.ts";
-import { migrationDigest } from "../recipe-migration-parity.ts";
+import { jsonDigest } from "../recipes/json-digest.ts";
 import { changeRecipeActivation, RecipeSelectionConflictError } from "../recipes/activation.ts";
 import { MAX_RECIPE_CAPTURE_RETENTION_MS, sha256Text } from "../recipes/capture.ts";
 import {
@@ -67,7 +67,7 @@ async function readAppliedRevision(db: PrismaClient, { sourceId, eventId }: Prog
 }
 
 const submissionSha256 = ({ caseSha256, source, verification }: Submission) =>
-  migrationDigest({ caseSha256, source, verification: verification ?? null });
+  jsonDigest({ caseSha256, source, verification: verification ?? null });
 
 function candidateFacts(value: unknown) {
   const candidate = (value as { candidate?: Record<string, unknown> } | null)?.candidate ?? {};
@@ -231,8 +231,8 @@ async function prepareRevision(db: PrismaClient, command: Submission) {
         expiresAt,
         programSha256: replacement.programSha256,
         manifestSha256: sealed.sha256,
-        baselineSha256: migrationDigest(baseline),
-        outputSha256: migrationDigest(result.value),
+        baselineSha256: jsonDigest(baseline),
+        outputSha256: jsonDigest(result.value),
         ...evidenceScope,
       },
     });

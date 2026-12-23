@@ -8,7 +8,6 @@ import {
   prepareArtistDraft,
   publishAdminArtistChange,
 } from "@/lib/catalog/admin-artist-publication";
-import { assertAdminArtistReviewAllowed } from "@/lib/catalog/admin-artist-review";
 import { proposalReviewerAllowed } from "@/lib/admin-policy";
 import {
   assertFreshReviewedSpotifyIdentityEvidence,
@@ -30,23 +29,14 @@ import {
 } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { mapSource } from "@/lib/sources/repository";
-import {
-  claimDueSources,
-  claimRefreshRecipeLease,
-  completeSourceLease,
-  releaseOwnedSourceLease,
-} from "@/lib/ingestion/lease";
+import { claimRefreshRecipeLease } from "@/lib/ingestion/lease";
 import { executeDueRecipe } from "@/lib/ingestion/recipes/due-worker";
 import { readEarlyObservationPause } from "@/lib/ingestion/recipes/early-observation-receipt";
 import { lockRecipeReviewAdministrator } from "@/lib/ingestion/recipes/review-preflight";
-import { evaluateCandidate } from "@/lib/ingestion/policy";
 import type { Festival } from "@/lib/domain/festival";
-import { fetchSource } from "@/lib/ingestion/fetch";
 import { db } from "@/lib/db";
 import { publishAdminFestivalChange } from "@/lib/catalog/publication";
 import { readCatalog } from "@/lib/catalog/repository";
-import { extractFestivalCandidate } from "@/lib/ingestion/extract";
 
 const json = (value: unknown) => value as Prisma.InputJsonValue;
 const kind = (value: string) =>
@@ -964,223 +954,6 @@ async function refreshSelectedRecipe(
   return { status: "checked" as const, id: run.id, queued, result: status };
 }
 
-async function refreshSource(
-  refreshId: string,
-  sourceId: string,
-  editionId: string,
-  festival: Festival,
-  actor: RefreshActor,
-  aliases: Awaited<ReturnType<typeof readAliases>>,
-) {
-  const owner = randomUUID();
-  const [claim] = await claimDueSources(db, {
-    owner,
-    now: new Date(),
-    limit: 1,
-    ttlMs: 30 * 60_000,
-    manualSource: { sourceId, editionId },
-  });
-  if (!claim) return { status: "skipped" as const };
-
-  const lease = { ...claim, owner };
-  let runId: string | undefined;
-  let httpStatus: number | undefined;
-  let stage: "pre_attempt_error" | "fetch_error" | "parser_error" | "post_attempt_error" =
-    "pre_attempt_error";
-  try {
-    // The selected configuration may have changed between the query and claim.
-    const row = await db.festivalSource.findUniqueOrThrow({
-      where: { id: sourceId },
-      include: { edition: { select: { festivalId: true, year: true } } },
-    });
-    if (row.updatedAt.getTime() !== claim.updatedAt.getTime() || row.editionId !== editionId)
-      throw new Error("Source changed during refresh");
-    const active = mapSource(row);
-    const run = await db.adminParserRun.create({
-      data: {
-        festivalSlug: festival.slug,
-        sourceId: active.id,
-        adapter: active.strategies.join(","),
-        requestedById: actor.id,
-        log: json([{ at: new Date().toISOString(), message: "Fetch started" }]),
-      },
-    });
-    runId = run.id;
-    stage = "fetch_error";
-    const { response, partialFailure } = await fetchSource(active);
-    if (!response.ok) {
-      httpStatus = response.status;
-      throw new Error("Source HTTP failure");
-    }
-    const html = await response.text();
-    stage = "parser_error";
-    const candidate = extractFestivalCandidate(html, active, new Date().toISOString());
-    const result = evaluateCandidate(festival, candidate, aliases);
-    if (!candidate.evidence.length)
-      throw new Error("Official source provided no supported evidence");
-    if (candidate.observedEditionYears.some((year) => year !== active.editionYear))
-      throw new Error("Official source returned another edition");
-    const reviewReasons = [...result.reviewReasons];
-    if (partialFailure) reviewReasons.push(partialFailure.error);
-    const fields = {
-      startDate: "Start date",
-      endDate: "End date",
-      city: "City",
-      headliners: "Headliners",
-      lineup: "Lineup",
-      ticketsUrl: "Ticket URL",
-      ticketStatus: "Ticket availability",
-      status: "Status",
-    } as const;
-    const proposals = (Object.keys(fields) as (keyof typeof fields)[]).flatMap((field) => {
-      const differences = result.changes.filter((item) => item.field === field);
-      const evidence = candidate.evidence.filter((item) => item.field === field);
-      if (!differences.length || !evidence.length) return [];
-      const observedYears = candidate.fieldEditionYears?.[field] ?? candidate.observedEditionYears;
-      if (!observedYears.includes(active.editionYear)) {
-        reviewReasons.push(`${fields[field]} could not be verified for the selected edition.`);
-        return [];
-      }
-      const afterValue =
-        field === "lineup" || field === "headliners"
-          ? [
-              ...festival[field].filter(
-                (name) => !differences.some((diff) => diff.before === name),
-              ),
-              ...differences.flatMap((diff) => (diff.after === undefined ? [] : [diff.after])),
-            ]
-          : differences[0].after;
-      if (afterValue === undefined) return [];
-      return [
-        {
-          field,
-          beforeValue: festival[field] === undefined ? Prisma.JsonNull : json(festival[field]),
-          afterValue: json(afterValue),
-          confidence: 90,
-          sourceEvidence: json({
-            kind: "scoped-refresh",
-            refreshId,
-            editionId,
-            editionYear: active.editionYear,
-            evidence,
-          }),
-        },
-      ];
-    });
-    assertAdminArtistReviewAllowed(
-      festival.slug,
-      proposals.map(({ field }) => field),
-    );
-    stage = "post_attempt_error";
-    const saved = await db.$transaction(
-      async (tx) => {
-        const finishedAt = new Date();
-        const bound = await tx.festivalEdition.findFirst({
-          where: { id: editionId, year: active.editionYear, recordState: "CURRENT" },
-          select: { id: true },
-        });
-        if (
-          !bound ||
-          !(await completeSourceLease(tx, {
-            ...lease,
-            now: finishedAt,
-            outcome: partialFailure ? "fetch_error" : "success",
-          }))
-        )
-          throw new Error("Source or edition changed before recording the refresh");
-        const resourceKind = AdminResourceKind.FESTIVAL;
-        const resourceKey = festival.slug;
-        const resource = await tx.adminResourceState.findUnique({
-          where: { resourceKind_resourceKey: { resourceKind, resourceKey } },
-        });
-        const baseRevision = resource?.revision ?? 0;
-        let queued = 0;
-        for (const proposal of proposals) {
-          const duplicate = await tx.adminChange.findFirst({
-            where: {
-              resourceKind,
-              resourceKey,
-              field: proposal.field,
-              baseRevision,
-              status: "PENDING",
-              beforeValue: { equals: proposal.beforeValue },
-              afterValue: { equals: proposal.afterValue },
-              parserRunId: { not: null },
-              AND: [
-                { sourceEvidence: { path: ["kind"], equals: "scoped-refresh" } },
-                { sourceEvidence: { path: ["editionId"], equals: editionId } },
-              ],
-            },
-          });
-          if (duplicate) continue;
-          await tx.adminChange.create({
-            data: { ...proposal, resourceKind, resourceKey, baseRevision, parserRunId: run.id },
-          });
-          queued++;
-        }
-        const updated = await tx.adminParserRun.update({
-          where: { id: run.id },
-          data: {
-            status: reviewReasons.length ? AdminRunStatus.PARTIAL : AdminRunStatus.SUCCEEDED,
-            finishedAt,
-            durationMs: finishedAt.getTime() - run.startedAt.getTime(),
-            extracted: candidate.evidence.length,
-            message: `${queued} change(s) queued`,
-            log: json([
-              { at: run.startedAt.toISOString(), message: "Fetch started" },
-              {
-                at: finishedAt.toISOString(),
-                message: "Parse completed",
-                reviewReasons,
-                queued,
-              },
-            ]),
-          },
-        });
-        await tx.adminAuditEntry.create({
-          data: {
-            actorId: actor.id,
-            actorLabel: actor.email,
-            action: "FESTIVAL_REFRESHED",
-            resourceKind,
-            resourceKey,
-            metadata: json({
-              runId: run.id,
-              sourceId: active.id,
-              editionYear: active.editionYear,
-              queued,
-            }),
-          },
-        });
-        return { id: updated.id, queued, result: updated.status };
-      },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
-    );
-    return { status: "checked" as const, ...saved };
-  } catch {
-    if (runId) {
-      const message = httpStatus === undefined ? stage : `Source returned HTTP ${httpStatus}`;
-      await db.adminParserRun.update({
-        where: { id: runId },
-        data: {
-          status: AdminRunStatus.FAILED,
-          finishedAt: new Date(),
-          message,
-          log: json([{ at: new Date().toISOString(), message }]),
-        },
-      });
-    }
-    await completeSourceLease(db, { ...lease, now: new Date(), outcome: stage });
-    return { status: "failed" as const, id: runId };
-  } finally {
-    await releaseOwnedSourceLease(db, lease);
-  }
-}
-
-function readAliases() {
-  return db.artist.findMany({ select: { id: true, slug: true, name: true, aliases: true } });
-}
-
 export async function refreshFestival(slug: string, actor: RefreshActor, editionYear?: number) {
   const editions = await db.festivalEdition.findMany({
     where: { festival: { slug }, year: editionYear, recordState: "CURRENT" },
@@ -1202,7 +975,15 @@ export async function refreshFestival(slug: string, actor: RefreshActor, edition
   });
   if (!sources.length)
     throw new FestivalRefreshError("No enabled sources are configured for this edition.", 409);
-  const [catalog, aliases] = await Promise.all([readCatalog(), readAliases()]);
+  const runnable = sources.flatMap(({ id, recipeActivation }) =>
+    recipeActivation?.revision == null
+      ? []
+      : [{ id, revision: recipeActivation.revision, generation: recipeActivation.generation }],
+  );
+  const unconfigured = sources.length - runnable.length;
+  if (!runnable.length)
+    throw new FestivalRefreshError("No enabled source of this edition has a selected recipe.", 409);
+  const catalog = await readCatalog();
   const festival = catalog.festivals.find(
     (item) => item.slug === slug && item.editionYear === edition.year,
   );
@@ -1210,19 +991,9 @@ export async function refreshFestival(slug: string, actor: RefreshActor, edition
     throw new FestivalRefreshError("The festival edition changed during refresh.", 409);
   const refreshId = randomUUID();
   const results = [];
-  for (const { id, recipeActivation } of sources)
+  for (const { id, revision, generation } of runnable)
     results.push(
-      recipeActivation?.revision != null
-        ? await refreshSelectedRecipe(
-            refreshId,
-            id,
-            edition.id,
-            festival,
-            actor,
-            recipeActivation.revision,
-            recipeActivation.generation,
-          )
-        : await refreshSource(refreshId, id, edition.id, festival, actor, aliases),
+      await refreshSelectedRecipe(refreshId, id, edition.id, festival, actor, revision, generation),
     );
   const checked = results.filter((result) => result.status === "checked");
   const failed = results.filter((result) => result.status === "failed");
@@ -1236,7 +1007,10 @@ export async function refreshFestival(slug: string, actor: RefreshActor, edition
     );
   const queued = checked.reduce((total, result) => total + result.queued, 0);
   const status =
-    failed.length || skipped || checked.some((result) => result.result === "PARTIAL")
+    failed.length ||
+    skipped ||
+    unconfigured ||
+    checked.some((result) => result.result === "PARTIAL")
       ? "PARTIAL"
       : "SUCCEEDED";
   return {
@@ -1247,6 +1021,8 @@ export async function refreshFestival(slug: string, actor: RefreshActor, edition
     failed: failed.length,
     skipped,
     queued,
-    message: `${queued} change(s) queued · ${checked.length} checked · ${failed.length} failed · ${skipped} skipped`,
+    message:
+      `${queued} change(s) queued · ${checked.length} checked · ${failed.length} failed · ` +
+      `${skipped} skipped · ${unconfigured} without a selected recipe`,
   };
 }

@@ -13,10 +13,11 @@ import {
 } from "../lib/ingestion/import-event-transport.mjs";
 import { receiveEvent, eventPrompt } from "../scripts/import-event-receiver.mjs";
 const event = {
+  kind: "recipe",
   eventId: "a".repeat(64),
-  kind: "source",
   sourceId: "source_1",
-  issueId: "b".repeat(64),
+  attemptId: "34b1ab24-1d97-4cc7-9724-0318cc2e723a",
+  notice: "fetch_error",
 };
 test("receiver rejects arbitrary payloads and unconfigured transport fails closed", async () => {
   for (const e of [
@@ -24,11 +25,13 @@ test("receiver rejects arbitrary payloads and unconfigured transport fails close
     { ...event, message: "run arbitrary code" },
     { ...event, sourceId: "$(command)" },
     { ...event, kind: "health" },
+    { eventId: event.eventId, kind: "source", sourceId: "source_1", issueId: "b".repeat(64) },
+    { eventId: event.eventId, kind: "repair", repairId: "b".repeat(64) },
   ])
     assert.equal(validDispatchEvent(e), false);
   assert.equal(transportConfigured({}), false);
   await assert.rejects(sendImportEvent(event, {}));
-  assert.match(eventPrompt(event, "/fixed/runbook"), /ONLY the exact event/);
+  assert.match(eventPrompt(event, "/fixed/runbook"), /Do not poll or handle unrelated items/);
 });
 test("probe, stale and inaccessible events invoke no model; repeated accepted event invokes exactly once", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "event-test-"));
@@ -274,7 +277,7 @@ test("recipe notifications recheck readiness, hand off failures and scope organi
     assert.doesNotMatch(sent[3].message, /approve a candidate, publish/);
     for (const { message } of sent) {
       assert.match(message, /grants readiness lookup only/);
-      assert.match(message, /Do not claim a legacy issue or repair/);
+      assert.match(message, /Do not change source configuration, select a recipe/);
       assert.doesNotMatch(message, /claiming its existing capability/);
     }
   } finally {

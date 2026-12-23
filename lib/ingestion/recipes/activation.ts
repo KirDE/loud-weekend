@@ -2,14 +2,13 @@ import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { hasLegacySourceParser } from "../../sources/repository.ts";
 import {
   checkPreparedProgramRepair,
   readReviewedPageRepair,
   replayReviewedPageRepair,
 } from "../recipe-program/repair-proposal.ts";
 import { checkPreparedProgramRevision } from "../recipe-program/revision-case.ts";
-import { migrationDigest } from "../recipe-migration-parity.ts";
+import { jsonDigest } from "./json-digest.ts";
 import {
   admissionSelectionEvidence,
   verifyAdmissionSelection,
@@ -662,15 +661,6 @@ export async function changeRecipeActivation(
       const { replacesSelectionAuditId } = intent;
       if ((current?.revision ?? null) === revision)
         throw new RecipeSelectionConflictError("Recipe activation is unchanged");
-      if (revision === null) {
-        const source = await tx.festivalSource.findUnique({
-          where: { id: intent.sourceId },
-          select: { festivalSlug: true, strategies: true, parserKey: true },
-        });
-        if (!source || !hasLegacySourceParser(source))
-          throw new RecipeSelectionConflictError("The source has no supported legacy parser");
-      }
-
       let editionId: string | null = null;
       let documents: Prisma.InputJsonValue = [];
       let linkedAdmission: Awaited<ReturnType<typeof loadApplicableRecipeDraft>> | undefined;
@@ -951,7 +941,7 @@ export async function changeRecipeActivation(
               proof.registrationAuditId,
             )) ||
             baseline.version !== version ||
-            migrationDigest(baseline) !== proof.baselineSha256 ||
+            jsonDigest(baseline) !== proof.baselineSha256 ||
             proof.expiresAt <= now
           )
             throw new RecipeSelectionConflictError(

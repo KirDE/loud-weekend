@@ -8,12 +8,7 @@ import { load } from "cheerio";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
 import { fingerprint } from "../lib/ingestion/agent-contract.ts";
-import {
-  drainImportEvents,
-  prepareImportEvent,
-  verifyDispatchEvent,
-  type DispatchEvent,
-} from "../lib/ingestion/import-events.ts";
+import { drainImportEvents, verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
 import {
   claimNextDueSource,
   claimRecipeSourceLease,
@@ -32,7 +27,7 @@ import { MAX_SERIALIZED_RESULT_BYTES } from "../lib/ingestion/recipe-program/pro
 import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
 import { prepareProgramRepair } from "../lib/ingestion/recipe-program/repair-proposal.ts";
 import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
-import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
+import { jsonDigest } from "../lib/ingestion/recipes/json-digest.ts";
 import { createProgramAcquirer } from "../lib/ingestion/recipes/acquisition.ts";
 import {
   changeRecipeActivation,
@@ -61,6 +56,7 @@ import {
   programCandidateReviewEvent,
   programRepairEvent,
   readRecipeImportEvent,
+  type RecipeDispatchEvent,
 } from "../lib/ingestion/recipes/import-event.ts";
 import { reviewProgramCandidateHold } from "../lib/ingestion/recipes/program-candidate-hold.ts";
 import { programCandidateHoldAction } from "../lib/ingestion/recipes/program-candidate-receipt.ts";
@@ -985,8 +981,8 @@ async function fixture(
     expiresAt,
     programSha256: sealed.manifest.programSha256,
     manifestSha256: sealed.sha256,
-    baselineSha256: migrationDigest(await baseline()),
-    outputSha256: migrationDigest(result.value),
+    baselineSha256: jsonDigest(await baseline()),
+    outputSha256: jsonDigest(result.value),
   };
   if (camping) {
     const approved = programEvidence.evidenceAuthority.camping!;
@@ -1099,7 +1095,7 @@ async function fixture(
           programEvidence: {
             ...programEvidence,
             manifestSha256: oversizeManifest.sha256,
-            outputSha256: migrationDigest(parser.value),
+            outputSha256: jsonDigest(parser.value),
           },
         },
       }),
@@ -1293,7 +1289,7 @@ test("camping stays review-only through signed approval, unchanged replay and pr
   assert.deepEqual(await read(), []);
   assert.deepEqual(await f.publications(), []);
   const event = programCandidateReviewEvent.parse(
-    (await prepareImportEvent(db, first.event)).event,
+    (await prepareRecipeImportEvent(db, first.event)).event,
   );
   const input = { actorId: OPERATOR_ID, event };
   const ready = await reviewProgramCampingEvent(db, input);
@@ -1386,7 +1382,9 @@ test("camping stays review-only through signed approval, unchanged replay and pr
   assert(next.event?.profile === "candidate" && next.event.decision === "camping");
   const replay = {
     ...input,
-    event: programCandidateReviewEvent.parse((await prepareImportEvent(db, next.event)).event),
+    event: programCandidateReviewEvent.parse(
+      (await prepareRecipeImportEvent(db, next.event)).event,
+    ),
   };
   const same = await reviewProgramCampingEvent(db, replay);
   assert(same.status === "ready", JSON.stringify(same));
@@ -1420,7 +1418,9 @@ test("camping stays review-only through signed approval, unchanged replay and pr
   const failed = await f.observe({ movedDateLocator: true });
   assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
   assert(failed.event?.profile === "program-repair");
-  const repairEvent = programRepairEvent.parse((await prepareImportEvent(db, failed.event)).event);
+  const repairEvent = programRepairEvent.parse(
+    (await prepareRecipeImportEvent(db, failed.event)).event,
+  );
   const repair = { event: repairEvent, actorId: OPERATOR_ID };
   const inspect = await reviewProgramRepairEvent(db, {
     ...repair,
@@ -1534,7 +1534,9 @@ for (const kind of ["diagnostic", "verified warning", "proposed change"]) {
     assert.deepEqual(checked.current.nextRunAt, healthy.current.nextRunAt);
     const failed = await f.observe({ movedDateLocator: true });
     assert(failed.event?.profile === "program-repair");
-    const event = programRepairEvent.parse((await prepareImportEvent(db, failed.event)).event);
+    const event = programRepairEvent.parse(
+      (await prepareRecipeImportEvent(db, failed.event)).event,
+    );
     const inspected = await reviewProgramRepairEvent(db, {
       operation: "inspectProgramRepairEvent",
       actorId: OPERATOR_ID,
@@ -1704,7 +1706,9 @@ test("a native full roster binds its title to the pinned interval without propos
       reason: "programCandidateEvidenceUnproven",
     });
     assert(invalid.event?.profile === "program-repair");
-    const derived = programRepairEvent.parse((await prepareImportEvent(db, invalid.event)).event);
+    const derived = programRepairEvent.parse(
+      (await prepareRecipeImportEvent(db, invalid.event)).event,
+    );
     assert.equal(derived.failureAuditId, invalid.event.failureAuditId);
     assert.equal(derived.attemptId, invalid.lease.pin.attemptId);
   }
@@ -1718,7 +1722,7 @@ test("a native full roster binds its title to the pinned interval without propos
   const fault = await f.observe(moved);
   assert.deepEqual(fault.result, { status: "failed", reason: "parser_error" });
   assert(fault.event?.profile === "program-repair");
-  const event = programRepairEvent.parse((await prepareImportEvent(db, fault.event)).event);
+  const event = programRepairEvent.parse((await prepareRecipeImportEvent(db, fault.event)).event);
   const ready = await reviewProgramRepairEvent(db, {
     operation: "inspectProgramRepairEvent",
     actorId: OPERATOR_ID,
@@ -1798,7 +1802,7 @@ test("native visible locality replays, repairs, and preserves the V5 city public
   const fault = await f.observe(drift);
   assert.deepEqual(fault.result, { status: "failed", reason: "parser_error" });
   assert(fault.event?.profile === "program-repair");
-  const event = programRepairEvent.parse((await prepareImportEvent(db, fault.event)).event);
+  const event = programRepairEvent.parse((await prepareRecipeImportEvent(db, fault.event)).event);
   const ready = await reviewProgramRepairEvent(db, {
     operation: "inspectProgramRepairEvent",
     actorId: OPERATOR_ID,
@@ -1942,7 +1946,7 @@ test("the direct stock statement holds changed evidence and records one stock-on
     assert(held.event?.profile === "candidate");
     assert.equal(held.event.decision, "warningHold");
     const event = programCandidateReviewEvent.parse(
-      (await prepareImportEvent(db, held.event)).event,
+      (await prepareRecipeImportEvent(db, held.event)).event,
     );
     const inspection = await reviewProgramCandidateHold(db, {
       operation: "inspectProgramCandidateEvent",
@@ -2060,8 +2064,8 @@ async function prepareStockStylesheetSelection(
     expiresAt,
     programSha256: sealed.manifest.programSha256,
     manifestSha256: sealed.sha256,
-    baselineSha256: migrationDigest(await f.baseline()),
-    outputSha256: migrationDigest(raw.value),
+    baselineSha256: jsonDigest(await f.baseline()),
+    outputSha256: jsonDigest(raw.value),
   };
   return {
     ...identity,
@@ -2712,8 +2716,8 @@ async function exerciseChainedSelection(t: TestContext, creation: boolean) {
         authorityAuditId,
         programSha256: draft.programSha256,
         manifestSha256: control.sha256,
-        baselineSha256: migrationDigest(baseline),
-        outputSha256: migrationDigest(preview.value),
+        baselineSha256: jsonDigest(baseline),
+        outputSha256: jsonDigest(preview.value),
         expiresAt,
         acquisition,
         profile: "candidate",
@@ -2820,7 +2824,7 @@ async function exerciseChainedSelection(t: TestContext, creation: boolean) {
   assert.deepEqual(roster.result, { status: "reviewPending" });
   assert(roster.event?.profile === "candidate");
   const event = programCandidateReviewEvent.parse(
-    (await prepareImportEvent(db, roster.event)).event,
+    (await prepareRecipeImportEvent(db, roster.event)).event,
   );
   assert.equal((await readiness(event)).ready, true);
   const inspect = { operation: "inspectProgramCandidateEvent", event };
@@ -2943,7 +2947,7 @@ async function exerciseChainedSelection(t: TestContext, creation: boolean) {
   const fault = await observe(true);
   assert.deepEqual(fault.result, { status: "failed", reason: "parser_error" });
   assert(fault.event?.profile === "program-repair");
-  const repair = programRepairEvent.parse((await prepareImportEvent(db, fault.event)).event);
+  const repair = programRepairEvent.parse((await prepareRecipeImportEvent(db, fault.event)).event);
   assert.equal((await readiness(repair)).ready, true);
   const inspectRepair = { operation: "inspectProgramRepairEvent", event: repair };
   const repairCase = operatorRequest(inspectRepair);
@@ -3006,7 +3010,9 @@ test("complete candidate hold binds facts and policy reasons without approving a
   async function inspect({ event: queued }: typeof pending) {
     assert(queued?.profile === "candidate");
     assert.equal(queued.decision, "completeCandidateHold");
-    const event = programCandidateReviewEvent.parse((await prepareImportEvent(db, queued)).event);
+    const event = programCandidateReviewEvent.parse(
+      (await prepareRecipeImportEvent(db, queued)).event,
+    );
     assert.deepEqual(await readiness(event), { ready: true, obsolete: false });
     const inspect = { operation: "inspectProgramCandidateEvent", event };
     const proof = operatorRequest(inspect);
@@ -3085,7 +3091,7 @@ test("complete candidate hold binds facts and policy reasons without approving a
   const repair = await reviewProgramRepairEvent(db, {
     operation: "inspectProgramRepairEvent",
     actorId: OPERATOR_ID,
-    event: programRepairEvent.parse((await prepareImportEvent(db, failed.event)).event),
+    event: programRepairEvent.parse((await prepareRecipeImportEvent(db, failed.event)).event),
   });
   assert(repair.status === "ready", JSON.stringify(repair));
   assert.equal(repair.healthy.sha256, healthy.manifest.documents[0].sha256);
@@ -3112,7 +3118,7 @@ test("complete candidate hold retains a review-only date and expires on rollback
     pending.event?.profile === "candidate" && pending.event.decision === "completeCandidateHold",
   );
   const event = programCandidateReviewEvent.parse(
-    (await prepareImportEvent(db, pending.event)).event,
+    (await prepareRecipeImportEvent(db, pending.event)).event,
   );
   const inspect = {
     operation: "inspectProgramCandidateEvent" as const,
@@ -3156,7 +3162,7 @@ test("a recognized holding page stays quiet and repairs only with independent co
   const failed = await f.observe({ movedDateLocator: true });
   assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
   assert(failed.event?.profile === "program-repair");
-  const event = programRepairEvent.parse((await prepareImportEvent(db, failed.event)).event);
+  const event = programRepairEvent.parse((await prepareRecipeImportEvent(db, failed.event)).event);
   const { operatorRequest } = await candidateOperator(t, localFetch);
   const opened = operatorRequest({ operation: "inspectProgramRepairEvent", event });
   assert.equal(opened.status, "ready");
@@ -3190,7 +3196,7 @@ test("a verified no-fact program holds once and repairs the parser with no publi
   assert.deepEqual(pending.capture.stagedAttempt?.candidate?.diffs, []);
   assert.deepEqual(pending.capture.stagedAttempt?.candidate?.evidence, []);
   const event = programCandidateReviewEvent.parse(
-    (await prepareImportEvent(db, pending.event)).event,
+    (await prepareRecipeImportEvent(db, pending.event)).event,
   );
   const { operatorRequest, readiness } = await candidateOperator(t, localFetch);
   assert.deepEqual(await readiness(event), { ready: true, obsolete: false });
@@ -3212,7 +3218,7 @@ test("a verified no-fact program holds once and repairs the parser with no publi
   const failed = await f.observe({ movedDateLocator: true });
   assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
   assert(failed.event?.profile === "program-repair");
-  const repair = programRepairEvent.parse((await prepareImportEvent(db, failed.event)).event);
+  const repair = programRepairEvent.parse((await prepareRecipeImportEvent(db, failed.event)).event);
   const opened = operatorRequest({ operation: "inspectProgramRepairEvent", event: repair });
   assert.equal(opened.status, "ready");
   const apply = { operation: "applyProgramRepairEvent", event: repair, caseId: opened.caseId };
@@ -3234,7 +3240,9 @@ test("a verified no-fact program holds once and repairs the parser with no publi
   assert.deepEqual(disagreement.result, { status: "failed", reason: "parser_error" });
   assert.equal(disagreement.capture.stagedAttempt, null);
   assert(disagreement.event?.profile === "program-repair");
-  const veto = programRepairEvent.parse((await prepareImportEvent(db, disagreement.event)).event);
+  const veto = programRepairEvent.parse(
+    (await prepareRecipeImportEvent(db, disagreement.event)).event,
+  );
   const fault = operatorRequest({ operation: "inspectProgramRepairEvent", event: veto });
   assert.equal(fault.status, "ready");
   assert.equal(
@@ -3263,7 +3271,7 @@ test("an exact no-fact diagnostic reaches the protected operator HTTP hold once 
   assert(pending.event?.profile === "candidate");
   assert.equal(pending.event.decision, "warningHold");
   const event = programCandidateReviewEvent.parse(
-    (await prepareImportEvent(db, pending.event)).event,
+    (await prepareRecipeImportEvent(db, pending.event)).event,
   );
   const diagnosticKey = "import-candidate-diagnostic-v1-recipe-" + event.attemptId;
   const queued = () => db.operationalState.findUniqueOrThrow({ where: { key: diagnosticKey } });
@@ -3282,7 +3290,7 @@ test("an exact no-fact diagnostic reaches the protected operator HTTP hold once 
     where: { key: diagnosticKey },
     data: { updatedAt: prioritize },
   });
-  const sends: DispatchEvent[] = [];
+  const sends: RecipeDispatchEvent[] = [];
   const rejected = await drainImportEvents(
     db,
     async (message) => {
@@ -3303,7 +3311,7 @@ test("an exact no-fact diagnostic reaches the protected operator HTTP hold once 
       updatedAt: prioritize,
     },
   });
-  const accepted: DispatchEvent[] = [];
+  const accepted: RecipeDispatchEvent[] = [];
   const delivered = await drainImportEvents(
     db,
     async (message) => {
@@ -3402,7 +3410,7 @@ test("an exact no-fact diagnostic reaches the protected operator HTTP hold once 
   const next = await f.observe({ contradictoryEdition: true });
   assert(next.event?.profile === "candidate");
   const nextEvent = programCandidateReviewEvent.parse(
-    (await prepareImportEvent(db, next.event)).event,
+    (await prepareRecipeImportEvent(db, next.event)).event,
   );
   assert.deepEqual(await readiness(nextEvent), { ready: true, obsolete: false });
   const nextInspect = { ...inspect, event: nextEvent };
@@ -3413,7 +3421,7 @@ test("an exact no-fact diagnostic reaches the protected operator HTTP hold once 
   const unheld = await f.observe({ contradictoryEdition: true });
   assert(unheld.event?.profile === "candidate");
   const stale = programCandidateReviewEvent.parse(
-    (await prepareImportEvent(db, unheld.event)).event,
+    (await prepareRecipeImportEvent(db, unheld.event)).event,
   );
   await changeRecipeActivation(db, {
     sourceId: f.source.id,
@@ -3702,7 +3710,7 @@ test("the versioned candidate wake carries one exact protected date-review decis
 
   // Give this fixture the first outbox slot on a database shared with other synthetic suites.
   await db.operationalState.update({ where: { key: outboxKey }, data: { updatedAt: new Date(0) } });
-  const sent: DispatchEvent[] = [];
+  const sent: RecipeDispatchEvent[] = [];
   assert.deepEqual(
     await drainImportEvents(
       db,
@@ -3810,7 +3818,7 @@ test("the protected repair replays both sealed whole candidates and preserves th
     reason: "programCandidateEvidenceUnproven",
   });
   assert(failed.event?.profile === "program-repair");
-  const event = programRepairEvent.parse((await prepareImportEvent(db, failed.event)).event);
+  const event = programRepairEvent.parse((await prepareRecipeImportEvent(db, failed.event)).event);
   const inspect = { operation: "inspectProgramRepairEvent" as const, actorId: OPERATOR_ID, event };
   await assert.rejects(
     reviewProgramRepairEvent(db, { ...inspect, actorId: f.admin.id }),
@@ -3961,7 +3969,7 @@ test("a verified warning with no diffs remains an exact protected program repair
   const failed = await f.observe({ warningOnly: true, movedDateLocator: true });
   assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
   assert(failed.event?.profile === "program-repair");
-  const event = programRepairEvent.parse((await prepareImportEvent(db, failed.event)).event);
+  const event = programRepairEvent.parse((await prepareRecipeImportEvent(db, failed.event)).event);
   const inspect = { operation: "inspectProgramRepairEvent" as const, actorId: OPERATOR_ID, event };
   const diagnosticWhere = { id: newestDiagnostic.id };
   await db.ingestionCandidate.update({
@@ -4216,8 +4224,8 @@ for (const mode of ["siblings", "selected", "localized"]) {
           },
         },
         manifestSha256: sealed.sha256,
-        baselineSha256: migrationDigest(await f.baseline()),
-        outputSha256: migrationDigest(result.value),
+        baselineSha256: jsonDigest(await f.baseline()),
+        outputSha256: jsonDigest(result.value),
       });
       const target = { revision: 1, captures, programEvidence };
       const select = {
@@ -4258,7 +4266,9 @@ for (const mode of ["siblings", "selected", "localized"]) {
       changed = true;
       const failure = await observe();
       assert(failure.event?.profile === "program-repair");
-      const event = programRepairEvent.parse((await prepareImportEvent(db, failure.event)).event);
+      const event = programRepairEvent.parse(
+        (await prepareRecipeImportEvent(db, failure.event)).event,
+      );
       const ready = await reviewProgramRepairEvent(db, {
         operation: "inspectProgramRepairEvent",
         actorId: OPERATOR_ID,
@@ -4433,8 +4443,8 @@ for (const mode of ["follow rule", "fetch URL", "canonical path"]) {
       expiresAt,
       programSha256: draft.programSha256,
       manifestSha256: sealed.sha256,
-      baselineSha256: migrationDigest(await f.baseline()),
-      outputSha256: migrationDigest(result.value),
+      baselineSha256: jsonDigest(await f.baseline()),
+      outputSha256: jsonDigest(result.value),
     });
     const select = () =>
       changeRecipeActivation(db, {
@@ -4523,7 +4533,7 @@ for (const mode of ["follow rule", "fetch URL", "canonical path"]) {
       assert.deepEqual(fault, { status: "failed", reason: "parser_error" });
       const notice = await readRecipeImportEvent(db, retry.pin.attemptId);
       assert(notice?.profile === "program-repair");
-      const event = programRepairEvent.parse((await prepareImportEvent(db, notice)).event);
+      const event = programRepairEvent.parse((await prepareRecipeImportEvent(db, notice)).event);
       const context = { event, actorId: OPERATOR_ID };
       const repair = await reviewProgramRepairEvent(db, {
         ...context,
@@ -4606,7 +4616,7 @@ test("stored verification binds publication and survives a parser-only repair", 
   const failed = await f.observe(moved);
   assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
   assert(failed.event?.profile === "program-repair");
-  const event = programRepairEvent.parse((await prepareImportEvent(db, failed.event)).event);
+  const event = programRepairEvent.parse((await prepareRecipeImportEvent(db, failed.event)).event);
   const ready = await reviewProgramRepairEvent(db, {
     operation: "inspectProgramRepairEvent",
     actorId: OPERATOR_ID,
@@ -4689,7 +4699,7 @@ test("stored verification binds publication and survives a parser-only repair", 
   assert.equal(contradictory.capture.stagedAttempt?.candidate?.evidence.length, 0);
   assert(contradictory.event?.profile === "candidate");
   const hold = programCandidateReviewEvent.parse(
-    (await prepareImportEvent(db, contradictory.event)).event,
+    (await prepareRecipeImportEvent(db, contradictory.event)).event,
   );
   const inspection = await reviewProgramCandidateHold(db, {
     operation: "inspectProgramCandidateEvent",
@@ -4740,8 +4750,8 @@ test("stored verification binds publication and survives a parser-only repair", 
         ...f.programEvidence,
         expiresAt: expiry,
         manifestSha256: priorSeal.sha256,
-        outputSha256: migrationDigest(old.value),
-        baselineSha256: migrationDigest(await f.baseline()),
+        outputSha256: jsonDigest(old.value),
+        baselineSha256: jsonDigest(await f.baseline()),
       },
     },
   });
@@ -4793,7 +4803,7 @@ test("stored verification bounds the paired UTF-8 capture before selection and d
   assert(evidence.status === "verified", JSON.stringify(evidence));
   assert.deepEqual(evidence.programResult, captureFailure);
   assert.equal(evidence.verificationResult, undefined);
-  const event = programRepairEvent.parse((await prepareImportEvent(db, failed.event)).event);
+  const event = programRepairEvent.parse((await prepareRecipeImportEvent(db, failed.event)).event);
   const ready = await reviewProgramRepairEvent(db, {
     operation: "inspectProgramRepairEvent",
     actorId: OPERATOR_ID,
@@ -4836,7 +4846,7 @@ test("an undated verified announcement permits a parser repair without inventing
   const failed = await f.observe(drift);
   assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
   assert(failed.event?.profile === "program-repair");
-  const event = programRepairEvent.parse((await prepareImportEvent(db, failed.event)).event);
+  const event = programRepairEvent.parse((await prepareRecipeImportEvent(db, failed.event)).event);
   const review = { actorId: OPERATOR_ID, event };
   const ready = await reviewProgramRepairEvent(db, {
     operation: "inspectProgramRepairEvent",
@@ -4894,7 +4904,7 @@ test("an undated announcement rechecks corrected credits before signed additions
   assert(staged && !staged.publishable);
   assert.deepEqual(staged.evidence.map(({ field }) => field).sort(), [...undatedFields].sort());
   const event = programCandidateReviewEvent.parse(
-    (await prepareImportEvent(db, reviewed.event)).event,
+    (await prepareRecipeImportEvent(db, reviewed.event)).event,
   );
   const { operatorRequest, readiness } = await candidateOperator(t, localFetch);
   assert.deepEqual(await readiness(event), { ready: true, obsolete: false });
@@ -4965,7 +4975,7 @@ test("a dated unranked entry appends reviewed artists without changing billing o
   assert(staged && !staged.publishable);
   assert.deepEqual(staged.evidence.map(({ field }) => field).sort(), [...unrankedFields].sort());
   const event = programCandidateReviewEvent.parse(
-    (await prepareImportEvent(db, reviewed.event)).event,
+    (await prepareRecipeImportEvent(db, reviewed.event)).event,
   );
   const { operatorRequest, readiness } = await candidateOperator(t, localFetch);
   assert.deepEqual(await readiness(event), { ready: true, obsolete: false });
@@ -5074,7 +5084,7 @@ test("the stored reviewed roster capability adds only exact artists and replays 
   assert.deepEqual(reviewed.result, { status: "reviewPending" });
   assert(reviewed.event?.profile === "candidate" && reviewed.event.decision === "rosterAdditions");
   const event = programCandidateReviewEvent.parse(
-    (await prepareImportEvent(db, reviewed.event)).event,
+    (await prepareRecipeImportEvent(db, reviewed.event)).event,
   );
   const input = { actorId: OPERATOR_ID, event };
   assert.deepEqual(await reviewProgramRosterEvent(db, { ...input, actorId: f.admin.id }), {

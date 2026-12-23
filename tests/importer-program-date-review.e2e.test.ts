@@ -3,16 +3,11 @@ import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
-import {
-  drainImportEvents,
-  prepareImportEvent,
-  verifyDispatchEvent,
-  type DispatchEvent,
-} from "../lib/ingestion/import-events.ts";
+import { drainImportEvents, verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
 import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
-import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
+import { jsonDigest } from "../lib/ingestion/recipes/json-digest.ts";
 import {
   changeRecipeActivation,
   readActiveStoredRecipe,
@@ -38,6 +33,8 @@ import {
   dateReviewEvent,
   programRepairEvent,
   readRecipeImportEvent,
+  prepareRecipeImportEvent,
+  type RecipeDispatchEvent,
 } from "../lib/ingestion/recipes/import-event.ts";
 import { programCaptureInput } from "../lib/ingestion/recipes/program-captures.ts";
 import { readSealedProgramDateObservation } from "../lib/ingestion/recipes/program-review-preview.ts";
@@ -247,8 +244,8 @@ async function fixture(t: TestContext, parserKey = "official_markup") {
     acquisition,
     programSha256: sealed.manifest.programSha256,
     manifestSha256: sealed.sha256,
-    baselineSha256: migrationDigest(await baseline()),
-    outputSha256: migrationDigest(result.value),
+    baselineSha256: jsonDigest(await baseline()),
+    outputSha256: jsonDigest(result.value),
   };
   await changeRecipeActivation(db, {
     ...scope,
@@ -470,7 +467,7 @@ test("Clawdbie reviews an exact date event, explicitly confirms the correction a
     staged.state.nextRunAt!.getTime() - staged.state.lastSuccessAt!.getTime(),
     cadenceSeconds * 1000,
   );
-  const event = dateReviewEvent.parse((await prepareImportEvent(db, staged.event)).event);
+  const event = dateReviewEvent.parse((await prepareRecipeImportEvent(db, staged.event)).event);
   const outboxKey = "import-date-review-v1-recipe-" + event.attemptId;
   const dateOutbox = await db.operationalState.findUniqueOrThrow({ where: { key: outboxKey } });
   const legacyRows = await db.$queryRaw<{ key: string }[]>`
@@ -479,7 +476,7 @@ test("Clawdbie reviews an exact date event, explicitly confirms the correction a
   `;
   assert.deepEqual(legacyRows, []);
   assert.deepEqual(
-    await prepareImportEvent(db, staged.event, new Date(), {
+    await prepareRecipeImportEvent(db, staged.event, new Date(), {
       outboxKey: "import-event-recipe-" + event.attemptId,
     }),
     {},
@@ -534,7 +531,7 @@ test("Clawdbie reviews an exact date event, explicitly confirms the correction a
   );
   assert.equal(await db.catalogPublication.count({ where: { festivalSlug: f.slug } }), 0);
 
-  const sent: DispatchEvent[] = [];
+  const sent: RecipeDispatchEvent[] = [];
   // Quality runs several suites on this DB. Exercise only this fixture's row.
   await db.operationalState.update({
     where: { key: outboxKey },
@@ -644,7 +641,7 @@ test("Clawdbie can repair executable dates using selection, ordinary no-op or pu
     const failure = await f.observe(failedBody);
     assert.deepEqual(failure.result, { status: "failed", reason: "parser_error" });
     assert(failure.event?.profile === "program-repair");
-    const prepared = await prepareImportEvent(db, failure.event);
+    const prepared = await prepareRecipeImportEvent(db, failure.event);
     const event = programRepairEvent.parse(prepared.event);
     const inspect = {
       actorId: OPERATOR_ID,
@@ -764,7 +761,7 @@ test("a completed date candidate loses authority after a new wider source scope 
   const before = await f.baseline();
   const staged = await f.stage();
   assert(staged.event?.profile === "dates");
-  const event = dateReviewEvent.parse((await prepareImportEvent(db, staged.event)).event);
+  const event = dateReviewEvent.parse((await prepareRecipeImportEvent(db, staged.event)).event);
   await f.approveScope(["startDate", "endDate", "lineup"]);
   assert.deepEqual(await verifyDispatchEvent(db, event), { ready: false, obsolete: true });
   assert.deepEqual(await inspectDateIntervalReview(db, staged.key), {

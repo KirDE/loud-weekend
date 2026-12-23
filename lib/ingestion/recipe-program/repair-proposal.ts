@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
-import { migrationDigest } from "../recipe-migration-parity.ts";
+import { jsonDigest } from "../recipes/json-digest.ts";
 import { programCaptureInputSchema, sha256Text } from "../recipes/capture.ts";
 import { loadApplicableStoredRecipeDraft, RecipeNotApplicableError } from "../recipes/drafts.ts";
 import { programCaptureInput } from "../recipes/program-captures.ts";
@@ -83,7 +83,7 @@ function replacesProgram(draft: StoredProgramDraft, replacement: StoredProgramDr
 }
 
 function selectionTargetDigest({ revision, captures, programEvidence }: RepairTarget) {
-  return migrationDigest({
+  return jsonDigest({
     revision,
     captures: captures.map(({ body, ...identity }) => ({
       ...programCaptureInputSchema.omit({ body: true }).parse(identity),
@@ -183,8 +183,8 @@ export async function readReviewedPageRepair(
     },
     receipt: {
       caseId: key.caseId,
-      caseSha256: migrationDigest(metadata),
-      baselineSha256: migrationDigest(current.baseline),
+      caseSha256: jsonDigest(metadata),
+      baselineSha256: jsonDigest(current.baseline),
       previousPairSha256: metadata.pairSha256,
       replacementPairSha256: programPairSha256(replacement),
       previousAuthorityAuditId: scopeApproval.id,
@@ -220,7 +220,7 @@ async function readProposal(tx: Prisma.TransactionClient, input: Proposal) {
 }
 
 function resultDigest(result: RecipeProgramResult) {
-  return migrationDigest(result);
+  return jsonDigest(result);
 }
 
 function repairMatchesEdition(
@@ -351,7 +351,7 @@ async function replayRepair(
       return repairBlocked("healthyReplayOutputChanged");
     if (!isDeepStrictEqual(oldHealthy.verification, healthy.verificationResult))
       return replayBlocked("healthyReplayVerificationChanged", oldHealthy.verification);
-  } else if (migrationDigest(healthyResult.value) !== healthy.outputSha256)
+  } else if (jsonDigest(healthyResult.value) !== healthy.outputSha256)
     return repairBlocked("selectionReplayOutputChanged");
 
   const newHealthy = await run(replacement.recipe.source, healthyInput);
@@ -445,14 +445,14 @@ export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
     undefined,
     failed.chainProof,
   );
-  const baselineSha256 = migrationDigest(baseline);
+  const baselineSha256 = jsonDigest(baseline);
   const pairSha256 = programPairSha256(replacement);
   return repairTransaction(db, async (tx) => {
     const current = await readProposal(tx, input);
     if (current.status === "blocked") return current;
     if (
       !isDeepStrictEqual(current.metadata, metadata) ||
-      migrationDigest(current.baseline) !== baselineSha256 ||
+      jsonDigest(current.baseline) !== baselineSha256 ||
       programPairSha256(current.replacement) !== pairSha256 ||
       !isDeepStrictEqual(current.authority, authority) ||
       !isDeepStrictEqual(current.scopeApproval, snapshot.scopeApproval)
@@ -485,7 +485,7 @@ export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
         programSha256: replacement.programSha256,
         manifestSha256: sealed.sha256,
         baselineSha256,
-        outputSha256: migrationDigest(newFailed.value),
+        outputSha256: jsonDigest(newFailed.value),
         ...scope,
         ...(authorityAuditId && { authorityAuditId }),
       },
@@ -499,10 +499,10 @@ export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
       previousRevision: metadata.revision,
       revision: replacement.revision,
       pairSha256,
-      caseSha256: migrationDigest(metadata),
+      caseSha256: jsonDigest(metadata),
       baselineSha256,
       targetSha256: selectionTargetDigest(target),
-      healthyOutputSha256: migrationDigest(healthyResult.value),
+      healthyOutputSha256: jsonDigest(healthyResult.value),
       registrationAuditId,
     };
     const where = {
@@ -531,7 +531,7 @@ export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
       preparationId: audit.id,
       sourceId,
       expectedGeneration: metadata.generation,
-      verificationSha256: migrationDigest(afterValue),
+      verificationSha256: jsonDigest(afterValue),
       target,
     };
   });
@@ -592,14 +592,14 @@ export async function checkPreparedProgramRepair(
     proof.generation !== current.metadata.generation ||
     proof.editionId !== current.metadata.editionId ||
     proof.previousRevision !== current.metadata.revision ||
-    proof.caseSha256 !== migrationDigest(current.metadata) ||
-    proof.baselineSha256 !== migrationDigest(current.baseline) ||
+    proof.caseSha256 !== jsonDigest(current.metadata) ||
+    proof.baselineSha256 !== jsonDigest(current.baseline) ||
     proof.pairSha256 !== programPairSha256(current.replacement)
   )
     return repairBlocked("preparationChanged");
   return {
     status: "verified" as const,
     caseId: proof.caseId,
-    verificationSha256: migrationDigest(proof),
+    verificationSha256: jsonDigest(proof),
   };
 }

@@ -1,4 +1,4 @@
-import type { DispatchEvent } from "./import-events.ts";
+import type { RecipeDispatchEvent } from "./recipes/import-event.ts";
 export const candidateResponseLimit: number;
 export function validRosterEvidence(item: unknown): boolean;
 export function validRosterCreditText(value: unknown): boolean;
@@ -13,6 +13,6 @@ export function candidateDatePayloadFits(
 export function validDispatchEvent(value: unknown): boolean;
 export function transportConfigured(env?: NodeJS.ProcessEnv): boolean;
 export function sendImportEvent(
-  event: DispatchEvent,
+  event: RecipeDispatchEvent,
   env?: NodeJS.ProcessEnv,
 ): Promise<void | "obsolete">;

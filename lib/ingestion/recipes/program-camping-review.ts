@@ -2,7 +2,7 @@ import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { publishAgentCampingResolution } from "../../catalog/publication.ts";
-import { migrationDigest } from "../recipe-migration-parity.ts";
+import { jsonDigest } from "./json-digest.ts";
 import { fingerprint } from "../agent-contract.ts";
 import { currentCampingEvidence } from "../camping-candidate.ts";
 import type { FestivalCandidate } from "../types.ts";
@@ -94,7 +94,7 @@ export async function reviewProgramCampingEvent(
       const intent = {
         captureId,
         manifestSha256,
-        decisionSha256: migrationDigest({
+        decisionSha256: jsonDigest({
           event,
           completedAt,
           baseline,

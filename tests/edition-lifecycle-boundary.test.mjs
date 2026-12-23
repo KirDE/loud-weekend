@@ -12,7 +12,6 @@ import { ticketPresentation } from "../lib/tickets.ts";
 import { calendarFile } from "../lib/planning.ts";
 import { EditionLifecycleNotice } from "../components/EditionLifecycleNotice.tsx";
 import { LanguageProvider } from "../components/LanguageProvider.tsx";
-import { lifecycleSource } from "../lib/ingestion/lifecycle-sources.ts";
 import { festival } from "./support/catalog.ts";
 
 const notice = {
@@ -52,11 +51,6 @@ test("generic domain/UI/calendar/tickets handle another festival/year without a 
   assert.throws(() => editionOnHiatus({ ...item, slug: "transferred" }));
   assert.throws(() => editionOnHiatus({ ...item, editionYear: 2032 }));
   assert.throws(() => editionOnHiatus({ ...item, officialUrl: "https://foreign.example.test/" }));
-});
-test("generic validation is not authority to introduce an unreviewed source or modify a trusted proof", () => {
-  assert.throws(() => lifecycleSource("different-unreviewed-parser"));
-  const source = lifecycleSource("rock-en-seine-hiatus-v1");
-  assert.throws(() => source.validate({ ...notice, excerpt: "Forged" }));
 });
 test("shared layers contain no festival-specific names, URLs, parser or years", async () => {
   for (const file of [

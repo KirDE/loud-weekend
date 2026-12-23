@@ -103,17 +103,27 @@ function fakeDb(sources = [], candidates = [], attempts = []) {
   };
 }
 
-test("includes all nine enabled manual sources without attempts", async () => {
+test("lists every enabled source without a selected recipe, also without attempts", async () => {
   const rows = Array.from({ length: 9 }, (_, i) =>
     source({ id: `s${i}`, url: `https://official.test/${i}` }),
   );
   rows.push(
     source({ id: "disabled", enabled: false }),
-    source({ id: "auto", strategies: ["html_fallback"] }),
+    source({ id: "parser", url: "https://official.test/parser", strategies: ["html_fallback"] }),
+    source({ id: "recipe", recipeActivation: { revision: 1 } }),
+    source({
+      id: "deselected",
+      url: "https://official.test/deselected",
+      recipeActivation: { revision: null },
+    }),
   );
   const result = await readReviewQueue(fakeDb(rows));
-  assert.equal(result.manualSourceCount, 9);
-  assert.equal(result.entries.length, 9);
+  assert.equal(result.manualSourceCount, 11);
+  assert.deepEqual(result.entries.map((entry) => entry.source.id).sort(), [
+    "deselected",
+    "parser",
+    ...rows.slice(0, 9).map(({ id }) => id),
+  ]);
   assert.ok(
     result.entries.every((e) => e.actionable && e.candidate === null && e.latestAttempt === null),
   );
@@ -132,8 +142,8 @@ test("deduplicates attempts per exact configured source, retains multiple URLs p
   });
   const db = fakeDb(
     [
-      source({ strategies: ["html_fallback"] }),
-      source({ id: "s2", url: "https://official.test/other", strategies: ["html_fallback"] }),
+      source({ recipeActivation: { revision: 1 } }),
+      source({ id: "s2", url: "https://official.test/other", recipeActivation: { revision: 1 } }),
     ],
     [older, other, candidate()],
     [older.attempt, other.attempt, attempt()],
@@ -143,142 +153,32 @@ test("deduplicates attempts per exact configured source, retains multiple URLs p
   const first = result.entries.find((e) => e.source.id === "s1");
   assert.equal(first.candidate.id, "c1");
   assert.equal(first.suppressedCandidateCount, 1);
-  assert.equal(first.actionable, true);
   assert.equal(db.calls.filter(([kind]) => kind === "attempt").length, 2);
 });
 
-test("newer attempt of any status stales pending review; manual source remains actionable", async () => {
-  for (const status of ["FAILED", "UNCHANGED", "PUBLISHABLE", "REVIEW"]) {
-    const newer = attempt({ id: "new", status, startedAt: "2026-03-01" });
-    for (const manual of [true, false]) {
-      const result = await readReviewQueue(
-        fakeDb(
-          [source({ strategies: manual ? ["manual_review"] : ["html_fallback"] })],
-          [candidate()],
-          [attempt(), newer],
-        ),
-      );
-      const e = result.entries.find((entry) => entry.kind === "review_candidate");
-      assert.deepEqual(e.candidate.staleReasons, ["newer_attempt"]);
-      assert.equal(e.latestAttempt.id, "new");
-      assert.equal(e.actionable, false);
-      assert.equal(
-        result.entries.some((entry) => entry.kind === "unverified_source" && entry.actionable),
-        manual,
-      );
-    }
-  }
-});
-
-test("routine due-scheduler completion does not stale its own review candidate", async () => {
-  const current = source({
-    strategies: ["official_markup"],
-    parserKey: "official_markup:rock",
-    updatedAt: "2026-02-02T12:00:00Z",
-    lastAttemptAt: "2026-02-02T12:00:00Z",
-  });
-  const reviewed = attempt({ endedAt: "2026-02-02T11:59:59Z" });
-  const result = await readReviewQueue(
-    fakeDb([current], [candidate({ attempt: reviewed })], [reviewed]),
-  );
-  assert.equal(result.entries[0].actionable, true);
-  assert.deepEqual(result.entries[0].candidate.staleReasons, []);
-  const changed = source({ ...current, updatedAt: "2026-02-02T12:00:01Z" });
-  const uncertain = await readReviewQueue(
-    fakeDb([changed], [candidate({ attempt: reviewed })], [reviewed]),
-  );
-  assert.deepEqual(uncertain.entries[0].candidate.staleReasons, ["source_updated_after_attempt"]);
-});
-
-test("active recipe keeps the old legacy candidate and manual placeholder historical", async () => {
-  const legacy = attempt();
+test("a retired candidate stays readable history with and without a selected recipe", async () => {
   const native = attempt({
     id: "native-attempt",
     recipeCaptureId: "native-capture",
-    status: "UNCHANGED",
     startedAt: "2026-03-02",
-    endedAt: "2026-03-03",
   });
-  const current = source({
-    recipeActivation: { revision: 1 },
-    legacyReviewAfter: "2026-03-01",
-    updatedAt: native.endedAt,
-    lastAttemptAt: native.endedAt,
-  });
-  const result = await readReviewQueue(fakeDb([current], [candidate()], [legacy, native]));
-  assert.equal(result.manualSourceCount, 1);
-  assert.equal(result.entries.length, 2);
-  const archived = result.entries.find((entry) => entry.candidate);
-  assert.equal(archived.candidate.id, "c1");
-  assert.deepEqual(archived.candidate.staleReasons, ["source_has_active_recipe"]);
-  assert.equal(archived.latestAttempt.id, legacy.id);
-  assert.equal(archived.actionable, false);
-  assert.equal(
-    result.entries.find((entry) => entry.kind === "unverified_source").actionable,
-    false,
-  );
-});
-
-test("rollback requires a completed observation that started strictly after the legacy fence", async () => {
-  const fence = "2026-03-01T12:00:00Z";
-  const before = attempt({ startedAt: fence, endedAt: "2026-03-01T12:01:00Z" });
-  const fresh = attempt({
-    id: "fresh-attempt",
-    startedAt: "2026-03-02T12:00:00Z",
-    endedAt: "2026-03-02T12:01:00Z",
-  });
-  const rolledBack = source({
-    recipeActivation: { revision: null },
-    legacyReviewAfter: fence,
-    lastAttemptAt: before.endedAt,
-    updatedAt: before.endedAt,
-  });
-  const history = candidate({ attempt: before });
-  const incomplete = await readReviewQueue(fakeDb([rolledBack], [history], [before]));
-  assert.ok(incomplete.entries.every(({ actionable }) => !actionable));
-  assert.deepEqual(incomplete.entries.find((entry) => entry.candidate).candidate.staleReasons, [
-    "legacy_review_fence",
-  ]);
-
-  const next = candidate({
-    id: "fresh-candidate",
-    attemptId: fresh.id,
-    attempt: fresh,
-    normalized: { lineup: ["B"] },
-  });
-  const unacknowledged = await readReviewQueue(
-    fakeDb(
-      [{ ...rolledBack, lastAttemptAt: fence, updatedAt: fence }],
-      [history, next],
-      [before, fresh],
-    ),
-  );
-  assert.ok(unacknowledged.entries.every(({ actionable }) => !actionable));
-
-  const completed = { ...rolledBack, updatedAt: fresh.endedAt, lastAttemptAt: fresh.endedAt };
-  const recovered = await readReviewQueue(fakeDb([completed], [history, next], [before, fresh]));
-  assert.equal(recovered.entries.find((entry) => entry.candidate?.id === next.id).actionable, true);
-  const archived = recovered.entries.find((entry) => entry.candidate?.id === history.id);
-  assert.equal(archived.actionable, false);
-  assert.ok(archived.candidate.staleReasons.includes("legacy_review_fence"));
-  assert.equal(
-    recovered.entries.find((entry) => entry.kind === "unverified_source").actionable,
-    true,
-  );
-});
-
-test("configuration update, edition change, disabled or missing sources mark stale", async () => {
-  for (const [rows, reason] of [
-    [[source({ updatedAt: "2026-03-01" })], "source_updated_after_attempt"],
-    [[source({ editionYear: 2027 })], "edition_changed"],
-    [[source({ enabled: false })], "source_disabled"],
-    [[], "source_missing_or_url_changed"],
-    [[source({ url: "https://official.test/changed" })], "source_missing_or_url_changed"],
+  for (const rows of [
+    [source()],
+    [source({ recipeActivation: { revision: 1 } })],
+    [source({ enabled: false })],
+    [],
   ]) {
-    const result = await readReviewQueue(fakeDb(rows, [candidate()], [attempt()]));
-    const e = result.entries.find((item) => item.candidate);
-    assert.equal(e.candidate.stale, true);
-    assert.ok(e.candidate.staleReasons.includes(reason));
+    const result = await readReviewQueue(fakeDb(rows, [candidate()], [attempt(), native]));
+    const history = result.entries.find((entry) => entry.candidate);
+    assert.equal(history.candidate.id, "c1");
+    assert.equal(history.latestAttempt.id, "a1");
+    assert.equal(history.actionable, false);
+    assert.deepEqual(history.candidate.staleReasons, ["importer_retired"]);
+    const waiting = rows[0]?.enabled === true && !rows[0].recipeActivation;
+    assert.equal(
+      result.entries.some((entry) => entry.kind === "unverified_source" && entry.actionable),
+      waiting,
+    );
   }
 });
 
@@ -619,7 +519,7 @@ test("nine weekly manual sources with static warning repeats are nine unverified
 });
 
 test("nonmanual warning-only candidates are source placeholders, never changes", async () => {
-  for (const rows of [[source({ strategies: ["html_fallback"] })], []]) {
+  for (const rows of [[source({ recipeActivation: { revision: 1 } })], []]) {
     const c = candidate({ evidence: [], diffs: [] });
     const result = await readReviewQueue(fakeDb(rows, [c], [c.attempt]));
     assert.equal(result.entries[0].kind, "unverified_source");
@@ -675,18 +575,17 @@ test("identical meaningful evidence deduplicates despite changed metadata and ro
   );
   const result = await readReviewQueue(
     fakeDb(
-      [source({ strategies: ["html_fallback"] })],
+      [source({ recipeActivation: { revision: 1 } })],
       [older, newer],
       [older.attempt, newer.attempt],
     ),
   );
   assert.equal(result.entries.length, 1);
   assert.equal(result.entries[0].candidate.id, "c1");
-  assert.equal(result.entries[0].candidate.stale, false);
   assert.equal(result.entries[0].suppressedCandidateCount, 1);
 });
 
-test("distinct evidence fingerprints remain separate and older evidence stays stale", async () => {
+test("distinct evidence fingerprints remain separate and older evidence stays listed", async () => {
   const older = candidate({
     id: "old",
     attemptId: "old-a",
@@ -697,7 +596,7 @@ test("distinct evidence fingerprints remain separate and older evidence stays st
   const newer = candidate({ evidence: [evidence()], diffs: [] });
   const result = await readReviewQueue(
     fakeDb(
-      [source({ strategies: ["html_fallback"] })],
+      [source({ recipeActivation: { revision: 1 } })],
       [older, newer],
       [older.attempt, newer.attempt],
     ),
@@ -708,7 +607,7 @@ test("distinct evidence fingerprints remain separate and older evidence stays st
     result.entries[1].candidate.normalizedFingerprint,
   );
   const oldCase = result.entries.find((e) => e.candidate.id === "old");
-  assert.deepEqual(oldCase.candidate.staleReasons, ["newer_attempt"]);
+  assert.deepEqual(oldCase.candidate.staleReasons, ["importer_retired"]);
   assert.equal(oldCase.actionable, false);
   await assert.rejects(
     readReviewQueue(fakeDb([source()], [older, newer], [older.attempt, newer.attempt]), {
@@ -718,7 +617,7 @@ test("distinct evidence fingerprints remain separate and older evidence stays st
   );
 });
 
-test("diff-only reviews stay real; newer warning placeholder preserves historical evidence as stale", async () => {
+test("diff-only reviews stay real; newer warning placeholder keeps historical evidence", async () => {
   const real = candidate({
     diffs: [
       {
@@ -739,7 +638,7 @@ test("diff-only reviews stay real; newer warning placeholder preserves historica
   });
   const result = await readReviewQueue(
     fakeDb(
-      [source({ strategies: ["html_fallback"] })],
+      [source({ recipeActivation: { revision: 1 } })],
       [placeholder, real],
       [placeholder.attempt, real.attempt],
     ),
@@ -750,7 +649,7 @@ test("diff-only reviews stay real; newer warning placeholder preserves historica
   assert.equal(e.candidate.id, real.id);
   assert.equal(e.placeholderCount, 1);
   assert.equal(e.latestAttempt.id, "later");
-  assert.deepEqual(e.candidate.staleReasons, ["newer_attempt"]);
+  assert.deepEqual(e.candidate.staleReasons, ["importer_retired"]);
   assert.deepEqual(e.candidate.diffs, [
     { field: "lineup", reviewRequired: true, policyVersion: "2026-08-29" },
   ]);
@@ -778,5 +677,5 @@ test("manual source stays unverified beside historical evidence", async () => {
   assert.equal(unverified.latestAttempt.id, "weekly-a");
   const historical = result.entries.find((entry) => entry.kind === "review_candidate");
   assert.equal(historical.actionable, false);
-  assert.deepEqual(historical.candidate.staleReasons, ["newer_attempt"]);
+  assert.deepEqual(historical.candidate.staleReasons, ["importer_retired"]);
 });

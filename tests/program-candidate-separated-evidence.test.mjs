@@ -1,16 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { extractFestivalCandidate } from "../lib/ingestion/extract.ts";
 import { verifyProgramCandidateEvidence } from "../lib/ingestion/recipe-program/candidate-evidence.ts";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
+import { proposedCandidate } from "./support/proposed-candidate.ts";
 
 const source = {
   festivalSlug: "resurrection-fest",
   editionYear: 2027,
   url: "https://www.resurrectionfest.es/",
-  strategies: ["json_ld_event", "html_fallback"],
-  refreshPolicy: "daily",
-  enabled: true,
 };
 const observedAt = "2026-12-10T01:45:42.022Z";
 const ticketsUrl = source.url + "entradas/";
@@ -72,21 +69,23 @@ const fixture = ({
     </main>
   </body>`;
 const rejected = { status: "blocked", reason: "programCandidateEvidenceUnproven" };
-const legacy = (body) => extractFestivalCandidate(body, source, observedAt);
-const verify = (body, candidate = legacy(body), proof = sourceProof, approved = authority) =>
+const facts = {
+  startDate: "2027-06-30",
+  endDate: "2027-07-03",
+  ticketsUrl,
+  warnings: ["The lineup image requires review"],
+};
+const proposed = (changed) => proposedCandidate(source, observedAt, { ...facts, ...changed });
+const verify = (body, candidate = proposed(), proof = sourceProof, approved = authority) =>
   verifyProgramCandidateEvidence(
     { candidate, sourceProof: proof },
     [{ stepId: "entry", url: source.url, format: "html", observedAt, body }],
     approved,
   );
 
-test("the complete Spanish statement and separate nav preserve exact legacy dates and ticket link", () => {
+test("the complete Spanish statement and separate nav preserve exact dates and ticket link", () => {
   const body = fixture();
-  const candidate = legacy(body);
-  assert.deepEqual([candidate.startDate, candidate.endDate], ["2027-06-30", "2027-07-03"]);
-  assert.equal(candidate.ticketsUrl, ticketsUrl);
-  assert.equal(candidate.ticketStatus, undefined);
-  assert.match(candidate.warnings.join(" "), /image requires review/u);
+  const candidate = proposed();
   const result = verify(body, candidate);
   assert.equal(result.status, "verified");
   assert.deepEqual(result.candidate, candidate);
@@ -107,7 +106,7 @@ test("the complete Spanish statement and separate nav preserve exact legacy date
 });
 
 test("the approved date region rejects conflicts, reversed dates and a mismatched edition", () => {
-  const candidate = legacy(fixture());
+  const candidate = proposed();
   for (const body of [
     fixture({ heading: statement.replace("30 JUNIO", "31 JUNIO") }),
     fixture({ heading: statement.replace("30 JUNIO - 3 DE JULIO", "3 JULIO - 30 DE JUNIO") }),
@@ -128,12 +127,12 @@ test("the approved date region rejects conflicts, reversed dates and a mismatche
   assert.equal(verify(outOfScope, candidate).status, "verified");
   assert.deepEqual(verify(fixture(), candidate, { ...sourceProof, scope: "body" }), rejected);
   const moved = fixture({ heading: statement.replace(" - 3 DE JULIO", "–4 DE JULIO") });
-  assert.equal(verify(moved).status, "verified");
+  assert.equal(verify(moved, proposed({ endDate: "2027-07-04" })).status, "verified");
   assert.deepEqual(verify(moved, candidate), rejected);
 });
 
 test("visible sibling headings cannot contradict the approved current edition's complete interval", () => {
-  const candidate = legacy(fixture());
+  const candidate = proposed();
   const conflict = statement.replace("30 JUNIO", "29 JUNIO");
   assert.deepEqual(
     verify(fixture({ extraContexts: "<section><h2>" + conflict + "</h2></section>" }), candidate),
@@ -169,6 +168,10 @@ const approvedLineup = {
   },
 };
 const lineupProof = { ...sourceProof, lineup: { kind: "separate", scope: "#lineup" } };
+const withCredits = proposed({
+  lineup: ["First Signal", "Silver Current", "Third Static", "Fourth Echo"],
+  warnings: [],
+});
 const credits = [
   '<p itemprop="performer">Third Static</p>',
   '<div data-artist="First Signal"><img src="/first.jpg" alt=""></div>',
@@ -176,15 +179,9 @@ const credits = [
   '<p itemprop="performer">Fourth Echo</p>',
 ].join("");
 
-test("the approved separate region preserves complete legacy channel grouping and encounter order", () => {
+test("the approved separate region preserves complete channel grouping and encounter order", () => {
   const body = fixture({ credits });
-  const candidate = legacy(body);
-  assert.deepEqual(candidate.lineup, [
-    "First Signal",
-    "Silver Current",
-    "Third Static",
-    "Fourth Echo",
-  ]);
+  const candidate = withCredits;
   const verified = verify(body, candidate, lineupProof, approvedLineup);
   assert.equal(verified.status, "verified");
   assert.deepEqual(verified.candidate, candidate);
@@ -218,11 +215,8 @@ test("the approved separate region preserves complete legacy channel grouping an
     ),
     rejected,
   );
-  assert.equal(
-    verify(fixture(), legacy(fixture()), sourceProof, approvedLineup).status,
-    "verified",
-  );
-  assert.deepEqual(verify(body, legacy(fixture()), sourceProof, approvedLineup), rejected);
+  assert.equal(verify(fixture(), proposed(), sourceProof, approvedLineup).status, "verified");
+  assert.deepEqual(verify(body, proposed(), sourceProof, approvedLineup), rejected);
   assert.deepEqual(
     verify(body, candidate, lineupProof, {
       ...approvedLineup,
@@ -234,7 +228,7 @@ test("the approved separate region preserves complete legacy channel grouping an
 
 test("a separate lineup region cannot offer visibly archived credits as the current edition", () => {
   const current = fixture({ credits });
-  const candidate = legacy(current);
+  const candidate = withCredits;
   const heading = "<h3>Primeros artistas confirmados</h3>";
   for (const body of [
     current.replace(heading, "<h3>Lineup 2026</h3>"),
@@ -271,7 +265,7 @@ test("a separate lineup region cannot offer visibly archived credits as the curr
 
 test("a separate performer claim requires unique visible individual credits in the approved region", () => {
   const baseline = fixture({ credits });
-  const candidate = legacy(baseline);
+  const candidate = withCredits;
   for (const body of [
     baseline.replace('<section id="lineup">', '<section id="lineup" hidden>'),
     baseline.replace('<section id="lineup">', '<section id="lineup" style="opacity: 0%">'),
@@ -313,7 +307,7 @@ test("a separate performer claim requires unique visible individual credits in t
 });
 
 test("the bound ticket navigation cannot be replaced by an archive, duplicate or disabled link", () => {
-  const candidate = legacy(fixture());
+  const candidate = proposed();
   for (const body of [
     fixture({ navigation: regularLink.replace("/entradas/", "https://elsewhere.test/entradas/") }),
     fixture({ navigation: regularLink.replace("<a ", '<a aria-disabled="true" ') }),

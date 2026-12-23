@@ -1,5 +1,5 @@
 import type { Prisma } from "@prisma/client";
-import { migrationDigest } from "../recipe-migration-parity.ts";
+import { jsonDigest } from "../recipes/json-digest.ts";
 import { sha256Text } from "../recipes/capture.ts";
 import { readRecipeCatalogueContext } from "../recipes/catalogue-context.ts";
 import { loadApplicableStoredRecipeDraft } from "../recipes/drafts.ts";
@@ -118,7 +118,7 @@ function bindRevisionCase({ authority, scopeApproval, ...input }: CaseInput) {
     ...input,
     authority,
     scopeApproval,
-    caseSha256: migrationDigest({
+    caseSha256: jsonDigest({
       event,
       generation,
       pairSha256: programPairSha256(draft),
@@ -198,7 +198,7 @@ export async function checkPreparedProgramRevision(
 
 export function revisionTargetSha256(target: unknown) {
   const { revision, captures, programEvidence } = programSelectionTarget.parse(target);
-  return migrationDigest({
+  return jsonDigest({
     revision,
     programEvidence,
     documents: captures.map(({ url, body }) => [url, sha256Text(body)]),

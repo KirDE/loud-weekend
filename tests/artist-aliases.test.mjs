@@ -106,7 +106,7 @@ test("source evidence is preserved and caller inputs are not mutated", () => {
   assert.deepEqual(c, original);
   assert.deepEqual(r.candidate, original);
 });
-test("unregistered formatting variants do not bypass additive billing review", () => {
+test("a formatting variant of a billed headliner is the same act, a longer name is another act", () => {
   const a = [{ id: "h", slug: "hanabie", name: "HANABIE.", aliases: [] }];
   const current = { ...fixture.current, headliners: ["HANABIE."], lineup: [] };
   const c = {
@@ -116,9 +116,12 @@ test("unregistered formatting variants do not bypass additive billing review", (
     lineupScope: "announcement",
     artistListMode: "additive",
   };
-  const r = evaluateCandidate(current, c, a);
-  assert.ok(r.reviewReasons.length);
-  assert.ok(r.changes.some((c) => c.after === "Hanabie"));
+  assert.deepEqual(evaluateCandidate(current, c, a).changes, []);
+  const other = evaluateCandidate(current, { ...c, lineup: ["Hanabie Trio"] }, a);
+  assert.deepEqual(
+    other.changes.map(({ after }) => after),
+    ["Hanabie Trio"],
+  );
 });
 
 test("Unicode collision identities use the same NFC in every index mode", () => {

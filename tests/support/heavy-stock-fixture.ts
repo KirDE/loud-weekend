@@ -1,9 +1,19 @@
 import { readFileSync } from "node:fs";
-import {
-  HEAVY_WIDGET,
-  HEAVY_WIDGET_API,
-  HEAVY_STOCK,
-} from "../../lib/ingestion/heavy-ticket-stock.ts";
+import { weezeventRoutes } from "../../lib/ingestion/providers/weezevent.ts";
+
+export const heavyProvider = {
+  provider: "weezevent" as const,
+  editionYear: 2027,
+  eventId: 2166331,
+  eventName: "HEAVY WEEK-END 2027",
+  widget: "734dcd1a-6e7c-4465-b353-3bd5dcddd20b",
+  category: "3-DAY PASS",
+  subcategory: "STANDARD - SEATED / STANDING",
+  rate: "3-DAY PASS - STANDARD - FREE SEATING/STANDING",
+};
+const { widgetUrl, stockUrl } = weezeventRoutes(heavyProvider);
+export const HEAVY_STOCK = stockUrl;
+export const HEAVY_PURCHASE = `https://widget.weezevent.com/ticket/${heavyProvider.widget}?locale=fr-fr`;
 export const heavyStockHtml = readFileSync(
   new URL("../fixtures/ticket-status/heavy-ordinary-stock.html", import.meta.url),
   "utf8",
@@ -25,8 +35,8 @@ export function heavyMetadata(claims: Record<string, unknown> = {}) {
     sub: "synthetic-test-render",
     rank: 1,
     access: true,
-    event_id: 2166331,
-    widget_key: HEAVY_WIDGET,
+    event_id: heavyProvider.eventId,
+    widget_key: heavyProvider.widget,
     widget_data: {},
     ...claims,
   };
@@ -38,7 +48,7 @@ export function heavyMetadata(claims: Record<string, unknown> = {}) {
   return data;
 }
 export function heavyStockResponse(url: string | URL | Request): Response | undefined {
-  if (String(url) === HEAVY_WIDGET_API) return Response.json(heavyMetadata());
-  if (String(url) === HEAVY_STOCK)
+  if (String(url) === widgetUrl) return Response.json(heavyMetadata());
+  if (String(url) === stockUrl)
     return new Response(heavyStockHtml, { headers: { "content-type": "text/html" } });
 }

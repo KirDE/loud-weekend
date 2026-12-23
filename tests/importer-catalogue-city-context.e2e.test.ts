@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import { db } from "../lib/db.ts";
-import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
+import { jsonDigest } from "../lib/ingestion/recipes/json-digest.ts";
 import {
   catalogueContextMatches,
   decodeRecipeCatalogueContext,
@@ -91,12 +91,12 @@ test("V5 pins the exact series city for a current edition without altering histo
   assert.equal(catalogueContextMatches(v5, v4), false);
   await assert.rejects(readRecipeCatalogueContext(db, f.archived.id, 5), /edition is not current/);
 
-  const digest = migrationDigest(v4);
+  const digest = jsonDigest(v4);
   await db.festival.update({ where: { id: f.festival.id }, data: { city: "Edited Town" } });
   const reread = (version: 3 | 4 | 5) => readRecipeCatalogueContext(db, f.edition.id, version);
   const currentV4 = await reread(4);
   const currentV5 = await readRecipeCatalogueContext(db, f.edition.id, 5);
-  assert.equal(migrationDigest(currentV4), digest);
+  assert.equal(jsonDigest(currentV4), digest);
   assert.equal(catalogueContextMatches(currentV4, v4), true);
   assert.equal(currentV5.city, "Edited Town");
   assert.equal(catalogueContextMatches(currentV5, v5), false);

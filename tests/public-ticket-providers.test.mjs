@@ -7,21 +7,18 @@ import {
   weezeventScope,
   fetchWeezeventStock,
 } from "../lib/ingestion/providers/weezevent.ts";
-import {
-  summerProvider,
-  fetchSummerStock,
-  SUMMER_DOCUMENTS,
-  SUMMER_STOCK,
-} from "../lib/ingestion/summer-ticket-stock.ts";
-import {
-  heavyProvider,
-  fetchHeavyStockDocument,
-  HEAVY_STOCK_DOCUMENTS,
-  HEAVY_STOCK,
-} from "../lib/ingestion/heavy-ticket-stock.ts";
 import { publicPagePin } from "../lib/ingestion/public-page-route.mjs";
-import { summerEvent, summerStockResponse } from "./support/summer-stock-fixture.ts";
-import { heavyStockHtml, heavyStockResponse } from "./support/heavy-stock-fixture.ts";
+import {
+  summerEvent,
+  summerProvider,
+  summerStockResponse,
+} from "./support/summer-stock-fixture.ts";
+import {
+  HEAVY_STOCK,
+  heavyProvider,
+  heavyStockHtml,
+  heavyStockResponse,
+} from "./support/heavy-stock-fixture.ts";
 
 const digest = (source) => createHash("sha256").update(source).digest("hex");
 const render = (request) => ({
@@ -39,8 +36,6 @@ test("reviewed inventory contracts preserve the public documents and operation o
   };
   const e = ebiletRoutes(summerProvider);
   const w = weezeventRoutes(heavyProvider);
-  assert.equal(e.stockUrl, SUMMER_STOCK);
-  assert.equal(w.stockUrl, HEAVY_STOCK);
   assert(publicPagePin(e.stockUrl) && publicPagePin(w.stockUrl));
   const { html: event, attempts } = await fetchEbiletStock(summerProvider, read);
   assert.equal(attempts, 5);
@@ -48,20 +43,10 @@ test("reviewed inventory contracts preserve the public documents and operation o
   const { html: widget } = await fetchWeezeventStock(heavyProvider, render(read));
   assert.deepEqual(calls, [w.widgetUrl, w.stockUrl]);
   assert.doesNotMatch(event + widget, /synthetic|csrf|cookie|<input|<form|widget_data/i);
-  const summer = await fetchSummerStock(read);
-  const heavy = await fetchHeavyStockDocument(render(read));
-  assert.equal(
-    digest(summer.html),
-    "9c9fbd54509da3e59932a29c898e77dab4cd6bbf3b1c526382dcb5e2a79e9453",
-  );
-  assert.equal(
-    digest(heavy.html),
-    "b1eeed58584c912249e9fc9864b180f4d89539fa56a209e9575184525b9f4abb",
-  );
   assert.equal(JSON.parse(event).kind, "ebilet-public-ordinary-stock-v1");
   assert.equal(JSON.parse(widget).kind, "weezevent-public-initial-render-v1");
-  assert.equal(JSON.stringify({ ...JSON.parse(event), kind: SUMMER_DOCUMENTS }), summer.html);
-  assert.equal(JSON.stringify({ ...JSON.parse(widget), kind: HEAVY_STOCK_DOCUMENTS }), heavy.html);
+  assert.equal(digest(event), "b764ef7829c28a441137469d25d95ce6a2008918591ee27292329d671b652833");
+  assert.equal(digest(widget), "d69fd2ac437a40dabc614ebf336044a24ca58c4b5467e30394d8850c280a3b91");
 });
 
 test("the public binding accepts only typed product coordinates and refuses network overrides", async () => {

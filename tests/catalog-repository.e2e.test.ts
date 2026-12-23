@@ -2,24 +2,18 @@ import type { PrismaClient } from "@prisma/client";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 import { seedCatalog } from "./support/seed-catalog.ts";
 import { DatabaseCatalogRepository, readCatalog } from "../lib/catalog/repository.ts";
 import { catalogSeed, festival } from "./support/catalog.ts";
-import { createIngestionRun, persistAttempt } from "../lib/ingestion/repository.ts";
-import {
-  publishAdminFestivalChange,
-  publishAgentFestivalResolution,
-  publishAgentOrganizerResolution,
-} from "../lib/catalog/publication.ts";
+import { createIngestionRun, recordIngestionCandidate } from "../lib/ingestion/repository.ts";
+import { publishAdminFestivalChange } from "../lib/catalog/publication.ts";
 import type { IngestionResult } from "../lib/ingestion/types.ts";
-import { brutalAssaultVenueSource } from "../lib/ingestion/adapters/brutal-assault-venue.ts";
-import { collectReviewedVenue } from "../lib/ingestion/venue-collector.ts";
 import sitemap from "../app/sitemap.ts";
 import { importLineupDays } from "../lib/catalog/lineup-days-import.ts";
+import { createPublication } from "../lib/catalog/publication.ts";
 import { readEditionHistory, readPublicAnnouncements } from "../lib/catalog/public-history.ts";
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -646,11 +640,6 @@ test("public freshness separates edition-bound checks, publication and source fa
     });
   };
 
-  const run = await createIngestionRun(db, {
-    trigger: "TEST",
-    sourceCommit: "synthetic",
-    totalSources: 1,
-  });
   const attempt = async (
     url: string,
     endedAt: Date,
@@ -683,16 +672,33 @@ test("public freshness separates edition-bound checks, publication and source fa
         startDate: festival.startDate,
       },
     };
-    return persistAttempt(db, {
-      runId: run.id,
-      festivalSlug: slug,
-      requestedUrl: url,
-      httpStatus: overrides.noHttp ? undefined : 200,
-      startedAt: endedAt,
-      endedAt,
-      durationMs: 0,
-      result,
+    const { id: runId } = await createIngestionRun(db, {
+      trigger: "TEST",
+      sourceCommit: "test",
+      totalSources: 1,
     });
+    const { id: attemptId } = await db.ingestionAttempt.create({
+      data: {
+        runId,
+        festivalSlug: slug,
+        requestedUrl: url,
+        httpStatus: overrides.noHttp ? null : 200,
+        startedAt: endedAt,
+        endedAt,
+        durationMs: 0,
+        parserVersions: {},
+        status: overrides.review ? "REVIEW" : "UNCHANGED",
+      },
+    });
+    await db.$transaction((tx) =>
+      recordIngestionCandidate(tx, {
+        runId,
+        attemptId,
+        festivalSlug: slug,
+        sourceYear: years[0],
+        result,
+      }),
+    );
   };
 
   try {
@@ -894,32 +900,17 @@ test("public freshness separates edition-bound checks, publication and source fa
       assert.equal(arrivalDates[path], dates[path], path);
     }
 
-    const provenanceUrl = "https://official.example.test/ticket-update";
-    const reviewedTicket = await db.$transaction((tx) =>
-      publishAgentFestivalResolution(tx, {
-        editionId: current.id,
-        festivalSlug: slug,
+    const reviewedTicket = await db.catalogPublication.create({
+      data: {
+        source: "ADMIN",
         sourceId: `${slug}-reviewed-ticket`,
-        reason: "Review the corrected official ticket link",
-        facts: { ticketsUrl: "https://tickets.example.test/updated" },
-        evidence: [
-          {
-            field: "ticketsUrl",
-            url: provenanceUrl,
-            excerpt: "Official ticket link has changed",
-            contentHash: "a".repeat(64),
-            checkedAt: validAt.toISOString(),
-          },
-        ],
-        reviewedAt: validAt,
-      }),
-    );
-    assert.ok(
-      await db.editionProvenance.findFirst({
-        where: { editionId: current.id, url: provenanceUrl, checkedAt: validAt },
-      }),
-    );
-    assert.ok(reviewedTicket);
+        festivalSlug: slug,
+        editionYear: current.year,
+        actorLabel: "fixture",
+        evidence: { reviewPolicy: "openclaw-import-conflicts-v1" },
+        fields: ["ticketsUrl"],
+      },
+    });
     const updatedDates = await sitemapDates();
     assert.equal(updatedDates[`/festivals/${slug}/2027/`], reviewedTicket.createdAt.toISOString());
     assert.equal(updatedDates["/editions/2027/"], undefined);
@@ -950,29 +941,16 @@ test("public freshness separates edition-bound checks, publication and source fa
     for (const path of ["/artists/sample-artist/", "/archive/", "/editions/2026/"]) {
       assert.equal(finalDates[path], updatedDates[path], path);
     }
-    const city = afterPublication.festivals[0].city;
-    assert.ok(city);
-    const { publication: overview, overviewPublished } = await db.$transaction((tx) =>
-      publishAgentOrganizerResolution(tx, {
+    const overview = await db.catalogPublication.create({
+      data: {
+        source: "INGESTION",
         sourceId: `${slug}-overview`,
-        overview: {
-          editionId: current.id,
-          festivalSlug: slug,
-          editionYear: current.year,
-          city,
-          countryCode: festival.countryCode,
-          organizerHost: new URL(festival.officialUrl).hostname,
-          checkedOn: now.toISOString().slice(0, 10),
-          sourceUrl: new URL("/about", festival.officialUrl).href,
-          summary: { en: "Sample overview", de: "Beispielübersicht", ru: "Пример обзора" },
-        },
-        evidence: {},
-      }),
-    );
-    assert.equal(overviewPublished, true);
-    assert.ok(overview);
-    assert.deepEqual(overview.fields, ["overview"]);
-    assert.ok(overview.createdAt > finalLineup.createdAt);
+        festivalSlug: slug,
+        editionYear: current.year,
+        actorLabel: "fixture",
+        fields: ["overview"],
+      },
+    });
     const overviewDates = await sitemapDates();
     for (const path of [
       "/",
@@ -994,13 +972,15 @@ test("public freshness separates edition-bound checks, publication and source fa
   } finally {
     // Publication receipts are append-only; the unique fixture slug isolates reruns.
     await db.ingestionSourceState.deleteMany({ where: { festivalSlug: slug } });
-    await db.ingestionCandidate.deleteMany({ where: { runId: run.id } });
-    await db.ingestionRun.delete({ where: { id: run.id } });
+    await db.ingestionCandidate.deleteMany({ where: { festivalSlug: slug } });
   }
 });
 
 test("reviewed public venue changes advance only homepage and festival sitemap dates", async () => {
-  const { festivalSlug: slug, countryCode, organizerHost, sourceUrl } = brutalAssaultVenueSource;
+  const slug = "venue-fixture";
+  const organizerHost = "venue-fixture.example";
+  const countryCode = "CZ";
+  const sourceUrl = `https://${organizerHost}/about`;
   await seedCatalog(db, {
     ...catalogSeed,
     festivals: [
@@ -1019,22 +999,37 @@ test("reviewed public venue changes advance only homepage and festival sitemap d
       (await sitemap()).map(({ url, lastModified }) => [new URL(url).pathname, lastModified]),
     );
   const before = await sitemapDates();
-  const original = readFileSync(
-    new URL("./fixtures/brutal-assault/about-venue.html", import.meta.url),
-    "utf8",
-  );
-  let fixtureVenue = "Updated fixture venue";
-  const fetchImpl: typeof fetch = async () => {
-    const response = new Response(original.replace("Josefov Fortress", fixtureVenue), {
-      headers: { "content-type": "text/html" },
+  const { id: editionId } = await db.festivalEdition.findFirstOrThrow({
+    where: { year: 2027, festival: { slug } },
+  });
+  const publishVenue = async (name: string) => {
+    const data = {
+      editionYear: 2027,
+      countryCode,
+      organizerHost,
+      city: "Jaroměř",
+      name,
+      sourceUrl,
+      latitude: 50.25,
+      longitude: 15.75,
+      checkedOn: new Date("2026-11-01"),
+    };
+    await db.editionVenue.upsert({
+      where: { editionId },
+      create: { ...data, editionId },
+      update: data,
     });
-    Object.defineProperty(response, "url", { value: sourceUrl });
-    return response;
+    await createPublication(db, {
+      source: "INGESTION",
+      sourceId: `venue:${name}`,
+      festivalSlug: slug,
+      editionYear: 2027,
+      actorLabel: "fixture",
+      fields: ["venue"],
+      evidence: { sourceUrl },
+    });
   };
-
-  const preview = await collectReviewedVenue(db, 2027, { fetchImpl });
-  assert.deepEqual(await sitemapDates(), before);
-  await collectReviewedVenue(db, 2027, { fetchImpl, approval: preview.token, actor: "fixture" });
+  await publishVenue("Updated fixture venue");
   const { festivals } = await new DatabaseCatalogRepository(db).read();
   assert.equal(festivals.find((item) => item.slug === slug)?.venue?.name, "Updated fixture venue");
   const receipt = await db.catalogPublication.findFirstOrThrow({
@@ -1053,15 +1048,7 @@ test("reviewed public venue changes advance only homepage and festival sitemap d
   const published = await sitemapDates();
   assert.deepEqual(published, expected(lastModified));
 
-  const repeat = await collectReviewedVenue(db, 2027, { fetchImpl });
-  await collectReviewedVenue(db, 2027, { fetchImpl, approval: repeat.token, actor: "fixture" });
-  assert.equal(await db.catalogPublication.count({ where: { festivalSlug: slug } }), 1);
-  assert.deepEqual(await sitemapDates(), published);
-
-  fixtureVenue = "Renamed fixture venue";
-  const rename = await collectReviewedVenue(db, 2027, { fetchImpl });
-  assert.deepEqual(await sitemapDates(), published);
-  await collectReviewedVenue(db, 2027, { fetchImpl, approval: rename.token, actor: "fixture" });
+  await publishVenue("Renamed fixture venue");
   const renamed = await db.catalogPublication.findFirstOrThrow({
     where: { festivalSlug: slug, editionYear: 2027, fields: { has: "venue" } },
     orderBy: { createdAt: "desc" },

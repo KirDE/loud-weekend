@@ -4,7 +4,7 @@ import { publishLockedProgramCandidate } from "../lib/catalog/publication.ts";
 import { serializeCapturedProgramResult } from "../lib/ingestion/recipe-program/protocol.ts";
 import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
 import { runStoredRecipeVerification } from "../lib/ingestion/recipe-program/stored-verification.ts";
-import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
+import { jsonDigest } from "../lib/ingestion/recipes/json-digest.ts";
 import { createProgramAcquirer } from "../lib/ingestion/recipes/acquisition.ts";
 import { changeRecipeActivation } from "../lib/ingestion/recipes/activation.ts";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
@@ -175,8 +175,8 @@ async function scopedFixture(
     authorityAuditId: "approved",
     programSha256: draft.programSha256,
     manifestSha256: control.sha256,
-    baselineSha256: migrationDigest(baseline),
-    outputSha256: migrationDigest(result.value),
+    baselineSha256: jsonDigest(baseline),
+    outputSha256: jsonDigest(result.value),
     expiresAt,
     acquisition,
   };
@@ -371,7 +371,7 @@ test("dormant captures without edition dates stay readable but cannot authorize 
     [f, baseline],
     [fresh, wrongBaseline],
   ]) {
-    const approval = { ...fixture.selection, baselineSha256: migrationDigest(dates) };
+    const approval = { ...fixture.selection, baselineSha256: jsonDigest(dates) };
     const preflight = await prepareProgramSelection(
       fixture.draft,
       approval,
@@ -743,7 +743,7 @@ test("the locked canonical writer uses the entry ticket proof and never writes t
   entryProof.contentHash = sealed.manifest.documents[2].sha256;
   await assert.rejects(
     publishLockedProgramCandidate(tx, input),
-    /matching persisted official ticket evidence/,
+    /does not match the persisted candidate evidence/,
   );
   assert.deepEqual(updates, []);
   entryProof.contentHash = sealed.manifest.documents[0].sha256;

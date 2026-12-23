@@ -1,4 +1,4 @@
-export type LineupQuality = {
+type LineupQuality = {
   names: string[];
   warnings: string[];
 };
@@ -41,14 +41,11 @@ function normalize(value: string): string {
     .trim();
 }
 
-export function validateGenericLineup(
-  values: string[],
-  combinedFlags: boolean[] = [],
-): LineupQuality {
+export function validateGenericLineup(values: string[]): LineupQuality {
   const names: string[] = [];
   const warnings = new Set<string>();
   const exactSpellings = new Set<string>();
-  for (const [index, raw] of values.entries()) {
+  for (const raw of values) {
     const name = normalize(raw);
     if (!name || navigationLabel.test(name)) {
       warnings.add(`Rejected lineup navigation label: ${raw.trim() || "(empty)"}`);
@@ -56,12 +53,6 @@ export function validateGenericLineup(
     }
     if (dateOrSchedule.test(name)) {
       warnings.add(`Rejected lineup schedule/date/stage text: ${raw.trim()}`);
-      continue;
-    }
-    if (combinedFlags[index]) {
-      warnings.add(
-        `Combined artist block requires a festival-specific trusted adapter: ${name.slice(0, 120)}`,
-      );
       continue;
     }
     if (name.length > 100) {

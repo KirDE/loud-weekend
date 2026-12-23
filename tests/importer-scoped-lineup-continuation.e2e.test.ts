@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
-import { prepareImportEvent, verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
+import { verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { drainIngestionNotificationOutbox } from "../lib/ingestion/notification-outbox.ts";
 import { changeRecipeActivation } from "../lib/ingestion/recipes/activation.ts";
@@ -13,6 +13,7 @@ import {
   lineupReviewEvent,
   readRecipeImportEvent,
   type LineupReviewEvent,
+  prepareRecipeImportEvent,
 } from "../lib/ingestion/recipes/import-event.ts";
 import { reviewRecipeLineupEvent } from "../lib/ingestion/recipes/review-lineup.ts";
 import { lineupApprovalAction } from "../lib/ingestion/recipes/review-receipt.ts";
@@ -220,7 +221,7 @@ async function continuationFixture(t: TestContext, caseLabel: string) {
     const { outcome, queue } = await observe(changedBody);
     assert.deepEqual(outcome, { status: "reviewPending" });
     assert(queue);
-    const { event } = await prepareImportEvent(db, queue);
+    const { event } = await prepareRecipeImportEvent(db, queue);
     const ready = lineupReviewEvent.parse(event);
     assert.deepEqual(await verifyDispatchEvent(db, ready), { ready: true, obsolete: false });
     return ready;

@@ -1,12 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
-import {
-  decideHellfestOffers,
-  stageHellfestOffers,
-} from "../../lib/ingestion/ticket-offer-proposal-store.ts";
+import { decideTicketOffers } from "../../lib/ingestion/ticket-offer-proposal-store.ts";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
+import { storeTicketOffers } from "../support/stored-proposals.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
@@ -23,11 +20,11 @@ test("only an approved full-pass price can be copied into a blank matching-curre
   try {
     const festival = await db.festival.create({
       data: {
-        slug: "hellfest",
+        slug: "tier-fixture",
         name: "Synthetic budget reference festival",
         country: "France",
         countryCode: "FR",
-        officialUrl: "https://hellfest.fr/",
+        officialUrl: "https://tier-fixture.example/",
         genres: [],
       },
     });
@@ -43,19 +40,10 @@ test("only an approved full-pass price can be copied into a blank matching-curre
         sourceUpdatedAt: new Date(),
       },
     });
-    const html = readFileSync(
-      new URL("../fixtures/hellfest/offer-cards.html", import.meta.url),
-      "utf8",
-    )
-      .replace("389€", "145,99€")
-      .replace("home__ticket-card-soldout", "home__ticket-card-comingsoon")
-      .replace(">complet<", ">à venir<");
-    const row = await stageHellfestOffers(db, {
+    const row = await storeTicketOffers(db, {
       editionId: edition.id,
-      html,
-      finalUrl: "https://hellfest.fr/",
-      status: 200,
-      observedAt: new Date().toISOString(),
+      amountMinor: 14599,
+      fullPassStatus: "not_on_sale",
     });
     const budget = page.getByRole("region", { name: "Trip budgets" });
     const choose = budget.getByLabel("Festival edition");
@@ -63,20 +51,20 @@ test("only an approved full-pass price can be copied into a blank matching-curre
     const copy = budget.getByRole("button", { name: "Use price in estimate" });
     await page.setViewportSize({ width: 320, height: 800 });
     await page.goto("/en/planner/");
-    await choose.selectOption("hellfest:2027");
+    await choose.selectOption("tier-fixture:2027");
     await expect(copy).toHaveCount(0);
     await expect(input).toBeEmpty();
 
     process.env.ADMIN_EMAILS = email;
     actorId = (await db.user.create({ data: { email, role: "ADMIN" } })).id;
-    await decideHellfestOffers(db, {
+    await decideTicketOffers(db, {
       snapshotId: row.id,
       expectedContentHash: row.contentHash,
       actorId,
       decision: "approve",
     });
     await page.reload();
-    await choose.selectOption("hellfest:2027");
+    await choose.selectOption("tier-fixture:2027");
     await expect(input).toBeEmpty();
     await expect(budget.getByText("Published full-pass price:")).toContainText("145.99");
     await expect(
@@ -84,7 +72,7 @@ test("only an approved full-pass price can be copied into a blank matching-curre
     ).toBeVisible();
     await expect(budget.getByRole("link", { name: "Official source" })).toHaveAttribute(
       "href",
-      "https://hellfest.fr/",
+      "https://tier-fixture.example/",
     );
     const currency = budget.getByRole("combobox", { name: /^Currency/ });
     await currency.selectOption("GBP");
@@ -101,7 +89,7 @@ test("only an approved full-pass price can be copied into a blank matching-curre
     await budget.getByRole("button", { name: "Save estimate" }).click();
     await expect(budget.getByRole("heading", { name: "Compare saved estimates" })).toBeVisible();
     await page.reload();
-    await choose.selectOption("hellfest:2027");
+    await choose.selectOption("tier-fixture:2027");
     await expect(input).toHaveValue("145.99");
     await expect(copy).toHaveCount(0);
     await choose.selectOption("synthetic-fest:2027");

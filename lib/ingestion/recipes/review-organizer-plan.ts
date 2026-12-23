@@ -1,4 +1,4 @@
-import { organizerObservation } from "../edition-organizer-collector.ts";
+import { organizerObservation } from "../../catalog/edition-organizer.ts";
 import type { reconcileSealedRecipeReview } from "./review-observations.ts";
 import type { diagnoseRecipeReplay } from "./replay.ts";
 

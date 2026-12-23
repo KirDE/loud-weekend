@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { verifyProgramLineupEvidence } from "../lib/ingestion/recipe-program/evidence.ts";
 import { replayReviewedPageRepair } from "../lib/ingestion/recipe-program/repair-proposal.ts";
-import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
+import { jsonDigest } from "../lib/ingestion/recipes/json-digest.ts";
 import { programReviewPreview } from "../lib/ingestion/recipes/program-review-preview.ts";
 
 const sourceUrl = "https://festival.example.test/edition/";
@@ -174,7 +174,7 @@ test("a transient limit never waives failed proof, worker control or selection d
     [{ healthy: { ...healthy, programResult: changed } }, "healthyReplayOutputChanged"],
     [{ healthy: { ...healthy, verificationResult: changed } }, "healthyReplayVerificationChanged"],
     [
-      { healthy: { captures: healthy.captures, outputSha256: migrationDigest({}) } },
+      { healthy: { captures: healthy.captures, outputSha256: jsonDigest({}) } },
       "selectionReplayOutputChanged",
     ],
   ]) {

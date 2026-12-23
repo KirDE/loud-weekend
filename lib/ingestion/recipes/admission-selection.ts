@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { migrationDigest } from "../recipe-migration-parity.ts";
+import { jsonDigest } from "./json-digest.ts";
 import {
   captureAcquisition,
   captureTimestamp,
@@ -39,7 +39,7 @@ export function verifyAdmissionSelection(
   baseline: RecipeCatalogueContext,
   now: string,
 ) {
-  if (baseline.version !== 4 || migrationDigest(baseline) !== baselineSha256)
+  if (baseline.version !== 4 || jsonDigest(baseline) !== baselineSha256)
     return blocked("Linked admission catalogue baseline changed");
   if (expiresAt <= now) return blocked("Linked admission selection evidence expired");
 

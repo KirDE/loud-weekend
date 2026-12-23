@@ -1,7 +1,5 @@
-import type { OrganizerObservation } from "./edition-organizer-collector.ts";
+import type { OrganizerObservation } from "../catalog/edition-organizer.ts";
 import type { CampingObservation } from "../catalog/camping-import.ts";
-import type { OverviewObservation } from "../catalog/festival-overview-import.ts";
-import type { ArrivalObservation } from "../catalog/arrival-import.ts";
 import type { Festival } from "../domain/festival.ts";
 
 export const INGESTION_SCHEMA_VERSION = 1 as const;
@@ -26,8 +24,6 @@ export type FestivalSource = {
 export type FieldEvidence = {
   field:
     | "camping"
-    | "arrival"
-    | "overview"
     | "organizer"
     | keyof Pick<
         Festival,
@@ -63,9 +59,7 @@ export type FestivalCandidate = Partial<
 > & {
   // An unranked news announcement adds members; absence is not a cancellation.
   lineupScope?: "announcement";
-  arrival?: ArrivalObservation;
   camping?: CampingObservation;
-  overview?: OverviewObservation;
   organizer?: OrganizerObservation;
   /** Announcement feeds add artists; absence is not a removal. */
   artistListMode?: "additive";
@@ -89,7 +83,6 @@ export type FestivalCandidate = Partial<
 };
 
 export type ChangeKind =
-  | "completeness_changed"
   | "date_changed"
   | "city_changed"
   | "artist_added"

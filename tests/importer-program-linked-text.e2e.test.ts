@@ -4,11 +4,11 @@ import test, { type TestContext } from "node:test";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
 import { validDispatchEvent } from "../lib/ingestion/import-event-transport.mjs";
-import { prepareImportEvent, verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
+import { verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
 import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
-import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
+import { jsonDigest } from "../lib/ingestion/recipes/json-digest.ts";
 import {
   changeRecipeActivation,
   readActiveStoredRecipe,
@@ -30,6 +30,7 @@ import {
   programCandidateReviewEvent,
   programRepairEvent,
   readRecipeImportEvent,
+  prepareRecipeImportEvent,
 } from "../lib/ingestion/recipes/import-event.ts";
 import {
   approveProgramCandidateReview,
@@ -222,8 +223,8 @@ async function setup(t: TestContext) {
     expiresAt,
     programSha256: sealed.manifest.programSha256,
     manifestSha256: sealed.sha256,
-    baselineSha256: migrationDigest(await baseline()),
-    outputSha256: migrationDigest(output.value),
+    baselineSha256: jsonDigest(await baseline()),
+    outputSha256: jsonDigest(output.value),
   };
   const select = () =>
     changeRecipeActivation(db, {
@@ -348,7 +349,7 @@ test("a lost page keeps its typed cause and is reported once per lasting failure
       continue;
     }
     assert(queued);
-    const { event } = await prepareImportEvent(db, queued);
+    const { event } = await prepareRecipeImportEvent(db, queued);
     assert(event?.kind === "recipe" && validDispatchEvent(event));
     assert.equal(event.notice, "fetch_error");
     assert.deepEqual(await verifyDispatchEvent(db, event), { ready: true, obsolete: false });
@@ -397,7 +398,7 @@ test("code-only repair receives and replays both sealed linked documents under t
   const diagnosticNotice = await readRecipeImportEvent(db, diagnostic.claim.pin.attemptId);
   assert(diagnosticNotice?.profile === "program-repair");
   const diagnosticEvent = programRepairEvent.parse(
-    (await prepareImportEvent(db, diagnosticNotice)).event,
+    (await prepareRecipeImportEvent(db, diagnosticNotice)).event,
   );
   const diagnosticCase = await reviewProgramRepairEvent(db, {
     actorId: OPERATOR_ID,
@@ -412,7 +413,7 @@ test("code-only repair receives and replays both sealed linked documents under t
   assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
   const queued = await readRecipeImportEvent(db, failed.claim.pin.attemptId);
   assert(queued?.profile === "program-repair");
-  const event = programRepairEvent.parse((await prepareImportEvent(db, queued)).event);
+  const event = programRepairEvent.parse((await prepareRecipeImportEvent(db, queued)).event);
   const request = { actorId: OPERATOR_ID, event };
   const ready = await reviewProgramRepairEvent(db, {
     ...request,
@@ -449,7 +450,7 @@ test("a protected changed date reaches the operator and publishes the exact link
   const queued = await readRecipeImportEvent(db, updated.claim.pin.attemptId);
   assert(queued?.profile === "candidate");
   assert.equal(await db.importerRecipeCaptureBody.count({ where: { runId: captured.id } }), 3);
-  const prepared = await prepareImportEvent(db, queued);
+  const prepared = await prepareRecipeImportEvent(db, queued);
   assert(prepared.event, "Linked date correction did not produce an operator event");
   const event = programCandidateReviewEvent.parse(prepared.event);
   assert.deepEqual(await verifyDispatchEvent(db, event), { ready: true, obsolete: false });
@@ -547,7 +548,7 @@ test("an independently approved child route revision may update its compiled pre
     acquisition,
     expiresAt,
     manifestSha256: sealed.sha256,
-    outputSha256: migrationDigest(output.value),
+    outputSha256: jsonDigest(output.value),
     evidenceAuthority: {
       linkedText: {
         component: "RevisedHeader",

@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Prisma } from "@prisma/client";
-import { migrationDigest } from "../recipe-migration-parity.ts";
+import { jsonDigest } from "./json-digest.ts";
 import type { RecipeCatalogueContext } from "./catalogue-context.ts";
 import type { diagnoseRecipeReplay } from "./replay.ts";
 import { lockCompletedRecipeCandidate } from "./review-preflight.ts";
@@ -48,8 +48,8 @@ export function projectRecipeTicketPlan(
     ...key,
     editionId: baseline.editionId,
     editionYear: baseline.year,
-    baselineSha256: migrationDigest(baseline),
-    decisionSha256: migrationDigest({ proof, before, after }),
+    baselineSha256: jsonDigest(baseline),
+    decisionSha256: jsonDigest({ proof, before, after }),
   };
   if (submittedIntent !== undefined && !isDeepStrictEqual(intent, submittedIntent))
     return blocked("intentMismatch");

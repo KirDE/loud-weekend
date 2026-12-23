@@ -4,12 +4,7 @@ import test, { type TestContext } from "node:test";
 import { db } from "../lib/db.ts";
 import { fingerprint } from "../lib/ingestion/agent-contract.ts";
 import { validDispatchEvent } from "../lib/ingestion/import-event-transport.mjs";
-import {
-  drainImportEvents,
-  prepareImportEvent,
-  verifyDispatchEvent,
-  type DispatchEvent,
-} from "../lib/ingestion/import-events.ts";
+import { drainImportEvents, verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { changeRecipeActivation } from "../lib/ingestion/recipes/activation.ts";
 import { registerRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
@@ -20,6 +15,8 @@ import {
   readLineupReviewEvent,
   readOrganizerReviewEvent,
   readRecipeImportEvent,
+  prepareRecipeImportEvent,
+  type RecipeDispatchEvent,
 } from "../lib/ingestion/recipes/import-event.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import {
@@ -170,7 +167,7 @@ async function lineupEventFixture(t: TestContext) {
       event: await readRecipeImportEvent(db, claim.pin.attemptId),
     };
   };
-  const drain = async (attemptId: string, send: (value: DispatchEvent) => Promise<void>) => {
+  const drain = async (attemptId: string, send: (value: RecipeDispatchEvent) => Promise<void>) => {
     // Test the real dispatcher with only this fixture's event eligible ahead of existing work.
     const key = "import-event-recipe-" + attemptId;
     await db.operationalState.update({
@@ -216,7 +213,7 @@ test("dated additive lineup handoff is exact and durable without changing organi
   assert.deepEqual(staged.result, { status: "reviewPending" });
   assert(staged.event?.notice === "review");
   assert.equal(staged.event.profile, "lineup");
-  const { event } = await prepareImportEvent(db, staged.event);
+  const { event } = await prepareRecipeImportEvent(db, staged.event);
   const ready = lineupReviewEvent.parse(event);
   const { profile, ...organizerShaped } = ready;
   const { candidateId, sourceId, kind, notice, eventId } = ready;
@@ -310,7 +307,7 @@ test("dated additive failures carry exact profile, preserve native backoff and d
       afterFailure.nextRunAt &&
       afterFailure.nextRunAt > afterFailure.lastAttemptAt,
   );
-  const first = await prepareImportEvent(db, fetchFailure.event);
+  const first = await prepareRecipeImportEvent(db, fetchFailure.event);
   assert(first.event?.kind === "recipe" && first.event.notice === "fetch_error");
   assert.equal(validDispatchEvent(first.event), true);
   assert.deepEqual(await fixture.drain(fetchFailure.attemptId, send), { delivered: 1, failed: 0 });
@@ -321,7 +318,7 @@ test("dated additive failures carry exact profile, preserve native backoff and d
 
   const repeated = await fixture.run("temporarily unavailable", 503);
   assert(repeated.event?.notice === "fetch_error");
-  const newer = await prepareImportEvent(db, repeated.event);
+  const newer = await prepareRecipeImportEvent(db, repeated.event);
   assert.equal(newer.event?.eventId, first.event.eventId);
   assert.deepEqual(await verifyDispatchEvent(db, first.event), { ready: false, obsolete: true });
   assert.deepEqual(await fixture.drain(repeated.attemptId, send), { delivered: 0, failed: 0 });
@@ -339,7 +336,7 @@ test("dated additive failures carry exact profile, preserve native backoff and d
   assert.deepEqual(contradicted.result, { status: "failed", reason: "parser_error" });
   assert(contradicted.event?.notice === "recipeEditionDatesMismatch");
   assert.equal(contradicted.event.profile, "lineup");
-  const dates = await prepareImportEvent(db, contradicted.event);
+  const dates = await prepareRecipeImportEvent(db, contradicted.event);
   assert(dates.event?.kind === "recipe" && dates.event.notice === "recipeEditionDatesMismatch");
   assert.equal(validDispatchEvent(dates.event), true);
   assert.equal(validDispatchEvent({ ...dates.event, candidateId: "no-candidate" }), false);

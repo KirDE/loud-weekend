@@ -10,68 +10,19 @@ import { dueWorkerHealth } from "../lib/ingestion/due-health.ts";
 const now = new Date("2026-10-01T09:00:00.000Z");
 test("health emits numeric aggregates only and partitions due, live, expired and lagged rows", async () => {
   const queries = [];
-  const parserQueries = [];
   const db = {
     festivalSource: {
       count: async (query) => {
         queries.push(query);
-        return queries.length;
-      },
-      findMany: async (query) => {
-        parserQueries.push(query);
-        const rows = [
-          {
-            festivalSlug: "fixture",
-            strategies: ["manual_review"],
-            parserKey: "manual_review",
-            _count: { _all: 4 },
-          },
-          {
-            festivalSlug: "fixture",
-            strategies: ["manual_review"],
-            parserKey: "untrusted:private-festival",
-            _count: { _all: 3 },
-          },
-          {
-            festivalSlug: "fixture",
-            strategies: ["manual_review"],
-            parserKey: null,
-            _count: { _all: 1 },
-          },
-          {
-            festivalSlug: "fixture",
-            strategies: ["json_ld_event"],
-            parserKey: "manual_review",
-            _count: { _all: 2 },
-          },
-          {
-            festivalSlug: "fixture",
-            strategies: ["official_markup"],
-            parserKey: "official_markup:wacken",
-            _count: { _all: 1 },
-          },
-          {
-            festivalSlug: "retired-fixture",
-            strategies: ["official_markup"],
-            parserKey: "official_markup:retired-fixture",
-            recipeActivation: { revision: 3 },
-            _count: { _all: 1 },
-          },
-          {
-            festivalSlug: "retired-fixture",
-            strategies: ["official_markup"],
-            parserKey: "official_markup:retired-fixture",
-            recipeActivation: { revision: null },
-            _count: { _all: 1 },
-          },
-        ];
-        return rows.flatMap(({ _count, ...row }) => Array.from({ length: _count._all }, () => row));
+        // Enabled and claimable sources are counted last.
+        return [1, 2, 3, 4, 5, 6, 7, 20, 12][queries.length - 1];
       },
     },
     ingestionNotificationOutbox: {
       count: async (query) => {
         queries.push(query);
-        return queries.length;
+        // Enabled and claimable sources are counted last.
+        return [1, 2, 3, 4, 5, 6, 7, 20, 12][queries.length - 1];
       },
     },
   };
@@ -86,12 +37,13 @@ test("health emits numeric aggregates only and partitions due, live, expired and
     outboxLaggedOverHour: 7,
     unknownParserKeys: 8,
   });
-  assert.deepEqual(parserQueries[0].select.recipeActivation, { select: { revision: true } });
+  for (const index of [0, 1, 2, 3, 8])
+    assert.deepEqual(queries[index].where.recipeActivation, { is: { revision: { not: null } } });
+  assert.deepEqual(queries[7].where, { enabled: true });
   assert.equal(queries[0].where.OR[1].nextRunAt.lte, now);
   assert.equal(queries[2].where.leaseExpiresAt.gt, now);
   assert.equal(queries[3].where.leaseExpiresAt.lte, now);
   assert.equal(queries[6].where.createdAt.lte.toISOString(), "2026-10-01T08:00:00.000Z");
-  assert.doesNotMatch(JSON.stringify(result), /private-festival|untrusted/);
 });
 
 test("manual unit is fixed-mode and due timer rearms only after exact-release checks", async () => {

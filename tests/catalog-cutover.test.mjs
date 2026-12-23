@@ -59,7 +59,7 @@ test("production catalogue code has no file mode or runtime overlay writes", asy
     repository,
     /FileCatalogRepository|CATALOG_READ_MODE|CATALOG_DATABASE_FALLBACK_ENABLED/,
   );
-  assert.match(ingestion, /if \(!persistenceEnabled\) throw new Error/);
+  assert.match(ingestion, /if \(!process\.env\.DATABASE_URL [^]*?throw new Error/);
   assert.doesNotMatch(ingestion, /data\/|applyPublication|appendFile/);
   assert.doesNotMatch(deploy, /ingestion-publications|changed-publication-lineups/);
   assert.match(qualityWorkflow, /test:catalog-db[\s\S]*test:seed[\s\S]*test:integration/);

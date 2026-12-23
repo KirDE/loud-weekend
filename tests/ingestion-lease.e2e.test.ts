@@ -1,521 +1,357 @@
-import type { PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import {
-  claimDueSourceIds,
-  claimDueSources,
-  completeSourceLease,
+  claimNextDueSource,
+  completeRecipeSourceLease,
+  markDeprecatedSources,
   releaseOwnedSourceLease,
   renewSourceLease,
-  startSourceLeaseRenewal,
 } from "../lib/ingestion/lease.ts";
+import { registerRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
+import { DatabaseCatalogRepository } from "../lib/catalog/repository.ts";
+import { DEPRECATED_AFTER_MS } from "../lib/ingestion/failure-policy.ts";
+import { catalogSeed } from "./support/catalog.ts";
+import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { seedCatalog } from "./support/seed-catalog.ts";
 
-const url = process.env.DATABASE_URL;
-if (!url || !/(?:test|integration)/i.test(new URL(url).pathname))
-  throw new Error("A disposable test/integration DATABASE_URL is required");
+requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const first = createPrismaClient();
 const second = createPrismaClient();
 const slug = "lease-fixture-" + randomUUID().slice(0, 8);
-const base = new Date("2027-03-01T00:00:00.000Z");
-const ownerA = randomUUID();
-const ownerB = randomUUID();
+const origin = `https://${slug}.example.test`;
+const hour = 60 * 60_000;
+const [ownerA, ownerB] = [randomUUID(), randomUUID()];
 let id: string;
+let scope: { sourceId: string; editionId: string; actorId: string };
 
-const options = (owner: string, now = base) => ({ owner, now, limit: 1, ttlMs: 60_000 });
+const options = (owner: string, now = new Date()) => ({ owner, now, ttlMs: 60_000 });
+const read = () => first.festivalSource.findUniqueOrThrow({ where: { id } });
+const configure = (data: Prisma.FestivalSourceUncheckedUpdateInput = {}) =>
+  first.festivalSource.update({
+    where: { id },
+    data: {
+      enabled: true,
+      parserKey: "manual_review",
+      nextRunAt: new Date(),
+      leaseOwner: null,
+      leaseExpiresAt: null,
+      leaseRecipeRevision: null,
+      leaseRecipeGeneration: null,
+      leaseRecipeAttemptId: null,
+      ...data,
+    },
+  });
+async function claim(db: PrismaClient, owner: string, now?: Date) {
+  const claimed = await claimNextDueSource(db, options(owner, now));
+  assert.equal(claimed?.kind, "recipe");
+  assert(claimed?.kind === "recipe");
+  assert.equal(claimed.lease.id, id);
+  return claimed;
+}
+const expire = () =>
+  first.$executeRaw`UPDATE "FestivalSource"
+    SET "leaseExpiresAt" = (clock_timestamp() AT TIME ZONE 'UTC') - interval '1 second'
+    WHERE id = ${id}`;
+
 test.before(async () => {
-  if (process.env.TEST_DB_TIMEZONE) {
+  if (process.env.TEST_DB_TIMEZONE)
     for (const client of [first, second]) {
       const [session] = await client.$queryRaw<
-        Array<{ TimeZone: string }>
-      >`SELECT current_setting('TimeZone') AS "TimeZone"`;
-      assert.equal(session.TimeZone, process.env.TEST_DB_TIMEZONE);
+        Array<{ zone: string }>
+      >`SELECT current_setting('TimeZone') AS zone`;
+      assert.equal(session.zone, process.env.TEST_DB_TIMEZONE);
     }
-  }
-  const festival = await first.festival.create({
+  const { editions, ...festival } = await first.festival.create({
     data: {
       slug,
       name: "Lease Fixture",
       country: "Test",
       countryCode: "DE",
-      officialUrl: "https://example.test/lease",
+      officialUrl: origin,
       genres: [],
       editions: {
         create: {
           year: 2027,
           status: "TBA",
           ticketStatus: "UNKNOWN",
-          recordState: "TRACKING",
+          recordState: "CURRENT",
           completeness: "TBA",
-          sourceUpdatedAt: base,
+          sourceUpdatedAt: new Date(),
         },
       },
     },
+    include: { editions: true },
   });
-  const edition = await first.festivalEdition.findFirstOrThrow({
-    where: { festivalId: festival.id },
-  });
+  const [edition] = editions;
   const source = await first.festivalSource.create({
     data: {
       festivalSlug: slug,
       festivalId: festival.id,
       editionId: edition.id,
-      url: "https://example.test/lease",
+      editionYear: 2027,
+      url: origin + "/edition",
       strategies: ["manual_review"],
       parserKey: "manual_review",
       refreshPolicy: "daily",
-      cadenceSeconds: 86400,
+      cadenceSeconds: 86_400,
       enabled: true,
-      editionYear: 2027,
-      configurationBackfilledAt: base,
+      configurationBackfilledAt: new Date(),
     },
   });
   id = source.id;
+  const actor = await first.user.create({
+    data: { email: `${slug}@example.test`, role: "ADMIN" },
+  });
+  scope = { sourceId: id, editionId: edition.id, actorId: actor.id };
 });
-test.after(async () => {
-  await first.festivalSource.deleteMany({ where: { festivalSlug: slug } });
-  await first.festival.delete({ where: { slug } });
-  await Promise.all([first.$disconnect(), second.$disconnect()]);
-});
+test.after(() => Promise.all([first.$disconnect(), second.$disconnect()]));
 
-test("atomic claim excludes concurrent workers and fenced completion schedules next run", async () => {
-  const [a, b] = await Promise.all([
-    claimDueSourceIds(first, options(ownerA)),
-    claimDueSourceIds(second, options(ownerB)),
-  ]);
-  assert.equal(a.length + b.length, 1);
-  assert.equal([...a, ...b][0], id);
-  const winner = a.length ? ownerA : ownerB;
-  const loser = a.length ? ownerB : ownerA;
-  const claimed = await first.festivalSource.findUniqueOrThrow({ where: { id } });
-  assert.equal(
-    await completeSourceLease(first, {
-      id,
-      owner: loser,
-      now: base,
-      updatedAt: claimed.updatedAt,
-      outcome: "success",
-    }),
-    false,
+test("a due source is claimable only after a recipe was selected for it", async () => {
+  assert.equal(await claimNextDueSource(first, options(ownerA)), null);
+  const edition = { kind: "html", selector: "#year" };
+  await registerRecipeDraft(
+    first,
+    scope,
+    {
+      version: 1,
+      bindingId: "fixture",
+      revision: 1,
+      editionYear: 2027,
+      origin,
+      entryPath: "/edition",
+      documentPaths: ["/edition"],
+    },
+    {
+      version: 1,
+      recipeId: "fixture",
+      revision: 1,
+      steps: [
+        {
+          id: "page",
+          access: { kind: "entry" },
+          format: "html",
+          edition,
+          fields: { lineup: { kind: "html", selector: ".act" } },
+        },
+      ],
+    },
   );
-  assert.equal(
-    await completeSourceLease(first, {
-      id,
-      owner: winner,
-      now: base,
-      updatedAt: claimed.updatedAt,
-      outcome: "fetch_error",
-    }),
-    true,
-  );
-  const failed = await first.festivalSource.findUniqueOrThrow({ where: { id } });
-  assert.equal(failed.consecutiveFailures, 1);
-  assert.equal(failed.lastError, "fetch_error");
-  assert.equal(failed.nextRunAt?.toISOString(), "2027-03-01T01:00:00.000Z");
+  assert.equal(await claimNextDueSource(first, options(ownerA)), null, "a draft is not selected");
+  await first.importerRecipeActivation.create({
+    data: { sourceId: id, revision: 1, generation: 1 },
+  });
+  for (const data of [{ enabled: false }, { parserKey: null }]) {
+    await configure(data);
+    assert.equal(await claimNextDueSource(first, options(ownerA)), null);
+  }
+  await configure();
+  const { lease, pin } = await claim(first, ownerA);
+  const row = await read();
   assert.deepEqual(
-    await claimDueSourceIds(second, options(ownerB, new Date("2027-03-01T00:59:59.000Z"))),
-    [],
+    [row.leaseOwner, row.updatedAt, row.leaseRecipeAttemptId, row.leaseRecipeRevision],
+    [ownerA, lease.updatedAt, pin.attemptId, 1],
   );
-  assert.deepEqual(await claimDueSourceIds(second, options(ownerB, failed.nextRunAt!)), [id]);
-  const reclaimed = await second.festivalSource.findUniqueOrThrow({ where: { id } });
+  assert.equal(await releaseOwnedSourceLease(first, lease), true);
+  await first.importerRecipeActivation.update({
+    where: { sourceId: id },
+    data: { revision: null },
+  });
+  await configure();
+  assert.equal(await claimNextDueSource(first, options(ownerA)), null, "deselection stops claims");
+  await first.importerRecipeActivation.update({ where: { sourceId: id }, data: { revision: 1 } });
+});
+
+test("atomic claim excludes concurrent workers and fenced completion schedules the next run", async () => {
+  await configure();
+  const now = new Date();
+  const claims = await Promise.all([
+    claimNextDueSource(first, options(ownerA, now)),
+    claimNextDueSource(second, options(ownerB, now)),
+  ]);
+  const [winner] = claims.filter((item) => item !== null);
+  assert.equal(claims.filter((item) => item !== null).length, 1);
+  assert(winner?.kind === "recipe");
+  const { lease, pin } = winner;
+  const failure = { ...lease, now, outcome: "fetch_error" as const };
+  for (const stale of [
+    { ...failure, owner: lease.owner === ownerA ? ownerB : ownerA },
+    { ...failure, updatedAt: new Date(lease.updatedAt.getTime() + 1_000) },
+  ])
+    assert.equal(await completeRecipeSourceLease(first, stale, pin), false);
+  assert.equal(await completeRecipeSourceLease(first, failure, pin), true);
+  const failed = await read();
+  assert.deepEqual([failed.consecutiveFailures, failed.lastError], [1, "fetch_error"]);
+  assert.equal(failed.nextRunAt?.getTime(), now.getTime() + hour);
   assert.equal(
-    await completeSourceLease(second, {
-      id,
-      owner: ownerB,
-      now: failed.nextRunAt!,
-      updatedAt: reclaimed.updatedAt,
-      outcome: "success",
-    }),
+    await claimNextDueSource(second, options(ownerB, new Date(now.getTime() + hour - 1_000))),
+    null,
+  );
+
+  const retry = await claim(second, ownerB, failed.nextRunAt!);
+  const success = { ...retry.lease, now: failed.nextRunAt!, outcome: "success" as const };
+  assert.equal(await completeRecipeSourceLease(second, success, retry.pin), true);
+  const completed = await read();
+  assert.deepEqual([completed.consecutiveFailures, completed.lastError], [0, null]);
+  assert.equal(completed.nextRunAt?.getTime(), now.getTime() + 25 * hour);
+});
+
+test("an expired lease can be reclaimed but its old worker cannot acknowledge", async () => {
+  await configure();
+  const old = await claim(first, ownerA);
+  await expire();
+  const current = await claim(second, ownerB);
+  const now = new Date();
+  assert.equal(
+    await completeRecipeSourceLease(first, { ...old.lease, now, outcome: "success" }, old.pin),
+    false,
+  );
+  assert.equal(await releaseOwnedSourceLease(first, old.lease), false);
+  assert.equal(
+    await completeRecipeSourceLease(
+      second,
+      { ...current.lease, now, outcome: "parser_error" },
+      current.pin,
+    ),
     true,
   );
-  const completed = await second.festivalSource.findUniqueOrThrow({ where: { id } });
-  assert.equal(completed.consecutiveFailures, 0);
-  assert.equal(completed.lastError, null);
-  assert.equal(completed.nextRunAt?.toISOString(), "2027-03-02T01:00:00.000Z");
+  assert.equal((await read()).lastError, "parser_error");
 });
 
-test("expired lease can be reclaimed but old worker cannot acknowledge", async () => {
-  await first.festivalSource.update({
-    where: { id },
-    data: { nextRunAt: base, leaseOwner: null, leaseExpiresAt: null },
-  });
-  assert.deepEqual(await claimDueSourceIds(first, options(ownerA)), [id]);
-  const firstClaim = await first.festivalSource.findUniqueOrThrow({ where: { id } });
-  const afterExpiry = new Date("2027-03-01T00:01:01.000Z");
-  assert.deepEqual(await claimDueSourceIds(second, options(ownerB, afterExpiry)), [id]);
-  const secondClaim = await second.festivalSource.findUniqueOrThrow({ where: { id } });
-  assert.equal(
-    await completeSourceLease(first, {
-      id,
-      owner: ownerA,
-      now: afterExpiry,
-      updatedAt: firstClaim.updatedAt,
-      outcome: "success",
-    }),
-    false,
-  );
-  assert.equal(
-    await completeSourceLease(second, {
-      id,
-      owner: ownerB,
-      now: afterExpiry,
-      updatedAt: secondClaim.updatedAt,
-      outcome: "parser_error",
-    }),
-    true,
-  );
-  const row = await first.festivalSource.findUniqueOrThrow({ where: { id } });
-  assert.equal(row.consecutiveFailures, 1);
-  assert.equal(row.lastError, "parser_error");
-  assert.equal(row.nextRunAt?.toISOString(), "2027-03-01T01:01:01.000Z");
-});
-
-test("operator source edits prevent old worker schedule updates", async () => {
-  await first.festivalSource.update({
-    where: { id },
-    data: {
-      enabled: true,
-      parserKey: "manual_review",
-      nextRunAt: base,
-      leaseOwner: null,
-      leaseExpiresAt: null,
-    },
-  });
-  assert.deepEqual(await claimDueSourceIds(first, options(ownerA)), [id]);
-  const claimed = await first.festivalSource.findUniqueOrThrow({ where: { id } });
-  const rescheduled = await second.festivalSource.update({
-    where: { id },
-    data: {
-      nextRunAt: new Date("2027-04-01T00:00:00.000Z"),
-      updatedAt: new Date("2030-01-01T00:00:00.000Z"),
-    },
-  });
-  assert.equal(
-    await completeSourceLease(first, {
-      id,
-      owner: ownerA,
-      now: base,
-      updatedAt: claimed.updatedAt,
-      outcome: "success",
-    }),
-    false,
-  );
-  assert.deepEqual(await first.festivalSource.findUniqueOrThrow({ where: { id } }), rescheduled);
-  const disabled = await second.festivalSource.update({
-    where: { id },
-    data: { enabled: false, updatedAt: new Date("2031-01-01T00:00:00.000Z") },
-  });
-  assert.equal(
-    await completeSourceLease(first, {
-      id,
-      owner: ownerA,
-      now: base,
-      updatedAt: rescheduled.updatedAt,
-      outcome: "fetch_error",
-    }),
-    false,
-  );
-  assert.deepEqual(await first.festivalSource.findUniqueOrThrow({ where: { id } }), disabled);
-});
-
-test("release-only CAS preserves edited revision and schedule, but never clears a reclaimed owner", async () => {
-  await first.festivalSource.update({
-    where: { id },
-    data: {
-      enabled: true,
-      parserKey: "manual_review",
-      nextRunAt: base,
-      leaseOwner: null,
-      leaseExpiresAt: null,
-    },
-  });
-  const [claim] = await claimDueSources(first, options(ownerA));
+test("operator edits prevent an old worker from changing the schedule; release keeps them", async () => {
+  await configure();
+  const { lease, pin } = await claim(first, ownerA);
   const edited = await second.festivalSource.update({
     where: { id },
-    data: {
-      nextRunAt: new Date("2027-05-01T00:00:00.000Z"),
-      updatedAt: new Date("2030-05-01T00:00:00.000Z"),
-    },
+    data: { nextRunAt: new Date(Date.now() + 48 * hour), updatedAt: new Date(Date.now() + hour) },
   });
+  const now = new Date();
   assert.equal(
-    await completeSourceLease(first, {
-      ...claim,
-      owner: ownerA,
-      now: base,
-      outcome: "parser_error",
-    }),
+    await completeRecipeSourceLease(first, { ...lease, now, outcome: "success" }, pin),
     false,
   );
-  assert.equal(await releaseOwnedSourceLease(first, { ...claim, owner: ownerA }), true);
-  const released = await first.festivalSource.findUniqueOrThrow({ where: { id } });
-  assert.deepEqual(released, { ...edited, leaseOwner: null, leaseExpiresAt: null });
-  assert.equal(await releaseOwnedSourceLease(first, { ...claim, owner: ownerA }), false);
-
-  await first.festivalSource.update({ where: { id }, data: { nextRunAt: base } });
-  const [secondClaim] = await claimDueSources(first, options(ownerA));
-  assert.equal(secondClaim.id, id);
-  await first.festivalSource.update({
-    where: { id },
-    data: { leaseExpiresAt: new Date("2027-02-28T00:00:00.000Z") },
+  assert.deepEqual(await read(), edited);
+  assert.equal(await releaseOwnedSourceLease(first, lease), true);
+  assert.deepEqual(await read(), {
+    ...edited,
+    leaseOwner: null,
+    leaseExpiresAt: null,
+    leaseRecipeRevision: null,
+    leaseRecipeGeneration: null,
+    leaseRecipeAttemptId: null,
   });
-  const [reclaimed] = await claimDueSources(second, options(ownerB));
-  assert.equal(reclaimed.id, id);
-  const before = await second.festivalSource.findUniqueOrThrow({ where: { id } });
-  assert.equal(await releaseOwnedSourceLease(first, { ...secondClaim, owner: ownerA }), false);
-  assert.deepEqual(await first.festivalSource.findUniqueOrThrow({ where: { id } }), before);
-  assert.equal(
-    await completeSourceLease(second, {
-      ...reclaimed,
-      owner: ownerB,
-      now: base,
-      outcome: "success",
-    }),
-    true,
-  );
+  assert.equal(await releaseOwnedSourceLease(first, lease), false);
 });
 
 test("invalid claim arguments fail before database access", async () => {
   const unavailable = {
-    $queryRaw: () => {
+    $transaction: () => {
       throw new Error("database accessed");
     },
   } as unknown as PrismaClient;
   await assert.rejects(
-    claimDueSourceIds(unavailable, { ...options(ownerA), limit: 0 }),
-    /Invalid ingestion batch size/,
-  );
-  await assert.rejects(
-    claimDueSourceIds(unavailable, options("not-a-uuid")),
+    claimNextDueSource(unavailable, options("not-a-uuid")),
     /Invalid ingestion lease owner/,
   );
   await assert.rejects(
-    claimDueSourceIds(unavailable, { ...options(ownerA), ttlMs: 1 }),
+    claimNextDueSource(unavailable, { ...options(ownerA), ttlMs: 1 }),
     /Invalid ingestion lease duration/,
   );
 });
 
-test("disabled and unconfigured rows cannot be claimed", async () => {
-  await first.festivalSource.update({
+test("renewal extends only expiry and fails closed on expiry, reclaim and edit", async () => {
+  await configure();
+  const { lease, pin } = await claim(first, ownerA);
+  const before = await read();
+  assert.equal(await renewSourceLease(first, { ...lease, owner: ownerB }, 30_000, pin), false);
+  assert.equal(await renewSourceLease(first, lease, 120_000, pin), true);
+  const renewed = await read();
+  assert.ok(renewed.leaseExpiresAt! > before.leaseExpiresAt!);
+  assert.deepEqual(renewed, { ...before, leaseExpiresAt: renewed.leaseExpiresAt });
+  await expire();
+  const expired = await read();
+  assert.equal(await renewSourceLease(first, lease, 30_000, pin), false);
+  assert.deepEqual(await read(), expired);
+  const next = await claim(second, ownerB);
+  assert.equal(await renewSourceLease(first, lease, 30_000, pin), false);
+  await second.festivalSource.update({
     where: { id },
-    data: { enabled: false, nextRunAt: base, leaseOwner: null, leaseExpiresAt: null },
+    data: { cadenceSeconds: 172_800, updatedAt: new Date(Date.now() + 60_000) },
   });
-  assert.deepEqual(await claimDueSourceIds(first, options(ownerA)), []);
-  await first.festivalSource.update({ where: { id }, data: { enabled: true, parserKey: null } });
-  assert.deepEqual(await claimDueSourceIds(second, options(ownerB)), []);
+  assert.equal(await renewSourceLease(first, next.lease, 30_000, next.pin), false);
 });
 
-test("claim returns the exact revision used by publication and completion fences", async () => {
-  await first.festivalSource.update({
-    where: { id },
-    data: {
-      enabled: true,
-      parserKey: "manual_review",
-      nextRunAt: base,
-      leaseOwner: null,
-      leaseExpiresAt: null,
-    },
-  });
-  const [claim] = await claimDueSources(first, options(ownerA));
-  assert.equal(claim.id, id);
-  const row = await first.festivalSource.findUniqueOrThrow({ where: { id } });
-  assert.equal(claim.updatedAt.toISOString(), row.updatedAt.toISOString());
-  const staleRevision = new Date(claim.updatedAt.getTime() + 1_000);
-  assert.equal(
-    await completeSourceLease(first, {
-      ...claim,
-      updatedAt: staleRevision,
-      owner: ownerA,
-      now: base,
-      outcome: "success",
-    }),
-    false,
-  );
-  assert.equal(
-    (await first.festivalSource.findUniqueOrThrow({ where: { id } })).leaseOwner,
-    ownerA,
-  );
-  assert.equal(
-    await completeSourceLease(first, { ...claim, owner: ownerA, now: base, outcome: "success" }),
-    true,
-  );
-});
-
-test("renewal preserves revision/configuration and fails closed on expiry, reclaim and edit", async () => {
-  const now = new Date();
-  await first.festivalSource.update({
-    where: { id },
-    data: {
-      enabled: true,
-      parserKey: "manual_review",
-      nextRunAt: now,
-      leaseOwner: null,
-      leaseExpiresAt: null,
-    },
-  });
-  const [claim] = await claimDueSources(first, options(ownerA, now));
-  assert.equal(claim.id, id);
-  const before = await first.festivalSource.findUniqueOrThrow({ where: { id } });
-  assert.equal(await renewSourceLease(first, { ...claim, owner: ownerB }, 30_000), false);
-  assert.equal(await renewSourceLease(first, { ...claim, owner: ownerA }, 30_000), true);
-  const renewed = await first.festivalSource.findUniqueOrThrow({ where: { id } });
-  assert.equal(renewed.updatedAt.getTime(), claim.updatedAt.getTime());
-  assert.equal(renewed.url, before.url);
-  assert.equal(renewed.nextRunAt?.getTime(), before.nextRunAt?.getTime());
-  assert.equal(renewed.leaseOwner, ownerA);
-  assert.ok(renewed.leaseExpiresAt! > new Date());
-  await first.$executeRaw`
-UPDATE "FestivalSource" SET "leaseExpiresAt" = (
-${new Date(Date.now() - 1000).toISOString()}
-::timestamptz AT TIME ZONE 'UTC') WHERE id =
-${id}
-
-`;
-  const expired = await first.festivalSource.findUniqueOrThrow({ where: { id } });
-  assert.equal(await renewSourceLease(first, { ...claim, owner: ownerA }, 30_000), false);
-  assert.deepEqual(await first.festivalSource.findUniqueOrThrow({ where: { id } }), expired);
-  const [reclaim] = await claimDueSources(second, options(ownerB, new Date()));
-  assert.equal(reclaim.id, id);
-  const ownedByB = await second.festivalSource.findUniqueOrThrow({ where: { id } });
-  assert.equal(await renewSourceLease(first, { ...claim, owner: ownerA }, 30_000), false);
-  assert.deepEqual(await first.festivalSource.findUniqueOrThrow({ where: { id } }), ownedByB);
-  const edited = await second.festivalSource.update({
-    where: { id },
-    data: { cadenceSeconds: 172800, updatedAt: new Date(Date.now() + 60_000) },
-  });
-  assert.equal(await renewSourceLease(first, { ...reclaim, owner: ownerB }, 30_000), false);
-  assert.deepEqual(await first.festivalSource.findUniqueOrThrow({ where: { id } }), edited);
-});
-
-test("concurrent edit holding a row lock prevents the queued renewal from changing it", async () => {
-  const now = new Date();
-  await first.festivalSource.update({
-    where: { id },
-    data: {
-      enabled: true,
-      parserKey: "manual_review",
-      nextRunAt: now,
-      leaseOwner: null,
-      leaseExpiresAt: null,
-    },
-  });
-  const [claim] = await claimDueSources(first, options(ownerA, now));
-  let release!: () => void;
-  let locked!: () => void;
-  const lockedPromise = new Promise<void>((resolve) => {
-    locked = resolve;
-  });
-  const releasePromise = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+test("a concurrent edit holding the row lock prevents the queued renewal from changing it", async () => {
+  await configure();
+  const { lease, pin } = await claim(first, ownerA);
+  const { leaseExpiresAt } = await read();
+  const locked = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
   const editing = second.$transaction(async (tx) => {
     await tx.festivalSource.update({
       where: { id },
-      data: { parserKey: "json_ld_event", updatedAt: new Date(Date.now() + 60_000) },
+      data: { cadenceSeconds: 86_400, updatedAt: new Date(Date.now() + 60_000) },
     });
-    locked();
-    await releasePromise;
+    locked.resolve();
+    await release.promise;
   });
-  await lockedPromise;
-  const renewing = renewSourceLease(first, { ...claim, owner: ownerA }, 30_000);
-  release();
+  await locked.promise;
+  const renewing = renewSourceLease(first, lease, 30_000, pin);
+  release.resolve();
   await editing;
   assert.equal(await renewing, false);
-  const row = await first.festivalSource.findUniqueOrThrow({ where: { id } });
-  assert.equal(row.parserKey, "json_ld_event");
-  assert.equal(row.leaseExpiresAt?.getTime(), now.getTime() + 60_000);
+  assert.deepEqual((await read()).leaseExpiresAt, leaseExpiresAt);
 });
 
-test("heartbeat extends a shortened lease during asynchronous work and detects stolen ownership", async () => {
-  const now = new Date();
-  await first.festivalSource.update({
-    where: { id },
-    data: {
-      enabled: true,
-      parserKey: "manual_review",
-      nextRunAt: now,
-      leaseOwner: null,
-      leaseExpiresAt: null,
-    },
-  });
-  const [claim] = await claimDueSources(first, options(ownerA, now));
-  await first.$executeRaw`
-UPDATE "FestivalSource" SET "leaseExpiresAt" = (
-${new Date(Date.now() + 200).toISOString()}
-::timestamptz AT TIME ZONE 'UTC') WHERE id =
-${id}
-
-`;
-  const heartbeat = startSourceLeaseRenewal(
-    first,
-    { ...claim, owner: ownerA },
-    { intervalMs: 30, ttlMs: 30_000 },
-  );
-  try {
-    await new Promise((resolve) => setTimeout(resolve, 90));
-    heartbeat.assertActive();
-    const renewed = await first.festivalSource.findUniqueOrThrow({ where: { id } });
-    assert.ok(renewed.leaseExpiresAt! > new Date(Date.now() + 20_000));
-    assert.equal(renewed.updatedAt.getTime(), claim.updatedAt.getTime());
-    await second.festivalSource.update({ where: { id }, data: { leaseOwner: ownerB } });
-    await new Promise((resolve) => setTimeout(resolve, 90));
-    assert.throws(() => heartbeat.assertActive(), /renewal failed/);
-    await assert.rejects(heartbeat.stop(), /renewal failed/);
-  } finally {
-    try {
-      await heartbeat.stop();
-    } catch {
-      /* expected after takeover */
-    }
-  }
-});
-
-test("manual claims target one current-edition source without bypassing failure backoff", async () => {
-  const source = await first.festivalSource.findUniqueOrThrow({ where: { id } });
-  const sourceScope = {
-    ...options(ownerA),
-    manualSource: { editionId: source.editionId!, sourceId: id },
+test("failures step the retry up to weekly, deprecate after 21 days and recover on success", async () => {
+  await seedCatalog(first, catalogSeed);
+  await configure({ consecutiveFailures: 0, failureStartedAt: null, cadenceSeconds: 86_400 });
+  const start = new Date();
+  const attempt = async (at: Date, outcome: "fetch_error" | "success") => {
+    const { lease, pin } = await claim(first, randomUUID(), at);
+    assert.equal(await completeRecipeSourceLease(first, { ...lease, now: at, outcome }, pin), true);
+    return read();
   };
-  const later = new Date("2027-03-02T00:00:00Z");
-  await first.festivalSource.update({
-    where: { id },
+  let at = start;
+  for (const seconds of [3_600, 21_600, 86_400, 259_200, 604_800, 604_800]) {
+    const row = await attempt(at, "fetch_error");
+    assert.equal(row.nextRunAt!.getTime() - at.getTime(), seconds * 1_000);
+    assert.equal(row.failureStartedAt!.getTime(), start.getTime());
+    at = row.nextRunAt!;
+  }
+  const deprecated = async () => {
+    const { festivals } = await new DatabaseCatalogRepository(first).read();
+    return festivals.find((festival) => festival.slug === slug)?.sourceDeprecated;
+  };
+  // The deadline is marked even when the next weekly probe is later.
+  const deadline = new Date(start.getTime() + DEPRECATED_AFTER_MS);
+  const nextProbe = new Date(deadline.getTime() + 24 * hour);
+  await first.festivalSource.update({ where: { id }, data: { nextRunAt: nextProbe } });
+  assert.equal(await markDeprecatedSources(first, new Date(deadline.getTime() - 1)), 0);
+  assert.equal(await markDeprecatedSources(first, deadline), 1);
+  assert.equal(await markDeprecatedSources(first, deadline), 0);
+  assert.equal(await deprecated(), true);
+  const { festivalId, editionId, editionYear, strategies, refreshPolicy } = await read();
+  const alternative = await first.festivalSource.create({
     data: {
+      festivalSlug: slug,
+      festivalId,
+      editionId,
+      editionYear,
+      strategies,
+      refreshPolicy,
+      url: origin + "/secondary",
       enabled: true,
-      parserKey: "manual_review",
-      nextRunAt: later,
-      leaseOwner: null,
-      leaseExpiresAt: null,
-      consecutiveFailures: 0,
     },
   });
+  assert.equal(await deprecated(), false, "one healthy source keeps the edition monitored");
+  await first.festivalSource.delete({ where: { id: alternative.id } });
+
+  const recovered = await attempt(nextProbe, "success");
   assert.deepEqual(
-    await claimDueSources(first, sourceScope),
-    [],
-    "tracking editions cannot be refreshed",
+    [recovered.deprecatedAt, recovered.failureStartedAt, recovered.consecutiveFailures],
+    [null, null, 0],
   );
-  await first.festivalEdition.update({
-    where: { id: source.editionId! },
-    data: { recordState: "CURRENT" },
-  });
-  try {
-    assert.deepEqual(
-      await claimDueSources(first, {
-        ...sourceScope,
-        manualSource: { ...sourceScope.manualSource, editionId: "other-edition" },
-      }),
-      [],
-    );
-    await first.festivalSource.update({ where: { id }, data: { consecutiveFailures: 1 } });
-    assert.deepEqual(await claimDueSources(first, sourceScope), []);
-    await first.festivalSource.update({ where: { id }, data: { consecutiveFailures: 0 } });
-    const [claim] = await claimDueSources(first, sourceScope);
-    assert.equal(claim.id, id);
-    assert.deepEqual(await claimDueSources(second, { ...sourceScope, owner: ownerB }), []);
-    assert.equal(await releaseOwnedSourceLease(first, { ...claim, owner: ownerA }), true);
-  } finally {
-    await first.festivalEdition.update({
-      where: { id: source.editionId! },
-      data: { recordState: "TRACKING" },
-    });
-  }
 });

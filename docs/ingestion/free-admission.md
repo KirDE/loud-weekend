@@ -4,9 +4,8 @@
 explicitly requires **no ticket**. It is not a stock signal, a complimentary ticket,
 a free child tariff, a campsite offer, or a prediction about capacity.
 
-This prerequisite does not set any production festival to `free` or implement a
-new source producer. An automated producer still needs current-edition, official,
-ordinary-admission evidence, persisted through the canonical publication path.
+A stored program that reports `free` needs current-edition, official evidence that
+ordinary admission needs no ticket. The publisher checks that evidence again.
 Unknown/missing/blocked responses must preserve last-good data, never imply free
 admission. No historic festival copy may silently establish next year's policy.
 
@@ -18,9 +17,6 @@ admission. No historic festival copy may silently establish next year's policy.
   `InStock` or `SoldOut` assertion.
 - Neither a free-admission status change nor a camping/info URL change for a free
   event generates an on-sale/sold-out notification. Artist notifications remain.
-- An additive PostgreSQL enum migration preserves existing statuses. Apply it
-  before running code that can write/read `FREE`; production deployment is out of
-  scope for this PR. No source configuration or production data is changed.
 
 ## Acceptance
 
@@ -32,14 +28,3 @@ status, filtering and structured data;
 readback, idempotent replay, absence of provider jobs and transactional rollback
 when another writer changes the status. The reviewed admin-state roundtrip also
 includes `free`.
-
-## Next source: Pol'and'Rock
-
-On 22 November 2026 the official public newsroom homepage
-<https://newsroom.polandrockfestival.pl/> returned HTTP 200 using ordinary GET. It
-states that the festival is free and unticketed, and separately announces the
-33rd edition on 29–31 July 2027. The
-[independent admission adapter](../polandrock-admission-source.md) checks both
-statements. Parser support alone does not establish that the source is configured
-or its observations published. The main festival homepage returned HTTP 403 to a
-plain request in that run and remains a separate roster source.

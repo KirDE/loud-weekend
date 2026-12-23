@@ -1,17 +1,16 @@
 import sitemap from "../app/sitemap.ts";
-import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import {
-  stageEditionLifecycle as stage,
   readPendingEditionLifecycle as read,
   decideEditionLifecycle as decide,
   readApprovedEditionLifecycle as publicRead,
   readApprovedEditionLifecycleInSnapshot as singleSnapshot,
   readApprovedEditionLifecyclesInSnapshot as batchSnapshot,
 } from "../lib/ingestion/edition-lifecycle-proposal-store.ts";
+import { storeEditionLifecycle as stage } from "./support/stored-proposals.ts";
 import { readArrivalFacts } from "../lib/catalog/arrival-facts.ts";
 import { DatabaseCatalogRepository } from "../lib/catalog/repository.ts";
 import { readSocialPreview } from "../lib/catalog/social-preview.ts";
@@ -21,32 +20,22 @@ import { readPublishedOfflineTrip } from "../lib/catalog/offline-trip.ts";
 import { issueCalendarKey, readCalendarFeed } from "../lib/calendar-subscription.ts";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
-const html = readFileSync(new URL("./fixtures/rock-en-seine/hiatus.html", import.meta.url), "utf8");
-const url = "https://www.rockenseine.com/";
-const slug = "rock-en-seine";
+const url = "https://pause-fixture.example/";
+const slug = "pause-fixture";
 let editionId: string;
 let festivalId: string;
 let artistId: string;
 const time = Date.now() - 10_000;
 const input = (delta = 0) => ({
-  parserVersion: "rock-en-seine-hiatus-v1",
   editionId,
-  html,
-  requestedUrl: url,
-  finalUrl: url,
-  status: 200,
   observedAt: new Date(time + delta).toISOString(),
 });
 test.before(async () => {
-  assert.equal(
-    await db.festival.count({ where: { slug } }),
-    0,
-    "Requires isolated disposable DB without Rock en Seine",
-  );
+  assert.equal(await db.festival.count({ where: { slug } }), 0, "Requires isolated disposable DB");
   const f = await db.festival.create({
     data: {
       slug,
-      name: "Synthetic Rock en Seine",
+      name: "Synthetic Pause Festival",
       country: "France",
       countryCode: "FR",
       officialUrl: url,
@@ -128,7 +117,6 @@ test("durable pending evidence/read/replay has NO catalogue, health, provider or
       .editionLifecycle,
     undefined,
   );
-  assert.equal((await stage(db, input())).id, row.id);
   assert.equal(await db.editionLifecycleProposalSnapshot.count(), 1);
   assert.deepEqual(await db.festivalEdition.findMany(), before); // also no 2028 auto-creation
   assert.deepEqual(await counts(), priorCounts);
@@ -137,35 +125,12 @@ test("durable pending evidence/read/replay has NO catalogue, health, provider or
     /<html|ticketStatus|startDate|endDate|cookies|session/,
   );
 });
-test("bad transport/notice/clock/target rejected without partial stage", async () => {
-  for (const change of [
-    { status: 403 },
-    { status: 206 },
-    { requestedUrl: url + "?x=1" },
-    { finalUrl: "https://other.invalid/" },
-    { html: html.replaceAll("2027", "2026") },
-    { html: html.replace("une pause", "un festival") },
-    { html: "" },
-    { observedAt: new Date(time - 86_400_001).toISOString() },
-    { observedAt: new Date(Date.now() + 120_000).toISOString() },
-    { observedAt: new Date(time - 1).toISOString() },
-    { editionId: "absent" },
-  ])
-    await assert.rejects(stage(db, { ...input(), ...change }));
-  assert.equal(await db.editionLifecycleProposalSnapshot.count(), 1);
-});
-test("concurrent first/newer replay is serialized, historical snapshots retained", async () => {
-  // Independent empty history for the same reviewed identity, after retaining first row locally.
-  const first = await db.editionLifecycleProposalSnapshot.findFirstOrThrow();
-  await db.editionLifecycleProposalSnapshot.delete({ where: { id: first.id } });
-  const rows = await Promise.all([stage(db, input()), stage(db, input())]);
-  assert.equal(rows[0].id, rows[1].id);
-  const newer = await Promise.all([stage(db, input(1)), stage(db, input(1))]);
-  assert.equal(newer[0].id, newer[1].id);
+test("the newest observation is read and earlier snapshots are retained", async () => {
+  const newer = await stage(db, input(1));
   assert.equal(await db.editionLifecycleProposalSnapshot.count(), 2);
-  assert.equal((await read(db, editionId))!.id, newer[0].id);
+  assert.equal((await read(db, editionId))!.id, newer.id);
 });
-test("persisted evidence drift fails read AND new staging without older healthy fallback", async () => {
+test("persisted evidence drift fails every read without older healthy fallback", async () => {
   const row = await db.editionLifecycleProposalSnapshot.findFirstOrThrow({
     orderBy: { observedAt: "desc" },
   });
@@ -184,7 +149,6 @@ test("persisted evidence drift fails read AND new staging without older healthy 
     await db.editionLifecycleProposalSnapshot.update({ where: { id: row.id }, data: patch });
     await assert.rejects(read(db, editionId));
     await assert.rejects(publicRead(db, editionId));
-    await assert.rejects(stage(db, input(100)));
     await db.editionLifecycleProposalSnapshot.update({
       where: { id: row.id },
       data: {
@@ -205,14 +169,12 @@ test("source and edition rebinding cannot authorize evidence", async () => {
     await db.festival.update({ where: { id: festivalId }, data: patch });
     await assert.rejects(read(db, editionId));
     await assert.rejects(publicRead(db, editionId));
-    await assert.rejects(stage(db, input(100)));
     await db.festival.update({ where: { id: festivalId }, data: { slug, officialUrl: url } });
   }
   for (const patch of [{ year: 2028 }, { recordState: "ARCHIVED" as const }]) {
     await db.festivalEdition.update({ where: { id: editionId }, data: patch });
     await assert.rejects(read(db, editionId));
     await assert.rejects(publicRead(db, editionId));
-    await assert.rejects(stage(db, input(100)));
     await db.festivalEdition.update({
       where: { id: editionId },
       data: { year: 2027, recordState: "CURRENT" },
@@ -226,7 +188,6 @@ test("valid but expired evidence stays historical pending, NOT eligible for revi
     const pending = await read(db, editionId);
     assert.equal(pending!.reviewState, "pending");
     assert.equal(pending!.eligibleForReview, false);
-    await assert.rejects(stage(db, input(2)));
   } finally {
     Date.now = now;
   }
@@ -357,7 +318,7 @@ test("concurrent exact-revision decisions replay once with immutable audit and N
     data: {
       editionId,
       editionYear: 2027,
-      organizerHost: "rockenseine.com",
+      organizerHost: "pause-fixture.example",
       countryCode: "FR",
       kind: "shuttle",
       descriptionEn: "Fixture shuttle",
@@ -461,7 +422,7 @@ test("a subscribed calendar drops only the approved hiatus without clearing atte
     const feed = await readCalendarFeed(db, key);
     assert.ok(feed);
     assert.match(feed, /SUMMARY:Calendar Control/);
-    assert.doesNotMatch(feed, /Synthetic Rock en Seine|DTSTART;VALUE=DATE:20270825/);
+    assert.doesNotMatch(feed, /Synthetic Pause Festival|DTSTART;VALUE=DATE:20270825/);
     assert.deepEqual(await db.syncDocument.findUniqueOrThrow({ where: { id: plans.id } }), plans);
   } finally {
     await db.user.delete({ where: { id: user.id } });
@@ -752,7 +713,7 @@ test(
       assert.equal((await serveOfflineCatalog(req(tag), readOffline)).status, 304);
       assert.doesNotMatch(
         await first.text(),
-        /rock-en-seine|contentHash|actor|audit|sourceUrl|editionId/,
+        /pause-fixture|contentHash|actor|audit|sourceUrl|editionId/,
       );
       const approved = await db.editionLifecycleProposalSnapshot.findFirstOrThrow({
         where: { editionId, decision: { decision: "approve" } },

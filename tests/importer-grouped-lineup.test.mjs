@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { reportSingleDocumentMigrationCase } from "../lib/ingestion/recipe-migration-case.ts";
 import { validateRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
 import { compareGroupedLineup } from "../lib/ingestion/recipes/grouped-lineup-comparison.ts";
 import { diagnoseRecipeReplay } from "../lib/ingestion/recipes/replay.ts";
-import { validateRecipePair } from "../lib/ingestion/recipes/schema.ts";
 import {
   prepareRecipeCaptureSet,
   replaySealedRecipe,
@@ -312,66 +310,5 @@ test("offline no-op requires unique exact aliases, unchanged membership and unch
       status: "blocked",
       reason: "groupedLineupDatesChanged",
     },
-  );
-});
-
-test("single-document migration retains the offline-only result and exact registered source", () => {
-  const name = "Fixture Festival";
-  const input = {
-    sourceId: "source-fixture",
-    editionId: "edition-fixture",
-    source: {
-      festivalSlug: "fixture",
-      url,
-      strategies: ["html_fallback"],
-      refreshPolicy: "daily",
-      enabled: true,
-      editionYear: 2027,
-    },
-    baseline: {
-      slug: "fixture",
-      name,
-      country: "Germany",
-      headliners: [artists[1].name, artists[0].name],
-      lineup: [artists[4].name, artists[3].name, artists[2].name],
-      officialUrl: url,
-      status: "confirmed",
-      editionYear: 2027,
-      ticketStatus: "unknown",
-      updatedAt: observedAt,
-      genres: [],
-      ...dates,
-    },
-    artists,
-    binding,
-    recipe,
-    captures: [capture(html)],
-    replayAt,
-    expiresAt,
-    reviewedLineup: {
-      lineup: canonical,
-      completeness: "PARTIAL",
-      finalLineupFingerprint: null,
-      identities: [],
-      selection: [],
-    },
-  };
-  const revisions = { legacy: "a".repeat(40), recipe: "b".repeat(40) };
-  const report = reportSingleDocumentMigrationCase(input, revisions);
-  assert.equal(report.migrationStatus, "blocked");
-  assert.equal(report.recipeGroupedLineupDecision.status, "noChanges");
-  assert.equal(report.lineupIdentities.recipe.length, 5);
-  assert.equal(report.lineupEdition.downstreamWork.recipe, "noEligiblePublication");
-  assert.deepEqual(report.lineupEdition.recipe.observed, dates);
-  assert.throws(
-    () =>
-      reportSingleDocumentMigrationCase(
-        { ...input, source: { ...input.source, fetchUrl: url } },
-        revisions,
-      ),
-    /exact direct registered source/,
-  );
-  assert.throws(() =>
-    validateRecipePair({ ...binding, documentPaths: ["/edition", "/extra"] }, recipe),
   );
 });

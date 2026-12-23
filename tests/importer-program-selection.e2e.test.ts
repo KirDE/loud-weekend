@@ -9,13 +9,8 @@ import test, { type TestContext } from "node:test";
 import type { Prisma } from "@prisma/client";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
+import { drainImportEvents, verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
 import {
-  drainImportEvents,
-  prepareImportEvent,
-  verifyDispatchEvent,
-} from "../lib/ingestion/import-events.ts";
-import {
-  claimDueSources,
   claimNextDueSource,
   claimRecipeSourceLease,
   releaseOwnedSourceLease,
@@ -30,7 +25,7 @@ import {
   prepareProgramRepair,
 } from "../lib/ingestion/recipe-program/repair-proposal.ts";
 import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
-import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
+import { jsonDigest } from "../lib/ingestion/recipes/json-digest.ts";
 import {
   changeRecipeActivation,
   findRecipeActivationReceipt,
@@ -46,6 +41,7 @@ import {
   programRepairEvent,
   readProgramRepairEvent,
   readRecipeImportEvent,
+  prepareRecipeImportEvent,
 } from "../lib/ingestion/recipes/import-event.ts";
 import {
   nativeProgramFailureAction,
@@ -214,10 +210,10 @@ async function fixture(t: TestContext, variant?: "extraOutput") {
       acquisition,
       expiresAt,
       programSha256: sealed.manifest.programSha256,
-      baselineSha256: migrationDigest(baseline),
+      baselineSha256: jsonDigest(baseline),
       manifestSha256: sealed.sha256,
       registrationAuditId: registered.auditId,
-      outputSha256: migrationDigest(result.value),
+      outputSha256: jsonDigest(result.value),
       allowedFields: ["lineup"],
       artistPathPrefix,
       continuationText,
@@ -325,10 +321,6 @@ test("the verified direct program selects and claims V3 without mutating schedul
   });
   const lease = { owner: randomUUID(), ttlMs: 120000 };
   assert.equal(await claimRecipeSourceLease(db, { ...f.scope, ...lease }), null);
-  assert.deepEqual(
-    await claimDueSources(db, { ...lease, now: new Date(), limit: 1, manualSource: f.scope }),
-    [],
-  );
   await db.festivalSource.update({ where: { id: f.source.id }, data: { nextRunAt: new Date(0) } });
   const claimed = await claimNextDueSource(db, { ...lease, now: new Date() });
   assert(claimed?.kind === "recipe");
@@ -520,7 +512,7 @@ test("the ordinary program attempt can publish and replay its exact lineup event
   assert.deepEqual(requests, [f.source.url]);
   const outbox = await readRecipeImportEvent(db, claim.pin.attemptId);
   assert(outbox);
-  const event = lineupReviewEvent.parse((await prepareImportEvent(db, outbox)).event);
+  const event = lineupReviewEvent.parse((await prepareRecipeImportEvent(db, outbox)).event);
   const inspected = await reviewRecipeLineupEvent(db, {
     actorId: OPERATOR_ID,
     operation: "inspectLineupEvent",
@@ -599,7 +591,7 @@ test("only a current sealed native parser failure emits its exact repair event",
     where: { id: outbox.failureAuditId },
   });
   assert.equal(audit.action, nativeProgramFailureAction);
-  const event = programRepairEvent.parse((await prepareImportEvent(db, outbox)).event);
+  const event = programRepairEvent.parse((await prepareRecipeImportEvent(db, outbox)).event);
   assert.equal(event.failureAuditId, audit.id);
   assert.equal(event.attemptId, attemptId);
   assert.equal(event.sourceId, f.source.id);
@@ -610,7 +602,10 @@ test("only a current sealed native parser failure emits its exact repair event",
     await verifyDispatchEvent(db, { ...event, failureAuditId: "wrong-audit" }),
     obsolete,
   );
-  assert.deepEqual(await prepareImportEvent(db, outbox, new Date(Date.now() + 8 * 86400_000)), {});
+  assert.deepEqual(
+    await prepareRecipeImportEvent(db, outbox, new Date(Date.now() + 8 * 86400_000)),
+    {},
+  );
 
   const fake = await db.adminAuditEntry.create({
     data: {
@@ -626,7 +621,7 @@ test("only a current sealed native parser failure emits its exact repair event",
   const payload = row.payload as Prisma.JsonObject;
   const forged = { ...payload, failureAuditId: fake.id };
   await db.operationalState.update({ where: { key }, data: { payload: forged } });
-  assert.deepEqual(await prepareImportEvent(db, { ...outbox, failureAuditId: fake.id }), {});
+  assert.deepEqual(await prepareRecipeImportEvent(db, { ...outbox, failureAuditId: fake.id }), {});
   await db.operationalState.update({ where: { key }, data: { payload } });
 
   const oldSource = await db.festivalSource.findUniqueOrThrow({ where: { id: f.source.id } });
@@ -664,13 +659,13 @@ test("only a current sealed native parser failure emits its exact repair event",
   const replacementId = await attempt("runtime");
   const replacement = await readRecipeImportEvent(db, replacementId);
   assert(replacement?.profile === "program-repair");
-  const current = programRepairEvent.parse((await prepareImportEvent(db, replacement)).event);
+  const current = programRepairEvent.parse((await prepareRecipeImportEvent(db, replacement)).event);
   assert.deepEqual(await verifyDispatchEvent(db, event), obsolete);
   assert.deepEqual(await verifyDispatchEvent(db, current), ready);
   const dateAttemptId = await attempt("date");
   const dateNotice = await readRecipeImportEvent(db, dateAttemptId);
   assert(dateNotice);
-  const { event: dateEvent } = await prepareImportEvent(db, dateNotice);
+  const { event: dateEvent } = await prepareRecipeImportEvent(db, dateNotice);
   assert(dateEvent?.kind === "recipe" && "profile" in dateEvent);
   assert.equal(dateEvent.profile, "lineup");
   assert.equal(dateEvent.notice, "recipeEditionDatesMismatch");
@@ -680,7 +675,7 @@ test("only a current sealed native parser failure emits its exact repair event",
     ...f.scope,
     expectedGeneration: 2,
     target: null,
-    reason: "Restore the legacy source",
+    reason: "Deselect the recipe",
   });
   assert.deepEqual(await verifyDispatchEvent(db, dateEvent), obsolete);
   assert.equal(await db.catalogPublication.count({ where: { festivalSlug: f.festival.slug } }), 0);
@@ -769,33 +764,6 @@ test("selection requires exact code, review, source evidence and the current V3 
     }),
     1,
   );
-});
-
-test("an executable lineup cannot enter the unverified legacy lane", async (t) => {
-  const f = await fixture(t);
-  const target = await f.target();
-  await db.festivalSource.update({ where: { id: f.source.id }, data: { nextRunAt: new Date(0) } });
-  const owner = randomUUID();
-  const [legacy] = await claimDueSources(db, {
-    owner,
-    now: new Date(),
-    ttlMs: 120000,
-    limit: 1,
-    manualSource: f.scope,
-  });
-  assert.equal(legacy?.id, f.source.id);
-  const locked = await db.festivalSource.findUniqueOrThrow({ where: { id: f.source.id } });
-  await assert.rejects(
-    changeRecipeActivation(db, {
-      ...f.scope,
-      expectedGeneration: 0,
-      target,
-      reason: "Preserve the live lease",
-    }),
-    /must preserve the current lineup authority/,
-  );
-  assert.deepEqual(await db.festivalSource.findUnique({ where: { id: f.source.id } }), locked);
-  assert.equal(await db.importerRecipeActivation.count({ where: { sourceId: f.source.id } }), 0);
 });
 
 test("an executable lineup cannot replace other fields or change reviewed ordered coverage", async (t) => {
@@ -1063,7 +1031,7 @@ test("the restricted event can repair the first native failure while preserving 
   assert(failure);
   const outbox = await readRecipeImportEvent(db, failure.attemptPinId);
   assert(outbox);
-  const event = programRepairEvent.parse((await prepareImportEvent(db, outbox)).event);
+  const event = programRepairEvent.parse((await prepareRecipeImportEvent(db, outbox)).event);
   const inspect = { actorId: OPERATOR_ID, operation: "inspectProgramRepairEvent" as const, event };
   await assert.rejects(
     reviewProgramRepairEvent(db, { ...inspect, actorId: f.scope.actorId }),
@@ -1345,8 +1313,8 @@ test("stored dated cards keep full review, repair selectors and roll back to the
     registrationAuditId: registered.auditId,
     programSha256: sealed.manifest.programSha256,
     manifestSha256: sealed.sha256,
-    baselineSha256: migrationDigest(before),
-    outputSha256: migrationDigest(parsed.value),
+    baselineSha256: jsonDigest(before),
+    outputSha256: jsonDigest(parsed.value),
     cardWitness: { revision: 1, pairSha256: sealedV1.manifest.pairSha256 },
   };
   const select = {
@@ -1403,7 +1371,9 @@ test("stored dated cards keep full review, repair selectors and roll back to the
   const inspect = async (attempt: Awaited<ReturnType<typeof run>>) => {
     assert.equal(attempt.result.status, "reviewPending");
     assert(attempt.event);
-    const event = lineupReviewEvent.parse((await prepareImportEvent(db, attempt.event)).event);
+    const event = lineupReviewEvent.parse(
+      (await prepareRecipeImportEvent(db, attempt.event)).event,
+    );
     const approval = await reviewRecipeLineupEvent(db, {
       actorId: OPERATOR_ID,
       operation: "inspectLineupEvent",
@@ -1454,7 +1424,9 @@ test("stored dated cards keep full review, repair selectors and roll back to the
   const failed = await run(newerMarkup);
   assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
   assert(failed.event?.profile === "program-repair");
-  const repairEvent = programRepairEvent.parse((await prepareImportEvent(db, failed.event)).event);
+  const repairEvent = programRepairEvent.parse(
+    (await prepareRecipeImportEvent(db, failed.event)).event,
+  );
   const inspection = await reviewProgramRepairEvent(db, {
     actorId: OPERATOR_ID,
     operation: "inspectProgramRepairEvent",

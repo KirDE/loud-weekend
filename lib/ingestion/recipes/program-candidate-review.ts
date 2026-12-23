@@ -4,7 +4,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { OPERATOR_ID } from "../../admin-operator-identity.ts";
 import { publishReviewedProgramCandidate } from "../../catalog/publication.ts";
-import { migrationDigest } from "../recipe-migration-parity.ts";
+import { jsonDigest } from "./json-digest.ts";
 import { requiresProgramCandidateDateDecision } from "../types.ts";
 import { candidateDatePayloadFits } from "../import-event-transport.mjs";
 import { readProgramCandidateApproval } from "./program-candidate-receipt.ts";
@@ -96,8 +96,8 @@ async function lockCandidateDecision(
   });
   if (
     dateEvidence.length !== correction.length ||
-    migrationDigest(JSON.parse(JSON.stringify(pending.normalized))) !==
-      migrationDigest(JSON.parse(JSON.stringify(result.candidate)))
+    jsonDigest(JSON.parse(JSON.stringify(pending.normalized))) !==
+      jsonDigest(JSON.parse(JSON.stringify(result.candidate)))
   )
     return blocked("candidateDecisionUnproven");
   const fields = correction.map(({ field }) => field);
@@ -114,7 +114,7 @@ async function lockCandidateDecision(
   const intent: Intent = {
     captureId: key.captureId,
     manifestSha256: key.manifestSha256,
-    decisionSha256: migrationDigest({
+    decisionSha256: jsonDigest({
       candidateId: key.candidateId,
       captureId: key.captureId,
       manifestSha256: key.manifestSha256,

@@ -5,7 +5,7 @@ import {
   type ProgramCandidateAuthority,
   undatedAnnouncementFields,
 } from "../recipe-program/candidate-result.ts";
-import { migrationDigest } from "../recipe-migration-parity.ts";
+import { jsonDigest } from "./json-digest.ts";
 import { sha256Text } from "./capture.ts";
 import type { validateStoredRecipeDraft } from "./drafts.ts";
 import { followProgramHtmlChild, readsModuleScript } from "./schema.ts";
@@ -115,7 +115,7 @@ export function recipeSourceAuthorityKey(
   const { id, festivalId, festivalSlug, editionId, editionYear, url, parserKey, strategies } =
     source;
   if (!editionId) throw new Error("Missing registered recipe edition");
-  const sourceSha256 = migrationDigest({
+  const sourceSha256 = jsonDigest({
     id,
     festivalId,
     festivalSlug,
@@ -148,7 +148,7 @@ export function recipeSourceAuthorityKey(
 }
 
 function resourceScope(key: AuthorityKey) {
-  return "recipe-source-scope:" + migrationDigest(key);
+  return "recipe-source-scope:" + jsonDigest(key);
 }
 
 export async function readRecipeSourceAuthority(tx: Prisma.TransactionClient, key: AuthorityKey) {

@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { OPERATOR_ID } from "../../admin-operator-identity.ts";
 import { isPrismaSerializationConflict } from "../../prisma-errors.ts";
-import { migrationDigest } from "../recipe-migration-parity.ts";
+import { jsonDigest } from "./json-digest.ts";
 import { readProgramCandidateEvent, type ProgramCandidateReviewEvent } from "./import-event.ts";
 import {
   completeCandidateHoldDigest,
@@ -137,7 +137,7 @@ export async function reviewProgramCandidateHold(
           if (
             !diagnostic ||
             diagnostic.observationSha256 !==
-              migrationDigest(JSON.parse(JSON.stringify(plan.result.candidate)))
+              jsonDigest(JSON.parse(JSON.stringify(plan.result.candidate)))
           )
             return blocked("candidateDecisionUnproven");
           const planSha256 =
@@ -158,7 +158,7 @@ export async function reviewProgramCandidateHold(
             return blocked("candidateDecisionUnproven");
           if (!(await programDiagnosticEpisodeIsOpen(tx, diagnostic.episodeSha256)))
             return blocked("episodeSettled");
-          const decisionSha256 = migrationDigest({
+          const decisionSha256 = jsonDigest({
             event,
             completedAt,
             revision: attempt.revision,

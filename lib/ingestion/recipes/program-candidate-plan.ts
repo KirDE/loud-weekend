@@ -147,37 +147,6 @@ type ReplayMatch = Omit<
   "status"
 >;
 
-// A stored verifier attributes evidence to the fetch URL while the source retains its logical URL.
-function entryEvidenceUrl(candidate: FestivalCandidate, year: number, match?: ReplayMatch) {
-  const url = match?.programEntryFetchUrl;
-  if (!match || !url || url === candidate.sourceUrl) return candidate.sourceUrl;
-  const { preview } = match;
-  const [entry] = preview.documents;
-  return match.programCompleteCandidate &&
-    match.programDiagnostic === false &&
-    match.programCandidate === candidate &&
-    match.festivalSlug === candidate.festivalSlug &&
-    match.entryUrl === candidate.sourceUrl &&
-    URL.parse(url)?.origin === URL.parse(match.entryUrl)?.origin &&
-    preview.editionYear === year &&
-    preview.requiredCollectionComplete &&
-    preview.documents.length === 1 &&
-    entry.stepId === "entry" &&
-    entry.url === match.entryUrl &&
-    entry.observedAt === candidate.fetchedAt &&
-    /^[a-f0-9]{64}$/.test(entry.documentSha256) &&
-    new Set(candidate.evidence.map((e) => e.field)).size === candidate.evidence.length &&
-    candidate.evidence.every(
-      (e) =>
-        e.sourceUrl === url &&
-        e.observedAt === entry.observedAt &&
-        e.contentHash === entry.documentSha256 &&
-        e.excerpt?.trim(),
-    )
-    ? url
-    : null;
-}
-
 /** Reconcile the original candidate with the edition and identity projection used by ingestion. */
 export async function planProgramCandidate(
   tx: Prisma.TransactionClient,
@@ -241,12 +210,7 @@ export async function planProgramCandidate(
       .filter(({ billing }) => billing === "LINEUP")
       .map(({ artist }) => artist.name),
   };
-  const result = evaluateCandidate(
-    current,
-    candidate,
-    artists,
-    entryEvidenceUrl(candidate, baseline.year, match),
-  );
+  const result = evaluateCandidate(current, candidate, artists);
   if (
     match?.programReviewLineupChanges &&
     result.changes.some(({ kind }) => kind === "artist_added" || kind === "headliner_added")

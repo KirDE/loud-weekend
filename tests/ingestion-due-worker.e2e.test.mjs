@@ -1,53 +1,61 @@
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { spawn, spawnSync } from "node:child_process";
-import { createServer } from "node:http";
-import { once } from "node:events";
-import { claimDueSources } from "../lib/ingestion/lease.ts";
-import { drainIngestionNotificationOutbox } from "../lib/ingestion/notification-outbox.ts";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { readCatalog } from "../lib/catalog/repository.ts";
+import { notificationEventsForChanges } from "../lib/ingestion/notification-events.ts";
+import { drainIngestionNotificationOutbox } from "../lib/ingestion/notification-outbox.ts";
+import { evaluateCandidate } from "../lib/ingestion/policy.ts";
+import { registerRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
+import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { proposedCandidate } from "./support/proposed-candidate.ts";
+import { catalogSeed } from "./support/catalog.ts";
+import { seedCatalog } from "./support/seed-catalog.ts";
+import { publishStaged, stageCandidate } from "./support/staged-candidate.ts";
 
-const url = process.env.DATABASE_URL;
-if (!url || !/(?:test|integration)/i.test(new URL(url).pathname))
-  throw new Error("Disposable test/integration DATABASE_URL required");
+requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
 const slug = "due-worker-" + randomUUID().slice(0, 8);
+// The reserved .test domain never resolves, so every collection fails without network traffic.
+const origin = `https://${slug}.example.test`;
+const page = origin + "/edition";
 let sourceId;
 let dir;
-let runIds = [];
-const orphanRunIds = [];
-const fixture =
-  '<html><script type="application/ld+json">{"@type":"MusicEvent","startDate":"2027-07-07"}</script></html>';
 
-function run(extra = [], output = path.join(dir, "out-" + randomUUID()), envExtra = {}) {
+function run(...extra) {
   return spawnSync(
     process.execPath,
-    [
-      "scripts/ingest-festivals.mjs",
-      "--db-due",
-      "--publish",
-      ...(extra.some((value) => value.startsWith("--fixture="))
-        ? []
-        : ["--fixture=" + path.join(dir, "fixture.html")]),
-      "--output=" + output,
-      ...extra,
-    ],
-    {
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        APP_URL: "",
-        NOTIFICATION_EVENTS_URL: "",
-        INTERNAL_API_SECRET: "",
-        NOTIFICATION_DELIVERY_REQUIRED: "false",
-        ...envExtra,
-      },
-    },
+    ["scripts/ingest-festivals.mjs", "--db-due", "--publish", "--output=" + dir, ...extra],
+    { encoding: "utf8", env: { ...process.env, NOTIFICATION_EVENTS_URL: "" } },
   );
+}
+const read = () => db.festivalSource.findUniqueOrThrow({ where: { id: sourceId } });
+const makeDue = () =>
+  db.festivalSource.update({
+    where: { id: sourceId },
+    data: { nextRunAt: new Date(Date.now() - 1000), leaseOwner: null, leaseExpiresAt: null },
+  });
+
+/** Reject one kind of write in the disposable database while the check runs. */
+async function rejecting(table, event, condition, check) {
+  await db.$executeRawUnsafe(
+    `CREATE FUNCTION due_worker_reject() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+      IF ${condition} THEN RAISE EXCEPTION 'injected write failure'; END IF; RETURN NEW; END $$`,
+  );
+  await db.$executeRawUnsafe(
+    `CREATE TRIGGER due_worker_reject BEFORE ${event} ON "${table}"
+      FOR EACH ROW EXECUTE FUNCTION due_worker_reject()`,
+  );
+  try {
+    await check();
+  } finally {
+    await db.$executeRawUnsafe(`DROP TRIGGER due_worker_reject ON "${table}"`);
+    await db.$executeRawUnsafe("DROP FUNCTION due_worker_reject()");
+  }
 }
 
 test.before(async () => {
@@ -55,15 +63,15 @@ test.before(async () => {
     const [session] = await db.$queryRaw`SELECT current_setting('TimeZone') AS "TimeZone"`;
     assert.equal(session.TimeZone, process.env.TEST_DB_TIMEZONE);
   }
+  await seedCatalog(db, catalogSeed);
   dir = await mkdtemp(path.join(tmpdir(), "due-worker-"));
-  await writeFile(path.join(dir, "fixture.html"), fixture);
-  const festival = await db.festival.create({
+  const { id: festivalId, editions } = await db.festival.create({
     data: {
       slug,
       name: "Worker Fixture",
       country: "Test",
       countryCode: "DE",
-      officialUrl: "https://example.test/worker",
+      officialUrl: origin,
       genres: [],
       editions: {
         create: {
@@ -76,14 +84,14 @@ test.before(async () => {
         },
       },
     },
+    include: { editions: true },
   });
-  const edition = await db.festivalEdition.findFirstOrThrow({ where: { festivalId: festival.id } });
   const source = await db.festivalSource.create({
     data: {
       festivalSlug: slug,
-      festivalId: festival.id,
-      editionId: edition.id,
-      url: "https://example.test/worker",
+      festivalId,
+      editionId: editions[0].id,
+      url: page,
       strategies: ["manual_review"],
       parserKey: "manual_review",
       refreshPolicy: "daily",
@@ -97,482 +105,108 @@ test.before(async () => {
   sourceId = source.id;
 });
 test.after(async () => {
-  runIds = [
-    ...orphanRunIds,
-    ...(
-      await db.ingestionRun.findMany({
-        where: { attempts: { some: { festivalSlug: slug } } },
-        select: { id: true },
-      })
-    ).map((row) => row.id),
-  ];
-  const candidates = await db.ingestionCandidate.findMany({
-    where: { runId: { in: runIds } },
-    select: { id: true },
-  });
-  const ids = candidates.map((row) => row.id);
-  await db.ingestionDiff.deleteMany({ where: { candidateId: { in: ids } } });
-  await db.ingestionEvidence.deleteMany({ where: { candidateId: { in: ids } } });
-  await db.ingestionCandidate.deleteMany({ where: { id: { in: ids } } });
-  await db.ingestionAttempt.deleteMany({ where: { runId: { in: runIds } } });
-  await db.ingestionRun.deleteMany({ where: { id: { in: runIds } } });
-  await db.ingestionSourceState.deleteMany({ where: { festivalSlug: slug } });
-  await db.festivalSource.delete({ where: { id: sourceId } });
-  await db.festival.delete({ where: { slug } });
+  // Recipe drafts and captures are immutable, so the source stays in the disposable database.
+  await db.festivalSource.updateMany({ where: { festivalSlug: slug }, data: { enabled: false } });
   await db.$disconnect();
   await rm(dir, { recursive: true, force: true });
 });
 
-test("opt-in worker acknowledges exactly one due source and leaves non-due runs idle", async () => {
-  const first = run();
-  assert.equal(first.status, 0, first.stderr);
-  const summary = JSON.parse(first.stdout);
-  assert.equal(summary.status, "COMPLETED");
-  assert.equal(summary.attempted, 1);
-  assert.equal(summary.published, 0);
-  const completed = await db.festivalSource.findUniqueOrThrow({ where: { id: sourceId } });
-  assert.equal(completed.leaseOwner, null);
-  assert.equal(completed.consecutiveFailures, 0);
-  assert.equal(completed.lastError, null);
-  assert.ok(completed.nextRunAt > new Date());
+test("a due source without a selected recipe is never claimed or fetched", async () => {
+  const before = await read();
   const idle = run();
   assert.equal(idle.status, 0, idle.stderr);
   assert.deepEqual(JSON.parse(idle.stdout), { status: "NO_DUE_SOURCES", attempted: 0 });
+  assert.deepEqual(await read(), before);
 });
 
-test("UNCHANGED attempt and candidate complete their lease and run without publication", async () => {
-  const marker = "unchanged-" + randomUUID();
-  const source = await db.festivalSource.findUniqueOrThrow({ where: { id: sourceId } });
-  const publicationsBefore = await db.catalogPublication.count({
-    where: { festivalSlug: slug, source: "INGESTION" },
-  });
-  await db.festivalEdition.update({
-    where: { id: source.editionId },
-    data: { startDate: new Date("2027-07-07T00:00:00.000Z") },
-  });
-  try {
-    await db.festivalSource.update({
-      where: { id: sourceId },
-      data: {
-        strategies: ["json_ld_event"],
-        parserKey: "json_ld_event",
-        nextRunAt: new Date(Date.now() - 1000),
-      },
-    });
-    const completed = run([], undefined, { GITHUB_SHA: marker });
-    assert.equal(completed.status, 0, completed.stderr);
-    const summary = JSON.parse(completed.stdout);
-    assert.equal(summary.status, "COMPLETED");
-    assert.equal(summary.attempted, 1);
-    assert.equal(summary.published, 0);
-    assert.equal(summary.results[0].status, "unchanged");
-    const terminal = await db.ingestionRun.findFirstOrThrow({ where: { sourceCommit: marker } });
-    assert.equal(terminal.status, "COMPLETED");
-    assert.ok(terminal.endedAt);
-    const attempt = await db.ingestionAttempt.findFirstOrThrow({
-      where: { runId: terminal.id, festivalSlug: slug },
-      include: { candidate: { include: { diffs: true } } },
-    });
-    assert.equal(attempt.status, "UNCHANGED");
-    assert.ok(attempt.candidate);
-    assert.equal(attempt.candidate.diffs.length, 0);
-    const released = await db.festivalSource.findUniqueOrThrow({ where: { id: sourceId } });
-    assert.equal(released.leaseOwner, null);
-    assert.equal(released.leaseExpiresAt, null);
-    assert.equal(released.lastError, null);
-    assert.equal(released.consecutiveFailures, 0);
-    assert.ok(released.lastAttemptAt);
-    assert.ok(released.lastSuccessAt);
-    assert.ok(released.nextRunAt > new Date());
-    assert.equal(
-      await db.catalogPublication.count({ where: { festivalSlug: slug, source: "INGESTION" } }),
-      publicationsBefore,
-    );
-  } finally {
-    await db.festivalEdition.update({ where: { id: source.editionId }, data: { startDate: null } });
-  }
-});
-
-test("fetch failure persists an attempt and backs off before next claim", async () => {
-  await db.festivalSource.update({
-    where: { id: sourceId },
-    data: { nextRunAt: new Date(Date.now() - 1000) },
-  });
-  const failed = run(["--fixture=" + path.join(dir, "missing.html")]);
+test("a failed collection reports its stage, writes the summary and backs off", async () => {
+  const { editionId } = await read();
+  const actor = await db.user.create({ data: { email: slug + "-a@example.test", role: "ADMIN" } });
+  await registerRecipeDraft(
+    db,
+    { sourceId, editionId, actorId: actor.id },
+    {
+      version: 1,
+      bindingId: "fixture",
+      revision: 1,
+      editionYear: 2027,
+      origin,
+      entryPath: "/edition",
+      documentPaths: ["/edition"],
+    },
+    {
+      version: 1,
+      recipeId: "fixture",
+      revision: 1,
+      steps: [
+        {
+          id: "page",
+          access: { kind: "entry" },
+          format: "html",
+          edition: { kind: "html", selector: "#year" },
+          fields: { lineup: { kind: "html", selector: ".act" } },
+        },
+      ],
+    },
+  );
+  await db.importerRecipeActivation.create({ data: { sourceId, revision: 1, generation: 1 } });
+  const failed = run("--max-fetch-errors=0");
   assert.equal(failed.status, 2, failed.stderr);
-  assert.match(failed.stderr, /db_due_failure_stage=fetch/);
+  assert.deepEqual(failed.stderr.match(/db_due_failure_stage=\w+/g), [
+    "db_due_failure_stage=fetch",
+  ]);
   const summary = JSON.parse(failed.stdout);
+  assert.deepEqual(summary, JSON.parse(await readFile(path.join(dir, "summary.json"), "utf8")));
+  assert.equal(summary.status, "FAILED");
+  assert.equal(summary.attempted, 1);
   assert.equal(summary.fetchErrors, 1);
-  const row = await db.festivalSource.findUniqueOrThrow({ where: { id: sourceId } });
+  assert.equal(summary.published, 0);
+  const row = await read();
   assert.equal(row.leaseOwner, null);
   assert.equal(row.consecutiveFailures, 1);
   assert.equal(row.lastError, "fetch_error");
   assert.ok(row.nextRunAt > new Date());
-  assert.equal(run().status, 0);
+  assert.deepEqual(JSON.parse(run().stdout), { status: "NO_DUE_SOURCES", attempted: 0 });
 });
 
-test("post-UNCHANGED artifact failure uses bounded post_attempt_error, not parser_error", async () => {
-  const festivalId = (await db.festivalSource.findUniqueOrThrow({ where: { id: sourceId } }))
-    .festivalId;
-  await db.festivalEdition.updateMany({
-    where: { festivalId },
-    data: { startDate: new Date("2027-07-07T00:00:00.000Z") },
-  });
-  try {
-    await db.festivalSource.update({
-      where: { id: sourceId },
-      data: {
-        strategies: ["json_ld_event"],
-        parserKey: "json_ld_event",
-        nextRunAt: new Date(Date.now() - 1000),
-      },
-    });
-    const output = path.join(dir, "blocked");
-    await mkdir(path.join(output, slug + ".json"), { recursive: true });
-    const failed = run([], output);
-    assert.notEqual(failed.status, 0);
-    assert.match(failed.stderr, /EISDIR/);
-    assert.match(failed.stderr, /db_due_failure_stage=artifact_write/);
-    assert.doesNotMatch(failed.stderr, /db_due_failure_stage=extraction/);
-    const row = await db.festivalSource.findUniqueOrThrow({ where: { id: sourceId } });
-    assert.equal(row.leaseOwner, null);
-    assert.equal(row.lastError, "post_attempt_error");
-    assert.equal(row.consecutiveFailures, 2);
-    assert.ok(row.nextRunAt > new Date());
-    const latest = await db.ingestionRun.findFirstOrThrow({
-      where: { attempts: { some: { festivalSlug: slug } } },
-      orderBy: { startedAt: "desc" },
-    });
-    assert.equal(latest.status, "FAILED");
-    assert.ok(latest.endedAt);
-    const attempt = await db.ingestionAttempt.findFirstOrThrow({
-      where: { runId: latest.id, festivalSlug: slug },
-      include: { candidate: { include: { diffs: true } } },
-    });
-    assert.equal(attempt.status, "UNCHANGED");
-    assert.equal(attempt.candidate.diffs.length, 0);
-    assert.doesNotMatch(row.lastError, /https?:|EISDIR/i);
-  } finally {
-    await db.festivalEdition.updateMany({ where: { festivalId }, data: { startDate: null } });
+test("retired and unknown controls are rejected before a claim", async () => {
+  await makeDue();
+  const before = await read();
+  for (const option of ["--force", "--fixture=page.html", "--max-fetch-errors=1"]) {
+    const invalid = run(option);
+    assert.notEqual(invalid.status, 0);
+    assert.match(invalid.stderr, /Unknown importer option/);
   }
+  assert.deepEqual(await read(), before);
 });
 
-test("real extraction exception persists a repair event and safe parser category", async () => {
-  const marker = "parser-" + randomUUID();
-  const invalidEntity = path.join(dir, "invalid-entity.html");
-  await writeFile(invalidEntity, '<meta name="event:start_date" content="&#1114112;">');
-  await db.festivalSource.update({
-    where: { id: sourceId },
-    data: {
-      strategies: ["html_fallback"],
-      parserKey: "html_fallback",
-      nextRunAt: new Date(Date.now() - 1000),
-    },
-  });
-  try {
-    const failed = run(["--fixture=" + invalidEntity], undefined, { GITHUB_SHA: marker });
+test("a rejected claim changes nothing and names its stage", async () => {
+  await makeDue();
+  const before = await read();
+  await rejecting("RecipeAttemptPin", "INSERT", `NEW."sourceId" = '${sourceId}'`, async () => {
+    const failed = run();
     assert.notEqual(failed.status, 0);
-    assert.match(failed.stderr, /Invalid code point/);
-    const terminal = await db.ingestionRun.findFirstOrThrow({ where: { sourceCommit: marker } });
-    orphanRunIds.push(terminal.id);
-    assert.equal(terminal.status, "FAILED");
-    assert.ok(terminal.endedAt);
-    assert.equal(await db.ingestionAttempt.count({ where: { runId: terminal.id } }), 1);
-    const attempt = await db.ingestionAttempt.findFirstOrThrow({ where: { runId: terminal.id } });
-    assert.equal(attempt.error, "parser_error");
-    assert.equal(
-      await db.operationalState.count({
-        where: { key: "import-event-" + attempt.id + "-" + sourceId },
-      }),
-      1,
-    );
-    const row = await db.festivalSource.findUniqueOrThrow({ where: { id: sourceId } });
-    assert.equal(row.leaseOwner, null);
-    assert.equal(row.lastError, "parser_error");
-    assert.doesNotMatch(row.lastError, /https?:|Invalid code point/i);
-    assert.ok(row.nextRunAt > new Date());
-  } finally {
-    await db.festivalSource.update({
-      where: { id: sourceId },
-      data: { strategies: ["manual_review"], parserKey: "manual_review" },
-    });
-  }
-});
-
-test("due mode rejects ambiguous manual controls without claiming", async () => {
-  const before = await db.festivalSource.findUniqueOrThrow({ where: { id: sourceId } });
-  const invalid = run(["--force"]);
-  assert.notEqual(invalid.status, 0);
-  assert.match(invalid.stderr, /--db-due requires database and --publish/);
-  const after = await db.festivalSource.findUniqueOrThrow({ where: { id: sourceId } });
-  assert.deepEqual(after, before);
-});
-
-test("run creation failure releases claimed source without a RUNNING run", async () => {
-  const marker = "fail-" + randomUUID();
-  await db.festivalSource.update({
-    where: { id: sourceId },
-    data: { nextRunAt: new Date(Date.now() - 1000) },
+    assert.match(failed.stderr, /db_due_failure_stage=claim/);
+    assert.match(failed.stderr, /injected write failure/);
   });
-  // Disposable PostgreSQL: force INSERT failure only for this test invocation.
-  await db.$executeRawUnsafe(
-    'CREATE FUNCTION due_worker_reject_run() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW."sourceCommit" = \'' +
-      marker +
-      "' THEN RAISE EXCEPTION 'test run insert failure'; END IF; RETURN NEW; END $$",
-  );
-  await db.$executeRawUnsafe(
-    'CREATE TRIGGER due_worker_reject_run BEFORE INSERT ON "Inges' +
-      'tionRun" FOR EACH ROW EXECUTE FUNCTION due_worker_reject_run' +
-      "()",
-  );
-  try {
-    const publicationsBefore = await db.catalogPublication.count({
-      where: { festivalSlug: slug, source: "INGESTION" },
-    });
-    const failuresBefore = (await db.festivalSource.findUniqueOrThrow({ where: { id: sourceId } }))
-      .consecutiveFailures;
-    const failed = run([], undefined, { GITHUB_SHA: marker });
-    assert.notEqual(failed.status, 0);
-    assert.match(failed.stderr, /test run insert failure/);
-    assert.match(failed.stderr, /db_due_failure_stage=source_setup/);
-    const source = await db.festivalSource.findUniqueOrThrow({ where: { id: sourceId } });
-    assert.equal(source.leaseOwner, null);
-    assert.equal(source.lastError, "pre_attempt_error");
-    assert.equal(source.consecutiveFailures, failuresBefore + 1);
-    assert.ok(
-      source.nextRunAt > new Date(),
-      "pre-attempt failure backs off instead of retaining the lease",
-    );
-    assert.equal(await db.ingestionRun.count({ where: { sourceCommit: marker } }), 0);
-    assert.equal(
-      await db.catalogPublication.count({ where: { festivalSlug: slug, source: "INGESTION" } }),
-      publicationsBefore,
-    );
-  } finally {
-    await db.$executeRawUnsafe('DROP TRIGGER due_worker_reject_run ON "IngestionRun"');
-    await db.$executeRawUnsafe("DROP FUNCTION due_worker_reject_run()");
-  }
+  assert.deepEqual(await read(), before);
 });
 
-test("setup failure releases owned lease even when completion UPDATE throws", async () => {
-  const marker = "setup-completion-" + randomUUID();
-  await db.festivalSource.update({
-    where: { id: sourceId },
-    data: {
-      enabled: true,
-      nextRunAt: new Date(Date.now() - 1000),
-      leaseOwner: null,
-      leaseExpiresAt: null,
-    },
+test("a failing acknowledgement releases the lease without recording an observation", async () => {
+  await makeDue();
+  const before = await read();
+  const acknowledges = `NEW."lastAttemptAt" IS DISTINCT FROM OLD."lastAttemptAt"`;
+  await rejecting("FestivalSource", "UPDATE", acknowledges, async () => {
+    const failed = run();
+    assert.notEqual(failed.status, 0);
+    assert.match(failed.stderr, /injected write failure/);
   });
-  const before = await db.festivalSource.findUniqueOrThrow({ where: { id: sourceId } });
-  await db.$executeRawUnsafe(
-    "CREATE FUNCTION due_worker_setup_reject_run() RETURNS trigge" +
-      'r LANGUAGE plpgsql AS $$ BEGIN IF NEW."sourceCommit" = \'' +
-      marker +
-      "' THEN RAISE EXCEPTION 'test setup insert failure'; END IF; RETURN NEW; END $$",
-  );
-  await db.$executeRawUnsafe(
-    "CREATE TRIGGER due_worker_setup_reject_run BEFORE INSERT ON " +
-      '"IngestionRun" FOR EACH ROW EXECUTE FUNCTION due_worker_setu' +
-      "p_reject_run()",
-  );
-  await db.$executeRawUnsafe(
-    "CREATE FUNCTION due_worker_setup_reject_completion() RETURNS" +
-      ' trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD."festivalSlug" ' +
-      "= '" +
-      slug +
-      ('\' AND NEW."lastAttemptAt" IS DISTINCT FROM OLD."lastAttemptA' +
-        "t\" THEN RAISE EXCEPTION 'test setup completion failure'; END" +
-        " IF; RETURN NEW; END $$"),
-  );
-  await db.$executeRawUnsafe(
-    "CREATE TRIGGER due_worker_setup_reject_completion BEFORE UPD" +
-      'ATE ON "FestivalSource" FOR EACH ROW EXECUTE FUNCTION due_wo' +
-      "rker_setup_reject_completion()",
-  );
-  try {
-    const failed = run([], undefined, { GITHUB_SHA: marker });
-    assert.notEqual(failed.status, 0);
-    assert.match(failed.stderr, /test setup insert failure/);
-    assert.match(failed.stderr, /db_due_failure_stage=source_setup/);
-    assert.doesNotMatch(failed.stderr, /test setup completion failure/);
-    assert.equal(await db.ingestionRun.count({ where: { sourceCommit: marker } }), 0);
-    const source = await db.festivalSource.findUniqueOrThrow({ where: { id: sourceId } });
-    assert.equal(source.leaseOwner, null);
-    assert.equal(source.leaseExpiresAt, null);
-    assert.equal(source.consecutiveFailures, before.consecutiveFailures);
-    assert.equal(source.lastAttemptAt?.getTime() ?? null, before.lastAttemptAt?.getTime() ?? null);
-    assert.equal(source.nextRunAt?.getTime(), before.nextRunAt?.getTime());
-  } finally {
-    await db.$executeRawUnsafe(
-      'DROP TRIGGER due_worker_setup_reject_completion ON "FestivalSource"',
-    );
-    await db.$executeRawUnsafe("DROP FUNCTION due_worker_setup_reject_completion()");
-    await db.$executeRawUnsafe('DROP TRIGGER due_worker_setup_reject_run ON "IngestionRun"');
-    await db.$executeRawUnsafe("DROP FUNCTION due_worker_setup_reject_run()");
-  }
+  const { updatedAt: _claimed, ...after } = await read();
+  const { updatedAt: _before, ...expected } = before;
+  assert.deepEqual(after, expected);
 });
 
-test("failure before attempt persistence records a safe category and releases the lease", async () => {
-  const marker = "fail-" + randomUUID();
-  await db.festivalSource.update({
-    where: { id: sourceId },
-    data: { nextRunAt: new Date(Date.now() - 1000) },
-  });
-  await db.$executeRawUnsafe(
-    "CREATE FUNCTION due_worker_reject_attempt() RETURNS trigger " +
-      "LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test attempt i" +
-      "nsert failure'; END $$",
-  );
-  await db.$executeRawUnsafe(
-    'CREATE TRIGGER due_worker_reject_attempt BEFORE INSERT ON "I' +
-      'ngestionAttempt" FOR EACH ROW EXECUTE FUNCTION due_worker_re' +
-      "ject_attempt()",
-  );
-  try {
-    const publicationsBefore = await db.catalogPublication.count({
-      where: { festivalSlug: slug, source: "INGESTION" },
-    });
-    const failuresBefore = (await db.festivalSource.findUniqueOrThrow({ where: { id: sourceId } }))
-      .consecutiveFailures;
-    const failed = run([], undefined, { GITHUB_SHA: marker });
-    assert.notEqual(failed.status, 0);
-    assert.match(failed.stderr, /test attempt insert failure/);
-    const terminal = await db.ingestionRun.findFirstOrThrow({ where: { sourceCommit: marker } });
-    orphanRunIds.push(terminal.id);
-    assert.equal(terminal.status, "FAILED");
-    assert.ok(terminal.endedAt);
-    assert.equal(await db.ingestionAttempt.count({ where: { runId: terminal.id } }), 0);
-    const source = await db.festivalSource.findUniqueOrThrow({ where: { id: sourceId } });
-    assert.equal(source.leaseOwner, null);
-    assert.equal(source.leaseExpiresAt, null);
-    assert.equal(
-      source.lastError,
-      "pre_attempt_error",
-      "never infer a parser failure or persist raw errors/URLs before an attempt",
-    );
-    assert.equal(source.consecutiveFailures, failuresBefore + 1);
-    assert.ok(source.nextRunAt > new Date());
-    assert.equal(
-      await db.catalogPublication.count({ where: { festivalSlug: slug, source: "INGESTION" } }),
-      publicationsBefore,
-    );
-  } finally {
-    await db.$executeRawUnsafe('DROP TRIGGER due_worker_reject_attempt ON "IngestionAttempt"');
-    await db.$executeRawUnsafe("DROP FUNCTION due_worker_reject_attempt()");
-  }
-});
-
-test("completion UPDATE exception falls back to owner-only release while preserving FAILED run", async () => {
-  const marker = "completion-" + randomUUID();
-  await db.festivalSource.update({
-    where: { id: sourceId },
-    data: {
-      enabled: true,
-      strategies: ["manual_review"],
-      parserKey: "manual_review",
-      nextRunAt: new Date(Date.now() - 1000),
-      leaseOwner: null,
-      leaseExpiresAt: null,
-    },
-  });
-  const before = await db.festivalSource.findUniqueOrThrow({ where: { id: sourceId } });
-  const output = path.join(dir, "blocked-completion");
-  await mkdir(path.join(output, slug + ".json"), { recursive: true });
-  await db.$executeRawUnsafe(
-    "CREATE FUNCTION due_worker_reject_completion() RETURNS trigg" +
-      'er LANGUAGE plpgsql AS $$ BEGIN IF OLD."festivalSlug" = \'' +
-      slug +
-      ('\' AND NEW."lastAttemptAt" IS DISTINCT FROM OLD."lastAttemptA' +
-        "t\" THEN RAISE EXCEPTION 'test completion write failure'; END" +
-        " IF; RETURN NEW; END $$"),
-  );
-  await db.$executeRawUnsafe(
-    "CREATE TRIGGER due_worker_reject_completion BEFORE UPDATE ON" +
-      ' "FestivalSource" FOR EACH ROW EXECUTE FUNCTION due_worker_r' +
-      "eject_completion()",
-  );
-  try {
-    const failed = run([], output, { GITHUB_SHA: marker });
-    assert.notEqual(failed.status, 0);
-    assert.match(failed.stderr, /EISDIR/);
-    assert.doesNotMatch(failed.stderr, /test completion write failure/);
-    const terminal = await db.ingestionRun.findFirstOrThrow({ where: { sourceCommit: marker } });
-    orphanRunIds.push(terminal.id);
-    assert.equal(terminal.status, "FAILED");
-    assert.ok(terminal.endedAt);
-    const source = await db.festivalSource.findUniqueOrThrow({ where: { id: sourceId } });
-    assert.equal(source.leaseOwner, null);
-    assert.equal(source.leaseExpiresAt, null);
-    assert.equal(source.lastAttemptAt?.getTime() ?? null, before.lastAttemptAt?.getTime() ?? null);
-    assert.equal(source.lastError, before.lastError);
-    assert.equal(source.consecutiveFailures, before.consecutiveFailures);
-    assert.equal(source.nextRunAt?.getTime(), before.nextRunAt?.getTime());
-  } finally {
-    await db.$executeRawUnsafe('DROP TRIGGER due_worker_reject_completion ON "FestivalSource"');
-    await db.$executeRawUnsafe("DROP FUNCTION due_worker_reject_completion()");
-  }
-});
-
-test("both cleanup writes failing preserve the original error and terminal run", async () => {
-  const marker = "cleanup-" + randomUUID();
-  await db.festivalSource.update({
-    where: { id: sourceId },
-    data: {
-      enabled: true,
-      strategies: ["manual_review"],
-      parserKey: "manual_review",
-      nextRunAt: new Date(Date.now() - 1000),
-      leaseOwner: null,
-      leaseExpiresAt: null,
-    },
-  });
-  const output = path.join(dir, "blocked-cleanup");
-  await mkdir(path.join(output, slug + ".json"), { recursive: true });
-  await db.$executeRawUnsafe(
-    "CREATE FUNCTION due_worker_reject_cleanup() RETURNS trigger " +
-      'LANGUAGE plpgsql AS $$ BEGIN IF OLD."festivalSlug" = \'' +
-      slug +
-      ('\' AND OLD."leaseOwner" IS NOT NULL AND NEW."leaseOwner" IS N' +
-        "ULL THEN RAISE EXCEPTION 'test cleanup failure'; END IF; RET" +
-        "URN NEW; END $$"),
-  );
-  await db.$executeRawUnsafe(
-    'CREATE TRIGGER due_worker_reject_cleanup BEFORE UPDATE ON "F' +
-      'estivalSource" FOR EACH ROW EXECUTE FUNCTION due_worker_reje' +
-      "ct_cleanup()",
-  );
-  try {
-    const failed = run([], output, { GITHUB_SHA: marker });
-    assert.notEqual(failed.status, 0);
-    assert.match(failed.stderr, /EISDIR/);
-    assert.doesNotMatch(
-      failed.stderr,
-      /test cleanup failure/,
-      "the original file error stays primary",
-    );
-    const terminal = await db.ingestionRun.findFirstOrThrow({ where: { sourceCommit: marker } });
-    orphanRunIds.push(terminal.id);
-    assert.equal(terminal.status, "FAILED");
-    assert.ok(terminal.endedAt);
-    const source = await db.festivalSource.findUniqueOrThrow({ where: { id: sourceId } });
-    assert.notEqual(
-      source.leaseOwner,
-      null,
-      "both cleanup writes were rejected; TTL still fences the abandoned owner",
-    );
-  } finally {
-    await db.$executeRawUnsafe('DROP TRIGGER due_worker_reject_cleanup ON "FestivalSource"');
-    await db.$executeRawUnsafe("DROP FUNCTION due_worker_reject_cleanup()");
-    await db.festivalSource.update({
-      where: { id: sourceId },
-      data: { leaseOwner: null, leaseExpiresAt: null },
-    });
-  }
-});
-
-test("publication survives notification failure and independent drain recovers once", async () => {
+test("a published event waits in the outbox and the independent drain records it once", async () => {
   const user = await db.user.create({
     data: { email: slug + "@example.test", passwordHash: "unused", emailVerifiedAt: new Date() },
   });
@@ -599,33 +233,22 @@ test("publication survives notification failure and independent drain recovers o
   });
   let lateUser;
   try {
-    await db.festivalSource.update({
-      where: { id: sourceId },
-      data: {
-        nextRunAt: new Date(Date.now() - 1000),
-        strategies: ["json_ld_event"],
-        parserKey: "json_ld_event",
-      },
-    });
     // The start and end dates change to the same value: two changes, one
     // notification dedupe key. existing sequential upsert keeps the first.
-    const duplicateFixture = path.join(dir, "duplicate-event-key.html");
-    await writeFile(
-      duplicateFixture,
-      fixture.replace(
-        '"startDate":"2027-07-07"',
-        '"startDate":"2027-07-07","endDate":"2027-07-07"',
-      ),
+    const { festivals } = await readCatalog({ database: db });
+    const festival = festivals.find((item) => item.slug === slug);
+    const observedAt = new Date().toISOString();
+    const result = evaluateCandidate(
+      festival,
+      proposedCandidate({ festivalSlug: slug, url: page, editionYear: 2027 }, observedAt, {
+        startDate: "2027-07-07",
+        endDate: "2027-07-07",
+      }),
     );
-    const published = run(["--fixture=" + duplicateFixture], undefined, {
-      NOTIFICATION_EVENTS_URL: "http://127.0.0.1:1/events",
-      INTERNAL_API_SECRET: "disposable-test-secret",
-    });
-    assert.equal(published.status, 0, published.stderr);
-    const summary = JSON.parse(published.stdout);
-    assert.equal(summary.published, 1);
-    assert.equal(summary.results[0].changes, 2, "fixture must produce two date changes");
-    assert.equal(summary.notificationEvents, 1, "stage only one event for duplicate key");
+    assert.equal(result.changes.length, 2, "fixture must produce two date changes");
+    const notificationEvents = notificationEventsForChanges(festival, result.changes, observedAt);
+    const { id: attemptId } = await stageCandidate(db, result, { sourceCommit: slug });
+    await publishStaged(db, { attemptId, result, sourceCommit: slug, notificationEvents });
     const publication = await db.catalogPublication.findFirstOrThrow({
       where: { festivalSlug: slug, source: "INGESTION" },
     });
@@ -709,154 +332,11 @@ test("publication survives notification failure and independent drain recovers o
       (await db.ingestionNotificationOutbox.findUniqueOrThrow({ where: { id: outbox[0].id } }))
         .deliveredAt,
     );
-    assert.deepEqual(JSON.parse(run().stdout), { status: "NO_DUE_SOURCES", attempted: 0 });
   } finally {
     await db.user.delete({ where: { id: reenabledUser.id } });
     if (lateUser) await db.user.delete({ where: { id: lateUser.id } });
     await db.notificationDelivery.deleteMany({ where: { userId: user.id } });
     await db.notificationPreference.deleteMany({ where: { userId: user.id } });
     await db.user.delete({ where: { id: user.id } });
-  }
-});
-
-async function within(promise, ms, message) {
-  let timer;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise((_resolve, reject) => {
-        timer = setTimeout(() => reject(new Error(message)), ms);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-test("in-flight source edit or reclaim rejects publication and unchanged lease completion", async () => {
-  const publicationsBefore = await db.catalogPublication.count({
-    where: { festivalSlug: slug, source: "INGESTION" },
-  });
-  for (const change of ["edit", "reclaim", "unchanged-edit"]) {
-    await db.festivalEdition.updateMany({
-      where: {
-        festivalId: (await db.festivalSource.findUniqueOrThrow({ where: { id: sourceId } }))
-          .festivalId,
-      },
-      data: {
-        startDate: change === "unchanged-edit" ? new Date("2027-07-07T00:00:00.000Z") : null,
-      },
-    });
-    let respond;
-    let requested;
-    const request = new Promise((resolve) => {
-      requested = resolve;
-    });
-    const server = createServer((_req, res) => {
-      respond = () => {
-        res.writeHead(200, { "content-type": "text/html" });
-        res.end(fixture);
-      };
-      requested();
-    });
-    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const address = server.address();
-    await db.festivalSource.update({
-      where: { id: sourceId },
-      data: {
-        strategies: ["json_ld_event"],
-        parserKey: "json_ld_event",
-        fetchUrl: "http://127.0.0.1:" + address.port + "/fixture",
-        nextRunAt: new Date(Date.now() - 1000),
-        leaseOwner: null,
-        leaseExpiresAt: null,
-      },
-    });
-    const child = spawn(
-      process.execPath,
-      [
-        "scripts/ingest-festivals.mjs",
-        "--db-due",
-        "--publish",
-        "--output=" + path.join(dir, "concurrent-" + change),
-      ],
-      {
-        env: {
-          ...process.env,
-          APP_URL: "",
-          NOTIFICATION_EVENTS_URL: "",
-          INTERNAL_API_SECRET: "",
-          NOTIFICATION_DELIVERY_REQUIRED: "false",
-        },
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
-    let stderr = "";
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk;
-    });
-    try {
-      await within(request, 10_000, "Worker fetch did not start");
-      if (change === "edit" || change === "unchanged-edit") {
-        await db.festivalSource.update({
-          where: { id: sourceId },
-          data: { cadenceSeconds: 172800, updatedAt: new Date(Date.now() + 60_000) },
-        });
-      } else {
-        await db.festivalSource.update({
-          where: { id: sourceId },
-          data: { leaseExpiresAt: new Date(Date.now() - 1000) },
-        });
-        const [reclaimed] = await claimDueSources(db, {
-          owner: randomUUID(),
-          now: new Date(),
-          limit: 1,
-          ttlMs: 30_000,
-        });
-        assert.equal(reclaimed.id, sourceId);
-      }
-      respond();
-      const [code] = await within(once(child, "close"), 10_000, "Worker did not exit");
-      assert.notEqual(code, 0, stderr);
-      assert.match(stderr, /Ingestion source lease is no longer active/);
-      assert.match(
-        stderr,
-        new RegExp(
-          `db_due_failure_stage=${change === "unchanged-edit" ? "lease_completion" : "publication"}`,
-        ),
-      );
-      assert.equal(
-        await db.catalogPublication.count({ where: { festivalSlug: slug, source: "INGESTION" } }),
-        publicationsBefore,
-      );
-      const source = await db.festivalSource.findUniqueOrThrow({ where: { id: sourceId } });
-      if (change === "reclaim") assert.notEqual(source.leaseOwner, null);
-      else {
-        assert.equal(source.cadenceSeconds, 172800);
-        assert.equal(source.leaseOwner, null);
-        assert.equal(source.leaseExpiresAt, null);
-      }
-      const latest = await db.ingestionRun.findFirstOrThrow({
-        where: { attempts: { some: { festivalSlug: slug } } },
-        orderBy: { startedAt: "desc" },
-      });
-      assert.equal(latest.status, "FAILED");
-      const candidate = await db.ingestionCandidate.findFirstOrThrow({
-        where: { runId: latest.id },
-      });
-      assert.equal(candidate.publishable, change !== "unchanged-edit");
-      if (change === "unchanged-edit") {
-        const attempt = await db.ingestionAttempt.findFirstOrThrow({
-          where: { runId: latest.id, festivalSlug: slug },
-        });
-        assert.equal(attempt.status, "UNCHANGED");
-        assert.equal(source.lastError, null);
-      }
-    } finally {
-      child.kill();
-      server.closeAllConnections();
-      server.close();
-    }
   }
 });

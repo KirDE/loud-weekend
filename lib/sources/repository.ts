@@ -1,32 +1,21 @@
 import { Prisma, PrismaClient, type FestivalSource as SourceRow } from "@prisma/client";
-import { hasOfficialMarkupAdapter } from "../ingestion/adapters/official-markup.ts";
 import type { FestivalSource, ParserStrategy, RefreshPolicy } from "../ingestion/types.ts";
 
 type Database = PrismaClient | Prisma.TransactionClient;
-type SourceLane = "legacy" | "recipe";
-type LegacySelection = { legacySelectionGeneration: number };
-type LegacySourceIdentity = Pick<
-  ConfiguredSource,
-  "id" | "festivalSlug" | "url" | "editionYear" | "parserKey"
-> &
-  LegacySelection;
-const legacySelection = {
-  OR: [{ recipeActivation: { is: null } }, { recipeActivation: { is: { revision: null } } }],
-} satisfies Prisma.FestivalSourceWhereInput;
 const strategies: ParserStrategy[] = [
   "json_ld_event",
   "html_fallback",
   "official_markup",
   "manual_review",
 ];
-const cadence: Record<RefreshPolicy, number> = {
+/** Seconds between regular checks of each stored refresh policy. */
+export const refreshCadence: Record<RefreshPolicy, number> = {
   daily: 86400,
   every_3_days: 259200,
   weekly: 604800,
   archived: 2592000,
 };
-const policies = Object.keys(cadence);
-class SourceValidationError extends Error {}
+const policies = Object.keys(refreshCadence);
 
 function validUrl(value: string): boolean {
   try {
@@ -44,50 +33,35 @@ function validUrl(value: string): boolean {
   }
 }
 
-export function sourceParserKey(
-  source: Pick<FestivalSource, "festivalSlug" | "strategies">,
-  lane: SourceLane = "legacy",
-): string {
+/** The stored parser key repeats the strategy list; only a selected recipe runs a source. */
+function sourceParserKey(source: Pick<FestivalSource, "festivalSlug" | "strategies">): string {
   if (
     !Array.isArray(source.strategies) ||
     !source.strategies.length ||
     source.strategies.some((value) => !strategies.includes(value)) ||
     new Set(source.strategies).size !== source.strategies.length
   )
-    throw new SourceValidationError("Invalid parser strategies");
+    throw new Error("Invalid parser strategies");
   if (source.strategies.includes("manual_review") && source.strategies.length !== 1)
-    throw new SourceValidationError("Manual parser cannot be combined");
-  // A selected recipe keeps the old key as source metadata. Legacy execution still needs the adapter.
-  if (
-    lane === "legacy" &&
-    source.strategies.includes("official_markup") &&
-    !hasOfficialMarkupAdapter(source.festivalSlug)
-  )
-    throw new SourceValidationError("Unknown official parser for " + source.festivalSlug);
+    throw new Error("Manual parser cannot be combined");
   return (
     source.strategies.join("+") +
     (source.strategies.includes("official_markup") ? ":" + source.festivalSlug : "")
   );
 }
 
-function validateSourceForLane(
-  source: FestivalSource & { parserKey?: string },
-  lane: SourceLane,
-): string {
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(source.festivalSlug))
-    throw new SourceValidationError("Invalid festival slug");
+export function validateSource(source: FestivalSource & { parserKey?: string }): string {
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(source.festivalSlug)) throw new Error("Invalid festival slug");
   if (!validUrl(source.url) || (source.fetchUrl !== undefined && !validUrl(source.fetchUrl)))
-    throw new SourceValidationError("Invalid source or fetch URL");
+    throw new Error("Invalid source or fetch URL");
   if (
     !Number.isInteger(source.editionYear) ||
     source.editionYear < 2000 ||
     source.editionYear > 2100
   )
-    throw new SourceValidationError("Invalid source edition");
-  if (!policies.includes(source.refreshPolicy))
-    throw new SourceValidationError("Invalid refresh policy");
-  if (typeof source.enabled !== "boolean")
-    throw new SourceValidationError("Invalid source enabled flag");
+    throw new Error("Invalid source edition");
+  if (!policies.includes(source.refreshPolicy)) throw new Error("Invalid refresh policy");
+  if (typeof source.enabled !== "boolean") throw new Error("Invalid source enabled flag");
   if (source.followLinkPattern !== undefined) {
     const pattern = source.followLinkPattern;
     if (
@@ -98,11 +72,11 @@ function validateSourceForLane(
       /[()|]/.test(pattern) ||
       /\\[1-9]/.test(pattern)
     )
-      throw new SourceValidationError("Unsafe follow-link regex");
+      throw new Error("Unsafe follow-link regex");
     try {
       new RegExp(pattern, "i");
     } catch {
-      throw new SourceValidationError("Invalid follow-link regex");
+      throw new Error("Invalid follow-link regex");
     }
   }
   if (
@@ -115,31 +89,11 @@ function validateSourceForLane(
           !/^[a-z0-9-]+$/i.test(key) || typeof value !== "string" || /[\r\n]/.test(value),
       ))
   )
-    throw new SourceValidationError("Invalid request headers");
-  const key = sourceParserKey(source, lane);
+    throw new Error("Invalid request headers");
+  const key = sourceParserKey(source);
   if (source.parserKey !== undefined && source.parserKey !== key)
-    throw new SourceValidationError("Unknown or mismatched parser key: " + source.parserKey);
+    throw new Error("Unknown or mismatched parser key: " + source.parserKey);
   return key;
-}
-
-export function validateSource(source: FestivalSource & { parserKey?: string }): string {
-  return validateSourceForLane(source, "legacy");
-}
-
-export function hasLegacySourceParser(
-  source: Pick<SourceRow, "festivalSlug" | "strategies" | "parserKey">,
-) {
-  try {
-    return (
-      sourceParserKey({
-        festivalSlug: source.festivalSlug,
-        strategies: source.strategies as ParserStrategy[],
-      }) === source.parserKey
-    );
-  } catch (error) {
-    if (error instanceof SourceValidationError) return false;
-    throw error;
-  }
 }
 
 export type ConfiguredSource = FestivalSource & {
@@ -157,7 +111,6 @@ export type ConfiguredSource = FestivalSource & {
 
 export function mapSource(
   row: SourceRow & { edition?: { festivalId: string; year: number } | null },
-  lane: SourceLane = "legacy",
 ): ConfiguredSource {
   const headers = row.requestHeaders;
   if (
@@ -179,10 +132,7 @@ export function mapSource(
     ...(headers ? { headers: headers as Record<string, string> } : {}),
     ...(row.manualReviewReason ? { manualReviewReason: row.manualReviewReason } : {}),
   };
-  if (
-    !row.parserKey ||
-    validateSourceForLane({ ...source, parserKey: row.parserKey }, lane) !== row.parserKey
-  )
+  if (!row.parserKey || validateSource({ ...source, parserKey: row.parserKey }) !== row.parserKey)
     throw new Error("Unconfigured parser");
   if (
     (row.enabled && (!row.festivalId || !row.editionId)) ||
@@ -209,60 +159,14 @@ export function mapSource(
   };
 }
 
-function readConfiguredSourceRows(db: Database, where: Prisma.FestivalSourceWhereInput) {
-  return db.festivalSource.findMany({
-    where,
-    include: {
-      edition: { select: { festivalId: true, year: true } },
-      recipeActivation: { select: { revision: true, generation: true } },
-    },
-    orderBy: [{ festivalSlug: "asc" }, { url: "asc" }],
-  });
-}
-
 export async function listConfiguredSources(
   db: Database,
   festivalSlug?: string,
 ): Promise<ConfiguredSource[]> {
-  const rows = await readConfiguredSourceRows(db, { festivalSlug });
-  return rows.map((row) =>
-    mapSource(row, row.recipeActivation?.revision == null ? "legacy" : "recipe"),
-  );
-}
-
-export async function listLegacyConfiguredSources(
-  db: Database,
-  festivalSlug?: string,
-): Promise<(ConfiguredSource & LegacySelection)[]> {
-  const rows = await readConfiguredSourceRows(db, { festivalSlug, ...legacySelection });
-  return rows.map((row) => ({
-    ...mapSource(row),
-    legacySelectionGeneration: row.recipeActivation?.generation ?? 0,
-  }));
-}
-
-export async function assertLegacySourceExecution(db: Database, source: LegacySourceIdentity) {
-  const row = await db.festivalSource.findFirst({
-    where: {
-      id: source.id,
-      festivalSlug: source.festivalSlug,
-      url: source.url,
-      editionYear: source.editionYear,
-      parserKey: source.parserKey,
-      enabled: true,
-      ...legacySelection,
-    },
-    select: { recipeActivation: { select: { generation: true } } },
+  const rows = await db.festivalSource.findMany({
+    where: { festivalSlug },
+    include: { edition: { select: { festivalId: true, year: true } } },
+    orderBy: [{ festivalSlug: "asc" }, { url: "asc" }],
   });
-  if (!row || (row.recipeActivation?.generation ?? 0) !== source.legacySelectionGeneration)
-    throw new Error("Source no longer allows legacy ingestion from the collected selection");
-}
-
-/** Serialize a no-lease legacy write with activation without holding a lock across fetch. */
-export async function lockLegacySourceExecution(
-  tx: Prisma.TransactionClient,
-  source: LegacySourceIdentity,
-) {
-  await tx.$queryRaw`SELECT id FROM "FestivalSource" WHERE id = ${source.id} FOR SHARE`;
-  await assertLegacySourceExecution(tx, source);
+  return rows.map(mapSource);
 }

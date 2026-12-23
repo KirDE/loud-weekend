@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const PAYLOGIC_API = "https://shopping-api.paylogic.com";
+const PAYLOGIC_API = "https://shopping-api.paylogic.com";
 const id = z.string().regex(/^[a-f0-9]{32}$/u);
 const sale = { provider: z.literal("paylogic"), saleId: id };
 const event = z.strictObject({
@@ -22,7 +22,7 @@ export const paylogicConfig = z.discriminatedUnion("by", [
   z.strictObject({ ...sale, by: z.literal("sale") }),
 ]);
 type EventConfig = z.infer<typeof event>;
-export type PaylogicConfig = z.infer<typeof paylogicConfig>;
+type PaylogicConfig = z.infer<typeof paylogicConfig>;
 
 export function paylogicScope(config: EventConfig): { namespace: string; productId: string };
 export function paylogicScope(config: PaylogicConfig): { namespace: string; productId?: string };
@@ -45,7 +45,7 @@ export function paylogicRoutes(input: PaylogicConfig) {
 }
 
 const timestamp = z.iso.datetime({ offset: true });
-export const paylogicPeriod = (a: unknown, b: unknown) =>
+const paylogicPeriod = (a: unknown, b: unknown) =>
   typeof a === "string" &&
   typeof b === "string" &&
   timestamp.safeParse(a).success &&
@@ -236,7 +236,7 @@ type ReadPublicJson = (url: string, headers?: Record<string, string>) => Promise
 
 /** API-issued anonymous storefront token is forwarded unchanged only to the
  * reviewed GET, never sign-in, customer, order, cart, voucher or reservation. */
-export async function readPaylogicStock(input: PaylogicConfig, get: ReadPublicJson) {
+async function readPaylogicStock(input: PaylogicConfig, get: ReadPublicJson) {
   const config = paylogicConfig.parse(input);
   const { saleUrl, stockUrl } = paylogicRoutes(config);
   const sale = await get(saleUrl);

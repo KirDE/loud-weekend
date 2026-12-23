@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { build, transform } from "esbuild";
-import { parseBrutalAssaultVenue } from "../lib/ingestion/adapters/brutal-assault-venue.ts";
+import { parsePlace } from "./support/browser-parser.ts";
 import {
   MAX_RECIPE_PROGRAM_BYTES,
   MAX_RECIPE_PROGRAM_OUTPUT_BYTES,
@@ -16,7 +16,7 @@ import {
   runnerForBinding,
 } from "../lib/ingestion/recipe-program/runner.ts";
 import { runStoredRecipeVerification } from "../lib/ingestion/recipe-program/stored-verification.ts";
-import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
+import { jsonDigest } from "../lib/ingestion/recipes/json-digest.ts";
 import { createProgramAcquirer } from "../lib/ingestion/recipes/acquisition.ts";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
 import { validateStoredRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
@@ -258,8 +258,8 @@ test("reviewed single-entry role proof reaches native selection without admissio
     authorityAuditId: "approved",
     programSha256: draft.programSha256,
     manifestSha256: sealed.sha256,
-    outputSha256: migrationDigest(output.value),
-    baselineSha256: migrationDigest(baseline),
+    outputSha256: jsonDigest(output.value),
+    baselineSha256: jsonDigest(baseline),
     expiresAt,
     acquisition,
     allowedFields: ["startDate", "endDate"],
@@ -833,18 +833,17 @@ test("oversized inputs and exhausted runtime resources fail closed without losin
   assert.deepEqual(await runRecipeProgram(normal, input), parsed({ ok: true }));
 });
 
+const placePage =
+  "<h1>Edition 2027</h1><address data-point='50.25,15.75'>Old <b>Fortress</b></address>";
+
 test("an existing browser-compatible Cheerio parser can be bundled verbatim into a DB version", async () => {
-  const body = await readFile(
-    new URL("./fixtures/brutal-assault/about-venue.html", import.meta.url),
-    "utf8",
-  );
-  const expected = parseBrutalAssaultVenue(body, editionYear);
+  const expected = parsePlace(placePage, editionYear);
   assert(expected);
   const { outputFiles } = await build({
     stdin: {
       contents: `
-        import { parseBrutalAssaultVenue } from "./lib/ingestion/adapters/brutal-assault-venue.ts";
-        globalThis.parse = (input) => parseBrutalAssaultVenue(input.documents[0].body, input.editionYear);
+        import { parsePlace } from "./tests/support/browser-parser.ts";
+        globalThis.parse = (input) => parsePlace(input.documents[0].body, input.editionYear);
       `,
       resolveDir: fileURLToPath(new URL("../", import.meta.url)),
     },
@@ -858,22 +857,15 @@ test("an existing browser-compatible Cheerio parser can be bundled verbatim into
   const bundle = outputFiles[0].text;
   assert(Buffer.byteLength(bundle) < MAX_RECIPE_PROGRAM_BYTES);
   assert.deepEqual(
-    await runRecipeProgram(bundle, { editionYear, documents: [{ ...document, body }] }),
+    await runRecipeProgram(bundle, { editionYear, documents: [{ ...document, body: placePage }] }),
     parsed(expected),
   );
 });
 
-test("the pinned browser preload runs readable adapter source with DOM and standard URL support", async () => {
-  const body = await readFile(
-    new URL("./fixtures/brutal-assault/about-venue.html", import.meta.url),
-    "utf8",
-  );
-  const adapter = await readFile(
-    new URL("../lib/ingestion/adapters/brutal-assault-venue.ts", import.meta.url),
-    "utf8",
-  );
+test("the pinned browser preload runs readable parser source with DOM and standard URL support", async () => {
+  const parser = await readFile(new URL("./support/browser-parser.ts", import.meta.url), "utf8");
   const { code } = await transform(
-    adapter
+    parser
       .replace('import { load } from "cheerio";', "const { load } = cheerio;")
       .replaceAll("export ", ""),
     { loader: "ts" },
@@ -885,7 +877,7 @@ test("the pinned browser preload runs readable adapter source with DOM and stand
       const doc = input.documents[0];
       const relative = new URL("../artists/act?edition=2027", doc.url);
       return {
-        ...parseBrutalAssaultVenue(doc.body, input.editionYear),
+        ...parsePlace(doc.body, input.editionYear),
         relative: relative.pathname,
         year: relative.searchParams.get("edition"),
         host: new URL("https://música.example.test/").hostname,
@@ -895,9 +887,9 @@ test("the pinned browser preload runs readable adapter source with DOM and stand
   `;
   assert(Buffer.byteLength(program) < 4000);
   assert.deepEqual(
-    await runRecipeProgram(program, { editionYear, documents: [{ ...document, body }] }),
+    await runRecipeProgram(program, { editionYear, documents: [{ ...document, body: placePage }] }),
     parsed({
-      ...parseBrutalAssaultVenue(body, editionYear),
+      ...parsePlace(placePage, editionYear),
       relative: "/artists/act",
       year: "2027",
       host: "xn--msica-7ua.example.test",

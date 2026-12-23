@@ -104,7 +104,12 @@ import {
 } from "@/lib/ingestion/recipes/schema";
 import { inspectRecipeShadow } from "@/lib/ingestion/recipes/shadow";
 import { recipeSourceAuthorityReview } from "@/lib/ingestion/recipes/source-authority";
-import { moveRecipeSource, moveSourceInput } from "@/lib/ingestion/recipes/source-move";
+import {
+  moveRecipeSource,
+  moveSourceInput,
+  registerRecipeSource,
+  registerSourceInput,
+} from "@/lib/ingestion/recipes/source-move";
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
 const captures = z.array(captureInput).min(1).max(MAX_DOCUMENTS);
@@ -154,6 +159,7 @@ const input = z.discriminatedUnion("operation", [
   earlyObservationInput,
   scheduleFirstCheckInput,
   moveSourceInput,
+  registerSourceInput,
   z.strictObject({
     operation: z.literal("compare"),
     sourceId: id,
@@ -395,6 +401,8 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       return reply(await scheduleFirstCheck(db, command, actorId));
     case "moveSource":
       return reply(await moveRecipeSource(db, command, actorId));
+    case "registerSource":
+      return reply(await registerRecipeSource(db, command, actorId));
     case "observeEarly": {
       const result = await observeRecipeEarly(db, command, actorId);
       return reply(

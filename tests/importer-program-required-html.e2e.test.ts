@@ -3,15 +3,11 @@ import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
-import {
-  drainImportEvents,
-  prepareImportEvent,
-  verifyDispatchEvent,
-} from "../lib/ingestion/import-events.ts";
+import { drainImportEvents, verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
 import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { RECIPE_PROGRAM_ENGINE, runnerForBinding } from "../lib/ingestion/recipe-program/runner.ts";
-import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
+import { jsonDigest } from "../lib/ingestion/recipes/json-digest.ts";
 import {
   changeRecipeActivation,
   findRecipeActivationReceipt,
@@ -33,6 +29,7 @@ import {
   programCandidateReviewEvent,
   programRepairEvent,
   readRecipeImportEvent,
+  prepareRecipeImportEvent,
 } from "../lib/ingestion/recipes/import-event.ts";
 import { reviewProgramCandidateHold } from "../lib/ingestion/recipes/program-candidate-hold.ts";
 import { programCaptureInput } from "../lib/ingestion/recipes/program-captures.ts";
@@ -332,8 +329,8 @@ async function exerciseRequiredHtml(
     expiresAt,
     programSha256: sealed.manifest.programSha256,
     manifestSha256: sealed.sha256,
-    baselineSha256: migrationDigest(before),
-    outputSha256: migrationDigest(output.value),
+    baselineSha256: jsonDigest(before),
+    outputSha256: jsonDigest(output.value),
   });
   const select = {
     ...scope,
@@ -566,7 +563,9 @@ async function exerciseRequiredHtml(
     assert.deepEqual(changed.result, { status: "reviewPending" });
     const pending = await readRecipeImportEvent(db, changed.attemptId);
     assert(pending?.profile === "candidate" && pending.decision === "completeCandidateHold");
-    const fresh = programCandidateReviewEvent.parse((await prepareImportEvent(db, pending)).event);
+    const fresh = programCandidateReviewEvent.parse(
+      (await prepareRecipeImportEvent(db, pending)).event,
+    );
     const inspection = await reviewProgramCandidateHold(db, {
       operation: "inspectProgramCandidateEvent",
       actorId: OPERATOR_ID,
@@ -623,7 +622,7 @@ async function exerciseRequiredHtml(
       const warning = await readRecipeImportEvent(db, last.attemptId);
       assert(warning?.profile === "candidate" && warning.decision === "completeCandidateHold");
       const fresh = programCandidateReviewEvent.parse(
-        (await prepareImportEvent(db, warning)).event,
+        (await prepareRecipeImportEvent(db, warning)).event,
       );
       const inspectionHold = await reviewProgramCandidateHold(db, {
         operation: "inspectProgramCandidateEvent",
@@ -641,7 +640,7 @@ async function exerciseRequiredHtml(
       assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
       const pending = await readRecipeImportEvent(db, failed.attemptId);
       assert(pending?.profile === "program-repair");
-      const event = programRepairEvent.parse((await prepareImportEvent(db, pending)).event);
+      const event = programRepairEvent.parse((await prepareRecipeImportEvent(db, pending)).event);
       const repair = { event, actorId: OPERATOR_ID };
       const inspection = await reviewProgramRepairEvent(db, {
         ...repair,
