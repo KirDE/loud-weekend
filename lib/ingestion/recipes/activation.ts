@@ -8,7 +8,7 @@ import {
   readReviewedPageRepair,
   replayReviewedPageRepair,
 } from "../recipe-program/repair-proposal.ts";
-import { migrationDigest } from "../recipe-migration-parity.ts";
+import { jsonDigest } from "./json-digest.ts";
 import {
   admissionSelectionEvidence,
   verifyAdmissionSelection,
@@ -932,7 +932,7 @@ export async function changeRecipeActivation(
               proof.registrationAuditId,
             )) ||
             baseline.version !== version ||
-            migrationDigest(baseline) !== proof.baselineSha256 ||
+            jsonDigest(baseline) !== proof.baselineSha256 ||
             proof.expiresAt <= now
           )
             throw new RecipeSelectionConflictError(

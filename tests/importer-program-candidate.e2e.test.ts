@@ -32,7 +32,7 @@ import { MAX_SERIALIZED_RESULT_BYTES } from "../lib/ingestion/recipe-program/pro
 import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
 import { prepareProgramRepair } from "../lib/ingestion/recipe-program/repair-proposal.ts";
 import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
-import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
+import { jsonDigest } from "../lib/ingestion/recipes/json-digest.ts";
 import { createProgramAcquirer } from "../lib/ingestion/recipes/acquisition.ts";
 import {
   changeRecipeActivation,
@@ -984,8 +984,8 @@ async function fixture(
     expiresAt,
     programSha256: sealed.manifest.programSha256,
     manifestSha256: sealed.sha256,
-    baselineSha256: migrationDigest(await baseline()),
-    outputSha256: migrationDigest(result.value),
+    baselineSha256: jsonDigest(await baseline()),
+    outputSha256: jsonDigest(result.value),
   };
   if (camping) {
     const approved = programEvidence.evidenceAuthority.camping!;
@@ -1098,7 +1098,7 @@ async function fixture(
           programEvidence: {
             ...programEvidence,
             manifestSha256: oversizeManifest.sha256,
-            outputSha256: migrationDigest(parser.value),
+            outputSha256: jsonDigest(parser.value),
           },
         },
       }),
@@ -2059,8 +2059,8 @@ async function prepareStockStylesheetSelection(
     expiresAt,
     programSha256: sealed.manifest.programSha256,
     manifestSha256: sealed.sha256,
-    baselineSha256: migrationDigest(await f.baseline()),
-    outputSha256: migrationDigest(raw.value),
+    baselineSha256: jsonDigest(await f.baseline()),
+    outputSha256: jsonDigest(raw.value),
   };
   return {
     ...identity,
@@ -2711,8 +2711,8 @@ async function exerciseChainedSelection(t: TestContext, creation: boolean) {
         authorityAuditId,
         programSha256: draft.programSha256,
         manifestSha256: control.sha256,
-        baselineSha256: migrationDigest(baseline),
-        outputSha256: migrationDigest(preview.value),
+        baselineSha256: jsonDigest(baseline),
+        outputSha256: jsonDigest(preview.value),
         expiresAt,
         acquisition,
         profile: "candidate",
@@ -4215,8 +4215,8 @@ for (const mode of ["siblings", "selected", "localized"]) {
           },
         },
         manifestSha256: sealed.sha256,
-        baselineSha256: migrationDigest(await f.baseline()),
-        outputSha256: migrationDigest(result.value),
+        baselineSha256: jsonDigest(await f.baseline()),
+        outputSha256: jsonDigest(result.value),
       });
       const target = { revision: 1, captures, programEvidence };
       const select = {
@@ -4432,8 +4432,8 @@ for (const mode of ["follow rule", "fetch URL", "canonical path"]) {
       expiresAt,
       programSha256: draft.programSha256,
       manifestSha256: sealed.sha256,
-      baselineSha256: migrationDigest(await f.baseline()),
-      outputSha256: migrationDigest(result.value),
+      baselineSha256: jsonDigest(await f.baseline()),
+      outputSha256: jsonDigest(result.value),
     });
     const select = () =>
       changeRecipeActivation(db, {
@@ -4739,8 +4739,8 @@ test("stored verification binds publication and survives a parser-only repair", 
         ...f.programEvidence,
         expiresAt: expiry,
         manifestSha256: priorSeal.sha256,
-        outputSha256: migrationDigest(old.value),
-        baselineSha256: migrationDigest(await f.baseline()),
+        outputSha256: jsonDigest(old.value),
+        baselineSha256: jsonDigest(await f.baseline()),
       },
     },
   });

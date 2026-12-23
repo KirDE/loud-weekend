@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { migrationDigest } from "../recipe-migration-parity.ts";
+import { jsonDigest } from "./json-digest.ts";
 import type { Capture } from "./capture.ts";
 import { loadApplicableStoredRecipeDraft } from "./drafts.ts";
 import { programCaptureInput } from "./program-captures.ts";
@@ -155,5 +155,5 @@ export async function matchesProgramStockStylesheetReplay(
   ]);
   const { runnerForBinding } = await import("../recipe-program/runner.ts");
   const result = await runnerForBinding(draft.binding)(draft.recipe.source, input);
-  return result.status === "parsed" && migrationDigest(result.value) === previous.outputSha256;
+  return result.status === "parsed" && jsonDigest(result.value) === previous.outputSha256;
 }

@@ -11,7 +11,7 @@ import {
 import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { RECIPE_PROGRAM_ENGINE, runnerForBinding } from "../lib/ingestion/recipe-program/runner.ts";
-import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
+import { jsonDigest } from "../lib/ingestion/recipes/json-digest.ts";
 import {
   changeRecipeActivation,
   findRecipeActivationReceipt,
@@ -332,8 +332,8 @@ async function exerciseRequiredHtml(
     expiresAt,
     programSha256: sealed.manifest.programSha256,
     manifestSha256: sealed.sha256,
-    baselineSha256: migrationDigest(before),
-    outputSha256: migrationDigest(output.value),
+    baselineSha256: jsonDigest(before),
+    outputSha256: jsonDigest(output.value),
   });
   const select = {
     ...scope,

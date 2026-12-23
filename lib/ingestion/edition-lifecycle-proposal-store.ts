@@ -6,7 +6,6 @@ import {
   lifecycleProposalSchema as schema,
   publicEditionLifecycleSchema,
 } from "../domain/edition-lifecycle-review.ts";
-import { lifecycleSource } from "./lifecycle-sources.ts";
 
 const digest = (editionId: string, value: z.infer<typeof schema>, version: string) =>
   createHash("sha256")
@@ -45,79 +44,15 @@ type Snapshot = Awaited<
 >;
 function validateSnapshot(row: Snapshot) {
   const proposal = schema.parse(row.proposal);
-  const source = lifecycleSource(row.parserVersion);
-  source.validate(proposal);
   if (
-    row.sourceUrl !== source.sourceUrl ||
-    row.finalUrl !== source.sourceUrl ||
+    row.sourceUrl !== proposal.sourceUrl ||
+    row.finalUrl !== proposal.sourceUrl ||
     row.httpStatus !== 200 ||
     proposal.observedAt !== row.observedAt.toISOString() ||
     row.contentHash !== digest(row.editionId, proposal, row.parserVersion)
   )
     throw new Error("Persisted lifecycle proof mismatch");
   return proposal;
-}
-
-/** Internal staging only: re-extract source response, never accept caller-built
- * lifecycle assertions. No canonical write, approval, health refresh or jobs. */
-export async function stageEditionLifecycle(
-  db: PrismaClient,
-  input: {
-    parserVersion: string;
-    editionId: string;
-    html: string;
-    requestedUrl: string;
-    finalUrl: string;
-    status: number;
-    observedAt: string;
-  },
-) {
-  const source = lifecycleSource(input.parserVersion);
-  if (input.requestedUrl !== source.sourceUrl)
-    throw new Error("Lifecycle requested route mismatch");
-  const proposal = schema.parse(source.observe(input.html, input.observedAt, input));
-  const observedAt = new Date(proposal.observedAt);
-  if (!fresh(observedAt)) throw new Error("Expired or future lifecycle observation");
-  return db.$transaction(async (tx) => {
-    const locked = await tx.$queryRaw<
-      { id: string }[]
-    >`SELECT "id" FROM "FestivalEdition" WHERE "id" = ${input.editionId} FOR UPDATE`;
-    if (locked.length !== 1) throw new Error("Unknown lifecycle target");
-    const edition = await tx.festivalEdition.findUniqueOrThrow({
-      where: { id: input.editionId },
-      include: { festival: true },
-    });
-    validateTarget(edition, proposal);
-    if (!fresh(observedAt)) throw new Error("Expired or future lifecycle observation");
-    const contentHash = digest(edition.id, proposal, source.parserVersion);
-    const prior = await tx.editionLifecycleProposalSnapshot.findFirst({
-      where: { editionId: edition.id },
-      orderBy: { observedAt: "desc" },
-    });
-    if (prior) {
-      validateSnapshot(prior); // Corrupt latest evidence must not silently fall back.
-      if (observedAt.getTime() <= prior.observedAt.getTime()) {
-        if (
-          observedAt.getTime() === prior.observedAt.getTime() &&
-          prior.contentHash === contentHash
-        )
-          return prior;
-        throw new Error("Stale or conflicting lifecycle observation");
-      }
-    }
-    return tx.editionLifecycleProposalSnapshot.create({
-      data: {
-        editionId: edition.id,
-        sourceUrl: source.sourceUrl,
-        finalUrl: input.finalUrl,
-        httpStatus: input.status,
-        observedAt,
-        parserVersion: source.parserVersion,
-        contentHash,
-        proposal: proposal as Prisma.InputJsonValue,
-      },
-    });
-  });
 }
 
 /** INTERNAL reviewer read, not a public lifecycle. Reports an audited decision

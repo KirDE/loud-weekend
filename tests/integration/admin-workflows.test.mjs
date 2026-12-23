@@ -8,8 +8,7 @@ import {
   readRecipeImportEvent,
 } from "../../lib/ingestion/recipes/import-event.ts";
 import { readCatalog } from "../../lib/catalog/repository.ts";
-import { stageEditionLifecycle } from "../../lib/ingestion/edition-lifecycle-proposal-store.ts";
-import { stageHellfestOffers } from "../../lib/ingestion/ticket-offer-proposal-store.ts";
+import { storeEditionLifecycle, storeTicketOffers } from "../support/stored-proposals.ts";
 import {
   OPERATOR_COOKIE,
   OPERATOR_EMAIL,
@@ -27,8 +26,6 @@ import {
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import sharp from "sharp";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
@@ -278,28 +275,23 @@ async function operator(args, body, env) {
 async function checkProposalDecisions(t) {
   const cases = [
     {
-      slug: "rock-en-seine",
-      url: "https://www.rockenseine.com/",
-      fixture: "rock-en-seine/hiatus.html",
-      parserVersion: "rock-en-seine-hiatus-v1",
+      slug: "pause-fixture",
       route: "edition-lifecycle",
-      stage: stageEditionLifecycle,
+      store: storeEditionLifecycle,
       decisions: db.editionLifecycleReviewDecision,
     },
     {
-      slug: "hellfest",
-      url: "https://hellfest.fr/",
-      fixture: "hellfest/offer-cards.html",
+      slug: "tier-fixture",
       route: "ticket-offers",
-      stage: stageHellfestOffers,
+      store: storeTicketOffers,
       decisions: db.ticketOfferReviewDecision,
     },
   ];
-  for (const { slug, url, fixture, parserVersion, route, stage, decisions } of cases) {
+  for (const { slug, route, store, decisions } of cases) {
     const festival = await db.festival.create({
       data: {
         slug,
-        officialUrl: url,
+        officialUrl: `https://${slug}.example/`,
         name: "Synthetic " + slug,
         country: "France",
         countryCode: "FR",
@@ -321,15 +313,7 @@ async function checkProposalDecisions(t) {
         sourceUpdatedAt: new Date(),
       },
     });
-    const proposal = await stage(db, {
-      editionId: edition.id,
-      parserVersion,
-      html: await readFile(new URL(`../fixtures/${fixture}`, import.meta.url), "utf8"),
-      requestedUrl: url,
-      finalUrl: url,
-      status: 200,
-      observedAt: new Date().toISOString(),
-    });
+    const proposal = await store(db, { editionId: edition.id });
     proposalId = proposal.id;
     const result = await operator(["POST", `/api/admin/${route}/snapshots/${proposal.id}`], {
       decision: "reject",

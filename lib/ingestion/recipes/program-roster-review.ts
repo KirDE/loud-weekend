@@ -8,7 +8,7 @@ import {
 } from "../../catalog/publication.ts";
 import { fingerprint } from "../agent-contract.ts";
 import { pageRosterEffects } from "../import-event-transport.mjs";
-import { migrationDigest } from "../recipe-migration-parity.ts";
+import { jsonDigest } from "./json-digest.ts";
 import { MAX_EVIDENCE_EXCERPT } from "../repository.ts";
 import {
   queueRecipeImportEvent,
@@ -85,8 +85,8 @@ async function lockRosterPlan(
   );
   const { candidate } = plan.result;
   if (
-    migrationDigest(JSON.parse(JSON.stringify(pending.normalized))) !==
-      migrationDigest(JSON.parse(JSON.stringify(candidate))) ||
+    jsonDigest(JSON.parse(JSON.stringify(pending.normalized))) !==
+      jsonDigest(JSON.parse(JSON.stringify(candidate))) ||
     !isDeepStrictEqual(expectedDiffs.sort(), storedDiffs.sort())
   )
     return blocked("candidateDecisionUnproven");
@@ -154,7 +154,7 @@ export async function reviewProgramRosterEvent(
       const intent = {
         captureId,
         manifestSha256,
-        decisionSha256: migrationDigest({
+        decisionSha256: jsonDigest({
           event,
           completedAt,
           baseline,

@@ -8,7 +8,7 @@ import { prepareImportEvent, verifyDispatchEvent } from "../lib/ingestion/import
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
 import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
-import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
+import { jsonDigest } from "../lib/ingestion/recipes/json-digest.ts";
 import {
   changeRecipeActivation,
   readActiveStoredRecipe,
@@ -222,8 +222,8 @@ async function setup(t: TestContext) {
     expiresAt,
     programSha256: sealed.manifest.programSha256,
     manifestSha256: sealed.sha256,
-    baselineSha256: migrationDigest(await baseline()),
-    outputSha256: migrationDigest(output.value),
+    baselineSha256: jsonDigest(await baseline()),
+    outputSha256: jsonDigest(output.value),
   };
   const select = () =>
     changeRecipeActivation(db, {
@@ -547,7 +547,7 @@ test("an independently approved child route revision may update its compiled pre
     acquisition,
     expiresAt,
     manifestSha256: sealed.sha256,
-    outputSha256: migrationDigest(output.value),
+    outputSha256: jsonDigest(output.value),
     evidenceAuthority: {
       linkedText: {
         component: "RevisedHeader",

@@ -2,7 +2,7 @@ import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
-import { migrationDigest } from "../recipe-migration-parity.ts";
+import { jsonDigest } from "../recipes/json-digest.ts";
 import { hasStoredVerificationChild } from "./stored-verification.ts";
 import { captureTimestamp, sha256Text } from "../recipes/capture.ts";
 import {
@@ -696,7 +696,7 @@ async function readCurrentRepairCase(tx: Prisma.TransactionClient, key: CaseKey)
     reason,
     failed: captureRef(captureId, failed),
     healthy: healthy.ref,
-    sourceSha256: migrationDigest(JSON.parse(JSON.stringify(source))),
+    sourceSha256: jsonDigest(JSON.parse(JSON.stringify(source))),
   };
   return {
     status: "current" as const,

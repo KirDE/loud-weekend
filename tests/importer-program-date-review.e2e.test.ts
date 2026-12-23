@@ -12,7 +12,7 @@ import {
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
 import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
-import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
+import { jsonDigest } from "../lib/ingestion/recipes/json-digest.ts";
 import {
   changeRecipeActivation,
   readActiveStoredRecipe,
@@ -247,8 +247,8 @@ async function fixture(t: TestContext, parserKey = "official_markup") {
     acquisition,
     programSha256: sealed.manifest.programSha256,
     manifestSha256: sealed.sha256,
-    baselineSha256: migrationDigest(await baseline()),
-    outputSha256: migrationDigest(result.value),
+    baselineSha256: jsonDigest(await baseline()),
+    outputSha256: jsonDigest(result.value),
   };
   await changeRecipeActivation(db, {
     ...scope,

@@ -14,7 +14,7 @@ import {
   runnerForBinding,
   runRecipeProgram,
 } from "../lib/ingestion/recipe-program/runner.ts";
-import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
+import { jsonDigest } from "../lib/ingestion/recipes/json-digest.ts";
 import {
   changeRecipeActivation,
   readActiveStoredRecipe,
@@ -240,8 +240,8 @@ async function fixture(
           expiresAt,
           programSha256: sealed.manifest.programSha256,
           manifestSha256: sealed.sha256,
-          baselineSha256: migrationDigest(await baseline()),
-          outputSha256: migrationDigest(result.value),
+          baselineSha256: jsonDigest(await baseline()),
+          outputSha256: jsonDigest(result.value),
         },
       };
     };

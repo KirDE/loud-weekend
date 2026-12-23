@@ -5,24 +5,22 @@ import { createRequire } from "node:module";
 import { transform } from "esbuild";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
-  observeRockEnSeineHiatus,
-  ROCK_EN_SEINE_HOME,
-} from "../lib/ingestion/adapters/rock-en-seine-hiatus.ts";
-import {
   loadLifecycleReview,
   submitLifecycleReview,
 } from "../lib/edition-lifecycle-review-client.ts";
 const require = createRequire(import.meta.url);
-const fixture = await readFile(
-  new URL("./fixtures/rock-en-seine/hiatus.html", import.meta.url),
-  "utf8",
-);
+const HOME = "https://pause-fixture.example/";
 function snapshot() {
-  const proposal = observeRockEnSeineHiatus(fixture, new Date().toISOString(), {
-    status: 200,
-    finalUrl: ROCK_EN_SEINE_HOME,
-  });
-  assert.ok(proposal);
+  const proposal = {
+    festivalSlug: "pause-fixture",
+    editionYear: 2027,
+    lifecycle: "hiatus",
+    announcedReturnYear: 2028,
+    alternativeEvent: "under_consideration",
+    sourceUrl: HOME,
+    observedAt: new Date().toISOString(),
+    excerpt: "The festival pauses for one edition.",
+  };
   return {
     id: "snapshot/test",
     contentHash: "a".repeat(64),
@@ -85,8 +83,8 @@ function harness(fetcher, locale = "en") {
     return module.exports.LifecycleReviewQueue({
       editionId: "edition/test",
       year: 2027,
-      festivalSlug: "rock-en-seine",
-      sourceUrl: ROCK_EN_SEINE_HOME,
+      festivalSlug: "pause-fixture",
+      sourceUrl: HOME,
       locale,
     });
   };
@@ -115,7 +113,7 @@ for (const locale of ["en", "de", "ru"])
     const html = renderToStaticMarkup(loaded);
     assert.match(html, /2027/);
     assert.match(html, /2028/);
-    assert.match(html, /rockenseine.com/);
+    assert.match(html, /pause-fixture.example/);
     assert.match(html, /aaaaaaaa/);
     assert.equal(h.buttons(loaded).length, 3);
     await h.buttons(loaded)[2].props.onClick();
@@ -365,7 +363,7 @@ test("admin review section actually mounts canonical server-provided lifecycle t
         {
           id: "canonical-test-edition",
           year: 2027,
-          festival: { slug: "rock-en-seine", officialUrl: ROCK_EN_SEINE_HOME },
+          festival: { slug: "pause-fixture", officialUrl: HOME },
         },
       ],
     }),

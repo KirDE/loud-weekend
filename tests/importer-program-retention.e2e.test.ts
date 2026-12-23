@@ -7,7 +7,7 @@ import { db } from "../lib/db.ts";
 import { prepareImportEvent } from "../lib/ingestion/import-events.ts";
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
-import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
+import { jsonDigest } from "../lib/ingestion/recipes/json-digest.ts";
 import { changeRecipeActivation } from "../lib/ingestion/recipes/activation.ts";
 import {
   purgeExpiredRecipeCaptureBodies,
@@ -195,8 +195,8 @@ async function selectedFixture(t: TestContext, cadenceSeconds = secondsPerDay) {
         version: 1,
         registrationAuditId: registered.auditId,
         programSha256: seal.manifest.programSha256,
-        outputSha256: migrationDigest(projected.value),
-        baselineSha256: migrationDigest(baseline),
+        outputSha256: jsonDigest(projected.value),
+        baselineSha256: jsonDigest(baseline),
         manifestSha256: seal.sha256,
         acquisition,
         expiresAt,

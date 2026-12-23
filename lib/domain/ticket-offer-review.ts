@@ -44,24 +44,19 @@ export const ticketOfferProposalSchema = z
   .strict()
   .superRefine((batch, ctx) => {
     const kinds = new Set(batch.offers.map((o) => o.kind));
-    const validKinds =
-      batch.festivalSlug === "rock-imperium"
-        ? batch.offers.length === 1 &&
-          kinds.has("standard_pass") &&
-          batch.offers[0].status === "unknown" &&
-          batch.offers[0].price !== null &&
-          batch.offers[0].saleDateText === null
-        : batch.festivalSlug === "hellfest" &&
-          batch.offers.length === 2 &&
-          kinds.has("full_pass") &&
-          kinds.has("day_pass");
+    const passPair = batch.offers.length === 2 && kinds.has("full_pass") && kinds.has("day_pass");
+    const pricedPass =
+      batch.offers.length === 1 &&
+      kinds.has("standard_pass") &&
+      batch.offers[0].status === "unknown" &&
+      batch.offers[0].price !== null &&
+      batch.offers[0].saleDateText === null;
     const resaleDelay = batch.resale
       ? Date.parse(batch.resale.observedAt) - Date.parse(batch.observedAt)
       : 0;
     if (
-      !validKinds ||
-      (batch.resale &&
-        (batch.festivalSlug !== "hellfest" || !(resaleDelay >= 0 && resaleDelay <= 60_000))) ||
+      !(passPair || pricedPass) ||
+      (batch.resale && !(passPair && resaleDelay >= 0 && resaleDelay <= 60_000)) ||
       new Date(batch.observedAt).toISOString() !== batch.observedAt ||
       batch.offers.some(
         (o) =>

@@ -4,7 +4,7 @@ import { EventEmitter } from "node:events";
 import { readFile } from "node:fs/promises";
 import { Readable } from "node:stream";
 import test from "node:test";
-import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
+import { jsonDigest } from "../lib/ingestion/recipes/json-digest.ts";
 import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
 import { createProgramAcquirer } from "../lib/ingestion/recipes/acquisition.ts";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
@@ -224,7 +224,7 @@ test("both retained locale routes use first eligible news, approved tickets and 
       {
         profile: "candidate",
         allowedFields: ["lineup"],
-        baselineSha256: migrationDigest(catalogue),
+        baselineSha256: jsonDigest(catalogue),
       },
       { sourceUrl: f.entryUrl, editionYear: f.binding.editionYear },
       captures,

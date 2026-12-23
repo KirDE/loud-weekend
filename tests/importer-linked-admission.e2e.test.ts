@@ -16,7 +16,7 @@ import {
   releaseOwnedSourceLease,
 } from "../lib/ingestion/lease.ts";
 import { drainIngestionNotificationOutbox } from "../lib/ingestion/notification-outbox.ts";
-import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
+import { jsonDigest } from "../lib/ingestion/recipes/json-digest.ts";
 import {
   changeRecipeActivation,
   findRecipeActivationReceipt,
@@ -303,7 +303,7 @@ async function admissionSelectionInput(
       admissionEvidence: {
         version: 1 as const,
         manifestSha256: sha256,
-        baselineSha256: migrationDigest(baseline),
+        baselineSha256: jsonDigest(baseline),
         expiresAt,
         acquisition,
       },

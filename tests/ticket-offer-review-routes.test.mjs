@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { rejectUntrustedOrigin } from "../lib/request-origin.ts";
-import { loadReviewRoute } from "./support/hellfest-review-routes.mjs";
+import { loadReviewRoute } from "./support/ticket-offer-review-routes.mjs";
 const hash = "a".repeat(64);
 const ctx = { params: Promise.resolve({ id: "synthetic-snapshot" }) };
 const payload = { decision: "approve", expectedContentHash: hash };
@@ -31,11 +31,11 @@ async function harness(actor = { id: "session-actor" }, service = {}) {
     "@/lib/db": { db: {} },
     "@/lib/request-origin": { rejectUntrustedOrigin },
     "@/lib/ingestion/ticket-offer-proposal-store": {
-      decideHellfestOffers: async (_db, input) => {
+      decideTicketOffers: async (_db, input) => {
         calls.push(input);
         return { ...input, actorId: "private-actor", internal: "private" };
       },
-      readPendingHellfestOffers: async () => {
+      readPendingTicketOffers: async () => {
         calls.push("read");
         return { id: "snapshot", contentHash: hash, reviewState: "pending" };
       },
@@ -110,8 +110,8 @@ test("actual routes hide DB diagnostics and return conflicts rather than false s
     throw new Error("private database diagnostic");
   };
   const h = await harness(undefined, {
-    decideHellfestOffers: fail,
-    readPendingHellfestOffers: fail,
+    decideTicketOffers: fail,
+    readPendingTicketOffers: fail,
   });
   for (const res of [
     await h.post(request(), ctx),
@@ -128,7 +128,7 @@ test("actual reviewer GET supplies exact review revision and no-store; absent pr
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("cache-control"), "private, no-store");
   assert.deepEqual(await res.json(), { id: "snapshot", contentHash: hash, reviewState: "pending" });
-  const empty = await harness(undefined, { readPendingHellfestOffers: async () => null });
+  const empty = await harness(undefined, { readPendingTicketOffers: async () => null });
   assert.equal((await empty.get(req, ctx)).status, 404);
 });
 test("actual decision body rejects invalid UTF8/stream errors and a lying Content-Length", async () => {

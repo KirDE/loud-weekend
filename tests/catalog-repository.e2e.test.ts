@@ -2,7 +2,6 @@ import type { PrismaClient } from "@prisma/client";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
@@ -16,10 +15,9 @@ import {
   publishAgentOrganizerResolution,
 } from "../lib/catalog/publication.ts";
 import type { IngestionResult } from "../lib/ingestion/types.ts";
-import { brutalAssaultVenueSource } from "../lib/ingestion/adapters/brutal-assault-venue.ts";
-import { collectReviewedVenue } from "../lib/ingestion/venue-collector.ts";
 import sitemap from "../app/sitemap.ts";
 import { importLineupDays } from "../lib/catalog/lineup-days-import.ts";
+import { createPublication } from "../lib/catalog/publication.ts";
 import { readEditionHistory, readPublicAnnouncements } from "../lib/catalog/public-history.ts";
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -1000,7 +998,10 @@ test("public freshness separates edition-bound checks, publication and source fa
 });
 
 test("reviewed public venue changes advance only homepage and festival sitemap dates", async () => {
-  const { festivalSlug: slug, countryCode, organizerHost, sourceUrl } = brutalAssaultVenueSource;
+  const slug = "venue-fixture";
+  const organizerHost = "venue-fixture.example";
+  const countryCode = "CZ";
+  const sourceUrl = `https://${organizerHost}/about`;
   await seedCatalog(db, {
     ...catalogSeed,
     festivals: [
@@ -1019,22 +1020,37 @@ test("reviewed public venue changes advance only homepage and festival sitemap d
       (await sitemap()).map(({ url, lastModified }) => [new URL(url).pathname, lastModified]),
     );
   const before = await sitemapDates();
-  const original = readFileSync(
-    new URL("./fixtures/brutal-assault/about-venue.html", import.meta.url),
-    "utf8",
-  );
-  let fixtureVenue = "Updated fixture venue";
-  const fetchImpl: typeof fetch = async () => {
-    const response = new Response(original.replace("Josefov Fortress", fixtureVenue), {
-      headers: { "content-type": "text/html" },
+  const { id: editionId } = await db.festivalEdition.findFirstOrThrow({
+    where: { year: 2027, festival: { slug } },
+  });
+  const publishVenue = async (name: string) => {
+    const data = {
+      editionYear: 2027,
+      countryCode,
+      organizerHost,
+      city: "Jaroměř",
+      name,
+      sourceUrl,
+      latitude: 50.25,
+      longitude: 15.75,
+      checkedOn: new Date("2026-11-01"),
+    };
+    await db.editionVenue.upsert({
+      where: { editionId },
+      create: { ...data, editionId },
+      update: data,
     });
-    Object.defineProperty(response, "url", { value: sourceUrl });
-    return response;
+    await createPublication(db, {
+      source: "INGESTION",
+      sourceId: `venue:${name}`,
+      festivalSlug: slug,
+      editionYear: 2027,
+      actorLabel: "fixture",
+      fields: ["venue"],
+      evidence: { sourceUrl },
+    });
   };
-
-  const preview = await collectReviewedVenue(db, 2027, { fetchImpl });
-  assert.deepEqual(await sitemapDates(), before);
-  await collectReviewedVenue(db, 2027, { fetchImpl, approval: preview.token, actor: "fixture" });
+  await publishVenue("Updated fixture venue");
   const { festivals } = await new DatabaseCatalogRepository(db).read();
   assert.equal(festivals.find((item) => item.slug === slug)?.venue?.name, "Updated fixture venue");
   const receipt = await db.catalogPublication.findFirstOrThrow({
@@ -1053,15 +1069,7 @@ test("reviewed public venue changes advance only homepage and festival sitemap d
   const published = await sitemapDates();
   assert.deepEqual(published, expected(lastModified));
 
-  const repeat = await collectReviewedVenue(db, 2027, { fetchImpl });
-  await collectReviewedVenue(db, 2027, { fetchImpl, approval: repeat.token, actor: "fixture" });
-  assert.equal(await db.catalogPublication.count({ where: { festivalSlug: slug } }), 1);
-  assert.deepEqual(await sitemapDates(), published);
-
-  fixtureVenue = "Renamed fixture venue";
-  const rename = await collectReviewedVenue(db, 2027, { fetchImpl });
-  assert.deepEqual(await sitemapDates(), published);
-  await collectReviewedVenue(db, 2027, { fetchImpl, approval: rename.token, actor: "fixture" });
+  await publishVenue("Renamed fixture venue");
   const renamed = await db.catalogPublication.findFirstOrThrow({
     where: { festivalSlug: slug, editionYear: 2027, fields: { has: "venue" } },
     orderBy: { createdAt: "desc" },

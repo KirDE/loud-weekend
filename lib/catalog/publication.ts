@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { admissionSources } from "../ingestion/adapters/admission-sources.ts";
 import { rosterFingerprint } from "./lineup-proof.ts";
 import { editionDateProblem, isCalendarDate } from "../domain/edition-dates.ts";
-import type { OrganizerObservation } from "../ingestion/edition-organizer-collector.ts";
+import type { OrganizerObservation } from "./edition-organizer.ts";
 import { publishArrivalObservation, type ArrivalObservation } from "./arrival-import.ts";
 import {
   ticketSupplementUrl,

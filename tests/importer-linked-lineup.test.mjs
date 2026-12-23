@@ -1,11 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { extractFestivalCandidate } from "../lib/ingestion/extract.ts";
-import {
-  replaySingleDocumentMigrationCase,
-  reportSingleDocumentMigrationCase,
-} from "../lib/ingestion/recipe-migration-case.ts";
 import { validateRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
 import { diagnoseRecipeReplay, replayRecipe } from "../lib/ingestion/recipes/replay.ts";
 
@@ -23,14 +18,6 @@ const binding = {
   origin,
   entryPath: "/",
   documentPaths: ["/"],
-};
-const source = {
-  festivalSlug: "summer-punch",
-  url: origin + "/",
-  editionYear: 2027,
-  strategies: ["official_markup"],
-  enabled: true,
-  refreshPolicy: "daily",
 };
 const recipe = {
   version: 1,
@@ -65,97 +52,19 @@ function captures(body) {
   return [{ format: "html", body, url: origin + "/", observedAt: date }];
 }
 
-test("sealed-source shape agrees with the legacy dates, lineup order and canonical ticket link", () => {
-  const prior = extractFestivalCandidate(html, source, date);
+test("sealed-source shape proves the dates, lineup order and canonical ticket link", () => {
   const { lineup } = replayRecipe(binding, recipe, captures(html)).observations;
-  assert.deepEqual(lineup.value, prior.lineup);
-  assert.equal(lineup.linkedAnnouncement.assertion, prior.artistListMode);
-  assert.equal(lineup.linkedAnnouncement.startDate, prior.startDate);
-  assert.equal(lineup.linkedAnnouncement.endDate, prior.endDate);
-  assert.equal(lineup.linkedAnnouncement.ticketsUrl, prior.ticketsUrl);
+  assert.deepEqual(lineup.value.slice(0, 3), ["mgk", "Architects", "3OH!3"]);
+  assert.equal(lineup.value.length, 16);
+  assert.equal(lineup.linkedAnnouncement.assertion, "additive");
+  assert.equal(lineup.linkedAnnouncement.startDate, "2027-06-17");
+  assert.equal(lineup.linkedAnnouncement.endDate, "2027-06-19");
+  assert.equal(lineup.linkedAnnouncement.ticketsUrl, origin + "/bilety");
   assert.equal(lineup.linkedAnnouncement.items[0].accessibleLabel, "mgk, THU 17.06");
   assert.equal(lineup.linkedAnnouncement.items[1].accessibleLabel, "Architects, FRI 18.06");
   assert.equal(lineup.linkedAnnouncement.items[0].url, origin + "/lineup/mgk");
   assert.equal(lineup.linkedAnnouncement.items[2].accessibleLabel, null);
   assert.throws(() => validateRecipeDraft(binding, recipe), /offline parity only/);
-});
-
-function migrationInput() {
-  const prior = extractFestivalCandidate(html, source, date);
-  return {
-    sourceId: "summer-punch-fixture-source",
-    editionId: "summer-punch-fixture-edition",
-    baseline: {
-      slug: source.festivalSlug,
-      editionYear: source.editionYear,
-      city: prior.city,
-      startDate: prior.startDate,
-      endDate: prior.endDate,
-      status: "partial",
-      ticketStatus: "unknown",
-      ticketsUrl: prior.ticketsUrl,
-      headliners: [prior.lineup[0]],
-      lineup: [...prior.lineup.slice(1), "Previously Announced Artist"],
-    },
-    artists: [],
-    source,
-    binding,
-    recipe,
-    captures: captures(html),
-    expiresAt: "2026-11-22T00:00:00.000Z",
-    replayAt: "2026-11-21T00:00:00.000Z",
-  };
-}
-
-test("same sealed bytes compare the linked fields while application and side effects remain blocked", () => {
-  const report = reportSingleDocumentMigrationCase(migrationInput(), {
-    legacy: "a".repeat(40),
-    recipe: "b".repeat(40),
-  });
-  assert.deepEqual(report.observedFields.recipe, ["endDate", "lineup", "startDate", "ticketsUrl"]);
-  assert.equal(report.recipeLineupDecision, "notEvaluated");
-  assert.equal(report.migrationStatus, "blocked");
-  assert.ok(report.evidenceGaps.includes("downstreamProposalNotEvaluated"));
-  const { preview } = replaySingleDocumentMigrationCase(migrationInput()).recipe;
-  const evidence = preview.batch.observations[0].evidence;
-  assert.equal(evidence.section, ".hero-shell__section");
-  assert.equal(evidence.valueLocation, 'html:a[href="/lineup/mgk"]');
-  const absolute = html.replace('href="/lineup/mgk"', `href="${origin}/lineup/mgk"`);
-  const result = replaySingleDocumentMigrationCase({
-    ...migrationInput(),
-    captures: captures(absolute),
-  });
-  assert.equal(
-    result.recipe.preview.batch.observations[0].evidence.valueLocation,
-    `html:a[href="${origin}/lineup/mgk"]`,
-  );
-});
-
-test("the sealed comparison requires the exact direct registered source", () => {
-  const foreign = "https://foreign.example";
-  const indirect = migrationInput();
-  indirect.source = { ...source, fetchUrl: foreign + "/" };
-  indirect.binding = { ...binding, origin: foreign };
-  indirect.captures = captures(html.replaceAll(origin, foreign)).map((capture) => ({
-    ...capture,
-    url: foreign + "/",
-  }));
-  const cases = [
-    indirect,
-    { ...migrationInput(), source: { ...source, fetchUrl: source.url } },
-    { ...migrationInput(), source: { ...source, followLinkPattern: "/lineup/" } },
-    { ...migrationInput(), source: { ...source, headers: { "accept-language": "pl" } } },
-  ];
-  for (const input of cases) {
-    assert.throws(
-      () =>
-        reportSingleDocumentMigrationCase(input, {
-          legacy: "a".repeat(40),
-          recipe: "b".repeat(40),
-        }),
-      /exact direct registered source/,
-    );
-  }
 });
 
 test("ambiguous dates, title, source, hidden links and incomplete lineups withhold the evidence", () => {

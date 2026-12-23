@@ -1,146 +1,24 @@
 import { createHash } from "node:crypto";
-import type { PrismaClient, Prisma } from "@prisma/client";
+import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { proposalReviewerAllowed } from "../admin-policy.ts";
 import { ticketOfferProposalSchema as schema } from "../domain/ticket-offer-review.ts";
-import {
-  extractHellfestOfferProposals,
-  HELLFEST_OFFER_SOURCE as sourceUrl,
-  HELLFEST_OFFER_PARSER as version,
-  isHellfestOfferTarget,
-} from "./adapters/hellfest-offers.ts";
-
-import {
-  extractRockImperiumOffers,
-  isRockImperiumOfferTarget,
-  isRockImperiumOfferUrl,
-  ROCK_IMPERIUM_OFFER_PARSER,
-  type PassEnvelope,
-} from "./adapters/rock-imperium.ts";
-import { HELLFEST_RESALE_OFFICE, HELLFEST_RESALE_PAGE } from "./adapters/hellfest-resale.ts";
-import { mapSource } from "../sources/repository.ts";
 
 const digest = (value: z.infer<typeof schema>) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
-/** List persisted current editions supported by the ticket-offer adapter. */
-export async function listTicketOfferReviewEditions(db: PrismaClient) {
-  const editions = await db.festivalEdition.findMany({
-    where: { recordState: "CURRENT", festival: { slug: { in: ["hellfest", "rock-imperium"] } } },
-    select: { id: true, year: true, festival: { select: { slug: true, officialUrl: true } } },
+/** Current editions that hold stored ticket-offer observations. */
+export function listTicketOfferReviewEditions(db: PrismaClient) {
+  return db.festivalEdition.findMany({
+    where: { recordState: "CURRENT", ticketOfferProposals: { some: {} } },
+    select: { id: true, year: true },
     orderBy: { year: "desc" },
-  });
-  return editions
-    .filter(
-      ({ festival }) =>
-        isHellfestOfferTarget(festival.slug, festival.officialUrl) ||
-        isRockImperiumOfferTarget(festival.slug, festival.officialUrl),
-    )
-    .map(({ id, year }) => ({ id, year }));
-}
-
-/** Durable REVIEW ONLY staging. No catalog writes, source health refresh,
- * publication, notification or provider work. Never accepts caller-built offers:
- * re-extract from the bounded response before persisting an immutable snapshot.
- */
-export async function stageHellfestOffers(
-  db: PrismaClient,
-  input: {
-    editionId: string;
-    html: string;
-    finalUrl: string;
-    status: number;
-    observedAt: string;
-    resaleDocuments?: Parameters<typeof extractHellfestOfferProposals>[0]["resaleDocuments"];
-  },
-) {
-  return stageOffers(db, input.editionId, version, async (_tx, edition) => {
-    if (!isHellfestOfferTarget(edition.festival.slug, edition.festival.officialUrl))
-      throw new Error("Hellfest target identity mismatch");
-    return extractHellfestOfferProposals({ ...input, editionYear: edition.year });
-  });
-}
-
-export async function stageRockImperiumOffers(
-  db: PrismaClient,
-  input: { editionId: string; sourceId: string; bundle: PassEnvelope; observedAt: string },
-) {
-  return stageOffers(db, input.editionId, ROCK_IMPERIUM_OFFER_PARSER, async (tx, edition) => {
-    const row = await tx.festivalSource.findUniqueOrThrow({
-      where: { id: input.sourceId },
-      include: { edition: true },
-    });
-    if (
-      !isRockImperiumOfferTarget(edition.festival.slug, edition.festival.officialUrl) ||
-      row.editionId !== input.editionId ||
-      row.editionYear !== edition.year ||
-      row.festivalSlug !== edition.festival.slug ||
-      !row.enabled ||
-      row.requestHeaders !== null
-    )
-      throw new Error("Rock Imperium registered source identity mismatch");
-    return extractRockImperiumOffers(input.bundle, mapSource(row), input.observedAt);
-  });
-}
-
-async function stageOffers(
-  db: PrismaClient,
-  editionId: string,
-  parserVersion: string,
-  extract: (
-    tx: Prisma.TransactionClient,
-    edition: {
-      year: number;
-      festival: { slug: string; officialUrl: string | null };
-    },
-  ) => Promise<unknown>,
-) {
-  return db.$transaction(async (tx) => {
-    // Serialize competing observations, including an initially empty history.
-    const locked = await tx.$queryRaw<
-      { id: string }[]
-    >`SELECT "id" FROM "FestivalEdition" WHERE "id" = ${editionId} FOR UPDATE`;
-    if (locked.length !== 1) throw new Error("Unknown target edition");
-    const edition = await tx.festivalEdition.findUniqueOrThrow({
-      where: { id: editionId },
-      include: { festival: true },
-    });
-    if (edition.recordState !== "CURRENT") throw new Error("Target is not current");
-    const value = schema.parse(await extract(tx, edition));
-    const observedAt = new Date(value.observedAt);
-    const age = Date.now() - observedAt.getTime();
-    if (age < -60_000 || age > 24 * 60 * 60_000) throw new Error("Stale or future observation");
-    const contentHash = digest(value);
-    const prior = await tx.ticketOfferProposalSnapshot.findFirst({
-      where: { editionId: edition.id },
-      orderBy: { observedAt: "desc" },
-    });
-    if (prior) validateSnapshot({ ...prior, edition });
-    if (prior && observedAt.getTime() <= prior.observedAt.getTime()) {
-      if (
-        observedAt.getTime() === prior.observedAt.getTime() &&
-        prior.contentHash === contentHash &&
-        prior.parserVersion === parserVersion
-      )
-        return prior;
-      throw new Error("Stale or conflicting tier observation");
-    }
-    return tx.ticketOfferProposalSnapshot.create({
-      data: {
-        editionId: edition.id,
-        sourceUrl: value.sourceUrl,
-        observedAt,
-        contentHash,
-        parserVersion,
-        proposal: value as Prisma.InputJsonValue,
-      },
-    });
   });
 }
 
 /** Reviewer readback only; not a canonical public inventory reader. Never falls
  * back to older data when the latest stored snapshot fails proof validation. */
-export async function readPendingHellfestOffers(db: PrismaClient, editionId: string) {
+export async function readPendingTicketOffers(db: PrismaClient, editionId: string) {
   const row = await db.ticketOfferProposalSnapshot.findFirst({
     where: { editionId },
     orderBy: { observedAt: "desc" },
@@ -174,19 +52,7 @@ function validateSnapshot(
 ) {
   const value = schema.parse(row.proposal);
   const target = row.edition.festival;
-  const validSource =
-    value.festivalSlug === "hellfest"
-      ? row.parserVersion === version &&
-        row.sourceUrl === sourceUrl &&
-        isHellfestOfferTarget(target.slug, target.officialUrl)
-      : row.parserVersion === ROCK_IMPERIUM_OFFER_PARSER &&
-        isRockImperiumOfferTarget(target.slug, target.officialUrl) &&
-        isRockImperiumOfferUrl(row.sourceUrl, row.edition.year);
   if (
-    !validSource ||
-    (value.resale &&
-      (value.resale.url !== HELLFEST_RESALE_PAGE ||
-        value.resale.sourceUrl !== HELLFEST_RESALE_OFFICE)) ||
     target.slug !== value.festivalSlug ||
     value.sourceUrl !== row.sourceUrl ||
     row.edition.recordState !== "CURRENT" ||
@@ -203,7 +69,7 @@ function validateSnapshot(
  * session-derived actorId after origin/auth checks, never a request-body actor.
  * Rechecks persisted role + the existing administrator email allowlist.
  */
-export async function decideHellfestOffers(
+export async function decideTicketOffers(
   db: PrismaClient,
   input: {
     snapshotId: string;
@@ -275,23 +141,11 @@ export async function decideHellfestOffers(
   });
 }
 
-/** Approved tiers only, with fresh source-backed proof. New pending/rejected
- * observations cannot overwrite this selection. No fallback if approved proof
- * is corrupt; expired approval is not current inventory and returns null.
- * This does not publish/flatten FestivalEdition.ticketStatus or emit notifications.
- */
-export async function readApprovedHellfestOffers(db: PrismaClient, editionId: string) {
-  const row = await db.ticketOfferProposalSnapshot.findFirst({
-    where: { editionId, decision: { is: { decision: "approve" } } },
-    orderBy: { observedAt: "desc" },
-    include: { decision: true, edition: { include: { festival: true } } },
-  });
-  return row ? projectApprovedOffer(row) : null;
-}
-
 export type ApprovedTicketOffersReader = Pick<PrismaClient, "ticketOfferProposalSnapshot">;
 
-/** Load the latest approved proposal only for the requested current editions. */
+/** Load the latest approved proposal only for the requested current editions.
+ * New pending or rejected observations cannot replace an approval. A corrupt proof
+ * throws; an expired approval is not current inventory. Nothing is published. */
 export async function readApprovedTicketOffers(
   db: ApprovedTicketOffersReader,
   editionIds: string[],

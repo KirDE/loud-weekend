@@ -8,7 +8,7 @@ import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
 import { prepareImportEvent, verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
 import { claimRecipeSourceLease, releaseOwnedSourceLease } from "../lib/ingestion/lease.ts";
-import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
+import { jsonDigest } from "../lib/ingestion/recipes/json-digest.ts";
 import { RECIPE_PROGRAM_ENGINE } from "../lib/ingestion/recipe-program/protocol.ts";
 import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
 import { runStoredRecipeVerification } from "../lib/ingestion/recipe-program/stored-verification.ts";
@@ -286,8 +286,8 @@ async function reviewCompleteProgram(
       acquisition,
       expiresAt,
       manifestSha256: sealed.sha256,
-      baselineSha256: migrationDigest(before),
-      outputSha256: migrationDigest(preview.value),
+      baselineSha256: jsonDigest(before),
+      outputSha256: jsonDigest(preview.value),
     });
     return { revision, captures, programEvidence };
   }
@@ -841,8 +841,8 @@ test("an inventory document past the third page binds the worker and the canonic
     acquisition,
     expiresAt,
     manifestSha256: sealed.sha256,
-    baselineSha256: migrationDigest(await baseline()),
-    outputSha256: migrationDigest(preview.value),
+    baselineSha256: jsonDigest(await baseline()),
+    outputSha256: jsonDigest(preview.value),
   });
   const select = {
     ...scope,

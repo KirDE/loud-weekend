@@ -37,7 +37,7 @@ import {
   matchesStoredVerificationRoles,
   runStoredProgram,
 } from "../recipe-program/stored-verification.ts";
-import { migrationDigest } from "../recipe-migration-parity.ts";
+import { jsonDigest } from "./json-digest.ts";
 import {
   captureAcquisition,
   captureTimestamp,
@@ -720,7 +720,7 @@ export async function prepareProgramSelection(
     return blocked("Executable recipe verification does not match the reviewed direct source");
   if (
     baseline.version !== programCatalogueVersion(approval) ||
-    migrationDigest(baseline) !== approval.baselineSha256
+    jsonDigest(baseline) !== approval.baselineSha256
   )
     return blocked("Executable recipe catalogue baseline changed");
   const linkedText = draft.binding.linkedText;
@@ -770,7 +770,7 @@ export async function prepareProgramSelection(
     return blocked("Invalid executable recipe selection manifest");
   const input = programCaptureInput(draft.binding, sealed.captures, chainProof);
   const { result, verification: witness } = await runStoredProgram(draft, input);
-  if (result.status !== "parsed" || migrationDigest(result.value) !== approval.outputSha256)
+  if (result.status !== "parsed" || jsonDigest(result.value) !== approval.outputSha256)
     return blocked("Executable recipe output differs from the reviewed output");
 
   if (

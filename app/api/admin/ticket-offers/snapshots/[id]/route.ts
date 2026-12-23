@@ -2,7 +2,7 @@ import { z } from "zod";
 import { currentAdmin } from "@/lib/admin-access";
 import { db } from "@/lib/db";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
-import { decideHellfestOffers } from "@/lib/ingestion/ticket-offer-proposal-store";
+import { decideTicketOffers } from "@/lib/ingestion/ticket-offer-proposal-store";
 
 const bodySchema = z
   .object({
@@ -53,7 +53,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     void reader.cancel().catch(() => {});
   }
   try {
-    const result = await decideHellfestOffers(db, {
+    const result = await decideTicketOffers(db, {
       ...body,
       snapshotId: (await params).id,
       actorId: admin.id,

@@ -30,7 +30,7 @@ import {
   prepareProgramRepair,
 } from "../lib/ingestion/recipe-program/repair-proposal.ts";
 import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
-import { migrationDigest } from "../lib/ingestion/recipe-migration-parity.ts";
+import { jsonDigest } from "../lib/ingestion/recipes/json-digest.ts";
 import {
   changeRecipeActivation,
   findRecipeActivationReceipt,
@@ -214,10 +214,10 @@ async function fixture(t: TestContext, variant?: "extraOutput") {
       acquisition,
       expiresAt,
       programSha256: sealed.manifest.programSha256,
-      baselineSha256: migrationDigest(baseline),
+      baselineSha256: jsonDigest(baseline),
       manifestSha256: sealed.sha256,
       registrationAuditId: registered.auditId,
-      outputSha256: migrationDigest(result.value),
+      outputSha256: jsonDigest(result.value),
       allowedFields: ["lineup"],
       artistPathPrefix,
       continuationText,
@@ -1345,8 +1345,8 @@ test("stored dated cards keep full review, repair selectors and roll back to the
     registrationAuditId: registered.auditId,
     programSha256: sealed.manifest.programSha256,
     manifestSha256: sealed.sha256,
-    baselineSha256: migrationDigest(before),
-    outputSha256: migrationDigest(parsed.value),
+    baselineSha256: jsonDigest(before),
+    outputSha256: jsonDigest(parsed.value),
     cardWitness: { revision: 1, pairSha256: sealedV1.manifest.pairSha256 },
   };
   const select = {

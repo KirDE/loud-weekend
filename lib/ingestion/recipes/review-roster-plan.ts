@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Prisma } from "@prisma/client";
-import { migrationDigest } from "../recipe-migration-parity.ts";
+import { jsonDigest } from "./json-digest.ts";
 import {
   lockRecipeHeadlinerEvidence,
   prepareHeadlinerReview,
@@ -82,7 +82,7 @@ export async function lockRecipeRosterPlan(
     intent: {
       action: "recipe.review-roster-additions.v1" as const,
       evidence: evidence.intent,
-      proofSha256: migrationDigest(combinedProof),
+      proofSha256: jsonDigest(combinedProof),
       headliners: { artists: featured.artists, additions: headliners.additions },
       lineup: {
         artists: labels.map((label) => regular.selected.get(label)!),

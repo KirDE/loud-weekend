@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { editionDateProblem } from "../../domain/edition-dates.ts";
 import type { verifyProgramDateEvidence } from "../recipe-program/date-evidence.ts";
-import { migrationDigest } from "../recipe-migration-parity.ts";
+import { jsonDigest } from "./json-digest.ts";
 import type { RecipeCatalogueContext } from "./catalogue-context.ts";
 import { projectReviewedDateChanges, requiresKnownDateCorrection } from "./review-date-changes.ts";
 
@@ -47,7 +47,7 @@ export function dateReviewDecision(
   return {
     captureId,
     manifestSha256,
-    decisionSha256: migrationDigest({
+    decisionSha256: jsonDigest({
       candidateId,
       captureId,
       manifestSha256,

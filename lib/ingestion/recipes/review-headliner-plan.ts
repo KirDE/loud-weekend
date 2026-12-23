@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Prisma } from "@prisma/client";
 import { artistAliasIndex } from "../../catalog/artist-aliases.ts";
-import { migrationDigest } from "../recipe-migration-parity.ts";
+import { jsonDigest } from "./json-digest.ts";
 import { planHeadlinerAdditions } from "./review-headliner-additions.ts";
 import { lockLinkedRecipeIdentities } from "./review-identities.ts";
 import type { LineupPlanningBaseline, LineupPlanningIdentity } from "./review-lineup-plan.ts";
@@ -53,8 +53,8 @@ export async function lockRecipeHeadlinerEvidence(
     pinId: attempt.id,
     editionId: baseline.editionId,
     editionYear: baseline.year,
-    baselineSha256: migrationDigest({ baseline, finality }),
-    evidenceSha256: migrationDigest(proof),
+    baselineSha256: jsonDigest({ baseline, finality }),
+    evidenceSha256: jsonDigest(proof),
   };
   if (submittedIntent !== undefined && !isDeepStrictEqual(intent, submittedIntent))
     return blocked("intentMismatch");

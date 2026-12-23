@@ -1,23 +1,18 @@
 import { test, expect } from "@playwright/test";
-import { readFileSync } from "node:fs";
 import { randomBytes, createHash } from "node:crypto";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
-import { stageEditionLifecycle } from "../../lib/ingestion/edition-lifecycle-proposal-store.ts";
+import { storeEditionLifecycle } from "../support/stored-proposals.ts";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
 let festivalId, editionId, snapshot, actorId, staleArtistId;
-const html = readFileSync(
-  new URL("../fixtures/rock-en-seine/hiatus.html", import.meta.url),
-  "utf8",
-);
-const url = "https://www.rockenseine.com/";
+const url = "https://pause-fixture.example/";
 test.beforeAll(async () => {
-  expect(await db.festival.count({ where: { slug: "rock-en-seine" } })).toBe(0);
+  expect(await db.festival.count({ where: { slug: "pause-fixture" } })).toBe(0);
   const f = await db.festival.create({
     data: {
-      slug: "rock-en-seine",
-      name: "Rock en Seine",
+      slug: "pause-fixture",
+      name: "Pause Festival",
       country: "France",
       countryCode: "FR",
       officialUrl: url,
@@ -66,15 +61,7 @@ test.beforeAll(async () => {
   await db.lineupEntry.create({
     data: { editionId, artistId: staleArtistId, billing: "HEADLINER", position: 0 },
   });
-  snapshot = await stageEditionLifecycle(db, {
-    parserVersion: "rock-en-seine-hiatus-v1",
-    editionId,
-    html,
-    requestedUrl: url,
-    finalUrl: url,
-    status: 200,
-    observedAt: new Date().toISOString(),
-  });
+  snapshot = await storeEditionLifecycle(db, { editionId });
   const actor = await db.user.upsert({
     where: { email: "browser-admin@example.test" },
     create: {
@@ -103,8 +90,8 @@ test("actual reviewer approval→catalogue EN/DE/RU desktop and mobile, offline 
       JSON.stringify({
         favoriteFestivals: [],
         favoriteArtists: [],
-        attendance: { "rock-en-seine": "going" },
-        playlistFestivals: ["rock-en-seine", "synthetic-fest"],
+        attendance: { "pause-fixture": "going" },
+        playlistFestivals: ["pause-fixture", "synthetic-fest"],
       }),
     ),
   );
@@ -112,10 +99,10 @@ test("actual reviewer approval→catalogue EN/DE/RU desktop and mobile, offline 
   const seasonCalendar = page.locator('a[download="loud-weekend-2027-plan.ics"]');
   await expect(seasonCalendar).toHaveCount(1);
   expect(decodeURIComponent(await seasonCalendar.getAttribute("href"))).toContain(
-    "UID:rock-en-seine-2027@festival-radar",
+    "UID:pause-fixture-2027@festival-radar",
   );
   // Pending never publishes a hiatus.
-  await page.goto("/en/festivals/rock-en-seine/");
+  await page.goto("/en/festivals/pause-fixture/");
   await expect(
     page.locator("section.sourceNote[aria-label]").filter({ has: page.locator("time") }),
   ).toHaveCount(0);
@@ -137,7 +124,7 @@ test("actual reviewer approval→catalogue EN/DE/RU desktop and mobile, offline 
     },
   ]);
   await page.goto("/admin/?section=review");
-  const card = page.locator("article.reviewCard").filter({ hasText: "rock-en-seine · 2027" });
+  const card = page.locator("article.reviewCard").filter({ hasText: "pause-fixture · 2027" });
   await card.getByRole("button", { name: "Load latest proposal" }).click();
   await expect(card).toContainText("Pending review");
   await card.getByRole("button", { name: "Approve announcement" }).click();
@@ -150,7 +137,7 @@ test("actual reviewer approval→catalogue EN/DE/RU desktop and mobile, offline 
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 900 });
     for (const locale of ["en", "de", "ru"]) {
-      await page.goto(`/${locale}/festivals/rock-en-seine/`);
+      await page.goto(`/${locale}/festivals/pause-fixture/`);
       const notice = page
         .locator("section.sourceNote[aria-label]")
         .filter({ has: page.locator("time") });
@@ -171,7 +158,7 @@ test("actual reviewer approval→catalogue EN/DE/RU desktop and mobile, offline 
   }
   for (const locale of ["en", "de", "ru"]) {
     await page.goto(`/${locale}/editions/2027/`);
-    const pausedAttendance = page.getByRole("combobox", { name: /Rock en Seine 2027$/ });
+    const pausedAttendance = page.getByRole("combobox", { name: /Pause Festival 2027$/ });
     await expect(pausedAttendance).toBeEnabled();
     await expect(pausedAttendance).toHaveValue("going");
     await expect(pausedAttendance.locator('option[value="going"]')).toBeDisabled();
@@ -217,7 +204,7 @@ test("actual reviewer approval→catalogue EN/DE/RU desktop and mobile, offline 
     });
   });
   await page.goto("/en/planner/");
-  const pausedPlaylist = page.getByRole("checkbox", { name: "Rock en Seine — Edition on hiatus" });
+  const pausedPlaylist = page.getByRole("checkbox", { name: "Pause Festival — Edition on hiatus" });
   await expect(pausedPlaylist).toBeDisabled();
   await expect(pausedPlaylist).not.toBeChecked();
   const exportList = page.locator('a[download="loud-weekend-playlist-artists.txt"]');
@@ -229,7 +216,7 @@ test("actual reviewer approval→catalogue EN/DE/RU desktop and mobile, offline 
   await expect.poll(() => submitted).toBeTruthy();
   expect(submitted.artistSlugs).toContain("sample-artist");
   expect(submitted.artistSlugs).not.toContain("paused-browser-roster");
-  expect(submitted.editions.map((edition) => edition.festivalSlug)).not.toContain("rock-en-seine");
+  expect(submitted.editions.map((edition) => edition.festivalSlug)).not.toContain("pause-fixture");
   const attendance = page.locator(".planList select");
   await expect(attendance).toHaveValue("going");
   await expect(attendance).toBeEnabled();
@@ -240,11 +227,11 @@ test("actual reviewer approval→catalogue EN/DE/RU desktop and mobile, offline 
     .poll(() =>
       page.evaluate(
         () =>
-          JSON.parse(localStorage.getItem("festival-radar-planner-v1")).attendance["rock-en-seine"],
+          JSON.parse(localStorage.getItem("festival-radar-planner-v1")).attendance["pause-fixture"],
       ),
     )
     .toBeUndefined();
-  await page.goto("/en/festivals/rock-en-seine/");
+  await page.goto("/en/festivals/pause-fixture/");
   const detailAttendance = page.locator(".localActions select");
   await expect(detailAttendance).toHaveValue("going");
   await expect(detailAttendance).toBeEnabled();
@@ -253,13 +240,13 @@ test("actual reviewer approval→catalogue EN/DE/RU desktop and mobile, offline 
     .poll(() =>
       page.evaluate(
         () =>
-          JSON.parse(localStorage.getItem("festival-radar-planner-v1")).attendance["rock-en-seine"],
+          JSON.parse(localStorage.getItem("festival-radar-planner-v1")).attendance["pause-fixture"],
       ),
     )
     .toBeUndefined();
   const offline = await page.request.get("/api/offline/catalog");
   expect(offline.status()).toBe(200);
-  expect((await offline.json()).festivals.some((f) => f.slug === "rock-en-seine")).toBe(false);
+  expect((await offline.json()).festivals.some((f) => f.slug === "pause-fixture")).toBe(false);
   const raw = await db.festivalEdition.findUnique({ where: { id: editionId } });
   expect(raw.ticketStatus).toBe("AVAILABLE");
   expect(raw.startDate.toISOString()).toBe("2027-08-25T00:00:00.000Z");

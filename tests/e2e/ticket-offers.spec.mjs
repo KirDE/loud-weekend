@@ -1,9 +1,8 @@
-import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
-import { stageHellfestOffers } from "../../lib/ingestion/ticket-offer-proposal-store.ts";
+import { storeTicketOffers } from "../support/stored-proposals.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
@@ -11,11 +10,7 @@ let festivalId;
 let editionId;
 let userId;
 const email = "browser-tier-admin@example.test";
-const html = readFileSync(
-  new URL("../fixtures/hellfest/offer-cards.html", import.meta.url),
-  "utf8",
-);
-const resaleUrl = "https://tickets.hellfest.fr/en/resale.html";
+const resaleUrl = "https://tier-fixture.example/resale";
 const labels = {
   en: [
     "Load latest proposal",
@@ -46,16 +41,16 @@ const labels = {
   ],
 };
 test.beforeAll(async () => {
-  // Never overwrite another suite's Hellfest or account fixtures.
-  expect(await db.festival.count({ where: { slug: "hellfest" } })).toBe(0);
+  // Never overwrite another suite's festival or account fixtures.
+  expect(await db.festival.count({ where: { slug: "tier-fixture" } })).toBe(0);
   expect(await db.user.count({ where: { email } })).toBe(0);
   const festival = await db.festival.create({
     data: {
-      slug: "hellfest",
-      name: "Synthetic Hellfest",
+      slug: "tier-fixture",
+      name: "Synthetic Tier Festival",
       country: "France",
       countryCode: "FR",
-      officialUrl: "https://hellfest.fr/",
+      officialUrl: "https://tier-fixture.example/",
       genres: [],
     },
   });
@@ -84,33 +79,7 @@ test.beforeAll(async () => {
       sourceUpdatedAt: new Date(),
     },
   });
-  const observedAt = new Date().toISOString();
-  await stageHellfestOffers(db, {
-    editionId,
-    html,
-    finalUrl: "https://hellfest.fr/",
-    status: 200,
-    observedAt,
-    resaleDocuments: {
-      observedAt,
-      office: {
-        status: 200,
-        finalUrl: "https://tickets.hellfest.fr/en/index.html",
-        html: readFileSync(
-          new URL("../fixtures/hellfest/resale-office.html", import.meta.url),
-          "utf8",
-        ),
-      },
-      resale: {
-        status: 200,
-        finalUrl: resaleUrl,
-        html: readFileSync(
-          new URL("../fixtures/hellfest/resale-info.html", import.meta.url),
-          "utf8",
-        ),
-      },
-    },
-  });
+  await storeTicketOffers(db, { editionId, resaleUrl });
 });
 test.afterAll(async () => {
   try {
@@ -149,12 +118,14 @@ test("real session review publishes independent tiers and resale information; EN
   page,
 }, testInfo) => {
   test.setTimeout(180_000);
-  await page.goto("/en/festivals/hellfest/");
-  await expect(page.getByRole("heading", { level: 1, name: "Synthetic Hellfest" })).toBeVisible();
-  await expect(page.locator(".ticketOfferSection")).toHaveCount(0);
-  await page.goto("/festivals/hellfest/2027/");
+  await page.goto("/en/festivals/tier-fixture/");
   await expect(
-    page.getByRole("heading", { level: 1, name: "Synthetic Hellfest 2027" }),
+    page.getByRole("heading", { level: 1, name: "Synthetic Tier Festival" }),
+  ).toBeVisible();
+  await expect(page.locator(".ticketOfferSection")).toHaveCount(0);
+  await page.goto("/festivals/tier-fixture/2027/");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Synthetic Tier Festival 2027" }),
   ).toBeVisible();
   await expect(page.locator(".ticketOfferSection")).toHaveCount(0);
   expect((await page.request.get(`/api/admin/ticket-offers/editions/${editionId}`)).status()).toBe(
@@ -197,7 +168,7 @@ test("real session review publishes independent tiers and resale information; EN
     (await db.festivalEdition.findUniqueOrThrow({ where: { id: editionId } })).ticketStatus,
   ).toBe("UNKNOWN");
   for (const locale of ["en", "de", "ru"]) {
-    await page.goto(`/${locale}/festivals/hellfest/`);
+    await page.goto(`/${locale}/festivals/tier-fixture/`);
     // Saved UI language intentionally wins over the URL after hydration.
     // Exercise the real picker rather than racing the server-rendered locale.
     const picker = page.locator(".languagePicker select");
@@ -212,7 +183,7 @@ test("real session review publishes independent tiers and resale information; EN
     await expect(offers.locator("[data-tier-kind=full_pass]")).toContainText(labels[locale][3]);
     await expect(offers.locator("[data-tier-kind=day_pass]")).toContainText(labels[locale][4]);
     await expect(offers).toContainText(labels[locale][5]);
-    await expect(offers.locator('a[href="https://hellfest.fr/"]')).toBeVisible();
+    await expect(offers.locator('a[href="https://tier-fixture.example/"]')).toBeVisible();
     await expect(
       offers.getByRole("link", { name: labels[locale][6], exact: true }),
     ).toHaveAttribute("href", resaleUrl);
@@ -223,24 +194,24 @@ test("real session review publishes independent tiers and resale information; EN
     }
     await offers.screenshot({ path: testInfo.outputPath(`public-${locale}-390.png`) });
     await page.setViewportSize({ width: 320, height: 900 });
-    await page.goto("/festivals/hellfest/2027/");
+    await page.goto("/festivals/tier-fixture/2027/");
     await expect(
-      page.getByRole("heading", { level: 1, name: "Synthetic Hellfest 2027" }),
+      page.getByRole("heading", { level: 1, name: "Synthetic Tier Festival 2027" }),
     ).toBeVisible();
     await expect(page.locator("html")).toHaveAttribute("lang", locale);
     await expect(offers.locator("[data-tier-kind=full_pass]")).toContainText(labels[locale][3]);
     await expect(offers.locator("[data-tier-kind=day_pass]")).toContainText(labels[locale][4]);
     await expect(offers).toContainText(labels[locale][5]);
-    await expect(offers.locator('a[href="https://hellfest.fr/"]')).toBeVisible();
+    await expect(offers.locator('a[href="https://tier-fixture.example/"]')).toBeVisible();
     await expect(
       offers.getByRole("link", { name: labels[locale][6], exact: true }),
     ).toHaveAttribute("href", resaleUrl);
     await expect(offers.locator("time")).toHaveAttribute("datetime", /^\d{4}-\d\d-\d\dT/);
     await noOverflow(page);
   }
-  await page.goto("/festivals/hellfest/2026/");
+  await page.goto("/festivals/tier-fixture/2026/");
   await expect(
-    page.getByRole("heading", { level: 1, name: "Synthetic Hellfest 2026" }),
+    page.getByRole("heading", { level: 1, name: "Synthetic Tier Festival 2026" }),
   ).toBeVisible();
   await expect(page.locator(".ticketOfferSection")).toHaveCount(0);
 });

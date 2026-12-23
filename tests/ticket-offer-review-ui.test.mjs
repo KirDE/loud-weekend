@@ -4,26 +4,19 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { transform } from "esbuild";
 import { renderToStaticMarkup } from "react-dom/server";
-import { extractHellfestOfferProposals } from "../lib/ingestion/adapters/hellfest-offers.ts";
+import { ticketOfferProposal } from "./support/stored-proposals.ts";
 import {
   loadTicketOfferReview,
   submitTicketOfferReview,
 } from "../lib/ticket-offer-review-client.ts";
 import { FestivalTicketOffers } from "../components/FestivalTicketOffers.tsx";
 const require = createRequire(import.meta.url);
-const fixture = await readFile(
-  new URL("./fixtures/hellfest/offer-cards.html", import.meta.url),
-  "utf8",
-);
 function snapshot() {
-  const proposal = extractHellfestOfferProposals({
-    html: fixture,
+  const proposal = ticketOfferProposal({
+    festivalSlug: "tier-fixture",
     editionYear: 2027,
-    finalUrl: "https://hellfest.fr/",
-    status: 200,
-    observedAt: new Date().toISOString(),
+    sourceUrl: "https://tier-fixture.example/",
   });
-  assert.equal(proposal.warnings.length, 0);
   return { id: "snapshot/test", contentHash: "a".repeat(64), reviewState: "pending", proposal };
 }
 function reply(body, status = 200) {
@@ -103,7 +96,7 @@ for (const locale of ["en", "de", "ru"])
     const loaded = h.render();
     const html = renderToStaticMarkup(loaded);
     assert.match(html, /389/);
-    assert.match(html, /hellfest.fr/);
+    assert.match(html, /tier-fixture.example/);
     assert.match(html, /aaaaaaaa/);
     assert.equal(h.buttons(loaded).length, 3);
     await h.buttons(loaded)[2].props.onClick();
@@ -142,8 +135,8 @@ for (const [locale, approve, help, categoriesOnly] of [
       const value = snapshot();
       if (withResale)
         value.proposal.resale = {
-          url: "https://tickets.hellfest.fr/en/resale.html",
-          sourceUrl: "https://tickets.hellfest.fr/en/index.html",
+          url: "https://tier-fixture.example/resale",
+          sourceUrl: "https://tier-fixture.example/tickets",
           observedAt: value.proposal.observedAt,
           officeHash: "b".repeat(64),
           pageHash: "c".repeat(64),
@@ -154,7 +147,7 @@ for (const [locale, approve, help, categoriesOnly] of [
       const html = renderToStaticMarkup(loaded);
       assert.equal(h.buttons(loaded)[2].props.children, withResale ? approve : categoriesOnly);
       assert.equal(html.includes(help), withResale);
-      assert.equal(html.includes("https://tickets.hellfest.fr/en/resale.html"), withResale);
+      assert.equal(html.includes("https://tier-fixture.example/resale"), withResale);
     }
   });
 test("queue clears stale actions on conflict, invalid data, denial or unconfirmed decision", async () => {

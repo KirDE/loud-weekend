@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { candidateDatePayloadFits } from "../import-event-transport.mjs";
-import { migrationDigest, type MigrationJson } from "../recipe-migration-parity.ts";
+import { jsonDigest, type JsonValue } from "./json-digest.ts";
 import {
   requiresProgramCandidateDateDecision,
   type FestivalCandidate,
@@ -72,7 +72,7 @@ export function recordProgramCandidateAcknowledgement(
 }
 
 function programDiagnosticDigest(normalized: Prisma.JsonValue) {
-  return migrationDigest(normalized as MigrationJson);
+  return jsonDigest(normalized as JsonValue);
 }
 
 export function diagnosticObservationMatches(
@@ -126,7 +126,7 @@ export function completeCandidateHoldDigest(
       candidateDatePayloadFits(result.candidate, result.changes, result.candidate.evidence))
   )
     return undefined;
-  return migrationDigest(
+  return jsonDigest(
     JSON.parse(
       JSON.stringify({
         observed: candidateFacts(observed),
@@ -159,7 +159,7 @@ function diagnosticSignature(normalized: Prisma.JsonValue, kind?: "ordinaryAdmis
     if (!admission.success) return null;
     const { startDate, endDate, headliners, lineup, status, warnings, observedEditionYears } =
       admission.data;
-    return migrationDigest({
+    return jsonDigest({
       kind,
       startDate,
       endDate,
@@ -173,7 +173,7 @@ function diagnosticSignature(normalized: Prisma.JsonValue, kind?: "ordinaryAdmis
   const parsed = diagnosticSummary.safeParse(normalized);
   if (!parsed.success) return null;
   const { warnings, observedEditionYears } = parsed.data;
-  return migrationDigest({
+  return jsonDigest({
     warnings: [...new Set(warnings)].sort(),
     observedEditionYears: [...new Set(observedEditionYears)].sort((a, b) => a - b),
   });
@@ -279,7 +279,7 @@ export async function nextProgramDiagnostic(
       : { kind }),
     episodeSha256:
       priorEpisode ??
-      migrationDigest({
+      jsonDigest({
         sourceId: scope.sourceId,
         editionId: scope.editionId,
         revision: scope.revision,

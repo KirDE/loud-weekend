@@ -1,4 +1,4 @@
-import type { OrganizerObservation } from "./edition-organizer-collector.ts";
+import type { OrganizerObservation } from "../catalog/edition-organizer.ts";
 import type { CampingObservation } from "../catalog/camping-import.ts";
 import type { OverviewObservation } from "../catalog/festival-overview-import.ts";
 import type { ArrivalObservation } from "../catalog/arrival-import.ts";
