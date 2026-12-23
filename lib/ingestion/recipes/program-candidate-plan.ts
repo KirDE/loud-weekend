@@ -2,7 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { artistAliasIndex, type AliasArtist } from "../../catalog/artist-aliases.ts";
 import type { Festival } from "../../domain/festival.ts";
 import { notificationEventsForChanges } from "../notification-events.ts";
-import { APPROVED_SCOPE_REVIEW, evaluateCandidate } from "../policy.ts";
+import { APPROVED_SCOPE_REVIEW, evaluateCandidate, PROVIDER_REVIEW_WARNING } from "../policy.ts";
 import { campingReview } from "../camping-candidate.ts";
 import { campingSourceHost } from "../../catalog/camping-facts.ts";
 import {
@@ -250,6 +250,14 @@ export async function planProgramCandidate(
   if (policy === true && result.changes.length && !result.reviewReasons.length)
     result.reviewReasons.push(APPROVED_SCOPE_REVIEW);
   if (policy === true) result.publishable = false;
+  if (
+    match?.programReviewLineupChanges &&
+    result.changes.some(({ kind }) => kind === "artist_added" || kind === "headliner_added")
+  ) {
+    result.publishable = false;
+    if (!result.reviewReasons.includes(PROVIDER_REVIEW_WARNING))
+      result.reviewReasons.push(PROVIDER_REVIEW_WARNING);
+  }
   const cityChange = result.changes.find(({ field }) => field === "city");
   if (cityChange) {
     const reason = "The festival city is shared across editions and requires protected review";

@@ -75,6 +75,8 @@ export const storedVerificationAuthority = z
     diagnosticOnly: z.literal(true).optional(),
     noAnnouncement: z.literal(true).optional(),
     reviewRosterAdditions: z.literal(true).optional(),
+    /** Hold added artists for review while the other verified facts publish normally. */
+    reviewLineupChanges: z.literal(true).optional(),
     partialAnnouncement: z.literal(true).optional(),
     reviewArtistCreation: z.literal(true).optional(),
     completeCandidate: z
@@ -95,6 +97,7 @@ export const storedVerificationAuthority = z
       diagnosticOnly,
       noAnnouncement,
       reviewRosterAdditions,
+      reviewLineupChanges,
       documentRoles,
       partialAnnouncement,
       reviewArtistCreation,
@@ -104,6 +107,10 @@ export const storedVerificationAuthority = z
       (!diagnosticOnly || (reviewOnly && !documentRoles && !reviewRosterAdditions)) &&
       (completeCandidate ? documentRoles && !partialAnnouncement : !documentRoles?.city) &&
       (!reviewArtistCreation || !!partialAnnouncement) &&
+      (!reviewLineupChanges ||
+        (!reviewOnly &&
+          !partialAnnouncement &&
+          (!documentRoles || Boolean(documentRoles.lineup || documentRoles.headliners)))) &&
       (!reviewRosterAdditions ||
         (reviewOnly &&
           (completeCandidate
