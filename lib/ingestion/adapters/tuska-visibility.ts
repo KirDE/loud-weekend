@@ -12,13 +12,25 @@ function safeDeclaration(property: string, raw: string) {
   if (prop.startsWith("--")) return true;
   if (prop === "display")
     return /^(?:inline|block|inline-block|(?:inline-)?(?:flex|grid))$/.test(value);
-  if (prop === "opacity") return /^(?:1(?:\.0+)?|0?\.\d{1,8})$/.test(value) && Number(value) > 0;
+  if (prop === "opacity") return /^(?:1(?:\.0+)?|0?\.\d{1,8})$/.test(value) && Number(value) >= 0.9;
   if (prop === "visibility" || prop === "overflow") return value === "visible";
-  if (prop === "font-size") return /^[1-9]\d*(?:\.\d+)?(?:px|rem|em|%)$/.test(value);
+  // Accept ordinary typography and spacing only. Non-zero opacity or an
+  // unsigned offset alone does not establish that a link can be seen.
   if (prop === "line-height")
-    return value === "normal" || (/^\d+(?:\.\d+)?$/.test(value) && Number(value) > 0);
-  if (/^(?:margin|padding|gap)(?:-|$)/.test(prop))
-    return /^(?:\d+(?:\.\d+)?(?:px|rem|em)?|auto)$/.test(value);
+    return (
+      value === "normal" ||
+      (/^\d+(?:\.\d+)?$/.test(value) && Number(value) >= 1 && Number(value) <= 3)
+    );
+  if (prop === "font-size" || /^(?:margin|padding|gap)(?:-|$)/.test(prop)) {
+    const font = prop === "font-size";
+    if (!font && (value === "0" || value === "auto")) return true;
+    const size = /^(\d+(?:\.\d+)?)(px|rem|em|%)$/.exec(value);
+    if (!size) return false;
+    const n = Number(size[1]);
+    if (size[2] === "%") return font && n >= 75 && n <= 200;
+    if (size[2] === "px") return n >= (font ? 12 : 0) && n <= 64;
+    return n >= (font ? 0.75 : 0) && n <= 4;
+  }
   return /^(?:font-family|font-weight|font-style|text-align|border-radius|justify-content|align-items)$/.test(
     prop,
   );

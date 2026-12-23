@@ -788,10 +788,39 @@ const beforeTicketSection = /<section\b[^>]*data-ticket-info-title=/;
 const ticketPriceClass = 'class="ticket-info__ticket-price"';
 for (const [label, before, replacement] of [
   ...[
+    "3 päivän liput eivät ole enää myynnissä.",
+    "3-day tickets are not currently available.",
+    "Weekend passes cannot be purchased at present.",
     "VIP-liput ja kolmen päivän liput on loppuunmyyty.",
     "VIP tickets and ordinary 3-day tickets sold out.",
     "VIP tickets sold out. Weekend passes also sold out.",
   ].map((text) => [text, beforeTicketSection, `<p role="alert">${text}</p>$&`]),
+  ...["", "<h3>VIP-LIPUT</h3>"].map((heading) => [
+    `mixed panel ${heading}`,
+    /<section\s+class="ticket-info__group-panel/,
+    '<section class="ticket-info__group-panel" data-ticket-info-panel>' +
+      `${heading}VIP-liput ja 3 päivän liput on loppuunmyyty.</section>$&`,
+  ]),
+  [
+    "mixed sellers",
+    "<span>Lippu.fi</span>",
+    "<span>Lippu.fi ja Tiketti: 3 päivän liput on loppuunmyyty.</span>",
+  ],
+  ["mixed seller metadata", "Lippu.fi: 3 PÄIVÄÄ, 3 PÄIVÄÄ", "Lippu.fi and Tiketti sold out"],
+  ...[
+    'data-sales-ended="true"',
+    'data-expired="true"',
+    'data-sold-out="true"',
+    'data-sales-suspended="1"',
+    'style="opacity:0.00000001"',
+    'style="opacity:0"',
+    'style="margin-inline-start:99999px"',
+  ].map((attribute) => [attribute, 'href="https://www.tiketti.fi', `${attribute} $&`]),
+  ...["opacity:0.00000001", "margin-inline-start:99999px"].map((style) => [
+    `embedded ${style}`,
+    beforeTicketSection,
+    `<style>.ticket-info__ticket-link{${style}}</style>$&`,
+  ]),
   [
     "nested CSS",
     "<section",
@@ -838,5 +867,26 @@ test("Tuska preserves other-tier-only notices and positive parent and product me
     const c = parse(`<p role="alert">${text}</p>${page}`, "2027-01-03T11:00:00Z");
     assert.equal(c.ticketStatus, "available");
     assert.deepEqual(c.warnings, []);
+  }
+});
+
+test("Tuska keeps an active Tiketti offer after a distributor-only cutoff", async () => {
+  const { html, parse } = await distributorPage();
+  const positive = html.replace(
+    'href="https://www.tiketti.fi',
+    'data-sales-ended="false" data-expired="0" style="opacity:0.9;margin:8px" $&',
+  );
+  assert.notEqual(positive, html);
+  for (const page of [
+    html,
+    positive,
+    positive.replace("<span>Lippu.fi</span>", "<span>Lippu.fi: Myyty loppuun</span>"),
+    positive.replace(beforeTicketSection, '<p role="alert">VIP-liput on loppuunmyyty.</p>$&'),
+  ]) {
+    const c = parse(page, "2027-01-03T11:00:00Z");
+    assert.deepEqual(c.lineup, expected);
+    assert.equal(c.ticketStatus, "available");
+    assert.deepEqual(c.warnings, []);
+    assert.equal(evaluateCandidate(current, c).publishable, true);
   }
 });

@@ -97,16 +97,16 @@ function confirmsSale(lead: string, year: number, endDate: string) {
 }
 
 const unavailable = /sold[\s_-]*out|loppuun[\s_-]*myyty|myyty[\s_-]*loppuun|disabled|unavailable/i;
-const finnishRestriction =
-  /ei (?:ole )?(?:enää )?(?:myynnissä|saatavilla)|myynti (?:on )?(?:alkaa|päättynyt|suljettu|keskeytetty)/i;
-const englishRestriction =
-  /(?:not|no longer) (?:available|on sale)|sales? (?:\w+ ){0,3}(?:starts?|ended|closed|suspended|paused|stopped)/i;
+const finnishRestriction = /myynti (?:on )?(?:alkaa|päättynyt|suljettu|keskeytetty)/iu;
+const englishRestriction = /sales? (?:\w+ ){0,3}(?:starts?|ended|closed|suspended|paused|stopped)/i;
 
 function restricted(text: string) {
   const value = text.replace(/[\s_-]+/g, " ");
   return (
     unavailable.test(value) ||
+    /(?:ei|eivät) (?:\p{L}+ ){0,3}(?:myynnissä|saatavilla|ostaa)/iu.test(value) ||
     finnishRestriction.test(value) ||
+    /(?:not|no longer) (?:\w+ ){0,3}(?:available|on sale|purchased)/i.test(value) ||
     englishRestriction.test(value) ||
     /out of stock|sales? (?:are )?over|myynti (?:on )?päättyi|liput (?:ovat )?loppu/i.test(value)
   );
@@ -131,12 +131,20 @@ function conflictingAttributes(node: AnyNode, year: number, tier?: string) {
       key === "data-ticket-name"
     )
       return tier ? value !== tier : !weekendTier.test(value);
-    if (/^data-(?:[\w-]+-)?(?:sold-out|soldout|unavailable|disabled)$/.test(key))
+    if (
+      key.startsWith("data-") &&
+      /-(?:sold-?out|unavailable|disabled|expired|ended|closed|suspended|paused|cancelled)$/.test(
+        key,
+      )
+    )
       return !/^(?:false|0)$/i.test(value);
     if (/^data-(?:[\w-]+-)?(?:available|on-sale|enabled)$/.test(key))
       return !/^(?:true|1)$/i.test(value);
     if (/^data-(?:[\w-]+-)?(?:status|stock|availability)$/.test(key))
       return !/^(?:available|on[ _-]?sale|in[ _-]?stock|active)$/i.test(value);
+    // New sales controls are not evidence of an active offer until understood.
+    if (/^data-(?:[\w-]+-)?(?:sales?|stock|availability|expiry|expired|sold)(?:-|$)/.test(key))
+      return true;
     if (/^(?:title|aria-label|aria-description|alt|data-.+)$/.test(key)) {
       if (Array.from(value.matchAll(/\b20\d\d\b/g)).some(([date]) => date !== String(year)))
         return true;
@@ -173,7 +181,7 @@ function onlyOtherTierSoldOut(message: string) {
 
 // These labels identify distinct products on the Finnish and English pages.
 const otherTier =
-  /^(?:[12] (?:PÄIVÄÄ?|DAYS?)|(?:TUSKA )?VIP(?:[- ](?:LIPUT|TICKETS))?|.*\(TUSKA VIP\))(?=\s|$)/i;
+  /^(?:[12] (?:PÄIVÄÄ?|DAYS?)|(?:TUSKA )?VIP(?:[- ](?:LIPUT|TICKETS))?|[^()]+\(TUSKA VIP\))$/i;
 
 function clearSaleSection($: CheerioAPI, section: Cheerio<Element>, year: number) {
   if (
@@ -192,7 +200,11 @@ function clearSaleSection($: CheerioAPI, section: Cheerio<Element>, year: number
     const alert = $(node);
     if (alert.closest(section).length || alert.find(section).length) continue;
     const message = renderedTicketText(alert);
-    if (restricted(message) && !onlyOtherTierSoldOut(message)) return false;
+    if (!message || /^(?:Liput|Tickets)$/i.test(message) || onlyOtherTierSoldOut(message)) continue;
+    // Unknown sale notices cannot corroborate the older affirmative lead.
+    const saleNotice =
+      /lippu|liput|lippujen|myynti|myynnissä|ticket|pass(?:es)?\b|sale|tiketti|tuska|weekend/i;
+    if (restricted(message) || saleNotice.test(message)) return false;
   }
   const common = section.clone();
   common
@@ -216,10 +228,24 @@ function ordinaryGroup($: CheerioAPI, card: Cheerio<AnyNode>, tier: string, year
     .toArray()) {
     const other = $(node);
     const labels = other.find(".ticket-info__group-label, h3");
-    const names = labels.length
-      ? labels.toArray().map((el) => $(el).text().trim())
-      : [other.text().trim()];
-    if (!names.every((name) => otherTier.test(name))) return false;
+    if (!labels.length) {
+      if (!onlyOtherTierSoldOut(renderedTicketText(other))) return false;
+      continue;
+    }
+    if (labels.toArray().some((el) => !otherTier.test(renderedTicketText($(el))))) return false;
+    // A group heading identifies its offers, not a separate panel-wide notice.
+    const remainder = other.clone();
+    remainder.find(".ticket-info__group-label").remove();
+    for (const offer of remainder.find("article.ticket-info__ticket").toArray()) {
+      const item = $(offer);
+      if (!otherTier.test(renderedTicketText(item.find("h3")))) return false;
+      const text = renderedTicketText(item);
+      if (restricted(text) && /(?:3|kolmen|three)[ -]?(?:päiv|day)|weekend|ordinary/i.test(text))
+        return false;
+      item.remove();
+    }
+    const rest = renderedTicketText(remainder);
+    if (rest && !onlyOtherTierSoldOut(rest)) return false;
   }
   // Check group notices independently of individual cards and other tiers.
   const group = panel.clone();
@@ -270,11 +296,32 @@ function hasWeekendSale($: CheerioAPI, year: number) {
     !/^(?:€\s*[1-9]\d*(?:[.,]\d{2})?|[1-9]\d*(?:[.,]\d{2})?\s*€)$/.test(confirmedText($, price))
   )
     return false;
-  // A restriction within the other seller's link does not describe the card.
+  // Exclude only the known seller label or its own complete status. A link
+  // can also carry a notice about Tiketti or ordinary admission as a whole.
   const evidence = cards.clone();
-  evidence
-    .find('a.ticket-info__ticket-link[data-link-label="Lippu.fi"][href^="https://www.lippu.fi/"]')
-    .remove();
+  const distributor = evidence.find(
+    'a.ticket-info__ticket-link[data-link-label="Lippu.fi"][href^="https://www.lippu.fi/"]',
+  );
+  if (distributor.length) {
+    const localStatus =
+      /^Lippu\.fi(?:: (?:myyty loppuun|loppuunmyyty|sold out|unavailable)[.!]?)?$/i;
+    if (
+      distributor.length !== 1 ||
+      !localStatus.test(renderedTicketText(distributor)) ||
+      distributor.attr("aria-label") !== `Lippu.fi: ${tier}, ${tier}` ||
+      distributor
+        .find("*")
+        .addBack()
+        .toArray()
+        .some(
+          (node) =>
+            "attribs" in node &&
+            Object.values(node.attribs).some((value) => /tiketti/i.test(value)),
+        )
+    )
+      return false;
+    distributor.remove();
+  }
   if (hasRestriction(evidence, year, tier)) return false;
   // Only discard the known informational copy. Any changed description,
   // including new stock or edition wording, needs review before publication.
