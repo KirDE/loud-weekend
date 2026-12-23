@@ -1,6 +1,12 @@
 import { load } from "cheerio";
 import { z } from "zod";
-import { logoOrderMatches, logoProjection, pageFormat, pageLogo } from "../public-page-route.mjs";
+import {
+  logoOrderMatches,
+  logoProjection,
+  pageFormat,
+  pageLogo,
+  prefixRoutes,
+} from "../public-page-route.mjs";
 import {
   MAX_SEQUENCE_PAGES,
   SEQUENCE_BODY_BYTES,
@@ -8,7 +14,7 @@ import {
   runnerForBinding,
 } from "../recipe-program/runner.ts";
 import { admissionEnabled, admissionVisible } from "./admission-evidence.ts";
-import { programPage, type Capture } from "./capture.ts";
+import { programCaptureInputSchema, programPage, type Capture } from "./capture.ts";
 import { inventoryRoute, matchesInventoryDocument } from "./inventory-document.ts";
 import { MAX_DOCUMENT_PATH_LENGTH, MAX_DOCUMENT_URL_LENGTH, type RecipeBinding } from "./schema.ts";
 
@@ -25,6 +31,24 @@ export function sequenceDocuments(captures: readonly Capture[]) {
     ...capture,
     stepId: index ? "page-" + index : "entry",
   }));
+}
+
+/** The single active module script at this selector loads one of the exact targets. */
+export function linksModuleScript(
+  html: ReturnType<typeof load>,
+  selector: string,
+  targets: readonly string[],
+) {
+  const scripts = html(selector);
+  return (
+    !html("base[href]").length &&
+    scripts.length === 1 &&
+    scripts.is('script[type="module"][src]') &&
+    !!scripts.closest("head, body").length &&
+    !scripts.closest("template, noscript").length &&
+    scripts.attr("crossorigin")?.trim().toLowerCase() !== "use-credentials" &&
+    targets.includes(scripts.attr("src")!)
+  );
 }
 
 /** Only the parse tree is reused. Each collector and transport checks its own exact parent. */
@@ -94,17 +118,15 @@ function sequenceTarget(
     return;
   const fixed = scope.routes.find((r) => "path" in r && r.path === target.pathname);
   if (fixed && "path" in fixed) return entry ? fixed.format : undefined;
-  const possible = scope.routes.filter(
-    (r) =>
-      "prefix" in r &&
-      target.pathname.startsWith(r.prefix) &&
-      /^[a-zA-Z0-9][a-zA-Z0-9._~-]*\/?$/u.test(target.pathname.slice(r.prefix.length)),
-  );
+  const possible = prefixRoutes(scope.routes, target.pathname);
   if (!possible.length) return;
   const html = document(parent);
   if (html("base[href]").length) return;
   for (const rule of possible) {
-    if (!("selector" in rule)) continue;
+    if (rule.format === "text") {
+      if (linksModuleScript(html, rule.selector, [url, target.pathname])) return rule.format;
+      continue;
+    }
     const anchors = html(rule.selector);
     if (anchors.length > MAX_SEQUENCE_PAGES) continue;
     for (const node of anchors.toArray()) {
@@ -122,7 +144,7 @@ function sequenceTarget(
   }
 }
 
-type Request = { url: string; format: "html" | "json"; parent: Capture; remaining: number };
+type Request = { url: string; format: Capture["format"]; parent: Capture; remaining: number };
 type ReadPage = (request: Request, index: number) => Promise<Capture | undefined>;
 
 export function isJsonDocument(body: string) {
@@ -190,7 +212,7 @@ export async function collectSequence(
     for (const request of requests) {
       if (remaining <= 0 || performance.now() >= deadline) return;
       const doc = await read({ ...request, remaining }, captures.length);
-      const parsed = programPage.safeParse(doc);
+      const parsed = programCaptureInputSchema.safeParse(doc);
       const logo = pageLogo(scope.routes, request.url);
       if (
         !parsed.success ||

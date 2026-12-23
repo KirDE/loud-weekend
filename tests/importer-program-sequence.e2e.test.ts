@@ -567,6 +567,111 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
   assert.equal(await db.catalogPublication.count({ where: { festivalSlug: slug } }), 0);
 });
 
+test("a renamed module script keeps its reviewed dates and city on the ordinary schedule", async (t) => {
+  const f = await sourceFixture(t);
+  const city = "Example City";
+  await db.festival.update({ where: { id: f.source.festivalId! }, data: { city } });
+  const followLinkPattern = "^/assets/index-[a-z0-9]+\\.js$";
+  Object.assign(
+    f.source,
+    await db.festivalSource.update({ where: f.where, data: { followLinkPattern } }),
+  );
+  const read = `const text=/className:"date",children:"([^"]+)"/.exec(documents[1].body)?.[1] ?? "";
+    const found=/^(\\d{2})-(\\d{2}) June (2027) in (.+)$/.exec(text);`;
+  const { binding, recipe } = sequence(f.slug, f.origin);
+  const { entryFetchPath: _entry, ...direct } = binding;
+  const pair = {
+    binding: recipeBinding.parse({
+      ...direct,
+      pageSequence: {
+        maxPages: 2,
+        routes: [{ prefix: "/assets/", selector: "head > script", format: "text" }],
+        discovery: `function parse({documents:[entry,script]}) {
+          return {next:script?[]:[{path:cheerio.load(entry.body)("head > script").attr("src"),parent:0}]};
+        }`,
+      },
+    }),
+    recipe: {
+      ...recipe,
+      source: `function parse({documents}) {
+        ${read}
+        const [entry,script]=documents;
+        const candidate={schemaVersion:1,festivalSlug:${JSON.stringify(f.slug)},sourceUrl:entry.url,
+          fetchedAt:entry.observedAt,warnings:[],observedEditionYears:[],evidence:[]};
+        if(!found) return {candidate};
+        const fields={startDate:"2027-06-"+found[1],endDate:"2027-06-"+found[2],city:found[4]};
+        return {candidate:{...candidate,...fields,observedEditionYears:[2027],
+          evidence:Object.keys(fields).map(field=>({
+            field,sourceUrl:script.url,observedAt:script.observedAt,
+          }))}};
+      }`,
+      verification: `function parse({editionYear,documents}) {
+        ${read}
+        if(!found) return {status:"withheld"};
+        const values={startDate:"2027-06-"+found[1],endDate:"2027-06-"+found[2],city:found[4]};
+        return {
+          status:"confirmed",editionYear,requiredFields:Object.keys(values),warnings:[],
+          claims:Object.entries(values).map(([field,value])=>({field,role:"page-1",value,excerpt:text})),
+          documents:documents.map(({stepId,url,observedAt})=>({role:stepId,url,observedAt})),
+        };
+      }`,
+    },
+  };
+  const review = await reviewCompleteProgram(
+    f,
+    pair,
+    { startDate: "page-1", endDate: "page-1", city: "page-1" },
+    ["publication", "dateMovedNotification", "manualReview"],
+  );
+  // Larger than the ordinary body bound, so the database verifies the stored script as well.
+  const padding = "x".repeat(1_600_000);
+  const respond =
+    (name: string, days = "04-05") =>
+    () =>
+    async (url: string) =>
+      new Response(
+        url === f.url
+          ? `<html><head><script type="module" src="/assets/${name}.js"></script></head></html>`
+          : `x("p",{className:"date",children:"${days} June 2027 in ${city}"});//${padding}`,
+        { headers: { "content-type": url === f.url ? "text/html" : "text/javascript" } },
+      );
+  const before = await readRecipeCatalogueContext(db, f.edition.id, 5);
+  const shadow = await inspectProgramShadow(
+    db,
+    f.actorId,
+    { ...review.pins, scope: review.approval },
+    respond("index-a1"),
+  );
+  assert(shadow.status === "captured", JSON.stringify(shadow));
+  const target = await review.seal(shadow, before);
+  await changeRecipeActivation(db, {
+    ...f.scope,
+    expectedGeneration: 0,
+    reason: "Select the reviewed module script reader",
+    target,
+  });
+  async function run(name: string, days?: string) {
+    await db.festivalSource.update({ where: f.where, data: { nextRunAt: new Date(0) } });
+    const claim = await claimRecipeSourceLease(db, {
+      ...f.scope,
+      owner: randomUUID(),
+      ttlMs: 120_000,
+    });
+    assert(claim?.pin.program);
+    return executeDueRecipe(
+      db,
+      claim,
+      { sourceCommit: "a".repeat(40), trigger: "SCHEDULE" },
+      respond(name, days),
+    );
+  }
+  assert.deepEqual(await run("index-a1"), { status: "unchanged" });
+  assert.deepEqual(await run("index-b2"), { status: "unchanged" });
+  const unreadable = await run("index-c3", "Soon");
+  assert.deepEqual(unreadable, { status: "failed", reason: "parser_error" });
+  assert.deepEqual(await readRecipeCatalogueContext(db, f.edition.id, 5), before);
+});
+
 test("an inventory document past the third page binds the worker and the canonical readback", async (t) => {
   const { slug, origin, url, source, edition, scope, baseline, where } = await sourceFixture(t);
   const fields = ["startDate", "endDate", "ticketStatus", "ticketsUrl"];

@@ -39,8 +39,10 @@ function captureAtLimit(maxBytes: number) {
 
 export const captureInput = captureAtLimit(MAX_DOCUMENT_BYTES);
 export const programPage = captureAtLimit(PROGRAM_PAGE_BYTES);
+export const programCaptureFormat = z.enum(["html", "json", "text"]);
+export const programCaptureInputSchema = programPage.extend({ format: programCaptureFormat });
 export const pageSequenceCaptures = z
-  .array(programPage)
+  .array(programCaptureInputSchema)
   .min(1)
   .max(MAX_SEQUENCE_PAGES)
   .refine(
@@ -49,8 +51,6 @@ export const pageSequenceCaptures = z
   );
 export const htmlCapture = programPage.extend({ format: z.literal("html") });
 export const chainedHtmlCaptures = z.tuple([htmlCapture, htmlCapture, htmlCapture]);
-export const programCaptureFormat = z.enum(["html", "json", "text"]);
-export const programCaptureInputSchema = programPage.extend({ format: programCaptureFormat });
 const declaredCaptureInput = captureAtLimit(MAX_DECLARED_DOCUMENT_BYTES);
 
 export function programCaptureInputFor(declaration: number | undefined) {

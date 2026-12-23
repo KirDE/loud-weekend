@@ -11,10 +11,16 @@ export function pageLogo(
   url: string,
 ): { parentPath: string; selector: string; sha256: string; contentType: "image/png" } | undefined;
 export function logoProjection(url: string, sha256: string): string;
+type PageRoute =
+  | { url: string; format: "html" | "json" }
+  | { path: string; format: "html" | "json" }
+  | { prefix: string; selector: string; format?: "text" };
 export function pageFormat(
   origin: string,
-  routes: readonly (
-    { url: string; format: string } | { path: string; format: string } | { prefix: string }
-  )[],
+  routes: readonly PageRoute[],
   url: string,
-): "html" | "json" | undefined;
+): "html" | "json" | "text" | undefined;
+export function prefixRoutes(
+  routes: readonly PageRoute[],
+  path: string,
+): Extract<PageRoute, { prefix: string }>[];

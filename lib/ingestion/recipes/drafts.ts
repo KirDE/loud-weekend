@@ -11,6 +11,7 @@ import {
   RecipeTargetError,
   followProgramHtmlChild,
   optionalProgramHtml,
+  readsModuleScript,
   selectedProgramLink,
   recipeBinding,
   recipeEntryFetchUrl,
@@ -61,7 +62,7 @@ export function matchesProgramSourceTransport(
   return (
     source.requestHeaders === null &&
     source.fetchUrl === (binding.registeredFetchUrl ? recipeEntryFetchUrl(binding) : null) &&
-    (binding.linkedText !== undefined ||
+    (readsModuleScript(binding) ||
       source.followLinkPattern === (followProgramHtmlChild(binding)?.followLinkPattern ?? null))
   );
 }

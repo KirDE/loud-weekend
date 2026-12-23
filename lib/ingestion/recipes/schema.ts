@@ -158,7 +158,12 @@ const pageSequence = z.strictObject({
             contentType: z.literal("image/png"),
           }),
         }),
-        z.strictObject({ prefix: path.refine((value) => value.endsWith("/")), selector }),
+        z.strictObject({
+          prefix: path.refine((value) => value.endsWith("/")),
+          selector,
+          // A module script whose build renames it. Absent for ordinary linked pages.
+          format: z.literal("text").optional(),
+        }),
       ]),
     )
     .min(1)
@@ -292,6 +297,14 @@ export function programDocumentMaxBytes(binding: RecipeBinding, url: unknown) {
   const child = requiredProgramHtmlChild(binding);
   if (child && url === binding.origin + child.targetPath) return child.maxBytes;
   return url === binding.origin + binding.entryPath ? binding.entryMaxBytes : undefined;
+}
+
+/** A script reader replaces the legacy follow pattern, which the source keeps for rollback. */
+export function readsModuleScript({ linkedText, pageSequence }: RecipeBinding) {
+  return (
+    linkedText !== undefined ||
+    !!pageSequence?.routes.some((route) => "prefix" in route && route.format === "text")
+  );
 }
 
 export function requiredProgramHtmlChild(binding: RecipeBinding) {

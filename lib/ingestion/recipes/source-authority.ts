@@ -8,7 +8,7 @@ import {
 import { migrationDigest } from "../recipe-migration-parity.ts";
 import { sha256Text } from "./capture.ts";
 import type { validateStoredRecipeDraft } from "./drafts.ts";
-import { followProgramHtmlChild } from "./schema.ts";
+import { followProgramHtmlChild, readsModuleScript } from "./schema.ts";
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const commitSha = z.string().regex(/^[0-9a-f]{40}$/);
@@ -128,7 +128,7 @@ export function recipeSourceAuthorityKey(
     followLinkOverride: source.followLinkPattern !== null,
     headerOverride: source.requestHeaders !== null,
     ...(pair.binding.registeredFetchUrl && { fetchUrl: source.fetchUrl }),
-    ...((pair.binding.linkedText || followProgramHtmlChild(pair.binding)) && {
+    ...((readsModuleScript(pair.binding) || followProgramHtmlChild(pair.binding)) && {
       legacyFollowLinkPattern: source.followLinkPattern,
     }),
   });
