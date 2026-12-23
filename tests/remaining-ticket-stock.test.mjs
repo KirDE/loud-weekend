@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
+import { load } from "cheerio";
 import {
   observeTicketSupplement,
   ticketSupplementPurchaseUrl,
@@ -122,6 +123,77 @@ for (const [slug, url, primaryPath, strategy, providerId, replacement, dates] of
   });
 
   if (slug === "eurockeennes") {
+    function lowStock(change = () => {}) {
+      const $ = load(stock);
+      const card = $(".unbilletjour:contains('4 JOURS')");
+      card.removeClass("disponible").addClass("bientotepuise");
+      card.find("#blocdispomin").html('<span class="spanepui">Bientôt épuisé</span>');
+      card.find("#blocdispo").addClass("lesderniersbill");
+      change(card);
+      return $.html();
+    }
+
+    test("Eurockéennes records low stock and its four-day evidence from the ticket page", () => {
+      const candidate = extract(primary, lowStock());
+      assert.equal(candidate.ticketStatus, "low", candidate.warnings.join("; "));
+      assert.deepEqual(candidate.warnings, []);
+      assert.equal(candidate.ticketsUrl, ticketSupplementPurchaseUrl(source));
+      assert.equal(candidate.ticketSupplement.ticketUrl, stockUrl);
+      assert.deepEqual(candidate.fieldEditionYears.ticketStatus, [source.editionYear]);
+      for (const field of ["ticketStatus", "ticketsUrl"]) {
+        const proof = candidate.evidence.find((item) => item.field === field);
+        assert.equal(proof.sourceUrl, stockUrl);
+        assert.ok(proof.excerpt.includes("4 JOURS; 219€; Bientôt épuisé"));
+        assert.ok(proof.excerpt.includes(providerId));
+        assert.ok(!proof.excerpt.includes("Disponible"));
+      }
+    });
+
+    test("Eurockéennes reads the low pass price and ignores scarcity on a shorter pass", () => {
+      const changed = lowStock((card) => card.find(".prixbill").text("237€"));
+      assert.equal(observe(changed).status, "low");
+      assert.match(observe(changed).excerpt, /237€/);
+      const swapped = changed.replace("4 JOURS", "2 JOURS").replace("3 JOURS", "4 JOURS");
+      assert.equal(observe(swapped).status, "available");
+    });
+
+    for (const [label, change] of [
+      ["missing card class", (card) => card.removeClass("bientotepuise")],
+      ["conflicting card class", (card) => card.addClass("disponible")],
+      ["sold-out card", (card) => card.addClass("epuise")],
+      ["sold-out label", (card) => card.find(".spanepui").text("Épuisé")],
+      ["future sale", (card) => card.find(".spanepui").text("Bientôt disponible")],
+      ["wrong label class", (card) => card.find(".spanepui").removeClass("spanepui")],
+      ["misplaced label", (card) => card.find(".spanepui").wrap("<div>")],
+      ["extra label", (card) => card.find("#blocdispomin").append("<span>Disponible</span>")],
+      ["separate sellout", (card) => card.find("a").append("<strong>Épuisé</strong>")],
+      ["unavailable pass", (card) => card.append("<span>Indisponible</span>")],
+      ["missing reservation class", (card) => card.find("#blocdispo").removeClass()],
+      ["wrong reservation text", (card) => card.find("#blocdispo").text("Liste d’attente")],
+      ["disabled reservation", (card) => card.find("#blocdispo").attr("aria-disabled", "true")],
+      ["hidden reservation", (card) => card.find("#blocdispo").attr("hidden", "")],
+      ["disabled checkout", (card) => card.find("a").addClass("disabled")],
+      ["foreign checkout", (card) => card.find("a").attr("href", "https://foreign.test/achat")],
+      ["missing price", (card) => card.find(".prixbill").remove()],
+      ["other tariff", (card) => card.find(".datebilletjour").text("4 JOURS VIP")],
+      ["wrong section", (card) => card.closest(".secpass27").removeClass("secpass27")],
+      ["duplicate pass", (card) => card.after(card.clone())],
+    ]) {
+      test(`Eurockéennes rejects low stock with ${label}`, () => {
+        const observation = observe(lowStock(change));
+        assert.equal(observation.status, undefined);
+        assert.ok(observation.warning);
+        assert.equal(observation.excerpt, "");
+      });
+    }
+
+    test("Eurockéennes rejects low stock when ticket dates differ from the primary dates", () => {
+      const candidate = extract(primary, lowStock().replace("2, 3, 4 et 5", "3, 4, 5 et 6"));
+      assert.equal(candidate.ticketStatus, undefined);
+      assert.equal(candidate.ticketSupplement, undefined);
+      assert.ok(candidate.warnings.some((warning) => warning.includes("dates disagree")));
+    });
+
     test("Eurockéennes keeps checkout separate from the exact stock evidence route", () => {
       assert.equal(stockUrl, "https://www.eurockeennes.fr/billetterie/");
       assert.equal(ticketSupplementPurchaseUrl(source), "https://www.eurockeennes.fr/achat/");

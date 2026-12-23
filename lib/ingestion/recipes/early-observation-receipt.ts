@@ -13,15 +13,25 @@ const firstCheck = z.strictObject({
   sourceId: z.string(),
   editionId: z.string(),
   revision: z.int().positive(),
-  generation: z.literal(1),
+  generation: z.int().positive(),
   originalNextRunAt: captureTimestamp,
   scheduledAt: captureTimestamp,
   reason: z.string(),
 });
 
-export async function readFirstCheck(tx: Prisma.TransactionClient, sourceId: string) {
+/** Each selection has its own generation, and so at most one early first check. */
+export async function readFirstCheck(
+  tx: Prisma.TransactionClient,
+  sourceId: string,
+  generation: number,
+) {
   const [row, duplicate] = await tx.adminAuditEntry.findMany({
-    where: { action: firstCheckAction, resourceKind: null, resourceKey: sourceId },
+    where: {
+      action: firstCheckAction,
+      resourceKind: null,
+      resourceKey: sourceId,
+      metadata: { path: ["generation"], equals: generation },
+    },
     select: { id: true, actorId: true, metadata: true },
     take: 2,
   });
@@ -33,11 +43,15 @@ export async function readFirstCheck(tx: Prisma.TransactionClient, sourceId: str
 }
 
 /** Under the activation and source locks, never carry an unclaimed early slot into a replacement. */
-export async function restoreFirstCheck(tx: Prisma.TransactionClient, sourceId: string) {
-  const receipt = await readFirstCheck(tx, sourceId);
+export async function restoreFirstCheck(
+  tx: Prisma.TransactionClient,
+  sourceId: string,
+  generation: number,
+) {
+  const receipt = await readFirstCheck(tx, sourceId, generation);
   if (
     !receipt ||
-    (await tx.recipeAttemptPin.findFirst({ where: { sourceId }, select: { id: true } }))
+    (await tx.recipeAttemptPin.findFirst({ where: { sourceId, generation }, select: { id: true } }))
   )
     return;
   const { count } = await tx.festivalSource.updateMany({
@@ -87,7 +101,7 @@ export async function readEarlyObservationReceipt(
 export async function completeEarlyObservation(
   tx: Prisma.TransactionClient,
   requestId: string,
-  completion: SourceLeaseCompletion,
+  attempt: SourceLeaseCompletion,
   pin: RecipeAttemptPin,
   { candidateId, reason }: { candidateId?: string; reason?: string } = {},
 ) {
@@ -98,20 +112,17 @@ export async function completeEarlyObservation(
     receipt.sourceId !== pin.sourceId ||
     receipt.revision !== pin.revision ||
     receipt.generation !== pin.generation ||
-    receipt.claimedAt !== completion.updatedAt.toISOString()
+    receipt.claimedAt !== attempt.updatedAt.toISOString()
   ) {
     return false;
   }
-  if (
-    !(await completeRecipeSourceLease(
-      tx,
-      completion,
-      pin,
-      candidateId,
-      new Date(receipt.originalNextRunAt),
-    ))
-  )
-    return false;
+  // A local storage refusal must not pull a future healthy cadence slot forward.
+  const original = new Date(receipt.originalNextRunAt);
+  const completion =
+    attempt.outcome === "deferred" && reason === "captureQuota" && original > attempt.retryAt
+      ? { ...attempt, retryAt: original }
+      : attempt;
+  if (!(await completeRecipeSourceLease(tx, completion, pin, candidateId, original))) return false;
 
   const { outcome, now } = completion;
   const status =

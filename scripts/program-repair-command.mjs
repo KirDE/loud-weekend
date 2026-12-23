@@ -1,3 +1,4 @@
+import { repairArtifactText } from "../lib/ingestion/program-repair-wire.ts";
 import { createHash } from "node:crypto";
 import { validDispatchEvent } from "../lib/ingestion/import-event-transport.mjs";
 import { registeredFollowRoute } from "../lib/ingestion/registered-follow-route.mjs";
@@ -9,15 +10,23 @@ import {
   logoOrderMatches,
   publicLogoPin,
 } from "../lib/ingestion/public-page-route.mjs";
+import {
+  isProgramDeclaration,
+  MAX_RECIPE_PROGRAM_BYTES,
+  MAX_SEQUENCE_PAGES,
+  PROGRAM_PAGE_BYTES as pageBytes,
+  SEQUENCE_BODY_BYTES as sequenceBytes,
+  REPAIR_REQUEST_BYTES,
+  REPAIR_RESPONSE_BYTES,
+  REPAIR_CLIENT_MS,
+} from "../lib/ingestion/program-budgets.ts";
 import { runReviewProcess } from "./recipe-review-io.mjs";
 
 export const inspectProgramRepair = "inspectProgramRepairEvent";
 export const applyProgramRepair = "applyProgramRepairEvent";
-export const programRepairSourceLimit = 512 * 1024;
-export const programRepairMaxPages = 96;
-const pageBytes = 512 * 1024;
-const sequenceBytes = 3 * pageBytes;
-export const programRepairRequestLimit = 6 * programRepairSourceLimit + 4096;
+export const programRepairSourceLimit = MAX_RECIPE_PROGRAM_BYTES;
+export const programRepairMaxPages = MAX_SEQUENCE_PAGES;
+export const programRepairRequestLimit = REPAIR_REQUEST_BYTES;
 
 const digest = /^[a-f0-9]{64}$/u;
 const identifier = /^[a-zA-Z0-9_-]{1,160}$/u;
@@ -26,7 +35,7 @@ const matches = (value, pattern) => typeof value === "string" && pattern.test(va
 const hasKeys = (value, keys) => Object.keys(value).sort().join() === keys;
 export const textSha256 = (text) => createHash("sha256").update(text, "utf8").digest("hex");
 
-const validSource = (source) =>
+export const validSource = (source) =>
   typeof source === "string" &&
   !!source.trim() &&
   !source.includes("\0") &&
@@ -49,8 +58,9 @@ export function validProgramRepairRequest(request) {
   );
 }
 
-function artifact(item, limit) {
-  const { sha256, text } = item ?? {};
+export function artifact(item, limit) {
+  const { sha256 } = item ?? {};
+  const text = repairArtifactText(item?.text, limit);
   if (
     !matches(sha256, digest) ||
     typeof text !== "string" ||
@@ -138,7 +148,10 @@ function repairPages(
       fixed.add(url);
     } else {
       if (
-        !hasKeys(route, "prefix,selector") ||
+        !(
+          hasKeys(route, "prefix,selector") ||
+          (hasKeys(route, "format,prefix,selector") && route.format === "text")
+        ) ||
         !path(route.prefix) ||
         !route.prefix.endsWith("/") ||
         !matches(route.selector, /^[a-zA-Z0-9_#. >-]{1,120}$/u)
@@ -275,12 +288,12 @@ function repairDocuments(body, origin) {
         ...linkedArtifact(part, pin ? new URL(pin.url).origin : origin, {
           html: true,
           exactUrl: pin?.url,
-          maxBytes: programRepairSourceLimit,
+          maxBytes: pageBytes,
         }),
         format,
       };
     });
-    return { ...artifact(item, programRepairSourceLimit), extraDocuments };
+    return { ...artifact(item, pageBytes), extraDocuments };
   };
   const control = capture(healthy);
   const fault = capture(failed);
@@ -304,6 +317,8 @@ function repairInspection(body, event) {
     editionYear,
     generation,
     revision,
+    entryMaxBytes,
+    requiredMaxBytes,
     program,
     healthy,
     failed,
@@ -322,12 +337,28 @@ function repairInspection(body, event) {
     throw new Error("Incomplete program repair pair");
   const [linkedKey] = pair;
   if (
-    body.verification !== undefined &&
-    (linkedKey || body.status !== "ready" || !validSource(body.verification?.text))
+    entryMaxBytes !== undefined &&
+    (!isProgramDeclaration(entryMaxBytes) ||
+      body.status !== "ready" ||
+      linkedKey ||
+      body.verification !== undefined)
   )
+    throw new Error("Invalid program repair entry limit");
+  const verifier =
+    body.verification === undefined
+      ? undefined
+      : artifact(body.verification, programRepairSourceLimit);
+  if (verifier && (linkedKey || body.status !== "ready" || !validSource(verifier.text)))
     throw new Error("Invalid program repair verifier");
   if ((body.status === "readyChain") !== (linkedKey === "chainedHtml"))
     throw new Error("Invalid chained program repair response");
+  if (
+    requiredMaxBytes !== undefined &&
+    (!isProgramDeclaration(requiredMaxBytes) ||
+      body.status !== "ready" ||
+      linkedKey !== "requiredHtml")
+  )
+    throw new Error("Invalid program repair child limit");
   const linked = healthy?.[linkedKey];
   const origin = new URL(sourceUrl).origin;
   const documents = body.status === "readyDocuments";
@@ -352,7 +383,7 @@ function repairInspection(body, event) {
     if (!Array.isArray(item.chainedHtml) || item.chainedHtml.length !== 2)
       throw new Error("Invalid chained program repair evidence");
     const [first, terminal] = item.chainedHtml.map((part) =>
-      linkedArtifact(part, origin, { html: true, maxBytes: programRepairSourceLimit }),
+      linkedArtifact(part, origin, { html: true, maxBytes: pageBytes }),
     );
     if (
       first.role === "entry" ||
@@ -364,7 +395,7 @@ function repairInspection(body, event) {
       first.observedAt > terminal.observedAt
     )
       throw new Error("Invalid chained program repair evidence");
-    return { ...artifact(item, programRepairSourceLimit), chainedHtml: [first, terminal] };
+    return { ...artifact(item, pageBytes), chainedHtml: [first, terminal] };
   };
   const chain = linkedKey === "chainedHtml" ? [captureChain(healthy), captureChain(failed)] : null;
   if (chain) {
@@ -376,22 +407,28 @@ function repairInspection(body, event) {
       throw new Error("Chained program repair roles changed");
   }
   const capture = (item) => {
-    if (!linkedKey) return artifact(item, programRepairSourceLimit);
+    if (!linkedKey) return artifact(item, pageBytes);
     const requiredHtml = linkedKey === "requiredHtml";
     const part = linkedArtifact(item[linkedKey], origin, {
       html: requiredHtml,
-      maxBytes: requiredHtml && !follow ? 2 * programRepairSourceLimit : programRepairSourceLimit,
+      maxBytes: pageBytes,
     });
     const path = new URL(part.url).pathname;
     const matchesRoute = follow
       ? path.length <= 200 && part.url !== sourceUrl && part.url === origin + path && follow(path)
       : part.url === linked.url;
-    if (!matchesRoute || (requiredHtml && part.role !== linked.role))
+    if (
+      !matchesRoute ||
+      (requiredHtml &&
+        (part.role === "entry" || part.role !== linked.role || part.url === sourceUrl))
+    )
       throw new Error("Invalid linked program repair evidence");
-    return { ...artifact(item, programRepairSourceLimit), [linkedKey]: part };
+    return { ...artifact(item, pageBytes), [linkedKey]: part };
   };
   return {
     status: body.status,
+    ...(entryMaxBytes && { entryMaxBytes }),
+    ...(requiredMaxBytes && { requiredMaxBytes }),
     ...(follow && { followLinkPattern: body.followLinkPattern }),
     caseId,
     eventId,
@@ -401,9 +438,7 @@ function repairInspection(body, event) {
     generation,
     revision,
     program: artifact(program, programRepairSourceLimit),
-    ...(body.verification && {
-      verification: artifact(body.verification, programRepairSourceLimit),
-    }),
+    ...(verifier && { verification: verifier }),
     ...(documents
       ? repairDocuments(body, origin)
       : {
@@ -505,7 +540,14 @@ function blockedRepair(request, { reason, noReply, replay, failure }) {
   };
 }
 
-export function executeProgramRepair(command, args, request, launch, blockedExit = 0) {
+export function executeProgramRepair(
+  command,
+  args,
+  request,
+  launch,
+  blockedExit = 0,
+  timeout = REPAIR_CLIENT_MS,
+) {
   if (!validProgramRepairRequest(request)) throw new Error("Invalid program repair request");
   const { status, body } = runReviewProcess(
     command,
@@ -513,7 +555,8 @@ export function executeProgramRepair(command, args, request, launch, blockedExit
     request,
     launch,
     blockedExit,
-    10 * 1024 * 1024,
+    request.operation === inspectProgramRepair ? REPAIR_RESPONSE_BYTES : 10 * 1024 * 1024,
+    timeout,
   );
   if (status === blockedExit && body?.status === "blocked" && matches(body.reason, reasonCode))
     return blockedRepair(request, body);

@@ -1,3 +1,4 @@
+import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import {
@@ -505,6 +506,9 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
         storedVerification?.partialAnnouncement) && {
         programReviewRosterAdditions: true as const,
       }),
+      ...(storedVerification?.reviewLineupChanges && {
+        programReviewLineupChanges: true as const,
+      }),
       ...(reviewsPageSequenceRoster(storedVerification) && {
         programReviewPageSequenceRoster: true as const,
       }),
@@ -548,7 +552,10 @@ function inReviewSnapshot<T>(db: PrismaClient, read: (tx: Prisma.TransactionClie
       await tx.$executeRaw`SET TRANSACTION READ ONLY`;
       return read(tx);
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+      timeout: PROGRAM_TRANSACTION_MS,
+    },
   );
 }
 

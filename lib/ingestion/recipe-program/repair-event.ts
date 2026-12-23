@@ -73,7 +73,7 @@ async function readAppliedRepair(db: PrismaClient, { sourceId, eventId }: Progra
   };
 }
 
-async function registerReplacement(
+export async function registerReplacement(
   db: PrismaClient,
   sourceId: string,
   previous: StoredProgramDraft,
@@ -189,6 +189,8 @@ export async function reviewProgramRepairEvent(db: PrismaClient, command: Repair
           : inspected.followLinkPattern
             ? ("readyFollow" as const)
             : ("ready" as const),
+      ...(inspected.entryMaxBytes && { entryMaxBytes: inspected.entryMaxBytes }),
+      ...(inspected.requiredMaxBytes && { requiredMaxBytes: inspected.requiredMaxBytes }),
       ...(inspected.followLinkPattern && { followLinkPattern: inspected.followLinkPattern }),
       ...(inspected.ticketSupplement && { ticketSupplement: inspected.ticketSupplement }),
       ...(inspected.pageSequence && { pageSequence: inspected.pageSequence }),

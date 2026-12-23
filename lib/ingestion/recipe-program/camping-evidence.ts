@@ -3,7 +3,7 @@ import { z } from "zod";
 import { campingSourceHost } from "../../catalog/camping-facts.ts";
 import { campingObservation } from "../../catalog/camping-import.ts";
 import { campingCandidate } from "../camping-candidate.ts";
-import { captureInput } from "../recipes/capture.ts";
+import { programPage } from "../recipes/capture.ts";
 import type { RecipeCatalogueContext } from "../recipes/catalogue-context.ts";
 import type { ProgramCandidateAuthority } from "./candidate-result.ts";
 import type { RecipeProgramDocument, RecipeProgramResult } from "./protocol.ts";
@@ -39,7 +39,7 @@ export function verifyCampingEvidence(
     campingSourceHost(sourceUrl) !== scope.organizerHost ||
     stepId !== "entry" ||
     capture.format !== "html" ||
-    !captureInput.safeParse(capture).success ||
+    !programPage.safeParse(capture).success ||
     verification?.status !== "parsed"
   )
     return blocked;

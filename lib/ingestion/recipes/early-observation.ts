@@ -1,3 +1,4 @@
+import { PROGRAM_LEASE_MS } from "../program-budgets.ts";
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
@@ -14,7 +15,6 @@ import {
   readEarlyObservationReceipt,
   type EarlyObservationReceipt,
 } from "./early-observation-receipt.ts";
-import { hasVerifiedPageRoster } from "./program-selection.ts";
 import { lockRecipeReviewAdministrator } from "./review-preflight.ts";
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
@@ -51,7 +51,10 @@ function reconcileReservation<T>(reserve: () => Promise<T>) {
   });
 }
 
-/** Advance a single healthy cadence slot. Only the normal due worker can claim and run it. */
+/**
+ * Advance the slot of a selection that no worker has claimed yet. Only the normal due worker can run it.
+ * A recorded failure then belongs to the replaced recipe and does not delay the new one.
+ */
 export async function scheduleFirstCheck(
   db: PrismaClient,
   value: z.input<typeof scheduleFirstCheckInput>,
@@ -66,15 +69,13 @@ export async function scheduleFirstCheck(
         await lockRecipeReviewAdministrator(tx, actorId);
         const active = await readActiveStoredRecipe(tx, sourceId, "lease-claim");
         if (
-          generation !== 1 ||
           active?.generation !== generation ||
           active.revision !== revision ||
           active.editionId !== editionId ||
-          active.kind !== "program" ||
-          !hasVerifiedPageRoster(active)
+          active.kind !== "program"
         )
           throw conflict;
-        const previous = await readFirstCheck(tx, sourceId);
+        const previous = await readFirstCheck(tx, sourceId, generation);
         if (previous) {
           const { actorId: actor, reason: priorReason, ...receipt } = previous;
           if (
@@ -98,12 +99,12 @@ export async function scheduleFirstCheck(
             AND e.year = s."editionYear" AND e."festivalId" = s."festivalId" FOR SHARE)
           AND enabled AND "configurationBackfilledAt" IS NOT NULL AND "parserKey" IS NOT NULL
           AND "deprecatedAt" IS NULL AND "cadenceSeconds" > 0 AND "nextRunAt" > ${now}
-          AND "lastSuccessAt" = "lastAttemptAt"
-          AND "nextRunAt" <= "lastSuccessAt" + make_interval(secs => "cadenceSeconds")
-          AND "consecutiveFailures" = 0 AND "lastError" IS NULL AND "failureStartedAt" IS NULL
-          AND "reviewPinId" IS NULL AND "leaseOwner" IS NULL AND "leaseExpiresAt" IS NULL
+          AND ("consecutiveFailures" > 0 OR ("lastSuccessAt" = "lastAttemptAt"
+            AND "nextRunAt" <= "lastSuccessAt" + make_interval(secs => "cadenceSeconds")
+            AND "lastError" IS NULL AND "failureStartedAt" IS NULL))
+          AND "leaseOwner" IS NULL AND "leaseExpiresAt" IS NULL
           AND "leaseRecipeAttemptId" IS NULL AND "leaseRecipeRevision" IS NULL AND "leaseRecipeGeneration" IS NULL
-          AND NOT EXISTS (SELECT 1 FROM "RecipeAttemptPin" WHERE "sourceId" = s.id)
+          AND NOT EXISTS (SELECT 1 FROM "RecipeAttemptPin" WHERE "sourceId" = s.id AND generation = ${generation})
         FOR UPDATE
       `;
         if (!source) throw conflict;
@@ -202,6 +203,7 @@ export async function observeRecipeEarly(
           owner: randomUUID(),
           now,
           ttlMs: 120_000,
+          programTtlMs: PROGRAM_LEASE_MS,
         });
         if (!claim)
           return {

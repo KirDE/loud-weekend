@@ -1,3 +1,4 @@
+import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import {
   type AdminRecipeRefresh,
@@ -249,7 +250,10 @@ async function stageReview(
       });
       return { status: "staged" as const, candidateId: candidate.id };
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      timeout: PROGRAM_TRANSACTION_MS,
+    },
   );
 }
 
@@ -487,6 +491,9 @@ export function completeStagedRecipeReview(
       }
       return { status: "completed" as const, outcome };
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      timeout: PROGRAM_TRANSACTION_MS,
+    },
   );
 }

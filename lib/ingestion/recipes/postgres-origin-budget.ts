@@ -1,3 +1,4 @@
+import { PROGRAM_ACQUISITION_MS } from "../program-budgets.ts";
 import { randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import {
@@ -6,18 +7,19 @@ import {
   type RecipeOriginBudget,
 } from "./origin-budget.ts";
 
-// The entire acquisition (including DNS and bounded body reads) has a shorter deadline.
-const ORIGIN_LEASE_MS = RECIPE_ACQUISITION_MS + 10_000;
-
 /** One persisted slot per canonical HTTPS origin, independent of binding, edition and revision. */
-export function createPostgresRecipeOriginBudget(db: PrismaClient): RecipeOriginBudget {
+export function createPostgresRecipeOriginBudget(
+  db: PrismaClient,
+  kind: "recipe" | "program" = "recipe",
+): RecipeOriginBudget {
+  const leaseMs = (kind === "program" ? PROGRAM_ACQUISITION_MS : RECIPE_ACQUISITION_MS) + 10_000;
   return async (origin) => {
     const owner = randomUUID();
     const won = await db.$executeRaw`
       INSERT INTO "ImporterRecipeOriginBudget" ("origin", "owner", "expiresAt")
-      VALUES (${origin}, ${owner}, clock_timestamp() + ${ORIGIN_LEASE_MS} * interval '1 millisecond')
+      VALUES (${origin}, ${owner}, clock_timestamp() + ${leaseMs} * interval '1 millisecond')
       ON CONFLICT ("origin") DO UPDATE SET "owner" = ${owner},
-        "expiresAt" = clock_timestamp() + ${ORIGIN_LEASE_MS} * interval '1 millisecond'
+        "expiresAt" = clock_timestamp() + ${leaseMs} * interval '1 millisecond'
       WHERE ("ImporterRecipeOriginBudget"."owner" IS NULL
           OR "ImporterRecipeOriginBudget"."expiresAt" <= clock_timestamp())
         AND "ImporterRecipeOriginBudget"."retryAtMs" <= extract(epoch FROM clock_timestamp()) * 1000

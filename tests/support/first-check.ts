@@ -37,14 +37,14 @@ export async function assertFirstCheck(scope: Scope, actorId: string) {
     );
   for (const data of [
     { leaseOwner: "other", leaseExpiresAt: nextRunAt },
-    { consecutiveFailures: 1 },
+    { lastError: "fetch_error" },
     { nextRunAt: new Date(nextRunAt.getTime() + 1) },
   ]) {
     await db.festivalSource.update({ where, data });
     await assert.rejects(ask(), RecipeSelectionConflictError);
     await db.festivalSource.update({
       where,
-      data: { ...healthy, leaseOwner: null, leaseExpiresAt: null, consecutiveFailures: 0 },
+      data: { ...healthy, leaseOwner: null, leaseExpiresAt: null, lastError: null },
     });
   }
   const key = earlyObservationPauseKey(sourceId);

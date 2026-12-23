@@ -71,6 +71,7 @@
     "acorn": "8.19.1",
     "bcryptjs": "^3.0.3",
     "cheerio": "1.2.0",
+    "domutils": "file:lib/cheerio-domutils",
     "dotenv": "^18.0.10",
     "esbuild": "0.28.2",
     "jose": "^6.3.1",
@@ -108,7 +109,14 @@
     "@prisma/config": {
       "deepmerge-ts": "^8.0.2"
     },
-    "effect": "3.22.2"
+    "cheerio": {
+      "parse5": "8.1.1",
+      "domutils": "$domutils"
+    },
+    "effect": "3.22.2",
+    "prisma": {
+      "mysql2": "3.27.0"
+    }
   },
   "engines": {
     "node": ">=26.13.0 <27"

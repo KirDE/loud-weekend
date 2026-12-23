@@ -516,7 +516,7 @@ test("registered program shadow replays an exact direct entry without selecting 
   assert.equal(await db.importerRecipeActivation.count({ where: { sourceId: source.id } }), 0);
   assert.equal(await db.importerRecipeCaptureRun.count({ where: { sourceId: source.id } }), 0);
   for (const [data, reason] of [
-    [Buffer.alloc(512 * 1024 + 1), "bodyTooLarge"],
+    [Buffer.alloc(10 * 1024 * 1024 + 1), "bodyTooLarge"],
     [Buffer.from([0xff]), "invalidEncoding"],
   ] as const) {
     const invalid = await inspectProgramShadow(
@@ -2236,11 +2236,16 @@ test("capture replay separates missing bytes from invalid UTF-8 before parsing",
 });
 
 test("the shared capture quota counts expired bytes and fences concurrent writes until purge", async (t) => {
+  await isolateDueSources(t);
   const first = await createFixture("quota-first");
   const second = await createFixture("quota-second");
   const scopeFilter = { sourceId: { in: [first.source.id, second.source.id] } };
   t.after(async () => {
     // A failed assertion must not exhaust the shared budget for later tests.
+    await db.festivalSource.updateMany({
+      where: { id: scopeFilter.sourceId },
+      data: { enabled: false },
+    });
     await db.importerRecipeCaptureBody.deleteMany({ where: { run: scopeFilter } });
   });
   for (const fixture of [first, second]) {
@@ -2250,6 +2255,22 @@ test("the shared capture quota counts expired bytes and fences concurrent writes
       fixture.makeBinding(1),
       fixture.makeRecipe(1, ".old"),
     );
+    await db.festivalSource.update({
+      where: { id: fixture.source.id },
+      data: {
+        enabled: true,
+        parserKey: "manual_review",
+        cadenceSeconds: 86400,
+        configurationBackfilledAt: new Date(),
+        nextRunAt: new Date(fixture === first ? 0 : 1_000),
+      },
+    });
+    await changeRecipeActivation(db, {
+      ...fixture.scope,
+      expectedGeneration: 0,
+      reason: "Check quota deferral of two due sources",
+      target: { revision: 1, captures: lineupCaptures(fixture.origin, fixture.source.url) },
+    });
   }
   const key = (fixture: typeof first) => ({ ...fixture.scope, revision: 1 });
   const large = (fixture: typeof first) =>
@@ -2262,27 +2283,31 @@ test("the shared capture quota counts expired bytes and fences concurrent writes
   const clock = { now, expiresAt };
   const fullRun = large(first);
   const halfRun = fullRun.slice(0, 1);
-  const fullRunCount = 64 - 1;
-  // Fill the 64 MiB budget except for one 512 KiB body. Duplicate the validated
-  // historical payload in PostgreSQL so the fixture does not send 62 MiB over the client.
+  const fullRunCount = 256 - 1;
+  // Fill the 256 MiB budget except for one 512 KiB body. Duplicate the validated
+  // historical payload in PostgreSQL so the fixture does not send 253 MiB over the client.
   assert.equal(await db.importerRecipeCaptureBody.count(), 0);
   const initial = await storeRecipeCaptures(db, key(first), fullRun, clock);
-  const copies = await db.$executeRaw`
+  const other = await storeRecipeCaptures(db, key(second), large(second), clock);
+  // Neither source is individually full. Compete for the last shared slot.
+  const duplicate = (id: string, count: number) => db.$executeRaw`
     WITH runs AS (
       INSERT INTO "ImporterRecipeCaptureRun"
         (id, "sourceId", revision, "recordedBy", "recordedAt", "expiresAt", manifest, "manifestSha256")
       SELECT gen_random_uuid()::text, "sourceId", revision, "recordedBy", "recordedAt",
         "expiresAt", manifest, "manifestSha256"
-      FROM "ImporterRecipeCaptureRun" CROSS JOIN generate_series(1, ${fullRunCount - 1}::integer)
-      WHERE id = ${initial.id}
+      FROM "ImporterRecipeCaptureRun"
+      CROSS JOIN generate_series(1, ${count}::integer)
+      WHERE id = ${id}
       RETURNING id
     )
     INSERT INTO "ImporterRecipeCaptureBody" ("runId", position, body)
     SELECT runs.id, payload.position, payload.body
     FROM runs CROSS JOIN "ImporterRecipeCaptureBody" payload
-    WHERE payload."runId" = ${initial.id}
+    WHERE payload."runId" = ${id}
   `;
-  assert.equal(copies, (fullRunCount - 1) * 2);
+  const copies = (await duplicate(initial.id, 127)) + (await duplicate(other.id, 126));
+  assert.equal(copies, (fullRunCount - 2) * 2);
   // An ordinary write still succeeds when existing usage has crossed the prior cap.
   await storeRecipeCaptures(db, key(first), halfRun, clock);
 
@@ -2327,6 +2352,30 @@ test("the shared capture quota counts expired bytes and fences concurrent writes
     /capture storage quota/i,
   );
   assert.equal(await db.importerRecipeCaptureRun.count({ where: scopeFilter }), fullRunRecords);
+
+  const next = () =>
+    claimNextDueSource(db, { owner: randomUUID(), now: new Date(), ttlMs: 120_000 });
+  const oldest = await next();
+  assert(oldest?.kind === "recipe" && oldest.lease.id === first.source.id);
+  const docs = lineupCaptures(first.origin, first.source.url);
+  const deferred = await executeDueRecipe(
+    db,
+    oldest,
+    { trigger: "SCHEDULE", sourceCommit: "a".repeat(40) },
+    () => async (url) => {
+      const doc = docs.find((doc) => doc.url === url);
+      assert(doc);
+      return new Response(Buffer.from(doc.body));
+    },
+  );
+  assert.deepEqual(deferred, { status: "deferred", reason: "captureQuota" });
+  const source = await db.festivalSource.findUniqueOrThrow({ where: { id: first.source.id } });
+  assert.equal(source.leaseOwner, null);
+  assert(source.nextRunAt && source.nextRunAt > new Date());
+  assert.equal(await readRecipeImportEvent(db, oldest.pin.attemptId), null);
+  const following = await next();
+  assert(following?.kind === "recipe" && following.lease.id === second.source.id);
+  assert.equal(await releaseOwnedSourceLease(db, following.lease), true);
 
   const reader = { id: initial.id, actorId: first.scope.actorId };
   assert.equal((await purgeExpiredRecipeCaptureBodies(db, reader, expiresAt)).count, 2);
@@ -4617,7 +4666,11 @@ test("direct scoped lineup reviews unchanged and explicitly enabled additive ros
     ),
     { status: "failed", reason: "parser_error" },
   );
-  assert.equal(await readRecipeImportEvent(db, incomplete.pin.attemptId), null);
+  assert.equal(
+    (await readRecipeImportEvent(db, incomplete.pin.attemptId))?.notice,
+    "parser_error",
+    "The third consecutive failure is reported",
+  );
   const shifted = datedLineupFixtureHtml(
     [unresolved, linked].map(({ name }) => ({ name, date: "13 ● 14 ● 15 August" })),
   );
@@ -4631,7 +4684,10 @@ test("direct scoped lineup reviews unchanged and explicitly enabled additive ros
     }),
     { status: "failed", reason: "parser_error" },
   );
-  assert.equal(await readRecipeImportEvent(db, shiftedClaim.pin.attemptId), null);
+  assert.equal(
+    (await readRecipeImportEvent(db, shiftedClaim.pin.attemptId))?.notice,
+    "parser_error",
+  );
   const failed = await db.festivalSource.findUniqueOrThrow({ where: sourceWhere });
   assert.equal(failed.consecutiveFailures, 4);
   assert.equal(failed.lastError, "parser_error");

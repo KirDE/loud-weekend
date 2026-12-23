@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
+import { validDispatchEvent } from "../lib/ingestion/import-event-transport.mjs";
 import { prepareImportEvent, verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
 import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
@@ -24,7 +25,7 @@ import {
   registerRecipeDraft,
   validateStoredRecipeDraft,
 } from "../lib/ingestion/recipes/drafts.ts";
-import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
+import { collectionFailureAction, executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 import {
   programCandidateReviewEvent,
   programRepairEvent,
@@ -320,6 +321,42 @@ test("the ordinary composed attempt verifies child provenance and keeps city cor
   });
   const state = await db.festivalSource.findUniqueOrThrow({ where: { id: f.source.id } });
   assert.equal(state.followLinkPattern, f.source.followLinkPattern);
+});
+
+test("a lost page keeps its typed cause and is reported once per lasting failure", async (t) => {
+  const f = await setup(t);
+  const notices = [];
+  for (const attempt of [1, 2, 3, 4]) {
+    const { result, claim, after } = await f.run("gone", 404);
+    assert.deepEqual(result, { status: "failed", reason: "fetch_error" });
+    assert.equal(after.consecutiveFailures, attempt);
+    const { attemptId } = claim.pin;
+    const audit = await db.adminAuditEntry.findFirstOrThrow({
+      where: { action: collectionFailureAction, resourceKey: f.source.id },
+      orderBy: { createdAt: "desc" },
+    });
+    assert.deepEqual(audit.metadata, {
+      attemptPinId: attemptId,
+      generation: 1,
+      revision: 1,
+      outcome: "fetch_error",
+      failures: [{ stepId: "document-1", reason: "http", status: 404 }],
+    });
+    const queued = await readRecipeImportEvent(db, attemptId);
+    if (attempt < 3) {
+      assert.equal(queued, null);
+      continue;
+    }
+    assert(queued);
+    const { event } = await prepareImportEvent(db, queued);
+    assert(event?.kind === "recipe" && validDispatchEvent(event));
+    assert.equal(event.notice, "fetch_error");
+    assert.deepEqual(await verifyDispatchEvent(db, event), { ready: true, obsolete: false });
+    notices.push(event);
+  }
+  assert.equal(notices[0].eventId, notices[1].eventId);
+  assert.deepEqual((await f.run()).result, { status: "unchanged" });
+  assert.deepEqual(await verifyDispatchEvent(db, notices[1]), { ready: false, obsolete: true });
 });
 
 test("code-only repair receives and replays both sealed linked documents under the original cadence", async (t) => {

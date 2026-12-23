@@ -1,3 +1,4 @@
+import { PROGRAM_HTTP_MS } from "../lib/ingestion/program-budgets.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -114,6 +115,8 @@ test("the restricted reverse command carries date proof and a separate affirmati
     assert.ok(args.includes("StrictHostKeyChecking=yes"));
     return reply(
       relayLineupRequest(JSON.parse(options.input), (_node, relayArgs, relayOptions) => {
+        assert(relayOptions.timeout > PROGRAM_HTTP_MS);
+        assert(options.timeout > relayOptions.timeout);
         assert.deepEqual(relayArgs.slice(1), ["POST", "/api/admin/importer-recipes/"]);
         const request = JSON.parse(relayOptions.input);
         requests.push(request);

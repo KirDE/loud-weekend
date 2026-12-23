@@ -1,8 +1,14 @@
 import { load } from "cheerio";
 import { recipeProgramDeadline } from "../recipe-program/runner.ts";
-import { collectSequence, isJsonDocument, sequenceDocuments } from "./program-page-sequence.ts";
 import {
-  captureInput,
+  collectSequence,
+  isJsonDocument,
+  linksModuleScript,
+  sequenceDocuments,
+} from "./program-page-sequence.ts";
+import {
+  programPage,
+  pageSequenceCaptures,
   chainedHtmlCaptures,
   programCaptureInputFor,
   sha256Text,
@@ -18,6 +24,7 @@ import {
 import { RecipeReplayError } from "./replay.ts";
 import {
   optionalProgramHtml,
+  programDocumentMaxBytes,
   selectedProgramLink,
   recipeBinding,
   recipeEntryFetchUrl,
@@ -76,7 +83,7 @@ export async function proveProgramHtmlChainCaptures(
   if (binding.pageSequence) {
     if (!validNativeProgramCount(binding, captures.length))
       throw new RecipeReplayError("Invalid executable page count");
-    const snapshot = captures.map((capture) => captureInput.parse(capture));
+    const snapshot = pageSequenceCaptures.parse(captures);
     const ordered = await collectSequence(
       binding,
       snapshot[0],
@@ -92,7 +99,7 @@ export async function proveProgramHtmlChainCaptures(
       new RecipeReplayError("Executable recipe cannot prove the selected HTML link");
     if (captures.length < 1 || captures.length > 2) throw invalid();
     const documents = captures.map((capture) => {
-      const parsed = captureInput.safeParse(capture);
+      const parsed = programPage.safeParse(capture);
       if (!parsed.success || parsed.data.format !== "html" || !parsed.data.body.trim())
         throw invalid();
       return parsed.data;
@@ -197,8 +204,7 @@ export function prepareProgramCaptureInput(
       !success ||
       (!binding.linkedHtml && !allowed.has(data.url)) ||
       byUrl.has(data.url) ||
-      (!binding.linkedText && data.format === "text") ||
-      (programDocumentMaxBytes(binding, data.url) !== undefined && data.format !== "html")
+      (!binding.linkedText && data.format === "text")
     )
       throw new RecipeReplayError(
         "Executable recipe received an unauthorized or duplicate capture",
@@ -255,16 +261,7 @@ export function prepareProgramCaptureInput(
   return { editionYear, documents };
 }
 
-export function programDocumentMaxBytes(binding: RecipeBinding, url: unknown) {
-  const child = requiredProgramHtmlChild(binding);
-  if (child && url === binding.origin + child.targetPath) return child.maxBytes;
-  return binding.entryMaxBytes;
-}
-
-export function requiredProgramHtmlChild(binding: RecipeBinding) {
-  const child = binding.linkedHtml?.children[0];
-  return child?.kind === "requiredDocument" ? child : undefined;
-}
+export { programDocumentMaxBytes, requiredProgramHtmlChild } from "./schema.ts";
 
 /** Maximum captured count. Optional holes must also match the complete, sealed discovery vector. */
 export function nativeProgramDocumentCount(binding: RecipeBinding) {
@@ -304,16 +301,6 @@ export function programDocumentRoutes({ origin, entryPath, documentPaths }: Reci
 export function provesLinkedTextRoute(binding: RecipeBinding, parent: Capture) {
   const { linkedText, origin, entryPath } = binding;
   if (!linkedText || parent.format !== "html" || parent.url !== origin + entryPath) return false;
-  const html = load(parent.body);
-  const scripts = html(linkedText.selector);
-  const target = scripts.attr("src");
-  return (
-    !html("base[href]").length &&
-    scripts.length === 1 &&
-    scripts.is('script[type="module"][src]') &&
-    !!scripts.closest("head, body").length &&
-    !scripts.closest("template, noscript").length &&
-    scripts.attr("crossorigin")?.trim().toLowerCase() !== "use-credentials" &&
-    (target === linkedText.documentPath || target === origin + linkedText.documentPath)
-  );
+  const { documentPath, selector } = linkedText;
+  return linksModuleScript(load(parent.body), selector, [documentPath, origin + documentPath]);
 }

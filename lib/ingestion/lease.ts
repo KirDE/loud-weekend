@@ -193,9 +193,9 @@ export async function claimRefreshRecipeLease(
 /** Admin admission and its request receipt must commit with this exact attempt. */
 export async function claimEarlyRecipeLease(
   tx: Prisma.TransactionClient,
-  request: ManualRecipeRequest,
+  request: ManualRecipeRequest & { programTtlMs: number },
 ) {
-  const claimed = await claimManualRecipeLease(tx, request, "early");
+  const claimed = await claimManualRecipeLease(tx, request, "early", request.programTtlMs);
   return claimed?.nextRunAt ? { ...claimed, nextRunAt: claimed.nextRunAt } : null;
 }
 
@@ -203,6 +203,7 @@ async function claimManualRecipeLease(
   tx: Prisma.TransactionClient,
   request: ManualRecipeRequest,
   mode: "early" | "refresh",
+  programTtlMs = request.ttlMs,
 ) {
   const { sourceId, editionId, revision, generation, owner, now, ttlMs } = request;
   const { readActiveStoredRecipe } = await import("./recipes/activation.ts");
@@ -226,7 +227,12 @@ async function claimManualRecipeLease(
     );
   }
   const pin = attemptPin(selection);
-  const options = { owner, ttlMs, now, limit: 1 };
+  const options = {
+    owner,
+    ttlMs: selection.kind === "program" ? programTtlMs : ttlMs,
+    now,
+    limit: 1,
+  };
   validateClaimOptions(options);
   const [claimed] = await claimSources(tx, options, { ...pin, editionId, manual: mode });
   if (!claimed) return null;

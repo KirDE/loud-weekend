@@ -292,7 +292,7 @@ async function fixture(t: TestContext, variant?: "extraOutput") {
 test("the verified direct program selects and claims V3 without mutating schedule or catalogue", async (t) => {
   const f = await fixture(t);
   await f.selectPredecessor();
-  const target = await f.target();
+  const target = await f.target(f.body.padEnd(524_289));
   const command = { ...f.scope, expectedGeneration: 1, target, reason: "Review executable lineup" };
   assert.deepEqual(await changeRecipeActivation(db, command), {
     sourceId: f.source.id,
@@ -349,17 +349,16 @@ test("the verified direct program selects and claims V3 without mutating schedul
     0,
   );
   assert.deepEqual(await db.festivalEdition.findUnique({ where: { id: f.edition.id } }), f.edition);
-  assert.equal(
-    (
-      await changeRecipeActivation(db, {
-        ...f.scope,
-        expectedGeneration: 2,
-        target: { revision: 1, captures: target.captures },
-        reason: "Exercise generation rollback",
-      })
-    ).generation,
-    3,
+  const rollback = { ...f.scope, expectedGeneration: 2, reason: "Exercise generation rollback" };
+  await assert.rejects(
+    changeRecipeActivation(db, { ...rollback, target: { revision: 1, captures: target.captures } }),
+    /Invalid captured document/,
   );
+  const restored = await changeRecipeActivation(db, {
+    ...rollback,
+    target: { revision: 1, captures: (await f.target()).captures },
+  });
+  assert.equal(restored.generation, 3);
   assert.deepEqual(await findRecipeActivationReceipt(db, command), receipt);
   assert.equal(
     await findRecipeActivationReceipt(db, {
@@ -656,7 +655,11 @@ test("only a current sealed native parser failure emits its exact repair event",
   assert.deepEqual(await db.festivalSource.findUnique({ where: { id: f.source.id } }), oldSource);
 
   const fetchAttemptId = await attempt("fetch");
-  assert.equal(await readRecipeImportEvent(db, fetchAttemptId), null);
+  // The third consecutive failure is reported without claiming that captured pages can be repaired.
+  const unavailable = await readRecipeImportEvent(db, fetchAttemptId);
+  assert(unavailable);
+  assert.equal(unavailable.notice, "fetch_error");
+  assert.equal(unavailable.profile, undefined);
   assert.deepEqual(await verifyDispatchEvent(db, event), obsolete);
   const replacementId = await attempt("runtime");
   const replacement = await readRecipeImportEvent(db, replacementId);
@@ -806,7 +809,7 @@ test("an executable lineup cannot replace other fields or change reviewed ordere
       changeRecipeActivation(db, {
         ...f.scope,
         expectedGeneration: 1,
-        target: await f.target(),
+        target: await f.target(f.body.padEnd(524_289)),
         reason: "Verify executable recipe scope and parity",
       }),
       reason,
@@ -1431,7 +1434,7 @@ test("stored dated cards keep full review, repair selectors and roll back to the
   const unlinked = await inspect(await run(html(retained.name, "No Owner " + key.slice(0, 7))));
   assert.equal(unlinked.approval.status, "blocked");
   assert.deepEqual(await baseline(), before);
-  const newCredit = await run(announced);
+  const newCredit = await run(announced + " ".repeat(1_048_576 - Buffer.byteLength(announced)));
   const applied = await publish(newCredit, 1);
   assert(applied.receipt.status === "approved" && applied.receipt.publicationId);
   const preserved = await baseline();

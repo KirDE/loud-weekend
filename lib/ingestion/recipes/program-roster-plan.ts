@@ -29,6 +29,9 @@ function creditIdentity(credit: RosterCredit | null) {
   return credit ? [credit.id, credit.id === null ? credit.name : null] : null;
 }
 
+// The decision appends artists only. The next ordinary run handles these other verified facts.
+const nextRunFields = ["status", "city", "ticketsUrl", "ticketStatus"];
+
 /** Derive ordered append-only groups from the entire approved roster and current canonical owners. */
 export async function planProgramRosterAdditions(
   tx: Prisma.TransactionClient,
@@ -39,6 +42,7 @@ export async function planProgramRosterAdditions(
   const { candidate, changes } = result;
   const { headliners, lineup } = candidate;
   const partial = announcementDecision === "rosterAdditions";
+  const firstLineup = pageSequence && baseline.status === "TBA" && candidate.status === "partial";
   if (announcementDecision && !partial) return null;
   const reviewedGroups = partial || (pageSequence && !headliners) ? groups.slice(1) : groups;
   const pageEvidence = pageSequence ? candidate.evidence : undefined;
@@ -55,16 +59,18 @@ export async function planProgramRosterAdditions(
         ) ||
         !pageEvidence.every(validRosterEvidence))) ||
     !lineup ||
-    candidate.artistListMode !== "additive" ||
-    candidate.lineupScope !== "announcement" ||
+    // A complete page roster shows removals as changes, and only additions pass below.
+    (!pageSequence &&
+      (candidate.artistListMode !== "additive" || candidate.lineupScope !== "announcement")) ||
     (!partial &&
       (!pageSequence || candidate.status !== undefined) &&
-      candidate.status !== baseline.status.toLowerCase()) ||
+      candidate.status !== baseline.status.toLowerCase() &&
+      !firstLineup) ||
     candidate.observedEditionYears.length !== 1 ||
     candidate.observedEditionYears[0] !== baseline.year ||
     (!partial &&
       (candidate.startDate !== baseline.startDate || candidate.endDate !== baseline.endDate)) ||
-    baseline.status === "TBA" ||
+    (baseline.status === "TBA" && !firstLineup) ||
     (reviewedCredits &&
       ((baseline.startDate === null) !== (baseline.endDate === null) ||
         editionDateProblem(baseline.year, baseline.startDate, baseline.endDate))) ||
@@ -73,7 +79,10 @@ export async function planProgramRosterAdditions(
     changes.some(
       ({ field, kind, reviewRequired }) =>
         (reviewRequired && (pageSequence || !reviewedCredits)) ||
-        !reviewedGroups.some((group) => group.field === field && group.kind === kind),
+        !(
+          reviewedGroups.some((group) => group.field === field && group.kind === kind) ||
+          (pageSequence && nextRunFields.includes(field))
+        ),
     )
   )
     return null;

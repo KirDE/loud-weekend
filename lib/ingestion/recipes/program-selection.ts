@@ -2,7 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { pageFormat } from "../public-page-route.mjs";
 import { inventoryRoute } from "./inventory-document.ts";
 import { z } from "zod";
-import { MAX_SEQUENCE_PAGES } from "../recipe-program/protocol.ts";
+import { MAX_SEQUENCE_PAGES, PROGRAM_INPUT_BYTES } from "../program-budgets.ts";
 import {
   programCandidateField,
   type ProgramCandidateAuthority,
@@ -41,7 +41,7 @@ import { migrationDigest } from "../recipe-migration-parity.ts";
 import {
   captureAcquisition,
   captureTimestamp,
-  programCaptureInputFor,
+  programCaptureInputSchema,
   MAX_RECIPE_CAPTURE_RETENTION_MS,
   sha256Text,
   supportsCaptureFormat,
@@ -81,8 +81,6 @@ import {
 } from "./source-authority.ts";
 import {
   followProgramHtmlChild,
-  MAX_DECLARED_DOCUMENT_BYTES,
-  MAX_DOCUMENT_BYTES,
   optionalProgramHtml,
   selectedProgramLink,
   recipeEntryFetchUrl,
@@ -165,6 +163,7 @@ const sequenceAcquisition = captureAcquisition.refine(
   ({ contentType, requestedUrl, logo }) =>
     !!contentType &&
     (supportsCaptureFormat(contentType, "html") ||
+      supportsCaptureFormat(contentType, "text") ||
       supportsPageFormat(contentType, "json", requestedUrl, logo)),
 );
 const supplementAcquisition = sequenceAcquisition.refine(({ logo }) => !logo);
@@ -280,28 +279,39 @@ export function isChainedHtmlProgramScope(scope: ProgramSelectionEvidence | Prog
 export const programSelectionTarget = z
   .strictObject({
     revision: recipeRevision,
-    captures: z
-      .array(programCaptureInputFor(MAX_DECLARED_DOCUMENT_BYTES))
-      .min(1)
-      .max(MAX_SEQUENCE_PAGES),
+    captures: z.array(programCaptureInputSchema).min(1).max(MAX_SEQUENCE_PAGES),
     programEvidence: programSelectionEvidence,
   })
   .refine(({ captures, programEvidence: scope }) => {
     if (captures.length !== scope.acquisition.length) return false;
     const sequence = isPageSequenceProgramScope(scope);
     const archive = isArchiveProgramScope(scope);
+    const stored = "profile" in scope ? scope.evidenceAuthority.storedVerification : undefined;
+    // A complete admission pair must attribute both ticket fields to the same document.
+    // Sequences have separate role rules for admission and navigation.
+    if (!sequence && stored?.completeCandidate) {
+      const roles = stored.documentRoles;
+      if (roles?.ticketsUrl && roles.ticketStatus && roles.ticketsUrl !== roles.ticketStatus)
+        return false;
+    }
     const extendedChild =
       !sequence &&
       isRequiredHtmlProgramScope(scope) &&
       !isTicketDocumentScope(scope) &&
       !isChainedHtmlProgramScope(scope);
+    let remaining = PROGRAM_INPUT_BYTES;
     return captures.every(({ format, body }, index) => {
       const { contentType, requestedUrl, logo } = scope.acquisition[index];
       const extended = archive || (extendedChild && index === 1);
-      if (!extended && Buffer.byteLength(body) > MAX_DOCUMENT_BYTES) return false;
+      const bytes = Buffer.byteLength(body);
+      remaining -= Math.max(bytes, logo?.bytes ?? 0);
+      if (remaining < 0) return false;
       if (index === 0 || extended || !contentType) return format === "html";
       if (sequence || isTicketDocumentScope(scope))
-        return format !== "text" && supportsPageFormat(contentType, format, requestedUrl, logo);
+        return (
+          (sequence || format !== "text") &&
+          supportsPageFormat(contentType, format, requestedUrl, logo)
+        );
       return supportsCaptureFormat(contentType, format);
     });
   });
@@ -597,11 +607,7 @@ export async function matchesProgramSourceAuthority(
   if (!("profile" in scope)) return recordsCompleteDateAuthority(review);
   const { camping } = scope.evidenceAuthority;
   if (scope.evidenceAuthority.storedVerification?.diagnosticOnly)
-    return (
-      source.directManual === false &&
-      !scope.allowedFields.length &&
-      review.review.fields.includes("diagnostic")
-    );
+    return !scope.allowedFields.length && review.review.fields.includes("diagnostic");
   if (camping) {
     const { fields, effects, transport } = review.review;
     return (

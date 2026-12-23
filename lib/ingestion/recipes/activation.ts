@@ -1,3 +1,4 @@
+import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
@@ -7,6 +8,7 @@ import {
   readReviewedPageRepair,
   replayReviewedPageRepair,
 } from "../recipe-program/repair-proposal.ts";
+import { checkPreparedProgramRevision } from "../recipe-program/revision-case.ts";
 import { migrationDigest } from "../recipe-migration-parity.ts";
 import {
   admissionSelectionEvidence,
@@ -57,7 +59,7 @@ import {
   type ProgramStockStylesheetRefresh,
 } from "./program-stock-refresh.ts";
 import { lockRecipeReviewAdministrator } from "./review-preflight.ts";
-import { replayRecipe } from "./replay.ts";
+import { readProgramEntryWitness, replayRecipe } from "./replay.ts";
 import { verifyScopedLineupInterval } from "./review-lineup-scope.ts";
 import {
   MAX_DECLARED_DOCUMENT_BYTES,
@@ -67,7 +69,7 @@ import {
   recipeRevision,
   scopedLineupProfile,
 } from "./schema.ts";
-import { prepareRecipeCaptureSet, readSealedRecipePair } from "./sealed-replay.ts";
+import { readSealedRecipePair, recipePairSha256 } from "./sealed-replay.ts";
 
 export class RecipeSelectionConflictError extends Error {}
 export class RecipeSelectionInputError extends Error {}
@@ -94,10 +96,12 @@ type ActivationChange = {
     eventId: string;
     verificationSha256?: string;
   };
+  programRevision?: { eventId: string; preparationId: string; submissionSha256: string };
 };
 
 function prepareActivationIntent(input: ActivationChange) {
   const { sourceId, actorId, expectedGeneration, reason: rawReason, target, programRepair } = input;
+  const { programRevision } = input;
   const revision = target?.revision ?? null;
   if (
     !Number.isSafeInteger(expectedGeneration) ||
@@ -188,7 +192,7 @@ function prepareActivationIntent(input: ActivationChange) {
   if (!parsedArchive.success)
     throw new RecipeSelectionInputError("Invalid archive selection evidence");
   const archiveEvidence = parsedArchive.data;
-  if (programRepair && !programEvidence)
+  if ((programRepair || programRevision) && !programEvidence)
     throw new RecipeSelectionInputError("Program repair requires executable selection evidence");
   if ([archiveEvidence, admissionEvidence, programEvidence].filter(Boolean).length > 1)
     throw new RecipeSelectionInputError("Selection evidence must match one recipe profile");
@@ -220,6 +224,7 @@ function prepareActivationIntent(input: ActivationChange) {
     ...(archiveEvidence ? [archiveEvidence] : []),
     ...(programEvidence ? [programEvidence] : []),
     ...(programRepair ? [programRepair] : []),
+    ...(programRevision ? [programRevision] : []),
     ...(replacesSelectionAuditId ? [{ replacesSelectionAuditId }] : []),
     ...(reviewedPageRepairCaseId ? [{ reviewedPageRepairCaseId }] : []),
   ];
@@ -233,6 +238,7 @@ function prepareActivationIntent(input: ActivationChange) {
     archiveEvidence,
     programEvidence,
     programRepair,
+    programRevision,
     replacesSelectionAuditId,
     reviewedPageRepairCaseId: programRepair?.verificationSha256
       ? programRepair.caseId
@@ -325,6 +331,7 @@ async function readProgramSelectionReview(
       if (
         active?.revision &&
         !intent.programRepair &&
+        !intent.programRevision &&
         !reviewedPageRepair &&
         "profile" in programEvidence
       ) {
@@ -369,7 +376,10 @@ async function readProgramSelectionReview(
         reviewedPageRepair,
       };
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+      timeout: PROGRAM_TRANSACTION_MS,
+    },
   );
   const { draft, source, baseline, checkedAt, cardPair, initialCardSelection } = context;
   // The event path already replayed both pairs and rechecks its sealed preparation under lock.
@@ -550,20 +560,19 @@ async function requireEquivalentProgramPredecessor(
       recipeEntryFetchUrl(previous.binding) !== recipeEntryFetchUrl(replacement.binding)
     )
       throw new RecipeSelectionConflictError(conflict);
-    const sealed = prepareRecipeCaptureSet(
+    // Preflight verified the V3 seal and direct acquisition. Only the reader comes from the predecessor.
+    const { pair, archiveWatch: prior } = readProgramEntryWitness(
       previous.binding,
       previous.recipe,
       intent.captures,
-      intent.programEvidence.expiresAt,
-      intent.programEvidence.acquisition,
+      { kind: "archive", programBinding: replacement.binding },
     );
-    const prior = sealed.manifest.version === 2 ? sealed.manifest.archiveWatch : undefined;
     const diagnostic = "initialDiagnostic" in proof && proof.initialDiagnostic === true;
     if (!prior || (prior.outcome === "review") !== diagnostic)
       throw new RecipeSelectionConflictError(
         "Executable recipe changed the reviewed archive outcome",
       );
-    return { revision: previous.revision, pairSha256: sealed.manifest.pairSha256 };
+    return { revision: previous.revision, pairSha256: recipePairSha256(pair) };
   }
   if ("cardWitness" in proof.authority) {
     const { cardWitness, sourceUrl } = proof.authority;
@@ -587,8 +596,9 @@ async function requireEquivalentProgramPredecessor(
     links.continuationText !== proof.authority.continuationText
   )
     throw new RecipeSelectionConflictError(conflict);
-  const before = replayRecipe(previous.binding, previous.recipe, intent.captures).observations
-    .lineup;
+  const before = readProgramEntryWitness(previous.binding, previous.recipe, intent.captures, {
+    kind: "links",
+  }).observations.lineup;
   const { interval, scopedLinks } = proof.observation;
   if (
     !interval ||
@@ -634,6 +644,16 @@ export async function changeRecipeActivation(
             repair.status === "blocked" ? repair.reason : "Program repair case changed",
           );
       }
+      const { programRevision } = intent;
+      if (
+        programRevision &&
+        !(await checkPreparedProgramRevision(tx, {
+          ...intent,
+          preparationId: programRevision.preparationId,
+          target: input.target,
+        }))
+      )
+        throw new RecipeSelectionConflictError("Program revision case changed");
       const where = { sourceId: intent.sourceId };
       const current = await tx.importerRecipeActivation.findUnique({ where });
       if ((current?.generation ?? 0) !== intent.expectedGeneration)
@@ -693,7 +713,7 @@ export async function changeRecipeActivation(
               throw new RecipeSelectionConflictError(
                 checked.status === "blocked" ? checked.reason : "Reviewed page repair case changed",
               );
-          } else {
+          } else if (!programRevision) {
             archivePredecessor = await requireEquivalentProgramPredecessor(
               tx,
               intent,
@@ -781,13 +801,16 @@ export async function changeRecipeActivation(
       // Write the same row that every native claim locks. This creates a version
       // barrier for repeatable-read claims, including the first selection (there
       // is no existing activation row to lock). Preserve all operational fields.
+      const replacesUnleased = Boolean(
+        stockStylesheetRefresh || reviewedPageRepair || programRevision,
+      );
       const fenced = await tx.$executeRaw`
         UPDATE "FestivalSource"
         SET "legacyReviewAfter" = greatest(clock_timestamp() AT TIME ZONE 'UTC', "lastAttemptAt")
         WHERE id = ${intent.sourceId}
           AND (${revision}::int IS NULL OR "leaseRecipeRevision" IS NOT NULL
             OR "leaseExpiresAt" IS NULL OR "leaseExpiresAt" <= (clock_timestamp() AT TIME ZONE 'UTC'))
-          AND (NOT ${Boolean(stockStylesheetRefresh || reviewedPageRepair)} OR "leaseExpiresAt" IS NULL
+          AND (NOT ${replacesUnleased} OR "leaseExpiresAt" IS NULL
             OR "leaseExpiresAt" <= (clock_timestamp() AT TIME ZONE 'UTC'))
           AND (NOT ${Boolean(reviewedPageRepair)} OR "deprecatedAt" IS NULL)
           AND (NOT ${Boolean(replacesSelectionAuditId)} OR (
@@ -811,8 +834,8 @@ export async function changeRecipeActivation(
 
       const restoredFirstCheck =
         !reviewedPageRepair &&
-        current?.generation === 1 &&
-        (await restoreFirstCheck(tx, intent.sourceId));
+        current !== null &&
+        (await restoreFirstCheck(tx, intent.sourceId, current.generation));
       let lineupInterval: Prisma.InputJsonValue | undefined;
       let admissionProof: Prisma.InputJsonValue | undefined;
       let archiveProof: Prisma.InputJsonValue | undefined;
@@ -983,12 +1006,16 @@ export async function changeRecipeActivation(
             ...(stockStylesheetRefresh && { stockStylesheetRefresh }),
             ...(reviewedPageRepair && { reviewedPageRepair }),
             ...(intent.programRepair && { programRepair: intent.programRepair }),
+            ...(programRevision && { programRevision }),
           },
         },
       });
       return next;
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      timeout: PROGRAM_TRANSACTION_MS,
+    },
   );
 }
 
@@ -1019,7 +1046,10 @@ export async function findRecipeActivationReceipt(db: PrismaClient, input: Activ
           }
         : null;
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+      timeout: PROGRAM_TRANSACTION_MS,
+    },
   );
 }
 

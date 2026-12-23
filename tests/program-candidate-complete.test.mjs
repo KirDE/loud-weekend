@@ -396,7 +396,7 @@ test("a complete pair separates the public ticket destination from sealed admiss
   ])
     assert.equal(external({ ...api, ...change }).status, "blocked");
   assert.deepEqual(result.candidate.fieldEditionYears, candidate.fieldEditionYears);
-  for (const ticketStatus of ["sold_out", "not_on_sale"]) {
+  for (const ticketStatus of ["low", "sold_out", "not_on_sale"]) {
     const claims = proof.claims.map((item) =>
       item.field === "ticketStatus" ? { ...item, value: ticketStatus } : item,
     );
@@ -434,7 +434,7 @@ test("a complete pair separates the public ticket destination from sealed admiss
     assert.equal(verify({}, change).status, "blocked");
   for (const change of [
     { body: "" },
-    { body: "x".repeat(512 * 1024 + 1) },
+    { body: "x".repeat(10 * 1024 * 1024 + 1) },
     { url: "https://foreign.example/stock" },
     { observedAt: "2025-12-10T00:00:02.000Z" },
     { stepId: "entry" },

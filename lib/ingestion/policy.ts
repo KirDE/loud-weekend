@@ -1,4 +1,5 @@
 import { NUMMIROCK_REVIEW, NUMMIROCK_SLUG } from "./adapters/nummirock.ts";
+import { TUSKA_SLUG } from "./adapters/tuska.ts";
 import { RELOAD_REVIEW, RELOAD_SLUG } from "./adapters/reload.ts";
 import { editionDateProblem } from "../domain/edition-dates.ts";
 import {
@@ -33,9 +34,11 @@ export function evaluateCandidate(
 ): IngestionResult {
   const observedCandidate = candidate;
   if (artists.length) {
-    // Match the reviewed Reload publisher's formatting-only artist lookup.
+    // Match the publisher's formatting-only artist lookup for these sources.
     const options = {
-      orthography: current.slug === RELOAD_SLUG && candidate.festivalSlug === RELOAD_SLUG,
+      orthography:
+        current.slug === candidate.festivalSlug &&
+        (current.slug === RELOAD_SLUG || current.slug === TUSKA_SLUG),
     };
     const before = canonicalArtistNames(
       [...current.headliners, ...current.lineup],
@@ -189,6 +192,16 @@ export function evaluateCandidate(
         !(unchangedNovaLineup && warning === PROVIDER_REVIEW_WARNING),
     ),
   );
+  // Ranked Tuska day bills distinguish support from headliners. The generic
+  // announcement diff omits repeated headliners for unranked announcements.
+  if (
+    current.slug === TUSKA_SLUG &&
+    candidate.festivalSlug === current.slug &&
+    candidate.lineupScope === "announcement" &&
+    candidate.headliners?.length &&
+    candidate.lineup?.some((name) => reviewedHeadliners.has(name.toLocaleLowerCase()))
+  )
+    reviewReasons.add("Billing changes require reviewed reclassification");
   if (candidate.festivalSlug === RELOAD_SLUG && changes.length) reviewReasons.add(RELOAD_REVIEW);
   if (candidate.festivalSlug === NUMMIROCK_SLUG && changes.length)
     reviewReasons.add(NUMMIROCK_REVIEW);
