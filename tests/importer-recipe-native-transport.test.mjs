@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { Readable } from "node:stream";
 import { test } from "node:test";
+import { gzipSync } from "node:zlib";
 import { RECIPE_PROGRAM_ENGINE } from "../lib/ingestion/recipe-program/protocol.ts";
 import {
   createProgramAcquirer,
@@ -448,15 +449,39 @@ test("the identity content coding is accepted regardless of case", async () => {
   }
 });
 
+test("a gzip response is decoded within the document limit and a damaged one fails", async () => {
+  const bound = recipeBinding.parse(programBinding);
+  const collect = (body) => {
+    const mock = transport({
+      headers: { "content-type": "text/html", "content-encoding": "GZIP" },
+      body,
+    });
+    const request = createNativeRecipeRequest(bound, async () => [publicV4], mock.get);
+    return createProgramAcquirer(
+      request,
+      createLocalRecipeOriginBudget(() => Date.now()),
+    )(bound);
+  };
+  const page = "<p>Eurockéennes 2027</p>";
+  const read = await collect(gzipSync(page));
+  assert.deepEqual(read.failures, []);
+  assert.equal(read.captures[0].body, page);
+  const large = gzipSync("a".repeat(12_000_000));
+  assert.ok(large.length < 20_000);
+  assert.equal((await collect(large)).failures[0].reason, "bodyTooLarge");
+  assert.equal((await collect(gzipSync(page).subarray(0, 20))).failures[0].reason, "transport");
+  assert.equal((await collect(page)).failures[0].reason, "transport");
+});
+
 test("partial and encoded HTTP success never become capture input", async () => {
   for (const fixture of [
     { status: 206 },
-    { status: 200, headers: { "content-encoding": "gzip" } },
+    { status: 200, headers: { "content-encoding": "br" } },
     { status: 200, headers: { "content-type": "Multipart/Byteranges; boundary=fixture" } },
   ]) {
     const mock = transport(fixture);
     const request = createNativeRecipeRequest(binding, async () => [publicV4], mock.get);
-    await assert.rejects(request(entry, options()), /complete, unencoded HTTP 200/);
+    await assert.rejects(request(entry, options()), /complete, readable HTTP 200/);
     assert.equal(mock.calls.length, 1);
   }
 });
