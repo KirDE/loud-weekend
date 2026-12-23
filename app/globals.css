@@ -1088,6 +1088,18 @@ main {
   box-shadow: 0 10px 30px rgb(0 0 0 / 16%);
 }
 
+/* Set by useOversizedBar when a stuck bar would cover most of the page. */
+.filterBar[data-oversized] {
+  position: relative;
+  top: 0;
+}
+
+/* A bar that stays stuck must not hide the control that receives focus. */
+.filterBar ~ [tabindex],
+.filterBar ~ * :is(a, button, input, select, summary, [tabindex]) {
+  scroll-margin-top: var(--covered-top, 0);
+}
+
 /* Keep secondary switches together beneath the primary filter controls. */
 .filterToggles {
   display: flex;
