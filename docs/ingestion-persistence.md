@@ -612,15 +612,15 @@ These exercises use a disposable database. See the [recipe draft integration
 suite](../tests/importer-recipe-drafts.e2e.test.ts) for the selection and review
 cases; the fixtures do not establish recovery for a production source.
 
-| Exercise                              | Isolated evidence                                                                                                                                                                                                                                                                                                  |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Roll back with a worker still running | Generation and lease fences block the old worker; it cannot complete newer work or clear a replacement lease.                                                                                                                                                                                                      |
-| Keep old candidates auditable         | Stale generations cannot stage or apply old evidence. Explicit supersession retains the old candidate and one receipt, including after capture cleanup.                                                                                                                                                            |
-| Reject a changed baseline             | Approval checks the current catalogue; a changed baseline blocks the stale candidate.                                                                                                                                                                                                                              |
-| Reconcile a lost acknowledgement      | Repeating the exact intent after a commit returns the original receipt without another publication.                                                                                                                                                                                                                |
+| Exercise | Isolated evidence |
+| --- | --- |
+| Roll back with a worker still running | Generation and lease fences block the old worker; it cannot complete newer work or clear a replacement lease. |
+| Keep old candidates auditable | Stale generations cannot stage or apply old evidence. Explicit supersession retains the old candidate and one receipt, including after capture cleanup. |
+| Reject a changed baseline | Approval checks the current catalogue; a changed baseline blocks the stale candidate. |
+| Reconcile a lost acknowledgement | Repeating the exact intent after a commit returns the original receipt without another publication. |
 | Recover pending and uncertain effects | Rollback preserves the pending outbox link and key. A failed drain retries that same entry, and an existing sent receipt remains unchanged. The [simulated provider test](../tests/youtube-playlist-publication.e2e.test.ts) separately reconciles lost create and insert responses from the original checkpoints. |
-| Correct a committed error             | A separate reviewed correction retains the original publication and independent newer data; a retry returns its original receipt.                                                                                                                                                                                  |
-| Preserve scheduling                   | Switching away and back keeps cadence, next run, and failure/backoff history.                                                                                                                                                                                                                                      |
+| Correct a committed error | A separate reviewed correction retains the original publication and independent newer data; a retry returns its original receipt. |
+| Preserve scheduling | Switching away and back keeps cadence, next run, and failure/backoff history. |
 
 For recipe-to-recipe recovery, pin the previous validated binding and recipe
 revision with fresh replay proof and the expected selection generation. The
@@ -801,6 +801,7 @@ wire limit. Submit only public-source captures, not credentials or private data.
     `reviewOnly` is optional and its existing value is preserved.
   - A `reviewOnly` complete page sequence whose required fields include start
     date, end date, headliners, lineup, ticket status and ticket URL.
+
   1. Use the case ID and generation from the current
      [stored parser repair case](openclaw-lineup-review.md#stored-parser-repair).
      Register both repaired programs with an explicit newer `draftRevision`
@@ -822,7 +823,6 @@ wire limit. Submit only public-source captures, not credentials or private data.
      and records the two manifest digests in the selection audit. To
      reconcile an uncertain response, send the same fields, including the
      case ID, to `selectionReceipt`.
-
 - To inspect or decide a staged candidate, use the [recipe review API](ingestion-agent-review.md#administrator-recipe-review-api).
 
 Executable drafts use `recipe: { version: 2, recipeId, revision, engine:
@@ -956,7 +956,7 @@ code units are rejected, not silently replaced during hashing.
 For mixed-edition HTML, set the step's `section` selector to the specific
 edition container. It must select exactly one element in the capture; year and
 field readers are then HTML-only and each selector starts at a direct child
-of that element (further `>` parts descend one level each). A scoped field
+of that element (further ` > ` parts descend one level each). A scoped field
 returns its section, year and field selectors with the year actually read from
 the captured bytes. A neighboring section cannot provide the year or field
 match. Choose selectors for the relevant edition boundary: markup alone
@@ -1189,7 +1189,8 @@ structured-event brace only when the parsed object satisfies the complete event
 proof. Replay retains the older year without treating the individual dates as
 current facts.
 
-A single required archive entry can explicitly set `access.maxBytes` to 1048576. The structured archive rule can also set `embeddedMaxBytes` to
+A single required archive entry can explicitly set `access.maxBytes` to
+1048576. The structured archive rule can also set `embeddedMaxBytes` to
 786432 for one active embedded JSON script. Omitting either opt-in keeps the respective
 512 KiB or 64 KiB limit. Structured event JSON-LD keeps the 64 KiB limit,
 and the full acquired page still supplies the current and future year veto.

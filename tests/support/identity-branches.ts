@@ -1,8 +1,8 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { SyntaxKind, type Node } from "typescript/unstable/ast";
-import { API, type Symbol } from "typescript/unstable/sync";
+import { SyntaxKind, type Node } from "typescript/ast";
+import { API, type Symbol } from "typescript/sync";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const slashes = (value: string) => value.replaceAll("\\", "/");
@@ -35,7 +35,7 @@ const lookups = new Set(["includes", "has", "get", "indexOf", "hasOwn"]);
 const textTests = new Set(["startsWith", "endsWith", "includes", "match", "search", "test"]);
 
 type Identity = "record" | "address" | undefined;
-// The unstable AST types every property per node kind; a scanner reads them structurally.
+// The AST types every property per node kind; a scanner reads them structurally.
 type Loose = Node & Record<string, any>; // oxlint-disable-line typescript/no-explicit-any
 
 /**
@@ -57,7 +57,7 @@ export async function identityBranches(entries: string[], allowed: readonly stri
   );
   const api = new API({ cwd: root });
   try {
-    const [project] = api.updateSnapshot({ openProjects: [slashes(config)] }).getProjects();
+    const [project] = api.createSnapshot({ openProjects: [slashes(config)] }).getProjects();
     const { program, checker } = project;
     const files = program
       .getSourceFileNames()
@@ -119,7 +119,7 @@ export async function identityBranches(entries: string[], allowed: readonly stri
       if (typeof node.text === "string" && isText(node)) return [node.text];
       if (node.kind === SyntaxKind.TemplateExpression)
         return [node.head.text, ...node.templateSpans.map((span: Loose) => span.literal.text)];
-      const type = checker.getTypeAtLocation(node) as Loose | undefined;
+      const type = checker.getTypeAtLocation(node) as unknown as Loose | undefined;
       const values = type?.getTypes?.() ?? [type];
       return values.flatMap((item: Loose | undefined) =>
         typeof item?.value === "string" ? [item.value] : [],
