@@ -124,12 +124,14 @@ export function createNativeRecipeRequest(
   const target = sequenceTargets(binding);
   return async (url: string, { signal, linkedHtmlParent }: RecipeDocumentRequestOptions) => {
     let path = paths.get(url);
+    let script = binding.linkedText !== undefined && path === binding.linkedText.documentPath;
     let { hostname } = new URL(binding.origin);
     if (binding.pageSequence && url !== entryUrl) {
       if (inventoryRoute(binding.pageSequence)?.url === url)
         throw new Error("Inventory is not an ordinary recipe GET");
-      if (!linkedHtmlParent || !target(linkedHtmlParent, url))
-        throw new Error("Recipe document is outside its registered binding");
+      const format = linkedHtmlParent && target(linkedHtmlParent, url);
+      if (!format) throw new Error("Recipe document is outside its registered binding");
+      script = format === "text";
       const approved = new URL(url);
       hostname = approved.hostname;
       path = approved.pathname + approved.search;
@@ -175,7 +177,7 @@ export function createNativeRecipeRequest(
             accept:
               binding.pageSequence && pageLogo(binding.pageSequence.routes, url)
                 ? "image/png"
-                : binding.linkedText?.documentPath === path
+                : script
                   ? "text/javascript,application/javascript"
                   : "text/html,application/xhtml+xml,application/json,application/ld+json",
             "accept-encoding": "identity",

@@ -253,7 +253,12 @@ program and up to 16 reviewed routes. The program returns a `next` array
 of requests, each naming a zero-based `parent` from the existing captures.
 An empty array ends discovery. A fixed `path` and `format` authorize a
 same-origin document from the entry. A `prefix` and simple `selector` require
-a matching visible, enabled link on the exact parent. For a public query
+a matching visible, enabled link on the exact parent. With `format: "text"`
+the selector must instead find the single active module script of that parent,
+and its `.js` or `.mjs` address must match the prefix. Use this for a page
+whose build renames its script. The programs receive the script as text and
+the host never evaluates it. The source may keep its legacy follow pattern
+for rollback; the reviewed source scope pins it. For a public query
 or an external public document, pin the complete HTTPS `url` and `format`
 and request that exact URL from parent zero. Review every destination
 with the immutable binding. Never supply private or transient URLs.
@@ -1404,7 +1409,7 @@ integrity verification does not screen content for private data or credentials.
 Declarative recipes retain at most four inputs and 2 MiB per run. For executable
 V3 captures, apply `20261221140000_importer_program_page_budgets` followed by
 `20261221160000_stored_program_execution_budgets` before allowing
-larger writes. The database checks larger bodies against their seal, selection,
+larger writes, and `20261223170000_importer_script_pages` for larger scripts. The database checks larger bodies against their seal, selection,
 source authority and control or worker claim. Existing manifests and payloads
 need no rewrite. Keep a compatible reader while larger snapshots remain active.
 Each run requires a future expiry at most seven days after **each** ordinary acquisition. Verified

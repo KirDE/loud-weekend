@@ -148,7 +148,10 @@ function repairPages(
       fixed.add(url);
     } else {
       if (
-        !hasKeys(route, "prefix,selector") ||
+        !(
+          hasKeys(route, "prefix,selector") ||
+          (hasKeys(route, "format,prefix,selector") && route.format === "text")
+        ) ||
         !path(route.prefix) ||
         !route.prefix.endsWith("/") ||
         !matches(route.selector, /^[a-zA-Z0-9_#. >-]{1,120}$/u)

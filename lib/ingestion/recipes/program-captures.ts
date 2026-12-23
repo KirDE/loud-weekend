@@ -1,6 +1,11 @@
 import { load } from "cheerio";
 import { recipeProgramDeadline } from "../recipe-program/runner.ts";
-import { collectSequence, isJsonDocument, sequenceDocuments } from "./program-page-sequence.ts";
+import {
+  collectSequence,
+  isJsonDocument,
+  linksModuleScript,
+  sequenceDocuments,
+} from "./program-page-sequence.ts";
 import {
   programPage,
   pageSequenceCaptures,
@@ -296,16 +301,6 @@ export function programDocumentRoutes({ origin, entryPath, documentPaths }: Reci
 export function provesLinkedTextRoute(binding: RecipeBinding, parent: Capture) {
   const { linkedText, origin, entryPath } = binding;
   if (!linkedText || parent.format !== "html" || parent.url !== origin + entryPath) return false;
-  const html = load(parent.body);
-  const scripts = html(linkedText.selector);
-  const target = scripts.attr("src");
-  return (
-    !html("base[href]").length &&
-    scripts.length === 1 &&
-    scripts.is('script[type="module"][src]') &&
-    !!scripts.closest("head, body").length &&
-    !scripts.closest("template, noscript").length &&
-    scripts.attr("crossorigin")?.trim().toLowerCase() !== "use-credentials" &&
-    (target === linkedText.documentPath || target === origin + linkedText.documentPath)
-  );
+  const { documentPath, selector } = linkedText;
+  return linksModuleScript(load(parent.body), selector, [documentPath, origin + documentPath]);
 }

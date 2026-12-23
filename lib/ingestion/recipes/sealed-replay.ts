@@ -218,7 +218,6 @@ function sequenceReceiptsMatch(documents: readonly ProgramDocument[]) {
         bytes > 0 &&
         bytes <= SEQUENCE_PAGE_BYTES &&
         maxBytes === undefined &&
-        format !== "text" &&
         (acquisition.requestedUrl === url ||
           (index === 0 && sameOriginDirectCapture(url, acquisition.requestedUrl))) &&
         acquisition.finalUrl === acquisition.requestedUrl &&
@@ -266,7 +265,7 @@ const storedPage = z
   .tuple([
     z.int().positive().max(SEQUENCE_PAGE_BYTES),
     captureIdentity.shape.url,
-    captureIdentity.shape.format,
+    programCaptureFormat,
     captureTimestamp,
     digest,
     captureAcquisition.shape.status,
