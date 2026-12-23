@@ -4,6 +4,7 @@ import { cache } from "react";
 import { getCatalog } from "./catalog/repository";
 import type { SupportedLanguage } from "./catalog/public";
 import { sharedSeasonYear } from "./catalog/seasons";
+import { festivalNoun } from "./festival-count";
 
 // Share one request-scoped catalogue snapshot between metadata and visible stats.
 export const getHomeCatalog = cache(async () => {
@@ -27,21 +28,18 @@ export function homeMetadata(
   const count = festivals.length;
   const year = sharedSeasonYear(festivals);
   const title = year ? `Loud Weekend ${year}` : "Loud Weekend";
-  const festivalWord = new Intl.PluralRules("ru").select(count);
-  const ruNoun =
-    festivalWord === "one" ? "фестиваль" : festivalWord === "few" ? "фестиваля" : "фестивалей";
   const descriptions: Record<SupportedLanguage, string> = {
     en:
       `${count}` +
       " European rock and metal " +
-      `${count === 1 ? "festival" : "festivals"}` +
+      festivalNoun("en", count) +
       ": dates, lineups, tickets, playlists and setlists.",
     de:
       `${count}` +
       " " +
       `${count === 1 ? "europäisches Rock- und Metal-Festival" : "europäische Rock- und Metal-Festivals"}` +
       ": Termine, Line-ups, Tickets, Playlists und Setlists.",
-    ru: `${count} рок- и метал-${ruNoun} Европы: даты, лайнапы, билеты, плейлисты и сетлисты.`,
+    ru: `${count} рок- и метал-${festivalNoun("ru", count)} Европы: даты, лайнапы, билеты, плейлисты и сетлисты.`,
   };
   const description = descriptions[language];
   return {

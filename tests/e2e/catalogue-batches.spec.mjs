@@ -39,12 +39,15 @@ test("large catalogue keeps comparison and search across rendered batches", asyn
     await page.goto("/en/");
     const grid = page.locator(".festivalGrid");
     const headers = grid.getByRole("heading");
+    const resultCount = page.locator(".resultMeta > span").first();
     await expect(headers).toHaveCount(48);
+    await expect(resultCount).toHaveText("48 / 50 festivals");
     const search = page.getByRole("textbox", { name: "Search festivals, artists or cities" });
     await expect(page.locator(".search")).toHaveAttribute("data-ready", "true");
     await grid.getByRole("button", { name: "Compare Synthetic Fest", exact: true }).click();
     await page.getByRole("button", { name: "Show more festivals (2)" }).click();
     await expect(headers).toHaveCount(50);
+    await expect(resultCount).toHaveText("50 festivals");
     const link = grid.getByRole("article").nth(48).getByRole("link");
     await expect(link).toBeFocused();
     await grid.getByRole("button", { name: "Compare Batch Fixture 46", exact: true }).click();
@@ -53,7 +56,18 @@ test("large catalogue keeps comparison and search across rendered batches", asyn
     await expect(table.getByRole("columnheader", { name: "Batch Fixture 46" })).toBeVisible();
     await search.fill("Batch Fixture 46");
     await expect(headers).toHaveText(["Batch Fixture 46"]);
+    const languagePicker = page.locator(".languagePicker select");
+    for (const [language, phrase] of [
+      ["ru", "1 фестиваль"],
+      ["de", "1 Festival"],
+      ["en", "1 festival"],
+    ]) {
+      await languagePicker.selectOption(language);
+      await expect(resultCount).toHaveText(phrase);
+    }
     await expect(table.getByRole("columnheader", { name: "Synthetic Fest" })).toBeVisible();
+    await search.fill("no such festival");
+    await expect(resultCount).toHaveText("0 festivals");
     await page.getByRole("button", { name: "Clear search", exact: true }).click();
     await expect(headers).toHaveCount(48);
     await expect(page.getByRole("button", { name: "Show more festivals (2)" })).toBeVisible();

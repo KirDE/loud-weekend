@@ -34,6 +34,7 @@ import {
 import { FestivalComparison } from "./FestivalComparison";
 import { useLocalPlanner } from "./LocalPlanner";
 import { hasAvailableTickets } from "@/lib/tickets";
+import { festivalNoun } from "@/lib/festival-count";
 import { festivalGenres, festivalMatchesDiscoveryFilters } from "@/lib/festival-discovery";
 import {
   availableFestivalMonths,
@@ -505,7 +506,7 @@ export function FestivalExplorer({
       <div className="resultMeta">
         <span>
           {shownCount < visible.length && `${shownCount} / `}
-          {visible.length} {t("festivals")}
+          {visible.length} {festivalNoun(language, visible.length)}
         </span>
         {freshness && (
           <span>
