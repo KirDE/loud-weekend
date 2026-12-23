@@ -81,13 +81,18 @@ test("first article alone cannot remove newer verified performers", () => {
   noLineup(extractFestivalCandidate(fixture, source(), at));
 });
 
-test("plausible later additions and changed first-announcement count are supported but require provider review", () => {
+const withNewAct = () => {
   const later = copy(),
     d = structuredClone(later[0]);
   d.url = d.canonical = d.event.url = "https://dynamo-metalfest.nl/bands/new-act/";
   d.title = d.title.replace("Architects", "New Act");
   d.heading = d.event.performer.name = "New Act";
   later.push(d);
+  return later;
+};
+
+test("plausible later additions and changed first-announcement count are supported but require provider review", () => {
+  const later = withNewAct();
   for (const html of [
     fixture,
     fixture.replace("<br>LEFT TO SUFFER", "<br>LEFT TO SUFFER<br>NEW ACT"),
@@ -142,6 +147,7 @@ test("source/article identity and invalid announcement prose remain guarded", ()
     noLineup(extract(fixture, docs, { url: sourceUrl }));
   noLineup(extract(fixture, docs, { editionYear: 2026 }));
   for (const html of [
+    fixture.replace("<title>FIRST NAMES DMF 27", "<title>First names DMF 26"),
     fixture.replace('rel="canonical"', 'rel="alternate"'),
     fixture.replace(
       'data-widget_type="theme-post-content.default"',
@@ -218,6 +224,54 @@ test("deployed fetch pipeline discovers every actual card and extracts all eleve
     extractFestivalCandidate(await fetched.response.text(), source(), at).lineup,
     artists,
   );
+});
+
+const bandSchema = (doc) =>
+  bandHtml(doc)
+    .replace(" August 2027", " Augustus 2027")
+    .replace('class="dmf-schema"', 'class="dmf-schema-band" data-no-optimize="1"');
+
+test("Dynamo band schema and Dutch titles preserve the roster and review new performers", async () => {
+  const later = withNewAct();
+  const mock = fetchMock((u) => {
+    if (u === url) {
+      const post = fixture.replaceAll("FIRST NAMES DMF 27", "First names DMF 27");
+      return new Response(post + `<a href="${lineupUrl}">Line-Up</a>`);
+    }
+    if (u === lineupUrl) return new Response(lineupHtml(later));
+    const doc = later.find((d) => d.url === u);
+    if (doc) return new Response(bandSchema(doc));
+  });
+  const fetched = await fetchSource(source(), { fetchImpl: mock.fetchImpl, maxAttempts: 1 });
+  const candidate = extractFestivalCandidate(await fetched.response.text(), source(), at);
+  assert.deepEqual(candidate.lineup, [...artists, "New Act"]);
+  assert.equal(candidate.status, "partial");
+  const result = evaluateCandidate(current, candidate);
+  assert.deepEqual(
+    result.changes.map((change) => change.kind),
+    ["artist_added"],
+  );
+  assert.match(result.reviewReasons.join(";"), /provider activity/);
+  assert.equal(result.publishable, false);
+});
+
+test("Dynamo rejects unrelated or competing schemas and inconsistent Dutch titles", async () => {
+  const page = bandSchema(docs[0]);
+  for (const html of [
+    page.replace("dmf-schema-band", "dmf-schema-band-archive"),
+    page + '<script class="dmf-schema">{}</script>',
+  ]) {
+    const mock = fetchMock((u) => (u === docs[0].url ? new Response(html) : undefined));
+    await assert.rejects(
+      fetchSource(source(), { fetchImpl: mock.fetchImpl, maxAttempts: 1 }),
+      /Dynamo artist event schema/,
+    );
+  }
+  for (const suffix of ["Augustus 2026", "September 2027", "Augustus 2027 archive"]) {
+    const documents = copy();
+    documents[0].title = documents[0].title.replace("August 2027", suffix);
+    noLineup(extract(fixture, documents));
+  }
 });
 
 test("linked HTTP 403/schema failure/redirect is a source failure, never an incomplete successful bill", async () => {
