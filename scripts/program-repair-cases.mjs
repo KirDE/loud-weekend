@@ -150,6 +150,31 @@ export async function saveRepairCase(result, root = caseRoot) {
   };
 }
 
+const revisionFile = (index, format) => "page-" + index + "." + format;
+
+/** Save one observation with the recipe that produced it. Replacements use the repair file names. */
+export async function saveRevisionCase(result, root = caseRoot) {
+  const { program, verification, observation, documents, ...proof } = result;
+  const directory = await caseDirectory(root, proof.eventId, true);
+  const pages = documents.map(({ text, ...page }, index) => ({
+    file: revisionFile(index, page.format),
+    page,
+    text,
+  }));
+  await Promise.all([
+    replaceArtifact(directory, "program.js", program.text),
+    ...(verification ? [replaceArtifact(directory, "verification.js", verification.text)] : []),
+    replaceArtifact(directory, "observation.json", observation.text),
+    ...pages.map(({ file, text }) => replaceArtifact(directory, file, text)),
+  ]);
+  return {
+    ...proof,
+    directory,
+    files: ["program.js", ...(verification ? ["verification.js"] : []), "observation.json"],
+    documents: pages.map(({ file, page }) => ({ file, ...page })),
+  };
+}
+
 export async function removeRepairOriginals(eventId, root = caseRoot) {
   const directory = await caseDirectory(root, eventId, false);
   await Promise.all(

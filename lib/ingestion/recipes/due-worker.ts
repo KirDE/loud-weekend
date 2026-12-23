@@ -4,6 +4,7 @@ import {
   releaseOwnedSourceLease,
   type SourceLeaseCompletion,
 } from "../lease.ts";
+import { FAILURE_NOTICE_AFTER } from "../failure-policy.ts";
 import { recordFailedArchiveCheck } from "./archive-watch-attempts.ts";
 import { CaptureQuotaError, RECIPE_WORKER_LABEL } from "./capture-store.ts";
 import {
@@ -17,6 +18,7 @@ import { runClaimedRecipe } from "./run-claimed-recipe.ts";
 
 // Storage pressure can last until expiry. Avoid reacquiring large inputs on every scheduler tick.
 const CAPTURE_QUOTA_RETRY_MS = 60 * 60_000;
+export const collectionFailureAction = "ingestion.recipe.collection-failed";
 
 /** Dispatch one already-claimed recipe and acknowledge only its original fenced lease. */
 export async function executeDueRecipe(
@@ -167,7 +169,38 @@ export async function executeDueRecipe(
           now,
         );
       });
-    } else await acknowledgeFailure(db);
+    } else {
+      // Moved, blocked and relinked pages leave no capture to repair. Keep the typed cause,
+      // and report a failure that outlives the short retries.
+      await db.$transaction(async (tx) => {
+        await acknowledgeFailure(tx);
+        await tx.adminAuditEntry.create({
+          data: {
+            actorLabel: RECIPE_WORKER_LABEL,
+            action: collectionFailureAction,
+            resourceKey: pin.sourceId,
+            createdAt: now,
+            metadata: {
+              attemptPinId: pin.attemptId,
+              generation: pin.generation,
+              revision: pin.revision,
+              outcome,
+              failures: "failures" in result ? result.failures : [],
+            },
+          },
+        });
+        const { consecutiveFailures } = await tx.festivalSource.findUniqueOrThrow({
+          where: { id: pin.sourceId },
+          select: { consecutiveFailures: true },
+        });
+        if (consecutiveFailures < FAILURE_NOTICE_AFTER) return;
+        await queueRecipeImportEvent(
+          tx,
+          { sourceId: pin.sourceId, attemptId: pin.attemptId, notice: outcome },
+          now,
+        );
+      });
+    }
     return { status: "failed" as const, reason: outcome };
   } catch (error) {
     // Unexpected infrastructure errors aren't source observations; release

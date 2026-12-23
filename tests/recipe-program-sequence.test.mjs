@@ -211,6 +211,60 @@ test("discovery cannot enlarge a page grant or submit an unproved sibling", asyn
   assert.equal(calls.length, 2);
 });
 
+const scripted = recipeBinding.parse({
+  ...binding,
+  pageSequence: {
+    maxPages: 2,
+    routes: [{ prefix: "/assets/", selector: "head > script", format: "text" }],
+    discovery: `function parse({documents:[entry,script]}){
+      return {next:script?[]:[{parent:0,path:cheerio.load(entry.body)("head > script").attr("src")}]};
+    }`,
+  },
+});
+const scriptPage = (src, attributes = 'type="module"') =>
+  `<html><head><script ${attributes} src="${src}"></script></head><body></body></html>`;
+
+test("a module script remains bound to its page when a build renames it", async () => {
+  const collect = (entry, type = "text/javascript") =>
+    createProgramAcquirer(
+      async (url) =>
+        new Response(url === origin + "/" ? entry : 'const date="4 June 2027";', {
+          headers: { "content-type": url === origin + "/" ? "text/html" : type },
+        }),
+      createLocalRecipeOriginBudget(() => 1700000000000),
+    )(scripted);
+  for (const src of ["/assets/index-a1.js", "/assets/index-b2.js"]) {
+    const { captures, acquisition, failures } = await collect(scriptPage(src));
+    assert.deepEqual(failures, []);
+    assert.equal(acquisition[1].requestedUrl, origin + src);
+    const proof = await proveProgramHtmlChainCaptures(scripted, captures);
+    const { documents } = programCaptureInput(scripted, captures, proof);
+    assert.deepEqual(
+      documents.map(({ stepId, format }) => [stepId, format]),
+      [
+        ["entry", "html"],
+        ["page-1", "text"],
+      ],
+    );
+    const relabelled = [captures[0], { ...captures[1], format: "html" }];
+    await assert.rejects(proveProgramHtmlChainCaptures(scripted, relabelled));
+  }
+  for (const entry of [
+    scriptPage("/assets/index-a1.js", ""),
+    scriptPage("/other/index-a1.js"),
+    scriptPage("/assets/index-a1.css"),
+    scriptPage("https://other.example.test/assets/index-a1.js"),
+    scriptPage("/assets/index-a1.js").replace("<head>", '<head><base href="/other/">'),
+    scriptPage("/assets/a.js").replace("</head>", '<script src="/assets/b.js"></script></head>'),
+  ]) {
+    const { captures, failures } = await collect(entry);
+    assert.deepEqual(captures, []);
+    assert.equal(failures[0].reason, "linkEvidence");
+  }
+  const wrongType = await collect(scriptPage("/assets/index-a1.js"), "text/html");
+  assert.equal(wrongType.failures[0].reason, "unexpectedContentType");
+});
+
 test("failed collection retains the shared pause and cannot certify a partial set", async () => {
   const { calls, collect } = fixture({}, "/article/a/");
   const result = await collect(binding);

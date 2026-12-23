@@ -167,9 +167,11 @@ async function sendAdminRequest(db, { method, pathname, query }) {
     recipe &&
     (command?.operation === "inspectProgramRepairEvent" ||
       command?.operation === "applyProgramRepairEvent" ||
+      command?.operation === "inspectProgramRevision" ||
+      command?.operation === "applyProgramRevision" ||
       (command?.operation === "select" && typeof command.reviewedPageRepairCaseId === "string"));
   const responseLimit =
-    recipe && command?.operation === "inspectProgramRepairEvent"
+    recipe && ["inspectProgramRepairEvent", "inspectProgramRevision"].includes(command?.operation)
       ? REPAIR_RESPONSE_BYTES
       : 32 * 1024 * 1024;
   const { loopback } = await runningRelease();

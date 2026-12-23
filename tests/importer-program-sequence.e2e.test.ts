@@ -187,7 +187,7 @@ async function reviewCompleteProgram(
   { binding, recipe }: ReturnType<typeof sequence>,
   documentRoles: Record<string, string>,
   effects: string[],
-  reviewOnly = false,
+  reviewOnly: boolean | "lineupChanges" = false,
 ) {
   const fields = Object.keys(documentRoles);
   const { revision } = recipe;
@@ -230,7 +230,9 @@ async function reviewCompleteProgram(
       storedVerification: {
         sha256: verificationSha256,
         documentRoles,
-        ...(reviewOnly && { reviewOnly: true }),
+        ...(reviewOnly && {
+          [reviewOnly === true ? "reviewOnly" : "reviewLineupChanges"]: true,
+        }),
         completeCandidate: {
           requiredFields: binding.pageSequence
             ? fields.filter((field) =>
@@ -565,6 +567,111 @@ test("six ordered pages bind selection, scheduled dates, signed hold and parser 
   await observe();
   assert.deepEqual(await baseline(), before);
   assert.equal(await db.catalogPublication.count({ where: { festivalSlug: slug } }), 0);
+});
+
+test("a renamed module script keeps its reviewed dates and city on the ordinary schedule", async (t) => {
+  const f = await sourceFixture(t);
+  const city = "Example City";
+  await db.festival.update({ where: { id: f.source.festivalId! }, data: { city } });
+  const followLinkPattern = "^/assets/index-[a-z0-9]+\\.js$";
+  Object.assign(
+    f.source,
+    await db.festivalSource.update({ where: f.where, data: { followLinkPattern } }),
+  );
+  const read = `const text=/className:"date",children:"([^"]+)"/.exec(documents[1].body)?.[1] ?? "";
+    const found=/^(\\d{2})-(\\d{2}) June (2027) in (.+)$/.exec(text);`;
+  const { binding, recipe } = sequence(f.slug, f.origin);
+  const { entryFetchPath: _entry, ...direct } = binding;
+  const pair = {
+    binding: recipeBinding.parse({
+      ...direct,
+      pageSequence: {
+        maxPages: 2,
+        routes: [{ prefix: "/assets/", selector: "head > script", format: "text" }],
+        discovery: `function parse({documents:[entry,script]}) {
+          return {next:script?[]:[{path:cheerio.load(entry.body)("head > script").attr("src"),parent:0}]};
+        }`,
+      },
+    }),
+    recipe: {
+      ...recipe,
+      source: `function parse({documents}) {
+        ${read}
+        const [entry,script]=documents;
+        const candidate={schemaVersion:1,festivalSlug:${JSON.stringify(f.slug)},sourceUrl:entry.url,
+          fetchedAt:entry.observedAt,warnings:[],observedEditionYears:[],evidence:[]};
+        if(!found) return {candidate};
+        const fields={startDate:"2027-06-"+found[1],endDate:"2027-06-"+found[2],city:found[4]};
+        return {candidate:{...candidate,...fields,observedEditionYears:[2027],
+          evidence:Object.keys(fields).map(field=>({
+            field,sourceUrl:script.url,observedAt:script.observedAt,
+          }))}};
+      }`,
+      verification: `function parse({editionYear,documents}) {
+        ${read}
+        if(!found) return {status:"withheld"};
+        const values={startDate:"2027-06-"+found[1],endDate:"2027-06-"+found[2],city:found[4]};
+        return {
+          status:"confirmed",editionYear,requiredFields:Object.keys(values),warnings:[],
+          claims:Object.entries(values).map(([field,value])=>({field,role:"page-1",value,excerpt:text})),
+          documents:documents.map(({stepId,url,observedAt})=>({role:stepId,url,observedAt})),
+        };
+      }`,
+    },
+  };
+  const review = await reviewCompleteProgram(
+    f,
+    pair,
+    { startDate: "page-1", endDate: "page-1", city: "page-1" },
+    ["publication", "dateMovedNotification", "manualReview"],
+  );
+  // Larger than the ordinary body bound, so the database verifies the stored script as well.
+  const padding = "x".repeat(1_600_000);
+  const respond =
+    (name: string, days = "04-05") =>
+    () =>
+    async (url: string) =>
+      new Response(
+        url === f.url
+          ? `<html><head><script type="module" src="/assets/${name}.js"></script></head></html>`
+          : `x("p",{className:"date",children:"${days} June 2027 in ${city}"});//${padding}`,
+        { headers: { "content-type": url === f.url ? "text/html" : "text/javascript" } },
+      );
+  const before = await readRecipeCatalogueContext(db, f.edition.id, 5);
+  const shadow = await inspectProgramShadow(
+    db,
+    f.actorId,
+    { ...review.pins, scope: review.approval },
+    respond("index-a1"),
+  );
+  assert(shadow.status === "captured", JSON.stringify(shadow));
+  const target = await review.seal(shadow, before);
+  await changeRecipeActivation(db, {
+    ...f.scope,
+    expectedGeneration: 0,
+    reason: "Select the reviewed module script reader",
+    target,
+  });
+  async function run(name: string, days?: string) {
+    await db.festivalSource.update({ where: f.where, data: { nextRunAt: new Date(0) } });
+    const claim = await claimRecipeSourceLease(db, {
+      ...f.scope,
+      owner: randomUUID(),
+      ttlMs: 120_000,
+    });
+    assert(claim?.pin.program);
+    return executeDueRecipe(
+      db,
+      claim,
+      { sourceCommit: "a".repeat(40), trigger: "SCHEDULE" },
+      respond(name, days),
+    );
+  }
+  assert.deepEqual(await run("index-a1"), { status: "unchanged" });
+  assert.deepEqual(await run("index-b2"), { status: "unchanged" });
+  const unreadable = await run("index-c3", "Soon");
+  assert.deepEqual(unreadable, { status: "failed", reason: "parser_error" });
+  assert.deepEqual(await readRecipeCatalogueContext(db, f.edition.id, 5), before);
 });
 
 test("an inventory document past the third page binds the worker and the canonical readback", async (t) => {
@@ -922,6 +1029,8 @@ test("a sealed announcement publishes the reviewed roster once and retains billi
     [{ publicationId: result.publicationId, status: "PENDING", attempts: 0 }],
   );
 });
+
+const announcementMode = 'artistListMode:"additive",lineupScope:"announcement",';
 
 function fullAnnouncementFixture({ slug, origin }: Awaited<ReturnType<typeof sourceFixture>>) {
   const { binding, recipe } = sequence(slug, origin);
@@ -1707,6 +1816,44 @@ test("replacing a recipe before its first check restores the normal cadence", as
   assert.equal(source.nextRunAt?.toISOString(), receipt.originalNextRunAt);
 });
 
+test("each new selection gets one first check, also after a failure of the replaced recipe", async (t) => {
+  const { scope, actorId, where, request, targetFor } = await activateRoster(t);
+  const attemptedAt = new Date();
+  await db.recipeAttemptPin.create({
+    data: {
+      id: randomUUID(),
+      sourceId: scope.sourceId,
+      revision: 1,
+      generation: 1,
+      claimedAt: attemptedAt,
+    },
+  });
+  const change = { ...scope, reason: "Replace the failing recipe" };
+  await changeRecipeActivation(db, { ...change, expectedGeneration: 1, target: null });
+  const target = await targetFor({ revision: null, generation: 2 }, request);
+  await changeRecipeActivation(db, { ...change, expectedGeneration: 2, target });
+  const failed = await db.festivalSource.update({
+    where,
+    data: {
+      lastAttemptAt: attemptedAt,
+      lastError: "fetch_error",
+      failureStartedAt: attemptedAt,
+      consecutiveFailures: 3,
+      nextRunAt: new Date(attemptedAt.getTime() + 7 * 86400_000),
+    },
+  });
+  const command = { ...firstCheckCommand(scope), generation: 3 };
+  const receipt = await scheduleFirstCheck(db, command, actorId);
+  const due = await db.festivalSource.findUniqueOrThrow({ where });
+  assert.equal(due.nextRunAt?.toISOString(), receipt.scheduledAt);
+  assert.equal(due.consecutiveFailures, failed.consecutiveFailures);
+  assert.equal((await scheduledRun(scope, request)()).status, "published");
+  const done = await db.festivalSource.findUniqueOrThrow({ where });
+  assert.equal(done.consecutiveFailures, 0);
+  assert.deepEqual(await scheduleFirstCheck(db, command, actorId), receipt);
+  assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), done);
+});
+
 test("a previous claim consumes the first check even after the review pin clears", async (t) => {
   const { scope, actorId, where } = await activateRoster(t);
   const claimedAt = new Date();
@@ -1724,14 +1871,24 @@ test("a previous claim consumes the first check even after the review pin clears
   }
 });
 
-for (const recovery of [false, true]) {
-  test(`manual page-sequence billing ${recovery ? "recovers a held" : "queues an exact"} roster review`, async (t) => {
+for (const mode of [
+  "queues an exact",
+  "recovers a held",
+  "with publishing facts queues an exact",
+  "with a complete roster queues an exact",
+  "with a first line-up queues an exact",
+]) {
+  test(`manual page-sequence billing ${mode} roster review`, async (t) => {
+    const recovery = mode === "recovers a held";
+    const publishes = mode.startsWith("with");
+    const complete = mode.includes("complete");
+    const first = mode.includes("first");
     const { PROVIDER_REVIEW_WARNING } = await import("../lib/ingestion/policy.ts");
     const fixture = await sourceFixture(t);
     const { actorId, scope, where, baseline, slug, edition } = fixture;
     const { binding, recipe, roles, lead, act, link, requestFor } =
       fullAnnouncementFixture(fixture);
-    const warning = JSON.stringify([PROVIDER_REVIEW_WARNING]);
+    const warning = JSON.stringify(publishes ? [] : [PROVIDER_REVIEW_WARNING]);
     recipe.source = recipe.source
       .replace("lineup:[act]", 'lineup:act.split(";")')
       .replace("warnings:[]", `warnings:${warning}`);
@@ -1742,6 +1899,12 @@ for (const recovery of [false, true]) {
         "Object.keys(roles).slice(0,5)",
         'Object.keys(roles).filter(field=>field!=="status")',
       );
+
+    if (complete)
+      for (const part of ["source", "verification"] as const) {
+        assert(recipe[part]?.includes(announcementMode));
+        recipe[part] = recipe[part].replace(announcementMode, "");
+      }
 
     const retained = "Retained " + slug;
     const existing = "Known " + slug;
@@ -1775,15 +1938,17 @@ for (const recovery of [false, true]) {
     }
     await db.festivalEdition.update({
       where: { id: edition.id },
-      data: { ticketsUrl: link, ticketStatus: "AVAILABLE" },
+      data: first ? { status: "TBA" } : { ticketsUrl: link, ticketStatus: "AVAILABLE" },
     });
     const before = await baseline();
     const { targetFor } = await reviewCompleteProgram(
       fixture,
       { binding, recipe },
       roles,
-      ["manualReview"],
-      true,
+      publishes
+        ? ["manualReview", "publication", "provider", "otherNotifications", "dateMovedNotification"]
+        : ["manualReview"],
+      publishes ? "lineupChanges" : true,
     );
     const request =
       (end = endDate): ReturnType<typeof requestFor> =>
@@ -1794,7 +1959,7 @@ for (const recovery of [false, true]) {
         return new Response(
           (await response.text()).replace(
             act,
-            [reordered, existingBilling, act, retained].join(";"),
+            [reordered, existingBilling, act, retained, ...(complete ? [omitted] : [])].join(";"),
           ),
           {
             headers: response.headers,
@@ -1988,5 +2153,196 @@ for (const recovery of [false, true]) {
     );
     assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), source);
     await checkHold?.();
+    if (!first) return;
+    // The remaining verified facts no longer wait for the line-up.
+    await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
+    assert.equal((await scheduledRun(scope, request())()).status, "published");
+    const next = await baseline();
+    assert.equal(next.status, "PARTIAL");
+    assert.deepEqual(next.tickets, {
+      ...next.tickets,
+      ticketsUrl: link,
+      ticketStatus: "AVAILABLE",
+    });
+    assert.deepEqual(next.lineup, after.lineup);
   });
 }
+
+test("the reviewer of a held line-up can correct the stored parser and its verifier", async (t) => {
+  const fixture = await sourceFixture(t);
+  const { actorId, scope, where, baseline, edition } = fixture;
+  const { binding, recipe, roles, act, link, requestFor } = fullAnnouncementFixture(fixture);
+  recipe.verification = recipe.verification.replace(
+    "Object.keys(roles).slice(0,5)",
+    'Object.keys(roles).filter(field=>field!=="status")',
+  );
+  await db.festivalEdition.update({
+    where: { id: edition.id },
+    data: { ticketsUrl: link, ticketStatus: "AVAILABLE" },
+  });
+  const before = await baseline();
+  const { targetFor } = await reviewCompleteProgram(
+    fixture,
+    { binding, recipe },
+    roles,
+    ["manualReview", "publication", "provider", "otherNotifications", "dateMovedNotification"],
+    "lineupChanges",
+  );
+  const request = () => async (url: string) => {
+    const response = await requestFor(endDate)()(url);
+    return url.endsWith("/artists/")
+      ? new Response((await response.text()).replace(act, act + " plays first"), {
+          headers: response.headers,
+        })
+      : response;
+  };
+  await changeRecipeActivation(db, {
+    ...scope,
+    expectedGeneration: 0,
+    reason: "Select the original pair",
+    target: await targetFor({ revision: null, generation: 0 }, request),
+  });
+  async function observe() {
+    await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
+    assert.deepEqual(await scheduledRun(scope, request)(), { status: "reviewPending" });
+    const { reviewPinId } = await db.festivalSource.findUniqueOrThrow({ where });
+    const queued = await readRecipeImportEvent(db, reviewPinId!);
+    assert(queued?.profile === "candidate" && queued.decision === "pageRosterAdditions");
+    return programCandidateReviewEvent.parse((await prepareImportEvent(db, queued)).event);
+  }
+  const event = await observe();
+  const { reviewProgramRevision } =
+    await import("../lib/ingestion/recipe-program/revision-event.ts");
+  const key = { actorId, event };
+  const inspected = await reviewProgramRevision(db, {
+    ...key,
+    operation: "inspectProgramRevision",
+  });
+  assert(inspected.status === "readyRevision", JSON.stringify(inspected));
+  assert.equal(inspected.program.text, recipe.source);
+  assert.equal(inspected.verification?.text, recipe.verification);
+  assert.match(inspected.observation.text, /plays first/);
+  assert.deepEqual(
+    inspected.documents.map(({ role }) => role),
+    ["entry", "page-1", "page-2"],
+  );
+
+  const split = 'artists.body.split("|")';
+  const clean = 'artists.body.replace(" plays first","").split("|")';
+  const source = recipe.source.replace(split, clean);
+  const verification = recipe.verification.replace("[lead,act]=" + split, "[lead,act]=" + clean);
+  assert.notEqual(verification, recipe.verification);
+  const command = {
+    ...key,
+    operation: "applyProgramRevision" as const,
+    caseSha256: inspected.caseSha256,
+    source,
+    verification,
+  };
+  const refused = async (change: object, reason: string) => {
+    const result = await reviewProgramRevision(db, { ...command, ...change });
+    assert.equal("reason" in result && result.reason, reason, JSON.stringify(result));
+  };
+  await assert.rejects(reviewProgramRevision(db, { ...command, actorId: "other" }));
+  await refused({ caseSha256: "f".repeat(64) }, "caseChanged");
+  await refused({ source: recipe.source, verification: undefined }, "replacementUnchanged");
+  await refused(
+    { source: recipe.source.replace("[act]", '["Written Act"]') },
+    "factsWrittenIntoCode",
+  );
+  await refused(
+    { source: recipe.source.replace("offer.stock}", '"sold_out"}') },
+    "admissionClaimUnproven",
+  );
+  // The independent check still expects the old reading.
+  await refused({ verification: undefined }, "replacementUnproven");
+  assert.deepEqual(await baseline(), before);
+  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: true, obsolete: false });
+
+  const applied = await reviewProgramRevision(db, command);
+  assert(applied.status === "applied", JSON.stringify(applied));
+  assert.match(applied.terminalMessage, /Новая проверка источника запланирована/);
+  assert.deepEqual(await reviewProgramRevision(db, command), applied);
+  await refused({ source: source + " " }, "revisionAlreadyApplied");
+  assert.deepEqual(await verifyDispatchEvent(db, event), { ready: false, obsolete: true });
+  assert.deepEqual(await baseline(), before);
+  const active = await db.importerRecipeActivation.findUniqueOrThrow({
+    where: { sourceId: scope.sourceId },
+  });
+  assert.equal(active.revision, applied.revision);
+  const due = await db.festivalSource.findUniqueOrThrow({ where });
+  assert(due.nextRunAt && due.nextRunAt <= new Date());
+
+  // The corrected reading still waits for its own signed decision.
+  const next = await observe();
+  const { reviewProgramRosterEvent } =
+    await import("../lib/ingestion/recipes/program-roster-review.ts");
+  const ready = await reviewProgramRosterEvent(db, { actorId, event: next });
+  assert(ready.status === "ready", JSON.stringify(ready));
+  assert(ready.additions.some(({ artists }) => artists.some(({ name }) => name === act)));
+  assert.deepEqual(await baseline(), before);
+});
+
+test("a revision can serve a rebuilt page that no longer matches the healthy capture", async (t) => {
+  const fixture = await sourceFixture(t);
+  const { actorId, scope, where, baseline } = fixture;
+  const { binding, recipe, roles, act, requestFor } = fullAnnouncementFixture(fixture);
+  const once = 'if(artists.body.split("|").length!==3) throw new Error("Rebuilt page");\n';
+  recipe.source = recipe.source.replace("    const facts=", once + "    const facts=");
+  recipe.verification = recipe.verification.replace(
+    "Object.keys(roles).slice(0,5)",
+    'Object.keys(roles).filter(field=>field!=="status")',
+  );
+  const { targetFor } = await reviewCompleteProgram(
+    fixture,
+    { binding, recipe },
+    roles,
+    ["manualReview", "publication", "provider", "otherNotifications", "dateMovedNotification"],
+    "lineupChanges",
+  );
+  await changeRecipeActivation(db, {
+    ...scope,
+    expectedGeneration: 0,
+    reason: "Select the original pair",
+    target: await targetFor({ revision: null, generation: 0 }, requestFor(endDate)),
+  });
+  const before = await baseline();
+  await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
+  const claim = await claimRecipeSourceLease(db, { ...scope, owner: randomUUID(), ttlMs: 120_000 });
+  assert(claim);
+  const rebuilt = requestFor(endDate, true);
+  const run = { trigger: "SCHEDULE" as const, sourceCommit: "a".repeat(40) };
+  assert.deepEqual(await executeDueRecipe(db, claim, run, rebuilt), {
+    status: "failed",
+    reason: "parser_error",
+  });
+  const queued = await readRecipeImportEvent(db, claim.pin.attemptId);
+  assert(queued?.profile === "program-repair");
+  const event = programRepairEvent.parse((await prepareImportEvent(db, queued)).event);
+  const { reviewProgramRevision } =
+    await import("../lib/ingestion/recipe-program/revision-event.ts");
+  const key = { actorId, event };
+  const inspected = await reviewProgramRevision(db, {
+    ...key,
+    operation: "inspectProgramRevision",
+  });
+  assert(inspected.status === "readyRevision", JSON.stringify(inspected));
+  // The corrected parser reads the rebuilt page only.
+  const cards = '[...new Set(artists.body.split("|"))]';
+  const applied = await reviewProgramRevision(db, {
+    ...key,
+    operation: "applyProgramRevision",
+    caseSha256: inspected.caseSha256,
+    source: recipe.source
+      .replace("length!==3", "length!==4")
+      .replaceAll('=artists.body.split("|")', "=" + cards),
+  });
+  assert(applied.status === "applied", JSON.stringify(applied));
+  assert.deepEqual(await baseline(), before);
+  const source = await db.festivalSource.findUniqueOrThrow({ where });
+  assert(source.nextRunAt && source.nextRunAt <= new Date());
+  assert.equal(source.consecutiveFailures, 1);
+  assert.deepEqual(await scheduledRun(scope, rebuilt)(), { status: "reviewPending" });
+  assert.equal((await db.festivalSource.findUniqueOrThrow({ where })).consecutiveFailures, 0);
+  assert.equal(await db.artist.count({ where: { name: act } }), 0);
+});

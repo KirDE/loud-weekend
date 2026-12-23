@@ -4,7 +4,8 @@ import { addAbortListener } from "node:events";
 import { get, type RequestOptions } from "node:https";
 import type { ClientRequest, IncomingMessage } from "node:http";
 import { BlockList, isIP } from "node:net";
-import { Readable } from "node:stream";
+import { pipeline, Readable } from "node:stream";
+import { createGunzip } from "node:zlib";
 import { SOURCE_HTTP_HEADERS } from "../source-http-headers.ts";
 import type { RecipeDocumentRequestOptions } from "./acquisition.ts";
 import { ticketDocumentRoutes } from "./program-captures.ts";
@@ -89,9 +90,9 @@ function toRecipeResponse(message: IncomingMessage): Response {
   if (
     status >= 200 &&
     status < 300 &&
-    (status !== 200 || partial || (encoding && encoding !== "identity"))
+    (status !== 200 || partial || (encoding && !["identity", "gzip"].includes(encoding)))
   ) {
-    throw new Error("Recipe document must be a complete, unencoded HTTP 200 response");
+    throw new Error("Recipe document must be a complete, readable HTTP 200 response");
   }
   const headers = new Headers();
   // Only metadata used by acquisition. In particular, never follow Location.
@@ -103,7 +104,10 @@ function toRecipeResponse(message: IncomingMessage): Response {
     message.destroy();
     return new Response(null, { status, headers });
   }
-  const body = Readable.toWeb(message, {
+  // Some caches send gzip although the request asks for identity. The reader's size limit applies to the
+  // decoded stream, so a small response cannot expand without bound. A damaged stream fails the read.
+  const decoded = encoding === "gzip" ? pipeline(message, createGunzip(), () => {}) : message;
+  const body = Readable.toWeb(decoded, {
     strategy: { highWaterMark: 16_384, size: (chunk: Uint8Array) => chunk.byteLength },
   }) as ReadableStream<Uint8Array>;
   return new Response(body, { status, headers });
@@ -124,12 +128,14 @@ export function createNativeRecipeRequest(
   const target = sequenceTargets(binding);
   return async (url: string, { signal, linkedHtmlParent }: RecipeDocumentRequestOptions) => {
     let path = paths.get(url);
+    let script = binding.linkedText !== undefined && path === binding.linkedText.documentPath;
     let { hostname } = new URL(binding.origin);
     if (binding.pageSequence && url !== entryUrl) {
       if (inventoryRoute(binding.pageSequence)?.url === url)
         throw new Error("Inventory is not an ordinary recipe GET");
-      if (!linkedHtmlParent || !target(linkedHtmlParent, url))
-        throw new Error("Recipe document is outside its registered binding");
+      const format = linkedHtmlParent && target(linkedHtmlParent, url);
+      if (!format) throw new Error("Recipe document is outside its registered binding");
+      script = format === "text";
       const approved = new URL(url);
       hostname = approved.hostname;
       path = approved.pathname + approved.search;
@@ -175,7 +181,7 @@ export function createNativeRecipeRequest(
             accept:
               binding.pageSequence && pageLogo(binding.pageSequence.routes, url)
                 ? "image/png"
-                : binding.linkedText?.documentPath === path
+                : script
                   ? "text/javascript,application/javascript"
                   : "text/html,application/xhtml+xml,application/json,application/ld+json",
             "accept-encoding": "identity",

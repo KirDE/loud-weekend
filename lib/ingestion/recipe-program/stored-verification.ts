@@ -75,6 +75,8 @@ export const storedVerificationAuthority = z
     diagnosticOnly: z.literal(true).optional(),
     noAnnouncement: z.literal(true).optional(),
     reviewRosterAdditions: z.literal(true).optional(),
+    /** Hold added artists for review while the other verified facts publish normally. */
+    reviewLineupChanges: z.literal(true).optional(),
     partialAnnouncement: z.literal(true).optional(),
     reviewArtistCreation: z.literal(true).optional(),
     completeCandidate: z
@@ -95,6 +97,7 @@ export const storedVerificationAuthority = z
       diagnosticOnly,
       noAnnouncement,
       reviewRosterAdditions,
+      reviewLineupChanges,
       documentRoles,
       partialAnnouncement,
       reviewArtistCreation,
@@ -104,6 +107,10 @@ export const storedVerificationAuthority = z
       (!diagnosticOnly || (reviewOnly && !documentRoles && !reviewRosterAdditions)) &&
       (completeCandidate ? documentRoles && !partialAnnouncement : !documentRoles?.city) &&
       (!reviewArtistCreation || !!partialAnnouncement) &&
+      (!reviewLineupChanges ||
+        (!reviewOnly &&
+          !partialAnnouncement &&
+          (!documentRoles || Boolean(documentRoles.lineup || documentRoles.headliners)))) &&
       (!reviewRosterAdditions ||
         (reviewOnly &&
           (completeCandidate
@@ -129,14 +136,13 @@ export function isDirectDiagnosticEntry(binding: RecipeBinding) {
   );
 }
 
-/** Manual-review scope for complete, independently verified page-sequence billing. */
+/** Complete, independently verified billing whose additions a signed decision may append. */
 export function reviewsPageSequenceRoster(verification?: StoredVerificationAuthority) {
   const complete = verification?.completeCandidate;
   const roles = verification?.documentRoles;
   return Boolean(
-    verification?.reviewOnly &&
-    complete?.pageSequence &&
-    complete.requiredFields.includes("startDate") &&
+    (verification?.reviewLineupChanges || (verification?.reviewOnly && complete?.pageSequence)) &&
+    complete?.requiredFields.includes("startDate") &&
     complete.requiredFields.includes("endDate") &&
     complete.requiredFields.includes("lineup") &&
     roles?.lineup,
@@ -199,7 +205,7 @@ const blocked = { status: "blocked", reason: "programCandidateEvidenceUnproven" 
 const wrongCapture = { status: "blocked", reason: "programCaptureMismatch" } as const;
 const role = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/u);
 const requiredFields = z.enum([...fields.options, "ticketsUrl", "ticketStatus"]);
-const ordinaryStock = z.enum(["available", "sold_out", "not_on_sale"]);
+const ordinaryStock = z.enum(["available", "low", "sold_out", "not_on_sale"]);
 const supplementStock = z.enum([...ordinaryStock.options, "unavailable"]);
 const partialAnnouncementFields = ["lineup", "status", "ticketsUrl", "ticketStatus"] as const;
 const documentRef = z.strictObject({

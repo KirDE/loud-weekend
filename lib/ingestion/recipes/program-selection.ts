@@ -163,6 +163,7 @@ const sequenceAcquisition = captureAcquisition.refine(
   ({ contentType, requestedUrl, logo }) =>
     !!contentType &&
     (supportsCaptureFormat(contentType, "html") ||
+      supportsCaptureFormat(contentType, "text") ||
       supportsPageFormat(contentType, "json", requestedUrl, logo)),
 );
 const supplementAcquisition = sequenceAcquisition.refine(({ logo }) => !logo);
@@ -307,7 +308,10 @@ export const programSelectionTarget = z
       if (remaining < 0) return false;
       if (index === 0 || extended || !contentType) return format === "html";
       if (sequence || isTicketDocumentScope(scope))
-        return format !== "text" && supportsPageFormat(contentType, format, requestedUrl, logo);
+        return (
+          (sequence || format !== "text") &&
+          supportsPageFormat(contentType, format, requestedUrl, logo)
+        );
       return supportsCaptureFormat(contentType, format);
     });
   });
@@ -603,11 +607,7 @@ export async function matchesProgramSourceAuthority(
   if (!("profile" in scope)) return recordsCompleteDateAuthority(review);
   const { camping } = scope.evidenceAuthority;
   if (scope.evidenceAuthority.storedVerification?.diagnosticOnly)
-    return (
-      source.directManual === false &&
-      !scope.allowedFields.length &&
-      review.review.fields.includes("diagnostic")
-    );
+    return !scope.allowedFields.length && review.review.fields.includes("diagnostic");
   if (camping) {
     const { fields, effects, transport } = review.review;
     return (

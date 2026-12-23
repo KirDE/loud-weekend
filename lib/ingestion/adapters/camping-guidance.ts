@@ -17,24 +17,24 @@ export type CampingSlug = keyof typeof campingSources;
 
 const graspopAccessibilityUrl = "https://www.graspop.be/en/info/accessibility";
 const alcatrazCampingUrl = "https://alcatraz.be/en/camping";
-const wackenCampingPrefix = "https://www.wacken.com/en/news-details/woa-camping-";
+const wackenCampingPrefix = "https://www.wacken.com/en/news-infos/news-details/woa-camping-";
+// The 2026 site rebuild moved the article. Attempts recorded before that keep the old address.
+const formerWackenCampingPrefix = "https://www.wacken.com/en/news-details/woa-camping-";
+const wackenCampingSuffix = "-all-info-regarding-the-pre-sale/";
 
 export const campingSourceFilters = [
   { requestedUrl: alcatrazCampingUrl },
   { requestedUrl: graspopAccessibilityUrl },
-  {
-    requestedUrl: {
-      startsWith: wackenCampingPrefix,
-      endsWith: "-all-info-regarding-the-pre-sale/",
-    },
-  },
+  ...[wackenCampingPrefix, formerWackenCampingPrefix].map((startsWith) => ({
+    requestedUrl: { startsWith, endsWith: wackenCampingSuffix },
+  })),
 ];
 
 export function campingSourceUrl(slug: CampingSlug, year: number) {
   if (slug === "graspop") return graspopAccessibilityUrl;
   return slug === "alcatraz"
     ? alcatrazCampingUrl
-    : `${wackenCampingPrefix}${year}-all-info-regarding-the-pre-sale/`;
+    : `${wackenCampingPrefix}${year}${wackenCampingSuffix}`;
 }
 
 export function isCampingSourceUrl(slug: string, url: string) {
@@ -42,7 +42,12 @@ export function isCampingSourceUrl(slug: string, url: string) {
   if (slug === "alcatraz") return url === alcatrazCampingUrl;
   if (slug === "graspop") return url === graspopAccessibilityUrl;
   const year = url.match(/-camping-(20\d{2})-all-info-regarding-the-pre-sale\/$/)?.[1];
-  return !!year && campingSourceUrl(slug as CampingSlug, Number(year)) === url;
+  return (
+    !!year &&
+    [wackenCampingPrefix, formerWackenCampingPrefix].some(
+      (prefix) => url === `${prefix}${year}${wackenCampingSuffix}`,
+    )
+  );
 }
 
 const copy = {

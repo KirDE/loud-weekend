@@ -6,6 +6,7 @@ import { db } from "@/lib/db";
 import { RECIPE_REQUEST_BYTES } from "@/lib/ingestion/program-budgets";
 import { isRecipeProgramSource } from "@/lib/ingestion/recipe-program/protocol";
 import { reviewProgramRepairEvent } from "@/lib/ingestion/recipe-program/repair-event";
+import { reviewProgramRevision } from "@/lib/ingestion/recipe-program/revision-event";
 import { isPrismaSerializationConflict } from "@/lib/prisma-errors";
 import {
   changeRecipeActivation,
@@ -103,6 +104,7 @@ import {
 } from "@/lib/ingestion/recipes/schema";
 import { inspectRecipeShadow } from "@/lib/ingestion/recipes/shadow";
 import { recipeSourceAuthorityReview } from "@/lib/ingestion/recipes/source-authority";
+import { moveRecipeSource, moveSourceInput } from "@/lib/ingestion/recipes/source-move";
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
 const captures = z.array(captureInput).min(1).max(MAX_DOCUMENTS);
@@ -129,6 +131,7 @@ const selection = {
     .nullable(),
 };
 const pair = { binding: z.unknown(), recipe: z.unknown(), draftRevision: revision.optional() };
+const revisionEvent = z.union([programCandidateReviewEvent, programRepairEvent]);
 const input = z.discriminatedUnion("operation", [
   z.strictObject({ operation: z.literal("validate"), ...pair }),
   z.strictObject({ operation: z.literal("register"), sourceId: id, editionId: id, ...pair }),
@@ -150,6 +153,7 @@ const input = z.discriminatedUnion("operation", [
   z.strictObject({ operation: z.literal("shadow"), sourceId: id, revision }),
   earlyObservationInput,
   scheduleFirstCheckInput,
+  moveSourceInput,
   z.strictObject({
     operation: z.literal("compare"),
     sourceId: id,
@@ -277,6 +281,14 @@ const input = z.discriminatedUnion("operation", [
     source: z.string().refine(isRecipeProgramSource),
     verification: z.string().refine(isRecipeProgramSource).optional(),
   }),
+  z.strictObject({ operation: z.literal("inspectProgramRevision"), event: revisionEvent }),
+  z.strictObject({
+    operation: z.literal("applyProgramRevision"),
+    event: revisionEvent,
+    caseSha256: dateReviewIntent.shape.decisionSha256,
+    source: z.string().refine(isRecipeProgramSource),
+    verification: z.string().refine(isRecipeProgramSource).optional(),
+  }),
   z.strictObject({ operation: z.literal("inspectAdmissionEvent"), event: admissionReviewEvent }),
   z.strictObject({
     operation: z.literal("approveAdmissionEvent"),
@@ -337,6 +349,7 @@ async function parse(request: Request) {
           "select",
           "selectionReceipt",
           "applyProgramRepairEvent",
+          "applyProgramRevision",
           "register",
           "validate",
         ].includes(parsed.data.operation))
@@ -380,6 +393,8 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       return reply(await inspectRecipeShadow(db, { ...command, actorId }));
     case "scheduleFirstCheck":
       return reply(await scheduleFirstCheck(db, command, actorId));
+    case "moveSource":
+      return reply(await moveRecipeSource(db, command, actorId));
     case "observeEarly": {
       const result = await observeRecipeEarly(db, command, actorId);
       return reply(
@@ -541,13 +556,19 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
     case "inspectLineupEvent":
     case "approveLineupEvent":
       return decision(await reviewRecipeLineupEvent(db, { ...command, actorId }));
+    case "inspectProgramRevision":
     case "inspectProgramRepairEvent": {
-      const result = await reviewProgramRepairEvent(db, { ...command, actorId });
+      const result =
+        command.operation === "inspectProgramRevision"
+          ? await reviewProgramRevision(db, { ...command, actorId })
+          : await reviewProgramRepairEvent(db, { ...command, actorId });
       return new Response(repairResponseJson(result), {
         status: result.status === "blocked" ? 409 : 200,
         headers: { "Cache-Control": "no-store", "Content-Type": "application/json" },
       });
     }
+    case "applyProgramRevision":
+      return decision(await reviewProgramRevision(db, { ...command, actorId }));
     case "applyProgramRepairEvent":
       return decision(await reviewProgramRepairEvent(db, { ...command, actorId }));
     case "inspectAdmissionEvent":

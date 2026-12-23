@@ -536,13 +536,14 @@ async function fixture(
   currentCity?: string,
   witness?: AlternateWitness,
   approvedTicketsPath = "/tickets",
-  reviewOnly: boolean | "rosterAdditions" = false,
+  reviewOnly: boolean | "rosterAdditions" | "lineupChanges" = false,
   testCaptureLimit = false,
 ) {
   const titleRoster = witness === "catalogueTitle";
   const locality = witness === "visibleLocality";
   const stock = witness === "stockStatement";
   const camping = witness === "camping";
+  const manual = camping || witness === "quiet";
   const unranked = witness === "unranked";
   const undated = witness === "undated";
   const quiet = witness === "quiet";
@@ -594,8 +595,8 @@ async function fixture(
       editionId: edition.id,
       editionYear,
       url,
-      strategies: camping ? ["manual_review"] : ["json_ld_event", "html_fallback"],
-      parserKey: camping ? "manual_review" : "json_ld_event+html_fallback",
+      strategies: manual ? ["manual_review"] : ["json_ld_event", "html_fallback"],
+      parserKey: manual ? "manual_review" : "json_ld_event+html_fallback",
       refreshPolicy: "daily",
       cadenceSeconds,
       nextRunAt: new Date(Date.now() + 60_000),
@@ -962,7 +963,8 @@ async function fixture(
             documentRoles: Object.fromEntries(undatedFields.map((field) => [field, "entry"])),
             completeCandidate: { requiredFields: [...undatedFields] },
           }),
-          ...(reviewOnly && { reviewOnly: true }),
+          ...(reviewOnly && reviewOnly !== "lineupChanges" && { reviewOnly: true }),
+          ...(reviewOnly === "lineupChanges" && { reviewLineupChanges: true }),
           ...(reviewOnly === "rosterAdditions" && { reviewRosterAdditions: true }),
         },
       },
@@ -5200,6 +5202,39 @@ test("the stored reviewed roster capability adds only exact artists and replays 
   assert.deepEqual(await reviewProgramRosterEvent(db, selection), applied);
   assert.deepEqual(runDateReviewClient(approval, reverseConfig, reverseTransport), applied);
   assert.equal((await f.publications()).length, 1);
+});
+
+test("a stored lineup review scope holds new artists and publishes the other verified facts", async (t) => {
+  const f = await fixture(
+    t,
+    undefined,
+    undefined,
+    "storedVerification",
+    "/tickets",
+    "lineupChanges",
+  );
+  const added = { lineup: [...f.originalBill, f.addition.aliases[0]] };
+  const held = await f.observe(added);
+  assert.deepEqual(held.result, { status: "reviewPending" });
+  const candidate = held.capture.stagedAttempt?.candidate;
+  assert(candidate);
+  assert.equal(candidate.publishable, false);
+  const inspection = await inspectStagedRecipeReview(db, {
+    actorId: f.admin.id,
+    candidateId: candidate.id,
+  });
+  assert(inspection.status === "pendingMatch" && inspection.programCandidate);
+  assert.deepEqual(inspection.programCandidate.reviewReasons, [
+    "Agent review required before lineup-triggered provider activity",
+  ]);
+  assert.deepEqual(await f.publications(), []);
+  assert(!(await f.lineup()).some(({ artistId }) => artistId === f.addition.id));
+
+  await db.festivalEdition.update({ where: { id: f.edition.id }, data: { status: "TBA" } });
+  const status = await f.observe();
+  assert.equal(status.result.status, "published");
+  assert.equal((await f.publications()).length, 1);
+  assert.equal((await f.publications())[0].playlistRefresh, null);
 });
 
 test("stored verification keeps reviewed sources pending without publication or provider effects", async (t) => {

@@ -119,6 +119,16 @@ its catalogue interval, including null dates. The parser cannot propose dates.
 These scopes preserve existing positions, record the observed clock and use
 existing artist-follow notifications. They defer every playlist refresh.
 
+A source whose other facts may publish on their own can set `reviewLineupChanges`
+without `reviewOnly`. An observation that adds an artist then waits for review as
+a whole. Any other verified observation publishes normally. This stored choice
+replaces festival names in the publication policy. When the complete candidate
+also proves both edition dates, a signed `pageRosterAdditions` decision can append
+the new artists. It also covers the first line-up of a `TBA` edition whose dates
+are already published. A changed status, city or ticket fact does not block the
+decision and stays unpublished until the next ordinary run. A removal, a billing
+change or a changed date still blocks it.
+
 One direct HTML program may carry a separate `verification` source. The
 source authority audit and selection bind its SHA-256. The same sandbox
 executes each source independently on the exact documents. The verifier
@@ -253,7 +263,12 @@ program and up to 16 reviewed routes. The program returns a `next` array
 of requests, each naming a zero-based `parent` from the existing captures.
 An empty array ends discovery. A fixed `path` and `format` authorize a
 same-origin document from the entry. A `prefix` and simple `selector` require
-a matching visible, enabled link on the exact parent. For a public query
+a matching visible, enabled link on the exact parent. With `format: "text"`
+the selector must instead find the single active module script of that parent,
+and its `.js` or `.mjs` address must match the prefix. Use this for a page
+whose build renames its script. The programs receive the script as text and
+the host never evaluates it. The source may keep its legacy follow pattern
+for rollback; the reviewed source scope pins it. For a public query
 or an external public document, pin the complete HTTPS `url` and `format`
 and request that exact URL from parent zero. Review every destination
 with the immutable binding. Never supply private or transient URLs.
@@ -766,17 +781,27 @@ wire limit. Submit only public-source captures, not credentials or private data.
   a supported, separately authorized decision, or use `reject` with that exact
   candidate, capture, digest and reason. Ordinary scheduled ingestion can
   collect fresh evidence and apply its usual policy on the next due attempt.
-- `scheduleFirstCheck` moves the next healthy cadence slot to now for the
-  first selection (`generation: 1`) before any recipe claim. Supply the
+- `scheduleFirstCheck` moves the next cadence slot to now, once for each
+  selection and only before a worker claims that generation. Supply the
   exact `sourceId`, `editionId`, `revision`, `generation` and a short `reason`.
-  The selected executable must have a verified page sequence for exactly
-  `status` on the entry and `lineup` on a child page, with publication
-  permitted by its approval. A lease, review pin, manual pause, failure or
-  retry deadline blocks scheduling. Only the normal due worker can collect
+  The selection must be an executable program. A lease, manual pause or retry
+  deadline blocks scheduling. A failure recorded before the first claim
+  belongs to the replaced recipe, so it does not block, and its count stays
+  until a run succeeds. The run keeps the shared origin budget. Only the normal due worker can collect
   and process the observation. The same administrator can repeat the request
   for the active selection to recover its `auditId`, `originalNextRunAt` and
   `scheduledAt`. Changing selection before claim restores the original time
   if the slot is still unchanged. The receipt alone proves only scheduling.
+- `moveSource` follows an official page to a new address. Supply `sourceId`,
+  `editionId`, the registered `expectedUrl`, the new `url` and a short
+  `reason`. A binding names the registered address, so select `target: null`
+  first, move the source, then register and select a revision for the new
+  address. A live lease, review pin, fetch override or deprecated source blocks
+  the move. The schedule, retry deadline and failure history do not change.
+  A page sequence finds its own pages, so its source must not keep a legacy
+  follow pattern: add `clearFollowLink: true`, with the same address if only
+  the pattern has to go. The audit entry keeps the previous pattern.
+  Check that the new page belongs to the same organizer before you move it.
 - `observeEarly` takes `requestId` (a UUID v4), `sourceId`, `editionId`,
   selected `revision`, `generation` and a short `reason`. It can make one
   real early attempt for a healthy direct organizer interval or a reviewed
@@ -1292,6 +1317,7 @@ verifier must identify the specific holding page and return exactly
 HTML capture records an unchanged observation without a notification. A new
 announcement, unknown markup or disagreement requires investigation through
 the normal parser failure path. Neither mode grants any publication rights.
+Both modes also serve a `manual_review` source.
 
 An executable candidate may take over a direct archive check
 with `evidenceAuthority.archiveOnly: true` and an empty `allowedFields`.
@@ -1404,7 +1430,7 @@ integrity verification does not screen content for private data or credentials.
 Declarative recipes retain at most four inputs and 2 MiB per run. For executable
 V3 captures, apply `20261221140000_importer_program_page_budgets` followed by
 `20261221160000_stored_program_execution_budgets` before allowing
-larger writes. The database checks larger bodies against their seal, selection,
+larger writes, and `20261223170000_importer_script_pages` for larger scripts. The database checks larger bodies against their seal, selection,
 source authority and control or worker claim. Existing manifests and payloads
 need no rewrite. Keep a compatible reader while larger snapshots remain active.
 Each run requires a future expiry at most seven days after **each** ordinary acquisition. Verified
@@ -1639,7 +1665,9 @@ one direct HTTPS GET to an exact listed path, and reuses the legacy transport's
 public request identity without inheriting source headers, redirect behavior or
 retries. It rejects non-public or mixed DNS answers and dials one checked literal
 with TLS and the HTTP Host tied to the registered DNS name. It takes only a
-complete unencoded HTTP 200 as parser input. It rejects a range response
+complete HTTP 200 as parser input. It asks for an unencoded body but also decodes
+gzip, which some site caches send regardless. The document limit applies to the
+decoded bytes. It rejects any other encoding and a range response
 (`Content-Range` or `multipart/byteranges`) even if its status is 200, and
 passes Retry-After through to acquisition. The claimed worker uses this
 transport with the shared PostgreSQL origin limiter; this does not change live source selection or publication.

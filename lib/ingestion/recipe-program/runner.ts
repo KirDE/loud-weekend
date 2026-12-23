@@ -55,12 +55,7 @@ const programInput = z.strictObject({
 });
 const sequenceInput = programInput.extend({
   documents: z
-    .array(
-      document.extend({
-        format: z.enum(["html", "json"]),
-        body: z.string().max(SEQUENCE_PAGE_BYTES),
-      }),
-    )
+    .array(document.extend({ body: z.string().max(SEQUENCE_PAGE_BYTES) }))
     .min(1)
     .max(MAX_SEQUENCE_PAGES),
 });
@@ -138,7 +133,8 @@ async function runProgram(
             ? url !== binding.origin + binding.entryPath
             : pageFormat(binding.origin, binding.pageSequence.routes, url) !==
               documents[index].format
-          : target.origin !== new URL(documents[0].url).origin) ||
+          : documents[index].format === "text" ||
+            target.origin !== new URL(documents[0].url).origin) ||
         (logo &&
           (!seen.has(binding!.origin + logo.parentPath) ||
             body !== logoProjection(url, logo.sha256))) ||

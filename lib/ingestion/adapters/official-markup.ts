@@ -512,7 +512,7 @@ function dynamoMetalFest(
   const title = decode(html.match(/<title\b[^>]*>([^<]*)<\/title>/i)?.[1] ?? "");
   const canonical = html.match(/<link\b(?=[^>]*\brel=["']canonical["'])[^>]*>/i)?.[0];
   if (
-    title !== "FIRST NAMES DMF 27 - Dynamo Metalfest" ||
+    !/^FIRST NAMES DMF 27 - Dynamo Metalfest$/i.test(title) ||
     !canonical ||
     attribute(canonical, "href") !== source.url
   )

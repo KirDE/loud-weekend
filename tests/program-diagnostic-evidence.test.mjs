@@ -163,6 +163,7 @@ test("only explicit direct diagnostic review can authorize this paired empty wri
       { reviewOnly: undefined, noAnnouncement: true },
       { documentRoles: {} },
       { reviewRosterAdditions: true },
+      { reviewLineupChanges: true },
     ].map((extra) => ({
       evidenceAuthority: { storedVerification: { ...storedVerification, ...extra } },
     })),
