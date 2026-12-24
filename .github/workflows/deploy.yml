@@ -46,17 +46,8 @@ jobs:
         run: bash scripts/deploy/package-release.sh "$GITHUB_SHA" release.tar.gz
       - name: Check for a newer main commit
         id: main
-        run: |
-          if ! git fetch --quiet --no-tags origin refs/heads/main; then
-            echo "::warning::Could not read the head of main. The server decides whether $GITHUB_SHA is current."
-            exit 0
-          fi
-          head="$(git rev-parse FETCH_HEAD)"
-          # Only a commit that main has moved past is outdated. The server refuses every other mismatch.
-          if test "$head" != "$GITHUB_SHA" && git merge-base --is-ancestor "$GITHUB_SHA" "$head"; then
-            echo "superseded=true" >> "$GITHUB_OUTPUT"
-            echo "::notice title=Not deployed::This run did not deploy $GITHUB_SHA. Newer main commit: $head"
-          fi
+        # In every other case the run goes on, and the server decides whether the commit is current.
+        run: bash scripts/deploy/check-superseded.sh || true
       - name: Configure SSH
         if: steps.main.outputs.superseded != 'true'
         env:
@@ -161,10 +152,18 @@ jobs:
             printf 'PRODUCT_EVENTS_ENABLED=%q\n' "$PRODUCT_EVENTS_ENABLED"
             printf 'DEPLOYED_COMMIT=%q\n' "$GITHUB_SHA"
           } > production.env
-      - name: Upload and activate release
+      - name: Upgrade deployment assets
+        id: assets
         if: steps.main.outputs.superseded != 'true'
         run: |
-          ssh production sudo -n /usr/local/libexec/festival-radar/upgrade-deployment-assets "$GITHUB_SHA"
+          status=0
+          ssh production sudo -n /usr/local/libexec/festival-radar/upgrade-deployment-assets "$GITHUB_SHA" || status=$?
+          # Code 4: the commit is not the head of main. This is a failure unless main has moved past the commit.
+          if test "$status" = 4 && bash scripts/deploy/check-superseded.sh; then exit 0; fi
+          exit "$status"
+      - name: Upload and activate release
+        if: steps.main.outputs.superseded != 'true' && steps.assets.outputs.superseded != 'true'
+        run: |
           ssh production 'test "$(id -un)" = festival-radar-deploy && sudo -n \
           /usr/local/libexec/festival-radar/activate-release \
           0000000000000000000000000000000000000000 2>&1 | grep -Fq "missing regular deployment input"'
@@ -172,7 +171,7 @@ jobs:
           scp production.env "production:/var/lib/festival-radar-deploy/incoming/$GITHUB_SHA.env"
           ssh production sudo -n /usr/local/libexec/festival-radar/activate-release "$GITHUB_SHA"
       - name: Verify production
-        if: steps.main.outputs.superseded != 'true'
+        if: steps.main.outputs.superseded != 'true' && steps.assets.outputs.superseded != 'true'
         run: |
           for attempt in {1..12}; do
             marker="$(curl --fail --silent --show-error --retry 2 --max-time 20 \
