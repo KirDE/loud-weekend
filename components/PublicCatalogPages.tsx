@@ -4,6 +4,7 @@ import Link from "./CatalogLink";
 import { hasSeasonCalendarDates } from "@/lib/catalog/seasons";
 import { calendarEligible, calendarFile } from "@/lib/planning";
 import { editionRecordCompleteness } from "@/lib/edition-status";
+import { editionSourceNotes, type FieldChange } from "@/lib/edition-source-notes";
 import { festivalDateInterval } from "@/lib/festival-dates";
 import { lineupPresentation } from "@/lib/festival-lineup";
 import { StageTimetable } from "./StageTimetable";
@@ -70,6 +71,8 @@ const copy = {
     snapshot: "Immutable snapshot captured",
     officialSource: "Official source ↗",
     checked: "checked",
+    earlierNote: "earlier note, newer information is available",
+    asOf: (date: string) => ", as of " + date,
     otherField: "source detail",
     fields: {
       edition: "edition",
@@ -129,6 +132,8 @@ const copy = {
     snapshot: "Unveränderlicher Stand gespeichert am",
     officialSource: "Offizielle Quelle ↗",
     checked: "geprüft",
+    earlierNote: "früherer Stand, neuere Angaben liegen vor",
+    asOf: (date: string) => ", Stand " + date,
     otherField: "Quellenhinweis",
     fields: {
       edition: "Ausgabe",
@@ -188,6 +193,8 @@ const copy = {
     snapshot: "Неизменяемый снимок сохранён",
     officialSource: "Официальный источник ↗",
     checked: "проверено",
+    earlierNote: "более ранняя запись, есть более новые данные",
+    asOf: (date: string) => ", данные на " + date,
     otherField: "сведения источника",
     fields: {
       edition: "выпуск",
@@ -360,6 +367,7 @@ export function FestivalEditionContent({
   arrivalFacts = [],
   overview,
   campingFacts = [],
+  fieldChanges = [],
   playlist,
   playlistRefreshFailures,
 }: {
@@ -369,6 +377,7 @@ export function FestivalEditionContent({
   arrivalFacts?: readonly PublicArrivalFact[];
   overview?: PublicFestivalOverview;
   campingFacts?: readonly PublicCampingFact[];
+  fieldChanges?: readonly FieldChange[];
   playlist?: PlaylistStatus;
   playlistRefreshFailures?: PlaylistRefreshFailures;
 }) {
@@ -392,6 +401,7 @@ export function FestivalEditionContent({
   const lineup = lineupPresentation(
     item.recordState === "current" ? item : { ...item, editionLifecycle: undefined },
   );
+  const sourceNotes = editionSourceNotes(item.provenance, fieldChanges);
   return (
     <div className="detailPage">
       <Link className="back" href={`/${language}/editions/${item.editionYear}/`}>
@@ -514,14 +524,18 @@ export function FestivalEditionContent({
             {t.snapshot} {dateTime(item.snapshotAt)} UTC.
           </p>
         )}
-        {item.provenance.map((source) => (
-          <p key={source.field + "-" + source.url}>
-            <b>{provenanceLabel(t, source.field)}:</b> {source.note}{" "}
+        {sourceNotes.map((source) => (
+          <p key={source.field + "-" + source.url + "-" + source.checkedAt}>
+            <b>
+              {provenanceLabel(t, source.field)}
+              {source.earlier && t.asOf(date(source.checkedAt))}:
+            </b>{" "}
+            {source.note}{" "}
             <a href={source.url} target="_blank" rel="noreferrer">
               {t.officialSource}
             </a>{" "}
             <small>
-              {t.checked} {date(source.checkedAt)}
+              {source.earlier ? t.earlierNote : t.checked + " " + date(source.checkedAt)}
             </small>
           </p>
         ))}
