@@ -116,6 +116,26 @@ test("the refresh intervals need all three stored sections", async () => {
   );
 });
 
+test("the sources section is left out only when nothing is stored for it", async () => {
+  const empty = { identities: [], links: [], spotifyStatsCheckedAt: null };
+  for (const identities of [[], [{ provider: "spotify", externalId: "" }]]) {
+    const html = await renderStoredArtist({ ...empty, identities });
+    assert.ok(html.includes(`<h1>${row.name}</h1>`));
+    assert.doesNotMatch(html, /artistSources/);
+  }
+
+  const source = "https://artist.example.test/";
+  for (const [stored, content] of [
+    [{ identities: row.identities }, `<code>spotify: ${spotifyId}</code>`],
+    [{ provenance: [{ field: "name", source: "official", url: source, checkedAt }] }, source],
+    [{ freshness: fixture.freshness }, "freshnessNote"],
+  ]) {
+    const html = await renderStoredArtist({ ...empty, ...stored });
+    const section = html.match(/<details class="artistSources">.*?<\/details>/)?.[0];
+    assert.ok(section?.includes(content), content);
+  }
+});
+
 test("unusable stored setlists are left out one by one", async () => {
   for (const recentSetlists of [null, {}, [null, { date: "2026-03-01" }]])
     assert.doesNotMatch(await renderStoredArtist({ recentSetlists }), /artistSetlists/);
