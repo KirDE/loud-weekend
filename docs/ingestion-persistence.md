@@ -60,6 +60,12 @@ program check and an approved linked admission review. A later check of the same
 note and adds no other. Dates without a note stay published: see
 [published dates](calendar-subscriptions.md#published-dates).
 
+An approved date correction or signed roster decision of a program stores a note for each changed field. When its
+evidence comes from a page for readers, the note links that page, and a date note shows the excerpt. Evidence from
+a data file, or from an address with request parameters, leads to the registered page of the source without the
+excerpt. If that page is not for readers either, the change is published without a note. `lib/public-page.ts`
+decides which address is a page for readers. The complete evidence stays in the private candidate.
+
 `lib/edition-source-notes.ts` marks a note as earlier once a newer observation covers its field. Notes about
 the whole roster or both dates age with any change to a part of them. This does not rewrite the stored note.
 

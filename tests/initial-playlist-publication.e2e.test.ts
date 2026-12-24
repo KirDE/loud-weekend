@@ -138,7 +138,7 @@ const act = () =>
 /** Publish one more act as a signed roster decision does. */
 async function decide(
   edition: Awaited<ReturnType<typeof shell>>,
-  { failQueue = false, evidence = {} } = {},
+  { failQueue = false, evidence = {}, readable = true } = {},
 ) {
   const { id } = await act();
   const publication = await db.$transaction(
@@ -150,7 +150,10 @@ async function decide(
         festivalSlug: edition.festival.slug,
         lineup: {
           artistIds: [id],
-          lineupSource: { url: edition.festival.officialUrl, observedAt: new Date().toISOString() },
+          lineupSource: {
+            url: readable ? edition.festival.officialUrl : undefined,
+            observedAt: new Date().toISOString(),
+          },
         },
         evidence,
       }),
@@ -174,6 +177,12 @@ test("a signed decision queues playlists for the first lineup, not for a later a
   assert.equal(first.playlistRefreshRequested, true);
   assert.equal((await decide(edition)).playlistRefreshRequested, false);
   assert.deepEqual(await queuedFor(edition), [{ publicationId: first.id, status: "PENDING" }]);
+});
+
+test("a signed decision without a page for readers is published without a source note", async () => {
+  const edition = await shell();
+  assert.deepEqual((await decide(edition, { readable: false })).fields, ["lineup"]);
+  assert.equal(await db.editionProvenance.count({ where: { editionId: edition.id } }), 0);
 });
 
 test("a signed decision queues nothing for an edition with an earlier lineup or playlist", async () => {

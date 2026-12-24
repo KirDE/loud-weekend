@@ -1056,7 +1056,10 @@ const emptyArtist = {
   freshness: {},
 };
 
-function fullAnnouncementFixture({ slug, origin }: Awaited<ReturnType<typeof sourceFixture>>) {
+function fullAnnouncementFixture(
+  { slug, origin }: Awaited<ReturnType<typeof sourceFixture>>,
+  artistsPath = "/artists/",
+) {
   const { binding, recipe } = sequence(slug, origin);
   binding.revision = recipe.revision = 2;
   binding.pageSequence = recipeBinding.parse({
@@ -1064,11 +1067,11 @@ function fullAnnouncementFixture({ slug, origin }: Awaited<ReturnType<typeof sou
     pageSequence: {
       maxPages: 3,
       routes: [
-        { path: "/artists/", format: "html" },
+        { path: artistsPath, format: "html" },
         { path: "/product.js", format: "json" },
       ],
       discovery: `function parse({documents}){
-        return {next:documents.length===1?[{parent:0,path:"/artists/"},{parent:0,path:"/product.js"}]:[]};
+        return {next:documents.length===1?[{parent:0,path:"${artistsPath}"},{parent:0,path:"/product.js"}]:[]};
       }`,
     },
   }).pageSequence;
@@ -1118,7 +1121,7 @@ function fullAnnouncementFixture({ slug, origin }: Awaited<ReturnType<typeof sou
       const product = target === origin + "/product.js";
       const body = product
         ? JSON.stringify({ type: "Weekend 2027", link, stock: "available" })
-        : target === origin + "/artists/"
+        : target === origin + artistsPath
           ? [lead, act, ...(repeated ? [act] : []), "Wave 2027"].join("|")
           : startDate + " " + end;
       return new Response(body, {
@@ -1913,8 +1916,13 @@ test("a previous claim consumes the first check even after the review pin clears
 for (const billed of ["headliners", "lineup"] as const) {
   test(`a bill that names only ${billed} gets the roster decision`, async (t) => {
     const fixture = await sourceFixture(t);
-    const { actorId, scope, where, baseline, edition, slug } = fixture;
-    const { binding, recipe, roles, lead, act, requestFor } = fullAnnouncementFixture(fixture);
+    const { actorId, scope, where, baseline, edition, slug, origin, url } = fixture;
+    // Visitors can read the ordinary bill, but not the data file with the headliners.
+    const artistsPath = billed === "lineup" ? "/artists/" : "/artists.js";
+    const { binding, recipe, roles, lead, act, requestFor } = fullAnnouncementFixture(
+      fixture,
+      artistsPath,
+    );
     const { headliners, lineup, ...common } = roles;
     const { startDate: start, endDate: end, ...rest } = common;
     const bill: Record<string, string> = billed === "lineup" ? { lineup } : { headliners };
@@ -1973,6 +1981,15 @@ for (const billed of ["headliners", "lineup"] as const) {
       await reviewProgramRosterEvent(db, { actorId, event, decisionSha256 }),
       approved,
     );
+    const [{ evidence }] = ready.additions;
+    assert.equal(evidence.sourceUrl, origin + artistsPath);
+    const [note, ...others] = await db.editionProvenance.findMany({
+      where: { editionId: edition.id },
+    });
+    assert.deepEqual(others, []);
+    assert.equal(note.field, billed);
+    assert.equal(note.url, billed === "lineup" ? evidence.sourceUrl : url);
+    assert.equal(note.checkedAt.toISOString(), evidence.observedAt);
     // Only the bill without a known act is the first line-up of this edition.
     assert.deepEqual(
       await db.catalogPlaylistRefresh.findMany({

@@ -88,11 +88,11 @@ function sourceProgram(slug: string, acceptsRepair = false) {
   `;
 }
 
-async function setup(t: TestContext) {
+async function setup(t: TestContext, entryPath = "/") {
   t.mock.method(globalThis, "fetch", async () => assert.fail("Unexpected external request"));
   const slug = "native-linked-" + randomUUID();
   const origin = "https://" + slug + ".example.test";
-  const url = origin + "/";
+  const url = origin + entryPath;
   const childUrl = origin + path;
   const admin = await db.user.create({ data: { email: slug + "@example.test", role: "ADMIN" } });
   const festival = await db.festival.create({
@@ -145,8 +145,8 @@ async function setup(t: TestContext) {
     revision: 1,
     editionYear: year,
     origin,
-    entryPath: "/",
-    documentPaths: ["/", path],
+    entryPath,
+    documentPaths: [entryPath, path],
     linkedText: { documentPath: path, selector: "head > script" },
   });
   const recipe = {
@@ -433,8 +433,8 @@ test("code-only repair receives and replays both sealed linked documents under t
   assert.deepEqual((await f.run(asset(city, "new"))).result, { status: "unchanged" });
 });
 
-test("a protected changed date reaches the operator and publishes the exact linked evidence once", async (t) => {
-  const f = await setup(t);
+async function publishChangedDate(t: TestContext, entryPath?: string) {
+  const f = await setup(t, entryPath);
   await db.user.upsert({
     where: { id: OPERATOR_ID },
     create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
@@ -492,11 +492,43 @@ test("a protected changed date reaches the operator and publishes the exact link
   assert.equal(newBaseline.startDate, "2027-07-08");
   assert.equal(newBaseline.endDate, "2027-07-11");
   assert.equal(newBaseline.city, city);
-  const saved = await db.editionProvenance.findMany({
-    where: { editionId: f.scope.editionId, field: { in: ["startDate", "endDate"] } },
+  const where = { editionId: f.scope.editionId };
+  const notes = await db.editionProvenance.findMany({
+    where,
+    orderBy: { field: "asc" },
+    select: { field: true, url: true, note: true, checkedAt: true },
   });
-  assert.equal(saved.length, 2);
-  assert(saved.every(({ url }) => url === f.childUrl));
+  return { f, where, notes, observedAt: new Date(reviewed.evidence[0].observedAt) };
+}
+
+test("a protected changed date publishes once and links its registered page, not the module", async (t) => {
+  const { f, where, notes, observedAt } = await publishChangedDate(t);
+  const note = { url: f.source.url, note: "", checkedAt: observedAt };
+  assert.deepEqual(notes, [
+    { field: "endDate", ...note },
+    { field: "startDate", ...note },
+  ]);
+
+  const { captured } = await f.run(asset().replace("07.-10.", "09.-12."));
+  const candidate = captured?.stagedAttempt?.candidate;
+  assert(captured && candidate);
+  const inspect = () =>
+    inspectProgramCandidateReview(db, {
+      actorId: OPERATOR_ID,
+      candidateId: candidate.id,
+      captureId: captured.id,
+      manifestSha256: captured.manifestSha256,
+    });
+  assert.equal((await inspect()).status, "ready");
+  // The same note refuses an observation that is older than its own.
+  const checkedAt = new Date(Date.now() + 60_000);
+  await db.editionProvenance.updateMany({ where, data: { checkedAt } });
+  assert.deepEqual(await inspect(), { status: "blocked", reason: "dateFreshnessStale" });
+});
+
+test("a protected changed date is published without a note when no page is readable", async (t) => {
+  const { notes } = await publishChangedDate(t, "/program.json");
+  assert.deepEqual(notes, []);
 });
 
 test("an independently approved child route revision may update its compiled presentation locator", async (t) => {
