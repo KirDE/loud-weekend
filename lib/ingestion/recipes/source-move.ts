@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
+import { importedEditionWhere } from "../../catalog/new-edition.ts";
 import { mapSource, refreshCadence } from "../../sources/repository.ts";
 import type { RefreshPolicy } from "../types.ts";
 import { RecipeSelectionConflictError } from "./activation.ts";
@@ -307,7 +308,7 @@ export async function registerRecipeSource(
     async (tx) => {
       await lockRecipeReviewAdministrator(tx, actorId);
       const edition = await tx.festivalEdition.findFirst({
-        where: { id: editionId, recordState: "CURRENT", festival: { slug: festivalSlug } },
+        where: { id: editionId, ...importedEditionWhere, festival: { slug: festivalSlug } },
         select: { festivalId: true, year: true },
       });
       if (!edition) throw new RecipeSelectionConflictError("Select the current festival edition");

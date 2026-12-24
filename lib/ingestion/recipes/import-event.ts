@@ -1,6 +1,7 @@
 import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
+import { importedEditionWhere } from "../../catalog/new-edition.ts";
 import { fingerprint } from "../agent-contract.ts";
 import {
   currentEditionFactEvidence,
@@ -453,7 +454,7 @@ export async function prepareRecipeImportEvent(
           id: sourceId,
           enabled: true,
           configurationBackfilledAt: { not: null },
-          edition: { recordState: "CURRENT" },
+          edition: importedEditionWhere,
         },
       });
       if (!source) return { reason: "source_changed" };

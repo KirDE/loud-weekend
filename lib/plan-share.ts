@@ -1,4 +1,5 @@
 import { SyncKind } from "@prisma/client";
+import { hiddenEditionWhere } from "@/lib/catalog/new-edition";
 import { db } from "@/lib/db";
 import { storedSeasonAttendance } from "./catalog/season-attendance";
 import { activePlanShare, shareableAttendance, sharesEverySeason } from "./plan-share-policy";
@@ -32,7 +33,10 @@ export async function readSharedPlan(slug: string, now = new Date()) {
   const projected = shareableAttendance(link.document.payload);
   const keys = Object.keys(projected);
   const festivals = keys.length
-    ? await db.festival.findMany({ where: { slug: { in: keys } }, select: { slug: true } })
+    ? await db.festival.findMany({
+        where: { slug: { in: keys }, editions: { none: hiddenEditionWhere } },
+        select: { slug: true },
+      })
     : [];
   const [seasons] = sharesEverySeason(link.slug) ? link.user.documents : [];
   const { updatedAt } = link.document;

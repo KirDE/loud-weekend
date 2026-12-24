@@ -4,6 +4,7 @@ import {
   invalidValues,
 } from "../admin-request-error.ts";
 import { publishArrivalObservation, type ArrivalObservation } from "./arrival-import.ts";
+import { openHiddenEdition } from "./new-edition.ts";
 import { publishCampingObservation, type CampingObservation } from "./camping-import.ts";
 import { isDeepStrictEqual } from "node:util";
 import { countryList } from "../country-names.ts";
@@ -1104,6 +1105,7 @@ async function applyPersistedIngestionResult(
         "Ticket supplement publication requires matching persisted official ticket evidence",
       );
   }
+  await openHiddenEdition(db, input.editionId);
   const applied = await applyFestivalChanges(
     db,
     {

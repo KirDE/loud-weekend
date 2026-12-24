@@ -1,13 +1,13 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { readBoundedJson } from "@/lib/bounded-json";
 import { clientAddress } from "@/lib/client-address";
 import { db } from "@/lib/db";
+import { submissionDigest, submissionFingerprint } from "@/lib/submission-fingerprint";
 
 const reply = (body: object, status: number) =>
   NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
-const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
 export async function POST(request: Request) {
   const body = await readBoundedJson(request, 8192);
@@ -39,10 +39,8 @@ export async function POST(request: Request) {
     return reply({ error: "Check the festival name, year, official URL, and notes." }, 422);
   const salt = process.env.SUBMISSION_HASH_SALT || process.env.AUTH_SECRET;
   if (!salt) return reply({ error: "Submission service is not configured." }, 503);
-  const submitterHash = digest(`${salt}:${clientAddress(request.headers)}`);
-  const fingerprint = digest(
-    `${name.toLocaleLowerCase("en")}|${editionYear}|${url.hostname.replace(/^www\./, "")}`,
-  );
+  const submitterHash = submissionDigest(`${salt}:${clientAddress(request.headers)}`);
+  const fingerprint = submissionFingerprint(name, editionYear, url.href);
   try {
     const result = await db.$transaction(
       async (tx) => {

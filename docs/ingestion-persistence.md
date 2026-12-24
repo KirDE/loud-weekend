@@ -973,6 +973,9 @@ wire limit. Submit only public-source captures, not credentials or private data.
   Check first that the page belongs to the organizer of this edition.
 - `recordMaintenance` adds the start of maintenance work, a needed code release or its end to the audit for the
   [source metrics](source-metrics.md#maintenance). It changes neither the source nor its schedule.
+- `onboardFestival` takes a festival that the catalogue does not have from its official address to a
+  selected recipe. It runs the steps above in one resumable call. See
+  [Bring a new festival online](festival-onboarding.md).
 - `observeEarly` takes `requestId` (a UUID v4), `sourceId`, `editionId`,
   selected `revision`, `generation` and a short `reason`. It can make one
   real early attempt for a healthy direct organizer interval or a reviewed

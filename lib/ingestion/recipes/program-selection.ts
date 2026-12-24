@@ -87,6 +87,7 @@ import {
   recipeEntryFetchUrl,
   recipeRevision,
 } from "./schema.ts";
+import { importedEditionWhere } from "../../catalog/new-edition.ts";
 import { officialSiteHost } from "../../official-site.ts";
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
@@ -549,7 +550,7 @@ export async function readProgramSelectionSource(
       parserKey: { not: null },
       cadenceSeconds: { gt: 0 },
       configurationBackfilledAt: { not: null },
-      edition: { recordState: "CURRENT", year: editionYear },
+      edition: { ...importedEditionWhere, year: editionYear },
     },
     select: {
       id: true,

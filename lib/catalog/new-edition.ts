@@ -1,0 +1,39 @@
+import { Prisma } from "@prisma/client";
+
+/**
+ * The evidence field of a new edition that waits for its first observation. Public pages show a tracking
+ * edition only with "edition" evidence, so this edition stays hidden while the importer can already use it.
+ */
+export const hiddenEditionField = "onboarding";
+
+export const hiddenEditionWhere = {
+  recordState: "TRACKING",
+  provenance: { some: { field: hiddenEditionField } },
+} satisfies Prisma.FestivalEditionWhereInput;
+
+/**
+ * The editions that a selected recipe may read and publish: the current ones and hidden new ones.
+ * The database guards of large and declared pages repeat this rule (migration importer_hidden_edition_pages).
+ */
+export const importedEditionWhere = {
+  OR: [{ recordState: "CURRENT" }, hiddenEditionWhere],
+} satisfies Prisma.FestivalEditionWhereInput;
+
+/** The same rule for raw queries. The argument is the alias of "FestivalEdition". */
+export const importedEditionSql = (alias: string) => {
+  const edition = Prisma.raw(alias);
+  return Prisma.sql`(${edition}."recordState" = 'CURRENT' OR ${edition}."recordState" = 'TRACKING'
+    AND EXISTS (SELECT 1 FROM "EditionProvenance" evidence
+      WHERE evidence."editionId" = ${edition}.id AND evidence.field = ${hiddenEditionField}))`;
+};
+
+/** The first published observation makes a hidden edition the current one, together with its facts. */
+export async function openHiddenEdition(tx: Prisma.TransactionClient, id: string) {
+  const evidence = await tx.editionProvenance.findFirst({
+    where: { editionId: id, field: hiddenEditionField },
+    select: { id: true },
+  });
+  if (!evidence) return;
+  await tx.festivalEdition.update({ where: { id }, data: { recordState: "CURRENT" } });
+  await tx.editionProvenance.update({ where: { id: evidence.id }, data: { field: "edition" } });
+}
