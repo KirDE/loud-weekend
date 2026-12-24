@@ -82,7 +82,8 @@ A run normally writes one line with its `status`:
 - `IDLE`: no job was ready. Jobs may still wait for a retry or be held, or the provider is
   [paused](#reading-the-provider-state). It does not prove that the credentials work.
 - `FAILED`: the `diagnostic` names the step and a reason, and the service counts as failed until its next run.
-  - `spotify_discovery_checkpoint` is progress. A later run continues the search.
+  - `spotify_discovery_checkpoint` is progress. A later run continues the search. A long wait that Spotify asks for
+    during the artist search has this reason too. The row `playlist-provider-quota:spotify:v1` then shows when it ends.
   - `spotify_unauthorized`: Spotify refused the login. Continue with the check above.
   - `spotify_rate_limited`: too many requests. `spotify_paused`: Spotify asked for a long wait. Start no extra run.
   - `spotify_not_found`: the requested item, usually the playlist, does not exist.
@@ -136,10 +137,14 @@ The repository sets up no alert for these services. The festival page shows `Lat
 `Not available yet: too few verified songs` if the search found no song for a first playlist. Look at the
 administration page, the two services and the query above regularly and after every rotation.
 
-- Timers are off: a deployment stops both and starts them again after its health check. If it fails in between, they
-  stay off. When the active release is healthy, run
-  `systemctl enable --now festival-radar-collection-playlists-{db,youtube}.timer`. The next successful deployment also
-  starts them, even if somebody had paused them on purpose.
+- Timers are off: a deployment stops both and the artist enrichment timer, and starts them again after its health
+  check. If it fails and the previous release stays active, it
+  [switches back on](production-deployment.md#failed-and-repeated-deployments) the timers that it had stopped. They
+  can stay off if the active release is uncertain, if the deployment log lists `playlist and enrichment timers` after
+  `NOT restored`, or if the new release is healthy but the log says `provider timer installation failed`. When the
+  active release is healthy, run
+  `systemctl enable --now festival-radar-collection-{playlists-db,playlists-youtube,artist-enrichment}.timer`. The next
+  successful deployment also starts them, even if somebody had paused them on purpose.
 - Failed jobs: correct the cause and wait for the next run after `retryAt`. The delay starts at one minute and doubles
   up to 24 hours. `systemctl start --no-block festival-radar-collection@playlists-db.service` starts one run now, but
   it does not shorten a delay. Do not change states, retry times or leases in the database.
