@@ -8,18 +8,12 @@ import {
 import type { Coordinates } from "./festival-discovery.ts";
 
 export const discoveryOrigins = {
-  berlin: { label: "Berlin, Germany", coordinates: { latitude: 52.52, longitude: 13.405 } },
-  cologne: { label: "Cologne, Germany", coordinates: { latitude: 50.9375, longitude: 6.9603 } },
-  amsterdam: {
-    label: "Amsterdam, Netherlands",
-    coordinates: { latitude: 52.3676, longitude: 4.9041 },
-  },
-  london: {
-    label: "London, United Kingdom",
-    coordinates: { latitude: 51.5072, longitude: -0.1276 },
-  },
-  prague: { label: "Prague, Czechia", coordinates: { latitude: 50.0755, longitude: 14.4378 } },
-} satisfies Record<string, { label: string; coordinates: Coordinates }>;
+  berlin: { coordinates: { latitude: 52.52, longitude: 13.405 } },
+  cologne: { coordinates: { latitude: 50.9375, longitude: 6.9603 } },
+  amsterdam: { coordinates: { latitude: 52.3676, longitude: 4.9041 } },
+  london: { coordinates: { latitude: 51.5072, longitude: -0.1276 } },
+  prague: { coordinates: { latitude: 50.0755, longitude: 14.4378 } },
+} satisfies Record<string, { coordinates: Coordinates }>;
 
 export const discoveryDistances = ["100", "250", "500", "1000", "2000"] as const;
 

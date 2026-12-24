@@ -45,3 +45,5 @@ no geocode match remains a normal outcome when no verified postal centroid exist
 a small town, a postal code, a non-match, and local request privacy for
 each deployment. Some postal codes are unavailable or approximate in
 the public GeoNames data. The five existing origins work without an import.
+Their names are interface translations (`origin_*` in `components/LanguageProvider.tsx`) and follow the
+selected language. A custom origin keeps its gazetteer name; only its country is localized, by Intl.
