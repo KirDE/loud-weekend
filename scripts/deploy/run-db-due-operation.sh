@@ -15,7 +15,7 @@ case "$mode" in
   tick) GITHUB_SHA="$commit" exec "$release/.runtime/node" scripts/db-due-tick.mjs ;;
   health) exec "$release/.runtime/node" scripts/report-db-due-health.mjs ;;
   ingest)
-    output="$(mktemp -d /opt/festival-radar/shared/.db-due.XXXXXXXX 2>/dev/null)" || { echo\
+    output="$(mktemp -d /opt/festival-radar/shared/ingestion/.db-due.XXXXXXXX 2>/dev/null)" || { echo\
  'DB due output unavailable' >&2; exit 1; }
     trap 'rm -rf -- "$output" 2>/dev/null' EXIT
     # Worker diagnostics stay inside the private, short-lived output directory.

@@ -20,6 +20,32 @@ reject the missing deployment inputs. Roll back by restoring the previous author
 and root-owned wrapper files from the server backup. Remove obsolete root key
 authorization only after a successful deployment and external health checks.
 
+## File ownership on the host
+
+Root owns `/opt/festival-radar`, the release directories and `shared` itself. Host
+workers run as `www-data`. They can read the release and write only below these
+subdirectories of `shared`:
+
+- `analytics`: result of the last analytics retention run;
+- `collection-jobs`: job output and provider locks;
+- `ingestion`: source-fetch lock and temporary worker output;
+- `public-health`: scheduler state, mounted read-only into the web container.
+
+The provider credential directory also belongs to `www-data`, because the playlist worker
+renews its token there. The installer neither creates nor changes it.
+
+`shared/production.env` is readable only by root; systemd loads it before it starts
+a worker as `www-data`. A worker that needs another directory gets it in
+`install-release.sh`, never by writing into `shared` directly. The installer stops if
+one of these entries is a symbolic link, and it does its own work below the
+subdirectories as `www-data`. It does not repair ownership there, so do not run host
+jobs as root.
+
+The next deployment converts a server from before this layout. If that rollout fails,
+the installer returns `shared` to its former owner, because the previous release still
+writes into it. Before a later manual return to such a release, run
+`chown www-data:www-data /opt/festival-radar/shared`.
+
 ## Administrator automation on the host
 
 Background tasks can use the site's administrator routes through the existing

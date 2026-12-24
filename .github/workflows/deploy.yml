@@ -124,7 +124,7 @@ jobs:
             printf 'ANALYTICS_OPERATOR_TOKEN=%q\n' "$ANALYTICS_OPERATOR_TOKEN"
             printf 'ANALYTICS_RETENTION_TOKEN=%q\n' "$ANALYTICS_RETENTION_TOKEN"
             printf 'ANALYTICS_RETENTION_DAYS=%q\n' "$ANALYTICS_RETENTION_DAYS"
-            printf 'ANALYTICS_RETENTION_STATE_FILE=%q\n' '/opt/festival-radar/shared/analytics-retention-state.json'
+            printf 'ANALYTICS_RETENTION_STATE_FILE=%q\n' '/opt/festival-radar/shared/analytics/retention-state.json'
             printf 'SPOTIFY_CLIENT_ID=%q\n' "$SPOTIFY_CLIENT_ID"
             printf 'SPOTIFY_CLIENT_SECRET=%q\n' "$SPOTIFY_CLIENT_SECRET"
             test -z "$EMAIL_WEBHOOK_URL" || printf 'EMAIL_WEBHOOK_URL=%q\n' "$EMAIL_WEBHOOK_URL"

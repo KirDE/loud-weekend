@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-state_file="${ANALYTICS_RETENTION_STATE_FILE:-/opt/festival-radar/shared/analytics-retention-state.json}"
+state_file="${ANALYTICS_RETENTION_STATE_FILE:-/opt/festival-radar/shared/analytics/retention-state.json}"
 lock_file="${ANALYTICS_RETENTION_LOCK_FILE:-/run/festival-radar-analytics/prune.lock}"
 app_url="${ANALYTICS_RETENTION_APP_URL:-http://127.0.0.1:3100}"
 

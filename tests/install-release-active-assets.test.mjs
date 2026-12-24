@@ -6,7 +6,9 @@ import {
   mkdir,
   chmod,
   readFile,
+  readdir,
   readlink,
+  stat,
   writeFile,
   symlink,
   rm,
@@ -76,6 +78,7 @@ async function fixture(t, options = {}) {
     prior.set(asset, value);
     await writeFile(dir + "/" + asset, value);
   }
+  await options.prepareShared?.(root + "/shared", dir);
   await writeFile(stage + "/DEPLOYED_COMMIT", sha);
   await writeFile(
     stage + "/CONTAINER_IMAGE_SHA256",
@@ -120,11 +123,19 @@ case "$1" in
 esac
 `,
     install: `#!/bin/bash
+printf 'install %s\\n' "$*" >> "$FIXTURE/owners"
 args=()
 while (( $# )); do case "$1" in -o|-g) shift 2 ;; *) args+=("$1"); shift ;; esac; done
 exec /usr/bin/install "\${args[@]}"
 `,
-    chown: '#!/bin/bash\n[[ "$FAIL_CHOWN" != true ]]\n',
+    chown: `#!/bin/bash
+printf 'chown %s\\n' "$*" >> "$FIXTURE/owners"
+[[ "$FAIL_CHOWN" != true ]]
+`,
+    setpriv: `#!/bin/bash
+while [[ "$1" == --* ]]; do shift; done
+exec "$@"
+`,
     sleep: "#!/bin/bash\nexit 0\n",
     ln:
       '#!/bin/bash\nif [[ "$2" == "$NEW_RELEASE" && "$ACTIVATION" ==' +
@@ -208,10 +219,11 @@ esac
       },
     });
     const log = await readFile(dir + "/log", "utf8").catch(() => {
-      if (options.badChecksum) return "";
+      if (options.badChecksum || options.prepareShared) return "";
       throw new Error("installer exited early: " + result.status + " " + result.stderr);
     });
-    return { dir, root, release, oldRelease, prior, result, log };
+    const owners = await readFile(dir + "/owners", "utf8").catch(() => "");
+    return { dir, root, release, oldRelease, prior, result, log, owners: owners.split("\n") };
   };
   return { ...(await deploy(options)), deploy };
 }
@@ -381,6 +393,62 @@ test("failed cleanup retains recovery snapshots and the original failure status"
   await assertOff(h);
   await rm(backupPaths[1], { recursive: true, force: true });
   await rm(backupPaths[2], { recursive: true, force: true });
+});
+
+test("root keeps the release and the shared directory; www-data gets only its subdirectories", async (t) => {
+  const h = await fixture(t);
+  assert.equal(h.result.status, 0, h.result.stderr);
+  const pathsGivenTo = (owner) =>
+    h.owners
+      .filter((line) => line.split(/[ :]/).includes(owner))
+      .flatMap((line) => line.split(" ").filter((word) => word.startsWith(h.root)));
+  assert.deepEqual(
+    [...new Set(pathsGivenTo("www-data"))].sort(),
+    ["analytics", "collection-jobs", "ingestion", "public-health"].map(
+      (name) => h.root + "/shared/" + name,
+    ),
+  );
+  for (const owned of [h.root + "/shared", h.release])
+    assert.ok(pathsGivenTo("root").includes(owned), owned);
+});
+
+test("a symbolic link in the shared directory stops the installer before it changes anything", async (t) => {
+  for (const name of [
+    "public-health",
+    "ingestion",
+    "collection-jobs",
+    "analytics",
+    "production.env",
+  ]) {
+    let target;
+    const h = await fixture(t, {
+      prepareShared: async (shared, dir) => {
+        target = dir + "/root-owned";
+        await mkdir(target);
+        await chmod(target, 0o755);
+        await rm(shared + "/" + name, { force: true });
+        await symlink(target, shared + "/" + name);
+      },
+    });
+    assert.equal(h.result.status, 4, name + h.result.stderr);
+    assert.match(h.result.stderr, new RegExp(`shared ${name} must not be a symbolic link`));
+    assert.equal((await stat(target)).mode & 0o777, 0o755, name);
+    assert.deepEqual(await readdir(target), [], name);
+    assert.equal(await readlink(h.root + "/current"), h.oldRelease);
+    assert.equal(h.log, "", "The DB-due timer is not paused");
+  }
+});
+
+test("a failed rollout returns the shared directory to the prior release's owner", async (t) => {
+  const handedBack = (h) => h.owners.includes(`chown ${owner} ${h.root}/shared`);
+  const owner = `${process.getuid()}:${process.getgid()}`;
+  for (const options of [{ activation: "before" }, { unhealthy: true }]) {
+    const h = await fixture(t, options);
+    assert.notEqual(h.result.status, 0);
+    assert.equal(await readlink(h.root + "/current"), h.oldRelease);
+    assert.ok(handedBack(h), JSON.stringify(options));
+  }
+  assert.ok(!handedBack(await fixture(t)));
 });
 
 test("installed private calendar proxy excludes token queries from logs and caches", async (t) => {
