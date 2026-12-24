@@ -81,12 +81,20 @@ A run normally writes one line with its `status`:
 - `SUCCEEDED`: the provider finished this job.
 - `IDLE`: no job was ready. Jobs may still wait for a retry or be held, or the provider is
   [paused](#reading-the-provider-state). It does not prove that the credentials work.
+- `UNFINISHED`: the run ended early without a failure, and the service does not count as failed. The `diagnostic` says
+  why.
+  - `spotify_discovery_checkpoint`: the progress is saved, and a later run continues the search. Until then the query
+    below shows the job as `FAILED`. A long wait that Spotify asks for during the artist search has this reason too. The
+    row `playlist-provider-quota:spotify:v1` then shows when it ends.
+  - `spotify_plan_superseded`: a newer line-up publication already has its own plan.
 - `FAILED`: the `diagnostic` names the step and a reason, and the service counts as failed until its next run.
-  - `spotify_discovery_checkpoint` is progress. A later run continues the search. A long wait that Spotify asks for
-    during the artist search has this reason too. The row `playlist-provider-quota:spotify:v1` then shows when it ends.
   - `spotify_unauthorized`: Spotify refused the login. Continue with the check above.
   - `spotify_rate_limited`: too many requests. `spotify_paused`: Spotify asked for a long wait. Start no extra run.
   - `spotify_not_found`: the requested item, usually the playlist, does not exist.
+  - `youtube_credentials_missing`: a login file of YouTube Music is not set, missing, empty or unreadable.
+  - `youtube_unauthorized`: Google refused the login. Renew the YouTube token as described above.
+  - `youtube_search_unavailable`: the song search of YouTube Music failed. Start no extra run.
+  - `playlist_no_eligible_artist`: each act is excluded by its track policy or looks like a tribute act.
   - `playlist_rpc_failed` does not name the cause. Rule out rejected credentials with the check above.
 - No `status`, only `playlist_worker_failed` with a stage and a reason: the run could not take a job or lost its lease,
   for example because another run held the process lock or the database was unavailable.
@@ -134,8 +142,8 @@ A provider that is paused stays `IDLE` until the `resetAt` in its `OperationalSt
 ## Failure alerting and recovery
 
 The repository sets up no alert for these services. The festival page shows `Latest refresh failed`, or
-`Not available yet: too few verified songs` if the search found no song for a first playlist. Look at the
-administration page, the two services and the query above regularly and after every rotation.
+`Not available yet: too few verified songs` if a first playlist has no eligible act or the search found no song.
+Look at the administration page, the two services and the query above regularly and after every rotation.
 
 - Timers are off: a deployment stops both and the artist enrichment timer, and starts them again after its health
   check. If it fails and the previous release stays active, it

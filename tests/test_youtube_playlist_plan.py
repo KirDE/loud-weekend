@@ -877,7 +877,11 @@ class YoutubePlanTests(unittest.TestCase):
                 ],
                 capture_output=True,
                 text=True,
-                env={"PATH": os.environ.get("PATH", "")},
+                env={
+                    "PATH": os.environ.get("PATH", ""),
+                    "YOUTUBE_MUSIC_CREDENTIALS_FILE": "must-not-read",
+                    "YOUTUBE_MUSIC_OAUTH_FILE": "must-not-read",
+                },
             )
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stderr, "youtube_plan_failed\n")

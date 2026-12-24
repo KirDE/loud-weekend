@@ -277,7 +277,7 @@ for (const stage of ["spotify_discovery", "spotify_apply"])
     const refused = await playlistJob();
     assert.equal(refused.requests, 1);
     assert.deepEqual(await statisticsJob(), { requests: 0, providerStopped: true });
-    assert.equal(refused.status, "FAILED");
+    assert.equal(refused.status, stage === "spotify_apply" ? "FAILED" : "UNFINISHED");
     assert.equal(
       refused.diagnostic,
       `playlist_worker_failed stage=${stage} reason=` +

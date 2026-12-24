@@ -35,7 +35,11 @@ class ProviderQuotaExceeded(RuntimeError):
     pass
 
 
-class NoVerifiedSongs(RuntimeError):
+class NamedFailure(RuntimeError):
+    """The message is a fixed reason for the log, never provider text."""
+
+
+class NoVerifiedSongs(NamedFailure):
     pass
 
 
@@ -58,7 +62,7 @@ def failure_diagnostic(error):
             and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,79}", reason)
         ):
             return f"youtube_provider_rejected_{status}_{reason}"
-    named = (ReconciliationRequired, QuotaBoundReached, NoVerifiedSongs)
+    named = (ReconciliationRequired, QuotaBoundReached, NamedFailure)
     if isinstance(error, named) and re.fullmatch(r"youtube_[a-z_]{1,90}", str(error)):
         return str(error)
     return "youtube_plan_failed"
@@ -122,7 +126,7 @@ def discover_plan(source, search=None):
                 stats.get(key)
                 for key in ("quota_errors", "authentication_errors", "provider_errors")
             ):
-                raise RuntimeError("youtube_discovery_failed")
+                raise NamedFailure("youtube_search_unavailable")
             return candidate
 
     eligible_artists = {query.get("lineup_artist") or query["artist"] for query in queries}
@@ -599,8 +603,11 @@ def run_plan(mode, value):
         from youtube_music_transfer import youtube_data_api_headers
 
         # Explicit worker environment only; no existing default credential paths.
-        credentials = Path(os.environ["YOUTUBE_MUSIC_CREDENTIALS_FILE"])
-        oauth = Path(os.environ["YOUTUBE_MUSIC_OAUTH_FILE"])
+        try:
+            credentials = Path(os.environ["YOUTUBE_MUSIC_CREDENTIALS_FILE"])
+            oauth = Path(os.environ["YOUTUBE_MUSIC_OAUTH_FILE"])
+        except KeyError:
+            raise NamedFailure("youtube_credentials_missing") from None
 
         def state(action, payload=None):
             args = [
@@ -627,6 +634,8 @@ def run_plan(mode, value):
             guard()  # Refresh may have waited; fence again immediately pre-call.
             response = requests.request(method, url, headers=headers, timeout=30, **kwargs)
             if response.status_code >= 400:
+                if response.status_code == 401 and method not in ("POST", "PUT"):
+                    raise NamedFailure("youtube_unauthorized")
                 if response.status_code == 403 and method not in ("POST", "PUT"):
                     try:
                         if response.json()["error"]["errors"][0]["reason"] == "quotaExceeded":

@@ -81,10 +81,21 @@ the reply is never logged. These reasons do not change the retry delay.
 - `spotify_rate_limited`: too many requests (429). Do not start extra runs.
 - `spotify_not_found`: the requested item does not exist (404). At stage `spotify_apply` this is usually the
   playlist.
+- `playlist_no_eligible_artist`: the line-up has no act for a playlist, because each one is excluded by its track
+  policy or looks like a tribute act. The next retry reads the line-up and the policies again.
 - `playlist_rpc_failed`: an error without its own reason, for example another HTTP status or a programming error.
 
 Not every rejection ends a run: see
 [Failed lookups during discovery](spotify-playlist-operations.md#failed-lookups-during-discovery).
+
+## YouTube Music failure reasons
+
+They are logged and stored in the same way, and they do not change the retry delay either.
+
+- `youtube_credentials_missing`: one of the two [login files](spotify-playlist-operations.md#credentials-and-rotation)
+  is not set, or it is missing, empty or unreadable.
+- `youtube_unauthorized`: Google refused the refresh token, the OAuth client or the access token.
+- `youtube_search_unavailable`: the song search, which uses no login, failed or was refused.
 
 ## Release acceptance
 

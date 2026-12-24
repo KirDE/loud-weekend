@@ -118,8 +118,8 @@ test("actual worker pipes durable plans to Python and commits fenced read-back w
     await writeFile(launcher, await readFile("tests/fixtures/fileless-provider.py"), {
       mode: 0o700,
     });
-    for (const provider of ["spotify", "youtube_music"]) {
-      const result = await promisify(execFile)(
+    const runWorker = async (provider: string) => {
+      const { stdout } = await promisify(execFile)(
         process.execPath,
         ["--experimental-strip-types", "scripts/playlist-provider-worker.ts", provider],
         {
@@ -138,8 +138,10 @@ test("actual worker pipes durable plans to Python and commits fenced read-back w
           maxBuffer: 64_000,
         },
       );
-      assert.equal(JSON.parse(result.stdout).status, "SUCCEEDED");
-    }
+      return JSON.parse(stdout);
+    };
+    for (const provider of ["spotify", "youtube_music"])
+      assert.equal((await runWorker(provider)).status, "SUCCEEDED");
     const after = await db.catalogPlaylistRefresh.findUniqueOrThrow({ where: { id: job.id } });
     assert.equal(after.status, "SUCCEEDED");
     assert.equal(after.leaseOwner, null);
@@ -168,25 +170,7 @@ test("actual worker pipes durable plans to Python and commits fenced read-back w
     const youtubeJob = await db.catalogPlaylistRefresh.create({
       data: { publicationId: youtubePublication.id, festivalSlug: slug, youtubePlan },
     });
-    const youtubeOnly = await promisify(execFile)(
-      process.execPath,
-      ["--experimental-strip-types", "scripts/playlist-provider-worker.ts", "youtube_music"],
-      {
-        cwd: process.cwd(),
-        env: {
-          ...process.env,
-          APP_ROOT: directory,
-          NODE_ENV: "test",
-          PLAYLIST_LOCK_HELD: "true",
-          PLAYLIST_PYTHON: launcher,
-          PLAYLIST_WORK_DIRECTORY: directory,
-          YOUTUBE_MUSIC_CREDENTIALS_FILE: "must-not-read",
-          YOUTUBE_MUSIC_OAUTH_FILE: "must-not-read",
-        },
-        timeout: 120_000,
-      },
-    );
-    assert.equal(JSON.parse(youtubeOnly.stdout).status, "SUCCEEDED");
+    assert.equal((await runWorker("youtube_music")).status, "SUCCEEDED");
     assert.equal(
       (await db.catalogPlaylistRefresh.findUniqueOrThrow({ where: { id: youtubeJob.id } }))
         .desiredPlan,
@@ -194,6 +178,60 @@ test("actual worker pipes durable plans to Python and commits fenced read-back w
     );
     const { assertSpotifyPlanCurrent } = await import("../lib/catalog/playlist-queue.ts");
     await assertSpotifyPlanCurrent(db, { festivalSlug: slug, publicationId: publication.id });
+    // Saved search progress does not fail the service. Only the next run, which continues it, fails here.
+    const policies = {
+      key: "spotify-track-policy-migration:v1",
+      payload: { schemaVersion: 1, ready: true },
+    };
+    await db.operationalState.upsert({
+      where: { key: policies.key },
+      create: policies,
+      update: {},
+    });
+    const search = await db.catalogPublication.create({
+      data: {
+        source: "ADMIN",
+        sourceId: slug + "-search",
+        festivalSlug: slug,
+        editionYear: 2027,
+        actorLabel: "test",
+        fields: ["lineup"],
+        lineupChanged: true,
+        evidence: { providers: ["spotify"] },
+        playlistRefresh: { create: { festivalSlug: slug } },
+      },
+      include: { playlistRefresh: true },
+    });
+    await writeFile(
+      launcher,
+      `#!/usr/bin/env python3
+import json, sys
+if "discoveryCheckpoint" in json.load(sys.stdin):
+    sys.exit("playlist_rpc_failed")
+print(json.dumps({"discoveryCheckpoint": {"report": []}}))
+`,
+    );
+    const searchRun = {
+      provider: "spotify",
+      jobId: search.playlistRefresh!.id,
+      diagnostic: "playlist_worker_failed stage=spotify_discovery reason=",
+    };
+    assert.deepEqual(await runWorker("spotify"), {
+      ...searchRun,
+      status: "UNFINISHED",
+      diagnostic: searchRun.diagnostic + "spotify_discovery_checkpoint",
+    });
+    await db.$executeRaw`UPDATE "OperationalState" SET payload = payload || '{"retryAt": null}'
+      WHERE key = ${"playlist-provider:v1:spotify:" + searchRun.jobId}`;
+    await assert.rejects(runWorker("spotify"), (error: { code?: number; stdout?: string }) => {
+      assert.equal(error.code, 1);
+      assert.deepEqual(JSON.parse(error.stdout!), {
+        ...searchRun,
+        status: "FAILED",
+        diagnostic: searchRun.diagnostic + "playlist_rpc_failed",
+      });
+      return true;
+    });
     assert.deepEqual((await readdir(directory)).sort(), ["python", "shared"]);
   } finally {
     await db.catalogPlaylistRefresh.updateMany({

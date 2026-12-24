@@ -14,6 +14,7 @@ from festival_playlists import (
     token_overlap,
     track_version_penalty,
 )
+from youtube_playlist_plan import NamedFailure
 
 SEARCH_CACHE_VERSION = "ytm-transfer-v2"
 YOUTUBE_VERSION_HINTS = {
@@ -143,13 +144,29 @@ def load_ytmusic():
 
 def youtube_data_api_headers(credentials_path: Path, oauth_path: Path) -> dict[str, str]:
     from ytmusicapi.auth.oauth.credentials import OAuthCredentials
+    from ytmusicapi.auth.oauth.exceptions import BadOAuthClient, UnauthorizedOAuthClient
+    from ytmusicapi.exceptions import YTMusicServerError
 
-    credentials = load_json(credentials_path, {})
     token_path = Path(oauth_path)
-    token = load_json(token_path, {})
-    if token.get("expires_at", 0) - int(time.time()) < 60:
-        oauth_credentials = OAuthCredentials(credentials["client_id"], credentials["client_secret"])
-        fresh = oauth_credentials.refresh_token(token["refresh_token"])
+    try:
+        credentials = load_json(credentials_path, {})
+        token = load_json(token_path, {})
+        expired = token.get("expires_at", 0) - int(time.time()) < 60
+        if expired:
+            oauth_credentials = OAuthCredentials(
+                credentials["client_id"], credentials["client_secret"]
+            )
+            refresh_token = token["refresh_token"]
+    except (KeyError, OSError, ValueError):
+        raise NamedFailure("youtube_credentials_missing") from None
+    if expired:
+        try:
+            fresh = oauth_credentials.refresh_token(refresh_token)
+        except (BadOAuthClient, UnauthorizedOAuthClient, YTMusicServerError):
+            # The library raises these for a 401 answer only and returns every other answer.
+            raise NamedFailure("youtube_unauthorized") from None
+        if fresh.get("error") == "invalid_grant":
+            raise NamedFailure("youtube_unauthorized")
         token.update(
             {
                 "access_token": fresh["access_token"],

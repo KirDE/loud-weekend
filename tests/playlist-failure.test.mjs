@@ -5,6 +5,7 @@ import {
   playlistFailure,
   dispatchedPlaylistFailure,
   isPlaylistRefreshFailure,
+  playlistFailureCause,
 } from "../lib/catalog/playlist-failure.ts";
 
 test("dispatcher preserves provider stage and exact allowlisted diagnostic, not raw stderr", () => {
@@ -54,6 +55,20 @@ for (const reason of ["spotify_unauthorized", "spotify_rate_limited", "spotify_n
       assert.equal(dispatchedPlaylistFailure({ stderr: line }), line);
       assert.equal(isPlaylistRefreshFailure(line), true);
     }
+  });
+}
+
+for (const [stage, reason, cause] of [
+  ["youtube_apply", "youtube_credentials_missing", "login"],
+  ["youtube_apply", "youtube_unauthorized", "login"],
+  ["youtube_discovery", "youtube_search_unavailable", "failed"],
+  ["spotify_discovery", "playlist_no_eligible_artist", "tooFewSongs"],
+]) {
+  test(`the worker reason ${reason} is a named refresh failure with a cause`, () => {
+    const line = playlistFailure(stage, { stderr: `private path\n${reason}\n` });
+    assert.equal(line, `playlist_worker_failed stage=${stage} reason=${reason}`);
+    assert.equal(isPlaylistRefreshFailure(line), true);
+    assert.equal(playlistFailureCause(line), cause);
   });
 }
 

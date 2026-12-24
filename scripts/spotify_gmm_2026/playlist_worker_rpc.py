@@ -20,6 +20,10 @@ SPOTIFY_REJECTIONS = {
 }
 
 
+class NoEligibleArtist(ValueError):
+    pass
+
+
 def execute(operation, value):
     if operation == "select-user-tracks":
         from selection_tracks import select_selection_tracks
@@ -36,7 +40,9 @@ def execute(operation, value):
             raise RuntimeError("Fileless report-only planner required")
         planner.require_setlist_api_key()
         _, festivals, skipped = planner.parse_canonical_festivals(value)
-        if skipped or len(festivals) != 1:
+        if skipped:  # Every act is excluded by its policy or looks like a tribute act.
+            raise NoEligibleArtist
+        if len(festivals) != 1:
             raise ValueError("Exactly one eligible edition required")
         progress = {}
         try:
@@ -99,6 +105,9 @@ if __name__ == "__main__":
         if isinstance(error, SpotifyReadbackMismatch):
             sys.stderr.write("spotify_readback_mismatch\n")
             sys.exit(1)
+        if isinstance(error, NoEligibleArtist):
+            sys.stderr.write("playlist_no_eligible_artist\n")
+            sys.exit(1)
         rejection = spotify_rejection(error)
         if rejection:
             sys.stderr.write(rejection + "\n")
@@ -108,7 +117,7 @@ if __name__ == "__main__":
             ReconciliationRequired,
             ProviderWriteRejected,
             ProviderQuotaExceeded,
-            NoVerifiedSongs,
+            NamedFailure,
             failure_diagnostic,
         )
 
@@ -122,7 +131,7 @@ if __name__ == "__main__":
                 + (detail + "\n" if detail != "youtube_plan_failed" else "")
             )
             sys.exit(3)
-        if isinstance(error, (ProviderWriteRejected, ProviderQuotaExceeded, NoVerifiedSongs)):
+        if isinstance(error, (ProviderWriteRejected, ProviderQuotaExceeded, NamedFailure)):
             sys.stderr.write(failure_diagnostic(error) + "\n")
             sys.exit(1)
         sys.stderr.write("playlist_rpc_failed\n")
