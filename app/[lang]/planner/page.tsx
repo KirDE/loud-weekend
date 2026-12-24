@@ -3,6 +3,7 @@ import { PlannerPage } from "@/components/PlannerPage";
 import { supportedLanguages } from "@/lib/catalog/public";
 import { getCatalog } from "@/lib/catalog/repository";
 import { publicSeasonEditions, seasonYears } from "@/lib/catalog/seasons";
+import { notificationDeliveryReady } from "@/lib/notification-providers";
 import { localizedAlternates } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
@@ -33,6 +34,7 @@ export default async function LocalizedPlanner({ params }: { params: Promise<{ l
       years={seasonYears(publicSeasonEditions(editions))}
       catalogueArtists={artists.map(({ name, slug, aliases }) => ({ name, slug, aliases }))}
       lineups={discoveryLineups}
+      alertsAvailable={notificationDeliveryReady()}
     />
   );
 }

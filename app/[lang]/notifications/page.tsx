@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { NotificationSettings } from "@/components/NotificationSettings";
 import { supportedLanguages } from "@/lib/catalog/public";
 import { getCatalog } from "@/lib/catalog/repository";
+import { alertCatalogue } from "@/lib/saved-alerts";
 import { localizedAlternates } from "@/lib/seo";
 import type { Language } from "@/components/LanguageProvider";
 
@@ -32,8 +33,5 @@ export default async function LocalizedNotifications({
 }) {
   const lang = (await params).lang as Language;
   if (!supportedLanguages.includes(lang)) notFound();
-  const { festivals } = await getCatalog();
-  return (
-    <NotificationSettings festivals={festivals.map(({ slug, name }) => ({ id: slug, name }))} />
-  );
+  return <NotificationSettings catalogue={alertCatalogue(await getCatalog())} />;
 }

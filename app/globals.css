@@ -171,6 +171,22 @@
   max-width: 100%;
 }
 
+.savedAlerts fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.savedAlerts legend {
+  padding: 0;
+  font-weight: 800;
+}
+
+.savedAlerts input {
+  flex-shrink: 0;
+}
+
 .notificationPage :is(p, small, strong) {
   overflow-wrap: anywhere;
 }
