@@ -37,6 +37,13 @@ This measures JavaScript projection work only, not SQL/network latency, browser
 rendering, Lighthouse or field Web Vitals. Use the separate mobile procedure
 above for the rendered large-catalogue journey and its recorded baseline.
 
+## Festival and country pages
+
+`generateMetadata` and the page body share one catalogue transaction only if both call `getCatalog()`
+with the same options; different options open a second one. Festival and exact-edition pages send
+per-artist data to the browser only for their own announced acts. A festival page still sends all current
+festivals and `discoveryLineups`: the browser ranks related festivals with the saved favourites.
+
 ## November 29 acceptance rerun
 
 Six alternating throttled runs of baseline `8958015` and `71831389` measured

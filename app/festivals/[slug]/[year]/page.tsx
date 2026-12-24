@@ -20,7 +20,7 @@ import {
   localizedAlternates,
 } from "@/lib/seo";
 import { readFestivalOverview } from "@/lib/catalog/festival-overviews";
-import { lineupDayProfileSlugs } from "@/lib/festival-lineup";
+import { lineupDayProfileSlugs, lineupProfiles } from "@/lib/festival-lineup";
 
 type Params = Promise<{ slug: string; year: string; lang?: Language }>;
 
@@ -62,7 +62,9 @@ export default async function FestivalEditionPage({ params }: { params: Params }
       publishable ? getPlaylistRefreshFailures(item.slug, item.editionYear, db) : undefined,
     ]);
   const event = festivalMusicEvent(item, language, `/festivals/${item.slug}/${item.editionYear}`);
-  const artistSlugs = Object.fromEntries(artists.map(({ name, slug }) => [name, slug]));
+  const artistSlugs = Object.fromEntries(
+    lineupProfiles(item, artists).map(({ name, slug }) => [name, slug]),
+  );
   return (
     <>
       {event && (

@@ -80,7 +80,7 @@ export class DatabaseCatalogRepository implements CatalogRepository {
           }),
           sources: { where: { enabled: true }, select: { deprecatedAt: true } },
           lineup: {
-            include: { artist: true },
+            include: { artist: { select: { id: true, slug: true, name: true, aliases: true } } },
             orderBy: [{ billing: "asc" }, { position: "asc" }],
           },
           provenance: { orderBy: [{ field: "asc" }, { checkedAt: "asc" }] },

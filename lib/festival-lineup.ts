@@ -13,6 +13,15 @@ export function lineupDayProfileSlugs(
   return appearances.map(({ artistSlug }) => artistSlug).filter((slug) => available.has(slug));
 }
 
+/** Profiles of the announced acts, so that a page does not send the whole catalogue to the browser. */
+export function lineupProfiles<Artist extends { name: string }>(
+  { headliners, lineup }: { headliners: readonly string[]; lineup: readonly string[] },
+  publicArtists: readonly Artist[],
+): Artist[] {
+  const announced = new Set([...headliners, ...lineup]);
+  return publicArtists.filter(({ name }) => announced.has(name));
+}
+
 export function sortFestivalLineup(
   item: Pick<Festival, "lineup" | "timetable">,
   sort: LineupSort,
