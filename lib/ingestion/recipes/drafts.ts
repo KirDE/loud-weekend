@@ -39,7 +39,7 @@ export type PreviewCaptures =
   | { mode: "shared"; captures: Captures }
   | { mode: "per-revision"; before: Captures; after: Captures };
 
-function registeredSource(db: Pick<Prisma.TransactionClient, "festivalSource">, id: string) {
+export function registeredSource(db: Pick<Prisma.TransactionClient, "festivalSource">, id: string) {
   return db.festivalSource.findUnique({
     where: { id },
     include: {
@@ -92,7 +92,7 @@ export function isArchiveWatchSource(
   );
 }
 
-function assertBoundSource(
+export function assertBoundSource(
   source: Awaited<ReturnType<typeof registeredSource>>,
   binding: RecipeBinding,
   editionId: string,
@@ -269,7 +269,14 @@ export async function registerRecipeDraft(
     editionId,
     actorId,
     draftRevision,
-  }: { sourceId: string; editionId: string; actorId: string; draftRevision?: number },
+    fromTemplate,
+  }: {
+    sourceId: string;
+    editionId: string;
+    actorId: string;
+    draftRevision?: number;
+    fromTemplate?: Prisma.InputJsonObject;
+  },
   bindingInput: unknown,
   recipeInput: unknown,
 ) {
@@ -328,6 +335,8 @@ export async function registerRecipeDraft(
             editionId,
             ...(pair.kind === "program" && { programSha256: pair.programSha256 }),
           },
+          // The selection reads `afterValue` with a strict schema. The origin of a draft never changes a run.
+          ...(fromTemplate && { metadata: { template: fromTemplate } }),
         },
         select: { id: true },
       });

@@ -32,6 +32,21 @@ for (const language of languages)
     }
   }
 
+/** Endings of a day and small words before a month, as in "8th of July" or "1º de julho". */
+const connecting = /^(?:st|nd|rd|th|er|e|o|a|of|the|d|de|den|der|dem|del|di|do|da)$/;
+
+/** A day beside a month name, as "8. Juli", "July the 8th" or "8 de julio". */
+export function namesCalendarDay(text: string) {
+  const words = fold(text).match(/\p{L}+|\d+/gu) ?? [];
+  const parts = words.filter((word) => !connecting.test(word));
+  const isDay = (part = "") => /^\d{1,2}$/.test(part);
+  // Some languages write a number as the short month. Two numbers alone are no day here.
+  return parts.some(
+    (part, index) =>
+      !isDay(part) && months.has(part) && (isDay(parts[index - 1]) || isDay(parts[index + 1])),
+  );
+}
+
 const joined = /\s*[-‐‑‒–—−]\s*|\s+(?:to|till|until|through|bis|tot|til|do|au|al|ao|a)\s+/gu;
 const day = (name: string) => String.raw`(?<${name}>\d{1,2})(?:st|nd|rd|th|er|\.)?`;
 const word = (name: string) => String.raw`(?:de )?(?<${name}>\p{L}+)\.?`;

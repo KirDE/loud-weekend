@@ -44,7 +44,7 @@
     "test:seed": "tsx tests/support/seed-database.ts",
     "catalog:audit": "tsx scripts/audit-catalog.ts",
     "test:runtime": "node --import tsx --test tests/production-release.test.mjs tests/playlist-provider-lock.test.mjs tests/provider-timers.test.mjs tests/logo-serving.test.ts tests/festival-logo.test.ts && python3 -m unittest discover -s tests -p test_playlist_plan.py",
-    "test:persistence-db": "node --import tsx --test --test-concurrency=1 tests/catalog-persistence.e2e.test.ts tests/archived-editions.e2e.test.ts tests/follow-on-edition.e2e.test.ts tests/database-backup.e2e.test.mjs tests/festival-onboarding.e2e.test.ts",
+    "test:persistence-db": "node --import tsx --test --test-concurrency=1 tests/catalog-persistence.e2e.test.ts tests/archived-editions.e2e.test.ts tests/follow-on-edition.e2e.test.ts tests/database-backup.e2e.test.mjs tests/festival-onboarding.e2e.test.ts tests/recipe-template.e2e.test.ts",
     "pretest:persistence-db": "node scripts/prepare-test-db.mjs",
     "artists:add-alias": "node scripts/add-artist-aliases.mjs",
     "artists:near-names": "node scripts/near-artist-names.mjs",
