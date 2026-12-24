@@ -805,6 +805,8 @@ wire limit. Submit only public-source captures, not credentials or private data.
   It fetches and publishes nothing. Repeating the request returns the stored source and
   its audit entry. A disabled source or other settings at the same address return 409.
   Check first that the page belongs to the organizer of this edition.
+- `recordMaintenance` adds the start of maintenance work, a needed code release or its end to the audit for the
+  [source metrics](source-metrics.md#maintenance). It changes neither the source nor its schedule.
 - `observeEarly` takes `requestId` (a UUID v4), `sourceId`, `editionId`,
   selected `revision`, `generation` and a short `reason`. It can make one
   real early attempt for a healthy direct organizer interval or a reviewed

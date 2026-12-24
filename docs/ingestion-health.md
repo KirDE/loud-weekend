@@ -80,3 +80,7 @@ The other due and lease counts cover claimable sources only.
   number of selections to find how many are without one.
 
 The counts do not prove that a rollback target still matches its page.
+
+## Longer periods
+
+[Source metrics](source-metrics.md) cover field ages, the cost of the runs and the maintenance time.

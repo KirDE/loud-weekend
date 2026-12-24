@@ -1,0 +1,388 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { test } from "node:test";
+import { db } from "../lib/db.ts";
+import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
+import { RecipeSelectionConflictError } from "../lib/ingestion/recipes/activation.ts";
+import { METRICS_RETENTION_MS } from "../lib/ingestion/recipes/attempt-cost.ts";
+import { RECIPE_WORKER_LABEL } from "../lib/ingestion/recipes/capture-store.ts";
+import {
+  RecipeAdministratorRequiredError,
+  registerRecipeDraft,
+} from "../lib/ingestion/recipes/drafts.ts";
+import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
+import { recipeSelectionAction } from "../lib/ingestion/recipes/program-selection.ts";
+import { lineupApprovalAction } from "../lib/ingestion/recipes/review-receipt.ts";
+import { inspectRecipeShadow } from "../lib/ingestion/recipes/shadow.ts";
+import { recipeSourceAuthorityAction } from "../lib/ingestion/recipes/source-authority.ts";
+import { MAX_DOCUMENT_BYTES } from "../lib/ingestion/recipes/schema.ts";
+import { sourceRegisterAction } from "../lib/ingestion/recipes/source-move.ts";
+import { recordSourceMaintenance } from "../lib/ingestion/source-maintenance.ts";
+import { metricsWindow, readSourceMetrics } from "../lib/ingestion/source-metrics-store.ts";
+import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import {
+  archiveFixtureBinding,
+  archiveFixtureBodies,
+  archiveFixtureRecipe,
+} from "./support/recipe-archive-watch.ts";
+import { sourceCheckedAt } from "./support/source-check.ts";
+
+requireLocalDisposableDatabase(process.env.DATABASE_URL);
+const sourceIds: string[] = [];
+test.after(async () => {
+  // Drafts, claims and audits are immutable, so the sources stay disabled in the disposable database.
+  const own = { in: sourceIds };
+  await db.festivalSource.updateMany({ where: { id: own }, data: { enabled: false } });
+  await db.importerRecipeCaptureBody.deleteMany({ where: { run: { sourceId: own } } });
+  await db.$disconnect();
+});
+
+const hour = 3_600_000;
+const now = new Date();
+const ago = (hours: number) => new Date(now.getTime() - hours * hour);
+
+type Page = (url: string) => Promise<Response>;
+
+/** One claimable source of a current edition. */
+async function fixture(recipe: object = archiveFixtureRecipe, documentPaths = ["/"]) {
+  // The archive reader scans the host name for years, so it must not contain digits.
+  const slug = "metrics-" + randomUUID().replace(/\d/g, (digit) => "ghijklmnop"[Number(digit)]);
+  const url = `https://${slug}.example.test/`;
+  const actor = await db.user.create({ data: { email: `${slug}@example.test`, role: "ADMIN" } });
+  const { id: festivalId } = await db.festival.create({
+    data: {
+      slug,
+      name: "Metrics fixture",
+      country: "Germany",
+      countryCode: "DE",
+      genres: [],
+      officialUrl: url,
+    },
+  });
+  const { id: editionId } = await db.festivalEdition.create({
+    data: {
+      festivalId,
+      year: 2027,
+      status: "TBA",
+      completeness: "TBA",
+      recordState: "CURRENT",
+      ticketStatus: "UNKNOWN",
+      sourceUpdatedAt: new Date(0),
+    },
+  });
+  const { id: sourceId } = await db.festivalSource.create({
+    data: {
+      festivalId,
+      festivalSlug: slug,
+      editionId,
+      editionYear: 2027,
+      url,
+      strategies: ["manual_review"],
+      parserKey: "manual_review",
+      refreshPolicy: "daily",
+      cadenceSeconds: 86400,
+      enabled: true,
+      configurationBackfilledAt: now,
+      nextRunAt: now,
+    },
+  });
+  sourceIds.push(sourceId);
+  const binding = { ...archiveFixtureBinding(new URL(url).origin), documentPaths };
+  const scope = { sourceId, editionId, actorId: actor.id };
+  await registerRecipeDraft(db, scope, binding, recipe);
+  await db.importerRecipeActivation.create({ data: { sourceId, revision: 1, generation: 1 } });
+  /** Only the audit entries differ from the ones that the administrator commands write. */
+  const audit = (action: string, hours: number, data: object = {}) =>
+    db.adminAuditEntry.create({
+      data: {
+        action,
+        actorId: actor.id,
+        actorLabel: "administrator",
+        resourceKey: sourceId,
+        createdAt: ago(hours),
+        ...data,
+      },
+    });
+  /** One scheduled check by the real worker with a mocked page. */
+  const run = async (request: Page) => {
+    await db.festivalSource.update({ where: { id: sourceId }, data: { nextRunAt: new Date() } });
+    const claim = await claimRecipeSourceLease(db, {
+      sourceId,
+      editionId,
+      owner: randomUUID(),
+      ttlMs: 120_000,
+    });
+    assert(claim);
+    const input = { trigger: "SCHEDULE" as const, sourceCommit: "1".repeat(40) };
+    const result = await executeDueRecipe(db, claim, input, () => request);
+    const cost = await db.recipeAttemptCost.findUnique({
+      where: { attemptPinId: claim.pin.attemptId },
+      select: { outcome: true, reason: true, requests: true, responseBytes: true },
+    });
+    return { status: result.status, cost };
+  };
+  const read = async () => {
+    const report = await readSourceMetrics(db, { from: ago(24 * 90), to: new Date() });
+    const own = <Row extends { sourceId: string }>(rows: Row[]) =>
+      rows.filter((row) => row.sourceId === sourceId);
+    return {
+      report,
+      rows: own(report.window.revisions),
+      items: own(report.maintenanceItems),
+    };
+  };
+  return { slug, url, actor, sourceId, editionId, audit, run, read };
+}
+
+test("a live run records its cost, and a shadow run or an expired row leaves nothing", async () => {
+  const { slug, url, actor, sourceId, audit, run, read } = await fixture();
+  const body = await readFile(archiveFixtureBodies("home"), "utf8");
+  const page = async () => new Response(body, { headers: { "content-type": "text/html" } });
+  await audit(sourceRegisterAction, 5, { metadata: { reason: "Private words of the operator" } });
+  await audit(recipeSelectionAction, 4, {
+    beforeValue: { revision: null },
+    afterValue: { revision: 1 },
+    metadata: { reason: "Private words of the operator" },
+  });
+  await audit(recipeSourceAuthorityAction, 4, {
+    afterValue: { fields: [] },
+    metadata: { revision: 1 },
+  });
+  const expired = randomUUID();
+  const old = new Date(now.getTime() - METRICS_RETENTION_MS - hour);
+  await db.recipeAttemptPin.create({
+    data: { id: expired, sourceId, revision: 1, generation: 1, claimedAt: old },
+  });
+  await db.recipeAttemptCost.create({
+    data: {
+      attemptPinId: expired,
+      finishedAt: old,
+      outcome: "unchanged",
+      requests: 1,
+      responseBytes: 1,
+    },
+  });
+
+  assert.deepEqual(await run(async () => new Response("Unavailable", { status: 500 })), {
+    status: "failed",
+    cost: { outcome: "failed", reason: "http", requests: 1, responseBytes: 0 },
+  });
+  const responseBytes = Buffer.byteLength(body);
+  assert.deepEqual(await run(page), {
+    status: "unchanged",
+    cost: { outcome: "unchanged", reason: null, requests: 1, responseBytes },
+  });
+  const expiredCost = await db.recipeAttemptCost.count({ where: { attemptPinId: expired } });
+  assert.equal(expiredCost, 0);
+
+  const before = await read();
+  const shadow = await inspectRecipeShadow(
+    db,
+    { actorId: actor.id, sourceId, revision: 1 },
+    () => page,
+  );
+  assert.equal(shadow.collection, "success");
+  const after = await read();
+  assert.deepEqual(after.rows, before.rows);
+  const [row, other] = after.rows;
+  assert.equal(other, undefined);
+  assert.deepEqual(row.outcomes, { failed: 1, unchanged: 1 });
+  assert.deepEqual(row.cost, { runs: 2, recorded: 2, requests: 2, responseBytes });
+  assert.deepEqual(row.retries, { runs: 1, recorded: 1, requests: 1, responseBytes });
+  assert.equal(row.pattern, "singlePage");
+  const [item] = after.items;
+  assert.deepEqual([item.kind, item.completedBy, item.revision], ["onboarding", "recipe", 1]);
+  assert.equal(item.elapsedHours, 5);
+
+  const text = JSON.stringify(after.report);
+  assert(text.includes(slug));
+  for (const secret of [new URL(url).host, actor.id, actor.email, "Private words", "Ferropolis"])
+    assert(!text.includes(secret), secret);
+
+  // Runs from before the cost records keep what their audit entry or attempt proves.
+  await db.recipeAttemptCost.deleteMany({ where: { pin: { sourceId } } });
+  const [baseline] = (await read()).rows;
+  assert.deepEqual(baseline.outcomes, { failed: 1, unchanged: 1 });
+  assert.equal(baseline.durationMs.count, 2);
+  assert.deepEqual(baseline.cost, { runs: 2, recorded: 0, requests: null, responseBytes: null });
+});
+
+test("a run with a failed optional page records the cause of this page", async () => {
+  const step = { format: "html", edition: { kind: "html", selector: "h1" }, fields: {} };
+  const lineup = { kind: "html", selector: ".artist" };
+  const access = { kind: "link", from: "page", selector: "#tickets", targetPath: "/tickets" };
+  const steps = [
+    { ...step, id: "page", access: { kind: "entry" }, fields: { lineup } },
+    { ...step, id: "tickets", access, required: false },
+  ];
+  const recipe = { version: 1, recipeId: "optional-page", revision: 1, steps };
+  const { run, read } = await fixture(recipe, ["/", "/tickets"]);
+  const page = `<h1>2027</h1><p class="artist">First Artist</p><a id="tickets" href="/tickets">Tickets</a>`;
+  const tooLarge = "x".repeat(MAX_DOCUMENT_BYTES + 1);
+
+  const { status, cost } = await run(
+    async (url) => new Response(Buffer.from(url.endsWith("/tickets") ? tooLarge : page)),
+  );
+  assert.equal(status, "partialReview");
+  assert.deepEqual(cost, {
+    outcome: "partialReview",
+    reason: "bodyTooLarge",
+    requests: 2,
+    responseBytes: page.length + tooLarge.length,
+  });
+  const [row] = (await read()).rows;
+  assert.deepEqual(row.reasons, { bodyTooLarge: 1 });
+  assert.equal(row.limitReached, 1);
+});
+
+test("field ages follow accepted evidence of live runs and agree with the public check", async () => {
+  const { slug, url, actor, sourceId, editionId, audit, read } = await fixture();
+  const fields = ["lineup", "ticketStatus"];
+  await audit(recipeSourceAuthorityAction, 72, {
+    afterValue: { fields },
+    metadata: { revision: 1 },
+  });
+  /** One stored result. Only the claim of the worker makes it a live run. */
+  const store = async (
+    hours: number,
+    shape: { live?: boolean; review?: string; error?: string; evidence?: string[] },
+  ) => {
+    const { live = true, review, error, evidence = fields } = shape;
+    const endedAt = ago(hours);
+    const key = { sourceId, revision: 1 };
+    const pinId = live ? randomUUID() : null;
+    if (pinId)
+      await db.recipeAttemptPin.create({
+        data: { ...key, id: pinId, generation: 1, claimedAt: endedAt },
+      });
+    const { id: recipeCaptureId } = await db.importerRecipeCaptureRun.create({
+      data: {
+        ...key,
+        pinId,
+        recordedBy: live ? RECIPE_WORKER_LABEL : actor.id,
+        recordedAt: endedAt,
+        expiresAt: ago(hours - 168),
+        manifest: {},
+        manifestSha256: "0".repeat(64),
+      },
+    });
+    const run = await db.ingestionRun.create({
+      data: { schemaVersion: 1, trigger: "MANUAL", sourceCommit: "1".repeat(40), totalSources: 1 },
+    });
+    const { candidate } = await db.ingestionAttempt.create({
+      data: {
+        runId: run.id,
+        recipeCaptureId,
+        festivalSlug: slug,
+        requestedUrl: url,
+        httpStatus: 200,
+        durationMs: 0,
+        parserVersions: {},
+        status: review ? "REVIEW" : "UNCHANGED",
+        error,
+        startedAt: endedAt,
+        endedAt,
+        candidate: {
+          create: {
+            runId: run.id,
+            festivalSlug: slug,
+            schemaVersion: 1,
+            sourceYear: 2027,
+            normalized: { observedEditionYears: [2027] },
+            warnings: [],
+            publishable: false,
+            ...(review && { reviewState: review as "PUBLISHED", reviewedAt: endedAt }),
+            evidence: {
+              create: evidence.map((field) => ({
+                field,
+                sourceUrl: url,
+                contentHash: "0".repeat(64),
+                observedAt: endedAt,
+                adapter: "fixture",
+              })),
+            },
+          },
+        },
+      },
+      select: { candidate: { select: { id: true } } },
+    });
+    return candidate!.id;
+  };
+  /** Hours since each field group of this source was verified. */
+  const ages = async () => {
+    const { fieldGroups } = (await read()).report.current;
+    const age = (name: string) => {
+      const verifiedAt = fieldGroups.find(({ group }) => group === name)!.lastVerified[sourceId];
+      return verifiedAt && (now.getTime() - verifiedAt.getTime()) / hour;
+    };
+    return { lineup: age("lineup"), ticketStatus: age("ticketStatus") };
+  };
+
+  assert.deepEqual(await ages(), { lineup: null, ticketStatus: null });
+  await store(48, {});
+  assert.deepEqual(await ages(), { lineup: 48, ticketStatus: 48 });
+  assert.deepEqual(await sourceCheckedAt(db, editionId), ago(48));
+  await store(20, { review: "PENDING" });
+  await store(16, { review: "REJECTED" });
+  // The line-up was accepted. The ticket page of the same run failed.
+  await store(12, { review: "PUBLISHED", error: "fetch_error", evidence: ["lineup"] });
+  assert.deepEqual(await ages(), { lineup: 12, ticketStatus: 48 });
+  assert.deepEqual(await sourceCheckedAt(db, editionId), ago(48));
+  // Declarative recipes keep the proof in the decision and store no field evidence.
+  const candidateId = await store(6, { review: "APPROVED", evidence: [] });
+  await audit(lineupApprovalAction, 6, { resourceKey: null, target: candidateId });
+  assert.deepEqual(await ages(), { lineup: 6, ticketStatus: 48 });
+
+  const before = await read();
+  await store(1, { live: false });
+  await store(1, { live: false, review: "PUBLISHED" });
+  assert.deepEqual(await ages(), { lineup: 6, ticketStatus: 48 });
+  assert.deepEqual((await read()).rows, before.rows);
+  assert.equal(before.rows[0].cost.recorded, 0);
+  assert.equal(before.rows[0].cost.requests, null);
+});
+
+test("maintenance records are audited, bound to the running release and change no source", async () => {
+  const { actor, sourceId, read } = await fixture();
+  const source = () => db.festivalSource.findUniqueOrThrow({ where: { id: sourceId } });
+  const before = await source();
+  const release = "a".repeat(40);
+  const record = (value: object, actorId = actor.id, id = sourceId) =>
+    recordSourceMaintenance(
+      db,
+      { operation: "recordMaintenance", sourceId: id, record: value as { event: "closed" } },
+      actorId,
+      release,
+    );
+  const started = { event: "started", kind: "repair", reason: "accessBlocked" };
+  const { auditId } = await record(started);
+  const audit = await db.adminAuditEntry.findUniqueOrThrow({ where: { id: auditId } });
+  assert.deepEqual([audit.actorId, audit.resourceKey], [actor.id, sourceId]);
+  await assert.rejects(record(started, "no-admin"), RecipeAdministratorRequiredError);
+  await assert.rejects(record(started, actor.id, "unknown"), RecipeSelectionConflictError);
+  await assert.rejects(record({ ...started, reason: "Free text" }));
+  await assert.rejects(
+    record({ event: "codeRelease", commit: "b".repeat(40) }),
+    RecipeSelectionConflictError,
+  );
+  await record({ event: "codeRelease", commit: release });
+  const { items } = await read();
+  assert.deepEqual(
+    items.map(({ kind, reason, completedBy, endedAt }) => [kind, reason, completedBy, endedAt]),
+    [["repair", "accessBlocked", "codeRelease", null]],
+  );
+  assert.deepEqual(await source(), before);
+});
+
+test("the report window has whole UTC days within the retention", () => {
+  const time = new Date("2027-03-10T15:00:00Z");
+  const days = (from: string, to: string) => ({ from: new Date(from), to: new Date(to) });
+  assert.deepEqual(metricsWindow({}, time), days("2026-12-10T15:00:00Z", "2027-03-10T15:00:00Z"));
+  assert.deepEqual(
+    metricsWindow({ from: "2027-02-01", to: "2027-02-28" }, time),
+    days("2027-02-01", "2027-03-01"),
+  );
+  assert.equal(metricsWindow({ from: "2027-02-02", to: "2027-02-01" }, time), null);
+  assert.equal(metricsWindow({ from: "2025-01-01", to: "2025-02-01" }, time), null);
+});

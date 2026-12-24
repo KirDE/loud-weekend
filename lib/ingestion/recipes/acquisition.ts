@@ -276,21 +276,27 @@ export function createRecipeAcquirer(
   };
 }
 
+export type RecipeTransport = typeof createNativeRecipeRequest & {
+  inventory?: typeof readInventoryOperation;
+};
+
+export function inventoryReader(requestForBinding: RecipeTransport) {
+  return requestForBinding === createNativeRecipeRequest
+    ? readInventoryOperation
+    : requestForBinding.inventory;
+}
+
 /** Acquire the exact direct entry and any independently authorized linked documents. */
 export function programAcquirerFor(
   binding: RecipeBinding,
   claimOrigin: RecipeOriginBudget,
-  requestForBinding: typeof createNativeRecipeRequest & {
-    inventory?: typeof readInventoryOperation;
-  },
+  requestForBinding: RecipeTransport,
 ) {
   return createProgramAcquirer(
     requestForBinding(binding),
     claimOrigin,
     Date.now,
-    requestForBinding === createNativeRecipeRequest
-      ? readInventoryOperation
-      : requestForBinding.inventory,
+    inventoryReader(requestForBinding),
   );
 }
 
