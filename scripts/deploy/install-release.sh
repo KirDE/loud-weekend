@@ -31,6 +31,7 @@ cleanup_install() {
       if [[ "$db_due_assets_armed" == true ]]; then
         db_due_restore_assets "$db_due_unit" "$db_due_wrapper" "$db_due_backup" || cleanup_failed=true
       fi
+      restore_web_server || cleanup_failed=true
       if [[ "$db_due_assets_armed" == true || "$scheduler_assets_armed" == true ]]; then
         systemctl daemon-reload || cleanup_failed=true
       fi
@@ -80,12 +81,30 @@ web_unit="/etc/systemd/system/$service.service"
 web_unit_changed=false
 restore_web_unit() {
   [[ "$web_unit_changed" == true ]] || return 0
-  if [[ -f "$scheduler_backup/web-unit" ]]; then
-    cp -a -- "$scheduler_backup/web-unit" "$web_unit" || return
-  else
-    rm -f -- "$web_unit" || return
-  fi
+  return_host_file "$web_unit" || return
+  return_host_file "$web_launcher" || return
   web_unit_changed=false
+}
+web_launcher=/usr/local/libexec/festival-radar/run-web-release
+web_server_changed=false
+web_server_script="" # Set when the new files are complete: only then the web server may have read them.
+restore_web_server() {
+  local file differs=false
+  [[ "$web_server_changed" == true ]] || return 0
+  for file in "${web_server_files[@]}"; do
+    cmp -s -- "$scheduler_backup/${file##*/}" "$file" && continue
+    return_host_file "$file" || return
+    differs=true
+  done
+  [[ "$differs" == false || -z "$web_server_script" ]] || bash "$web_server_script" "$domain"
+}
+# Copy a host file before the release overwrites it. A file without a copy is new and is removed.
+keep_host_file() {
+  [[ ! -f "$1" ]] || cp -p -- "$1" "$scheduler_backup/${1##*/}"
+}
+return_host_file() {
+  local kept="$scheduler_backup/${1##*/}"
+  if [[ -f "$kept" ]]; then cp -p -- "$kept" "$1"; else rm -f -- "$1"; fi
 }
 previous_env="$protected_env_dir/$commit.previous"
 shared_owner="$(stat -c %u:%g "$shared" 2>/dev/null || true)"
@@ -235,11 +254,11 @@ docker run --rm --pull=never --network host --user 33:33 --cap-drop=ALL \
   /app/.runtime/node node_modules/prisma/build/index.js migrate deploy
 
 
-install -o root -g root -m 0755 "$release/scripts/deploy/run-web-release" \
-  /usr/local/libexec/festival-radar/run-web-release
-
-if [[ -f "$web_unit" && ! -L "$web_unit" ]]; then cp -a -- "$web_unit" "$scheduler_backup/web-unit"; fi
+keep_host_file "$web_unit"
+keep_host_file "$web_launcher"
 web_unit_changed=true
+install -o root -g root -m 0755 "$release/scripts/deploy/run-web-release" "$web_launcher"
+
 cat > "$web_unit" <<UNIT
 [Unit]
 Description=Loud Weekend Next.js application
@@ -379,9 +398,9 @@ Type=oneshot
 User=www-data
 Group=www-data
 EnvironmentFile=$shared/production.env
-Environment=NODE_BINARY=$release/.runtime/node
+Environment=NODE_BINARY=$app_root/current/.runtime/node
 Environment=NOTIFICATION_SCHEDULER_APP_URL=http://127.0.0.1:$port
-ExecStart=$release/scripts/notifications/dispatch-production.sh
+ExecStart=$app_root/current/scripts/notifications/dispatch-production.sh
 RuntimeDirectory=festival-radar-notifications
 NoNewPrivileges=true
 PrivateTmp=true
@@ -415,9 +434,9 @@ Type=oneshot
 User=www-data
 Group=www-data
 EnvironmentFile=$shared/production.env
-Environment=NODE_BINARY=$release/.runtime/node
+Environment=NODE_BINARY=$app_root/current/.runtime/node
 Environment=ANALYTICS_RETENTION_APP_URL=http://127.0.0.1:$port
-ExecStart=$release/scripts/analytics/prune-production.sh
+ExecStart=$app_root/current/scripts/analytics/prune-production.sh
 RuntimeDirectory=festival-radar-analytics
 NoNewPrivileges=true
 PrivateTmp=true
@@ -441,6 +460,9 @@ UNIT
 
 vhost_directory="/var/www/vhosts/system/$domain/conf"
 install -d -m 0755 "$vhost_directory"
+web_server_files=("$vhost_directory"/{vhost,vhost_ssl,vhost_nginx}.conf)
+for file in "${web_server_files[@]}"; do keep_host_file "$file"; done
+web_server_changed=true
 for vhost in "$vhost_directory/vhost.conf" "$vhost_directory/vhost_ssl.conf"; do
 cat > "$vhost" <<APACHE
 ProxyPreserveHost On
@@ -520,6 +542,7 @@ location = /api/calendar/feed/ {
 }
 NGINX
 chmod 0644 "$nginx_vhost"
+web_server_script="$release/scripts/deploy/reconfigure-webserver.sh"
 
 if [[ -f "$env_file" ]]; then
   cp -p "$env_file" "$previous_env"
@@ -540,7 +563,7 @@ healthy=false
 if systemctl restart "$service" &&
    systemctl enable --now "$service-notifications.timer" &&
    systemctl enable --now "$service-analytics-retention.timer" &&
-   bash "$release/scripts/deploy/reconfigure-webserver.sh" "$domain"; then
+   bash "$web_server_script" "$domain"; then
 for _ in $(seq 1 20); do
   if response="$(curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:$port/api/health/deployment/")" \
     && grep -Fq "\"commit\":\"$commit\"" <<<"$response" \

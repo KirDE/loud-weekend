@@ -30,6 +30,10 @@ const assets = [
   "libexec/db-due-scheduler",
   "libexec/check-db-due-tick-ready",
 ];
+const hostFiles = [
+  "libexec/run-web-release",
+  ...["vhost", "vhost_ssl", "vhost_nginx"].map((name) => `vhosts/loudweekend.eu/conf/${name}.conf`),
+];
 
 // Run the whole installer, including real archive extraction, asset snapshots,
 // symlink transitions and EXIT trap. All privileged paths are mapped into /tmp;
@@ -78,6 +82,10 @@ async function fixture(t, options = {}) {
     prior.set(asset, value);
     await writeFile(dir + "/" + asset, value);
   }
+  for (const file of options.fresh || options.noHostFiles ? [] : hostFiles) {
+    await mkdir(path.dirname(dir + "/" + file), { recursive: true });
+    await writeFile(dir + "/" + file, `prior ${file}\n`);
+  }
   await options.prepareShared?.(root + "/shared", dir);
   await writeFile(stage + "/DEPLOYED_COMMIT", sha);
   await writeFile(
@@ -111,7 +119,13 @@ async function fixture(t, options = {}) {
     "pause_provider_timers() { :; }; install_provider_timers() { :; }\n",
   );
   await writeFile(stage + "/scripts/deploy/check-python-release.sh", "#!/bin/bash\nexit 0\n");
-  await writeFile(stage + "/scripts/deploy/reconfigure-webserver.sh", "#!/bin/bash\nexit 0\n");
+  await writeFile(
+    stage + "/scripts/deploy/reconfigure-webserver.sh",
+    `#!/bin/bash
+cat "$FIXTURE/vhosts/$1/conf/vhost.conf" | head -n 1 >> "$FIXTURE/log"
+grep -q '^${options.refuseVhost ? "prior" : ""}' "$FIXTURE/vhosts/$1/conf/vhost.conf"
+`,
+  );
   const stubs = {
     docker: `#!/bin/bash
 printf '%s\\n' "$1" >> "$FIXTURE/docker.log"
@@ -159,6 +173,7 @@ else exit 1; fi
     systemctl: `#!/bin/bash
 printf '%s\\n' "$*" >> "$FIXTURE/log"
 unit="\${@: -1}"
+[[ "$1" != restart ]] || cat "$FIXTURE/libexec/run-web-release" >> "$FIXTURE/log"
 case "$1" in
   is-enabled) if [[ -f "$FIXTURE/state-$unit" ]]; then cut -d ' ' -f1 "$FIXTURE/state-$unit"; else echo disabled; fi ;;
   is-active) if [[ -f "$FIXTURE/state-$unit" ]]; then cut -d ' ' -f2 "$FIXTURE/state-$unit"; else echo inactive; fi ;;
@@ -449,6 +464,67 @@ test("a failed rollout returns the shared directory to the prior release's owner
     assert.ok(handedBack(h), JSON.stringify(options));
   }
   assert.ok(!handedBack(await fixture(t)));
+});
+
+async function assertJobsFollowCurrent(h) {
+  for (const [job, script] of [
+    ["notifications", "notifications/dispatch-production.sh"],
+    ["analytics-retention", "analytics/prune-production.sh"],
+  ]) {
+    const unit = await readFile(h.dir + `/system/festival-radar-${job}.service`, "utf8");
+    assert.ok(!unit.includes(sha), job);
+    assert.ok(unit.includes(`\nExecStart=${h.root}/current/scripts/${script}\n`), job);
+    assert.ok(unit.includes(`\nEnvironment=NODE_BINARY=${h.root}/current/.runtime/node\n`), job);
+  }
+}
+
+test("a failed deployment leaves no launcher, web server file or job of the failed release", async (t) => {
+  for (const failure of [{ activation: "before" }, { unhealthy: true }, { refuseVhost: true }]) {
+    const h = await fixture(t, failure);
+    assert.notEqual(h.result.status, 0);
+    assert.doesNotMatch(h.result.stderr, /cleanup failed/);
+    assert.equal(await readlink(h.root + "/current"), h.oldRelease);
+    for (const file of hostFiles)
+      assert.equal(await readFile(h.dir + "/" + file, "utf8"), `prior ${file}\n`);
+    await assertJobsFollowCurrent(h);
+    if (!failure.activation)
+      assert.match(h.log, /restart festival-radar\n#![^]*restart festival-radar\nprior libexec/);
+    const webServerReads = h.log.match(/^(ProxyPreserveHost|prior vhosts).*$/gm);
+    assert.match(webServerReads.at(-1), /^prior/, "The web server reads the prior files again");
+  }
+
+  const none = await fixture(t, { unhealthy: true, noHostFiles: true });
+  assert.equal(none.result.status, 1, none.result.stderr);
+  for (const file of hostFiles)
+    await assert.rejects(readFile(none.dir + "/" + file), { code: "ENOENT" }, file);
+
+  const uncertain = await fixture(t, { activation: "after" });
+  const [, kept] = uncertain.result.stderr.match(/snapshots retained: (\S+)/);
+  for (const file of hostFiles) {
+    assert.doesNotMatch(await readFile(uncertain.dir + "/" + file, "utf8"), /^prior/);
+    assert.equal(await readFile(`${kept}/${path.basename(file)}`, "utf8"), `prior ${file}\n`);
+  }
+});
+
+test("a healthy deployment and a repeat of it keep the new launcher and web server files", async (t) => {
+  const first = await fixture(t);
+  const repeat = await first.deploy();
+  const failedRepeat = await first.deploy({ unhealthy: true });
+  const fresh = await fixture(t, { fresh: true });
+  assert.deepEqual(
+    [first, repeat, failedRepeat, fresh].map((h) => h.result.status),
+    [0, 0, 1, 0],
+  );
+  const reloads = failedRepeat.log.match(/^ProxyPreserveHost On$/gm);
+  assert.equal(reloads.length, 3, "Unchanged web server files are not read again after a failure");
+  for (const h of [first, fresh]) {
+    const [launcher, ...vhosts] = await Promise.all(
+      hostFiles.map((file) => readFile(h.dir + "/" + file, "utf8")),
+    );
+    assert.equal(launcher, "#!/bin/bash\nexit 0\n");
+    for (const vhost of vhosts) assert.match(vhost, /http:\/\/127\.0\.0\.1:3100/);
+    await assertJobsFollowCurrent(h);
+  }
 });
 
 test("installed private calendar proxy excludes token queries from logs and caches", async (t) => {

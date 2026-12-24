@@ -198,6 +198,10 @@ host mount in the web container is the read-only scheduler-health directory.
 Scheduled ingestion and provider workers remain on the host. A failed first
 container activation can restore the previous native web release.
 
+A failed deployment that returns to the previous release also puts back the web
+service unit, its launcher `run-web-release` and the three web server files. If a
+web server file had changed, the web server reads the earlier one again.
+
 Quality runs the actual image with a disposable PostgreSQL database and checks a
 repeat migration, the Prisma adapter, Python dependencies and exact-commit
 HTTP health. For rollout, check the exact main-push run and public
