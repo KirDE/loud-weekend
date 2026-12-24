@@ -56,7 +56,7 @@ import {
   registerRecipeDraft,
   validateStoredRecipeDraft,
 } from "../lib/ingestion/recipes/drafts.ts";
-import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
+import { collectionFailureAction, executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
 import {
   prepareRecipeImportEvent,
   programCandidateReviewEvent,
@@ -1534,6 +1534,32 @@ test("admin refresh holds an otherwise publishable candidate until normal ingest
   const scheduled = await f.observe(change);
   assert.equal(scheduled.result.status, "published");
   assert.equal((await f.publications()).length, 1);
+});
+
+test("admin refresh keeps the reason of a failed program and requests no repair", async (t) => {
+  const f = await fixture(t);
+  await f.observe();
+  const claim = await f.refresh();
+  assert(claim);
+  const failed = await f.observe({ movedDateLocator: true }, claim);
+  assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
+  assert.equal(failed.event, null);
+  const audits = await db.adminAuditEntry.findMany({
+    where: { resourceKey: f.source.id, action: collectionFailureAction },
+  });
+  assert.deepEqual(
+    audits.map(({ metadata }) => metadata),
+    [
+      {
+        attemptPinId: claim.pin.attemptId,
+        generation: 1,
+        revision: 1,
+        outcome: "parser_error",
+        reason: "programCandidateEvidenceUnproven",
+        failures: [],
+      },
+    ],
+  );
 });
 
 for (const kind of ["diagnostic", "verified warning", "proposed change"]) {

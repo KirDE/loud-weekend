@@ -4427,6 +4427,8 @@ test("direct scoped lineup reviews unchanged and explicitly enabled additive ros
   });
   const stale = await db.festivalSource.findUniqueOrThrow({ where: sourceWhere });
   assert(stale.nextRunAt && stale.nextRunAt > staleClaim.lease.updatedAt);
+  const staleAudit = { path: ["attemptPinId"], equals: staleClaim.pin.attemptId };
+  assert.equal(await db.adminAuditEntry.count({ where: { metadata: staleAudit } }), 0);
   assert.equal(stale.consecutiveFailures, failed.consecutiveFailures);
   assert.deepEqual(stale.lastAttemptAt, failed.lastAttemptAt);
   assert.equal(stale.lastSuccessAt, null);
