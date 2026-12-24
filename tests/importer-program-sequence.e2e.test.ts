@@ -9,6 +9,7 @@ import {
 } from "./support/heavy-stock-fixture.ts";
 import { inventoryMediaType } from "../lib/ingestion/recipes/inventory-document.ts";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
+import { addSeparateArtist } from "../lib/catalog/new-artist.ts";
 import { db } from "../lib/db.ts";
 import { verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
 import { claimRecipeSourceLease, releaseOwnedSourceLease } from "../lib/ingestion/lease.ts";
@@ -2354,7 +2355,16 @@ test("a refused page roster decision names its cause, and a name conflict shows 
     nameConflictCount: 1,
     nameConflicts: [{ name: act, artists: [{ id: early.id, name: rivalName }] }],
   });
-  await db.artist.delete({ where: { id: early.id } });
+  const separate = await addSeparateArtist(db, {
+    name: act,
+    separateFrom: [early.slug],
+    actorLabel: "operator",
+    evidence: link,
+  });
+  const confirmed = await observe("pageRosterAdditions");
+  const offer = await reviewProgramRosterEvent(db, { actorId, event: confirmed });
+  assert.equal(offer.status, "ready", JSON.stringify(offer));
+  await db.artist.deleteMany({ where: { id: { in: [early.id, separate.id] } } });
 
   const event = await observe("pageRosterAdditions");
   const ready = await reviewProgramRosterEvent(db, { actorId, event });

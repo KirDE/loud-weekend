@@ -1,12 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { seedCatalog } from "./support/seed-catalog.ts";
 import { catalogSeed } from "./support/catalog.ts";
 import { addArtistAliases } from "../lib/catalog/artist-alias-repository.ts";
 import { evaluateCandidate } from "../lib/ingestion/policy.ts";
+import { addSeparateArtist } from "../lib/catalog/new-artist.ts";
 import { publishAdminFestivalChange } from "../lib/catalog/publication.ts";
+import { readRecipeCatalogueContext } from "../lib/ingestion/recipes/catalogue-context.ts";
+import { planProgramCandidate } from "../lib/ingestion/recipes/program-candidate-plan.ts";
 import { publishStaged, stageCandidate } from "./support/staged-candidate.ts";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
@@ -277,5 +282,103 @@ test("a canonical addition accepts an unambiguous alias in both raw observations
     assert.deepEqual(saved.normalized.headliners, [alias]);
   } finally {
     await seedCatalog(db, catalogSeed);
+  }
+});
+
+test("a confirmed separate act is published with the rest of the held bill", async () => {
+  const name = "Sámple Artist";
+  const bill = ["Unrelated New Act", name];
+  const check = () =>
+    db.$transaction(async (tx) => {
+      const { id } = await tx.festivalEdition.findFirstOrThrow({
+        where: { recordState: "CURRENT", festival: { slug: "synthetic-fest" } },
+      });
+      const { candidate } = result(name);
+      const { headliners: _headliners, startDate: _startDate, ...facts } = candidate;
+      const { result: value } = await planProgramCandidate(
+        tx,
+        await readRecipeCatalogueContext(tx, id, 4),
+        {
+          ...facts,
+          lineup: bill,
+          artistListMode: "additive",
+          evidence: [{ ...candidate.evidence[0], field: "lineup" }],
+        },
+      );
+      return value;
+    });
+  const command = async (...args) => {
+    const script = ["scripts/near-artist-names.mjs", ...args];
+    const { stdout } = await promisify(execFile)(process.execPath, script);
+    return JSON.parse(stdout);
+  };
+  const listed = async () =>
+    (await command()).find((group) => group.some(({ slug }) => slug === "sample-artist"));
+  const confirmation = {
+    name,
+    separateFrom: ["sample-artist"],
+    actorLabel: "alias-test",
+    evidence: input.evidence,
+  };
+  const artists = await db.artist.count();
+  try {
+    const held = await check();
+    assert.equal(held.publishable, false);
+    assert.deepEqual(held.reviewReasons, [`Artist name "${name}" nearly matches "Sample Artist"`]);
+    for (const [change, refusal] of [
+      [{ separateFrom: [] }, /sample-artist/],
+      [{ separateFrom: ["sample-artist", "archived-other"] }, /sample-artist/],
+      [{ name: "Sample Artist" }, /already belongs to sample-artist/],
+      [{ evidence: " " }, /evidence required/],
+      [{ name: "???" }, /Invalid artist name/],
+    ])
+      await assert.rejects(addSeparateArtist(db, { ...confirmation, ...change }), refusal);
+    assert.equal(await db.artist.count(), artists);
+    assert.equal(await listed(), undefined);
+
+    const added = await command(
+      `--name=${name}`,
+      "--separate-from=sample-artist",
+      "--actor=alias-test",
+      `--evidence=${input.evidence}`,
+    );
+    assert.equal(added.slug, "sample-artist-2");
+    const audit = await db.adminAuditEntry.findFirstOrThrow({
+      where: { action: "artist.separate.add", resourceKey: added.slug },
+      orderBy: { createdAt: "desc" },
+    });
+    assert.deepEqual(audit.evidence, {
+      verification: input.evidence,
+      separateFrom: ["sample-artist"],
+    });
+
+    const value = await check();
+    assert.deepEqual(value.reviewReasons, []);
+    const attempt = await stageCandidate(db, value);
+    const publication = { attemptId: attempt.id, result: value, sourceCommit: "alias-test" };
+    assert.ok(await publishStaged(db, publication));
+    const entries = await db.lineupEntry.findMany({
+      where: { edition: { recordState: "CURRENT", festival: { slug: "synthetic-fest" } } },
+      select: { artist: { select: { slug: true } } },
+    });
+    assert.deepEqual(entries.map(({ artist }) => artist.slug).sort(), [
+      "sample-artist",
+      "sample-artist-2",
+      "unrelated-new-act",
+    ]);
+    const [known, separate, ...others] = await listed();
+    assert.equal(known.name, "Sample Artist");
+    assert.deepEqual(separate, {
+      slug: added.slug,
+      name,
+      aliases: [],
+      editions: ["synthetic-fest 2027"],
+    });
+    assert.deepEqual(others, []);
+  } finally {
+    await seedCatalog(db, catalogSeed);
+    await db.artist.deleteMany({
+      where: { slug: { in: ["sample-artist-2", "unrelated-new-act"] } },
+    });
   }
 });

@@ -591,8 +591,8 @@ the candidate's source, observation time, edition and field coverage, then
 reads the claimed witnesses from the approved capture.
 Absent stock produces no stock change. Conflicting evidence and established
 date or roster changes that require review cannot publish automatically.
-A new act without a usable slug, with the slug of another artist or with a
-cancelled entry in this edition also holds the candidate for review.
+A new act without a usable slug, with a [near match](../README.md#names-that-nearly-match)
+or with a cancelled entry in this edition also holds the candidate for review.
 
 `lib/catalog/artist-slug.ts` forms the slug of a new artist for automatic and
 reviewed publication. Accented and Nordic letters become plain ones, so `MØL`

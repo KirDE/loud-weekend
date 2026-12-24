@@ -13,8 +13,9 @@ import type { Coordinates } from "../festival-discovery.ts";
 import { isFestivalLink } from "../festival-input.ts";
 import type { OrganizerObservation } from "./edition-organizer.ts";
 import { artistAliasIndex } from "./artist-aliases.ts";
-import { artistOrthographyKey } from "./artist-orthography.ts";
-import { artistSlug, artistSlugOwners } from "./artist-slug.ts";
+import { nearArtistIndex, nearNameReason } from "./artist-near-names.ts";
+import { artistSlug } from "./artist-slug.ts";
+import { createArtist } from "./new-artist.ts";
 import {
   AdminRunStatus,
   ArtistIdentityState,
@@ -128,24 +129,18 @@ function dateOnly(value: unknown) {
   throw new Error("Invalid catalogue date");
 }
 
-/** List names that cannot become new artists, each with the owner of that name or catalogue address. */
+/** List names that cannot become new artists, each with the artists or earlier names that it nearly matches. */
 export function reviewedLineupNameConflicts(
   names: readonly string[],
   artists: Parameters<typeof artistAliasIndex>[0],
 ) {
-  type Owner = { id: string | null; name: string };
-  const lookup = artistAliasIndex(artists, { orthography: true });
-  const slugs: Map<string, Owner> = artistSlugOwners(artists);
-  const approvedNames = new Map<string, Owner>();
+  type Named = Omit<(typeof artists)[number], "id"> & { id: string | null };
+  const near = nearArtistIndex<Named>(artists);
   return names.flatMap((name) => {
     const slug = artistSlug(name);
-    const key = artistOrthographyKey(name.normalize("NFC"));
-    const owner = slugs.get(slug) ?? approvedNames.get(key);
-    const owners: Owner[] = owner ? [owner] : lookup(name);
+    const owners = near(name);
     if (!slug || owners.length) return [{ name, artists: owners }];
-    const proposed = { id: null, name };
-    slugs.set(slug, proposed);
-    approvedNames.set(key, proposed);
+    near.add({ id: null, slug, name, aliases: [] });
     return [];
   });
 }
@@ -172,20 +167,20 @@ function stringList(value: unknown, field: string) {
 
 function artistResolver(db: Database, observedAt: Date) {
   // One lazy global read per publication; newly created identities enter the
-  // same index immediately, including slug collisions within this roster.
+  // same index immediately, including near matches within this roster.
   const load = async () => {
     const all = await db.artist.findMany({
       select: { id: true, slug: true, name: true, aliases: true },
     });
     return {
       lookup: artistAliasIndex(all, { orthography: true }),
-      bySlug: artistSlugOwners(all),
+      near: nearArtistIndex(all),
     };
   };
   let snapshot: ReturnType<typeof load> | undefined;
   const index = () => (snapshot ??= load());
   const ensure = async (name: string, requireNew = false) => {
-    const { lookup, bySlug } = await index();
+    const { lookup, near } = await index();
     const slug = artistSlug(name);
     const matches = lookup(name);
     if (matches.length > 1) throw catalogueConflict(`Ambiguous artist identity for ${name}`);
@@ -194,29 +189,12 @@ function artistResolver(db: Database, observedAt: Date) {
       if (requireNew) throw new Error("Reviewed lineup artist already has a canonical owner");
       return matched;
     }
-    const collision = bySlug.get(slug);
-    if (collision)
-      throw catalogueConflict(`Artist slug collision: ${slug} (${collision.name} / ${name})`);
+    const rivals = near(name);
+    if (rivals.length) throw catalogueConflict(nearNameReason(name, rivals));
     if (!slug) throw invalidValues(`Cannot derive artist slug for ${name}`);
-    const checkedAt = observedAt.toISOString().slice(0, 10);
-    const created = await db.artist.create({
-      data: {
-        slug,
-        name,
-        aliases: [],
-        genres: [],
-        identityState: ArtistIdentityState.UNRESOLVED,
-        topTracks: [],
-        recentSetlists: json([]),
-        freshness: json({
-          profile: { checkedAt, cadenceDays: 90, refreshAfter: checkedAt },
-          music: { checkedAt, cadenceDays: 14, refreshAfter: checkedAt },
-          setlists: { checkedAt, cadenceDays: 7, refreshAfter: checkedAt },
-        }),
-      },
-    });
+    const created = await createArtist(db, { slug, name, observedAt });
     lookup.add(created);
-    bySlug.set(created.slug, created);
+    near.add(created);
     return created;
   };
   return Object.assign(ensure, {
