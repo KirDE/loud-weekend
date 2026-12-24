@@ -552,7 +552,7 @@ export function FestivalEditionContent({
           archived={item.recordState === "archived"}
         />
       ) : null}
-      {item.recordState === "current" && !paused && (
+      {item.recordState !== "tracking" && !paused && (
         <FestivalPlaylistActions
           item={item}
           playlist={playlist}

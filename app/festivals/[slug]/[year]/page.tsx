@@ -85,9 +85,7 @@ export default async function FestivalEditionPage({ params }: { params: Params }
         fieldChanges={fieldChanges}
         artistSlugs={artistSlugs}
         overview={overview}
-        playlist={
-          publishable ? editionPlaylists[editionKey(item.slug, item.editionYear)] : undefined
-        }
+        playlist={editionPlaylists[editionKey(item.slug, item.editionYear)]}
         playlistRefreshFailures={playlistRefreshFailures}
         lineupDayArtistSlugs={lineupDayProfileSlugs(item.lineupDays, artists)}
       />

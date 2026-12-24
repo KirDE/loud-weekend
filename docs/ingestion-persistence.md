@@ -73,7 +73,8 @@ new edition supplies them. What happens depends on the current edition:
 - **Still to come.** It stays current, and the new edition is tracked. An edition without dates counts as still to
   come until its year has ended. After the last day the next check prepares a second submission, or a person sends
   one with the form. Publish it. The server refuses to link it to the tracked edition, because a link changes nothing.
-- **Over.** It becomes `ARCHIVED` and keeps its facts, line-up and playlists. The new edition becomes current. The
+- **Over.** It becomes `ARCHIVED` and keeps its facts, line-up and playlists. The page of its year goes on
+  showing them, with the last recorded playlist numbers. The new edition becomes current. The
   enabled sources move to it, and their recipes are deselected. The last recipe of each source is registered again as
   a new revision for the new year. Review and select it through the [recipe API](#administrator-recipe-api), because
   nothing checks the source before that. There is no new revision if the recipe names the old year in a link pattern.

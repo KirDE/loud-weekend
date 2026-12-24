@@ -35,7 +35,9 @@ export type CatalogSnapshot = Readonly<{
   pastArtists: ArtistProfile[];
   /** Archived public editions by the slug of an announced act. */
   pastAppearances: Readonly<Record<string, readonly FestivalEdition[]>>;
+  /** Playlists of current editions by festival slug. */
   playlists: Readonly<Record<string, PlaylistStatus>>;
+  /** Playlists of current and archived editions by `editionKey`. */
   editionPlaylists: Readonly<Record<string, PlaylistStatus>>;
   discoveryLineups: DiscoveryLineups;
   freshness: CatalogFreshness;
@@ -244,7 +246,7 @@ export class DatabaseCatalogRepository implements CatalogRepository {
             organizer: { editionYear: row.year, name: row.organizer.name },
           }),
         reviewedPlaylistLinks:
-          row.recordState === "CURRENT" && row.playlistLinks.length
+          row.recordState !== "TRACKING" && row.playlistLinks.length
             ? {
                 spotify: row.playlistLinks.find(({ provider }) => provider === "spotify")?.url,
                 youtube_music: row.playlistLinks.find(
@@ -420,7 +422,7 @@ export class DatabaseCatalogRepository implements CatalogRepository {
     const pastArtists = profiles.filter(({ name }) => !currentArtistNames.has(name));
     const playlists: Record<string, PlaylistStatus> = {};
     const editionPlaylists: Record<string, PlaylistStatus> = {};
-    for (const row of editionRows.filter(({ recordState }) => recordState === "CURRENT")) {
+    for (const row of editionRows.filter(({ recordState }) => recordState !== "TRACKING")) {
       const spotify = row.playlists.find(
         ({ provider, url }) =>
           provider === "spotify" &&
@@ -447,7 +449,7 @@ export class DatabaseCatalogRepository implements CatalogRepository {
           youtubeMusic: playlistCoverage(youtube),
         },
       };
-      playlists[row.festival.slug] = status;
+      if (row.recordState === "CURRENT") playlists[row.festival.slug] = status;
       editionPlaylists[editionKey(row.festival.slug, row.year)] = status;
     }
     const freshness = {

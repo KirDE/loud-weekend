@@ -801,6 +801,30 @@ test("provider playlist coverage reads the current edition and independent measu
       syncedAt: secondSync,
     },
   });
+  const reviewedUrl = "https://music.youtube.com/playlist?list=Reviewed01";
+  await db.festivalPlaylistLink.create({
+    data: { editionId: archived.id, provider: "youtube_music", url: reviewedUrl },
+  });
+  const { editionPlaylists, playlists, editions } = await readCatalog({ database: db });
+  assert.deepEqual(
+    Object.entries(editionPlaylists).map(([key, value]) => [
+      key,
+      value.spotifyUrl,
+      value.youtubeMusicUrl,
+    ]),
+    [
+      ["synthetic-fest:2026", spotifyUrl, undefined],
+      ["synthetic-fest:2027", currentSpotifyUrl, youtubeUrl],
+    ],
+  );
+  assert.deepEqual(playlists, { "synthetic-fest": editionPlaylists["synthetic-fest:2027"] });
+  assert.deepEqual(
+    editions.map((edition) => [edition.editionYear, edition.reviewedPlaylistLinks?.youtube_music]),
+    [
+      [2026, reviewedUrl],
+      [2027, undefined],
+    ],
+  );
   playlist = await get();
   assert.equal(playlist.spotifyUrl, currentSpotifyUrl);
   // The legacy Spotify count includes artists with no usable tracks.
