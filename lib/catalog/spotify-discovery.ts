@@ -124,5 +124,6 @@ export async function discoverSpotifyChunk(
   });
   throw Object.assign(new Error("Spotify discovery checkpoint saved"), {
     code: "SPOTIFY_DISCOVERY_CHECKPOINT",
+    retryAfterSeconds: result.retryAfterSeconds,
   });
 }

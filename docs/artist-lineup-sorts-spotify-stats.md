@@ -27,8 +27,10 @@ are still due as `deferred`, and the next run continues with them. When a reques
 stores no observation (removed artist, conflict, provider failure), the summary keeps
 its time in `failedChecks`, so the artist waits behind older checks instead of filling
 every batch. `providerStopped` is true when a rate limit, missing or rejected credentials
-or a transport failure ended the requests of the run. This order, the request limit and
-the failed checks live in `lib/catalog/artist-batch.ts`, which knows no provider; other
+or a transport failure ended the requests of the run, or while the
+[Spotify pause](playlist-provider-workers.md) shared with the playlist job lasts.
+This order, the request limit and the failed checks live in
+`lib/catalog/artist-batch.ts`, which knows no provider; other
 jobs that work through all artists should use it too. A failed run logs one line with a
 known reason or the error type and codes; it never logs driver messages, connection
 details or provider responses.

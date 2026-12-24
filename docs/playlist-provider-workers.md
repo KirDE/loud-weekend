@@ -29,6 +29,19 @@ YouTube block. Its reset uses America/Los_Angeles midnight including DST. Read
 quota failures retain creation/insert uncertainty; a read refusal never releases a
 write intent. Expiry permits normal attempts, not replay of unknown writes.
 
+Spotify limits the requests of the whole app and names the wait in `Retry-After`. The
+playlist discovery does a wait of up to 60 seconds itself if it ends within the first
+eight minutes, because the worker stops a discovery after ten. Any other wait ends the
+run and keeps the finished artists. The state `playlist-provider-quota:spotify:v1` then
+stores when the pause ends, at most 24 hours later. Until that time the playlist job
+claims no Spotify work and the hourly [statistics job](artist-lineup-sorts-spotify-stats.md)
+sends no request. A shorter answer never shortens a stored pause. A playlist run that is
+already working when the statistics job stores a pause ends with its own next refusal.
+A playlist update never repeats a refused request in the same run: a long wait is stored
+(reason `spotify_paused`), after a short one the normal retry follows. The statistics job
+stores every wait. The `artist-identities` job and requests of visitors and administrators
+do not read the pause.
+
 ## Quota and useful work
 
 The 5,000-unit local attempt bound is not 5,000 writes: reads cost 1, modifications

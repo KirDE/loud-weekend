@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import { verifiedSpotifyArtistId } from "../artist-spotify-identity.ts";
+import { retryAfterMs } from "../notification-retry.ts";
 
 export function parseSpotifyArtistStats(raw: unknown, id: string) {
   const value = raw as {
@@ -17,6 +18,11 @@ export function parseSpotifyArtistStats(raw: unknown, id: string) {
     followers: integer(value.followers?.total, Number.MAX_SAFE_INTEGER),
   };
 }
+
+const refused = (response: Response) =>
+  new Error("spotify_stats_unavailable", {
+    cause: { retryAfterMs: retryAfterMs(response.headers.get("retry-after"), Date.now()) },
+  });
 
 // Lazy client-credentials token; never search for or bind an artist by name.
 // Failures (including forbidden/unavailable endpoints) leave the last snapshot.
@@ -44,7 +50,7 @@ export function spotifyArtistFetcher(
         signal: AbortSignal.timeout(30_000),
         cache: "no-store",
       });
-      if (!response.ok) throw new Error("spotify_stats_unavailable");
+      if (!response.ok) throw refused(response);
       const payload = (await response.json()) as { access_token?: string; expires_in?: number };
       if (!payload.access_token) throw new Error("spotify_stats_unavailable");
       token = payload.access_token;
@@ -59,7 +65,7 @@ export function spotifyArtistFetcher(
       if (response.status === 401) token = undefined;
       // A removed/mistyped artist ID affects this artist, not the entire batch.
       if (response.status === 404) throw new Error("spotify_artist_not_found");
-      throw new Error("spotify_stats_unavailable");
+      throw refused(response);
     }
     return response.json();
   };
@@ -70,8 +76,11 @@ export function spotifyArtistFetcher(
     } catch (error) {
       const notFound = (error as Error).message === "spotify_artist_not_found";
       if (!notFound) unavailable = true;
-      // Tells a batch whether requests for other artists can still succeed.
-      throw new Error("spotify_stats_unavailable", { cause: { continueBatch: notFound } });
+      const cause = (error as Error).cause as { retryAfterMs?: number } | undefined;
+      // Tells a batch whether requests for other artists can still succeed, and the wait asked for.
+      throw new Error("spotify_stats_unavailable", {
+        cause: { continueBatch: notFound, retryAfterMs: cause?.retryAfterMs },
+      });
     }
   };
 }

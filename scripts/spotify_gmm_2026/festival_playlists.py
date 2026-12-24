@@ -11,7 +11,7 @@ from typing import Callable
 
 import requests
 
-from spotify_auth import auth_headers
+from spotify_auth import MAX_RETRY_AFTER_SECONDS, SpotifyPaused, auth_headers, spotify_wait_seconds
 from spotify_repertoire import validate_profile, select_tracks as select_repertoire_tracks
 from track_policy import (
     KEYWORDS_EXCLUDE,
@@ -54,7 +54,6 @@ if SETLIST_API_KEY:
     SETLIST_HEADERS["x-api-key"] = SETLIST_API_KEY
 RATE_LIMIT_SECONDS = 1.05
 SETLIST_RETRY_CODES = {429, 500, 502, 503, 504}
-MAX_RETRY_AFTER_SECONDS = float(os.environ.get("FESTIVAL_MAX_RETRY_AFTER_SECONDS", "60"))
 _last_setlist_call = 0.0
 
 FOLLOWERS_CACHE = {}
@@ -187,8 +186,8 @@ def _spotify_request(method, url, *, params=None, payload=None, retries=6):
             time.sleep(1)
             continue
         if response.status_code in {500, 502, 503, 504, 429}:
+            wait = spotify_wait_seconds(response, max(10, 2**attempt))
             if attempt < retries:
-                wait = retry_wait_seconds(response, max(10, 2**attempt))
                 time.sleep(wait)
                 continue
             else:
@@ -462,7 +461,9 @@ def build_playlist(
     persist_report=True,
     discovery_checkpoint=None,
     discovery_budget=None,
+    discovery_progress=None,
 ):
+    """`discovery_progress` receives the checkpoint to continue from after `SpotifyPaused`."""
     import time
 
     started = time.monotonic()
@@ -485,6 +486,11 @@ def build_playlist(
                 "failedLookups": failed_lookups,
             }
         }
+
+    def save_progress():
+        # Before each artist: the songs of an artist that stays unfinished must not count as used.
+        if discovery_progress is not None:
+            discovery_progress.update(checkpoint())
 
     artists_raw, headliners = festival.lineup_fn()
     aliases = festival.aliases or {}
@@ -512,6 +518,7 @@ def build_playlist(
                 continue
             if expired():
                 return checkpoint()
+            save_progress()
             query = aliases.get(artist, artist)
             followers[artist] = (
                 0
@@ -531,6 +538,7 @@ def build_playlist(
     for artist in ordered_artists[len(completed) :]:
         if expired():
             return checkpoint()
+        save_progress()
         query_artist = aliases.get(artist, artist)
         setlist_artist = setlist_lookup_name(query_artist)
         spotify_artist_id = spotify_artist_ids.get(artist)
@@ -642,6 +650,8 @@ def build_playlist(
                             choice_log.append(info)
                             if len(selected) >= 5:
                                 break
+            except SpotifyPaused:
+                raise
             except Exception as exc:
                 errors.append(f"setlist lookup failed: {exc}")
 
@@ -727,6 +737,8 @@ def build_playlist(
                             )
                             if len(selected) >= 5:
                                 break
+                    except SpotifyPaused:
+                        raise
                     except Exception as exc:
                         errors.append(f"spotify fallback failed for {fallback_name}: {exc}")
                     if len(selected) >= 5:

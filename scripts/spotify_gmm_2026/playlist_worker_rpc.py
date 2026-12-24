@@ -20,6 +20,7 @@ def execute(operation, value):
         os.environ["FESTIVAL_WORKER_STDIO"] = "1"
         os.environ["FESTIVAL_REPORT_ONLY"] = "1"
         import festival_playlists as planner
+        from spotify_auth import SpotifyPaused
 
         if not planner.WORKER_STDIO or not planner.REPORT_ONLY:
             raise RuntimeError("Fileless report-only planner required")
@@ -28,17 +29,26 @@ def execute(operation, value):
         _, festivals, skipped = planner.parse_canonical_festivals(value)
         if skipped or len(festivals) != 1:
             raise ValueError("Exactly one eligible edition required")
-        return planner.build_playlist(
-            festivals[0],
-            "",
-            persist_report=False,
-            discovery_checkpoint=value.get("discoveryCheckpoint"),
-            discovery_budget=120,
-        )
+        progress = {}
+        try:
+            return planner.build_playlist(
+                festivals[0],
+                "",
+                persist_report=False,
+                discovery_checkpoint=value.get("discoveryCheckpoint"),
+                discovery_budget=120,
+                discovery_progress=progress,
+            )
+        except SpotifyPaused as pause:
+            return {**progress, "retryAfterSeconds": pause.seconds}
     if operation == "apply-spotify":
         from apply_playlist_plan import run_plan
+        from spotify_auth import SpotifyPaused
 
-        return run_plan(value)
+        try:
+            return run_plan(value)
+        except SpotifyPaused as pause:
+            return {"retryAfterSeconds": pause.seconds}
     if operation in ("discover-youtube", "apply-youtube"):
         from youtube_playlist_plan import run_plan
 
