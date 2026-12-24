@@ -13,6 +13,7 @@ import { evaluateCandidate } from "../lib/ingestion/policy.ts";
 import { registerRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { proposedCandidate } from "./support/proposed-candidate.ts";
+import { archiveFixtureBinding, archiveFixtureRecipe } from "./support/recipe-archive-watch.ts";
 import { catalogSeed } from "./support/catalog.ts";
 import { seedCatalog } from "./support/seed-catalog.ts";
 import { publishStaged, stageCandidate } from "./support/staged-candidate.ts";
@@ -204,6 +205,55 @@ test("a failing acknowledgement releases the lease without recording an observat
   const { updatedAt: _claimed, ...after } = await read();
   const { updatedAt: _before, ...expected } = before;
   assert.deepEqual(after, expected);
+});
+
+/** Run the real scheduler entry; only its output directory leaves the production root. */
+function runScheduledTick() {
+  const redirect = `import fs from "node:fs/promises";
+    import { syncBuiltinESMExports } from "node:module";
+    const { mkdtemp } = fs;
+    fs.mkdtemp = () => mkdtemp(${JSON.stringify(path.join(dir, "tick-"))});
+    syncBuiltinESMExports();`;
+  const preload = "data:text/javascript," + encodeURIComponent(redirect);
+  return spawnSync(process.execPath, ["--import", preload, "scripts/db-due-tick.mjs"], {
+    encoding: "utf8",
+    env: { ...process.env, NOTIFICATION_EVENTS_URL: "" },
+  });
+}
+
+test("a scheduler tick is recorded as SCHEDULE and a direct call as MANUAL", async () => {
+  const { editionId } = await read();
+  const actor = await db.user.create({ data: { email: slug + "-t@example.test", role: "ADMIN" } });
+  // An archive watch stores an ingestion run even when the page cannot be fetched.
+  await registerRecipeDraft(
+    db,
+    { sourceId, editionId, actorId: actor.id },
+    {
+      ...archiveFixtureBinding(origin),
+      revision: 2,
+      entryPath: "/edition",
+      documentPaths: ["/edition"],
+    },
+    { ...archiveFixtureRecipe, revision: 2 },
+  );
+  await db.importerRecipeActivation.update({
+    where: { sourceId },
+    data: { revision: 2, generation: 2 },
+  });
+  const triggers = async () => {
+    const runs = await db.ingestionRun.findMany({
+      where: { attempts: { some: { festivalSlug: slug } } },
+      orderBy: { startedAt: "asc" },
+    });
+    return runs.map(({ trigger }) => trigger);
+  };
+  await makeDue();
+  const tick = runScheduledTick();
+  assert.match(tick.stdout, /^DB_DUE_TICK .*fetch_error=1 drain_ok=1 .*stage=fetch$/m, tick.stderr);
+  assert.deepEqual(await triggers(), ["SCHEDULE"]);
+  await makeDue();
+  assert.equal(run("--max-fetch-errors=0").status, 2);
+  assert.deepEqual(await triggers(), ["SCHEDULE", "MANUAL"]);
 });
 
 test("a published event waits in the outbox and the independent drain records it once", async () => {
