@@ -10,7 +10,8 @@ export async function GET(request: Request) {
   const verified = await db.$transaction(async (tx) => {
     const [consumed] = await tx.$queryRaw<Array<{ userId: string }>>(Prisma.sql`
       DELETE FROM "EmailVerificationToken"
-      WHERE "tokenHash" = ${verificationTokenHash(token)} AND "expiresAt" > NOW()
+      WHERE "tokenHash" = ${verificationTokenHash(token)}
+        AND "expiresAt" > (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
       RETURNING "userId"
     `);
     if (!consumed) return false;

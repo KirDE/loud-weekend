@@ -304,10 +304,11 @@ ${claim.attempts}
         ),
       )
     ) {
+      // Convert to UTC in SQL: the Prisma adapter drops the offset of a timestamptz value.
       const [{ resetAt }] = await tx.$queryRaw<
         { resetAt: Date }[]
       >`SELECT ((CURRENT_TIMESTAMP AT TIME ZONE 'America/Los_Angeles')::date +
-1)::timestamp AT TIME ZONE 'America/Los_Angeles' AS "resetAt"`;
+1)::timestamp AT TIME ZONE 'America/Los_Angeles' AT TIME ZONE 'UTC' AS "resetAt"`;
       retryAt = resetAt.toISOString();
       const payload = {
         provider,
