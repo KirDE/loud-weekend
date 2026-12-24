@@ -17,7 +17,7 @@ export function fingerprint(value: unknown): string {
         : v && typeof v === "object"
           ? Object.fromEntries(
               Object.entries(v)
-                .sort(([a], [b]) => a.localeCompare(b))
+                .sort(([a], [b]) => a.localeCompare(b, "en-US"))
                 .map(([k, x]) => [k, canonical(x)]),
             )
           : v;

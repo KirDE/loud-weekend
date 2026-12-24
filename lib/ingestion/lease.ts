@@ -10,6 +10,7 @@ import {
 import type { z } from "zod";
 import type { ImporterRecipe, recipeProgram } from "./recipes/schema.ts";
 import { RecipeNotApplicableError } from "./recipes/drafts.ts";
+import { DEPRECATED_AFTER_MS, FAILURE_INTERVALS_SECONDS } from "./failure-policy.ts";
 
 type SourceScope = { editionId: string; sourceId: string };
 type ClaimOptions = { owner: string; now: Date; ttlMs: number };
@@ -65,7 +66,7 @@ ${now.toISOString()}
     WHERE enabled = true AND "deprecatedAt" IS NULL
     AND "consecutiveFailures" > 0 AND "failureStartedAt" <= (
 ${now.toISOString()}
-::timestamptz AT TIME ZONE 'UTC') - interval '21 days'
+::timestamptz AT TIME ZONE 'UTC') - make_interval(secs => ${DEPRECATED_AFTER_MS / 1000})
     AND ("leaseExpiresAt" IS NULL OR "leaseExpiresAt" <= (
 ${now.toISOString()}
 ::timestamptz AT TIME ZONE 'UTC'))
@@ -571,7 +572,7 @@ ${now.toISOString()}
 ${now.toISOString()}
 ::timestamptz AT TIME ZONE 'UTC')) END) <= (
 ${now.toISOString()}
-::timestamptz AT TIME ZONE 'UTC') - interval '21 days'
+::timestamptz AT TIME ZONE 'UTC') - make_interval(secs => ${DEPRECATED_AFTER_MS / 1000})
           THEN COALESCE("deprecatedAt", (
 ${now.toISOString()}
 ::timestamptz AT TIME ZONE 'UTC')) ELSE "deprecatedAt" END,
@@ -586,9 +587,9 @@ ${now.toISOString()}
 ::timestamptz AT TIME ZONE 'UTC') + make_interval(secs => "cadenceSeconds")
           ELSE (
 ${now.toISOString()}
-::timestamptz AT TIME ZONE 'UTC') + make_interval(secs => CASE "consecutiveFailures"
-WHEN 0 THEN 3600 WHEN 1 THEN 21600 WHEN 2 THEN 86400 WHEN 3 THEN 259200
-ELSE 604800 END)
+::timestamptz AT TIME ZONE 'UTC') + make_interval(secs => (${FAILURE_INTERVALS_SECONDS}::int[])[
+            least("consecutiveFailures" + 1, ${FAILURE_INTERVALS_SECONDS.length}::int)
+          ])
         END,
         "updatedAt" = (
 ${now.toISOString()}

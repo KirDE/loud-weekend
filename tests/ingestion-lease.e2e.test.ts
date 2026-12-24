@@ -12,7 +12,7 @@ import {
 } from "../lib/ingestion/lease.ts";
 import { registerRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
 import { DatabaseCatalogRepository } from "../lib/catalog/repository.ts";
-import { DEPRECATED_AFTER_MS } from "../lib/ingestion/failure-policy.ts";
+import { FAILURE_INTERVALS_SECONDS } from "../lib/ingestion/failure-policy.ts";
 import { catalogSeed } from "./support/catalog.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { seedCatalog } from "./support/seed-catalog.ts";
@@ -305,6 +305,25 @@ test("a concurrent edit holding the row lock prevents the queued renewal from ch
   assert.deepEqual((await read()).leaseExpiresAt, leaseExpiresAt);
 });
 
+test("a changed failure schedule changes the stored retry times", async () => {
+  await configure({ consecutiveFailures: 0, failureStartedAt: null });
+  const schedule = FAILURE_INTERVALS_SECONDS as unknown as number[];
+  const configured = schedule.splice(0, schedule.length, 60, 120);
+  try {
+    let at = new Date();
+    for (const seconds of [60, 120, 120]) {
+      const { lease, pin } = await claim(first, randomUUID(), at);
+      const failure = { ...lease, now: at, outcome: "fetch_error" as const };
+      assert.equal(await completeRecipeSourceLease(first, failure, pin), true);
+      const { nextRunAt } = await read();
+      assert.equal(nextRunAt!.getTime() - at.getTime(), seconds * 1_000);
+      at = nextRunAt!;
+    }
+  } finally {
+    schedule.splice(0, schedule.length, ...configured);
+  }
+});
+
 test("failures step the retry up to weekly, deprecate after 21 days and recover on success", async () => {
   await seedCatalog(first, catalogSeed);
   await configure({ consecutiveFailures: 0, failureStartedAt: null, cadenceSeconds: 86_400 });
@@ -326,7 +345,7 @@ test("failures step the retry up to weekly, deprecate after 21 days and recover 
     return festivals.find((festival) => festival.slug === slug)?.sourceDeprecated;
   };
   // The deadline is marked even when the next weekly probe is later.
-  const deadline = new Date(start.getTime() + DEPRECATED_AFTER_MS);
+  const deadline = new Date(start.getTime() + 21 * 24 * hour);
   const nextProbe = new Date(deadline.getTime() + 24 * hour);
   await first.festivalSource.update({ where: { id }, data: { nextRunAt: nextProbe } });
   assert.equal(await markDeprecatedSources(first, new Date(deadline.getTime() - 1)), 0);

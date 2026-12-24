@@ -72,49 +72,48 @@ export class DatabaseCatalogRepository implements CatalogRepository {
     }: CatalogReadOptions = {},
   ): Promise<CatalogSnapshot> {
     const now = new Date();
-    const [editionRows, artistRows, freshnessEvidence] = await Promise.all([
-      tx.festivalEdition.findMany({
-        include: {
-          festival: true,
-          venue: true,
-          organizer: true,
-          ...(includeComparisonTripFacts && {
-            arrivalFacts: { select: arrivalFactSelect, orderBy: { kind: "asc" } },
-            campingFacts: { select: campingFactSelect, orderBy: { field: "asc" } },
+    // A transaction has one connection, so start each query after the previous one.
+    const editionRows = await tx.festivalEdition.findMany({
+      include: {
+        festival: true,
+        venue: true,
+        organizer: true,
+        ...(includeComparisonTripFacts && {
+          arrivalFacts: { select: arrivalFactSelect, orderBy: { kind: "asc" } },
+          campingFacts: { select: campingFactSelect, orderBy: { field: "asc" } },
+        }),
+        sources: { where: { enabled: true }, select: { deprecatedAt: true } },
+        lineup: {
+          include: { artist: { select: { id: true, slug: true, name: true, aliases: true } } },
+          orderBy: [{ billing: "asc" }, { position: "asc" }],
+        },
+        provenance: { orderBy: [{ field: "asc" }, { checkedAt: "asc" }] },
+        lineupDays: { include: { artist: { select: { name: true, slug: true } } } },
+        timetable: {
+          // Legacy display defaults are not evidence for data-quality coverage.
+          ...(requireTimetableEvidence && {
+            where: {
+              sourceUrl: { not: null },
+              observedAt: { not: null },
+              timeZone: { not: null },
+            },
           }),
-          sources: { where: { enabled: true }, select: { deprecatedAt: true } },
-          lineup: {
-            include: { artist: { select: { id: true, slug: true, name: true, aliases: true } } },
-            orderBy: [{ billing: "asc" }, { position: "asc" }],
-          },
-          provenance: { orderBy: [{ field: "asc" }, { checkedAt: "asc" }] },
-          lineupDays: { include: { artist: { select: { name: true, slug: true } } } },
-          timetable: {
-            // Legacy display defaults are not evidence for data-quality coverage.
-            ...(requireTimetableEvidence && {
-              where: {
-                sourceUrl: { not: null },
-                observedAt: { not: null },
-                timeZone: { not: null },
-              },
-            }),
-            orderBy: [{ date: "asc" }, { start: "asc" }, { stage: "asc" }],
-          },
-          playlists: { orderBy: { provider: "asc" } },
-          playlistLinks: { select: { provider: true, url: true } },
+          orderBy: [{ date: "asc" }, { start: "asc" }, { stage: "asc" }],
         },
-        orderBy: [{ year: "asc" }, { festival: { catalogOrder: "asc" } }],
-      }),
-      tx.artist.findMany({
-        include: {
-          identities: { orderBy: { position: "asc" } },
-          links: { orderBy: { position: "asc" } },
-          provenance: { orderBy: { position: "asc" } },
-        },
-        orderBy: { slug: "asc" },
-      }),
-      includeFreshness ? readFreshnessEvidence(tx, now) : undefined,
-    ]);
+        playlists: { orderBy: { provider: "asc" } },
+        playlistLinks: { select: { provider: true, url: true } },
+      },
+      orderBy: [{ year: "asc" }, { festival: { catalogOrder: "asc" } }],
+    });
+    const artistRows = await tx.artist.findMany({
+      include: {
+        identities: { orderBy: { position: "asc" } },
+        links: { orderBy: { position: "asc" } },
+        provenance: { orderBy: { position: "asc" } },
+      },
+      orderBy: { slug: "asc" },
+    });
+    const freshnessEvidence = includeFreshness ? await readFreshnessEvidence(tx, now) : undefined;
     if (!editionRows.length || !artistRows.length)
       throw new Error("database catalogue is empty or incomplete");
 

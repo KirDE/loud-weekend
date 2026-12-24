@@ -15,15 +15,14 @@ type SourceCheck = {
 };
 
 export async function readFreshnessEvidence(db: Prisma.TransactionClient, now: Date) {
-  const [publications, checks] = await Promise.all([
-    db.catalogPublication.groupBy({
-      by: ["festivalSlug", "editionYear"],
-      _max: { createdAt: true },
-      where: { createdAt: { lte: now } },
-    }),
-    // Lease success also covers review-only and empty extractions. Require persisted,
-    // unambiguous proof for this edition: docs/ingestion-health.md#public-source-checks.
-    db.$queryRaw<SourceCheck[]>`
+  const publications = await db.catalogPublication.groupBy({
+    by: ["festivalSlug", "editionYear"],
+    _max: { createdAt: true },
+    where: { createdAt: { lte: now } },
+  });
+  // Lease success also covers review-only and empty extractions. Require persisted,
+  // unambiguous proof for this edition: docs/ingestion-health.md#public-source-checks.
+  const checks = await db.$queryRaw<SourceCheck[]>`
       SELECT e.id AS "editionId", verified."checkedAt",
              (s."consecutiveFailures" > 0 OR s."deprecatedAt" IS NOT NULL OR
               COALESCE(verified."checkedAt" + make_interval(secs => s."cadenceSeconds")
@@ -64,8 +63,7 @@ export async function readFreshnessEvidence(db: Prisma.TransactionClient, now: D
         LIMIT 1
       ) verified ON true
       WHERE s.enabled AND s."refreshPolicy" <> 'archived' AND e."recordState" = 'CURRENT'
-    `,
-  ]);
+    `;
   const publishedByEdition = new Map(
     publications.map((row) => [
       editionKey(row.festivalSlug, row.editionYear),
