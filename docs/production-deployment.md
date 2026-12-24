@@ -237,3 +237,29 @@ request the listed pages again, also the short one. When no page is left, the wo
 the same issue again for the next failure. A page that a run did not request stays listed.
 
 There is no scheduled run. The [indexing check](indexing.md) covers robots rules, redirects and language links.
+
+## Failed and repeated deployments
+
+A deployment that meets a running ingestion tick or manual operation waits up to
+1,400 seconds, slightly longer than a tick may run, and reports this every 100
+seconds. After that it stops with exit code 5 before it changes the release; start
+it again. The activation wrapper never waits for its two health operations or if an
+uploaded file is missing.
+
+Both uploaded files of the commit are deleted whenever the activation ends. The
+wrapper also deletes files that older commits left in the incoming directory.
+
+If a deployment fails and the previous release is active, the installer puts back
+the changed files of the web and ingestion services, `shared/production.env`, the
+[former owner of `shared`](#file-ownership-on-the-host) and the playlist and artist enrichment
+timers that it switched off. The ingestion timer
+[waits for the next successful deployment](db-due-manual-operation.md). The line
+`deployment failed; active release: …` names the restored parts and the parts that
+could not be restored. The installer restarts the web service of the previous release,
+but does not check its health. If the active release is uncertain, the installer leaves
+these files as they are and prints where it kept the earlier service files. The earlier
+environment file is then `deploy-env/<commit>.previous`.
+
+A repeat of the active commit is built in `releases/.repeat` and replaces the active
+copy after the migration. If the new copy does not become healthy, the earlier copy
+returns with its container image and environment file.

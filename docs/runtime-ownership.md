@@ -31,7 +31,9 @@ identities are not inferred from mutable playlist titles.
 Deployment preserves a paused ingestion timer, serializes release changes with
 fetches, verifies exact release/database health, and restores pinned scheduler
 assets on failed activation. Current provider timers start only after release
-health succeeds. Test current locking, persistence, publication and rollback
+health succeeds; a [failed deployment](production-deployment.md#failed-and-repeated-deployments)
+switches them on again if the previous release stays active.
+Test current locking, persistence, publication and rollback
 invariants; do not restore one-time migration checks as recurring release gates.
 
 ## Python workers
