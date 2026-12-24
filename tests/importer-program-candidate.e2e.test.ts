@@ -1305,13 +1305,13 @@ test("camping stays review-only through signed approval, unchanged replay and pr
       new Date(Date.parse(ready.evidence.observedAt) + 86_400_001),
       { outboxKey: queueKey },
     ),
-    {},
+    { reason: "evidence_mismatch" },
   );
   assert.deepEqual(
     await prepareRecipeImportEvent(db, first.event, new Date(), {
       outboxKey: "import-candidate-review-v1-recipe-" + event.attemptId,
     }),
-    {},
+    { reason: "contract_mismatch" },
   );
   assert.equal(ready.evidence.contentHash, first.manifest.documents[0].sha256);
   assert.equal(ready.camping.editionId, f.edition.id);
@@ -3633,7 +3633,7 @@ test("the versioned candidate wake carries one exact protected date-review decis
     await prepareRecipeImportEvent(db, outbox, now, {
       outboxKey: "import-event-recipe-" + attemptId,
     }),
-    {},
+    { reason: "contract_mismatch" },
   );
   const prepared = await prepareRecipeImportEvent(db, outbox, now, { outboxKey });
   const event = programCandidateReviewEvent.parse(prepared.event);

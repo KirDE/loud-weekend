@@ -10,6 +10,23 @@ export const PROGRAM_ADMISSION_WARNING_EVENT_PREFIX = "import-candidate-admissio
 export const PROGRAM_PAGE_ROSTER_EVENT_PREFIX = "import-candidate-page-roster-v1-";
 export const PROGRAM_ROSTER_EVENT_PREFIX = "import-candidate-roster-v1-";
 
+/** Why an event was settled without a message. docs/import-conflict-agent.md explains each code. */
+export const IMPORT_EVENT_REASONS = [
+  "retired",
+  "contract_mismatch",
+  "attempt_missing",
+  "recipe_changed",
+  "source_changed",
+  "superseded",
+  "review_closed",
+  "failure_closed",
+  "catalogue_changed",
+  "evidence_mismatch",
+  "already_sent",
+  "receiver_obsolete",
+] as const;
+export type ImportEventReason = (typeof IMPORT_EVENT_REASONS)[number];
+
 type RecipeEventRoute = {
   profile?: RecipeImportEvent["profile"];
   decision?:

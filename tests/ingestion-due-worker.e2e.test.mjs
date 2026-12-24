@@ -249,7 +249,11 @@ test("a scheduler tick is recorded as SCHEDULE and a direct call as MANUAL", asy
   };
   await makeDue();
   const tick = runScheduledTick();
-  assert.match(tick.stdout, /^DB_DUE_TICK .*fetch_error=1 drain_ok=1 .*stage=fetch$/m, tick.stderr);
+  assert.match(
+    tick.stdout,
+    /^DB_DUE_TICK .*fetch_error=1 drain_ok=1 .*stage=fetch import_failed=0$/m,
+    tick.stderr,
+  );
   assert.deepEqual(await triggers(), ["SCHEDULE"]);
   await makeDue();
   assert.equal(run("--max-fetch-errors=0").status, 2);

@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { IMPORT_EVENT_REASONS } from "../lib/ingestion/import-event-queue.ts";
 const code = await readFile("scripts/deploy/db-due-scheduler", "utf8"),
   sha = "a".repeat(40);
 async function fixture(
@@ -144,6 +145,34 @@ test("scheduled tick persists a failure heartbeat with only an allowlisted colle
       assert.equal(h.result.status, status, audit);
       assert.equal(h.result.stdout.trim(), status === 1 ? audit : "");
       if (status === 1) assert.match(h.heartbeat, /^\d+ 1 0\n$/);
+    } finally {
+      await rm(h.root, { recursive: true, force: true });
+    }
+  }
+});
+
+test("scheduled tick accepts import event counts with reason codes and nothing else", async () => {
+  const drained =
+    "DB_DUE_TICK fetch_ok=0 idle=0 fetch_error=1 drain_ok=1 drain_error=0 delivered=100";
+  // One drain handles ten events, so the longest line names the ten longest reasons.
+  const longest = IMPORT_EVENT_REASONS.toSorted((a, b) => b.length - a.length).slice(0, 10);
+  const settled = " import_settled=" + longest.map((reason) => reason + ":1").join(",");
+  for (const [audit, status] of [
+    [drained + " import_failed=10", 1],
+    [drained + " stage=capture_cleanup import_failed=0" + settled, 1],
+    [drained + " import_failed=11", 6],
+    [drained + settled, 6],
+    [drained + " import_failed=0 import_settled=Private-text:1", 6],
+    [
+      drained.replace("drain_ok=1 drain_error=0", "drain_ok=0 drain_error=1").replace("100", "0") +
+        " import_failed=1",
+      6,
+    ],
+  ]) {
+    const h = await fixture("tick", { audit });
+    try {
+      assert.equal(h.result.status, status, audit);
+      assert.equal(h.result.stdout.trim(), status === 1 ? audit : "");
     } finally {
       await rm(h.root, { recursive: true, force: true });
     }

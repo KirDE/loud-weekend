@@ -606,7 +606,7 @@ test("only a current sealed native parser failure emits its exact repair event",
   );
   assert.deepEqual(
     await prepareRecipeImportEvent(db, outbox, new Date(Date.now() + 8 * 86400_000)),
-    {},
+    { reason: "failure_closed" },
   );
 
   const fake = await db.adminAuditEntry.create({
@@ -623,7 +623,9 @@ test("only a current sealed native parser failure emits its exact repair event",
   const payload = row.payload as Prisma.JsonObject;
   const forged = { ...payload, failureAuditId: fake.id };
   await db.operationalState.update({ where: { key }, data: { payload: forged } });
-  assert.deepEqual(await prepareRecipeImportEvent(db, { ...outbox, failureAuditId: fake.id }), {});
+  assert.deepEqual(await prepareRecipeImportEvent(db, { ...outbox, failureAuditId: fake.id }), {
+    reason: "failure_closed",
+  });
   await db.operationalState.update({ where: { key }, data: { payload } });
 
   const oldSource = await db.festivalSource.findUniqueOrThrow({ where: { id: f.source.id } });
@@ -649,10 +651,14 @@ test("only a current sealed native parser failure emits its exact repair event",
     sent.push(notice);
   };
   assert.deepEqual(await drain(deliver), { delivered: 1, failed: 0 });
-  assert.deepEqual(await drain(deliver), { delivered: 0, failed: 0 });
+  assert.deepEqual(await drain(deliver), {
+    delivered: 0,
+    failed: 0,
+    settled: { already_sent: 1 },
+  });
   assert.deepEqual(sent, [event]);
   const settled = await db.operationalState.findUniqueOrThrow({ where: { key } });
-  assert.deepEqual(settled.payload, { ...payload, status: "done" });
+  assert.deepEqual(settled.payload, { ...payload, status: "done", reason: "already_sent" });
   assert.equal(await readProgramRepairEvent(db, event), outbox.completedAt);
   assert.deepEqual(await db.festivalSource.findUnique({ where: { id: f.source.id } }), oldSource);
 
@@ -669,6 +675,14 @@ test("only a current sealed native parser failure emits its exact repair event",
   const current = programRepairEvent.parse((await prepareRecipeImportEvent(db, replacement)).event);
   assert.deepEqual(await verifyDispatchEvent(db, event), obsolete);
   assert.deepEqual(await verifyDispatchEvent(db, current), ready);
+  // The source still fails, so the replaced event must not read like a closed failure.
+  assert.deepEqual(await drain(deliver), { delivered: 0, failed: 0, settled: { superseded: 1 } });
+  assert.deepEqual(sent, [event]);
+  // Every write moves updatedAt: first a disabled source, then one that changed after the attempt.
+  for (const enabled of [false, true]) {
+    await db.festivalSource.update({ where: { id: f.source.id }, data: { enabled } });
+    assert.deepEqual(await prepareRecipeImportEvent(db, replacement), { reason: "source_changed" });
+  }
   const dateAttemptId = await attempt("date");
   const dateNotice = await readRecipeImportEvent(db, dateAttemptId);
   assert(dateNotice);

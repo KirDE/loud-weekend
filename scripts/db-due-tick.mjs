@@ -4,6 +4,7 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
+import { IMPORT_EVENT_REASONS } from "../lib/ingestion/import-event-queue.ts";
 
 const execute = promisify(execFile);
 // Child diagnostics can contain URLs or exception text. Relay only one known
@@ -14,6 +15,12 @@ function collectionFailureStage(stderr) {
   if (labels.length !== 1) return;
   const known = /^db_due_failure_stage=(capture_cleanup|claim|fetch|extraction|source_setup)$/;
   return known.exec(labels[0])?.[1];
+}
+
+function drainCount(value, limit) {
+  if (!Number.isInteger(value) || value < 0 || value > limit)
+    throw new Error("Invalid drain result");
+  return value;
 }
 
 // Separate bounded operations: never skip drain because fetching failed or was idle.
@@ -47,11 +54,18 @@ export async function runTick(run) {
     if (stage) counts.stage = stage;
   }
   try {
-    const result = await run("drain");
-    if (!Number.isInteger(result.delivered) || result.delivered < 0 || result.delivered > 100)
-      throw new Error("Invalid drain result");
-    counts.drain_ok = 1;
-    counts.delivered = result.delivered;
+    const { delivered, importEvents } = await run("drain");
+    // One drain handles at most ten import events. Relay only their counts and fixed reason codes.
+    const settled = Object.entries(importEvents.settled ?? {}).map(([reason, count]) => {
+      if (!IMPORT_EVENT_REASONS.includes(reason)) throw new Error("Invalid drain result");
+      return `${reason}:${drainCount(count, 10)}`;
+    });
+    Object.assign(counts, {
+      delivered: drainCount(delivered, 100),
+      import_failed: drainCount(importEvents.failed, 10),
+      ...(settled.length && { import_settled: settled.join(",") }),
+      drain_ok: 1,
+    });
   } catch {
     counts.drain_error = 1;
   }
