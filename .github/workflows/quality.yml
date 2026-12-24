@@ -133,6 +133,7 @@ jobs:
           node --import tsx --test tests/google-attempt.e2e.test.ts tests/google-accounts.e2e.test.ts
         env:
           AUTH_SECRET: google-integration-test-only-not-for-runtime
+      - run: node --import tsx --test tests/session-time-zone.e2e.test.ts
       - run: npm run test:integration
       # Immutable recipe drafts and lifecycle audit actors survive ordinary cleanup.
       # Run these fixtures immediately before resetting the disposable database.

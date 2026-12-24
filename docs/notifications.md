@@ -77,7 +77,7 @@ Each dispatcher atomically claims due rows with PostgreSQL `FOR UPDATE SKIP LOCK
 
 1. Inspect the systemd service result and `/api/health/notification-scheduler`, then inspect delivery status in PostgreSQL by ID. Never paste endpoint or secret columns into an issue.
 2. Correct provider configuration or availability, redeploy the protected environment when configuration changed, and start `festival-radar-notifications.service`. Pending deliveries keep their scheduled retry time; stale claims recover after 15 minutes.
-3. To retry a terminal failure after the cause is fixed, set only that delivery to `PENDING`, clear `claimedAt`, `claimToken`, and `lastError`, and set `nextAttemptAt=NOW()`. Preserve `attempts` for audit history.
+3. To retry a terminal failure after the cause is fixed, set only that delivery to `PENDING`, clear `claimedAt`, `claimToken`, and `lastError`, and set `nextAttemptAt=timezone('UTC', NOW())` (the column holds UTC). Preserve `attempts` for audit history.
 4. Do not reset a `SENT` delivery. If a provider timed out after accepting a request, verify the provider using the delivery ID/idempotency key before changing state.
 
 The staging end-to-end test uses a disposable PostgreSQL database and local provider receiver to prove detected change → persisted event/delivery → claimed due delivery → one provider request. No production destination is contacted.

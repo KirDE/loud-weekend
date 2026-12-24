@@ -127,16 +127,18 @@ async function send(
 export async function dispatchDue(frequency?: NotificationFrequency, limit = 100) {
   const claimToken = crypto.randomUUID();
   const boundedLimit = Math.min(limit, 500);
+  // These columns hold UTC without a zone; a bare NOW() would use the session's zone.
+  const now = Prisma.sql`(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')`;
   await db.$executeRaw`
     WITH due AS (
       SELECT id FROM "NotificationDelivery"
-      WHERE ((status = 'PENDING' AND "nextAttemptAt" <= NOW()) OR (status
-= 'CLAIMED' AND "claimedAt" < NOW() - INTERVAL '15 minutes'))
+      WHERE ((status = 'PENDING' AND "nextAttemptAt" <= ${now}) OR (status
+= 'CLAIMED' AND "claimedAt" < ${now} - INTERVAL '15 minutes'))
       ${frequency ? Prisma.sql`AND frequency = ${frequency}::"NotificationFrequency"` : Prisma.empty}
       ORDER BY "createdAt" ASC FOR UPDATE SKIP LOCKED LIMIT ${boundedLimit}
     )
     UPDATE "NotificationDelivery" AS delivery
-    SET status = 'CLAIMED', "claimedAt" = NOW(), "claimToken" = ${claimToken}, "updatedAt" = NOW()
+    SET status = 'CLAIMED', "claimedAt" = ${now}, "claimToken" = ${claimToken}, "updatedAt" = ${now}
     FROM due WHERE delivery.id = due.id
   `;
   const deliveries = await db.notificationDelivery.findMany({

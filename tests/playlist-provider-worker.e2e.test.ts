@@ -6,6 +6,8 @@ import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { runProviderWorker } from "../lib/catalog/playlist-provider-worker.ts";
 import { assertPlaylistRefreshLease } from "../lib/catalog/playlist-queue.ts";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
+// Retry times must not depend on the time zone of the database session.
+process.env.PGOPTIONS = "-c TimeZone=America/New_York";
 const db = createPrismaClient();
 async function fixture(
   run: (value: { id: string; slug: string }) => Promise<void>,
@@ -308,7 +310,10 @@ test("exact YouTube daily quota refusal blocks only YouTube until Pacific reset"
       const marker = await db.operationalState.findUniqueOrThrow({
         where: { key: "playlist-provider-quota:youtube_music:v1" },
       });
-      assert.ok(new Date((marker.payload as { resetAt: string }).resetAt) > new Date());
+      const resetAt = new Date((marker.payload as { resetAt: string }).resetAt);
+      assert.ok(resetAt > new Date());
+      const pacificTime = resetAt.toLocaleTimeString("en-GB", { timeZone: "America/Los_Angeles" });
+      assert.equal(pacificTime, "00:00:00");
       assert.equal(
         (
           await runProviderWorker(db, "youtube_music", async () => {
