@@ -28,6 +28,14 @@ those events are not reconstructed from observation times, imports, or generic
 database timestamps. Pages without supporting modification evidence omit
 `lastmod`. Source checks and the time a sitemap was generated are not updates.
 
+## Page metadata
+
+Each indexable page declares its own canonical URL. The root layout sets none, because every page
+without one would then name the home page. Use `localizedAlternates()` for the language links of a page that
+exists with and without a language prefix. Link previews repeat the page's title and description
+unless the page sets its own `openGraph` values, so the root layout must not set preview text.
+A localized page without a description uses the localized site description from `app/[lang]/layout.tsx`.
+
 ## Edition detail metadata
 
 Festival series and exact-year dossiers use the same public-fact description
