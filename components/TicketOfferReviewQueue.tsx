@@ -25,6 +25,7 @@ const copy = {
       "Could not confirm the proposal or decision. Reload before reviewing; do not assume it was saved.",
     busy: "Loading…",
     evidence: "Source evidence",
+    stock: "On-sale statement",
     hash: "Exact revision",
     stale: "Observation expired or future-dated; collect a fresh proposal.",
   },
@@ -48,6 +49,7 @@ const copy = {
       "Vorschlag oder Entscheidung nicht bestätigt. Vor der Prüfung neu laden; Speicherung nicht voraussetzen.",
     busy: "Laden…",
     evidence: "Quellenbeleg",
+    stock: "Aussage zum Verkauf",
     hash: "Exakte Revision",
     stale: "Beobachtung abgelaufen oder in der Zukunft; neuen Vorschlag erfassen.",
   },
@@ -71,6 +73,7 @@ const copy = {
       "Не удалось подтвердить снимок или решение. Загрузите заново перед проверкой; сохранение не подтверждено.",
     busy: "Загрузка…",
     evidence: "Доказательство источника",
+    stock: "Сведения о продаже",
     hash: "Точная ревизия",
     stale: "Наблюдение устарело или датировано будущим; соберите свежий снимок.",
   },
@@ -143,6 +146,11 @@ export function TicketOfferReviewQueue({
             {snapshot.proposal.offers.map((offer) => (
               <blockquote key={offer.key}>
                 {offer.label}: {offer.excerpt}
+                {offer.stockText && (
+                  <p>
+                    {t.stock}: {offer.stockText}
+                  </p>
+                )}
               </blockquote>
             ))}
             <p>

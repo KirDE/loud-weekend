@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
+import { formatPrice } from "@/lib/domain/currency";
 import type { Festival } from "@/lib/domain/festival";
 import {
   budgetCostFields,
@@ -262,13 +263,7 @@ function BudgetForm({
       {ticketReference && (
         <div>
           <p>
-            {t.reference}:{" "}
-            <strong>
-              {new Intl.NumberFormat(locale, {
-                style: "currency",
-                currency: ticketReference.price.currency,
-              }).format(ticketReference.price.amountMinor / 100)}
-            </strong>
+            {t.reference}: <strong>{formatPrice(ticketReference.price, locale)}</strong>
             {" · "}
             <a href={ticketReference.sourceUrl} target="_blank" rel="noreferrer">
               {t.source}

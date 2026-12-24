@@ -84,8 +84,14 @@ test("budget references require a single priced ordinary full pass for the selec
     sourceUrl: published.sourceUrl,
     observedAt: published.observedAt,
   });
+  const priced = (price) => ({
+    ...festival,
+    ticketOffers: { ...published, offers: [{ ...offer, price: { ...offer.price, ...price } }] },
+  });
+  assert.equal(budgetTicketReference(priced({ currency: "CHF" }))?.price.currency, "CHF");
   for (const f of [
     undefined,
+    priced({ currency: "JPY" }),
     { ...festival, editionYear: 2028 },
     { ...festival, ticketOffers: undefined },
     { ...festival, editionLifecycle: { lifecycle: "hiatus" } },

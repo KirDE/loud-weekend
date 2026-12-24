@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { lifecycleProposalSchema } from "../../lib/domain/edition-lifecycle-review.ts";
+import type { TicketOfferProposal } from "../../lib/domain/ticket-offer-proposal.ts";
 import { ticketOfferProposalSchema } from "../../lib/domain/ticket-offer-review.ts";
 
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -13,6 +14,7 @@ type OfferInput = {
   amountMinor?: number;
   fullPassStatus?: "sold_out" | "not_on_sale" | "unknown";
   resaleUrl?: string;
+  more?: Omit<TicketOfferProposal, "sourceUrl" | "observedAt">[];
 };
 
 /** One sold pass and one unopened pass, as an earlier collector stored them. */
@@ -24,6 +26,7 @@ export function ticketOfferProposal({
   amountMinor = 38900,
   fullPassStatus = "sold_out",
   resaleUrl,
+  more = [],
 }: OfferInput) {
   const shared = { sourceUrl, observedAt };
   const key = `${festivalSlug}-${editionYear}`;
@@ -52,6 +55,7 @@ export function ticketOfferProposal({
         ...shared,
         excerpt: "Day pass",
       },
+      ...more.map((offer) => ({ ...offer, ...shared })),
     ],
     warnings: [],
     ...(resaleUrl && {

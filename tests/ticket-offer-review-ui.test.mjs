@@ -150,6 +150,19 @@ for (const [locale, approve, help, categoriesOnly] of [
       assert.equal(html.includes("https://tier-fixture.example/resale"), withResale);
     }
   });
+test("queue shows the words that make a category available", async () => {
+  const value = snapshot();
+  Object.assign(value.proposal.offers[0], {
+    status: "available",
+    excerpt: "Full pass 389 EUR, tickets available now",
+    stockText: "tickets available now",
+  });
+  const h = harness(async () => reply(value));
+  await h.buttons(h.render())[0].props.onClick();
+  const html = renderToStaticMarkup(h.render());
+  assert.match(html, /<strong>Available<\/strong>/);
+  assert.match(html, /<p>On-sale statement: tickets available now<\/p>/);
+});
 test("queue clears stale actions on conflict, invalid data, denial or unconfirmed decision", async () => {
   for (const failure of [
     reply({ error: "Conflict" }, 409),
