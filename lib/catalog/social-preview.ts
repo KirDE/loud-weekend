@@ -203,6 +203,7 @@ export async function readSocialPreview(
           startDate: true,
           endDate: true,
           festival: { select: { name: true } },
+          archivedFestival: { select: { name: true } },
           provenance: {
             where: { field: { in: ["lineup", "headliners"] } },
             distinct: ["field"],
@@ -238,7 +239,7 @@ export async function readSocialPreview(
       return {
         kind,
         language,
-        name: edition.festival.name,
+        name: (edition.archivedFestival ?? edition.festival).name,
         detail: festivalPreviewDate(edition.year, language, {
           startDate: date(edition.startDate),
           endDate: date(edition.endDate),

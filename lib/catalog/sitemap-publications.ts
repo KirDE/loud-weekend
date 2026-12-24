@@ -18,7 +18,7 @@ export async function readSitemapPublications(
 ) {
   // These are public field identifiers, not audit values or source checks.
   // Venue dates apply only where the current public projection renders the venue.
-  // A festival name is shared by all its editions, even across year boundaries.
+  // A festival name is shared by all editions that are not archived, even across year boundaries.
   // Agent conflict resolutions publish provenance rendered on the edition dossier,
   // even when their changed fields are not otherwise displayed there.
   const rows = await db.$queryRaw<

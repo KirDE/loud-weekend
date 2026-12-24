@@ -33,6 +33,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   for (const { slug, sharedName } of publications.values()) {
     sharedNames.set(slug, latestDate([sharedNames.get(slug), sharedName ?? undefined]));
   }
+  // An archived edition keeps its name, so a rename in a later season does not change its pages.
+  const editionNameDate = (slug: string, year: number, recordState: string) =>
+    recordState === "archived"
+      ? (publications.get(editionKey(slug, year))?.sharedName ?? undefined)
+      : sharedNames.get(slug);
 
   const add = (path: string, lastModified?: string, languages?: Record<string, string>) => {
     const url = SITE_ORIGIN + path;
@@ -99,9 +104,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const years = new Map<number, string | undefined>();
   const archiveDates: (string | undefined)[] = [];
   const publicEditions = publicSeasonEditions(editions);
-  for (const { slug, editionYear, snapshotAt } of publicEditions) {
+  for (const { slug, editionYear, recordState, snapshotAt } of publicEditions) {
     const publication = publications.get(editionKey(slug, editionYear));
-    const nameDate = sharedNames.get(slug);
+    const nameDate = editionNameDate(slug, editionYear, recordState);
     const validSnapshot =
       snapshotAt && Date.parse(snapshotAt) <= now.getTime() ? snapshotAt : undefined;
     addLocalized(
@@ -111,7 +116,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   }
   for (const { slug, editionYear, recordState } of publicEditions) {
     const publication = publications.get(editionKey(slug, editionYear));
-    const listingDate = latestDate([publication?.listing ?? undefined, sharedNames.get(slug)]);
+    const nameDate = editionNameDate(slug, editionYear, recordState);
+    const listingDate = latestDate([publication?.listing ?? undefined, nameDate]);
     years.set(editionYear, latestDate([years.get(editionYear), listingDate]));
     if (recordState === "archived" || recordState === "tracking") archiveDates.push(listingDate);
   }

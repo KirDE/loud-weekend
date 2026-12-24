@@ -360,9 +360,23 @@ model FestivalEdition {
   campingFacts    EditionCampingFact[]
   overview        EditionOverview?
   organizer       EditionOrganizer?
+  archivedFestival EditionArchivedFestival?
 
   @@unique([festivalId, year])
   @@index([year, recordState])
+}
+
+// Festival facts as they were when the edition was archived. A database trigger writes and removes the row.
+model EditionArchivedFestival {
+  editionId   String          @id
+  name        String
+  country     String
+  countryCode String          @db.Char(2)
+  city        String?
+  officialUrl String
+  latitude    Float?
+  longitude   Float?
+  edition     FestivalEdition @relation(fields: [editionId], references: [id], onDelete: Cascade)
 }
 
 model EditionOrganizer {

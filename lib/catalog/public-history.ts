@@ -151,10 +151,12 @@ export async function readPublicAnnouncements(
   const [rows, countries] = await Promise.all([
     database.$queryRaw<AnnouncementRow[]>`
       SELECT publication.id, publication."createdAt" AS "publishedAt", publication.fields,
-             festival.slug, edition.year, festival.name, festival."officialUrl"
+             festival.slug, edition.year, COALESCE(archived.name, festival.name) AS name,
+             COALESCE(archived."officialUrl", festival."officialUrl") AS "officialUrl"
       FROM "CatalogPublication" publication
       JOIN "Festival" festival ON festival.slug = publication."festivalSlug"
       JOIN "FestivalEdition" edition ON edition."festivalId" = festival.id AND edition.year = publication."editionYear"
+      LEFT JOIN "EditionArchivedFestival" archived ON archived."editionId" = edition.id
       WHERE publication.fields && ARRAY[${Prisma.join(publicationFields)}]::text[]
       AND edition."recordState" IN ('CURRENT', 'ARCHIVED')
       ${country} ${period} ${artist}
