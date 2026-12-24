@@ -2,13 +2,15 @@ import type { Prisma, User } from "@prisma/client";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { GET as confirmEmail } from "../app/api/auth/email-verification/confirm/route.ts";
+import { POST as confirmEmail } from "../app/api/auth/email-verification/confirm/route.ts";
 import { db } from "../lib/db.ts";
 import { createEmailVerification } from "../lib/email-verification.ts";
 import { dispatchDue } from "../lib/notifications.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
+const origin = "http://localhost:3000";
+process.env.APP_URL = origin;
 const minutesFromNow = (minutes: number) => new Date(Date.now() + minutes * 60_000);
 
 async function inZone(zone: string, run: (user: User) => Promise<void>) {
@@ -35,7 +37,9 @@ async function confirmLink(user: User, expiresAt?: Date) {
       where: { id: created.record.id },
       data: { expiresAt },
     });
-  return (await confirmEmail(new Request(`http://localhost/?token=${created.token}`))).status;
+  const body = JSON.stringify({ token: created.token });
+  const request = new Request(origin, { method: "POST", headers: { origin }, body });
+  return (await confirmEmail(request)).status;
 }
 
 test.after(() => db.$disconnect());
@@ -43,7 +47,7 @@ test.after(() => db.$disconnect());
 for (const zone of ["Europe/Berlin", "America/New_York"]) {
   test(`${zone} session: an email link works for its 30 minutes only`, () =>
     inZone(zone, async (user) => {
-      assert.equal(await confirmLink(user), 303, "fresh link");
+      assert.equal(await confirmLink(user), 200, "fresh link");
       assert.equal(await confirmLink(user, minutesFromNow(-1)), 410, "expired link");
     }));
 

@@ -58,6 +58,8 @@ class Client {
   }
 }
 
+const confirmPath = "/api/auth/email-verification/confirm/";
+const mailedLink = () => new URL(providerCalls.at(-1).body.text.match(/https?:\/\/\S+/)[0]);
 const internal = (path, body) =>
   new Client().json(path, "POST", body, { authorization: `Bearer ${internalSecret}` });
 
@@ -190,22 +192,39 @@ test("notification routes and PostgreSQL delivery invariants", async () => {
   assert.equal(providerCalls.length, 1);
   assert.equal(providerCalls[0].body.kind, "email-verification");
   assert.equal(providerCalls[0].body.to, "notify@example.com");
-  const confirmationUrl = new URL(providerCalls[0].body.text.match(/https?:\/\/\S+/)[0]);
-  const rawToken = confirmationUrl.searchParams.get("token");
-  assert.ok(rawToken);
+  const confirmationUrl = mailedLink();
   const storedToken = await db.emailVerificationToken.findFirstOrThrow({
     where: { userId: user.id },
   });
-  assert.notEqual(storedToken.tokenHash, rawToken);
-  const confirmationStatuses = await Promise.all([
-    client.request(`${confirmationUrl.pathname}${confirmationUrl.search}`),
-    client.request(`${confirmationUrl.pathname}${confirmationUrl.search}`),
+  // Mail scanners and link previews open the link by themselves. A fragment stays in the browser.
+  const token = new URLSearchParams(confirmationUrl.hash.slice(1)).get("token");
+  for (const path of [
+    `${confirmationUrl.pathname}${confirmationUrl.search}`,
+    `${confirmPath}?token=${token}`,
+  ])
+    for (const method of ["HEAD", "GET"]) {
+      await anonymous.request(path, { method });
+      assert.deepEqual(
+        await db.emailVerificationToken.findUnique({ where: { id: storedToken.id } }),
+        storedToken,
+        `${method} ${confirmationUrl.pathname} keeps the link`,
+      );
+      const { emailVerifiedAt } = await db.user.findUniqueOrThrow({ where: { id: user.id } });
+      assert.equal(emailVerifiedAt, null, `${method} does not confirm the address`);
+    }
+  assert.ok(token);
+  assert.equal(confirmationUrl.href.replace(confirmationUrl.hash, "").includes(token), false);
+  assert.notEqual(storedToken.tokenHash, token);
+  const foreign = { origin: "https://foreign.example" };
+  assert.equal((await anonymous.json(confirmPath, "POST", { token }, foreign)).status, 403);
+  assert.equal((await anonymous.json(confirmPath, "POST", {})).status, 400);
+  // The mail may be opened on a device without a session.
+  const confirmations = await Promise.all([
+    anonymous.json(confirmPath, "POST", { token }),
+    anonymous.json(confirmPath, "POST", { token }),
   ]);
-  assert.deepEqual(confirmationStatuses.map((response) => response.status).sort(), [303, 410]);
-  assert.equal(
-    (await client.request(`${confirmationUrl.pathname}${confirmationUrl.search}`)).status,
-    410,
-  );
+  assert.deepEqual(confirmations.map((response) => response.status).sort(), [200, 410]);
+  assert.equal((await anonymous.json(confirmPath, "POST", { token })).status, 410);
   assert.equal(
     (await db.user.findUniqueOrThrow({ where: { id: user.id } })).emailVerifiedAt instanceof Date,
     true,
@@ -406,6 +425,33 @@ test("notification routes and PostgreSQL delivery invariants", async () => {
     providerCalls.slice(callsBeforeSkip).some((call) => call.key === skipped.id),
     false,
   );
+});
+
+test("a silent mail relay ends the request, and a link that arrives later still works", async () => {
+  const client = new Client();
+  const email = "silent-relay@example.test";
+  const password = "correct horse battery staple";
+  assert.equal((await client.json("/api/auth/register", "POST", { email, password })).status, 201);
+  const requestMail = () => client.json("/api/auth/email-verification/request", "POST", {});
+  providerStatus = 200;
+  providerDelay = 20_000;
+  const started = Date.now();
+  const unanswered = await requestMail();
+  providerDelay = 0;
+  assert.ok(Date.now() - started < 15_000, "the wait has a limit");
+  assert.equal(unanswered.status, 502);
+  assert.match((await unanswered.json()).error, /may still arrive/);
+  const token = new URLSearchParams(mailedLink().hash.slice(1)).get("token");
+
+  // A second mail does not replace the first link while that one is valid.
+  await db.emailVerificationToken.updateMany({
+    where: { user: { email } },
+    data: { createdAt: new Date(Date.now() - 120_000) },
+  });
+  assert.equal((await requestMail()).status, 202);
+  assert.equal((await client.json(confirmPath, "POST", { token })).status, 200);
+  assert.equal((await (await client.json("/api/auth/me")).json()).user.emailVerified, true);
+  assert.equal(await db.emailVerificationToken.count({ where: { user: { email } } }), 0);
 });
 
 test("canonical artist scope API validates identity, ownership, opt-in, concurrency and private export", async () => {

@@ -16,7 +16,10 @@ export async function createEmailVerification(user: { id: string; email: string 
     return { status: "rate_limited" as const };
   const token = randomBytes(32).toString("base64url");
   const record = await db.$transaction(async (tx) => {
-    await tx.emailVerificationToken.deleteMany({ where: { userId: user.id } });
+    // An earlier mail may arrive late. Its link must work until it expires.
+    await tx.emailVerificationToken.deleteMany({
+      where: { userId: user.id, expiresAt: { lte: new Date() } },
+    });
     return tx.emailVerificationToken.create({
       data: {
         userId: user.id,
@@ -36,11 +39,13 @@ export async function sendEmailVerification(
   const provider = process.env.EMAIL_WEBHOOK_URL;
   const appUrl = process.env.APP_URL;
   if (!provider || !appUrl) throw new Error("Email verification provider is not configured");
-  const confirmation = new URL("/api/auth/email-verification/confirm", appUrl);
-  confirmation.searchParams.set("token", token);
+  const confirmation = new URL("/notifications/confirm-email/", appUrl);
+  // Browsers do not send the fragment, so the token stays out of access logs.
+  confirmation.hash = `token=${token}`;
   const response = await fetch(provider, {
     method: "POST",
     headers: { "content-type": "application/json", "idempotency-key": idempotencyKey },
+    signal: AbortSignal.timeout(10_000),
     body: JSON.stringify({
       kind: "email-verification",
       to: user.email,

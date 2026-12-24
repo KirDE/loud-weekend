@@ -70,6 +70,7 @@ type Copy = {
   emailUnverified: string;
   verifyEmail: string;
   verificationSent: string;
+  verificationUnconfirmed: string;
   test: string;
   remove: string;
   enabled: string;
@@ -119,6 +120,8 @@ const copy: Record<string, Copy> = {
     emailUnverified: "Verify your account email before enabling email delivery.",
     verifyEmail: "Send verification email",
     verificationSent: "Verification email sent.",
+    verificationUnconfirmed:
+      "The mail service did not confirm sending. The email may still arrive. If not, request a new one in a minute.",
     test: "Send test",
     remove: "Delete",
     enabled: "Enabled",
@@ -176,6 +179,9 @@ const copy: Record<string, Copy> = {
     emailUnverified: "Bestätige deine Konto-Adresse, bevor du E-Mail-Zustellung aktivierst.",
     verifyEmail: "Bestätigungs-E-Mail senden",
     verificationSent: "Bestätigungs-E-Mail wurde gesendet.",
+    verificationUnconfirmed:
+      "Der E-Mail-Dienst hat den Versand nicht bestätigt. Die E-Mail kann trotzdem noch ankommen. " +
+      "Falls nicht, fordere in einer Minute eine neue an.",
     test: "Test senden",
     remove: "Löschen",
     enabled: "Aktiv",
@@ -232,6 +238,9 @@ const copy: Record<string, Copy> = {
     emailUnverified: "Подтвердите адрес аккаунта перед включением email-доставки.",
     verifyEmail: "Отправить письмо для подтверждения",
     verificationSent: "Письмо для подтверждения отправлено.",
+    verificationUnconfirmed:
+      "Почтовый сервис не подтвердил отправку. Письмо ещё может прийти. " +
+      "Если его не будет, запросите новое через минуту.",
     test: "Отправить тест",
     remove: "Удалить",
     enabled: "Включено",
@@ -365,6 +374,7 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
     body: unknown,
     successMessage?: string,
     recordOptIn = false,
+    failures: Record<number, string> = {},
   ) {
     setBusy(true);
     setMessage("");
@@ -376,7 +386,7 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
       });
       await response.json();
       if (response.status === 429) return setMessage(t.tooSoon);
-      if (!response.ok) throw new Error(t.failed);
+      if (!response.ok) return setMessage(failures[response.status] ?? t.failed);
       if (recordOptIn) sendProductEvent("NOTIFICATIONS_OPT_IN", language);
       setMessage(successMessage ?? (response.status === 202 ? t.queued : t.saved));
       await load();
@@ -595,7 +605,14 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
             <button
               disabled={busy || !providers.EMAIL}
               onClick={() =>
-                void call("/api/auth/email-verification/request", "POST", {}, t.verificationSent)
+                void call(
+                  "/api/auth/email-verification/request",
+                  "POST",
+                  {},
+                  t.verificationSent,
+                  false,
+                  { 502: t.verificationUnconfirmed },
+                )
               }
             >
               {t.verifyEmail}

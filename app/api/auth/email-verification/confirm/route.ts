@@ -1,16 +1,22 @@
+import { z } from "zod";
 import { db } from "@/lib/db";
 import { error } from "@/lib/api";
+import { readSmallJson } from "@/lib/bounded-json";
 import { verificationTokenHash } from "@/lib/email-verification";
+import { rejectUntrustedOrigin } from "@/lib/request-origin";
 import { Prisma } from "@prisma/client";
 
-export async function GET(request: Request) {
-  const token = new URL(request.url).searchParams.get("token");
-  if (!token || token.length < 20 || token.length > 200)
-    return error("Invalid verification token.");
+const input = z.object({ token: z.string().min(20).max(200) });
+
+export async function POST(request: Request) {
+  const originError = rejectUntrustedOrigin(request);
+  if (originError) return originError;
+  const parsed = input.safeParse(await readSmallJson(request));
+  if (!parsed.success) return error("Invalid verification token.");
   const verified = await db.$transaction(async (tx) => {
     const [consumed] = await tx.$queryRaw<Array<{ userId: string }>>(Prisma.sql`
       DELETE FROM "EmailVerificationToken"
-      WHERE "tokenHash" = ${verificationTokenHash(token)}
+      WHERE "tokenHash" = ${verificationTokenHash(parsed.data.token)}
         AND "expiresAt" > (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
       RETURNING "userId"
     `);
@@ -20,7 +26,5 @@ export async function GET(request: Request) {
     return true;
   });
   if (!verified) return error("Verification token is invalid or expired.", 410);
-  const destination = new URL("/notifications/", process.env.APP_URL || request.url);
-  destination.searchParams.set("email", "verified");
-  return Response.redirect(destination, 303);
+  return Response.json({ verified: true });
 }
