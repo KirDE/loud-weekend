@@ -28,7 +28,7 @@ const expected = {
     "checked",
     "Recent setlists",
     "View setlist",
-    "Profile refreshed every",
+    "Profile compared with MusicBrainz every",
   ],
   de: [
     "Auch bekannt als",
@@ -40,7 +40,7 @@ const expected = {
     "geprüft",
     "Aktuelle Setlists",
     "Setlist ansehen",
-    "Profil aktualisiert alle",
+    "mit MusicBrainz abgeglichen",
   ],
   ru: [
     "Также известен как",
@@ -52,7 +52,7 @@ const expected = {
     "проверено",
     "Недавние сетлисты",
     "Открыть сетлист",
-    "Профиль обновляется каждые",
+    "Профиль сверяется с MusicBrainz каждые",
   ],
 };
 
@@ -109,11 +109,8 @@ test("artist enrichment UI renders all labels through LanguageProvider", () => {
     "recentSetlists",
     "viewSetlist",
     "freshnessProfile",
-    "freshnessMusic",
-    "freshnessSetlists",
-    "freshnessDays",
   ]) {
-    assert.match(artistDetail, new RegExp(`t\\(\\"${key}\\"\\)`));
+    assert.match(artistDetail, new RegExp(`t\\("${key}"[),]`));
   }
   for (const englishOnly of expected.en)
     assert.ok(

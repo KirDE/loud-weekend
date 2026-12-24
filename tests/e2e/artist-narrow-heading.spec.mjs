@@ -1,7 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
-import { artist as catalogueFixture } from "../support/catalog.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
@@ -29,7 +28,7 @@ test.beforeAll(async () => {
         identityState: "UNRESOLVED",
         topTracks: [],
         recentSetlists: [],
-        freshness: catalogueFixture.freshness,
+        freshness: {},
         ...(portrait
           ? {
               imageUrl: "/icons/icon-192.png",

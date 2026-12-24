@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFile } from "node:fs/promises";
 import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +9,8 @@ import {
   publishArtistEnrichment,
   validateEnrichmentProfile,
 } from "../lib/catalog/artist-enrichment-publication.ts";
+import { boundedEnrichmentEvidence } from "../lib/catalog/artist-enrichment-state.ts";
+import { jobFailureReason } from "../lib/catalog/job-failure.ts";
 import { runEnrichment } from "../scripts/enrich-artists.mjs";
 
 test("symlinked release entrypoint runs instead of silently exiting", () => {
@@ -98,10 +99,16 @@ function database(f = fixture()) {
     audits: [],
     lease: true,
     finalLease: true,
+    // Apart from the canonical fields that the tests compare.
+    checks: {},
   });
   const db = {
     get state() {
       return state;
+    },
+    artist: {
+      findMany: async () =>
+        structuredClone(state.artists.map((a) => ({ ...a, ...state.checks[a.slug] }))),
     },
     async $transaction(fn, options) {
       assert.equal(options.isolationLevel, "Serializable");
@@ -120,6 +127,9 @@ function database(f = fixture()) {
             findUnique: async ({ where }) =>
               structuredClone(state.artists.find((a) => a.slug === where.slug) ?? null),
             update: async ({ data }) => Object.assign(artist(), data),
+            updateMany: async ({ where, data }) => {
+              for (const slug of where.slug.in) state.checks[slug] = data;
+            },
           },
           artistIdentity: {
             findUnique: async ({ where }) =>
@@ -310,23 +320,6 @@ test("bad result version and oversized batch fail closed", async () => {
   bytes.state.payload.cache.unused = "x".repeat(10_000_001);
   await assert.rejects(publishArtistEnrichment(bytes, lease), /byte bound/);
 });
-test("worker retries before schedule gate and publishes only after persisting complete result", async () => {
-  const source = (
-    await readFile(new URL("../scripts/enrich-artists.mjs", import.meta.url), "utf8")
-  ).replace(/\s+/g, " ");
-  const compact = source.replace(/\s+/g, "");
-  const firstPublication = compact.indexOf("awaitpublishArtistEnrichment(db,store)");
-  const scheduleGate = compact.indexOf("if(store.payload?.nextRunAt");
-  const lastSave = compact.lastIndexOf("awaitcheckpoint(complete)");
-  const lastPublication = compact.lastIndexOf("awaitpublishArtistEnrichment(db,store)");
-  for (const position of [firstPublication, scheduleGate, lastSave, lastPublication]) {
-    assert.ok(position >= 0, "required worker step is present");
-  }
-  assert.ok(firstPublication < scheduleGate);
-  assert.ok(lastPublication > lastSave);
-  assert.doesNotMatch(source, /writeFile|rename/);
-});
-
 test("receipt is invalidated by changed, absent, truncated or ambiguous search evidence", async () => {
   for (const mutate of [
     (p) => {
@@ -366,18 +359,20 @@ function workerOptions(db, fetchSearch, saveHook) {
         await saveHook?.(db.state.payload);
       },
     },
-    readArtists: async () => db.state.artists.map(({ slug, name }) => ({ slug, name })),
     fetchSearch,
     pause: async () => {},
     now: () => new Date("2026-10-06T00:00:00.000Z"),
   };
 }
 
-test("reentry after search checkpoint consumes durable evidence without refetch", async () => {
+const unexpectedFetch = async () => {
+  throw new Error("unexpected fetch");
+};
+
+test("a run continues after an interruption without a second request", async () => {
   const db = database();
-  db.state.payload = {};
+  db.state.payload = { spotifyStatsRun: { updated: 1 } };
   let requests = 0;
-  let crash = true;
   await assert.rejects(
     runEnrichment(
       workerOptions(
@@ -386,42 +381,51 @@ test("reentry after search checkpoint consumes durable evidence without refetch"
           requests++;
           return fixture().search;
         },
-        (p) => {
-          if (crash && p.cache?.synthetic && !p.work.completed.length) {
-            crash = false;
-            throw new Error("synthetic process interruption");
-          }
+        () => {
+          throw new Error("synthetic process interruption");
         },
       ),
     ),
     /interruption/,
   );
-  assert.equal(db.state.payload.work.complete, false);
-  assert.equal(db.state.payload.nextRunAt, null);
   assert.ok(db.state.payload.cache.synthetic);
-  const result = await runEnrichment(
-    workerOptions(db, async () => {
-      requests++;
-      throw new Error("unexpected fetch");
-    }),
-  );
+  assert.equal(db.state.artists[0].identities.length, 0);
+  const next = await runEnrichment(workerOptions(db, unexpectedFetch));
   assert.equal(requests, 1);
-  assert.equal(result.complete, true);
+  assert.equal(next.failed, 0);
   assert.equal(db.state.artists[0].identities.length, 1);
+  assert.equal(db.state.checks.synthetic.enrichmentReason, null);
+  assert.equal(
+    db.state.checks.synthetic.enrichmentCheckedAt.toISOString(),
+    "2026-10-06T00:00:00.000Z",
+  );
+  assert.deepEqual(db.state.payload.spotifyStatsRun, { updated: 1 });
+  const { artists, checks, audits } = structuredClone(db.state);
+  await runEnrichment(workerOptions(db, unexpectedFetch));
+  assert.deepEqual([db.state.artists, db.state.checks, db.state.audits], [artists, checks, audits]);
 });
 
-test("completed progress survives failure of a later artist and only unfinished work retries", async () => {
+test("a failed artist does not stop the batch and is requested again in the next run", async () => {
   const db = database();
   db.state.payload = {};
   db.state.artists.push({ ...fixture().artist, id: "other", slug: "other", name: "Other" });
-  await runEnrichment(
+  // The key of this artist looks like a credential, so its evidence is refused.
+  db.state.artists.push({ ...fixture().artist, id: "token", slug: "token", name: "Token" });
+  const summary = await runEnrichment(
     workerOptions(db, async (name) => {
       if (name === "Other") throw new Error("network failed");
-      return fixture().search;
+      return name === "Token" ? { count: 0, artists: [] } : fixture().search;
     }),
   );
-  assert.deepEqual(db.state.payload.work.completed, ["synthetic"]);
-  assert.ok(db.state.payload.result.profiles.synthetic);
+  assert.equal(summary.checked, 2);
+  assert.equal(summary.failed, 1);
+  assert.equal(db.state.artists[0].identities.length, 1);
+  assert.equal(db.state.checks.token.enrichmentReason, "invalid_provider_evidence");
+  assert.equal(db.state.checks.other, undefined);
+  assert.deepEqual(db.state.payload.enrichmentRun.failedChecks, {
+    other: "2026-10-06T00:00:00.000Z",
+  });
+  assert.doesNotMatch(JSON.stringify(db.state), /network failed/);
   const names = [];
   await runEnrichment(
     workerOptions(db, async (name) => {
@@ -430,41 +434,125 @@ test("completed progress survives failure of a later artist and only unfinished 
     }),
   );
   assert.deepEqual(names, ["Other"]);
-  assert.equal(db.state.payload.work.complete, true);
-  assert.equal(db.state.artists[0].identities.length, 1);
+  assert.equal(db.state.checks.other.enrichmentReason, "no_exact_match");
+  assert.deepEqual(db.state.payload.enrichmentRun.failedChecks, {});
 });
 
-test("restart after final checkpoint publishes before daily gate without another fetch", async () => {
+test("a resolved artist is checked again after 90 days and an unresolved one after 30", async () => {
+  for (const [firstSearch, days] of [
+    [fixture().search, 90],
+    [{ count: 0, artists: [] }, 30],
+  ]) {
+    const db = database();
+    db.state.payload = {};
+    const searches = [firstSearch, fixture().search];
+    const checkOn = (day) =>
+      runEnrichment({
+        ...workerOptions(db, async () => searches.shift()),
+        now: () => new Date(Date.UTC(2026, 0, 1 + day)),
+      });
+    await checkOn(0);
+    await checkOn(days - 1);
+    assert.equal(searches.length, 1);
+    await checkOn(days);
+    assert.equal(searches.length, 0);
+    // The repeated check publishes the new answer.
+    assert.equal(db.state.artists[0].identities.length, 1);
+    assert.equal(db.state.checks.synthetic.enrichmentReason, null);
+  }
+});
+
+test("the worker waits as long as MusicBrainz asks, also in later runs", async (t) => {
   const db = database();
   db.state.payload = {};
-  await assert.rejects(
-    runEnrichment(
-      workerOptions(
-        db,
-        async () => fixture().search,
-        (p) => {
-          if (p.work.complete) throw new Error("crash before publication");
-        },
-      ),
-    ),
-    /crash before publication/,
+  db.state.artists.push({ ...fixture().artist, id: "other", slug: "other", name: 'The "Other"' });
+  const responses = [
+    new Response(null, { status: 503, headers: { "retry-after": "20" } }),
+    Response.json(fixture().search),
+    new Response(null, { status: 429, headers: { "retry-after": "7200" } }),
+    Response.json({ count: 0, artists: [] }),
+  ];
+  const queries = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    queries.push(new URL(url).searchParams.get("query"));
+    return responses.shift();
+  });
+  const pauses = [];
+  const runAt = (hour) =>
+    runEnrichment({
+      ...workerOptions(db),
+      pause: async (ms) => pauses.push(ms),
+      now: () => new Date(Date.UTC(2026, 9, 6, hour)),
+    });
+  const first = await runAt(0);
+  assert.deepEqual(pauses, [20_000, 1100]);
+  assert.equal(first.checked, 1);
+  assert.equal(first.pausedUntil, "2026-10-06T02:00:00.000Z");
+  const second = await runAt(1);
+  assert.equal(queries.length, 3);
+  assert.equal(second.deferred, 1);
+  assert.equal((await runAt(2)).checked, 1);
+  assert.deepEqual(queries, [
+    'artist:"Synthetic Artist"',
+    'artist:"Synthetic Artist"',
+    'artist:"The \\"Other\\""',
+    'artist:"The \\"Other\\""',
+  ]);
+});
+
+test("a short Retry-After on every attempt delays the next artist but does not end the run", async (t) => {
+  const db = database();
+  db.state.payload = {};
+  db.state.artists.push({ ...fixture().artist, id: "other", slug: "other", name: "Other" });
+  let requests = 0;
+  t.mock.method(globalThis, "fetch", async () =>
+    ++requests <= 4
+      ? new Response(null, { status: 503, headers: { "retry-after": "5" } })
+      : Response.json({ count: 0, artists: [] }),
   );
-  assert.equal(db.state.artists[0].identities.length, 0);
-  assert.equal(db.state.payload.work.complete, true);
-  assert.ok(db.state.payload.nextRunAt);
-  await runEnrichment(
-    workerOptions(db, async () => {
-      throw new Error("must not fetch");
-    }),
+  const pauses = [];
+  const summary = await runEnrichment({
+    ...workerOptions(db),
+    pause: async (ms) => pauses.push(ms),
+  });
+  assert.equal(requests, 5);
+  assert.deepEqual(pauses, [5000, 5000, 8000, 5000]);
+  assert.deepEqual(
+    [summary.checked, summary.failed, summary.deferred, summary.pausedUntil],
+    [1, 1, 0, null],
   );
-  assert.equal(db.state.artists[0].identities.length, 1);
-  const snapshot = structuredClone(db.state);
-  await runEnrichment(
-    workerOptions(db, async () => {
-      throw new Error("must not fetch");
-    }),
-  );
-  assert.deepEqual(db.state, snapshot);
+  assert.equal(db.state.checks.synthetic, undefined);
+  assert.equal(db.state.checks.other.enrichmentReason, "no_exact_match");
+});
+
+test("a link from the Spotify identity job counts only for the same MusicBrainz artist", async () => {
+  for (const [linkedUrl, reason] of [
+    [url, null],
+    [`https://musicbrainz.org/artist/${otherId}`, "protected_field"],
+  ]) {
+    const db = database();
+    db.state.artists[0].identityState = "LINKED";
+    db.state.artists[0].provenance = [
+      { field: "spotifyIdentity", source: "musicbrainz", url: linkedUrl, position: 0 },
+    ];
+    await publishArtistEnrichment(db, lease);
+    assert.equal(db.state.checks.synthetic.enrichmentReason, reason);
+    assert.equal(db.state.artists[0].identities.length, reason ? 0 : 1);
+    assert.deepEqual(db.state.artists[0].genres, reason ? [] : ["metal"]);
+  }
+});
+
+test("imported evidence leaves the state only after its publication", async () => {
+  const db = database();
+  const evidence = { ...db.state.payload.result, profiles: {} };
+  const importedEvidence = { hash: boundedEnrichmentEvidence(evidence), evidence };
+  db.state.payload.importedEvidence = importedEvidence;
+  await runEnrichment(workerOptions(db, unexpectedFetch));
+  assert.deepEqual(db.state.audits[0].evidence.importedEvidence, importedEvidence);
+  assert.equal(db.state.payload.importedEvidence, undefined);
+  db.state.payload = { importedEvidence };
+  await runEnrichment(workerOptions(db, unexpectedFetch));
+  assert.deepEqual(db.state.payload.importedEvidence, importedEvidence);
 });
 
 test("a checkpoint result without cache bypasses its daily gate and obtains provider evidence", async () => {
@@ -482,38 +570,6 @@ test("a checkpoint result without cache bypasses its daily gate and obtains prov
   assert.ok(
     db.state.audits[0].metadata.reviews.some((r) => r.reason === "missing_provider_search"),
   );
-});
-
-test("a scheduled refresh publishes the new provider evidence, not the prior cache", async () => {
-  const db = database();
-  db.state.payload = {
-    cache: { synthetic: { count: 0, artists: [] } },
-    work: { fingerprint: "previous-run", completed: ["synthetic"], complete: true },
-    nextRunAt: "2026-10-05T00:00:00.000Z",
-  };
-  const freshSearch = fixture().search;
-  const requestedNames = [];
-  const result = await runEnrichment(
-    workerOptions(db, async (name) => {
-      requestedNames.push(name);
-      return freshSearch;
-    }),
-  );
-  assert.deepEqual(requestedNames, ["Synthetic Artist"]);
-  assert.equal(result.complete, true);
-  assert.deepEqual(db.state.payload.cache.synthetic, freshSearch);
-  assert.deepEqual(db.state.payload.publication.reviews, []);
-  assert.equal(db.state.artists[0].identities.length, 1);
-
-  const snapshot = structuredClone(db.state);
-  await runEnrichment(
-    workerOptions(db, async (name) => {
-      requestedNames.push(name);
-      return freshSearch;
-    }),
-  );
-  assert.deepEqual(requestedNames, ["Synthetic Artist"]);
-  assert.deepEqual(db.state, snapshot);
 });
 
 test("unsafe and oversized checkpoint evidence fails closed without writes", async () => {
@@ -537,7 +593,12 @@ test("unsafe and oversized checkpoint evidence fails closed without writes", asy
     const db = database();
     mutate(db.state.payload.result);
     const snapshot = structuredClone(db.state);
-    await assert.rejects(publishArtistEnrichment(db, lease), /Unsafe|bound/);
+    await assert.rejects(publishArtistEnrichment(db, lease), (error) => {
+      assert.match(error.message, /Unsafe|bound/);
+      // The journal names the reason.
+      assert.equal(jobFailureReason(error), error.message);
+      return true;
+    });
     assert.deepEqual(db.state, snapshot);
   }
 });

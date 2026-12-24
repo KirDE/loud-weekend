@@ -69,7 +69,7 @@ cleanup_install() {
       fi
       if [[ -n "${paused_provider_timers[*]:-}" ]]; then
         exec 6<&- 7<&-
-        put_back "playlist timers" resume_provider_timers
+        put_back "playlist and enrichment timers" resume_provider_timers
       fi
     elif [[ "$db_due_assets_armed" == true || "$scheduler_assets_armed" == true ]]; then
       # Current may have moved or lost its stamp: leave the installed assets
@@ -470,6 +470,7 @@ UNIT
 }
 install_collection_timer artist-identities '*-*-* *:17:00 UTC'
 install_collection_timer spotify-stats '*-*-* *:37:00 UTC'
+install_collection_timer artist-enrichment '*-*-* *:47:00 UTC'
 # Independent provider workers use only the durable database queue.
 install_collection_timer playlists-db '*-*-* *:00/10:00 UTC'
 install_collection_timer playlists-youtube '*-*-* *:03/10:00 UTC'

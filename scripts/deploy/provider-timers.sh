@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Timer lifecycle for the two current provider workers. Never interrupt services:
+# Timer lifecycle for the current provider workers. Never interrupt services:
 # an acknowledged provider mutation may still be awaiting readback.
+provider_jobs=(playlists-db playlists-youtube artist-enrichment)
 paused_provider_timers=()
 pause_provider_timers() {
-  local failed=false load unit
-  for provider_job in playlists-db playlists-youtube; do
+  local failed=false load unit provider_job
+  for provider_job in "${provider_jobs[@]}"; do
     unit="$service-collection-$provider_job.timer"
     load="$(systemctl show --property=LoadState --value "$unit" 2>/dev/null)" || { failed=true; continue; }
     case "$load" in
@@ -28,10 +29,11 @@ resume_provider_timers() {
   [[ "$failed" == false ]]
 }
 install_provider_timers() {
-  if ! systemctl enable --now "$service-collection-playlists-db.timer" ||
-     ! systemctl enable --now "$service-collection-playlists-youtube.timer"; then
+  local provider_job
+  for provider_job in "${provider_jobs[@]}"; do
+    systemctl enable --now "$service-collection-$provider_job.timer" && continue
     pause_provider_timers || true
     echo 'provider timer installation failed' >&2
     return 6
-  fi
+  done
 }

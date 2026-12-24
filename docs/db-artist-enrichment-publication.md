@@ -1,22 +1,59 @@
 # Artist enrichment publication
 
-Enrichment evidence, provider cache, work progress and publication receipts live
-in OperationalState. Each invocation validates the current checkpoint rather than
-converting historical formats. Imported provenance is retained as
-`importedEvidence: {hash, evidence}` and is validated before publication; it never
-authorizes a provider identity or bypasses review on its own.
+The hourly `artist-enrichment` job (`scripts/enrich-artists.mjs`) looks up catalogue artists
+in MusicBrainz and fills missing identities, origins, genres and links. It never replaces a
+stored value.
+
+## Batches
+
+Each run requests at most 100 artists, never-checked artists first, then the oldest check. The
+order and the limit come from [`lib/catalog/artist-batch.ts`](artist-lineup-sorts-spotify-stats.md).
+The publication stores the check with each artist, so the next run continues with the others:
+
+- `Artist.enrichmentCheckedAt` is the time of the last completed check.
+- `Artist.enrichmentReason` says why it established no identity, for example `no_exact_match`,
+  `multiple_exact_matches` or `truncated_provider_search`. It is empty for a resolved artist.
+
+A resolved artist is checked again after 90 days, an unresolved one after 30. The artist page
+names the interval and the date only for a resolved artist.
+
+Requests keep a distance of 1.1 seconds. A run waits up to 60 seconds if `Retry-After` asks for it.
+A longer wait ends the run, and later runs send no request before that time. A run also ends after
+15 minutes. When an artist gets no usable answer, the run continues, and `enrichmentRun.failedChecks`
+in the job state keeps the time: the artist waits behind older checks and stays due.
+
+## Evidence and publication
+
+The searches, the result and the publication receipt of the current batch live in the
+`artist-enrichment` row of OperationalState, whose lease the Spotify statistics job shares. The next
+batch replaces them after their publication; the audit entry `ARTIST_ENRICHMENT_PUBLICATION`
+keeps the result, the review reasons and the searches of unresolved artists. An interrupted run is
+published first by the next run. Imported provenance (`importedEvidence: {hash, evidence}`) is
+validated and moves to the audit entry in the same way; it never authorizes a provider identity or
+bypasses review on its own.
 
 A leased publisher verifies canonical names, bounded provider searches, cross-
 provider identity evidence and policy before updating profiles. Homonyms and
-incomplete searches stay in review. Result/cache/provenance hashes invalidate a
-previous receipt when evidence changes. Resuming work retains completed profiles
-and unfinished reviews rather than starting a new batch.
+incomplete searches stay in review. An artist that the Spotify identity job has linked gets a
+MusicBrainz identity only if that link came through the same MusicBrainz artist. Result/cache/provenance
+hashes invalidate a previous receipt when evidence changes.
 
-Bounds:1000 profile/review entries,10MB serialized evidence, bounded object depth
+Bounds of one batch: 1000 profile/review entries, 10 MB serialized evidence, bounded object depth
 and string length; credential-bearing evidence is refused without being echoed.
-Tests cover current identity resolution, evidence integrity, lease fencing,
-idempotent publication and restart behavior. Schema-history data normalization is
-not a runtime compatibility layer or recurring transition test.
+
+## Operation
+
+`festival-radar-collection-artist-enrichment.timer` starts the job at minute 47. A deployment switches
+the timer off and on together with the playlist timers. After each complete run
+`shared/collection-jobs/artist-enrichment/latest.json` contains:
+
+- `checked`, `failed`, `deferred` (due, but left for a later run) and `changed` fields of this run,
+  and `pausedUntil`, the end of the last long wait that MusicBrainz asked for;
+- `catalogue`: all artists, how many are checked and resolved, the unresolved ones by reason, and how
+  many have genres and an origin.
+
+A failed run writes its reason to the journal and keeps the previous file:
+`journalctl -u festival-radar-collection@artist-enrichment.service`.
 
 ## Reviewed Spotify identities
 

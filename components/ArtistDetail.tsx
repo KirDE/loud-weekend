@@ -5,7 +5,7 @@ import { editionOnHiatus } from "@/lib/edition-lifecycle";
 import Link from "./CatalogLink";
 import { CorrectionReportForm } from "./CorrectionReportForm";
 import type { Festival } from "@/lib/domain/festival";
-import type { ArtistProfile } from "@/lib/domain/artist";
+import { type ArtistProfile, profileCheckDays } from "@/lib/domain/artist";
 import { useLanguage } from "./LanguageProvider";
 import { publicHistoryCopy } from "@/lib/catalog/public-history-copy";
 import { countedNoun } from "@/lib/festival-count";
@@ -63,7 +63,7 @@ export function ArtistDetail({
     Object.values(artist.identities).some(Boolean) ||
     artist.spotifyStats ||
     artist.provenance.length > 0 ||
-    artist.freshness;
+    artist.profileCheckedAt;
   return (
     <div className="artistPage">
       <div className="artistToolbar">
@@ -233,11 +233,10 @@ export function ArtistDetail({
               {item.field}: {item.source} · {t("checked")} {item.checkedAt}
             </a>
           ))}
-          {artist.freshness && (
+          {artist.profileCheckedAt && (
             <p className="freshnessNote">
-              {t("freshnessProfile")} {artist.freshness.profile.cadenceDays} {t("freshnessDays")};{" "}
-              {t("freshnessMusic")} {artist.freshness.music.cadenceDays} {t("freshnessDays")};{" "}
-              {t("freshnessSetlists")} {artist.freshness.setlists.cadenceDays} {t("freshnessDays")}.
+              {t("freshnessProfile", { days: profileCheckDays })} · {t("checked")}{" "}
+              {artist.profileCheckedAt}
             </p>
           )}
         </details>
