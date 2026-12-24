@@ -261,7 +261,7 @@ test(
 test("canonical genuine TBA route retains badge, missing dates, and empty tracking lineup", async () => {
   const html = await renderEdition(makeEdition());
   assert.match(html, /<span class="status tba">Catalogue record pending<\/span>/);
-  assert.match(html, /<p class="detailDate">Dates TBA<\/p>/);
+  assert.match(html, /<p class="detailDate">No confirmed dates yet<\/p>/);
   assert.match(html, /No current acts listed/);
   assert.match(html, /This is an explicit tracking state, not an empty confirmed lineup\./);
   assert.doesNotMatch(html, /lineupGrid|partial record|complete record/);
@@ -276,7 +276,7 @@ test("canonical route preserves partial facts and explicit completeness for othe
     const html = await renderEdition(makeEdition(facts));
     assert.match(html, /<span class="status partial">partial record<\/span>/);
     assert.doesNotMatch(html, /Catalogue record pending|complete record/);
-    if (!facts.startDate) assert.match(html, /Dates TBA/);
+    if (!facts.startDate) assert.match(html, /No confirmed dates yet/);
     if (!facts.headliners && !facts.lineup) assert.match(html, /No current acts listed/);
   }
   for (const completeness of ["partial", "complete"]) {

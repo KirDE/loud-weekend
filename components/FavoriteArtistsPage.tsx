@@ -26,7 +26,7 @@ const labels = {
     noShows: "No current appearances in the catalogue.",
     unavailable: "Saved artist not currently listed",
     remove: "Remove",
-    dates: "Dates TBA",
+    dates: "No confirmed dates yet",
   },
   de: {
     title: "Meine Künstler",

@@ -16,7 +16,9 @@ date are real calendar dates in the right order and belong to the edition year. 
 start date alone counts as one day. Publication refuses other dates, and
 `lib/festival-dates.ts` holds the check for pages. The guides, the season calendar,
 the edition page, the share image, the festival page and the planner all follow this
-rule. An edition on hiatus shows its notice instead of dates.
+rule. An edition on hiatus shows its notice instead of dates. Without dates, a page
+says that we have no confirmed ones, not that the organizer has not announced any:
+a source that we could not read looks the same in the catalogue.
 
 A page never hides published dates because no `EditionProvenance` row supports them.
 That evidence appears as a [source note](ingestion-persistence.md#source-notes-on-edition-pages).

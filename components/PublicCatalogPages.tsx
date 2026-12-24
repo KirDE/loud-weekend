@@ -51,7 +51,7 @@ const copy = {
     archived: "Archived editions",
     future: "Future tracking",
     futureEmpty: "No officially announced future editions are being tracked yet.",
-    datesTba: "Dates TBA",
+    datesTba: "No confirmed dates yet",
     archivedArtists: (n: number) =>
       n + pluralForm("en", n, { one: " archived artist", other: " archived artists" }),
     openEdition: "Open edition →",
@@ -62,7 +62,8 @@ const copy = {
       n +
       " provenance-aware " +
       pluralForm("en", n, { one: "record", other: "records" }) +
-      ". TBA means the official source has not yet published the field.",
+      ". If a detail is missing, we have not confirmed it yet. " +
+      "Check the official festival website for the latest information.",
     artistsRecorded: (n: number) =>
       n + pluralForm("en", n, { one: " artist recorded", other: " artists recorded" }),
     archiveBack: "← Archive and future tracking",
@@ -126,7 +127,8 @@ const copy = {
     records: (n: number) =>
       n +
       pluralForm("de", n, { one: " Ausgabe", other: " Ausgaben" }) +
-      " mit Quellenangaben. Offene Angaben wurden von offizieller Seite noch nicht veröffentlicht.",
+      " mit Quellenangaben. Offene Angaben haben wir noch nicht bestätigt; " +
+      "den aktuellen Stand nennt die offizielle Festival-Website.",
     artistsRecorded: (n: number) =>
       n + pluralForm("de", n, { one: " erfasster Künstler", other: " erfasste Künstler" }),
     archiveBack: "← Archiv und künftige Ausgaben",
@@ -180,7 +182,7 @@ const copy = {
       " объявления конкретного года.",
     archived: "Архивные выпуски",
     future: "Будущие выпуски",
-    futureEmpty: "Пока нет официально объявленных будущих выпусков.",
+    futureEmpty: "Пока мы не отслеживаем ни одного официально объявленного будущего выпуска.",
     datesTba: "Даты уточняются",
     archivedArtists: (n: number) => "Артистов в архиве: " + n,
     openEdition: "Открыть выпуск →",
@@ -190,7 +192,8 @@ const copy = {
     records: (n: number) =>
       "Записей с указанием источников: " +
       n +
-      ". Неизвестные сведения ещё не опубликованы официально.",
+      ". Недостающие сведения мы пока не подтвердили; " +
+      "актуальная информация — на официальном сайте фестиваля.",
     artistsRecorded: (n: number) => "Артистов в записи: " + n,
     archiveBack: "← Архив и будущие выпуски",
     backEdition: (year: number) => "← Выпуски " + year + " года",
@@ -204,7 +207,7 @@ const copy = {
     partialRecord: "частичная запись",
     pendingRecord: "Запись каталога уточняется",
     lineupStatus: "Состояние лайнапа",
-    noArtists: "Нет действующих анонсов",
+    noArtists: "Артисты не указаны",
     trackingNotice: "Выпуск отслеживается; пустой лайнап не означает подтверждённый состав.",
     provenance: "Источники данных",
     snapshot: "Неизменяемый снимок сохранён",

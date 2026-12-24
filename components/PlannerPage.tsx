@@ -65,7 +65,7 @@ const plannerLabels: Record<Language, PlannerLabels> = {
     calendar: "PERSONAL CALENDAR",
     empty: "No festivals saved yet.",
     emptyHelp: "Open a festival and choose Save, Going, or Maybe.",
-    datesTba: "Dates TBA",
+    datesTba: "No confirmed dates yet",
     noStatus: "No status",
     going: "Going",
     maybe: "Maybe",

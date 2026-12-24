@@ -505,7 +505,7 @@ const { code: seasonCode } = await transform(
 );
 
 for (const [locale, leftOut, unknown, hiatus] of [
-  ["en", "Left out of the season calendar:", "Dates TBA", "Edition on hiatus"],
+  ["en", "Left out of the season calendar:", "No confirmed dates yet", "Edition on hiatus"],
   ["de", "Nicht im Saisonkalender enthalten:", "Termine offen", "Festivalausgabe pausiert"],
   ["ru", "Не вошли в календарь сезона:", "Даты уточняются", "Фестиваль на паузе"],
 ]) {
