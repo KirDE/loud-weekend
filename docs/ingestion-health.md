@@ -14,6 +14,7 @@ state of each source in PostgreSQL. One source runs per call. A failure affects 
 - The audit entry `ingestion.recipe.collection-failed` names the failing step and its reason, also for an admin
   refresh, or the name and code of an unexpected error in a scheduled check. `ingestion.recipe.claim-refused`
   states why a check could not start, for example because the approval no longer matches the selected recipe.
+  For a recipe with camping or arrival facts it names a changed city, country or official host of the festival.
   Neither entry contains page text or the message of an unexpected error.
 - After 21 days of failures the source is marked deprecated. Its weekly checks continue, and the next
   success clears the mark. Published facts stay. The site shows an edition as deprecated only when all

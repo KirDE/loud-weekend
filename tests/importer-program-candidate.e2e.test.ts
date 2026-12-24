@@ -1559,6 +1559,44 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
   assert.deepEqual(await f.lineup(), before);
 }
 
+test("a refused check names the changed place or official host of the festival", async (t) => {
+  const f = await fixture(t, undefined, "Town", "camping");
+  const where = { id: f.source.id };
+  const approved = { city: "Town", countryCode: "DE", officialUrl: f.url };
+  for (const [change, names] of [
+    [{ officialUrl: "https://moved.example.test/" }, "official host"],
+    [{ city: "Moved Town" }, "city"],
+    [{ countryCode: "FR", officialUrl: "https://moved.example.test/" }, "country, official host"],
+  ] as const) {
+    await db.festival.update({ where: { slug: f.slug }, data: { ...approved, ...change } });
+    await db.festivalSource.update({
+      where,
+      data: { nextRunAt: new Date(0), consecutiveFailures: 0 },
+    });
+    const now = new Date();
+    assert.deepEqual(await claimNextDueSource(db, { owner: randomUUID(), ttlMs: 120_000, now }), {
+      kind: "recipeBlocked",
+      reason: "selectionNotApplicable",
+    });
+    const source = await f.state();
+    assert.equal(source.lastError, "pre_attempt_error");
+    assert.equal(source.consecutiveFailures, 1);
+    assert.equal(source.nextRunAt!.getTime() - now.getTime(), 3600_000);
+    const refusal = await db.adminAuditEntry.findFirstOrThrow({
+      where: {
+        resourceKey: f.source.id,
+        action: "ingestion.recipe.claim-refused",
+        createdAt: now,
+      },
+    });
+    assert.deepEqual(refusal.metadata, {
+      outcome: "pre_attempt_error",
+      reason: "selectionNotApplicable",
+      message: `Festival no longer matches the approved recipe scope: ${names}`,
+    });
+  }
+});
+
 test("admin refresh holds an otherwise publishable candidate until normal ingestion", async (t) => {
   const f = await fixture(t);
   const quiet = await f.observe();
