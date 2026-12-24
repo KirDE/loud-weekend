@@ -5,7 +5,7 @@ import { useState } from "react";
 import type { DiscoveryLineups } from "@/lib/discovery-sort";
 import { discoveryArtistChoices, type SuggestionArtist } from "@/lib/discovery-suggestions";
 import type { Festival } from "@/lib/domain/festival";
-import { favoriteArtistSlug } from "@/lib/favorite-artists";
+import { artistLabels, namedFavorites } from "@/lib/favorite-artists";
 import { ArtistFavoriteButton, UnsavedPlanNotice, useLocalPlanner } from "./LocalPlanner";
 import { useLanguage } from "./LanguageProvider";
 
@@ -67,14 +67,9 @@ export function FavoriteArtistsPage({
   const copy = labels[language];
   const planner = useLocalPlanner();
   const [query, setQuery] = useState("");
-  const bySlug = new Map(artists.map((artist) => [artist.slug, artist]));
-  const saved = new Map<string, Artist>();
-  const unavailable: string[] = [];
-  for (const key of planner.favoriteArtists) {
-    const artist = bySlug.get(favoriteArtistSlug(key, lineups.legacyFavoriteSlugs) ?? "");
-    if (artist) saved.set(artist.slug, artist);
-    else unavailable.push(key);
-  }
+  const favorites = namedFavorites(planner.favoriteArtists, artists, lineups.legacyFavoriteSlugs);
+  const saved = favorites.flatMap(({ artist }) => artist ?? []);
+  const unavailable = favorites.filter(({ artist }) => !artist);
 
   // No favorites are passed, so a result keeps its place when it is saved.
   const matches = discoveryArtistChoices(query, artists, new Set(), locale).slice(0, 12);
@@ -93,13 +88,7 @@ export function FavoriteArtistsPage({
       : date.format(start);
   };
 
-  const nameCounts = new Map<string, number>();
-  for (const { name } of artists) {
-    const key = name.toLocaleLowerCase(locale);
-    nameCounts.set(key, (nameCounts.get(key) ?? 0) + 1);
-  }
-  const artistLabel = ({ name, slug }: Artist) =>
-    (nameCounts.get(name.toLocaleLowerCase(locale)) ?? 0) > 1 ? name + " · " + slug : name;
+  const artistLabel = artistLabels(artists);
 
   function artistLink(artist: Artist) {
     return <Link href={`/${language}/artists/${artist.slug}/`}>{artistLabel(artist)}</Link>;
@@ -120,9 +109,9 @@ export function FavoriteArtistsPage({
         <>
           <section className="plannerSection" aria-labelledby="favorite-appearances">
             <h2 id="favorite-appearances">{copy.heading}</h2>
-            {saved.size === 0 && unavailable.length === 0 && <p>{copy.empty}</p>}
+            {favorites.length === 0 && <p>{copy.empty}</p>}
             <div className="favoriteArtistList">
-              {[...saved.values()]
+              {saved
                 .sort((a, b) => a.name.localeCompare(b.name, locale))
                 .map((artist) => {
                   const appearances = byDate.filter((festival) =>
@@ -165,10 +154,10 @@ export function FavoriteArtistsPage({
                     </article>
                   );
                 })}
-              {unavailable.map((key) => (
+              {unavailable.map(({ key, name }) => (
                 <article key={key}>
                   <div>
-                    <strong>{key.replace(/^artist:/, "")}</strong>
+                    <strong>{name}</strong>
                     <span>{copy.unavailable}</span>
                   </div>
                   <button

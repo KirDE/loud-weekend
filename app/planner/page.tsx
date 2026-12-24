@@ -13,7 +13,7 @@ export default async function Planner() {
     <PlannerPage
       festivals={festivals}
       years={seasonYears(publicSeasonEditions(editions))}
-      catalogueArtists={artists.map(({ name, slug, aliases }) => ({ name, slug, aliases }))}
+      catalogueArtists={artists.map(({ name, slug }) => ({ name, slug }))}
       lineups={discoveryLineups}
     />
   );
