@@ -7,7 +7,7 @@ import { correctionQueueLabel } from "./CorrectionQueue";
 
 import { AdminBiographyReview } from "./AdminBiographyReview";
 import { AdminSocialLinkReview } from "./AdminSocialLinkReview";
-import { startTransition, useEffect, useMemo, useOptimistic, useState } from "react";
+import { startTransition, useEffect, useMemo, useOptimistic, useRef, useState } from "react";
 import type { Festival } from "@/lib/domain/festival";
 import type { AuditEntry, ParserRun, ReviewChange } from "@/lib/admin";
 import {
@@ -16,6 +16,7 @@ import {
   type AdminQueuePage,
   type AdminQueueQuery,
 } from "@/lib/admin-queue";
+import { holdDecisionFocus } from "@/lib/decision-focus";
 import { AdminQueuePager } from "./AdminQueuePager";
 import type { NewFestivalDraft } from "./SubmissionNewFestival";
 import type { FollowOnDraft } from "./SubmissionFollowOnEdition";
@@ -114,7 +115,11 @@ export function AdminConsole({
   }));
   const editSubmission = (reference: string, edit: Partial<Submission>) =>
     setSubmissionEdits((items) => ({ ...items, [reference]: { ...items[reference], ...edit } }));
-  const [notice, setNotice] = useState<Notice | null>(null);
+  const main = useRef<HTMLElement>(null);
+  const [notice, showNotice] = useState<(Notice & { id: number }) | null>(null);
+  // Screen readers skip a repeated message unless it comes as a new element.
+  const setNotice = (next: Notice | null) =>
+    showNotice((shown) => next && { ...next, id: (shown?.id ?? 0) + 1 });
   const [refreshing, setRefreshing] = useState(false);
   const [artistQuery, setArtistQuery] = useState("");
   const [selectedArtistSlug, setSelectedArtistSlug] = useState("");
@@ -155,6 +160,7 @@ export function AdminConsole({
   };
 
   const decide = async (id: string, status: "approved" | "rejected") => {
+    const moveFocus = holdDecisionFocus(main.current);
     try {
       const response = await fetch(`/api/admin/changes/${id}`, {
         method: "POST",
@@ -164,11 +170,13 @@ export function AdminConsole({
       if (response.status === 409) {
         const body = await response.json();
         if (body?.status === "CONFLICT") {
+          moveFocus();
           setDecisions((items) => ({ ...items, [id]: "conflict" }));
           return setNotice({ key: "conflict" });
         }
       }
       if (!response.ok) return setNotice({ key: failureKey(response.status, "decisionFailed") });
+      moveFocus();
       setDecisions((items) => ({ ...items, [id]: status }));
       setNotice({ key: "decisionNotice" });
     } catch {
@@ -177,6 +185,7 @@ export function AdminConsole({
   };
 
   const decideSubmission = async (reference: string, status: "approved" | "rejected") => {
+    const moveFocus = holdDecisionFocus(main.current);
     try {
       const response = await fetch(`/api/admin/submissions/${reference}`, {
         method: "POST",
@@ -184,6 +193,7 @@ export function AdminConsole({
         body: JSON.stringify({ decision: status === "approved" ? "approve" : "reject" }),
       });
       if (!response.ok) return setNotice({ key: failureKey(response.status, "submissionFailed") });
+      moveFocus();
       editSubmission(reference, { status });
       setNotice({ key: "decisionNotice" });
     } catch {
@@ -298,11 +308,11 @@ export function AdminConsole({
         <Link href="/admin/corrections/">{correctionQueueLabel[language]}</Link>
         <a href="/">← {ta("publicSite")}</a>
       </nav>
-      <section className="adminMain">
+      <section className="adminMain" ref={main}>
         <header className="adminHeader">
           <div>
             <div className="eyebrow">{ta("operations")}</div>
-            <h2>
+            <h2 tabIndex={-1}>
               {section === "review"
                 ? ta("detectedChanges")
                 : section === "content"
@@ -325,14 +335,16 @@ export function AdminConsole({
             </span>
           )}
         </header>
-        {notice && (
-          <div className="adminNotice" role="status" aria-live="polite">
-            {ta(notice.key, notice.values)}
-            <button onClick={() => setNotice(null)} aria-label={ta("dismiss")}>
-              ×
-            </button>
-          </div>
-        )}
+        <div role="status" aria-live="polite">
+          {notice && (
+            <div className="adminNotice" key={notice.id}>
+              {ta(notice.key, notice.values)}
+              <button onClick={() => setNotice(null)} aria-label={ta("dismiss")}>
+                ×
+              </button>
+            </div>
+          )}
+        </div>
 
         {section === "review" && (
           <div className="reviewList">
@@ -375,7 +387,12 @@ export function AdminConsole({
             />
             {!changes.length && <p>{ta("noChanges")}</p>}
             {changes.map((change) => (
-              <article className={`reviewCard ${change.status}`} key={change.id}>
+              <article
+                className={`reviewCard ${change.status}`}
+                key={change.id}
+                tabIndex={-1}
+                aria-label={`${change.festival} · ${change.field}`}
+              >
                 <div className="reviewMeta">
                   <span className={change.conflict ? "risk" : "safe"}>
                     {change.conflict ? ta("conflict") : `${change.confidence}% ${ta("confidence")}`}
@@ -423,7 +440,12 @@ export function AdminConsole({
             />
             {!submissions.length && <p>{ta("noSubmissions")}</p>}
             {submissions.map((item) => (
-              <article className={`reviewCard ${item.status}`} key={item.reference}>
+              <article
+                className={`reviewCard ${item.status}`}
+                key={item.reference}
+                tabIndex={-1}
+                aria-label={`${item.name} · ${item.year}`}
+              >
                 <div className="reviewMeta">
                   <span className={item.status === "pending" ? "risk" : "safe"}>
                     {ta(item.status)}
@@ -619,7 +641,7 @@ export function AdminConsole({
                     <label>
                       {ta("canonicalName")}
                       <input
-                        defaultValue={selectedArtist.name}
+                        value={artistDraft.canonicalName ?? selectedArtist.name}
                         onChange={(event) =>
                           setArtistDraft((value) => ({
                             ...value,
@@ -632,7 +654,7 @@ export function AdminConsole({
                       {ta("officialUrl")}
                       <input
                         type="url"
-                        defaultValue={selectedArtist.officialUrl}
+                        value={artistDraft.officialUrl ?? selectedArtist.officialUrl ?? ""}
                         placeholder="https://…"
                         onChange={(event) =>
                           setArtistDraft((value) => ({ ...value, officialUrl: event.target.value }))

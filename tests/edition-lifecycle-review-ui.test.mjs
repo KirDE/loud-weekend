@@ -325,6 +325,7 @@ async function loadAdminConsole(hooks, refresh, fetcher) {
     react: {
       useMemo: (fn) => fn(),
       useOptimistic: (value) => [value, () => {}],
+      useRef: () => ({ current: null }),
       startTransition: (run) => run(),
       ...hooks,
     },
@@ -472,7 +473,7 @@ for (const [status, code, message] of [
     assert.deepEqual(calls, [["/api/admin/refresh/example?year=2027", "POST"]]);
     const denied = status === "DENIED";
     assert.equal(refreshes, denied ? 0 : 1);
-    const notice = elements(view(), "div").find((d) => d.role === "status");
+    const notice = elements(view(), "div").find((d) => d.className === "adminNotice");
     assert.equal(notice.children[0], message);
     click("diagnostics");
     const logs = elements(view(), "pre");

@@ -2559,6 +2559,7 @@ main {
 }
 
 .adminNotice {
+  min-height: 48px;
   background: var(--acid);
   padding: 14px 18px;
   margin-bottom: 18px;
@@ -3073,10 +3074,6 @@ main {
 .adminShell :is(a, button, input, select, textarea):focus-visible {
   outline: 3px solid var(--orange);
   outline-offset: 3px;
-}
-
-.adminNotice[role="status"] {
-  min-height: 48px;
 }
 
 /* Account sync and sharing */
