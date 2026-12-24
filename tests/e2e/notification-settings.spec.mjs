@@ -134,6 +134,13 @@ test("operation feedback follows the selected German and Russian language", asyn
   await page.locator(".notificationForm select").nth(1).selectOption("ARTIST_ADDED");
   await page.locator(".notificationForm .primaryButton").click();
   await expect(page.getByRole("status")).toHaveText("Gespeichert.");
+  const germanTest = page.getByRole("button", { name: "Test senden" });
+  await germanTest.click();
+  await expect(page.getByRole("status")).toHaveText("Test eingeplant.");
+  await germanTest.click();
+  await expect(page.getByRole("status")).toHaveText(
+    "Bitte warte eine Minute und versuche es dann erneut.",
+  );
 
   await page.locator(".languagePicker select").selectOption("ru");
   await expect(page).toHaveURL(/\/en\/notifications\/$/);
@@ -144,6 +151,8 @@ test("operation feedback follows the selected German and Russian language", asyn
   await page.locator(".notificationForm select").nth(1).selectOption("ARTIST_ADDED");
   await page.locator(".notificationForm .primaryButton").click();
   await expect(page.getByRole("status")).toHaveText("Сохранено.");
+  await page.getByRole("button", { name: "Отправить тест" }).click();
+  await expect(page.getByRole("status")).toHaveText("Подождите минуту и попробуйте ещё раз.");
 });
 
 test("canonical artist watches persist, disable and delete in EN/DE/RU on narrow and wide screens", async ({

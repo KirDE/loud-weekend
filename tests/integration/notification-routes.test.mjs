@@ -536,3 +536,54 @@ test("canonical artist scope API validates identity, ownership, opt-in, concurre
   await db.user.delete({ where: { id: user.id } });
   assert.equal(await db.notificationDelivery.count({ where: { userId: user.id } }), 0);
 });
+
+test("stored subscriptions and channel tests of one account stay bounded", async () => {
+  const client = new Client();
+  const email = "bounded-notifications@example.test";
+  await client.json("/api/auth/register", "POST", {
+    email,
+    password: "correct horse battery staple",
+  });
+  const user = await db.user.update({ where: { email }, data: { emailVerifiedAt: new Date() } });
+  const enroll = (channel, endpoint, metadata) =>
+    client.json("/api/notifications/subscriptions", "PUT", { channel, endpoint, metadata });
+  const stored = async (channel) =>
+    (
+      await db.notificationSubscription.findMany({
+        where: { userId: user.id, channel },
+        orderBy: { updatedAt: "asc" },
+      })
+    ).map((item) => item.endpoint);
+  const browser = (index) => `https://push.example.test/${index}`;
+
+  // The largest browser subscription that the endpoint limit allows.
+  const endpoint = browser("x".repeat(2048 - browser("").length));
+  const keys = { p256dh: "k".repeat(87), auth: "a".repeat(22) };
+  const largest = await enroll("WEB_PUSH", endpoint, { endpoint, expirationTime: null, keys });
+  assert.equal(largest.status, 200);
+  assert.equal((await enroll("WEB_PUSH", browser(0), { junk: "x".repeat(5000) })).status, 400);
+  assert.deepEqual(await stored("WEB_PUSH"), [endpoint]);
+
+  assert.equal((await enroll("TELEGRAM", "1001")).status, 200);
+  for (let index = 1; index <= 10; index += 1)
+    assert.equal((await enroll("WEB_PUSH", browser(index))).status, 200);
+  assert.equal((await enroll("WEB_PUSH", browser(1))).status, 200);
+  assert.equal((await enroll("WEB_PUSH", browser(11))).status, 200);
+  assert.deepEqual(await stored("WEB_PUSH"), [3, 4, 5, 6, 7, 8, 9, 10, 1, 11].map(browser));
+  assert.deepEqual(await stored("TELEGRAM"), ["1001"]);
+  await Promise.all(Array.from({ length: 12 }, (_, index) => enroll("WEB_PUSH", browser(index))));
+  assert.equal((await stored("WEB_PUSH")).length, 10);
+
+  const channelTest = (channel) => client.json("/api/notifications/status", "POST", { channel });
+  assert.equal((await channelTest("WEB_PUSH")).status, 503, "no push provider is configured");
+  const parallel = await Promise.all(Array.from({ length: 5 }, () => channelTest("EMAIL")));
+  assert.deepEqual(parallel.map((response) => response.status).sort(), [202, 429, 429, 429, 429]);
+  const queued = { where: { userId: user.id } };
+  assert.equal(await db.notificationDelivery.count(queued), 1);
+  await db.notificationEvent.updateMany({
+    where: { deliveries: { some: { userId: user.id } } },
+    data: { occurredAt: new Date(Date.now() - 61_000) },
+  });
+  assert.equal((await channelTest("EMAIL")).status, 202);
+  assert.equal(await db.notificationDelivery.count(queued), 2);
+});

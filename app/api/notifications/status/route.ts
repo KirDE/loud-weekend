@@ -7,6 +7,7 @@ import { channelTestKey } from "@/lib/notifications";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
 
 const requestSchema = z.object({ channel: z.nativeEnum(NotificationChannel) });
+const testIntervalMs = 60_000;
 
 export async function GET() {
   const user = await requireUser();
@@ -54,6 +55,8 @@ export async function POST(request: Request) {
   if (!user) return error("Authentication required.", 401);
   const parsed = requestSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return error("Invalid channel.");
+  if (!notificationProviderState()[parsed.data.channel])
+    return error("This channel is unavailable.", 503);
   if (parsed.data.channel === NotificationChannel.EMAIL && !user.emailVerified)
     return error("Verify your account email before sending an email test.", 409);
   if (parsed.data.channel !== NotificationChannel.EMAIL) {
@@ -62,25 +65,42 @@ export async function POST(request: Request) {
     });
     if (!enrolled) return error("Enroll and enable this channel before sending a test.", 409);
   }
-  const event = await db.notificationEvent.create({
-    data: {
-      dedupeKey: `${channelTestKey(user.id)}${parsed.data.channel}:${Date.now()}`,
-      festivalId: "notification-test",
-      type: "TIMETABLE_PUBLISHED",
-      title: "Loud Weekend test",
-      message: "Your notification channel is connected.",
-      occurredAt: new Date(),
-    },
+  const testKey = `${channelTestKey(user.id)}${parsed.data.channel}:`;
+  const delivery = await db.$transaction(async (tx) => {
+    // Parallel requests wait here, so only the first one finds no recent test.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${testKey}, 0))`;
+    const recent = await tx.notificationDelivery.findFirst({
+      where: {
+        userId: user.id,
+        event: {
+          dedupeKey: { startsWith: testKey },
+          occurredAt: { gt: new Date(Date.now() - testIntervalMs) },
+        },
+      },
+      select: { id: true },
+    });
+    if (recent) return null;
+    const event = await tx.notificationEvent.create({
+      data: {
+        dedupeKey: `${testKey}${Date.now()}`,
+        festivalId: "notification-test",
+        type: "TIMETABLE_PUBLISHED",
+        title: "Loud Weekend test",
+        message: "Your notification channel is connected.",
+        occurredAt: new Date(),
+      },
+    });
+    return tx.notificationDelivery.create({
+      data: {
+        eventId: event.id,
+        userId: user.id,
+        channel: parsed.data.channel,
+        frequency: NotificationFrequency.IMMEDIATE,
+        status: NotificationStatus.PENDING,
+        nextAttemptAt: new Date(),
+      },
+    });
   });
-  const delivery = await db.notificationDelivery.create({
-    data: {
-      eventId: event.id,
-      userId: user.id,
-      channel: parsed.data.channel,
-      frequency: NotificationFrequency.IMMEDIATE,
-      status: NotificationStatus.PENDING,
-      nextAttemptAt: new Date(),
-    },
-  });
+  if (!delivery) return error("A test was requested recently. Try again later.", 429);
   return Response.json({ queued: true, deliveryId: delivery.id }, { status: 202 });
 }

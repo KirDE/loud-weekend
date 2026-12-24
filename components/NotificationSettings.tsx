@@ -77,6 +77,7 @@ type Copy = {
   saved: string;
   queued: string;
   failed: string;
+  tooSoon: string;
   pushUnsupported: string;
   pushUnavailable: string;
   permission: string;
@@ -125,6 +126,7 @@ const copy: Record<string, Copy> = {
     saved: "Saved.",
     queued: "Test queued.",
     failed: "Request failed.",
+    tooSoon: "Please wait a minute, then try again.",
     pushUnsupported: "Web push is not supported by this browser.",
     pushUnavailable: "Web push is not configured on the server.",
     permission: "Browser notification permission",
@@ -181,6 +183,7 @@ const copy: Record<string, Copy> = {
     saved: "Gespeichert.",
     queued: "Test eingeplant.",
     failed: "Anfrage fehlgeschlagen.",
+    tooSoon: "Bitte warte eine Minute und versuche es dann erneut.",
     pushUnsupported: "Browser-Push wird von diesem Browser nicht unterstützt.",
     pushUnavailable: "Browser-Push ist auf dem Server nicht konfiguriert.",
     permission: "Browser-Berechtigung für Benachrichtigungen",
@@ -236,6 +239,7 @@ const copy: Record<string, Copy> = {
     saved: "Сохранено.",
     queued: "Тест поставлен в очередь.",
     failed: "Не удалось выполнить запрос.",
+    tooSoon: "Подождите минуту и попробуйте ещё раз.",
     pushUnsupported: "Этот браузер не поддерживает push-уведомления.",
     pushUnavailable: "Push-уведомления не настроены на сервере.",
     permission: "Разрешение браузера на уведомления",
@@ -359,6 +363,7 @@ export function NotificationSettings({ festivals }: { festivals: { id: string; n
         body: JSON.stringify(body),
       });
       await response.json();
+      if (response.status === 429) return setMessage(t.tooSoon);
       if (!response.ok) throw new Error(t.failed);
       if (recordOptIn) sendProductEvent("NOTIFICATIONS_OPT_IN", language);
       setMessage(successMessage ?? (response.status === 202 ? t.queued : t.saved));
