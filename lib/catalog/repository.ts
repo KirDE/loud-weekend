@@ -23,11 +23,17 @@ import { editionKey, latestDate, readFreshnessEvidence } from "./freshness.ts";
 import { catalogReadLimits } from "./read-limits.ts";
 import { createReadQueue } from "./read-queue.ts";
 import type { CatalogFreshness } from "../domain/freshness.ts";
+import { publicSeasonEditions } from "./seasons.ts";
 
 export type CatalogSnapshot = Readonly<{
   festivals: Festival[];
   editions: readonly FestivalEdition[];
+  /** Acts of current editions. Search, matching and playlists use only these. */
   artists: ArtistProfile[];
+  /** Acts of archived public editions only. They keep their page. */
+  pastArtists: ArtistProfile[];
+  /** Archived public editions by the slug of an announced act. */
+  pastAppearances: Readonly<Record<string, readonly FestivalEdition[]>>;
   playlists: Readonly<Record<string, PlaylistStatus>>;
   editionPlaylists: Readonly<Record<string, PlaylistStatus>>;
   discoveryLineups: DiscoveryLineups;
@@ -314,6 +320,15 @@ export class DatabaseCatalogRepository implements CatalogRepository {
     const currentArtistNames = new Set(
       currentEditions.flatMap((edition) => announcedArtists(edition)),
     );
+    const pastAppearances = new Map<string, FestivalEdition[]>();
+    for (const [index, { lineup }] of editionRows.entries()) {
+      const edition = editions[index];
+      if (edition.recordState !== "archived" || !publicSeasonEditions([edition]).length) continue;
+      for (const { artist, status } of lineup) {
+        if (status !== "ANNOUNCED") continue;
+        pastAppearances.set(artist.slug, [...(pastAppearances.get(artist.slug) ?? []), edition]);
+      }
+    }
     const tripFactsBySlug = new Map<string, NonNullable<Festival["comparisonTripFacts"]>>();
     if (includeComparisonTripFacts) {
       for (const row of editionRows) {
@@ -343,8 +358,8 @@ export class DatabaseCatalogRepository implements CatalogRepository {
         timetable: festival.timetable?.map((performance) => ({ ...performance })),
       };
     });
-    const artists: ArtistProfile[] = artistRows
-      .filter((row) => currentArtistNames.has(row.name))
+    const profiles: ArtistProfile[] = artistRows
+      .filter((row) => currentArtistNames.has(row.name) || pastAppearances.has(row.slug))
       .map((row) => ({
         name: row.name,
         slug: row.slug,
@@ -395,6 +410,8 @@ export class DatabaseCatalogRepository implements CatalogRepository {
         freshness: artistFreshness(row.freshness),
       }))
       .sort((left, right) => left.name.localeCompare(right.name));
+    const artists = profiles.filter(({ name }) => currentArtistNames.has(name));
+    const pastArtists = profiles.filter(({ name }) => !currentArtistNames.has(name));
     const playlists: Record<string, PlaylistStatus> = {};
     const editionPlaylists: Record<string, PlaylistStatus> = {};
     for (const row of editionRows.filter(({ recordState }) => recordState === "CURRENT")) {
@@ -466,6 +483,8 @@ export class DatabaseCatalogRepository implements CatalogRepository {
       festivals: festivalsFromDatabase,
       editions,
       artists,
+      pastArtists,
+      pastAppearances: Object.fromEntries(pastAppearances),
       playlists,
       editionPlaylists,
       discoveryLineups,

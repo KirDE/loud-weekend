@@ -36,6 +36,13 @@ exists with and without a language prefix. Link previews repeat the page's title
 unless the page sets its own `openGraph` values, so the root layout must not set preview text.
 A localized page without a description uses the localized site description from `app/[lang]/layout.tsx`.
 
+## Artist pages
+
+An artist has a page and sitemap entries while a current edition that is not paused, or an archived edition
+with a snapshot, announces the act. Archived editions and current editions whose last day is over (UTC) are
+listed in a separate section with past appearances. Search, matching, playlists and "My artists" use current
+editions only.
+
 ## Not-found and error pages
 
 An unknown address answers 404 and a failed page 500, both with `noindex`. A failed page can also carry its own

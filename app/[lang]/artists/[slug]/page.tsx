@@ -25,6 +25,7 @@ export default async function ArtistPage({ params }: Props) {
     <ArtistDetail
       artist={data.artist}
       appearances={data.appearances}
+      pastAppearances={data.pastAppearances}
       legacySlugs={data.legacySlugs}
     />
   );

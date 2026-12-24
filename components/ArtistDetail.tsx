@@ -12,14 +12,43 @@ import { countedNoun } from "@/lib/festival-count";
 import { localizedCountryName } from "@/lib/country-names";
 import { ArtistFavoriteButton, UnsavedPlanNotice } from "./LocalPlanner";
 
+type Appearance = Pick<
+  Festival,
+  "slug" | "name" | "editionYear" | "countryCode" | "city" | "startDate"
+>;
+
+function AppearanceList({ title, items }: { title: string; items: readonly Appearance[] }) {
+  return (
+    <section className="appearances" aria-label={title}>
+      <div className="eyebrow">{title}</div>
+      {items.map((festival) => (
+        <Link
+          href={`/festivals/${festival.slug}/${festival.editionYear ? `${festival.editionYear}/` : ""}`}
+          key={`${festival.slug}-${festival.editionYear}`}
+        >
+          <span>{festival.countryCode}</span>
+          <strong>
+            {festival.name}
+            {festival.editionYear && ` ${festival.editionYear}`}
+          </strong>
+          <em>{festival.city}</em>
+          <b>→</b>
+        </Link>
+      ))}
+    </section>
+  );
+}
+
 export function ArtistDetail({
   artist,
   legacySlugs,
   appearances,
+  pastAppearances = [],
 }: {
   artist: ArtistProfile;
   legacySlugs: Readonly<Record<string, string>>;
   appearances: Festival[];
+  pastAppearances?: readonly Appearance[];
 }) {
   const { language, locale, t } = useLanguage();
   // Also protect direct consumers, not just the server route projection.
@@ -163,29 +192,25 @@ export function ArtistDetail({
           </ul>
         </section>
       )}
-      <section className="appearances">
-        <div className="eyebrow">{year ? t("appearancesYear", { year }) : t("appearances")}</div>
-        {[...appearances]
-          .sort(
+      {(appearances.length > 0 || !pastAppearances.length) && (
+        <AppearanceList
+          title={year ? t("appearancesYear", { year }) : t("appearances")}
+          items={[...appearances].sort(
             (a, b) =>
               (a.startDate || "9999").localeCompare(b.startDate || "9999") ||
               a.slug.localeCompare(b.slug),
-          )
-          .map((festival) => (
-            <Link
-              href={`/festivals/${festival.slug}/${festival.editionYear ? `${festival.editionYear}/` : ""}`}
-              key={festival.slug}
-            >
-              <span>{festival.countryCode}</span>
-              <strong>
-                {festival.name}
-                {festival.editionYear && ` ${festival.editionYear}`}
-              </strong>
-              <em>{festival.city}</em>
-              <b>→</b>
-            </Link>
-          ))}
-      </section>
+          )}
+        />
+      )}
+      {pastAppearances.length > 0 && (
+        <AppearanceList
+          title={t("pastAppearances")}
+          items={[...pastAppearances].sort(
+            (a, b) =>
+              (b.startDate || "").localeCompare(a.startDate || "") || a.slug.localeCompare(b.slug),
+          )}
+        />
+      )}
       {hasSources && (
         <details className="artistSources">
           <summary>{t("sourcesAndIdentities")}</summary>

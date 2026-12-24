@@ -123,7 +123,7 @@ function loadPage(
       },
     },
     "@/lib/catalog/repository": {
-      getCatalog: async () => ({ editions, artists, editionPlaylists }),
+      getCatalog: async () => ({ editions, artists, pastArtists: [], editionPlaylists }),
     },
     "@/lib/seo": { canonicalPath, festivalDescription, festivalMusicEvent, localizedAlternates },
     "@/components/PublicCatalogPages": { FestivalEditionContent },
