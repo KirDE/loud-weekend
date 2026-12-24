@@ -1,7 +1,7 @@
 # Database logo serving
 
-`/logos/[filename]` validates the filename and serves the reviewed LogoAsset row
-and stored bytes. It enforces MIME/size bounds and returns a byte-derived ETag.
+`/logos/[filename]` validates the filename and serves the reviewed `AssetBlob`
+bytes that the festival's `FestivalLogo` row selects. It enforces MIME/size bounds and returns a byte-derived ETag.
 A missing logo returns404 and a database failure returns503. The UI renders
 initials without trying a static file, so outages do not resurrect stale assets.
 A request whose `If-None-Match` names the stored hash gets a 304 without reading the

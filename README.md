@@ -48,29 +48,6 @@ npm run test:data
 npm run build
 ```
 
-### Dormant festival-logo asset storage
-
-The additive PostgreSQL migration creates content-addressed AssetBlob records and
-one optional FestivalLogo binding per festival. The unconnected helper in
-lib/catalog/logo-assets.ts validates reviewed local PNG/JPEG/WebP bytes (maximum
-2 MiB), deduplicates by SHA-256, and returns a quoted strong hash ETag.
-The migration requires pgcrypto and enforces the stored byte digest; a trigger
-rejects blob updates. The helper checks existing bytes, size and MIME before
-binding a festival. Run npm run test:logo-assets only with a disposable
-test/integration database after prisma migrate deploy. No static files, offline
-snapshot, initials fallback, public route, or production delivery path changes
-in this phase.
-
-Activation requires a separate reviewed change: migrate only audited logo files
-(detect actual MIME rather than trusting their .png suffix), **fully decode**
-each image before it can be served publicly, compare stored bytes/hash and
-per-festival coverage, then introduce an opt-in serving route
-with conditional If-None-Match/304 and correct Content-Type/Cache-Control. Keep
-the current static path and fallback until route parity and rollback are proven;
-do not delete static files or switch traffic as part of this migration. The
-current magic-byte/signature screening is deliberately shallow: it does not
-guarantee that an image decodes correctly and is not safe for untrusted uploads.
-
 Run the route-level integration suite against an isolated PostgreSQL database
 after applying the migrations:
 
@@ -133,7 +110,7 @@ Store the resulting connection string as the protected `DATABASE_URL` secret.
 The bootstrap is idempotent; subsequent schema updates are applied by the
 checked-in Prisma migrations.
 
-The catalogue, source configuration, logo bytes, and operational progress live in
+The catalogue, source configuration, [logo bytes](docs/db-logo-serving.md), and operational progress live in
 PostgreSQL. Live catalogue files and one-off Git import/backfill commands have
 been retired. Collection jobs require database-backed input; database failures
 fail closed. Source parsers are recipes stored in PostgreSQL;
@@ -147,13 +124,10 @@ is not packaged in releases and must never be used for production. Production pa
 database-owned runtime; see [runtime ownership](docs/runtime-ownership.md).
 
 Festival ingestion runs daily and selects sources according to their adaptive
-daily, three-day, weekly, or archived cadence. Run one fixture-backed source
-locally with `npm run ingest -- --slug=wacken-open-air`; add `--due` to select
-only sources whose last successful check is older than its configured interval.
+daily, three-day, weekly, or archived cadence.
 Production runs persist candidates, evidence, diffs, publications, and playlist
 refresh requests transactionally in PostgreSQL. Destructive, ambiguous, and
-date changes remain `review_required` and never auto-publish. Repository JSON
-publication/history files are retained only for deterministic local fixtures.
+date changes remain `review_required` and never auto-publish.
 
 Stage schedules use a separate provenance-aware reviewed import because official
 running orders are often published later and change rapidly. See
@@ -198,13 +172,9 @@ still logged.
 
 ## Main scripts
 
-- `scripts/export-playlist-catalog.mjs` exports all normalized festivals for the single current edition.
-- `scripts/spotify_gmm_2026/festival_playlists.py` builds playlists from that catalog, rejects mixed/wrong editions before mutation, and writes explicit empty-lineup skips to `_catalog_summary.json`.
 - `scripts/spotify_gmm_2026/spotify_auth.py` - Spotify OAuth token loading and refresh.
 - `scripts/spotify_gmm_2026/init_spotify_auth.py` - exchanges a Spotify callback `code` for local tokens or refreshes the token file.
 - `scripts/spotify_gmm_2026/init_youtube_music_auth.py` - starts YouTube Music OAuth device-flow and saves local tokens.
-- `scripts/spotify_gmm_2026/youtube_music_transfer.py` - transfers a generated festival report to YouTube Music.
-- `scripts/refresh-youtube-music-playlists.py` - refreshes every eligible persisted YouTube Music playlist independently and records per-provider failures.
 
 ## Setup
 
@@ -234,21 +204,7 @@ After approving access, pass the callback `code` to:
 python3 scripts/spotify_gmm_2026/init_spotify_auth.py "<code>"
 ```
 
-## Build playlists
-
-Export the canonical catalog first. Set `FESTIVAL_SEASON` to enforce the expected edition; a mismatch aborts before Spotify is changed.
-
-```bash
-npm run playlists:catalog
-```
-
-```bash
-python3 scripts/spotify_gmm_2026/festival_playlists.py
-```
-
-Reports are written to `outputs/festival_playlists/`.
-
-## Transfer to YouTube Music
+## YouTube Music auth
 
 YouTube Music credentials are read from `/home/openclaw/.openclaw/credentials/youtube-music.json` by default:
 
@@ -268,39 +224,13 @@ python3 scripts/spotify_gmm_2026/init_youtube_music_auth.py
 
 The token is saved privately to `/home/openclaw/.openclaw/credentials/youtube-music-oauth.json`.
 
-Dry-run the Summer Breeze transfer and write an audit report:
-
-```bash
-python3 scripts/spotify_gmm_2026/youtube_music_transfer.py
-```
-
-Publish a new YouTube Music playlist after OAuth is ready:
-
-```bash
-python3 scripts/spotify_gmm_2026/youtube_music_transfer.py --publish
-```
-
-YouTube Data API quota is counted in units, not requests. Playlist item inserts cost 50 units each, so the default publisher caps each run at 100 new items (5,000 units), preserving half of a typical 10,000-unit daily project budget for metadata, read-back, retries, other playlists, and unrelated project traffic. Resume mode reports and processes the remaining count on later runs.
-
-Resume an existing YouTube Music playlist after the daily quota resets:
-
-```bash
-YOUTUBE_MUSIC_PLAYLIST_ID=... python3 scripts/spotify_gmm_2026/youtube_music_transfer.py --publish --resume-publish
-```
+## Playlist publication
 
 Production playlist work is driven by the database queue on the application
 server, not by GitHub Actions. Provider bindings, plans and resumable publication
 state are stored in PostgreSQL. Credentials remain in the protected server
-runtime configuration. The standalone examples below are operator tools, not
-scheduled GitHub workflows.
-
-For unattended quota checks, use the auto-resume wrapper. It first verifies that the playlist can be read, then runs the same quota-capped resume publish and prints one JSON line for each step:
-
-```bash
-YOUTUBE_MUSIC_PLAYLIST_ID=... python3 scripts/spotify_gmm_2026/youtube_music_auto_resume.py
-```
-
-Pass `--update-metadata` only when the playlist title or description needs to be rewritten. Use `--max-new-items -1` to disable the safety cap.
+runtime configuration. See [playlist provider workers](docs/playlist-provider-workers.md)
+for the Spotify and YouTube workers, the YouTube quota and reconciliation.
 
 ### Language preferences
 
