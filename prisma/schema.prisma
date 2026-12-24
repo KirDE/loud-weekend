@@ -717,6 +717,16 @@ model ImporterRecipeDraft {
   @@id([sourceId, revision])
 }
 
+// Immutable authoring templates. A draft holds the expanded programs, so the importer never reads this table.
+model ImporterRecipeTemplate {
+  templateId String
+  revision   Int
+  definition Json
+  createdAt  DateTime @default(now())
+
+  @@id([templateId, revision])
+}
+
 // Claim-time lineage; no observations, contacts, lease owner or publication authorization.
 model RecipeAttemptPin {
   id         String   @id

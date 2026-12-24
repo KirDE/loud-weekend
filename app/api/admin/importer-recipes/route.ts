@@ -117,6 +117,13 @@ import {
   retireRecipeSource,
   retireSourceInput,
 } from "@/lib/ingestion/recipes/source-move";
+import { templateKey, templateUse } from "@/lib/ingestion/recipes/template";
+import {
+  expandRecipeTemplate,
+  inspectRecipeTemplate,
+  registerRecipeTemplate,
+  registerTemplateDraft,
+} from "@/lib/ingestion/recipes/template-store";
 import {
   recordSourceMaintenance,
   sourceMaintenanceInput,
@@ -154,7 +161,34 @@ const pair = { binding: z.unknown(), recipe: z.unknown(), draftRevision: revisio
 const revisionEvent = z.union([programCandidateReviewEvent, programRepairEvent]);
 const input = z.discriminatedUnion("operation", [
   z.strictObject({ operation: z.literal("validate"), ...pair }),
-  z.strictObject({ operation: z.literal("register"), sourceId: id, editionId: id, ...pair }),
+  z
+    .strictObject({
+      operation: z.literal("register"),
+      sourceId: id,
+      editionId: id,
+      draftRevision: revision.optional(),
+      binding: z.unknown().optional(),
+      recipe: z.unknown().optional(),
+      template: templateUse.optional(),
+    })
+    // Either a complete pair or a template that produces it.
+    .refine(({ binding, recipe, template }) =>
+      [binding, recipe].every((part) => (part === undefined) === Boolean(template)),
+    ),
+  z.strictObject({
+    operation: z.literal("registerTemplate"),
+    ...templateKey,
+    definition: z.unknown(),
+    reason: registerSourceInput.shape.reason,
+  }),
+  z.strictObject({
+    operation: z.literal("expandTemplate"),
+    sourceId: id,
+    editionId: id,
+    draftRevision: revision,
+    template: templateUse,
+  }),
+  z.strictObject({ operation: z.literal("inspectTemplate"), ...templateKey }),
   z.strictObject({
     operation: z.literal("recordSourceAuthority"),
     sourceId: id,
@@ -383,6 +417,7 @@ async function parse(request: Request) {
           "applyProgramRepairEvent",
           "applyProgramRevision",
           "register",
+          "registerTemplate",
           "validate",
         ].includes(parsed.data.operation))
     )
@@ -406,11 +441,19 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       );
       return reply({ revision });
     }
-    case "register":
-      return reply(
-        await registerRecipeDraft(db, { ...command, actorId }, command.binding, command.recipe),
-        201,
-      );
+    case "register": {
+      const { template, binding, recipe, ...draft } = command;
+      const registered = template
+        ? await registerTemplateDraft(db, { ...draft, template }, actorId)
+        : await registerRecipeDraft(db, { ...draft, actorId }, binding, recipe);
+      return reply(registered, 201);
+    }
+    case "registerTemplate":
+      return reply(await registerRecipeTemplate(db, command, actorId), 201);
+    case "expandTemplate":
+      return reply(await expandRecipeTemplate(db, command, actorId));
+    case "inspectTemplate":
+      return reply(await inspectRecipeTemplate(db, command, actorId));
     case "recordSourceAuthority":
       return reply(await recordRecipeSourceAuthority(db, { ...command, actorId }), 201);
     case "preview":

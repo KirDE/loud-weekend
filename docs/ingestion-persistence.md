@@ -753,6 +753,40 @@ an unchanged candidate records the attempt without a new publication. A failed
 verification retains the source backoff and the existing scoped program repair
 event.
 
+### Recipe templates
+
+Some organizers use the same page markup for several festivals. A template keeps one parser and one verifier
+for such a pattern, so another source needs only its parameters. An administrator creates a template through the
+[recipe API](#administrator-recipe-api). Templates live in the database and are never seeded from the repository.
+
+A `definition` has these parts:
+
+- `engine` is `quickjs-wasm-v1`. `source` is the parser and `verification` the separate verifier.
+  `verificationExecution` is optional, as in an ordinary recipe.
+- `parameters` is a list of up to ten entries. Each has a `name` of letters and digits, a `type`, a short
+  `description` and an optional `default`. A `path` is a path on the registered site, a `label` is a short
+  visible text and `labels` has up to 20 of them.
+- `requiredPage` is optional and adds one page of the same site to the registered one. It has a `role`, the name of
+  a `path` parameter in `path` and an optional `maxBytes`.
+
+The expansion puts one constant in front of both programs and does not change their code:
+
+```js
+const TEMPLATE = {"origin":"https://sample-fest.example.org","festivalSlug":"sample-fest",
+  "parameters":{"heading":"Line-Up","actPath":"/line-up/act/"}};
+```
+
+The address, the edition year and the festival come from the registered source. The programs get `editionYear` as
+usual. A parameter is refused if it contains a URL or a host name such as `shop.example.org`. A text without a space
+after a full stop, such as `1.Tag`, looks like a host name too. A four-digit year or a date such as `8 July`,
+`8 de julio` or `08.07.` is also refused, because the page has to prove the edition.
+
+The result is an ordinary, self-contained draft. The importer never reads a template. Review of the source scope,
+selection and rollback stay separate steps, and the recovery fingerprints of recipes need no scope for templates.
+The audit entry of the draft keeps the template ID, its revision and digest and all parameters. A new template
+revision changes no draft and no selection: register another draft from it and select that draft. A source with
+a fetch override, a follow rule or request headers needs an ordinary draft.
+
 ### Recover one source without replaying external effects
 
 For [#890](https://github.com/KirDE/loud-weekend/issues/890), record the exact
@@ -862,6 +896,14 @@ wire limit. Submit only public-source captures, not credentials or private data.
   the component revisions differ. Without it, the shared component revision
   remains the draft revision, preserving older clients and stored drafts.
   The returned `revision` is the draft revision used in all later commands.
+- `registerTemplate` takes `templateId`, `revision`, `definition` and a short `reason` and stores one immutable
+  revision of a [template](#recipe-templates). The same content again returns the stored revision, and other
+  content returns 409. `inspectTemplate` takes `templateId` and `revision` and returns the definition with every
+  draft that was registered from it. Copies of these drafts for the next edition and repaired drafts are not listed.
+- `expandTemplate` takes `sourceId`, `editionId`, `draftRevision` and
+  `template: { templateId, revision, parameters }`. It stores nothing and returns the complete `binding` and
+  `recipe` with the digests for the review of the source scope. `register` accepts the same `template` instead of
+  `binding` and `recipe` and then requires `draftRevision`.
 - `preview` takes `sourceId`, `revision` and `captures`. A stored page sequence
   can preview its full ordered set under the same discovery and byte limits
   as selection. Other bindings keep their existing limits. `compare` takes
