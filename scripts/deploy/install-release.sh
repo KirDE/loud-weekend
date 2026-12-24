@@ -380,6 +380,7 @@ User=www-data
 Group=www-data
 EnvironmentFile=$shared/production.env
 Environment=NODE_BINARY=$release/.runtime/node
+Environment=NOTIFICATION_SCHEDULER_APP_URL=http://127.0.0.1:$port
 ExecStart=$release/scripts/notifications/dispatch-production.sh
 RuntimeDirectory=festival-radar-notifications
 NoNewPrivileges=true

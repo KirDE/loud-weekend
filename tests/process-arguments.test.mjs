@@ -75,7 +75,7 @@ test("the notification timer authenticates without showing its secret in process
     "scripts/notifications/dispatch-production.sh",
     { processed: 0, results: [] },
     (directory, url) => ({
-      APP_URL: url,
+      NOTIFICATION_SCHEDULER_APP_URL: url,
       INTERNAL_API_SECRET: secret,
       NOTIFICATION_SCHEDULER_STATE_FILE: path.join(directory, "state.json"),
       NOTIFICATION_SCHEDULER_LOCK_FILE: path.join(directory, "lock"),

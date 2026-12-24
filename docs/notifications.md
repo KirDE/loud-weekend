@@ -72,7 +72,7 @@ and a consenting recipient; isolated tests use mocked or loopback transports.
 
 ## Schedule and configuration
 
-Production systemd owns dispatch scheduling. `festival-radar-notifications.timer` invokes the loopback-only dispatcher every ten minutes with a non-overlapping file lock. The GitHub notification workflow is a manual diagnostic and does not own the schedule. Immediate notifications are due at creation, daily digests at the next 08:00 UTC, and weekly digests at the next Monday 08:00 UTC.
+Production systemd owns dispatch scheduling. `festival-radar-notifications.timer` calls the application on its loopback port every ten minutes with a non-overlapping file lock. It does not use the public `APP_URL`. Immediate notifications are due at creation, daily digests at the next 08:00 UTC, and weekly digests at the next Monday 08:00 UTC.
 
 Production requires `APP_URL`, `INTERNAL_API_SECRET`, `DATABASE_URL`, and at least one protected delivery configuration: `EMAIL_WEBHOOK_URL`, `TELEGRAM_BOT_TOKEN`, or the pair `WEB_PUSH_WEBHOOK_URL` plus `NEXT_PUBLIC_WEB_PUSH_VAPID_KEY`. Deploy copies only configured provider values from the protected GitHub production environment into the mode-600 release environment. Missing configuration fails closed with a provider name but never a secret value. A webhook URL needs `http://` or `https://` and no user name or password in it; any other value counts as missing.
 

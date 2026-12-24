@@ -4,7 +4,7 @@ set -euo pipefail
 state_file="${NOTIFICATION_SCHEDULER_STATE_FILE:-\
 /opt/festival-radar/shared/public-health/notification-scheduler-state.json}"
 lock_file="${NOTIFICATION_SCHEDULER_LOCK_FILE:-/run/festival-radar-notifications/dispatch.lock}"
-app_url="${APP_URL:-http://127.0.0.1:3100}"
+app_url="${NOTIFICATION_SCHEDULER_APP_URL:-http://127.0.0.1:3100}"
 
 test -n "${INTERNAL_API_SECRET:-}" || { echo "INTERNAL_API_SECRET is required" >&2; exit 2; }
 exec 9>"$lock_file"
