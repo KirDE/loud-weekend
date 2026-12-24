@@ -66,8 +66,6 @@ async function lockRosterPlan(
     match,
   );
   if (plan.status !== "planned") return plan;
-  const additions = await planProgramRosterAdditions(tx, baseline, plan, pageSequence);
-  if (!additions) return blocked("candidateDecisionUnproven");
 
   const pending = await tx.ingestionCandidate.findUniqueOrThrow({
     where: { id: candidateId },
@@ -85,11 +83,15 @@ async function lockRosterPlan(
   );
   const { candidate } = plan.result;
   if (
+    (!pageSequence && plan.announcementDecision === "held") ||
     jsonDigest(JSON.parse(JSON.stringify(pending.normalized))) !==
       jsonDigest(JSON.parse(JSON.stringify(candidate))) ||
     !isDeepStrictEqual(expectedDiffs.sort(), storedDiffs.sort())
   )
-    return blocked("candidateDecisionUnproven");
+    // The pages are sealed, so another plan means another catalogue.
+    return blocked("catalogueChanged");
+  const roster = await planProgramRosterAdditions(tx, baseline, plan, pageSequence);
+  if (roster.status !== "planned") return roster;
 
   const pageEvidence = pageSequence ? candidate.evidence : undefined;
   if (pageEvidence) {
@@ -120,6 +122,7 @@ async function lockRosterPlan(
     )
       return blocked("candidateDecisionUnproven");
   }
+  const { additions } = roster;
   return { status: "planned" as const, baseline, programCandidate, plan, additions, pageEvidence };
 }
 
@@ -216,7 +219,7 @@ export async function reviewProgramRosterEvent(
           !isDeepStrictEqual(current.result, plan.result) ||
           !isDeepStrictEqual(
             await planProgramRosterAdditions(tx, baseline, current, pageSequence),
-            applied,
+            { status: "planned", additions: applied },
           )
         )
           throw new Error("Reviewed roster changed during artist creation");

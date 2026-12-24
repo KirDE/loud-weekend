@@ -100,20 +100,25 @@ function artistSlug(name: string) {
   );
 }
 
-export function canCreateReviewedLineupNames(
+/** List names that cannot become new artists, each with the owner of that name or catalogue address. */
+export function reviewedLineupNameConflicts(
   names: readonly string[],
   artists: Parameters<typeof artistAliasIndex>[0],
 ) {
+  type Owner = { id: string | null; name: string };
   const lookup = artistAliasIndex(artists, { orthography: true });
-  const slugs = new Set(artists.map(({ slug }) => slug));
-  const approvedNames = new Set<string>();
-  return names.every((name) => {
+  const slugs = new Map<string, Owner>(artists.map((artist) => [artist.slug, artist]));
+  const approvedNames = new Map<string, Owner>();
+  return names.flatMap((name) => {
     const slug = artistSlug(name);
     const key = artistOrthographyKey(name.normalize("NFC"));
-    if (!slug || slugs.has(slug) || approvedNames.has(key) || lookup(name).length) return false;
-    slugs.add(slug);
-    approvedNames.add(key);
-    return true;
+    const owner = slugs.get(slug) ?? approvedNames.get(key);
+    const owners: Owner[] = owner ? [owner] : lookup(name);
+    if (!slug || owners.length) return [{ name, artists: owners }];
+    const proposed = { id: null, name };
+    slugs.set(slug, proposed);
+    approvedNames.set(key, proposed);
+    return [];
   });
 }
 

@@ -206,8 +206,28 @@ admission, importer notification jobs and provider queues stay outside this deci
 
 The provider-review warning can accompany this review. A conflicting credit,
 finalized lineup, other warning, unsupported change or oversized evidence
-uses the existing hold path. A stale case blocks the decision. Follow the
-same exact retry and final-reply contract as for other roster reviews.
+uses the existing hold path. Follow the same exact retry and final-reply
+contract as for other roster reviews.
+
+A refused roster decision names its cause in `reason`:
+
+- `catalogueChanged`: the catalogue or its evidence is newer than the
+  observation. The next ordinary collection compares the page again.
+- `artistNameConflict`: an announced name has no unique artist identity, or its
+  catalogue address belongs to another artist. `nameConflicts` lists each name
+  with the artists in its way. A null artist ID is another new name on the same
+  bill. An empty list means that the name cannot form an address.
+- `unsupportedRosterChange`: the observation contains more than supported
+  additions, for example a removal or a changed date, or the lineup is final.
+- `candidateDecisionUnproven`: the stored evidence failed a check.
+
+A name conflict also prevents the offer of this decision. The
+`candidate-complete-inspect` reply for that observation then has the same
+`nameConflicts`. The list shows eight names at most, and `nameConflictCount`
+gives the total. Report the names to the operator. An
+[audited artist alias](../README.md#verified-artist-aliases) or a corrected parser
+resolves the conflict for the next observation. Install the matching
+`date-review-command.mjs` on both hosts. An older copy drops the names.
 
 #### Recover a retained complete-candidate hold
 
