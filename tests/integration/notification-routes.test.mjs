@@ -73,13 +73,18 @@ async function waitForApp() {
   throw new Error("Next.js integration server did not start");
 }
 
-test.before(async () => {
+async function clearRows() {
   await db.notificationDelivery.deleteMany();
   await db.notificationEvent.deleteMany();
   await db.notificationSubscription.deleteMany();
   await db.notificationPreference.deleteMany();
   await db.session.deleteMany();
   await db.user.deleteMany({ where: { adminAuditEntries: { none: {} } } });
+  await db.artist.deleteMany({ where: { slug: { startsWith: "canonical453-" } } });
+}
+
+test.before(async () => {
+  await clearRows();
   provider = http
     .createServer(async (request, response) => {
       let body = "";
@@ -122,6 +127,7 @@ test.after(async () => {
     await once(app, "exit");
   }
   await new Promise((resolve) => provider.close(resolve));
+  await clearRows();
   await db.$disconnect();
 });
 

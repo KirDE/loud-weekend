@@ -2,7 +2,7 @@ import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
-import { validateDisposableDatabase } from "../scripts/prepare-test-db.mjs";
+import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { spotifyArtistFetcher } from "../lib/catalog/artist-spotify-stats.ts";
 import { claimOperationalState } from "../lib/catalog/operational-state.ts";
 import {
@@ -51,16 +51,34 @@ test("only one corroborated exact cross-provider match is publishable", () => {
   assert.equal(spotifyResolution(evidence, "Synthetic", { ...observed, name: "Other band" }), null);
 });
 const url = process.env.SPOTIFY_STATS_TEST_DATABASE_URL;
-if (url) validateDisposableDatabase(url);
+requireLocalDisposableDatabase(url, "SPOTIFY_STATS_TEST_DATABASE_URL");
+
+async function removeFixtures(db) {
+  await db.artist.deleteMany({
+    where: { OR: [{ slug: "synthetic" }, { slug: { startsWith: "stats-batch-" } }] },
+  });
+  await db.operationalState.deleteMany({
+    where: {
+      OR: [
+        { key: "artist-enrichment" },
+        {
+          key: "artist-identities",
+          payload: { path: ["artists", "Synthetic", "name"], equals: evidence.name },
+        },
+      ],
+    },
+  });
+}
+
 test(
   "real DB: resolver proof → canonical identity → stats; MusicB" +
     "rainz completed checkpoint is irrelevant; fencing and confli" +
     "cts",
-  { skip: !url },
   async () => {
     const db = createPrismaClient({ url });
     let lease;
     try {
+      await removeFixtures(db);
       await db.artist.create({
         data: {
           name: "Synthetic",
@@ -82,6 +100,9 @@ test(
         cache: { synthetic: {} },
       });
       let calls = 0;
+      const auditEntries = () =>
+        db.adminAuditEntry.count({ where: { action: "ARTIST_SPOTIFY_IDENTITY_PUBLICATION" } });
+      const auditCount = await auditEntries();
       const options = {
         db,
         lease,
@@ -103,12 +124,7 @@ test(
       assert.equal(artist.identityState, "LINKED");
       assert.equal(artist.identities[0].externalId, id);
       assert.equal(artist.links[0].verified, true);
-      assert.equal(
-        await db.adminAuditEntry.count({
-          where: { action: "ARTIST_SPOTIFY_IDENTITY_PUBLICATION" },
-        }),
-        1,
-      );
+      assert.equal(await auditEntries(), auditCount + 1);
       assert.equal((await runSpotifyStats(options)).fresh, 1);
       assert.equal(calls, 1);
       assert.equal(await publishSpotifyIdentity(db, lease, "synthetic", observed), "unchanged");
@@ -129,6 +145,7 @@ test(
       );
     } finally {
       await lease?.release();
+      await removeFixtures(db);
       await db.$disconnect();
     }
   },
@@ -157,134 +174,130 @@ test("a failed run logs its reason without connection details", () => {
   );
 });
 
-test(
-  "real DB: more than 1000 artists are checked in bounded batches, oldest check first",
-  { skip: !url },
-  async () => {
-    const db = createPrismaClient({ url });
-    const hour = 3_600_000;
-    const start = Date.parse("2026-12-20T12:00:00Z");
-    const range = (from, to) =>
-      Array.from({ length: Math.abs(to - from) + 1 }, (_, i) => (from < to ? from + i : from - i));
-    const artistId = (index) => `stats-batch-${String(index).padStart(4, "0")}`;
-    const spotifyId = (index) => String(index).padStart(22, "0");
-    const indexes = range(0, 1049);
-    // Each run claims the lease again and uses the real fetcher, as the hourly job does.
-    const run = async (hours, { status = () => 200, ...options } = {}) => {
-      const requested = [];
-      const transport = async (address) => {
-        if (address.endsWith("/api/token")) return Response.json({ access_token: "synthetic" });
-        const requestedId = address.split("/").at(-1);
-        requested.push(Number(requestedId));
-        return Response.json(
-          { ...observed, id: requestedId },
-          { status: status(Number(requestedId)) },
-        );
-      };
-      const lease = await claimOperationalState(db, "artist-enrichment");
-      try {
-        const summary = await runSpotifyStats({
-          db,
-          lease,
-          fetchArtist: spotifyArtistFetcher(transport, () => ({ clientId: "id", secret: "key" })),
-          now: () => new Date(start + hours * hour),
-          ...options,
-        });
-        const { total, linked, providerStopped, ...outcomes } = summary;
-        assert.ok(total > 1000);
-        assert.equal(linked, 0);
-        assert.equal(providerStopped, status() === 429);
-        assert.equal(
-          Object.values(outcomes).reduce((sum, value) => sum + value, 0),
-          total,
-        );
-        return { requested, ...summary };
-      } finally {
-        await lease.release();
-      }
+test("real DB: more than 1000 artists are checked in bounded batches, oldest check first", async () => {
+  const db = createPrismaClient({ url });
+  const hour = 3_600_000;
+  const start = Date.parse("2026-12-20T12:00:00Z");
+  const range = (from, to) =>
+    Array.from({ length: Math.abs(to - from) + 1 }, (_, i) => (from < to ? from + i : from - i));
+  const artistId = (index) => `stats-batch-${String(index).padStart(4, "0")}`;
+  const spotifyId = (index) => String(index).padStart(22, "0");
+  const indexes = range(0, 1049);
+  // Each run claims the lease again and uses the real fetcher, as the hourly job does.
+  const run = async (hours, { status = () => 200, ...options } = {}) => {
+    const requested = [];
+    const transport = async (address) => {
+      if (address.endsWith("/api/token")) return Response.json({ access_token: "synthetic" });
+      const requestedId = address.split("/").at(-1);
+      requested.push(Number(requestedId));
+      return Response.json(
+        { ...observed, id: requestedId },
+        { status: status(Number(requestedId)) },
+      );
     };
+    const lease = await claimOperationalState(db, "artist-enrichment");
     try {
-      await db.artist.createMany({
-        data: indexes.map((index) => ({
-          id: artistId(index),
-          slug: artistId(index),
-          name: artistId(index),
-          aliases: [],
-          genres: [],
-          identityState: "LINKED",
-          topTracks: [],
-          recentSetlists: [],
-          freshness: {},
-          // Later slugs have older checks; the last ten artists were never checked.
-          ...(index < 1040 && {
-            spotifyStatsArtistId: spotifyId(index),
-            spotifyStatsCheckedAt: new Date(start - (index + 1) * hour),
-          }),
-        })),
+      const summary = await runSpotifyStats({
+        db,
+        lease,
+        fetchArtist: spotifyArtistFetcher(transport, () => ({ clientId: "id", secret: "key" })),
+        now: () => new Date(start + hours * hour),
+        ...options,
       });
-      await db.artistIdentity.createMany({
-        data: indexes.map((index) => ({
-          artistId: artistId(index),
-          provider: "spotify",
-          externalId: spotifyId(index),
-        })),
-      });
-      await db.artistLink.createMany({
-        data: indexes.map((index) => ({
-          artistId: artistId(index),
-          label: "Spotify",
-          source: "spotify",
-          url: `https://open.spotify.com/artist/${spotifyId(index)}`,
-          verified: true,
-        })),
-      });
-
-      // Artists removed by the provider use their share of one batch only.
-      const removed = (index) => (index >= 1040 && index <= 1042 ? 404 : 200);
-      const first = await run(0, { status: removed, maxRequests: 12 });
-      assert.deepEqual(first.requested, [...range(1040, 1049), 1039, 1038]);
-      assert.equal(first.updated, 9);
-      assert.equal(first.unavailable, 3);
-      assert.equal(first.fresh, 23);
-      const second = await run(1, { status: removed, maxRequests: 12 });
-      assert.deepEqual(second.requested, range(1037, 1026));
-      assert.equal(second.updated, 12);
-
-      // A rate limit ends the requests of that run, and only the refused artist waits longer.
-      const limited = await run(2, { status: () => 429 });
-      assert.deepEqual(limited.requested, [1025]);
-      assert.equal(limited.unavailable, 1);
-      assert.equal(limited.updated, 0);
-      const resumed = await run(3, { maxRequests: 2 });
-      assert.deepEqual(resumed.requested, [1024, 1023]);
-
-      // The default bound also holds when no request succeeds.
-      const batches = [await run(4, { status: () => 404 }), await run(5, { status: () => 404 })];
-      assert.deepEqual(
-        batches.map(({ requested }) => requested),
-        [range(1022, 823), range(822, 623)],
-      );
-
-      // After the older checks, the artists from the first batch are requested again.
-      await db.artist.updateMany({
-        where: { id: { startsWith: "stats-batch-" }, spotifyStatsCheckedAt: { not: null } },
-        data: { spotifyStatsCheckedAt: new Date(start + 5 * hour) },
-      });
-      const last = await run(6);
-      assert.deepEqual(last.requested.slice(0, 3), range(1040, 1042));
-      assert.equal(last.updated, 3);
-      assert.equal(last.deferred, 0);
-
-      const lease = await claimOperationalState(db, "artist-enrichment");
+      const { total, linked, providerStopped, ...outcomes } = summary;
+      assert.ok(total > 1000);
+      assert.equal(linked, 0);
+      assert.equal(providerStopped, status() === 429);
       assert.equal(
-        failedJob(url),
-        "Spotify statistics refresh failed; snapshots retained: Operational task already running\n",
+        Object.values(outcomes).reduce((sum, value) => sum + value, 0),
+        total,
       );
-      await lease.release();
+      return { requested, ...summary };
     } finally {
-      await db.artist.deleteMany({ where: { id: { startsWith: "stats-batch-" } } });
-      await db.operationalState.deleteMany({ where: { key: "artist-enrichment" } });
-      await db.$disconnect();
+      await lease.release();
     }
-  },
-);
+  };
+  try {
+    await removeFixtures(db);
+    await db.artist.createMany({
+      data: indexes.map((index) => ({
+        id: artistId(index),
+        slug: artistId(index),
+        name: artistId(index),
+        aliases: [],
+        genres: [],
+        identityState: "LINKED",
+        topTracks: [],
+        recentSetlists: [],
+        freshness: {},
+        // Later slugs have older checks; the last ten artists were never checked.
+        ...(index < 1040 && {
+          spotifyStatsArtistId: spotifyId(index),
+          spotifyStatsCheckedAt: new Date(start - (index + 1) * hour),
+        }),
+      })),
+    });
+    await db.artistIdentity.createMany({
+      data: indexes.map((index) => ({
+        artistId: artistId(index),
+        provider: "spotify",
+        externalId: spotifyId(index),
+      })),
+    });
+    await db.artistLink.createMany({
+      data: indexes.map((index) => ({
+        artistId: artistId(index),
+        label: "Spotify",
+        source: "spotify",
+        url: `https://open.spotify.com/artist/${spotifyId(index)}`,
+        verified: true,
+      })),
+    });
+
+    // Artists removed by the provider use their share of one batch only.
+    const removed = (index) => (index >= 1040 && index <= 1042 ? 404 : 200);
+    const first = await run(0, { status: removed, maxRequests: 12 });
+    assert.deepEqual(first.requested, [...range(1040, 1049), 1039, 1038]);
+    assert.equal(first.updated, 9);
+    assert.equal(first.unavailable, 3);
+    assert.equal(first.fresh, 23);
+    const second = await run(1, { status: removed, maxRequests: 12 });
+    assert.deepEqual(second.requested, range(1037, 1026));
+    assert.equal(second.updated, 12);
+
+    // A rate limit ends the requests of that run, and only the refused artist waits longer.
+    const limited = await run(2, { status: () => 429 });
+    assert.deepEqual(limited.requested, [1025]);
+    assert.equal(limited.unavailable, 1);
+    assert.equal(limited.updated, 0);
+    const resumed = await run(3, { maxRequests: 2 });
+    assert.deepEqual(resumed.requested, [1024, 1023]);
+
+    // The default bound also holds when no request succeeds.
+    const batches = [await run(4, { status: () => 404 }), await run(5, { status: () => 404 })];
+    assert.deepEqual(
+      batches.map(({ requested }) => requested),
+      [range(1022, 823), range(822, 623)],
+    );
+
+    // After the older checks, the artists from the first batch are requested again.
+    await db.artist.updateMany({
+      where: { id: { startsWith: "stats-batch-" }, spotifyStatsCheckedAt: { not: null } },
+      data: { spotifyStatsCheckedAt: new Date(start + 5 * hour) },
+    });
+    const last = await run(6);
+    assert.deepEqual(last.requested.slice(0, 3), range(1040, 1042));
+    assert.equal(last.updated, 3);
+    assert.equal(last.deferred, 0);
+
+    const lease = await claimOperationalState(db, "artist-enrichment");
+    assert.equal(
+      failedJob(url),
+      "Spotify statistics refresh failed; snapshots retained: Operational task already running\n",
+    );
+    await lease.release();
+  } finally {
+    await removeFixtures(db);
+    await db.$disconnect();
+  }
+});

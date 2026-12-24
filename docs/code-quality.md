@@ -33,6 +33,16 @@ The Quality workflow runs independent jobs on pushes and pull requests:
   selection or `npm run test:admin:e2e` for the complete browser suite. The detailed suite is no longer
   a merge prerequisite; run relevant specs explicitly when changing those flows.
 
+A new database test must pass twice in a row on the same database, also after an aborted run:
+
+- Check the connection first with `requireLocalDisposableDatabase` from `tests/support/disposable-db.ts`. It fails
+  and names the missing variable. Do not skip a test because its variable is missing.
+- Build each unique value, such as a slug, an email address or a `sourceId`, from a fixed prefix and `randomUUID()`.
+- Delete the rows with this prefix before the test creates new ones, and again in `finally` or `test.after`.
+  Do the same with a row that has a fixed key, such as an `OperationalState` entry.
+- Publications and audit entries are append-only and remain. Count only the entries of your own rows, or compare
+  the number with the number before the test.
+
 The existing required `test-and-build` check fails if any of these jobs fails, is cancelled or is skipped.
 Do not treat missing runs as author defects; investigate the trigger/token/event and repair or rerun the same PR
 without bypassing current-head checks.

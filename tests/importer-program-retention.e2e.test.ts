@@ -396,7 +396,13 @@ test("a full source defers without losing evidence or blocking another program",
   assert(rows.length > 0);
   const now = new Date();
   const ids = rows.map(({ id }) => id);
-  await db.$transaction([
+  const manifestSha256 = "0".repeat(64);
+  // These bodies also fill the global quota, so remove those of an aborted run first.
+  const removeQuotaRows = () =>
+    db.importerRecipeCaptureBody.deleteMany({ where: { run: { manifestSha256 } } });
+  await removeQuotaRows();
+  t.after(removeQuotaRows);
+  const quotaRows = [
     db.importerRecipeCaptureRun.createMany({
       data: ids.map((id) => ({
         id,
@@ -406,7 +412,7 @@ test("a full source defers without losing evidence or blocking another program",
         recordedAt: new Date(now.getTime() - 1000),
         expiresAt: now,
         manifest: {},
-        manifestSha256: "0".repeat(64),
+        manifestSha256,
       })),
     }),
     // Synthetic occupancy for quota accounting. Build the bytes in the disposable database.
@@ -416,10 +422,9 @@ test("a full source defers without losing evidence or blocking another program",
       FROM (VALUES ${Prisma.join(rows.map(({ id, length }) => Prisma.sql`(${id}::text, ${length}::integer)`))})
         AS fixture(id, bytes)
     `,
-  ]);
-  t.after(async () => {
-    await db.importerRecipeCaptureBody.deleteMany({ where: { runId: { in: ids } } });
-  });
+  ];
+  // On a busy machine these rows take longer than the default limit of 5 seconds.
+  await db.$transaction(quotaRows, { timeout: 30_000 });
   const claim = await f.claim();
   // This leaves room for either small row alone. The result and the input cannot both fit.
   assert(room >= 0 && room < minimum);

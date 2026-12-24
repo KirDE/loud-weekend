@@ -1057,8 +1057,9 @@ test("public freshness separates edition-bound checks, publication and source fa
 });
 
 test("reviewed public venue changes advance only homepage and festival sitemap dates", async () => {
-  const slug = "venue-fixture";
-  const organizerHost = "venue-fixture.example";
+  // Publications are append-only; the unique slug isolates reruns.
+  const slug = `venue-fixture-${randomUUID()}`;
+  const organizerHost = `${slug}.example`;
   const countryCode = "CZ";
   const sourceUrl = `https://${organizerHost}/about`;
   await seedCatalog(db, {
@@ -1101,7 +1102,7 @@ test("reviewed public venue changes advance only homepage and festival sitemap d
     });
     await createPublication(db, {
       source: "INGESTION",
-      sourceId: `venue:${name}`,
+      sourceId: `${slug}:${name}`,
       festivalSlug: slug,
       editionYear: 2027,
       actorLabel: "fixture",
