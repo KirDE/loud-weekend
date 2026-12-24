@@ -1,10 +1,9 @@
-import { generateRegistrationOptions } from "@simplewebauthn/server";
 import { z } from "zod";
 import { readSmallJson } from "@/lib/bounded-json";
 import { db } from "@/lib/db";
 import { isOperatorEmail } from "@/lib/admin-operator-identity";
 import { error } from "@/lib/api";
-import { PASSKEY_ALGORITHMS, passkeyConfig, setPasskeyCeremony } from "@/lib/passkeys";
+import { passkeyRegistrationOptions, setPasskeyCeremony } from "@/lib/passkeys";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
 
 const input = z.object({ email: z.email() });
@@ -23,21 +22,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const { rpID, rpName } = passkeyConfig();
-    const options = await generateRegistrationOptions({
-      rpID,
-      rpName,
-      userName: email,
-      userDisplayName: email,
-      attestationType: "none",
-      authenticatorSelection: {
-        residentKey: "required",
-        requireResidentKey: true,
-        userVerification: "required",
-      },
-      supportedAlgorithmIDs: PASSKEY_ALGORITHMS,
-      timeout: 60_000,
-    });
+    const options = await passkeyRegistrationOptions(email);
     await setPasskeyCeremony({
       kind: "registration",
       challenge: options.challenge,

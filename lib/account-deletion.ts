@@ -1,8 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import type { currentSession } from "@/lib/auth";
-
-const RECENT_SESSION_MS = 10 * 60 * 1000;
+import { recentSignInCutoff } from "@/lib/session-token";
 
 export function accountDeletionEnabled() {
   return process.env.ACCOUNT_SELF_DELETION_ENABLED === "true";
@@ -12,7 +11,7 @@ export async function deleteOwnAccount(
   session: NonNullable<Awaited<ReturnType<typeof currentSession>>>,
 ) {
   const now = new Date();
-  const cutoff = new Date(now.getTime() - RECENT_SESSION_MS);
+  const cutoff = recentSignInCutoff();
   if (session.createdAt < cutoff) return "REAUTHENTICATE";
   if (session.user.role !== "USER") return "OPERATOR_REVIEW";
   try {
