@@ -6,7 +6,8 @@ Run: bash scripts/backup/verify-disposable-restore.sh /absolute/trusted.dump /ab
 
 The trusted PostgreSQL **custom-format** archive is restored in a newly created PostgreSQL 17 Docker container with no network, published ports, host mounts, supplied database target or production credential path. The script never reads DATABASE_URL; its private database is destroyed at exit. It reads archive format 1.16 and older. Do not pass an untrusted archive: a dump contains executable SQL. Run only on a trusted isolated host with free disk for a second archive copy and the restored database; do not run on a space-constrained production host.
 
-Capture the manifest **independently at backup time**. Run
+The [daily database backup](production-deployment.md#daily-database-backup) already contains its manifest with
+`recipeRecovery`. For a dump that you create by hand, capture the manifest **independently at backup time**. Run
 [`table-counts.sql`](../scripts/backup/table-counts.sql) with a read-only session on the source, in the same snapshot
 as the dump (see the snapshot steps below). It returns the row count of every table in the public schema, including
 user documents and line-ups, and fails when the role may not read one of them. Save that object unchanged under

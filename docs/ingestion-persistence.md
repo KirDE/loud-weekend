@@ -4,8 +4,8 @@ PostgreSQL is the system of record for every ingestion run, attempt, immutable c
 bounded evidence excerpt and normalized diff. A [server timer](runtime-ownership.md#current-workers)
 starts `scripts/ingest-festivals.mjs`, which refuses to run without `DATABASE_URL`.
 
-Database backups follow the production PostgreSQL encrypted daily-backup policy, with restore
-tests at least quarterly. Run and candidate metadata is retained indefinitely for audit lineage.
+The [daily database backup](production-deployment.md#daily-database-backup) includes these tables once
+the operator has switched it on. Run and candidate metadata is retained indefinitely for audit lineage.
 Evidence excerpts are limited to 2,000 characters and must not contain credentials or user data.
 Full pages are kept only as [sealed captures](#universal-importer-configuration-and-replay) with an expiry.
 Before it claims a source, the importer deletes expired capture bodies. No job deletes evidence

@@ -136,6 +136,92 @@ unit is retried on the next timer interval; after correcting the underlying
 secret, provider, or application failure, run `systemctl start
 festival-radar-notifications.service` and verify the health endpoint returns 200.
 
+## Daily database backup
+
+Deployments install `festival-radar-database-backup.timer`. Its job is due every day at 02:47 UTC, with up to five
+minutes of random delay. It does nothing until the operator has configured the storage and the key on the host.
+
+### Switch it on
+
+The host needs `curl`, `gnupg`, a PostgreSQL client that is not older than the server, and free space in `/var/tmp`
+for about twice the size of a dump. The storage must offer FTP with TLS and a login for one directory.
+
+1. The backups contain accounts and private documents. State the storage provider and the retention in the
+   [privacy notice](privacy-data-inventory.md). A deleted account stays in older backups until they expire.
+2. Create the key pair on your own computer. The server gets only the public key and cannot read its own backups.
+   Keep the private key in the password manager. The backups would stop with an expired key, so this one has no end.
+
+   ```bash
+   gpg --quick-generate-key "Loud Weekend backup" default default never
+   gpg --armor --export "Loud Weekend backup" > public-key.asc
+   gpg --armor --export-secret-keys "Loud Weekend backup"
+   ```
+
+3. Create `/etc/festival-radar/database-backup/` (owner root, mode 0700) with three files of mode 0600. Write
+   `settings.env` last, because this file switches the job on.
+
+   | File | Content |
+   | --- | --- |
+   | `public-key.asc` | The public key from step 2 |
+   | `storage.curl` | The storage login as a curl option: `user = "name:password"` |
+   | `settings.env` | `DATABASE_BACKUP_STORAGE_URL=ftp://host/directory/`; optional `DATABASE_BACKUP_RETENTION_DAYS` |
+
+   `ftp://` changes to TLS before the login, `ftps://` starts with TLS. The job never logs in without TLS. For a
+   private or self-signed certificate add the lines `pinnedpubkey = "sha256//…"` and `insecure` to `storage.curl`:
+   curl then checks only this key.
+4. Run `systemctl start festival-radar-database-backup.service`, read
+   `journalctl -u festival-radar-database-backup.service` and [restore this first backup](#restore-a-backup).
+
+### What a run does
+
+The job writes the dump and its [restore manifest](disposable-restore-verification.md) from one database snapshot,
+encrypts both and stores them as `loud-weekend-pg-20270131T024812Z.tar.gpg` with the UTC time of the run. Then it
+downloads the stored file and compares every byte. If they differ, it deletes this file and fails. The journal names
+the size and SHA-256 of a verified file. A run that is killed during the upload can leave an incomplete file with a
+normal name. The journal does not list it, and decrypting it fails.
+
+If a deployment changes a table during a dump, the migration and later queries on this table wait until the dump
+has finished.
+
+After a verified upload the job deletes its own files that are older than 30 days, or than
+`DATABASE_BACKUP_RETENTION_DAYS`. A failed run deletes no older backup, and files with other names always stay. The
+storage login can delete backups, so also use snapshots or a second copy if the storage offers them.
+
+### Notice a missing backup
+
+`/api/health/database-backup/` returns 200 while the last complete run is at most 26 hours old. Otherwise it returns
+503: `stale` with the time of the last backup, or `missing` when there was none. A failed or skipped run therefore
+shows about two hours after it was due. Add the address to the monitoring; nothing in this repository reads it.
+`systemctl --failed` lists a failed run too. After you have corrected the cause, start the service again.
+
+### Restore a backup
+
+Use a trusted computer with Docker, the private key and a checkout of the deployed release, not the production host.
+If this computer did not create the key, load it first with `gpg --import`. Repeat this check at least every quarter.
+
+```bash
+umask 077
+cd "$(mktemp -d)"
+name=loud-weekend-pg-20270131T024812Z.tar.gpg
+curl --config /path/to/storage.curl --ssl-reqd --remote-name "ftp://host/directory/$name"
+sha256sum "$name"
+gpg --decrypt "$name" | tar --extract
+bash /path/to/checkout/scripts/backup/verify-disposable-restore.sh "$PWD/database.dump" "$PWD/expected-counts.json"
+```
+
+Compare the SHA-256 with the journal. The last command restores into a disposable database and compares all tables.
+
+For a real recovery, pass this check first. Then restore into a new, empty database and point `DATABASE_URL` to it:
+
+```bash
+pg_restore --no-owner --no-acl --file=restore.sql database.dump
+sed --in-place '/^SET transaction_timeout = 0;$/d' restore.sql
+psql -X -v ON_ERROR_STOP=1 --single-transaction --file=restore.sql --dbname=…
+```
+
+`pg_restore` 17 and newer always writes the setting that `sed` removes. A server before version 17 does not know it
+and would refuse the restore. Delete the directory when you have finished.
+
 ## Node.js runtime
 
 Development, Quality CI and production builds use Node.js 26.13.0, pinned in

@@ -82,6 +82,7 @@ test("optional features reach the web container and stay off by default", async 
 test("every variable the application reads reaches the container or is exempt", async (t) => {
   const exempt = {
     APP_ROOT: "defaults to the production path",
+    DATABASE_BACKUP_STATE_FILE: "defaults to the production path",
     IMPORT_EVENTS_KNOWN_HOSTS: "sent as IMPORT_EVENTS_KNOWN_HOSTS_B64",
     LANG: "optional locale of a child process",
     LEGAL_NOTICES_JSON: "sent as LEGAL_NOTICES_JSON_B64",

@@ -1,0 +1,25 @@
+[Unit]
+Description=Loud Weekend daily encrypted database backup
+After=network-online.target postgresql.service
+Wants=network-online.target
+# Off until the operator has configured the storage and the key.
+ConditionPathExists=/etc/festival-radar/database-backup/settings.env
+
+[Service]
+Type=oneshot
+User=www-data
+Group=www-data
+EnvironmentFile=/opt/festival-radar/shared/production.env
+EnvironmentFile=/etc/festival-radar/database-backup/settings.env
+LoadCredential=storage.curl:/etc/festival-radar/database-backup/storage.curl
+LoadCredential=public-key.asc:/etc/festival-radar/database-backup/public-key.asc
+Environment=NODE_BINARY=/opt/festival-radar/current/.runtime/node
+# systemd removes this private directory with the unencrypted dump after every run, also after a killed one.
+Environment=TMPDIR=/var/tmp
+PrivateTmp=true
+ExecStart=/opt/festival-radar/current/scripts/backup/store-daily-backup.sh
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/festival-radar/shared/public-health
+TimeoutStartSec=3600

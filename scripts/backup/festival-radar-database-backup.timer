@@ -1,0 +1,10 @@
+[Unit]
+Description=Back up the Loud Weekend database every day
+
+[Timer]
+OnCalendar=*-*-* 02:47:00 UTC
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
