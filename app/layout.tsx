@@ -17,18 +17,13 @@ export const metadata: Metadata = {
   description:
     "Europe's rock and metal festivals: dates, lineups, tickets, playlists and setlists.",
   manifest: "/manifest.webmanifest",
-  alternates: { canonical: "/" },
   robots: { index: true, follow: true },
   icons: {
     icon: [{ url: "/icon.svg", type: "image/svg+xml", sizes: "any" }],
     apple: [{ url: "/apple-icon.png", type: "image/png", sizes: "180x180" }],
   },
-  openGraph: {
-    title: "Loud Weekend",
-    description:
-      "European rock and metal festivals: dates, lineups, tickets, playlists and setlists.",
-    type: "website",
-  },
+  // A title or description here would replace every page's own text in link previews.
+  openGraph: { type: "website" },
 };
 
 export const viewport: Viewport = { themeColor: "#171712" };

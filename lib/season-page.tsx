@@ -32,8 +32,14 @@ export async function seasonMetadata(
     de: `Festivalausgaben ${year}`,
     ru: `Выпуски фестивалей ${year} года`,
   };
+  const description = {
+    en: `European rock and metal festivals in ${year}: dates, lineups and official sources.`,
+    de: `Europäische Rock- und Metal-Festivals ${year}: Termine, Line-ups und offizielle Quellen.`,
+    ru: `Рок- и метал-фестивали Европы ${year} года: даты, лайнапы и официальные источники.`,
+  };
   return {
     title: title[language ?? "en"],
+    description: description[language ?? "en"],
     alternates: {
       canonical: language ? `/${language}${path}` : path,
       languages: { "x-default": path, en: `/en${path}`, de: `/de${path}`, ru: `/ru${path}` },

@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { SubmissionIntro } from "@/components/SubmissionIntro";
 import { supportedLanguages } from "@/lib/catalog/public";
+import { localizedAlternates } from "@/lib/seo";
 import type { Language } from "@/components/LanguageProvider";
 
 const copy: Record<
@@ -46,7 +47,7 @@ export async function generateMetadata({ params }: { params: Promise<{ lang: str
   return {
     title: copy[lang].title,
     description: copy[lang].description,
-    alternates: { canonical: `/${lang}/submit/` },
+    alternates: { canonical: `/${lang}/submit/`, languages: localizedAlternates("/submit/") },
   };
 }
 
