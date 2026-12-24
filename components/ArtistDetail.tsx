@@ -199,11 +199,13 @@ export function ArtistDetail({
             {item.field}: {item.source} · {t("checked")} {item.checkedAt}
           </a>
         ))}
-        <p className="freshnessNote">
-          {t("freshnessProfile")} {artist.freshness.profile.cadenceDays} {t("freshnessDays")};{" "}
-          {t("freshnessMusic")} {artist.freshness.music.cadenceDays} {t("freshnessDays")};{" "}
-          {t("freshnessSetlists")} {artist.freshness.setlists.cadenceDays} {t("freshnessDays")}.
-        </p>
+        {artist.freshness && (
+          <p className="freshnessNote">
+            {t("freshnessProfile")} {artist.freshness.profile.cadenceDays} {t("freshnessDays")};{" "}
+            {t("freshnessMusic")} {artist.freshness.music.cadenceDays} {t("freshnessDays")};{" "}
+            {t("freshnessSetlists")} {artist.freshness.setlists.cadenceDays} {t("freshnessDays")}.
+          </p>
+        )}
       </details>
       <CorrectionReportForm identity={{ target: "artist", slug: artist.slug }} />
     </div>

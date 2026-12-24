@@ -27,5 +27,5 @@ export type ArtistProfile = {
   topTracks: string[];
   recentSetlists: { date: string; venue: string; url: string }[];
   provenance: { field: string; source: ArtistSource; url: string; checkedAt: string }[];
-  freshness: { profile: ArtistFreshness; music: ArtistFreshness; setlists: ArtistFreshness };
+  freshness?: { profile: ArtistFreshness; music: ArtistFreshness; setlists: ArtistFreshness };
 };

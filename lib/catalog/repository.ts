@@ -10,6 +10,7 @@ import { playlistCoverage } from "../playlist-coverage.ts";
 import { uniqueFavoriteSlugs, type DiscoveryLineups } from "../discovery-sort.ts";
 import { rosterFingerprint } from "./lineup-proof.ts";
 import { artistAliasIndex } from "./artist-aliases.ts";
+import { artistFreshness, artistSetlists } from "./artist-json.ts";
 import { verifiedSpotifyArtistId } from "../artist-spotify-identity.ts";
 import { announcedArtists } from "../festival-lineup.ts";
 import { readApprovedEditionLifecyclesInSnapshot } from "../ingestion/edition-lifecycle-proposal-store.ts";
@@ -375,14 +376,14 @@ export class DatabaseCatalogRepository implements CatalogRepository {
               }
             : undefined,
         topTracks: row.topTracks,
-        recentSetlists: row.recentSetlists as ArtistProfile["recentSetlists"],
+        recentSetlists: artistSetlists(row.recentSetlists),
         provenance: row.provenance.map(({ field, source, url, checkedAt }) => ({
           field,
           source: source as ArtistProfile["provenance"][number]["source"],
           url,
           checkedAt: checkedAt.toISOString().slice(0, 10),
         })),
-        freshness: row.freshness as ArtistProfile["freshness"],
+        freshness: artistFreshness(row.freshness),
       }))
       .sort((left, right) => left.name.localeCompare(right.name));
     const playlists: Record<string, PlaylistStatus> = {};
