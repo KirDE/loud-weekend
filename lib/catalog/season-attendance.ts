@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { seasonAttendanceKey } from "../planner-storage";
 
 const payload = z
@@ -9,6 +9,15 @@ const payload = z
       .refine((entries) => Object.keys(entries).length <= 1000),
   })
   .strict();
+
+/** The editions that the public season and edition pages can show. */
+export const publicEditionWhere = {
+  OR: [
+    { recordState: "ARCHIVED", snapshotAt: { not: null } },
+    { recordState: "CURRENT" },
+    { recordState: "TRACKING", provenance: { some: { field: "edition" } } },
+  ],
+} satisfies Prisma.FestivalEditionWhereInput;
 
 export async function verifiedSeasonAttendance(
   db: PrismaClient,
@@ -33,13 +42,7 @@ export async function verifiedSeasonAttendance(
             festival: { slug: key.slice(5) },
           })),
         },
-        {
-          OR: [
-            { recordState: "ARCHIVED", snapshotAt: { not: null } },
-            { recordState: "CURRENT" },
-            { recordState: "TRACKING", provenance: { some: { field: "edition" } } },
-          ],
-        },
+        publicEditionWhere,
       ],
     },
   });

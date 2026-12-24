@@ -10,7 +10,7 @@ import {
   MonthContent,
   SharedPlanContent,
 } from "../components/PublicCatalogPages";
-import { LanguageProvider, type Language } from "../components/LanguageProvider";
+import { LanguageProvider, translate, type Language } from "../components/LanguageProvider";
 import { LocalPlannerProvider } from "../components/LocalPlanner";
 import { catalogSeed, festival } from "./support/catalog";
 
@@ -26,6 +26,22 @@ const tracking = {
   endDate: undefined,
   headliners: [],
   lineup: [],
+};
+const paused = {
+  ...festival,
+  slug: "paused-fest",
+  name: "Paused Fest",
+  city: "Pause City",
+  editionLifecycle: {
+    festivalSlug: "paused-fest",
+    editionYear: 2027,
+    lifecycle: "hiatus" as const,
+    announcedReturnYear: null,
+    alternativeEvent: null,
+    sourceUrl: festival.officialUrl,
+    observedAt: "2026-01-01T00:00:00.000Z",
+    approvedAt: "2026-01-01T00:00:00.000Z",
+  },
 };
 function render(language: Language, content: ReactNode) {
   return renderToStaticMarkup(
@@ -45,6 +61,7 @@ const expected = {
     empty: "Katalogeintrag noch offen",
     share: "Geteilter Plan",
     attendance: "Dabei",
+    sharedDates: "10. Juni 2027 – 12. Juni 2027",
     country: "Festivals in Deutschland",
     month: "Festivals im Juni",
   },
@@ -57,6 +74,7 @@ const expected = {
     empty: "Запись каталога уточняется",
     share: "Общий план",
     attendance: "Пойду",
+    sharedDates: "10 июн. 2027 г. – 12 июн. 2027 г.",
     country: "Фестивали в стране: Германия",
     month: "Фестивали в июне",
   },
@@ -90,11 +108,19 @@ for (const language of ["de", "ru"] as const) {
     const share = render(
       language,
       <SharedPlanContent
-        attendance={{ "Synthetic Fest": "going", "Other Fest": "unknown" }}
+        attendance={{ "synthetic-fest": "going", "other-fest": "unknown", "paused-fest": "maybe" }}
+        festivals={[current, { slug: "other-fest", name: "Other Fest" }, paused]}
         updatedAt="2026-01-01T12:00:00Z"
       />,
     );
     assert.ok(share.includes(t.share) && share.includes(t.attendance));
+    assert.match(
+      share,
+      /<a [^>]*href="\/festivals\/synthetic-fest\/2027\/"[^>]*>Synthetic Fest 2027<\/a>/,
+    );
+    assert.ok(share.includes(`${t.attendance} · ${t.sharedDates} · Sample City</li>`));
+    assert.ok(share.includes("<strong>Other Fest</strong>") && !share.includes("other-fest"));
+    assert.ok(share.includes(` · ${translate(language, "editionHiatus")} · Pause City</li>`));
     assert.ok(!share.includes("Shared plan") && !share.includes("Last updated"));
     const country = render(
       language,

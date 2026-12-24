@@ -595,7 +595,7 @@ test("auth, sync, sharing, and Spotify OAuth work against PostgreSQL", async () 
   assert.equal(page.status, 200);
   assert.match(page.headers.get("cache-control") ?? "", /no-store/);
   assert.match(page.headers.get("x-robots-tag") ?? "", /noindex/);
-  assert.match(await page.text(), /synthetic-share-festival/);
+  assert.match(await page.text(), /<strong>Synthetic share festival<\/strong>/);
   assert.deepEqual(await (await manageShare(anonymous, ownerHeaders)).json(), shareBody);
   assert.deepEqual(await (await manageShare(second, secondHeaders)).json(), { share: null });
   assert.equal((await manageShare(second, ownerHeaders, "DELETE")).status, 409);

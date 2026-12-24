@@ -18,6 +18,7 @@ import { formatFestivalDateRange } from "../lib/festival-dates.ts";
 import { readOfflineCatalog, serveOfflineCatalog } from "../lib/catalog/offline.ts";
 import { readPublishedOfflineTrip } from "../lib/catalog/offline-trip.ts";
 import { issueCalendarKey, readCalendarFeed } from "../lib/calendar-subscription.ts";
+import { readSharedPlanFestivals } from "../lib/catalog/shared-plan-festivals.ts";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
 const url = "https://pause-fixture.example/";
@@ -426,6 +427,63 @@ test("a subscribed calendar drops only the approved hiatus without clearing atte
     assert.deepEqual(await db.syncDocument.findUniqueOrThrow({ where: { id: plans.id } }), plans);
   } finally {
     await db.user.delete({ where: { id: user.id } });
+    await db.festival.delete({ where: { id: other.id } });
+  }
+});
+
+test("shared plan rows carry the hiatus notice and only publicly listed 2027 editions", async () => {
+  const other = await db.festival.create({
+    data: {
+      slug: "lifecycle-shared-plan-control",
+      name: "Shared Plan Control",
+      country: "France",
+      countryCode: "FR",
+      city: "Control City",
+      officialUrl: "https://example.invalid/",
+      catalogOrder: 1,
+      editions: {
+        create: [2026, 2027].map((year) => ({
+          year,
+          recordState: year === 2027 ? "TRACKING" : "ARCHIVED",
+          status: "CONFIRMED",
+          ticketStatus: "UNKNOWN",
+          completeness: "COMPLETE",
+          sourceUpdatedAt: new Date(time),
+          snapshotAt: new Date(time),
+          startDate: new Date(`${year}-07-01`),
+        })),
+      },
+    },
+    include: { editions: true },
+  });
+  const rows = () => readSharedPlanFestivals(db, [other.slug, "absent-festival", slug]);
+  try {
+    const [paused, unlisted, ...rest] = await rows();
+    assert.deepEqual(rest, []);
+    assert.equal(paused.name, "Synthetic Pause Festival");
+    assert.equal(paused.editionLifecycle?.lifecycle, "hiatus");
+    assert.equal(formatFestivalDateRange(paused, "en-GB", "", "Paused"), "Paused");
+    assert.deepEqual(unlisted, {
+      slug: other.slug,
+      name: "Shared Plan Control",
+      city: "Control City",
+      officialUrl: "https://example.invalid/",
+    });
+    const tracked = other.editions.find(({ year }) => year === 2027)!;
+    await db.editionProvenance.create({
+      data: {
+        editionId: tracked.id,
+        field: "edition",
+        url: "https://example.invalid/2027",
+        checkedAt: new Date(time),
+        note: "Announced",
+      },
+    });
+    const [, listed] = await rows();
+    assert.equal(listed.editionYear, 2027);
+    assert.equal(formatFestivalDateRange(listed, "en-GB", ""), "1 Jul 2027");
+    assert.deepEqual(await readSharedPlanFestivals(db, []), []);
+  } finally {
     await db.festival.delete({ where: { id: other.id } });
   }
 });
