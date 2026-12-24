@@ -5,13 +5,16 @@ import {
   type SourceLeaseCompletion,
 } from "../lease.ts";
 import { FAILURE_NOTICE_AFTER } from "../failure-policy.ts";
+import type { RecipeTransport } from "./acquisition.ts";
 import { recordFailedArchiveCheck } from "./archive-watch-attempts.ts";
+import { type AttemptMeter, meterAttempt, recordAttemptCost } from "./attempt-cost.ts";
 import { CaptureQuotaError, RECIPE_WORKER_LABEL } from "./capture-store.ts";
 import {
   completeEarlyObservation,
   recordEarlyObservationPause,
 } from "./early-observation-receipt.ts";
 import { queueRecipeImportEvent } from "./import-event.ts";
+import { createNativeRecipeRequest } from "./native-transport.ts";
 import { nativeProgramFailureAction } from "./program-repair-event.ts";
 import { completeStagedRecipeReview } from "./review-staging.ts";
 import { runClaimedRecipe } from "./run-claimed-recipe.ts";
@@ -24,16 +27,37 @@ export const collectionFailureAction = "ingestion.recipe.collection-failed";
 /** Stale inputs or a changed review fence are not failures of the source. */
 class StaleRecipeInputError extends Error {}
 
-/** Dispatch one already-claimed recipe and acknowledge only its original fenced lease. */
+type Claim = Parameters<typeof runClaimedRecipe>[1] & { earlyRequestId?: string };
+type RunInput = Parameters<typeof runClaimedRecipe>[2];
+
+/** Run one already-claimed recipe and record what the live run used. */
 export async function executeDueRecipe(
   db: PrismaClient,
-  claim: Parameters<typeof runClaimedRecipe>[1] & { earlyRequestId?: string },
-  input: Parameters<typeof runClaimedRecipe>[2],
-  requestForBinding?: Parameters<typeof runClaimedRecipe>[3],
+  claim: Claim,
+  input: RunInput,
+  requestForBinding: RecipeTransport = createNativeRecipeRequest,
+) {
+  const meter = meterAttempt(requestForBinding);
+  try {
+    const result = await dispatchDueRecipe(db, claim, input, meter);
+    meter.outcome = result.status;
+    if ("reason" in result) meter.reason ??= result.reason;
+    return result;
+  } finally {
+    await recordAttemptCost(db, claim.pin.attemptId, meter);
+  }
+}
+
+/** Acknowledge only the original fenced lease of the claim. */
+async function dispatchDueRecipe(
+  db: PrismaClient,
+  claim: Claim,
+  input: RunInput,
+  meter: AttemptMeter,
 ) {
   const { lease, pin, earlyRequestId, adminRefresh } = claim;
   try {
-    const result = await runClaimedRecipe(db, claim, input, requestForBinding).catch(
+    const result = await runClaimedRecipe(db, claim, input, meter.requestForBinding).catch(
       (error: unknown) => {
         // The host parser cannot process this page. The engine reports its limits as RangeError.
         if (error instanceof RangeError)
@@ -55,6 +79,7 @@ export async function executeDueRecipe(
       return result.publicationId
         ? { status: "published" as const, publicationId: result.publicationId }
         : { status: "unchanged" as const };
+    const [cause] = ("failures" in result && result.failures) || [];
     if (result.status === "staged") {
       const completed = await completeStagedRecipeReview(db, {
         captureId: result.captureId,
@@ -64,6 +89,7 @@ export async function executeDueRecipe(
         adminRefresh,
       });
       if (completed.status === "completed") {
+        if (completed.outcome !== "success") meter.reason = cause?.reason;
         const pending = adminRefresh ? { candidateId: result.candidateId } : {};
         return completed.outcome === "success"
           ? { status: "reviewPending" as const, ...pending }
@@ -109,6 +135,7 @@ export async function executeDueRecipe(
             )
           : undefined;
     if (!outcome) throw new StaleRecipeInputError("Recipe review staging is no longer applicable");
+    meter.reason = cause?.reason ?? (result.status === "blocked" ? result.reason : undefined);
     const notice =
       result.status === "blocked" && result.reason === "recipeEditionDatesMismatch"
         ? result.reason

@@ -3,6 +3,8 @@ import { createIngestionRun, finishIngestionRun } from "../repository.ts";
 import type { CaptureFailure } from "./capture.ts";
 import { RECIPE_WORKER_LABEL } from "./capture-store.ts";
 
+export const archiveFailureAction = "ingestion.recipe.archive-fetch-failed";
+
 /** Record an archive HTTP failure only inside the exact native failure acknowledgement. */
 export async function recordFailedArchiveCheck(
   tx: Prisma.TransactionClient,
@@ -53,7 +55,7 @@ export async function recordFailedArchiveCheck(
   await tx.adminAuditEntry.create({
     data: {
       actorLabel: RECIPE_WORKER_LABEL,
-      action: "ingestion.recipe.archive-fetch-failed",
+      action: archiveFailureAction,
       target: id,
       metadata: { sourceId, attemptPinId, revision, generation, ...(failure && { failure }) },
     },

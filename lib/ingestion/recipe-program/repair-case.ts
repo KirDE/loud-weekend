@@ -53,7 +53,7 @@ import { readRecipeSourceAuthority } from "../recipes/source-authority.ts";
 import { readProgramCandidate } from "./candidate-result.ts";
 import type { RecipeProgramResult } from "./protocol.ts";
 
-const caseAction = "ingestion.recipe.program-repair.opened";
+export const caseAction = "ingestion.recipe.program-repair.opened";
 export const repairActorLabel = "importer-recipe-operator";
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 const evidenceRef = z.strictObject({

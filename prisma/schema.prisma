@@ -715,10 +715,24 @@ model RecipeAttemptPin {
   liveLease FestivalSource? @relation("L")
   completedReview FestivalSource? @relation("R")
   captures   ImporterRecipeCaptureRun[]
+  cost       RecipeAttemptCost?
 
   @@unique([id, sourceId, revision])
 
   @@index([sourceId, claimedAt])
+}
+
+// What one live claim used. docs/source-metrics.md owns the definitions and the retention.
+model RecipeAttemptCost {
+  attemptPinId  String @id
+  finishedAt    DateTime
+  outcome       String
+  reason        String?
+  requests      Int
+  responseBytes Int
+  pin RecipeAttemptPin @relation(fields: [attemptPinId], references: [id], onDelete: Restrict)
+
+  @@index([finishedAt])
 }
 
 // A null revision retains the compare-and-set generation after deactivation.
