@@ -22,7 +22,7 @@ test("plain spellings reach letters without a Unicode decomposition in results a
   const festivals = [
     festival("one", "Großstadt", "MØL"),
     festival("two", "Łąka", "Xmolx Act"),
-    festival("three", "Ærø", "Œuvre Þræð"),
+    festival("three", "Ærø", "Œuvre Þræð Ŧaŋ"),
   ];
   const artists = festivals.map(({ slug, headliners: [name] }) => ({ slug, name, aliases: [] }));
   const results = discoveryFestivalSearchIndex(festivals, []);
@@ -35,6 +35,7 @@ test("plain spellings reach letters without a Unicode decomposition in results a
     ["mol", ["one", "two"]],
     ["møl", ["one", "two"]],
     ["oeuvre thraed", ["three"]],
+    ["tan", ["three"]],
   ])
     assert.deepEqual([...matchingDiscoveryFestivalSlugs(query, results)], expected, query);
   const top = (query) => discoverySuggestions(query, suggestions, "en");

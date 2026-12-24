@@ -6,6 +6,7 @@ import { editionDateProblem } from "../domain/edition-dates.ts";
 import type { OrganizerObservation } from "./edition-organizer.ts";
 import { artistAliasIndex } from "./artist-aliases.ts";
 import { artistOrthographyKey } from "./artist-orthography.ts";
+import { artistSlug, artistSlugOwners } from "./artist-slug.ts";
 import {
   AdminRunStatus,
   ArtistIdentityState,
@@ -92,15 +93,6 @@ function dateOnly(value: unknown) {
   throw new Error("Invalid catalogue date");
 }
 
-function artistSlug(name: string) {
-  return encodeURIComponent(
-    name
-      .toLocaleLowerCase()
-      .replace(/[^a-z0-9]+/gi, "-")
-      .replace(/^-|-$/g, ""),
-  );
-}
-
 /** List names that cannot become new artists, each with the owner of that name or catalogue address. */
 export function reviewedLineupNameConflicts(
   names: readonly string[],
@@ -108,7 +100,7 @@ export function reviewedLineupNameConflicts(
 ) {
   type Owner = { id: string | null; name: string };
   const lookup = artistAliasIndex(artists, { orthography: true });
-  const slugs = new Map<string, Owner>(artists.map((artist) => [artist.slug, artist]));
+  const slugs: Map<string, Owner> = artistSlugOwners(artists);
   const approvedNames = new Map<string, Owner>();
   return names.flatMap((name) => {
     const slug = artistSlug(name);
@@ -151,7 +143,7 @@ function artistResolver(db: Database, observedAt: Date) {
     });
     return {
       lookup: artistAliasIndex(all, { orthography: true }),
-      bySlug: new Map(all.map((a) => [a.slug, a])),
+      bySlug: artistSlugOwners(all),
     };
   };
   let snapshot: ReturnType<typeof load> | undefined;

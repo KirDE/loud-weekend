@@ -1,6 +1,7 @@
 import type { Festival } from "./domain/festival.ts";
 import type { DiscoveryLineups } from "./discovery-sort.ts";
 import { announcedArtists } from "./festival-lineup.ts";
+import { plainLetters } from "./plain-letters.ts";
 
 export type SuggestionArtist = { slug: string; name: string; aliases: readonly string[] };
 export type SearchSuggestion = {
@@ -11,25 +12,12 @@ export type SearchSuggestion = {
   value?: string;
 };
 
-// NFKD leaves these letters whole, so their plain spellings are listed here.
-const plainLetters: Readonly<Record<string, string>> = {
-  ß: "ss",
-  æ: "ae",
-  œ: "oe",
-  ø: "o",
-  ł: "l",
-  đ: "d",
-  ð: "d",
-  þ: "th",
-  ı: "i",
-};
-
 function normalized(value: string) {
   return value
     .normalize("NFKD")
     .replace(/\p{M}/gu, "")
     .toLowerCase()
-    .replace(/[ßæœøłđðþı]/g, (letter) => plainLetters[letter])
+    .replace(/\P{ASCII}/gu, (letter) => plainLetters[letter] ?? letter)
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 }

@@ -18,7 +18,10 @@ import test from "node:test";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 import { seedCatalog } from "./support/seed-catalog.ts";
-import { publishAdminFestivalChange } from "../lib/catalog/publication.ts";
+import {
+  createReviewedLineupArtists,
+  publishAdminFestivalChange,
+} from "../lib/catalog/publication.ts";
 import { catalogSeed } from "./support/catalog.ts";
 import { publishStaged, stageCandidate } from "./support/staged-candidate.ts";
 import { evaluateCandidate } from "../lib/ingestion/policy.ts";
@@ -601,6 +604,64 @@ test("fails closed and rolls back every catalog row when artist identity is ambi
     }),
     0,
   );
+});
+
+test("automatic and reviewed line-ups give accented and non-Latin acts the same address", async () => {
+  // A name with a digit has an ordinary address, so spell the unique suffix in Cyrillic.
+  const word = suffix.replace(/\d/g, (digit) => "абвгдежзик"[Number(digit)]);
+  const names = [
+    `Latin ${suffix}`,
+    `MØL ${suffix}`,
+    `MÅL ${suffix}`,
+    `Пример ${word}`,
+    `見本 ${word}`,
+  ];
+  const publish = async (lineup: string[]) => {
+    const value = result(names[0]);
+    value.candidate.lineup = lineup;
+    value.changes = lineup.map((after) => ({ ...value.changes[0], after }));
+    const attempt = await persist(value);
+    return publishStaged(db, { attemptId: attempt.id, result: value, sourceCommit: suffix });
+  };
+  const older = await db.artist.create({
+    data: {
+      slug: `m-tley-act-${suffix}`,
+      name: `Mötley Act ${suffix}`,
+      aliases: [],
+      genres: [],
+      identityState: "UNRESOLVED",
+      topTracks: [],
+      recentSetlists: [],
+      freshness: {},
+    },
+  });
+  createdArtists.push(older.slug);
+
+  let reviewed: string[] = [];
+  const rollback = new Error("rollback reviewed artists");
+  await assert.rejects(
+    db.$transaction(async (tx) => {
+      const created = await createReviewedLineupArtists(tx, names, new Date().toISOString());
+      reviewed = created.artists.map(({ slug }) => slug);
+      throw rollback;
+    }),
+    rollback,
+  );
+  createdArtists.push(...reviewed);
+  assert.ok(await publish(names));
+  const published = await db.artist.findMany({ where: { slug: { in: reviewed } } });
+  assert.deepEqual(
+    reviewed.map((slug) => published.find((artist) => artist.slug === slug)?.name),
+    names,
+  );
+  assert.deepEqual(reviewed.slice(0, 3), [`latin-${suffix}`, `mol-${suffix}`, `mal-${suffix}`]);
+  for (const slug of reviewed.slice(3)) assert.match(slug, /^artist-[0-9a-f]{8}$/);
+
+  for (const respelled of [`MÖTLEY-ACT ${suffix}`, `MOL ${suffix}`, `ПРИМЕР: ${word}`]) {
+    await assert.rejects(publish([respelled]), /Artist slug collision/);
+    assert.equal(await db.artist.count({ where: { name: respelled } }), 0);
+  }
+  assert.equal((await db.artist.findUnique({ where: { id: older.id } }))?.slug, older.slug);
 });
 
 test("reuses the canonical artist when the observed name differs only by case", async () => {

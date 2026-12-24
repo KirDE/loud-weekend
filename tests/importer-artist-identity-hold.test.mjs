@@ -63,7 +63,7 @@ async function plan(...additions) {
 }
 
 test("additions the catalogue can create or already owns stay publishable", async () => {
-  const { publishable, changes, reviewReasons } = await plan(known.name, "New Artist");
+  const { publishable, changes, reviewReasons } = await plan(known.name, "New Artist", "Синтетика");
   assert.equal(publishable, true);
   assert.deepEqual(reviewReasons, []);
   assert.deepEqual(
@@ -71,13 +71,14 @@ test("additions the catalogue can create or already owns stay publishable", asyn
     [
       [known.name, false],
       ["New Artist", false],
+      ["Синтетика", false],
     ],
   );
 });
 
 test("an act that the publisher would refuse holds the bill for review and is named", async () => {
   // No slug, the slug of another artist, a cancelled entry, and the slug of an earlier addition.
-  for (const name of ["Синтетика", "Known-Artist", withdrawn.name, "New-Artist"]) {
+  for (const name of ["???", "Known-Artist", withdrawn.name, "New-Artist"]) {
     const { publishable, changes, reviewReasons } = await plan("New Artist", name);
     assert.equal(publishable, false, name);
     assert.equal(reviewReasons.length, 1);

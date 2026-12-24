@@ -526,6 +526,14 @@ date or roster changes that require review cannot publish automatically.
 A new act without a usable slug, with the slug of another artist or with a
 cancelled entry in this edition also holds the candidate for review.
 
+`lib/catalog/artist-slug.ts` forms the slug of a new artist for automatic and
+reviewed publication. Accented and Nordic letters become plain ones, so `MØL`
+gets `mol`. A name without a Latin letter or digit gets `artist-` and a short
+code that depends only on the name. A name without a letter or digit in any
+script has no usable slug. An existing artist keeps its stored slug, for example
+`m-l`, and also owns the slugs that its name and aliases would get now. A
+respelled name is therefore held even when the stored slug is older than this rule.
+
 A successful native candidate with a diagnostic warning and no extracted
 facts is staged for a protected hold. Completion records a successful check
 and keeps the normal interval. Clawdbie can inspect and hold the exact sealed
