@@ -186,7 +186,7 @@ test("follow-on onboarding stages private proof then publishes exactly one track
         response.request().method() === "POST" && new URL(response.url()).pathname === url(first),
     );
     const otherPublication = request(duplicate, { action: "publish", draftId: otherDraft.id });
-    await card.getByRole("button", { name: "Publish the tracked edition" }).click();
+    await card.getByRole("button", { name: "Publish the edition" }).click();
     const responses = await Promise.all([published, otherPublication]);
     for (const response of responses) expect(response.status()).toBe(200);
     const link = (await responses[0].json()).link;

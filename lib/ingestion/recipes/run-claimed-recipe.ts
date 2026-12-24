@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
+import { prepareFollowOnEdition } from "../follow-on-preparation.ts";
 import type { AdminRecipeRefresh, claimRecipeSourceLease } from "../lease.ts";
 import { createRecipeAcquirer } from "./acquisition.ts";
 import { findSharedOriginDenial, type CaptureFailure } from "./capture.ts";
@@ -111,6 +112,7 @@ export async function runClaimedRecipe(
         };
   }
 
+  await prepareFollowOnEdition(db, { ...scope, editionYear: binding.editionYear }, captures[0]);
   const capture = await storeWorkerRecipeCaptures(
     db,
     scope,

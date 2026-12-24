@@ -55,7 +55,7 @@ the text can change.
 | Status | Code                                                                              | Meaning                                           |
 | ------ | --------------------------------------------------------------------------------- | ------------------------------------------------- |
 | 400    | `invalid_json`                                                                    | The body is not valid JSON                        |
-| 403    | `forbidden`                                                                       | Only an administrator may review this identity    |
+| 403    | `forbidden`                                                                       | This account may not make this decision           |
 | 404    | `not_found`                                                                       | The draft or parser run does not exist            |
 | 409    | `revision_conflict`, `already_decided`, `catalogue_conflict`, `concurrent_change` | Load the current state before you decide again    |
 | 422    | `invalid_values`                                                                  | The submitted or the stored value is not accepted |

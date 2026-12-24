@@ -46,6 +46,58 @@ current and the tracked editions. When an edition becomes `ARCHIVED`, a database
 past edition, change its own row in a separately reviewed step. The trigger removes the row when the edition
 leaves the state `ARCHIVED`. Genres and the logo are still shared by all editions.
 
+## Opening the next edition
+
+Every recipe check of a current edition also looks for the following year on the registered page. It prepares a
+festival submission when one short visible text names the festival and a complete date range of that year.
+
+- The page must be at or below the official address of the festival.
+- The range gives the days, the month and the year, for example `12.–14. Juli 2028` or `12.07.2028 – 14.07.2028`.
+  Month names can be in any language listed in `lib/ingestion/next-edition-announcement.ts`. A range with weekdays
+  between the days is not recognized. The start may differ by up to six weeks from the same date of the current
+  edition.
+- A year alone, a ticket teaser, navigation, footers and hidden text prepare nothing. Neither do two different ranges.
+- The current recipe does not have to accept the page. A page that could not be collected is not read.
+
+The submission is pending, and its note is the excerpt from the page. The same announcement never creates a second
+one, also not after a rejection. Other dates do.
+
+For an announcement that is not recognized, use the public form and add the evidence by hand. The form returns the
+earlier submission for the same name, year and site. If that one is rejected or already linked, write the year after
+the name and send the form again.
+
+Approve the submission in the console and then publish the edition. The dates are evidence only; the recipe of the
+new edition supplies them. What happens depends on the current edition:
+
+- **Still to come.** It stays current, and the new edition is tracked. An edition without dates counts as still to
+  come until its year has ended. After the last day the next check prepares a second submission, or a person sends
+  one with the form. Publish it. The server refuses to link it to the tracked edition, because a link changes nothing.
+- **Over.** It becomes `ARCHIVED` and keeps its facts, line-up and playlists. The new edition becomes current. The
+  enabled sources move to it, and their recipes are deselected. The last recipe of each source is registered again as
+  a new revision for the new year. Review and select it through the [recipe API](#administrator-recipe-api), because
+  nothing checks the source before that. There is no new revision if the recipe names the old year in a link pattern.
+
+Only an administrator can replace an edition. The request ends with 409 while a source check or a playlist job of the
+festival runs. Repeating a successful request returns the same edition. No operation makes an archived edition
+current again. Open the years in their order: a tracked edition of a skipped year stays tracked.
+
+### What the review agent may accept
+
+An agent may decide these submissions only if the operator gives it the requests below through the automation account
+(`scripts/admin-operator.mjs`). The server refuses a publication by this account with 403 unless
+
+- the importer prepared the evidence and nobody has replaced it;
+- the evidence is at most seven days old;
+- the new edition is the one of the following year;
+- the current edition has a start and an end date.
+
+The agent must also read the excerpt and the page. It leaves the case to a person if they mention a cancellation, a
+pause, another festival or a sale period. It never adds evidence of its own to get a case accepted.
+
+`GET /api/admin/` lists the pending submissions. The `FOLLOW_ON_EDITION_STAGED` entry of `audit` has the evidence, and
+its `id` is the `draftId`. Send `{ "decision": "approve" }` to `/api/admin/submissions/<reference>/`, and then
+`{ "action": "publish", "draftId": "<id>" }` to `/api/admin/submissions/<reference>/follow-on/`.
+
 ## Source notes on edition pages
 
 An edition page lists its stored `EditionProvenance` notes together with the newest published change of each
