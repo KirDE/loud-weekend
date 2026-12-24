@@ -80,6 +80,7 @@ export function AnnouncementsTimeline({
               <Link href={`/festivals/${encodeURIComponent(slug)}/${year}/`}>
                 {name} {year}
               </Link>
+              <br />
               <time dateTime={publishedAt}>{dateFormat.format(new Date(publishedAt))} UTC</time>
               <p>{categories.map((category) => copy[category]).join(" · ")}</p>
               <a href={officialUrl} rel="noreferrer">

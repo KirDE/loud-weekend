@@ -405,6 +405,9 @@ export function PlannerPage({
     (f) => p.favoriteFestivals.includes(f.slug) || p.editionAttendance(f.slug, f.editionYear),
   );
   const currentBySlug = new Map(festivals.map((f) => [f.slug, f]));
+  const playlistChoices = [...currentBySlug.values()].sort((a, b) =>
+    a.name.localeCompare(b.name, language),
+  );
   const selected = [...currentBySlug.values()].flatMap((festival) =>
     p.playlistFestivals.includes(festival.slug) &&
     festival.editionYear !== undefined &&
@@ -661,7 +664,7 @@ export function PlannerPage({
               <span>{t.artists(artists.length)}</span>
             </div>
             <div className="playlistFestivalGrid">
-              {[...currentBySlug.values()].map((f) => {
+              {playlistChoices.map((f) => {
                 const unavailable = editionOnHiatus(f)
                   ? copy.hiatus
                   : f.editionYear === undefined

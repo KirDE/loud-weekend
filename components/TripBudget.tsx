@@ -327,6 +327,7 @@ export function TripBudget({ festivals }: { festivals: Festival[] }) {
   const title = useId();
   const options = festivals
     .filter(available)
+    .sort((a, b) => a.name.localeCompare(b.name, locale))
     .map(
       (festival) =>
         [

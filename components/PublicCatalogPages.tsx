@@ -254,6 +254,7 @@ function EditionRow({
         <strong>
           {item.name} {item.editionYear}
         </strong>
+        <br />
         <span>
           {paused ? (
             translateLabel("editionHiatus")
@@ -307,6 +308,15 @@ export function ArchiveContent({
   );
 }
 
+/** Season rows by first day, then name. Rows that show no date come last. */
+function seasonOrder(items: readonly FestivalEdition[], locale: string) {
+  const firstDay = (item: FestivalEdition) =>
+    (!currentEditionOnHiatus(item) && festivalDateInterval(item) && item.startDate) || "9999";
+  return [...items].sort(
+    (a, b) => firstDay(a).localeCompare(firstDay(b)) || a.name.localeCompare(b.name, locale),
+  );
+}
+
 export function EditionYearContent({
   year,
   items,
@@ -318,7 +328,7 @@ export function EditionYearContent({
   years: readonly number[];
   hasArchive: boolean;
 }) {
-  const { t } = usePublicCopy();
+  const { t, locale } = usePublicCopy();
   const { t: ui } = useLanguage();
   return (
     <div className="directoryPage">
@@ -328,7 +338,7 @@ export function EditionYearContent({
       <SeasonNavigation years={years} selectedYear={year} />
       <SeasonCalendar year={year} items={items} />
       <section>
-        {items.map((item) => (
+        {seasonOrder(items, locale).map((item) => (
           <EditionRow
             item={item}
             archive={item.recordState === "archived"}
