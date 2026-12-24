@@ -106,20 +106,15 @@ test("notification links use the recorded edition without guessing from dates", 
 
 test("duplicate keys keep first event and original order", () => {
   const changes = [
+    { kind: "headliner_added", field: "headliners", after: "New Band", reviewRequired: false },
+    { kind: "artist_added", field: "lineup", after: "New Band", reviewRequired: false },
     { kind: "date_changed", field: "startDate", after: "2027-07-07", reviewRequired: false },
-    { kind: "date_changed", field: "endDate", after: "2027-07-07", reviewRequired: false },
-    {
-      kind: "tickets_changed",
-      field: "ticketsUrl",
-      after: "https://example.test/tickets",
-      reviewRequired: false,
-    },
   ];
   const events = notificationEventsForChanges(festival, changes, "2026-08-29T19:15:00.000Z");
   assert.equal(events[0].dedupeKey, events[1].dedupeKey);
   const unique = uniqueNotificationEvents(events);
   assert.deepEqual(unique, [events[0], events[2]]);
-  assert.equal(unique[0].payload.change.field, "startDate");
+  assert.equal(unique[0].payload.change.field, "headliners");
 });
 
 test("digest schedule is daily 08:00 UTC and weekly Monday 08:00 UTC", () => {

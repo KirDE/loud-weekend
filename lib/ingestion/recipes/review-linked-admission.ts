@@ -69,7 +69,6 @@ async function applyLinkedAdmission(
     editionYear: plan.editionYear,
     changes,
     observedAt: plan.observedAt,
-    observedStock: observation.child?.stock,
     reviewedAt: match.checkedAt,
     evidence,
   });

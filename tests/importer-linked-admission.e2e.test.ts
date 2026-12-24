@@ -1215,7 +1215,7 @@ test("protected admission publishes status and URL atomically and replays after 
   });
   assert.deepEqual(published.fields, ["ticketsUrl", "ticketStatus"]);
   assert.equal(published.playlistRefresh, null);
-  assert.equal(published.notificationOutbox.length, 2);
+  assert.equal(published.notificationOutbox.length, 1);
   assert.deepEqual(await oldFacts(), {
     ticketsUrl: fixture.childUrl,
     ticketStatus: "AVAILABLE",
@@ -1227,7 +1227,7 @@ test("protected admission publishes status and URL atomically and replays after 
     where: { festivalId: festivalKey },
     include: { deliveries: true },
   });
-  assert.equal(events.length, 2);
+  assert.equal(events.length, 1);
   for (const event of events) {
     assert.equal(event.type, "TICKETS_ON_SALE");
     assert.equal(event.deliveries.length, 1);

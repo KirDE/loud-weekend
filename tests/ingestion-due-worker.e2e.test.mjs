@@ -233,8 +233,7 @@ test("a published event waits in the outbox and the independent drain records it
   });
   let lateUser;
   try {
-    // The start and end dates change to the same value: two changes, one
-    // notification dedupe key. existing sequential upsert keeps the first.
+    // The first start and end dates are two changes, but one notification event.
     const { festivals } = await readCatalog({ database: db });
     const festival = festivals.find((item) => item.slug === slug);
     const observedAt = new Date().toISOString();
@@ -242,7 +241,7 @@ test("a published event waits in the outbox and the independent drain records it
       festival,
       proposedCandidate({ festivalSlug: slug, url: page, editionYear: 2027 }, observedAt, {
         startDate: "2027-07-07",
-        endDate: "2027-07-07",
+        endDate: "2027-07-10",
       }),
     );
     assert.equal(result.changes.length, 2, "fixture must produce two date changes");
@@ -256,6 +255,7 @@ test("a published event waits in the outbox and the independent drain records it
       where: { publicationId: publication.id },
     });
     assert.equal(outbox.length, 1);
+    assert.equal(outbox[0].event.message, "festival dates announced: 2027-07-07 to 2027-07-10");
     assert.equal(outbox[0].event.payload.change.field, "startDate", "first change payload wins");
     assert.equal(outbox[0].deliveredAt, null);
     assert.ok(disabledPreference.createdAt < outbox[0].createdAt);
