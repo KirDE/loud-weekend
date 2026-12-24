@@ -61,6 +61,18 @@ test("the artist filter accepts the spellings that the festival search accepts",
   for (const query of ["", "  ", "—", "unrelated"]) assert.deepEqual(found(query), [], query);
 });
 
+test("a repeated artist search normalizes only the query", (t) => {
+  const artists = ["Motörhead", "Mørk"].map((name) => ({ slug: name, name, aliases: ["Alias"] }));
+  const normalize = t.mock.method(String.prototype, "normalize");
+  const search = (query) => {
+    normalize.mock.resetCalls();
+    const found = discoveryArtistChoices(query, artists, new Set(), "en").map(({ name }) => name);
+    return { found, names: normalize.mock.callCount() };
+  };
+  assert.deepEqual(search("motor"), { found: ["Motörhead"], names: 5 });
+  assert.deepEqual(search("mork"), { found: ["Mørk"], names: 1 });
+});
+
 test("the artist filter offers favorites first and then the closest matches", () => {
   const artists = ["Amorphous Act", "Mørk", "Mor", "Morning Act", "Ämorous Act", "Zebra"].map(
     (name, index) => ({ slug: `artist-${index}`, name, aliases: [] }),
