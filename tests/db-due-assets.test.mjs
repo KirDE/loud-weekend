@@ -85,6 +85,10 @@ test("operator wrapper gates release and forwards only a valid count-only health
       outboxPending: 6,
       outboxLaggedOverHour: 7,
       unknownParserKeys: 8,
+      programSelections: 9,
+      declarativeSelections: 10,
+      programRollbackTargets: 11,
+      declarativeRollbackTargets: 12,
     });
     const run = (args, extra = {}) =>
       spawnSync("bash", [file, ...args], {

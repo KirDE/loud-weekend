@@ -10,7 +10,14 @@ import { dueWorkerHealth } from "../lib/ingestion/due-health.ts";
 const now = new Date("2026-10-01T09:00:00.000Z");
 test("health emits numeric aggregates only and partitions due, live, expired and lagged rows", async () => {
   const queries = [];
+  const engines = {
+    programSelections: 9,
+    declarativeSelections: 10,
+    programRollbackTargets: 11,
+    declarativeRollbackTargets: 12,
+  };
   const db = {
+    $queryRaw: async () => [engines],
     festivalSource: {
       count: async (query) => {
         queries.push(query);
@@ -36,6 +43,7 @@ test("health emits numeric aggregates only and partitions due, live, expired and
     outboxPending: 6,
     outboxLaggedOverHour: 7,
     unknownParserKeys: 8,
+    ...engines,
   });
   for (const index of [0, 1, 2, 3, 8])
     assert.deepEqual(queries[index].where.recipeActivation, { is: { revision: { not: null } } });

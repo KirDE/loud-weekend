@@ -86,6 +86,11 @@ test("health counts due, active, expired and failing sources and those no recipe
       outboxPending: 0,
       outboxLaggedOverHour: 0,
       unknownParserKeys: 3,
+      // Includes the incomplete source: its selection still needs the engine.
+      programSelections: 0,
+      declarativeSelections: 5,
+      programRollbackTargets: 0,
+      declarativeRollbackTargets: 0,
     },
   );
   assert.doesNotMatch(JSON.stringify(after), /private-unexpected-key/);

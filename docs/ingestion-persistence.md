@@ -61,6 +61,20 @@ pair; the binding and recipe each keep their own revision. Within a source,
 reusing a component ID and revision requires identical content. Changing a
 selector can reuse the binding, and changing a binding can reuse the recipe.
 
+### One recipe engine
+
+The importer runs declarative recipes and stored programs. The [decision](https://github.com/KirDE/loud-weekend/issues/1205)
+is to keep only stored programs. A rollback to a declarative recipe is not a permanent requirement.
+
+Do not add options to the declarative recipe format. Cover a new page with a stored program.
+
+Remove the declarative engine in this order:
+
+1. Count the selected recipes and rollback targets of each engine with
+   [`due-health`](ingestion-health.md#sources-per-recipe-engine).
+2. Give every current source a tested program and another program as its rollback target.
+3. Remove the engine in several changes. Old captures, audits and publications must stay readable.
+
 ### Executable recipes returning an ingestion candidate
 
 A stored program may return the same `FestivalCandidate` as an established
