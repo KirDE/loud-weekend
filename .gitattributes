@@ -1,1 +1,4 @@
-/scripts/lineup-review-client.mjs text eol=lf
+# Check out text files with LF even when Git is configured to convert line endings (core.autocrlf=true).
+* text=auto eol=lf
+# Recorded official pages are evidence: keep their bytes, including any CRLF.
+/tests/fixtures/**/*.html -text

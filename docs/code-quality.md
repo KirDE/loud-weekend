@@ -35,6 +35,9 @@ without bypassing current-head checks.
   package cannot parse this application's custom properties; it is deliberately not used.
 - `lint:format`: Prettier check is part of required `npm run lint`, with the same JS/JSX/MJS/CJS/TS/TSX/MTS/CTS/CSS
   coverage as `npm run format`; formatting drift fails CI.
+  `.gitattributes` checks text out with LF even when `core.autocrlf=true`, the usual Git for Windows setting.
+  A worktree created before that rule keeps its CRLF files: create a new one, or commit your work and run
+  `git rm -rq --cached . && git reset --hard`. Recorded pages in `tests/fixtures/` keep their original bytes.
 - `lint:lines`: every maintained JS/TS/TSX/CSS/Python/shell/workflow/Prisma source line is at most 120 characters.
   Extensionless deployment executables are included. Tabs count as four columns, and Unicode code points count
   once. Both tracked and new untracked source files are checked. There is no legacy baseline or changed-lines gate.
