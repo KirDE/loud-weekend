@@ -6,6 +6,7 @@ import {
   offlineTimetableWhere,
   projectOfflinePerformance,
 } from "./offline-timetable.ts";
+import { catalogReadLimits } from "./read-limits.ts";
 
 // Only fields used by the public projection or its schedule validation are read.
 const offlineSelect = () =>
@@ -92,7 +93,7 @@ export async function readOfflineCatalog(database?: OfflineDatabase) {
     return projectOfflineCatalog(scheduled, season.year);
   };
   return "$transaction" in client
-    ? client.$transaction(read, { isolationLevel: "RepeatableRead" })
+    ? client.$transaction(read, { isolationLevel: "RepeatableRead", ...catalogReadLimits })
     : read(client);
 }
 

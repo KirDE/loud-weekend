@@ -19,6 +19,7 @@ import type { ArtistProfile } from "../domain/artist.ts";
 import type { FestivalEdition } from "../domain/edition.ts";
 import type { Festival, PlaylistStatus, TimetableEntry } from "../domain/festival.ts";
 import { editionKey, latestDate, readFreshnessEvidence } from "./freshness.ts";
+import { catalogReadLimits } from "./read-limits.ts";
 import { createReadQueue } from "./read-queue.ts";
 import type { CatalogFreshness } from "../domain/freshness.ts";
 
@@ -57,10 +58,7 @@ export class DatabaseCatalogRepository implements CatalogRepository {
   async read(options: CatalogReadOptions = {}): Promise<CatalogSnapshot> {
     return this.client.$transaction((tx) => this.readInSnapshot(tx, options), {
       isolationLevel: "RepeatableRead",
-      // Both limits also count the time in which this process renders other pages. In a burst that is more
-      // than Prisma's defaults of two seconds to start and five seconds to finish.
-      maxWait: 10_000,
-      timeout: 15_000,
+      ...catalogReadLimits,
     });
   }
 

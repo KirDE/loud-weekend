@@ -1,6 +1,7 @@
 import { hasArchiveRecords } from "@/lib/catalog/browse";
 import type { MetadataRoute } from "next";
 import { supportedLanguages } from "@/lib/catalog/public";
+import { catalogReadLimits } from "@/lib/catalog/read-limits";
 import { DatabaseCatalogRepository } from "@/lib/catalog/repository";
 import { editionKey, latestDate } from "@/lib/catalog/freshness";
 import {
@@ -25,7 +26,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       const tierApprovals = await readSitemapTicketOfferApprovals(tx, catalog.festivals, now);
       return [catalog, publications, tierApprovals] as const;
     },
-    { isolationLevel: "RepeatableRead" },
+    { isolationLevel: "RepeatableRead", ...catalogReadLimits },
   );
   const entries = new Map<string, MetadataRoute.Sitemap[number]>();
   const sharedNames = new Map<string, string | undefined>();

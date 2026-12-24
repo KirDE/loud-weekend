@@ -5,6 +5,7 @@ import {
   offlineTimetableWhere,
   projectOfflinePerformance,
 } from "./offline-timetable.ts";
+import { catalogReadLimits } from "./read-limits.ts";
 import { parseOfflineTrip } from "../../public/offline-trips.mjs";
 
 const maximumScheduleRows = 800;
@@ -52,6 +53,7 @@ export async function readPublishedOfflineTrip(
         await import("../db.ts")
       ).db.$transaction((snapshotTx) => readSnapshot(snapshotTx, slug, year), {
         isolationLevel: "RepeatableRead",
+        maxWait: catalogReadLimits.maxWait,
       });
   if (!snapshot) return null;
   const { edition, timetable } = snapshot;
