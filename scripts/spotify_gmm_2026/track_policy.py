@@ -19,6 +19,11 @@ BAD_VERSION_DESCRIPTOR_HINTS = {
     "unplugged",
 }
 FEATURE_CLAUSE_RE = re.compile(r"(?:[-(\[]\s*)?\b(feat|featuring|ft)\b.*$", re.I)
+REMASTER_RE = re.compile(
+    r"\s*(?:[-(\[]\s*)?(?:\d{4}\s+)?remaster(?:ed)?(?:\s+version)?(?:\s+\d{4})?\s*[)\]]?$", re.I
+)
+# "Song - Cover" and "Song (Other Band Cover)", but not a song named "Cover Me".
+COVER_NOTE_RE = re.compile(r"(?:\s-|[(\[])[^()\[\]]*\bcover\b", re.I)
 
 def validate_track_policy(value):
     if value is None:
@@ -96,12 +101,15 @@ def looks_like_tribute(name: str, *, reviewed_identity: bool = False) -> bool:
 
 def canonical_track_key(name: str) -> str:
     name = FEATURE_CLAUSE_RE.sub("", name).strip()
-    name = re.sub(r"\s*(?:[-(\[]\s*)?(?:\d{4}\s+)?remaster(?:ed)?\s*[)\]]?$", "", name, flags=re.I)
+    name = REMASTER_RE.sub("", name)
+    # Sources write "Don't" with different apostrophes.
+    name = re.sub("[\u2018\u2019\u02bc]", "'", name)
     simplified = simplify_name(name)
     if simplified:
         return simplified
 
     lowered = unicodedata.normalize("NFKC", name.lower())
+    lowered = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", lowered).strip() or lowered
     lowered = re.sub(r"[^\w]+", " ", lowered, flags=re.UNICODE)
     return " ".join(lowered.split())
 
@@ -122,12 +130,12 @@ def is_short_or_non_song(track: dict) -> bool:
     )
 
 
-def track_version_penalty(track: dict) -> int:
+def track_version_penalty(track: dict, *, own_cover: bool = False) -> int:
     title = (track.get("name") or "").lower()
     penalty = 0
     if re.search(r"(\(|\[|-)\s*live\b|\blive\s+(at|from|in|on)\b", title):
         penalty += 2
-    if re.search(r"\b(remix|acoustic|instrumental|cover)\b", title):
+    if re.search(r"\b(remix|acoustic|instrumental)\b", title) or (not own_cover and COVER_NOTE_RE.search(title)):
         penalty += 2
     if re.search(r"(\(|\[|-)\s*(radio\s+)?edit\b", title):
         penalty += 2
@@ -179,7 +187,9 @@ def should_skip_track_for_artist(
     verified_primary_artist_id: str | None = None,
     accepted_primary_names: tuple[str, ...] = (),
     track_policy: dict | None = None,
+    own_covers: bool = False,
 ) -> str | None:
+    """`own_covers` keeps covers that the verified artist recorded. Only festival playlists use it."""
     policy = validate_track_policy(track_policy)
     if policy.get("excluded"):
         return "excluded_artist"
@@ -210,7 +220,7 @@ def should_skip_track_for_artist(
             return "strict_primary_artist_required"
         if not primary_artist_matches_query(query_artist, track):
             return "primary_artist_mismatch"
-    if track_version_penalty(track) >= 2:
+    if track_version_penalty(track, own_cover=own_covers and verified_primary_artist_id is not None) >= 2:
         return "bad_version"
     if 'from "' in title or "from (" in title:
         return "soundtrack_style_version"

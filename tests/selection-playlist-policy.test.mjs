@@ -134,6 +134,13 @@ test("global URI/song dedup chooses another eligible song instead of duplicating
     "spotify:track:" + id("c"),
   ]);
 });
+test("personal playlists leave out a cover that the band recorded, but not a song named Cover Me", async () => {
+  const own = track("a", "Cover Me", [["G", "Ghost"]]);
+  const cover = track("b", "Rare Anthem (Other Band Cover)", [["G", "Ghost"]]);
+  const m = mock({ [id("G")]: [cover, own] });
+  await run([artist("Ghost", "G")], m, { depth: "preview" });
+  assert.deepEqual(JSON.parse(writes(m).at(-1).init.body).uris, [own.uri]);
+});
 const profile = {
   schemaVersion: 1,
   key: "synthetic-repertoire",

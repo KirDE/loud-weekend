@@ -404,6 +404,27 @@ class TrackFilterTest(unittest.TestCase):
 
         self.assertEqual(result["uri"], "spotify:track:clean")
 
+    def search_verified_artist(self, song, *titles):
+        tracks = [make_track(name=title) for title in titles]
+        for track in tracks:
+            track["artists"][0]["id"] = "A" * 22
+        playlists.TRACK_SEARCH_CACHE.clear()
+        with patch.object(playlists, "spotify_get", return_value={"tracks": {"items": tracks}}):
+            found = playlists.spotify_search_track("Example Artist", song, verified_primary_artist_id="A" * 22)
+        return found and found["name"]
+
+    def test_spotify_search_returns_only_the_searched_song(self):
+        for title in ["Completely Different", "Rare Anthem Two", "Medley - Rare Anthem", "Rare Anthem - Live"]:
+            with self.subTest(title=title):
+                self.assertIsNone(self.search_verified_artist("Rare Anthem", title))
+        for song, title in [
+            ("Don't Wait", "Don't Wait"), ("Don't Wait", "Don\u2019t Wait"), ("Don\u2019t Wait", "Don't Wait"),
+            ("Rare Anthem", "Rare Anthem - Single Version"), ("Rare Anthem", "Rare Anthem - Remastered 2011"),
+            ("Rare Anthem", "Rare Anthem (Other Band Cover)"), ("Песня", "Песня (Дополнение)"),
+        ]:
+            with self.subTest(song=song, title=title):
+                self.assertEqual(self.search_verified_artist(song, "Completely Different", title), title)
+
     def test_spotify_top_tracks_prefers_clean_versions_before_feat_versions(self):
         artist = {"id": "artist-id", "name": "Example Artist", "followers": {"total": 1}}
         clean = make_track(name="Clean Song", artists=["Example Artist"])
@@ -713,6 +734,30 @@ class TrackFilterTest(unittest.TestCase):
         self.assertEqual(playlists.track_version_penalty(recovery), 0)
         self.assertIsNone(playlists.should_skip_track_for_artist("Example Artist", recovery))
 
+    def test_cover_is_a_version_mark_only_in_a_note(self):
+        for name in ["Cover Me", "Under Cover - Remastered 2011"]:
+            with self.subTest(name=name):
+                self.assertIsNone(playlists.should_skip_track_for_artist("Example Artist", make_track(name=name)))
+        for name in ["Song (Other Band Cover)", "Song [Cover]", "Song - Cover Version", "Song (Cover) - Remastered"]:
+            with self.subTest(name=name):
+                self.assertEqual(
+                    playlists.should_skip_track_for_artist("Example Artist", make_track(name=name)), "bad_version"
+                )
+
+    def test_only_a_verified_artist_keeps_an_own_cover(self):
+        def skip(name, **kwargs):
+            track = make_track(name=name)
+            track["artists"][0]["id"] = "A" * 22
+            return playlists.should_skip_track_for_artist("Example Artist", track, **kwargs)
+
+        cover = "Song (Other Band Cover)"
+        self.assertIsNone(skip(cover, verified_primary_artist_id="A" * 22, own_covers=True))
+        self.assertEqual(skip(cover, own_covers=True), "bad_version")
+        self.assertEqual(skip(cover, verified_primary_artist_id="A" * 22), "bad_version")
+        self.assertEqual(
+            skip("Song (Other Band Cover) - Live", verified_primary_artist_id="A" * 22, own_covers=True), "bad_version"
+        )
+
     def test_intro_word_inside_title_is_not_rejected(self):
         track = make_track(name="The Introspection Song", artists=["Example Artist"])
 
@@ -724,10 +769,32 @@ class TrackFilterTest(unittest.TestCase):
         self.assertTrue(playlists.is_short_or_non_song(track))
 
     def test_remaster_suffix_deduplicates_with_original_title(self):
-        self.assertEqual(
-            playlists.canonical_track_key("Fear of the Dark - 2015 Remaster"),
-            playlists.canonical_track_key("Fear of the Dark"),
+        for suffix in ["- 2015 Remaster", "- Remastered", "- Remastered 2011", "(Remastered 2015)",
+                       "- Remastered Version", "- 2011 Remastered Version", "- Remastered Version 2011"]:
+            with self.subTest(suffix=suffix):
+                self.assertEqual(
+                    playlists.canonical_track_key("Fear of the Dark " + suffix),
+                    playlists.canonical_track_key("Fear of the Dark"),
+                )
+
+    def test_top_tracks_give_two_editions_one_place_and_keep_an_own_cover(self):
+        provider_id = "A" * 22
+        festival = playlists.Festival(
+            key="synthetic", display_name="Synthetic", playlist_name="Synthetic", description="",
+            lineup_fn=lambda: (["Example Artist"], []), spotify_artist_ids={"Example Artist": provider_id},
         )
+        tracks = [make_track(name=name) for name in ["Song", "Song - Remastered 2011", "Anthem (Other Band Cover)"]]
+        for track in tracks:
+            track["uri"] = track["name"]
+            track["artists"][0]["id"] = provider_id
+        with (
+            patch.object(playlists, "search_artist_mbid", return_value=None),
+            patch.object(playlists, "get_followers", return_value=1),
+            patch.object(playlists, "spotify_top_tracks", return_value=({}, tracks)),
+            patch("builtins.print"),
+        ):
+            report = playlists.build_playlist(festival, "synthetic", persist_report=False)
+        self.assertEqual(report["track_uris"], ["Song", "Anthem (Other Band Cover)"])
 
     def test_wacken_excludes_non_band_listing_entries(self):
         festival = playlists.Festival(
