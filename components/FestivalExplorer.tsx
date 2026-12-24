@@ -52,6 +52,7 @@ import { festivalArtistMatch, matchesArtistMode } from "@/lib/discovery-artists"
 import { DiscoveryArtistPicker } from "./DiscoveryArtistPicker";
 import { DiscoverySearch } from "./DiscoverySearch";
 import { useOversizedBar } from "./useOversizedBar";
+import { useKeptResults } from "./useKeptResults";
 import {
   discoveryFestivalSearchIndex,
   matchingDiscoveryFestivalSlugs,
@@ -61,6 +62,7 @@ import {
   defaultDiscoveryPreferences,
   discoveryDistances,
   discoveryOrigins as origins,
+  readDiscoveryPreferences,
   type DiscoveryPreferences,
 } from "@/lib/discovery-preferences";
 
@@ -141,13 +143,12 @@ export function FestivalExplorer({
   const gridRef = useRef<HTMLDivElement>(null);
   const nextFocusIndex = useRef<number | null>(null);
   const resultMetaRef = useRef<HTMLDivElement>(null);
-  const [expanded, setExpanded] = useState<{ results: Festival[]; limit: number }>();
+  const { selected, setSelected, expanded, setExpanded } = useKeptResults(festivals);
   const showMore = {
     en: "Show more festivals",
     de: "Mehr Festivals anzeigen",
     ru: "Показать ещё фестивали",
   }[language];
-  const [selected, setSelected] = useState<string[]>([]);
   const [comparisonStatus, setComparisonStatus] = useState<{
     language: Language;
     key: "comparisonSelected" | "comparisonRemoved" | "comparisonLimit";
@@ -272,7 +273,10 @@ export function FestivalExplorer({
     favoriteKeys,
     discoveryLineups,
   ]);
-  const cardLimit = expanded?.results === visible ? expanded.limit : RESULT_BATCH_SIZE;
+  const filterKey = JSON.stringify(readDiscoveryPreferences(activeFilters));
+  // Changed filters start with the first batch. Saved filters load late, so a kept list waits for them.
+  if (filtersReady && expanded && expanded.filters !== filterKey) setExpanded(undefined);
+  const cardLimit = expanded?.filters === filterKey ? expanded.limit : RESULT_BATCH_SIZE;
   const shownCount = Math.min(cardLimit, visible.length);
   const moreCount = Math.min(RESULT_BATCH_SIZE, visible.length - shownCount);
   useEffect(() => {
@@ -284,7 +288,7 @@ export function FestivalExplorer({
   }, [cardLimit]);
   const revealNextResults = () => {
     nextFocusIndex.current = shownCount;
-    setExpanded({ results: visible, limit: shownCount + moreCount });
+    setExpanded({ filters: filterKey, limit: shownCount + moreCount });
   };
   const compared = festivals.filter((item) => selected.includes(item.slug));
   const toggleSelected = (item: Festival) => {
