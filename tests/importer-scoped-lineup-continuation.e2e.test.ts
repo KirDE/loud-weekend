@@ -15,6 +15,7 @@ import {
   type LineupReviewEvent,
   prepareRecipeImportEvent,
 } from "../lib/ingestion/recipes/import-event.ts";
+import { inspectStagedRecipeReview } from "../lib/ingestion/recipes/review-preflight.ts";
 import { reviewRecipeLineupEvent } from "../lib/ingestion/recipes/review-lineup.ts";
 import { lineupApprovalAction } from "../lib/ingestion/recipes/review-receipt.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
@@ -80,6 +81,7 @@ async function continuationFixture(t: TestContext, caseLabel: string) {
     entryPath,
     documentPaths: [entryPath],
     editionYear: 2027,
+    lineupPage: "excerpt",
   };
   await db.user.upsert({
     where: { id: OPERATOR_ID },
@@ -279,6 +281,10 @@ test("a native partial announcement appends new canonical names once and keeps o
   const selection = await fixture.select(fixture.changedBody);
   const event = await fixture.stage();
   assert.throws(() => fixture.inspect(event, fixture.actor.id), /require the operator/);
+  const { candidateId } = event;
+  const pending = await inspectStagedRecipeReview(db, { candidateId, actorId: fixture.actor.id });
+  assert(pending.status === "pendingMatch");
+  assert.equal(pending.lineupPage, "excerpt");
   const plan = await fixture.inspect(event);
   assert(plan.status === "ready");
   assert.equal(plan.proof.action, "additions");

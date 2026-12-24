@@ -189,6 +189,8 @@ export const recipeBinding = z
     linkedHtmlChain: programHtmlChain.optional(),
     ticketSupplement: ticketSupplement.optional(),
     pageSequence: pageSequence.optional(),
+    // Absent means unknown: nobody has compared the pages with the official bill.
+    lineupPage: z.enum(["full", "excerpt"]).optional(),
   })
   .refine(
     (binding) =>

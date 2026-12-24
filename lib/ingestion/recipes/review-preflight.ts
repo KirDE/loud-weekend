@@ -785,6 +785,7 @@ export async function inspectStagedRecipeReview(
           captureId,
           manifestSha256: match.manifestSha256,
           observationPreview: reconcileSealedRecipeReview(match),
+          ...(match.preview.lineupPage && { lineupPage: match.preview.lineupPage }),
           ...(candidatePlan?.status === "planned" && { programCandidate: candidatePlan.result }),
           collectionOutcome: recipeCollectionOutcome(match.preview.steps),
           ...(match.admissionObservation && { admissionObservation: match.admissionObservation }),

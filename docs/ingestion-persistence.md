@@ -50,6 +50,7 @@ Recipe v1 is a versioned data format for authorized source operators.
 The shared engine owns its bounded operations, input checks and output semantics.
 A source binding owns the exact registered HTTPS origin, edition and permitted
 routes; a recipe revision owns the document order, selectors and JSON paths.
+A binding can also state whether these pages show the [full lineup or an excerpt](ingestion-health.md#lineup-pages).
 Registering a draft does not configure a worker or change source cadence.
 
 The internal draft repository requires an administrator identity and an exact
