@@ -10,6 +10,12 @@ import {
 } from "@/lib/catalog/admin-artist-publication";
 import { proposalReviewerAllowed } from "@/lib/admin-policy";
 import {
+  type AdminChangeView,
+  adminQueuePageSize,
+  type AdminQueueQuery,
+  adminQueueStart,
+} from "@/lib/admin-queue";
+import {
   assertFreshReviewedSpotifyIdentityEvidence,
   parseReviewedSpotifyIdentityEvidence,
   parseReviewedSpotifyIdentityProposal,
@@ -98,18 +104,72 @@ async function verifySpotifyIdentityDraft(
   return prepareReviewedSpotifyIdentityEvidence(proposal);
 }
 
-export async function adminSnapshot() {
+const changeViewStatus = {
+  pending: AdminChangeStatus.PENDING,
+  conflicts: AdminChangeStatus.CONFLICT,
+  reviewed: { not: AdminChangeStatus.PENDING },
+};
+
+async function readChanges(view: AdminChangeView, requested: number) {
+  const where = { status: changeViewStatus[view] };
+  const [total, pending] = await Promise.all([
+    db.adminChange.count({ where }),
+    db.adminChange.count({ where: { status: AdminChangeStatus.PENDING } }),
+  ]);
+  const start = adminQueueStart(requested, total);
+  const rows = await db.adminChange.findMany({
+    where,
+    orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+    skip: start,
+    take: adminQueuePageSize,
+  });
+  return { rows, page: { start, total, pending } };
+}
+
+// Without a query the snapshot lists the pending changes and then the latest decided ones.
+async function readChangeQueue(query?: AdminQueueQuery) {
+  if (query) return readChanges(query.view, query.changes);
+  const [pending, reviewed] = await Promise.all([
+    readChanges("pending", 0),
+    readChanges("reviewed", 0),
+  ]);
+  return { ...pending, rows: [...pending.rows, ...reviewed.rows] };
+}
+
+async function readSubmissions(requested: number) {
+  const [total, pending] = await Promise.all([
+    db.festivalSubmission.count(),
+    db.festivalSubmission.count({ where: { status: "PENDING" } }),
+  ]);
+  const start = adminQueueStart(requested, total);
+  const rows = await db.festivalSubmission.findMany({
+    include: { audit: { orderBy: { createdAt: "asc" } } },
+    // The status enum starts with PENDING, then APPROVED, so requests with open work come first.
+    orderBy: [{ status: "asc" }, { submittedAt: "desc" }, { id: "asc" }],
+    skip: start,
+    take: adminQueuePageSize,
+  });
+  return { rows, page: { start, total, pending } };
+}
+
+export async function resourceRevision(resourceKind: string, resourceKey: string) {
+  const selected = kind(resourceKind);
+  if (!selected || !resourceKey) return null;
+  const resource = await db.adminResourceState.findUnique({
+    where: { resourceKind_resourceKey: { resourceKind: selected, resourceKey } },
+    select: { revision: true },
+  });
+  return resource?.revision ?? 0;
+}
+
+export async function adminSnapshot(query?: AdminQueueQuery) {
   const [drafts, resources, changes, runs, audit, submissions, sourceHealth] = await Promise.all([
     db.adminDraft.findMany({ orderBy: { updatedAt: "desc" }, take: 100 }),
     db.adminResourceState.findMany({ orderBy: { updatedAt: "desc" }, take: 100 }),
-    db.adminChange.findMany({ orderBy: { createdAt: "desc" }, take: 100 }),
+    readChangeQueue(query),
     db.adminParserRun.findMany({ orderBy: { startedAt: "desc" }, take: 100 }),
     db.adminAuditEntry.findMany({ orderBy: { createdAt: "desc" }, take: 200 }),
-    db.festivalSubmission.findMany({
-      include: { audit: { orderBy: { createdAt: "asc" } } },
-      orderBy: { submittedAt: "desc" },
-      take: 100,
-    }),
+    readSubmissions(query?.submissions ?? 0),
     db.festivalSource.findMany({
       select: {
         id: true,
@@ -123,7 +183,16 @@ export async function adminSnapshot() {
       take: 1000,
     }),
   ]);
-  return { drafts, resources, changes, runs, audit, submissions, sourceHealth };
+  return {
+    drafts,
+    resources,
+    changes: changes.rows,
+    runs,
+    audit,
+    submissions: submissions.rows,
+    sourceHealth,
+    queues: { changes: changes.page, submissions: submissions.page },
+  };
 }
 
 export async function parserRunLog(id: string) {
