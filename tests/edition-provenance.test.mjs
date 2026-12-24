@@ -41,8 +41,15 @@ for (const [language, locale, checked, labels] of [
           h(LocalPlannerProvider, null, h(FestivalEditionContent, { item, artistSlugs: {} })),
         ),
       );
-      const provenance = html.match(/<section class="sourceNote">.*?<\/section>/s)?.[0];
+      const provenance = html.match(
+        /<section class="sourceNote" aria-labelledby="edition-provenance">.*?<\/section>/s,
+      )?.[0];
       assert.ok(provenance);
+      assert.match(
+        provenance,
+        /><details class="collapsibleSection"><summary><h2 id="edition-provenance">/,
+        "the section starts collapsed and its heading is the control",
+      );
       const rows = [...provenance.matchAll(/<p>(<b>.*?<\/p>)/g)].map((row) => row[1]);
       const formattedDate = new Intl.DateTimeFormat(locale, {
         dateStyle: "medium",
@@ -58,3 +65,14 @@ for (const [language, locale, checked, labels] of [
     },
   );
 }
+
+test("an edition without source notes offers no control that opens nothing", () => {
+  const content = h(FestivalEditionContent, {
+    item: { ...item, provenance: [], snapshotAt: undefined },
+    artistSlugs: {},
+  });
+  const html = renderToStaticMarkup(
+    h(LanguageProvider, { initialLanguage: "en" }, h(LocalPlannerProvider, null, content)),
+  );
+  assert.doesNotMatch(html, />Provenance</);
+});

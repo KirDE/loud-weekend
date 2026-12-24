@@ -99,6 +99,12 @@ test.afterAll(async () => {
   await db.$disconnect();
 });
 
+async function openHistory(page, title) {
+  const history = page.getByRole("region", { name: title });
+  await history.locator("summary").click();
+  return history;
+}
+
 const locales = {
   en: ["Published changes", "Dates updated", "Ticket information updated"],
   de: ["Veröffentlichte Änderungen", "Termine aktualisiert", "Ticketinformationen aktualisiert"],
@@ -111,7 +117,7 @@ for (const [language, [title, dates, tickets]] of Object.entries(locales)) {
   }) => {
     await page.setViewportSize({ width: 320, height: 800 });
     const response = await page.goto(`/${language}/festivals/${slug}/`);
-    const history = page.getByRole("region", { name: title });
+    const history = await openHistory(page, title);
     await expect(history.getByRole("listitem")).toHaveCount(2);
     await expect(history.getByRole("listitem").nth(0)).toContainText(tickets);
     await expect(history.getByRole("listitem").nth(0)).toContainText(
@@ -147,10 +153,10 @@ test("the archive and the empty edition never inherit another edition’s change
   page,
 }) => {
   await page.goto(`/festivals/${slug}/2026/`);
-  await expect(
-    page.getByRole("region", { name: "Published changes" }).getByRole("listitem"),
-  ).toHaveText(/Timetable updated/);
+  const archive = await openHistory(page, "Published changes");
+  await expect(archive.getByRole("listitem")).toHaveText(/Timetable updated/);
   await page.goto("/festivals/synthetic-south/");
+  await openHistory(page, "Published changes");
   await expect(page.getByText("No published changes recorded for this edition.")).toBeVisible();
 });
 
@@ -184,8 +190,9 @@ for (const [language, [heading, country, period, apply, empty]] of Object.entrie
   }) => {
     await page.setViewportSize({ width: 320, height: 800 });
     await page.goto(`/${language}/festivals/${slug}/`);
+    const history = await openHistory(page, locales[language][0]);
+    await history.getByRole("link", { name: heading }).click();
     const main = page.getByRole("main");
-    await main.getByRole("link", { name: heading }).click();
     await expect(main.getByRole("heading", { name: heading })).toBeVisible();
     await expect(
       main.locator("ol > li").filter({ hasText: "Synthetic History Festival" }),

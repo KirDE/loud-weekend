@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { publicHistoryCopy } from "@/lib/catalog/public-history-copy";
 import type { EditionHistoryEntry } from "@/lib/catalog/public-history";
+import { CollapsibleSection } from "./CollapsibleSection";
 import { useLanguage } from "./LanguageProvider";
 import { PublishedChanges } from "./PublishedChanges";
 
@@ -21,8 +22,11 @@ export function EditionHistory({
     timeZone: "UTC",
   });
   return (
-    <section className="detailPage editionHistory" aria-labelledby="edition-history">
-      <h2 id="edition-history">{copy.title}</h2>
+    <CollapsibleSection
+      id="edition-history"
+      title={copy.title}
+      className="detailPage editionHistory"
+    >
       {entries.length ? (
         <>
           <ol>
@@ -52,6 +56,6 @@ export function EditionHistory({
       <p>
         <Link href={`/${language}/announcements/`}>{copy.timeline}</Link>
       </p>
-    </section>
+    </CollapsibleSection>
   );
 }
