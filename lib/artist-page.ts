@@ -5,6 +5,7 @@ import { socialPreviewMetadata } from "./social-preview";
 import { getCatalog } from "./catalog/repository";
 import { editionOnHiatus } from "./edition-lifecycle";
 import { leadingNames } from "./festival-count";
+import { festivalEnded } from "./festival-dates";
 import type { Festival } from "./domain/festival";
 import type { Language } from "./language-preference";
 
@@ -24,18 +25,33 @@ const phrases = {
 };
 
 export const readArtistPage = cache(async (slug: string) => {
-  const { artists, festivals, discoveryLineups } = await getCatalog();
-  const artist = artists.find((item) => item.slug === slug);
+  const catalog = await getCatalog();
+  const { festivals, discoveryLineups } = catalog;
+  const artist = [...catalog.artists, ...catalog.pastArtists].find((item) => item.slug === slug);
   if (!artist) return null;
-  const appearances = festivals.filter(
+  const current = festivals.filter(
     (festival) =>
       !editionOnHiatus(festival) &&
       discoveryLineups.artistSlugsByFestival[festival.slug]?.includes(artist.slug),
   );
+  const today = new Date().toISOString().slice(0, 10);
+  const appearances = current.filter((festival) => !festivalEnded(festival, today));
+  // Only what the page shows: a whole edition would also send its lineup to the browser.
+  const pastAppearances = [
+    ...current.filter((festival) => festivalEnded(festival, today)),
+    ...(catalog.pastAppearances[slug] ?? []),
+  ].map(({ slug, name, editionYear, countryCode, city, startDate }) => ({
+    slug,
+    name,
+    editionYear,
+    countryCode,
+    city,
+    startDate,
+  }));
   const legacySlugs = Object.fromEntries(
     Object.entries(discoveryLineups.legacyFavoriteSlugs).filter(([, slug]) => slug === artist.slug),
   );
-  return { artist, appearances, legacySlugs };
+  return { artist, appearances, pastAppearances, legacySlugs };
 });
 
 export function artistMetadata(

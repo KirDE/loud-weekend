@@ -46,7 +46,7 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
 
 export default async function FestivalEditionPage({ params }: { params: Params }) {
   const { slug, year: rawYear, lang: language } = await params;
-  const { editions, artists, editionPlaylists } = await getCatalog();
+  const { editions, artists, pastArtists, editionPlaylists } = await getCatalog();
   const item = editions.find(
     (edition) => edition.slug === slug && edition.editionYear === parseSeasonYear(rawYear),
   );
@@ -65,7 +65,7 @@ export default async function FestivalEditionPage({ params }: { params: Params }
     ]);
   const event = festivalMusicEvent(item, language, `/festivals/${item.slug}/${item.editionYear}`);
   const artistSlugs = Object.fromEntries(
-    lineupProfiles(item, artists).map(({ name, slug }) => [name, slug]),
+    lineupProfiles(item, [...artists, ...pastArtists]).map(({ name, slug }) => [name, slug]),
   );
   return (
     <>

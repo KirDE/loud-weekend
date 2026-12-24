@@ -19,7 +19,7 @@ export const dynamic = "force-dynamic";
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const { db } = await import("@/lib/db");
   const now = new Date();
-  const [{ festivals, artists, editions }, publications, tierApprovals] = await db.$transaction(
+  const [catalog, publications, tierApprovals] = await db.$transaction(
     async (tx) => {
       const catalog = await new DatabaseCatalogRepository(db).readInSnapshot(tx);
       const publications = await readSitemapPublications(tx, now);
@@ -28,6 +28,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     },
     { isolationLevel: "RepeatableRead", ...catalogReadLimits },
   );
+  const { festivals, artists, pastArtists, pastAppearances, editions } = catalog;
   const entries = new Map<string, MetadataRoute.Sitemap[number]>();
   const sharedNames = new Map<string, string | undefined>();
   for (const { slug, sharedName } of publications.values()) {
@@ -91,8 +92,13 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   }
 
   addLocalized("/", latestDate(homeDates));
-  for (const { name, slug } of artists)
-    addLocalized(`/artists/${slug}/`, appearanceDates.get(name));
+  for (const { name, slug } of [...artists, ...pastArtists]) {
+    const pastDates = (pastAppearances[slug] ?? []).flatMap((edition) => [
+      publications.get(editionKey(edition.slug, edition.editionYear))?.appearance ?? undefined,
+      sharedNames.get(edition.slug),
+    ]);
+    addLocalized(`/artists/${slug}/`, latestDate([appearanceDates.get(name), ...pastDates]));
+  }
   for (const [code, date] of countries) add(`/countries/${code.toLowerCase()}/`, date);
   for (const [month, date] of months) add(`/months/${String(month).padStart(2, "0")}/`, date);
 

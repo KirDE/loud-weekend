@@ -1,5 +1,6 @@
 import { createHash, createHmac } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
+import { artistEditionWhere } from "./catalog/season-attendance";
 import { clientAddress } from "./client-address";
 import { officialCorrectionUrl, type CorrectionReportInput } from "./correction-report-input";
 
@@ -35,13 +36,13 @@ async function resolveTarget(database: PrismaClient, input: CorrectionReportInpu
   }
 
   const artist = await database.artist.findFirst({
-    where: { slug: input.slug, appearances: { some: { edition: { recordState: "CURRENT" } } } },
+    where: { slug: input.slug, appearances: { some: { edition: artistEditionWhere } } },
     select: {
       id: true,
       name: true,
       links: { where: { source: "official", verified: true }, select: { url: true } },
       appearances: {
-        where: { edition: { recordState: "CURRENT" } },
+        where: { edition: artistEditionWhere },
         select: { edition: { select: { festival: { select: { officialUrl: true } } } } },
       },
     },

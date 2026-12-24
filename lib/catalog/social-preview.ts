@@ -10,6 +10,7 @@ import {
   type PreviewKind,
 } from "../social-preview.ts";
 import { catalogReadLimits } from "./read-limits.ts";
+import { artistEditionWhere } from "./season-attendance.ts";
 
 type EditionScope = { id: string; year: number };
 
@@ -178,13 +179,13 @@ export async function readSocialPreview(
 ): Promise<PreviewCard | null> {
   if (kind === "artists") {
     const artist = await db.artist.findUnique({ where: { slug }, select: { name: true } });
-    // The public artist page selects profiles by current billing name, not by provider identity.
+    // The public artist page selects profiles by billing name, not by provider identity.
     const publicBilling =
       artist &&
       (await db.lineupEntry.findFirst({
         where: {
           artist: { name: artist.name },
-          edition: { recordState: "CURRENT" },
+          edition: artistEditionWhere,
           status: "ANNOUNCED",
         },
         select: { id: true },

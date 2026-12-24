@@ -15,6 +15,9 @@ import { publishAdminFestivalChange } from "../lib/catalog/publication.ts";
 import type { IngestionResult } from "../lib/ingestion/types.ts";
 import { GET as readAnnouncementsFeed } from "../app/announcements/feed.xml/route.ts";
 import sitemap from "../app/sitemap.ts";
+import { readArtistPage } from "../lib/artist-page.ts";
+import { readSocialPreview } from "../lib/catalog/social-preview.ts";
+import { submitCorrection } from "../lib/correction-reports.ts";
 import { importLineupDays } from "../lib/catalog/lineup-days-import.ts";
 import { createPublication } from "../lib/catalog/publication.ts";
 import { readEditionHistory, readPublicAnnouncements } from "../lib/catalog/public-history.ts";
@@ -135,6 +138,131 @@ test("the sitemap includes only public festival editions and seasons", async () 
     }
   } finally {
     await db.festivalEdition.deleteMany({ where: { id: { in: inserted } } });
+  }
+});
+
+test("an act of finished editions keeps its page, but not its place in search and matching", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2027-06-12T22:00:00Z") });
+  const slug = `finished-${randomUUID()}`;
+  const act = (name: string, position: number, status: "ANNOUNCED" | "CANCELLED") => ({
+    billing: "LINEUP" as const,
+    position,
+    status,
+    artist: {
+      create: {
+        slug: name,
+        name,
+        identityState: "UNRESOLVED" as const,
+        recentSetlists: [],
+        freshness: {},
+      },
+    },
+  });
+  const sample = {
+    billing: "HEADLINER" as const,
+    position: 0,
+    artist: { connect: { slug: "sample-artist" } },
+  };
+  const edition = {
+    status: "CONFIRMED",
+    ticketStatus: "UNKNOWN",
+    recordState: "ARCHIVED",
+    completeness: "COMPLETE",
+    sourceUpdatedAt: new Date(),
+  } as const;
+  await db.festival.create({
+    data: {
+      slug,
+      name: "Finished Fest",
+      country: "Testland",
+      countryCode: "DE",
+      officialUrl: festival.officialUrl,
+      genres: [],
+      editions: {
+        create: [
+          {
+            ...edition,
+            year: 2026,
+            snapshotAt: new Date("2026-10-01T00:00:00Z"),
+            lineup: {
+              create: [
+                act("past-act", 0, "ANNOUNCED"),
+                act("cancelled-act", 1, "CANCELLED"),
+                sample,
+              ],
+            },
+          },
+          // Without a snapshot, an archived edition has no public page.
+          { ...edition, year: 2025, lineup: { create: [act("unpublished-act", 0, "ANNOUNCED")] } },
+        ],
+      },
+    },
+  });
+  const moved = await db.catalogPublication.create({
+    data: {
+      source: "ADMIN",
+      sourceId: `finished:${randomUUID()}`,
+      festivalSlug: slug,
+      editionYear: 2026,
+      actorLabel: "fixture",
+      fields: ["city"],
+      evidence: {},
+      createdAt: new Date("2026-10-01T00:00:00Z"),
+    },
+  });
+  const hiddenActs = ["cancelled-act", "unpublished-act"];
+  const yearsOf = (list: readonly { editionYear?: number }[]) => list.map((e) => e.editionYear);
+  const years = async (artist: string) => {
+    const page = await readArtistPage(artist);
+    return page && [yearsOf(page.appearances), yearsOf(page.pastAppearances)];
+  };
+  const correct = (artist: string) =>
+    submitCorrection(
+      db,
+      {
+        target: "artist",
+        slug: artist,
+        kind: "IDENTITY",
+        sourceUrl: festival.officialUrl,
+        notes: "",
+        website: "",
+      },
+      "past-act-test",
+    );
+  try {
+    assert.deepEqual(await years("past-act"), [[], [2026]]);
+    assert.deepEqual(await years("sample-artist"), [[2027], [2026]]);
+
+    const urls = new Map((await sitemap()).map((entry) => [new URL(entry.url).pathname, entry]));
+    for (const prefix of ["", "/en", "/de", "/ru"]) {
+      const { lastModified } = urls.get(`${prefix}/artists/past-act/`)!;
+      assert.equal(lastModified, moved.createdAt.toISOString());
+      assert.ok(urls.has(`${prefix}/artists/sample-artist/`));
+    }
+    assert.ok(await readSocialPreview("artists", "past-act", "en"));
+    assert.equal(await correct("past-act"), "accepted");
+
+    for (const hidden of hiddenActs) {
+      assert.equal(await readArtistPage(hidden), null);
+      assert.ok(!urls.has(`/artists/${hidden}/`));
+      assert.equal(await readSocialPreview("artists", hidden, "en"), null);
+    }
+    assert.equal(await correct("unpublished-act"), "missing");
+
+    const { artists, discoveryLineups } = await readCatalog({ database: db });
+    assert.deepEqual(
+      artists.map((artist) => artist.slug),
+      ["sample-artist"],
+    );
+    assert.deepEqual(discoveryLineups.artistNamesBySlug, { "sample-artist": "Sample Artist" });
+
+    // The day after the last day of the current edition.
+    t.mock.timers.setTime(Date.parse("2027-06-13T00:00:00Z"));
+    assert.deepEqual(await years("sample-artist"), [[], [2027, 2026]]);
+  } finally {
+    await db.correctionReport.deleteMany({ where: { reporterHash: "past-act-test" } });
+    await db.festival.delete({ where: { slug } });
+    await db.artist.deleteMany({ where: { slug: { in: ["past-act", ...hiddenActs] } } });
   }
 });
 
