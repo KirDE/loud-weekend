@@ -1,3 +1,4 @@
+import { OPERATOR_EMAIL, OPERATOR_ID } from "../../lib/admin-operator-identity.ts";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { TRACK_POLICY_MIGRATION_KEY } from "../../lib/catalog/spotify-repertoire.ts";
 import { accountExportExclusions } from "../support/account-export-exclusions.ts";
@@ -1122,6 +1123,34 @@ test("Google callbacks create or explicitly link an account without replacing it
   const newUser = (await (await newcomer.json("/api/auth/me")).json()).user;
   assert.equal(newUser.email, newEmail);
   assert.equal(newUser.emailVerified, false);
+});
+
+test("each sign-in deletes a bounded batch of expired sessions and keeps valid ones", async (t) => {
+  const valid = new Client();
+  const credentials = {
+    email: "expired-sessions@example.test",
+    password: "synthetic disposable password",
+  };
+  const email = { in: [credentials.email, OPERATOR_EMAIL] };
+  t.after(() => db.user.deleteMany({ where: { email, adminAuditEntries: { none: {} } } }));
+  const registration = await valid.json("/api/auth/register", "POST", credentials);
+  assert.equal(registration.status, 201);
+  const userId = (await registration.json()).user.id;
+  const operator = { id: OPERATOR_ID, email: OPERATOR_EMAIL };
+  await db.user.upsert({ where: { id: OPERATOR_ID }, create: operator, update: {} });
+  const expiresAt = new Date(Date.now() - 60_000);
+  const owners = [...Array(101).fill(userId), OPERATOR_ID];
+  await db.session.createMany({
+    data: owners.map((userId, index) => ({ userId, tokenHash: `expired-${index}`, expiresAt })),
+  });
+  // The last sign-in finds nothing to delete.
+  for (const remaining of [1, 0, 0]) {
+    assert.equal((await new Client().json("/api/auth/login", "POST", credentials)).status, 200);
+    assert.equal(await db.session.count({ where: { userId, expiresAt } }), remaining);
+  }
+  assert.equal(await db.session.count({ where: { userId } }), 4);
+  assert.equal((await valid.json("/api/auth/me")).status, 200);
+  assert.equal(await db.session.count({ where: { userId: OPERATOR_ID, expiresAt } }), 1);
 });
 
 test("a sync document above the size limit is refused and the saved copy stays", async () => {
