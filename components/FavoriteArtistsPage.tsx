@@ -3,6 +3,7 @@
 import Link from "./CatalogLink";
 import { useState } from "react";
 import type { DiscoveryLineups } from "@/lib/discovery-sort";
+import { discoveryArtistChoices, type SuggestionArtist } from "@/lib/discovery-suggestions";
 import type { Festival } from "@/lib/domain/festival";
 import { favoriteArtistSlug } from "@/lib/favorite-artists";
 import { ArtistFavoriteButton, useLocalPlanner } from "./LocalPlanner";
@@ -58,7 +59,7 @@ export function FavoriteArtistsPage({
   festivals,
   lineups,
 }: {
-  artists: Artist[];
+  artists: SuggestionArtist[];
   festivals: Appearance[];
   lineups: DiscoveryLineups;
 }) {
@@ -75,21 +76,8 @@ export function FavoriteArtistsPage({
     else unavailable.push(key);
   }
 
-  const term = query.trim().toLocaleLowerCase(locale);
-  const aliasMatches = new Set<string>();
-  if (term) {
-    for (const [name, slug] of Object.entries(lineups.legacyFavoriteSlugs)) {
-      if (name.toLocaleLowerCase(locale).includes(term)) aliasMatches.add(slug);
-    }
-  }
-  const matches = term
-    ? artists
-        .filter(
-          (artist) =>
-            artist.name.toLocaleLowerCase(locale).includes(term) || aliasMatches.has(artist.slug),
-        )
-        .slice(0, 12)
-    : [];
+  // No favorites are passed, so a result keeps its place when it is saved.
+  const matches = discoveryArtistChoices(query, artists, new Set(), locale).slice(0, 12);
   const byDate = [...festivals].sort(
     (a, b) =>
       (a.startDate ?? "9999").localeCompare(b.startDate ?? "9999") ||
@@ -205,7 +193,7 @@ export function FavoriteArtistsPage({
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
-            <p role="status">{term && !matches.length ? copy.noMatches : ""}</p>
+            <p role="status">{query.trim() && !matches.length ? copy.noMatches : ""}</p>
             <div className="favoriteArtistList">
               {matches.map((artist) => (
                 <article key={artist.slug}>
