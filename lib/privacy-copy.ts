@@ -14,8 +14,9 @@ export const accountDataCopy = {
     openSignIn: "Sign in",
     download: "Download account data (JSON)",
     downloadInfo:
-      "The download includes account details, synced plans and preferences. " +
-      "It does not include group-trip data or plans stored only in this browser.",
+      "The download includes account details, linked Google and Spotify accounts, synced plans, " +
+      "the calendar subscription and preferences. " +
+      "It does not include the calendar link, group-trip data or plans stored only in this browser.",
     remove: "Delete account",
     warning:
       "This permanently deletes your account, ends all sessions and removes synced plans, " +
@@ -34,8 +35,9 @@ export const accountDataCopy = {
     openSignIn: "Anmelden",
     download: "Kontodaten herunterladen (JSON)",
     downloadInfo:
-      "Der Download enthält Kontodaten, synchronisierte Pläne und Einstellungen. " +
-      "Daten zu Gruppenreisen und nur in diesem Browser gespeicherte Pläne sind nicht enthalten.",
+      "Der Download enthält Kontodaten, verknüpfte Google- und Spotify-Konten, synchronisierte Pläne, " +
+      "das Kalenderabo und Einstellungen. Der Kalenderlink, Daten zu Gruppenreisen " +
+      "und nur in diesem Browser gespeicherte Pläne sind nicht enthalten.",
     remove: "Konto löschen",
     warning:
       "Dein Konto wird endgültig gelöscht. Alle Sitzungen enden, und synchronisierte Pläne, eigene Gruppenreisen, " +
@@ -55,8 +57,9 @@ export const accountDataCopy = {
     openSignIn: "Войти",
     download: "Скачать данные аккаунта (JSON)",
     downloadInfo:
-      "В файл войдут данные аккаунта, синхронизированные планы и настройки. " +
-      "Данных о групповых поездках и планов, сохранённых только в этом браузере, в файле не будет.",
+      "В файл войдут данные аккаунта, привязанные аккаунты Google и Spotify, синхронизированные планы, " +
+      "подписка на календарь и настройки. В файле не будет ссылки на календарь, " +
+      "данных о групповых поездках и планов, сохранённых только в этом браузере.",
     remove: "Удалить аккаунт",
     warning:
       "Аккаунт будет удалён безвозвратно. Все сеансы завершатся, а синхронизированные планы, созданные вами " +

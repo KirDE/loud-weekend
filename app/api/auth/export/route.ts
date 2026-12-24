@@ -19,6 +19,7 @@ export async function POST(request: Request) {
 
   // Allowlist product data. Never load credential material, bearer links,
   // push secrets, delivery diagnostics or unrelated editorial records.
+  // tests/support/account-export-exclusions.ts gives the reason for each omitted relation.
   const data = await db.user.findUnique({
     where: { id: user.id },
     select: {
@@ -51,6 +52,8 @@ export async function POST(request: Request) {
       spotify: {
         select: { spotifyUserId: true, lastSyncedAt: true, createdAt: true, updatedAt: true },
       },
+      googleIdentity: { select: { subject: true, createdAt: true } },
+      calendarSubscription: { select: { seasons: true, createdAt: true } },
       artistWatches: {
         orderBy: { createdAt: "asc" },
         select: {

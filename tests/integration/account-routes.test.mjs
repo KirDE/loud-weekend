@@ -1,5 +1,6 @@
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { TRACK_POLICY_MIGRATION_KEY } from "../../lib/catalog/spotify-repertoire.ts";
+import { accountExportExclusions } from "../support/account-export-exclusions.ts";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
 import { Prisma } from "@prisma/client";
 import assert from "node:assert/strict";
@@ -1135,6 +1136,20 @@ test("account export is a private download scoped to the current session", async
   });
   assert.equal(registration.status, 201);
   const { user } = await registration.json();
+  const unlinked = await client.json(path, "POST");
+  assert.equal(unlinked.status, 200);
+  const { account: unlinkedAccount } = await unlinked.json();
+  const userModel = Prisma.dmmf.datamodel.models.find(({ name }) => name === "User");
+  const notExported = userModel.fields
+    .filter(({ kind, name }) => kind === "object" && !(name in unlinkedAccount))
+    .map(({ name }) => name);
+  assert.deepEqual(
+    notExported.sort(),
+    Object.keys(accountExportExclusions).sort(),
+    "Export every User relation or give the reason in account-export-exclusions.ts",
+  );
+  assert.equal(unlinkedAccount.googleIdentity, null);
+  assert.equal(unlinkedAccount.calendarSubscription, null);
   const other = await db.user.create({ data: { email: "other-export@example.test" } });
   const saved = await db.syncDocument.create({
     data: { userId: user.id, kind: "FAVORITES", payload: { favoriteArtists: ["Synthetic Band"] } },
@@ -1150,6 +1165,18 @@ test("account export is a private download scoped to the current session", async
       userId: user.id,
       spotifyUserId: "synthetic-spotify-user",
       encryptedRefreshToken: "EXCLUDED_PROVIDER_TOKEN",
+    },
+  });
+  const connectedAt = "2026-11-28T10:00:00.000Z";
+  await db.googleIdentity.create({
+    data: { userId: user.id, subject: "synthetic-google-user", createdAt: connectedAt },
+  });
+  await db.calendarSubscription.create({
+    data: {
+      userId: user.id,
+      keyDigest: "EXCLUDED_CALENDAR_DIGEST",
+      seasons: [2027],
+      createdAt: connectedAt,
     },
   });
   await db.notificationPreference.create({
@@ -1226,6 +1253,11 @@ test("account export is a private download scoped to the current session", async
     [["FAVORITES", saved.payload]],
   );
   assert.equal(account.spotify.spotifyUserId, "synthetic-spotify-user");
+  assert.deepEqual(account.googleIdentity, {
+    subject: "synthetic-google-user",
+    createdAt: connectedAt,
+  });
+  assert.deepEqual(account.calendarSubscription, { seasons: [2027], createdAt: connectedAt });
   assert.equal(account.passkeys[0].deviceType, "singleDevice");
   assert.equal(account.shareLinks[0].document.kind, "FAVORITES");
   assert.equal(account.notificationPreferences[0].eventType, "ARTIST_ADDED");
@@ -1233,7 +1265,7 @@ test("account export is a private download scoped to the current session", async
   assert.equal(account.notificationDeliveries[0].status, "FAILED");
   assert.doesNotMatch(
     raw,
-    /EXCLUDED_|OTHER_ACCOUNT_ONLY|other-export|passwordHash|tokenHash|publicKey/,
+    /EXCLUDED_|OTHER_ACCOUNT_ONLY|other-export|passwordHash|tokenHash|keyDigest|publicKey/,
   );
   assert.equal((await client.json("/api/auth/logout", "POST")).status, 204);
   assert.equal((await client.json(path, "POST")).status, 401);
