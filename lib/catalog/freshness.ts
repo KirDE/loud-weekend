@@ -21,8 +21,8 @@ export async function readFreshnessEvidence(db: Prisma.TransactionClient, now: D
       _max: { createdAt: true },
       where: { createdAt: { lte: now } },
     }),
-    // Lease success also covers review-only and empty extractions. Require a
-    // real HTTP attempt with persisted, unambiguous evidence for this edition.
+    // Lease success also covers review-only and empty extractions. Require persisted,
+    // unambiguous proof for this edition: docs/ingestion-health.md#public-source-checks.
     db.$queryRaw<SourceCheck[]>`
       SELECT e.id AS "editionId", verified."checkedAt",
              (s."consecutiveFailures" > 0 OR s."deprecatedAt" IS NOT NULL OR
@@ -35,16 +35,31 @@ export async function readFreshnessEvidence(db: Prisma.TransactionClient, now: D
       LEFT JOIN LATERAL (
         SELECT a."endedAt" AS "checkedAt"
         FROM "IngestionAttempt" a
-        JOIN "IngestionCandidate" c ON c."attemptId" = a.id AND c."festivalSlug" = f.slug
-        WHERE a."festivalSlug" = f.slug AND a."requestedUrl" = s.url AND a."recipeCaptureId" IS NULL
+        LEFT JOIN "ImporterRecipeCaptureRun" r ON r.id = a."recipeCaptureId"
+        LEFT JOIN "IngestionCandidate" c ON c."attemptId" = a.id AND c."festivalSlug" = f.slug
+        WHERE a."festivalSlug" = f.slug AND a."requestedUrl" = s.url
+          AND (a."recipeCaptureId" IS NULL OR r."sourceId" = s.id)
           AND a."endedAt" <= (${now.toISOString()}::timestamptz AT TIME ZONE 'UTC')
-          AND a."httpStatus" BETWEEN 200 AND 299
-          AND a.status IN ('UNCHANGED', 'PUBLISHABLE') AND c."reviewState" <> 'REJECTED'
-          AND c.normalized->'observedEditionYears' = jsonb_build_array(e.year)
-          AND EXISTS (
-            SELECT 1 FROM "IngestionEvidence" ev
-            WHERE ev."candidateId" = c.id AND ev."observedAt" <= a."endedAt"
-          )
+          AND ((
+            a."httpStatus" BETWEEN 200 AND 299
+            AND a.status IN ('UNCHANGED', 'PUBLISHABLE') AND c."reviewState" <> 'REJECTED'
+            AND c.normalized->'observedEditionYears' = jsonb_build_array(e.year)
+            AND EXISTS (
+              SELECT 1 FROM "IngestionEvidence" ev
+              WHERE ev."candidateId" = c.id AND ev."observedAt" <= a."endedAt"
+            )
+          ) OR (
+            -- Acceptance verified the sealed capture for the edition of the candidate again.
+            a.status = 'REVIEW' AND a.error IS NULL AND r.id IS NOT NULL
+            AND c."reviewState" IN ('APPROVED', 'PUBLISHED') AND c."sourceYear" = e.year
+          ) OR (
+            -- Unchanged dates have a worker acknowledgement and no candidate.
+            a.status = 'UNCHANGED' AND EXISTS (
+              SELECT 1 FROM "AdminAuditEntry" ack
+              WHERE ack.action = 'ingestion.recipe.acknowledge-dates' AND ack.target = a.id
+                AND ack."createdAt" = a."endedAt" AND ack.metadata->'expectedYear' = to_jsonb(e.year)
+            )
+          ))
         ORDER BY a."endedAt" DESC
         LIMIT 1
       ) verified ON true

@@ -56,6 +56,7 @@ import {
   type RecipeSourceAuthorityReview,
 } from "../lib/ingestion/recipes/source-authority.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { sourceCheckedAt } from "./support/source-check.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());
@@ -370,8 +371,10 @@ test("ordinary date no-op keeps anchored cadence; a protected correction survive
   });
   assert.deepEqual(await f.baseline(), before);
   assert.equal(await db.catalogPublication.count({ where: { festivalSlug: f.slug } }), 0);
+  assert.deepEqual(await sourceCheckedAt(db, f.edition.id), quietAttempt.endedAt);
 
   const staged = await f.stage();
+  assert.deepEqual(await sourceCheckedAt(db, f.edition.id), quietAttempt.endedAt);
   assert.equal(staged.plan.requiresDateCorrection, true);
   assert.equal(staged.plan.observation.primaryStatement, changed);
   assert.deepEqual(await f.baseline(), before);
@@ -410,6 +413,11 @@ test("ordinary date no-op keeps anchored cadence; a protected correction survive
 
   const terminal = await approveDateIntervalReview(db, staged.command);
   assert(terminal.status === "approved" && terminal.publicationId, JSON.stringify(terminal));
+  assert.deepEqual(
+    await sourceCheckedAt(db, f.edition.id),
+    staged.run.stagedAttempt?.endedAt,
+    "the check time is the end of the run, not the approval",
+  );
   assert.deepEqual(await f.baseline(), {
     ...before,
     startDate: "2027-07-08",
