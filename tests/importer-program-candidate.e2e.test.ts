@@ -8,6 +8,7 @@ import { load } from "cheerio";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
 import { fingerprint } from "../lib/ingestion/agent-contract.ts";
+import { editionFactKinds, type EditionFactKind } from "../lib/ingestion/edition-facts.ts";
 import {
   decideEditionLifecycle,
   readApprovedEditionLifecycle,
@@ -77,7 +78,8 @@ import {
   proveProgramHtmlChainCaptures,
 } from "../lib/ingestion/recipes/program-captures.ts";
 import { reviewProgramRosterEvent } from "../lib/ingestion/recipes/program-roster-review.ts";
-import { reviewProgramCampingEvent } from "../lib/ingestion/recipes/program-camping-review.ts";
+import { reviewProgramFactsEvent } from "../lib/ingestion/recipes/program-facts-review.ts";
+import { readArrivalFacts } from "../lib/catalog/arrival-facts.ts";
 import { readCampingFacts } from "../lib/catalog/camping-facts.ts";
 import { readProgramFailureAudit } from "../lib/ingestion/recipes/program-repair-event.ts";
 import {
@@ -214,7 +216,7 @@ type AlternateWitness =
   | "diagnostic"
   | "quiet"
   | "pause"
-  | "camping";
+  | EditionFactKind;
 const quietVerification = `
 function parse({documents:[doc]}) {
  const html=cheerio.load(doc.body);
@@ -236,19 +238,40 @@ function parse({documents:[doc],editionYear}) {
  return {status:"confirmed",editionYear,scope:"main",edition:{role:"entry",selector:"p",text},claims:[],
   pause:{announcedReturnYear:back,alternativeEvent:null,mentions:[]}};
 }`;
-const campingProgram = `
+const factPrograms = {
+  camping: {
+    source: `
 function parse({documents:[doc],editionYear}) {
  const html=cheerio.load(doc.body);
  const arrival=html("time").attr("datetime");
  if(!arrival) return {status:"withheld"};
  return {candidate:{status:"parsed",facts:[{field:"arrival",earliestDate:arrival}]}};
-}`;
-const campingVerification = `
+}`,
+    verification: `
 function parse({documents:[doc],editionYear}) {
  const match=doc.body.match(/datetime="(\\d{4}-\\d{2}-\\d{2})"/);
  if(!match || !doc.body.includes("Guidance "+editionYear))return {status:"withheld"};
  return {status:"parsed",editionYear,facts:[{field:"arrival",earliestDate:match[1]}]};
-}`;
+}`,
+  },
+  arrival: {
+    source: `
+function parse({documents:[doc]}) {
+ const html=cheerio.load(doc.body);
+ const day=html("time").text();
+ if(!day) return {status:"withheld"};
+ return {candidate:{status:"parsed",facts:[{kind:"shuttle",
+  description:{en:"Shuttles from "+day,de:"Shuttles ab "+day,ru:"Шаттлы: "+day}}]}};
+}`,
+    verification: `
+function parse({documents:[doc],editionYear}) {
+ const day=doc.body.match(/>(\\d+ July)</)?.[1];
+ if(!day || !doc.body.includes("Guidance "+editionYear))return {status:"withheld"};
+ const description={en:"Shuttles from "+day,de:"Shuttles ab "+day,ru:"Шаттлы: "+day};
+ return {status:"parsed",editionYear,facts:[{kind:"shuttle",description}]};
+}`,
+  },
+};
 const fixtureVerification = String.raw`
   function parse({ editionYear, documents }) {
     const [doc] = documents;
@@ -556,8 +579,8 @@ async function fixture(
   const titleRoster = witness === "catalogueTitle";
   const locality = witness === "visibleLocality";
   const stock = witness === "stockStatement";
-  const camping = witness === "camping";
-  const manual = camping || witness === "quiet";
+  const factKind = witness === "camping" || witness === "arrival" ? witness : undefined;
+  const manual = Boolean(factKind) || witness === "quiet";
   const unranked = witness === "unranked";
   const undated = witness === "undated";
   const quiet = witness === "quiet";
@@ -711,7 +734,7 @@ async function fixture(
         contradictoryEdition ? "Conflicting notice" : "Announcement 2027 pending",
         '</p><a href="/store">Merchandise</a></main>',
       ].join("");
-    if (camping) {
+    if (factKind) {
       const tag = movedDateLocator ? "span" : "time";
       const year = contradictoryEdition ? 2026 : editionYear;
       return `<main><h1>Guidance ${year}</h1><${tag} datetime="2027-07-06">6 July</${tag}></main>`;
@@ -833,8 +856,8 @@ async function fixture(
     recipeId: binding.bindingId,
     revision: 1,
     engine: RECIPE_PROGRAM_ENGINE,
-    source: camping ? campingProgram : storedProgram(slug, witness),
-    ...(camping && { verification: campingVerification }),
+    source: storedProgram(slug, witness),
+    ...(factKind && factPrograms[factKind]),
     ...(storedVerification && { verification: fixtureVerification }),
     ...(complete && { verification: completeVerification }),
     ...(unranked && { verification: unrankedVerification, verificationExecution: "perDocument" }),
@@ -894,8 +917,8 @@ async function fixture(
         fields: ["ticketStatus" as const],
         effects: ["publication" as const, "otherNotifications" as const, "manualReview" as const],
       }),
-      ...(camping && {
-        fields: ["camping" as const],
+      ...(factKind && {
+        fields: [factKind],
         effects: ["publication" as const, "manualReview" as const],
       }),
       ...(diagnostic && { fields: ["diagnostic" as const], effects: ["manualReview" as const] }),
@@ -991,10 +1014,10 @@ async function fixture(
         },
       },
     }),
-    ...(camping && {
-      allowedFields: ["camping" as const],
+    ...(factKind && {
+      allowedFields: [factKind],
       evidenceAuthority: {
-        camping: {
+        [factKind]: {
           sha256: verificationSha256!,
           editionId: edition.id,
           city: currentCity!,
@@ -1010,8 +1033,8 @@ async function fixture(
     baselineSha256: jsonDigest(await baseline()),
     outputSha256: jsonDigest(result.value),
   };
-  if (camping) {
-    const approved = programEvidence.evidenceAuthority.camping!;
+  if (factKind) {
+    const approved = programEvidence.evidenceAuthority[factKind]!;
     const select = (evidence: ProgramSelectionEvidence) =>
       changeRecipeActivation(db, {
         ...scope,
@@ -1029,13 +1052,22 @@ async function fixture(
       await assert.rejects(
         select({
           ...programEvidence,
-          evidenceAuthority: { camping: { ...approved, ...override } },
+          evidenceAuthority: { [factKind]: { ...approved, ...override } },
         }),
         /registration or source did not match/,
       );
     await assert.rejects(
-      select({ ...programEvidence, allowedFields: ["camping", "lineup"] }),
+      select({ ...programEvidence, allowedFields: [factKind, "lineup"] }),
       /Invalid executable recipe selection evidence/,
+    );
+    const otherKind = factKind === "camping" ? "arrival" : "camping";
+    await assert.rejects(
+      select({
+        ...programEvidence,
+        allowedFields: [otherKind],
+        evidenceAuthority: { [otherKind]: approved },
+      }),
+      /registration or source did not match/,
     );
     await assert.rejects(
       select({ ...programEvidence, acquisition: [{ ...acquisition[0], contentType: null }] }),
@@ -1292,26 +1324,33 @@ async function fixture(
   };
 }
 
-test("camping stays review-only through signed approval, unchanged replay and protected parser repair", async (t) => {
+for (const kind of editionFactKinds)
+  test(`${kind} stays review-only through signed approval, unchanged replay and parser repair`, (t) =>
+    reviewsEditionFacts(t, kind));
+
+async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
+  const camping = kind === "camping";
+  const decision = camping ? "camping" : "editionFacts";
+  const command = camping ? "candidate-camping" : "candidate-facts";
   const localFetch = globalThis.fetch.bind(globalThis);
-  const f = await fixture(t, undefined, "Town", "camping");
+  const f = await fixture(t, undefined, "Town", kind);
   await db.user.upsert({
     where: { id: OPERATOR_ID },
     create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
     update: { email: OPERATOR_EMAIL, role: "ADMIN" },
   });
-  const read = () =>
-    readCampingFacts(db, {
-      slug: f.slug,
-      editionYear,
-      city: "Town",
-      countryCode: "DE",
-      officialUrl: f.url,
-    });
+  const edition = {
+    slug: f.slug,
+    editionYear,
+    city: "Town",
+    countryCode: "DE",
+    officialUrl: f.url,
+  };
+  const read = () => (camping ? readCampingFacts(db, edition) : readArrivalFacts(db, edition));
   const before = await f.lineup();
   const first = await f.observe();
   assert.deepEqual(first.result, { status: "reviewPending" });
-  assert(first.event?.profile === "candidate" && first.event.decision === "camping");
+  assert(first.event?.profile === "candidate" && first.event.decision === decision);
   assert.equal(await sourceCheckedAt(db, f.edition.id), null);
   assert.deepEqual(await read(), []);
   assert.deepEqual(await f.publications(), []);
@@ -1319,7 +1358,7 @@ test("camping stays review-only through signed approval, unchanged replay and pr
     (await prepareRecipeImportEvent(db, first.event)).event,
   );
   const input = { actorId: OPERATOR_ID, event };
-  const ready = await reviewProgramCampingEvent(db, input);
+  const ready = await reviewProgramFactsEvent(db, input);
   assert(ready.status === "ready", JSON.stringify(ready));
   const queueKey = "import-candidate-review-v2-recipe-" + event.attemptId;
   assert(await db.operationalState.findUnique({ where: { key: queueKey } }));
@@ -1339,7 +1378,8 @@ test("camping stays review-only through signed approval, unchanged replay and pr
     { reason: "contract_mismatch" },
   );
   assert.equal(ready.evidence.contentHash, first.manifest.documents[0].sha256);
-  assert.equal(ready.camping.editionId, f.edition.id);
+  const observation = "camping" in ready ? ready.camping : ready.observation;
+  assert.equal(observation?.editionId, f.edition.id);
   const { decisionSha256 } = ready.intent;
   assert.equal(
     (
@@ -1354,9 +1394,10 @@ test("camping stays review-only through signed approval, unchanged replay and pr
   for (const forged of [
     { ...input, actorId: f.admin.id },
     { ...input, event: { ...event, generation: event.generation + 1 } },
+    { ...input, event: { ...event, decision: camping ? "editionFacts" : "camping" } as const },
     { ...input, decisionSha256: "0".repeat(64) },
   ])
-    assert.equal((await reviewProgramCampingEvent(db, forged)).status, "blocked");
+    assert.equal((await reviewProgramFactsEvent(db, forged)).status, "blocked");
   const { operatorRequest, readiness } = await candidateOperator(t, localFetch);
   assert.deepEqual(await readiness(event), { ready: true, obsolete: false });
   const reverseTransport = (_command: string, _args: string[], { input }: { input: string }) => ({
@@ -1379,15 +1420,11 @@ test("camping stays review-only through signed approval, unchanged replay and pr
     event.manifestSha256,
   ];
   assert.deepEqual(
-    runDateReviewClient(["candidate-camping-inspect", ...args], config, reverseTransport),
+    runDateReviewClient([command + "-inspect", ...args], config, reverseTransport),
     ready,
   );
   const approve = () =>
-    runDateReviewClient(
-      ["candidate-camping-approve", ...args, decisionSha256],
-      config,
-      reverseTransport,
-    );
+    runDateReviewClient([command + "-approve", ...args, decisionSha256], config, reverseTransport);
   const approved = approve();
   assert.equal(approved.status, "approved");
   assert(approved.publicationId);
@@ -1399,16 +1436,24 @@ test("camping stays review-only through signed approval, unchanged replay and pr
   );
   assert.deepEqual(await read(), [
     {
-      field: "arrival",
-      earliestDate: "2027-07-06",
+      ...(camping
+        ? { field: "arrival", earliestDate: "2027-07-06" }
+        : {
+            kind: "shuttle",
+            description: {
+              en: "Shuttles from 6 July",
+              de: "Shuttles ab 6 July",
+              ru: "Шаттлы: 6 July",
+            },
+          }),
       sourceUrl: f.url,
-      checkedOn: ready.camping.checkedOn,
+      checkedOn: observation.checkedOn,
     },
   ]);
   const firstEnd = first.capture.stagedAttempt?.endedAt;
   assert.deepEqual(await sourceCheckedAt(db, f.edition.id), firstEnd);
   const next = await f.observe();
-  assert(next.event?.profile === "candidate" && next.event.decision === "camping");
+  assert(next.event?.profile === "candidate" && next.event.decision === decision);
   assert.deepEqual(await sourceCheckedAt(db, f.edition.id), firstEnd);
   const replay = {
     ...input,
@@ -1416,28 +1461,43 @@ test("camping stays review-only through signed approval, unchanged replay and pr
       (await prepareRecipeImportEvent(db, next.event)).event,
     ),
   };
-  const same = await reviewProgramCampingEvent(db, replay);
+  const same = await reviewProgramFactsEvent(db, replay);
   assert(same.status === "ready", JSON.stringify(same));
   const confirm = { ...replay, decisionSha256: same.intent.decisionSha256 };
-  const arrival = { editionId_field: { editionId: f.edition.id, field: "arrival" as const } };
-  await db.editionCampingFact.update({
-    where: arrival,
-    data: { earliestDate: new Date("2027-07-05") },
-  });
-  assert.deepEqual(await reviewProgramCampingEvent(db, confirm), {
-    status: "blocked",
-    reason: "intentMismatch",
-  });
-  await db.editionCampingFact.update({
-    where: arrival,
-    data: { earliestDate: new Date("2027-07-06") },
-  });
-  const unchanged = await reviewProgramCampingEvent(db, confirm);
+  const checkedOn = new Date(observation.checkedOn);
+  const store = (guidance: { day: number; checkedOn: Date }) =>
+    camping
+      ? db.editionCampingFact.updateMany({
+          where: { editionId: f.edition.id },
+          data: {
+            earliestDate: new Date("2027-07-0" + guidance.day),
+            checkedOn: guidance.checkedOn,
+          },
+        })
+      : db.editionArrivalFact.updateMany({
+          where: { editionId: f.edition.id },
+          data: {
+            descriptionEn: `Shuttles from ${guidance.day} July`,
+            checkedOn: guidance.checkedOn,
+          },
+        });
+  for (const [guidance, reason] of [
+    [{ day: 5, checkedOn }, "intentMismatch"],
+    [
+      { day: 6, checkedOn: new Date(checkedOn.getTime() + 2 * 86_400_000) },
+      "candidateDecisionUnproven",
+    ],
+  ] as const) {
+    await store(guidance);
+    assert.deepEqual(await reviewProgramFactsEvent(db, confirm), { status: "blocked", reason });
+  }
+  await store({ day: 6, checkedOn });
+  const unchanged = await reviewProgramFactsEvent(db, confirm);
   assert(unchanged.status === "approved");
   assert.equal(unchanged.publicationId, null);
   const nextEnd = next.capture.stagedAttempt?.endedAt;
   assert.deepEqual(await sourceCheckedAt(db, f.edition.id), nextEnd);
-  assert.deepEqual(await reviewProgramCampingEvent(db, confirm), unchanged);
+  assert.deepEqual(await reviewProgramFactsEvent(db, confirm), unchanged);
   assert.equal(
     (
       await inspectStagedRecipeReview(db, {
@@ -1463,7 +1523,7 @@ test("camping stays review-only through signed approval, unchanged replay and pr
     ...repair,
     operation: "applyProgramRepairEvent",
     caseId: inspect.caseId,
-    source: campingProgram.replace('html("time")', 'html("time, span")'),
+    source: factPrograms[kind].source.replace('html("time")', 'html("time, span")'),
   });
   assert(applied.status === "applied", JSON.stringify(applied));
   assert.equal((await f.state()).nextRunAt?.toISOString(), failed.current.nextRunAt?.toISOString());
@@ -1490,14 +1550,14 @@ test("camping stays review-only through signed approval, unchanged replay and pr
   assert.equal(restored.lease.pin.revision, 1);
   assert.equal(restored.lease.pin.generation, 3);
   assert.equal(restored.event?.profile, "candidate");
-  assert.deepEqual(await reviewProgramCampingEvent(db, { ...input, decisionSha256 }), approved);
+  assert.deepEqual(await reviewProgramFactsEvent(db, { ...input, decisionSha256 }), approved);
   const publications = await f.publications();
   assert.equal(publications.length, 1);
-  assert.deepEqual(publications[0].fields, ["camping"]);
+  assert.deepEqual(publications[0].fields, [kind]);
   assert.equal(publications[0].playlistRefresh, null);
   assert.deepEqual(publications[0].notificationOutbox, []);
   assert.deepEqual(await f.lineup(), before);
-});
+}
 
 test("admin refresh holds an otherwise publishable candidate until normal ingestion", async (t) => {
   const f = await fixture(t);

@@ -2,6 +2,7 @@ import { contains, type CheerioAPI } from "cheerio";
 import type { AnyNode } from "domhandler";
 import { z } from "zod";
 import type { FestivalCandidate, FieldEvidence } from "../types.ts";
+import { editionFactsIn, matchesEditionFactScope } from "../edition-facts.ts";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
 import { admissionEnabled, admissionVisible, htmlChildren } from "../recipes/admission-evidence.ts";
 import { programCaptureInputFor, sha256Text } from "../recipes/capture.ts";
@@ -47,7 +48,7 @@ import {
   verifyStoredCandidate,
 } from "./stored-verification.ts";
 import { readStructuredEvent, structuredEventAuthority } from "./structured-event-evidence.ts";
-import { campingAuthority, verifyCampingEvidence } from "./camping-evidence.ts";
+import { editionFactsAuthority, verifyEditionFactsEvidence } from "./edition-facts-evidence.ts";
 
 const normalize = (value: string) => value.normalize("NFC").replace(/\s+/gu, " ").trim();
 const fold = (value: string) => normalize(value).toLowerCase();
@@ -83,7 +84,8 @@ const ticketLinkAuthority = z.strictObject({
 export const programCandidateEvidenceAuthority = z
   .strictObject({
     archiveOnly: z.literal(true).optional(),
-    camping: campingAuthority.optional(),
+    camping: editionFactsAuthority.optional(),
+    arrival: editionFactsAuthority.optional(),
     editionText: label.optional(),
     catalogueTitle: catalogueTitleAuthority.optional(),
     visibleLocality: visibleLocalityAuthority.optional(),
@@ -126,6 +128,7 @@ export const programCandidateEvidenceAuthority = z
     ({
       archiveOnly,
       camping,
+      arrival,
       catalogueTitle,
       visibleLocality,
       linkedText,
@@ -138,6 +141,7 @@ export const programCandidateEvidenceAuthority = z
       const specialized = [
         archiveOnly,
         camping,
+        arrival,
         catalogueTitle,
         visibleLocality,
         linkedText,
@@ -603,7 +607,9 @@ export function verifyProgramCandidateEvidence(
   const evidence = programCandidateEvidenceAuthority.safeParse(authority.evidenceAuthority);
   if (!evidence.success) return blocked;
   const { archiveOnly } = evidence.data;
-  if (evidence.data.camping) {
+  if (!matchesEditionFactScope(evidence.data, authority.allowedFields)) return blocked;
+  const facts = editionFactsIn(evidence.data);
+  if (facts) {
     const parsed = proposal.safeParse(value);
     if (
       !parsed.success ||
@@ -614,16 +620,16 @@ export function verifyProgramCandidateEvidence(
       binding?.entryFetchPath
     )
       return blocked;
-    return verifyCampingEvidence(
+    return verifyEditionFactsEvidence(
+      facts.kind,
       parsed.data.candidate,
       document,
       authority,
-      evidence.data.camping,
+      facts.value,
       baseline,
       verification,
     );
   }
-  if (authority.allowedFields.includes("camping")) return blocked;
   const { storedVerification } = evidence.data;
   const diagnostic = storedVerification?.diagnosticOnly;
   if (Boolean(archiveOnly || diagnostic) !== (authority.allowedFields.length === 0)) return blocked;

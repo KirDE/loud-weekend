@@ -4,7 +4,7 @@ import { reviewedLineupNameConflicts } from "../../catalog/publication.ts";
 import type { Festival } from "../../domain/festival.ts";
 import { notificationEventsForChanges } from "../notification-events.ts";
 import { APPROVED_SCOPE_REVIEW, evaluateCandidate, PROVIDER_REVIEW_WARNING } from "../policy.ts";
-import { campingReview } from "../camping-candidate.ts";
+import { editionFactKinds, editionFactsIn, editionFactsReview } from "../edition-facts.ts";
 import { officialSiteHost } from "../../official-site.ts";
 import {
   matchesDatedAnnouncement,
@@ -162,7 +162,9 @@ export function programReviewPolicy(
     candidate.ticketsUrl !== baseline.tickets.ticketsUrl &&
     !candidate.ticketSupplement;
   return {
-    ...((scope?.reviewOnly || navigationChange || "camping" in candidate) && {
+    ...((scope?.reviewOnly ||
+      navigationChange ||
+      editionFactKinds.some((kind) => kind in candidate)) && {
       programReviewOnly: true as const,
     }),
     ...(scope?.reviewLineupChanges && { programReviewLineupChanges: true as const }),
@@ -226,17 +228,18 @@ export async function planProgramCandidate(
   });
   if (!festival || (baseline.version === 5 && festival.city !== baseline.city))
     return { status: "blocked" as const, reason: "catalogueChanged" as const };
-  if (candidate.camping) {
+  const facts = editionFactsIn(candidate);
+  if (facts) {
     if (
       policy !== true ||
       baseline.version !== 5 ||
-      festival.countryCode !== candidate.camping.countryCode ||
-      officialSiteHost(festival.officialUrl) !== candidate.camping.organizerHost
+      festival.countryCode !== facts.value.countryCode ||
+      officialSiteHost(festival.officialUrl) !== facts.value.organizerHost
     )
       return { status: "blocked" as const, reason: "catalogueChanged" as const };
     return {
       status: "planned" as const,
-      result: campingReview(candidate),
+      result: editionFactsReview(candidate, facts.kind),
       artists: [],
       notificationEvents: [],
     };

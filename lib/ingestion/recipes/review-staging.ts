@@ -1,6 +1,7 @@
 import { stageEditionLifecycle } from "../edition-lifecycle-proposal-store.ts";
 import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { editionFactDecision, editionFactsIn } from "../edition-facts.ts";
 import {
   type AdminRecipeRefresh,
   completeRecipeSourceLease,
@@ -422,9 +423,10 @@ export function completeStagedRecipeReview(
       const warningHold =
         diagnosticEpisode !== undefined &&
         (await programDiagnosticEpisodeIsOpen(tx, diagnosticEpisode));
-      const camping = candidatePlan?.status === "planned" && candidatePlan.result.candidate.camping;
+      const facts =
+        candidatePlan?.status === "planned" && editionFactsIn(candidatePlan.result.candidate);
       if (
-        camping ||
+        facts ||
         warningHold ||
         rosterAdditions ||
         (candidatePlan?.status === "planned" &&
@@ -446,7 +448,7 @@ export function completeStagedRecipeReview(
                 ? ("pageRosterAdditions" as const)
                 : ("rosterAdditions" as const),
             }),
-            ...(camping && { decision: "camping" as const }),
+            ...(facts && { decision: editionFactDecision(facts.kind) }),
             ...(warningHold && {
               decision: completePlanSha256
                 ? ("completeCandidateHold" as const)

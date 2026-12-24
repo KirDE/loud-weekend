@@ -58,8 +58,8 @@ import {
   requeuePageSequenceRoster,
   reviewProgramRosterEvent,
 } from "@/lib/ingestion/recipes/program-roster-review";
-import { reviewProgramCampingEvent } from "@/lib/ingestion/recipes/program-camping-review";
 import { compareRecipeDrafts } from "@/lib/ingestion/recipes/program-comparison";
+import { reviewProgramFactsEvent } from "@/lib/ingestion/recipes/program-facts-review";
 import { programSelectionTarget } from "@/lib/ingestion/recipes/program-selection";
 import { RecipeReplayError } from "@/lib/ingestion/recipes/replay";
 import { reviewArchiveEvent } from "@/lib/ingestion/recipes/review-archive-event";
@@ -252,6 +252,11 @@ const input = z.discriminatedUnion("operation", [
   z.strictObject({
     operation: z.literal("approveProgramCampingEvent"),
     event: programCandidateReviewEvent.extend({ decision: z.literal("camping") }),
+    decisionSha256: dateReviewIntent.shape.decisionSha256,
+  }),
+  z.strictObject({
+    operation: z.literal("approveProgramFactsEvent"),
+    event: programCandidateReviewEvent.extend({ decision: z.literal("editionFacts") }),
     decisionSha256: dateReviewIntent.shape.decisionSha256,
   }),
   z.strictObject({
@@ -489,8 +494,8 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       return decision(await reviewProgramCandidateHold(db, { ...command, actorId }));
     case "inspectProgramCandidateEvent": {
       const { event } = command;
-      if (event.decision === "camping")
-        return decision(await reviewProgramCampingEvent(db, { event, actorId }));
+      if (event.decision === "camping" || event.decision === "editionFacts")
+        return decision(await reviewProgramFactsEvent(db, { event, actorId }));
       if (event.decision === "rosterAdditions" || event.decision === "pageRosterAdditions")
         return decision(await reviewProgramRosterEvent(db, { event, actorId }));
       if (event.decision)
@@ -510,7 +515,8 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       );
     }
     case "approveProgramCampingEvent":
-      return decision(await reviewProgramCampingEvent(db, { ...command, actorId }));
+    case "approveProgramFactsEvent":
+      return decision(await reviewProgramFactsEvent(db, { ...command, actorId }));
     case "requeuePageSequenceRoster":
       return decision(await requeuePageSequenceRoster(db, { ...command, actorId }));
     case "approveProgramRosterEvent":

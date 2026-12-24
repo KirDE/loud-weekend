@@ -1,6 +1,7 @@
 import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { isDeepStrictEqual } from "node:util";
 import type { PrismaClient } from "@prisma/client";
+import { editionFactsIn } from "../edition-facts.ts";
 import type { claimRecipeSourceLease } from "../lease.ts";
 import {
   boundCapturedProgramResult,
@@ -101,7 +102,7 @@ export async function runClaimedProgram(
       return { status: "captureUnavailable" as const, failures: collected.failures };
     if (
       "profile" in authority &&
-      (authority.evidenceAuthority.camping ||
+      (editionFactsIn(authority.evidenceAuthority) ||
         authority.evidenceAuthority.storedVerification?.diagnosticOnly) &&
       collected.acquisition[0].contentType !== "text/html"
     )

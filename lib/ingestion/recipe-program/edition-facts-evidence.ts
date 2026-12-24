@@ -1,35 +1,40 @@
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { officialSiteHost } from "../../official-site.ts";
+import { arrivalObservation } from "../../catalog/arrival-import.ts";
 import { campingObservation } from "../../catalog/camping-import.ts";
-import { campingCandidate } from "../camping-candidate.ts";
+import { reviewedEditionShape } from "../../catalog/reviewed-edition.ts";
+import { editionFactsCandidate, type EditionFactKind } from "../edition-facts.ts";
 import { programPage } from "../recipes/capture.ts";
 import type { RecipeCatalogueContext } from "../recipes/catalogue-context.ts";
 import type { ProgramCandidateAuthority } from "./candidate-result.ts";
 import type { RecipeProgramDocument, RecipeProgramResult } from "./protocol.ts";
 
-export const campingAuthority = campingObservation
-  .pick({ editionId: true, city: true, countryCode: true, organizerHost: true })
-  .extend({ sha256: z.hash("sha256") });
-const proposed = z.strictObject({
-  status: z.literal("parsed"),
-  facts: campingObservation.shape.facts,
+const { editionId, city, countryCode, organizerHost } = reviewedEditionShape;
+export const editionFactsAuthority = z.strictObject({
+  editionId,
+  city,
+  countryCode,
+  organizerHost,
+  sha256: z.hash("sha256"),
 });
-const confirmed = proposed.extend({ editionYear: z.int() });
+const factSchemas = {
+  camping: campingObservation.shape.facts,
+  arrival: arrivalObservation.shape.facts,
+};
 const blocked = { status: "blocked", reason: "programCandidateEvidenceUnproven" } as const;
 
 /** Source programs supply only facts. All identity, clocks and evidence come from the approved capture. */
-export function verifyCampingEvidence(
+export function verifyEditionFactsEvidence(
+  kind: EditionFactKind,
   value: unknown,
   { stepId, ...capture }: RecipeProgramDocument,
-  { sourceUrl, festivalSlug, editionYear, allowedFields }: ProgramCandidateAuthority,
-  { sha256: _digest, ...scope }: z.infer<typeof campingAuthority>,
+  { sourceUrl, festivalSlug, editionYear }: ProgramCandidateAuthority,
+  { sha256: _digest, ...scope }: z.infer<typeof editionFactsAuthority>,
   baseline?: RecipeCatalogueContext | null,
   verification?: RecipeProgramResult,
 ) {
   if (
-    allowedFields.length !== 1 ||
-    allowedFields[0] !== "camping" ||
     baseline?.version !== 5 ||
     baseline.editionId !== scope.editionId ||
     baseline.city !== scope.city ||
@@ -43,8 +48,9 @@ export function verifyCampingEvidence(
     verification?.status !== "parsed"
   )
     return blocked;
+  const proposed = z.strictObject({ status: z.literal("parsed"), facts: factSchemas[kind] });
   const parser = proposed.safeParse(value);
-  const witness = confirmed.safeParse(verification.value);
+  const witness = proposed.extend({ editionYear: z.int() }).safeParse(verification.value);
   if (
     !parser.success ||
     !witness.success ||
@@ -54,16 +60,17 @@ export function verifyCampingEvidence(
     return blocked;
   const { facts } = parser.data;
   if (
-    new Set(facts.map((fact) => fact.field)).size !== facts.length ||
+    new Set(facts.map((fact) => ("kind" in fact ? fact.kind : fact.field))).size !== facts.length ||
     facts.some(
       (fact) =>
-        fact.field === "arrival" &&
+        "earliestDate" in fact &&
         (!fact.earliestDate.startsWith(editionYear + "-") ||
           (baseline.endDate && fact.earliestDate > baseline.endDate)),
     )
   )
     return blocked;
-  const candidate = campingCandidate(
+  const candidate = editionFactsCandidate(
+    kind,
     {
       ...scope,
       sourceUrl,
@@ -78,7 +85,7 @@ export function verifyCampingEvidence(
   return {
     status: "verified" as const,
     candidate,
-    fields: ["camping" as const],
+    fields: [kind],
     verifiedEvidence: candidate.evidence,
     catalogueTitleInterval: undefined,
   };

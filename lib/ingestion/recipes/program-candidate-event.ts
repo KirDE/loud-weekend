@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { OPERATOR_ID } from "../../admin-operator-identity.ts";
+import { editionFactDecision, isEditionFactDecision } from "../edition-facts.ts";
 import { readProgramCandidateEvent, type ProgramCandidateReviewEvent } from "./import-event.ts";
 import { readProgramCandidateApproval } from "./program-candidate-receipt.ts";
 import { lockCompletedRecipeCandidate, lockRecipeReviewAdministrator } from "./review-preflight.ts";
@@ -13,9 +14,10 @@ export async function lockProgramReviewEvent(
   event: ProgramCandidateReviewEvent,
   decisionSha256?: string,
 ) {
+  const factsEvent = isEditionFactDecision(event.decision);
   if (
     actorId !== OPERATOR_ID ||
-    !["camping", "rosterAdditions", "pageRosterAdditions"].includes(event.decision ?? "")
+    (!factsEvent && !["rosterAdditions", "pageRosterAdditions"].includes(event.decision ?? ""))
   )
     return blocked("eventMismatch");
   const { candidateId, captureId, manifestSha256 } = event;
@@ -25,7 +27,9 @@ export async function lockProgramReviewEvent(
   const previous = await readProgramCandidateApproval(tx, candidateId);
   if (previous.status !== "missing") {
     return previous.status === "approved" &&
-      (event.decision === "camping" ? previous.camping : previous.roster) &&
+      (factsEvent
+        ? previous.editionFacts && editionFactDecision(previous.editionFacts) === event.decision
+        : previous.roster) &&
       Boolean(previous.effects) === (event.decision === "pageRosterAdditions") &&
       previous.actorId === actorId &&
       previous.eventId === event.eventId &&

@@ -1,4 +1,5 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
+import { isEditionFactDecision } from "./edition-facts.ts";
 import type { RecipeImportEvent } from "./recipes/import-event.ts";
 
 type Database = PrismaClient | Prisma.TransactionClient;
@@ -35,13 +36,14 @@ type RecipeEventRoute = {
     | "completeCandidateHold"
     | "rosterAdditions"
     | "pageRosterAdditions"
-    | "camping";
+    | "camping"
+    | "editionFacts";
 };
 
 export function recipeEventPrefix({ profile, decision }: RecipeEventRoute = {}) {
   if (profile === "dates") return DATE_REVIEW_IMPORT_EVENT_PREFIX;
   if (profile === "candidate") {
-    if (decision === "camping" || decision === "completeCandidateHold")
+    if (isEditionFactDecision(decision) || decision === "completeCandidateHold")
       return PROGRAM_CANDIDATE_V2_EVENT_PREFIX;
     if (decision === "admissionWarningHold") return PROGRAM_ADMISSION_WARNING_EVENT_PREFIX;
     if (decision === "pageRosterAdditions") return PROGRAM_PAGE_ROSTER_EVENT_PREFIX;

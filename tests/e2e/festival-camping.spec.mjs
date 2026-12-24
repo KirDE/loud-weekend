@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
-import { publishAgentCampingResolution } from "../../lib/catalog/publication.ts";
+import { publishAgentEditionFacts } from "../../lib/catalog/publication.ts";
 import { editionKey } from "../../lib/catalog/freshness.ts";
 import { readSitemapPublications } from "../../lib/catalog/sitemap-publications.ts";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
@@ -74,9 +74,10 @@ test("reviewed edition camping facts are accessible in every locale", async ({ b
   };
   const publish = (camping) =>
     db.$transaction((tx) =>
-      publishAgentCampingResolution(tx, {
+      publishAgentEditionFacts(tx, {
         sourceId: `camping:${randomUUID()}`,
-        camping,
+        kind: "camping",
+        value: camping,
         evidence: {},
       }),
     );

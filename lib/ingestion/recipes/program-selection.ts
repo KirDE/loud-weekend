@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { pageFormat } from "../public-page-route.mjs";
 import { inventoryRoute } from "./inventory-document.ts";
 import { z } from "zod";
+import { editionFactKinds, editionFactsIn, matchesEditionFactScope } from "../edition-facts.ts";
 import { MAX_SEQUENCE_PAGES, PROGRAM_INPUT_BYTES } from "../program-budgets.ts";
 import {
   programCandidateField,
@@ -110,7 +111,7 @@ const candidateScope = {
   profile: z.literal("candidate"),
   evidenceAuthority: programCandidateEvidenceAuthority,
   allowedFields: z
-    .array(z.union([programCandidateField, z.literal("camping")]))
+    .array(z.union([programCandidateField, z.enum(editionFactKinds)]))
     .max(programCandidateField.options.length)
     .refine((fields) => new Set(fields).size === fields.length),
 };
@@ -123,9 +124,7 @@ const matchesCandidateFields = ({
 }) =>
   Boolean(evidenceAuthority.archiveOnly || evidenceAuthority.storedVerification?.diagnosticOnly) ===
     (allowedFields.length === 0) &&
-  (evidenceAuthority.camping
-    ? allowedFields.length === 1 && allowedFields[0] === "camping"
-    : !allowedFields.includes("camping")) &&
+  matchesEditionFactScope(evidenceAuthority, allowedFields) &&
   (!evidenceAuthority.storedVerification?.reviewRosterAdditions ||
     reviewsDatedAnnouncement(evidenceAuthority.storedVerification) ||
     reviewsUndatedAnnouncement(evidenceAuthority.storedVerification) ||
@@ -200,7 +199,7 @@ const candidateSelection = z
         acquisition.every((receipt) => sequenceAcquisition.safeParse(receipt).success)
       );
     if (acquisition.length > 3) return false;
-    if (evidenceAuthority.camping || evidenceAuthority.storedVerification?.diagnosticOnly)
+    if (editionFactsIn(evidenceAuthority) || evidenceAuthority.storedVerification?.diagnosticOnly)
       return acquisition.length === 1 && acquisition[0].contentType === "text/html";
     if (evidenceAuthority.storedVerification?.partialAnnouncement)
       return (
@@ -476,7 +475,9 @@ export function programCatalogueVersion(scope: {
   profile?: "candidate";
 }) {
   if (scope.profile === "candidate")
-    return scope.allowedFields.some((field) => field === "city" || field === "camping") ? 5 : 4;
+    return ["city", ...editionFactKinds].some((field) => scope.allowedFields.includes(field))
+      ? 5
+      : 4;
   return scope.allowedFields[0] === "lineup" ? 3 : 4;
 }
 
@@ -584,8 +585,10 @@ export function approvedVerification(scope: {
   allowedFields: readonly string[];
   evidenceAuthority?: z.infer<typeof programCandidateEvidenceAuthority>;
 }) {
-  const { camping, storedVerification } = scope.evidenceAuthority ?? {};
-  return camping ? { sha256: camping.sha256, reviewOnly: true as const } : storedVerification;
+  const facts = editionFactsIn(scope.evidenceAuthority ?? {})?.value;
+  return facts
+    ? { sha256: facts.sha256, reviewOnly: true as const }
+    : scope.evidenceAuthority?.storedVerification;
 }
 
 export function draftVerificationSha256(draft: StoredProgramDraft) {
@@ -605,7 +608,8 @@ export async function matchesProgramSourceAuthority(
   if (review?.id !== auditId || verification?.sha256 !== source.scopeKey.verificationSha256)
     return false;
   if (!("profile" in scope)) return recordsCompleteDateAuthority(review);
-  const { camping, storedVerification } = scope.evidenceAuthority;
+  const facts = editionFactsIn(scope.evidenceAuthority);
+  const { storedVerification } = scope.evidenceAuthority;
   if (storedVerification?.diagnosticOnly)
     return (
       !scope.allowedFields.length &&
@@ -614,18 +618,19 @@ export async function matchesProgramSourceAuthority(
       (!storedVerification.proposePause ||
         source.festival?.officialUrl === source.identity.sourceUrl)
     );
-  if (camping) {
+  if (facts) {
+    const { kind, value } = facts;
     const { fields, effects, transport } = review.review;
     return (
       source.directManual &&
-      source.scopeKey.editionId === camping.editionId &&
+      source.scopeKey.editionId === value.editionId &&
       source.festival?.slug === source.identity.festivalSlug &&
-      source.festival.city === camping.city &&
-      source.festival.countryCode === camping.countryCode &&
-      officialSiteHost(source.festival.officialUrl) === camping.organizerHost &&
+      source.festival.city === value.city &&
+      source.festival.countryCode === value.countryCode &&
+      officialSiteHost(source.festival.officialUrl) === value.organizerHost &&
       transport === "directEntry" &&
       fields.length === 1 &&
-      fields[0] === "camping" &&
+      fields[0] === kind &&
       effects.length === 2 &&
       effects.includes("manualReview") &&
       effects.includes("publication")

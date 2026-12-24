@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { editionDateProblem } from "../../domain/edition-dates.ts";
 import { candidateFactsShape } from "../candidate-facts.ts";
+import type { EditionFactKind } from "../edition-facts.ts";
 import { captureTimestamp } from "../recipes/capture.ts";
 import { MAX_DOCUMENT_URL_LENGTH } from "../recipes/schema.ts";
 import { INGESTION_SCHEMA_VERSION, type FestivalCandidate } from "../types.ts";
@@ -54,7 +55,7 @@ export type ProgramCandidateAuthority = {
   sourceUrl: string;
   festivalSlug: string;
   editionYear: number;
-  allowedFields: readonly (CandidateField | "camping")[];
+  allowedFields: readonly (CandidateField | EditionFactKind)[];
 };
 
 function isPublicationUrl(value: string) {
