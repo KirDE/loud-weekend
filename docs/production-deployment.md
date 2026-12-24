@@ -118,10 +118,10 @@ operator credentials.
 ## Notification scheduler
 
 Deployments install `festival-radar-notifications.timer` on the production host.
-It invokes the authenticated loopback dispatcher every ten minutes, uses `flock`
-to prevent overlap, and records only timestamps and aggregate statuses in the
-shared scheduler-state file. GitHub Actions retains a manual diagnostic dispatch
-but is not the production scheduler.
+It calls the authenticated dispatch route on the application's loopback port
+every ten minutes, so a problem with the public domain, its certificate or the
+web server does not stop it. It uses `flock` to prevent overlap, and records only
+timestamps and aggregate statuses in the shared scheduler-state file.
 
 Verify ownership and cadence with `systemctl status
 festival-radar-notifications.timer`, `systemctl list-timers
