@@ -182,6 +182,8 @@ async function clearRows() {
           "parallel@example.com",
           "google-existing@example.test",
           "google-new@example.test",
+          "expired-sessions@example.test",
+          "synthetic-document-size@example.test",
           "synthetic-export@example.test",
           "other-export@example.test",
           "delete-fixture@example.test",
@@ -1186,12 +1188,24 @@ test("each sign-in deletes a bounded batch of expired sessions and keeps valid o
   };
   const email = { in: [credentials.email, OPERATOR_EMAIL] };
   t.after(() => db.user.deleteMany({ where: { email, adminAuditEntries: { none: {} } } }));
-  const registration = await valid.json("/api/auth/register", "POST", credentials);
-  assert.equal(registration.status, 201);
-  const userId = (await registration.json()).user.id;
   const operator = { id: OPERATOR_ID, email: OPERATOR_EMAIL };
   await db.user.upsert({ where: { id: OPERATOR_ID }, create: operator, update: {} });
   const expiresAt = new Date(Date.now() - 60_000);
+  // Deleted rows in front of the only session let PostgreSQL plan for a single row. The limit must hold there too.
+  await db.session.deleteMany();
+  await db.$executeRaw`VACUUM "Session"`;
+  await db.session.createMany({
+    data: Array.from({ length: 101 }, (_, index) => ({
+      userId: OPERATOR_ID,
+      tokenHash: `deleted-${index}`,
+      expiresAt,
+    })),
+  });
+  const registration = await valid.json("/api/auth/register", "POST", credentials);
+  assert.equal(registration.status, 201);
+  const userId = (await registration.json()).user.id;
+  await db.session.deleteMany({ where: { userId: OPERATOR_ID } });
+  await db.$executeRaw`VACUUM ANALYZE "Session"`;
   const owners = [...Array(101).fill(userId), OPERATOR_ID];
   await db.session.createMany({
     data: owners.map((userId, index) => ({ userId, tokenHash: `expired-${index}`, expiresAt })),
