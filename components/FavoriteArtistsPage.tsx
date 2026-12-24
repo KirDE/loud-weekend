@@ -6,7 +6,7 @@ import type { DiscoveryLineups } from "@/lib/discovery-sort";
 import { discoveryArtistChoices, type SuggestionArtist } from "@/lib/discovery-suggestions";
 import type { Festival } from "@/lib/domain/festival";
 import { favoriteArtistSlug } from "@/lib/favorite-artists";
-import { ArtistFavoriteButton, useLocalPlanner } from "./LocalPlanner";
+import { ArtistFavoriteButton, UnsavedPlanNotice, useLocalPlanner } from "./LocalPlanner";
 import { useLanguage } from "./LanguageProvider";
 
 type Artist = { slug: string; name: string };
@@ -113,6 +113,7 @@ export function FavoriteArtistsPage({
             {copy.plan}
           </Link>
           <h1>{copy.title}</h1>
+          <UnsavedPlanNotice />
         </div>
       </div>
       {planner.ready && (

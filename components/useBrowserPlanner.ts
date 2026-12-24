@@ -27,6 +27,7 @@ type Update = (state: BrowserPlanner) => BrowserPlanner;
 
 export function useBrowserPlanner() {
   const [state, setState] = useState(emptyPlannerState);
+  const [stored, setStored] = useState(emptyPlannerState);
   const [persistence, setPersistence] = useState<Persistence>("loading");
   const readable = useRef(false);
   const persisted = useRef(emptyPlannerState);
@@ -35,6 +36,7 @@ export function useBrowserPlanner() {
   function show(next: BrowserPlanner) {
     current.current = next;
     setState(next);
+    setStored(persisted.current);
   }
 
   useEffect(() => {
@@ -70,36 +72,32 @@ export function useBrowserPlanner() {
     if (next) return { stored, next };
   }
 
-  async function update(apply: Update) {
+  /** Resolves to false when the browser did not store the change and only this tab keeps it. */
+  async function update(apply: Update): Promise<boolean> {
     let attempted = false;
     const keepInTab = () => {
       attempted = true;
       const next = apply(current.current);
       show(next);
       if (readable.current) setPersistence("unsaved");
+      return false;
     };
-    if (!readable.current || !navigator.locks) {
-      keepInTab();
-      return;
-    }
+    if (!readable.current || !navigator.locks) return keepInTab();
     try {
-      await navigator.locks.request(plannerStorageKey, () => {
+      return await navigator.locks.request(plannerStorageKey, () => {
         const latest = readCurrent();
         if (!latest) return keepInTab();
         attempted = true;
         const next = reusePlannerFields(latest.next, apply(latest.next));
-        persisted.current = latest.stored;
-        if (next === latest.stored || saveBrowserPlanner(browserStorage, next)) {
-          persisted.current = next;
-          setPersistence("available");
-        } else {
-          setPersistence("unsaved");
-        }
+        const saved = next === latest.stored || saveBrowserPlanner(browserStorage, next);
+        persisted.current = saved ? next : latest.stored;
+        setPersistence(saved ? "available" : "unsaved");
         show(next);
+        return saved;
       });
     } catch (error) {
       if (attempted) throw error;
-      keepInTab();
+      return keepInTab();
     }
   }
 
@@ -152,5 +150,5 @@ export function useBrowserPlanner() {
     });
   }
 
-  return { state, persistence, update, clear, restore };
+  return { state, stored, persistence, update, clear, restore };
 }

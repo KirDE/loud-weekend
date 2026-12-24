@@ -325,11 +325,15 @@ function BudgetForm({
 }
 
 export function TripBudget({ festivals }: { festivals: Festival[] }) {
-  const { language, locale } = useLanguage();
+  const { language, locale, t: translate } = useLanguage();
   const t = labels[language],
     planner = useLocalPlanner();
   const [selected, setSelected] = useState("");
-  const [status, setStatus] = useState("");
+  const [result, setResult] = useState<"saved" | "removed" | "unsaved" | "">("");
+  let status = "";
+  if (result === "saved" || result === "removed") status = t[result];
+  // A later successful write also stores this change, so the message must not outlive it.
+  else if (result && planner.unsaved) status = translate("planUnsaved");
   const title = useId();
   const options = festivals
     .filter(available)
@@ -355,7 +359,7 @@ export function TripBudget({ festivals }: { festivals: Festival[] }) {
           value={selected}
           onChange={(event) => {
             setSelected(event.target.value);
-            setStatus("");
+            setResult("");
           }}
         >
           <option value="">—</option>
@@ -379,16 +383,16 @@ export function TripBudget({ festivals }: { festivals: Festival[] }) {
           t={t}
           locale={locale}
           status={status}
-          clearStatus={() => setStatus("")}
+          clearStatus={() => setResult("")}
           onSave={async (plan) => {
-            const saved = await planner.setTripBudget(selected, plan);
-            setStatus(saved ? t.saved : "");
-            return saved;
+            const outcome = await planner.setTripBudget(selected, plan);
+            setResult(outcome === "limit" ? "" : outcome);
+            return outcome !== "limit";
           }}
           onRemove={async () => {
-            await planner.setTripBudget(selected, undefined);
+            const outcome = await planner.setTripBudget(selected, undefined);
             if (!options.some(([key]) => key === selected)) setSelected("");
-            setStatus(t.removed);
+            setResult(outcome === "unsaved" ? outcome : "removed");
           }}
         />
       )}

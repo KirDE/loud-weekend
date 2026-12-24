@@ -108,3 +108,7 @@ its separate server document revision and explicit user actions. The snapshot al
 document, the account content that this browser last loaded or saved (`syncedDocuments`). "Sync now" asks
 before it replaces account content that differs from this record, for example on a new or stale device,
 after a local reset or after switching accounts.
+
+Controls report success only for a change that the browser stored. `update()` resolves to false for any other
+change, and the planner context exposes the `stored` snapshot next to the state of this tab. Pages with save
+buttons show `UnsavedPlanNotice` until a later write succeeds.

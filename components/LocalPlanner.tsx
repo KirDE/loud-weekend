@@ -22,10 +22,13 @@ const Context = createContext<
   | (PlannerState & {
       ready: boolean;
       persistence: ReturnType<typeof useBrowserPlanner>["persistence"];
+      /** What the browser really holds. It lacks this tab's changes while `unsaved` is true. */
+      stored: PlannerState;
+      unsaved: boolean;
       toggleFestival: (v: string) => void;
       toggleArtist: (slug: string, legacySlugs: Readonly<Record<string, string>>) => void;
       removeArtistKey: (key: string) => void;
-      setTripBudget: (key: string, value?: TripBudget) => Promise<boolean>;
+      setTripBudget: (key: string, value?: TripBudget) => Promise<"saved" | "unsaved" | "limit">;
       editionAttendance: (slug: string, year?: number) => Attendance | undefined;
       setEditionAttendance: (
         slug: string,
@@ -45,7 +48,7 @@ const Context = createContext<
   | null
 >(null);
 export function LocalPlannerProvider({ children }: { children: React.ReactNode }) {
-  const { state, persistence, update, clear, restore } = useBrowserPlanner();
+  const { state, stored, persistence, update, clear, restore } = useBrowserPlanner();
   const [pendingFilters, setPendingFilters] = useState<{
     patch: Partial<DiscoveryPreferences>;
     replacement?: DiscoveryPreferences;
@@ -76,6 +79,8 @@ export function LocalPlannerProvider({ children }: { children: React.ReactNode }
       : state.savedFilters,
     ready,
     persistence,
+    stored,
+    unsaved: state !== stored,
     toggleFestival: (v: string) =>
       void update((s) => ({
         ...s,
@@ -116,7 +121,7 @@ export function LocalPlannerProvider({ children }: { children: React.ReactNode }
       }),
     setTripBudget: async (key: string, estimate?: TripBudget) => {
       let allowed = true;
-      await update((current) => {
+      const saved = await update((current) => {
         if (
           estimate &&
           !Object.hasOwn(current.tripBudgets, key) &&
@@ -130,7 +135,8 @@ export function LocalPlannerProvider({ children }: { children: React.ReactNode }
         else delete tripBudgets[key];
         return { ...current, tripBudgets };
       });
-      return allowed;
+      if (!allowed) return "limit";
+      return saved ? "saved" : "unsaved";
     },
     setPlaylistExclusions: (value: string[]) => {
       const exclusions = readPlaylistExclusions(value);
@@ -206,10 +212,17 @@ export function useLocalPlanner() {
   if (!value) throw new Error("Missing LocalPlannerProvider");
   return value;
 }
+/** Announces changes that only this tab keeps, next to the controls that can cause them. */
+export function UnsavedPlanNotice() {
+  const { unsaved } = useLocalPlanner();
+  const { t } = useLanguage();
+  return <div role="status">{unsaved ? t("planUnsaved") : ""}</div>;
+}
 export function FavoriteButton({ value }: { value: string }) {
   const p = useLocalPlanner();
   const { language, t } = useLanguage();
   const selected = p.favoriteFestivals.includes(value);
+  const stored = p.stored.favoriteFestivals.includes(value);
   return (
     <button
       className={`favoriteButton${selected ? " selected" : ""}`}
@@ -220,7 +233,7 @@ export function FavoriteButton({ value }: { value: string }) {
         p.toggleFestival(value);
       }}
     >
-      {t(selected ? "saved" : "save")}
+      {t(selected ? (stored ? "saved" : "savedInTab") : "save")}
     </button>
   );
 }
@@ -236,17 +249,20 @@ export function ArtistFavoriteButton({
 }) {
   const p = useLocalPlanner();
   const { t } = useLanguage();
-  const selected = p.favoriteArtists.some((key) => favoriteArtistSlug(key, legacySlugs) === slug);
+  const matches = (key: string) => favoriteArtistSlug(key, legacySlugs) === slug;
+  const selected = p.favoriteArtists.some(matches);
+  const stored = p.stored.favoriteArtists.some(matches);
+  const label = t(selected ? (stored ? "saved" : "savedInTab") : "save");
   return (
     <button
       className={`favoriteButton${selected ? " selected" : ""}`}
       type="button"
       disabled={!p.ready}
       aria-pressed={selected}
-      aria-label={t(selected ? "saved" : "save") + ": " + name}
+      aria-label={label + ": " + name}
       onClick={() => p.toggleArtist(slug, legacySlugs)}
     >
-      {t(selected ? "saved" : "save")}
+      {label}
     </button>
   );
 }

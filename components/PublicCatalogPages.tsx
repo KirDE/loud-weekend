@@ -25,7 +25,7 @@ import { FestivalCamping } from "./FestivalCamping";
 import { FestivalTicketOffers } from "./FestivalTicketOffers";
 import { FestivalExplorer } from "./FestivalExplorer";
 import { EditionAttendance, SeasonCalendar } from "./SeasonPlan";
-import { FavoriteButton } from "./LocalPlanner";
+import { FavoriteButton, UnsavedPlanNotice } from "./LocalPlanner";
 import { SeasonNavigation } from "./SeasonNavigation";
 import { useLanguage } from "./LanguageProvider";
 import { editionOnHiatus } from "@/lib/edition-lifecycle";
@@ -453,6 +453,7 @@ export function FestivalEditionContent({
           <FavoriteButton value={item.slug} />
           <EditionAttendance item={item} />
           <Link href="/planner/">{translateLabel("openPlan")}</Link>
+          <UnsavedPlanNotice />
         </section>
       )}
       {tickets && (

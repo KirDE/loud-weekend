@@ -24,16 +24,17 @@ const labels = {
   },
 };
 
-async function mockStorage(page, failure) {
+// "set": the quota is used up. "get": the plan is unreadable. "blocked": the browser refuses all access.
+async function mockStorage(page, failure, seed = previous) {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.route("**/api/auth/me*", (route) => route.fulfill({ status: 401, json: {} }));
   await page.addInitScript(
     ({ key, seed, failure }) => {
+      const store = window.localStorage;
       const read = Storage.prototype.getItem;
       const write = Storage.prototype.setItem;
-      if (read.call(localStorage, key) === null)
-        write.call(localStorage, key, JSON.stringify(seed));
+      if (read.call(store, key) === null) write.call(store, key, JSON.stringify(seed));
       Storage.prototype.getItem = function (name) {
         if (failure === "get" && name === key)
           throw new DOMException("Read denied", "SecurityError");
@@ -44,9 +45,18 @@ async function mockStorage(page, failure) {
           throw new DOMException("Storage is full", "QuotaExceededError");
         return write.call(this, name, value);
       };
-      Object.assign(window, { originalPlanner: () => JSON.parse(read.call(localStorage, key)) });
+      if (failure === "blocked")
+        Object.defineProperty(window, "localStorage", {
+          get() {
+            throw new DOMException("Access denied", "SecurityError");
+          },
+        });
+      Object.assign(window, {
+        originalPlanner: () => JSON.parse(read.call(store, key)),
+        freeStorage: () => (failure = undefined),
+      });
     },
-    { key: storageKey, seed: previous, failure },
+    { key: storageKey, seed, failure },
   );
   return errors;
 }
@@ -108,4 +118,127 @@ test("discovery and festival detail render when planner reads are denied", async
     page.getByRole("heading", { level: 1, name: "Synthetic Fest", exact: true }),
   ).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+const unsavedCopy = {
+  en: {
+    tabOnly: "★ Only in this tab",
+    unsaved: "Changes could not be saved",
+    budgets: "Trip budgets",
+    edition: "Festival edition",
+    save: "Save estimate",
+    remove: "Remove estimate",
+  },
+  de: {
+    tabOnly: "★ Nur in diesem Tab",
+    unsaved: "Änderungen konnten nicht gespeichert werden",
+    budgets: "Reisebudgets",
+    edition: "Festival-Ausgabe",
+    save: "Schätzung speichern",
+    remove: "Schätzung entfernen",
+  },
+  ru: {
+    tabOnly: "★ Только в этой вкладке",
+    unsaved: "Не удалось сохранить изменения",
+    budgets: "Бюджеты поездок",
+    edition: "Выпуск фестиваля",
+    save: "Сохранить оценку",
+    remove: "Удалить оценку",
+  },
+};
+
+const budgetForm = (page, copy) => {
+  const section = page.getByRole("region", { name: copy.budgets });
+  return {
+    edition: section.getByLabel(copy.edition),
+    save: section.getByRole("button", { name: copy.save, exact: true }),
+    remove: section.getByRole("button", { name: copy.remove, exact: true }),
+    estimates: section.locator(".tripBudgetComparison li"),
+    // The output with the total has the implicit role status as well.
+    status: section.locator('p[role="status"]'),
+    alert: section.getByRole("alert"),
+  };
+};
+
+for (const [locale, copy] of Object.entries(unsavedCopy))
+  for (const [failure, name] of [
+    ["set", "a full storage"],
+    ["blocked", "a blocked storage"],
+  ])
+    test(`${locale}: ${name} is not reported as saved and the tab keeps the change`, async ({
+      page,
+    }) => {
+      const errors = await mockStorage(page, failure);
+      for (const [path, area] of [
+        ["artists/sample-artist", ".artistToolbar"],
+        ["festivals/synthetic-south", ".localActions"],
+      ]) {
+        await page.goto(`/${locale}/${path}/`);
+        const actions = page.locator(area);
+        const favorite = actions.locator(".favoriteButton");
+        // The controls accept input once the page has tried to read the stored plan.
+        await expect(actions.locator(":disabled")).toHaveCount(0);
+        await favorite.click();
+        await expect(favorite).toHaveText(copy.tabOnly);
+        await expect(favorite).toHaveAttribute("aria-pressed", "true");
+        await expect(actions.getByRole("status")).toContainText(copy.unsaved);
+      }
+
+      await page.locator('.localActions a[href*="planner"]').click();
+      await expect(
+        page.locator(".planList").getByRole("link", { name: "Synthetic South", exact: true }),
+      ).toBeVisible();
+      const budget = budgetForm(page, copy);
+      await budget.edition.selectOption("synthetic-south:2027");
+      await budget.save.click();
+      await expect(budget.status).toContainText(copy.unsaved);
+      await expect(budget.estimates).toContainText("Synthetic South 2027");
+      await budget.remove.click();
+      await expect(budget.estimates).toHaveCount(0);
+      await expect(budget.status).toContainText(copy.unsaved);
+      expect(await page.evaluate(() => window.originalPlanner())).toEqual(previous);
+      expect(errors).toEqual([]);
+    });
+
+test("the messages disappear after a later successful write", async ({ page }) => {
+  await mockStorage(page, "set");
+  await page.goto("/festivals/synthetic-fest/2027/");
+  const actions = page.locator(".localActions");
+  const attendance = actions.getByRole("combobox");
+  await attendance.selectOption("going");
+  await expect(actions.getByRole("status")).toContainText(unsavedCopy.en.unsaved);
+  // This festival was stored earlier. Another failed change must not question it.
+  await expect(actions.locator(".favoriteButton")).toHaveText("★ Saved");
+  await page.evaluate(() => window.freeStorage());
+  await attendance.selectOption("maybe");
+  await expect(actions.getByRole("status")).toBeEmpty();
+
+  await page.goto("/en/planner/");
+  const budget = budgetForm(page, unsavedCopy.en);
+  await budget.edition.selectOption("synthetic-fest:2027");
+  await budget.save.click();
+  await expect(budget.status).toContainText(unsavedCopy.en.unsaved);
+  await page.evaluate(() => window.freeStorage());
+  await south(page).click();
+  await expect(budget.status).toBeEmpty();
+  const stored = await page.evaluate(() => window.originalPlanner());
+  expect(stored.attendance).toEqual({ "synthetic-fest": "maybe" });
+  expect(Object.keys(stored.tripBudgets)).toEqual(["synthetic-fest:2027"]);
+  await budget.save.click();
+  await expect(budget.status).toHaveText("Estimate saved.");
+});
+
+test("the budget limit keeps its own message while the storage is full", async ({ page }) => {
+  const estimate = { currency: "EUR", people: 1, nights: 1, days: 1, ticket: 25000 };
+  const tripBudgets = Object.fromEntries(
+    Array.from({ length: 100 }, (_, index) => [`old-festival-${index}:2027`, estimate]),
+  );
+  await mockStorage(page, "set", { ...previous, tripBudgets });
+  await page.goto("/en/planner/");
+  const budget = budgetForm(page, unsavedCopy.en);
+  await budget.edition.selectOption("synthetic-fest:2027");
+  await budget.save.click();
+  await expect(budget.alert).toHaveText("Remove a saved estimate before adding another.");
+  await expect(budget.status).toHaveCount(0);
+  await expect(budget.estimates).toHaveCount(100);
 });
