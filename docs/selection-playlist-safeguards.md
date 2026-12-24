@@ -45,12 +45,8 @@ the versioned JSON export carries public artist slugs, disambiguating labels,
 and selected festival slugs/edition years. Neither export includes account or
 provider credentials.
 
-Verification uses synthetic provider responses plus real policy RPC, disposable
-PostgreSQL identity/link/binding tests, existing festival filter/repertoire tests
-and the full Quality workflow. The new data test is .mjs to match repository
-conventions and is automatically picked up by test:data; the prior .ts test file
-is replaced, not run twice. The canonical DB suite is explicitly included in the
-existing test:catalog-db command. No new workflow/runtime service is introduced.
+`npm run test:data` checks these rules with synthetic provider responses and the real
+policy RPC, `npm run test:catalog-db` with a disposable PostgreSQL database.
 
 
 ## Which recent songs count

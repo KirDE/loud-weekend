@@ -1,15 +1,15 @@
 # Ingestion persistence operations
 
 PostgreSQL is the system of record for every ingestion run, attempt, immutable candidate,
-bounded evidence excerpt and normalized diff. GitHub artifacts are optional 30-day diagnostic
-exports. The workflow requires `DATABASE_URL` and creates the run before any network request.
+bounded evidence excerpt and normalized diff. A [server timer](runtime-ownership.md#current-workers)
+starts `scripts/ingest-festivals.mjs`, which refuses to run without `DATABASE_URL`.
 
 Database backups follow the production PostgreSQL encrypted daily-backup policy, with restore
 tests at least quarterly. Run and candidate metadata is retained indefinitely for audit lineage.
 Evidence excerpts are limited to 2,000 characters and must not contain credentials or user data.
-Full pages are kept only as [sealed captures](#universal-importer-configuration-and-replay) with an expiry. Operators may delete diagnostic artifacts after 30 days. A scheduled
-cleanup may remove evidence excerpts older than 24 months only after preserving hashes, diffs,
-decisions, candidate lineage, and run counters. Review/publication rows must never be rewritten;
+Full pages are kept only as [sealed captures](#universal-importer-configuration-and-replay) with an expiry.
+Before it claims a source, the importer deletes expired capture bodies. No job deletes evidence
+excerpts. Review/publication rows must never be rewritten;
 new decisions supersede prior candidate versions.
 
 The **Published changes** section of a festival page reads its details from these rows: the changes recorded in

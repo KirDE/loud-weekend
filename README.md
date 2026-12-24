@@ -9,9 +9,9 @@ See [the product status and gap inventory](docs/product-status.md) for the
 deployed function set and the production-verified gaps against the original
 concept.
 
-The static MVP for [loudweekend.eu](https://loudweekend.eu) includes 50 European festivals,
-filterable cards, festival details, artist pages and links to official ticket,
-Spotify and setlist.fm resources.
+[loudweekend.eu](https://loudweekend.eu) runs as a server application: a Next.js site,
+PostgreSQL for the catalogue and the user accounts, and an importer that reads the
+official festival pages.
 
 To send a change, start with [CONTRIBUTING.md](CONTRIBUTING.md). It links to the binding rules and the required checks.
 
@@ -95,12 +95,13 @@ symlink, and restores the previous release if the
 database-aware health check fails. The public deployed revision is available
 from `/api/health/deployment/`.
 
-The GitHub `production` environment must define `DEPLOY_HOST`, `DEPLOY_PORT`,
+The GitHub `production` environment must define the secrets `DEPLOY_HOST`, `DEPLOY_PORT`,
 `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`, `DATABASE_URL`, `AUTH_SECRET`, `APP_URL`,
-`SPOTIFY_CLIENT_ID`, and `SPOTIFY_CLIENT_SECRET`. Values are written to a
-root-owned mode-0600 environment file on the server and are never committed or
-printed. The configured SSH principal is root because the installer manages
-systemd and the Plesk Apache vhost include.
+`ADMIN_EMAILS`, `INTERNAL_API_SECRET`, `ANALYTICS_OPERATOR_TOKEN`, `ANALYTICS_RETENTION_TOKEN`,
+`SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_REFRESH_TOKEN` and `SETLIST_API_KEY`.
+Runtime values are written to a root-owned mode-0600 environment file on the server and
+are never committed or printed. The deployment key belongs to an
+[unprivileged account](docs/production-deployment.md), not to root.
 Provision the initial least-privilege PostgreSQL database and role once on the
 server. The script asks for the generated password, or reads one line from
 standard input. Never put the password on the command line: other local accounts,
@@ -117,8 +118,8 @@ checked-in Prisma migrations.
 The catalogue, source configuration, [logo bytes](docs/db-logo-serving.md), and operational progress live in
 PostgreSQL. Live catalogue files and one-off Git import/backfill commands have
 been retired. Collection jobs require database-backed input; database failures
-fail closed. Source parsers are recipes stored in PostgreSQL;
-only small synthetic fixtures remain in the test suite.
+fail closed. Source parsers are recipes stored in PostgreSQL. The test suite holds
+only small synthetic fixtures and shortened copies of official pages.
 
 For a migrated **local disposable test/integration database**, `npm run test:seed`
 resets the test catalogue to synthetic browser-test content. It reads `DATABASE_URL` from the environment or
@@ -127,8 +128,9 @@ recipe drafts that block the seed; run `npx prisma migrate reset --force` first 
 is not packaged in releases and must never be used for production. Production packaging always uses the
 database-owned runtime; see [runtime ownership](docs/runtime-ownership.md).
 
-Festival ingestion runs daily and selects sources according to their adaptive
-daily, three-day, weekly, or archived cadence.
+A server timer starts festival ingestion ten minutes after the previous run has ended.
+Each run checks at most one due source. Every source stores its own regular interval:
+one day, three days, one week or, for archived sources, 30 days.
 Production runs persist candidates, evidence, diffs, publications, and playlist
 refresh requests transactionally in PostgreSQL. Destructive, ambiguous, and
 date changes remain `review_required` and never auto-publish.
@@ -277,9 +279,7 @@ Before deployment, Quality extracts the real archive, installs production-only
 dependencies, runs its bundled Prisma generation/migrations, and executes
 `scripts/deploy/check-prisma-release.mjs` (query, timestamp and rollback checks).
 The installer runs the same CLI commands from the extracted release root, where
-`prisma.config.ts` is packaged. No schema migration is introduced by this upgrade.
-Application rollback uses the previous stamped release and its own Prisma 6
-runtime/dependencies, not a downgraded client in a Prisma 7 release. The existing
+`prisma.config.ts` is packaged. The existing
 failed-health rollback test verifies release selection and environment restoration.
 Never run `migrate reset` on production; disposable integration DBs only.
 
