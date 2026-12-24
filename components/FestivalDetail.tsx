@@ -35,7 +35,12 @@ import {
   sortFestivalLineup,
   type LineupSort,
 } from "@/lib/festival-lineup";
-import { FavoriteButton, useLocalPlanner, type Attendance } from "./LocalPlanner";
+import {
+  FavoriteButton,
+  UnsavedPlanNotice,
+  useLocalPlanner,
+  type Attendance,
+} from "./LocalPlanner";
 
 const editionLinkLabel = {
   en: (year: number) => `Open ${year} edition`,
@@ -154,6 +159,7 @@ export function FestivalDetail({
           </option>
         </select>
         <Link href="/planner/">{t("openPlan")}</Link>
+        <UnsavedPlanNotice />
       </section>
       <div className="actionGrid">
         <a href={item.officialUrl} target="_blank" rel="noreferrer">

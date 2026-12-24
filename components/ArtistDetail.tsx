@@ -9,7 +9,7 @@ import type { ArtistProfile } from "@/lib/domain/artist";
 import { useLanguage } from "./LanguageProvider";
 import { publicHistoryCopy } from "@/lib/catalog/public-history-copy";
 import { localizedCountryName } from "@/lib/country-names";
-import { ArtistFavoriteButton } from "./LocalPlanner";
+import { ArtistFavoriteButton, UnsavedPlanNotice } from "./LocalPlanner";
 
 export function ArtistDetail({
   artist,
@@ -36,6 +36,7 @@ export function ArtistDetail({
           ← {t("festivalDirectory")}
         </Link>
         <ArtistFavoriteButton slug={artist.slug} name={artist.name} legacySlugs={legacySlugs} />
+        <UnsavedPlanNotice />
       </div>
       <div className="artistHero">
         {artist.image ? (

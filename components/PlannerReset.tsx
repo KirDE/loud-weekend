@@ -14,7 +14,6 @@ const labels = {
   en: {
     unreadable:
       "This tab could not read the saved plan. Changes stay in this tab; reloading may lose them.",
-    unsaved: "Changes could not be saved. Download a backup before reloading.",
     partial:
       "Only data available in this tab is included. Reset requires access to the saved plan and running orders.",
     clear: "Clear local data",
@@ -37,8 +36,6 @@ const labels = {
   de: {
     unreadable:
       "Der gespeicherte Plan konnte nicht gelesen werden. Änderungen können beim Neuladen verloren gehen.",
-    unsaved:
-      "Änderungen konnten nicht gespeichert werden. Lade vor dem Neuladen eine Sicherung herunter.",
     partial:
       "Die Sicherung enthält nur verfügbare Daten. Zum Zurücksetzen ist Zugriff auf Plan und Spielpläne nötig.",
     clear: "Lokale Daten löschen",
@@ -62,7 +59,6 @@ const labels = {
   ru: {
     unreadable:
       "Не удалось прочитать сохранённый план. Изменения могут потеряться при перезагрузке страницы.",
-    unsaved: "Не удалось сохранить изменения. Скачайте резервную копию перед перезагрузкой.",
     partial:
       "В копию войдут только доступные данные. Для сброса нужен доступ к плану и расписаниям.",
     clear: "Удалить локальные данные",
@@ -107,7 +103,7 @@ export function PlannerReset({
   onOpenChange: (open: boolean) => void;
 }) {
   const planner = useLocalPlanner();
-  const { language } = useLanguage();
+  const { language, t: translate } = useLanguage();
   const t = labels[language];
   const dialog = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -209,7 +205,7 @@ export function PlannerReset({
   return (
     <div className="plannerReset">
       {planner.persistence === "unreadable" && <p role="status">{t.unreadable}</p>}
-      {planner.persistence === "unsaved" && <p role="status">{t.unsaved}</p>}
+      {planner.persistence === "unsaved" && <p role="status">{translate("planUnsaved")}</p>}
       <button
         ref={trigger}
         type="button"

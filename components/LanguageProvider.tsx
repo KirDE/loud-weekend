@@ -396,6 +396,8 @@ const translations = {
     statsUnknown: "Unknown",
     save: "☆ Save",
     saved: "★ Saved",
+    savedInTab: "★ Only in this tab",
+    planUnsaved: "Changes could not be saved. Download a backup from your plan before reloading.",
     attendanceFor: "Attendance for {festival}",
     setAttendance: "Set attendance",
     going: "Going",
@@ -635,6 +637,9 @@ const translations = {
     statsUnknown: "Unbekannt",
     save: "☆ Speichern",
     saved: "★ Gespeichert",
+    savedInTab: "★ Nur in diesem Tab",
+    planUnsaved:
+      "Änderungen konnten nicht gespeichert werden. Lade vor dem Neuladen in deinem Plan eine Sicherung herunter.",
     attendanceFor: "Teilnahme an {festival}",
     setAttendance: "Teilnahme wählen",
     going: "Dabei",
@@ -881,6 +886,9 @@ const translations = {
     statsUnknown: "Неизвестно",
     save: "☆ Сохранить",
     saved: "★ Сохранено",
+    savedInTab: "★ Только в этой вкладке",
+    planUnsaved:
+      "Не удалось сохранить изменения. Перед перезагрузкой скачайте резервную копию в разделе «Мой план».",
     attendanceFor: "Посещение фестиваля {festival}",
     setAttendance: "Укажите участие",
     going: "Пойду",
