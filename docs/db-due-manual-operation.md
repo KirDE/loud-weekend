@@ -14,9 +14,17 @@ on idle and failed fetches. Its audited heartbeat distinguishes fetch and drain
 errors. The tick audit may include a fixed `stage` on fetch-side failure:
 `claim` (claiming a due source failed), `source_setup` (its stored recipe is not usable),
 `capture_cleanup`, `fetch` or `extraction`; raw child diagnostics are not forwarded.
-Missing or stale heartbeat evidence is not healthy. Paused timers remain
-paused across deployment; exact release and database health are required to rearm
-a timer that was previously active.
+Missing or stale heartbeat evidence is not healthy.
+
+Deployment stops the ingestion timer and rearms it only after exact release and
+database health. If the deployment fails, the timer stays off, and the root-owned
+marker `/var/lib/festival-radar-scheduler/rearm-pending` tells the next successful
+deployment to rearm it. A timer paused by an operator has no marker and remains
+paused; a successful deployment then prints that the timer stays off.
+
+- To resume earlier, run `systemctl enable --now festival-radar-db-due.timer` as
+  root. The first tick of the active timer removes the marker.
+- To keep ingestion paused after a failed deployment, delete the marker.
 
 Ingestion runs of the scheduled tick have the trigger `SCHEDULE`, even if an
 administrator made the source due early; that action keeps its own audit entry.

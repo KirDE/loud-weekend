@@ -39,6 +39,10 @@ cleanup_install() {
       retain_backups=true
       systemctl daemon-reload || cleanup_failed=true
     fi
+    if [[ "${db_due_timer_was_armed:-}" == true && -e "$db_due_rearm_pending" ]]; then
+      echo "ingestion timer stays off until the next successful deployment;\
+ to keep it paused after that, delete $db_due_rearm_pending" >&2
+    fi
   fi
   # Keep recovery snapshots if any restore/reload failed; do not turn a failed
   # installation into success or discard its only remaining recovery evidence.
@@ -133,8 +137,10 @@ fi
 [[ -d "$scheduler_state" && ! -L "$scheduler_state" && "$(stat -c %u:%a "$scheduler_state")" == 0:755 ]] || exit 4
 # Snapshot the prior opt-in under the activation and source-fetch locks. Only
 # a previously armed DB-mode timer may be restored after exact-SHA health. A
-# disabled timer is an operator pause, not a request to re-enable it.
+# disabled timer is an operator pause, not a request to re-enable it, unless
+# the marker shows that an earlier, failed deployment switched it off.
 db_due_timer_was_armed=false
+db_due_rearm_pending="$scheduler_state/rearm-pending"
 db_due_timer=/etc/systemd/system/festival-radar-db-due.timer
 if [[ -e "$db_due_timer" || -L "$db_due_timer" ]]; then
   [[ -f "$db_due_timer" && ! -L "$db_due_timer" ]] || { echo\
@@ -143,9 +149,12 @@ if [[ -e "$db_due_timer" || -L "$db_due_timer" ]]; then
   due_active="$(systemctl is-active festival-radar-db-due.timer 2>/dev/null || true)"
   if [[ "$due_enabled" == enabled && "$due_active" == active ]]; then
     db_due_timer_was_armed=true
+    : > "$db_due_rearm_pending"
   elif [[ "$due_enabled" != disabled || "$due_active" != inactive ]]; then
     echo "DB-due timer state ambiguous; deployment refused" >&2
     exit 6
+  elif [[ -e "$db_due_rearm_pending" ]]; then
+    db_due_timer_was_armed=true
   fi
 fi
 if [[ -f "$db_due_timer" ]]; then
@@ -591,6 +600,9 @@ lth/deployment/")" || { echo "DB-due deployment health unavailable; deployment r
     echo "DB-due timer rearm failed; deployment refused" >&2
     exit 6
   fi
+  rm -f -- "$db_due_rearm_pending"
+else
+  echo "ingestion timer was already off and stays off" >&2
 fi
 
 db_due_assets_armed=false
