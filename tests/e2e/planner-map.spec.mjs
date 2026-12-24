@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { mapLoad } from "../support/map-load.mjs";
 
 for (const width of [320, 375, 390, 1280]) {
   test(`map results stay usable at ${width}px`, async ({ page }) => {
@@ -6,7 +7,7 @@ for (const width of [320, 375, 390, 1280]) {
     await page.goto("/planner/");
     const map = page.getByRole("group", { name: "Map of Europe with festival locations" });
     const markers = map.locator(".festivalLocationMarker");
-    await expect(markers.first()).toBeVisible();
+    await expect(markers.first()).toBeVisible(mapLoad);
     const marker = markers.first();
     await marker.click();
     await expect(marker).toHaveAttribute("aria-expanded", "true");
@@ -21,7 +22,8 @@ for (const width of [320, 375, 390, 1280]) {
     expect(x + panelWidth).toBeLessThanOrEqual(width);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await link.press("Enter");
-    await expect(page).toHaveURL(new RegExp(`${route}$`));
+    // The test server compiles an edition route on its first navigation.
+    await expect(page).toHaveURL(new RegExp(`${route}$`), { timeout: 15_000 });
   });
 }
 
@@ -45,7 +47,7 @@ test("the discovery map follows the card filters and uses no third-party map req
   ).toBeFocused();
   const map = page.getByRole("group", { name: "Map of Europe with festival locations" });
   const marker = map.getByRole("button", { name: /Synthetic Alpine.*Approximate location/ });
-  await expect(marker).toBeVisible();
+  await expect(marker).toBeVisible(mapLoad);
   await expect(page.locator(".festivalGrid article")).toHaveCount(1);
   await marker.click();
   await expect(map.getByRole("link", { name: "Synthetic Alpine" })).toBeFocused();
@@ -75,9 +77,9 @@ test("a failed WebGL initialization leaves the list and its links available", as
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Show festival map" }).press("Enter");
-  await expect(page.getByText("Map unavailable. Use the festival list below.")).toBeVisible({
-    timeout: 15_000,
-  });
+  await expect(page.getByText("Map unavailable. Use the festival list below.")).toBeVisible(
+    mapLoad,
+  );
   await expect(
     page.getByRole("region", { name: "Map of Europe with festival locations" }),
   ).toBeFocused();

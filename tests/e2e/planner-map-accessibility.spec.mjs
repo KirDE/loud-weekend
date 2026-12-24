@@ -1,5 +1,6 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { mapLoad } from "../support/map-load.mjs";
 
 const labels = {
   en: { region: "Festival map", list: "Festivals by country (list)" },
@@ -22,7 +23,7 @@ for (const [lang, t] of Object.entries(labels))
     const marker = map.locator(".festivalLocationMarker").first();
     const results = map.locator(".festivalLocationPopup");
     const link = results.getByRole("link").first();
-    await expect(marker).toHaveAttribute("aria-expanded", "false");
+    await expect(marker).toHaveAttribute("aria-expanded", "false", mapLoad);
     await expect(link).toHaveCount(0);
 
     await marker.focus();
@@ -94,7 +95,7 @@ for (const [lang, [left, right, up, down, fit]] of Object.entries(panLabels)) {
     await page.locator(".festivalLocationMap > button").press("Enter");
     const map = page.locator(".festivalLocationMap");
     const marker = map.locator(".festivalLocationMarker");
-    await expect(marker).toBeVisible();
+    await expect(marker).toBeVisible(mapLoad);
     const position = () =>
       marker.evaluate((element) => [parseFloat(element.style.left), parseFloat(element.style.top)]);
     const [startX, startY] = await position();

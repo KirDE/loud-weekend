@@ -491,7 +491,8 @@ test("pull finds the first account document created after the planner opened", a
   await page.goto("/en/planner/");
   const pull = page.getByRole("button", { name: "Use account data on this device", exact: true });
 
-  await expect(pull).toBeEnabled({ timeout: 4000 });
+  // The panel reads the whole account first, and the test server compiles these routes on demand.
+  await expect(pull).toBeEnabled({ timeout: 15_000 });
   await pull.click();
   await expect(page.getByText("No account data to use yet.")).toBeVisible();
   await expect

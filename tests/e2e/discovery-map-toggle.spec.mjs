@@ -1,9 +1,7 @@
 import { expect, test } from "@playwright/test";
+import { mapLoad } from "../support/map-load.mjs";
 
 test.use({ serviceWorkers: "block" });
-
-// The component reports a failure itself when the map has not loaded after 12 seconds.
-const mapLoad = { timeout: 15_000 };
 
 const labels = {
   en: {

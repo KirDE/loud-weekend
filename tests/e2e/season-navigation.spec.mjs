@@ -23,18 +23,28 @@ const copy = {
   },
 };
 
+const seasons = [2025, 2026, 2028, 2029];
+
+// An aborted run leaves its editions behind, and the next run cannot create them again.
+const removeSeasons = (db) =>
+  db.festivalEdition.deleteMany({
+    where: { festival: { slug: "synthetic-fest" }, year: { in: seasons } },
+  });
+
 test("season navigation and local attendance use verified editions without replacing the 2027 plan", async ({
   browser,
   request,
 }) => {
+  // One pass opens every season page in three languages, and the test server compiles them first.
+  test.slow();
   requireLocalDisposableDatabase(process.env.DATABASE_URL);
   const db = createPrismaClient();
-  const inserted = [];
   try {
+    await removeSeasons(db);
     const current = await db.festival.findUniqueOrThrow({ where: { slug: "synthetic-fest" } });
-    for (const year of [2025, 2026, 2028, 2029]) {
+    for (const year of seasons) {
       const archived = year < 2027;
-      const edition = await db.festivalEdition.create({
+      await db.festivalEdition.create({
         data: {
           festivalId: current.id,
           year,
@@ -60,9 +70,7 @@ test("season navigation and local attendance use verified editions without repla
                 }
               : undefined,
         },
-        select: { id: true },
       });
-      inserted.push(edition.id);
     }
     for (const prefix of ["", "/en", "/de", "/ru"]) {
       const response = await request.get(`${prefix}/festivals/synthetic-fest/2025/`, {
@@ -125,7 +133,8 @@ test("season navigation and local attendance use verified editions without repla
         await page.goto(lang === "en" ? "/planner/" : `/${lang}/planner/`);
         await expect(nav.getByRole("link")).toHaveText(["2028", "2027", "2026"]);
         await nav.getByRole("link", { name: "2028", exact: true }).click();
-        await expect(page).toHaveURL(new RegExp(`/${lang}/editions/2028/$`));
+        // The test server compiles the season route on its first navigation.
+        await expect(page).toHaveURL(new RegExp(`/${lang}/editions/2028/$`), { timeout: 15_000 });
         await expect(page.getByRole("heading", { level: 1, name: t.heading })).toBeVisible();
         await expect(nav.getByRole("link", { name: "2028" })).toHaveAttribute(
           "aria-current",
@@ -252,7 +261,7 @@ test("season navigation and local attendance use verified editions without repla
     expect(xml).toContain("https://loudweekend.eu/ru/editions/2028/");
     expect(xml).not.toContain("/editions/2029/");
   } finally {
-    if (inserted.length) await db.festivalEdition.deleteMany({ where: { id: { in: inserted } } });
+    await removeSeasons(db);
     await db.$disconnect();
   }
 });
@@ -261,14 +270,16 @@ test("account sync restores only verified season attendance and never shares it 
   browser,
   baseURL,
 }) => {
+  // Compiling the account, planner and season routes can use up the default minute.
+  test.slow();
   requireLocalDisposableDatabase(process.env.DATABASE_URL);
   const db = createPrismaClient();
   const first = await browser.newContext({ viewport: { width: 320, height: 720 } });
   const second = await browser.newContext({ viewport: { width: 320, height: 720 } });
   const email = `season-attendance-${Date.now()}@example.test`;
   const password = "synthetic-season-password";
-  let editionId;
   try {
+    await removeSeasons(db);
     const festival = await db.festival.findUniqueOrThrow({
       where: { slug: "synthetic-fest" },
       select: { id: true, officialUrl: true },
@@ -292,7 +303,6 @@ test("account sync restores only verified season attendance and never shares it 
         },
       },
     });
-    editionId = edition.id;
     expect(
       (
         await first.request.post("/api/auth/register/", {
@@ -393,7 +403,7 @@ test("account sync restores only verified season attendance and never shares it 
   } finally {
     await Promise.all([first.close(), second.close()]);
     await db.user.deleteMany({ where: { email } });
-    if (editionId) await db.festivalEdition.deleteMany({ where: { id: editionId } });
+    await removeSeasons(db);
     await db.$disconnect();
   }
 });
