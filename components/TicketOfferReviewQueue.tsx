@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { holdDecisionFocus } from "../lib/decision-focus";
 import type { TicketOfferReview } from "../lib/domain/ticket-offer-review";
 import { loadTicketOfferReview, submitTicketOfferReview } from "../lib/ticket-offer-review-client";
 import { FestivalTicketOffers } from "./FestivalTicketOffers";
@@ -93,12 +94,14 @@ export function TicketOfferReviewQueue({
   const [snapshot, setSnapshot] = useState<TicketOfferReview | null>(null);
   const [state, setState] = useState<"idle" | "busy" | "ready" | "error">("idle");
   const active = useRef<AbortController | null>(null);
+  const card = useRef<HTMLElement>(null);
   useEffect(() => () => active.current?.abort(), []);
   const run = async (decision?: "approve" | "reject") => {
-    // Ref prevents two actions in the same render frame, not just disabled UI.
+    // Only this ref stops a repeated press: a disabled button would lose the keyboard focus.
     if (active.current) return;
     const controller = new AbortController();
     active.current = controller;
+    const moveFocus = holdDecisionFocus(card.current);
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
     setState("busy");
     try {
@@ -109,11 +112,13 @@ export function TicketOfferReviewQueue({
       const latest = await loadTicketOfferReview(editionId, signal);
       if (latest && latest.proposal.editionYear !== year) throw new Error("Edition mismatch");
       if (!controller.signal.aborted) {
+        moveFocus();
         setSnapshot(latest);
         setState("ready");
       }
     } catch {
       if (!controller.signal.aborted) {
+        moveFocus();
         setSnapshot(null);
         setState("error");
       }
@@ -123,23 +128,29 @@ export function TicketOfferReviewQueue({
   };
   const age = snapshot ? Date.now() - Date.parse(snapshot.proposal.observedAt) : 0;
   const expired = age > 86_400_000 || age < -60_000;
+  const title = `${t.title} · ${year}`;
   return (
-    <article className="reviewCard ticketOfferReview">
-      <h3>
-        {t.title} · {year}
-      </h3>
+    <article className="reviewCard ticketOfferReview" ref={card} tabIndex={-1} aria-label={title}>
+      <h3>{title}</h3>
       <p>{snapshot?.proposal.resale ? t.helpWithResale : t.help}</p>
-      <button type="button" className="secondary" disabled={state === "busy"} onClick={() => run()}>
+      <button
+        type="button"
+        className="secondary"
+        aria-disabled={state === "busy"}
+        onClick={() => run()}
+      >
         {state === "busy" ? t.busy : t.refresh}
       </button>
       <div role="status" aria-live="polite">
         {state === "error" ? t.error : state === "ready" && !snapshot ? t.empty : ""}
-      </div>
-      {snapshot && (
-        <>
+        {snapshot && (
           <p>
             <strong>{t[snapshot.reviewState]}</strong>
           </p>
+        )}
+      </div>
+      {snapshot && (
+        <>
           <FestivalTicketOffers value={snapshot.proposal} locale={locale} />
           <details>
             <summary>{t.evidence}</summary>
@@ -163,14 +174,16 @@ export function TicketOfferReviewQueue({
               <button
                 type="button"
                 className="secondary"
-                disabled={state === "busy" || expired}
+                disabled={state !== "busy" && expired}
+                aria-disabled={state === "busy"}
                 onClick={() => run("reject")}
               >
                 {t.reject}
               </button>
               <button
                 type="button"
-                disabled={state === "busy" || expired}
+                disabled={state !== "busy" && expired}
+                aria-disabled={state === "busy"}
                 onClick={() => run("approve")}
               >
                 {snapshot.proposal.resale ? t.approveWithResale : t.approve}

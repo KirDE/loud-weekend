@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { transform } from "esbuild";
 import { renderToStaticMarkup } from "react-dom/server";
 import { adminTranslations } from "../components/LanguageProvider.tsx";
+import { holdDecisionFocus } from "../lib/decision-focus.ts";
 import {
   loadLifecycleReview,
   submitLifecycleReview,
@@ -65,6 +66,7 @@ function harness(fetcher, locale = "en") {
       useEffect() {},
     },
     "react/jsx-runtime": require("react/jsx-runtime"),
+    "../lib/decision-focus": { holdDecisionFocus },
     "../lib/edition-lifecycle-review-client": {
       loadLifecycleReview: (id, signal) => loadLifecycleReview(id, signal, fetcher),
       submitLifecycleReview: (s, d, signal) => submitLifecycleReview(s, d, signal, fetcher),
