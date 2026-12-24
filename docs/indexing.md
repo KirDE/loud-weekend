@@ -36,6 +36,19 @@ exists with and without a language prefix. Link previews repeat the page's title
 unless the page sets its own `openGraph` values, so the root layout must not set preview text.
 A localized page without a description uses the localized site description from `app/[lang]/layout.tsx`.
 
+## Not-found and error pages
+
+An unknown address answers 404 and a failed page 500, both with `noindex`. A failed page can also carry its own
+`index, follow`, and so can a page that calls `notFound()`, but only after the browser has drawn it. There the
+status prevents indexing. `app/not-found.tsx`, `app/error.tsx` and
+`app/global-error.tsx`, which replaces a failed root layout, share the body in `components/ErrorPage.tsx`.
+That body sets the localized title and reads no data, so it also works without the database. Next renders
+`not-found.tsx` along with every page, so do not add catalogue reads to it. For an unknown festival or
+artist address the browser asks `/api/catalog/address-matches/` for pages with a similar slug, name or alias.
+
+The error page never shows the message of an error. Its reference is the `digest` that Next writes to the
+application log together with the error. An error that happened only in the browser has no reference.
+
 ## Edition detail metadata
 
 Festival series and exact-year dossiers use the same public-fact description

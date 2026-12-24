@@ -130,6 +130,22 @@ export function discoveryArtistChoices(
     .map(({ entry }) => entry);
 }
 
+/** The records whose slug, name or alias is close to an address that does not exist. */
+export function closeToAddress<
+  T extends { slug: string; name: string; aliases?: readonly string[] },
+>(address: string, records: readonly T[]): T[] {
+  const needle = normalized(address);
+  if (needle.length < 2 || needle.length > 80) return [];
+  const entries = records.map((record) => ({
+    record,
+    terms: [record.slug, record.name, ...(record.aliases ?? [])].map(normalized),
+  }));
+  return rankedMatches(needle, entries)
+    .sort((a, b) => a.rank - b.rank || a.entry.record.slug.localeCompare(b.entry.record.slug, "en"))
+    .slice(0, 4)
+    .map(({ entry }) => entry.record);
+}
+
 export function discoverySuggestionIndex(
   festivals: readonly Festival[],
   artists: readonly SuggestionArtist[],
