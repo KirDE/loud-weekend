@@ -3,7 +3,7 @@
 import type { PlaylistRefreshFailures } from "@/lib/catalog/playlist-refresh-readback";
 import type { Festival, PlaylistStatus } from "@/lib/domain/festival";
 import { editionOnHiatus } from "@/lib/edition-lifecycle";
-import { announcedArtists } from "@/lib/festival-lineup";
+import { announcedArtists, hasAnnouncedLineup } from "@/lib/festival-lineup";
 import { useLanguage } from "./LanguageProvider";
 import { PlaylistCoverageLabel } from "./PlaylistCoverageLabel";
 
@@ -48,7 +48,7 @@ export function FestivalPlaylistActions({
           <PlaylistCoverageLabel
             coverage={href === managedUrl ? playlist?.coverage?.[key] : undefined}
             announcedArtists={editionOnHiatus(item) ? undefined : announcedArtists(item).length}
-            failed={failed}
+            failed={Boolean(failed)}
           />
         </a>,
       ];
@@ -57,8 +57,14 @@ export function FestivalPlaylistActions({
     return [
       <div key={key} className="disabled">
         <small>{t("listen")}</small>
-        <strong>{t(failed ? title : "playlistSoon")}</strong>
-        {failed && <PlaylistCoverageLabel failed />}
+        <strong>
+          {t(failed ? title : hasAnnouncedLineup(item) ? "playlistPreparing" : "playlistSoon")}
+        </strong>
+        {failed === "tooFewSongs" ? (
+          <span className="playlistCoverage">{t("playlistTooFewSongs")}</span>
+        ) : (
+          failed && <PlaylistCoverageLabel failed />
+        )}
       </div>,
     ];
   });

@@ -140,14 +140,15 @@ class FilelessWorkerTests(unittest.TestCase):
 import os,runpy,sys
 import youtube_playlist_plan as youtube
 error=getattr(youtube,os.environ['RPC_ERROR'])
-def fail(*args):raise error()
+def fail(*args):raise error(os.environ['RPC_DETAIL'])
 youtube.run_plan=fail
 sys.argv=['playlist_worker_rpc.py','apply-youtube']
 runpy.run_path(os.environ['RPC_SCRIPT'],run_name='__main__')
 """
-        for category, code, marker in [
-            ("QuotaBoundReached", 2, "youtube_quota_bound_reached"),
-            ("ReconciliationRequired", 3, "youtube_reconciliation_required"),
+        for category, detail, code, marker in [
+            ("QuotaBoundReached", "", 2, "youtube_quota_bound_reached"),
+            ("ReconciliationRequired", "", 3, "youtube_reconciliation_required"),
+            ("NoVerifiedSongs", "youtube_discovery_empty", 1, "youtube_discovery_empty"),
         ]:
             result = subprocess.run(
                 [sys.executable, "-B", "-c", harness],
@@ -159,6 +160,7 @@ runpy.run_path(os.environ['RPC_SCRIPT'],run_name='__main__')
                     "PYTHONPATH": str(SCRIPTS),
                     "RPC_SCRIPT": str(SCRIPTS / "playlist_worker_rpc.py"),
                     "RPC_ERROR": category,
+                    "RPC_DETAIL": detail,
                 },
             )
             self.assertEqual(result.returncode, code)

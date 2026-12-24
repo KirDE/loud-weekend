@@ -35,6 +35,10 @@ class ProviderQuotaExceeded(RuntimeError):
     pass
 
 
+class NoVerifiedSongs(RuntimeError):
+    pass
+
+
 class ProviderWriteRejected(RuntimeError):
     """An explicit structured 4xx response, not a timeout or unknown outcome."""
 
@@ -54,9 +58,8 @@ def failure_diagnostic(error):
             and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,79}", reason)
         ):
             return f"youtube_provider_rejected_{status}_{reason}"
-    if isinstance(error, (ReconciliationRequired, QuotaBoundReached)) and re.fullmatch(
-        r"youtube_[a-z_]{1,90}", str(error)
-    ):
+    named = (ReconciliationRequired, QuotaBoundReached, NoVerifiedSongs)
+    if isinstance(error, named) and re.fullmatch(r"youtube_[a-z_]{1,90}", str(error)):
         return str(error)
     return "youtube_plan_failed"
 
@@ -137,6 +140,8 @@ def discover_plan(source, search=None):
             continue
         ids.append(video)
         artists.add(artist)
+    if not ids:
+        raise NoVerifiedSongs("youtube_discovery_empty")
     unmatched = eligible_artists - artists
     duplicates = len(unmatched & duplicate_artists)
     unmatched_reasons = {

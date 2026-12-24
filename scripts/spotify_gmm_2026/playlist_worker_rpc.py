@@ -110,6 +110,7 @@ if __name__ == "__main__":
             ReconciliationRequired,
             ProviderWriteRejected,
             ProviderQuotaExceeded,
+            NoVerifiedSongs,
             failure_diagnostic,
         )
 
@@ -123,7 +124,7 @@ if __name__ == "__main__":
                 + (detail + "\n" if detail != "youtube_plan_failed" else "")
             )
             sys.exit(3)
-        if isinstance(error, (ProviderWriteRejected, ProviderQuotaExceeded)):
+        if isinstance(error, (ProviderWriteRejected, ProviderQuotaExceeded, NoVerifiedSongs)):
             sys.stderr.write(failure_diagnostic(error) + "\n")
             sys.exit(1)
         sys.stderr.write("playlist_rpc_failed\n")

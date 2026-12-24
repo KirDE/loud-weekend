@@ -12,6 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/spotify_gm
 from youtube_playlist_plan import (
     publish_plan,
     discover_plan,
+    failure_diagnostic,
+    NoVerifiedSongs,
     ReconciliationRequired,
     QuotaBoundReached,
     ProviderWriteRejected,
@@ -853,6 +855,12 @@ class YoutubePlanTests(unittest.TestCase):
         self.assertEqual(plan['eligibleArtists'], 4)
         self.assertEqual(plan['artists'], 2)
         self.assertEqual(plan['unmatchedReasons'], {'duplicateTrack': 1, 'noEligibleTrack': 1})
+        with self.assertRaises(NoVerifiedSongs) as empty:
+            discover_plan(
+                {"sourceReport": report, "slug": "synthetic", "editionYear": 2027, "expectedUrl": ""},
+                search=lambda query: None,
+            )
+        self.assertEqual(failure_diagnostic(empty.exception), "youtube_discovery_empty")
 
     def test_cli_failure_is_sanitized(self):
         script = Path(__file__).parents[1] / "scripts/spotify_gmm_2026/youtube_playlist_plan.py"
