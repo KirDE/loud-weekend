@@ -1010,6 +1010,7 @@ blocks the decision.
 
 A reviewer maps each sealed label to its one current canonical owner. The
 transaction verifies uniqueness in the bounded global name and alias registry.
+Apostrophe style and one trailing dot do not make a different name.
 An already-announced ordinary member can use the roster-only identity check.
 By default the review can only record an exact unchanged roster.
 

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
+import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
 import { fingerprint } from "../lib/ingestion/agent-contract.ts";
 import { validDispatchEvent } from "../lib/ingestion/import-event-transport.mjs";
@@ -18,6 +19,7 @@ import {
   prepareRecipeImportEvent,
   type RecipeDispatchEvent,
 } from "../lib/ingestion/recipes/import-event.ts";
+import { reviewRecipeLineupEvent } from "../lib/ingestion/recipes/review-lineup.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import {
   datedLineupFixtureBinding,
@@ -348,4 +350,67 @@ test("dated additive failures carry exact profile, preserve native backoff and d
   assert.deepEqual(await verifyDispatchEvent(db, dates.event), { ready: false, obsolete: true });
   assert.deepEqual(await fixture.drain(contradicted.attemptId, send), { delivered: 0, failed: 0 });
   assert.equal(sent.length, 1);
+});
+
+test("a full bill keeps canonical owners across apostrophe and trailing-dot spellings", async (t) => {
+  const fixture = await lineupEventFixture(t);
+  await db.user.upsert({
+    where: { id: OPERATOR_ID },
+    create: { id: OPERATOR_ID, email: OPERATOR_EMAIL, role: "ADMIN" },
+    update: {},
+  });
+  const suffix = randomUUID().replaceAll("-", "");
+  const artist = (name: string, linked: boolean) =>
+    db.artist.create({
+      data: {
+        name,
+        slug: randomUUID(),
+        aliases: [],
+        identityState: linked ? "LINKED" : "UNRESOLVED",
+        genres: [],
+        topTracks: [],
+        recentSetlists: [],
+        freshness: {},
+        ...(linked && { identities: { create: { provider: "fixture", externalId: suffix } } }),
+      },
+    });
+  const retained = await artist(`Retained ${suffix}.`, false);
+  const added = await artist(`Fixture O'Act ${suffix}`, true);
+  await db.lineupEntry.create({
+    data: { editionId: fixture.edition.id, artistId: retained.id, billing: "LINEUP", position: 0 },
+  });
+  await fixture.select(true);
+  const billingText = `Fixture O\u2019Act ${suffix}`;
+  const staged = await fixture.run(
+    datedLineupFixtureHtml([{ name: `Retained ${suffix}` }, { name: billingText }]),
+  );
+  assert(staged.event);
+  const { event } = await prepareRecipeImportEvent(db, staged.event);
+  const command = { actorId: OPERATOR_ID, event: lineupReviewEvent.parse(event) };
+  const inspect = () =>
+    reviewRecipeLineupEvent(db, { ...command, operation: "inspectLineupEvent" });
+
+  const ready = await inspect();
+  assert(ready.status === "ready", JSON.stringify(ready));
+  assert.deepEqual(ready.proof.additions, [{ artistId: added.id, billingText }]);
+
+  const rival = await artist(`Fixture O\u2018Act ${suffix}`, false);
+  assert.deepEqual(await inspect(), { status: "blocked", reason: "rosterIdentityNotEstablished" });
+  await db.artist.delete({ where: { id: rival.id } });
+
+  const { proofSha256 } = ready.proof;
+  const receipt = await reviewRecipeLineupEvent(db, {
+    ...command,
+    operation: "approveLineupEvent",
+    proofSha256,
+  });
+  assert(receipt.status === "approved" && receipt.publicationId);
+  const roster = await db.lineupEntry.findMany({
+    where: { editionId: fixture.edition.id },
+    orderBy: { position: "asc" },
+  });
+  assert.deepEqual(
+    roster.map(({ artistId }) => artistId),
+    [retained.id, added.id],
+  );
 });
