@@ -7,10 +7,12 @@ import { correctionQueueLabel } from "./CorrectionQueue";
 
 import { AdminBiographyReview } from "./AdminBiographyReview";
 import { AdminLineupPages } from "./AdminLineupPages";
+import { AdminPlaylistGaps } from "./AdminPlaylistGaps";
 import { AdminSocialLinkReview } from "./AdminSocialLinkReview";
 import { startTransition, useEffect, useMemo, useOptimistic, useRef, useState } from "react";
 import type { Festival } from "@/lib/domain/festival";
 import type { AuditEntry, ParserRun, ReviewChange } from "@/lib/admin";
+import type { PlaylistGap } from "@/lib/catalog/playlist-gaps";
 import {
   adminQueueHref,
   type AdminChangeView,
@@ -72,6 +74,7 @@ export function AdminConsole({
   editionOptions = [],
   sourceHealth = [],
   lineupPages,
+  playlistGaps = [],
   lifecycleTargets = [],
   ticketOfferEditions = [],
 }: {
@@ -99,6 +102,7 @@ export function AdminConsole({
     nextRunAt: string | null;
   }[];
   lineupPages?: LineupPageDiagnostics;
+  playlistGaps?: PlaylistGap[];
 }) {
   const [section, setSection] = useState<Section>("review");
   const [selectedSlug, setSelectedSlug] = useState(festivals[0]?.slug ?? "");
@@ -829,8 +833,11 @@ export function AdminConsole({
 
         {section === "diagnostics" && (
           <div className="diagnosticGrid">
-            {!unhealthySources.length && !parserRuns.length && <p>{ta("noDiagnostics")}</p>}
+            {!playlistGaps.length && !unhealthySources.length && !parserRuns.length && (
+              <p>{ta("noDiagnostics")}</p>
+            )}
             {lineupPages && <AdminLineupPages {...lineupPages} />}
+            <AdminPlaylistGaps gaps={playlistGaps} />
             {unhealthySources.map((source) => (
               <article className="adminPanel" key={source.id}>
                 <span className="risk">{ta(source.deprecatedAt ? "deprecated" : "retry")}</span>

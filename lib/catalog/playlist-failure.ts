@@ -28,6 +28,7 @@ const reasons = [
   "spotify_discovery_checkpoint",
   "spotify_discovery_empty",
   "spotify_paused",
+  "youtube_discovery_empty",
   "youtube_quota_bound_reached",
   "youtube_reconciliation_required",
   "youtube_provider_quota_exceeded",
@@ -52,6 +53,28 @@ export function isPlaylistRefreshFailure(value: unknown): boolean {
     !value.endsWith("reason=spotify_discovery_checkpoint") &&
     !value.endsWith("reason=spotify_plan_superseded")
   );
+}
+
+/** The visitor and operator texts depend on this cause, not on the single reasons. */
+export type PlaylistFailureCause =
+  "waiting" | "providerLimit" | "tooFewSongs" | "identity" | "failed";
+const causes: Record<string, PlaylistFailureCause> = {
+  spotify_discovery_checkpoint: "waiting",
+  spotify_rate_limited: "providerLimit",
+  spotify_paused: "providerLimit",
+  youtube_quota_bound_reached: "providerLimit",
+  youtube_provider_quota_exceeded: "providerLimit",
+  youtube_provider_rejected_403_quotaExceeded: "providerLimit",
+  spotify_discovery_empty: "tooFewSongs",
+  youtube_discovery_empty: "tooFewSongs",
+  ...Object.fromEntries(youtubeHoldReasons.map((reason) => [reason, "identity"])),
+  youtube_invalid_owned_discovery_id: "identity",
+  youtube_reconciliation_required: "identity",
+};
+
+export function playlistFailureCause(value: unknown): PlaylistFailureCause {
+  const reason = typeof value === "string" ? diagnostic.exec(value)?.[2] : undefined;
+  return causes[reason ?? ""] ?? "failed";
 }
 
 /** Closed vocabulary: provider messages, URLs, bodies and secrets stay private. */

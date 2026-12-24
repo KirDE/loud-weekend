@@ -63,6 +63,11 @@ file mode 0600, so it must run as `www-data`.
 
 ## Reading the provider state
 
+For missing playlists, open `Parser diagnostics` on the administration page. It lists each current festival whose
+first artists were published more than seven days ago and that has no Spotify or no YouTube Music playlist. An entry
+names the reason, the diagnostic of the last run and the next attempt. A festival without a job is listed too.
+The commands below also show younger jobs and failed updates of existing playlists.
+
 ```bash
 systemctl list-timers --all 'festival-radar-collection-playlists-*'
 journalctl -u 'festival-radar-collection@playlists-*' --since '3 hours ago'
@@ -126,8 +131,9 @@ A provider that is paused stays `IDLE` until the `resetAt` in its `OperationalSt
 
 ## Failure alerting and recovery
 
-The repository sets up no alert for these services. Only the festival page shows `Latest refresh failed`. Look at the
-two services and the query above regularly and after every rotation.
+The repository sets up no alert for these services. The festival page shows `Latest refresh failed`, or
+`Not available yet: too few verified songs` if the search found no song for a first playlist. Look at the
+administration page, the two services and the query above regularly and after every rotation.
 
 - Timers are off: a deployment stops both and starts them again after its health check. If it fails in between, they
   stay off. When the active release is healthy, run
@@ -204,7 +210,8 @@ A complete plan is frozen, so discovery settles failed lookups before it complet
   means a removed or mistyped ID and leaves only that act without tracks (`provider_artist_not_found` in the
   report). Discovery does not search for it by name; correct the linked identity instead.
 - A result without any track is not frozen. The run fails as `spotify_discovery_empty`, the checkpoint is
-  deleted, and the whole search starts again after the normal growing retry delay.
+  deleted, and the whole search starts again after the normal growing retry delay. A YouTube Music search
+  without any match fails as `youtube_discovery_empty` and is repeated in the same way.
 
 Any other Spotify error while the follower counts are first read, and every Spotify error in a reviewed repertoire,
 still stops the run without a plan. The worker retries it with that same delay. A resumed run takes the follower

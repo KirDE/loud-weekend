@@ -6,6 +6,7 @@ import { AdminConsole } from "@/components/AdminConsole";
 import { currentAdmin } from "@/lib/admin-access";
 import { parseAdminQueue } from "@/lib/admin-queue";
 import { adminSnapshot } from "@/lib/admin-store";
+import { readPlaylistGaps } from "@/lib/catalog/playlist-gaps";
 import { getCatalog } from "@/lib/catalog/repository";
 import { db } from "@/lib/db";
 import { lineupPageDiagnostics } from "@/lib/ingestion/lineup-pages";
@@ -22,13 +23,14 @@ export default async function AdminPage({
 }) {
   if (!(await currentAdmin())) redirect("/?admin=forbidden");
   const queueQuery = parseAdminQueue(await searchParams);
-  const [snapshot, { festivals, editions, artists }, ticketOfferEditions, lineupPages] =
-    await Promise.all([
-      adminSnapshot(queueQuery),
-      getCatalog(),
-      listTicketOfferReviewEditions(db),
-      lineupPageDiagnostics(db),
-    ]);
+  const [snapshot, catalog, ticketOfferEditions, lineupPages] = await Promise.all([
+    adminSnapshot(queueQuery),
+    getCatalog(),
+    listTicketOfferReviewEditions(db),
+    lineupPageDiagnostics(db),
+  ]);
+  const { festivals, editions, artists } = catalog;
+  const playlistGaps = await readPlaylistGaps(db, catalog);
   const lifecycleTargets = await db.festivalEdition.findMany({
     where: { recordState: "CURRENT", lifecycleProposals: { some: {} } },
     select: { id: true, year: true, festival: { select: { slug: true, officialUrl: true } } },
@@ -45,6 +47,7 @@ export default async function AdminPage({
         year: editionYear,
         current: recordState === "current",
       }))}
+      playlistGaps={playlistGaps}
       sourceHealth={snapshot.sourceHealth.map((s) => ({
         ...s,
         failureStartedAt: s.failureStartedAt?.toISOString() ?? null,
