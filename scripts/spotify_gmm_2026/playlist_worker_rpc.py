@@ -26,7 +26,7 @@ def execute(operation, value):
 
         return select_selection_tracks(value)
     if operation == "discover-spotify":
-        # Set before import: the planner must not load or create report/cache files.
+        # Set before import: the planner reads both values when it is loaded.
         os.environ["FESTIVAL_WORKER_STDIO"] = "1"
         os.environ["FESTIVAL_REPORT_ONLY"] = "1"
         import festival_playlists as planner
@@ -34,8 +34,7 @@ def execute(operation, value):
 
         if not planner.WORKER_STDIO or not planner.REPORT_ONLY:
             raise RuntimeError("Fileless report-only planner required")
-        if not planner.CACHE_ONLY_SETLIST:
-            planner.require_setlist_api_key()
+        planner.require_setlist_api_key()
         _, festivals, skipped = planner.parse_canonical_festivals(value)
         if skipped or len(festivals) != 1:
             raise ValueError("Exactly one eligible edition required")
@@ -44,7 +43,6 @@ def execute(operation, value):
             return planner.build_playlist(
                 festivals[0],
                 "",
-                persist_report=False,
                 discovery_checkpoint=value.get("discoveryCheckpoint"),
                 discovery_budget=120,
                 discovery_progress=progress,

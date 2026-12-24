@@ -12,8 +12,7 @@ import festival_playlists as p
 
 VERIFIED = "11111111-2222-4333-8444-555555555555"
 NAMESAKE = "99999999-8888-4777-8666-555555555555"
-CACHES = ("MBID_CACHE", "SETLIST_CACHE", "PERSISTENT_SETLIST_CACHE", "TRACK_SEARCH_CACHE",
-          "ARTIST_SEARCH_CACHE", "FOLLOWERS_CACHE")
+CACHES = ("MBID_CACHE", "SETLIST_CACHE", "TRACK_SEARCH_CACHE", "ARTIST_SEARCH_CACHE", "FOLLOWERS_CACHE")
 
 
 def parse(artists=("Ghost",), **identities):
@@ -27,10 +26,8 @@ def track(title):
 
 class SetlistIdentityTests(unittest.TestCase):
     def setUp(self):
-        for item in (
-            patch.object(p, "CACHE_ONLY_SETLIST", False),
-            *(patch.dict(getattr(p, cache), clear=True) for cache in CACHES),
-        ):
+        for cache in CACHES:
+            item = patch.dict(getattr(p, cache), clear=True)
             item.start()
             self.addCleanup(item.stop)
 
@@ -58,7 +55,7 @@ class SetlistIdentityTests(unittest.TestCase):
             patch("builtins.print"),
             patch.dict(os.environ, {"FESTIVAL_ARTISTS": "", "FESTIVAL_FAST_SORT": ""}),
         ):
-            [row] = p.build_playlist(parse(**identities), "", persist_report=False)["report"]
+            [row] = p.build_playlist(parse(**identities), "")["report"]
         return row, asked
 
     def test_verified_id_selects_the_set_lists_without_a_name_search(self):

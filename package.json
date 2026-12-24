@@ -37,7 +37,6 @@
     "test:admin:e2e": "playwright test",
     "test:browser:smoke": "playwright test --grep @smoke",
     "analytics:prune": "node scripts/prune-analytics.mjs",
-    "playlists:catalog": "node scripts/export-playlist-catalog.mjs",
     "test": "python3 -m unittest discover -s tests",
     "test:admin-auth": "node --import tsx --test tests/admin-auth.test.ts",
     "admin:assign-role": "node scripts/assign-admin-role.mjs",
@@ -105,9 +104,6 @@
     "tsx": "^4.23.16"
   },
   "overrides": {
-    "@prisma/config": {
-      "deepmerge-ts": "^8.0.2"
-    },
     "cheerio": {
       "parse5": "8.1.1",
       "css-what": "8.1.0",

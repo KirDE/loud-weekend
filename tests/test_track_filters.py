@@ -1,6 +1,6 @@
 import importlib.util
-import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -23,16 +23,11 @@ def make_track(name="Song", artists=None, duration_ms=180_000):
 
 
 class TrackFilterTest(unittest.TestCase):
-    def write_catalog(self, directory, festivals, season=2027):
-        path = Path(directory) / "catalog.json"
-        path.write_text(json.dumps({"season": season, "festivals": festivals}), encoding="utf-8")
-        return path
-
     def test_canonical_catalog_covers_every_festival_and_skips_empty_lineups(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = self.write_catalog(
-                tmpdir,
-                [
+        season, eligible, skipped = playlists.parse_canonical_festivals(
+            {
+                "season": 2027,
+                "festivals": [
                     {
                         "slug": "ready",
                         "name": "Ready",
@@ -48,8 +43,8 @@ class TrackFilterTest(unittest.TestCase):
                         "artists": [],
                     },
                 ],
-            )
-            season, eligible, skipped = playlists.load_canonical_festivals(path)
+            }
+        )
         self.assertEqual(season, 2027)
         self.assertEqual([festival.key for festival in eligible], ["ready"])
         self.assertEqual(
@@ -57,10 +52,10 @@ class TrackFilterTest(unittest.TestCase):
         )
 
     def test_canonical_catalog_deduplicates_artists_and_rejects_tributes(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = self.write_catalog(
-                tmpdir,
-                [
+        _, eligible, _ = playlists.parse_canonical_festivals(
+            {
+                "season": 2027,
+                "festivals": [
                     {
                         "slug": "ready",
                         "name": "Ready",
@@ -69,8 +64,8 @@ class TrackFilterTest(unittest.TestCase):
                         "artists": ["A", "A", "Example Tribute Band"],
                     }
                 ],
-            )
-            _, eligible, _ = playlists.load_canonical_festivals(path)
+            }
+        )
         artists, headliners = eligible[0].lineup_fn()
         self.assertEqual(artists, ["A"])
         self.assertEqual(headliners, ["A"])
@@ -105,22 +100,14 @@ class TrackFilterTest(unittest.TestCase):
         self.assertTrue(playlists.looks_like_tribute("Korn Again"))
 
     def test_canonical_catalog_rejects_wrong_edition_before_mutation(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = self.write_catalog(
-                tmpdir,
-                [
-                    {"slug": "wrong", "name": "Wrong", "editionYear": 2026, "artists": ["A"]},
-                ],
-            )
-            with self.assertRaisesRegex(RuntimeError, "edition mismatch"):
-                playlists.load_canonical_festivals(path)
+        wrong = {"slug": "wrong", "name": "Wrong", "editionYear": 2026, "artists": ["A"]}
+        with self.assertRaisesRegex(RuntimeError, "edition mismatch"):
+            playlists.parse_canonical_festivals({"season": 2027, "festivals": [wrong]})
 
     def test_requested_season_mismatch_is_rejected(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = self.write_catalog(tmpdir, [])
-            with patch.dict(os.environ, {"FESTIVAL_SEASON": "2026"}):
-                with self.assertRaisesRegex(RuntimeError, "no playlists mutated"):
-                    playlists.load_canonical_festivals(path)
+        with patch.dict(os.environ, {"FESTIVAL_SEASON": "2026"}):
+            with self.assertRaisesRegex(RuntimeError, "no playlists mutated"):
+                playlists.parse_canonical_festivals({"season": 2027, "festivals": []})
 
     def test_import_without_setlist_key_for_offline_analysis(self):
         module_path = (
@@ -145,27 +132,14 @@ class TrackFilterTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "SETLIST_API_KEY is required"):
             module.require_setlist_api_key()
 
-    def test_cache_only_mbid_search_uses_saved_report_without_setlist_api(self):
-        playlists.MBID_CACHE.clear()
-        with (
-            patch.object(playlists, "PERSISTENT_MBID_CACHE", {"Example Artist": "cached-mbid"}),
-            patch.object(playlists, "CACHE_ONLY_SETLIST", True),
-            patch.object(playlists, "sl_get") as sl_get,
-        ):
-            self.assertEqual(playlists.search_artist_mbid("Example Artist"), "cached-mbid")
-
-        sl_get.assert_not_called()
-
-    def test_cache_only_mbid_search_skips_uncached_setlist_api(self):
-        playlists.MBID_CACHE.clear()
-        with (
-            patch.object(playlists, "PERSISTENT_MBID_CACHE", {}),
-            patch.object(playlists, "CACHE_ONLY_SETLIST", True),
-            patch.object(playlists, "sl_get") as sl_get,
-        ):
-            self.assertIsNone(playlists.search_artist_mbid("Missing Artist"))
-
-        sl_get.assert_not_called()
+    def test_import_creates_no_files(self):
+        env = {key: value for key, value in os.environ.items() if key != "FESTIVAL_WORKER_STDIO"}
+        env["PYTHONPATH"] = str(Path(playlists.__file__).parent)
+        with tempfile.TemporaryDirectory() as directory:
+            subprocess.run(
+                [sys.executable, "-B", "-c", "import festival_playlists"], cwd=directory, env=env, check=True
+            )
+            self.assertEqual(list(Path(directory).iterdir()), [])
 
     def test_skips_tracks_where_lineup_artist_is_only_featured(self):
         track = make_track(artists=["Kontra K", "Anna Grey"])
@@ -269,7 +243,7 @@ class TrackFilterTest(unittest.TestCase):
             patch.object(playlists, "spotify_top_tracks", return_value=({}, [track])),
             patch("builtins.print"),
         ):
-            report = playlists.build_playlist(festival, "synthetic", persist_report=False)
+            report = playlists.build_playlist(festival, "synthetic")
         self.assertEqual(report["report"][0]["accepted_primary_names"],
                          ["Cavalera", "Cavalera Conspiracy"])
         query = transfer.parse_report_tracks(report)[0]
@@ -301,7 +275,7 @@ class TrackFilterTest(unittest.TestCase):
             patch.object(playlists, "spotify_top_tracks", return_value=({}, [track])) as top_tracks,
             patch("builtins.print"),
         ):
-            report = playlists.build_playlist(festival, "synthetic", persist_report=False)
+            report = playlists.build_playlist(festival, "synthetic")
         self.assertEqual(report["track_count"], 1)
         top_tracks.assert_called_once_with("Canonical", 10, artist_id=provider_id)
 
@@ -497,23 +471,15 @@ class TrackFilterTest(unittest.TestCase):
             track.update({"uri": f"spotify:track:{index}", "popularity": 100 - index})
             tracks.append(track)
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            report_dir = Path(tmpdir) / "reports"
-            cache_file = Path(tmpdir) / "cache" / "setlist_cache.json"
-            report_dir.mkdir(parents=True)
-            cache_file.parent.mkdir(parents=True)
-
-            with (
-                patch.object(playlists, "REPORT_DIR", report_dir),
-                patch.object(playlists, "SETLIST_CACHE_FILE", cache_file),
-                patch.object(playlists, "search_artist_mbid", return_value=None),
-                patch.object(playlists, "get_followers", return_value=1),
-                patch.object(
-                    playlists, "spotify_top_tracks", return_value=({"id": "artist-id"}, tracks)
-                ) as top_tracks,
-                patch("builtins.print"),
-            ):
-                playlists.build_playlist(festival, "user-id")
+        with (
+            patch.object(playlists, "search_artist_mbid", return_value=None),
+            patch.object(playlists, "get_followers", return_value=1),
+            patch.object(
+                playlists, "spotify_top_tracks", return_value=({"id": "artist-id"}, tracks)
+            ) as top_tracks,
+            patch("builtins.print"),
+        ):
+            playlists.build_playlist(festival, "user-id")
 
         top_tracks.assert_called_once_with("Example Artist", 10, artist_id=None)
 
@@ -530,24 +496,17 @@ class TrackFilterTest(unittest.TestCase):
         track["uri"] = "spotify:track:1"
         tracks = [track]
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            report_dir = Path(tmpdir) / "reports"
-            cache_file = Path(tmpdir) / "cache" / "setlist_cache.json"
-            report_dir.mkdir(parents=True)
-            cache_file.parent.mkdir(parents=True)
-
-            with (
-                patch.object(playlists, "REPORT_ONLY", True),
-                patch.object(playlists, "REPORT_DIR", report_dir),
-                patch.object(playlists, "SETLIST_CACHE_FILE", cache_file),
-                patch.object(playlists, "search_artist_mbid", return_value=None),
-                patch.object(playlists, "get_followers", return_value=1),
-                patch.object(
-                    playlists, "spotify_top_tracks", return_value=({"id": "artist-id"}, tracks)
-                ),
-                patch("builtins.print"),
-            ):
-                playlists.build_playlist(festival, "user-id")
+        with (
+            patch.object(playlists, "REPORT_ONLY", True),
+            patch.object(playlists, "search_artist_mbid", return_value=None),
+            patch.object(playlists, "get_followers", return_value=1),
+            patch.object(
+                playlists, "spotify_top_tracks", return_value=({"id": "artist-id"}, tracks)
+            ),
+            patch("builtins.print"),
+        ):
+            plan = playlists.build_playlist(festival, "user-id")
+        self.assertEqual((plan["playlist_id"], plan["track_uris"]), ("playlist-id", ["spotify:track:1"]))
 
     def test_selected_artists_require_report_only_mode(self):
         festival = playlists.Festival(
@@ -566,71 +525,21 @@ class TrackFilterTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "FESTIVAL_ARTISTS can only be used"):
                 playlists.build_playlist(festival, "user-id")
 
-    def test_report_only_selected_artists_merge_existing_report(self):
+    def test_selected_artists_limit_the_report_only_plan(self):
         festival = playlists.Festival(
-            key="selected_artist_merge_test",
-            display_name="Selected Artist Merge Test",
-            playlist_name="Selected Artist Merge Test",
-            description="Selected Artist Merge Test",
+            key="synthetic", display_name="Synthetic", playlist_name="Synthetic", description="",
             lineup_fn=lambda: (["Example Artist", "Other Artist"], []),
-            existing_playlist_id="playlist-id",
         )
-        replacement = make_track(name="Replacement Song", artists=["Example Artist"])
-        replacement["uri"] = "spotify:track:replacement"
-        existing_report = {
-            "festival": "Selected Artist Merge Test",
-            "playlist_name": "Selected Artist Merge Test",
-            "playlist_id": "playlist-id",
-            "playlist_url": "https://open.spotify.com/playlist/playlist-id",
-            "track_count": 10,
-            "artists_count": 2,
-            "headliners": [],
-            "report": [
-                {
-                    "artist": "Example Artist",
-                    "query_artist": "Example Artist",
-                    "count": 5,
-                    "tracks": ["old"],
-                },
-                {
-                    "artist": "Other Artist",
-                    "query_artist": "Other Artist",
-                    "count": 5,
-                    "tracks": ["kept"],
-                },
-            ],
-        }
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            report_dir = Path(tmpdir) / "reports"
-            cache_file = Path(tmpdir) / "cache" / "setlist_cache.json"
-            report_dir.mkdir(parents=True)
-            cache_file.parent.mkdir(parents=True)
-            report_path = report_dir / "selected_artist_merge_test.json"
-            report_path.write_text(json.dumps(existing_report), encoding="utf-8")
-
-            with (
-                patch.dict(os.environ, {"FESTIVAL_ARTISTS": "Example Artist"}),
-                patch.object(playlists, "REPORT_ONLY", True),
-                patch.object(playlists, "REPORT_DIR", report_dir),
-                patch.object(playlists, "SETLIST_CACHE_FILE", cache_file),
-                patch.object(playlists, "search_artist_mbid", return_value=None),
-                patch.object(playlists, "get_followers", return_value=1),
-                patch.object(
-                    playlists,
-                    "spotify_top_tracks",
-                    return_value=({"id": "artist-id"}, [replacement]),
-                ),
-                patch("builtins.print"),
-            ):
-                playlists.build_playlist(festival, "user-id")
-
-            merged = json.loads(report_path.read_text(encoding="utf-8"))
-
-        self.assertEqual(merged["track_count"], 6)
-        self.assertEqual(merged["artists_count"], 2)
-        self.assertEqual(merged["report"][0]["tracks"], ["Example Artist - Replacement Song"])
-        self.assertEqual(merged["report"][1]["tracks"], ["kept"])
+        with (
+            patch.dict(os.environ, {"FESTIVAL_ARTISTS": "Example Artist"}),
+            patch.object(playlists, "REPORT_ONLY", True),
+            patch.object(playlists, "search_artist_mbid", return_value=None),
+            patch.object(playlists, "get_followers", return_value=1),
+            patch.object(playlists, "spotify_top_tracks", return_value=({}, [])),
+            patch("builtins.print"),
+        ):
+            plan = playlists.build_playlist(festival, "synthetic")
+        self.assertEqual([row["artist"] for row in plan["report"]], ["Example Artist"])
 
     def test_retry_after_wait_is_capped(self):
         response = playlists.requests.Response()
@@ -666,10 +575,7 @@ class TrackFilterTest(unittest.TestCase):
         error = playlists.requests.exceptions.HTTPError(response=response)
 
         playlists.SETLIST_CACHE.clear()
-        with (
-            patch.object(playlists, "PERSISTENT_SETLIST_CACHE", {}),
-            patch.object(playlists, "sl_get", side_effect=error),
-        ):
+        with patch.object(playlists, "sl_get", side_effect=error):
             self.assertEqual(playlists.recent_setlists("missing-mbid"), [])
             self.assertEqual(playlists.SETLIST_CACHE["missing-mbid"], [])
 
@@ -793,7 +699,7 @@ class TrackFilterTest(unittest.TestCase):
             patch.object(playlists, "spotify_top_tracks", return_value=({}, tracks)),
             patch("builtins.print"),
         ):
-            report = playlists.build_playlist(festival, "synthetic", persist_report=False)
+            report = playlists.build_playlist(festival, "synthetic")
         self.assertEqual(report["track_uris"], ["Song", "Anthem (Other Band Cover)"])
 
     def test_wacken_excludes_non_band_listing_entries(self):
