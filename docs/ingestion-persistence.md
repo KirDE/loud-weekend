@@ -26,6 +26,17 @@ and hiatus notices. No collector writes new ones. See [ticket categories](ticket
 [editions on hiatus](design/festival-hiatus-display.md). Organizer terms and
 [camping guidance](verified-camping-facts.md) come from recipes.
 
+## Source notes on edition pages
+
+An edition page lists its stored `EditionProvenance` notes together with the newest published change of each
+field. `lib/catalog/field-changes.ts` reads that change from its `CatalogPublication` receipt and shows the
+field, the public source page and the observation time of that field's own evidence. Excerpts, capture
+addresses and administrator drafts stay private. Candidates without a publication are never read, so an
+unchanged run, a pending review or a preview changes nothing here.
+
+`lib/edition-source-notes.ts` marks a note as earlier once a newer observation covers its field. Notes about
+the whole roster or both dates age with any change to a part of them. The stored note is not rewritten.
+
 ## Universal importer configuration and replay
 
 Recipe v1 is a versioned data format for authorized source operators.

@@ -8,6 +8,7 @@ import { notFound } from "next/navigation";
 import { FestivalEditionContent } from "@/components/PublicCatalogPages";
 import { readArrivalFacts } from "@/lib/catalog/arrival-facts";
 import { readCampingFacts } from "@/lib/catalog/camping-facts";
+import { readFieldChanges } from "@/lib/catalog/field-changes";
 import { editionKey } from "@/lib/catalog/freshness";
 import { getPlaylistRefreshFailures } from "@/lib/catalog/playlist-refresh-readback";
 import { editionOnHiatus } from "@/lib/edition-lifecycle";
@@ -51,11 +52,12 @@ export default async function FestivalEditionPage({ params }: { params: Params }
   );
   if (!item || !publicSeasonEditions([item]).length) notFound();
   const publishable = item.recordState === "current" && !editionOnHiatus(item);
-  const [history, arrivalFacts, campingFacts, overview, playlistRefreshFailures] =
+  const [history, fieldChanges, arrivalFacts, campingFacts, overview, playlistRefreshFailures] =
     await Promise.all([
       item.editionYear === undefined
         ? []
         : readEditionHistory(db, item.slug, item.editionYear, item.officialUrl),
+      readFieldChanges(db, item.slug, item.editionYear),
       readArrivalFacts(db, item),
       publishable ? readCampingFacts(db, item) : [],
       publishable ? readFestivalOverview(db, item) : undefined,
@@ -75,6 +77,7 @@ export default async function FestivalEditionPage({ params }: { params: Params }
         item={item}
         arrivalFacts={arrivalFacts}
         campingFacts={campingFacts}
+        fieldChanges={fieldChanges}
         artistSlugs={artistSlugs}
         overview={overview}
         playlist={

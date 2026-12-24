@@ -112,6 +112,16 @@ function loadPage(
         return observations.camping ?? [];
       },
     },
+    "@/lib/catalog/field-changes": {
+      readFieldChanges: async (client, slug, year) => {
+        assert.notEqual(observations.denyReads, true);
+        assert.equal(client, db);
+        assert.ok(
+          editions.some((edition) => edition.slug === slug && edition.editionYear === year),
+        );
+        return [];
+      },
+    },
     "@/lib/catalog/repository": {
       getCatalog: async () => ({ editions, artists, editionPlaylists }),
     },
