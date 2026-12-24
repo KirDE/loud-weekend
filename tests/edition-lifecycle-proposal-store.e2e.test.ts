@@ -19,6 +19,7 @@ import { readOfflineCatalog, serveOfflineCatalog } from "../lib/catalog/offline.
 import { readPublishedOfflineTrip } from "../lib/catalog/offline-trip.ts";
 import { issueCalendarKey, readCalendarFeed } from "../lib/calendar-subscription.ts";
 import { readSharedPlanFestivals } from "../lib/catalog/shared-plan-festivals.ts";
+import { readSharedPlan } from "../lib/plan-share.ts";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
 const url = "https://pause-fixture.example/";
@@ -490,6 +491,101 @@ test("shared plan rows carry the hiatus notice and only publicly listed 2027 edi
     assert.deepEqual(await readSharedPlanFestivals(db, []), []);
   } finally {
     await db.festival.delete({ where: { id: other.id } });
+  }
+});
+
+test("a feed and a new plan link carry attendance for other seasons, an earlier link does not", async () => {
+  const festival = await db.festival.create({
+    data: {
+      slug: "season-choices",
+      name: "Season Choices",
+      country: "France",
+      countryCode: "FR",
+      officialUrl: "https://example.invalid/",
+      editions: {
+        create: [2027, 2028].map((year) => ({
+          year,
+          recordState: year === 2028 ? "CURRENT" : "ARCHIVED",
+          status: "CONFIRMED",
+          ticketStatus: "UNKNOWN",
+          completeness: "COMPLETE",
+          sourceUpdatedAt: new Date(time),
+          snapshotAt: year === 2028 ? null : new Date(time),
+          startDate: new Date(`${year}-07-01`),
+        })),
+      },
+    },
+  });
+  const attendance = { [festival.slug]: "going" };
+  const seasonAttendance = { [`2028:${festival.slug}`]: "maybe" };
+  const user = await db.user.create({
+    data: {
+      email: "season-choices@example.invalid",
+      documents: {
+        create: [
+          { kind: "FESTIVAL_PLANS", payload: { attendance } },
+          { kind: "SEASON_ATTENDANCE", payload: { seasonAttendance } },
+        ],
+      },
+    },
+    include: { documents: true },
+  });
+  const [plans, seasons] = ["FESTIVAL_PLANS", "SEASON_ATTENDANCE"].map((kind) =>
+    user.documents.find((document) => document.kind === kind)!,
+  );
+  try {
+    const undone = db.$transaction(async (tx) => {
+      await tx.festivalEdition.updateMany({
+        where: { year: 2027 },
+        data: { recordState: "ARCHIVED" },
+      });
+      assert.ok(await issueCalendarKey(tx as typeof db, user.id), "no current 2027 edition");
+      throw new Error("Undo the archived season");
+    });
+    await assert.rejects(undone, /Undo the archived season/);
+
+    const key = await issueCalendarKey(db, user.id);
+    const feed = (await readCalendarFeed(db, key)) ?? "";
+    assert.match(feed, /DTSTART;VALUE=DATE:20280701/);
+    assert.equal(feed.match(/BEGIN:VEVENT/g)?.length, 1);
+
+    const token = "abcdefghijklmnopqrstuvwx";
+    const link = await db.shareLink.create({
+      data: {
+        slug: `plan2-${token}`,
+        userId: user.id,
+        documentId: plans.id,
+        expiresAt: new Date(Date.now() + 60_000),
+      },
+    });
+    const shared = await readSharedPlan(link.slug);
+    assert.deepEqual(shared?.payload, { attendance, seasonAttendance });
+    assert.deepEqual(shared?.updatedAt, seasons.updatedAt);
+    const rows = await readSharedPlanFestivals(
+      db,
+      Object.keys(attendance),
+      Object.keys(seasonAttendance),
+    );
+    assert.deepEqual(
+      rows.map(({ slug: name, editionYear, startDate }) => [name, editionYear, startDate]),
+      [
+        [festival.slug, 2027, "2027-07-01"],
+        [festival.slug, 2028, "2028-07-01"],
+      ],
+    );
+    // The planner promised the owners of these links that other seasons stay private.
+    await db.shareLink.update({ where: { id: link.id }, data: { slug: `plan1-${token}` } });
+    const earlier = await readSharedPlan(`plan1-${token}`);
+    assert.deepEqual(earlier?.payload, { attendance, seasonAttendance: {} });
+    assert.deepEqual(earlier?.updatedAt, plans.updatedAt);
+
+    // The 2027 choice for the same festival must not stand in for the declined 2028 edition.
+    const declined = { seasonAttendance: { [`2028:${festival.slug}`]: "not-going" } };
+    await db.syncDocument.update({ where: { id: seasons.id }, data: { payload: declined } });
+    assert.doesNotMatch((await readCalendarFeed(db, key)) ?? "", /VEVENT/);
+  } finally {
+    await db.user.delete({ where: { id: user.id } });
+    await db.festival.delete({ where: { id: festival.id } });
   }
 });
 

@@ -10,11 +10,16 @@ export const metadata = { robots: { index: false, follow: false }, referrer: "no
 export default async function SharedPlan({ params }: { params: Promise<{ slug: string }> }) {
   const plan = await readSharedPlan((await params).slug);
   if (!plan) notFound();
-  const { attendance } = plan.payload;
-  const festivals = await readSharedPlanFestivals(db, Object.keys(attendance));
+  const { attendance, seasonAttendance } = plan.payload;
+  const festivals = await readSharedPlanFestivals(
+    db,
+    Object.keys(attendance),
+    Object.keys(seasonAttendance),
+  );
   return (
     <SharedPlanContent
       attendance={attendance}
+      seasonAttendance={seasonAttendance}
       festivals={festivals}
       updatedAt={plan.updatedAt.toISOString()}
     />

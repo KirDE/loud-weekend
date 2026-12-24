@@ -15,16 +15,21 @@ export type SharedPlanFestival = Pick<Festival, "slug" | "name"> &
 
 const dateOnly = (value: Date | null) => value?.toISOString().slice(0, 10);
 
-/** Public catalogue facts for shared attendance. Slug-only choices belong to the original 2027 planner. */
+/**
+ * Public catalogue facts for shared attendance, one row for each chosen edition.
+ * Slug-only choices belong to the original 2027 planner. They stay listed by name without a public edition.
+ */
 export async function readSharedPlanFestivals(
   db: PrismaClient,
   slugs: string[],
+  seasonKeys: string[] = [],
 ): Promise<SharedPlanFestival[]> {
-  if (!slugs.length) return [];
+  const chosen = new Set([...slugs.map((slug) => `${legacyPlannerYear}:${slug}`), ...seasonKeys]);
+  if (!chosen.size) return [];
   return db.$transaction(
     async (tx) => {
-      const rows = await tx.festival.findMany({
-        where: { slug: { in: slugs } },
+      const festivals = await tx.festival.findMany({
+        where: { slug: { in: [...chosen].map((key) => key.slice(5)) } },
         orderBy: [{ catalogOrder: "asc" }, { slug: "asc" }],
         select: {
           slug: true,
@@ -32,25 +37,34 @@ export async function readSharedPlanFestivals(
           city: true,
           officialUrl: true,
           editions: {
-            where: { ...publicEditionWhere, year: legacyPlannerYear },
-            select: { id: true, recordState: true, startDate: true, endDate: true },
+            where: publicEditionWhere,
+            orderBy: { year: "asc" },
+            select: { id: true, year: true, recordState: true, startDate: true, endDate: true },
           },
         },
       });
+      const rows = festivals.map((festival) => ({
+        ...festival,
+        editions: festival.editions.filter(({ year }) => chosen.has(`${year}:${festival.slug}`)),
+      }));
       const current = rows.flatMap(({ editions }) =>
         editions.filter(({ recordState }) => recordState === "CURRENT").map(({ id }) => id),
       );
       const lifecycles = await readApprovedEditionLifecyclesInSnapshot(tx, current);
-      return rows.map(({ editions: [edition], city, ...festival }) => ({
-        ...festival,
-        city: city ?? undefined,
-        ...(edition && {
-          editionYear: legacyPlannerYear,
+      return rows.flatMap(({ editions, city, ...festival }) => {
+        const item = { ...festival, city: city ?? undefined };
+        const listed = editions.map((edition) => ({
+          ...item,
+          editionYear: edition.year,
           startDate: dateOnly(edition.startDate),
           endDate: dateOnly(edition.endDate),
           editionLifecycle: lifecycles.get(edition.id),
-        }),
-      }));
+        }));
+        const unlisted =
+          chosen.has(`${legacyPlannerYear}:${festival.slug}`) &&
+          !editions.some(({ year }) => year === legacyPlannerYear);
+        return unlisted ? [item, ...listed] : listed;
+      });
     },
     { isolationLevel: "RepeatableRead", maxWait: catalogReadLimits.maxWait },
   );

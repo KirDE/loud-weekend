@@ -1,7 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
-import type { PrismaClient } from "@prisma/client";
+import type { PrismaClient, SyncKind } from "@prisma/client";
+import { storedSeasonAttendance } from "./catalog/season-attendance.ts";
 import { readApprovedEditionLifecycleInSnapshot } from "./ingestion/edition-lifecycle-proposal-store.ts";
-import { maximumPlanChoices } from "./plan-share-policy.ts";
+import { shareableAttendance } from "./plan-share-policy.ts";
+import { legacyPlannerYear, readEditionAttendance } from "./planner-storage.ts";
 import { calendarFile, isCalendarAttendance } from "./planning.ts";
 
 export const calendarPrivateHeaders = {
@@ -13,16 +15,9 @@ export const calendarPrivateHeaders = {
 
 const digestKey = (key: string) => createHash("sha256").update(key).digest("hex");
 
-// Slug-only FESTIVAL_PLANS choices belong to the original 2027 planner.
-const legacyPlannerYear = 2027;
-
 export async function issueCalendarKey(db: PrismaClient, userId: string) {
-  const available = await db.festivalEdition.findFirst({
-    where: { recordState: "CURRENT", year: legacyPlannerYear },
-    select: { id: true },
-  });
-  if (!available) return null;
   const key = randomBytes(32).toString("base64url");
+  // The feed covers every season. Only earlier releases still read `seasons`, after a rollback.
   const data = { keyDigest: digestKey(key), seasons: [legacyPlannerYear], createdAt: new Date() };
   await db.calendarSubscription.upsert({
     where: { userId },
@@ -41,32 +36,30 @@ export async function readCalendarFeed(db: PrismaClient, key: string) {
     async (tx) => {
       const subscription = await tx.calendarSubscription.findUnique({
         where: { keyDigest: digestKey(key) },
-        select: { userId: true, seasons: true },
+        select: { userId: true },
       });
       if (!subscription) return null;
-      if (!subscription.seasons.includes(legacyPlannerYear)) return calendarFile([]);
-      const plans = await tx.syncDocument.findUnique({
-        where: { userId_kind: { userId: subscription.userId, kind: "FESTIVAL_PLANS" } },
-        select: { payload: true },
+      const documents = await tx.syncDocument.findMany({
+        where: {
+          userId: subscription.userId,
+          kind: { in: ["FESTIVAL_PLANS", "SEASON_ATTENDANCE"] },
+        },
+        select: { kind: true, payload: true },
       });
-      const payload = plans?.payload;
-      const attendance =
-        payload && typeof payload === "object" && !Array.isArray(payload)
-          ? payload.attendance
-          : null;
-      const slugs =
-        attendance && typeof attendance === "object" && !Array.isArray(attendance)
-          ? Object.entries(attendance)
-              .filter(([, value]) => isCalendarAttendance(value))
-              .slice(0, maximumPlanChoices)
-              .map(([slug]) => slug)
-          : [];
+      const synced = (kind: SyncKind) => documents.find((item) => item.kind === kind)?.payload;
+      const choices = {
+        attendance: shareableAttendance(synced("FESTIVAL_PLANS")),
+        seasonAttendance: storedSeasonAttendance(synced("SEASON_ATTENDANCE")),
+      };
+      const slugs = [
+        ...Object.keys(choices.attendance),
+        ...Object.keys(choices.seasonAttendance).map((key) => key.slice(5)),
+      ];
       if (!slugs.length) return calendarFile([]);
 
       const editions = await tx.festivalEdition.findMany({
         where: {
           recordState: "CURRENT",
-          year: legacyPlannerYear,
           startDate: { not: null },
           festival: { slug: { in: slugs } },
         },
@@ -92,10 +85,12 @@ export async function readCalendarFeed(db: PrismaClient, key: string) {
       });
       const events: Parameters<typeof calendarFile>[0][number][] = [];
       for (const edition of editions) {
+        const { festival } = edition;
+        if (!isCalendarAttendance(readEditionAttendance(choices, festival.slug, edition.year)))
+          continue;
         const editionLifecycle = edition._count.lifecycleProposals
           ? await readApprovedEditionLifecycleInSnapshot(tx, edition.id)
           : null;
-        const { festival } = edition;
         const updatedAt =
           festival.updatedAt > edition.updatedAt ? festival.updatedAt : edition.updatedAt;
         events.push({

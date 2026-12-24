@@ -11,10 +11,12 @@ name.
 From the signed-in planner, sync the plan and create a private subscription
 URL. Add the URL as a subscription in a calendar application, rather than
 importing it as a one-time download. The feed includes dated Going and Maybe
-choices synced from the original 2027 planner. Those choices are stored by
-festival slug, so they are never used to subscribe to another edition.
-One feed reads at most 1,000 of these choices.
-Local-only changes do not appear until synced.
+choices for the current edition of each festival. A choice counts only for the
+edition it was made for: the original planner stores 2027 choices by festival
+slug, every other season is stored by year and festival. A new season appears
+in an existing subscription once its choices are synced; the link stays the
+same. One feed reads at most 1,000 choices of the 2027 planner and 1,000 of all
+other seasons. Local-only changes do not appear until synced.
 
 The feed uses stable edition IDs and all-day, exclusive end dates per
 [RFC 5545](https://www.rfc-editor.org/rfc/rfc5545.html). Published dates are

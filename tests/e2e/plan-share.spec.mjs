@@ -47,10 +47,10 @@ for (const [language, [consent, create, revoke]] of Object.entries(copy)) {
       if (request.method() === "POST") {
         expect(request.postDataJSON()).toEqual({
           documentId: "fixture-plan",
-          consent: "festival-attendance-v1",
+          consent: "festival-attendance-v2",
           expiresAt: null,
         });
-        share = { slug: "plan1-abcdefghijklmnopqrstuvwx", expiresAt: "2030-01-01T00:00:00.000Z" };
+        share = { slug: "plan2-abcdefghijklmnopqrstuvwx", expiresAt: "2030-01-01T00:00:00.000Z" };
       } else if (request.method() === "DELETE") {
         share = null;
       }
@@ -70,3 +70,39 @@ for (const [language, [consent, create, revoke]] of Object.entries(copy)) {
     await expect(createLink).toBeDisabled();
   });
 }
+
+test("the first plan link saves attendance for other seasons before it is created", async ({
+  page,
+}) => {
+  const seasonAttendance = { "2028:synthetic-fest": "maybe" };
+  const user = { id: "fixture-account", email: "fixture@example.test" };
+  const kinds = { plans: "FESTIVAL_PLANS", "season-attendance": "SEASON_ATTENDANCE" };
+  const writes = [];
+  await page.addInitScript(
+    (state) => localStorage.setItem("festival-radar-planner-v1", JSON.stringify(state)),
+    { seasonAttendance },
+  );
+  await page.route("**/api/auth/me", (route) => route.fulfill({ json: { user } }));
+  await page.route("**/api/sync/**", (route) => {
+    const request = route.request();
+    if (request.method() !== "PUT") return route.fulfill({ json: { document: null } });
+    const name = new URL(request.url()).pathname.split("/").filter(Boolean).at(-1);
+    const { payload } = request.postDataJSON();
+    writes.push([name, payload]);
+    const document = { id: name, kind: kinds[name], userId: user.id, revision: 1, payload };
+    return route.fulfill({ json: { document } });
+  });
+  await page.route(/\/api\/share\/?$/, (route) => {
+    if (route.request().method() === "POST") writes.push(["share"]);
+    return route.fulfill({ json: { share: null } });
+  });
+  await page.goto("/en/planner/");
+  await page.getByRole("checkbox", { name: copy.en[0] }).check();
+  await page.getByRole("button", { name: copy.en[1], exact: true }).click();
+  await expect.poll(() => writes.at(-1)).toEqual(["share"]);
+  expect(writes).toEqual([
+    ["plans", { attendance: {} }],
+    ["season-attendance", { seasonAttendance }],
+    ["share"],
+  ]);
+});

@@ -10,6 +10,12 @@ const payload = z
   })
   .strict();
 
+/** Synced choices by `year:festival`. The sync API stores no other document, so anything else is empty. */
+export function storedSeasonAttendance(value: unknown) {
+  const parsed = payload.safeParse(value);
+  return parsed.success ? parsed.data.seasonAttendance : {};
+}
+
 /** The editions that the public season and edition pages can show. */
 export const publicEditionWhere = {
   OR: [

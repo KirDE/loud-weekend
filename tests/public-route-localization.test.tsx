@@ -61,6 +61,7 @@ const expected = {
     empty: "Katalogeintrag noch offen",
     share: "Geteilter Plan",
     attendance: "Dabei",
+    declined: "Nicht dabei",
     sharedDates: "10. Juni 2027 – 12. Juni 2027",
     country: "Festivals in Deutschland",
     month: "Festivals im Juni",
@@ -74,6 +75,7 @@ const expected = {
     empty: "Запись каталога уточняется",
     share: "Общий план",
     attendance: "Пойду",
+    declined: "Не пойду",
     sharedDates: "10 июн. 2027 г. – 12 июн. 2027 г.",
     country: "Фестивали в стране: Германия",
     month: "Фестивали в июне",
@@ -109,7 +111,13 @@ for (const language of ["de", "ru"] as const) {
       language,
       <SharedPlanContent
         attendance={{ "synthetic-fest": "going", "other-fest": "unknown", "paused-fest": "maybe" }}
-        festivals={[current, { slug: "other-fest", name: "Other Fest" }, paused]}
+        seasonAttendance={{ "2028:synthetic-fest": "not-going" }}
+        festivals={[
+          current,
+          { slug: current.slug, name: current.name, editionYear: 2028 },
+          { slug: "other-fest", name: "Other Fest" },
+          paused,
+        ]}
         updatedAt="2026-01-01T12:00:00Z"
       />,
     );
@@ -119,6 +127,10 @@ for (const language of ["de", "ru"] as const) {
       /<a [^>]*href="\/festivals\/synthetic-fest\/2027\/"[^>]*>Synthetic Fest 2027<\/a>/,
     );
     assert.ok(share.includes(`${t.attendance} · ${t.sharedDates} · Sample City</li>`));
+    assert.match(
+      share,
+      new RegExp(`/2028/"[^>]*>Synthetic Fest 2028</a></strong> — ${t.declined} · `),
+    );
     assert.ok(share.includes("<strong>Other Fest</strong>") && !share.includes("other-fest"));
     assert.ok(share.includes(` · ${translate(language, "editionHiatus")} · Pause City</li>`));
     assert.ok(!share.includes("Shared plan") && !share.includes("Last updated"));

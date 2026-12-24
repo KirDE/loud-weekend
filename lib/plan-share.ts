@@ -1,6 +1,7 @@
 import { SyncKind } from "@prisma/client";
 import { db } from "@/lib/db";
-import { activePlanShare, shareableAttendance } from "./plan-share-policy";
+import { storedSeasonAttendance } from "./catalog/season-attendance";
+import { activePlanShare, shareableAttendance, sharesEverySeason } from "./plan-share-policy";
 
 export async function readSharedPlan(slug: string, now = new Date()) {
   const link = await db.shareLink.findUnique({
@@ -10,6 +11,14 @@ export async function readSharedPlan(slug: string, now = new Date()) {
       userId: true,
       expiresAt: true,
       document: { select: { userId: true, kind: true, payload: true, updatedAt: true } },
+      user: {
+        select: {
+          documents: {
+            where: { kind: SyncKind.SEASON_ATTENDANCE },
+            select: { payload: true, updatedAt: true },
+          },
+        },
+      },
     },
   });
   if (
@@ -25,11 +34,14 @@ export async function readSharedPlan(slug: string, now = new Date()) {
   const festivals = keys.length
     ? await db.festival.findMany({ where: { slug: { in: keys } }, select: { slug: true } })
     : [];
+  const [seasons] = sharesEverySeason(link.slug) ? link.user.documents : [];
+  const { updatedAt } = link.document;
   return {
     kind: SyncKind.FESTIVAL_PLANS,
     payload: {
       attendance: Object.fromEntries(festivals.map(({ slug }) => [slug, projected[slug]])),
+      seasonAttendance: storedSeasonAttendance(seasons?.payload),
     },
-    updatedAt: link.document.updatedAt,
+    updatedAt: seasons && seasons.updatedAt > updatedAt ? seasons.updatedAt : updatedAt,
   };
 }

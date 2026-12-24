@@ -26,7 +26,6 @@ export async function POST(request: Request) {
   if (process.env.CALENDAR_SUBSCRIPTIONS_ENABLED !== "1")
     return reply({ error: "Subscriptions unavailable." }, 503);
   const key = await issueCalendarKey(db, user.id);
-  if (!key) return reply({ error: "No current seasons available." }, 409);
   return reply({ active: true, key }, 201);
 }
 

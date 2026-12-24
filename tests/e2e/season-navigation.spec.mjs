@@ -266,7 +266,7 @@ test("season navigation and local attendance use verified editions without repla
   }
 });
 
-test("account sync restores only verified season attendance and never shares it publicly", async ({
+test("account sync restores only verified season attendance and never links its document publicly", async ({
   browser,
   baseURL,
 }) => {
@@ -351,7 +351,7 @@ test("account sync restores only verified season attendance and never shares it 
 
     const share = await first.request.post("/api/share/", {
       headers: { origin: baseURL, "X-Sync-Account": user.id },
-      data: { documentId: document.id, consent: "festival-attendance-v1" },
+      data: { documentId: document.id, consent: "festival-attendance-v2" },
     });
     expect(share.status()).toBe(404);
     expect(await share.json()).toEqual({ error: "Document not found." });

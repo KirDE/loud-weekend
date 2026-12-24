@@ -490,7 +490,7 @@ test("auth, sync, sharing, and Spotify OAuth work against PostgreSQL", async () 
       headers,
       ...(payload ? { body: JSON.stringify(payload) } : {}),
     });
-  const shareRequest = (documentId) => ({ documentId, consent: "festival-attendance-v1" });
+  const shareRequest = (documentId) => ({ documentId, consent: "festival-attendance-v2" });
   const second = new Client();
   assert.equal(
     (
@@ -581,6 +581,9 @@ test("auth, sync, sharing, and Spotify OAuth work against PostgreSQL", async () 
       .status,
     404,
   );
+  // A planner tab from an earlier release promised that other seasons stay private.
+  const earlierConsent = { documentId: plan.id, consent: "festival-attendance-v1" };
+  assert.equal((await manageShare(anonymous, ownerHeaders, "POST", earlierConsent)).status, 400);
   const share = await manageShare(anonymous, ownerHeaders, "POST", shareRequest(plan.id));
   assert.equal(share.status, 201);
   const shareBody = await share.json();
@@ -592,7 +595,10 @@ test("auth, sync, sharing, and Spotify OAuth work against PostgreSQL", async () 
   assert.match(publicShare.headers.get("x-robots-tag") ?? "", /noindex/);
   const publicBody = await publicShare.json();
   assert.deepEqual(Object.keys(publicBody).sort(), ["kind", "payload", "updatedAt"]);
-  assert.deepEqual(publicBody.payload, { attendance: { [festival.slug]: "going" } });
+  assert.deepEqual(publicBody.payload, {
+    attendance: { [festival.slug]: "going" },
+    seasonAttendance: {},
+  });
   const page = await recipient.request(`/share/${shareBody.share.slug}/`);
   assert.equal(page.status, 200);
   assert.match(page.headers.get("cache-control") ?? "", /no-store/);
