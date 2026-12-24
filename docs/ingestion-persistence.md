@@ -27,10 +27,10 @@ see [Agent-owned ingestion review queue](ingestion-agent-review.md).
 
 ## Published facts without a collector
 
-The site still shows published arrival, overview and venue facts of an edition, reviewed ticket categories
-and hiatus notices. No collector writes new ones. Without a stored venue of the edition, the map labels
-the city coordinates as approximate. See [ticket categories](ticket-states.md) and
-[editions on hiatus](design/festival-hiatus-display.md). Organizer terms and
+The site still shows published arrival, overview and venue facts of an edition and reviewed ticket categories.
+No collector writes new ones. Without a stored venue of the edition, the map labels
+the city coordinates as approximate. See [ticket categories](ticket-states.md). Organizer terms,
+[pauses of an edition](design/festival-hiatus-display.md) and
 [camping guidance](verified-camping-facts.md) come from recipes.
 
 ## Source notes on edition pages
@@ -1298,6 +1298,8 @@ HTML capture records an unchanged observation without a notification. A new
 announcement, unknown markup or disagreement requires investigation through
 the normal parser failure path. Neither mode grants any publication rights.
 Both modes also serve a `manual_review` source.
+With `storedVerification.proposePause: true` a notice can also
+[propose a pause of its edition](design/festival-hiatus-display.md#collection).
 
 An executable candidate may take over a direct archive check
 with `evidenceAuthority.archiveOnly: true` and an empty `allowedFields`.

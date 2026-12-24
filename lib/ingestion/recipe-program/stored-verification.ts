@@ -55,6 +55,12 @@ import {
 } from "./candidate-result.ts";
 import { programEvidenceLocator } from "./evidence.ts";
 import {
+  announcesOnlyPause,
+  pauseProposal,
+  readPauseReports,
+  type PauseWitness,
+} from "./pause-evidence.ts";
+import {
   programFailure,
   type RecipeProgramDocument,
   type RecipeProgramInput,
@@ -81,6 +87,8 @@ export const storedVerificationAuthority = z
     reviewOnly: z.literal(true).optional(),
     diagnosticOnly: z.literal(true).optional(),
     noAnnouncement: z.literal(true).optional(),
+    /** Let the notice also propose a pause of its edition for the lifecycle review. */
+    proposePause: z.literal(true).optional(),
     reviewRosterAdditions: z.literal(true).optional(),
     /** Hold added artists for review while the other verified facts publish normally. */
     reviewLineupChanges: z.literal(true).optional(),
@@ -103,6 +111,7 @@ export const storedVerificationAuthority = z
       reviewOnly,
       diagnosticOnly,
       noAnnouncement,
+      proposePause,
       reviewRosterAdditions,
       reviewLineupChanges,
       documentRoles,
@@ -111,6 +120,7 @@ export const storedVerificationAuthority = z
       completeCandidate,
     }) =>
       (!noAnnouncement || diagnosticOnly) &&
+      (!proposePause || (diagnosticOnly && !noAnnouncement)) &&
       (!diagnosticOnly || (reviewOnly && !documentRoles && !reviewRosterAdditions)) &&
       (completeCandidate ? documentRoles && !partialAnnouncement : !documentRoles?.city) &&
       (!reviewArtistCreation || !!partialAnnouncement) &&
@@ -1199,6 +1209,7 @@ function observeLocations(
   document: RecipeProgramDocument,
   proof: Extract<z.infer<typeof report>, { status: "confirmed" }>,
   diagnosticOnly = false,
+  pause?: PauseWitness,
 ) {
   const html = loadPage(document.body);
   const scope = readLineupRegion(html, proof.scope);
@@ -1218,7 +1229,7 @@ function observeLocations(
   const excluded = nonCreditMarkup + ", details:not([open])";
   const shown = (node: AnyNode) =>
     admissionVisible(html, html(node)) && !isInside(html, html(node), excluded);
-  const matches = ({ selector, text }: z.infer<typeof location>) => {
+  const matches = ({ selector, text }: Pick<z.infer<typeof location>, "selector" | "text">) => {
     const wanted = compactText(text);
     const found = withCompactText(scope.find(selector), (value) => value === wanted, shown);
     // Nested matches of the same text are ambiguous without reading each of them.
@@ -1230,15 +1241,24 @@ function observeLocations(
       return normalized(renderedTicketText(visible)) === normalized(text);
     });
   };
-  const located = [proof.edition, ...proof.claims.map(({ witness }) => witness)].map(matches);
+  const located = [
+    proof.edition,
+    ...proof.claims.map(({ witness }) => witness),
+    ...(pause?.mentions ?? []),
+  ].map(matches);
   if (
     !new RegExp(`\\b${proof.editionYear}\\b`, "u").test(proof.edition.text) ||
     located.some((node) => node.length !== 1)
   )
     return;
   // A no-fact notice can explicitly contrast this edition with a later one.
-  if (diagnosticOnly)
-    return hasCurrentEditionMarkers(html, located[0].add(located[0].parents()), proof.editionYear);
+  if (diagnosticOnly) {
+    const nodes = html(located.flatMap((node) => node.toArray()));
+    return (
+      hasCurrentEditionMarkers(html, nodes.add(nodes.parents()), proof.editionYear) &&
+      (!pause || announcesOnlyPause(html, nodes, proof, pause, excluded))
+    );
+  }
   return hasCurrentLineupEdition(
     html,
     scope,
@@ -1258,7 +1278,8 @@ export function verifyStoredCandidate(
   {
     diagnosticOnly,
     noAnnouncement: quiet,
-  }: Pick<StoredVerificationAuthority, "diagnosticOnly" | "noAnnouncement"> = {},
+    proposePause,
+  }: Pick<StoredVerificationAuthority, "diagnosticOnly" | "noAnnouncement" | "proposePause"> = {},
 ) {
   if (
     verification?.status !== "parsed" ||
@@ -1269,7 +1290,11 @@ export function verifyStoredCandidate(
       : !coversStoredVerification(authority.allowedFields))
   )
     return blocked;
-  const decoded = readProgramCandidate(value, document, authority);
+  const reports = proposePause
+    ? readPauseReports(value, verification.value)
+    : { candidate: value, report: verification.value };
+  if (!reports) return blocked;
+  const decoded = readProgramCandidate(reports.candidate, document, authority);
   if (decoded.status === "blocked") return blocked;
   const { candidate } = decoded;
   if (quiet) {
@@ -1288,10 +1313,11 @@ export function verifyStoredCandidate(
       verifiedEvidence: [],
     };
   }
-  const verified = report.safeParse(verification.value);
+  const verified = report.safeParse(reports.report);
   if (!verified.success) return blocked;
   const proof = verified.data;
   if (diagnosticOnly) {
+    const pause = "pause" in reports ? reports.pause : undefined;
     if (
       decoded.status !== "diagnostic" ||
       proof.status !== "confirmed" ||
@@ -1301,10 +1327,12 @@ export function verifyStoredCandidate(
       proof.lineupScope ||
       !/^[^\p{Cc}<>]{1,320}$/u.test(proof.edition.text) ||
       !isDeepStrictEqual(candidate.warnings, [proof.edition.text]) ||
-      !observeLocations(document, proof, true)
+      !observeLocations(document, proof, true, pause)
     )
       return blocked;
-    return decoded;
+    if (!pause) return decoded;
+    const lifecycle = pauseProposal(authority, document, proof.edition.text, pause);
+    return lifecycle ? { ...decoded, candidate: { ...candidate, lifecycle } } : blocked;
   }
   if (proof.status === "withheld") return storedVerificationDiagnostic(candidate);
   if (

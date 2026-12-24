@@ -1,5 +1,6 @@
 import type { OrganizerObservation } from "../catalog/edition-organizer.ts";
 import type { CampingObservation } from "../catalog/camping-import.ts";
+import type { LifecycleProposal } from "../domain/edition-lifecycle-review.ts";
 import type { Festival } from "../domain/festival.ts";
 
 export const INGESTION_SCHEMA_VERSION = 1 as const;
@@ -61,6 +62,8 @@ export type FestivalCandidate = Partial<
   lineupScope?: "announcement";
   camping?: CampingObservation;
   organizer?: OrganizerObservation;
+  /** A pause announced for the edition. Only the lifecycle review can publish it. */
+  lifecycle?: LifecycleProposal;
   /** Announcement feeds add artists; absence is not a removal. */
   artistListMode?: "additive";
   /** Explicit producer provenance; persisted with normalized candidate evidence. */

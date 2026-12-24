@@ -1,3 +1,4 @@
+import { stageEditionLifecycle } from "../edition-lifecycle-proposal-store.ts";
 import { PROGRAM_TRANSACTION_MS } from "../program-budgets.ts";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import {
@@ -404,6 +405,12 @@ export function completeStagedRecipeReview(
           ...(diagnostic && { diagnostic }),
         });
       }
+      if (candidatePlan?.status === "planned" && candidatePlan.result.candidate.lifecycle)
+        await stageEditionLifecycle(tx, {
+          editionId: attempt.editionId,
+          parserVersion: preview.recipeId + "@" + preview.recipeRevision,
+          proposal: candidatePlan.result.candidate.lifecycle,
+        });
       // Keep the exact acknowledgement above, but never start an automated decision from a refresh.
       if (adminRefresh) return { status: "completed" as const, outcome };
       const warningHold =

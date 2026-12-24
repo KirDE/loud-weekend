@@ -2,7 +2,32 @@
 
 An organizer can announce that an edition does not take place without cancelling the festival.
 The announcement is stored as an immutable snapshot with its edition, source, observation time and digest.
-No collector creates new snapshots. Stored ones stay readable and can still be decided.
+
+## Collection
+
+A stored recipe can propose a pause of its own edition. Select it as a
+[notice without catalogue changes](../ingestion-persistence.md#executable-recipes-returning-an-ingestion-candidate)
+with `storedVerification.proposePause`. Without this setting a recipe cannot propose anything.
+The source must be the official address of the festival.
+
+The parser adds `pause` to its candidate with `announcedReturnYear` and `alternativeEvent`. Unknown values are null.
+The verifier returns the same two values and `mentions`: up to four further sentences of the announcement,
+each with its `selector` and exact `text`. The notice and these sentences become the stored excerpt.
+The proposal takes its address and time from the capture. The host refuses the page if
+
+- the two programs disagree or a sentence is hidden, repeated or missing;
+- other visible text in `main` names the edition year, for example a ticket sale;
+- a year after the paused edition appears that is not the announced return, or no sentence names the return year;
+- the page is an archived one or speaks about another edition.
+
+The programs must reject contradictions that name no year. A refused page is a parser failure with the usual repair.
+An accepted one waits for the review below. The host never decides or publishes it.
+
+A repeated observation adds nothing while the announcement is decided or still fresh enough for a decision.
+An undecided announcement is recorded again after it expired. A changed text or return year is a new proposal.
+
+Do not change the slug or the official address of a festival while its current edition has a snapshot, decided or not.
+The snapshot then no longer matches the festival, and neither the public catalogue nor the admin console loads.
 
 ## Review
 

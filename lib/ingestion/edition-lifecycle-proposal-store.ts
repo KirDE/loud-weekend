@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { PrismaClient, Prisma } from "@prisma/client";
 import { z } from "zod";
 import { proposalReviewerAllowed } from "../admin-policy.ts";
 import {
   lifecycleProposalSchema as schema,
   publicEditionLifecycleSchema,
+  type LifecycleProposal,
 } from "../domain/edition-lifecycle-review.ts";
 
 const digest = (editionId: string, value: z.infer<typeof schema>, version: string) =>
@@ -53,6 +55,48 @@ function validateSnapshot(row: Snapshot) {
   )
     throw new Error("Persisted lifecycle proof mismatch");
   return proposal;
+}
+
+/** Keep a verified announcement for the review. It changes no catalogue fact, decision or public notice.
+ * A repeated announcement stays as it is. Only an undecided one is recorded again after it expired,
+ * because a decision needs a fresh observation. The caller holds the lock on the edition. */
+export async function stageEditionLifecycle(
+  tx: Pick<Prisma.TransactionClient, "editionLifecycleProposalSnapshot" | "festivalEdition">,
+  input: { editionId: string; parserVersion: string; proposal: LifecycleProposal },
+) {
+  const { editionId, parserVersion } = input;
+  const proposal = schema.parse(input.proposal);
+  const { sourceUrl } = proposal;
+  const observedAt = new Date(proposal.observedAt);
+  const edition = await tx.festivalEdition.findUniqueOrThrow({
+    where: { id: editionId },
+    include: { festival: true },
+  });
+  validateTarget(edition, proposal);
+  const prior = await tx.editionLifecycleProposalSnapshot.findFirst({
+    where: { editionId },
+    orderBy: { observedAt: "desc" },
+    include: { decision: true },
+  });
+  if (prior) {
+    // A damaged record is an error. A new observation must not hide it.
+    const known = validateSnapshot(prior);
+    const repeated = isDeepStrictEqual({ ...known, observedAt: proposal.observedAt }, proposal);
+    if (observedAt <= prior.observedAt || (repeated && (prior.decision || fresh(prior.observedAt))))
+      return;
+  }
+  await tx.editionLifecycleProposalSnapshot.create({
+    data: {
+      editionId,
+      sourceUrl,
+      finalUrl: sourceUrl,
+      httpStatus: 200,
+      observedAt,
+      parserVersion,
+      contentHash: digest(editionId, proposal, parserVersion),
+      proposal,
+    },
+  });
 }
 
 /** INTERNAL reviewer read, not a public lifecycle. Reports an audited decision

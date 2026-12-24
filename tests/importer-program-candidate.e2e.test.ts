@@ -8,6 +8,12 @@ import { load } from "cheerio";
 import { OPERATOR_EMAIL, OPERATOR_ID } from "../lib/admin-operator-identity.ts";
 import { db } from "../lib/db.ts";
 import { fingerprint } from "../lib/ingestion/agent-contract.ts";
+import {
+  decideEditionLifecycle,
+  readApprovedEditionLifecycle,
+  readPendingEditionLifecycle,
+  stageEditionLifecycle,
+} from "../lib/ingestion/edition-lifecycle-proposal-store.ts";
 import { drainImportEvents, verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
 import {
   claimNextDueSource,
@@ -207,6 +213,7 @@ type AlternateWitness =
   | "undated"
   | "diagnostic"
   | "quiet"
+  | "pause"
   | "camping";
 const quietVerification = `
 function parse({documents:[doc]}) {
@@ -219,6 +226,15 @@ function parse({documents:[doc],editionYear}) {
  const text=html("main p").text();
  if(!text.includes("Announcement "+editionYear)) return {status:"withheld"};
  return {status:"confirmed",editionYear,scope:"main",edition:{role:"entry",selector:"p",text},claims:[]};
+}`;
+const pauseNotice = "The festival pauses in 2027 and returns in 2028.";
+const pauseVerification = `
+function parse({documents:[doc],editionYear}) {
+ const text=cheerio.load(doc.body)("main p").first().text();
+ const [year,back]=text.match(/20\\d\\d/g).map(Number);
+ if(year!==editionYear) return {status:"withheld"};
+ return {status:"confirmed",editionYear,scope:"main",edition:{role:"entry",selector:"p",text},claims:[],
+  pause:{announcedReturnYear:back,alternativeEvent:null,mentions:[]}};
 }`;
 const campingProgram = `
 function parse({documents:[doc],editionYear}) {
@@ -326,13 +342,14 @@ function storedProgram(slug: string, witness?: AlternateWitness) {
         evidence:[],observedEditionYears:[],warnings:notice==="Coming soon"?[]:["Unrecognized page"],
       }};
     }`;
-  if (witness === "diagnostic")
+  if (witness === "diagnostic" || witness === "pause")
     return `
     function parse({documents:[doc]}) {
       const notice = cheerio.load(doc.body)(".notice").text();
       return {candidate:{
         festivalSlug:${JSON.stringify(slug)},schemaVersion:1,sourceUrl:doc.url,fetchedAt:doc.observedAt,
         evidence:[],observedEditionYears:[],warnings:[notice],
+        ${witness === "pause" ? "pause:{announcedReturnYear:2028,alternativeEvent:null}," : ""}
       }};
     }`;
   if (witness === "complete")
@@ -544,7 +561,8 @@ async function fixture(
   const unranked = witness === "unranked";
   const undated = witness === "undated";
   const quiet = witness === "quiet";
-  const diagnostic = witness === "diagnostic" || quiet;
+  const pause = witness === "pause";
+  const diagnostic = witness === "diagnostic" || quiet || pause;
   const complete = witness === "complete";
   const claimedFields = undated
     ? undatedFields
@@ -681,6 +699,11 @@ async function fixture(
       const label = contradictoryEdition ? "Archive 2026" : "Coming soon";
       return `<main class="${movedDateLocator ? "revised" : "notice"}">${label}</main>`;
     }
+    if (pause)
+      return [
+        `<head><link rel="canonical" href="${url}"></head><main><p class="notice">${pauseNotice}</p>`,
+        contradictoryEdition ? "<p>Tickets for 2027 are on sale</p></main>" : "</main>",
+      ].join("");
     if (diagnostic)
       return [
         '<head><link rel="canonical" href="' + url + '"></head><main>',
@@ -817,6 +840,7 @@ async function fixture(
     ...(unranked && { verification: unrankedVerification, verificationExecution: "perDocument" }),
     ...(undated && { verification: undatedVerification }),
     ...(diagnostic && { verification: quiet ? quietVerification : diagnosticVerification }),
+    ...(pause && { verification: pauseVerification }),
   } as const;
   const registered = await registerRecipeDraft(db, scope, binding, recipe);
   assert("auditId" in registered);
@@ -954,6 +978,7 @@ async function fixture(
           sha256: verificationSha256,
           ...(diagnostic && { diagnosticOnly: true, reviewOnly: true }),
           ...(quiet && { noAnnouncement: true }),
+          ...(pause && { proposePause: true }),
           ...((unranked || complete) && { documentRoles: entryRoles }),
           ...(complete && { completeCandidate: { requiredFields: ["lineup" as const] } }),
           ...(undated && {
@@ -3262,6 +3287,95 @@ test("a verified no-fact program holds once and repairs the parser with no publi
   );
   assert.deepEqual(await f.publications(), []);
   assert.deepEqual(await f.baseline(), original);
+});
+
+test("a stored recipe proposes a pause for review and repeated runs change nothing", async (t) => {
+  const f = await fixture(t, undefined, undefined, "pause");
+  const editionId = f.edition.id;
+  const proposals = () =>
+    db.editionLifecycleProposalSnapshot.findMany({
+      where: { editionId },
+      orderBy: { observedAt: "asc" },
+    });
+  const publicState = async () => ({
+    baseline: await f.baseline(),
+    publications: await f.publications(),
+    notifications: await db.notificationEvent.count(),
+    outbox: await db.ingestionNotificationOutbox.count(),
+  });
+  t.after(async () => {
+    await db.editionLifecycleReviewDecision.deleteMany({ where: { snapshot: { editionId } } });
+    await db.editionLifecycleProposalSnapshot.deleteMany({ where: { editionId } });
+  });
+  const original = await publicState();
+  const contradictory = await f.observe({ contradictoryEdition: true });
+  assert.deepEqual(contradictory.result, { status: "failed", reason: "parser_error" });
+  assert.deepEqual(await proposals(), []);
+
+  const { result, capture, manifest } = await f.observe();
+  assert.deepEqual(result, { status: "reviewPending" });
+  const pending = await readPendingEditionLifecycle(db, editionId);
+  assert(pending);
+  assert.equal(pending.reviewState, "pending");
+  assert.equal(pending.eligibleForReview, true);
+  assert.deepEqual(pending.proposal, {
+    festivalSlug: f.slug,
+    editionYear,
+    lifecycle: "hiatus",
+    announcedReturnYear: 2028,
+    alternativeEvent: null,
+    sourceUrl: f.url,
+    observedAt: manifest.documents[0].observedAt,
+    excerpt: pauseNotice,
+  });
+  assert.equal(capture.stagedAttempt?.candidate?.publishable, false);
+  assert.equal(await readApprovedEditionLifecycle(db, editionId), null);
+  await f.observe();
+  assert.equal((await proposals()).length, 1);
+
+  // An undecided proposal expires after a day. The next run records the same announcement again.
+  await db.editionLifecycleProposalSnapshot.deleteMany({ where: { editionId } });
+  await stageEditionLifecycle(db, {
+    editionId,
+    parserVersion: "native-candidate@1",
+    proposal: {
+      ...pending.proposal,
+      observedAt: new Date(Date.now() - 25 * 3_600_000).toISOString(),
+    },
+  });
+  await f.observe();
+  const [expired, current, ...others] = await proposals();
+  assert(expired.observedAt < current.observedAt);
+  assert.deepEqual(others, []);
+  assert.deepEqual(await publicState(), original);
+
+  const allowlist = process.env.ADMIN_EMAILS;
+  process.env.ADMIN_EMAILS = f.admin.email;
+  t.after(() => {
+    if (allowlist === undefined) delete process.env.ADMIN_EMAILS;
+    else process.env.ADMIN_EMAILS = allowlist;
+  });
+  await decideEditionLifecycle(db, {
+    snapshotId: current.id,
+    expectedContentHash: current.contentHash,
+    decision: "approve",
+    actorId: f.admin.id,
+  });
+  const approved = await readApprovedEditionLifecycle(db, editionId);
+  assert.equal(approved?.observedAt, current.observedAt.toISOString());
+  assert.equal(approved?.announcedReturnYear, 2028);
+  await f.observe();
+  assert.equal((await proposals()).length, 2);
+  assert.deepEqual(await readApprovedEditionLifecycle(db, editionId), approved);
+  assert.deepEqual(await publicState(), original);
+
+  // The review compares the announcement with the official address of the festival.
+  await db.festival.update({
+    where: { slug: f.slug },
+    data: { officialUrl: f.url + "other/" },
+  });
+  await assert.rejects(f.observe(), /no matching approval/);
+  await db.festival.update({ where: { slug: f.slug }, data: { officialUrl: f.url } });
 });
 
 test("an exact no-fact diagnostic reaches the protected operator HTTP hold once per episode", async (t) => {

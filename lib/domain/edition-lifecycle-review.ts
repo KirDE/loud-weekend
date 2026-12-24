@@ -15,6 +15,7 @@ export const lifecycleProposalSchema = z
     (value) => value.announcedReturnYear === null || value.announcedReturnYear > value.editionYear,
     "Return must follow paused edition",
   );
+export type LifecycleProposal = z.infer<typeof lifecycleProposalSchema>;
 export const lifecycleReviewSchema = z
   .object({
     id: z.string().min(1),
