@@ -289,6 +289,7 @@ test("commits catalog rows, candidate state, audit snapshot and playlist request
     added.entries.filter(({ slug }) => slug === "synthetic-fest"),
     [
       {
+        id: publication.id,
         slug: "synthetic-fest",
         year: publication.editionYear,
         name: "Synthetic Fest",

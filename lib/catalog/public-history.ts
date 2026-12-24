@@ -122,6 +122,7 @@ export function announcementFilters(
 }
 
 type AnnouncementRow = {
+  id: string;
   publishedAt: Date;
   fields: string[];
   slug: string;
@@ -133,6 +134,7 @@ type AnnouncementRow = {
 export async function readPublicAnnouncements(
   database: PrismaClient,
   filters: AnnouncementFilters,
+  pageSize = ANNOUNCEMENTS_PAGE_SIZE,
 ) {
   const country = filters.country
     ? Prisma.sql`AND festival."countryCode" = ${filters.country}`
@@ -145,11 +147,11 @@ export async function readPublicAnnouncements(
         (SELECT id FROM "Artist" WHERE slug = ${filters.artist})
       ]::text[]`
     : Prisma.empty;
-  const offset = (filters.page - 1) * ANNOUNCEMENTS_PAGE_SIZE;
+  const offset = (filters.page - 1) * pageSize;
   // Join exact edition identity before paginating; select only approved public facts.
   const [rows, countries] = await Promise.all([
     database.$queryRaw<AnnouncementRow[]>`
-      SELECT publication."createdAt" AS "publishedAt", publication.fields,
+      SELECT publication.id, publication."createdAt" AS "publishedAt", publication.fields,
              festival.slug, edition.year, festival.name, festival."officialUrl"
       FROM "CatalogPublication" publication
       JOIN "Festival" festival ON festival.slug = publication."festivalSlug"
@@ -158,7 +160,7 @@ export async function readPublicAnnouncements(
       AND edition."recordState" IN ('CURRENT', 'ARCHIVED')
       ${country} ${period} ${artist}
       ORDER BY publication."createdAt" DESC, publication.id DESC
-      LIMIT ${ANNOUNCEMENTS_PAGE_SIZE + 1} OFFSET ${offset}
+      LIMIT ${pageSize + 1} OFFSET ${offset}
     `,
     database.festival.findMany({
       where: { editions: { some: { recordState: { in: ["CURRENT", "ARCHIVED"] } } } },
@@ -169,8 +171,8 @@ export async function readPublicAnnouncements(
   ]);
   return {
     countries,
-    hasNext: rows.length > ANNOUNCEMENTS_PAGE_SIZE && filters.page < ANNOUNCEMENTS_MAX_PAGE,
-    entries: rows.slice(0, ANNOUNCEMENTS_PAGE_SIZE).map(({ fields, publishedAt, ...entry }) => ({
+    hasNext: rows.length > pageSize && filters.page < ANNOUNCEMENTS_MAX_PAGE,
+    entries: rows.slice(0, pageSize).map(({ fields, publishedAt, ...entry }) => ({
       ...entry,
       publishedAt: publishedAt.toISOString(),
       categories: publicCategories(fields),

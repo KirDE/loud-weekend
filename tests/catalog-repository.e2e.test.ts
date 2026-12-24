@@ -11,6 +11,7 @@ import { catalogSeed, festival } from "./support/catalog.ts";
 import { createIngestionRun, recordIngestionCandidate } from "../lib/ingestion/repository.ts";
 import { publishAdminFestivalChange } from "../lib/catalog/publication.ts";
 import type { IngestionResult } from "../lib/ingestion/types.ts";
+import { GET as readAnnouncementsFeed } from "../app/announcements/feed.xml/route.ts";
 import sitemap from "../app/sitemap.ts";
 import { importLineupDays } from "../lib/catalog/lineup-days-import.ts";
 import { createPublication } from "../lib/catalog/publication.ts";
@@ -116,6 +117,48 @@ test("the sitemap includes only public festival editions and seasons", async () 
     }
   } finally {
     await db.festivalEdition.deleteMany({ where: { id: { in: inserted } } });
+  }
+});
+
+test("the announcements feed lists only changes of public festival editions", async () => {
+  const festivalSlug = "synthetic-fest";
+  const { id: festivalId } = await db.festival.findUniqueOrThrow({ where: { slug: festivalSlug } });
+  const tracked = await db.festivalEdition.create({
+    data: {
+      festivalId,
+      year: 2030,
+      status: "TBA",
+      ticketStatus: "UNKNOWN",
+      recordState: "TRACKING",
+      completeness: "TBA",
+      sourceUpdatedAt: new Date(),
+    },
+  });
+  try {
+    const publish = (editionYear: number, field: string) =>
+      db.catalogPublication.create({
+        data: {
+          source: "ADMIN",
+          sourceId: `feed:${randomUUID()}`,
+          festivalSlug,
+          editionYear,
+          actorLabel: "private fixture editor",
+          fields: [field],
+          evidence: { notes: "private fixture notes" },
+        },
+      });
+    const shown = await publish(2026, "dateLabel");
+    const hidden = [await publish(2030, "dateLabel"), await publish(2026, "city")];
+    const response = await readAnnouncementsFeed(
+      new Request("https://loudweekend.eu/announcements/feed.xml"),
+    );
+    const feed = await response.text();
+    assert.ok(feed.includes(`:publication:${shown.id}</id>`));
+    assert.ok(feed.includes(`<updated>${shown.createdAt.toISOString()}</updated>`));
+    for (const { id } of hidden) assert.ok(!feed.includes(id));
+    assert.doesNotMatch(feed, /private fixture/);
+  } finally {
+    await db.festivalEdition.delete({ where: { id: tracked.id } });
   }
 });
 
