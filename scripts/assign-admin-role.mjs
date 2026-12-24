@@ -3,8 +3,9 @@ import { isOperatorEmail } from "../lib/admin-operator-identity.ts";
 
 const [emailArg, roleArg, confirmation] = process.argv.slice(2);
 const email = emailArg?.trim().toLowerCase();
-const role = roleArg?.toUpperCase();
-if (!email || !["USER", "EDITOR", "ADMIN"].includes(role) || confirmation !== "--confirm") {
+const roles = /** @type {const} */ (["USER", "EDITOR", "ADMIN"]);
+const role = roles.find((name) => name === roleArg?.toUpperCase());
+if (!email || !role || confirmation !== "--confirm") {
   console.error("Usage: npm run admin:assign-role -- user@example.com USER|EDITOR|ADMIN --confirm");
   process.exit(2);
 }

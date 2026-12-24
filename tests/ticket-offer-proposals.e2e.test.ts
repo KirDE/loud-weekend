@@ -363,7 +363,7 @@ test("explicit review validates revision and authorization, audits and supports 
 });
 
 test("actual HTTP handlers: session-derived review through durable DB audit and approved readback", async () => {
-  // @ts-expect-error Test-only JavaScript route loader executes transpiled actual handlers.
+  // Test-only JavaScript route loader executes transpiled actual handlers.
   const { loadReviewRoute } = await import("./support/ticket-offer-review-routes.mjs");
   const { rejectUntrustedOrigin } = await import("../lib/request-origin.ts");
   const store = await import("../lib/ingestion/ticket-offer-proposal-store.ts");

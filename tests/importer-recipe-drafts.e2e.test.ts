@@ -100,7 +100,6 @@ import {
 } from "../lib/ingestion/recipes/review-receipt.ts";
 import { rejectRecipeReview } from "../lib/ingestion/recipes/review-rejection.ts";
 import { supersedeRecipeReview } from "../lib/ingestion/recipes/review-supersession.ts";
-// @ts-expect-error Legacy review queue CLI is implemented as an untyped ES module.
 import { readReviewQueue } from "../lib/ingestion/review-queue.mjs";
 import {
   publishReviewedHeadlinerAdditions,
