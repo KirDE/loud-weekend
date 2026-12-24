@@ -1,3 +1,4 @@
+import "dotenv/config";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { requireLocalDisposableDatabase } from "./disposable-db.ts";
 import { seedCatalog } from "./seed-catalog.ts";
