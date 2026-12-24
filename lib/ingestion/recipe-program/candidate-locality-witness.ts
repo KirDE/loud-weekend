@@ -1,8 +1,18 @@
-import { contains, load, type CheerioAPI } from "cheerio";
+import { contains, type CheerioAPI } from "cheerio";
+import type { AnyNode } from "domhandler";
 import { z } from "zod";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
 import { admissionVisible, htmlChildren } from "../recipes/admission-evidence.ts";
 import { calendarInterval } from "../recipes/closed-date-range.ts";
+import {
+  everyBranch,
+  isInside,
+  loadPage,
+  nestsWithinLimit,
+  removeBranches,
+  withCompactText,
+  withLabel,
+} from "../recipes/page-branches.ts";
 import { readVisibleLineupText } from "../recipes/scoped-lineup-links.ts";
 import type { FestivalCandidate } from "../types.ts";
 import {
@@ -84,9 +94,9 @@ function sameInterval(left: DateAndCity["interval"], right: DateAndCity["interva
 }
 
 function visibleStatement(html: CheerioAPI, selected: Selection) {
-  if (selected.closest(metadata).length || !admissionVisible(html, selected)) return;
+  if (isInside(html, selected, metadata) || !admissionVisible(html, selected)) return;
   const copy = copyVisibleDescendants(html, selected);
-  copy.find(metadata).remove();
+  removeBranches(copy.find(metadata));
   return text(renderedTicketText(copy));
 }
 
@@ -98,26 +108,29 @@ function hasConsistentSite(
 ) {
   const descendants = region.find("*");
   if (descendants.length > MAX_SCOPED_EVIDENCE_ELEMENTS) return false;
-  return descendants
-    .add(region)
-    .toArray()
-    .every((node) => {
-      const statement = visibleStatement(html, html(node));
-      if (!statement) return true;
-      const other = readDateAndCity(statement, separator);
-      const dates = other?.interval ?? readDottedRange(statement);
-      return (
-        !dates || (sameInterval(proof.interval, dates) && (!other || proof.city === other.city))
-      );
-    });
+  // A range with its city is short and starts with a day.
+  const dated = withCompactText(
+    descendants.add(region),
+    (value) => /^\d.{0,199}$/u.test(value),
+    (node) => admissionVisible(html, html(node)) && !isInside(html, html(node), metadata),
+  );
+  return dated.toArray().every((node) => {
+    const statement = visibleStatement(html, html(node));
+    if (!statement) return true;
+    const other = readDateAndCity(statement, separator);
+    const dates = other?.interval ?? readDottedRange(statement);
+    return !dates || (sameInterval(proof.interval, dates) && (!other || proof.city === other.city));
+  });
 }
 
 function hasConsistentPageStatements(html: CheerioAPI, proof: DateAndCity, separator: string) {
   const statements = html("body").find('p,h1,h2,h3,h4,h5,h6,[role="heading"]');
-  if (statements.length > MAX_VISIBLE_DATE_STATEMENTS) return false;
+  if (statements.length > MAX_VISIBLE_DATE_STATEMENTS || !nestsWithinLimit(statements))
+    return false;
+  const current = new WeakMap<AnyNode, boolean>();
   return statements.toArray().every((node) => {
     const selected = html(node);
-    if (selected.closest("details, aside, nav, [role='navigation']").length) return true;
+    if (isInside(html, selected, "details, aside, nav, [role='navigation']")) return true;
     const statement = visibleStatement(html, selected);
     if (!statement) return true;
     const datedCity = readDateAndCity(statement, separator);
@@ -125,18 +138,18 @@ function hasConsistentPageStatements(html: CheerioAPI, proof: DateAndCity, separ
     return (
       !dates ||
       dates.year !== proof.interval.year ||
-      !hasCurrentEditionMarkers(
-        html,
-        selected.add(selected.parentsUntil("html")),
-        proof.interval.year,
-      ) ||
+      !everyBranch(selected, current, (part) => {
+        const branch = html(part);
+        return branch.is("html") || hasCurrentEditionMarkers(html, branch, proof.interval.year);
+      }) ||
       (sameInterval(proof.interval, dates) && (!datedCity || proof.city === datedCity.city))
     );
   });
 }
 
 function visibleText(html: CheerioAPI, selected: Selection) {
-  if (selected.closest(metadata).length || selected.find(metadata).length) return;
+  if (selected.length !== 1 || selected.closest(metadata).length || selected.find(metadata).length)
+    return;
   const value = readVisibleLineupText(html, selected, renderedTicketText);
   const aria = selected.attr("aria-label");
   if (
@@ -155,9 +168,11 @@ function readSite(
 ) {
   const matching = html(site.scope);
   if (matching.length > MAX_REGION_MATCHES) return;
-  const regions = matching.filter(
-    (_, node) =>
-      visibleText(html, htmlChildren(html(node), site.label.selector)) === site.label.text,
+  const regions = withLabel(
+    matching,
+    (region) => htmlChildren(region, site.label.selector),
+    site.label.text,
+    (label) => visibleText(html, label) === site.label.text,
   );
   const region = regions.get(0);
   if (
@@ -182,10 +197,7 @@ function readSite(
     contains(labelNode, statementNode)
   )
     return;
-  const textDescendants = label
-    .find("*")
-    .add(selected.find("*"))
-    .filter((_, node) => Boolean(text(html(node).text())));
+  const textDescendants = withCompactText(label.find("*").add(selected.find("*")), Boolean);
   const branches = label
     .add(selected)
     .add(label.parentsUntil("html"))
@@ -209,7 +221,7 @@ export function readVisibleLocalityWitness(
   rule: z.infer<typeof visibleLocalityAuthority>,
   editionYear: number,
 ) {
-  const html = load(document.body);
+  const html = loadPage(document.body);
   const title = html("title");
   const observedTitle = text(title.text());
   const titleYears = observedTitle.match(/\b20\d{2}\b/gu);

@@ -1,10 +1,10 @@
-import { load } from "cheerio";
 import { z } from "zod";
 import { captureIdentity, programPage, captureTimestamp, sha256Text } from "../recipes/capture.ts";
 import {
   closedDateStatementFormats,
   readDateRangeEvidence,
 } from "../recipes/date-range-evidence.ts";
+import { loadPage } from "../recipes/page-branches.ts";
 import type { FestivalCandidate } from "../types.ts";
 import { programEvidenceLocator } from "./evidence.ts";
 import type { RecipeProgramDocument } from "./protocol.ts";
@@ -156,7 +156,7 @@ export function verifyProgramDateEvidence(
   )
     return blocked("programCaptureMismatch");
 
-  const html = load(body);
+  const html = loadPage(body);
   const canonical = html('link[rel~="canonical" i]');
   if (
     html("base[href]").length ||

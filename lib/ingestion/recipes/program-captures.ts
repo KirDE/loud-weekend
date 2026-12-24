@@ -1,4 +1,3 @@
-import { load } from "cheerio";
 import { recipeProgramDeadline } from "../recipe-program/runner.ts";
 import {
   collectSequence,
@@ -21,6 +20,7 @@ import {
   provesProgramHtmlChainLink,
   type ProgramHtmlDiscovery,
 } from "./program-html-links.ts";
+import { loadPage } from "./page-branches.ts";
 import { RecipeReplayError } from "./replay.ts";
 import {
   optionalProgramHtml,
@@ -302,5 +302,5 @@ export function provesLinkedTextRoute(binding: RecipeBinding, parent: Capture) {
   const { linkedText, origin, entryPath } = binding;
   if (!linkedText || parent.format !== "html" || parent.url !== origin + entryPath) return false;
   const { documentPath, selector } = linkedText;
-  return linksModuleScript(load(parent.body), selector, [documentPath, origin + documentPath]);
+  return linksModuleScript(loadPage(parent.body), selector, [documentPath, origin + documentPath]);
 }

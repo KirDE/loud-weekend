@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { verifyProgramCandidateEvidence } from "../lib/ingestion/recipe-program/candidate-evidence.ts";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
+import { withinCpuBudget } from "./support/cpu-budget.ts";
 import { proposedCandidate } from "./support/proposed-candidate.ts";
 
 const source = {
@@ -274,6 +275,25 @@ test("a separate lineup region cannot offer visibly archived credits as the curr
   ]) {
     assert.equal(verify(body, candidate, lineupProof, approvedLineup).status, "verified");
   }
+});
+
+test("headings around a separate lineup that contain each other are not read repeatedly", () => {
+  const { dateStatement: _, ...shared } = approvedLineup.evidenceAuthority;
+  const evidenceAuthority = { ...shared, editionText: "Edition 2027" };
+  const candidate = { ...withCredits, startDate: "2027-07-08", endDate: "2027-07-11" };
+  const proof = { ...lineupProof, edition: "em", interval: "strong" };
+  const read = (levels) => {
+    const body = fixture({
+      heading: "Alojamientos",
+      extraDates: "<em>Edition 2027</em><strong>08-11.07.2027</strong>",
+      extraContexts: "<i></i>".repeat(600),
+      credits,
+    }).replace('<section id="lineup">', '<div role="heading">'.repeat(levels) + "$&");
+    const approved = { ...approvedLineup, evidenceAuthority };
+    return withinCpuBudget(() => verify(body, candidate, proof, approved)).status;
+  };
+  assert.equal(read(7), "verified");
+  assert.equal(read(600), "blocked");
 });
 
 test("a separate performer claim requires unique visible individual credits in the approved region", () => {

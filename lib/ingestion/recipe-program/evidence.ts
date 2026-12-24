@@ -1,4 +1,4 @@
-import { load, type CheerioAPI } from "cheerio";
+import type { CheerioAPI } from "cheerio";
 import { z } from "zod";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
 import type { FestivalCandidate } from "../types.ts";
@@ -8,6 +8,7 @@ import {
   readNamedDateRange,
 } from "../recipes/admission-evidence.ts";
 import { captureTimestamp, sha256Text } from "../recipes/capture.ts";
+import { loadPage, nestsWithinLimit, removeBranches } from "../recipes/page-branches.ts";
 import type { diagnoseRecipeReplay } from "../recipes/replay.ts";
 import { MAX_DOCUMENT_URL_LENGTH, MAX_FIELD_VALUES } from "../recipes/schema.ts";
 import { readVisibleLineupText } from "../recipes/scoped-lineup-links.ts";
@@ -97,24 +98,8 @@ const blocked = (reason: Reason) => ({ status: "blocked" as const, reason });
 const normalize = (text: string) => text.normalize("NFC").replace(/\s+/gu, " ").trim();
 const identity = (text: string) => normalize(text).toLowerCase();
 
-function visible(html: CheerioAPI, selected: Selection) {
-  if (!admissionVisible(html, selected)) return false;
-  const opacity = /^(?:0+(?:\.0*)?|\.0+)%?(?:\s*!important)?$/iu;
-  return [...selected.parents().toArray(), ...selected.toArray()].every(
-    (node) => !opacity.test(html(node).css("opacity")?.trim() ?? ""),
-  );
-}
-
 function witnessText(html: CheerioAPI, selected: Selection) {
-  if (
-    !visible(html, selected) ||
-    selected.attr("aria-labelledby") !== undefined ||
-    selected
-      .find("*")
-      .toArray()
-      .some((part) => !visible(html, html(part)))
-  )
-    return;
+  if (selected.attr("aria-labelledby") !== undefined) return;
   const text = readVisibleLineupText(html, selected, renderedTicketText);
   const aria = selected.attr("aria-label");
   if (aria === undefined || normalize(aria) === text) return text;
@@ -142,9 +127,11 @@ function confirmItems(
   const paths = new Set<string>();
   const names = new Set<string>();
   let index = 0;
-  for (const node of scope.find("a[href]").toArray()) {
+  const links = scope.find("a[href]");
+  if (!nestsWithinLimit(links)) return false;
+  for (const node of links.toArray()) {
     const link = html(node);
-    if (!visible(html, link)) continue;
+    if (!admissionVisible(html, link)) continue;
     const href = link.attr("href") ?? "";
     const target = URL.parse(href, source);
     if (!target || !target.pathname.toLowerCase().startsWith(prefix.toLowerCase())) continue;
@@ -163,10 +150,7 @@ function confirmItems(
       return false;
 
     const displayed = link.clone();
-    displayed
-      .find("*")
-      .filter((_, part) => !visible(html, html(part)))
-      .remove();
+    removeBranches(displayed.find("*").filter((_, part) => !admissionVisible(html, html(part))));
     const value = normalize(renderedTicketText(displayed));
     const aria = link.attr("aria-label");
     const key = identity(value);
@@ -217,7 +201,7 @@ export function verifyProgramLineupEvidence(
   )
     return blocked("programCaptureMismatch");
 
-  const html = load(document.body);
+  const html = loadPage(document.body);
   const canonical = html('link[rel~="canonical" i]');
   if (
     html("base[href]").length ||
@@ -228,14 +212,20 @@ export function verifyProgramLineupEvidence(
     return blocked("programCaptureMismatch");
 
   const scope = html(proof.scope);
+  if (scope.length !== 1) return blocked("programLineupUnproven");
   const heading = scope.find(proof.heading.selector);
   const continuation = scope.find(proof.continuation.selector);
-  const dateNodes = html(proof.interval.selector).filter((_, node) => visible(html, html(node)));
+  const dateNodes = html(proof.interval.selector).filter((_, node) =>
+    admissionVisible(html, html(node)),
+  );
   const dates = visibleInterval(witnessText(html, dateNodes), proof.interval.rangeText);
   if (
-    scope.length !== 1 ||
+    // Overlaps are looked up among all ancestors, so first require the single nodes that can pass.
+    !dates ||
+    heading.length !== 1 ||
+    continuation.length !== 1 ||
     !scope.closest("body").length ||
-    !visible(html, scope) ||
+    !admissionVisible(html, scope) ||
     !heading.is("h1,h2,h3,h4,h5,h6") ||
     overlaps(heading, continuation) ||
     overlaps(heading, dateNodes) ||
@@ -246,7 +236,6 @@ export function verifyProgramLineupEvidence(
     witnessText(html, continuation) !== proof.continuation.text ||
     proof.continuation.text !== normalize(continuationText) ||
     !dateNodes.closest("body").length ||
-    !dates ||
     !dates.startDate.startsWith(`${editionYear}-`) ||
     dates.startDate !== proof.interval.startDate ||
     dates.endDate !== proof.interval.endDate ||

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { isCalendarDate } from "../../domain/edition-dates.ts";
 import { validateGenericLineup } from "../lineup-quality.ts";
 import { admissionVisible } from "../recipes/admission-evidence.ts";
+import { isInside } from "../recipes/page-branches.ts";
 
 const MAX_SCRIPTS = 16;
 const MAX_SCRIPT_BYTES = 64 * 1024;
@@ -60,7 +61,7 @@ function readDocumentRecords(html: CheerioAPI) {
       script.attr("type")?.trim().toLowerCase() === "application/ld+json" &&
       !script.is("[hidden],[inert],[src],[style]") &&
       script.attr("aria-hidden")?.trim().toLowerCase() !== "true" &&
-      script.closest("head,body").length > 0 &&
+      isInside(html, script, "head,body") &&
       admissionVisible(html, script.parent())
     );
   });

@@ -3,6 +3,7 @@ import type { AnyNode } from "domhandler";
 import { isCalendarDate } from "../../domain/edition-dates.ts";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
 import { admissionVisible, namedCalendarRange } from "./admission-evidence.ts";
+import { withLabel } from "./page-branches.ts";
 
 export const closedDateStatementFormats = [
   "englishOrdinalRange",
@@ -139,8 +140,11 @@ function scopedSelection(html: CheerioAPI, selector: string, scope?: VisibleStat
   if (candidates.length > MAX_SCOPE_MATCHES) return;
   const { label } = scope;
   const matched = label
-    ? candidates.filter(
-        (_, node) => visibleText(html, html(node).find(label.selector)) === text(label.text),
+    ? withLabel(
+        candidates,
+        (region) => region.find(label.selector),
+        label.text,
+        (found) => visibleText(html, found) === text(label.text),
       )
     : candidates;
   if (matched.length === 1 && admissionVisible(html, matched)) return matched.find(selector);

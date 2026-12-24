@@ -980,6 +980,15 @@ Replay accepts well-formed Unicode capture text only. Its SHA-256 covers the
 UTF-8 encoding of exactly the text fed to the parser; invalid UTF-16 surrogate
 code units are rejected, not silently replaced during hashing.
 
+A source decides how large and how deeply nested its page is, so evidence checks
+must not read shared ancestors or content again for every match. Like browsers,
+the host stops nesting at 512 levels and places deeper elements beside their
+parents. The content of a template below that depth is not kept. Field matches,
+act links, headings, date statements, organizer paragraphs and ticket cards that
+contain each other more than eight levels deep are ambiguous and fail closed.
+Where an approved selector can also match ordinary wrappers, only the matches
+with the wanted text count.
+
 For mixed-edition HTML, set the step's `section` selector to the specific
 edition container. It must select exactly one element in the capture; year and
 field readers are then HTML-only and each selector starts at a direct child

@@ -1,4 +1,4 @@
-import { load, type CheerioAPI } from "cheerio";
+import type { CheerioAPI } from "cheerio";
 import type { AnyNode } from "domhandler";
 import { isCalendarDate } from "../../domain/edition-dates.ts";
 import {
@@ -14,6 +14,7 @@ import type { Capture } from "./capture.ts";
 import { readClosedDateRange } from "./closed-date-range.ts";
 import { readGroupedLineup } from "./grouped-lineup-evidence.ts";
 import { readLinkedLineup } from "./linked-lineup-evidence.ts";
+import { everyBranch, loadPage, nestsWithinLimit, removeBranches } from "./page-branches.ts";
 import { readScopedLineupLinks, readVisibleLineupText } from "./scoped-lineup-links.ts";
 import {
   MAX_FIELD_VALUES,
@@ -26,7 +27,7 @@ import type { RecipeBinding, RecipeStep } from "./schema.ts";
 
 type Document = {
   capture: Capture;
-  html?: ReturnType<typeof load>;
+  html?: CheerioAPI;
   json?: unknown;
   hash: string;
 };
@@ -205,7 +206,7 @@ function jsonDocument(input: string): unknown {
 
 function openDocument(capture: Capture, hash: string): Document {
   return capture.format === "html"
-    ? { capture, hash, html: load(capture.body) }
+    ? { capture, hash, html: loadPage(capture.body) }
     : { capture, hash, json: jsonDocument(capture.body) };
 }
 
@@ -246,12 +247,19 @@ function excludedTextNode(html: CheerioAPI, node: AnyNode, organizer: boolean) {
   );
 }
 
+const textBranches = new WeakMap<AnyNode, boolean>();
+const organizerTextBranches = new WeakMap<AnyNode, boolean>();
+
+function inVisibleText(html: CheerioAPI, selected: HtmlSelection, organizer = false) {
+  const known = organizer ? organizerTextBranches : textBranches;
+  return everyBranch(selected, known, (part) => !excludedTextNode(html, part, organizer));
+}
+
 function requireVisibleText(html: CheerioAPI, node: AnyNode, organizer = false) {
   const element = html(node);
   if (
-    [...element.parents().toArray(), node, ...element.find("*").toArray()].some((part) =>
-      excludedTextNode(html, part, organizer),
-    )
+    !inVisibleText(html, element, organizer) ||
+    !inVisibleText(html, element.find("*"), organizer)
   ) {
     throw new EvidenceError("Hidden or non-content field evidence");
   }
@@ -263,9 +271,9 @@ function exactCanonical(html: CheerioAPI, url: string) {
 }
 
 function verifyAssetPins(
-  html: ReturnType<typeof load>,
+  html: CheerioAPI,
   origin: string,
-  matches: ReturnType<ReturnType<typeof load>>,
+  matches: HtmlSelection,
   pins: NonNullable<HtmlReader["assetPins"]>,
 ) {
   const allowRelative = !html("base[href]").length;
@@ -296,7 +304,7 @@ function verifyAssetPins(
   if (seen.size !== pins.length) throw new EvidenceError("Missing lineup asset evidence");
 }
 
-function readCorroboratedCards(html: ReturnType<typeof load>, reader: HtmlReader) {
+function readCorroboratedCards(html: CheerioAPI, reader: HtmlReader) {
   const proof = reader.cardProof!;
   const container = html(proof.container);
   const cards = htmlChildren(container, reader.selector);
@@ -308,15 +316,6 @@ function readCorroboratedCards(html: ReturnType<typeof load>, reader: HtmlReader
   ) {
     throw new EvidenceError("Missing or ambiguous lineup cards");
   }
-  const visible = (element: ReturnType<ReturnType<typeof load>>, includeChildren = false) =>
-    [
-      ...element.parents().toArray(),
-      ...element.toArray(),
-      ...(includeChildren ? element.find("*").toArray() : []),
-    ].every(
-      (node) =>
-        !hidden(html(node).attr() ?? {}) && !html(node).is("script, style, template, noscript"),
-    );
   const seen = new Set<string>();
   const targets = new Set<string>();
   return cards.toArray().map((node) => {
@@ -330,8 +329,9 @@ function readCorroboratedCards(html: ReturnType<typeof load>, reader: HtmlReader
       caption.length !== 1 ||
       link.length !== 1 ||
       !link.is("a") ||
-      !visible(caption, true) ||
-      !visible(link) ||
+      !inVisibleText(html, caption) ||
+      !inVisibleText(html, caption.find("*")) ||
+      !inVisibleText(html, link) ||
       !label ||
       label.length > 100 ||
       /\b(?:19|20)[0-9]{2}\b/.test(label) ||
@@ -355,7 +355,8 @@ function selectHtmlMatches(html: CheerioAPI, selector: string, section?: string)
     if (matches.length !== 1) throw new EvidenceError("Missing or ambiguous edition section");
     matches = htmlChildren(matches, selector);
   }
-  if (matches.length > MAX_FIELD_VALUES) throw new EvidenceError("Too many field matches");
+  if (matches.length > MAX_FIELD_VALUES || !nestsWithinLimit(matches))
+    throw new EvidenceError("Too many field matches");
   return matches;
 }
 
@@ -372,18 +373,13 @@ function readValues(
     const matches = selectHtmlMatches(html, reader.selector, section);
     if (reader.assetPins)
       verifyAssetPins(html, new URL(doc.capture.url).origin, matches, reader.assetPins);
+    const shown = new WeakMap<AnyNode, boolean>();
     return matches.toArray().map((node) => {
       const element = html(node);
       if (strictText) {
         requireVisibleText(html, node, strictText === "organizer");
       } else if (reader.attribute || reader.yearAffixes) {
-        if (
-          hidden(element.attr() ?? {}) ||
-          element
-            .parents()
-            .toArray()
-            .some((parent) => hidden(parent.attribs))
-        ) {
+        if (!everyBranch(element, shown, (part) => !hidden(html(part).attr() ?? {}))) {
           throw new EvidenceError("Hidden field evidence");
         }
       }
@@ -442,18 +438,17 @@ function organizerDefinition(
   const marker = label + " ";
   const foldedLabel = label.toLowerCase();
   const main = html("main");
-  const title = main.find("h1");
-  if (main.length !== 1 || title.length !== 1)
+  if (main.length !== 1 || main.find("h1").length !== 1)
     throw new EvidenceError("Missing or ambiguous organizer terms");
-  const clauses = main.find("p").filter((_, node) => {
+  const title = main.find("h1");
+  const paragraphs = main.find("p");
+  if (!nestsWithinLimit(paragraphs))
+    throw new EvidenceError("Missing or ambiguous organizer definition");
+  const clauses = paragraphs.filter((_, node) => {
     const paragraph = html(node);
-    if ([node, ...paragraph.parents().toArray()].some((part) => excludedTextNode(html, part, true)))
-      return false;
+    if (!inVisibleText(html, paragraph, true)) return false;
     const visible = paragraph.clone();
-    visible
-      .find("*")
-      .filter((_, part) => excludedTextNode(html, part, true))
-      .remove();
+    removeBranches(visible.find("*").filter((_, part) => excludedTextNode(html, part, true)));
     const text = normalizeRecipeText(visible.text()).toLowerCase();
     const boundary = text[foldedLabel.length];
     return text.startsWith(foldedLabel) && (boundary === undefined || !/\w/u.test(boundary));
@@ -609,6 +604,7 @@ function verifyLineupCardDocument(step: RecipeStep, doc: Document, year: number)
     throw new EvidenceError("Missing lineup HTML scope");
   }
   const main = html("main");
+  if (main.length !== 1) throw new EvidenceError("Unproven lineup edition or document identity");
   const section = html(step.section);
   const titles = html("title");
   const heading = selectHtmlMatches(html, step.edition.selector, step.section);
@@ -616,16 +612,15 @@ function verifyLineupCardDocument(step: RecipeStep, doc: Document, year: number)
     before: step.edition.yearAffixes.before.toLowerCase(),
     after: step.edition.yearAffixes.after.toLowerCase(),
   };
+  const mainHeadings = main.find("h1,h2,h3,h4,h5,h6");
+  if (!nestsWithinLimit(mainHeadings)) throw new EvidenceError("Ambiguous lineup headings");
   // The unscoped read can only reject competing edition headings.
-  const editionHeadings = main
-    .find("h1,h2,h3,h4,h5,h6")
-    .filter((_, node) =>
-      /^[1-9][0-9]{3}$/.test(
-        affixedYear(normalizeRecipeText(html(node).text()).toLowerCase(), headingAffixes),
-      ),
-    );
+  const editionHeadings = mainHeadings.filter((_, node) =>
+    /^[1-9][0-9]{3}$/.test(
+      affixedYear(normalizeRecipeText(html(node).text()).toLowerCase(), headingAffixes),
+    ),
+  );
   if (
-    main.length !== 1 ||
     section.closest("main").get(0) !== main.get(0) ||
     !exactCanonical(html, doc.capture.url) ||
     html("base[href]").length ||
@@ -838,13 +833,9 @@ function verifyEdition(
         throw new EvidenceError("Missing linked lineup section");
       }
       const section = html(step.section);
-      const heading = readVisibleLineupText(html, section.find(step.edition.selector));
-      if (
-        section.length !== 1 ||
-        !heading ||
-        html("base[href]").length ||
-        !exactCanonical(html, doc.capture.url)
-      ) {
+      const heading =
+        section.length === 1 && readVisibleLineupText(html, section.find(step.edition.selector));
+      if (!heading || html("base[href]").length || !exactCanonical(html, doc.capture.url)) {
         throw new EvidenceError("Unproven linked lineup edition or document identity");
       }
       marker = heading;

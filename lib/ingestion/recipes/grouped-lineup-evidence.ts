@@ -2,6 +2,7 @@ import type { CheerioAPI } from "cheerio";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
 import { admissionEnabled, admissionVisible, htmlChildren } from "./admission-evidence.ts";
 import { readClosedIntervalDay, type calendarInterval } from "./closed-date-range.ts";
+import { nestsWithinLimit } from "./page-branches.ts";
 import { MAX_DOCUMENT_URL_LENGTH, MAX_FIELD_VALUES, type RecipeStep } from "./schema.ts";
 import { readVisibleLineupText } from "./scoped-lineup-links.ts";
 
@@ -101,8 +102,10 @@ export function readGroupedLineup(
       readClosedIntervalDay(heading, rule.date.order, rule.date.month.name, rule.weekdays, range);
     if (!day || dates.has(day)) return;
     dates.add(day);
-    const anchors = new Set(container.find(rule.anchorSelector).toArray());
-    if (!anchors.size || labels.size + anchors.size > MAX_FIELD_VALUES) return;
+    const acts = container.find(rule.anchorSelector);
+    const anchors = new Set(acts.toArray());
+    if (!nestsWithinLimit(acts) || !anchors.size || labels.size + anchors.size > MAX_FIELD_VALUES)
+      return;
     const missedActLink = container
       .find("a[href]")
       .toArray()

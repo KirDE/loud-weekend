@@ -8,6 +8,7 @@ import {
 } from "../lib/ingestion/recipe-program/candidate-evidence.ts";
 import { readProgramCandidate } from "../lib/ingestion/recipe-program/candidate-result.ts";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
+import { withinCpuBudget } from "./support/cpu-budget.ts";
 import { proposedCandidate } from "./support/proposed-candidate.ts";
 
 const body = await readFile(
@@ -335,6 +336,27 @@ test("an explicitly sold-out ordinary pass requires no competing enabled checkou
   assert.equal(verify(explicit, candidate).status, "verified");
 });
 
+test("a sold-out mark in capitals is recognized in every alphabet", () => {
+  for (const [approved, shown] of [
+    ["Εκτός αποθέματος", "Εκτός αποθέματος"],
+    ["Εκτος αποθεματος", "ΕΚΤΟΣ ΑΠΟΘΕΜΑΤΟΣ"],
+    ["ΕΚΤΟΣ ΑΠΟΘΕΜΑΤΟΣ", "ΕΚΤΟΣ <b>ΑΠΟΘΕΜΑΤΟΣ</b>"],
+    // No single character exists for this capital letter with both marks, but one does in lowercase.
+    ["ΠΡΩΤΟΜΑ\u03aa\u0301Α", "ΠΡΩΤΟΜΑ\u03aa\u0301Α"],
+    ["TÜKENDİ BİLET", "TÜKENDİ BİLET"],
+  ]) {
+    const admission = { ...evidenceAuthority.admission, soldOutText: approved };
+    const rule = { ...authority, evidenceAuthority: { ...evidenceAuthority, admission } };
+    const read = (page, ticketStatus) =>
+      verify(page, proposed({ ticketStatus }), sourceProof, rule).status;
+    const marked = rewrite((html) => html(ordinary).append(`<p>${shown}</p>`));
+    assert.equal(read(marked, "available"), "blocked", shown);
+    const closed = load(marked);
+    closed(checkout).remove();
+    assert.equal(read(closed.html(), "sold_out"), "verified", shown);
+  }
+});
+
 test("stock claims require the visible regular product, paid price and exact enabled checkout", () => {
   const candidate = proposed();
   const bad = [
@@ -387,6 +409,25 @@ test("the approved current section cannot be selected around a competing current
     );
   });
   assert.equal(verify(repeatedEditionTitle, candidate).status, "verified");
+});
+
+test("many headings below shared ancestors do not repeat the search for their section", () => {
+  const read = (text) => {
+    const headings = `<i class="straight-line-wrapper">${text}</i>`.repeat(2000);
+    const crowded = rewrite((html) =>
+      html(".mor-price-section").append("<b>".repeat(2000) + headings + "</b>".repeat(2000)),
+    );
+    return withinCpuBudget(() => verify(crowded)).status;
+  };
+  assert.equal(read("Other"), "verified");
+  assert.equal(read("Masters of Rock 2027"), "blocked");
+});
+
+test("a broad heading marker may also match the ordinary wrappers around the page", () => {
+  const admission = { ...evidenceAuthority.admission, headingMarker: "span" };
+  const approved = { ...authority, evidenceAuthority: { ...evidenceAuthority, admission } };
+  const page = "<span>".repeat(20) + body;
+  assert.equal(verify(page, proposed(), sourceProof, approved).status, "verified");
 });
 
 test("the public website ticket link and its checkout witness are independent", () => {

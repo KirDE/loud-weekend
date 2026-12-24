@@ -1,9 +1,9 @@
-import { load } from "cheerio";
 import type { AnyNode } from "domhandler";
 import { z } from "zod";
 import { admissionEnabled, admissionVisible, htmlChildren } from "../recipes/admission-evidence.ts";
 import type { RecipeCatalogueContext } from "../recipes/catalogue-context.ts";
 import { readClosedDateStatement } from "../recipes/date-range-evidence.ts";
+import { isInside, loadPage } from "../recipes/page-branches.ts";
 import { readVisibleLineupText } from "../recipes/scoped-lineup-links.ts";
 import type { FestivalCandidate } from "../types.ts";
 import {
@@ -68,7 +68,7 @@ export function readCatalogueTitleWitness(
   )
     return;
 
-  const html = load(document.body);
+  const html = loadPage(document.body);
   const canonical = html('link[rel~="canonical" i]');
   const titles = html("title");
   if (
@@ -112,14 +112,14 @@ export function readCatalogueTitleWitness(
       !credit ||
       credit.length > 100 ||
       /[\p{Cc}<>]/u.test(credit) ||
-      labelNode.closest(nonCreditMarkup).length ||
+      isInside(html, labelNode, nonCreditMarkup) ||
       labelNode.find(nonCreditMarkup).length ||
       labelNode.attr("aria-labelledby") !== undefined ||
       (labelNode.attr("aria-label") !== undefined &&
         text(labelNode.attr("aria-label")) !== credit) ||
       link.length !== 1 ||
       !link.is("a[href][title]") ||
-      link.closest(nonCreditMarkup).length ||
+      isInside(html, link, nonCreditMarkup) ||
       !admissionVisible(html, link) ||
       !admissionEnabled(html, link) ||
       fold(card.attr(nameAttribute)) !== fold(credit) ||

@@ -53,6 +53,7 @@ function directPath(href: string | undefined, origin: string) {
 
 function exactArtwork(html: CheerioAPI, root: Selection, rule: Rule, origin: string) {
   const media = root.find(rule.artworkScope);
+  if (media.length !== 1) return false;
   const slide = media.find(rule.slideSelector);
   const mediaElements = media.add(media.find("*"));
   const unusualStyle = mediaElements
@@ -66,7 +67,6 @@ function exactArtwork(html: CheerioAPI, root: Selection, rule: Rule, origin: str
         .some((declaration) => !paddingDeclaration.test(declaration)),
     );
   if (
-    media.length !== 1 ||
     slide.length !== 1 ||
     !admissionVisible(html, slide) ||
     mediaElements.not(staticArtworkTags).length ||
@@ -98,6 +98,7 @@ function publishedDate(label: string | undefined) {
 
 function recapNewsYear(html: CheerioAPI, root: Selection, rule: Rule, origin: string) {
   const news = root.find(rule.newsScope);
+  if (news.length !== 1) return;
   const cards = news.find("a[href]").toArray();
   const newsPrefixes = rule.newsCards.map(({ path }) => path.slice(0, path.lastIndexOf("/") + 1));
   const newsLinks = root.find("a[href]").filter((_, node) => {
@@ -105,7 +106,6 @@ function recapNewsYear(html: CheerioAPI, root: Selection, rule: Rule, origin: st
     return url !== undefined && newsPrefixes.some((prefix) => url.pathname.startsWith(prefix));
   });
   if (
-    news.length !== 1 ||
     !admissionVisible(html, news) ||
     cards.length !== rule.newsCards.length ||
     newsLinks.length !== cards.length ||

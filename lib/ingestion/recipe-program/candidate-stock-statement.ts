@@ -1,8 +1,9 @@
-import { load, type CheerioAPI } from "cheerio";
+import type { CheerioAPI } from "cheerio";
 import { z } from "zod";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
 import { admissionVisible, htmlChildren } from "../recipes/admission-evidence.ts";
 import { sha256Text } from "../recipes/capture.ts";
+import { loadPage } from "../recipes/page-branches.ts";
 import {
   hasCurrentEditionMarkers,
   MAX_SCOPED_EVIDENCE_ELEMENTS,
@@ -273,7 +274,7 @@ export function readStockStatement(
   authority: StockStatementAuthority,
   year: number,
 ) {
-  const html = load(document.body);
+  const html = loadPage(document.body);
   const article = html(authority.article);
   const boundary = html(authority.editorialBoundary.selector);
   const publishedAt = Date.parse(authority.publishedAt);

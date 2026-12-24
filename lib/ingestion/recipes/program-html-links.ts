@@ -1,10 +1,11 @@
-import { load, type CheerioAPI } from "cheerio";
+import type { CheerioAPI } from "cheerio";
 import { z } from "zod";
 import { recipeProgramDeadline, runnerForBinding } from "../recipe-program/runner.ts";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
 import { registeredFollowRoute } from "../registered-follow-route.mjs";
 import { admissionEnabled, admissionVisible } from "./admission-evidence.ts";
 import { programPage, type Capture } from "./capture.ts";
+import { isInside, loadPage, withLabel } from "./page-branches.ts";
 import {
   MAX_DOCUMENT_PATH_LENGTH,
   MAX_DOCUMENT_URL_LENGTH,
@@ -98,18 +99,25 @@ function linkScope(html: CheerioAPI, rule: LinkedChild) {
   }
   const regions = html(rule.scope.selector);
   if (regions.length > MAX_SCOPES) return;
-  const matching = regions.filter((_, node) => {
+  const matching = withLabel(
+    regions,
+    (region) => region.find(rule.scope.heading),
+    rule.scope.text,
+    (heading) => {
+      const headingText = readVisibleLineupText(html, heading, renderedTicketText);
+      return (
+        headingText !== undefined &&
+        label(headingText) === label(rule.scope.text) &&
+        heading.is("h1,h2,h3,h4,h5,h6,[role=heading]") &&
+        !heading.closest(outsideEditorial + "," + inactiveMarkup).length
+      );
+    },
+  ).filter((_, node) => {
     const region = html(node);
-    const heading = region.find(rule.scope.heading);
-    const headingText = readVisibleLineupText(html, heading, renderedTicketText);
     return (
       (region.is(editorialMarkup) || region.closest("main,[role=main]").length > 0) &&
       !region.closest(outsideEditorial).length &&
-      admissionVisible(html, region) &&
-      heading.is("h1,h2,h3,h4,h5,h6,[role=heading]") &&
-      !heading.closest(outsideEditorial + "," + inactiveMarkup).length &&
-      headingText !== undefined &&
-      label(headingText) === label(rule.scope.text)
+      admissionVisible(html, region)
     );
   });
   if (matching.length === 1) return matching;
@@ -140,8 +148,8 @@ function discoverChild(
     const anchor = html(node);
     if (
       !anchor.is("a[href]") ||
-      anchor.closest(inactiveMarkup).length > 0 ||
-      (rule.kind === "firstEditionLink" && anchor.closest(outsideEditorial).length) ||
+      isInside(html, anchor, inactiveMarkup) ||
+      (rule.kind === "firstEditionLink" && isInside(html, anchor, outsideEditorial)) ||
       !admissionVisible(html, anchor) ||
       !admissionEnabled(html, anchor)
     )
@@ -175,7 +183,7 @@ export function discoverProgramHtmlChildren(
     !programPage.safeParse(parent).success
   )
     return { status: "invalid" as const, role: "entry" };
-  const html = load(parent.body);
+  const html = loadPage(parent.body);
   if (html("base[href]").length) return { status: "invalid" as const, role: "entry" };
   if (rules.length === 1) {
     const [required] = rules;
@@ -287,7 +295,7 @@ export function provesProgramHtmlDestination(binding: RecipeBinding, page: Captu
   if (!destination || destination.origin !== binding.origin || destination.href !== url)
     return false;
   if (page.url === url) return true;
-  const html = load(page.body);
+  const html = loadPage(page.body);
   if (html("base[href]").length) return false;
   const link = discoverChild(
     html,
@@ -342,7 +350,7 @@ export function provesProgramHtmlChainLink(binding: RecipeBinding, parent: Captu
     const { role, scope, selector } = chain.second;
     rule = { kind: "pinnedLink", role, scope, selector, targetPath };
   }
-  const html = load(parent.body);
+  const html = loadPage(parent.body);
   if (html("base[href]").length) return false;
   const link = discoverChild(html, binding, rule, parent);
   return link?.outcome === "approved" && link.url === url;

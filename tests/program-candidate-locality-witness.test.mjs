@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { verifyProgramCandidateEvidence } from "../lib/ingestion/recipe-program/candidate-evidence.ts";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
+import { withinCpuBudget } from "./support/cpu-budget.ts";
 
 const url = "https://festival.example.test/secondary/";
 const observedAt = "2026-12-10T02:34:01.288Z";
@@ -163,6 +164,29 @@ test("registered page identity and credible extra date statements cannot be cont
     verify(fixture.replace("</main>", "<h2 hidden>8.–11. Juli 2027</h2></main>")).status,
     "verified",
   );
+});
+
+test("deeply nested statements do not repeat the checks of their shared ancestors", () => {
+  const read = (markup) => {
+    const body = fixture.replace("</body>", "<div>".repeat(400) + markup + "</body>");
+    return withinCpuBudget(() => verify(body)).status;
+  };
+  assert.equal(read("<p>Term</p>".repeat(400)), "verified");
+  assert.equal(read("<p><object>".repeat(400) + "<i></i>".repeat(4000)), "blocked");
+});
+
+test("a large approved region is searched for other dates without reading it for every element", () => {
+  const read = (markup) => {
+    const inner = "<div>".repeat(440) + markup + "x ".repeat(130_000) + "</div>".repeat(440);
+    const body = fixture.replace(
+      "</p></div><p>More resale",
+      "</p>" + inner + "</div><p>More resale",
+    );
+    return withinCpuBudget(() => verify(body)).status;
+  };
+  assert.equal(read("<b>Tickets 2027</b>"), "verified");
+  assert.equal(read("<b hidden>1.–2. Juli 2027</b>"), "verified");
+  assert.equal(read("<b><i hidden>Not</i>1.–2. Juli 2027</b>"), "blocked");
 });
 
 test("each approved site checks complete visible date and city claims regardless of tag", () => {

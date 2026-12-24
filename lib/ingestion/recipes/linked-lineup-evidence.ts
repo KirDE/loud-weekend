@@ -1,6 +1,7 @@
 import type { CheerioAPI } from "cheerio";
 import { isCalendarDate } from "../../domain/edition-dates.ts";
 import { admissionVisible, htmlChildren } from "./admission-evidence.ts";
+import { nestsWithinLimit, removeBranches, withCompactText } from "./page-branches.ts";
 import { MAX_DOCUMENT_URL_LENGTH, MAX_FIELD_VALUES, type RecipeStep } from "./schema.ts";
 
 type Selection = ReturnType<CheerioAPI>;
@@ -82,10 +83,7 @@ function readArtist(
     value = normalized(parts[1]);
   } else {
     const content = anchor.clone();
-    content
-      .find("*")
-      .filter((_, node) => !admissionVisible(html, html(node)))
-      .remove();
+    removeBranches(content.find("*").filter((_, node) => !admissionVisible(html, html(node))));
     value = normalized(content.text());
   }
   if (
@@ -114,23 +112,24 @@ export function readLinkedLineup(html: CheerioAPI, sourceUrl: string, year: numb
     return;
   }
   const heading = visibleText(html, htmlChildren(scope, rule.headingSelector));
-  const calendars = html(rule.calendarSelector).filter((_, node) =>
-    calendarPattern.test(normalized(html(node).text())),
-  );
+  const dated = withCompactText(html(rule.calendarSelector), (text) => calendarPattern.test(text));
+  const links = scope.find("a[href]");
+  if (!nestsWithinLimit(dated) || !nestsWithinLimit(links)) return;
+  const calendars = dated.filter((_, node) => calendarPattern.test(normalized(html(node).text())));
   const calendar = visibleText(html, calendars);
   if (!heading || !calendar) return;
   const dates = readAnnouncementDates(heading, calendar, year, rule);
   if (!dates) return;
 
   const ticketsUrl = source.origin + rule.ticketsPath;
-  const tickets = scope
-    .find("a[href]")
-    .filter((_, node) => [rule.ticketsPath, ticketsUrl].includes(html(node).attr("href") ?? ""));
+  const tickets = links.filter((_, node) =>
+    [rule.ticketsPath, ticketsUrl].includes(html(node).attr("href") ?? ""),
+  );
   if (tickets.length !== 1 || !admissionVisible(html, tickets)) return;
 
   const artists = new Map<string, NonNullable<ReturnType<typeof readArtist>>>();
   const targets = new Set<string>();
-  for (const node of scope.find("a[href]").toArray()) {
+  for (const node of links.toArray()) {
     const anchor = html(node);
     const href = anchor.attr("href") ?? "";
     let url: URL;

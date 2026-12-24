@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { verifyProgramCandidateEvidence } from "../lib/ingestion/recipe-program/candidate-evidence.ts";
+import { withinCpuBudget } from "./support/cpu-budget.ts";
 
 const url = "https://festival.example.test/bill/";
 const observedAt = "2026-12-10T02:06:35.108Z";
@@ -74,6 +75,16 @@ test("archive labels on the exact lineup and artist credit branches block titled
   ]) {
     assert.deepEqual(verify(fixture.replace(before, after)), blocked, after);
   }
+});
+
+test("headings that contain many other headings are ambiguous instead of being read repeatedly", () => {
+  const read = (levels) => {
+    const markup = "<h2><object>".repeat(levels) + "<i></i>".repeat(3000);
+    const body = fixture.replace("</main>", "</main>" + markup);
+    return withinCpuBudget(() => verify(body)).status;
+  };
+  assert.equal(read(8), "verified");
+  assert.equal(read(300), "blocked");
 });
 
 test("only complete visible same-edition date headings can contradict the titled interval", () => {

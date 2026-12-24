@@ -3,6 +3,7 @@ import test from "node:test";
 import { verifyProgramCandidateEvidence } from "../lib/ingestion/recipe-program/candidate-evidence.ts";
 import { recipeSourceAuthorityReview } from "../lib/ingestion/recipes/source-authority.ts";
 import { programSelectionEvidence } from "../lib/ingestion/recipes/program-selection.ts";
+import { withinCpuBudget } from "./support/cpu-budget.ts";
 
 const sha256 = "d".repeat(64);
 const origin = "https://example.test";
@@ -76,6 +77,16 @@ test("a diagnostic needs one visible independent current edition notice and no c
     { scope: { allowedFields: ["ticketsUrl"] } },
   ])
     assert.equal(verify(input).status, "blocked", JSON.stringify(input));
+});
+
+test("a notice is found among nested matches without reading the region for each of them", () => {
+  const read = (markup) => {
+    const nested = "<p><object>".repeat(240) + markup + "x ".repeat(130_000);
+    const changed = body.replace("</main>", nested + "</main>");
+    return withinCpuBudget(() => verify({ document: { body: changed } })).status;
+  };
+  assert.equal(read("<b hidden>" + text + "</b>"), "diagnostic");
+  assert.equal(read("<p>" + text + "</p>"), "blocked");
 });
 
 test("a recognized holding page requires two empty results and a pinned quiet scope", () => {

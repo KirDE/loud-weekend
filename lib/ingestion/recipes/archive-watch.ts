@@ -6,6 +6,7 @@ import { renderedTicketText } from "../rendered-ticket-text.ts";
 import { admissionVisible } from "./admission-evidence.ts";
 import { supportsCaptureFormat } from "./capture.ts";
 import { containsNewMediaYear, mediaArchiveScanText, readMediaArchive } from "./media-archive.ts";
+import { everyBranch, nestsWithinLimit, withFoldedText } from "./page-branches.ts";
 import { readReviewedRecap } from "./reviewed-recap.ts";
 import type { RecipeStep } from "./schema.ts";
 
@@ -86,12 +87,12 @@ function parseMarker(
   }
 }
 
+const activeBranches = new WeakMap<AnyNode, boolean>();
+
 function activeScript(html: CheerioAPI, marker: ReturnType<CheerioAPI>, selector: string) {
   if (marker.length !== 1 || !marker.is(selector)) return false;
-  for (let ancestor: AnyNode | null = marker[0]; ancestor; ancestor = ancestor.parent) {
-    if (html(ancestor).is("template,noscript,[inert]")) return false;
-  }
-  return true;
+  const active = (node: AnyNode) => !html(node).is("template,noscript,[inert]");
+  return everyBranch(marker, activeBranches, active, true);
 }
 
 function containsNewYear(text: string, expectedYear: number) {
@@ -192,21 +193,23 @@ export function readArchiveWatch(
     return review("currentOrFutureMarker");
   const scope = html(scopeSelector);
   if (scope.length !== 1 || !admissionVisible(html, scope)) return review("heroUnproven");
-  const heroes = scope
-    .find(heroSelector)
-    .toArray()
-    .flatMap((node) => {
-      const hero = html(node);
-      const venue = hero.next();
-      if (
-        !venue.is(rule.adjacentVenueSelector) ||
-        !equal(venue.text(), rule.venueText) ||
-        !admissionVisible(html, hero.add(venue)) ||
-        !admissionVisible(html, hero.add(venue).find("*"))
-      )
-        return [];
-      return [heroYear(hero.text(), rule.heroFormat)];
-    });
+  const venues = withFoldedText(
+    scope.find(heroSelector).next(rule.adjacentVenueSelector),
+    rule.venueText,
+  );
+  const candidates = venues.prev();
+  if (!nestsWithinLimit(venues.add(candidates))) return review("heroUnproven");
+  const heroes = candidates.toArray().flatMap((node) => {
+    const hero = html(node);
+    const venue = hero.next();
+    if (
+      !equal(venue.text(), rule.venueText) ||
+      !admissionVisible(html, hero.add(venue)) ||
+      !admissionVisible(html, hero.add(venue).find("*"))
+    )
+      return [];
+    return [heroYear(hero.text(), rule.heroFormat)];
+  });
   if (heroes.length !== 1 || !heroes[0]) return review("heroUnproven");
   const embedded = html(`[id="${rule.embeddedId}"]`);
   const marker = activeScript(html, embedded, 'script[type="application/json"]')

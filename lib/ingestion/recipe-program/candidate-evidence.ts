@@ -1,4 +1,5 @@
-import { contains, load, type CheerioAPI } from "cheerio";
+import { contains, type CheerioAPI } from "cheerio";
+import type { AnyNode } from "domhandler";
 import { z } from "zod";
 import type { FestivalCandidate, FieldEvidence } from "../types.ts";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
@@ -7,6 +8,14 @@ import { programCaptureInputFor, sha256Text } from "../recipes/capture.ts";
 import { calendarInterval } from "../recipes/closed-date-range.ts";
 import type { RecipeCatalogueContext } from "../recipes/catalogue-context.ts";
 import { readClosedDateStatement } from "../recipes/date-range-evidence.ts";
+import {
+  compactText,
+  everyBranch,
+  loadPage,
+  nestsWithinLimit,
+  withCompactText,
+  withFoldedText,
+} from "../recipes/page-branches.ts";
 import { readVisibleLineupText } from "../recipes/scoped-lineup-links.ts";
 import type { RecipeBinding } from "../recipes/schema.ts";
 import {
@@ -209,9 +218,7 @@ function hasConsistentVisibleIntervals(
 ) {
   if (scope.find("*").length > MAX_SCOPED_EVIDENCE_ELEMENTS) return false;
   const copy = copyVisibleDescendants(html, scope);
-  return copy
-    .find("*")
-    .add(copy)
+  return withCompactText(copy.find("*").add(copy), (text) => /\d/.test(text))
     .toArray()
     .every((node) => {
       const element = html(node);
@@ -305,7 +312,7 @@ export function readVerifiedTicketLink(
   }
   const linkText = visibleText(html, link);
   const target = anchorDestination(link, entryUrl);
-  if (enabled(html, link) && linkText === text && target === authority.url)
+  if (linkText === text && enabled(html, link) && target === authority.url)
     return [linkText, target].join(" | ");
 }
 
@@ -316,6 +323,31 @@ function priceMatches(text: string, unit: string) {
   return /^(?:[1-9]\d{0,7}|[1-9]\d{0,2}(?: \d{3}){1,2})(?:[,.]\d{2})?$/.test(amount);
 }
 
+/** Find the headings whose closest section holds a card, reading a section shared by many of them once. */
+function headingsWithCards(html: CheerioAPI, authority: AdmissionAuthority) {
+  const headingText = normalize(authority.headingText);
+  const compactHeading = compactText(headingText);
+  const headings = withCompactText(
+    html(authority.headingMarker),
+    (text) => text === compactHeading,
+  );
+  if (!nestsWithinLimit(headings)) return;
+  const holders = new Set<AnyNode>();
+  const parents = html(authority.cardMarker)
+    .toArray()
+    .flatMap(({ parent }) => parent ?? []);
+  everyBranch(html(parents), new WeakMap(), (part) => Boolean(holders.add(part)), true);
+  const besideCards = new Map<AnyNode | null, boolean>();
+  everyBranch(headings, new WeakMap(), (part) => {
+    const isSection = html(part).is("section, " + authority.sectionMarker);
+    besideCards.set(part, isSection ? holders.has(part) : !!besideCards.get(part.parent));
+    return true;
+  });
+  return headings.filter(
+    (_, node) => !!besideCards.get(node) && visibleText(html, html(node)) === headingText,
+  );
+}
+
 function readStock(
   html: CheerioAPI,
   entryUrl: string,
@@ -323,20 +355,13 @@ function readStock(
   proof: z.infer<typeof admissionProof>,
   authority: AdmissionAuthority,
 ) {
-  const headingText = normalize(authority.headingText);
-  const headings = html(authority.headingMarker).filter((_, node) => {
-    const heading = html(node);
-    const section = heading.closest("section, " + authority.sectionMarker);
-    return (
-      visibleText(html, heading) === headingText && section.find(authority.cardMarker).length > 0
-    );
-  });
-  const scope = html(proof.scope).filter((_, node) => {
-    const section = html(node);
-    return section.is(authority.sectionMarker) && headings.parents().is(section);
-  });
+  const headings = headingsWithCards(html, authority);
+  if (headings?.length !== 1) return;
+  const enclosing = new Set<AnyNode>(headings.parents().toArray());
+  const scope = html(proof.scope)
+    .filter(authority.sectionMarker)
+    .filter((_, node) => enclosing.has(node));
   if (
-    headings.length !== 1 ||
     scope.length !== 1 ||
     !admissionVisible(html, scope) ||
     !namesCurrentYear(authority.headingText, year) ||
@@ -368,7 +393,7 @@ function readStock(
   const details = card.find("*");
   const links = card.find("a[href]");
   if (details.length > 150 || links.length > 16) return;
-  const soldOutMarks = details
+  const soldOutMarks = withFoldedText(details, soldOutText)
     .toArray()
     .filter((node) => fold(visibleText(html, html(node)) ?? "") === soldOutText);
   const soldOutMark = soldOutMarks.find((node) =>
@@ -413,7 +438,7 @@ function readVerifiedExcerpts(
   authority: EvidenceAuthority,
   year: number,
 ): Partial<Record<FieldEvidence["field"], string>> | undefined {
-  const html = load(document.body);
+  const html = loadPage(document.body);
   const canonical = html('link[rel~="canonical" i]');
   if (
     html("base[href]").length ||
