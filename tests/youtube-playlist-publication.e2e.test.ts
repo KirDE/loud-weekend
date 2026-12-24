@@ -101,6 +101,8 @@ TIME ZONE 'UTC') + interval '1 day' WHERE "festivalSlug" = ${slug} AND status = 
         });
         const job = await db.catalogPlaylistRefresh.create({
           data: {
+            // The marker contains this ID, and its digits must not count as an edition year.
+            id: `cmy1924${randomUUID().replaceAll("-", "")}`,
             publicationId: publication.id,
             festivalSlug: slug,
             requestedAt: new Date(Date.UTC(1999, 0, 1, 0, 0, offset)),

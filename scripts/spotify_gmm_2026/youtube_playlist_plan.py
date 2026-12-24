@@ -19,6 +19,8 @@ API = "https://www.googleapis.com/youtube/v3/"
 PLAYLIST_ID = re.compile(r"[A-Za-z0-9_-]{10,100}")
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 URL = re.compile(r"https://(?:music|www)\.youtube\.com/playlist\?list=([A-Za-z0-9_-]{10,100})")
+# The last description line of a created playlist. Digits of the job ID can look like a year.
+CREATION_MARKER = re.compile(r"\n\[festival-radar:youtube:[A-Za-z0-9_-]+\]\Z")
 
 
 class ReconciliationRequired(RuntimeError):
@@ -183,7 +185,8 @@ def publish_plan(plan, request, guard, state, progress, *, quota_limit=5000, wai
         # Require affirmative edition identity BEFORE metadata PUT or content
         # reconciliation; never relabel a previous year's playlist into scope.
         title_years = edition_years(snippet.get("title", ""))
-        years = title_years | edition_years(snippet.get("description", ""))
+        description = CREATION_MARKER.sub("", snippet.get("description", ""))
+        years = title_years | edition_years(description)
         if title_years != {str(year)} or years != {str(year)}:
             raise ReconciliationRequired("youtube_playlist_edition_mismatch")
 
