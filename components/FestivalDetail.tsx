@@ -238,9 +238,11 @@ export function FestivalDetail({
                   : t("lineupHeading")}
               </h2>
             </div>
-            <span>
-              {artistCount} {t("announced")}
-            </span>
+            {hasArtists && (
+              <span>
+                {artistCount} {t("announced")}
+              </span>
+            )}
           </div>
           {item.headliners.length > 0 && (
             <>
