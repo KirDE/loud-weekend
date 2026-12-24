@@ -13,6 +13,7 @@ const request = (tag) =>
   });
 function edition(slug = "sample") {
   return {
+    year: 2027,
     festival: { slug, name: "Sample Festival", internalNote: "private" },
     startDate: new Date("2027-06-04"),
     endDate: null,
@@ -138,34 +139,32 @@ test("public content changes invalidate old validators without timestamp updates
   assert.equal(projectOfflineCatalog([row], 2027).timetableStatus, "not-published");
 });
 
-test("Offline query uses current-season public fields and fails closed", async (t) => {
+test("Offline query uses public fields of all current editions and fails closed", async (t) => {
   const now = new Date("2026-11-23T12:00:00.000Z");
   t.mock.timers.enable({ apis: ["Date"], now });
   let query;
-  const findFirst = async (args) => {
-    assert.deepEqual(args, {
-      where: { recordState: "CURRENT" },
-      orderBy: { year: "desc" },
-      select: { year: true },
-    });
-    return { year: 2029 };
-  };
   const database = {
     editionLifecycleProposalSnapshot: { groupBy: async () => [] },
     festivalEdition: {
-      findFirst,
       findMany: async (args) => {
         query = args;
-        return [edition()];
+        return [{ ...edition("next"), year: 2029 }, edition()];
       },
     },
   };
   const payload = await readOfflineCatalog(database);
   assert.equal(payload.editionYear, 2029);
   assert.equal(payload.dataVersion, "festivals-2029-v1");
-  assert.deepEqual(query.where, { year: 2029, recordState: "CURRENT" });
+  assert.deepEqual(
+    payload.festivals.map(({ slug }) => slug),
+    ["next", "sample"],
+  );
+  assert.deepEqual(query.where, { recordState: "CURRENT" });
+  assert.deepEqual(query.distinct, ["festivalId"]);
+  assert.deepEqual(query.orderBy, { year: "desc" });
   assert.deepEqual(Object.keys(query.select), [
     "id",
+    "year",
     "festival",
     "startDate",
     "endDate",
@@ -183,7 +182,7 @@ test("Offline query uses current-season public fields and fails closed", async (
     },
   ]) {
     const response = await serveOfflineCatalog(request("*"), () =>
-      readOfflineCatalog({ ...database, festivalEdition: { findFirst, findMany } }),
+      readOfflineCatalog({ ...database, festivalEdition: { findMany } }),
     );
     assert.equal(response.status, 503);
     assert.equal(response.headers.get("cache-control"), "no-store");
@@ -203,7 +202,6 @@ test("actual GET route reads DB on each call and never returns 304 during DB fai
   globalThis.prisma = {
     editionLifecycleProposalSnapshot: { groupBy: async () => [] },
     festivalEdition: {
-      findFirst: async () => ({ year: 2027 }),
       findMany: async () => {
         reads++;
         if (fail) throw new Error("DB unavailable");

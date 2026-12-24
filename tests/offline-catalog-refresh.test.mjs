@@ -15,8 +15,8 @@ const edition = (name) => ({
 });
 
 // The real route behind a compressing proxy: 200 gets a weak ETag, a bodyless 304 keeps the strong one.
-async function production(request, rows = [edition("Sample Festival")]) {
-  const reply = await serveOfflineCatalog(request, async () => projectOfflineCatalog(rows, 2027));
+async function production(request, rows = [edition("Sample Festival")], year = 2027) {
+  const reply = await serveOfflineCatalog(request, async () => projectOfflineCatalog(rows, year));
   const headers = new Headers(reply.headers);
   if (reply.status === 200) {
     headers.set("etag", `W/${headers.get("etag")}`);
@@ -148,6 +148,27 @@ test("a catalogue compressed by the production proxy is saved, revalidated and r
   assert.equal((await (await load()).json()).festivals[0].name, "Renamed Festival");
   state.network = failures["network failure"];
   assert.equal((await openPage(load)).festival(), "Renamed Festival");
+});
+
+test("the installed worker saves current editions of two years in one catalogue", async () => {
+  const { state, load } = await device();
+  const next = {
+    festival: { slug: "next", name: "Next Festival" },
+    startDate: new Date("2028-06-02"),
+    endDate: new Date("2028-06-04"),
+    timetable: [],
+  };
+  state.network = (request) => production(request, [next, edition("Sample Festival")], 2028);
+  assert.equal((await load()).status, 200);
+  state.network = failures["network failure"];
+  const { festivals } = await (await load()).json();
+  assert.deepEqual(
+    festivals.map(({ name, startDate }) => [name, startDate]),
+    [
+      ["Next Festival", "2028-06-02"],
+      ["Sample Festival", "2027-06-04"],
+    ],
+  );
 });
 
 test("a weak ETag of another revision still cannot fill the catalogue cache", async () => {
