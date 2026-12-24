@@ -47,7 +47,10 @@ A new database test must pass twice in a row on the same database, also after an
 - Publications and audit entries are append-only and remain. Count only the entries of your own rows, or compare
   the number with the number before the test.
 
-The existing required `test-and-build` check fails if any of these jobs fails, is cancelled or is skipped.
+The `test-and-build` check fails if any of these jobs fails, is cancelled or is skipped. A ruleset on GitHub
+requires it from GitHub Actions before a change can enter `main`, and nobody can bypass it. The branch may be
+behind `main`. Quality therefore runs again for the merged commit, and the
+[deployment](production-deployment.md#automatic-container-release-and-migrations) waits for that run.
 Do not treat missing runs as author defects; investigate the trigger/token/event and repair or rerun the same PR
 without bypassing current-head checks.
 

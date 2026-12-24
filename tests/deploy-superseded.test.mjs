@@ -23,9 +23,17 @@ function git(cwd, ...args) {
 /**
  * Runs the workflow steps after the build against a main branch that moved from `older` to `newer`.
  * The ssh stub runs the real head check of the server; scp and the other remote commands are recorded.
+ * The gh stub answers with one state of `quality` after the other; `merge` moves main during a pause.
  * `meanwhile` runs in the checkout while the server waits for its lock.
  */
-async function deploy(t, name, { readable = true, meanwhile = "" } = {}) {
+async function deploy(t, name, options = {}) {
+  const {
+    readable = true,
+    meanwhile = "",
+    quality = ["success"],
+    merge = false,
+    skipQuality = "",
+  } = options;
   const root = await mkdtemp(path.join(os.tmpdir(), "deploy-superseded-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const [origin, checkout, bin] = ["origin", "checkout", "bin"].map((part) =>
@@ -55,6 +63,7 @@ async function deploy(t, name, { readable = true, meanwhile = "" } = {}) {
     upgrade.split("\nfor asset in")[0].replace("/run/", `${root}/`),
   );
   await writeFile(path.join(root, "calls"), "");
+  await writeFile(path.join(root, "quality"), quality.map((state) => `${state}\n`).join(""));
   await mkdir(bin);
   const stubs = {
     ssh: `echo "ssh $*" >> "${root}/calls"
@@ -63,6 +72,13 @@ if [[ "$*" == *upgrade-deployment-assets* ]]; then
   SUDO_USER=festival-radar-deploy exec bash "${root}/server-check" "\${!#}"
 fi`,
     scp: `echo "scp $*" >> "${root}/calls"`,
+    gh: `[[ "$*" == "run list --workflow quality.yml --branch main --commit ${sha} "* ]] || exit 2
+state="$(head -n 1 "${root}/quality")"
+sed -i 1d "${root}/quality"
+[[ "$state" != unreachable ]] && echo "$state"`,
+    sleep: merge
+      ? `git -C "${origin}" -c user.name=Test -c user.email=test@example.test commit --allow-empty -m next`
+      : ":",
     curl: `echo "curl $*" >> "${root}/calls"
 case "$*" in
   *api.github.com*) printf '{"sha":"%s"}' "$(git -C "${origin}" rev-parse main)" > "\${!#}" ;;
@@ -92,6 +108,7 @@ esac`,
       encoding: "utf8",
       env: {
         ...Object.fromEntries(variables.map(([, variable]) => [variable, "test"])),
+        SKIP_QUALITY: skipQuality,
         PATH: `${bin}:${process.env.PATH}`,
         HOME: root,
         GITHUB_OUTPUT: path.join(root, "output"),
@@ -166,6 +183,46 @@ test("another failure of the asset upgrade stays a failure after main has moved"
   assert.equal(status, 5, log);
   assert.doesNotMatch(log, /::notice/);
   assert.doesNotMatch(calls, /^scp/m);
+});
+
+test("a commit without a successful Quality run on main uploads nothing", async (t) => {
+  for (const state of ["failure", "cancelled", "timed_out", "skipped", ""]) {
+    const { status, log, calls, sha } = await deploy(t, "newer", { quality: [state] });
+    assert.equal(status, 1, `${state}: ${log}`);
+    assert.equal(calls, "");
+    assert.match(log, new RegExp(`^::error .*${sha} on main: ${state || "no run"}$`, "m"));
+  }
+});
+
+test("the upload waits for the end of a running or unreadable Quality run", async (t) => {
+  const running = ["queued", "unreachable", "in_progress"];
+  const failed = await deploy(t, "newer", { quality: [...running, "failure"] });
+  assert.equal(failed.status, 1, failed.log);
+  assert.equal(failed.calls, "");
+  const passed = await deploy(t, "newer", { quality: [...running, "success"] });
+  assert.equal(passed.status, 0, passed.log);
+  assert.match(passed.calls, new RegExp(`activate-release ${passed.sha}`));
+  assert.match(workflow, /\npermissions:\n {2}actions: read\n/);
+});
+
+test("a newer main commit ends the wait, also when its Quality run was cancelled", async (t) => {
+  const quality = ["in_progress", "cancelled"];
+  const { status, log, calls, sha } = await deploy(t, "newer", { quality, merge: true });
+  assert.equal(status, 0, log);
+  assert.equal(calls, "");
+  assert.match(log, new RegExp(`^::notice .*did not deploy ${sha}`, "m"));
+});
+
+test("only a manual run that asks for it skips Quality, and the server still checks main", async (t) => {
+  assert.match(workflow, /SKIP_QUALITY: \$\{\{ inputs\.skip_quality \}\}/);
+  assert.match(workflow, /skip_quality:\n.*\n {8}type: boolean\n {8}default: false\n/);
+  const options = { quality: ["failure"], skipQuality: "true" };
+  const { status, log, calls, sha } = await deploy(t, "newer", options);
+  assert.equal(status, 0, log);
+  assert.match(calls, new RegExp(`activate-release ${sha}`));
+  assert.match(log, new RegExp(`^::warning .*${sha}`, "m"));
+  const other = await deploy(t, "other", options);
+  assert.equal(other.status, 4, other.log);
 });
 
 test("only the original repository deploys to production", () => {

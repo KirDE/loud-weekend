@@ -4,12 +4,18 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      skip_quality:
+        description: "Recovery only: deploy without a successful Quality run, see docs/production-deployment.md"
+        type: boolean
+        default: false
 
 concurrency:
   group: festival-radar-production
   cancel-in-progress: false
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -46,10 +52,29 @@ jobs:
         env:
           RELEASE_CONTAINER: "1"
         run: bash scripts/deploy/package-release.sh "$GITHUB_SHA" release.tar.gz
-      - name: Check for a newer main commit
+      - name: Wait for Quality or a newer main commit
         id: main
-        # In every other case the run goes on, and the server decides whether the commit is current.
-        run: bash scripts/deploy/check-superseded.sh || true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SKIP_QUALITY: ${{ inputs.skip_quality }}
+        run: |
+          while true; do
+            # In every other case the wait goes on, and the server decides whether the commit is current.
+            if bash scripts/deploy/check-superseded.sh; then exit 0; fi
+            if test "$SKIP_QUALITY" = true; then
+              echo "::warning title=Quality skipped::This manual run deploys $GITHUB_SHA without waiting for Quality."
+              exit 0
+            fi
+            # The newest run on main decides. A pull request from a branch called main is not such a run.
+            quality="$(gh run list --workflow quality.yml --branch main --commit "$GITHUB_SHA" \
+              --json event,status,conclusion --jq 'map(select(.event != "pull_request"))[0]
+                | if .status == "completed" then .conclusion else .status end')" || quality=unreadable
+            case "$quality" in
+              success) exit 0 ;;
+              queued | in_progress | pending | requested | waiting | unreadable) sleep 30 ;;
+              *) echo "::error title=Not deployed::Quality of $GITHUB_SHA on main: ${quality:-no run}"; exit 1 ;;
+            esac
+          done
       - name: Configure SSH
         if: steps.main.outputs.superseded != 'true'
         env:
