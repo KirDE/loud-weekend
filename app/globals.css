@@ -3550,6 +3550,7 @@ summary:focus-visible {
 }
 
 .festivalCard:is(:hover, :focus-within),
+.recommendations a:is(:hover, :focus-visible),
 .calendarGrid a:is(:hover, :focus-visible),
 .actionGrid > a:is(:hover, :focus-visible) {
   --muted: #55564d;
