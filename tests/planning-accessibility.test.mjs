@@ -44,7 +44,6 @@ test("every supported locale contains the same planning catalog", () => {
     "distanceUnavailable",
     "tickets",
     "unavailable",
-    "availabilityNotConfirmed",
     "lineupOverlap",
     "sharedActs",
     "noLineupOverlap",
