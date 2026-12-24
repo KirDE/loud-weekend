@@ -36,6 +36,25 @@ for (const width of [320, 375, 390]) {
   });
 }
 
+test("the German calendar heading is readable as a whole on narrow phones", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto("/de/planner/");
+  const heading = page.getByRole("heading", { level: 2, name: "Festivalkalender" });
+  await expect(heading).toBeVisible();
+  await page.evaluate(() => document.fonts.ready.then(() => null));
+  for (const width of [320, 360, 390, 430]) {
+    await page.setViewportSize({ width, height: 844 });
+    // The page clips a word that is too wide, so its scroll width would not show it.
+    const text = await heading.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const section = element.closest("section").getBoundingClientRect();
+      return { right: range.getBoundingClientRect().right, limit: section.right };
+    });
+    expect(text.right, `${width}px`).toBeLessThanOrEqual(text.limit);
+  }
+});
+
 for (const [locale, widths] of [
   ["en", [320, 340, 375, 390, 454, 768, 1280]],
   ["de", [320, 454, 768]],

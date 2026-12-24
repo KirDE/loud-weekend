@@ -506,7 +506,7 @@
 .viewHeading h2 {
   margin: 8px 0 0;
   font:
-    700 clamp(32px, 5vw, 58px)/1 var(--font-display),
+    700 clamp(min(32px, 8vw), 5vw, 58px)/1 var(--font-display),
     sans-serif;
   font-synthesis-weight: none;
   text-transform: uppercase;
