@@ -597,6 +597,20 @@ export function draftVerificationSha256(draft: StoredProgramDraft) {
     : sha256Text(draft.recipe.verification);
 }
 
+/** Name what changed on the festival since its edition facts were approved, in fixed words only. */
+export function changedEditionFactScope(
+  { festival }: NonNullable<Awaited<ReturnType<typeof readProgramSelectionSource>>>,
+  scope: ProgramAuthority | ProgramSelectionEvidence,
+) {
+  const approved = "profile" in scope && editionFactsIn(scope.evidenceAuthority)?.value;
+  if (!approved || !festival) return [];
+  return [
+    ...(festival.city === approved.city ? [] : ["city"]),
+    ...(festival.countryCode === approved.countryCode ? [] : ["country"]),
+    ...(officialSiteHost(festival.officialUrl) === approved.organizerHost ? [] : ["official host"]),
+  ];
+}
+
 export async function matchesProgramSourceAuthority(
   tx: Prisma.TransactionClient,
   source: NonNullable<Awaited<ReturnType<typeof readProgramSelectionSource>>>,
@@ -625,9 +639,7 @@ export async function matchesProgramSourceAuthority(
       source.directManual &&
       source.scopeKey.editionId === value.editionId &&
       source.festival?.slug === source.identity.festivalSlug &&
-      source.festival.city === value.city &&
-      source.festival.countryCode === value.countryCode &&
-      officialSiteHost(source.festival.officialUrl) === value.organizerHost &&
+      !changedEditionFactScope(source, scope).length &&
       transport === "directEntry" &&
       fields.length === 1 &&
       fields[0] === kind &&
