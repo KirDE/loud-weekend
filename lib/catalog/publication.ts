@@ -70,6 +70,7 @@ const ticketStatuses = {
   low: TicketStatus.LOW,
   not_on_sale: TicketStatus.NOT_ON_SALE,
   sold_out: TicketStatus.SOLD_OUT,
+  day_tickets_only: TicketStatus.DAY_TICKETS_ONLY,
   sales_ended: TicketStatus.SALES_ENDED,
   free: TicketStatus.FREE,
   unavailable: TicketStatus.UNAVAILABLE,

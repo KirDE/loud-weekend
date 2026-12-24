@@ -15,10 +15,13 @@ const cases = [
   ["low", "ticketsLow"],
   ["not_on_sale", "ticketsNotOnSale"],
   ["sold_out", "ticketsSoldOut"],
+  ["day_tickets_only", "ticketsDayOnly"],
   ["sales_ended", "ticketsSalesEnded"],
   ["unavailable", "ticketsUnavailable"],
   ["unknown", "ticketsUnknown"],
 ];
+// The organizer can still sell other tickets, so these states always lead to its site.
+const passSoldOut = ["sold_out", "day_tickets_only"];
 
 for (const [status, label] of cases) {
   test(`${status} preserves ticket UI and filters without an unpriced structured offer`, () => {
@@ -52,13 +55,43 @@ for (const [status, label] of cases) {
   });
 }
 
+test("a pass sellout names the pass and mentions day tickets only in their own state", () => {
+  const texts = {
+    en: ["Festival pass sold out", "Festival pass sold out, day tickets on sale"],
+    de: ["Festivalpass ausverkauft", "Festivalpass ausverkauft, Tagestickets im Verkauf"],
+    ru: [
+      "Абонементы на фестиваль распроданы",
+      "Абонементы на фестиваль распроданы, в продаже билеты на отдельные дни",
+    ],
+  };
+  for (const [language, expected] of Object.entries(texts))
+    for (const [index, ticketStatus] of passSoldOut.entries()) {
+      const item = { ...festival, ticketStatus, ticketsUrl: undefined };
+      const html = renderToStaticMarkup(
+        h(
+          LanguageProvider,
+          { initialLanguage: language },
+          h(
+            LocalPlannerProvider,
+            null,
+            h(FestivalDetail, { item, festivals: [item], artistSlugs: {} }),
+          ),
+        ),
+      );
+      const tile = html.split("<a ").find((part) => part.includes("data-ticket-status"));
+      assert.ok(tile.startsWith(`href="${item.officialUrl}"`));
+      assert.ok(tile.includes(`<small>${expected[index]}</small>`));
+      assert.ok(tile.includes(`<strong>${translate(language, "festivalWebsite")}</strong>`));
+    }
+});
+
 test("missing links and legacy unavailable never invent sold-out or actionable offers", () => {
   for (const [status] of cases) {
     const item = { ...festival, ticketStatus: status, ticketsUrl: undefined };
     assert.equal(festivalMusicEvent(item).offers, undefined);
     assert.equal(hasAvailableTickets(item), false);
     const presentation = ticketPresentation(item);
-    assert.equal(presentation.href, undefined);
+    assert.equal(presentation.href, passSoldOut.includes(status) ? item.officialUrl : undefined);
     assert.equal(presentation.status, status === "available" ? "unknown" : status);
   }
   for (const status of ["unknown", "unavailable"]) {
@@ -134,6 +167,11 @@ test("comparison ticket cells preserve free and paid semantics in EN/DE/RU", () 
             assert.equal(
               html.includes('<a href="https://festival.example.test/camping"'),
               Boolean(ticketsUrl),
+            );
+          if (passSoldOut.includes(status) && !ticketsUrl)
+            assert.equal(
+              html.includes('<a href="https://festival.example.test/"'),
+              Boolean(officialUrl),
             );
         }
       }

@@ -9,6 +9,7 @@ type TicketLabel =
   | "ticketsLow"
   | "ticketsNotOnSale"
   | "ticketsSoldOut"
+  | "ticketsDayOnly"
   | "ticketsSalesEnded"
   | "ticketsUnavailable"
   | "ticketsUnknown";
@@ -40,6 +41,8 @@ export function ticketPresentation(item: TicketInput): TicketPresentation {
   if (item.ticketOffers)
     return { status: "unknown", href: item.ticketOffers.sourceUrl, label: "ticketsInfo" };
   const href = item.ticketsUrl || undefined;
+  // Only the festival pass is known to be sold out, so keep a way to the other official tickets.
+  const organizer = href || item.officialUrl || undefined;
   // A missing link cannot prove a sellout. Keep known negative states truthful,
   // but do not advertise an actionable offer without an official destination.
   if (item.ticketStatus === "available" && !href) {
@@ -53,7 +56,9 @@ export function ticketPresentation(item: TicketInput): TicketPresentation {
     case "not_on_sale":
       return { status: "not_on_sale", href, label: "ticketsNotOnSale" };
     case "sold_out":
-      return { status: "sold_out", href, label: "ticketsSoldOut" };
+      return { status: "sold_out", href: organizer, label: "ticketsSoldOut" };
+    case "day_tickets_only":
+      return { status: "day_tickets_only", href: organizer, label: "ticketsDayOnly" };
     case "sales_ended":
       return { status: "sales_ended", href, label: "ticketsSalesEnded" };
     case "unavailable":

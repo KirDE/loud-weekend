@@ -18,6 +18,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import type { ArtistProfile } from "../domain/artist.ts";
 import type { FestivalEdition } from "../domain/edition.ts";
 import type { Festival, PlaylistStatus, TimetableEntry } from "../domain/festival.ts";
+import { readPublicTicketStatus } from "./day-ticket-evidence.ts";
 import { editionKey, latestDate, readFreshnessEvidence } from "./freshness.ts";
 import { createReadQueue } from "./read-queue.ts";
 import type { CatalogFreshness } from "../domain/freshness.ts";
@@ -124,6 +125,7 @@ export class DatabaseCatalogRepository implements CatalogRepository {
       .filter((row) => row.recordState === "CURRENT")
       .map((row) => row.id);
     const lifecycles = await readApprovedEditionLifecyclesInSnapshot(tx, currentIds);
+    const ticketStatusOf = await readPublicTicketStatus(tx, editionRows, now);
     const approvedTiers = new Map<string, PublicTicketOffers>();
     for (const { editionId, proposal } of await readApprovedTicketOffers(tx, currentIds)) {
       const { editionYear, sourceUrl, observedAt, offers } = proposal;
@@ -257,7 +259,7 @@ export class DatabaseCatalogRepository implements CatalogRepository {
             ? row.sources.map((s) => s.deprecatedAt!.toISOString()).sort()[0]
             : undefined,
         ...(approvedTiers.has(row.id) ? { ticketOffers: approvedTiers.get(row.id)! } : {}),
-        ticketStatus: lower(row.ticketStatus),
+        ticketStatus: ticketStatusOf(row),
         updatedAt: row.sourceUpdatedAt.toISOString(),
         genres: row.festival.genres,
         coordinates:

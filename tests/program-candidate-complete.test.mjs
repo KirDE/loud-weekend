@@ -396,7 +396,7 @@ test("a complete pair separates the public ticket destination from sealed admiss
   ])
     assert.equal(external({ ...api, ...change }).status, "blocked");
   assert.deepEqual(result.candidate.fieldEditionYears, candidate.fieldEditionYears);
-  for (const ticketStatus of ["low", "sold_out", "not_on_sale"]) {
+  for (const ticketStatus of ["low", "sold_out", "day_tickets_only", "not_on_sale"]) {
     const claims = proof.claims.map((item) =>
       item.field === "ticketStatus" ? { ...item, value: ticketStatus } : item,
     );

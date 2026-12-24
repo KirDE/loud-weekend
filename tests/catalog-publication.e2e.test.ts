@@ -1059,6 +1059,65 @@ test("free admission survives ingestion/replay and stale rollback without ticket
   }
 });
 
+test("a day-ticket sale stays public only while a recent official check proves it", async () => {
+  const { readGroupTripFestivals } = await import("../lib/group-trip-festivals.ts");
+  const edition = await db.festivalEdition.findFirstOrThrow({
+    where: { festival: { slug: "synthetic-fest" }, recordState: "CURRENT" },
+  });
+  const current = async () =>
+    (await readCatalog({ database: db })).festivals.find((f) => f.slug === "synthetic-fest")!;
+  const publicStates = async () => [
+    (await current()).ticketStatus,
+    (await readGroupTripFestivals(db, [edition.id])).get(edition.id)!.ticketStatus,
+  ];
+  const observe = async (ticketStatus: "sold_out" | "day_tickets_only") => {
+    const { candidate } = result("unused");
+    delete candidate.lineup;
+    candidate.ticketStatus = "day_tickets_only";
+    candidate.evidence = [
+      {
+        field: "ticketStatus",
+        sourceUrl: candidate.sourceUrl,
+        observedAt: candidate.fetchedAt,
+        excerpt: "Synthetic Fest 2027: festival pass sold out | day tickets on sale",
+      },
+    ];
+    const value = evaluateCandidate({ ...(await current()), ticketStatus }, candidate);
+    return { value, attempt: await persist(value) };
+  };
+  try {
+    await db.festivalEdition.update({
+      where: { id: edition.id },
+      data: { ticketStatus: "SOLD_OUT" },
+    });
+    const { value, attempt } = await observe("sold_out");
+    assert.ok(
+      await publishStaged(db, { attemptId: attempt.id, result: value, sourceCommit: suffix }),
+    );
+    assert.deepEqual(await publicStates(), ["day_tickets_only", "day_tickets_only"]);
+    assert.deepEqual(await publishedChanges("synthetic-fest", 1), [
+      { tickets: [{ field: "ticketStatus", before: "sold_out", after: "day_tickets_only" }] },
+    ]);
+
+    await db.ingestionEvidence.updateMany({
+      where: { candidate: { attemptId: attempt.id } },
+      data: { observedAt: new Date(Date.now() - 5 * 86_400_000) },
+    });
+    assert.deepEqual(await publicStates(), ["sold_out", "sold_out"]);
+    const stored = await db.festivalEdition.findUniqueOrThrow({ where: { id: edition.id } });
+    assert.equal(stored.ticketStatus, "DAY_TICKETS_ONLY");
+
+    const unchanged = await observe("day_tickets_only");
+    assert.deepEqual(unchanged.value.changes, []);
+    assert.deepEqual(await publicStates(), ["day_tickets_only", "day_tickets_only"]);
+  } finally {
+    await db.festivalEdition.update({
+      where: { id: edition.id },
+      data: { ticketStatus: edition.ticketStatus, sourceUpdatedAt: edition.sourceUpdatedAt },
+    });
+  }
+});
+
 test("explicit ticket states survive reviewed publication and canonical public readback", async () => {
   const { ticketPresentation } = await import("../lib/tickets.ts");
   const { festivalMusicEvent } = await import("../lib/seo.ts");

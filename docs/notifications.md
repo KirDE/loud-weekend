@@ -1,7 +1,7 @@
 # Notifications runbook
 
 Loud Weekend records lineup additions/cancellations, announced or moved dates, ticket on-sale/low/sold-out transitions, and first timetable publication as part of a successful `ingest --publish` run. A changed start or end date produces one event with the resulting interval.
-Its text says "announced" when no changed date had an earlier value and "moved" otherwise; both use the type `FESTIVAL_DATE_MOVED`. Only a ticket status that changes to available creates `TICKETS_ON_SALE`; a changed ticket link alone creates no event.
+Its text says "announced" when no changed date had an earlier value and "moved" otherwise; both use the type `FESTIVAL_DATE_MOVED`. Only a ticket status that changes to available creates `TICKETS_ON_SALE`; a changed ticket link alone creates no event. A sold-out festival pass creates `TICKETS_SOLD_OUT` once per edition: its key is the same with and without day tickets on sale.
 Keys contain the festival slug, edition year, event type and normalized changed value. Re-observing a change therefore returns the existing event and cannot create another delivery. Newly created
 events link to their recorded festival edition, or to the festival series if the edition year is not recorded.
 Existing event links and notification preferences are not rewritten.

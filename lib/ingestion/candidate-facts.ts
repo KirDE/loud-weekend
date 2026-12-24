@@ -18,6 +18,7 @@ export const candidateFactsShape = {
       "low",
       "not_on_sale",
       "sold_out",
+      "day_tickets_only",
       "sales_ended",
       "free",
       "unavailable",
