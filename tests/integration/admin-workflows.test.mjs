@@ -159,7 +159,9 @@ test.before(async () => {
       AUTH_SECRET: "admin-integration-secret-at-least-32",
       APP_URL: origin,
       SUBMISSION_HASH_SALT: "integration-submission-salt",
-      ADMIN_EMAILS: "viewer@example.test,editor@example.test,admin@example.test",
+      ADMIN_EMAILS:
+        "viewer@example.test,editor@example.test,admin@example.test," +
+        "recipe-api@example.test,lineup-event@example.test",
       NODE_OPTIONS: [process.env.NODE_OPTIONS, "--import=./tests/support/mock-spotify-artist.mjs"]
         .filter(Boolean)
         .join(" "),
@@ -2140,7 +2142,7 @@ test("protected lineup events approve the due proof only through the automation 
   };
   const captureHtml = (cards) =>
     datedLineupFixtureHtml(cards).replace(datedLineupFixtureUrl, fixtureUrl);
-  const email = `lineup-event-${suffix}@example.test`;
+  const email = "lineup-event@example.test";
   assert.equal(
     (
       await reviewer.json("/api/auth/register", "POST", {
