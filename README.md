@@ -148,7 +148,8 @@ The page-view payload contains only the pathname and locale, with no cookies,
 identifier, referrer, query string or URL fragment. See the
 [privacy data inventory](docs/privacy-data-inventory.md) for rollout conditions.
 
-The receiver stores only daily `path`/`locale` counters in PostgreSQL. Set
+The receiver stores only daily `path`/`locale` counters in PostgreSQL. Each page of
+the site has its own counters; all other reported paths are counted as `/other/`. Set
 `ANALYTICS_RETENTION_DAYS` (90 by default) and configure the dedicated
 `ANALYTICS_RETENTION_TOKEN` used by the daily production retention systemd timer.
 The server-local runner invokes `/api/analytics/prune/`; database credentials remain

@@ -28,7 +28,7 @@ Drafts that were saved without this record also end as `CONFLICT` on approval an
 
 The separate correction queue uses the same allowlist and role checks. Its reports record the authenticated reviewer ID and decision timestamp in a single conditional update. Neither decision publishes catalogue data. Submitted evidence URLs are checked against existing official hosts and are never fetched by the application.
 
-The correction endpoint uses the existing submission salt (or authentication secret) to derive a rate-limit bucket; it does not retain a raw address. The trusted reverse proxy must set or remove `X-Real-IP` and prevent direct access to the app port. If the header is missing or invalid, reports share a fallback bucket. The global limit applies regardless of proxy configuration.
+The festival submission and correction endpoints use the submission salt (or authentication secret) to derive a rate-limit bucket; they do not retain a raw address. Each endpoint accepts 5 entries per bucket and 100 in total per hour. The trusted reverse proxy must set or remove `X-Real-IP` and prevent direct access to the app port. `X-Forwarded-For` is not used, because the client can choose its first value. If `X-Real-IP` is missing or invalid, all visitors share a fallback bucket. The total limit applies regardless of proxy configuration.
 
 ## Review queue
 
