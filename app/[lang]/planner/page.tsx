@@ -32,7 +32,7 @@ export default async function LocalizedPlanner({ params }: { params: Promise<{ l
     <PlannerPage
       festivals={festivals}
       years={seasonYears(publicSeasonEditions(editions))}
-      catalogueArtists={artists.map(({ name, slug, aliases }) => ({ name, slug, aliases }))}
+      catalogueArtists={artists.map(({ name, slug }) => ({ name, slug }))}
       lineups={discoveryLineups}
       alertsAvailable={notificationDeliveryReady()}
     />

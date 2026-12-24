@@ -19,6 +19,9 @@ After a successful drain, `import_failed` counts the import events that will be 
 for example `import_settled=superseded:2,already_sent:1`.
 Missing or stale heartbeat evidence is not healthy.
 
+A failed `ingest` operation prints the same stage, for example `DB_DUE_FAILURE_STAGE fetch`.
+If this line is missing, the worker reported no known stage.
+
 Deployment stops the ingestion timer and rearms it only after exact release and
 database health. If the deployment fails, the timer stays off, and the root-owned
 marker `/var/lib/festival-radar-scheduler/rearm-pending` tells the next successful

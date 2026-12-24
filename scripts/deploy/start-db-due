@@ -28,7 +28,10 @@ trap 'rm -f -- "$temporary" "$audit"' EXIT
 [[ "$(stat -c %u:%a -- "$temporary" 2>/dev/null)" == 0:600 ]] || { echo 'DB due audit unsafe' >&2; exit 6; }
 mv -fT -- "$temporary" "$audit" 2>/dev/null || { echo 'DB due audit unavailable' >&2; exit 6; }
 if ! systemctl start "festival-radar-db-due@$mode.service" >/dev/null 2>&1; then
- echo 'DB due operation failed' >&2; exit 6
+ echo 'DB due operation failed' >&2
+ # The ingest runner records at most one fixed stage label. Forward nothing else.
+ grep -asxEm1 'DB_DUE_FAILURE_STAGE [a-z_]{1,32}' "$audit" >&2 || true
+ exit 6
 fi
 if [[ "$mode" == health ]]; then
   [[ -f "$audit" && ! -L "$audit" && "$(stat -c %u:%a -- "$audit" 2>/dev/null)" == 0:600 ]] || {\

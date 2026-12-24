@@ -9,6 +9,37 @@ export function favoriteArtistSlug(key: string, legacySlugs: Readonly<Record<str
   return Object.hasOwn(legacySlugs, key) ? legacySlugs[key] : undefined;
 }
 
+type NamedArtist = { slug: string; name: string };
+
+/** Returns a function that labels an artist. Artists with the same name also show their slug. */
+export function artistLabels(artists: readonly NamedArtist[]) {
+  const counts = new Map<string, number>();
+  for (const { name } of artists) {
+    const key = name.toLowerCase();
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return ({ name, slug }: NamedArtist) =>
+    (counts.get(name.toLowerCase()) ?? 0) > 1 ? `${name} · ${slug}` : name;
+}
+
+/** Lists each favorite once. A key that fits no listed artist, or several, keeps its own name. */
+export function namedFavorites<T extends NamedArtist>(
+  keys: readonly string[],
+  artists: readonly T[],
+  legacySlugs: Readonly<Record<string, string>>,
+) {
+  const label = artistLabels(artists);
+  const bySlug = new Map(artists.map((artist) => [artist.slug, artist]));
+  const favorites = new Map<string, { key: string; name: string; artist?: T }>();
+  for (const key of keys) {
+    const slug = favoriteArtistSlug(key, legacySlugs);
+    const artist = bySlug.get(slug ?? "");
+    const name = artist ? label(artist) : (slug ?? key);
+    favorites.set(slug === undefined ? key : favoriteArtistKey(slug), { key, name, artist });
+  }
+  return [...favorites.values()];
+}
+
 export function toggleFavoriteArtist(
   favorites: string[],
   slug: string,

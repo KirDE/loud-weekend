@@ -1,7 +1,7 @@
 "use client";
 
 import { sendProductEvent } from "@/lib/product-events";
-import { favoriteArtistLabels, type FavoriteArtistIdentity } from "@/lib/favorite-artist";
+import { namedFavorites } from "@/lib/favorite-artists";
 import Link from "./CatalogLink";
 import { useEffect, useRef, useState } from "react";
 import { playlistDepths, type PlaylistDepth } from "@/lib/playlist-depth";
@@ -308,7 +308,7 @@ export function PlannerPage({
 }: {
   festivals: Festival[];
   years: readonly number[];
-  catalogueArtists: FavoriteArtistIdentity[];
+  catalogueArtists: { slug: string; name: string }[];
   lineups: DiscoveryLineups;
   alertsAvailable?: boolean;
 }) {
@@ -860,7 +860,11 @@ export function PlannerPage({
             </Link>
             {!!p.favoriteArtists.length && (
               <div className="artistChips">
-                {favoriteArtistLabels(p.favoriteArtists, catalogueArtists).map(([key, name]) => (
+                {namedFavorites(
+                  p.favoriteArtists,
+                  catalogueArtists,
+                  lineups.legacyFavoriteSlugs,
+                ).map(({ key, name }) => (
                   <span key={key}>{name}</span>
                 ))}
               </div>
