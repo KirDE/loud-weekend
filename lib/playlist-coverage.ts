@@ -38,6 +38,7 @@ export function parseUnmatchedReasons(
 const spotifyDuplicateReasons = new Set(["duplicate_uri", "duplicate_song_key"]);
 const spotifyRejectionReasons = new Set([
   "no_spotify_match",
+  "provider_artist_not_found",
   "artist_mismatch",
   "primary_artist_mismatch",
   "artist_family_mismatch",

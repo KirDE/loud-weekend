@@ -94,7 +94,16 @@ export async function discoverSpotifyChunk(
     ...(saved?.fingerprint === fingerprint ? { discoveryCheckpoint: saved.checkpoint } : {}),
   })) as Record<string, Prisma.JsonValue>;
   if (!result || typeof result !== "object") throw Error("Invalid discovery reply");
-  if (!("discoveryCheckpoint" in result)) return result;
+  if (!("discoveryCheckpoint" in result)) {
+    if (result.track_count !== 0) return result;
+    // A stored plan is never replaced and an empty one can never be applied: search again instead.
+    await withPlaylistRefreshLease(db, claim, (tx) =>
+      tx.operationalState.deleteMany({ where: { key } }),
+    );
+    throw Object.assign(new Error("Spotify discovery found no tracks"), {
+      code: "SPOTIFY_DISCOVERY_EMPTY",
+    });
+  }
   if (
     !result.discoveryCheckpoint ||
     Buffer.byteLength(JSON.stringify(result)) > 4 * 1024 * 1024 ||

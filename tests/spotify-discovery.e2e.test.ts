@@ -91,6 +91,16 @@ test("discovery scratch resumes exact inputs, rejects lost lease, never stages a
       })),
       /Invalid discovery checkpoint/,
     );
+    assert.ok(await db.operationalState.findUnique({ where: { key } }));
+    await assert.rejects(
+      discoverSpotifyChunk(db, claim, { season: 2027 }, async () => ({
+        track_count: 0,
+        track_uris: [],
+      })),
+      { code: "SPOTIFY_DISCOVERY_EMPTY" },
+    );
+    // The next attempt must search again, not resume the same empty result.
+    assert.equal(await db.operationalState.findUnique({ where: { key } }), null);
     await assert.rejects(
       discoverSpotifyChunk(db, claim, { season: 2027 }, async () => ({
         discoveryCheckpoint: checkpoint,
@@ -151,6 +161,7 @@ test("discovery scratch resumes exact inputs, rejects lost lease, never stages a
     await db.operationalState.deleteMany({ where: { key: { in: [freshKey, unrelated] } } });
     assert.equal(providerRetryDelay(100, { code: "SPOTIFY_DISCOVERY_CHECKPOINT" }), 60000);
     assert.equal(providerRetryDelay(100, { playlistRpcTimedOut: true }), 86400000);
+    assert.equal(providerRetryDelay(100, { code: "SPOTIFY_DISCOVERY_EMPTY" }), 86400000);
   } finally {
     await db.operationalState.deleteMany({ where: { key } });
     await db.catalogPlaylistRefresh.updateMany({

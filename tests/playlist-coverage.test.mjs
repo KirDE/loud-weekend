@@ -111,6 +111,16 @@ test("published unmatched reasons are aggregate, generation-bound and account fo
     }),
     { matchedArtists: 1, eligibleArtists: 4 },
   );
+  assert.deepEqual(
+    spotifyCoverageCounts({
+      ...plan,
+      report: [
+        ...report.slice(0, 3),
+        { ...report[3], errors: [], choice_log: [{ skip: "provider_artist_not_found" }] },
+      ],
+    }).unmatchedReasons,
+    { duplicateTrack: 1, noEligibleTrack: 2 },
+  );
   for (const unmatchedReasons of [
     { duplicateTrack: 2 },
     { duplicateTrack: 4 },
