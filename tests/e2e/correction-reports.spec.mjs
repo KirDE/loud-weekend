@@ -9,16 +9,21 @@ const note = "Synthetic correction workflow fixture";
 const email = "browser-corrections-editor@example.test";
 const password = "synthetic correction browser password";
 
-async function signInAsEditor(page) {
+async function signInAsEditor(page, baseURL) {
   const passwordHash = await bcrypt.hash(password, 4);
   const editor = await db.user.upsert({
     where: { email },
     create: { email, passwordHash, role: "EDITOR" },
     update: { passwordHash, role: "EDITOR" },
   });
-  expect((await page.request.post("/api/auth/login", { data: { email, password } })).status()).toBe(
-    200,
-  );
+  expect(
+    (
+      await page.request.post("/api/auth/login", {
+        headers: { origin: baseURL },
+        data: { email, password },
+      })
+    ).status(),
+  ).toBe(200);
   return editor;
 }
 test.afterAll(async () => {
@@ -105,7 +110,7 @@ test("throttled and invalid reports do not publish; an authorized decision is au
       data: { status: "ACCEPTED" },
     });
   expect((await decide()).status()).toBe(403);
-  const reviewer = await signInAsEditor(page);
+  const reviewer = await signInAsEditor(page, baseURL);
   await page.goto("/admin/");
   await page.getByRole("link", { name: "Correction reports" }).click();
   const card = page.locator("article").filter({ hasText: data.notes });
@@ -131,8 +136,9 @@ test("throttled and invalid reports do not publish; an authorized decision is au
 
 test("review history reaches older dismissed reports after newer accepted reports", async ({
   page,
+  baseURL,
 }) => {
-  const editor = await signInAsEditor(page);
+  const editor = await signInAsEditor(page, baseURL);
   const edition = await db.festivalEdition.findFirstOrThrow({
     where: { festival: { slug: "synthetic-fest" }, year: 2027 },
   });

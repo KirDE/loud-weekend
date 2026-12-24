@@ -1,8 +1,11 @@
 import { db } from "@/lib/db";
 import { error, requireUser } from "@/lib/api";
 import { createEmailVerification, sendEmailVerification } from "@/lib/email-verification";
+import { rejectUntrustedOrigin } from "@/lib/request-origin";
 
-export async function POST() {
+export async function POST(request: Request) {
+  const originError = rejectUntrustedOrigin(request);
+  if (originError) return originError;
   const sessionUser = await requireUser();
   if (!sessionUser) return error("Authentication required.", 401);
   if (sessionUser.emailVerified) return Response.json({ verified: true });

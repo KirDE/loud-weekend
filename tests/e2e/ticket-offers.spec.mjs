@@ -116,6 +116,7 @@ async function noOverflow(page) {
 
 test("real session review publishes independent tiers and resale information; EN/DE/RU desktop and mobile", async ({
   page,
+  baseURL,
 }, testInfo) => {
   test.setTimeout(180_000);
   await page.goto("/en/festivals/tier-fixture/");
@@ -134,6 +135,7 @@ test("real session review publishes independent tiers and resale information; EN
   expect(
     (
       await page.request.post("/api/auth/register", {
+        headers: { origin: baseURL },
         data: { email, password: "synthetic browser password 2027" },
       })
     ).status(),

@@ -2,7 +2,7 @@
 
 Administrative access is deny-by-default and uses two independent server-side gates. The account email must be present in the protected `ADMIN_EMAILS` deployment allowlist, and its persisted database role must be `EDITOR` or `ADMIN`. The allowlist never grants privileges to a `USER` by itself. `EDITOR` may read the console, review changes, and save drafts, while only `ADMIN` may trigger refresh operations. The pages and every admin API route enforce both gates server-side for signed-in accounts. Every cookie-authenticated mutation, including logout, requires an exact same-origin `Origin` header before it may change session or database state, and every accepted administrative mutation records the authenticated session user in `AdminAuditEntry`.
 
-Requests with a missing, opaque (`null`), malformed, path-bearing, or foreign `Origin` fail closed with 403. Production-owned service routes use a separate bearer-token boundary and intentionally do not use the browser-origin guard; cookie-authenticated non-browser clients must send the configured application origin explicitly.
+Requests with a missing, opaque (`null`), malformed, path-bearing, or foreign `Origin` fail closed with 403. Password sign-in, registration and the request for a verification email apply the same check. Production-owned service routes use a separate bearer-token boundary and intentionally do not use the browser-origin guard; cookie-authenticated non-browser clients must send the configured application origin explicitly.
 
 Role assignment is an operator-only database operation. From a trusted deployment shell with `DATABASE_URL` configured, run:
 
