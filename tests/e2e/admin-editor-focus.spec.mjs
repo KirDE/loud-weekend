@@ -5,6 +5,7 @@ import { newSessionToken, SESSION_COOKIE, sessionTokenHash } from "../../lib/ses
 import { artist, festival } from "../support/catalog.ts";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
 import { seedCatalog } from "../support/seed-catalog.ts";
+import { storeEditionLifecycle, storeTicketOffers } from "../support/stored-proposals.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 // The development server answers late while it compiles a route or the machine is busy.
@@ -19,6 +20,8 @@ const at = (day) => new Date(Date.UTC(2028, 0, day));
 const removeFixtures = async () => {
   await db.adminChange.deleteMany();
   await db.festivalSubmission.deleteMany({ where: { submitterHash: "focus-fixture" } });
+  const edition = { festival: { slug: fest.slug } };
+  await db.editionLifecycleReviewDecision.deleteMany({ where: { snapshot: { edition } } });
   await db.festival.deleteMany({ where: { slug: fest.slug } });
   await db.artist.deleteMany({ where: { slug: { in: [first.slug, second.slug] } } });
 };
@@ -31,6 +34,11 @@ test.beforeAll(async () => {
     editions: [{ ...fest, recordState: "current" }],
     playlists: {},
   });
+  const { id: editionId } = await db.festivalEdition.findFirstOrThrow({
+    where: { festival: { slug: fest.slug } },
+  });
+  await storeEditionLifecycle(db, { editionId });
+  await storeTicketOffers(db, { editionId });
   const { id: artistId } = await db.artist.findUniqueOrThrow({ where: { slug: first.slug } });
   const site = { url: storedUrl, label: "Official site", source: "official" };
   await db.artistLink.create({ data: { artistId, ...site } });
@@ -140,6 +148,71 @@ test("an unsaved artist edit stays visible until the editor chooses an artist", 
   await open("Edit");
   await expect(name).toHaveValue(second.name);
   await expect(save).toBeDisabled();
+});
+
+for (const [kind, section, title, texts] of [
+  ["changes", "Review queue", "Detected changes", ["Newest text", "Middle text"]],
+  [
+    "submissions",
+    "Festival submissions",
+    "Festival submissions",
+    ["Newest festival", "Oldest festival"],
+  ],
+])
+  test(`a repeated press sends one decision for ${kind}`, async ({ page }) => {
+    const sent = [];
+    let answerFirst;
+    const held = new Promise((resolve) => {
+      answerFirst = resolve;
+    });
+    // Like the server, refuse a second decision for the same item.
+    await page.route(`**/api/admin/${kind}/**`, async (route) => {
+      const url = route.request().url();
+      const repeated = sent.includes(url);
+      sent.push(url);
+      if (repeated) return route.fulfill({ status: 409, json: { code: "already_decided" } });
+      if (sent.length === 1) await held;
+      await route.fulfill({ json: {} });
+    });
+    await page.getByRole("button", { name: section }).click();
+    const [first, second] = texts.map((text) =>
+      page.locator("article.reviewCard").filter({ hasText: text }),
+    );
+    const approve = first.getByRole("button", { name: "Approve" });
+    await approve.press("Enter");
+    await approve.press("Enter");
+    await first.getByRole("button", { name: "Reject" }).press("Enter");
+    // Another card can still be decided, and its answer comes after every request above.
+    await second.getByRole("button", { name: "Reject" }).press("Enter");
+    await expect(second).toHaveClass("reviewCard rejected");
+    expect(sent).toHaveLength(2);
+    await expect(approve).toHaveAttribute("aria-disabled", "true");
+    // The late answer leaves the focus where the editor has gone, also inside the same card.
+    const elsewhere =
+      kind === "changes"
+        ? page.getByRole("button", { name: section })
+        : first.getByRole("link").first();
+    await elsewhere.focus();
+    answerFirst();
+    await expect(first).toHaveClass("reviewCard approved");
+    await expect(elsewhere).toBeFocused();
+    await expect(page.locator(".adminNotice")).toContainText("added to the audit trail");
+    await page.getByRole("button", { name: "Dismiss" }).press("Enter");
+    await expect(page.locator(".adminNotice")).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: title })).toBeFocused();
+  });
+
+test("the edition and ticket reviews keep the keyboard focus", async ({ page }) => {
+  for (const name of ["Edition review · focus-fest", "Ticket category review"]) {
+    const card = page.locator("article").filter({ hasText: name });
+    const load = card.getByRole("button").first();
+    await load.press("Enter");
+    await expect(card).toContainText("Pending review");
+    await expect(load).toBeFocused();
+    await card.getByRole("button", { name: "Reject proposal" }).press("Enter");
+    await expect(card.getByRole("status")).toHaveText("Rejected");
+    await expect(card).toBeFocused();
+  }
 });
 
 test("a decision moves the keyboard focus on and is announced once", async ({ page }) => {

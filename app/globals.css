@@ -2750,7 +2750,7 @@ main {
   color: var(--ink);
 }
 
-.adminMain button:disabled {
+.adminMain button:is(:disabled, [aria-disabled="true"]) {
   opacity: 0.5;
 }
 

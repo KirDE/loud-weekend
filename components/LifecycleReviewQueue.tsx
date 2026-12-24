@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { holdDecisionFocus } from "../lib/decision-focus";
 import type { LifecycleReview } from "../lib/domain/edition-lifecycle-review";
 import { loadLifecycleReview, submitLifecycleReview } from "../lib/edition-lifecycle-review-client";
 
@@ -88,12 +89,14 @@ export function LifecycleReviewQueue({
   const [snapshot, setSnapshot] = useState<LifecycleReview | null>(null);
   const [state, setState] = useState<"idle" | "busy" | "ready" | "error">("idle");
   const active = useRef<AbortController | null>(null);
+  const card = useRef<HTMLElement>(null);
   useEffect(() => () => active.current?.abort(), []);
   const run = async (decision?: "approve" | "reject") => {
-    // Ref prevents two actions in the same render frame, not just disabled UI.
+    // Only this ref stops a repeated press: a disabled button would lose the keyboard focus.
     if (active.current) return;
     const controller = new AbortController();
     active.current = controller;
+    const moveFocus = holdDecisionFocus(card.current);
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
     setState("busy");
     try {
@@ -111,11 +114,13 @@ export function LifecycleReviewQueue({
       )
         throw new Error("Edition mismatch");
       if (!controller.signal.aborted) {
+        moveFocus();
         setSnapshot(latest);
         setState("ready");
       }
     } catch {
       if (!controller.signal.aborted) {
+        moveFocus();
         setSnapshot(null);
         setState("error");
       }
@@ -125,23 +130,29 @@ export function LifecycleReviewQueue({
   };
   const age = snapshot ? Date.now() - Date.parse(snapshot.proposal.observedAt) : 0;
   const ineligible = !snapshot?.eligibleForReview || age > 86_400_000 || age < -60_000;
+  const title = `${t.title} · ${festivalSlug} · ${year}`;
   return (
-    <article className="reviewCard ticketOfferReview">
-      <h3>
-        {t.title} · {festivalSlug} · {year}
-      </h3>
+    <article className="reviewCard ticketOfferReview" ref={card} tabIndex={-1} aria-label={title}>
+      <h3>{title}</h3>
       <p>{t.help}</p>
-      <button type="button" className="secondary" disabled={state === "busy"} onClick={() => run()}>
+      <button
+        type="button"
+        className="secondary"
+        aria-disabled={state === "busy"}
+        onClick={() => run()}
+      >
         {state === "busy" ? t.busy : t.refresh}
       </button>
       <div role="status" aria-live="polite">
         {state === "error" ? t.error : state === "ready" && !snapshot ? t.empty : ""}
-      </div>
-      {snapshot && (
-        <>
+        {snapshot && (
           <p>
             <strong>{t[snapshot.reviewState]}</strong>
           </p>
+        )}
+      </div>
+      {snapshot && (
+        <>
           <p>
             {snapshot.proposal.festivalSlug} · {snapshot.proposal.editionYear} ·{" "}
             {snapshot.proposal.lifecycle} · {snapshot.proposal.announcedReturnYear}
@@ -166,14 +177,16 @@ export function LifecycleReviewQueue({
               <button
                 type="button"
                 className="secondary"
-                disabled={state === "busy" || ineligible}
+                disabled={state !== "busy" && ineligible}
+                aria-disabled={state === "busy"}
                 onClick={() => run("reject")}
               >
                 {t.reject}
               </button>
               <button
                 type="button"
-                disabled={state === "busy" || ineligible}
+                disabled={state !== "busy" && ineligible}
+                aria-disabled={state === "busy"}
                 onClick={() => run("approve")}
               >
                 {t.approve}

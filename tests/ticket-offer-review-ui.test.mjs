@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { transform } from "esbuild";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ticketOfferProposal } from "./support/stored-proposals.ts";
+import { holdDecisionFocus } from "../lib/decision-focus.ts";
 import {
   loadTicketOfferReview,
   submitTicketOfferReview,
@@ -54,6 +55,7 @@ function harness(fetcher, locale = "en") {
       useEffect() {},
     },
     "react/jsx-runtime": require("react/jsx-runtime"),
+    "../lib/decision-focus": { holdDecisionFocus },
     "../lib/ticket-offer-review-client": {
       loadTicketOfferReview: (id, signal) => loadTicketOfferReview(id, signal, fetcher),
       submitTicketOfferReview: (s, d, signal) => submitTicketOfferReview(s, d, signal, fetcher),

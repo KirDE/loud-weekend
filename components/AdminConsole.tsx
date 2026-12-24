@@ -115,6 +115,10 @@ export function AdminConsole({
       ? { ...change, status, conflict: status === "conflict" }
       : change;
   });
+  // The server refuses a second decision, so an item ignores further presses until its answer.
+  const [deciding, setDeciding] = useState<Record<string, boolean>>({});
+  const markDeciding = (id: string, running: boolean) =>
+    setDeciding((items) => ({ ...items, [id]: running }));
   const [changeView, setChangeView] = useOptimistic(queueQuery.view);
   const [submissionEdits, setSubmissionEdits] = useState<Record<string, Partial<Submission>>>({});
   const submissions = initialSubmissions.map((item) => ({
@@ -168,6 +172,8 @@ export function AdminConsole({
   };
 
   const decide = async (id: string, status: "approved" | "rejected") => {
+    if (deciding[id]) return;
+    markDeciding(id, true);
     const moveFocus = holdDecisionFocus(main.current);
     try {
       const response = await fetch(`/api/admin/changes/${id}`, {
@@ -189,10 +195,14 @@ export function AdminConsole({
       setNotice({ key: "decisionNotice" });
     } catch {
       setNotice({ key: "decisionFailed" });
+    } finally {
+      markDeciding(id, false);
     }
   };
 
   const decideSubmission = async (reference: string, status: "approved" | "rejected") => {
+    if (deciding[reference]) return;
+    markDeciding(reference, true);
     const moveFocus = holdDecisionFocus(main.current);
     try {
       const response = await fetch(`/api/admin/submissions/${reference}`, {
@@ -206,6 +216,8 @@ export function AdminConsole({
       setNotice({ key: "decisionNotice" });
     } catch {
       setNotice({ key: "submissionFailed" });
+    } finally {
+      markDeciding(reference, false);
     }
   };
 
@@ -347,7 +359,13 @@ export function AdminConsole({
           {notice && (
             <div className="adminNotice" key={notice.id}>
               {ta(notice.key, notice.values)}
-              <button onClick={() => setNotice(null)} aria-label={ta("dismiss")}>
+              <button
+                onClick={() => {
+                  main.current?.querySelector("h2")?.focus();
+                  setNotice(null);
+                }}
+                aria-label={ta("dismiss")}
+              >
                 ×
               </button>
             </div>
@@ -424,10 +442,19 @@ export function AdminConsole({
                 </div>
                 {change.status === "pending" ? (
                   <div className="reviewActions">
-                    <button className="secondary" onClick={() => decide(change.id, "rejected")}>
+                    <button
+                      className="secondary"
+                      aria-disabled={deciding[change.id]}
+                      onClick={() => decide(change.id, "rejected")}
+                    >
                       {ta("reject")}
                     </button>
-                    <button onClick={() => decide(change.id, "approved")}>{ta("approve")}</button>
+                    <button
+                      aria-disabled={deciding[change.id]}
+                      onClick={() => decide(change.id, "approved")}
+                    >
+                      {ta("approve")}
+                    </button>
                   </div>
                 ) : (
                   <strong className="decision">{ta(change.status)}</strong>
@@ -481,11 +508,15 @@ export function AdminConsole({
                   <div className="reviewActions">
                     <button
                       className="secondary"
+                      aria-disabled={deciding[item.reference]}
                       onClick={() => decideSubmission(item.reference, "rejected")}
                     >
                       {ta("reject")}
                     </button>
-                    <button onClick={() => decideSubmission(item.reference, "approved")}>
+                    <button
+                      aria-disabled={deciding[item.reference]}
+                      onClick={() => decideSubmission(item.reference, "approved")}
+                    >
                       {ta("approveSubmission")}
                     </button>
                   </div>
