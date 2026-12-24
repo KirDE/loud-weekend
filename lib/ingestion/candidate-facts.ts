@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { isCalendarDate } from "../domain/edition-dates.ts";
+import { candidateRosterLimit } from "./import-event-transport.mjs";
 
 const date = z
   .string()
@@ -26,6 +27,6 @@ export const candidateFactsShape = {
     ])
     .optional(),
   ticketsUrl: z.string().url().max(2048).optional(),
-  headliners: z.array(name).max(300).optional(),
-  lineup: z.array(name).max(300).optional(),
+  headliners: z.array(name).max(candidateRosterLimit).optional(),
+  lineup: z.array(name).max(candidateRosterLimit).optional(),
 };

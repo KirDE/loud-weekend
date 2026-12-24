@@ -44,6 +44,22 @@ test("a whole parser candidate retains its original result, field evidence and o
   if (result.status === "decoded") assert.deepEqual(result.candidate, candidate);
 });
 
+test("a program result keeps a complete bill of up to 500 acts and refuses a longer one", () => {
+  const bill = (count) => ({
+    ...candidate,
+    lineup: Array.from({ length: count }, (_, index) => `Synthetic Act ${index}`),
+  });
+  for (const count of [306, 500]) {
+    const result = readProgramCandidate(bill(count), document, authority);
+    assert.equal(result.status, "decoded");
+    assert.deepEqual(result.candidate, bill(count));
+  }
+  assert.deepEqual(readProgramCandidate(bill(501), document, authority), {
+    status: "blocked",
+    reason: "programCandidateOutOfScope",
+  });
+});
+
 test("a program result cannot widen its registered publication scope or omit field evidence", () => {
   for (const [result, scope] of [
     [{ ...candidate, city: "Example" }, authority],

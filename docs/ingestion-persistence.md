@@ -556,6 +556,14 @@ script has no usable slug. An existing artist keeps its stored slug, for example
 `m-l`, and also owns the slugs that its name and aliases would get now. A
 respelled name is therefore held even when the stored slug is older than this rule.
 
+A candidate names at most 500 headliners and 500 other acts. The signed roster
+decision and its receipt accept the same number of additions in each group.
+The bound leaves room above the official Hellfest line-up page, which linked
+307 act pages on 2026-12-24. The 128 KiB program output, the 96 KiB decision
+response and the 150 new artists per decision remain separate limits. A review
+client from an earlier release may stop at 300 additions in one group;
+[update its files](openclaw-lineup-review.md#openclaw-host) before a larger decision.
+
 A successful native candidate with a diagnostic warning and no extracted
 facts is staged for a protected hold. Completion records a successful check
 and keeps the normal interval. Clawdbie can inspect and hold the exact sealed
