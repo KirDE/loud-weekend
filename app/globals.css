@@ -1,5 +1,3 @@
-@import url("https://fonts.googleapis.com/css2?family=Archivo+Black&family=DM+Sans:wght@400;500;600;700&display=swap");
-
 :root {
   color-scheme: light;
 
@@ -69,7 +67,7 @@
   background: transparent;
   color: var(--ink);
   font:
-    700 12px "DM Sans",
+    700 12px var(--font-text),
     sans-serif;
   cursor: pointer;
 }
@@ -91,8 +89,9 @@
 .notificationPage h1 {
   margin: 10px 0;
   font:
-    clamp(min(11vw, 42px), 7vw, 82px)/0.95 "Archivo Black",
+    700 clamp(min(11vw, 42px), 7vw, 82px)/0.95 var(--font-display),
     sans-serif;
+  font-synthesis-weight: none;
   text-transform: uppercase;
   letter-spacing: -0.05em;
   overflow-wrap: anywhere;
@@ -135,7 +134,7 @@
   background: var(--paper);
   color: var(--ink);
   font:
-    700 12px "DM Sans",
+    700 12px var(--font-text),
     sans-serif;
 }
 
@@ -279,7 +278,7 @@
   color: inherit;
   padding: 10px 13px;
   font:
-    700 12px "DM Sans",
+    700 12px var(--font-text),
     sans-serif;
   cursor: pointer;
 }
@@ -322,8 +321,9 @@
 .plannerHero h1 {
   margin: 12px 0;
   font:
-    clamp(45px, 7vw, 90px)/0.95 "Archivo Black",
+    700 clamp(min(45px, 11vw), 7vw, 90px)/0.95 var(--font-display),
     sans-serif;
+  font-synthesis-weight: none;
   text-transform: uppercase;
   letter-spacing: -0.055em;
 }
@@ -506,8 +506,9 @@
 .viewHeading h2 {
   margin: 8px 0 0;
   font:
-    clamp(32px, 5vw, 58px)/1 "Archivo Black",
+    700 clamp(32px, 5vw, 58px)/1 var(--font-display),
     sans-serif;
+  font-synthesis-weight: none;
   text-transform: uppercase;
   letter-spacing: -0.05em;
 }
@@ -568,7 +569,7 @@
   height: 42px;
   background: var(--acid);
   font:
-    18px "Archivo Black",
+    18px var(--font-display),
     sans-serif;
   color: var(--solid);
 }
@@ -674,7 +675,7 @@ body {
   margin: 0;
   color: var(--ink);
   background: var(--paper);
-  font-family: "DM Sans", sans-serif;
+  font-family: var(--font-text), sans-serif;
 }
 
 /* stylelint-disable-next-line no-descending-specificity
@@ -743,7 +744,7 @@ a {
   height: 38px;
   background: var(--solid);
   color: var(--acid);
-  font-family: "Archivo Black", sans-serif;
+  font-family: var(--font-display), sans-serif;
   font-size: 14px;
   transform: rotate(-3deg);
 }
@@ -892,7 +893,7 @@ main {
   color: var(--ink);
   padding: 7px 28px 7px 9px;
   font:
-    600 12px "DM Sans",
+    600 12px var(--font-text),
     sans-serif;
 }
 
@@ -913,7 +914,7 @@ main {
 .hero h1,
 .detailHero h1,
 .artistHero h1 {
-  font-family: "Archivo Black", sans-serif;
+  font-family: var(--font-display), sans-serif;
   text-transform: uppercase;
   letter-spacing: -0.055em;
   line-height: 0.91;
@@ -952,7 +953,7 @@ main {
 }
 
 .heroStats strong {
-  font-family: "Archivo Black", sans-serif;
+  font-family: var(--font-display), sans-serif;
   font-size: 22px;
   margin-right: 7px;
 }
@@ -1080,7 +1081,7 @@ main {
   outline: 0;
   background: var(--surface);
   font:
-    600 14px "DM Sans",
+    600 14px var(--font-text),
     sans-serif;
   padding: 15px;
 }
@@ -1200,7 +1201,7 @@ main {
   background: transparent;
   padding: 6px 9px;
   font:
-    700 11px "DM Sans",
+    700 11px var(--font-text),
     sans-serif;
   cursor: pointer;
 }
@@ -1327,7 +1328,7 @@ main {
    -- Preserve component cascade against earlier .channelRow > span:first-child.
 */
 .festivalLogo span {
-  font-family: "Archivo Black", sans-serif;
+  font-family: var(--font-display), sans-serif;
   font-size: 20px;
 }
 
@@ -1379,7 +1380,7 @@ main {
 }
 
 .festivalCard h2 {
-  font-family: "Archivo Black", sans-serif;
+  font-family: var(--font-display), sans-serif;
   text-transform: uppercase;
   letter-spacing: -0.04em;
   font-size: 27px;
@@ -1553,7 +1554,7 @@ main {
 }
 
 .sectionHeading h2 {
-  font-family: "Archivo Black", sans-serif;
+  font-family: var(--font-display), sans-serif;
   text-transform: uppercase;
   font-size: 50px;
   letter-spacing: -0.05em;
@@ -1591,7 +1592,7 @@ main {
   background: var(--solid);
   color: white;
   font:
-    24px "Archivo Black",
+    24px var(--font-display),
     sans-serif;
   text-transform: uppercase;
   display: flex;
@@ -1608,7 +1609,7 @@ main {
 */
 .headlinerGrid span {
   font:
-    11px "DM Sans",
+    11px var(--font-text),
     sans-serif;
   letter-spacing: 0.06em;
 }
@@ -1928,7 +1929,7 @@ main {
   place-items: center;
   background: var(--orange);
   font:
-    58px "Archivo Black",
+    58px var(--font-display),
     sans-serif;
   transform: rotate(-3deg);
 }
@@ -2022,8 +2023,9 @@ main {
   max-width: 1000px;
   overflow-wrap: anywhere;
   font:
-    clamp(min(8vw, 42px), 7vw, 88px)/0.95 "Archivo Black",
+    700 clamp(min(8vw, 42px), 7vw, 88px)/0.95 var(--font-display),
     sans-serif;
+  font-synthesis-weight: none;
   text-transform: uppercase;
   letter-spacing: -0.05em;
 }
@@ -2450,8 +2452,9 @@ main {
 
 .adminNav h1 {
   font:
-    25px "Archivo Black",
+    700 25px var(--font-display),
     sans-serif;
+  font-synthesis-weight: none;
   text-transform: uppercase;
   margin: 8px 0;
 }
@@ -2475,7 +2478,7 @@ main {
   padding: 13px 12px;
   text-align: left;
   font:
-    700 13px "DM Sans",
+    700 13px var(--font-text),
     sans-serif;
   display: flex;
   justify-content: space-between;
@@ -2524,8 +2527,9 @@ main {
 */
 .adminHeader h2 {
   font:
-    46px "Archivo Black",
+    700 46px var(--font-display),
     sans-serif;
+  font-synthesis-weight: none;
   text-transform: uppercase;
   letter-spacing: -0.04em;
   margin: 9px 0 0;
@@ -2582,7 +2586,7 @@ main {
   background: var(--surface);
   padding: 11px;
   font:
-    500 13px "DM Sans",
+    500 13px var(--font-text),
     sans-serif;
   width: 100%;
 }
@@ -2637,8 +2641,9 @@ main {
 .reviewCard h3,
 .adminPanel h3 {
   font:
-    20px "Archivo Black",
+    700 20px var(--font-display),
     sans-serif;
+  font-synthesis-weight: none;
   text-transform: uppercase;
   margin: 17px 0;
 }
@@ -2701,7 +2706,7 @@ main {
   color: white;
   padding: 10px 14px;
   font:
-    800 11px "DM Sans",
+    800 11px var(--font-text),
     sans-serif;
   text-transform: uppercase;
   cursor: pointer;
@@ -3078,7 +3083,7 @@ main {
   border: 1px solid var(--ink);
   padding: 10px 12px;
   font:
-    700 12px "DM Sans",
+    700 12px var(--font-text),
     sans-serif;
   background: var(--surface);
 }
@@ -4068,7 +4073,7 @@ summary:focus-visible {
   min-width: 0;
   gap: 6px;
   font:
-    600 14px "DM Sans",
+    600 14px var(--font-text),
     sans-serif;
 }
 
@@ -4081,7 +4086,7 @@ summary:focus-visible {
   background: var(--surface);
   color: var(--ink);
   font:
-    600 14px "DM Sans",
+    600 14px var(--font-text),
     sans-serif;
 }
 

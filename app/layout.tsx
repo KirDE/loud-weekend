@@ -9,6 +9,7 @@ import { ServiceWorkerRegistration } from "@/components/ServiceWorkerRegistratio
 import { PrivacyAnalytics } from "@/components/PrivacyAnalytics";
 import { AppShell } from "@/components/AppShell";
 import { legalNotices } from "@/lib/legal-notices";
+import { fontVariables } from "./fonts";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -34,7 +35,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   const language: Language = requested === "de" || requested === "ru" ? requested : "en";
 
   return (
-    <html lang={language} data-theme={theme}>
+    <html lang={language} data-theme={theme} className={fontVariables}>
       <body>
         <ThemeProvider initialTheme={theme}>
           <LanguageProvider initialLanguage={language}>

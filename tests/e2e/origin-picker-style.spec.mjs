@@ -27,7 +27,6 @@ for (const [language, [region, empty, unavailable]] of Object.entries({
   test(`origin controls and choices reflow in both themes (${language})`, async ({
     page,
   }, info) => {
-    await page.route("https://fonts.googleapis.com/**", (route) => route.abort());
     await page.route("**/api/locations/search/", (route) => {
       if (route.request().method() === "GET")
         return route.fulfill({ json: { countries: ["SJ", "DE"] } });
