@@ -1,11 +1,11 @@
 import type { AdminChange, Prisma } from "@prisma/client";
-import { CanonicalReviewConflict } from "./admin-review-conflict";
+import { CanonicalReviewConflict, catalogueConflict, invalidValues } from "../admin-request-error";
 import sharp from "sharp";
 import { validateLogo, type LogoMimeType } from "./logo-assets";
 
 function hashValue(value: unknown) {
   if (typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value))
-    throw new Error("Select a stored logo by its SHA-256 hash");
+    throw invalidValues("Select a stored logo by its SHA-256 hash");
   return value;
 }
 
@@ -18,7 +18,7 @@ async function readFestival(tx: Prisma.TransactionClient, slug: string) {
 
 async function readLogo(tx: Prisma.TransactionClient, hash: string) {
   const asset = await tx.assetBlob.findUnique({ where: { sha256: hash } });
-  if (!asset) throw new Error("The reviewed logo is not in the catalogue asset store");
+  if (!asset) throw invalidValues("The reviewed logo is not in the catalogue asset store");
   const logo = validateLogo(asset.bytes, asset.mimeType as LogoMimeType);
   if (logo.sha256 !== hash || logo.sizeBytes !== asset.sizeBytes)
     throw new Error("Stored logo does not match its content hash");
@@ -31,10 +31,10 @@ export async function prepareLogoDraft(
   values: Record<string, unknown>,
 ) {
   if (Object.keys(values).length !== 1)
-    throw new Error("A logo draft must select one stored asset");
+    throw invalidValues("A logo draft must select one stored asset");
   const hash = hashValue(values.logoAssetHash);
   const festival = await readFestival(tx, slug);
-  if (!festival) throw new Error("Select an existing festival by its canonical slug");
+  if (!festival) throw invalidValues("Select an existing festival by its canonical slug");
   await readLogo(tx, hash);
   return {
     festivalId: festival.id,
@@ -47,7 +47,7 @@ export async function prepareLogoDraft(
 export async function publishAdminLogoChange(tx: Prisma.TransactionClient, change: AdminChange) {
   const evidence = change.sourceEvidence as { kind?: string; festivalId?: string } | null;
   if (change.field !== "logoAssetHash" || evidence?.kind !== "logo-draft" || !evidence.festivalId)
-    throw new Error("Resubmit this logo edit with the hash of a reviewed stored asset");
+    throw catalogueConflict("Resubmit this logo edit with the hash of a reviewed stored asset");
   const festival = await readFestival(tx, change.resourceKey);
   if (festival?.id !== evidence.festivalId)
     throw new CanonicalReviewConflict("The reviewed festival identity has changed");

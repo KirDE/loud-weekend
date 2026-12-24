@@ -34,6 +34,27 @@ Password hashes are computed one at a time, because hashing blocks the web proce
 
 The counters live in the memory of the single web process and are lost on restart. They hold digests, not addresses or emails. The network limits need `X-Real-IP` from the trusted reverse proxy, under the same rule as [correction reports](#correction-reports). Without a valid header only the limit of 100 per account and the 20 pending hashes apply, so one client can then block an account or fill the queue. If the site ever runs several web processes, move the counters to shared storage first.
 
+## Errors of drafts and decisions
+
+The routes for drafts, change and submission decisions and parser logs answer a refused request with
+`{ "error": "...", "code": "..." }`. Clients must use the status or the code, because the text can change.
+
+| Status | Code                                                                              | Meaning                                           |
+| ------ | --------------------------------------------------------------------------------- | ------------------------------------------------- |
+| 400    | `invalid_json`                                                                    | The body is not valid JSON                        |
+| 403    | `forbidden`                                                                       | Only an administrator may review this identity    |
+| 404    | `not_found`                                                                       | The draft or parser run does not exist            |
+| 409    | `revision_conflict`, `already_decided`, `catalogue_conflict`, `concurrent_change` | Load the current state before you decide again    |
+| 422    | `invalid_values`                                                                  | The submitted or the stored value is not accepted |
+| 500    | `internal_error`                                                                  | See the server log                                |
+
+An approval that ends as `CONFLICT` returns 409 with `"status": "CONFLICT"` instead of a code.
+The session and origin checks answer 403 without a code.
+A 500 answer never contains the cause. The log has one `admin_request_failed` entry with the operation, the
+error type and code and the call sites. It leaves out the error message, which can quote submitted values.
+
+The lifecycle and ticket proposal routes answer 404 with the code `no_proposal` if there is nothing to review.
+
 ## Correction reports
 
 Visitors can send a report from the main festival page, from every published edition page and from artist pages.

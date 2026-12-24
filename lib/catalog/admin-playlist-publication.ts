@@ -1,5 +1,5 @@
 import type { AdminChange, Prisma } from "@prisma/client";
-import { CanonicalReviewConflict } from "./admin-review-conflict";
+import { CanonicalReviewConflict, catalogueConflict, invalidValues } from "../admin-request-error";
 import { YOUTUBE_URL } from "./youtube-playlist-queue";
 
 const spotifyUrl = /^https:\/\/open\.spotify\.com\/playlist\/[A-Za-z0-9]{22}$/;
@@ -9,7 +9,7 @@ function playlistValue(value: unknown, provider: string) {
   if (value === null) return null;
   const pattern = provider === "spotify" ? spotifyUrl : YOUTUBE_URL;
   if (typeof value !== "string" || value !== value.trim() || !pattern.test(value))
-    throw new Error("Enter a canonical HTTPS playlist URL for the selected provider");
+    throw invalidValues("Enter a canonical HTTPS playlist URL for the selected provider");
   return value;
 }
 
@@ -21,7 +21,7 @@ async function readScope(tx: Prisma.TransactionClient, key: string) {
     extra !== undefined ||
     (provider !== "spotify" && provider !== "youtube_music")
   )
-    throw new Error("Select a festival edition and playlist provider");
+    throw invalidValues("Select a festival edition and playlist provider");
   const edition = await tx.festivalEdition.findFirst({
     where: { festival: { slug }, year: Number(year), recordState: "CURRENT" },
     select: { id: true },
@@ -40,9 +40,9 @@ export async function preparePlaylistDraft(
   values: Record<string, unknown>,
 ) {
   if (Object.keys(values).length !== 1 || !Object.hasOwn(values, "url"))
-    throw new Error("Review one public playlist link or removal at a time");
+    throw invalidValues("Review one public playlist link or removal at a time");
   const current = await readScope(tx, key);
-  if (!current) throw new Error("The reviewed playlist edition is no longer current");
+  if (!current) throw catalogueConflict("The reviewed playlist edition is no longer current");
   const { scope, url } = current;
   return {
     editionId: scope.editionId,
@@ -58,7 +58,7 @@ export async function publishAdminPlaylistChange(
 ) {
   const evidence = change.sourceEvidence as { kind?: string; editionId?: string } | null;
   if (change.field !== "url" || evidence?.kind !== "playlist-draft" || !evidence.editionId)
-    throw new Error("Resubmit this playlist edit for a specific edition and provider");
+    throw catalogueConflict("Resubmit this playlist edit for a specific edition and provider");
   const current = await readScope(tx, change.resourceKey);
   if (current?.scope.editionId !== evidence.editionId)
     throw new CanonicalReviewConflict("The reviewed playlist edition has changed");

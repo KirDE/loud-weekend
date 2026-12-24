@@ -1,11 +1,7 @@
 import { NextResponse } from "next/server";
 import { currentAdmin } from "@/lib/admin-access";
-import {
-  adminSnapshot,
-  resourceRevision,
-  saveDraft,
-  SpotifyIdentityReviewForbiddenError,
-} from "@/lib/admin-store";
+import { adminFailure, readAdminBody } from "@/lib/admin-responses";
+import { adminSnapshot, resourceRevision, saveDraft } from "@/lib/admin-store";
 import { error } from "@/lib/api";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
 
@@ -26,9 +22,8 @@ export async function POST(request: Request) {
   const admin = await currentAdmin();
   if (!admin) return error("Forbidden", 403);
   try {
-    return NextResponse.json(await saveDraft(await request.json(), admin), { status: 201 });
+    return NextResponse.json(await saveDraft(await readAdminBody(request), admin), { status: 201 });
   } catch (cause) {
-    if (cause instanceof SpotifyIdentityReviewForbiddenError) return error("Forbidden", 403);
-    return error(cause instanceof Error ? cause.message : "Invalid draft", 409);
+    return adminFailure(cause, "draft.save");
   }
 }

@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { currentAdmin } from "@/lib/admin-access";
+import { AdminRequestError } from "@/lib/admin-request-error";
+import { adminFailure, readAdminBody } from "@/lib/admin-responses";
 import { decideSubmission } from "@/lib/admin-store";
 import { error } from "@/lib/api";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
@@ -13,12 +15,12 @@ export async function POST(
   const admin = await currentAdmin();
   if (!admin) return error("Forbidden", 403);
   try {
-    const body = await request.json();
+    const body = await readAdminBody(request);
     if (
-      !["approve", "reject"].includes(body.decision) ||
+      !["approve", "reject"].includes(body?.decision) ||
       (body.reviewNote && typeof body.reviewNote !== "string")
     )
-      return error("Invalid decision", 422);
+      throw new AdminRequestError("invalid_values", "Invalid decision");
     return NextResponse.json(
       await decideSubmission(
         (await params).reference,
@@ -28,6 +30,6 @@ export async function POST(
       ),
     );
   } catch (cause) {
-    return error(cause instanceof Error ? cause.message : "Decision failed", 409);
+    return adminFailure(cause, "submission.decide");
   }
 }

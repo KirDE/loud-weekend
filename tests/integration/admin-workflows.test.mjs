@@ -559,8 +559,8 @@ test("persisted admin drafts, decisions, conflicts, authorization and audit inva
     baseRevision: 0,
     values: ["not a field map"],
   });
-  assert.equal(malformedDraft.status, 409);
-  assert.equal((await malformedDraft.json()).error, "Invalid draft");
+  assert.equal(malformedDraft.status, 422);
+  assert.deepEqual(await malformedDraft.json(), { error: "Invalid draft", code: "invalid_values" });
   assert.equal(await db.adminDraft.count(), beforeForgedDrafts);
   assert.equal(await db.adminChange.count({ where: { resourceKey: "wacken-open-air" } }), 0);
   assert.equal(await db.adminAuditEntry.count(), beforeForgedAudit);
@@ -940,13 +940,13 @@ test("persisted admin drafts, decisions, conflicts, authorization and audit inva
   const proof = { url: socialUrl, sourceUrl: evidenceUrl, observedAt };
   assert.equal(
     (await saveSocial({ ...proof, sourceUrl: "https://other.example.test/" })).status,
-    409,
+    422,
   );
   assert.equal(
     (await saveSocial({ ...proof, sourceUrl: evidenceUrl + "?secret=test" })).status,
-    409,
+    422,
   );
-  assert.equal((await saveSocial({ ...proof, url: socialUrl + "wrong-identity" })).status, 409);
+  assert.equal((await saveSocial({ ...proof, url: socialUrl + "wrong-identity" })).status, 422);
   const socialResponse = await saveSocial(proof);
   assert.equal(socialResponse.status, 201, await socialResponse.clone().text());
   const savedSocial = await socialResponse.json();
@@ -1008,11 +1008,11 @@ test("persisted admin drafts, decisions, conflicts, authorization and audit inva
   assert.equal(
     (await saveBiography(admin, { ...biography, sourceUrl: "https://unrelated.example.test/" }))
       .status,
-    409,
+    422,
   );
   assert.equal(
     (await saveBiography(admin, { ...biography, observedAt: "2099-01-01T00:00:00Z" })).status,
-    409,
+    422,
   );
   const queuedBiography = await saveBiography(admin, biography);
   assert.equal(queuedBiography.status, 201, await queuedBiography.clone().text());
@@ -1041,7 +1041,7 @@ test("persisted admin drafts, decisions, conflicts, authorization and audit inva
   assert.match(publicBiography, /href="https:\/\/artist\.example\.test\/biography\/"/);
   assert.equal(
     (await saveBiography(admin, { ...biography, text: "Stale edit", observedAt }, 5)).status,
-    409,
+    422,
   );
   const noopBiography = await saveBiography(admin, biography, 5);
   assert.equal(noopBiography.status, 201, await noopBiography.clone().text());
@@ -1220,7 +1220,7 @@ test("persisted admin drafts, decisions, conflicts, authorization and audit inva
     baseRevision: 0,
     values: { logoUrl: officialSite },
   });
-  assert.equal(invalidLogo.status, 409);
+  assert.equal(invalidLogo.status, 422);
   const logoResponse = await admin.json("/api/admin", "POST", {
     resourceKind: "asset",
     resourceKey: "wacken-open-air",
@@ -1299,9 +1299,9 @@ test("persisted admin drafts, decisions, conflicts, authorization and audit inva
     return response.text();
   }
 
-  assert.equal((await savePlaylist("integration-playlist", 0, reviewedUrl)).status, 409);
+  assert.equal((await savePlaylist("integration-playlist", 0, reviewedUrl)).status, 422);
   assert.equal((await savePlaylist("wacken-open-air:2025:spotify", 0, reviewedUrl)).status, 409);
-  assert.equal((await savePlaylist(playlistKey, 0, "https://example.test/playlist")).status, 409);
+  assert.equal((await savePlaylist(playlistKey, 0, "https://example.test/playlist")).status, 422);
   const playlistChange = await queuePlaylist(0, otherUrl);
   const updatedDraft = await admin.json(`/api/admin/drafts/${playlistChange.draftId}`, "PATCH", {
     values: { url: reviewedUrl },

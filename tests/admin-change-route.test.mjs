@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { transform } from "esbuild";
+import { AdminRequestError } from "../lib/admin-request-error.ts";
+import * as responses from "../lib/admin-responses.ts";
 
 // Execute the actual handler. Only the session, the decision and Next's background hook are injected.
 async function loadRoute(dependencies) {
@@ -49,10 +51,9 @@ test("approving a line-up change leaves the queued playlist job to the provider 
   const { POST } = await loadRoute({
     "next/server": { NextResponse: Response, after: (callback) => background.push(callback) },
     "@/lib/admin-access": { currentAdmin: async () => ({ id: "synthetic-admin" }) },
-    "@/lib/admin-store": {
-      decideChange: async () => ({ decided }),
-      SpotifyIdentityReviewForbiddenError: class extends Error {},
-    },
+    "@/lib/admin-request-error": { AdminRequestError },
+    "@/lib/admin-responses": responses,
+    "@/lib/admin-store": { decideChange: async () => ({ decided }) },
     "@/lib/api": { error: (message, status) => Response.json({ error: message }, { status }) },
     "@/lib/request-origin": { rejectUntrustedOrigin: () => null },
   });

@@ -129,7 +129,9 @@ test("actual reviewer GET supplies exact review revision and no-store; absent pr
   assert.equal(res.headers.get("cache-control"), "private, no-store");
   assert.deepEqual(await res.json(), { id: "snapshot", contentHash: hash, reviewState: "pending" });
   const empty = await harness(undefined, { readPendingEditionLifecycle: async () => null });
-  assert.equal((await empty.get(req, ctx)).status, 404);
+  const missing = await empty.get(req, ctx);
+  assert.equal(missing.status, 404);
+  assert.equal((await missing.json()).code, "no_proposal");
 });
 test("actual decision body rejects invalid UTF8/stream errors and a lying Content-Length", async () => {
   for (const stream of [

@@ -11,7 +11,7 @@ export async function loadTicketOfferReview(
     { cache: "no-store", signal, headers: { accept: "application/json" } },
   );
   const body = await response.json();
-  if (response.status === 404 && body?.error === "No tier proposal") return null;
+  if (response.status === 404 && body?.code === "no_proposal") return null;
   if (!response.ok) throw new Error("Tier review unavailable");
   return ticketOfferReviewSchema.parse(body);
 }

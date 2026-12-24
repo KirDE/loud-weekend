@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { transform } from "esbuild";
 import { renderToStaticMarkup } from "react-dom/server";
+import { adminTranslations } from "../components/LanguageProvider.tsx";
 import {
   loadLifecycleReview,
   submitLifecycleReview,
@@ -182,7 +183,7 @@ test(
   "missing proposal is distinct from failed response, and duplicate " +
     "in-flight clicks do not double decide",
   async () => {
-    const empty = harness(async () => reply({ error: "No lifecycle proposal" }, 404));
+    const empty = harness(async () => reply({ error: "Other text", code: "no_proposal" }, 404));
     await empty.buttons(empty.render())[0].props.onClick();
     assert.match(renderToStaticMarkup(empty.render()), /No proposal collected/);
     let resolve;
@@ -275,7 +276,7 @@ test(
     }
     await assert.rejects(
       loadLifecycleReview("edition/test", new AbortController().signal, async () =>
-        reply({ error: "Not authorized" }, 404),
+        reply({ error: "No lifecycle proposal" }, 404),
       ),
     );
   },
@@ -312,7 +313,7 @@ test("reject uses exact revision and rereads; two same-frame decisions submit on
   assert.match(renderToStaticMarkup(h.render()), /Rejected/);
 });
 
-async function loadAdminConsole(hooks, refresh, fetcher) {
+async function loadAdminConsole(hooks, refresh, fetcher, ta = (key) => key) {
   const source = await readFile(new URL("../components/AdminConsole.tsx", import.meta.url), "utf8");
   const { code } = await transform(source, {
     loader: "tsx",
@@ -332,7 +333,7 @@ async function loadAdminConsole(hooks, refresh, fetcher) {
     "next/navigation": { useRouter: () => ({ refresh }) },
     "react/jsx-runtime": require("react/jsx-runtime"),
     "./LanguageProvider": {
-      useLanguage: () => ({ language: "ru", setLanguage() {}, ta: (v) => v }),
+      useLanguage: () => ({ language: "ru", setLanguage() {}, ta }),
     },
     "./AdminQueuePager": { AdminQueuePager: () => null },
     "./LifecycleReviewQueue": {
@@ -395,6 +396,62 @@ function elements(node, tag) {
   return [...(node.type === tag ? [node.props] : []), ...elements(node.props?.children, tag)];
 }
 
+function statefulHooks() {
+  const slots = [];
+  let cursor = 0;
+  return {
+    restart() {
+      cursor = 0;
+    },
+    useState(value) {
+      const i = cursor++;
+      if (!(i in slots)) slots[i] = value;
+      return [
+        slots[i],
+        (v) => {
+          slots[i] = typeof v === "function" ? v(slots[i]) : v;
+        },
+      ];
+    },
+  };
+}
+
+for (const [language, copy] of Object.entries(adminTranslations))
+  test("a draft with invalid values shows its own text in " + language, async () => {
+    const answers = [reply({ revision: 0 }), reply({ code: "invalid_values" }, 422)];
+    const state = statefulHooks();
+    const render = await loadAdminConsole(
+      { ...state, useEffect() {} },
+      undefined,
+      async () => answers.shift(),
+      (key) => copy[key],
+    );
+    const view = () => {
+      state.restart();
+      return render({
+        ...queueProps(0),
+        festivals: [{ name: "Example", slug: "example", editionYear: 2027, headliners: [] }],
+        artists: [],
+        initialChanges: [],
+        parserRuns: [],
+        auditEntries: [],
+        submissions: [],
+      });
+    };
+    const click = (label) =>
+      elements(view(), "button")
+        .find((button) => [button.children].flat().includes(label))
+        .onClick();
+    click(copy.assets);
+    elements(view(), "input")
+      .find((input) => input.type === "url")
+      .onChange({ target: { value: "https://example.test/playlist" } });
+    await click(copy.savePlaylist);
+    assert.deepEqual(answers, []);
+    const notice = elements(view(), "div").find((element) => element.className === "adminNotice");
+    assert.equal(notice.children[0], copy.invalidRequest);
+  });
+
 for (const [status, code, message] of [
   ["SUCCEEDED", 201, "refreshResult"],
   ["PARTIAL", 201, "refreshWarning"],
@@ -403,8 +460,6 @@ for (const [status, code, message] of [
   ["FAILED", 502, "refreshFailed"],
 ])
   test("admin refresh keeps the expanded log tied to the same run after " + status, async () => {
-    const slots = [];
-    let cursor = 0;
     let mount;
     const run = (id) => ({
       id,
@@ -424,18 +479,10 @@ for (const [status, code, message] of [
     };
     const calls = [];
     let refreshes = 0;
+    const state = statefulHooks();
     const render = await loadAdminConsole(
       {
-        useState(value) {
-          const i = cursor++;
-          if (!(i in slots)) slots[i] = value;
-          return [
-            slots[i],
-            (v) => {
-              slots[i] = typeof v === "function" ? v(slots[i]) : v;
-            },
-          ];
-        },
+        ...state,
         useEffect(effect) {
           mount = effect;
         },
@@ -453,7 +500,7 @@ for (const [status, code, message] of [
       },
     );
     function view() {
-      cursor = 0;
+      state.restart();
       return render(props);
     }
     const buttons = () => elements(view(), "button");
