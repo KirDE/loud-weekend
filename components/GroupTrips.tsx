@@ -1,7 +1,8 @@
 "use client";
 
-import Link from "next/link";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type FormEvent } from "react";
+import Link from "./CatalogLink";
+import { GroupTripFestival } from "./GroupTripFestival";
 import { useLanguage } from "./LanguageProvider";
 
 type Choice = "GOING" | "MAYBE" | "NOT_GOING";
@@ -10,14 +11,12 @@ type Summary = { id: string; title: string };
 type Index = { trips: Summary[]; editions: { id: string; name: string; year: number }[] };
 type Trip = Summary & {
   role: Role;
-  options: {
+  options: (ComponentProps<typeof GroupTripFestival>["festival"] & {
     editionId: string;
-    name: string;
-    year: number;
     ownVote: Choice | null;
     tally: Partial<Record<Choice, number>>;
     comments: { id: string; body: string; createdAt: string; own: boolean; canRemove: boolean }[];
-  }[];
+  })[];
   invites?: {
     id: string;
     role: Exclude<Role, "OWNER">;
@@ -423,9 +422,7 @@ export function GroupTrips() {
               <ul className="groupTripOptions">
                 {trip.options.map((option) => (
                   <li key={option.editionId}>
-                    <h3>
-                      {option.name} {option.year}
-                    </h3>
+                    <GroupTripFestival festival={option} />
                     {trip.role !== "VIEWER" && (
                       <label>
                         {t.votes}

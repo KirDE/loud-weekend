@@ -10,8 +10,12 @@ const trip = {
   options: [
     {
       editionId: edition.id,
+      slug: "synthetic-fest",
       name: edition.name,
       year: edition.year,
+      officialUrl: "https://festival.example.test/",
+      countryCode: "DE",
+      ticketStatus: "unknown",
       ownVote: null,
       tally: {},
       comments: [],
