@@ -1960,6 +1960,15 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
     }),
     3,
   );
+  const enabled = await post(admin, {
+    operation: "enableSource",
+    sourceId: source.id,
+    editionId: edition.id,
+    expectedUrl: source.url,
+    refreshPolicy: "weekly",
+    reason: "The organizer uses this page again",
+  });
+  assert.equal(enabled.status, 200);
   assert.equal(
     (
       await post(admin, {
@@ -1974,10 +1983,7 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
   const where = { id: source.id };
   await db.festivalSource.update({
     where,
-    data: {
-      enabled: true,
-      nextRunAt: new Date(Date.now() - 10_000),
-    },
+    data: { nextRunAt: new Date(Date.now() - 10_000) },
   });
   const claim = await claimRecipeSourceLease(db, {
     ...scope,

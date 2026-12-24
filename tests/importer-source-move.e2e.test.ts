@@ -5,6 +5,7 @@ import { adminSnapshot } from "../lib/admin-store.ts";
 import { readFreshnessEvidence } from "../lib/catalog/freshness.ts";
 import { db } from "../lib/db.ts";
 import { dueWorkerHealth } from "../lib/ingestion/due-health.ts";
+import { markDeprecatedSources } from "../lib/ingestion/lease.ts";
 import { RecipeSelectionConflictError } from "../lib/ingestion/recipes/activation.ts";
 import {
   RecipeAdministratorRequiredError,
@@ -12,9 +13,11 @@ import {
 } from "../lib/ingestion/recipes/drafts.ts";
 import { RECIPE_PROGRAM_ENGINE } from "../lib/ingestion/recipe-program/protocol.ts";
 import {
+  enableRecipeSource,
   moveRecipeSource,
   registerRecipeSource,
   retireRecipeSource,
+  sourceEnableAction,
   sourceMoveAction,
   sourceRegisterAction,
   sourceRetireAction,
@@ -448,4 +451,149 @@ test("an administrator retires a replaced source, but the last one only with a c
     },
   });
   await retire({ sourceId: archived.id, expectedUrl: archived.url, editionId: archivedId });
+});
+
+test("an administrator switches a disabled source on again with a new cadence", async (t) => {
+  const { key, admin, festival, editions } = await fixture("source-enable");
+  const [{ id: editionId }, { id: archivedId }] = editions;
+  const url = "https://festival.example.test/";
+  // A home page that was stored without a parser and failed before it was switched off.
+  const before = {
+    refreshPolicy: "archived",
+    cadenceSeconds: 2_592_000,
+    nextRunAt: null,
+    consecutiveFailures: 1,
+    failureStartedAt: new Date(Date.now() - 60 * 86_400_000),
+    deprecatedAt: new Date(Date.now() - 30 * 86_400_000),
+    lastError: "fetch_error",
+  };
+  const settings = {
+    ...before,
+    festivalId: festival.id,
+    festivalSlug: key,
+    strategies: ["manual_review"],
+    parserKey: "manual_review",
+    configurationBackfilledAt: new Date(),
+    enabled: false,
+  };
+  const { id: sourceId } = await db.festivalSource.create({
+    data: { ...settings, url, editionId, editionYear: 2027 },
+  });
+  const archived = await db.festivalSource.create({
+    data: { ...settings, url: url + "2026/", editionId: archivedId, editionYear: 2026 },
+  });
+  const where = { id: sourceId };
+  // Recipe drafts are immutable, so the synthetic sources stay in the disposable database.
+  t.after(() => db.festivalSource.update({ where, data: { enabled: false } }));
+  const command = {
+    operation: "enableSource" as const,
+    sourceId,
+    editionId,
+    expectedUrl: url,
+    refreshPolicy: "every_3_days" as const,
+    reason: "The home page shows the dates",
+  };
+  const enable = (change = {}, actorId = admin.id) =>
+    enableRecipeSource(db, { ...command, ...change }, actorId);
+  const register = () =>
+    registerRecipeSource(
+      db,
+      {
+        operation: "registerSource",
+        festivalSlug: key,
+        editionId,
+        url,
+        refreshPolicy: command.refreshPolicy,
+        reason: command.reason,
+      },
+      admin.id,
+    );
+  const select = (revision: number | null) =>
+    db.importerRecipeActivation.upsert({
+      where: { sourceId },
+      create: { sourceId, revision, generation: 1 },
+      update: { revision },
+    });
+
+  await assert.rejects(
+    register(),
+    new RecipeSelectionConflictError("Source is disabled. Use enableSource"),
+  );
+  await assert.rejects(enable({}, "no-admin"), RecipeAdministratorRequiredError);
+  for (const change of [{ refreshPolicy: "hourly" }, { reason: " " }])
+    await assert.rejects(enable(change), { name: "ZodError" });
+  for (const change of [{ expectedUrl: url + "other/" }, { editionId: archivedId }])
+    await assert.rejects(enable(change), /No source has this ID, edition and address/);
+  const blocked = new RecipeSelectionConflictError("Source has a live lease or no current edition");
+  await assert.rejects(
+    enable({ sourceId: archived.id, editionId: archivedId, expectedUrl: archived.url }),
+    blocked,
+  );
+  const lease = { leaseOwner: "worker", leaseExpiresAt: new Date(Date.now() + 60_000) };
+  await db.festivalSource.update({ where, data: lease });
+  await assert.rejects(enable(), blocked);
+  await db.festivalSource.update({ where, data: { leaseOwner: null, leaseExpiresAt: null } });
+  await db.importerRecipeDraft.create({
+    data: { sourceId, revision: 1, editionId, binding: {}, recipe: {} },
+  });
+  await select(1);
+  await assert.rejects(enable(), /Deselect the recipe before enabling its source/);
+  await select(null);
+  assert.equal((await db.festivalSource.findUniqueOrThrow({ where })).enabled, false);
+
+  const started = Date.now();
+  const receipt = await enable();
+  const row = await db.festivalSource.findUniqueOrThrow({ where });
+  assert.deepEqual(receipt, { sourceId, url, nextRunAt: row.nextRunAt, auditId: receipt.auditId });
+  assert.equal(row.enabled, true);
+  assert.equal(row.refreshPolicy, "every_3_days");
+  assert.equal(row.cadenceSeconds, 259_200);
+  assert.ok(row.nextRunAt && row.nextRunAt.getTime() >= started + 259_200_000);
+  // The old failure neither marks the edition as overdue nor deprecates the source again.
+  await markDeprecatedSources(db);
+  const { checksByEdition } = await readFreshnessEvidence(db, new Date());
+  assert.deepEqual(checksByEdition.get(editionId), [{ editionId, checkedAt: null, stale: false }]);
+  const audits = await db.adminAuditEntry.findMany({
+    where: { action: sourceEnableAction, resourceKey: sourceId },
+    select: { id: true, actorId: true, beforeValue: true, afterValue: true, metadata: true },
+  });
+  assert.deepEqual(audits, [
+    {
+      id: receipt.auditId,
+      actorId: admin.id,
+      beforeValue: {
+        ...before,
+        url,
+        enabled: false,
+        failureStartedAt: before.failureStartedAt.toISOString(),
+        deprecatedAt: before.deprecatedAt.toISOString(),
+        reviewPinId: null,
+        leaseRecipeAttemptId: null,
+      },
+      afterValue: {
+        url,
+        enabled: true,
+        refreshPolicy: "every_3_days",
+        cadenceSeconds: 259_200,
+        nextRunAt: row.nextRunAt.toISOString(),
+      },
+      metadata: { editionId, reason: command.reason },
+    },
+  ]);
+
+  // The source now equals a registered one. A repeated request changes nothing, even with a recipe.
+  assert.equal((await register()).sourceId, sourceId);
+  await select(1);
+  assert.deepEqual(await enable(), receipt);
+  await assert.rejects(
+    enable({ refreshPolicy: "daily" }),
+    new RecipeSelectionConflictError("Source is enabled with another refresh policy"),
+  );
+  await select(null);
+  assert.equal(
+    await db.adminAuditEntry.count({
+      where: { action: sourceEnableAction, resourceKey: sourceId },
+    }),
+    1,
+  );
 });

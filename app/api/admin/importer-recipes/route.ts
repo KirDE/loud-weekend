@@ -106,6 +106,8 @@ import {
 import { inspectRecipeShadow } from "@/lib/ingestion/recipes/shadow";
 import { recipeSourceAuthorityReview } from "@/lib/ingestion/recipes/source-authority";
 import {
+  enableRecipeSource,
+  enableSourceInput,
   moveRecipeSource,
   moveSourceInput,
   registerRecipeSource,
@@ -163,6 +165,7 @@ const input = z.discriminatedUnion("operation", [
   scheduleFirstCheckInput,
   moveSourceInput,
   retireSourceInput,
+  enableSourceInput,
   registerSourceInput,
   z.strictObject({
     operation: z.literal("compare"),
@@ -407,6 +410,8 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       return reply(await moveRecipeSource(db, command, actorId));
     case "retireSource":
       return reply(await retireRecipeSource(db, command, actorId));
+    case "enableSource":
+      return reply(await enableRecipeSource(db, command, actorId));
     case "registerSource":
       return reply(await registerRecipeSource(db, command, actorId));
     case "observeEarly": {

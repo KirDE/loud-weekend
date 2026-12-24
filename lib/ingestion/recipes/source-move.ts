@@ -51,6 +51,17 @@ export const retireSourceInput = z.strictObject({
   reason: reviewReason,
 });
 
+const refreshPolicy = z.enum(Object.keys(refreshCadence) as [RefreshPolicy, ...RefreshPolicy[]]);
+
+export const enableSourceInput = z.strictObject({
+  operation: z.literal("enableSource"),
+  sourceId: id,
+  editionId: id,
+  expectedUrl: z.string().max(2048),
+  refreshPolicy,
+  reason: reviewReason,
+});
+
 export const registerSourceInput = z.strictObject({
   operation: z.literal("registerSource"),
   festivalSlug: z
@@ -59,38 +70,47 @@ export const registerSourceInput = z.strictObject({
     .max(160),
   editionId: id,
   url: pageUrl,
-  refreshPolicy: z.enum(Object.keys(refreshCadence) as [RefreshPolicy, ...RefreshPolicy[]]),
+  refreshPolicy,
   reason: reviewReason,
 });
 
 export const sourceMoveAction = "importer.source.url.moved";
 export const sourceRetireAction = "importer.source.retired";
+export const sourceEnableAction = "importer.source.enabled";
 export const sourceRegisterAction = "importer.source.registered";
 
-/** Lock the selection of the named source and return the source if it is enabled and has no recipe. */
+/** Lock the selection of the named source and return the source if its state permits the change. */
 async function lockDeselectedSource(
   tx: Prisma.TransactionClient,
-  { sourceId, editionId, expectedUrl }: z.infer<typeof moveSourceInput | typeof retireSourceInput>,
+  { sourceId, editionId, expectedUrl }: Record<"sourceId" | "editionId" | "expectedUrl", string>,
   actorId: string,
-  change: "moving" | "retiring",
+  change: "moving" | "retiring" | "enabling",
 ) {
   await lockRecipeReviewAdministrator(tx, actorId);
   // Same lock order as a native claim: selection, then source.
   const [selection] = await tx.$queryRaw<{ revision: number | null }[]>`
     SELECT revision FROM "ImporterRecipeActivation" WHERE "sourceId" = ${sourceId} FOR UPDATE
   `;
-  if (selection?.revision != null)
-    throw new RecipeSelectionConflictError(`Deselect the recipe before ${change} its source`);
   // A concurrent change of this row aborts the later update, so these checks stay true.
   const source = await tx.festivalSource.findUnique({ where: { id: sourceId } });
   if (source?.url !== expectedUrl || source.editionId !== editionId)
     throw new RecipeSelectionConflictError("No source has this ID, edition and address");
-  if (!source.enabled) throw new RecipeSelectionConflictError("Source is disabled");
+  // A repeated request only reads the stored state.
+  if (change === "enabling" && source.enabled) return source;
+  if (selection?.revision != null)
+    throw new RecipeSelectionConflictError(`Deselect the recipe before ${change} its source`);
+  if (!source.enabled && change !== "enabling")
+    throw new RecipeSelectionConflictError("Source is disabled");
   return source;
 }
 
 const noLiveLease = Prisma.sql`
   ("leaseExpiresAt" IS NULL OR "leaseExpiresAt" <= (clock_timestamp() AT TIME ZONE 'UTC'))
+`;
+/** Both updates name the source `s`. */
+const hasCurrentEdition = Prisma.sql`
+  EXISTS (SELECT 1 FROM "FestivalEdition" e WHERE e.id = s."editionId" AND e."recordState" = 'CURRENT'
+    AND e.year = s."editionYear" AND e."festivalId" = s."festivalId" FOR SHARE)
 `;
 /** Only a claim clears the review pin or expired lease of a recipe, and no deselected source is claimed. */
 const clearOldClaim = Prisma.sql`
@@ -125,9 +145,7 @@ export async function moveRecipeSource(
           "followLinkPattern" = CASE WHEN ${Boolean(clearFollowLink)} THEN NULL ELSE "followLinkPattern" END,
           "httpEtag" = NULL, "httpLastModified" = NULL, ${clearOldClaim},
           "legacyReviewAfter" = greatest(clock_timestamp() AT TIME ZONE 'UTC', "lastAttemptAt")
-        WHERE s.id = ${sourceId} AND ${noLiveLease}
-          AND EXISTS (SELECT 1 FROM "FestivalEdition" e WHERE e.id = s."editionId" AND e."recordState" = 'CURRENT'
-            AND e.year = s."editionYear" AND e."festivalId" = s."festivalId" FOR SHARE)
+        WHERE s.id = ${sourceId} AND ${noLiveLease} AND ${hasCurrentEdition}
       `;
       if (moved !== 1)
         throw new RecipeSelectionConflictError("Source has a live lease or no current edition");
@@ -155,8 +173,8 @@ export async function moveRecipeSource(
 }
 
 /**
- * Switch off a replaced or unused source. No operation enables it again. The row stays, because its
- * attempts, candidates and recipe drafts belong to it.
+ * Switch off a replaced or unused source. The row stays, because its attempts, candidates and recipe
+ * drafts belong to it.
  */
 export async function retireRecipeSource(
   db: PrismaClient,
@@ -203,6 +221,79 @@ export async function retireRecipeSource(
 }
 
 /**
+ * Switch a disabled source of a current edition on again. Like a registered source, it stays unclaimed
+ * until a recipe is selected and first becomes due one regular cadence from now. Its old failures end
+ * here: a streak that continued over the pause would mark the source as deprecated before any check.
+ */
+export async function enableRecipeSource(
+  db: PrismaClient,
+  value: z.input<typeof enableSourceInput>,
+  actorId: string,
+) {
+  const command = enableSourceInput.parse(value);
+  const { sourceId, editionId, refreshPolicy, reason } = command;
+  return db.$transaction(
+    async (tx) => {
+      const previous = await lockDeselectedSource(tx, command, actorId, "enabling");
+      const { url } = previous;
+      if (previous.enabled) {
+        if (previous.refreshPolicy !== refreshPolicy)
+          throw new RecipeSelectionConflictError("Source is enabled with another refresh policy");
+        const audit = await tx.adminAuditEntry.findFirst({
+          where: { action: sourceEnableAction, resourceKey: sourceId },
+          orderBy: { createdAt: "desc" },
+          select: { id: true },
+        });
+        return { sourceId, url, nextRunAt: previous.nextRunAt, auditId: audit?.id ?? null };
+      }
+      const cadenceSeconds = refreshCadence[refreshPolicy];
+      const enabled = await tx.$executeRaw`
+        UPDATE "FestivalSource" s
+        SET enabled = true, "refreshPolicy" = ${refreshPolicy}, "cadenceSeconds" = ${cadenceSeconds},
+          "nextRunAt" = (clock_timestamp() AT TIME ZONE 'UTC') + make_interval(secs => ${cadenceSeconds}),
+          "consecutiveFailures" = 0, "failureStartedAt" = NULL, "deprecatedAt" = NULL, "lastError" = NULL,
+          ${clearOldClaim}
+        WHERE s.id = ${sourceId} AND ${noLiveLease} AND ${hasCurrentEdition}
+      `;
+      if (enabled !== 1)
+        throw new RecipeSelectionConflictError("Source has a live lease or no current edition");
+      const source = await tx.festivalSource.findUniqueOrThrow({
+        where: { id: sourceId },
+        include: { edition: { select: { festivalId: true, year: true } } },
+      });
+      mapSource(source);
+      const { nextRunAt } = source;
+      const audit = await tx.adminAuditEntry.create({
+        data: {
+          actorId,
+          actorLabel: "administrator",
+          action: sourceEnableAction,
+          resourceKey: sourceId,
+          beforeValue: {
+            url,
+            enabled: false,
+            refreshPolicy: previous.refreshPolicy,
+            cadenceSeconds: previous.cadenceSeconds,
+            nextRunAt: previous.nextRunAt,
+            consecutiveFailures: previous.consecutiveFailures,
+            failureStartedAt: previous.failureStartedAt,
+            deprecatedAt: previous.deprecatedAt,
+            lastError: previous.lastError,
+            reviewPinId: previous.reviewPinId,
+            leaseRecipeAttemptId: previous.leaseRecipeAttemptId,
+          },
+          afterValue: { url, enabled: true, refreshPolicy, cadenceSeconds, nextRunAt },
+          metadata: { editionId, reason },
+        },
+        select: { id: true },
+      });
+      return { sourceId, url, nextRunAt, auditId: audit.id };
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+  );
+}
+
+/**
  * Add an official page to its current edition. The source has no parser of its own: it stays
  * unclaimed until a recipe is selected and first becomes due one regular cadence from now.
  */
@@ -234,6 +325,8 @@ export async function registerRecipeSource(
         where: { festivalSlug_url: { festivalSlug, url } },
       });
       if (registered) {
+        if (!registered.enabled)
+          throw new RecipeSelectionConflictError("Source is disabled. Use enableSource");
         const { fetchUrl, followLinkPattern, requestHeaders, deprecatedAt } = registered;
         if (
           fetchUrl ||

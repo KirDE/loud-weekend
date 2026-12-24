@@ -797,13 +797,19 @@ wire limit. Submit only public-source captures, not credentials or private data.
   counts, the review queue, the console diagnostics and the public checks of its edition. Its attempts,
   candidates and publications stay. Nothing checks a current edition after its last enabled source, so
   that request needs `confirmLastSource: true`. The audit entry keeps the reason, the previous address
-  and pin IDs, and whether it was the last source. No operation enables a retired source or registers
-  its address again.
+  and pin IDs, and whether it was the last source.
+- `enableSource` switches a disabled source of a current edition on again. Supply `sourceId`, `editionId`,
+  the registered `expectedUrl`, a `refreshPolicy` and a short `reason`. A selected recipe or a live lease
+  blocks the operation. It clears the old failures, review pin and expired lease, and the audit entry keeps
+  the previous values. The source then behaves like a registered one: it stays unclaimed until a recipe is
+  selected and first becomes due one regular cadence later. The operation fetches and publishes nothing.
+  Repeating the request returns the stored source and its audit entry.
 - `registerSource` adds an official page to a current edition. Supply `festivalSlug`,
   `editionId`, the HTTPS `url`, a `refreshPolicy` and a short `reason`. The source stays
   unclaimed until a recipe is selected and first becomes due one regular cadence later.
   It fetches and publishes nothing. Repeating the request returns the stored source and
-  its audit entry. A disabled source or other settings at the same address return 409.
+  its audit entry. Other settings at the same address return 409, and so does a disabled source: use
+  `enableSource` for it.
   Check first that the page belongs to the organizer of this edition.
 - `observeEarly` takes `requestId` (a UUID v4), `sourceId`, `editionId`,
   selected `revision`, `generation` and a short `reason`. It can make one
