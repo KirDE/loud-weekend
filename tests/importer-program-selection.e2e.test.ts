@@ -29,8 +29,8 @@ import { jsonDigest } from "../lib/ingestion/recipes/json-digest.ts";
 import {
   changeRecipeActivation,
   findRecipeActivationReceipt,
-  readActiveStoredRecipe,
 } from "../lib/ingestion/recipes/activation.ts";
+import { readActiveStoredRecipe } from "../lib/ingestion/recipes/active-recipe.ts";
 import { sha256Text, type CaptureAcquisition } from "../lib/ingestion/recipes/capture.ts";
 import { purgeExpiredRecipeCaptureBodies } from "../lib/ingestion/recipes/capture-store.ts";
 import { readRecipeCatalogueContext } from "../lib/ingestion/recipes/catalogue-context.ts";

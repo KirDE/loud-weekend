@@ -8,10 +8,8 @@ import { claimRecipeSourceLease } from "../lib/ingestion/lease.ts";
 import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
 import { RECIPE_PROGRAM_ENGINE, runRecipeProgram } from "../lib/ingestion/recipe-program/runner.ts";
 import { jsonDigest } from "../lib/ingestion/recipes/json-digest.ts";
-import {
-  changeRecipeActivation,
-  readActiveStoredRecipe,
-} from "../lib/ingestion/recipes/activation.ts";
+import { changeRecipeActivation } from "../lib/ingestion/recipes/activation.ts";
+import { readActiveStoredRecipe } from "../lib/ingestion/recipes/active-recipe.ts";
 import {
   MAX_VERIFIED_PROGRAM_CAPTURE_RETENTION_MS,
   sha256Text,

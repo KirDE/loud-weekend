@@ -32,8 +32,8 @@ import { createProgramAcquirer } from "../lib/ingestion/recipes/acquisition.ts";
 import {
   changeRecipeActivation,
   findRecipeActivationReceipt,
-  readActiveStoredRecipe,
 } from "../lib/ingestion/recipes/activation.ts";
+import { readActiveStoredRecipe } from "../lib/ingestion/recipes/active-recipe.ts";
 import {
   MAX_VERIFIED_PROGRAM_CAPTURE_RETENTION_MS,
   sha256Text,

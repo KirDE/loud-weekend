@@ -18,8 +18,8 @@ import { isPrismaSerializationConflict } from "../lib/prisma-errors.ts";
 import {
   changeRecipeActivation,
   findRecipeActivationReceipt,
-  pinActiveRecipe,
 } from "../lib/ingestion/recipes/activation.ts";
+import { pinActiveRecipe } from "../lib/ingestion/recipes/active-recipe.ts";
 import {
   claimNextDueSource,
   claimRecipeSourceLease,

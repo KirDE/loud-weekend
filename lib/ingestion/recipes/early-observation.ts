@@ -5,7 +5,8 @@ import { z } from "zod";
 import { fingerprint } from "../agent-contract.ts";
 import { claimEarlyRecipeLease } from "../lease.ts";
 import { isPrismaSerializationConflict } from "../../prisma-errors.ts";
-import { readActiveStoredRecipe, RecipeSelectionConflictError } from "./activation.ts";
+import { RecipeSelectionConflictError } from "./activation.ts";
+import { readActiveStoredRecipe } from "./active-recipe.ts";
 import { executeDueRecipe } from "./due-worker.ts";
 import {
   earlyObservationKey,
