@@ -81,6 +81,7 @@ A run normally writes one line with its `status`:
 - `SUCCEEDED`: the provider finished this job.
 - `IDLE`: no job was ready. Jobs may still wait for a retry or be held, or the provider is
   [paused](#reading-the-provider-state). It does not prove that the credentials work.
+  `cover` in the same line is the result of a [playlist cover](playlist-provider-workers.md#covers).
 - `FAILED`: the `diagnostic` names the step and a reason, and the service counts as failed until its next run.
   - `spotify_discovery_checkpoint` is progress. A later run continues the search.
   - `spotify_unauthorized`: Spotify refused the login. Continue with the check above.

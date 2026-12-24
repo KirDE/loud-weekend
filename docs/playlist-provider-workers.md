@@ -70,6 +70,38 @@ Spotify batches also use explicit insertion positions and verify each acknowledg
 chunk before submitting the next. Creation retries read only after transient 404;
 acknowledged or ambiguous creation requests are never resent.
 
+## Covers
+
+A run without a playlist job gives at most one playlist its cover: a square image with the festival logo from the
+catalogue and the edition year. Only playlists that the worker has read back get one, and only for current editions of
+this year or later. The upload changes no title, link or track. A cover is sent once. Another logo, or a higher
+`design` number in `lib/catalog/playlist-covers.ts`, replaces it.
+
+Spotify accepts covers only with the scope `ugc-image-upload`. To add it, do steps 2 to 4 of the
+[token rotation](spotify-playlist-operations.md#credentials-and-rotation); the client secret can stay. YouTube uses the
+existing login, and an upload costs one modification of the quota.
+
+This query shows the result for every playlist:
+
+```sql
+SELECT state.key, state.payload->>'retryAt' AS "retryAt", cover.url, cover.result->>'status' AS status,
+  cover.result->>'reason' AS reason, cover.result->>'checkedAt' AS "checkedAt"
+FROM "OperationalState" state, jsonb_each(state.payload->'playlists') AS cover(url, result)
+WHERE state.key LIKE 'playlist-covers:v1:%' ORDER BY state.key, status, reason;
+```
+
+- `APPLIED`: after the upload Spotify showed another image than before, or YouTube listed the custom image.
+- `KEPT`: nothing more is sent until the logo changes. The reason is `logo_missing`, `logo_too_small` (both sides below
+  48 pixels) or `cover_not_confirmed` (the provider accepted the image but did not show it within half a minute, so
+  look at the playlist).
+- `FAILED`: the provider refused the cover or the upload broke off. The reason is `spotify_scope_missing`,
+  `<provider>_rejected_<HTTP status>` with the reason that YouTube names, `spotify_paused` or `cover_failed` (for
+  example no connection or a refused login). A refusal leaves the present artwork.
+  `youtube_rejected_403_forbidden` means that the channel may not use custom playlist images.
+
+After a failure the provider gets no cover until `retryAt`, 24 hours later. Then the playlist that waited longest is
+next. A failed cover never makes the run or a playlist job fail.
+
 ## Spotify failure reasons
 
 A failed run logs `playlist_worker_failed stage=<stage> reason=<reason>` and keeps the same text as

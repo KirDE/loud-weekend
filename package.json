@@ -25,7 +25,7 @@
     "test:ingestion-db": "node --import tsx --test --test-concurrency=1 tests/ingestion-repository.e2e.test.mjs tests/importer-program-comparison.e2e.test.ts",
     "notifications:drain-db-due": "node scripts/drain-ingestion-notifications.mjs --db-due",
     "test:playlist-queue": "node --import tsx --test --test-concurrency=1 tests/playlist-queue.e2e.test.ts tests/playlist-gaps.e2e.test.ts",
-    "test:logo-assets": "node --import tsx --test tests/logo-assets.e2e.test.ts",
+    "test:logo-assets": "node --import tsx --test --test-concurrency=1 tests/logo-assets.e2e.test.ts tests/playlist-covers.e2e.test.ts",
     "test:logo-serving": "node --import tsx --test tests/logo-serving.test.ts tests/festival-logo.test.ts",
     "test:logo-serving-db": "node --import tsx --test tests/logo-serving.e2e.test.ts",
     "test:due-worker": "node --import tsx --test --test-concurrency=1 tests/ingestion-due-worker.e2e.test.mjs tests/db-due-health.e2e.test.mjs tests/ingestion-due-queue.e2e.test.ts tests/source-metrics.e2e.test.ts",
