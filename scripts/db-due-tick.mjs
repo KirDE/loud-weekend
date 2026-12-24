@@ -81,6 +81,7 @@ if (isTickEntrypoint(process.argv[1])) {
                 "scripts/ingest-festivals.mjs",
                 "--db-due",
                 "--publish",
+                "--scheduled",
                 "--max-fetch-errors=0",
                 `--output=${output}`,
               ]

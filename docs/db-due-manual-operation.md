@@ -16,3 +16,9 @@ errors. The tick audit may include a fixed `stage` on fetch-side failure:
 Missing or stale heartbeat evidence is not healthy. Paused timers remain
 paused across deployment; exact release and database health are required to rearm
 a timer that was previously active.
+
+Ingestion runs of the scheduled tick have the trigger `SCHEDULE`, even if an
+administrator made the source due early; that action keeps its own audit entry.
+The `ingest` operation, a direct importer call and an administrator refresh have
+the trigger `MANUAL`. The trigger does not decide whether a result is published.
+Runs that earlier releases stored as `MANUAL` are not rewritten.

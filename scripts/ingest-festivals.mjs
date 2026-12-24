@@ -11,7 +11,7 @@ const args = process.argv.slice(2);
 if (!process.env.DATABASE_URL || !args.includes("--db-due") || !args.includes("--publish"))
   throw new Error("The importer requires DATABASE_URL, --db-due and --publish");
 // One source runs per call, so any failure fails the call: no other limit is accepted.
-const known = /^--(?:db-due|publish|output=.+|max-fetch-errors=0)$/;
+const known = /^--(?:db-due|publish|scheduled|output=.+|max-fetch-errors=0)$/;
 if (!args.every((value) => known.test(value))) throw new Error("Unknown importer option");
 const outputDirectory = path.resolve(
   args.find((value) => value.startsWith("--output="))?.slice("--output=".length) ??
@@ -31,7 +31,8 @@ async function atStage(stage, work) {
   }
 }
 
-const trigger = process.env.GITHUB_EVENT_NAME === "schedule" ? "SCHEDULE" : "MANUAL";
+// Only the scheduler tick passes --scheduled. The label records who started the run and grants nothing.
+const trigger = args.includes("--scheduled") ? "SCHEDULE" : "MANUAL";
 const failureStages = { fetch_error: "fetch", parser_error: "extraction" };
 
 function summarize({ status, reason = null }) {
