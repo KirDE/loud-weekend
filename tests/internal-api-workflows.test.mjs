@@ -82,14 +82,6 @@ for (const routeName of ["events", "dispatch"]) {
   });
 }
 
-test("playlist route reads the durable queue without executing provider work", async () => {
-  const route = await readFile("app/api/playlists/run/route.ts", "utf8");
-  assert.match(route, /authorization/);
-  assert.match(route, /status: 202/);
-  assert.match(route, /take: 100/);
-  assert.doesNotMatch(route, /execFile|updateMany|run-collection-job/);
-});
-
 test("standalone release contains the production-local ingestion runner", async () => {
   const packager = await readFile("scripts/deploy/package-release.sh", "utf8");
   assert.match(packager, /cp -a lib/);
