@@ -31,7 +31,6 @@
     "scripts/deploy/prepare-release.mjs",
     "scripts/enrich-artists.mjs",
     "scripts/export-ingestion-review-queue.mjs",
-    "scripts/export-playlist-catalog.mjs",
     "scripts/import-event-receiver.mjs",
     "scripts/import-origin-gazetteer.mjs",
     "scripts/ingest-festivals.mjs",

@@ -26,26 +26,6 @@ YOUTUBE_VERSION_HINTS = {
     "rework",
     "sample",
 }
-DATA_API_REASON_PATTERN = re.compile(r"[^a-z0-9]+")
-
-
-class YouTubeDataApiError(RuntimeError):
-    def __init__(self, status_code: int, reason: str = "unknown"):
-        normalized_reason = (
-            DATA_API_REASON_PATTERN.sub("_", str(reason).casefold()).strip("_") or "unknown"
-        )
-        self.status_code = status_code
-        self.reason = normalized_reason
-        super().__init__(
-            f"YouTube Data API failure: status={status_code} reason={normalized_reason}"
-        )
-
-
-def raise_youtube_data_api_error(response, data: dict) -> None:
-    error = data.get("error", {}) if isinstance(data, dict) else {}
-    details = error.get("errors", []) if isinstance(error, dict) else []
-    reason = details[0].get("reason") if details and isinstance(details[0], dict) else "unknown"
-    raise YouTubeDataApiError(response.status_code, reason)
 
 
 def parse_report_tracks(report: dict) -> list[dict]:

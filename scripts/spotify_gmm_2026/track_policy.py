@@ -46,16 +46,6 @@ def validate_track_policy(value):
     return value
 
 
-def clean_name(text: str) -> str:
-    text = unescape(text)
-    text = re.sub(r"<[^>]+>", " ", text)
-    text = " ".join(text.split())
-    text = re.sub(r"^(first time\s+)", "", text, flags=re.I)
-    text = re.sub(r"\s+Multiple Performances.*$", "", text, flags=re.I)
-    text = re.sub(r"\s+(Thursday|Friday|Saturday|Sunday|Monday)\s+•.*$", "", text, flags=re.I)
-    return text.strip(" •-")
-
-
 def simplify_name(name: str) -> str:
     lowered = name.lower()
     lowered = unescape(lowered)

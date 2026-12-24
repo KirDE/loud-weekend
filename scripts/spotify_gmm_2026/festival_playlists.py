@@ -7,7 +7,6 @@ import time
 import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from typing import Callable
 
 import requests
@@ -36,15 +35,7 @@ from track_policy import (
 )
 
 SETLIST_API_KEY = os.environ.get("SETLIST_API_KEY")
-REPORT_DIR = Path("outputs/festival_playlists")
 WORKER_STDIO = os.environ.get("FESTIVAL_WORKER_STDIO") == "1"
-if not WORKER_STDIO:
-    REPORT_DIR.mkdir(parents=True, exist_ok=True)
-CACHE_DIR = Path("tmp/festival_playlists_cache")
-if not WORKER_STDIO:
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-SETLIST_CACHE_FILE = CACHE_DIR / "setlist_cache.json"
-CACHE_ONLY_SETLIST = os.environ.get("FESTIVAL_SETLIST_CACHE_ONLY") == "1"
 REPORT_ONLY = os.environ.get("FESTIVAL_REPORT_ONLY") == "1"
 
 SETLIST_HEADERS = {
@@ -62,12 +53,6 @@ ARTIST_SEARCH_CACHE = {}
 MBID_CACHE = {}
 SETLIST_CACHE = {}
 TRACK_SEARCH_CACHE = {}
-PERSISTENT_SETLIST_CACHE = (
-    json.loads(SETLIST_CACHE_FILE.read_text(encoding="utf-8"))
-    if not WORKER_STDIO and SETLIST_CACHE_FILE.exists()
-    else {}
-)
-PERSISTENT_MBID_CACHE = {}
 MBID_RE = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 RECENT_SETLIST_DAYS = 365
 RECENT_SETLIST_SHOWS = 8
@@ -91,27 +76,6 @@ class Festival:
     edition_year: int | None = None
     spotify_repertoire_profiles: dict[str, dict] | None = None
     spotify_track_policies: dict[str, dict] | None = None
-
-
-def load_report_mbid_cache(report_dir: Path) -> dict[str, str]:
-    cache = {}
-    for path in report_dir.glob("*.json"):
-        try:
-            report = json.loads(path.read_text(encoding="utf-8")).get("report", [])
-        except (OSError, json.JSONDecodeError):
-            continue
-        for entry in report:
-            mbid = entry.get("mbid")
-            if not mbid:
-                continue
-            for key in (entry.get("query_artist"), entry.get("artist")):
-                if key and key not in cache:
-                    cache[key] = mbid
-    return cache
-
-
-if not WORKER_STDIO:
-    PERSISTENT_MBID_CACHE.update(load_report_mbid_cache(REPORT_DIR))
 
 
 def sl_get(url, params=None, retries=4):
@@ -220,12 +184,6 @@ def should_exclude(name: str, festival: Festival) -> bool:
 def search_artist_mbid(name):
     if name in MBID_CACHE:
         return MBID_CACHE[name]
-    if CACHE_ONLY_SETLIST and name in PERSISTENT_MBID_CACHE:
-        MBID_CACHE[name] = PERSISTENT_MBID_CACHE[name]
-        return MBID_CACHE[name]
-    if CACHE_ONLY_SETLIST:
-        MBID_CACHE[name] = None
-        return None
     data = found_or_none(
         sl_get,
         "https://api.setlist.fm/rest/1.0/search/artists",
@@ -259,13 +217,6 @@ def search_artist_mbid(name):
 def recent_setlists(mbid):
     if mbid in SETLIST_CACHE:
         return SETLIST_CACHE[mbid]
-    if mbid in PERSISTENT_SETLIST_CACHE:
-        result = PERSISTENT_SETLIST_CACHE[mbid]
-        SETLIST_CACHE[mbid] = result
-        return result
-    if CACHE_ONLY_SETLIST:
-        SETLIST_CACHE[mbid] = []
-        return []
     data = found_or_none(
         sl_get, f"https://api.setlist.fm/rest/1.0/artist/{mbid}/setlists", params={"p": 1}
     ) or {}
@@ -273,7 +224,6 @@ def recent_setlists(mbid):
     if isinstance(setlists, dict):
         setlists = [setlists]
     SETLIST_CACHE[mbid] = setlists
-    PERSISTENT_SETLIST_CACHE[mbid] = setlists
     return setlists
 
 
@@ -456,9 +406,6 @@ def get_followers(artist_name, artist_id: str | None = None):
     followers = (artist or {}).get("followers", {}).get("total", 0)
     FOLLOWERS_CACHE[cache_key] = followers
     return followers
-    followers = (artist or {}).get("followers", {}).get("total", 0)
-    FOLLOWERS_CACHE[artist_name] = followers
-    return followers
 
 
 def explain_track_choice(track: dict, source: str, artist: str, trigger: str) -> dict:
@@ -477,7 +424,6 @@ def build_playlist(
     festival: Festival,
     user_id: str,
     *,
-    persist_report=True,
     discovery_checkpoint=None,
     discovery_budget=None,
     discovery_progress=None,
@@ -486,9 +432,7 @@ def build_playlist(
     import time
 
     started = time.monotonic()
-    if discovery_budget is not None and (
-        persist_report or not REPORT_ONLY or discovery_budget <= 0
-    ):
+    if discovery_budget is not None and (not REPORT_ONLY or discovery_budget <= 0):
         raise ValueError("Discovery checkpoints require bounded report-only mode")
     progress = discovery_checkpoint or {}
 
@@ -795,7 +739,7 @@ def build_playlist(
         f"https://open.spotify.com/playlist/{playlist_id}" if festival.existing_playlist_id else ""
     )
 
-    output = {
+    return {
         "slug": festival.key,
         "edition_year": festival.edition_year,
         "festival": festival.display_name,
@@ -808,57 +752,6 @@ def build_playlist(
         "headliners": headliners,
         "report": report,
     }
-    if not persist_report:
-        return output
-    report_path = REPORT_DIR / f"{festival.key}.json"
-    if REPORT_ONLY and not playlist_uris and report_path.exists():
-        existing = json.loads(report_path.read_text(encoding="utf-8"))
-        if existing.get("track_count", 0) > 0:
-            raise RuntimeError(
-                f"refusing to overwrite non-empty report with zero tracks: {report_path}"
-            )
-    if REPORT_ONLY and selected_keys and report_path.exists():
-        existing = json.loads(report_path.read_text(encoding="utf-8"))
-        updated = {simplify_name(entry["artist"]): entry for entry in report}
-        merged_report = []
-        seen = set()
-        for entry in existing.get("report", []):
-            key = simplify_name(entry.get("artist", ""))
-            if key in updated:
-                merged_report.append(updated[key])
-                seen.add(key)
-            else:
-                merged_report.append(entry)
-        for entry in report:
-            key = simplify_name(entry["artist"])
-            if key not in seen:
-                merged_report.append(entry)
-        existing["report"] = merged_report
-        existing["track_count"] = sum(
-            entry.get("count", len(entry.get("tracks", []))) for entry in merged_report
-        )
-        existing["artists_count"] = len(merged_report)
-        output = existing
-    report_path.write_text(json.dumps(output, ensure_ascii=False, indent=2), encoding="utf-8")
-    SETLIST_CACHE_FILE.write_text(
-        json.dumps(PERSISTENT_SETLIST_CACHE, ensure_ascii=False), encoding="utf-8"
-    )
-    print(
-        json.dumps(
-            {
-                "festival": festival.key,
-                "playlist_url": output["playlist_url"],
-                "track_count": output["track_count"],
-                "artists_count": output["artists_count"],
-            }
-        )
-    )
-
-
-def load_canonical_festivals(path: Path | None = None) -> tuple[int, list[Festival], list[dict]]:
-    path = path or Path(os.environ.get("FESTIVAL_CATALOG", "tmp/festival-playlist-catalog.json"))
-    catalog = json.loads(path.read_text(encoding="utf-8"))
-    return parse_canonical_festivals(catalog)
 
 
 def parse_canonical_festivals(catalog):

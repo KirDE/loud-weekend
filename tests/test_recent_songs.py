@@ -37,9 +37,7 @@ class RecentSongTests(unittest.TestCase):
         shows = [show("11-12-2026", "Future")] * 8 + [show("01-12-2026", "Hit")] * 8 + [show("30-11-2026", "Ninth")]
         with (
             patch.object(p, "sl_get", return_value={"setlist": shows}),
-            patch.object(p, "CACHE_ONLY_SETLIST", False),
             patch.dict(p.SETLIST_CACHE, clear=True),
-            patch.dict(p.PERSISTENT_SETLIST_CACHE, clear=True),
         ):
             self.assertEqual(p.extract_recent_songs(p.recent_setlists("synthetic")), {"Hit": 8})
 
@@ -66,7 +64,7 @@ class RecentSongTests(unittest.TestCase):
             patch.dict(p.FOLLOWERS_CACHE, clear=True),
             patch.dict(os.environ, {"FESTIVAL_ARTISTS": "", "FESTIVAL_FAST_SORT": ""}),
         ):
-            return p.build_playlist(festival, "", persist_report=False)["track_uris"]
+            return p.build_playlist(festival, "")["track_uris"]
 
     def test_only_a_cover_that_the_band_recorded_gets_a_place(self):
         answers = {

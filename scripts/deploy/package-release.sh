@@ -31,8 +31,7 @@ cp scripts/archive-review-command.mjs scripts/archive-review-relay.mjs "$stage/a
 cp scripts/db-due-tick.mjs scripts/report-db-due-health.mjs scripts/report-db-due-run.mjs "$stage/app/scripts/"
 cp scripts/refresh-spotify-stats.mjs scripts/audit-catalog.ts scripts/import-timetable.mjs\
  scripts/enrich-artists.mjs scripts/playlist-provider-worker.ts scripts/playlist-lease-guard.ts\
- scripts/resolve-artist-identities.mjs scripts/check-festival-sources.mjs\
- scripts/export-playlist-catalog.mjs "$stage/app/scripts/"
+ scripts/resolve-artist-identities.mjs scripts/check-festival-sources.mjs "$stage/app/scripts/"
 cp -a scripts/spotify_gmm_2026/. "$stage/app/scripts/spotify_gmm_2026/"
 cp requirements.txt "$stage/app/"
 # Resolve wheels for the production minor, not the builder; fail closed on sdists.
