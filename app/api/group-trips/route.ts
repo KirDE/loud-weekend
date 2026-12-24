@@ -25,9 +25,18 @@ const action = z.discriminatedUnion("kind", [
     title: z.string().trim().min(1).max(80),
     editionIds: z.array(id).min(1).max(12),
   }),
-  z.strictObject({ kind: z.literal("accept"), secret: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }),
+  z.strictObject({
+    kind: z.literal("accept"),
+    secret: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+    memberName: z.string().trim().min(1).max(40),
+  }),
   z.strictObject({ kind: z.literal("invite"), tripId: id, role: z.enum(["VIEWER", "VOTER"]) }),
-  z.strictObject({ kind: z.literal("revoke"), tripId: id, inviteId: id }),
+  z.strictObject({
+    kind: z.literal("revoke"),
+    tripId: id,
+    inviteId: id,
+    confirmed: z.boolean().optional(),
+  }),
   z.strictObject({
     kind: z.literal("vote"),
     tripId: id,
@@ -51,7 +60,10 @@ function json(value: unknown, status = 200) {
 
 function failure(error: unknown) {
   if (!(error instanceof GroupTripError)) return json({ error: "unavailable" }, 500);
-  return json({ error: error.code }, { missing: 404, invalid: 400, limit: 409 }[error.code]);
+  return json(
+    { error: error.code },
+    { missing: 404, invalid: 400, limit: 409, name: 409, unconfirmed: 409 }[error.code],
+  );
 }
 
 // Request bodies are small and can include a single-use secret. Never log them.
@@ -90,11 +102,11 @@ export async function POST(request: Request) {
       case "create":
         return json(await createGroupTrip(db, user.id, input.title, input.editionIds), 201);
       case "accept":
-        return json(await acceptGroupTripInvite(db, user.id, input.secret));
+        return json(await acceptGroupTripInvite(db, user.id, input.secret, input.memberName));
       case "invite":
         return json(await inviteToGroupTrip(db, user.id, input.tripId, input.role), 201);
       case "revoke":
-        await revokeGroupTripInvite(db, user.id, input.tripId, input.inviteId);
+        await revokeGroupTripInvite(db, user.id, input.tripId, input.inviteId, input.confirmed);
         break;
       case "vote":
         await setGroupTripVote(db, user.id, input.tripId, input.editionId, input.choice);

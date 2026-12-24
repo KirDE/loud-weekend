@@ -127,6 +127,54 @@ test("changing the active account discards an in-flight invite response", async 
   await expect(page.getByRole("textbox", { name: "Invitation code" })).toHaveCount(0);
 });
 
+test("an outdated page asks before it removes a member who joined in the meantime", async ({
+  page,
+}) => {
+  const pending = {
+    id: "synthetic-invite",
+    role: "VOTER",
+    expiresAt: "2027-01-08T12:00:00.000Z",
+    claimedAt: null,
+    member: null,
+  };
+  let invites = [pending];
+  const posted = [];
+  await mount(page, (route) => {
+    const request = route.request();
+    if (request.method() === "POST") {
+      const { confirmed } = request.postDataJSON();
+      posted.push(confirmed);
+      invites = confirmed
+        ? []
+        : [{ ...pending, claimedAt: "2027-01-02T12:00:00.000Z", member: "Alex" }];
+      return route.fulfill(confirmed ? { json: { ok: true } } : { status: 409, json: {} });
+    }
+    const payload = new URL(request.url()).searchParams.has("trip") ? { ...trip, invites } : index;
+    return route.fulfill({ json: payload });
+  });
+  const prompts = [];
+  let answer = "dismiss";
+  page.on("dialog", (dialog) => {
+    prompts.push(dialog.message());
+    return dialog[answer]();
+  });
+  await page.getByRole("button", { name: "Revoke", exact: true }).press("Enter");
+  const revoke = page.getByRole("button", { name: "Revoke: Alex", exact: true });
+  await expect(revoke).toBeFocused();
+  await expect(page.getByText("Check the updated trip before repeating the change.")).toBeVisible();
+  expect(prompts).toEqual([]);
+
+  await revoke.press("Enter");
+  await expect.poll(() => prompts).toEqual([expect.stringContaining("Remove Alex")]);
+  await expect(revoke).toBeFocused();
+  expect(posted).toEqual([false]);
+
+  answer = "accept";
+  await revoke.press("Enter");
+  await expect(revoke).toHaveCount(0);
+  expect(posted).toEqual([false, true]);
+});
+
 for (const kind of ["create", "accept", "comment"]) {
   test(`a confirmed ${kind} stays acknowledged when refresh fails`, async ({ page }) => {
     const posted = [];
@@ -151,6 +199,7 @@ for (const kind of ["create", "accept", "comment"]) {
       await page.getByRole("button", { name: "Create trip" }).click();
     } else if (kind === "accept") {
       await page.locator("input[name=code]").fill(syntheticCode);
+      await page.getByLabel(/^Your name in this trip/).fill("Fixture member");
       await page.getByRole("button", { name: "Join trip" }).click();
     } else {
       await page.getByText("Comments (0)", { exact: true }).click();

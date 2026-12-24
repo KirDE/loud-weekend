@@ -7,6 +7,8 @@ import { useLanguage } from "./LanguageProvider";
 
 type Choice = "GOING" | "MAYBE" | "NOT_GOING";
 type Role = "OWNER" | "VIEWER" | "VOTER";
+/** The trip-only name, or the number of a member who joined before names existed. */
+type Member = string | number;
 type Summary = { id: string; title: string };
 type Index = { trips: Summary[]; editions: { id: string; name: string; year: number }[] };
 type Trip = Summary & {
@@ -15,13 +17,21 @@ type Trip = Summary & {
     editionId: string;
     ownVote: Choice | null;
     tally: Partial<Record<Choice, number>>;
-    comments: { id: string; body: string; createdAt: string; own: boolean; canRemove: boolean }[];
+    comments: {
+      id: string;
+      body: string;
+      createdAt: string;
+      own: boolean;
+      member: Member | null;
+      canRemove: boolean;
+    }[];
   })[];
   invites?: {
     id: string;
     role: Exclude<Role, "OWNER">;
     expiresAt: string;
     claimedAt: string | null;
+    member: Member | null;
   }[];
   audit?: { action: "CREATED" | "INVITED" | "JOINED" | "REVOKED"; createdAt: string }[];
 };
@@ -45,6 +55,8 @@ const labels = {
     editions: "Choose up to 12 editions",
     join: "Join trip",
     code: "Invitation code",
+    memberName: "Your name in this trip, visible to all members",
+    nameTaken: "Another member of this trip already uses this name. Choose a different one.",
     open: "Open group trip",
     refresh: "Refresh trip",
     votes: "Votes",
@@ -60,7 +72,10 @@ const labels = {
     secret: "Copy this one-time code to share privately. It expires after seven days.",
     expiry: "Expires",
     joined: "Accepted",
+    member: "Member",
     revoke: "Revoke",
+    revokePrompt: (name: string) =>
+      `Remove ${name} from this trip? The votes and comments of this member will be deleted.`,
     invitations: "Invitations",
     audit: "Recent activity",
     CREATED: "Trip created",
@@ -97,6 +112,9 @@ const labels = {
     editions: "Bis zu 12 Ausgaben auswählen",
     join: "Reise beitreten",
     code: "Einladungscode",
+    memberName: "Dein Name in dieser Reise, sichtbar für alle Mitglieder",
+    nameTaken:
+      "Ein anderes Mitglied dieser Reise verwendet diesen Namen schon. Wähle einen anderen.",
     open: "Gruppenreise öffnen",
     refresh: "Reise aktualisieren",
     votes: "Stimmen",
@@ -106,13 +124,17 @@ const labels = {
     NOT_GOING: "Nicht dabei",
     VIEWER: "Nur ansehen",
     VOTER: "Darf abstimmen",
-    OWNER: "Verantwortlich",
+    OWNER: "Verantwortliche Person",
     invite: "Einladung erstellen",
     role: "Berechtigung",
     secret: "Kopiere diesen einmaligen Code und teile ihn privat. Er läuft nach sieben Tagen ab.",
     expiry: "Läuft ab",
     joined: "Angenommen",
+    member: "Mitglied",
     revoke: "Widerrufen",
+    revokePrompt: (name: string) =>
+      `${name} aus dieser Reise entfernen? ` +
+      "Die Stimmen und Kommentare dieses Mitglieds werden gelöscht.",
     invitations: "Einladungen",
     audit: "Letzte Aktivitäten",
     CREATED: "Reise erstellt",
@@ -146,6 +168,8 @@ const labels = {
     editions: "Выберите не более 12 выпусков",
     join: "Присоединиться",
     code: "Код приглашения",
+    memberName: "Ваше имя в этой поездке (его увидят все участники)",
+    nameTaken: "Это имя уже есть у другого участника поездки. Выберите другое.",
     open: "Открыть поездку",
     refresh: "Обновить поездку",
     votes: "Голоса",
@@ -161,7 +185,10 @@ const labels = {
     secret: "Скопируйте одноразовый код и передайте его лично. Срок действия — семь дней.",
     expiry: "Действует до",
     joined: "Принято",
+    member: "Участник",
     revoke: "Отозвать",
+    revokePrompt: (name: string) =>
+      `Удалить «${name}» из этой поездки? Голоса и комментарии этого участника будут удалены.`,
     invitations: "Приглашения",
     audit: "Последние действия",
     CREATED: "Поездка создана",
@@ -202,7 +229,7 @@ export function GroupTrips() {
   const [index, setIndex] = useState<Index | null>(null);
   const [trip, setTrip] = useState<Trip | null>(null);
   const [secret, setSecret] = useState("");
-  const [status, setStatus] = useState<"busy" | "auth" | "error" | "ready">("busy");
+  const [status, setStatus] = useState<"busy" | "auth" | "error" | "nameTaken" | "ready">("busy");
   const [readback, setReadback] = useState<Readback | null>(null);
   const [checkBeforeRepeating, setCheckBeforeRepeating] = useState(false);
   const authRevision = useRef(0);
@@ -223,6 +250,8 @@ export function GroupTrips() {
     new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(
       new Date(iso),
     );
+  const memberLabel = (member: Member) =>
+    typeof member === "number" ? `${t.member} ${member}` : member;
 
   useEffect(() => {
     async function load() {
@@ -265,8 +294,9 @@ export function GroupTrips() {
     if (busy.current || (readback && !retry)) return;
     busy.current = true;
     const active = document.activeElement;
-    pendingFocus.current =
-      active instanceof HTMLElement && controls.current?.contains(active) ? active : null;
+    if (!retry)
+      pendingFocus.current =
+        active instanceof HTMLElement && controls.current?.contains(active) ? active : null;
     const revision = authRevision.current;
     const current = () => authRevision.current === revision;
     setStatus("busy");
@@ -274,11 +304,11 @@ export function GroupTrips() {
     if (body || (!retry && nextTripId !== trip?.id)) setSecret("");
     let followup = retry ?? { tripId: nextTripId, reloadIndex, acknowledged: false };
     let reading = !body;
+    const kind = body && "kind" in body ? body.kind : undefined;
     try {
       if (body) {
         const result = await response<{ id?: string; secret?: string }>("", body);
         if (!current()) return;
-        const kind = "kind" in body ? body.kind : undefined;
         if (
           ((kind === "create" || kind === "accept") && typeof result.id !== "string") ||
           (kind === "invite" &&
@@ -316,13 +346,18 @@ export function GroupTrips() {
         setStatus(error === 401 ? "auth" : "error");
         return followup.acknowledged;
       }
+      // Accepted after this page was read. Show the member now, so that the next click asks.
+      if (kind === "revoke" && error === 409) {
+        busy.current = false;
+        return await perform(undefined, undefined, false, followup);
+      }
       const uncertain = !reading && body && (typeof error !== "number" || error >= 500);
       if (retry || followup.acknowledged || uncertain) {
         setReadback(followup);
         setStatus("ready");
       } else {
         if (nextTripId !== trip?.id) setTrip(null);
-        setStatus("error");
+        setStatus(kind === "accept" && error === 409 ? "nameTaken" : "error");
       }
     } finally {
       if (current()) busy.current = false;
@@ -340,12 +375,13 @@ export function GroupTrips() {
     );
   }
 
-  function join(event: FormEvent<HTMLFormElement>) {
+  async function join(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const input = event.currentTarget;
-    const code = new FormData(input).get("code")?.toString().trim();
-    input.reset();
-    void perform({ kind: "accept", secret: code }, undefined, true);
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const secret = data.get("code")?.toString().trim();
+    const body = { kind: "accept", secret, memberName: data.get("memberName") };
+    if (await perform(body, undefined, true)) form.reset();
   }
 
   const waiting = status === "busy" || readback !== null;
@@ -374,8 +410,8 @@ export function GroupTrips() {
       <p role="status">
         {status === "auth"
           ? t.auth
-          : status === "error"
-            ? t.error
+          : status === "error" || status === "nameTaken"
+            ? t[status]
             : status === "busy"
               ? t.load
               : readback?.acknowledged
@@ -464,7 +500,12 @@ export function GroupTrips() {
                           <li key={comment.id}>
                             <p className="groupTripComment">{comment.body}</p>
                             <time dateTime={comment.createdAt}>{date(comment.createdAt)}</time>
-                            {comment.own && <> · {t.mine}</>}{" "}
+                            {" · "}
+                            {comment.own
+                              ? t.mine
+                              : comment.member === null
+                                ? t.OWNER
+                                : memberLabel(comment.member)}{" "}
                             {comment.canRemove && (
                               <button
                                 type="button"
@@ -543,23 +584,37 @@ export function GroupTrips() {
                   </form>
                   {!waiting && invitationCode}
                   <ul>
-                    {trip.invites?.map((invite) => (
-                      <li key={invite.id}>
-                        {t[invite.role]} ·{" "}
-                        {invite.claimedAt ? t.joined : `${t.expiry}: ${date(invite.expiresAt)}`}{" "}
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void perform(
-                              { kind: "revoke", tripId: trip.id, inviteId: invite.id },
-                              trip.id,
-                            )
-                          }
-                        >
-                          {t.revoke}
-                        </button>
-                      </li>
-                    ))}
+                    {trip.invites?.map((invite) => {
+                      const member =
+                        invite.member === null ? undefined : memberLabel(invite.member);
+                      return (
+                        <li key={invite.id}>
+                          {member && `${member} · `}
+                          {t[invite.role]} ·{" "}
+                          {invite.claimedAt
+                            ? `${t.joined}: ${date(invite.claimedAt)}`
+                            : `${t.expiry}: ${date(invite.expiresAt)}`}{" "}
+                          <button
+                            type="button"
+                            aria-label={member && `${t.revoke}: ${member}`}
+                            onClick={() => {
+                              if (!member || window.confirm(t.revokePrompt(member)))
+                                void perform(
+                                  {
+                                    kind: "revoke",
+                                    tripId: trip.id,
+                                    inviteId: invite.id,
+                                    confirmed: Boolean(member),
+                                  },
+                                  trip.id,
+                                );
+                            }}
+                          >
+                            {t.revoke}
+                          </button>
+                        </li>
+                      );
+                    })}
                   </ul>
                   <details>
                     <summary>{t.audit}</summary>
@@ -595,6 +650,10 @@ export function GroupTrips() {
             <label>
               {t.code}
               <input name="code" maxLength={43} required autoComplete="off" />
+            </label>
+            <label>
+              {t.memberName}
+              <input name="memberName" maxLength={40} required autoComplete="nickname" />
             </label>
             <button type="submit">{t.join}</button>
           </form>
