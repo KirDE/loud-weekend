@@ -44,6 +44,17 @@ test("settings cover every supported event, channel and frequency", () => {
     assert.match(component, new RegExp(value));
 });
 
+test("the date event is named after both changes that create it", () => {
+  const labels = [...component.matchAll(/FESTIVAL_DATE_MOVED: "([^"]+)"/g)].map(
+    ([, label]) => label,
+  );
+  assert.deepEqual(labels, [
+    "Festival dates announced or moved",
+    "Festivaltermin bekannt gegeben oder verschoben",
+    "Даты фестиваля объявлены или перенесены",
+  ]);
+});
+
 test("select options preserve canonical values while labels are localized", () => {
   assert.match(component, /<option key=\{v\} value=\{v\}>\s*\{t\.eventNames\[v\]\}\s*<\/option>/);
   for (const value of [
