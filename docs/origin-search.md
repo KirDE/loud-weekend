@@ -26,6 +26,8 @@ point, not merely changing the filter, persists its centroid in discovery prefer
 
 A distance limit leaves out festivals without coordinates because their distance is
 unknown. A closed list above the results names those that match every other filter.
+The genre filter has the same list for festivals without a known genre. A festival with
+neither a genre nor coordinates is named there, also when a distance limit is active.
 
 Use country-level place and postal extracts from
 [GeoNames](https://www.geonames.org/export/), licensed CC BY 4.0. Download and

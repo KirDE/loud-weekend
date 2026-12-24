@@ -534,6 +534,7 @@ const translations = {
     allMonths: "All months",
     filterGenre: "Filter by genre",
     allGenres: "All genres",
+    genreUnknown: "Festivals omitted because their genre is unknown: {count}.",
     filterOrigin: "Distance origin",
     fromOrigin: "From {origin}",
     origin_berlin: "Berlin, Germany",
@@ -775,6 +776,7 @@ const translations = {
     allMonths: "Alle Monate",
     filterGenre: "Nach Genre filtern",
     allGenres: "Alle Genres",
+    genreUnknown: "Festivals mit unbekanntem Genre ausgeblendet: {count}.",
     filterOrigin: "Ausgangspunkt für die Entfernung",
     fromOrigin: "Ab {origin}",
     origin_berlin: "Berlin, Deutschland",
@@ -1019,6 +1021,7 @@ const translations = {
     allMonths: "Все месяцы",
     filterGenre: "Фильтр по жанру",
     allGenres: "Все жанры",
+    genreUnknown: "Не показаны фестивали, жанр которых неизвестен: {count}.",
     filterOrigin: "Точка отсчёта расстояния",
     fromOrigin: "От {origin}",
     // Genitive city names: these labels only follow «от» and «из».
