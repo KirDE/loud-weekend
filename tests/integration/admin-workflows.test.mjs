@@ -15,6 +15,7 @@ import {
   OPERATOR_ID,
   operatorTokenHash,
 } from "../../lib/admin-operator-identity.ts";
+import { auditEntryView } from "../../lib/admin.ts";
 import { newSessionToken, SESSION_COOKIE, sessionTokenHash } from "../../lib/session-token.ts";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
 import {
@@ -283,18 +284,29 @@ test("the on-host automation administrator can operate without a browser account
   assert.equal((await operator(["enable"])).code, 0);
   assert.equal((await operator(["enable"], undefined, { NODE_ENV: "production" })).code, 1);
   assert.equal((await operator(request, undefined, { DEPLOYED_COMMIT: "0".repeat(40) })).code, 1);
-  assert.equal(await db.adminAuditEntry.count({ where: { action: "admin.operator.enabled" } }), 1);
+  const enabled = await db.adminAuditEntry.findMany({
+    where: { action: "admin.operator.enabled" },
+  });
+  assert.deepEqual(
+    enabled.map((entry) => auditEntryView(entry).detail),
+    ['{"enabled":true}'],
+  );
   assert.equal((await operator(["GET", "/api/admin/%2e%2e/auth/me"])).code, 1);
   const read = await operator(request);
   assert.equal(read.code, 0, read.stderr);
   assert.ok(Array.isArray(JSON.parse(read.stdout).drafts));
   const page = await operator(["GET", "/admin/corrections"]);
   assert.equal(page.code, 0, page.stderr);
-  const write = { action: "festival.refresh", target: "disposable-operator-case" };
-  const result = await operator(["POST", "/api/admin/actions"], write);
+  const write = {
+    resourceKind: "link",
+    resourceKey: "operator-draft",
+    baseRevision: 0,
+    values: { officialUrl: "https://operator.example.test" },
+  };
+  const result = await operator(["POST", "/api/admin"], write);
   assert.equal(result.code, 0, result.stderr);
-  const entry = await db.adminAuditEntry.findUniqueOrThrow({
-    where: { id: JSON.parse(result.stdout).auditId },
+  const entry = await db.adminAuditEntry.findFirstOrThrow({
+    where: { resourceKey: write.resourceKey },
   });
   assert.equal(entry.actorId, OPERATOR_ID);
   assert.equal(entry.actorLabel, OPERATOR_EMAIL);
@@ -309,8 +321,8 @@ test("the on-host automation administrator can operate without a browser account
   );
   assert.equal(selection.code, 0, selection.stderr);
   assert.equal(JSON.parse(selection.stdout).selection.generation, 0);
-  const invalid = Buffer.from('{"action":"festival.refresh","target":"\u00ff"}', "latin1");
-  assert.equal((await operator(["POST", "/api/admin/actions"], invalid)).code, 1);
+  const invalid = Buffer.from('{"resourceKind":"link","resourceKey":"\u00ff"}', "latin1");
+  assert.equal((await operator(["POST", "/api/admin"], invalid)).code, 1);
   assert.equal(await db.session.count({ where: { userId: OPERATOR_ID } }), 0);
 
   const token = newSessionToken();
@@ -397,10 +409,11 @@ test("the on-host automation administrator can operate without a browser account
     403,
   );
   assert.equal(
-    (await client.json("/api/admin/actions", "POST", write, { origin: "https://foreign.test" }))
-      .status,
+    (await client.json("/api/admin", "POST", write, { origin: "https://foreign.test" })).status,
     403,
   );
+  for (const removed of ["/api/admin/actions", "/api/source-monitor/run"])
+    assert.equal((await client.json(removed, "POST", {})).status, 404);
   await db.session.update({
     where: { tokenHash: operatorTokenHash(token) },
     data: { expiresAt: new Date(+now - 1000) },

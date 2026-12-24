@@ -55,14 +55,12 @@ function signIn(user) {
 
 const person = (role, email = "listed@example.test") => ({ id: "person", role, email });
 const removed = "removed@example.test";
-const refresh = { action: "festival.refresh", target: "fixture-festival" };
-const draft = { action: "festival.save-draft", target: "fixture-festival" };
 
-function call(handler, method = "POST", body = draft) {
+function call(handler, method = "POST") {
   const request = new Request(`${origin}/api/admin/`, {
     method,
     headers: { origin, "content-type": "application/json" },
-    ...(method !== "GET" && { body: JSON.stringify(body) }),
+    ...(method !== "GET" && { body: "{}" }),
   });
   return handler(request, {
     params: Promise.resolve({ id: "fixture", reference: "fixture", slug: "fixture-festival" }),
@@ -91,23 +89,19 @@ test("every admin API handler denies an administrator who is not in ADMIN_EMAILS
   assert.deepEqual(audit, []);
 });
 
-test("admin actions need a session, an allowlisted email and a sufficient role", async () => {
-  const { POST } = await import("../app/api/admin/actions/route.ts");
-  for (const [user, body, status] of [
-    [null, draft, 401],
-    [person("USER"), draft, 403],
-    [person("EDITOR", removed), draft, 403],
-    [person("EDITOR"), refresh, 403],
-    [person("EDITOR"), draft, 202],
-    [person("ADMIN"), refresh, 202],
-    [{ id: OPERATOR_ID, role: "ADMIN", email: OPERATOR_EMAIL }, refresh, 202],
+test("admin drafts need a session, an allowlisted email and a sufficient role", async () => {
+  const { POST } = await import("../app/api/admin/route.ts");
+  for (const [user, status] of [
+    [null, 403],
+    [person("USER"), 403],
+    [person("EDITOR", removed), 403],
+    // Authorized requests reach body validation, which rejects this fixture.
+    [person("EDITOR"), 422],
+    [person("ADMIN"), 422],
+    [{ id: OPERATOR_ID, role: "ADMIN", email: OPERATOR_EMAIL }, 422],
   ]) {
     signIn(user);
-    assert.equal((await call(POST, "POST", body)).status, status, JSON.stringify([user, body]));
-    assert.deepEqual(
-      audit.map(({ actorId }) => actorId),
-      status === 202 ? [user.id] : [],
-    );
+    assert.equal((await call(POST)).status, status, JSON.stringify(user));
   }
 });
 
@@ -115,6 +109,7 @@ test("importer recipes stay open to listed administrators and the operator", asy
   const { POST } = await import("../app/api/admin/importer-recipes/route.ts");
   for (const [user, status] of [
     [null, 401],
+    [person("USER"), 403],
     [person("EDITOR"), 403],
     // Authorized requests reach body validation, which rejects this fixture.
     [person("ADMIN"), 400],
