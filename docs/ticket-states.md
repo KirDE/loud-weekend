@@ -64,7 +64,9 @@ console (`/api/admin/ticket-offers/`):
 - A signed-in editor or administrator decides. The decision names the exact snapshot and digest, and only the latest
   snapshot of the current edition from the last 24 hours can receive a first decision.
 - The festival page shows the last approved snapshot with its source and observation time. It disappears
-  24 hours after its observation. A damaged record is an error, not an empty list.
+  24 hours after its observation, at the latest five minutes later because pages
+  [reuse the catalogue read](performance/catalogue-mobile.md#reuse-between-requests). A damaged record is an
+  error, not an empty list.
 - An unknown price or fee stays unknown. An observed price does not prove stock, and the categories never
   set the ticket status of the edition or an Offer in the structured data.
 - A price keeps the currency of the source. [`lib/domain/currency.ts`](../lib/domain/currency.ts) owns the

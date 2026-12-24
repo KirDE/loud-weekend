@@ -232,6 +232,8 @@ test("an act of finished editions keeps its page, but not its place in search an
   try {
     assert.deepEqual(await years("past-act"), [[], [2026]]);
     assert.deepEqual(await years("sample-artist"), [[2027], [2026]]);
+    // An artist can have the address "constructor", which is also a property of every plain object.
+    assert.equal("constructor" in (await readCatalog()).pastAppearances, false);
 
     const urls = new Map((await sitemap()).map((entry) => [new URL(entry.url).pathname, entry]));
     for (const prefix of ["", "/en", "/de", "/ru"]) {
