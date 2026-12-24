@@ -91,7 +91,16 @@ try {
   assert.equal(requests[0].body.deliveryId, delivery.id);
   assert.ok(requests[0].body.text.endsWith("\nhttps://loudweekend.eu/festivals/test-fest/2027/"));
   const erased = await db.user.create({
-    data: { email: "erased-notifications@example.test", emailVerifiedAt: new Date() },
+    data: {
+      email: "erased-notifications@example.test",
+      emailVerifiedAt: new Date(),
+      notificationPreferences: {
+        create: {
+          eventType: NotificationEventType.ARTIST_ADDED,
+          channel: NotificationChannel.EMAIL,
+        },
+      },
+    },
   });
   const queued = await db.notificationEvent.create({
     data: {

@@ -24,6 +24,24 @@ export type DetectedChange = {
   payload?: Prisma.InputJsonValue;
 };
 
+/** Key prefix of a user's own channel test, which needs no alert preference. */
+export const channelTestKey = (userId: string) => `user-test:${userId}:`;
+
+/** Rows `p` that follow an event. Settings store a festival slug, events carry `slug:year`. */
+function followers(event: Pick<NotificationEvent, "artistId" | "festivalId" | "type">) {
+  if (event.artistId)
+    return {
+      table: Prisma.sql`"ArtistWatch"`,
+      scope: Prisma.sql`p."artistId" = ${event.artistId}`,
+    };
+  const slug = event.festivalId.replace(/:\d{4}$/, "");
+  return {
+    table: Prisma.sql`"NotificationPreference"`,
+    scope: Prisma.sql`p."eventType" = ${event.type}::"NotificationEventType"
+      AND (p."festivalId" IN (${event.festivalId}, ${slug}) OR p."festivalId" IS NULL)`,
+  };
+}
+
 export async function recordChange(
   change: DetectedChange,
   client: typeof db | Prisma.TransactionClient = db,
@@ -50,11 +68,7 @@ export async function recordChange(
     frequency: NotificationFrequency;
     emailVerifiedAt: Date | null;
   };
-  const scope = event.artistId
-    ? Prisma.sql`p."artistId" = ${event.artistId}`
-    : Prisma.sql`p."eventType" = ${event.type}::"NotificationEventType"
-        AND (p."festivalId" = ${event.festivalId} OR p."festivalId" IS NULL)`;
-  const table = event.artistId ? Prisma.sql`"ArtistWatch"` : Prisma.sql`"NotificationPreference"`;
+  const { table, scope } = followers(event);
   const festivalScope = event.artistId ? Prisma.sql`NULL::text` : Prisma.sql`p."festivalId"`;
   const preferences = await client.$queryRaw<EligiblePreference[]>(Prisma.sql`
     SELECT p."userId", p.channel, p.frequency, ${festivalScope} AS "festivalId", u."emailVerifiedAt"
@@ -66,7 +80,8 @@ export async function recordChange(
     if (preference.channel === NotificationChannel.EMAIL && !preference.emailVerifiedAt) continue;
     const key = `${preference.userId}:${preference.channel}`;
     const current = effectivePreferences.get(key);
-    if (!current || (current.festivalId === null && preference.festivalId !== null))
+    // Each narrower scope extends the wider one: all festivals (null), slug, slug:year.
+    if (!current || (current.festivalId?.length ?? 0) < (preference.festivalId?.length ?? 0))
       effectivePreferences.set(key, preference);
   }
   await client.notificationDelivery.createMany({
@@ -168,25 +183,29 @@ export async function dispatchDue(frequency?: NotificationFrequency, limit = 100
       results.push({ id: delivery.id, status: "skipped" });
       continue;
     }
-    if (delivery.event.artistId) {
-      const [watch] = await db.$queryRaw<Array<{ present: boolean }>>`
+    if (!delivery.event.dedupeKey.startsWith(channelTestKey(delivery.userId))) {
+      const { table, scope } = followers(delivery.event);
+      const [follower] = await db.$queryRaw<Array<{ present: boolean }>>`
         SELECT EXISTS (
-          SELECT 1 FROM "ArtistWatch" p JOIN "NotificationEvent" e ON e.id = ${delivery.eventId}
+          SELECT 1 FROM ${table} p JOIN "NotificationEvent" e ON e.id = ${delivery.eventId}
           WHERE p."userId" = ${delivery.userId} AND p.channel = ${delivery.channel}::"NotificationChannel"
-            AND p."artistId" = e."artistId" AND p.enabled AND p."activatedAt" <= e."createdAt"
+            AND ${scope} AND p.enabled AND p."activatedAt" <= e."createdAt"
         ) AS present
       `;
-      if (!watch?.present) {
-        await db.notificationDelivery.updateMany({
+      if (!follower?.present) {
+        const skipped = await db.notificationDelivery.updateMany({
           where: { id: delivery.id, claimToken },
           data: {
             status: NotificationStatus.SKIPPED,
             claimToken: null,
             claimedAt: null,
-            lastError: "Artist watch is no longer enabled",
+            lastError: delivery.event.artistId
+              ? "Artist watch is no longer enabled"
+              : "Festival alert is no longer enabled",
           },
         });
-        results.push({ id: delivery.id, status: "skipped" });
+        // An erased account takes both its preferences and this delivery with it.
+        if (skipped.count) results.push({ id: delivery.id, status: "skipped" });
         continue;
       }
     }
