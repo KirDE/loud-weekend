@@ -229,6 +229,24 @@ for (const locale of ["en", "de", "ru"]) {
     const unknown = readyPlanner([{ ...otherYear, editionYear: undefined }], locale);
     assert.doesNotMatch(unknown, /data:text\/calendar/);
   });
+  test(`the planner offers playlist festivals by name in ${locale}`, () => {
+    const items = ["Zeta Fest", "Ärger Fest", "Beta Fest"].map((name, index) => ({
+      ...active,
+      slug: `fest-${index}`,
+      name,
+    }));
+    const lineups = {
+      artistSlugsByFestival: Object.fromEntries(items.map(({ slug }) => [slug, ["sample-artist"]])),
+      legacyFavoriteSlugs: {},
+    };
+    const [, grid] = readyPlanner(items, locale, {}, { lineups }).match(
+      /<div class="playlistFestivalGrid">(.*?)<\/div>/,
+    );
+    assert.deepEqual(
+      [...grid.matchAll(/<span>(.*?)<\/span>/g)].map(([, name]) => name),
+      ["Ärger Fest", "Beta Fest", "Zeta Fest"],
+    );
+  });
   test(`actual planning tools suppress calendar/timetable and do not promise a pending date in ${locale}`, () => {
     const html = render(locale, h(PlanningTools, { item: paused, festivals: [paused, active] }));
     assert.ok(html.includes(language.translate(locale, "editionHiatus")));
