@@ -83,6 +83,9 @@ async function trim(cache) {
     await cache.delete(key);
 }
 
+// A proxy that compresses the body weakens its ETag. The digest inside still names the same revision.
+const catalogTag = (response) => (response.headers.get("etag") || "").replace(/^W\//, "");
+
 function publicCatalogHeaders(response) {
   const control = response.headers.get("cache-control") || "";
   const revision = response.headers.get("x-catalog-revision");
@@ -95,7 +98,7 @@ function publicCatalogHeaders(response) {
     !response.redirected &&
     response.type !== "opaque" &&
     /^[a-f0-9]{64}$/.test(revision || "") &&
-    response.headers.get("etag") === `"${revision}"`
+    catalogTag(response) === `"${revision}"`
   );
 }
 
@@ -220,6 +223,14 @@ async function readCachedCatalog(cache) {
   return undefined;
 }
 
+// The status still reports the failed refresh; the header says that the body is the saved copy.
+function staleCatalog(cached, status) {
+  const headers = new Headers(cached.headers);
+  headers.set("Cache-Control", "no-store");
+  headers.set("X-Catalog-Stale", "1");
+  return new Response(cached.body, { status, headers });
+}
+
 async function catalogResponse() {
   const order = ++nextCatalogRequest;
   // Cache Storage may be unavailable (quota/privacy settings). First fetch must still work.
@@ -246,32 +257,35 @@ async function catalogResponse() {
       return response;
     }).catch(() => response);
   };
-  let response;
-  try {
-    response = await fetch(request(cached?.headers.get("etag")));
-    if (response.status === 304) {
-      if (
-        cached &&
-        publicCatalogHeaders(response) &&
-        response.headers.get("etag") === cached.headers.get("etag")
-      )
-        return save(cached);
-      // Never expose a bodyless 304 to JSON consumers or accept a mismatched revision.
-      response = await fetch(request());
-    }
-  } catch (error) {
-    // A newer request may have refreshed the cache while this fetch was pending.
+  const savedCopy = async (status) => {
+    // A newer request may have refreshed the cache while this one was pending.
     if (cache && order < lastCachedRequest) {
       const latest = await accessCatalogCache(() => readCachedCatalog(cache)).catch(
         () => undefined,
       );
       if (latest) return latest;
     }
-    if (cached) return cached;
+    return cached && staleCatalog(cached, status);
+  };
+  let response;
+  try {
+    response = await fetch(request(cached?.headers.get("etag")));
+    if (response.status === 304) {
+      if (cached && publicCatalogHeaders(response) && catalogTag(response) === catalogTag(cached))
+        return save(cached);
+      // Never expose a bodyless 304 to JSON consumers or accept a mismatched revision.
+      response = await fetch(request());
+    }
+  } catch (error) {
+    const copy = await savedCopy(200);
+    if (copy) return copy;
     throw error;
   }
   if (await usableCatalog(response)) return save(response);
-  if (response.ok || response.status === 304) {
+  const unusable = response.ok || response.status === 304;
+  const copy = await savedCopy(unusable ? 502 : response.status);
+  if (copy) return copy;
+  if (unusable) {
     return new Response(null, { status: 502, headers: { "Cache-Control": "no-store" } });
   }
   return response;

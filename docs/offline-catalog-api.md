@@ -36,24 +36,37 @@ alias, with no query string, and stores one canonical cache entry.
 Requests omit credentials and do not forward caller headers. Requests with
 explicit Authorization/Cookie headers are not intercepted; other APIs remain
 excluded. Only successful JSON with the expected envelope, an explicit public
-cache directive and matching revision/ETag headers is saved. Private, no-store,
-cookie-setting, auth-varying and redirected responses cannot populate the cache.
+cache directive and matching revision/ETag headers is saved. The production proxy
+compresses the body and turns the strong `ETag` into a weak one (`W/"…"`), while
+its bodyless 304 stays strong. The worker therefore compares the quoted digest and
+ignores the `W/` prefix. Private, no-store, cookie-setting, auth-varying and
+redirected responses cannot populate the cache.
 
 Each read tries the network. `If-None-Match` is sent only with a usable saved
 body. A matching public 304 returns that body as a 200 and renews its retention
 stamp. An unexpected/mismatched 304 retries once without a validator; a second
-304 becomes an uncacheable 502. A changed 200 replaces both body and validator.
-Network failures can return only a previously validated public body, subject to
-the existing seven-day retention limit; HTTP errors are returned as errors.
+304 or an unusable 200 becomes an uncacheable 502, so a 502 seen in the page can
+come from the worker instead of the origin. A changed 200 replaces both body and
+validator. A failed refresh never changes the saved copy.
+It can return only a previously validated public body, subject to the existing
+seven-day retention limit, marked with `X-Catalog-Stale: 1`. Network failures
+return it as a 200; HTTP errors keep their error status and carry it as the body.
 Cache Storage failures do not prevent a successful initial network read.
 
 Installation precaches only the offline HTML shell, manifest and icons; no static
 JSON snapshot is shipped or required. DB failure does not block shell installation.
-A first offline visit without a saved DB response shows an explicit unavailable message. Navigation failure uses
-only this worker's public offline shell, never arbitrary caches or account pages.
+The offline page shows a marked copy as possibly outdated, with the time of the last
+successful check. Without a copy it says either that the device is offline and has
+nothing saved, or that the download failed. In these three cases a button loads the
+catalogue again. Individually saved trips do not depend on this request. Navigation
+failure uses only this worker's public offline shell, never arbitrary caches or
+account pages.
 No timers, live Git reads, DB/API changes or scheduled operations are added.
 
-Client checks: `node --test tests/service-worker.test.mjs tests/offline-page.test.mjs`.
+Client checks: `node --test tests/service-worker.test.mjs tests/offline-page.test.mjs`,
+`node --import tsx --test tests/offline-catalog-refresh.test.mjs` for the route behind a
+compressing proxy, and `npx playwright test tests/e2e/offline-catalog-refresh.spec.mjs`
+for the same in a browser.
 
 Run unit checks with `node --import tsx --test tests/offline-catalog.test.mjs`.
 Run migration/seed parity and rollback-only DB mutation checks with
