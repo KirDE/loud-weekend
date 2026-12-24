@@ -16,7 +16,7 @@ export default async function MyArtists() {
   const { artists, festivals, discoveryLineups } = await getCatalog();
   return (
     <FavoriteArtistsPage
-      artists={artists.map(({ slug, name }) => ({ slug, name }))}
+      artists={artists.map(({ slug, name, aliases }) => ({ slug, name, aliases }))}
       festivals={festivals.map(({ slug, name, countryCode, editionYear, startDate, endDate }) => ({
         slug,
         name,

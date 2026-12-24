@@ -21,7 +21,7 @@ export function catalogueBrowse(
     months: availableFestivalMonths(festivals),
     years: seasonYears(publicEditions),
     hasArchive: hasArchiveRecords(publicEditions),
-    artists: artists.map(({ name, slug }) => ({ name, slug })),
+    artists: artists.map(({ name, slug, aliases }) => ({ name, slug, aliases })),
   };
 }
 

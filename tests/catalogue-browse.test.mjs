@@ -16,13 +16,14 @@ test("browse lists only recorded countries, overlapping months, edition years an
     { editionYear: 2027, recordState: "current" },
     { editionYear: 2027, recordState: "current" },
   ];
-  const artists = [{ slug: "artist-a", name: "Artist A", internalEvidence: "not needed" }];
+  const artist = { slug: "artist-a", name: "Artist A", aliases: ["Alias A"] };
+  const artists = [{ ...artist, internalEvidence: "not needed" }];
   assert.deepEqual(catalogueBrowse(festivals, editions, artists), {
     countries: ["DE", "CZ"],
     months: [6, 7],
     years: [2027],
     hasArchive: false,
-    artists: [{ slug: "artist-a", name: "Artist A" }],
+    artists: [artist],
   });
   const archive = { editionYear: 2025, recordState: "archived" };
   const future = { editionYear: 2029, recordState: "tracking", provenance: [] };

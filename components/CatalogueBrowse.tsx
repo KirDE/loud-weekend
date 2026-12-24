@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import type { CatalogueBrowse as BrowseData } from "@/lib/catalog/browse";
+import { discoveryArtistChoices } from "@/lib/discovery-suggestions";
 import { useLanguage } from "./LanguageProvider";
 
 const artistPageSize = 24;
@@ -23,10 +24,9 @@ export function CatalogueBrowse({ data }: { data: BrowseData }) {
       (a, b) => order.compare(a.name, b.name) || a.slug.localeCompare(b.slug, "en"),
     );
   }, [data.artists, locale]);
-  const needle = query.trim().toLocaleLowerCase(locale);
-  const matches = artists.filter((artist) =>
-    artist.name.toLocaleLowerCase(locale).includes(needle),
-  );
+  const matches = query.trim()
+    ? discoveryArtistChoices(query, data.artists, new Set(), locale)
+    : artists;
 
   return (
     <div className="directoryPage catalogueBrowse">
