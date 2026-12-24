@@ -43,7 +43,7 @@ type PlannerLabels = {
   creating: string;
   createPlaylist: string;
   connectSpotify: string;
-  playlistCreated: (tracks: number, unmatched: number) => string;
+  playlistCreated: (tracks: number, unmatched: string[]) => string;
   playlistFailed: string;
   playlistIntro: string;
   openPlaylist: string;
@@ -77,7 +77,10 @@ const plannerLabels: Record<Language, PlannerLabels> = {
     createPlaylist: "Create private Spotify playlist",
     connectSpotify: "Connect Spotify",
     playlistCreated: (tracks, unmatched) =>
-      `Created with ${tracks} tracks${unmatched ? `; ${unmatched} artists could not be matched` : ""}.`,
+      `Created with ${tracks} tracks` +
+      (unmatched.length
+        ? `; artists that could not be matched: ${unmatched.length} (${unmatched.join(", ")}).`
+        : "."),
     playlistFailed: "Playlist creation failed.",
     playlistIntro:
       "Creates one private playlist with one representative track per deduplicated artist.",
@@ -113,7 +116,10 @@ const plannerLabels: Record<Language, PlannerLabels> = {
     createPlaylist: "Private Spotify-Playlist erstellen",
     connectSpotify: "Spotify verbinden",
     playlistCreated: (tracks, unmatched) =>
-      `Mit ${tracks} Titeln erstellt${unmatched ? `; ${unmatched} Künstler konnten nicht zugeordnet werden` : ""}.`,
+      `Mit ${tracks} Titeln erstellt` +
+      (unmatched.length
+        ? `; nicht zugeordnete Künstler: ${unmatched.length} (${unmatched.join(", ")}).`
+        : "."),
     playlistFailed: "Playlist konnte nicht erstellt werden.",
     playlistIntro:
       "Erstellt eine private Playlist mit je einem repräsentativen Titel pro eindeutigem Künstler.",
@@ -150,7 +156,10 @@ const plannerLabels: Record<Language, PlannerLabels> = {
     createPlaylist: "Создать приватный плейлист Spotify",
     connectSpotify: "Подключить Spotify",
     playlistCreated: (tracks, unmatched) =>
-      `Создано треков: ${tracks}${unmatched ? `; не удалось сопоставить артистов: ${unmatched}` : ""}.`,
+      `Создано треков: ${tracks}` +
+      (unmatched.length
+        ? `; не удалось сопоставить артистов: ${unmatched.length} (${unmatched.join(", ")}).`
+        : "."),
     playlistFailed: "Не удалось создать плейлист.",
     playlistIntro:
       "Создаёт один приватный плейлист с одним характерным треком каждого уникального артиста.",
@@ -209,6 +218,11 @@ const depthCopy = {
     help: "The number of tracks depends on verified Spotify matches.",
     quota:
       "Spotify's request limit was reached before creating the playlist. Try again later or export the artist list.",
+    refused:
+      "Spotify refused the request, so no playlist was created. Try again later or export the artist list.",
+    noTracks:
+      "No suitable Spotify track was found for any selected artist, so no playlist was created. " +
+      "Choose other artists or export the artist list.",
     unconfirmed:
       "Spotify did not confirm the complete playlist. Check your Spotify library before trying again.",
   },
@@ -226,7 +240,14 @@ const depthCopy = {
     deep: "Vertiefen (bis zu 8 pro Künstler)",
     help: "Die Anzahl der Titel hängt von den bestätigten Spotify-Treffern ab.",
     quota:
-      "Spotify-Anfragelimit erreicht. Versuche es später erneut oder exportiere die Künstlerliste.",
+      "Spotify-Anfragelimit erreicht, bevor die Playlist erstellt wurde. " +
+      "Versuche es später erneut oder exportiere die Künstlerliste.",
+    refused:
+      "Spotify hat die Anfrage abgelehnt, es wurde keine Playlist erstellt. " +
+      "Versuche es später erneut oder exportiere die Künstlerliste.",
+    noTracks:
+      "Für keinen der ausgewählten Künstler wurde ein passender Spotify-Titel gefunden, " +
+      "daher wurde keine Playlist erstellt. Wähle andere Künstler oder exportiere die Künstlerliste.",
     unconfirmed:
       "Vollständige Playlist nicht bestätigt. Prüfe deine Spotify-Bibliothek vor einem erneuten Versuch.",
   },
@@ -246,6 +267,11 @@ const depthCopy = {
     help: "Число треков зависит от подтверждённых совпадений в Spotify.",
     quota:
       "Лимит запросов Spotify исчерпан до создания плейлиста. Попробуйте позже или экспортируйте список артистов.",
+    refused:
+      "Spotify отклонил запрос, плейлист не создан. Попробуйте позже или экспортируйте список артистов.",
+    noTracks:
+      "Ни для одного из выбранных артистов не нашлось подходящего трека в Spotify, плейлист не создан. " +
+      "Выберите других артистов или экспортируйте список.",
     unconfirmed:
       "Spotify не подтвердил создание полного плейлиста. Проверьте медиатеку Spotify перед повторной попыткой.",
   },
@@ -535,6 +561,14 @@ export function PlannerPage({
         });
         return;
       }
+      if (result.code === "creation_refused") {
+        setPlaylist({ status: "error", selectionKey, message: depthText.refused });
+        return;
+      }
+      if (result.code === "no_suitable_tracks") {
+        setPlaylist({ status: "error", selectionKey, message: depthText.noTracks });
+        return;
+      }
       if (response.status === 429) {
         setPlaylist({
           status: "error",
@@ -546,11 +580,15 @@ export function PlannerPage({
       }
       if (!response.ok || !result.playlistUrl) throw new Error(t.playlistFailed);
       sendProductEvent("PLAYLIST_SUCCESS", language);
+      const labels = new Map(artists.map(({ slug, label }) => [slug, label]));
       setPlaylist({
         status: "created",
         selectionKey,
         url: result.playlistUrl,
-        message: t.playlistCreated(result.trackCount || 0, result.unresolved?.length || 0),
+        message: t.playlistCreated(
+          result.trackCount || 0,
+          (result.unresolved ?? []).map((slug) => labels.get(slug) ?? slug),
+        ),
       });
     } catch {
       setPlaylist({ status: "error", selectionKey, message: t.playlistFailed });

@@ -44,7 +44,7 @@ function mock(pools = {}, extra = {}) {
         next: null,
       });
     if (url.includes("/v1/tracks?")) return Response.json({ tracks: extra.albumTracks ?? [] });
-    if (url.includes("/users/"))
+    if (url.endsWith("/me/playlists"))
       return Response.json({
         id: id("P"),
         external_urls: { spotify: "https://open.spotify.com/playlist/" + id("P") },
@@ -57,7 +57,6 @@ function mock(pools = {}, extra = {}) {
 const run = (canonicalArtists, m, extra = {}) =>
   createSelectionPlaylist({
     token: "synthetic",
-    spotifyUserId: "synthetic",
     artists: canonicalArtists.map((a) => a.requestedName),
     canonicalArtists,
     festivals: ["Synthetic festival"],
@@ -316,7 +315,7 @@ test("Spotify quota before creation is distinct from an uncertain track write", 
   assert.equal(writes(readQuota).length, 0);
   const select = mock({ [id("G")]: [track("a", "Studio song", [["G", "Ghost"]])] });
   const request = async (url, init) => {
-    if (/\/playlists\/[^/]+\/tracks/.test(url)) {
+    if (/\/playlists\/[^/]+\/items/.test(url)) {
       select.calls.push({ url, init });
       return new Response(null, { status: 429 });
     }

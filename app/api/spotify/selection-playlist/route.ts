@@ -9,13 +9,16 @@ import { db } from "@/lib/db";
 import { error, requireUser } from "@/lib/api";
 import {
   spotifyAccessToken,
+  spotifyDeadline,
   spotifyEndpoints,
   SpotifyReconnectRequired,
   SpotifyUnavailable,
 } from "@/lib/spotify";
 import {
   createSelectionPlaylist,
+  SelectionPlaylistNoTracks,
   SelectionPlaylistRateLimit,
+  SelectionPlaylistRefused,
   SelectionPlaylistWriteUnconfirmed,
 } from "@/lib/selection-playlist";
 import { playlistDepths } from "@/lib/playlist-depth";
@@ -98,7 +101,6 @@ export async function POST(request: Request) {
     return Response.json(
       await createSelectionPlaylist({
         token,
-        spotifyUserId: connection.spotifyUserId,
         artists,
         festivals,
         depth: input.depth,
@@ -107,7 +109,10 @@ export async function POST(request: Request) {
           const target = new URL(url);
           if (target.origin !== "https://api.spotify.com")
             throw new Error("Unexpected Spotify endpoint");
-          return fetch(spotifyEndpoints().api + target.pathname + target.search, init);
+          return fetch(spotifyEndpoints().api + target.pathname + target.search, {
+            ...init,
+            signal: spotifyDeadline(),
+          });
         },
       }),
     );
@@ -142,6 +147,16 @@ export async function POST(request: Request) {
       userId: user.id,
       message: cause instanceof Error ? cause.message : "unknown",
     });
+    if (cause instanceof SelectionPlaylistRefused)
+      return Response.json(
+        { error: "Spotify refused; no playlist was created.", code: "creation_refused" },
+        { status: 502 },
+      );
+    if (cause instanceof SelectionPlaylistNoTracks)
+      return Response.json(
+        { error: "No suitable track for any selected artist.", code: "no_suitable_tracks" },
+        { status: 409 },
+      );
     return error(
       "Spotify could not create the playlist. Your selection is still saved; retry or export the fallback list.",
       502,

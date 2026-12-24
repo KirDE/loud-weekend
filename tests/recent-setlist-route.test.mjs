@@ -16,6 +16,8 @@ const catalogue = {
 };
 class SpotifyReconnectRequired extends Error {}
 class SpotifyUnavailable extends Error {}
+class SelectionPlaylistRefused extends Error {}
+class SelectionPlaylistNoTracks extends Error {}
 async function handler({ error, signedIn = true, connected = true, tokenError } = {}) {
   const calls = [];
   const dependencies = {
@@ -40,7 +42,8 @@ async function handler({ error, signedIn = true, connected = true, tokenError } 
         if (tokenError) throw tokenError;
         return "synthetic";
       },
-      spotifyEndpoints: () => ({}),
+      spotifyDeadline: () => AbortSignal.abort(),
+      spotifyEndpoints: () => ({ api: "https://api.example.test" }),
     },
     "@/lib/playlist-depth": { playlistDepths: ["quick", "preview", "recent", "deep"] },
     "@/lib/catalog/repository": { getCatalog: async () => catalogue },
@@ -60,6 +63,8 @@ async function handler({ error, signedIn = true, connected = true, tokenError } 
     },
     "@/lib/selection-playlist": {
       SelectionPlaylistRateLimit: class extends Error {},
+      SelectionPlaylistRefused,
+      SelectionPlaylistNoTracks,
       SelectionPlaylistWriteUnconfirmed: class extends Error {},
       createSelectionPlaylist: async (input) => {
         calls.push(input);
@@ -176,4 +181,25 @@ test("Spotify prerequisite failures have distinct codes and do not start a provi
     assert.equal((await response.json()).code, code);
     assert.deepEqual(h.calls, []);
   }
+});
+
+test("definite failures have their own codes and every Spotify request has a time limit", async (t) => {
+  t.mock.method(console, "error", () => {});
+  for (const [error, status, code] of [
+    [new SelectionPlaylistRefused(), 502, "creation_refused"],
+    [new SelectionPlaylistNoTracks(), 409, "no_suitable_tracks"],
+  ]) {
+    const response = await (await handler({ error })).POST(request("quick"));
+    assert.equal(response.status, status);
+    assert.equal((await response.json()).code, code);
+  }
+
+  const h = await handler();
+  await h.POST(request("quick"));
+  const fetched = t.mock.method(globalThis, "fetch", async () => Response.json({}));
+  await h.calls[0].request("https://api.spotify.com/v1/me/playlists", { method: "POST" });
+  const [url, init] = fetched.mock.calls[0].arguments;
+  assert.equal(url, "https://api.example.test/v1/me/playlists");
+  assert.equal(init.method, "POST");
+  assert.equal(init.signal.aborted, true);
 });

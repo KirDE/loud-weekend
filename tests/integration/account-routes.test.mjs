@@ -195,7 +195,7 @@ test.before(async () => {
         response.end(JSON.stringify({ id: "spotify-user-1" }));
         return;
       }
-      if (request.url?.startsWith("/v1/me/playlists")) {
+      if (request.method === "GET" && request.url?.startsWith("/v1/me/playlists")) {
         if (playlistGate) {
           const gate = playlistGate;
           playlistGate = null;
@@ -257,14 +257,14 @@ test.before(async () => {
       if (
         selectionIdentity &&
         request.method === "POST" &&
-        (request.url?.startsWith("/v1/users/") || request.url?.startsWith("/v1/playlists/"))
+        (request.url === "/v1/me/playlists" || request.url?.startsWith("/v1/playlists/"))
       ) {
         let body = "";
         for await (const chunk of request) body += chunk;
         selectionWrites.push({ path: request.url, body: JSON.parse(body) });
         response.end(
           JSON.stringify(
-            request.url.startsWith("/v1/users/")
+            request.url === "/v1/me/playlists"
               ? {
                   id: "P".repeat(22),
                   external_urls: { spotify: "https://open.spotify.com/playlist/" + "P".repeat(22) },
@@ -928,6 +928,7 @@ test("auth, sync, sharing, and Spotify OAuth work against PostgreSQL", async () 
       assert.deepEqual(selected.unresolved, []);
       assert.equal(selectionReads, 1);
       assert.equal(selectionWrites.length, 2);
+      assert.equal(selectionWrites[1].path, `/v1/playlists/${"P".repeat(22)}/items`);
       assert.deepEqual(selectionWrites[1].body, { uris: ["spotify:track:" + "T".repeat(22)] });
       for (const [index, original] of [
         "Attack Attack!",
@@ -984,7 +985,8 @@ test("auth, sync, sharing, and Spotify OAuth work against PostgreSQL", async () 
           festivals: ["Synthetic"],
         });
         if (original === "Synthetic Curated Exclusion") {
-          assert.equal(response.status, 502);
+          assert.equal(response.status, 409);
+          assert.equal((await response.json()).code, "no_suitable_tracks");
           assert.equal(selectionWrites.length, beforeWrites);
         } else {
           assert.equal(response.status, 200);
@@ -1016,7 +1018,8 @@ test("auth, sync, sharing, and Spotify OAuth work against PostgreSQL", async () 
         artists: [shared, shared],
         festivals: ["Synthetic"],
       });
-      assert.equal(rejected.status, 502);
+      assert.equal(rejected.status, 409);
+      assert.equal((await rejected.json()).code, "no_suitable_tracks");
       assert.deepEqual({ reads: selectionReads, writes: selectionWrites.length }, before);
     } finally {
       selectionIdentity = null;

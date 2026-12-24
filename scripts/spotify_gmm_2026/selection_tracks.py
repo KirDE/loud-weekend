@@ -117,15 +117,14 @@ def select_selection_tracks(value):
                 continue
             eligible.append(track)
         # Same ordinary fallback priorities as the festival planner, after the
-        # exact canonical-ID / reviewed-repertoire eligibility gate.
+        # exact canonical-ID / reviewed-repertoire eligibility gate. Ties keep the order
+        # of the provider, because newer Spotify apps receive no popularity.
         eligible.sort(
             key=lambda t: (
                 -recent_counts.get(canonical_track_key(t["name"]), 0),
                 is_feat_track(t),
                 track_version_penalty(t),
                 -t.get("popularity", 0),
-                t["name"],
-                t["id"],
             )
         )
         ranked_artists.append((requested, eligible))
