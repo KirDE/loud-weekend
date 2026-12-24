@@ -590,6 +590,46 @@ test("canonical artist scope API validates identity, ownership, opt-in, concurre
   assert.equal(await db.notificationDelivery.count({ where: { userId: user.id } }), 0);
 });
 
+test("the artist search accepts plain spellings and offers the closest linked artists", async () => {
+  const client = new Client();
+  const account = { email: "accents453@example.test", password: "correct horse battery staple" };
+  assert.equal((await client.json("/api/auth/register", "POST", account)).status, 201);
+  const add = (slug, name, data) =>
+    db.artist.create({
+      data: {
+        slug: `canonical453-${slug}`,
+        name,
+        genres: [],
+        identityState: "LINKED",
+        topTracks: [],
+        recentSetlists: [],
+        freshness: {},
+        ...data,
+      },
+    });
+  const search = async (query) => {
+    const path = `/api/notifications/artists?q=${encodeURIComponent(query)}`;
+    return (await (await client.json(path)).json()).artists;
+  };
+  const exact = await add("exact", "Motörhead453", { aliases: ["Élan453"], origin: "Germany" });
+  const partial = await add("partial", "A Motörhead453 Tribute");
+  const letters = await add("letters", "Søren453 Strauß");
+  await add("unlinked", "Motörhead453 Unlinked", { identityState: "UNRESOLVED" });
+  for (const [query, expected] of [
+    ["motorhead453", [exact, partial]],
+    ["soren453 strauss", [letters]],
+    ["elan453", [exact]],
+  ])
+    assert.deepEqual(
+      await search(query),
+      expected.map(({ id, name, slug, origin }) => ({ id, name, slug, origin })),
+      query,
+    );
+  for (let index = 0; index < 21; index += 1) await add(`many-${index}`, `Many453 ${index}`);
+  assert.equal((await search("many453")).length, 20);
+  assert.equal((await search("m".repeat(101))).length, 0);
+});
+
 test("stored subscriptions and channel tests of one account stay bounded", async () => {
   const client = new Client();
   const email = "bounded-notifications@example.test";
