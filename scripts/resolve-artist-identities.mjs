@@ -2,7 +2,9 @@ import { readFile, writeFile, rename } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
+import { isProviderPaused, pauseProvider } from "../lib/catalog/provider-pause.ts";
 import { readCatalog } from "../lib/catalog/repository.ts";
+import { retryAfterMs } from "../lib/notification-retry.ts";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const normalize = (value) =>
@@ -13,6 +15,18 @@ const normalize = (value) =>
     .toLowerCase();
 const execFileAsync = promisify(execFile);
 const retryableStatus = (status) => status === 429 || status >= 500;
+// Providers add links later, so a lookup that found no single link is repeated after this time.
+const repeatInterval = 30 * 24 * 60 * 60 * 1000;
+// The longest wait that a run does itself when Spotify asks for one.
+const longestWaitMs = 60_000;
+
+/** Spotify refused a request and the run must not send more. `waitMs` is 0 if it named no wait. */
+class SpotifyRefused extends Error {
+  constructor(waitMs) {
+    super("Spotify refused the request");
+    this.waitMs = waitMs;
+  }
+}
 
 export function freshState(names = []) {
   return {
@@ -32,14 +46,30 @@ export function freshState(names = []) {
   };
 }
 
-export function dueArtists(state, now = Date.now(), limit = 20) {
-  return Object.values(state.artists)
-    .filter(
+/**
+ * `lookedUpAt` is the time of the last completed lookup. It is null when that time is unknown,
+ * and missing before the first completed lookup. Artists without one come first, then the oldest.
+ */
+const lookupOrder = ({ lookedUpAt }) =>
+  lookedUpAt === undefined ? -1 : Date.parse(lookedUpAt ?? "") || 0;
+const byLastLookup = (left, right) => lookupOrder(left) - lookupOrder(right);
+
+const needsRepeat = (artist, now) =>
+  artist.enrichment.status === "complete" &&
+  artist.status !== "linked" &&
+  lookupOrder(artist) + repeatInterval <= now;
+
+export function dueArtists(state, now = Date.now(), limit = 20, repeatNames = []) {
+  const artists = Object.values(state.artists).sort(byLastLookup);
+  const repeatable = new Set(repeatNames);
+  return [
+    ...artists.filter(
       (artist) =>
         ["pending", "retryable"].includes(artist.base.status) &&
         (!artist.base.nextAttemptAt || Date.parse(artist.base.nextAttemptAt) <= now),
-    )
-    .slice(0, limit);
+    ),
+    ...artists.filter((artist) => repeatable.has(artist.name) && needsRepeat(artist, now)),
+  ].slice(0, limit);
 }
 
 export function dueEnrichment(state, now = Date.now(), limit = 20) {
@@ -50,6 +80,7 @@ export function dueEnrichment(state, now = Date.now(), limit = 20) {
         ["pending", "retryable"].includes(artist.enrichment.status) &&
         (!artist.enrichment.nextAttemptAt || Date.parse(artist.enrichment.nextAttemptAt) <= now),
     )
+    .sort(byLastLookup)
     .slice(0, limit);
 }
 
@@ -78,19 +109,26 @@ async function atomicWrite(path, value) {
 }
 
 async function requestJson(url, options = {}, attempts = 4) {
+  const isMusicBrainz = url.startsWith("https://musicbrainz.org/");
   let lastStatus = 0;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    let waitMs = 0;
     try {
       const response = await fetch(url, options);
       lastStatus = response.status;
       if (response.ok) return response.json();
+      if (!isMusicBrainz) waitMs = retryAfterMs(response.headers.get("retry-after"), Date.now());
       if (!retryableStatus(response.status)) throw new Error(`HTTP ${response.status}`);
     } catch {
       if (attempt === attempts) break;
     }
-    await sleep(attempt * 1000);
+    if (waitMs > longestWaitMs || (waitMs && attempt === attempts))
+      throw new SpotifyRefused(waitMs);
+    // One named wait per request keeps a full batch within the time limit of the job.
+    if (waitMs) attempts = attempt + 1;
+    await sleep(Math.max(waitMs, attempt * 1000));
   }
-  if (url.startsWith("https://musicbrainz.org/")) {
+  if (isMusicBrainz) {
     const { stdout } = await execFileAsync(
       "curl",
       [
@@ -110,6 +148,7 @@ async function requestJson(url, options = {}, attempts = 4) {
     );
     return JSON.parse(stdout);
   }
+  if (lastStatus === 429) throw new SpotifyRefused(0);
   throw new Error(`retryable HTTP ${lastStatus || "transport"}`);
 }
 
@@ -186,10 +225,12 @@ async function enrich(candidate) {
 }
 
 export async function run({
+  db,
   statePath,
   store,
   credentialsPath,
   names = [],
+  repeatNames = names,
   limit = 20,
   now = Date.now(),
 }) {
@@ -205,8 +246,27 @@ export async function run({
   }
   for (const name of names) state.artists[name] ??= freshState([name]).artists[name];
   const save = (value) => (store ? store.save(value) : atomicWrite(statePath, value));
-  const token = await spotifyToken(credentialsPath);
-  for (const artist of dueArtists(state, now, limit)) {
+  let providerStopped = await isProviderPaused(db, "spotify");
+  const stopSpotify = async (error) => {
+    if (!(error instanceof SpotifyRefused)) throw error;
+    providerStopped = true;
+    if (error.waitMs) await pauseProvider(db, "spotify", error.waitMs);
+  };
+  const token = providerStopped
+    ? undefined
+    : await spotifyToken(credentialsPath).catch(stopSpotify);
+  const repeated = { lookedUp: 0, linked: 0 };
+  for (const artist of dueArtists(state, now, limit, repeatNames)) {
+    // Another job can store a pause during this run.
+    providerStopped ||= await isProviderPaused(db, "spotify");
+    if (providerStopped) break;
+    const before = structuredClone(artist);
+    if (artist.enrichment.status === "complete") {
+      // A repeated lookup starts both steps again, with the retry delays of a first lookup.
+      artist.lookedUpAt ??= null;
+      artist.base = { status: "pending", attempts: 0 };
+      artist.enrichment = { status: "pending", attempts: 0 };
+    }
     artist.base.attempts += 1;
     try {
       const base = await resolveBase(artist.name, token);
@@ -215,6 +275,12 @@ export async function run({
       delete artist.base.nextAttemptAt;
       artist.status = "unresolved";
     } catch (error) {
+      if (error instanceof SpotifyRefused) {
+        // This artist was not looked up, so it stays due without a failed attempt.
+        state.artists[artist.name] = before;
+        await stopSpotify(error);
+        break;
+      }
       artist.status = "retryable";
       artist.base.status = "retryable";
       artist.base.lastError = String(error.message).slice(0, 300);
@@ -225,6 +291,7 @@ export async function run({
     state.updatedAt = new Date().toISOString();
     await save(state);
   }
+  // This step sends requests to MusicBrainz only, so a Spotify pause does not stop it.
   for (const artist of dueEnrichment(state, now, limit)) {
     artist.enrichment.attempts += 1;
     try {
@@ -236,6 +303,11 @@ export async function run({
       artist.enrichment.status = "complete";
       delete artist.enrichment.nextAttemptAt;
       Object.assign(artist, classify(artist.name, artist.candidates.spotify, enriched));
+      if (artist.lookedUpAt !== undefined) {
+        repeated.lookedUp += 1;
+        if (artist.status === "linked") repeated.linked += 1;
+      }
+      artist.lookedUpAt = new Date(now).toISOString();
     } catch (error) {
       artist.status = "retryable";
       artist.enrichment.status = "retryable";
@@ -247,7 +319,7 @@ export async function run({
     state.updatedAt = new Date().toISOString();
     await save(state);
   }
-  return state;
+  return { state, repeated, providerStopped };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -256,17 +328,22 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const { claimOperationalState } = await import("../lib/catalog/operational-state.ts");
   let store;
   try {
-    const names = (await readCatalog()).artists.map(({ name }) => name);
+    const { artists } = await readCatalog();
     store = await claimOperationalState(db, "artist-identities");
-    const state = await run({
+    const { state, repeated, providerStopped } = await run({
+      db,
       store,
       credentialsPath: process.env.SPOTIFY_CREDENTIALS_PATH,
-      names,
+      names: artists.map(({ name }) => name),
+      // A stored Spotify identity, for example a reviewed one, is final.
+      repeatNames: artists.filter(({ identities }) => !identities.spotify).map(({ name }) => name),
       limit: Number(process.env.IDENTITY_BATCH_SIZE || 20),
     });
     console.log(
       JSON.stringify({
         updatedAt: state.updatedAt,
+        repeated,
+        providerStopped,
         counts: Object.values(state.artists).reduce(
           (counts, artist) => ({ ...counts, [artist.status]: (counts[artist.status] || 0) + 1 }),
           {},
