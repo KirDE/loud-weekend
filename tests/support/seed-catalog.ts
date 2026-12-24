@@ -17,7 +17,7 @@ export async function seedCatalog(client: PrismaClient, fixture: CatalogSeed) {
           identityState: "UNRESOLVED" as const,
           topTracks: artist.topTracks,
           recentSetlists: artist.recentSetlists,
-          freshness: artist.freshness,
+          freshness: artist.freshness ?? {},
         };
         const row = await db.artist.upsert({
           where: { slug: artist.slug },
