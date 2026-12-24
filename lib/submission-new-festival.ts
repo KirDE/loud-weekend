@@ -3,7 +3,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { hiddenEditionField } from "./catalog/new-edition";
 import { countryList, ownCountryNames } from "./country-names";
-import { isOnOfficialSite } from "./official-site";
+import { newFestivalStaged, readCatalogueFestivals, sameFestival } from "./known-festivals";
 import { normalizeEvidenceWords, officialEvidenceUrl } from "./submission-follow-on-edition";
 import {
   readSubmissionEditionLink,
@@ -11,7 +11,6 @@ import {
   submissionEditionLinked,
 } from "./submission-edition-link";
 
-const stagedAction = "NEW_FESTIVAL_STAGED";
 const festivalName = z
   .string()
   .trim()
@@ -44,7 +43,7 @@ export const newFestivalAction = z.discriminatedUnion("action", [
 export function readNewFestivalDraft(
   audit: { action: string; detail: unknown; id: string; createdAt: Date }[],
 ) {
-  const latest = audit.findLast((item) => item.action === stagedAction);
+  const latest = audit.findLast((item) => item.action === newFestivalStaged);
   const evidence = newFestivalEvidence.safeParse(latest?.detail);
   return latest && evidence.success
     ? { id: latest.id, checkedAt: latest.createdAt.toISOString(), ...evidence.data }
@@ -56,39 +55,6 @@ const regionLabels = ["en", "de", "ru"].map(
 );
 const includesWords = (excerpt: string, phrase: string) =>
   ` ${excerpt} `.includes(` ${normalizeEvidenceWords(phrase)} `);
-const sitesOverlap = (left: string, right: string) =>
-  sameOfficialSite(left, right) || sameOfficialSite(right, left);
-/** Whatever the path. One host may also be a direct subdomain of the other one. */
-const domainsOverlap = (left: string, right: string) => {
-  const options = { httpPage: true, httpOfficial: true, reviewedSubdomain: true };
-  return isOnOfficialSite(left, right, options) || isOnOfficialSite(right, left, options);
-};
-/** Accents, spacing, a year and the word "festival" do not make another festival. */
-const nameKey = (value: string) => {
-  const words = normalizeEvidenceWords(value.normalize("NFKD").replace(/\p{M}/gu, "")).split(" ");
-  return (
-    words.filter((word) => !/^(?:festival|(?:19|20)\d\d)$/.test(word)).join("") || words.join("")
-  );
-};
-
-/** Names under which festivals of the catalogue were submitted, by slug. */
-async function submittedNames(tx: Prisma.TransactionClient) {
-  const names = new Map<string, string[]>();
-  const submissions = await tx.festivalSubmission.findMany({
-    where: { audit: { some: { action: submissionEditionLinked } } },
-    select: { name: true, audit: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] } },
-  });
-  for (const { name, audit } of submissions) {
-    const slug = readSubmissionEditionLink(audit)?.slug;
-    if (slug)
-      names.set(slug, [
-        ...(names.get(slug) ?? []),
-        name,
-        ...(readNewFestivalDraft(audit)?.aliases ?? []),
-      ]);
-  }
-  return names;
-}
 
 /**
  * Check the evidence of a new festival and find the catalogue entries that already describe it. Nobody
@@ -115,9 +81,7 @@ export async function checkNewFestival(
   // Serialize duplicate detection and creation across independent submissions,
   // including different proposed slugs for the same name or website.
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(428, 427)`;
-  const catalogue = await tx.festival.findMany({
-    select: { id: true, slug: true, name: true, countryCode: true, officialUrl: true },
-  });
+  const catalogue = await readCatalogueFestivals(tx);
   const country = regionLabels[0].of(countryCode);
   const known =
     catalogue.some((festival) => festival.countryCode === countryCode) ||
@@ -132,17 +96,8 @@ export async function checkNewFestival(
   )
     return { refused: "evidenceCountry" as const };
 
-  const submitted = await submittedNames(tx);
-  const keys = new Set([slug, name, ...aliases].map(nameKey));
-  const sameAddress = hidden ? domainsOverlap : sitesOverlap;
-  const candidates = catalogue.filter(
-    (festival) =>
-      sameAddress(officialUrl, festival.officialUrl) ||
-      [festival.slug, festival.name, ...(submitted.get(festival.slug) ?? [])].some((known) =>
-        keys.has(nameKey(known)),
-      ),
-  );
-  return { country, candidates };
+  const isSame = sameFestival([slug, name, ...aliases], officialUrl, { wholeDomain: hidden });
+  return { country, candidates: catalogue.filter(isSame) };
 }
 
 export async function reviewNewFestival(
@@ -189,7 +144,7 @@ export async function reviewNewFestival(
       const { id: _id, checkedAt: _checkedAt, ...stored } = draft ?? {};
       if (draft && isDeepStrictEqual(stored, detail)) return { state: "staged" as const, draft };
       const entry = await tx.festivalSubmissionAudit.create({
-        data: { submissionId: submission.id, actorId, action: stagedAction, detail },
+        data: { submissionId: submission.id, actorId, action: newFestivalStaged, detail },
         select: { id: true, createdAt: true },
       });
       return {
