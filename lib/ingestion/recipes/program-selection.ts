@@ -605,9 +605,15 @@ export async function matchesProgramSourceAuthority(
   if (review?.id !== auditId || verification?.sha256 !== source.scopeKey.verificationSha256)
     return false;
   if (!("profile" in scope)) return recordsCompleteDateAuthority(review);
-  const { camping } = scope.evidenceAuthority;
-  if (scope.evidenceAuthority.storedVerification?.diagnosticOnly)
-    return !scope.allowedFields.length && review.review.fields.includes("diagnostic");
+  const { camping, storedVerification } = scope.evidenceAuthority;
+  if (storedVerification?.diagnosticOnly)
+    return (
+      !scope.allowedFields.length &&
+      review.review.fields.includes("diagnostic") &&
+      // The lifecycle review accepts a pause from the official page of the festival only.
+      (!storedVerification.proposePause ||
+        source.festival?.officialUrl === source.identity.sourceUrl)
+    );
   if (camping) {
     const { fields, effects, transport } = review.review;
     return (
