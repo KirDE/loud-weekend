@@ -79,7 +79,8 @@ passkey; passkey ceremonies require user verification, bind challenges to the
 configured `APP_URL` relying party, and expire after five minutes.
 `PUT /api/sync/{favorites|collections|saved-filters|plans}` provides
 optimistic concurrency through a required revision number; stale writes return
-409. Plans can be shared using expiring, unguessable links via `/api/share`.
+409 and bodies above 512 KB return 413.
+Plans can be shared using expiring, unguessable links via `/api/share`.
 Authenticated users can connect Spotify at `/api/spotify/connect`; refresh
 tokens are encrypted at rest using `AUTH_SECRET`, and `/api/spotify/sync`
 imports their owned/followed playlists into the collections sync document.

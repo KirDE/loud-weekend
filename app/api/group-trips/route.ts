@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { requireUser } from "@/lib/api";
+import { readBoundedJson } from "@/lib/bounded-json";
 import { db } from "@/lib/db";
 import {
   acceptGroupTripInvite,
@@ -59,26 +60,7 @@ async function readAction(request: Request) {
     request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json"
   )
     return;
-  const reader = request.body?.getReader();
-  if (!reader) return;
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  let length = 0;
-  let body = "";
-  try {
-    while (true) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      length += chunk.value.byteLength;
-      if (length > 4096) return;
-      body += decoder.decode(chunk.value, { stream: true });
-    }
-    const parsed = action.safeParse(JSON.parse(body + decoder.decode()));
-    return parsed.success ? parsed.data : undefined;
-  } catch {
-    return undefined;
-  } finally {
-    void reader.cancel().catch(() => undefined);
-  }
+  return action.safeParse((await readBoundedJson(request, 4096)).value).data;
 }
 
 export async function GET(request: Request) {

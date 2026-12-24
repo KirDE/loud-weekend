@@ -21,7 +21,7 @@ export async function readSharedPlan(slug: string, now = new Date()) {
     return null;
 
   const projected = shareableAttendance(link.document.payload);
-  const keys = Object.keys(projected).slice(0, 1000);
+  const keys = Object.keys(projected);
   const festivals = keys.length
     ? await db.festival.findMany({ where: { slug: { in: keys } }, select: { slug: true } })
     : [];

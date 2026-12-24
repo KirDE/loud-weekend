@@ -10,6 +10,7 @@ URL. Add the URL as a subscription in a calendar application, rather than
 importing it as a one-time download. The feed includes dated Going and Maybe
 choices synced from the original 2027 planner. Those choices are stored by
 festival slug, so they are never used to subscribe to another edition.
+One feed reads at most 1,000 of these choices.
 Local-only changes do not appear until synced.
 
 The feed uses stable edition IDs and all-day, exclusive end dates per

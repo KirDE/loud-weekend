@@ -2,6 +2,7 @@ import { Prisma, SyncKind } from "@prisma/client";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { error, requireUser } from "@/lib/api";
+import { readBoundedJson } from "@/lib/bounded-json";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
 import { tripBudgetsSchema } from "@/lib/trip-budget";
 import { collectionsForSelection } from "@/lib/collections";
@@ -20,6 +21,8 @@ const input = z.object({
   revision: z.number().int().nonnegative(),
   accountId: z.string().min(1).max(100).optional(),
 });
+// Leaves room for a large realistic document: 500 imported playlists and 5,000 excluded artists.
+const maxBodyBytes = 512 * 1024;
 const privateHeaders = { "Cache-Control": "private, no-store" };
 
 export async function GET(request: Request, context: { params: Promise<{ kind: string }> }) {
@@ -43,7 +46,9 @@ export async function PUT(request: Request, context: { params: Promise<{ kind: s
   if (!user) return error("Authentication required.", 401);
   const kind = kinds[(await context.params).kind];
   if (!kind) return error("Unknown sync document.", 404);
-  const parsed = input.safeParse(await request.json().catch(() => null));
+  const body = await readBoundedJson(request, maxBodyBytes);
+  if (body.tooLarge) return error("Sync document is too large. Nothing was overwritten.", 413);
+  const parsed = input.safeParse(body.value);
   if (!parsed.success) return error("Payload and revision are required.");
   if (
     (kind === SyncKind.SEASON_ATTENDANCE || parsed.data.accountId !== undefined) &&

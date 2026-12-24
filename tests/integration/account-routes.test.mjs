@@ -1123,6 +1123,26 @@ test("Google callbacks create or explicitly link an account without replacing it
   assert.equal(newUser.emailVerified, false);
 });
 
+test("a sync document above the size limit is refused and the saved copy stays", async () => {
+  const client = new Client();
+  const path = "/api/sync/plans";
+  const registration = await client.json("/api/auth/register", "POST", {
+    email: "synthetic-document-size@example.test",
+    password: "synthetic disposable password",
+  });
+  assert.equal(registration.status, 201);
+  const payload = { attendance: { "synthetic-fest": "going" } };
+  assert.equal((await client.json(path, "PUT", { payload, revision: 0 })).status, 201);
+  const attendance = Object.fromEntries(
+    Array.from({ length: 40_000 }, (_, index) => [`festival-${index}`, "going"]),
+  );
+  const refused = await client.json(path, "PUT", { payload: { attendance }, revision: 1 });
+  assert.equal(refused.status, 413);
+  const { document } = await (await client.json(path)).json();
+  assert.equal(document.revision, 1);
+  assert.deepEqual(document.payload, payload);
+});
+
 test("account export is a private download scoped to the current session", async () => {
   const client = new Client();
   const path = "/api/auth/export";

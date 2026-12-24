@@ -14,6 +14,23 @@ test("public attendance projects only recognized states and festival-slug-shaped
   assert.deepEqual(shareableAttendance({ attendance: ["going"] }), {});
 });
 
+test("an oversized stored plan is cut before its entries are read", () => {
+  const attendance = {};
+  let reads = 0;
+  for (let index = 0; index < 5000; index += 1)
+    Object.defineProperty(attendance, `festival-${index}`, {
+      enumerable: true,
+      get: () => {
+        reads += 1;
+        return "going";
+      },
+    });
+  const shared = shareableAttendance({ attendance });
+  assert.equal(Object.keys(shared).length, 1000);
+  assert.equal(shared["festival-0"], "going");
+  assert.equal(reads, 1000);
+});
+
 test("only newly scoped tokens with a future expiry are active", () => {
   const now = new Date("2030-01-01T00:00:00Z");
   const slug = "plan1-abcdefghijklmnopqrstuvwx";
