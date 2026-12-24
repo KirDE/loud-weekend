@@ -21,10 +21,18 @@ import {
   type PlaylistProvider,
 } from "../lib/catalog/playlist-provider-worker.ts";
 import { playlistFailure, type PlaylistStage } from "../lib/catalog/playlist-failure.ts";
+import { applyDuePlaylistCover } from "../lib/catalog/playlist-covers.ts";
 const provider = process.argv[2] as PlaylistProvider;
 let release: (() => Promise<void>) | undefined,
   stage: PlaylistStage = "setup";
 const root = process.cwd();
+const callPython = (op: string, value: unknown, env: NodeJS.ProcessEnv, signal: AbortSignal) =>
+  executePlaylistJson(
+    process.env.PLAYLIST_PYTHON ?? "python3",
+    [path.join(root, "scripts/spotify_gmm_2026/playlist_worker_rpc.py"), op],
+    value,
+    { cwd: root, env, signal, timeout: 600_000 },
+  );
 try {
   if (!["spotify", "youtube_music"].includes(provider))
     throw Error("Explicit playlist provider required");
@@ -54,12 +62,7 @@ try {
         YOUTUBE_GUARD_SCRIPT: path.join(root, "scripts/playlist-lease-guard.ts"),
       };
       const execute = (op: string, value: unknown, extra: Partial<NodeJS.ProcessEnv> = {}) =>
-        executePlaylistJson(
-          process.env.PLAYLIST_PYTHON ?? "python3",
-          [path.join(root, "scripts/spotify_gmm_2026/playlist_worker_rpc.py"), op],
-          value,
-          { cwd: root, env: { ...env, ...extra }, signal, timeout: 600_000 },
-        );
+        callPython(op, value, { ...env, ...extra }, signal);
       let plan = (await db.catalogPlaylistRefresh.findUniqueOrThrow({ where: { id: claim.id } }))
         .desiredPlan as Record<string, any> | null;
       if (provider === "spotify") {
@@ -180,7 +183,15 @@ try {
     },
     () => stage,
   );
-  console.log(JSON.stringify(result));
+  // Playlist updates come first. Only a run without one may send a cover.
+  const cover =
+    result.status === "IDLE" &&
+    (await applyDuePlaylistCover(db, provider, async (value) => {
+      const env = { ...process.env, FESTIVAL_WORKER_STDIO: "1", PYTHONDONTWRITEBYTECODE: "1" };
+      const op = provider === "spotify" ? "cover-spotify" : "cover-youtube";
+      return (await callPython(op, value, env, new AbortController().signal)) as object;
+    }));
+  console.log(JSON.stringify(cover ? { ...result, cover } : result));
   // Failed provider state is durable; the other provider has its own unit/timer.
   if (result.status === "FAILED") process.exitCode = 1;
 } catch (error) {

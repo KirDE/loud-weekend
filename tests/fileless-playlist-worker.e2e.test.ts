@@ -6,6 +6,8 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
+import sharp from "sharp";
+import { saveFestivalLogo } from "../lib/catalog/logo-assets.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
@@ -18,7 +20,10 @@ test("actual worker pipes durable plans to Python and commits fenced read-back w
   const directory = await mkdtemp("/tmp/fileless-worker-test-");
   let festivalId: string | undefined;
   let artistId: string | undefined;
+  const removeCoverStates = () =>
+    db.operationalState.deleteMany({ where: { key: { startsWith: "playlist-covers:v1:" } } });
   try {
+    await removeCoverStates();
     const artist = await db.artist.create({
       data: {
         slug,
@@ -118,8 +123,8 @@ test("actual worker pipes durable plans to Python and commits fenced read-back w
     await writeFile(launcher, await readFile("tests/fixtures/fileless-provider.py"), {
       mode: 0o700,
     });
-    for (const provider of ["spotify", "youtube_music"]) {
-      const result = await promisify(execFile)(
+    const runWorker = async (provider: string) => {
+      const { stdout } = await promisify(execFile)(
         process.execPath,
         ["--experimental-strip-types", "scripts/playlist-provider-worker.ts", provider],
         {
@@ -138,8 +143,10 @@ test("actual worker pipes durable plans to Python and commits fenced read-back w
           maxBuffer: 64_000,
         },
       );
-      assert.equal(JSON.parse(result.stdout).status, "SUCCEEDED");
-    }
+      return JSON.parse(stdout);
+    };
+    for (const provider of ["spotify", "youtube_music"])
+      assert.equal((await runWorker(provider)).status, "SUCCEEDED");
     const after = await db.catalogPlaylistRefresh.findUniqueOrThrow({ where: { id: job.id } });
     assert.equal(after.status, "SUCCEEDED");
     assert.equal(after.leaseOwner, null);
@@ -168,25 +175,7 @@ test("actual worker pipes durable plans to Python and commits fenced read-back w
     const youtubeJob = await db.catalogPlaylistRefresh.create({
       data: { publicationId: youtubePublication.id, festivalSlug: slug, youtubePlan },
     });
-    const youtubeOnly = await promisify(execFile)(
-      process.execPath,
-      ["--experimental-strip-types", "scripts/playlist-provider-worker.ts", "youtube_music"],
-      {
-        cwd: process.cwd(),
-        env: {
-          ...process.env,
-          APP_ROOT: directory,
-          NODE_ENV: "test",
-          PLAYLIST_LOCK_HELD: "true",
-          PLAYLIST_PYTHON: launcher,
-          PLAYLIST_WORK_DIRECTORY: directory,
-          YOUTUBE_MUSIC_CREDENTIALS_FILE: "must-not-read",
-          YOUTUBE_MUSIC_OAUTH_FILE: "must-not-read",
-        },
-        timeout: 120_000,
-      },
-    );
-    assert.equal(JSON.parse(youtubeOnly.stdout).status, "SUCCEEDED");
+    assert.equal((await runWorker("youtube_music")).status, "SUCCEEDED");
     assert.equal(
       (await db.catalogPlaylistRefresh.findUniqueOrThrow({ where: { id: youtubeJob.id } }))
         .desiredPlan,
@@ -194,8 +183,17 @@ test("actual worker pipes durable plans to Python and commits fenced read-back w
     );
     const { assertSpotifyPlanCurrent } = await import("../lib/catalog/playlist-queue.ts");
     await assertSpotifyPlanCurrent(db, { festivalSlug: slug, publicationId: publication.id });
+    const logo = sharp({ create: { width: 60, height: 60, channels: 3, background: "#336699" } });
+    await saveFestivalLogo(db, slug, await logo.png().toBuffer(), "image/png");
+    for (const provider of ["spotify", "youtube_music"]) {
+      const idle = { status: "IDLE", provider };
+      const cover = { festivalSlug: slug, status: "APPLIED" };
+      assert.deepEqual(await runWorker(provider), { ...idle, cover });
+      assert.deepEqual(await runWorker(provider), idle);
+    }
     assert.deepEqual((await readdir(directory)).sort(), ["python", "shared"]);
   } finally {
+    await removeCoverStates();
     await db.catalogPlaylistRefresh.updateMany({
       where: { festivalSlug: slug },
       data: { status: "SUCCEEDED", leaseOwner: null, leaseExpiresAt: null },

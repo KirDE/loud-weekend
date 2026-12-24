@@ -204,9 +204,10 @@ Spotify tokens are stored locally in `tmp/spotify_tokens.json` by default and ar
 Use a Spotify authorization URL with the scopes:
 
 ```text
-playlist-modify-public playlist-modify-private
+playlist-modify-public playlist-modify-private ugc-image-upload
 ```
 
+The worker needs `ugc-image-upload` only for [playlist covers](docs/playlist-provider-workers.md#covers).
 After approving access, pass the callback `code` to:
 
 ```bash
