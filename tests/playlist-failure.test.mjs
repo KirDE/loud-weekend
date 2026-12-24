@@ -4,6 +4,7 @@ import {
   youtubeHoldReasons,
   playlistFailure,
   dispatchedPlaylistFailure,
+  isPlaylistRefreshFailure,
 } from "../lib/catalog/playlist-failure.ts";
 
 test("dispatcher preserves provider stage and exact allowlisted diagnostic, not raw stderr", () => {
@@ -42,6 +43,19 @@ test("dispatcher preserves provider stage and exact allowlisted diagnostic, not 
     "playlist_worker_failed stage=setup reason=unclassified",
   );
 });
+
+for (const reason of ["spotify_unauthorized", "spotify_rate_limited", "spotify_not_found"]) {
+  test(`Spotify rejection ${reason} is a named refresh failure without provider text`, () => {
+    for (const stage of ["spotify_discovery", "spotify_apply"]) {
+      const line = playlistFailure(stage, {
+        stderr: `private URL token\n${reason} private reply\n${reason}\n`,
+      });
+      assert.equal(line, `playlist_worker_failed stage=${stage} reason=${reason}`);
+      assert.equal(dispatchedPlaylistFailure({ stderr: line }), line);
+      assert.equal(isPlaylistRefreshFailure(line), true);
+    }
+  });
+}
 
 test("malformed pre-write owned discovery preserves its retryable diagnostic", () => {
   const reason = "youtube_invalid_owned_discovery_id";
