@@ -95,7 +95,7 @@ import {
   type RecipeSourceAuthorityReview,
 } from "../lib/ingestion/recipes/source-authority.ts";
 import type { FestivalCandidate } from "../lib/ingestion/types.ts";
-// @ts-expect-error Exercise the installed JavaScript review client in the real HTTP fixture.
+// Exercise the installed JavaScript review client in the real HTTP fixture.
 import { runDateReviewClient } from "../scripts/lineup-review-client.mjs";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { sourceCheckedAt } from "./support/source-check.ts";

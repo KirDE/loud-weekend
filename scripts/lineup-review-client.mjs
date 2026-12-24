@@ -177,6 +177,7 @@ export async function runProgramRevisionClient(args, config, launch, root) {
   return result.status === "readyRevision" ? saveRevisionCase(result, root) : result;
 }
 
+/** @returns {any} The checked reply; its fields depend on the command. */
 export function runDateReviewClient(args, config, launch) {
   const [
     action,

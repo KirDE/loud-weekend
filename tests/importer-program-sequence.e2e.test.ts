@@ -16,7 +16,7 @@ import { jsonDigest } from "../lib/ingestion/recipes/json-digest.ts";
 import { RECIPE_PROGRAM_ENGINE } from "../lib/ingestion/recipe-program/protocol.ts";
 import { reviewProgramRepairEvent } from "../lib/ingestion/recipe-program/repair-event.ts";
 import { runStoredRecipeVerification } from "../lib/ingestion/recipe-program/stored-verification.ts";
-// @ts-expect-error Exercise the installed JavaScript relay with the protected repair inspection.
+// Exercise the installed JavaScript relay with the protected repair inspection.
 import { relayLineupRequest } from "../scripts/lineup-review-relay.mjs";
 import {
   changeRecipeActivation,

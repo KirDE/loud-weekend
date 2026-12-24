@@ -4,6 +4,7 @@ import { transform } from "esbuild";
 const require = createRequire(import.meta.url);
 // Execute the actual Next handlers. Only session/database boundaries are injected;
 // an unexpected import cannot silently reach another service.
+/** @returns {Promise<any>} The exported handlers of the transpiled route. */
 export async function loadReviewRoute(kind, dependencies) {
   const source = await readFile(
     new URL(`../../app/api/admin/ticket-offers/${kind}/[id]/route.ts`, import.meta.url),

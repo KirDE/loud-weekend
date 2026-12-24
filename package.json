@@ -9,7 +9,7 @@
     "pretypecheck": "npm run prisma:generate",
     "build": "next build",
     "prebuild": "npm run prisma:generate",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.scripts.json",
     "check:sources": "node scripts/check-festival-sources.mjs",
     "ingestion:review-queue": "node scripts/export-ingestion-review-queue.mjs",
     "test:ingestion-review-queue": "node --test tests/ingestion-review-queue.test.mjs",

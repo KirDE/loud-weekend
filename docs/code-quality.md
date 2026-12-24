@@ -65,6 +65,12 @@ Exit code 2 lists the differences. Correct the schema when the database is right
 Prisma does not compare check constraints, triggers, deferrable keys and index operator classes. Only the
 migrations define them.
 
+`npm run typecheck` checks the TypeScript files first and then the plain JavaScript in `scripts/` and `lib/` with
+`tsconfig.scripts.json`. These modules run with plain Node, so write their types as JSDoc comments. A new file is
+checked by default. `exclude` in that project is the only list of files that are not checked yet: fix the messages
+of a file, then delete its line. Do not add new files to it or use `@ts-nocheck`. Do not keep a `.d.mts` file next
+to a checked module: TypeScript would compare the importers with that file instead of the code.
+
 `tests/domain-boundary.test.ts` type-checks the modules the importer can load and rejects a decision that
 compares a festival, edition or source with a literal name, identifier or address. Put such a rule into the
 stored recipe or its approved settings.
