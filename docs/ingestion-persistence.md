@@ -742,11 +742,30 @@ wire limit. Submit only public-source captures, not credentials or private data.
 - `preview` takes `sourceId`, `revision` and `captures`. A stored page sequence
   can preview its full ordered set under the same discovery and byte limits
   as selection. Other bindings keep their existing limits. `compare` takes
-  `sourceId`, `revisions: { before, after }` and `input`: either
-  `{ mode: "shared", captures }` or `{ mode: "per-revision", before, after }`.
-  Each capture has `url`, `format` (`html` or `json`), UTC millisecond
-  `observedAt` and `body`. The output contains extracted evidence, not the
-  original body. Both commands are offline.
+  `sourceId`, `revisions: { before, after }` and `input`:
+  `{ mode: "shared", captures }`, `{ mode: "per-revision", before, after }` or,
+  for executable revisions, `{ mode: "retained", captureId }`.
+  Each capture has `url`, `format` (`html` or `json`, for programs also `text`),
+  UTC millisecond `observedAt` and `body`. The output contains extracted
+  evidence, not the original body. Both commands are offline and store nothing.
+- `compare` needs two declarative or two executable revisions. For executable
+  ones it runs both stored pairs one after the other. `before` and `after` name
+  the program digests, the outcome or failure code of the parser and of the
+  verifier, and the `candidate` facts and warnings without excerpts.
+  `difference` shows a changed parser or verifier, changed top-level binding
+  keys, the state of each candidate field, added and removed acts, an order-only
+  change and changed warnings. Spelling variants of one act are not a change.
+  `candidate` and `difference.facts` are null when a program failed or returned
+  no valid candidate. Equal facts with different `outputSha256` values differ in
+  their evidence or in a field that the comparison does not list.
+- A `retained` comparison reads an unexpired worker capture of the same source.
+  Take its ID from the `candidate` answer or from the failure audit entry. Both
+  bindings must read exactly its documents. The answer names the capture and its
+  manifest digest. `decision` says what ingestion would do with each result in
+  the current catalogue under the scope of the selected recipe: `unchanged`,
+  `publishable`, `review` or `blocked` with a reason such as `unsupportedScope`.
+  A revision that is not selected gets the scope of a prepared revision, so its
+  added acts can wait for a review. The answer does not authorize a selection.
 - `shadow` takes only `sourceId` and an exact registered draft `revision`.
   It needs no activation and returns ephemeral observations and diagnostics,
   not response bodies, an attempt, a candidate or publication authority. It

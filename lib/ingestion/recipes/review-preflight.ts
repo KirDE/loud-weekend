@@ -3,9 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import {
   hasStoredVerificationChild,
-  reviewsDatedAnnouncement,
   reviewsPageSequenceRoster,
-  reviewsUndatedAnnouncement,
 } from "../recipe-program/stored-verification.ts";
 import { readArchiveEventHold, type ArchiveEventCase } from "./archive-event-hold.ts";
 import {
@@ -31,7 +29,7 @@ import {
   validateStoredRecipeDraft,
 } from "./drafts.ts";
 import { readProgramCandidateApproval } from "./program-candidate-receipt.ts";
-import { planProgramCandidate } from "./program-candidate-plan.ts";
+import { planProgramCandidate, programReviewPolicy } from "./program-candidate-plan.ts";
 import {
   programReviewPreview,
   readSealedProgramDateObservation,
@@ -473,14 +471,6 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     authority && "profile" in authority
       ? authority.evidenceAuthority.storedVerification
       : undefined;
-  const navigationChange =
-    storedVerification?.completeCandidate?.optionalHtml &&
-    (baseline.version === 4 || baseline.version === 5) &&
-    programCandidate &&
-    "ticketsUrl" in programCandidate &&
-    programCandidate.ticketsUrl !== undefined &&
-    programCandidate.ticketsUrl !== baseline.tickets.ticketsUrl &&
-    !("ticketSupplement" in programCandidate && programCandidate.ticketSupplement);
   return {
     status: matched,
     checkedAt: checkedAt.toISOString(),
@@ -499,35 +489,15 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
     ...(programCandidate && {
       programCandidate,
       ...(storedVerification?.completeCandidate && { programCompleteCandidate: true as const }),
-      ...((storedVerification?.reviewOnly || navigationChange || "camping" in programCandidate) && {
-        programReviewOnly: true as const,
-      }),
+      ...(programReplay?.status === "replayed" &&
+        programReviewPolicy(storedVerification, baseline, programCandidate, programReplay)),
       ...((storedVerification?.reviewRosterAdditions ||
         storedVerification?.partialAnnouncement) && {
         programReviewRosterAdditions: true as const,
       }),
-      ...(storedVerification?.reviewLineupChanges && {
-        programReviewLineupChanges: true as const,
-      }),
       ...(reviewsPageSequenceRoster(storedVerification) && {
         programReviewPageSequenceRoster: true as const,
       }),
-      ...(reviewsDatedAnnouncement(storedVerification) && {
-        programCandidatePolicy: "datedAnnouncement" as const,
-      }),
-      ...(reviewsUndatedAnnouncement(storedVerification) && {
-        programCandidatePolicy: {
-          sourceCredits:
-            programReplay?.status === "replayed" ? (programReplay.sourceCredits ?? []) : [],
-        },
-      }),
-      ...(storedVerification?.partialAnnouncement &&
-        programReplay?.status === "replayed" && {
-          programCandidatePolicy: {
-            announcementInterval: programReplay.announcementInterval ?? null,
-            creationEvidence: programReplay.creationEvidence,
-          },
-        }),
       programDiagnostic: programReplay?.status === "replayed" && programReplay.programDiagnostic,
       programRequiredHtml:
         programReplay?.status === "replayed" &&
@@ -546,7 +516,10 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
   };
 }
 
-function inReviewSnapshot<T>(db: PrismaClient, read: (tx: Prisma.TransactionClient) => Promise<T>) {
+export function inReviewSnapshot<T>(
+  db: PrismaClient,
+  read: (tx: Prisma.TransactionClient) => Promise<T>,
+) {
   return db.$transaction(
     async (tx) => {
       await tx.$executeRaw`SET TRANSACTION READ ONLY`;
