@@ -9,6 +9,7 @@ import type { Festival } from "@/lib/domain/festival";
 import { SeasonNavigation } from "./SeasonNavigation";
 import { FestivalExplorer } from "./FestivalExplorer";
 import { useLanguage } from "./LanguageProvider";
+import { festivalNoun } from "@/lib/festival-count";
 import { hasAnnouncedLineup } from "@/lib/festival-lineup";
 
 const seasonEyebrow = {
@@ -47,7 +48,7 @@ export function HomeContent({
         <p>{t("heroText")}</p>
         <div className="heroStats">
           <span>
-            <strong>{festivals.length}</strong> {t("festivals")}
+            <strong>{festivals.length}</strong> {festivalNoun(language, festivals.length)}
           </span>
           <span>
             <strong>{announced}</strong> {t("withActs")}
