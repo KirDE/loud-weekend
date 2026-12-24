@@ -2,6 +2,7 @@ import { favoriteArtistSlug } from "./favorite-artists.ts";
 import type { Festival } from "./domain/festival.ts";
 import { distanceKm, type Coordinates } from "./festival-discovery.ts";
 import { festivalDateInterval } from "./festival-dates.ts";
+import { editionOnHiatus } from "./edition-lifecycle.ts";
 
 export const discoverySorts = ["date", "name", "distance", "acts", "favorites"] as const;
 export type DiscoverySort = (typeof discoverySorts)[number];
@@ -53,7 +54,9 @@ export function sortDiscoveryFestivals(
 
   return festivals
     .map((festival) => {
-      const start = festivalDateInterval(festival)?.start.valueOf() ?? Infinity;
+      // The stored dates of a paused edition are not valid, so it belongs to the festivals without a date.
+      const interval = editionOnHiatus(festival) ? null : festivalDateInterval(festival);
+      const start = interval?.start.valueOf() ?? Infinity;
       const artists = options.lineups?.artistSlugsByFestival[festival.slug] ?? [];
       let rank = 0;
       if (sort === "distance")

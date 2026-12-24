@@ -441,6 +441,7 @@ const translations = {
     noMatches: "No matching festivals.",
     editionReturn: "Announced return",
     editionAlternative: "A different event is only under consideration, not confirmed.",
+    editionEnded: "Ended",
     editionHiatus: "Edition on hiatus",
     editionHiatusExplanation:
       "The organizer has announced a pause for this edition. Previous dates, " +
@@ -685,6 +686,7 @@ const translations = {
     noMatches: "Keine passenden Festivals.",
     editionReturn: "Angekündigte Rückkehr",
     editionAlternative: "Eine andere Veranstaltung wird nur erwogen, sie ist nicht bestätigt.",
+    editionEnded: "Beendet",
     editionHiatus: "Festivalausgabe pausiert",
     editionHiatusExplanation:
       "Der Veranstalter hat eine Pause für diese Ausgabe angekündigt. " +
@@ -935,6 +937,7 @@ const translations = {
     noMatches: "Подходящих фестивалей нет.",
     editionReturn: "Объявленное возвращение",
     editionAlternative: "Другое мероприятие только рассматривается, а не подтверждено.",
+    editionEnded: "Завершён",
     editionHiatus: "Фестиваль на паузе",
     editionHiatusExplanation:
       "Организатор объявил паузу для этого выпуска. Прежние даты, состав и " +

@@ -39,6 +39,7 @@ import {
 } from "@/lib/festival-discovery";
 import {
   availableFestivalMonths,
+  festivalEnded,
   festivalOverlapsMonth,
   formatFestivalDateRange,
 } from "@/lib/festival-dates";
@@ -55,6 +56,7 @@ import { DiscoverySearch } from "./DiscoverySearch";
 import { OmittedFestivals } from "./OmittedFestivals";
 import { useOversizedBar } from "./useOversizedBar";
 import { useKeptResults } from "./useKeptResults";
+import { useToday } from "./Today";
 import {
   discoveryFestivalSearchIndex,
   matchingDiscoveryFestivalSlugs,
@@ -86,6 +88,7 @@ export function FestivalExplorer({
   suggestionArtists?: readonly SuggestionArtist[];
 }) {
   const { language, locale, t } = useLanguage();
+  const today = useToday();
   const planner = useLocalPlanner();
   const filtersReady = planner.ready;
   const queryParams = useSearchParams();
@@ -281,6 +284,7 @@ export function FestivalExplorer({
       lineups: discoveryLineups,
     }).sort(
       (a, b) =>
+        Number(festivalEnded(a, today)) - Number(festivalEnded(b, today)) ||
         artistMatches.get(b.slug)!.matched.length - artistMatches.get(a.slug)!.matched.length,
     );
   }, [
@@ -293,6 +297,7 @@ export function FestivalExplorer({
     originCoordinates,
     favoriteKeys,
     discoveryLineups,
+    today,
   ]);
   const filterKey = JSON.stringify(readDiscoveryPreferences(activeFilters));
   // Changed filters start with the first batch. Saved filters load late, so a kept list waits for them.
@@ -596,6 +601,7 @@ export function FestivalExplorer({
       <div className="festivalGrid" ref={gridRef}>
         {visible.slice(0, shownCount).map((item) => {
           const hiatus = editionOnHiatus(item);
+          const ended = festivalEnded(item, today);
           const isSelected = selected.includes(item.slug);
           const previewArtists = lineupPreviewArtists(item);
           const artistCount = announcedArtists(item).length;
@@ -628,8 +634,10 @@ export function FestivalExplorer({
                 )}
                 <div className="cardTop">
                   <FestivalLogo slug={item.slug} name={item.name} language={language} />
-                  <span className={`status ${hiatus ? "hiatus" : lineupStatus.tone}`}>
-                    {t(hiatus ? "editionHiatus" : lineupStatus.label)}
+                  <span
+                    className={`status ${hiatus ? "hiatus" : ended ? "ended" : lineupStatus.tone}`}
+                  >
+                    {t(hiatus ? "editionHiatus" : ended ? "editionEnded" : lineupStatus.label)}
                   </span>
                 </div>
                 {item.sourceDeprecated && (

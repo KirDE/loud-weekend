@@ -17,6 +17,12 @@ export function festivalDateInterval(item: Dates): { start: Date; end: Date } | 
   return { start: new Date(start + "T00:00:00Z"), end: new Date(end + "T00:00:00Z") };
 }
 
+/** Over on `today` (YYYY-MM-DD): the last day still counts, and a paused edition has no valid dates. */
+export function festivalEnded(item: Dates, today: string): boolean {
+  const interval = editionOnHiatus(item) ? null : festivalDateInterval(item);
+  return interval !== null && interval.end < new Date(today);
+}
+
 export function monthIndex(date: Date): number {
   return date.getUTCFullYear() * 12 + date.getUTCMonth();
 }
