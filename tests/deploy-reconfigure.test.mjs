@@ -82,8 +82,11 @@ test("release activation stages the new environment and rollback restores the pr
   const activateEnv = installer.indexOf('install -m 0600 "$staged_env" "$env_file"');
   const activateRelease = installer.indexOf('ln -sfn "$release" "$app_root/current"');
   const rollbackRelease = installer.indexOf('ln -sfn "$previous" "$app_root/current"');
-  const rollbackEnv = installer.indexOf('mv -f "$previous_env" "$env_file"');
-  const rollbackRestart = installer.indexOf('systemctl restart "$service"', rollbackRelease);
+  const rollbackCheck = installer.indexOf("if prior_release_is_active; then");
+  const rollbackEnv = installer.indexOf('put_back "production.env" restore_environment');
+  const rollbackRestart = installer.indexOf(
+    'put_back "web service (health not checked)" systemctl restart "$service"',
+  );
 
   assert.ok(stage >= 0, "new environment is staged with protected permissions");
   assert.ok(stage < migration, "staged environment is available to migrations");
@@ -93,12 +96,18 @@ test("release activation stages the new environment and rollback restores the pr
     "environment and release activate in order",
   );
   assert.ok(activateRelease < rollbackRelease, "rollback follows activation health failure");
-  assert.ok(rollbackRelease < rollbackEnv, "previous release is restored before its environment");
+  assert.ok(
+    rollbackCheck >= 0 && rollbackCheck < rollbackEnv,
+    "previous release is restored before its environment",
+  );
   assert.ok(
     rollbackEnv < rollbackRestart,
     "previous environment is restored before service restart",
   );
-  assert.match(installer, /else\n\s+rm -f "\$env_file"\n\s+fi\n\s+if \[\[ -n "\$previous"/);
+  assert.match(
+    installer,
+    /mv -f "\$previous_env" "\$env_file"\n\s+else\n\s+rm -f "\$env_file"\n\s+fi/,
+  );
 });
 
 async function executable(file, contents) {

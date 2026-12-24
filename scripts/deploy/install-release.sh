@@ -9,31 +9,67 @@ db_due_assets_armed=false
 scheduler_assets_armed=false
 scheduler_backup=""
 runtime_preflight=""
+finished=false previous="" previous_commit="" web_unit_changed=false web_server_changed=false
+repeated=false copy_replaced=false active_image="" tag_moved=false
+env_changed=false had_previous_env=false shared_owner=""
+healthy="" restored="" not_restored=""
 prior_release_is_active() {
-  [[ -n "$previous" && "$previous_commit" =~ ^[0-9a-f]{40}$ &&
+  [[ "$healthy" != true && -n "$previous" && "$previous_commit" =~ ^[0-9a-f]{40}$ &&
      "$previous" == "$app_root/releases/$previous_commit" &&
      "$(readlink -f "$app_root/current" 2>/dev/null)" == "$previous" &&
      "$(cat "$previous/DEPLOYED_COMMIT" 2>/dev/null)" == "$previous_commit" ]]
 }
+# Run one restore step and keep its result for the final message.
+put_back() {
+  local part="$1"
+  shift
+  if "$@"; then
+    restored+="${restored:+, }$part"
+  else
+    not_restored+="${not_restored:+, }$part"
+    cleanup_failed=true
+  fi
+}
 cleanup_install() {
-  local status=$? cleanup_failed=false retain_backups=false
+  local status=$? active=uncertain cleanup_failed=false retain_backups=false
+  set +e
+  trap '' PIPE # Finish even when the SSH connection for the messages is gone.
+  # A signal, for example from a message to a closed connection, ends the
+  # installer with the status of its last command, which can be 0.
+  [[ "$finished" == true || "$status" -ne 0 ]] || status=1
   if [[ "$status" -ne 0 ]]; then
+    # A healthy new copy stays, even if a later step fails.
+    if [[ "$healthy" != true ]]; then
+      if [[ "$copy_replaced" == true ]]; then put_back "release directory" restore_active_copy; fi
+      if [[ "$tag_moved" == true ]]; then put_back "container image" restore_container_tag; fi
+    fi
     # Even a failed activation command may have switched current. Restore old
     # assets only when the actual current still selects the prior stamped
     # release (or rollback really selected it). Unknown current/stamp fails closed.
     if prior_release_is_active; then
-      # A release from before the root-owned shared directory writes directly into it.
-      [[ -z "${shared_owner:-}" ]] || chown "$shared_owner" "$shared" || cleanup_failed=true
-      restore_web_unit || cleanup_failed=true
+      active="$previous_commit"
+      if [[ "$web_unit_changed" == true ]]; then put_back "web unit" restore_web_unit; fi
       if [[ "$scheduler_assets_armed" == true ]]; then
-        scheduler_restore_assets "$scheduler_backup" || cleanup_failed=true
+        put_back "ingestion scheduler" scheduler_restore_assets "$scheduler_backup"
       fi
       if [[ "$db_due_assets_armed" == true ]]; then
-        db_due_restore_assets "$db_due_unit" "$db_due_wrapper" "$db_due_backup" || cleanup_failed=true
+        put_back "ingestion service" db_due_restore_assets "$db_due_unit" "$db_due_wrapper" "$db_due_backup"
       fi
-      restore_web_server || cleanup_failed=true
+      if [[ "$web_server_changed" == true ]]; then put_back "web server files" restore_web_server; fi
       if [[ "$db_due_assets_armed" == true || "$scheduler_assets_armed" == true ]]; then
         systemctl daemon-reload || cleanup_failed=true
+      fi
+      if [[ "$env_changed" == true ]]; then put_back "production.env" restore_environment; fi
+      # A release from before the root-owned shared directory writes directly into it.
+      # The installer writes there only before this step and restarts that release only after it.
+      if [[ -n "$shared_owner" ]]; then put_back "shared directory owner" chown "$shared_owner" "$shared"; fi
+      # The new release was started and is not healthy.
+      if [[ "$healthy" == false ]]; then
+        put_back "web service (health not checked)" systemctl restart "$service"
+      fi
+      if [[ -n "${paused_provider_timers[*]:-}" ]]; then
+        exec 6<&- 7<&-
+        put_back "playlist timers" resume_provider_timers
       fi
     elif [[ "$db_due_assets_armed" == true || "$scheduler_assets_armed" == true ]]; then
       # Current may have moved or lost its stamp: leave the installed assets
@@ -41,6 +77,10 @@ cleanup_install() {
       # deliberate manual recovery. The DB-due timer remains quiesced.
       retain_backups=true
       systemctl daemon-reload || cleanup_failed=true
+    fi
+    if [[ "$active" != uncertain || -n "$restored$not_restored" ]]; then
+      echo "deployment failed; active release: $active${restored:+; restored: $restored}\
+${not_restored:+; NOT restored: $not_restored}" >&2
     fi
     if [[ "${db_due_timer_was_armed:-}" == true && -e "$db_due_rearm_pending" ]]; then
       echo "ingestion timer stays off until the next successful deployment;\
@@ -62,8 +102,9 @@ heduler_backup $db_due_backup" >&2
     if [[ -n "$db_due_backup" ]]; then rm -rf -- "$db_due_backup" || status=1; fi
   fi
   if [[ -n "$runtime_preflight" ]]; then rm -rf -- "$runtime_preflight" || status=1; fi
+  if [[ "$repeated" == true ]]; then rm -rf -- "$repeat_release" "$repeat_env" || status=1; fi
   rm -f "$archive" "$env_source" || status=1
-  return "$status"
+  exit "$status"
 }
 trap cleanup_install EXIT
 app_root="${APP_ROOT:-/opt/festival-radar}"
@@ -77,8 +118,30 @@ previous_commit="$(cat "$previous/DEPLOYED_COMMIT" 2>/dev/null || true)"
 env_file="$shared/production.env"
 protected_env_dir="$app_root/deploy-env"
 staged_env="$protected_env_dir/$commit.env"
+# A repeat of the active commit is built beside the active copy and replaces it
+# after the migration. The active copy is kept until the new one is healthy.
+repeat_release="$app_root/releases/.repeat"
+repeat_env="$protected_env_dir/.repeat.env"
+replaced_release="$app_root/releases/.replaced"
+if prior_release_is_active && [[ "$previous" == "$release" ]]; then
+  repeated=true
+  active_image="$(cat "$previous/CONTAINER_IMAGE_ID" 2>/dev/null || true)"
+  release="$repeat_release"
+  staged_env="$repeat_env"
+fi
+restore_active_copy() {
+  if [[ -d "$replaced_release" ]]; then
+    [[ ! -e "$previous" ]] || mv -T -- "$previous" "$repeat_release" || return
+    mv -T -- "$replaced_release" "$previous" || return
+  fi
+  if [[ -f "$scheduler_backup/web-env" ]]; then
+    cp -a -- "$scheduler_backup/web-env" "$protected_env_dir/$commit.env" || return
+  fi
+}
+restore_container_tag() {
+  docker image tag "$active_image" "$container_tag" && tag_moved=false
+}
 web_unit="/etc/systemd/system/$service.service"
-web_unit_changed=false
 restore_web_unit() {
   [[ "$web_unit_changed" == true ]] || return 0
   return_host_file "$web_unit" || return
@@ -86,7 +149,6 @@ restore_web_unit() {
   web_unit_changed=false
 }
 web_launcher=/usr/local/libexec/festival-radar/run-web-release
-web_server_changed=false
 web_server_script="" # Set when the new files are complete: only then the web server may have read them.
 restore_web_server() {
   local file differs=false
@@ -107,8 +169,13 @@ return_host_file() {
   if [[ -f "$kept" ]]; then cp -p -- "$kept" "$1"; else rm -f -- "$1"; fi
 }
 previous_env="$protected_env_dir/$commit.previous"
-shared_owner="$(stat -c %u:%g "$shared" 2>/dev/null || true)"
-had_previous_env=false
+restore_environment() {
+  if [[ "$had_previous_env" == true ]]; then
+    mv -f "$previous_env" "$env_file"
+  else
+    rm -f "$env_file"
+  fi
+}
 
 [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "invalid commit" >&2; exit 2; }
 [[ "$app_root" == /opt/festival-radar ]] || { echo "unsupported APP_ROOT" >&2; exit 2; }
@@ -129,14 +196,18 @@ tar -xzf "$archive" -C "$runtime_preflight" app/CONTAINER_IMAGE.tar app/CONTAINE
 read -r container_archive_hash < "$runtime_preflight/app/CONTAINER_IMAGE_SHA256"
 [[ "$container_archive_hash" =~ ^[0-9a-f]{64}$ ]]
 printf '%s  %s\n' "$container_archive_hash" "$runtime_preflight/app/CONTAINER_IMAGE.tar" | sha256sum --check --status
-docker load --input "$runtime_preflight/app/CONTAINER_IMAGE.tar"
 container_tag="loudweekend-release:$commit"
+[[ -z "$active_image" ]] || tag_moved=true
+docker load --input "$runtime_preflight/app/CONTAINER_IMAGE.tar"
 container_image=$(docker image inspect --format '{{.Id}}' "$container_tag")
 [[ "$container_image" =~ ^sha256:[0-9a-f]{64}$ ]]
 [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' \
     "$container_tag")" == "$commit" ]]
+# Loading moved the tag. The web service of the active copy needs its own image.
+[[ "$tag_moved" == false ]] || restore_container_tag || true
 rm -rf -- "$runtime_preflight"
 runtime_preflight=""
+shared_owner="$(stat -c %u:%g "$shared" 2>/dev/null || true)"
 install -d -o root -g root -m 0755 "$app_root" "$app_root/releases" "$shared"
 install -d -o root -g root -m 0700 "$protected_env_dir"
 [[ ! -L "$protected_env_dir" && "$(stat -c %u:%a "$protected_env_dir")" == 0:700 ]] || exit 4
@@ -202,7 +273,12 @@ fi
 rm -f -- "$scheduler_state/last-tick"
 install -o root -g root -m 0600 "$env_source" "$staged_env"
 
-rm -rf "$release"
+# Root runs helpers from the release: host workers may read it but not change it.
+own_release() {
+  chown -R root:root "$release"
+  chmod -R u=rwX,go=rX "$release"
+}
+rm -rf -- "$release" "$repeat_release" "$replaced_release"
 install -d -m 0755 "$release"
 tar -xzf "$archive" --no-same-owner --strip-components=1 -C "$release"
 test "$(cat "$release/DEPLOYED_COMMIT")" = "$commit"
@@ -253,6 +329,18 @@ docker run --rm --pull=never --network host --user 33:33 --cap-drop=ALL \
   --security-opt=no-new-privileges --env DATABASE_URL "$container_image" \
   /app/.runtime/node node_modules/prisma/build/index.js migrate deploy
 
+if [[ "$repeated" == true ]]; then
+  own_release # The new copy is in use as soon as it replaces the active one.
+  release="$previous"
+  staged_env="$protected_env_dir/$commit.env"
+  if [[ -f "$staged_env" ]]; then cp -a -- "$staged_env" "$scheduler_backup/web-env"; fi
+  copy_replaced=true
+  mv -T -- "$release" "$replaced_release"
+  mv -T -- "$repeat_release" "$release"
+  mv -f -- "$repeat_env" "$staged_env"
+  [[ -z "$active_image" ]] || tag_moved=true
+  docker image tag "$container_image" "$container_tag"
+fi
 
 keep_host_file "$web_unit"
 keep_host_file "$web_launcher"
@@ -548,11 +636,10 @@ if [[ -f "$env_file" ]]; then
   cp -p "$env_file" "$previous_env"
   had_previous_env=true
 fi
+env_changed=true
 install -m 0600 "$staged_env" "$env_file"
 ln -sfn "$release" "$app_root/current"
-# Root runs helpers from the release: host workers may read it but not change it.
-chown -R root:root "$release"
-chmod -R u=rwX,go=rX "$release"
+own_release
 systemctl daemon-reload
 systemctl enable "$service"
 for collection_job in artist-identities source-monitor spotify-stats; do
@@ -581,26 +668,15 @@ if [[ "$healthy" != true ]]; then
         "$previous" == "$app_root/releases/$previous_commit" &&
         "$(cat "$previous/DEPLOYED_COMMIT" 2>/dev/null)" == "$previous_commit" ]]; then
     ln -sfn "$previous" "$app_root/current"
+    [[ "$repeated" == true ]] || restored="previous release"
   fi
   prior_release_is_active || { echo\
  "release health check failed; prior stamped release not restored; active assets retained" >&2; exit 1; }
-  restore_web_unit
-  scheduler_restore_assets "$scheduler_backup"
-  scheduler_assets_armed=false
-  db_due_restore_assets "$db_due_unit" "$db_due_wrapper" "$db_due_backup"
-  systemctl daemon-reload
-  db_due_assets_armed=false
-  if [[ "$had_previous_env" == true ]]; then
-    mv -f "$previous_env" "$env_file"
-  else
-    rm -f "$env_file"
-  fi
-  if [[ -n "$previous" && -d "$previous" ]]; then
-    systemctl restart "$service"
-  fi
-  echo "release health check failed; previous release restored" >&2
+  # The exit handler restores everything else and reports it.
+  echo "release health check failed" >&2
   exit 1
 fi
+rm -rf -- "$replaced_release" || echo "Could not remove the replaced copy of the release" >&2
 
 # Rearm only after successful release health; a rollback or a paused DB-due
 # timer never gets here with an armed snapshot. Keep both shared locks held.
@@ -653,3 +729,4 @@ while IFS= read -r old_release; do
   fi
 done < <(find "$app_root/releases" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %p\n' \
   | sort -nr | awk 'NR > 5 { sub(/^[^ ]+ /, ""); print }')
+finished=true
