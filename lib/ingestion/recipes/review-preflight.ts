@@ -5,6 +5,7 @@ import {
   hasStoredVerificationChild,
   reviewsPageSequenceRoster,
 } from "../recipe-program/stored-verification.ts";
+import { importedEditionWhere } from "../../catalog/new-edition.ts";
 import { readArchiveEventHold, type ArchiveEventCase } from "./archive-event-hold.ts";
 import {
   archiveEpisodeEventId,
@@ -386,7 +387,7 @@ async function checkRecipeReviewInput<Match extends "apparentMatch" | "stagingMa
       editionYear: baseline.year,
       festivalId: baseline.festivalId,
       ...(authority && { festivalSlug: authority.festivalSlug }),
-      edition: { is: { recordState: "CURRENT", year: baseline.year } },
+      edition: { is: { ...importedEditionWhere, year: baseline.year } },
       enabled: true,
       configurationBackfilledAt: { not: null },
       // Deprecation controls probe cadence, not the applicability of the exact

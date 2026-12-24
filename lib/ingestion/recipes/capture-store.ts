@@ -10,6 +10,7 @@ import {
   serializeCapturedProgramResult,
   type RecipeProgramResult,
 } from "../recipe-program/protocol.ts";
+import { importedEditionSql } from "../../catalog/new-edition.ts";
 import { compareRecipeCatalogue } from "./catalogue-comparison.ts";
 import { decodeRecipeCatalogueContext, type RecipeCatalogueContext } from "./catalogue-context.ts";
 import {
@@ -96,7 +97,7 @@ async function lockCaptureAttempt(
       SELECT source."leaseExpiresAt" AS expires
       FROM "FestivalSource" source JOIN "FestivalEdition" edition ON edition.id = source."editionId"
       WHERE source.id = ${scope.sourceId} AND edition.id = ${scope.editionId}
-        AND edition."recordState" = 'CURRENT' AND edition.year = source."editionYear"
+        AND ${importedEditionSql("edition")} AND edition.year = source."editionYear"
         AND edition."festivalId" = source."festivalId"
         AND source.enabled AND source."configurationBackfilledAt" IS NOT NULL
         AND source."leaseRecipeAttemptId" = ${attempt.id} AND source."leaseOwner" = ${attempt.owner}

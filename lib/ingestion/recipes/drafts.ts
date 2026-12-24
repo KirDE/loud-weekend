@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { hiddenEditionField } from "../../catalog/new-edition.ts";
 import { isPrismaSerializationConflict } from "../../prisma-errors.ts";
 import { sha256Text } from "./capture.ts";
 import {
@@ -41,7 +42,17 @@ export type PreviewCaptures =
 function registeredSource(db: Pick<Prisma.TransactionClient, "festivalSource">, id: string) {
   return db.festivalSource.findUnique({
     where: { id },
-    include: { edition: { select: { year: true, festivalId: true, recordState: true } } },
+    include: {
+      edition: {
+        select: {
+          year: true,
+          festivalId: true,
+          recordState: true,
+          // Set only while a new festival waits for its first observation.
+          provenance: { where: { field: hiddenEditionField }, select: { id: true }, take: 1 },
+        },
+      },
+    },
   });
 }
 
@@ -361,7 +372,7 @@ export async function loadApplicableStoredRecipeDraft(tx: Prisma.TransactionClie
   if (draft.kind === "program") {
     const bound = assertBoundSource(source, draft.binding, draft.editionId);
     if (
-      bound.edition?.recordState !== "CURRENT" ||
+      (bound.edition?.recordState !== "CURRENT" && !bound.edition?.provenance.length) ||
       !matchesProgramSourceTransport(bound, draft.binding)
     )
       throw new RecipeNotApplicableError("Executable recipe needs an approved current source");
