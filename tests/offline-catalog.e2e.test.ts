@@ -2,6 +2,7 @@ import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { readOfflineCatalog, serveOfflineCatalog } from "../lib/catalog/offline.ts";
 import { readPublishedOfflineTrip } from "../lib/catalog/offline-trip.ts";
 
@@ -123,6 +124,57 @@ test("real DB content mutations invalidate ETag; timestamps alone do not; missin
     ),
     (error) => error === rollback,
   );
+});
+
+test("additional festivals do not add queries to the offline catalogue read", async () => {
+  const logged = createPrismaClient({
+    log: [{ emit: "event", level: "query" }],
+  }) as PrismaClient<Prisma.PrismaClientOptions, "query">;
+  let queries = 0;
+  logged.$on("query", () => queries++);
+  const rollback = new Error("rollback query count test");
+  try {
+    await assert.rejects(
+      logged.$transaction(
+        async (tx) => {
+          const measure = async () => {
+            queries = 0;
+            const { festivals } = await readOfflineCatalog(tx);
+            return { festivals: festivals.length, queries };
+          };
+          const before = await measure();
+          assert.ok(before.queries > 0);
+          for (const index of [1, 2, 3, 4, 5]) {
+            await tx.festival.create({
+              data: {
+                slug: `offline-query-fixture-${index}`,
+                name: `Offline query fixture ${index}`,
+                country: "Germany",
+                countryCode: "DE",
+                officialUrl: "https://festival.example.test/",
+                editions: {
+                  create: {
+                    year: 2027,
+                    status: "CONFIRMED",
+                    ticketStatus: "UNKNOWN",
+                    recordState: "CURRENT",
+                    completeness: "COMPLETE",
+                    sourceUpdatedAt: new Date("2026-11-12T10:00:00Z"),
+                  },
+                },
+              },
+            });
+          }
+          assert.deepEqual(await measure(), { ...before, festivals: before.festivals + 5 });
+          throw rollback;
+        },
+        { timeout: 15_000 },
+      ),
+      (error) => error === rollback,
+    );
+  } finally {
+    await logged.$disconnect();
+  }
 });
 
 test("offline catalogue and trip omit performances outside the edition dates", async () => {

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { readApprovedEditionLifecycleInSnapshot } from "../ingestion/edition-lifecycle-proposal-store.ts";
+import { readApprovedEditionLifecyclesInSnapshot } from "../ingestion/edition-lifecycle-proposal-store.ts";
 import {
   offlineTimetableSelect,
   offlineTimetableWhere,
@@ -81,13 +81,13 @@ export async function readOfflineCatalog(database?: OfflineDatabase) {
       select: offlineSelect(),
     });
     if (!rows.length) throw new Error("Offline catalogue unavailable");
-    const scheduled = [];
-    for (const row of rows) {
-      // Approved historical notice, not fresh inventory. Pending/rejected do not
-      // suppress events; damaged latest/approved proof throws (HTTP 503).
-      if (await readApprovedEditionLifecycleInSnapshot(tx, row.id)) continue;
-      scheduled.push(row);
-    }
+    // Approved historical notice, not fresh inventory. Pending/rejected do not
+    // suppress events; damaged latest/approved proof throws (HTTP 503).
+    const paused = await readApprovedEditionLifecyclesInSnapshot(
+      tx,
+      rows.map(({ id }) => id),
+    );
+    const scheduled = rows.filter(({ id }) => !paused.has(id));
     // A nonempty catalogue with every edition paused is a valid empty schedule.
     return projectOfflineCatalog(scheduled, season.year);
   };
