@@ -1,51 +1,152 @@
 # Spotify playlist operations
 
-The `Refresh festival playlists` workflow is manually dispatchable and calls
-the protected production API. Production exports the committed PostgreSQL
-catalogue, refreshes provider playlists, validates provider read-back, and
-commits verified playlist metadata to PostgreSQL transactionally. Repository
-status JSON is a seed/test fixture and is never mutated by production.
+Two systemd timers on the application server keep the festival playlists up to date. Their jobs are in
+PostgreSQL. GitHub Actions only tests and deploys; no workflow refreshes playlists.
+
+| Timer | Service | Work |
+| --- | --- | --- |
+| `festival-radar-collection-playlists-db.timer` | `festival-radar-collection@playlists-db.service` | Spotify, at minute 0, 10, 20 and so on |
+| `festival-radar-collection-playlists-youtube.timer` | `festival-radar-collection@playlists-youtube.service` | YouTube Music, at minute 3, 13, 23 and so on |
+
+Each start is delayed by up to five minutes at random. A run takes at most one job. A published lineup change creates
+the job. [Playlist provider workers](playlist-provider-workers.md) describes how the two providers share it and how
+the YouTube quota works.
 
 ## Credentials and rotation
 
-The repository Actions secrets are `SPOTIFY_CLIENT_ID`,
-`SPOTIFY_CLIENT_SECRET`, and `SPOTIFY_REFRESH_TOKEN`. Never put their values in
-the repository, workflow output, issues, or pull requests.
+Never put a value in the repository, workflow output, issues, or pull requests.
 
-Rotate the client secret and refresh token together from the Spotify developer
-dashboard and the repository's Actions secrets page:
+**Spotify and setlist.fm.** The GitHub `production` environment holds the secrets `SPOTIFY_CLIENT_ID`,
+`SPOTIFY_CLIENT_SECRET`, `SPOTIFY_REFRESH_TOKEN` and `SETLIST_API_KEY`. The `Deploy production` workflow writes them to
+`/opt/festival-radar/shared/production.env`, and the services read that file at every start. Each deployment
+replaces the file, so change a value in GitHub and not on the server.
 
-1. Generate a new client secret and complete OAuth authorization for the
-   dedicated playlist account with only the two playlist modification scopes.
-2. Replace all three repository Actions secrets. Keep the previous client
-   secret valid until verification is complete when Spotify permits overlap.
-3. Manually dispatch `Refresh festival playlists` and confirm the refresh and
-   status-build steps succeed and the proposed metadata contains HTTPS Spotify
-   playlist URLs, non-negative artist/track counts, and current timestamps.
-4. Revoke the previous secret/token and dispatch the workflow once more.
+**YouTube Music.** The worker reads two files. `YOUTUBE_MUSIC_CREDENTIALS_FILE` is the path of the OAuth client and
+`YOUTUBE_MUSIC_OAUTH_FILE` the path of the token. The deployment sets neither variable. Look for a server setting,
+such as a drop-in, with `systemctl cat festival-radar-collection@playlists-youtube.service`. The worker saves renewed
+access tokens in the token file. `www-data` must be able to write it, and the installed unit allows writes only below
+`/opt/festival-radar/shared`.
 
-Rotate immediately after suspected disclosure or maintainer access changes,
-and otherwise at least every 90 days. Record the rotation date, never the
-secret value, in the private operations log.
+Rotate immediately after suspected disclosure or maintainer access changes, and otherwise at least every 90 days.
+Record the rotation date, never the secret value, in the private operations log.
+
+To rotate the Spotify client secret and refresh token together:
+
+1. Create a new client secret for the existing app in the Spotify developer dashboard. Unless the previous secret
+   leaked, keep it valid until step 5 when Spotify permits overlap: the website and the artist jobs use it too. Do not
+   change `SPOTIFY_CLIENT_ID`, because the Spotify connections of visitors belong to that app.
+2. On a trusted computer, authorize the playlist account with the new secret as described under
+   [Auth](../README.md#auth). Take the `refresh_token` from `tmp/spotify_tokens.json` and delete that file afterwards.
+3. Replace `SPOTIFY_CLIENT_SECRET` and `SPOTIFY_REFRESH_TOKEN` in the GitHub `production` environment.
+4. Dispatch `Deploy production` for `main` and wait until it succeeds.
+5. Run the check below, then remove the previous client secret.
+
+A new `SETLIST_API_KEY` needs only steps 3 and 4.
+
+The check runs in a root shell on the server. It asks Spotify for an access token, stores no token and
+touches no playlist:
+
+```bash
+app=/opt/festival-radar
+systemd-run --quiet --pipe --wait --collect \
+  --property=User=www-data --property=Group=www-data --property=NoNewPrivileges=yes \
+  --property=EnvironmentFile="$app/shared/production.env" --property=WorkingDirectory="$app/current" \
+  --setenv=PYTHONPATH="$app/current/.python" --setenv=PYTHONDONTWRITEBYTECODE=1 --setenv=FESTIVAL_WORKER_STDIO=1 \
+  /usr/bin/python3.13 scripts/spotify_gmm_2026/init_spotify_auth.py --refresh-only
+```
+
+It prints `"status": "refreshed"`. Rejected credentials end with an HTTP error from `accounts.spotify.com/api/token`.
+
+To renew the YouTube token, run `init_youtube_music_auth.py` in the same way, with `--credentials` and `--oauth` set to
+the two files. The [README](../README.md#youtube-music-auth) describes the OAuth client. The script gives the token
+file mode 0600, so it must run as `www-data`.
+
+## Reading the provider state
+
+```bash
+systemctl list-timers --all 'festival-radar-collection-playlists-*'
+journalctl -u 'festival-radar-collection@playlists-*' --since '3 hours ago'
+```
+
+The first command shows no row or no `NEXT` time for a timer that is off.
+
+A run normally writes one line with its `status`:
+
+- `SUCCEEDED`: the provider finished this job.
+- `IDLE`: no job was ready. Jobs may still wait for a retry or be held, or the provider is
+  [paused](#reading-the-provider-state). It does not prove that the credentials work.
+- `FAILED`: the `diagnostic` names the step and a reason, and the service counts as failed until its next run.
+  - `spotify_discovery_checkpoint` is progress. A later run continues the search.
+  - `spotify_unauthorized`: Spotify refused the login. Continue with the check above.
+  - `spotify_rate_limited`: too many requests. `spotify_paused`: Spotify asked for a long wait. Start no extra run.
+  - `spotify_not_found`: the requested item, usually the playlist, does not exist.
+  - `playlist_rpc_failed` does not name the cause. Rule out rejected credentials with the check above.
+- No `status`, only `playlist_worker_failed` with a stage and a reason: the run could not take a job or lost its lease,
+  for example because another run held the process lock or the database was unavailable.
+
+The log never contains the answer of a provider. To see all unfinished work, open the database with
+`sudo -u postgres psql --no-psqlrc festival_radar` (the default name in `scripts/deploy/bootstrap-postgres.sh`) and run:
+
+```sql
+SELECT * FROM (
+  SELECT DISTINCT ON (job."festivalSlug", publication."editionYear", wanted.provider)
+    job."festivalSlug", publication."editionYear", wanted.provider, job.id AS job,
+    job.status AS "jobStatus", job."retryAt" AS "jobRetryAt", job."leaseExpiresAt",
+    COALESCE(state.payload->>'status', 'NOT STARTED') AS "providerStatus",
+    state.payload->>'attempts' AS attempts, state.payload->>'retryAt' AS "retryAt",
+    state.payload->>'diagnostic' AS diagnostic
+  FROM "CatalogPlaylistRefresh" job
+  JOIN "CatalogPublication" publication ON publication.id = job."publicationId" AND publication."lineupChanged"
+  JOIN "Festival" festival ON festival.slug = job."festivalSlug"
+  JOIN "FestivalEdition" edition ON edition."festivalId" = festival.id
+    AND edition.year = publication."editionYear" AND edition."recordState" = 'CURRENT'
+  CROSS JOIN (VALUES ('spotify'), ('youtube_music')) AS wanted(provider)
+  LEFT JOIN "OperationalState" state ON state.key = 'playlist-provider:v1:' || wanted.provider || ':' || job.id
+  WHERE publication.evidence->'providers' IS NULL OR publication.evidence->'providers' ? wanted.provider
+  ORDER BY job."festivalSlug", publication."editionYear", wanted.provider,
+    publication."createdAt" DESC, job.id DESC
+) latest WHERE "jobStatus" <> 'SUCCEEDED' AND "providerStatus" <> 'SUCCEEDED';
+```
+
+Only the newest job of a festival edition counts. All times are UTC.
+
+| State | What happens next |
+| --- | --- |
+| `NOT STARTED` | A run takes it. YouTube first waits for the Spotify song list. |
+| `RUNNING` | A run works on it. If `leaseExpiresAt` has passed, the run died and a later run restores the job. |
+| `FAILED` | It is retried after `retryAt`. |
+| `BLOCKED` | It is held and not retried. |
+| `jobStatus` is `FAILED` and `jobRetryAt` is empty | Both providers are held. |
+
+A provider that is paused stays `IDLE` until the `resetAt` in its `OperationalState` row:
+
+- `playlist-provider-quota:youtube_music:v1`: YouTube reported an exhausted quota.
+- `playlist-provider-quota:spotify:v1`: Spotify asked for a long wait. The pause lasts at most 24 hours. The hourly
+  statistics job waits as well.
 
 ## Failure alerting and recovery
 
-Repository administrators should watch failed Actions runs and enable GitHub
-email or web notifications for Actions failures. A red `Refresh festival
-playlists` run is the operational alert; inspect the first failed step before
-retrying.
+The repository sets up no alert for these services. Only the festival page shows `Latest refresh failed`. Look at the
+two services and the query above regularly and after every rotation.
 
-- Authentication errors: rotate the client secret and refresh token, then run
-  a manual verification.
-- Spotify `429` responses: respect `Retry-After`; do not launch overlapping
-  manual runs. Workflow concurrency already serializes refreshes.
-- Upstream/setlist failures: retry after the provider recovers and verify that
-  no incomplete status PR is merged.
-- Database status update failure: inspect the durable playlist refresh request,
-  provider read-back artifact, and application log before retrying.
+- Timers are off: a deployment stops both and starts them again after its health check. If it fails in between, they
+  stay off. When the active release is healthy, run
+  `systemctl enable --now festival-radar-collection-playlists-{db,youtube}.timer`. The next successful deployment also
+  starts them, even if somebody had paused them on purpose.
+- Failed jobs: correct the cause and wait for the next run after `retryAt`. The delay starts at one minute and doubles
+  up to 24 hours. `systemctl start --no-block festival-radar-collection@playlists-db.service` starts one run now, but
+  it does not shorten a delay. Do not change states, retry times or leases in the database.
+- Rejected credentials: rotate them, then check the pages described under
+  [Failed lookups during discovery](#failed-lookups-during-discovery).
+- Rate limits and provider outages: leave the retry to the timers. Do not start extra runs.
+- Unknown result of a playlist creation: the Spotify worker never repeats the request. It looks in the account for the
+  playlist with `[festival-radar:<job ID>]` as its description and fails until it finds exactly one. The ID is that of
+  the job that first tried to create it. It can be older than the job in the query. Never create that playlist by hand.
+- `BLOCKED`: only YouTube jobs get this state. The repository has no command that releases it. See
+  [Reconciliation holds](playlist-provider-workers.md#reconciliation-holds).
+- Acts missing from a finished playlist: no command plans it again. The next published lineup change does.
 
-After a refresh, open each affected festival page and confirm the Spotify link
-and artist/track counts match the production API response.
+Afterwards, open the festival page. The playlist link must work, and `Last recorded sync` must show the day of the run.
 
 ## Artist-name containment is not identity proof
 
@@ -61,9 +162,8 @@ substitute for an alias. Case, punctuation and featuring-clause normalization an
 explicit live-repertoire bindings remain supported.
 
 This policy only changes future discovery. Frozen plans and unknown provider
-operations remain immutable. Reconcile the existing generation, preserve its
-year-scoped URL, and use the audited scoped refresh path after deployment for an
-affected plan; never blindly replay or rewrite the old plan.
+operations remain immutable. Reconcile the existing generation and preserve its
+year-scoped URL; never blindly replay or rewrite the old plan.
 
 Canonical-name festival exports also carry `acceptedPrimaryNames` from persisted
 canonical names/aliases, including unresolved provider identities. Discovery

@@ -5,6 +5,7 @@ Each has its own systemd service invocation and ten-minute timer. Their process
 locks are independent.
 They can process different festivals concurrently; the existing festival/parent
 lease deliberately serializes two providers editing the same generation.
+The [operations runbook](spotify-playlist-operations.md) covers credentials, the provider state and recovery.
 
 Plans, creation markers, pending writes and archive protections remain on the
 original `CatalogPlaylistRefresh`. No task is copied, cleared or silently retried.
