@@ -25,12 +25,8 @@ import {
   shareableFavoriteSlugs,
 } from "@/lib/discovery-share";
 import { DiscoveryDateFilters } from "./DiscoveryDateFilters";
-import {
-  datesFromQuery,
-  hasDiscoveryDates,
-  matchesDiscoveryDates,
-  removeDateQuery,
-} from "@/lib/discovery-dates";
+import { DiscoveryEmptyState } from "./DiscoveryEmptyState";
+import { datesFromQuery, matchesDiscoveryDates, removeDateQuery } from "@/lib/discovery-dates";
 import { FestivalComparison } from "./FestivalComparison";
 import { useLocalPlanner } from "./LocalPlanner";
 import { hasAvailableTickets } from "@/lib/tickets";
@@ -119,7 +115,6 @@ export function FestivalExplorer({
     : emptyArtistSelection;
   const artistMatch = activeFilters.artistMatch ?? "all";
   const dateFilters = activeFilters;
-  const dateFiltersActive = hasDiscoveryDates(dateFilters);
   const favoriteKeys = shared?.favorites ?? planner.favoriteArtists;
   const shareFavorites = useMemo(
     () => shareableFavoriteSlugs(favoriteKeys, discoveryLineups),
@@ -138,6 +133,7 @@ export function FestivalExplorer({
   const searchRef = useRef<HTMLInputElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const nextFocusIndex = useRef<number | null>(null);
+  const resultMetaRef = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState<{ results: Festival[]; limit: number }>();
   const showMore = {
     en: "Show more festivals",
@@ -513,7 +509,7 @@ export function FestivalExplorer({
           </select>
         </label>
       </div>
-      <div className="resultMeta">
+      <div className="resultMeta" ref={resultMetaRef} tabIndex={-1}>
         <span>
           {shownCount < visible.length && `${shownCount} / `}
           {visible.length} {t("festivals")}
@@ -624,10 +620,16 @@ export function FestivalExplorer({
         </div>
       )}
       {!visible.length && (
-        <div className="empty">
-          <strong>{t("noMatches")}</strong>
-          <p>{t(dateFiltersActive ? "noDateMatches" : "noDiscoveryMatches")}</p>
-        </div>
+        <DiscoveryEmptyState
+          filters={{ ...activeFilters, artistSelection }}
+          searchMissed={textMatches.size === 0}
+          comparing={compared.length > 0}
+          onChange={(patch) => {
+            // The pressed button disappears. Keep the keyboard position where the change shows.
+            ("query" in patch ? searchRef : resultMetaRef).current?.focus();
+            updateFilters(patch);
+          }}
+        />
       )}
     </section>
   );

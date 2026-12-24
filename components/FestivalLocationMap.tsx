@@ -387,7 +387,7 @@ export function FestivalLocationMap({
           {festivals.some(festivalMapPoint) ? (
             <FestivalMapViewport festivals={festivals} t={t} />
           ) : (
-            <p role="status">{t.empty}</p>
+            festivals.length > 0 && <p role="status">{t.empty}</p>
           )}
         </div>
       ) : (

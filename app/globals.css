@@ -1420,10 +1420,18 @@ main {
 }
 
 .empty {
-  padding: 80px;
+  padding: 80px 20px;
   text-align: center;
   border: 1px solid var(--line);
   color: var(--muted);
+}
+
+.emptyActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
 }
 
 .detailPage,
