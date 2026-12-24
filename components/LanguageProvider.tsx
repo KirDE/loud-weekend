@@ -470,7 +470,7 @@ const translations = {
     sourceCheckUnavailable: "No source check recorded",
     sourceCheckStale: "Some source checks are overdue or have failed.",
     latestCatalogPublication: "Last catalogue change published",
-    noMatches: "No matching festivals. Try a different artist or country.",
+    noMatches: "No matching festivals.",
     editionReturn: "Announced return",
     editionAlternative: "A different event is only under consideration, not confirmed.",
     editionHiatus: "Edition on hiatus",
@@ -568,6 +568,8 @@ const translations = {
     discoveryLinkCopied: "Filter link copied.",
     clearSearch: "Clear search",
     clearAllFilters: "Clear all",
+    removeSearchText: "Remove search text",
+    removeFilter: "Remove filter “{name}”",
     filterMonth: "Filter by month",
     allMonths: "All months",
     filterGenre: "Filter by genre",
@@ -619,8 +621,9 @@ const translations = {
     comparisonAllThree: "All three festivals",
     sharedActs: "{count} shared acts",
     noLineupOverlap: "No announced lineup overlap yet",
-    noDiscoveryMatches:
-      "Try a wider distance, another origin, or remove a genre filter. Your comparison selections are preserved.",
+    noDiscoveryMatches: "Change or remove an active filter.",
+    noSearchMatches: "Check the spelling or try another festival, artist or city.",
+    comparisonPreserved: "Your comparison selections are preserved.",
     browseCatalogue: "Browse",
     browseCountries: "Countries",
     browseMonths: "Months",
@@ -646,10 +649,10 @@ const translations = {
     dateAnyDuration: "Any duration",
     dateUnknownExcluded: "Unknown dates are excluded when a date filter is active.",
     dateReversed: "The end date must be on or after the start date.",
+    dateReversedHelp: "Correct the date range or clear it.",
+    clearDateRange: "Clear date range",
     copyDateFilters: "Copy date filter link",
     dateFiltersCopied: "Date filter link copied.",
-    noDateMatches:
-      "No festivals match all the current filters. Try broadening the date range or clearing a filter.",
   },
   de: {
     sourceDeprecated: "Quelle veraltet (deprecated)",
@@ -701,7 +704,7 @@ const translations = {
     sourceCheckUnavailable: "Keine Quellenprüfung dokumentiert",
     sourceCheckStale: "Einige Quellenprüfungen sind überfällig oder fehlgeschlagen.",
     latestCatalogPublication: "Letzte veröffentlichte Katalogänderung",
-    noMatches: "Keine passenden Festivals. Versuche einen anderen Künstler oder ein anderes Land.",
+    noMatches: "Keine passenden Festivals.",
     editionReturn: "Angekündigte Rückkehr",
     editionAlternative: "Eine andere Veranstaltung wird nur erwogen, sie ist nicht bestätigt.",
     editionHiatus: "Festivalausgabe pausiert",
@@ -801,6 +804,8 @@ const translations = {
     discoveryLinkCopied: "Filterlink kopiert.",
     clearSearch: "Suche löschen",
     clearAllFilters: "Alles zurücksetzen",
+    removeSearchText: "Suchtext entfernen",
+    removeFilter: "Filter „{name}“ entfernen",
     filterMonth: "Nach Monat filtern",
     allMonths: "Alle Monate",
     filterGenre: "Nach Genre filtern",
@@ -854,10 +859,11 @@ const translations = {
     comparisonAllThree: "Alle drei Festivals",
     sharedActs: "{count} gemeinsame Acts",
     noLineupOverlap: "Noch keine Überschneidung der angekündigten Line-ups",
-    noDiscoveryMatches:
-      "Wähle eine größere Entfernung oder einen anderen Ausgangspun" +
-      "kt oder entferne den Genre-Filter. Deine Vergleichsauswahl b" +
-      "leibt erhalten.",
+    noDiscoveryMatches: "Ändere oder entferne einen aktiven Filter.",
+    noSearchMatches:
+      "Prüfe die Schreibweise oder suche nach einem anderen Festival, " +
+      "einem anderen Künstler oder einer anderen Stadt.",
+    comparisonPreserved: "Deine Vergleichsauswahl bleibt erhalten.",
     browseCatalogue: "Entdecken",
     browseCountries: "Länder",
     browseMonths: "Monate",
@@ -884,10 +890,10 @@ const translations = {
     dateUnknownExcluded:
       "Bei aktiven Datumsfiltern werden Festivals ohne bekannte Termine ausgeblendet.",
     dateReversed: "Das Enddatum darf nicht vor dem Startdatum liegen.",
+    dateReversedHelp: "Korrigiere den Zeitraum oder lösche ihn.",
+    clearDateRange: "Zeitraum löschen",
     copyDateFilters: "Link zu Datumsfiltern kopieren",
     dateFiltersCopied: "Link zu Datumsfiltern kopiert.",
-    noDateMatches:
-      "Kein Festival passt zu allen Filtern. Erweitere den Zeitraum oder entferne einen Filter.",
   },
   ru: {
     sourceDeprecated: "Источник устарел (deprecated)",
@@ -938,7 +944,7 @@ const translations = {
     sourceCheckUnavailable: "Нет записи о проверке источника",
     sourceCheckStale: "Некоторые источники давно не проверялись или проверка завершилась ошибкой.",
     latestCatalogPublication: "Последняя публикация изменений каталога",
-    noMatches: "Ничего не найдено. Попробуйте другого артиста или страну.",
+    noMatches: "Подходящих фестивалей нет.",
     editionReturn: "Объявленное возвращение",
     editionAlternative: "Другое мероприятие только рассматривается, а не подтверждено.",
     editionHiatus: "Редакция фестиваля на паузе",
@@ -1037,6 +1043,8 @@ const translations = {
     discoveryLinkCopied: "Ссылка на фильтры скопирована.",
     clearSearch: "Очистить поиск",
     clearAllFilters: "Очистить всё",
+    removeSearchText: "Убрать текст поиска",
+    removeFilter: "Убрать фильтр «{name}»",
     filterMonth: "Фильтр по месяцу",
     allMonths: "Все месяцы",
     filterGenre: "Фильтр по жанру",
@@ -1088,10 +1096,9 @@ const translations = {
     comparisonAllThree: "Все три фестиваля",
     sharedActs: "Общих артистов: {count}",
     noLineupOverlap: "В объявленных лайнапах пока нет совпадений",
-    noDiscoveryMatches:
-      "Увеличьте расстояние, выберите другую точку отсчёта или убер" +
-      "ите фильтр по жанру. Выбранные для сравнения фестивали сохра" +
-      "нятся.",
+    noDiscoveryMatches: "Измените или уберите один из активных фильтров.",
+    noSearchMatches: "Проверьте написание или поищите другой фестиваль, артиста или город.",
+    comparisonPreserved: "Выбранные для сравнения фестивали сохранятся.",
     browseCatalogue: "Каталог",
     browseCountries: "Страны",
     browseMonths: "Месяцы",
@@ -1118,10 +1125,10 @@ const translations = {
     dateUnknownExcluded:
       "При активных фильтрах по датам фестивали без известных дат не показываются.",
     dateReversed: "Дата окончания не может быть раньше даты начала.",
+    dateReversedHelp: "Исправьте период или очистите его.",
+    clearDateRange: "Очистить период",
     copyDateFilters: "Скопировать ссылку на фильтры по датам",
     dateFiltersCopied: "Ссылка на фильтры по датам скопирована.",
-    noDateMatches:
-      "Ни один фестиваль не подходит под все фильтры. Расширьте диапазон дат или сбросьте один из фильтров.",
   },
 } as const;
 
