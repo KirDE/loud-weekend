@@ -151,7 +151,7 @@ test("Offline query uses current-season public fields and fails closed", async (
     return { year: 2029 };
   };
   const database = {
-    editionLifecycleProposalSnapshot: { findFirst: async () => null },
+    editionLifecycleProposalSnapshot: { groupBy: async () => [] },
     festivalEdition: {
       findFirst,
       findMany: async (args) => {
@@ -201,7 +201,7 @@ test("actual GET route reads DB on each call and never returns 304 during DB fai
   let reads = 0;
   const previous = globalThis.prisma;
   globalThis.prisma = {
-    editionLifecycleProposalSnapshot: { findFirst: async () => null },
+    editionLifecycleProposalSnapshot: { groupBy: async () => [] },
     festivalEdition: {
       findFirst: async () => ({ year: 2027 }),
       findMany: async () => {
