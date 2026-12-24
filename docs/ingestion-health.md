@@ -27,7 +27,9 @@ state of each source in PostgreSQL. One source runs per call. A failure affects 
 Festival pages and `/data-quality/` use the newest run that proves a source for its current edition. The check
 time is the end of that run, also when a review accepts it later. Any other run leaves the earlier check in
 place. The check is overdue when the cadence of the source has passed since then. A failing or deprecated
-source counts as overdue at once.
+source counts as overdue at once. A page can show that a check is overdue or was accepted by a later review
+up to five minutes late, because pages
+[reuse the catalogue read](performance/catalogue-mobile.md#reuse-between-requests).
 
 | Outcome of a run | Counts as a check |
 | --- | --- |

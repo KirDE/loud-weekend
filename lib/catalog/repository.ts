@@ -20,6 +20,7 @@ import type { FestivalEdition } from "../domain/edition.ts";
 import type { Festival, PlaylistStatus, TimetableEntry } from "../domain/festival.ts";
 import { readPublicTicketStatus } from "./day-ticket-evidence.ts";
 import { editionKey, latestDate, readFreshnessEvidence } from "./freshness.ts";
+import { createKeptReads, type ReuseRead } from "./kept-reads.ts";
 import { catalogReadLimits } from "./read-limits.ts";
 import { createReadQueue } from "./read-queue.ts";
 import type { CatalogFreshness } from "../domain/freshness.ts";
@@ -62,8 +63,11 @@ export class DatabaseCatalogRepository implements CatalogRepository {
     this.client = client;
   }
 
-  async read(options: CatalogReadOptions = {}): Promise<CatalogSnapshot> {
-    return this.client.$transaction((tx) => this.readInSnapshot(tx, options), {
+  async read(
+    options: CatalogReadOptions = {},
+    reuse: ReuseRead<CatalogSnapshot> = (_tx, read) => read(),
+  ): Promise<CatalogSnapshot> {
+    return this.client.$transaction((tx) => reuse(tx, () => this.readInSnapshot(tx, options)), {
       isolationLevel: "RepeatableRead",
       ...catalogReadLimits,
     });
@@ -484,7 +488,8 @@ export class DatabaseCatalogRepository implements CatalogRepository {
       editions,
       artists,
       pastArtists,
-      pastAppearances: Object.fromEntries(pastAppearances),
+      // The keys are artist addresses: without a prototype, "constructor" is no key by itself.
+      pastAppearances: Object.assign(Object.create(null), Object.fromEntries(pastAppearances)),
       playlists,
       editionPlaylists,
       discoveryLineups,
@@ -495,14 +500,20 @@ export class DatabaseCatalogRepository implements CatalogRepository {
 
 export async function readCatalog({
   database,
+  reuse,
   ...options
-}: CatalogReadOptions & { database?: PrismaClient } = {}): Promise<CatalogSnapshot> {
-  return new DatabaseCatalogRepository(database ?? (await import("../db.ts")).db).read(options);
+}: CatalogReadOptions & {
+  database?: PrismaClient;
+  reuse?: ReuseRead<CatalogSnapshot>;
+} = {}): Promise<CatalogSnapshot> {
+  const client = database ?? (await import("../db.ts")).db;
+  return new DatabaseCatalogRepository(client).read(options, reuse);
 }
 
 const queueRead = createReadQueue<CatalogSnapshot>();
+const keptRead = createKeptReads<CatalogSnapshot>();
 
-// Normalize options so equivalent reads share a projection within a request and among waiting requests.
+// Normalize options so equivalent reads share a projection within a request and among requests.
 const getRequestCatalog = cache(
   (
     includeFreshness: boolean,
@@ -510,7 +521,8 @@ const getRequestCatalog = cache(
     includeComparisonTripFacts: boolean,
   ) => {
     const options = { includeFreshness, requireTimetableEvidence, includeComparisonTripFacts };
-    return queueRead(JSON.stringify(options), () => readCatalog(options));
+    const key = JSON.stringify(options);
+    return queueRead(key, () => readCatalog({ ...options, reuse: keptRead(key) }));
   },
 );
 
