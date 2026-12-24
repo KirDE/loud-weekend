@@ -48,6 +48,21 @@ Validate representative live pages with Google's Rich Results Test after the
 release; local schema and canonical checks do not prove Google eligibility or
 indexing.
 
+## Announcements feed
+
+`/announcements/feed.xml` is an Atom feed with the 50 newest changes of the public
+announcements timeline. The timeline names the feed in its metadata, so a feed
+reader also accepts the address of the timeline. The feed is in English and its
+address contains no language, so that a subscription survives route changes.
+
+The feed uses the timeline's own public projection (`readPublicAnnouncements`).
+Pending changes, editions without a public record and internal receipt data stay out.
+Each entry links to the exact edition, and its id is derived from the publication
+receipt. Never change these ids: feed readers would show every entry as new.
+Clients may cache the feed for five minutes and can revalidate it with its `ETag`.
+A catalogue without published changes answers 404, because Atom requires the time
+of the last change. The feed does not belong in the sitemap.
+
 ## Search engine checks (verified property owner)
 
 1. Run the HTTP check before using a webmaster console. If it fails after an

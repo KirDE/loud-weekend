@@ -3,6 +3,7 @@ import { AnnouncementsTimeline } from "@/components/AnnouncementsTimeline";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { supportedLanguages, type SupportedLanguage } from "@/lib/catalog/public";
+import { announcementsFeedUrl } from "@/lib/catalog/announcements-feed";
 import { announcementFilters, readPublicAnnouncements } from "@/lib/catalog/public-history";
 import { publicHistoryCopy } from "@/lib/catalog/public-history-copy";
 
@@ -33,6 +34,7 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
         ru: pathFor("ru"),
         "x-default": pathFor("en"),
       },
+      types: { "application/atom+xml": announcementsFeedUrl },
     },
     robots: Object.keys(query).length
       ? { index: false, follow: true }
