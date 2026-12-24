@@ -216,7 +216,7 @@ A refused roster decision names its cause in `reason`:
 - `artistNameConflict`: an announced name has no unique artist identity, or its
   catalogue address belongs to another artist. `nameConflicts` lists each name
   with the artists in its way. A null artist ID is another new name on the same
-  bill. An empty list means that the name cannot form an address.
+  bill. An empty list means that the name has no letter or digit for an address.
 - `unsupportedRosterChange`: the observation contains more than supported
   additions, for example a removal or a changed date, or the lineup is final.
 - `candidateDecisionUnproven`: the stored evidence failed a check.

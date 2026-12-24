@@ -30,6 +30,7 @@ test("each credit without a unique owner names the artists in its way", () => {
       "SYNTHETIC ACT FEAT GUEST",
       "Brand-New Act",
       "Пример",
+      "???",
     ],
     artists,
   );
@@ -50,7 +51,7 @@ test("each credit without a unique owner names the artists in its way", () => {
     // Two new names of one bill would get the same catalogue address.
     { name: "Brand-New Act", artists: [{ id: null, name: "Brand New Act" }] },
     // No catalogue address can be formed from this name.
-    { name: "Пример", artists: [] },
+    { name: "???", artists: [] },
   ]);
   assert.deepEqual(rosterNameConflicts(["Known Act", "Brand New Act"], artists), {
     nameConflictCount: 0,
