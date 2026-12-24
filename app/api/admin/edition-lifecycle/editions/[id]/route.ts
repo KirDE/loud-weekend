@@ -1,4 +1,5 @@
 import { currentAdmin } from "@/lib/admin-access";
+import { adminFailure } from "@/lib/admin-responses";
 import { db } from "@/lib/db";
 import { readPendingEditionLifecycle } from "@/lib/ingestion/edition-lifecycle-proposal-store";
 
@@ -13,7 +14,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     return snapshot
       ? reply(snapshot)
       : reply({ error: "No lifecycle proposal", code: "no_proposal" }, 404);
-  } catch {
-    return reply({ error: "Lifecycle proposal could not be validated" }, 409);
+  } catch (cause) {
+    return adminFailure(cause, "lifecycle.read");
   }
 }

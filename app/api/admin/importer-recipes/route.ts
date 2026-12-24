@@ -2,6 +2,7 @@ import { repairResponseJson } from "@/lib/ingestion/program-repair-wire";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { rejectUntrustedOrigin, requireAdminActor } from "@/lib/admin-auth";
+import { logAdminFailure } from "@/lib/admin-responses";
 import { db } from "@/lib/db";
 import { RECIPE_REQUEST_BYTES } from "@/lib/ingestion/program-budgets";
 import { isRecipeProgramSource } from "@/lib/ingestion/recipe-program/protocol";
@@ -660,6 +661,7 @@ export async function POST(request: Request) {
         409,
       );
     }
+    logAdminFailure(error, `recipe.${parsed.data.operation}`);
     return reply({ error: "Recipe operation failed." }, 500);
   }
 }

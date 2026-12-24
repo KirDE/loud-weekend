@@ -36,8 +36,9 @@ The counters live in the memory of the single web process and are lost on restar
 
 ## Errors of drafts and decisions
 
-The routes for drafts, change and submission decisions and parser logs answer a refused request with
-`{ "error": "...", "code": "..." }`. Clients must use the status or the code, because the text can change.
+The routes for drafts, change and submission decisions, parser logs and lifecycle and ticket proposals answer
+a refused request with `{ "error": "...", "code": "..." }`. Clients must use the status or the code, because
+the text can change.
 
 | Status | Code                                                                              | Meaning                                           |
 | ------ | --------------------------------------------------------------------------------- | ------------------------------------------------- |
@@ -49,11 +50,15 @@ The routes for drafts, change and submission decisions and parser logs answer a 
 | 500    | `internal_error`                                                                  | See the server log                                |
 
 An approval that ends as `CONFLICT` returns 409 with `"status": "CONFLICT"` instead of a code.
-The session and origin checks answer 403 without a code.
+The session and origin checks answer 403 without a code. The proposal routes answer a malformed decision with
+400 or 413 without a code, and 404 with the code `no_proposal` if there is nothing to review. A stored proposal
+that does not match its proof is a 500.
+
 A 500 answer never contains the cause. The log has one `admin_request_failed` entry with the operation, the
 error type and code and the call sites. It leaves out the error message, which can quote submitted values.
-
-The lifecycle and ticket proposal routes answer 404 with the code `no_proposal` if there is nothing to review.
+The festival refresh and the recipe operations keep their own answers (502 and 500) and write the same entry.
+A refresh also writes one for each source whose check stops with an unexpected error. The parser run only
+says `failed`.
 
 ## Correction reports
 

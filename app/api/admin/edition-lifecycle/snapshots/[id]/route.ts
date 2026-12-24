@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { currentAdmin } from "@/lib/admin-access";
+import { adminFailure } from "@/lib/admin-responses";
 import { db } from "@/lib/db";
 import { requestHasTrustedOrigin } from "@/lib/request-origin";
 import { decideEditionLifecycle } from "@/lib/ingestion/edition-lifecycle-proposal-store";
@@ -59,7 +60,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     });
     // Do not expose persisted actor IDs, audit records or database diagnostics.
     return reply({ snapshotId: result.snapshotId, decision: result.decision });
-  } catch {
-    return reply({ error: "Lifecycle decision conflict or unavailable proposal" }, 409);
+  } catch (cause) {
+    return adminFailure(cause, "lifecycle.decide");
   }
 }

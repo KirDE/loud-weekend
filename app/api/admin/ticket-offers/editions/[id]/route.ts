@@ -1,4 +1,5 @@
 import { currentAdmin } from "@/lib/admin-access";
+import { adminFailure } from "@/lib/admin-responses";
 import { db } from "@/lib/db";
 import { readPendingTicketOffers } from "@/lib/ingestion/ticket-offer-proposal-store";
 
@@ -13,7 +14,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     return snapshot
       ? reply(snapshot)
       : reply({ error: "No tier proposal", code: "no_proposal" }, 404);
-  } catch {
-    return reply({ error: "Tier proposal could not be validated" }, 409);
+  } catch (cause) {
+    return adminFailure(cause, "ticket-offers.read");
   }
 }
