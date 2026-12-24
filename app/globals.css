@@ -1537,7 +1537,7 @@ main {
 }
 
 .actionGrid .disabled {
-  opacity: 0.5;
+  background: var(--soft);
 }
 
 .lineupSection {
