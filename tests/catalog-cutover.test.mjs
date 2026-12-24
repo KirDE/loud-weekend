@@ -45,7 +45,7 @@ test("festival details receive related catalogue data from the database snapshot
     source,
     /import \{[^}]*\b(?:artistSlug|festivals)\b[^}]*\} from "@\/data\/festivals"/,
   );
-  assert.match(source, /festivals: Festival\[\]/);
+  assert.match(source, /festivals: RelatedFestival\[\]/);
   assert.match(source, /artistSlugs: Readonly<Record<string, string>>/);
 });
 

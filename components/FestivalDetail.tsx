@@ -8,6 +8,7 @@ import Link from "./CatalogLink";
 import { CorrectionReportForm } from "./CorrectionReportForm";
 import type { Festival } from "@/lib/domain/festival";
 import type { DiscoveryLineups } from "@/lib/discovery-sort";
+import type { RelatedFestival } from "@/lib/planning";
 import { FestivalTicketOffers } from "./FestivalTicketOffers";
 import { LineupByDay } from "./LineupByDay";
 import type { PublicFestivalOverview } from "@/lib/catalog/festival-overviews";
@@ -62,7 +63,7 @@ export function FestivalDetail({
   campingFacts = [],
 }: {
   item: Festival;
-  festivals: Festival[];
+  festivals: RelatedFestival[];
   discoveryLineups?: DiscoveryLineups;
   artistSlugs: Readonly<Record<string, string>>;
   lineupDayArtistSlugs?: readonly string[];

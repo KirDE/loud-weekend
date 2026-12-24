@@ -41,8 +41,32 @@ above for the rendered large-catalogue journey and its recorded baseline.
 
 `generateMetadata` and the page body share one catalogue transaction only if both call `getCatalog()`
 with the same options; different options open a second one. Festival and exact-edition pages send
-per-artist data to the browser only for their own announced acts. A festival page still sends all current
-festivals and `discoveryLineups`: the browser ranks related festivals with the saved favourites.
+per-artist data to the browser only for their own announced acts.
+
+## Size of the HTML
+
+Next.js writes the props of client components into the HTML, so everything a page passes to them counts.
+
+- The home page sends one list of artist names. Line-ups refer to it by position, and `HomeCatalogue` rebuilds the
+  objects that `FestivalExplorer` expects ([home-payload.ts](../../lib/home-payload.ts)). A festival field that
+  the home page starts to show must be added to `festivalFields` there.
+- A festival page sends the related festivals without their other facts. The browser ranks them, because only the
+  browser knows the favourites. Shared acts rank first, so `relatedFestivalData()` leaves out each festival with
+  fewer shared acts than the third-best one. If fewer than three festivals share acts, favourites can bring up any
+  festival of the season, and the page needs all of them.
+
+`tests/page-size.e2e.test.mjs` fails when a page of the large fixture exceeds its limit. The `release-tests` job
+runs it with the production build. To run it locally, create and migrate the database of step 1 above, run
+`npm run build` and then `node --import tsx --test tests/page-size.e2e.test.mjs`. The limits leave some room above
+the sizes of December 24:
+
+| Page of the large fixture                          |      Before |     After |     Limit |
+| -------------------------------------------------- | ----------: | --------: | --------: |
+| `/en/`                                             | 1,623,069 B | 535,008 B | 600,000 B |
+| `/en/festivals/mobile-fest-1/`, enough shared acts | 1,191,799 B |  37,085 B |  50,000 B |
+| `/en/festivals/mobile-fest-100/`, every festival   | 1,192,168 B | 475,176 B | 530,000 B |
+
+Find out what grew before you raise a limit. The target for the production catalogue is 200 KB per page.
 
 ## November 29 acceptance rerun
 

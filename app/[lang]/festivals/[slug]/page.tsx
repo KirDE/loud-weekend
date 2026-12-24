@@ -13,6 +13,7 @@ import { socialPreviewMetadata } from "@/lib/social-preview";
 import { readFestivalOverview } from "@/lib/catalog/festival-overviews";
 import { readArrivalFacts } from "@/lib/catalog/arrival-facts";
 import { getCatalog } from "@/lib/catalog/repository";
+import { relatedFestivalData } from "@/lib/planning";
 import { festivalDescription, festivalMusicEvent, localizedAlternates } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
@@ -84,8 +85,7 @@ export default async function LocalizedFestivalPage({
         item={item}
         arrivalFacts={arrivalFacts}
         campingFacts={campingFacts}
-        festivals={festivals}
-        discoveryLineups={discoveryLineups}
+        {...relatedFestivalData(item, festivals, discoveryLineups)}
         artistSlugs={artistSlugs}
         lineupDayArtistSlugs={lineupDayProfileSlugs(item.lineupDays, artists)}
         artistPopularity={Object.fromEntries(

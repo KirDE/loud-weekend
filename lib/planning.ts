@@ -18,31 +18,81 @@ export function lineupOverlap(items: Festival[]) {
 const dayMs = 86_400_000;
 const nearbyDays = 14;
 const nearbyKm = 250;
+const relatedLimit = 3;
+
+export type RelatedFestival = Pick<
+  Festival,
+  "slug" | "name" | "editionYear" | "startDate" | "endDate" | "genres" | "coordinates"
+> &
+  Partial<Pick<Festival, "officialUrl" | "editionLifecycle">>;
+
+function relatedCandidates(item: Festival, festivals: RelatedFestival[]) {
+  if (editionOnHiatus(item) || item.editionYear === undefined) return [];
+  return festivals.filter(
+    (candidate) =>
+      candidate.slug !== item.slug &&
+      candidate.editionYear === item.editionYear &&
+      !editionOnHiatus(candidate),
+  );
+}
+
+/** What the browser needs for similarFestivals(). Only the browser knows the favourites, so it ranks. */
+export function relatedFestivalData(
+  item: Festival,
+  festivals: RelatedFestival[],
+  { artistSlugsByFestival, legacyFavoriteSlugs }: DiscoveryLineups,
+) {
+  const own = new Set(artistSlugsByFestival[item.slug]);
+  const candidates = relatedCandidates(item, festivals).map((festival) => ({
+    festival,
+    shared: [...own].filter((slug) => artistSlugsByFestival[festival.slug]?.includes(slug)).length,
+  }));
+  // Shared acts rank first: when enough festivals have some, one with fewer is never listed.
+  const needed =
+    candidates.map(({ shared }) => shared).sort((a, b) => b - a)[relatedLimit - 1] ?? 0;
+  const related = candidates.flatMap(({ festival, shared }) => (shared < needed ? [] : [festival]));
+  const lineups = Object.fromEntries(
+    [item, ...related].map(({ slug }) => [slug, artistSlugsByFestival[slug] ?? []]),
+  );
+  const sent = new Set(Object.values(lineups).flat());
+  return {
+    festivals: related.map(
+      ({ slug, name, editionYear, startDate, endDate, genres, coordinates }) => ({
+        slug,
+        name,
+        editionYear,
+        startDate,
+        endDate,
+        genres,
+        coordinates,
+      }),
+    ),
+    discoveryLineups: {
+      artistSlugsByFestival: lineups,
+      legacyFavoriteSlugs: Object.fromEntries(
+        Object.entries(legacyFavoriteSlugs).filter(([, slug]) => sent.has(slug)),
+      ),
+    },
+  };
+}
 
 export function similarFestivals(
   item: Festival,
-  festivals: Festival[],
+  festivals: RelatedFestival[],
   options: {
     lineups?: DiscoveryLineups;
     favorites?: readonly string[];
     locale: string;
   },
-  limit = 3,
+  limit = relatedLimit,
 ) {
-  if (editionOnHiatus(item) || item.editionYear === undefined) return [];
   const collator = new Intl.Collator(options.locale, { sensitivity: "base" });
   const artistSlugs = options.lineups?.artistSlugsByFestival;
   const artists = new Set(artistSlugs?.[item.slug]);
   const genres = new Set(festivalGenres([item]));
   const favorites = discoveryFavoriteSlugs(options.favorites ?? [], options.lineups);
   const dates = festivalDateInterval(item);
-  return festivals
-    .filter(
-      (candidate) =>
-        candidate.slug !== item.slug &&
-        candidate.editionYear === item.editionYear &&
-        !editionOnHiatus(candidate),
-    )
+  return relatedCandidates(item, festivals)
     .map((festival) => {
       const candidateArtists = [...new Set(artistSlugs?.[festival.slug])];
       const shared = candidateArtists.filter((slug) => artists.has(slug)).length;

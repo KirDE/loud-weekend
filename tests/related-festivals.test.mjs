@@ -6,7 +6,7 @@ import { LanguageProvider } from "../components/LanguageProvider.tsx";
 import { LocalPlannerProvider } from "../components/LocalPlanner.tsx";
 import { PlanningTools } from "../components/PlanningTools.tsx";
 import { festival as fixture } from "./support/catalog.ts";
-import { similarFestivals } from "../lib/planning.ts";
+import { relatedFestivalData, similarFestivals } from "../lib/planning.ts";
 
 const anchor = {
   slug: "anchor",
@@ -107,6 +107,47 @@ test("ranks only recommendations with the same verified edition year", () => {
     similarFestivals({ ...current, editionYear: undefined }, candidates, options),
     [],
   );
+});
+
+test("the server leaves out only festivals that cannot be listed, whatever the favourites are", () => {
+  const act = (number) => `act-${number}`;
+  // Three announce nothing. The others overlap by different amounts, and one plays in another year.
+  const season = Array.from({ length: 24 }, (_, i) => ({
+    ...fixture,
+    slug: `festival-${i}`,
+    name: `Festival ${i % 5}`,
+    editionYear: i === 7 ? 2026 : 2027,
+    genres: i % 3 ? ["Doom Metal", `Genre ${i % 4}`] : [],
+    startDate: `2027-06-${10 + (i % 20)}`,
+    endDate: `2027-06-${10 + (i % 20)}`,
+    coordinates: i % 4 ? { latitude: 50 + (i % 6), longitude: 10 } : undefined,
+  }));
+  const slugs = season.map((_, i) =>
+    Array.from({ length: (i * 5) % 11 }, (_, position) => act((i * i + position * 3) % 40)),
+  );
+  const full = {
+    artistSlugsByFestival: Object.fromEntries(season.map(({ slug }, i) => [slug, slugs[i]])),
+    legacyFavoriteSlugs: Object.fromEntries(
+      Array.from({ length: 40 }, (_, i) => [`Old name ${i}`, act(i)]),
+    ),
+  };
+  const favorites = [[], ...Array.from({ length: 40 }, (_, i) => [`Old name ${i}`])];
+  favorites.push(["artist:act-1", "artist:act-9", "Old name 20"], ["artist:unknown", "Unknown"]);
+  const relatedYear = season.filter(({ editionYear }) => editionYear === 2027);
+  const fewer = [];
+  for (const item of relatedYear) {
+    const sent = JSON.parse(JSON.stringify(relatedFestivalData(item, season, full)));
+    if (sent.festivals.length < relatedYear.length - 1) fewer.push(item.slug);
+    for (const chosen of favorites) {
+      const rank = (festivals, lineups) =>
+        similarFestivals(item, festivals, { lineups, favorites: chosen, locale: "en" }).map(
+          ({ festival: { slug, name }, ...reasons }) => ({ slug, name, ...reasons }),
+        );
+      assert.deepEqual(rank(sent.festivals, sent.discoveryLineups), rank(season, full));
+    }
+    assert.doesNotMatch(JSON.stringify(sent), /officialUrl|headliners|updatedAt/);
+  }
+  assert.ok(fewer.length > 0 && fewer.length < relatedYear.length, `${fewer.length} shorter lists`);
 });
 
 for (const [language, heading] of [

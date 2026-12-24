@@ -226,6 +226,12 @@ jobs:
             -v "$GITHUB_WORKSPACE/scripts/deploy/check-python-release.sh:/check.sh:ro" \
             python:3.13.18-slim bash /check.sh /release.tar.gz
       - run: npm run test:routes
+      - name: Check the HTML size of the home and festival pages with the large catalogue
+        run: |
+          printf 'CREATE DATABASE loud_weekend_475_mobile_test;' | npx prisma db execute --stdin
+          export DATABASE_URL="${DATABASE_URL%/*}/loud_weekend_475_mobile_test"
+          npx prisma migrate deploy
+          node --import tsx --test tests/page-size.e2e.test.mjs
 
   browser-tests:
     runs-on: ubuntu-24.04

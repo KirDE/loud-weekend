@@ -25,6 +25,7 @@ The Quality workflow runs independent jobs on pushes and pull requests:
   Add a new `*.e2e.test.*` or `tests/integration/` file to a command in this job;
   `tests/test-selection.test.mjs` fails while a test file is not selected by any job.
 - `release-tests`: build, container and archive checks, and localized route smoke against a seeded disposable database.
+  It also limits [the size of the HTML](performance/catalogue-mobile.md#size-of-the-html) with a large catalogue.
 - `browser-tests`: Playwright `@smoke` tests in the pinned image: keyboard and mobile behavior, catalogue
   navigation and local plan persistence, locale preference, account sign-out and the admin role boundary.
   Tests use disposable fixtures, not production catalogue facts or provider calls. After applying migrations
