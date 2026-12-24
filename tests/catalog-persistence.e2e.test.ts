@@ -1,6 +1,8 @@
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { Prisma } from "@prisma/client";
 import { claimOperationalState } from "../lib/catalog/operational-state.ts";
 import { importTimetable } from "../lib/catalog/timetable-import.ts";
@@ -40,6 +42,48 @@ test("operational checkpoint survives release and only one owner writes", async 
   assert.deepEqual(second.payload, { schemaVersion: 1, progress: 4 });
   await assert.rejects(() => first.save({ progress: 99 }), /lease lost/);
   await second.release();
+});
+test("a job that a deployment stops releases its lease for the next start", async (t) => {
+  const key = "artist-identities";
+  // The first provider request reports that the job is running, and never ends.
+  const provider = `globalThis.fetch = () => new Promise(() => {
+    console.log("running");
+    setInterval(() => {}, 1000);
+  });`;
+  const start = async () => {
+    const job = spawn(
+      process.execPath,
+      [
+        `--import=data:text/javascript,${encodeURIComponent(provider)}`,
+        "scripts/resolve-artist-identities.mjs",
+      ],
+      {
+        env: {
+          ...process.env,
+          SPOTIFY_CREDENTIALS_PATH: "",
+          SPOTIFY_CLIENT_ID: "synthetic",
+          SPOTIFY_CLIENT_SECRET: "synthetic",
+        },
+        stdio: ["ignore", "pipe", "inherit"],
+      },
+    );
+    t.after(() => job.kill("SIGKILL"));
+    const closed = once(job, "close");
+    const [output] = await Promise.race([once(job.stdout, "data"), closed]);
+    assert.equal(String(output), "running\n");
+    return async () => {
+      job.kill("SIGTERM");
+      await closed;
+    };
+  };
+  t.after(() => db.operationalState.deleteMany({ where: { key } }));
+
+  const stop = await start();
+  await assert.rejects(() => claimOperationalState(db, key), /already running/);
+  await stop();
+  const stopAgain = await start();
+  await assert.rejects(() => claimOperationalState(db, key), /already running/);
+  await stopAgain();
 });
 test("reviewed timetable preview, apply and repeat have count/hash parity; unsafe input preserves rows", async () => {
   await db.festival.create({
