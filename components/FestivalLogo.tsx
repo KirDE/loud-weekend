@@ -27,6 +27,7 @@ function FestivalLogoImage({ slug, name, large = false }: FestivalLogoProps) {
       ) : (
         <img
           key={src}
+          loading={large ? undefined : "lazy"}
           src={src}
           alt={`${name} logo`}
           width={large ? 114 : 50}

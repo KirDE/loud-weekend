@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { serveFestivalLogo } from "../lib/catalog/logo-serving.ts";
+import { serveFestivalLogo as serveWithReader } from "../lib/catalog/logo-serving.ts";
 import { logoFixture } from "./support/logo-fixtures.ts";
 const png = await logoFixture();
 const jpeg = await logoFixture("image/jpeg");
 async function fixture(row = png) {
   return row;
+}
+type ReadLogo = Parameters<typeof serveWithReader>[2]["logo"];
+/** Both reads of one request see the same stored row. */
+function serveFestivalLogo(request: Request, filename: string, logo: ReadLogo) {
+  const hash = async (slug: string) => (await logo(slug))?.sha256 ?? null;
+  return serveWithReader(request, filename, { hash, logo });
 }
 function request(tag?: string, method = "GET") {
   return new Request("http://localhost/api/logos/test.png", {
