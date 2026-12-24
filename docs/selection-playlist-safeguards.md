@@ -65,6 +65,10 @@ Festival playlists and the recent-setlist mode rank the songs of an act by its r
 - Covers count only in festival playlists. A cover gets a place there only if the band recorded it itself:
   like every other song, it needs a Spotify track that passes the safeguards for this act.
 
+Both read the set lists of the act's [verified MusicBrainz ID](#verified-recent-setlist-mode-455). Only festival
+playlists also search setlist.fm by name: for an act without this ID and for the `setlistArtist` of a
+[reviewed repertoire](spotify-repertoire-profiles.md).
+
 `extract_recent_songs` in `festival_playlists.py` applies the rule to festival playlists and
 `lib/catalog/recent-setlists.ts` with `selection_tracks.py` to the recent-setlist mode.
 `tests/fixtures/recent-songs.json` checks both sides.

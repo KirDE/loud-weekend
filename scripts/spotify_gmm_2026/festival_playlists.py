@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import unicodedata
 from dataclasses import dataclass
@@ -67,6 +68,7 @@ PERSISTENT_SETLIST_CACHE = (
     else {}
 )
 PERSISTENT_MBID_CACHE = {}
+MBID_RE = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 RECENT_SETLIST_DAYS = 365
 RECENT_SETLIST_SHOWS = 8
 # Worker runs that may search one artist before a failed lookup is recorded as incomplete.
@@ -234,6 +236,8 @@ def search_artist_mbid(name):
         artists = [artists]
     mbid = None
     best_score = 0.0
+    # Stop words and non-Latin letters leave an empty simplified name, which would equal every other one.
+    name_key = simplify_name if simplify_name(name) else accepted_credit_key
     for artist in artists[:5]:
         candidate = artist.get("name") or ""
         query_tokens = simplify_name(name).split()
@@ -241,7 +245,7 @@ def search_artist_mbid(name):
         if len(query_tokens) == 1 and query_tokens != candidate_tokens:
             continue
         score = token_overlap(name, candidate)
-        if simplify_name(name) == simplify_name(candidate):
+        if name_key(name) == name_key(candidate):
             score += 1.0
         if score > best_score:
             best_score = score
@@ -555,10 +559,9 @@ def build_playlist(
         spotify_artist_id = spotify_artist_ids.get(artist)
         track_policy = (festival.spotify_track_policies or {}).get(artist)
         accepted_names = tuple((festival.accepted_primary_names or {}).get(artist, []))
-        forced_mbid = (festival.mbids or {}).get(artist)
         selected = []
         source = "spotify-fallback"
-        mbid = forced_mbid
+        mbid = (festival.mbids or {}).get(artist)
         errors = []
         choice_log = []
         profile = repertoire_profiles.get(artist)
@@ -567,8 +570,9 @@ def build_playlist(
             setlist_artist = profile["setlistArtist"]
             source = "spotify-repertoire"
             song_counts = {}
+            mbid = None  # The verified ID belongs to the lineup act, not to the reviewed set list act.
             try:
-                mbid = forced_mbid or search_artist_mbid(setlist_artist)
+                mbid = search_artist_mbid(setlist_artist)
                 if mbid:
                     song_counts = extract_recent_songs(recent_setlists(mbid))
             except Exception:
@@ -891,6 +895,11 @@ def parse_canonical_festivals(catalog):
             raise ValueError("Repertoire profile must name one eligible lineup act")
         for profile in profiles.values():
             validate_profile(profile)
+        mbids = entry.get("setlistMbids", {})
+        if not isinstance(mbids, dict) or any(
+            name not in artists or not MBID_RE.fullmatch(str(mbid)) for name, mbid in mbids.items()
+        ):
+            raise ValueError("MusicBrainz ID must be a UUID and name a lineup act")
 
         festivals.append(
             Festival(
@@ -905,6 +914,7 @@ def parse_canonical_festivals(catalog):
                 aliases=entry.get("aliases", {}),
                 accepted_primary_names=entry.get("acceptedPrimaryNames", {}),
                 spotify_artist_ids=entry.get("spotifyArtistIds", {}),
+                mbids=mbids,
                 existing_playlist_id=(entry.get("playlistUrl") or "").rstrip("/").split("/")[-1]
                 or None,
             )
