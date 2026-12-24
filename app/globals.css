@@ -91,7 +91,7 @@
 .notificationPage h1 {
   margin: 10px 0;
   font:
-    clamp(42px, 7vw, 82px)/0.95 "Archivo Black",
+    clamp(min(11vw, 42px), 7vw, 82px)/0.95 "Archivo Black",
     sans-serif;
   text-transform: uppercase;
   letter-spacing: -0.05em;
@@ -395,7 +395,9 @@
 
 .playlistFestivalGrid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+
+  /* Three columns at most, fewer once a column gets too narrow for a one-word name. */
+  grid-template-columns: repeat(auto-fill, minmax(max(160px, 33%), 1fr));
   gap: 1px;
   background: var(--line);
   margin: 25px 0;
@@ -1993,10 +1995,18 @@ main {
   max-width: 1000px;
   overflow-wrap: anywhere;
   font:
-    clamp(42px, 7vw, 88px)/0.95 "Archivo Black",
+    clamp(min(8vw, 42px), 7vw, 88px)/0.95 "Archivo Black",
     sans-serif;
   text-transform: uppercase;
   letter-spacing: -0.05em;
+}
+
+/* Page headings scale down on phones to keep words whole; long German compounds need a smaller step. */
+@media (width <= 850px) {
+  .notificationPage h1:lang(de),
+  .directoryPage > h1:lang(de) {
+    font-size: 6.5vw;
+  }
 }
 
 /* stylelint-disable-next-line no-descending-specificity
