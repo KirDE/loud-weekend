@@ -11,7 +11,7 @@ os.environ["FESTIVAL_WORKER_STDIO"] = "1"
 os.environ["FESTIVAL_REPORT_ONLY"] = "1"
 import festival_playlists as planner
 import youtube_playlist_plan as youtube
-from test_youtube_playlist_plan import VIDEOS, Provider
+from test_youtube_playlist_plan import PLAYLIST, VIDEOS, Provider
 
 
 def provider_for(name, creating=False):
@@ -67,6 +67,44 @@ class YoutubePlaylistEditionTests(unittest.TestCase):
             with self.subTest(title=title, description=description):
                 provider = provider_for("2000trees")
                 provider.metadata["snippet"].update(title=title, description=description)
+                with self.assertRaisesRegex(
+                    youtube.ReconciliationRequired, "youtube_playlist_edition_mismatch"
+                ):
+                    provider.run()
+                self.assertEqual(provider.writes(), [])
+
+    def test_year_like_digits_in_the_creation_marker_are_not_an_edition(self):
+        provider = provider_for("Synthetic festival", creating=True)
+        provider.saved["marker"] = "festival-radar:youtube:cmjk2031abcdefgh0001ijkl"
+        self.assertEqual(provider.run()["tracks"], 1)
+        self.assertEqual(provider.saved["playlistId"], PLAYLIST)
+        self.assertTrue(
+            provider.metadata["snippet"]["description"].endswith(f"\n[{provider.saved['marker']}]")
+        )
+
+    def test_playlist_refused_for_its_marker_is_found_again_without_a_second_one(self):
+        provider = provider_for("Synthetic festival", creating=True)
+        provider.saved["marker"] = "festival-radar:youtube:cmjk2031abcdefgh0001ijkl"
+        created = {
+            "title": provider.plan["title"],
+            "description": f"{provider.plan['description']}\n[{provider.saved['marker']}]",
+        }
+        provider.saved.update(sent=True, creationMetadata=created)
+        provider.metadata = {
+            "id": PLAYLIST,
+            "snippet": {**created, "channelId": "owner"},
+            "status": {"privacyStatus": "public"},
+        }
+        self.assertEqual(provider.run()["tracks"], 1)
+        self.assertEqual(provider.saved["playlistId"], PLAYLIST)
+        self.assertNotIn(("POST", "playlists"), provider.calls)
+
+    def test_other_years_beside_the_creation_marker_are_still_refused(self):
+        marker = "[festival-radar:youtube:cmjk2031abcdefgh0001ijkl]"
+        for description in (f"since 2031\n{marker}", f"{marker}\nsince", f"about {marker}"):
+            with self.subTest(description=description):
+                provider = provider_for("Synthetic festival")
+                provider.metadata["snippet"]["description"] = description
                 with self.assertRaisesRegex(
                     youtube.ReconciliationRequired, "youtube_playlist_edition_mismatch"
                 ):
