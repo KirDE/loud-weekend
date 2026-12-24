@@ -1,5 +1,5 @@
 import { publicSeasonEditions, seasonYears } from "@/lib/catalog/seasons";
-import { HomeContent } from "@/components/HomeContent";
+import { HomeCatalogue } from "@/components/HomeCatalogue";
 import { getHomeCatalog, homeMetadata } from "@/lib/home-metadata";
 import { localizedAlternates } from "@/lib/seo";
 
@@ -14,16 +14,12 @@ export async function generateMetadata() {
 }
 
 export default async function Home() {
-  const { festivals, editions, freshness, discoveryLineups, matchingArtists, suggestionArtists } =
-    await getHomeCatalog();
+  const { editions, freshness, payload } = await getHomeCatalog();
   return (
-    <HomeContent
-      festivals={festivals}
+    <HomeCatalogue
+      catalogue={payload}
       freshness={freshness}
-      discoveryLineups={discoveryLineups}
       years={seasonYears(publicSeasonEditions(editions))}
-      matchingArtists={matchingArtists}
-      suggestionArtists={suggestionArtists}
     />
   );
 }

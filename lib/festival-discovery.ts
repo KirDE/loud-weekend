@@ -31,6 +31,6 @@ export function festivalMatchesDiscoveryFilters(festival: Festival, filters: Fes
   return true;
 }
 
-export function festivalGenres(items: Festival[]) {
+export function festivalGenres(items: readonly Pick<Festival, "genres">[]) {
   return [...new Set(items.flatMap((item) => item.genres.map(normalizeGenre)))].sort();
 }

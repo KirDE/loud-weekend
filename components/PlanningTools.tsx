@@ -4,7 +4,12 @@ import Link from "./CatalogLink";
 import type { Festival } from "@/lib/domain/festival";
 import { editionOnHiatus } from "@/lib/edition-lifecycle";
 import type { DiscoveryLineups } from "@/lib/discovery-sort";
-import { calendarUrls, similarFestivals, festivalDirections } from "@/lib/planning";
+import {
+  calendarUrls,
+  similarFestivals,
+  festivalDirections,
+  type RelatedFestival,
+} from "@/lib/planning";
 import { discoveryOrigins } from "@/lib/discovery-preferences";
 import { useLocalPlanner } from "./LocalPlanner";
 import { StageTimetable } from "./StageTimetable";
@@ -128,7 +133,7 @@ export function PlanningTools({
   item: Festival;
   venueAddress?: string;
   origin?: { latitude: number; longitude: number; label: string };
-  festivals: Festival[];
+  festivals: RelatedFestival[];
   discoveryLineups?: DiscoveryLineups;
   favorites?: readonly string[];
 }) {

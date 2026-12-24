@@ -14,8 +14,9 @@ const item = {
   completeness: "partial",
   provenance: [],
 };
+const elsewhere = { ...item, slug: "elsewhere", headliners: ["Act Elsewhere"], lineup: [] };
 const catalogue = {
-  festivals: [item],
+  festivals: [item, elsewhere],
   editions: [item],
   artists: [
     { name: "Sample Artist", slug: "sample-artist", spotifyStats: { popularity: 40 } },
@@ -96,13 +97,19 @@ for (const name of ["festival", "localizedFestival", "edition"]) {
       "Sample Artist": "sample-artist",
       "Second Artist": "second-artist",
     });
-    if (name !== "edition")
+    if (name !== "edition") {
       assert.deepEqual(props.artistPopularity, { "Sample Artist": 40, "Second Artist": null });
+      assert.deepEqual(
+        props.festivals.map(({ slug }) => slug),
+        ["elsewhere"],
+      );
+      assert.doesNotMatch(JSON.stringify(props.festivals), /Act Elsewhere/);
+    }
   });
 }
 
 test("the country page description counts its festival records", async (t) => {
-  t.after(() => (catalogue.festivals = [item]));
+  t.after(() => (catalogue.festivals = [item, elsewhere]));
   for (const [festivals, records] of [
     [[item], "1 festival record"],
     [[item, { ...item, slug: "second-fest" }], "2 festival records"],

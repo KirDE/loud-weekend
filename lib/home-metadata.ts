@@ -5,18 +5,12 @@ import { getCatalog } from "./catalog/repository";
 import type { SupportedLanguage } from "./catalog/public";
 import { sharedSeasonYear } from "./catalog/seasons";
 import { festivalNoun } from "./festival-count";
+import { packHomeCatalogue } from "./home-payload";
 
 // Share one request-scoped catalogue snapshot between metadata and visible stats.
 export const getHomeCatalog = cache(async () => {
   const catalogue = await getCatalog({ includeFreshness: true, includeComparisonTripFacts: true });
-  const inLineups = new Set(Object.values(catalogue.discoveryLineups.artistSlugsByFestival).flat());
-  const suggestionArtists = catalogue.artists.map(({ slug, name, aliases }) => ({
-    slug,
-    name,
-    aliases,
-  }));
-  const matchingArtists = suggestionArtists.filter(({ slug }) => inLineups.has(slug));
-  return { ...catalogue, matchingArtists, suggestionArtists };
+  return { ...catalogue, payload: packHomeCatalogue(catalogue) };
 });
 
 export function homeMetadata(
