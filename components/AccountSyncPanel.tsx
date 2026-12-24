@@ -187,14 +187,16 @@ function playlistSelection(value: unknown) {
 /** This device's selection together with the account content that this browser has never had. */
 function spotifySelection(remote: Document | undefined, device: PlannerState) {
   const account = readCollections(remote?.payload);
-  const selection = mergeCollections(account, { playlistFestivals: device.playlistFestivals });
-  if (!device.playlistExcludedArtists) return selection;
-  const known = new Set(
-    readCollections(knownPayload("collections", remote, device)).playlistExcludedArtists,
-  );
-  const unseen = (account.playlistExcludedArtists ?? []).filter((slug) => !known.has(slug));
-  const playlistExcludedArtists = [...new Set([...device.playlistExcludedArtists, ...unseen])];
-  return { ...selection, playlistExcludedArtists };
+  const known = readCollections(knownPayload("collections", remote, device));
+  const withUnseen = (key: "playlistFestivals" | "playlistExcludedArtists") => {
+    const before = new Set(known[key]);
+    const unseen = account[key]?.filter((slug) => !before.has(slug)) ?? [];
+    return device[key] && [...new Set([...unseen, ...device[key]])];
+  };
+  return readCollections({
+    playlistFestivals: withUnseen("playlistFestivals"),
+    playlistExcludedArtists: withUnseen("playlistExcludedArtists"),
+  });
 }
 function payloads(p: PlannerState): Record<Kind, unknown> {
   return {
