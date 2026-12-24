@@ -9,8 +9,18 @@ import {
 import { db } from "../lib/db.ts";
 import { notificationEventsForChanges } from "../lib/ingestion/notification-events.ts";
 import { dispatchDue, recordChange } from "../lib/notifications.ts";
+import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 
-if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required");
+requireLocalDisposableDatabase(process.env.DATABASE_URL);
+
+async function clearRows() {
+  await db.notificationDelivery.deleteMany();
+  await db.notificationEvent.deleteMany();
+  await db.notificationSubscription.deleteMany();
+  await db.notificationPreference.deleteMany();
+  const emails = ["staging-notifications@example.test", "erased-notifications@example.test"];
+  await db.user.deleteMany({ where: { email: { in: emails } } });
+}
 
 const requests = [];
 let beforeAcceptance;
@@ -33,10 +43,7 @@ if (!address || typeof address === "string") throw new Error("Provider did not b
 process.env.EMAIL_WEBHOOK_URL = `http://127.0.0.1:${address.port}/email`;
 
 try {
-  await db.notificationDelivery.deleteMany();
-  await db.notificationEvent.deleteMany();
-  await db.notificationSubscription.deleteMany();
-  await db.notificationPreference.deleteMany();
+  await clearRows();
   const user = await db.user.create({
     data: {
       email: "staging-notifications@example.test",
@@ -146,6 +153,7 @@ try {
     }),
   );
 } finally {
+  await clearRows();
   await db.$disconnect();
   await new Promise((resolve, reject) =>
     provider.close((error) => (error ? reject(error) : resolve())),

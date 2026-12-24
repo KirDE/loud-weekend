@@ -5,7 +5,7 @@ import { accountExportExclusions } from "../support/account-export-exclusions.ts
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
 import { Prisma } from "@prisma/client";
 import assert from "node:assert/strict";
-import { createDecipheriv, createHash } from "node:crypto";
+import { createDecipheriv, createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import http from "node:http";
 import { spawn } from "node:child_process";
@@ -162,7 +162,7 @@ function decrypt(ciphertext) {
   return Buffer.concat([decipher.update(body), decipher.final()]).toString("utf8");
 }
 
-test.before(async () => {
+async function clearRows() {
   await db.notificationDelivery.deleteMany();
   await db.notificationEvent.deleteMany();
   await db.notificationSubscription.deleteMany();
@@ -174,10 +174,35 @@ test.before(async () => {
   // This suite owns only these registration identities; preserve shared audit actors.
   await db.user.deleteMany({
     where: {
-      email: { in: ["first@example.com", "second@example.com", "parallel@example.com"] },
+      email: {
+        in: [
+          "first@example.com",
+          "second@example.com",
+          "parallel@example.com",
+          "google-existing@example.test",
+          "google-new@example.test",
+          "synthetic-export@example.test",
+          "other-export@example.test",
+          "delete-fixture@example.test",
+          "delete-unrelated@example.test",
+        ],
+      },
       adminAuditEntries: { none: {} },
     },
   });
+  await db.festival.deleteMany({ where: { slug: "synthetic-share-festival" } });
+  await db.artist.deleteMany({
+    where: {
+      OR: [
+        { slug: { startsWith: "selection-route-" } },
+        { slug: { startsWith: "selection-original-" } },
+      ],
+    },
+  });
+}
+
+test.before(async () => {
+  await clearRows();
 
   mock = http
     .createServer(async (request, response) => {
@@ -286,6 +311,7 @@ test.before(async () => {
 test.after(async () => {
   await stopApp();
   if (mock) await new Promise((resolve) => mock.close(resolve));
+  await clearRows();
   await db.$disconnect();
 });
 
@@ -1391,7 +1417,8 @@ test("account deletion is confirmed, recent and atomic; all sessions lose access
   await db.user.update({ where: { id: user.id }, data: { role: "USER" } });
   const formerEditor = new Client();
   const editorRegistration = await formerEditor.json("/api/auth/register", "POST", {
-    email: "former-editor@example.test",
+    // The audit entry of this account is append-only, so the account cannot be removed.
+    email: `former-editor-${randomUUID()}@example.test`,
     password: credentials.password,
   });
   assert.equal(editorRegistration.status, 201);

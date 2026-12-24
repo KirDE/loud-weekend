@@ -1,7 +1,11 @@
 // This integration test mutates its database. Never let a remote or ambiguous
 // connection string through, even when its database name contains "test".
-export function requireLocalDisposableDatabase(databaseUrl: string | undefined): string {
-  if (!databaseUrl) throw new Error("Local disposable test/integration DATABASE_URL required");
+export function requireLocalDisposableDatabase(
+  databaseUrl: string | undefined,
+  variable = "DATABASE_URL",
+): string {
+  const message = `Local disposable test/integration ${variable} required`;
+  if (!databaseUrl) throw new Error(message);
   const target = new URL(databaseUrl);
   const name = decodeURIComponent(target.pathname.slice(1));
   if (
@@ -12,7 +16,7 @@ export function requireLocalDisposableDatabase(databaseUrl: string | undefined):
     !/^[a-zA-Z0-9_-]+$/.test(name) ||
     !/(?:test|integration)/i.test(name)
   ) {
-    throw new Error("Local disposable test/integration DATABASE_URL required");
+    throw new Error(message);
   }
   return name;
 }
