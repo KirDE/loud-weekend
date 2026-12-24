@@ -11,6 +11,7 @@ import {
 const offlineSelect = () =>
   ({
     id: true,
+    year: true,
     festival: { select: { slug: true, name: true } },
     startDate: true,
     endDate: true,
@@ -69,15 +70,12 @@ export function projectOfflineCatalog(rows: readonly OfflineEdition[], editionYe
 export async function readOfflineCatalog(database?: OfflineDatabase) {
   const client = database ?? (await import("../db.ts")).db;
   const read = async (tx: OfflineSnapshot) => {
-    // Future announcements do not determine the active catalogue season.
-    const season = await tx.festivalEdition.findFirst({
-      where: { recordState: "CURRENT" },
-      orderBy: { year: "desc" },
-      select: { year: true },
-    });
-    if (!season) throw new Error("Offline catalogue unavailable");
+    // Festivals move to their next edition one by one, so current editions can have different years.
     const rows = await tx.festivalEdition.findMany({
-      where: { year: season.year, recordState: "CURRENT" },
+      where: { recordState: "CURRENT" },
+      // The service worker refuses a catalogue that contains a festival twice.
+      distinct: ["festivalId"],
+      orderBy: { year: "desc" },
       select: offlineSelect(),
     });
     if (!rows.length) throw new Error("Offline catalogue unavailable");
@@ -89,7 +87,7 @@ export async function readOfflineCatalog(database?: OfflineDatabase) {
     );
     const scheduled = rows.filter(({ id }) => !paused.has(id));
     // A nonempty catalogue with every edition paused is a valid empty schedule.
-    return projectOfflineCatalog(scheduled, season.year);
+    return projectOfflineCatalog(scheduled, rows[0].year);
   };
   return "$transaction" in client
     ? client.$transaction(read, { isolationLevel: "RepeatableRead" })

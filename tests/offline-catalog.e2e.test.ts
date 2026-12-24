@@ -5,6 +5,7 @@ import test from "node:test";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { readOfflineCatalog, serveOfflineCatalog } from "../lib/catalog/offline.ts";
 import { readPublishedOfflineTrip } from "../lib/catalog/offline-trip.ts";
+import { DatabaseCatalogRepository } from "../lib/catalog/repository.ts";
 
 // This test requires an already migrated/synthetically seeded local disposable database.
 // It never clears, migrates or seeds the catalogue; mutations always roll back.
@@ -118,6 +119,52 @@ test("real DB content mutations invalidate ETag; timestamps alone do not; missin
         assert.equal(missing.status, 503);
         assert.equal(missing.headers.get("cache-control"), "no-store");
         assert.equal(missing.headers.get("etag"), null);
+        throw rollback;
+      },
+      { timeout: 15_000 },
+    ),
+    (error) => error === rollback,
+  );
+});
+
+test("one festival with a 2028 edition does not hide the festivals that are still on 2027", async () => {
+  const rollback = new Error("rollback two-year test");
+  await assert.rejects(
+    db.$transaction(
+      async (tx) => {
+        const before = await readOfflineCatalog(tx);
+        await tx.festival.create({
+          data: {
+            slug: "offline-next-year",
+            name: "Offline next year",
+            country: "Germany",
+            countryCode: "DE",
+            officialUrl: "https://festival.example.test/",
+            editions: {
+              create: {
+                year: 2028,
+                startDate: new Date("2028-06-02"),
+                endDate: new Date("2028-06-04"),
+                status: "CONFIRMED",
+                ticketStatus: "UNKNOWN",
+                recordState: "CURRENT",
+                completeness: "COMPLETE",
+                sourceUpdatedAt: new Date("2026-11-12T10:00:00Z"),
+              },
+            },
+          },
+        });
+        const offline = await readOfflineCatalog(tx);
+        assert.equal(offline.editionYear, 2028);
+        assert.equal(offline.festivals.length, before.festivals.length + 1);
+        const online = await new DatabaseCatalogRepository(db).readInSnapshot(tx);
+        assert.deepEqual(
+          offline.festivals.map(({ slug }) => slug),
+          online.festivals
+            .filter(({ editionLifecycle }) => !editionLifecycle)
+            .map(({ slug }) => slug)
+            .sort(),
+        );
         throw rollback;
       },
       { timeout: 15_000 },

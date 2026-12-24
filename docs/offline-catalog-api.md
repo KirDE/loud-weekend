@@ -1,7 +1,8 @@
 # DB offline catalogue prerequisite (#210 phase 5)
 
-`GET /api/offline/catalog` is public and always reads current 2027 editions
-from the database. It preserves the existing `schemaVersion: 1` envelope and
+`GET /api/offline/catalog` is public and always reads the current edition of every
+festival from the database, also when the editions have different years. Editions with an
+approved pause are left out. The response keeps the existing `schemaVersion: 1` envelope and
 festival brief (`slug`, `name`, dates, timetable), with all current festivals
 rather than the static sample. Missing dates are `null`; absent timetables are
 empty arrays. A timetable row needs a stored time zone, source URL and observation
@@ -10,6 +11,10 @@ zone and scheduled/cancelled status, not the source URL, observation time,
 internal IDs, profiles, playlists or account data. The service-worker upgrade
 evicts catalogue copies made before this evidence requirement.
 
+`editionYear` is the newest year among the current editions; other festivals in the same
+response can still be on an earlier year. Entries have no year of their own, because installed
+service workers refuse additional fields. If a festival has two current editions, only the newer
+one is included, because the workers also refuse a festival that appears twice.
 `dataVersion` identifies the existing format, not freshness. `generatedAt` is
 `null`: this live deterministic representation has no build timestamp.
 `timetableStatus` is `published` if any included festival has timetable entries,
@@ -21,7 +26,7 @@ same digest. Neither source timestamps nor deployment commits contribute to it.
 Successful responses require revalidation (`public, max-age=0, must-revalidate,
 no-transform`). Matching `If-None-Match` (including weak tags, lists and `*`)
 returns a bodyless 304 only after a successful fresh DB read. Missing current
-2027 editions or DB errors return a bodyless 503 with `Cache-Control: no-store`
+editions or DB errors return a bodyless 503 with `Cache-Control: no-store`
 and no validator. There is no file fallback or retained process snapshot.
 
 ## Revision-aware client cache (#210 phase 5)
