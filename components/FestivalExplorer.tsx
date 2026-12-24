@@ -51,6 +51,7 @@ import {
 import { festivalArtistMatch, matchesArtistMode } from "@/lib/discovery-artists";
 import { DiscoveryArtistPicker } from "./DiscoveryArtistPicker";
 import { DiscoverySearch } from "./DiscoverySearch";
+import { OmittedFestivals } from "./OmittedFestivals";
 import { useOversizedBar } from "./useOversizedBar";
 import {
   discoveryFestivalSearchIndex,
@@ -191,7 +192,7 @@ export function FestivalExplorer({
     () => matchingDiscoveryFestivalSlugs(query, searchIndex),
     [query, searchIndex],
   );
-  const atAnyDistance = useMemo(
+  const inAnyGenre = useMemo(
     () =>
       festivals.filter((item) => {
         return (
@@ -200,36 +201,49 @@ export function FestivalExplorer({
           (!announcedOnly || (!editionOnHiatus(item) && hasAnnouncedLineup(item))) &&
           (month === "all" || festivalOverlapsMonth(item, Number(month))) &&
           (!ticketsOnly || hasAvailableTickets(item)) &&
-          matchesDiscoveryDates(item, dateFilters) &&
-          festivalMatchesDiscoveryFilters(item, {
-            genre: genre === "all" ? undefined : genre,
-          })
+          matchesDiscoveryDates(item, dateFilters)
         );
       }),
-    [festivals, textMatches, country, announcedOnly, month, ticketsOnly, genre, dateFilters],
+    [festivals, textMatches, country, announcedOnly, month, ticketsOnly, dateFilters],
+  );
+  const atAnyDistance = useMemo(
+    () =>
+      inAnyGenre.filter((item) =>
+        festivalMatchesDiscoveryFilters(item, { genre: genre === "all" ? undefined : genre }),
+      ),
+    [inAnyGenre, genre],
+  );
+  const distanceLimit = useMemo(
+    () => ({
+      origin: originCoordinates,
+      maxDistanceKm: maxDistance === "all" ? undefined : Number(maxDistance),
+    }),
+    [originCoordinates, maxDistance],
   );
   const filtered = useMemo(
-    () =>
-      atAnyDistance.filter((item) =>
-        festivalMatchesDiscoveryFilters(item, {
-          origin: originCoordinates,
-          maxDistanceKm: maxDistance === "all" ? undefined : Number(maxDistance),
-        }),
-      ),
-    [atAnyDistance, originCoordinates, maxDistance],
+    () => atAnyDistance.filter((item) => festivalMatchesDiscoveryFilters(item, distanceLimit)),
+    [atAnyDistance, distanceLimit],
   );
+  const matchesArtists = (item: Festival) =>
+    matchesArtistMode(
+      festivalArtistMatch(item, artistSelection, discoveryLineups),
+      artistSelection.length,
+      artistMatch,
+    );
+  // Also when the distance is unknown: the distance list only names festivals of the chosen genre.
+  const withoutGenre =
+    genre === "all"
+      ? []
+      : inAnyGenre.filter(
+          (item) =>
+            !item.genres.length &&
+            (!item.coordinates || festivalMatchesDiscoveryFilters(item, distanceLimit)) &&
+            matchesArtists(item),
+        );
   const withoutDistance =
     maxDistance === "all"
       ? []
-      : atAnyDistance.filter(
-          (item) =>
-            !item.coordinates &&
-            matchesArtistMode(
-              festivalArtistMatch(item, artistSelection, discoveryLineups),
-              artistSelection.length,
-              artistMatch,
-            ),
-        );
+      : atAnyDistance.filter((item) => !item.coordinates && matchesArtists(item));
   const artistMatches = useMemo(
     () =>
       new Map(
@@ -559,19 +573,8 @@ export function FestivalExplorer({
       {withoutRoster > 0 && (
         <p className="compareHint">{t("artistMatchesUnknown", { count: withoutRoster })}</p>
       )}
-      {withoutDistance.length > 0 && (
-        <details className="mapTextList">
-          <summary>{t("distanceUnknown", { count: withoutDistance.length })}</summary>
-          <ul>
-            {withoutDistance.map((item) => (
-              <li key={item.slug}>
-                <Link href={`/festivals/${item.slug}/`}>{item.name}</Link>
-                {item.city && ` · ${item.city}`}
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
+      <OmittedFestivals reason="genreUnknown" festivals={withoutGenre} />
+      <OmittedFestivals reason="distanceUnknown" festivals={withoutDistance} />
       <div className="festivalGrid" ref={gridRef}>
         {visible.slice(0, shownCount).map((item) => {
           const hiatus = editionOnHiatus(item);
