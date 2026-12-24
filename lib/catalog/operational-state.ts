@@ -21,6 +21,14 @@ ${key}
 TIME ZONE 'UTC')) RETURNING payload
 `;
   if (rows.length !== 1) throw new Error("Operational task already running");
+  const release = async () => {
+    await db.$executeRaw`UPDATE "OperationalState" SET "leaseOwner" = NULL, "leaseExpiresAt" =
+NULL WHERE key = ${key} AND "leaseOwner" = ${owner}`;
+    process.off("SIGTERM", stop);
+  };
+  // A deployment stops a running job with SIGTERM, which systemd can repeat during the release.
+  const stop = () => void release().finally(() => process.exit(143));
+  process.on("SIGTERM", stop);
   return {
     key,
     owner,
@@ -38,9 +46,6 @@ ${owner}
 `;
       if (count !== 1) throw new Error("Operational state lease lost");
     },
-    async release() {
-      await db.$executeRaw`UPDATE "OperationalState" SET "leaseOwner" = NULL, "leaseExpiresAt" =
-NULL WHERE key = ${key} AND "leaseOwner" = ${owner}`;
-    },
+    release,
   };
 }
