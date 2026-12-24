@@ -46,6 +46,7 @@ import {
   programCaptureInput,
   proveProgramHtmlChainCaptures,
 } from "../lib/ingestion/recipes/program-captures.ts";
+import { compareRecipeDrafts } from "../lib/ingestion/recipes/program-comparison.ts";
 import { programSelectionEvidence } from "../lib/ingestion/recipes/program-selection.ts";
 import { recipeBinding } from "../lib/ingestion/recipes/schema.ts";
 import {
@@ -2483,6 +2484,18 @@ test("the reviewer of a held line-up can correct the stored parser and its verif
     where: { sourceId: scope.sourceId },
   });
   assert.equal(active.revision, applied.revision);
+  const compared = await compareRecipeDrafts(db, {
+    ...scope,
+    revisions: { before: applied.revision, after: recipe.revision },
+    input: { mode: "retained", captureId: event.captureId },
+  });
+  assert("decision" in compared);
+  assert.deepEqual(compared.difference.facts?.names.lineup, {
+    added: [act + " plays first"],
+    removed: [act],
+    onlyOrder: false,
+  });
+  assert.equal(compared.decision?.before.status, "review");
   const due = await db.festivalSource.findUniqueOrThrow({ where });
   assert(due.nextRunAt && due.nextRunAt <= new Date());
 

@@ -138,7 +138,7 @@ export type ProgramRevisionCase = Extract<
  * wait for a separate signed decision wherever that decision exists.
  */
 export function revisedAuthority(
-  { authority }: ProgramRevisionCase,
+  { authority }: Pick<ProgramRevisionCase, "authority">,
   { recipe }: StoredProgramDraft,
 ) {
   const { evidenceAuthority } = authority;

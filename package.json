@@ -22,7 +22,7 @@
     "resolve:artists": "node scripts/resolve-artist-identities.mjs",
     "test:data": "node --import tsx --test \"tests/!(*.e2e).test.{mjs,ts,tsx}\"",
     "test:routes": "node scripts/test-locale-routes.mjs",
-    "test:ingestion-db": "node --import tsx --test tests/ingestion-repository.e2e.test.mjs",
+    "test:ingestion-db": "node --import tsx --test --test-concurrency=1 tests/ingestion-repository.e2e.test.mjs tests/importer-program-comparison.e2e.test.ts",
     "notifications:drain-db-due": "node scripts/drain-ingestion-notifications.mjs --db-due",
     "test:playlist-queue": "node --import tsx --test tests/playlist-queue.e2e.test.ts",
     "test:logo-assets": "node --import tsx --test tests/logo-assets.e2e.test.ts",

@@ -34,7 +34,7 @@ export class RecipeAdministratorRequiredError extends Error {}
 
 export type Captures = Parameters<typeof replayRecipe>[2];
 
-type PreviewCaptures =
+export type PreviewCaptures =
   | { mode: "shared"; captures: Captures }
   | { mode: "per-revision"; before: Captures; after: Captures };
 
@@ -329,7 +329,10 @@ export async function registerRecipeDraft(
 type DraftKey = { sourceId: string; revision: number };
 
 // Historical reads use the immutable authorization captured at registration.
-async function loadStoredRecipeDraft(db: Pick<PrismaClient, "importerRecipeDraft">, key: DraftKey) {
+export async function loadStoredRecipeDraft(
+  db: Pick<PrismaClient, "importerRecipeDraft">,
+  key: DraftKey,
+) {
   const draft = await db.importerRecipeDraft.findUnique({ where: { sourceId_revision: key } });
   if (!draft) throw new RecipeNotApplicableError("Stored recipe revision is missing");
   try {
@@ -391,6 +394,15 @@ export async function previewRecipeDraft(
 ) {
   const draft = await loadStoredRecipeDraft(db, key);
   if (draft.kind === "declarative") return replayRecipe(draft.binding, draft.recipe, captures);
+  const { result, verification } = await runProgramDraft(draft, captures);
+  return { ...result, programSha256: draft.programSha256, ...(verification && { verification }) };
+}
+
+/** Prove the linked pages of the binding, then run its stored pair on the exact captured documents. */
+export async function runProgramDraft(
+  draft: Extract<Awaited<ReturnType<typeof loadStoredRecipeDraft>>, { kind: "program" }>,
+  captures: Captures,
+) {
   const chainProof =
     (draft.binding.linkedHtmlChain ||
       selectedProgramLink(draft.binding) ||
@@ -398,8 +410,7 @@ export async function previewRecipeDraft(
     (await proveProgramHtmlChainCaptures(draft.binding, captures));
   const input = programCaptureInput(draft.binding, captures, chainProof);
   const { runStoredProgram } = await import("../recipe-program/stored-verification.ts");
-  const { result, verification } = await runStoredProgram(draft, input);
-  return { ...result, programSha256: draft.programSha256, ...(verification && { verification }) };
+  return { ...(await runStoredProgram(draft, input)), chainProof };
 }
 
 /** Record the reviewed full scope of the existing source before a program takes it over. */

@@ -25,7 +25,6 @@ import {
   programCaptureInputSchema,
 } from "@/lib/ingestion/recipes/capture";
 import {
-  diffRecipeDrafts,
   RecipeAdministratorRequiredError,
   RecipeNotApplicableError,
   recordRecipeSourceAuthority,
@@ -59,6 +58,7 @@ import {
   reviewProgramRosterEvent,
 } from "@/lib/ingestion/recipes/program-roster-review";
 import { reviewProgramCampingEvent } from "@/lib/ingestion/recipes/program-camping-review";
+import { compareRecipeDrafts } from "@/lib/ingestion/recipes/program-comparison";
 import { programSelectionTarget } from "@/lib/ingestion/recipes/program-selection";
 import { RecipeReplayError } from "@/lib/ingestion/recipes/replay";
 import { reviewArchiveEvent } from "@/lib/ingestion/recipes/review-archive-event";
@@ -116,6 +116,10 @@ import {
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
 const captures = z.array(captureInput).min(1).max(MAX_DOCUMENTS);
+const previewCaptures = z.union([
+  z.array(programCaptureInputSchema).min(1).max(MAX_DOCUMENTS),
+  pageSequenceCaptures,
+]);
 const selection = {
   sourceId: id,
   expectedGeneration: z.int().min(0).max(2147483646),
@@ -153,10 +157,7 @@ const input = z.discriminatedUnion("operation", [
     operation: z.literal("preview"),
     sourceId: id,
     revision,
-    captures: z.union([
-      z.array(programCaptureInputSchema).min(1).max(MAX_DOCUMENTS),
-      pageSequenceCaptures,
-    ]),
+    captures: previewCaptures,
   }),
   z.strictObject({ operation: z.literal("shadow"), sourceId: id, revision }),
   earlyObservationInput,
@@ -169,8 +170,13 @@ const input = z.discriminatedUnion("operation", [
     sourceId: id,
     revisions: z.strictObject({ before: revision, after: revision }),
     input: z.discriminatedUnion("mode", [
-      z.strictObject({ mode: z.literal("shared"), captures }),
-      z.strictObject({ mode: z.literal("per-revision"), before: captures, after: captures }),
+      z.strictObject({ mode: z.literal("shared"), captures: previewCaptures }),
+      z.strictObject({
+        mode: z.literal("per-revision"),
+        before: previewCaptures,
+        after: previewCaptures,
+      }),
+      z.strictObject({ mode: z.literal("retained"), captureId: id }),
     ]),
   }),
   z.strictObject({ operation: z.literal("selection"), sourceId: id }),
@@ -417,7 +423,7 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       );
     }
     case "compare":
-      return reply(await diffRecipeDrafts(db, command.sourceId, command.revisions, command.input));
+      return reply(await compareRecipeDrafts(db, { ...command, actorId }));
     case "selection": {
       const source = await db.festivalSource.findUnique({
         where: { id: command.sourceId },

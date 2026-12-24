@@ -9,12 +9,13 @@ import { officialSiteHost } from "../../official-site.ts";
 import {
   matchesDatedAnnouncement,
   matchesProgramAnnouncementInterval,
+  reviewsDatedAnnouncement,
+  reviewsUndatedAnnouncement,
   type ArtistCreationEvidence,
   type ProgramAnnouncementInterval,
 } from "../recipe-program/stored-verification.ts";
 import type { FestivalCandidate, IngestionResult } from "../types.ts";
 import type { RecipeCatalogueContext } from "./catalogue-context.ts";
-import type { lockRecipeReviewInput } from "./review-preflight.ts";
 
 type Baseline = Extract<RecipeCatalogueContext, { version: 4 | 5 }>;
 type CandidatePolicy =
@@ -143,10 +144,42 @@ async function decidePartialAnnouncement(
   return newer ? "held" : "ordinaryAdmission";
 }
 
-type ReplayMatch = Omit<
-  Extract<Awaited<ReturnType<typeof lockRecipeReviewInput>>, { status: "stagingMatch" }>,
-  "status"
->;
+/** What the approved scope leaves to a review, for ingestion and for a comparison before selection. */
+export function programReviewPolicy(
+  scope: Parameters<typeof reviewsDatedAnnouncement>[0],
+  baseline: RecipeCatalogueContext,
+  candidate: FestivalCandidate,
+  proof: {
+    sourceCredits?: string[];
+    announcementInterval?: ProgramAnnouncementInterval;
+    creationEvidence?: ArtistCreationEvidence;
+  },
+) {
+  const navigationChange =
+    scope?.completeCandidate?.optionalHtml &&
+    (baseline.version === 4 || baseline.version === 5) &&
+    candidate.ticketsUrl !== undefined &&
+    candidate.ticketsUrl !== baseline.tickets.ticketsUrl &&
+    !candidate.ticketSupplement;
+  return {
+    ...((scope?.reviewOnly || navigationChange || "camping" in candidate) && {
+      programReviewOnly: true as const,
+    }),
+    ...(scope?.reviewLineupChanges && { programReviewLineupChanges: true as const }),
+    ...(reviewsDatedAnnouncement(scope) && {
+      programCandidatePolicy: "datedAnnouncement" as const,
+    }),
+    ...(reviewsUndatedAnnouncement(scope) && {
+      programCandidatePolicy: { sourceCredits: proof.sourceCredits ?? [] },
+    }),
+    ...(scope?.partialAnnouncement && {
+      programCandidatePolicy: {
+        announcementInterval: proof.announcementInterval ?? null,
+        creationEvidence: proof.creationEvidence,
+      },
+    }),
+  };
+}
 
 /** Acts the publisher refuses: names it cannot create and artists cancelled in this edition. */
 function refusedAdditions(result: IngestionResult, baseline: Baseline, artists: AliasArtist[]) {
@@ -174,7 +207,7 @@ export async function planProgramCandidate(
   candidate: FestivalCandidate,
   policy: CandidatePolicy = false,
   reviewMode?: "adminRefresh",
-  match?: ReplayMatch,
+  match?: { programReviewLineupChanges?: true },
 ) {
   if (candidate.city !== undefined && baseline.version !== 5)
     return { status: "blocked" as const, reason: "missingBaseline" as const };

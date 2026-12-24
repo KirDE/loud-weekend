@@ -580,7 +580,7 @@ export async function readProgramSelectionSource(
   };
 }
 
-function approvedVerification(scope: {
+export function approvedVerification(scope: {
   allowedFields: readonly string[];
   evidenceAuthority?: z.infer<typeof programCandidateEvidenceAuthority>;
 }) {
@@ -588,7 +588,7 @@ function approvedVerification(scope: {
   return camping ? { sha256: camping.sha256, reviewOnly: true as const } : storedVerification;
 }
 
-function draftVerificationSha256(draft: StoredProgramDraft) {
+export function draftVerificationSha256(draft: StoredProgramDraft) {
   return draft.recipe.verification === undefined
     ? undefined
     : sha256Text(draft.recipe.verification);

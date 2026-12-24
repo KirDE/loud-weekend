@@ -73,10 +73,12 @@ function listChanges(
       });
 }
 
+type CurrentFacts = Pick<Festival, "headliners" | "lineup"> & Partial<Festival>;
+
 function operationalChanges(
   changes: FestivalChange[],
-  current: Festival,
-  candidate: FestivalCandidate,
+  current: CurrentFacts,
+  candidate: Partial<FestivalCandidate>,
 ) {
   if (candidate.ticketStatus && candidate.ticketStatus !== current.ticketStatus) {
     changes.push({
@@ -98,7 +100,10 @@ function operationalChanges(
   }
 }
 
-export function diffFestival(current: Festival, candidate: FestivalCandidate): FestivalChange[] {
+export function diffFestival(
+  current: CurrentFacts,
+  candidate: Partial<FestivalCandidate>,
+): FestivalChange[] {
   const changes: FestivalChange[] = [];
   // Only replacement snapshots assert a complete roster. Additive/announcement
   // sources retain literal matching and their existing billing/provider gates.
