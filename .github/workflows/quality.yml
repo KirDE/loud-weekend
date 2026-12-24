@@ -115,6 +115,7 @@ jobs:
       # The suites above leave immutable recipe drafts, which the seed cannot replace.
       - run: npx prisma migrate reset --force
       - run: npm run test:seed
+      - run: node --import tsx --test tests/catalog-concurrent-reads.e2e.test.ts
       - run: node --import tsx --test tests/offline-catalog.e2e.test.ts
       - run: npm run test:logo-serving-db
       - run: npm run test:due-worker

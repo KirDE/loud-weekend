@@ -61,3 +61,29 @@ The batched reader retains RepeatableRead, validation of latest and approved
 proofs, immutable approval-audit checks and fail-closed corrupt evidence. It
 fetches only rows at per-edition timestamp maxima, not entire history tables.
 A new rendered comparison remains required before final performance acceptance.
+
+## Overlapping page requests
+
+Pages read the catalogue through `getCatalog()`. The web process runs their reads one at a time
+([read-queue.ts](../../lib/catalog/read-queue.ts)). Requests that arrive while a read runs and need the
+same options share the next one. It starts after they arrived, so a page never shows data that is older
+than its request, and a finished read is not kept. A read that takes longer than eight seconds no longer
+holds up the others. If a shared read fails, all requests that wait for it fail.
+
+The queue exists because reads compete for the one JavaScript thread. Without it, the first ten reads slow
+each other down and hold every pool connection for seconds, and the others wait until the start limit
+expires. A larger pool would not remove that cause. All combinations of options share one queue, so each
+transaction stays short and further below its limit.
+
+On December 24, 60 reads started at once in a new process, in the four combinations of options that most
+pages use. The synthetic database held 74 festivals, 134 editions, 1,237 artists and 4,464 lineup entries.
+Two runs each on a busy machine, so compare only the columns:
+
+| Measure                       |   Without the queue |  With the queue |
+| ----------------------------- | ------------------: | --------------: |
+| Successful reads              |       0 and 2 of 60 | 60 and 60 of 60 |
+| Transactions that ran         |            10 and 5 |         4 and 4 |
+| Longest wait for a connection | 10,289 and 6,945 ms |    80 and 35 ms |
+
+The transaction limits in `DatabaseCatalogRepository.read()` are longer than Prisma's defaults because they
+also count the time in which the process renders other pages.
