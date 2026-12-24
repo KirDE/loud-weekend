@@ -1,0 +1,133 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+const [workflow, upgrade] = await Promise.all(
+  [".github/workflows/deploy.yml", "scripts/deploy/upgrade-deployment-assets"].map((file) =>
+    readFile(file, "utf8"),
+  ),
+);
+
+function git(cwd, ...args) {
+  const identity = ["-c", "user.name=Test", "-c", "user.email=test@example.test"];
+  const result = spawnSync("git", [...identity, ...args], { cwd, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+}
+
+/**
+ * Runs the workflow steps after the build against a main branch that moved from `older` to `newer`.
+ * The ssh stub runs the real head check of the server; scp and the other remote commands are recorded.
+ */
+async function deploy(t, name, { readable = true } = {}) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "deploy-superseded-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const [origin, checkout, bin] = ["origin", "checkout", "bin"].map((part) =>
+    path.join(root, part),
+  );
+  const commit = (message) => {
+    git(origin, "commit", "--quiet", "--allow-empty", "-m", message);
+    return git(origin, "rev-parse", "HEAD");
+  };
+  git(root, "init", "--quiet", "--initial-branch=main", origin);
+  const older = commit("older");
+  git(origin, "switch", "--quiet", "--create", "other");
+  const other = commit("never on main");
+  git(origin, "switch", "--quiet", "main");
+  git(root, "clone", "--quiet", origin, checkout);
+  const newer = commit("newer");
+  const sha = { older, other, newer }[name];
+  git(checkout, "fetch", "--quiet", "origin", sha);
+  if (!readable) await rm(origin, { recursive: true });
+
+  await symlink(path.resolve("scripts"), path.join(checkout, "scripts"));
+  await writeFile(
+    path.join(root, "server-check"),
+    upgrade.split("\nfor asset in")[0].replace("/run/", `${root}/`),
+  );
+  await writeFile(path.join(root, "calls"), "");
+  await mkdir(bin);
+  const stubs = {
+    ssh: `echo "ssh $*" >> "${root}/calls"
+if [[ "$*" == *upgrade-deployment-assets* ]]; then
+  SUDO_USER=festival-radar-deploy exec bash "${root}/server-check" "\${!#}"
+fi`,
+    scp: `echo "scp $*" >> "${root}/calls"`,
+    curl: `case "$*" in
+  *api.github.com*) echo '{"sha":"${newer}"}' > "\${!#}" ;;
+  *--write-out*) echo 401 ;;
+  *) echo '{"commit":"${sha}","database":"ok","catalog":"database"} application/json Loud Weekend' ;;
+esac`,
+  };
+  for (const [command, body] of Object.entries(stubs))
+    await writeFile(path.join(bin, command), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
+
+  const steps = workflow.split("\n      - ").slice(1);
+  const build = steps.findIndex((step) => step.startsWith("name: Build and package production"));
+  assert.notEqual(build, -1);
+  const outputs = {};
+  let status = 0;
+  let log = "";
+  for (const step of steps.slice(build + 1)) {
+    const [, settings, script] = step.match(/^([\s\S]*?)\n +run: (?:\|\n)?([\s\S]*)$/);
+    const condition = settings.match(/^ +if: (.*)$/m)?.[1];
+    if (condition && outputs[condition.match(/^steps\.(\S+) != 'true'$/)[1]] === "true") continue;
+    await writeFile(path.join(root, "output"), "");
+    const variables = [...settings.matchAll(/^ +([A-Z][A-Z0-9_]*): /gm)];
+    const result = spawnSync("bash", ["-ec", script.replace(/^ {10}/gm, "")], {
+      cwd: checkout,
+      encoding: "utf8",
+      env: {
+        ...Object.fromEntries(variables.map(([, variable]) => [variable, "test"])),
+        PATH: `${bin}:${process.env.PATH}`,
+        HOME: root,
+        GITHUB_OUTPUT: path.join(root, "output"),
+        GITHUB_SHA: sha,
+      },
+    });
+    log += result.stdout + result.stderr;
+    status = result.status;
+    if (status !== 0) break;
+    const id = settings.match(/^ +id: (\S+)$/m)?.[1];
+    for (const line of (await readFile(path.join(root, "output"), "utf8")).split("\n")) {
+      const [key, value] = line.split("=");
+      if (key) outputs[`${id}.outputs.${key}`] = value;
+    }
+  }
+  return { status, log, calls: await readFile(path.join(root, "calls"), "utf8"), sha, newer };
+}
+
+test("a commit that main has moved past ends without a failure and uploads nothing", async (t) => {
+  const { status, log, calls, sha, newer } = await deploy(t, "older");
+  assert.equal(status, 0, log);
+  assert.equal(calls, "");
+  assert.match(log, new RegExp(`^::notice .*did not deploy ${sha}.*${newer}`, "m"));
+});
+
+test("the head of main is still uploaded, activated and verified", async (t) => {
+  const { status, log, calls, sha } = await deploy(t, "newer");
+  assert.equal(status, 0, log);
+  assert.match(calls, new RegExp(`scp release.tar.gz .*${sha}`));
+  assert.match(calls, new RegExp(`activate-release ${sha}`));
+  assert.doesNotMatch(log, /::notice/);
+});
+
+test("the server refuses the commit when the workflow cannot call it outdated", async (t) => {
+  for (const [name, options] of [
+    ["older", { readable: false }],
+    ["other", {}],
+  ]) {
+    const { status, log, calls } = await deploy(t, name, options);
+    assert.equal(status, 4, log);
+    assert.match(log, /commit is not the current main head/);
+    assert.doesNotMatch(log, /::notice/);
+    assert.doesNotMatch(calls, /^scp/m);
+  }
+});
+
+test("only the original repository deploys to production", () => {
+  assert.match(workflow, /\n {2}deploy:\n {4}if: github\.repository == 'KirDE\/loud-weekend'\n/);
+});

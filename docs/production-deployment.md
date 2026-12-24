@@ -176,6 +176,12 @@ checks the image archive checksum before loading it, then verifies its commit
 label and pins the destination Docker daemon’s image ID before changing the schema.
 It does not grant the SSH account direct Docker access or require a registry credential.
 
+After the build, the workflow checks whether `main` has moved past the commit of the
+run. If so, it uploads nothing and ends without a failure; its **Not deployed** notice
+names both commits. The server still refuses every commit that is not the head of
+`main`, and that refusal fails the run. A green run, or its entry in the GitHub
+environment history, therefore does not prove that its commit went live.
+
 Use Prisma's existing migration ledger. A short-lived container from the same
 image as the web service runs `prisma migrate deploy` before activation; it
 receives only the database URL. Failure prevents the new web release from
