@@ -19,6 +19,7 @@ const festivalFields = [
   "finalLineup",
   "genres",
   "officialUrl",
+  "hasLogo",
   "ticketsUrl",
   "ticketStatus",
   "ticketOffers",

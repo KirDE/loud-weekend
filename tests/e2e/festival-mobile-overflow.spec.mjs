@@ -84,25 +84,20 @@ test("square festival logos fit inside mobile card tiles without clipping", asyn
     expect(inset, JSON.stringify(fit)).toBeGreaterThanOrEqual(8);
 });
 
-test("missing festival logo initials contrast against the white tile in a dark hero", async ({
+test("a logo that fails before hydration becomes initials with contrast in a dark hero", async ({
   page,
 }) => {
-  const squarePng = Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL/nwAAAABJRU5ErkJggg==",
-    "base64",
-  );
-  await page.route("**/api/logos/synthetic-fest.png", (route) =>
-    route.fulfill({ status: 200, contentType: "image/png", body: squarePng }),
-  );
-  await page.goto("/en/festivals/synthetic-fest/");
-  const image = page.locator(".detailHero .festivalLogo img");
-  await expect(image).toHaveJSProperty("naturalWidth", 1);
+  await page.route("**/api/logos/synthetic-fest.png", (route) => route.fulfill({ status: 404 }));
+  let startScripts;
+  const imageFailed = new Promise((resolve) => (startScripts = resolve));
+  await page.route(/\/_next\/static\/.*\.js/, async (route) => {
+    await imageFailed;
+    await route.continue();
+  });
+  await page.goto("/en/festivals/synthetic-fest/", { waitUntil: "commit" });
+  await expect(page.locator(".detailHero .festivalLogo img")).toHaveJSProperty("complete", true);
+  startScripts();
   const fallback = page.locator(".detailHero .festivalLogo span[role=img]");
-  // The page reacts to an image error only after hydration, so repeat the event until then.
-  await expect(async () => {
-    await image.evaluateAll((nodes) => nodes[0]?.dispatchEvent(new Event("error")));
-    await expect(fallback).toBeVisible({ timeout: 500 });
-  }).toPass({ timeout: 15_000 });
   await expect(fallback).toHaveText("SF");
   const styles = await fallback.evaluate((node) => ({
     foreground: getComputedStyle(node).color,

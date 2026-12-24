@@ -67,6 +67,8 @@ export type Festival = {
   lineup: string[];
   finalLineup?: true;
   officialUrl: string;
+  /** A reviewed logo is stored; without one the page must not request the image. */
+  hasLogo?: true;
   ticketsUrl?: string;
   ticketOffers?: PublicTicketOffers;
   playlistUrl?: string;

@@ -100,7 +100,13 @@ export function FestivalDetail({
         ← {t("allFestivals")}
       </Link>
       <section className="detailHero">
-        <FestivalLogo slug={item.slug} name={item.name} language={language} large />
+        <FestivalLogo
+          slug={item.slug}
+          name={item.name}
+          hasLogo={item.hasLogo}
+          language={language}
+          large
+        />
         <div>
           <div className="eyebrow">
             {item.countryCode} · {item.city || displayNames.of(item.countryCode) || item.country}

@@ -76,7 +76,7 @@ export class DatabaseCatalogRepository implements CatalogRepository {
     // A transaction has one connection, so start each query after the previous one.
     const editionRows = await tx.festivalEdition.findMany({
       include: {
-        festival: true,
+        festival: { include: { logo: { select: { festivalId: true } } } },
         venue: true,
         organizer: true,
         ...(includeComparisonTripFacts && {
@@ -248,6 +248,7 @@ export class DatabaseCatalogRepository implements CatalogRepository {
           ? { finalLineup: true as const }
           : {}),
         officialUrl: row.festival.officialUrl,
+        ...(row.festival.logo ? { hasLogo: true as const } : {}),
         ticketsUrl: row.ticketsUrl ?? undefined,
         status: lower(row.status),
         editionYear: row.year,

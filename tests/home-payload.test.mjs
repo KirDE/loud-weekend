@@ -23,6 +23,7 @@ const announced = {
   headliners: ['The "Quoted" <Act>', "Homonym"],
   lineup: ["Alpha Act"],
   finalLineup: true,
+  hasLogo: true,
   ticketStatus: "available",
   ticketsUrl: "https://tickets.example.test/",
   timetable: [{ date: "2027-06-10", stage: "Main", start: "18:00", artist: "Alpha Act" }],
