@@ -68,7 +68,9 @@ scenario adds 50 front-loaded videos to an existing 54-video suffix with exactly
 
 Spotify batches also use explicit insertion positions and verify each acknowledged
 chunk before submitting the next. Creation retries read only after transient 404;
-acknowledged or ambiguous creation requests are never resent.
+acknowledged or ambiguous creation requests are never resent. Only after a
+[refusal by Spotify](spotify-playlist-operations.md#failure-alerting-and-recovery)
+does a later run send the creation again.
 
 ### Limits of the accounts
 

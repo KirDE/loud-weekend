@@ -11,6 +11,9 @@ import time
 import requests
 from spotify_auth import auth_headers, spotify_wait_seconds
 
+PLAYLISTS_URL = "https://api.spotify.com/v1/me/playlists"
+CREATION_REFUSALS = (400, 401, 403, 404, 429)
+
 
 def validate_tracks(plan):
     uris = plan["track_uris"]
@@ -44,7 +47,7 @@ def ensure_playlist(plan, request, guard, creation_state):
             guard()
             page = request(
                 "GET",
-                "https://api.spotify.com/v1/me/playlists",
+                PLAYLISTS_URL,
                 params={"limit": 50, "offset": offset},
             )
             matches.extend(
@@ -71,7 +74,7 @@ def ensure_playlist(plan, request, guard, creation_state):
         guard()
         created = request(
             "POST",
-            "https://api.spotify.com/v1/me/playlists",
+            PLAYLISTS_URL,
             json={"name": name, "description": description, "public": True},
         )
         playlist_id = created["id"]
@@ -172,15 +175,15 @@ def run_plan(plan):
             timeout=20,
         )
 
-    def creation_state(action, playlist_id=None):
+    def creation_state(action, value=None):
         args = [
             os.environ["PLAYLIST_GUARD_NODE"],
             "--experimental-strip-types",
             os.environ["PLAYLIST_GUARD_SCRIPT"],
             action,
         ]
-        if playlist_id:
-            args.append(playlist_id)
+        if value:
+            args.append(value)
         result = subprocess.run(args, check=True, capture_output=True, text=True, timeout=20)
         return json.loads(result.stdout)
 
@@ -188,6 +191,9 @@ def run_plan(plan):
         headers = auth_headers()
         guard()  # Token refresh may have waited; re-fence after obtaining headers.
         response = requests.request(method, url, headers=headers, timeout=30, **kwargs)
+        if (method, url) == ("POST", PLAYLISTS_URL) and response.status_code in CREATION_REFUSALS:
+            # Only this answer proves that no playlist exists. The next run may create it.
+            creation_state("create-rejected", str(response.status_code))
         if response.status_code == 429:
             spotify_wait_seconds(response, 0)  # Only ends the run for a long wait; nothing is sent again.
         response.raise_for_status()

@@ -167,6 +167,9 @@ Look at the administration page, the two services and the query above regularly 
 - Unknown result of a playlist creation: the Spotify worker never repeats the request. It looks in the account for the
   playlist with `[festival-radar:<job ID>]` as its description and fails until it finds exactly one. The ID is that of
   the job that first tried to create it. It can be older than the job in the query. Never create that playlist by hand.
+- Refused playlist creation: if Spotify answers this request with 400, 401, 403, 404 or 429, no playlist exists, and
+  the next run after `retryAt` sends it again. Every other failure of the request, for example a timeout or a 5xx
+  answer, is an unknown result.
 - `BLOCKED`: only YouTube jobs get this state. The repository has no command that releases it. See
   [Reconciliation holds](playlist-provider-workers.md#reconciliation-holds).
 - Acts missing from a finished playlist: no command plans it again. The next published lineup change does. If the acts

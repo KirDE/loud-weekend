@@ -70,12 +70,31 @@ test("creation intent survives reclaim and newer publications; worker publishes 
       });
       return publication;
     };
-    const original = await publish(0);
     const plan = {
       playlist_url: "",
       edition_year: 2027,
       track_uris: ["spotify:track:" + "b".repeat(22)],
     };
+    // Spotify refuses the first creation, so a newer publication may send it again.
+    await publish(-1);
+    let released!: SpotifyCreation;
+    const refused = await runProviderWorker(db, "spotify", async (claim) => {
+      await stagePlaylistPlan(db, claim, plan);
+      const release = () => spotifyCreationState(db, claim, "create-rejected", "", "403");
+      await assert.rejects(release(), /No open creation/);
+      const { marker } = await spotifyCreationState(db, claim, "reserve", "");
+      released = await release();
+      assert.deepEqual(released, {
+        marker,
+        sent: false,
+        playlistId: null,
+        lastRejectedStatus: 403,
+      });
+      await assert.rejects(release(), /No open creation/);
+      throw Object.assign(Error("refused"), { stderr: "spotify_unauthorized" });
+    });
+    assert.equal(refused.status, "FAILED");
+    const original = await publish(0);
     let lost!: PlaylistLease, intent!: SpotifyCreation;
     // The first run reserves the creation and then loses its lease.
     await assert.rejects(
@@ -88,12 +107,16 @@ test("creation intent survives reclaim and newer publications; worker publishes 
           plan,
         );
         intent = await spotifyCreationState(db, claim, "reserve", "");
-        assert.equal(intent.sent, true);
+        assert.deepEqual(intent, { ...released, sent: true });
         await assert.rejects(spotifyCreationState(db, claim, "reserve", ""), /already sent/);
         await db.$executeRaw`UPDATE "CatalogPlaylistRefresh" SET "leaseExpiresAt" = (clock_timestamp()
 AT TIME ZONE 'UTC') - interval '1 second' WHERE id = ${claim.id}`;
         await assert.rejects(
           spotifyCreationState(db, claim, "bind", "", "a".repeat(22)),
+          PlaylistLeaseLostError,
+        );
+        await assert.rejects(
+          spotifyCreationState(db, claim, "create-rejected", "", "403"),
           PlaylistLeaseLostError,
         );
       }),
@@ -103,6 +126,10 @@ AT TIME ZONE 'UTC') - interval '1 second' WHERE id = ${claim.id}`;
       assert.equal(claim.attempts, lost.attempts + 1);
       assert.deepEqual(await spotifyCreationState(db, claim, "read", ""), intent);
       await spotifyCreationState(db, claim, "bind", "", "a".repeat(22));
+      await assert.rejects(
+        spotifyCreationState(db, claim, "create-rejected", "", "403"),
+        /No open creation/,
+      );
       throw Object.assign(Error("unfinished"), { stderr: "spotify_readback_mismatch" });
     });
     assert.deepEqual(reclaimed, {

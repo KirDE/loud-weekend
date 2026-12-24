@@ -206,22 +206,29 @@ export async function withPlaylistRefreshLease<T>(
   );
 }
 
-export type SpotifyCreation = { marker: string; sent: boolean; playlistId: string | null };
+export type SpotifyCreation = {
+  marker: string;
+  sent: boolean;
+  playlistId: string | null;
+  lastRejectedStatus?: number;
+};
 
 // A reservation is committed BEFORE the non-idempotent create call. Absence on
 // discovery after an unknown outcome is not evidence that resending is safe.
+// Only a refusal that Spotify sent as the answer to the call releases it.
 export async function spotifyCreationState(
   db: PrismaClient,
   claim: PlaylistLease,
-  action: "read" | "reserve" | "bind",
+  action: "read" | "reserve" | "bind" | "create-rejected",
   expectedUrl: string,
-  playlistId?: string,
+  value?: string, // The playlist ID to bind or the HTTP status of the refusal.
 ): Promise<SpotifyCreation> {
   validateLease(claim);
   if (
-    !["read", "reserve", "bind"].includes(action) ||
+    !["read", "reserve", "bind", "create-rejected"].includes(action) ||
     !["", "NEW"].includes(expectedUrl) ||
-    (action === "bind" && !/^[A-Za-z0-9]{22}$/.test(playlistId ?? ""))
+    (action === "bind" && !/^[A-Za-z0-9]{22}$/.test(value ?? "")) ||
+    (action === "create-rejected" && !["400", "401", "403", "404", "429"].includes(value ?? ""))
   )
     throw new Error("Invalid creation state request");
   return db.$transaction(
@@ -261,9 +268,13 @@ export async function spotifyCreationState(
         if (state.sent) throw new Error("Creation already sent; reconcile unknown outcome");
         state.sent = true;
       } else if (action === "bind") {
-        if (!state.sent || (state.playlistId && state.playlistId !== playlistId))
+        if (!state.sent || (state.playlistId && state.playlistId !== value))
           throw new Error("Creation identity mismatch");
-        state.playlistId = playlistId!;
+        state.playlistId = value!;
+      } else if (action === "create-rejected") {
+        if (!state.sent || state.playlistId) throw new Error("No open creation to release");
+        state.sent = false;
+        state.lastRejectedStatus = Number(value);
       }
       if (action !== "read")
         await tx.$executeRaw`

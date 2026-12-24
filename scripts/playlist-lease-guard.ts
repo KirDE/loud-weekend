@@ -27,7 +27,7 @@ async function guardSpotify() {
     state = await spotifyCreationState(
       db,
       claim,
-      action as "read" | "reserve" | "bind",
+      action as "read" | "reserve" | "bind" | "create-rejected",
       expectedUrl,
       process.argv[3],
     );
