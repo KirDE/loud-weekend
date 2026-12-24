@@ -1,15 +1,22 @@
 import { expect, test } from "@playwright/test";
 test.use({ serviceWorkers: "block" });
 
-async function textContrast(locator) {
-  return locator.evaluate((element) => {
-    const channels = (color) => color.match(/[\d.]+/g).map(Number);
-    const luminance = (color) =>
+function contrastRatio(...colors) {
+  const [darker, lighter] = colors
+    .map((color) =>
       color.reduce((sum, channel, index) => {
         const value = channel / 255;
         const linear = value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
         return sum + linear * [0.2126, 0.7152, 0.0722][index];
-      }, 0);
+      }, 0),
+    )
+    .sort((a, b) => a - b);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+async function textContrast(locator) {
+  const colors = await locator.evaluate((element) => {
+    const channels = (color) => color.match(/[\d.]+/g).map(Number);
     const layers = [];
     for (let node = element; node; node = node.parentElement) {
       const [r, g, b, alpha = 1] = channels(getComputedStyle(node).backgroundColor);
@@ -21,11 +28,56 @@ async function textContrast(locator) {
         rgb.map((value, index) => value * alpha + base[index] * (1 - alpha)),
       [255, 255, 255],
     );
-    const colors = [
-      luminance(channels(getComputedStyle(element).color).slice(0, 3)),
-      luminance(background),
-    ];
-    return (Math.max(...colors) + 0.05) / (Math.min(...colors) + 0.05);
+    return [channels(getComputedStyle(element).color).slice(0, 3), background];
+  });
+  return contrastRatio(...colors);
+}
+
+// Reads rendered pixels: a neighbouring element can cover a frame that the computed style promises.
+async function focusFrameContrast(page, locator) {
+  await locator.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  const reach = 8;
+  const box = await locator.boundingBox();
+  const clip = {
+    x: Math.round(box.x) - reach,
+    y: Math.round(box.y) - reach,
+    width: Math.round(box.width) + 2 * reach,
+    height: Math.round(box.height) + 2 * reach,
+  };
+  const image = (await page.screenshot({ clip })).toString("base64");
+  const { frame, lines } = await locator.evaluate(
+    async (element, { image, depth }) => {
+      const response = await fetch(`data:image/png;base64,${image}`);
+      const bitmap = await createImageBitmap(await response.blob());
+      const { width, height } = bitmap;
+      const context = new OffscreenCanvas(width, height).getContext("2d");
+      context.drawImage(bitmap, 0, 0);
+      const [x, y] = [Math.floor(width / 2), Math.floor(height / 2)];
+      const acrossEdge = {
+        top: [x, 0, 1, depth],
+        right: [width - depth, y, depth, 1],
+        bottom: [x, height - depth, 1, depth],
+        left: [0, y, depth, 1],
+      };
+      return {
+        frame: getComputedStyle(element).outlineColor.match(/\d+/g).map(Number),
+        lines: Object.entries(acrossEdge).map(([side, area]) => {
+          const { data } = context.getImageData(...area);
+          return [
+            side,
+            Array.from({ length: depth }, (_, i) => Array.from(data.subarray(i * 4, i * 4 + 3))),
+          ];
+        }),
+      };
+    },
+    { image, depth: 2 * reach },
+  );
+  return lines.map(([side, line]) => {
+    const isFrame = (color) => String(color) === String(frame);
+    const start = line.findIndex(isFrame);
+    if (start < 0) return [side, 0];
+    const neighbours = [line[start - 1], line[line.findLastIndex(isFrame) + 1]];
+    return [side, Math.min(...neighbours.map((color) => contrastRatio(frame, color)))];
   });
 }
 
@@ -119,6 +171,55 @@ for (const language of ["en", "de", "ru"]) {
     }
   });
 }
+
+test("planner calendar cards keep readable text and a complete focus frame", async ({
+  page,
+}, testInfo) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/en/planner/");
+  await expect(page.locator(".planList")).toBeAttached(); // Rendered only after hydration.
+  const grid = page.locator(".calendarGrid");
+  const cards = grid.getByRole("link");
+  // Keep the actual component and layout; repeat its entries until the fifth card is surrounded.
+  await grid.evaluate((list) => {
+    const entries = [...list.children];
+    while (list.children.length < 9)
+      list.append(entries[list.children.length % entries.length].cloneNode(true));
+  });
+  const card = cards.nth(4);
+  for (const theme of ["light", "dark"]) {
+    if (theme === "dark") await page.locator(".themeToggle").click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    for (const [layout, width] of Object.entries({ grid: 1280, column: 390 })) {
+      await page.setViewportSize({ width, height: 844 });
+      const inspectText = async (state) => {
+        for (const part of ["strong", "small"]) {
+          const contrast = await textContrast(card.locator(part));
+          expect.soft(contrast, `${theme} ${layout} ${state} ${part}`).toBeGreaterThanOrEqual(4.5);
+        }
+      };
+      await page.mouse.move(0, 0);
+      await expect(card).not.toHaveCSS("background-color", "rgb(215, 255, 63)");
+      await inspectText("default");
+      await card.hover();
+      await expect(card).toHaveCSS("background-color", "rgb(215, 255, 63)");
+      await inspectText("hover");
+      await page.mouse.move(0, 0);
+      await cards.nth(3).focus();
+      await page.keyboard.press("Tab");
+      await expect(card).toBeFocused();
+      await expect(card).toHaveCSS("background-color", "rgb(215, 255, 63)");
+      await inspectText("focus");
+      for (const [side, contrast] of await focusFrameContrast(page, card)) {
+        expect
+          .soft(contrast, `${theme} ${layout} ${side} side of the focus frame`)
+          .toBeGreaterThanOrEqual(3);
+      }
+      await grid.screenshot({ path: testInfo.outputPath(`${theme}-${layout}-focus.png`) });
+      await card.blur();
+    }
+  }
+});
 
 const playlistCopy = {
   en: "Create private Spotify playlist",
