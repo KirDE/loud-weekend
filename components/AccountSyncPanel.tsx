@@ -18,10 +18,11 @@ type Conflict = { kind: Kind; remote: Document; mode: ConflictMode };
 const kinds: Kind[] = [
   "favorites",
   "collections",
-  "saved-filters",
   "plans",
   "season-attendance",
   "budgets",
+  // Last, because a merge can stop here with a question.
+  "saved-filters",
 ];
 const documentKinds: Record<Kind, string> = {
   favorites: "FAVORITES",
@@ -184,12 +185,17 @@ function playlistSelection(value: unknown) {
   const { playlistFestivals, playlistExcludedArtists } = readCollections(value);
   return { playlistFestivals, playlistExcludedArtists };
 }
-function spotifySelection(remote: unknown, planner: ReturnType<typeof useLocalPlanner>) {
-  const collections = readCollections(remote);
-  return {
-    ...mergeCollections(collections, { playlistFestivals: planner.playlistFestivals }),
-    playlistExcludedArtists: planner.playlistExcludedArtists ?? collections.playlistExcludedArtists,
-  };
+/** This device's selection together with the account content that this browser has never had. */
+function spotifySelection(remote: Document | undefined, device: PlannerState) {
+  const account = readCollections(remote?.payload);
+  const selection = mergeCollections(account, { playlistFestivals: device.playlistFestivals });
+  if (!device.playlistExcludedArtists) return selection;
+  const known = new Set(
+    readCollections(knownPayload("collections", remote, device)).playlistExcludedArtists,
+  );
+  const unseen = (account.playlistExcludedArtists ?? []).filter((slug) => !known.has(slug));
+  const playlistExcludedArtists = [...new Set([...device.playlistExcludedArtists, ...unseen])];
+  return { ...selection, playlistExcludedArtists };
 }
 function payloads(p: PlannerState): Record<Kind, unknown> {
   return {
@@ -228,14 +234,24 @@ function comparablePayload(kind: Kind, state: PlannerState) {
   const { playlistExcludedArtists = [] } = state;
   return payloads({ ...state, playlistExcludedArtists })[kind];
 }
+/** The account content that this browser last loaded or saved. */
+function knownPayload(kind: Kind, remote: Document | undefined, device: PlannerState) {
+  const synced = device.syncedDocuments?.[kind];
+  return synced && synced.id === remote?.id
+    ? synced.payload
+    : comparablePayload(kind, emptyPlannerState);
+}
 /** Whether sending this device's copy would drop account content that it has never had. */
 function replacesUnseen(kind: Kind, remote: Document, device: PlannerState) {
   const account = comparablePayload(kind, plannerFrom({ [kind]: remote }));
   if (sameValue(account, comparablePayload(kind, device))) return false;
-  const synced = device.syncedDocuments?.[kind];
-  const known =
-    synced?.id === remote.id ? synced.payload : comparablePayload(kind, emptyPlannerState);
-  return !sameValue(account, known);
+  return !sameValue(account, knownPayload(kind, remote, device));
+}
+function hasOwnFilters({ savedFilters }: PlannerState) {
+  if (savedFilters.artistSelection?.length) return true;
+  // An empty artist filter has no effect, and neither has its match mode.
+  const filters = { ...savedFilters, artistSelection: undefined, artistMatch: undefined };
+  return !sameValue(filters, emptyPlannerState.savedFilters);
 }
 function mergePayload(kind: Kind, remote: unknown, local: unknown) {
   const a = remote as Partial<PlannerState>;
@@ -259,7 +275,8 @@ function mergePayload(kind: Kind, remote: unknown, local: unknown) {
     };
   if (kind === "plans") return { attendance: { ...a.attendance, ...b.attendance } };
   if (kind === "budgets") return { ...readTripBudgets(remote), ...readTripBudgets(local) };
-  return { ...a, ...b };
+  // Two sets of filters cannot be joined. Default filters give way to those of the account.
+  return hasOwnFilters({ ...emptyPlannerState, ...b }) ? { ...a, ...b } : a;
 }
 export function AccountSyncPanel({
   disabled = false,
@@ -494,7 +511,11 @@ export function AccountSyncPanel({
         const remote = docs[kind];
         if (kind === "season-attendance" && !remote && !planner.seasonAttendance) continue;
         if (kind === "budgets" && !remote && !Object.keys(planner.tripBudgets).length) continue;
-        if (mode === "normal" && remote && replacesUnseen(kind, remote, planner)) {
+        const replaces =
+          mode === "normal" ||
+          (kind === "saved-filters" &&
+            [planner, plannerFrom({ [kind]: remote })].every(hasOwnFilters));
+        if (replaces && remote && replacesUnseen(kind, remote, planner)) {
           setConflict({ kind, remote, mode: "replace" });
           return;
         }
@@ -535,7 +556,7 @@ export function AccountSyncPanel({
         const local = payloads(planner)[kind];
         let content = local;
         if (mode === "merge") content = mergePayload(kind, remote.payload, local);
-        if (mode === "spotify") content = spotifySelection(remote.payload, planner);
+        if (mode === "spotify") content = spotifySelection(remote, planner);
         const saved = await put(kind, content, remote, mode, signal);
         if (signal.aborted) return;
         if (mode !== "replace") planner.merge(accountDocumentFields(kind, saved), planner);
@@ -616,7 +637,7 @@ export function AccountSyncPanel({
     try {
       // Preserve unsynchronized device selection first, under the same revision
       // checks as normal sync. A conflict aborts before calling the provider.
-      const selection = spotifySelection(docs.collections?.payload, planner);
+      const selection = spotifySelection(docs.collections, planner);
       const saved = await put("collections", selection, docs.collections, "spotify", signal);
       signal.throwIfAborted();
       planner.merge(accountDocumentFields("collections", saved), planner);

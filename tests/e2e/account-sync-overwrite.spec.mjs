@@ -53,6 +53,7 @@ function controls(page) {
     question,
     synchronized,
     pull: button("Use account data on this device"),
+    merge: button("Merge this device into my account"),
     keepDevice: button("Keep this device"),
     useOther: button("Use other device"),
     importPlaylists: button("Import playlists"),
@@ -241,4 +242,104 @@ test("keeping this device in an import conflict retains the other device's selec
     alpine,
     fest,
   ]);
+});
+
+test("an import keeps the artist exclusions that this device never had", async ({
+  page,
+  newAccount,
+}) => {
+  const account = await newAccount();
+  const others = ["synthetic-one", "synthetic-two"];
+  await account.write("collections", { playlistExcludedArtists: others });
+  await seed(page, { playlistFestivals: [fest], playlistExcludedArtists: ["sample-artist"] });
+  await account.openPlanner(page);
+  const panel = controls(page);
+  const importedExclusions = async () => {
+    await panel.importPlaylists.click();
+    // Without a Spotify connection the import stops after it has saved the selection.
+    await expect(page.getByText("No valid connection to Spotify.")).toBeVisible();
+    await expect(panel.question).toHaveCount(0);
+    const { payload } = await account.read("collections");
+    return payload.playlistExcludedArtists.sort();
+  };
+  expect(await importedExclusions()).toEqual(["sample-artist", ...others]);
+
+  // A device in sync still sends its own removal.
+  await page.locator(".playlistArtistPicker summary").click();
+  const artist = page.getByRole("checkbox", { name: "Sample Artist", exact: true });
+  await artist.click();
+  await expect(artist).toBeChecked();
+  expect(await importedExclusions()).toEqual(others);
+
+  await page.getByRole("button", { name: "Clear local data", exact: true }).click();
+  await page.getByRole("button", { name: "Reset local plan", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Undo local reset" })).toBeVisible();
+  expect(await importedExclusions()).toEqual(others);
+  await expect.poll(async () => (await saved(page)).playlistExcludedArtists.sort()).toEqual(others);
+});
+
+test("a merge from a device with default filters takes over the account's filters", async ({
+  page,
+  newAccount,
+}) => {
+  const account = await newAccount();
+  const filters = { savedFilters: { query: "account", country: "DE" } };
+  await account.write("saved-filters", filters);
+  // The planner keeps an empty artist filter after its last artist was removed.
+  await seed(page, { savedFilters: { artistSelection: [], artistMatch: "any" } });
+  await account.openPlanner(page);
+  const panel = controls(page);
+  await panel.merge.click();
+  await expect(panel.question.or(panel.synchronized)).toBeVisible();
+  expect((await account.read("saved-filters")).payload).toEqual(filters);
+  await expect(panel.synchronized).toBeVisible();
+  await expect
+    .poll(async () => (await saved(page)).savedFilters)
+    .toMatchObject(filters.savedFilters);
+});
+
+test("a merge asks which filters to keep when the device and the account have their own", async ({
+  page,
+  newAccount,
+}) => {
+  const account = await newAccount();
+  const query = async () => (await account.read("saved-filters")).payload.savedFilters.query;
+  await account.write("saved-filters", { savedFilters: { query: "account" } });
+  await account.write("plans", { attendance: { [alpine]: "maybe" } });
+  await seed(page, { savedFilters: { query: "device" }, attendance: { [fest]: "going" } });
+  await account.openPlanner(page);
+  const panel = controls(page);
+  await panel.merge.click();
+  await expect(panel.question.or(panel.synchronized)).toBeVisible();
+  expect(await query()).toBe("account");
+  await expect(panel.question).toBeVisible();
+  // Everything that can be joined is merged before the question.
+  const attendance = { [fest]: "going", [alpine]: "maybe" };
+  expect((await account.read("plans")).payload).toEqual({ attendance });
+  await panel.keepDevice.click();
+  await expect(panel.resolved).toBeVisible();
+  expect(await query()).toBe("device");
+
+  // A device in sync sends its newer filters without a question.
+  const edited = await saved(page);
+  expect(edited.attendance).toEqual(attendance);
+  edited.savedFilters.query = "edited";
+  await page.evaluate(
+    ([name, value]) => localStorage.setItem(name, value),
+    [key, JSON.stringify(edited)],
+  );
+  await page.reload();
+  await panel.merge.click();
+  await expect(panel.question.or(panel.synchronized)).toBeVisible();
+  expect(await query()).toBe("edited");
+  await expect(panel.synchronized).toBeVisible();
+
+  // After another device cleared the account's filters, only this device has its own.
+  const cleared = { artistSelection: [], artistMatch: "any" };
+  await account.write("saved-filters", { savedFilters: cleared });
+  await page.reload();
+  await panel.merge.click();
+  await expect(panel.question.or(panel.synchronized)).toBeVisible();
+  expect(await query()).toBe("edited");
+  await expect(panel.synchronized).toBeVisible();
 });

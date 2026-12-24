@@ -651,8 +651,8 @@ test("a failed account baseline can be retried without starting any writes", asy
   expect(writes).toEqual([
     ["favorites", 0],
     ["collections", 4],
-    ["saved-filters", 0],
     ["plans", 0],
+    ["saved-filters", 0],
   ]);
 });
 
