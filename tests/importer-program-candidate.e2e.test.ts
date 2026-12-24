@@ -81,6 +81,7 @@ import { reviewProgramRosterEvent } from "../lib/ingestion/recipes/program-roste
 import { reviewProgramFactsEvent } from "../lib/ingestion/recipes/program-facts-review.ts";
 import { readArrivalFacts } from "../lib/catalog/arrival-facts.ts";
 import { readCampingFacts } from "../lib/catalog/camping-facts.ts";
+import { publicFestivalVenue } from "../lib/catalog/festival-venues.ts";
 import { readProgramFailureAudit } from "../lib/ingestion/recipes/program-repair-event.ts";
 import {
   programSelectionEvidence,
@@ -269,6 +270,22 @@ function parse({documents:[doc],editionYear}) {
  if(!day || !doc.body.includes("Guidance "+editionYear))return {status:"withheld"};
  const description={en:"Shuttles from "+day,de:"Shuttles ab "+day,ru:"Шаттлы: "+day};
  return {status:"parsed",editionYear,facts:[{kind:"shuttle",description}]};
+}`,
+  },
+  venue: {
+    source: `
+function parse({documents:[doc]}) {
+ const html=cheerio.load(doc.body);
+ const venue=html("time").attr("data-venue");
+ if(!venue) return {status:"withheld"};
+ const [name,latitude,longitude]=venue.split(";");
+ return {candidate:{status:"parsed",facts:[{name,latitude:+latitude,longitude:+longitude}]}};
+}`,
+    verification: `
+function parse({documents:[doc],editionYear}) {
+ const venue=doc.body.match(/data-venue="([^;"]+);([\\d.]+);([\\d.]+)"/);
+ if(!venue || !doc.body.includes("Guidance "+editionYear))return {status:"withheld"};
+ return {status:"parsed",editionYear,facts:[{name:venue[1],latitude:+venue[2],longitude:+venue[3]}]};
 }`,
   },
 };
@@ -579,7 +596,7 @@ async function fixture(
   const titleRoster = witness === "catalogueTitle";
   const locality = witness === "visibleLocality";
   const stock = witness === "stockStatement";
-  const factKind = witness === "camping" || witness === "arrival" ? witness : undefined;
+  const factKind = editionFactKinds.find((kind) => kind === witness);
   const manual = Boolean(factKind) || witness === "quiet";
   const unranked = witness === "unranked";
   const undated = witness === "undated";
@@ -737,7 +754,9 @@ async function fixture(
     if (factKind) {
       const tag = movedDateLocator ? "span" : "time";
       const year = contradictoryEdition ? 2026 : editionYear;
-      return `<main><h1>Guidance ${year}</h1><${tag} datetime="2027-07-06">6 July</${tag}></main>`;
+      const venue = 'data-venue="Fixture Fortress;50.25;15.75"';
+      const shown = `<${tag} datetime="2027-07-06" ${venue}>6 July</${tag}>`;
+      return `<main><h1>Guidance ${year}</h1>${shown}</main>`;
     }
     if (stock) {
       return [
@@ -1346,7 +1365,11 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
     countryCode: "DE",
     officialUrl: f.url,
   };
-  const read = () => (camping ? readCampingFacts(db, edition) : readArrivalFacts(db, edition));
+  const where = { editionId: f.edition.id };
+  const readVenue = async () =>
+    [publicFestivalVenue(await db.editionVenue.findUnique({ where }), edition)].filter(Boolean);
+  const readers = { camping: readCampingFacts, arrival: readArrivalFacts, venue: readVenue };
+  const read = () => readers[kind](db, edition);
   const before = await f.lineup();
   const first = await f.observe();
   assert.deepEqual(first.result, { status: "reviewPending" });
@@ -1434,19 +1457,22 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
       .status,
     "approved",
   );
+  const published = {
+    camping: { field: "arrival", earliestDate: "2027-07-06" },
+    arrival: {
+      kind: "shuttle",
+      description: {
+        en: "Shuttles from 6 July",
+        de: "Shuttles ab 6 July",
+        ru: "Шаттлы: 6 July",
+      },
+    },
+    venue: { name: "Fixture Fortress", latitude: 50.25, longitude: 15.75 },
+  };
   assert.deepEqual(await read(), [
     {
-      ...(camping
-        ? { field: "arrival", earliestDate: "2027-07-06" }
-        : {
-            kind: "shuttle",
-            description: {
-              en: "Shuttles from 6 July",
-              de: "Shuttles ab 6 July",
-              ru: "Шаттлы: 6 July",
-            },
-          }),
-      sourceUrl: f.url,
+      ...published[kind],
+      [kind === "venue" ? "source" : "sourceUrl"]: f.url,
       checkedOn: observation.checkedOn,
     },
   ]);
@@ -1468,19 +1494,24 @@ async function reviewsEditionFacts(t: TestContext, kind: EditionFactKind) {
   const store = (guidance: { day: number; checkedOn: Date }) =>
     camping
       ? db.editionCampingFact.updateMany({
-          where: { editionId: f.edition.id },
+          where,
           data: {
             earliestDate: new Date("2027-07-0" + guidance.day),
             checkedOn: guidance.checkedOn,
           },
         })
-      : db.editionArrivalFact.updateMany({
-          where: { editionId: f.edition.id },
-          data: {
-            descriptionEn: `Shuttles from ${guidance.day} July`,
-            checkedOn: guidance.checkedOn,
-          },
-        });
+      : kind === "arrival"
+        ? db.editionArrivalFact.updateMany({
+            where,
+            data: {
+              descriptionEn: `Shuttles from ${guidance.day} July`,
+              checkedOn: guidance.checkedOn,
+            },
+          })
+        : db.editionVenue.updateMany({
+            where,
+            data: { latitude: 44.25 + guidance.day, checkedOn: guidance.checkedOn },
+          });
   for (const [guidance, reason] of [
     [{ day: 5, checkedOn }, "intentMismatch"],
     [

@@ -511,6 +511,24 @@ test("the edition facts decision covers its own event and returns only a consist
     ].map((fields) => ({ observation: { ...observation, ...fields } })),
   ])
     assert.throws(() => inspect({ ...ready, ...change }), JSON.stringify(change));
+
+  const point = { name: "Fixture Fortress", latitude: 50.25, longitude: 15.75 };
+  const venue = (...facts) => ({
+    ...ready,
+    factKind: "venue",
+    observation: { ...observation, facts },
+    evidence: { ...ready.evidence, field: "venue", adapter: "venue-guidance-v1" },
+  });
+  assert.deepEqual(inspect(venue(point)), venue(point));
+  for (const facts of [
+    [point, point],
+    [shuttle],
+    [{ ...point, name: "" }],
+    [{ ...point, latitude: "50.25" }],
+    [{ ...point, latitude: 90 }],
+    [{ ...point, longitude: -181 }],
+  ])
+    assert.throws(() => inspect(venue(...facts)), JSON.stringify(facts));
 });
 
 test("the roster decision crosses only the existing exact candidate capability", () => {

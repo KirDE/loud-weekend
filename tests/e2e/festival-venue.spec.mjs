@@ -1,5 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
+import { publishAgentEditionFacts } from "../../lib/catalog/publication.ts";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
 
 const festivalSlug = "venue-fixture";
@@ -12,9 +14,7 @@ const labels = {
   ru: "Место подтверждено организатором",
 };
 
-test("the public map shows only persisted venue evidence for the selected edition", async ({
-  browser,
-}) => {
+test("the public map shows only an approved venue of the selected edition", async ({ browser }) => {
   requireLocalDisposableDatabase(process.env.DATABASE_URL);
   const db = createPrismaClient();
   let festivalId;
@@ -43,9 +43,30 @@ test("the public map shows only persisted venue evidence for the selected editio
           },
         },
       },
-      select: { id: true },
+      select: { id: true, editions: { select: { id: true } } },
     });
     festivalId = festival.id;
+    const venue = { name: "Fixture Fortress", latitude: 50.25, longitude: 15.75 };
+    const record = {
+      editionId: festival.editions[0].id,
+      festivalSlug,
+      editionYear: edition,
+      city: "Jaroměř",
+      countryCode,
+      organizerHost: "venue-fixture.example",
+      sourceUrl,
+      checkedOn: "2026-11-01",
+      facts: [venue],
+    };
+    const approve = (value) =>
+      db.$transaction((tx) =>
+        publishAgentEditionFacts(tx, {
+          sourceId: `venue:${randomUUID()}`,
+          kind: "venue",
+          value,
+          evidence: {},
+        }),
+      );
 
     const venueInMapList = async (page, lang) => {
       await page.goto(`/${lang}/planner/`);
@@ -66,6 +87,9 @@ test("the public map shows only persisted venue evidence for the selected editio
       return event.location;
     };
 
+    await expect(approve({ ...record, city: "Other City" })).rejects.toThrow(
+      /exact catalogue edition/,
+    );
     const before = await browser.newPage({ viewport: { width: 320, height: 844 } });
     try {
       await expect(await venueInMapList(before, "en")).toContainText("Approximate location");
@@ -73,19 +97,8 @@ test("the public map shows only persisted venue evidence for the selected editio
     } finally {
       await before.close();
     }
-    const venue = { name: "Fixture Fortress", latitude: 50.25, longitude: 15.75 };
-    await db.editionVenue.create({
-      data: {
-        ...venue,
-        edition: { connect: { festivalId_year: { festivalId, year: edition } } },
-        editionYear: edition,
-        countryCode,
-        city: "Jaroměř",
-        organizerHost: "venue-fixture.example",
-        sourceUrl,
-        checkedOn: new Date("2026-11-01"),
-      },
-    });
+    expect((await approve(record)).fields).toEqual(["venue"]);
+    expect(await approve(record), "an unchanged venue is not a publication").toBeNull();
 
     for (const [lang, confirmed] of Object.entries(labels)) {
       const page = await browser.newPage({ viewport: { width: 320, height: 844 } });

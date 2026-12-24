@@ -7,6 +7,7 @@ import { adminFestivalAlert, readOtherHalf } from "./admin-change-alerts.ts";
 import { publishArrivalObservation, type ArrivalObservation } from "./arrival-import.ts";
 import { openHiddenEdition } from "./new-edition.ts";
 import { publishCampingObservation, type CampingObservation } from "./camping-import.ts";
+import { publishVenueObservation, type VenueObservation } from "./venue-import.ts";
 import { isDeepStrictEqual } from "node:util";
 import { countryList } from "../country-names.ts";
 import { editionDateProblem } from "../domain/edition-dates.ts";
@@ -1703,14 +1704,18 @@ export async function publishReviewedEditionOrganizer(
 export async function publishAgentEditionFacts(
   db: Prisma.TransactionClient,
   input: { sourceId: string; evidence: unknown } & (
-    { kind: "camping"; value: CampingObservation } | { kind: "arrival"; value: ArrivalObservation }
+    | { kind: "camping"; value: CampingObservation }
+    | { kind: "arrival"; value: ArrivalObservation }
+    | { kind: "venue"; value: VenueObservation }
   ),
 ) {
   const { kind, value } = input;
   const changed =
     kind === "camping"
       ? await publishCampingObservation(db, value)
-      : await publishArrivalObservation(db, value);
+      : kind === "arrival"
+        ? await publishArrivalObservation(db, value)
+        : await publishVenueObservation(db, value);
   if (!changed) return null;
   return createPublication(db, {
     source: CatalogPublicationSource.INGESTION,
@@ -1724,7 +1729,7 @@ export async function publishAgentEditionFacts(
     effects: {
       sourceNote: { none: "Each fact names its source" },
       sourceClock: { none: "Each fact has its own check date" },
-      festivalAlert: { none: "Camping and arrival guidance has no alert" },
+      festivalAlert: { none: "Camping, arrival and venue facts have no alert" },
       playlist: { none: "The roster does not change" },
     },
   });

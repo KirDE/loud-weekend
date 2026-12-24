@@ -28,11 +28,11 @@ see [Agent-owned ingestion review queue](ingestion-agent-review.md).
 
 ## Published facts without a collector
 
-The site still shows published overview and venue facts of an edition and reviewed ticket categories.
-No collector writes new ones. Without a stored venue of the edition, the map labels
-the city coordinates as approximate. See [ticket categories](ticket-states.md). Organizer terms,
+The site still shows published overview facts of an edition and reviewed ticket categories.
+No collector writes new ones. See [ticket categories](ticket-states.md). Organizer terms,
 [pauses of an edition](design/festival-hiatus-display.md) and
-[camping and arrival guidance](verified-camping-facts.md) come from recipes.
+[camping and arrival guidance with the venue point](verified-camping-facts.md) come from recipes.
+Without a stored venue of the edition, the map labels the city coordinates as approximate.
 
 An arrival fact covers one kind: the venue, the nearest station, shuttles, shuttles from railway stations,
 parking or arrival by camper. Its heading only names the kind. A price or condition belongs in the description.
@@ -174,7 +174,7 @@ table.
 | Other reviewed line-up addition | yes | no | no | only for a first line-up |
 | Admission or date decision | yes | yes | yes | no |
 | Administrator change | no, read from the receipt | yes | yes, except corrections | yes |
-| Organizer, camping or arrival decision | no | no | no | no |
+| Organizer, camping, arrival or venue decision | no | no | no | no |
 | Import of line-up days | no | no | no | no |
 
 The source clock is the time of the last observation of an edition and never moves back. An alert needs a change
