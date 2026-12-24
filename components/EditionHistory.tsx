@@ -4,6 +4,7 @@ import Link from "next/link";
 import { publicHistoryCopy } from "@/lib/catalog/public-history-copy";
 import type { EditionHistoryEntry } from "@/lib/catalog/public-history";
 import { useLanguage } from "./LanguageProvider";
+import { PublishedChanges } from "./PublishedChanges";
 
 export function EditionHistory({
   entries,
@@ -30,7 +31,7 @@ export function EditionHistory({
                 <time dateTime={entry.publishedAt}>
                   {format.format(new Date(entry.publishedAt))} UTC
                 </time>
-                <p>{entry.categories.map((category) => copy[category]).join(" · ")}</p>
+                <PublishedChanges {...entry} />
                 {entry.sourceUrl && (
                   <p>
                     <a href={entry.sourceUrl} rel="noreferrer">

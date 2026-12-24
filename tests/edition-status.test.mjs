@@ -650,6 +650,7 @@ test("edition history redacts unrelated and non-public evidence", async () => {
     source: "ADMIN",
     sourceId: "lineup-days:fixture",
     fields: ["lineupDays"],
+    affectedArtistIds: [],
     createdAt,
   };
   const rows = [

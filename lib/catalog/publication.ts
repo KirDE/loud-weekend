@@ -432,6 +432,7 @@ async function applyFestivalChanges(
   }
 
   const changedFields: string[] = [];
+  const replacedValues = new Map<string, unknown>();
   const affectedArtistIds: string[] = [];
   for (const change of input.changes) {
     let current: unknown;
@@ -554,7 +555,10 @@ async function applyFestivalChanges(
       default:
         throw new Error(`Unsupported catalogue publication field: ${change.field}`);
     }
-    if (changed) changedFields.push(change.field);
+    if (changed) {
+      changedFields.push(change.field);
+      replacedValues.set(change.field, current);
+    }
   }
   return {
     edition,
@@ -568,6 +572,7 @@ async function applyFestivalChanges(
         : isoDate(edition.endDate),
     },
     changedFields: [...new Set(changedFields)],
+    replacedValues,
     affectedArtistIds,
     previousArtistIds,
   };
@@ -1193,6 +1198,27 @@ async function applyPersistedIngestionResult(
   });
 }
 
+/** Record the transition that was applied. */
+async function appliedAdminChange(
+  db: Database,
+  applied: Awaited<ReturnType<typeof applyFestivalChanges>>,
+  field: string,
+  after: unknown,
+) {
+  if (field !== "lineup" && field !== "headliners")
+    return { field, before: applied.replacedValues.get(field), after: after === "" ? null : after };
+  const artists = await db.artist.findMany({
+    where: { id: { in: applied.affectedArtistIds } },
+    select: { id: true, name: true },
+    orderBy: { name: "asc" },
+  });
+  const names = (listed: boolean) =>
+    artists
+      .filter(({ id }) => applied.previousArtistIds?.includes(id) === listed)
+      .map(({ name }) => name);
+  return { field, added: names(false), removed: names(true) };
+}
+
 export async function publishAdminFestivalChange(
   db: Prisma.TransactionClient,
   input: {
@@ -1270,7 +1296,11 @@ export async function publishAdminFestivalChange(
     fields: applied.changedFields,
     affectedArtistIds: applied.affectedArtistIds,
     previousArtistIds: applied.previousArtistIds,
-    evidence: { adminChangeId: input.change.id, sourceEvidence: input.change.sourceEvidence },
+    evidence: {
+      adminChangeId: input.change.id,
+      sourceEvidence: input.change.sourceEvidence,
+      changes: [await appliedAdminChange(db, applied, input.change.field, afterValue)],
+    },
   });
 }
 

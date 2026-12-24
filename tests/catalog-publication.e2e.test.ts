@@ -1,4 +1,8 @@
-import { announcementFilters, readPublicAnnouncements } from "../lib/catalog/public-history.ts";
+import {
+  announcementFilters,
+  readEditionHistory,
+  readPublicAnnouncements,
+} from "../lib/catalog/public-history.ts";
 import { TRACK_POLICY_MIGRATION_KEY } from "../lib/catalog/spotify-repertoire.ts";
 import { readCatalog } from "../lib/catalog/repository.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
@@ -59,6 +63,11 @@ function result(artist: string, overrides: Partial<IngestionResult> = {}): Inges
     ...overrides,
   };
 }
+
+const publishedChanges = async (slug: string, take: number) =>
+  (await readEditionHistory(db, slug, 2027, "https://festival.example.test/"))
+    .slice(0, take)
+    .map(({ changes }) => changes);
 
 const persist = (value: IngestionResult, endedAt = new Date(value.fetchedAt)) =>
   stageCandidate(db, value, { endedAt, sourceCommit: suffix });
@@ -439,6 +448,11 @@ test("admin roster edits preserve retained and cancelled rows without reinstatin
     const removed = reversed.find(({ artist }) => artist.name === names[0]);
     assert.ok(removed);
     assert.deepEqual(removal?.affectedArtistIds, [removed.artistId]);
+    assert.deepEqual(await publishedChanges("synthetic-fest", 3), [
+      { lineup: [{ field: "actsRemoved", acts: [names[0]] }] },
+      undefined,
+      { lineup: [{ field: "actsAdded", acts: [names[1], names[0]] }] },
+    ]);
     const removedHistory = await readPublicAnnouncements(
       db,
       announcementFilters({ artist: removed.artist.slug }),
@@ -1093,6 +1107,9 @@ test("explicit ticket states survive reviewed publication and canonical public r
         where: { id: publication.id },
       });
       assert.deepEqual(stored.fields, ["ticketStatus"]);
+      assert.deepEqual(await publishedChanges("synthetic-fest", 1), [
+        { tickets: [{ field: "ticketStatus", before: previous, after: status }] },
+      ]);
       assert.equal((stored.evidence as any).sourceEvidence.url, linked.ticketsUrl);
       previous = status;
     }
@@ -1348,6 +1365,11 @@ test("social previews show parser-backed approved dates but not unsupported edit
     assert.equal(await preview(), festivalPreviewDate(2027, "en", { startDate: "2027-06-11" }));
     await approve(1, "2027-06-11", "2027-06-12");
     assert.equal(await preview(), festivalPreviewDate(2027, "en", null));
+    assert.deepEqual(await publishedChanges(slug, 3), [
+      { dates: [{ field: "startDate", before: "2027-06-11", after: "2027-06-12" }] },
+      { dates: [{ field: "startDate", before: "2027-06-09", after: "2027-06-11" }] },
+      { dates: [{ field: "startDate", before: "2027-06-10", after: "2027-06-09" }] },
+    ]);
 
     const headliner = `Fixture Preview Headliner ${suffix}`;
     const replacement = `Unsupported Preview Headliner ${suffix}`;
