@@ -3,7 +3,12 @@ import { z } from "zod";
 import { readSmallJson } from "@/lib/bounded-json";
 import { db } from "@/lib/db";
 import { error, requireUser } from "@/lib/api";
-import { spotifyAccessToken, spotifyDeadline, spotifyEndpoints } from "@/lib/spotify";
+import {
+  spotifyAccessToken,
+  spotifyDeadline,
+  spotifyEndpoints,
+  SpotifyReconnectRequired,
+} from "@/lib/spotify";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
 import { collectionsForImport, readCollections } from "@/lib/collections";
 
@@ -35,7 +40,12 @@ export async function POST(request: Request) {
   if (request.headers.get("X-Sync-Account") !== user.id)
     return error("The signed-in account changed.", 409);
   const connection = await db.spotifyConnection.findUnique({ where: { userId: user.id } });
-  if (!connection) return error("Connect Spotify first.", 409);
+  const needsSpotify = () =>
+    Response.json(
+      { error: "Connect Spotify first.", code: "spotify_connection_required" },
+      { status: 409 },
+    );
+  if (!connection) return needsSpotify();
   const parsed = input.safeParse(await readSmallJson(request));
   if (!parsed.success) return error("Collections revision is required.", 400);
   const previous = await db.syncDocument.findUnique({
@@ -121,6 +131,7 @@ export async function POST(request: Request) {
       (cause instanceof Prisma.PrismaClientKnownRequestError && cause.code === "P2002")
     )
       return error("Sync conflict. Fetch the latest document.", 409);
+    if (cause instanceof SpotifyReconnectRequired) return needsSpotify();
     return error("Spotify synchronization failed. Previous collections were preserved.", 502);
   }
 }

@@ -92,6 +92,8 @@ const labels = {
     empty: "No imported playlists yet.",
     tracks: "tracks",
     failed: "Sync failed. Reconnect and try again.",
+    importFailed: "Import failed. Try again later.",
+    reconnect: "No valid connection to Spotify. Connect Spotify, then import again.",
     retry: "Retry account sync setup",
     login: "Sign in from the Account menu to enable cross-device sync.",
   },
@@ -130,6 +132,9 @@ const labels = {
     empty: "Noch keine Playlists importiert.",
     tracks: "Titel",
     failed: "Synchronisierung fehlgeschlagen. Neu verbinden und erneut versuchen.",
+    importFailed: "Import fehlgeschlagen. Versuche es später erneut.",
+    reconnect:
+      "Keine gültige Verbindung zu Spotify. Verbinde Spotify und starte den Import erneut.",
     retry: "Konto-Synchronisierung erneut einrichten",
     login: "Im Konto-Menü anmelden, um geräteübergreifend zu synchronisieren.",
   },
@@ -168,6 +173,9 @@ const labels = {
     empty: "Плейлисты ещё не импортированы.",
     tracks: "треков",
     failed: "Ошибка синхронизации. Переподключитесь и повторите.",
+    importFailed: "Не удалось импортировать плейлисты. Повторите попытку позже.",
+    reconnect:
+      "Нет действующего подключения к Spotify. Подключите Spotify и запустите импорт снова.",
     retry: "Повторить настройку синхронизации",
     login: "Войдите через меню аккаунта, чтобы включить синхронизацию между устройствами.",
   },
@@ -620,6 +628,12 @@ export function AccountSyncPanel({
       });
       signal.throwIfAborted();
       if (response.status === 409) {
+        const { code } = await response.json();
+        signal.throwIfAborted();
+        if (code === "spotify_connection_required") {
+          setStatus(t.reconnect);
+          return;
+        }
         const document = await readDocument("collections", accountId, signal);
         signal.throwIfAborted();
         if (!document) throw new Error(t.failed);
@@ -633,7 +647,7 @@ export function AccountSyncPanel({
       setStatus(t.current);
     } catch (reason) {
       if (!signal.aborted && !(reason instanceof Error && reason.message === "conflict"))
-        setStatus(t.failed);
+        setStatus(t.importFailed);
     } finally {
       if (!signal.aborted) setBusy(false);
     }

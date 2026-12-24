@@ -61,8 +61,9 @@ function provider(t, replies) {
     AbortSignal.abort(new DOMException("Synthetic deadline", "TimeoutError")),
   );
   t.mock.method(globalThis, "fetch", async (input, init) => {
-    const reply = replies[new URL(input).pathname];
-    return Response.json(typeof reply === "function" ? reply(init) : reply);
+    let reply = replies[new URL(input).pathname];
+    if (typeof reply === "function") reply = reply(init);
+    return reply instanceof Response ? reply : Response.json(reply);
   });
 }
 
@@ -130,7 +131,7 @@ const playlist = (id, fields) => ({
 
 const page = (items) => ({ items, next: null });
 
-async function importPlaylists(t, replies) {
+async function importPlaylists(t, replies, connected = true) {
   provider(t, { "/api/token": tokens, ...replies });
   let payload;
   const tx = {
@@ -152,7 +153,8 @@ async function importPlaylists(t, replies) {
     "@/lib/db": {
       db: {
         spotifyConnection: {
-          findUnique: async () => ({ encryptedRefreshToken: secrets.encrypt("synthetic-refresh") }),
+          findUnique: async () =>
+            connected ? { encryptedRefreshToken: secrets.encrypt("synthetic-refresh") } : null,
         },
         syncDocument: { findUnique: async () => null },
         $transaction: (work) => work(tx),
@@ -207,5 +209,32 @@ for (const [name, replies] of [
   test(`${name} stores nothing and reports the failed import`, async (t) => {
     const { response, payload } = await importPlaylists(t, replies);
     assert.equal(response.status, 502);
+    assert.equal(payload, undefined);
+  });
+
+for (const [name, replies, connected, expected] of [
+  ["a missing connection", {}, false, [409, "spotify_connection_required"]],
+  [
+    "a withdrawn permission",
+    { "/api/token": Response.json({ error: "invalid_grant" }, { status: 400 }) },
+    true,
+    [409, "spotify_connection_required"],
+  ],
+  [
+    "an unavailable token service",
+    { "/api/token": Response.json({ error: "server_error" }, { status: 503 }) },
+    true,
+    [502, undefined],
+  ],
+  [
+    "an unavailable playlist service",
+    { "/v1/me/playlists": Response.json({}, { status: 503 }) },
+    true,
+    [502, undefined],
+  ],
+])
+  test(`${name} tells the panel whether connecting Spotify helps`, async (t) => {
+    const { response, payload } = await importPlaylists(t, replies, connected);
+    assert.deepEqual([response.status, (await response.json()).code], expected);
     assert.equal(payload, undefined);
   });
