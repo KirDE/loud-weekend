@@ -85,7 +85,6 @@ async function lockCandidateDecision(
     if (!url) return [];
     return [
       {
-        editionId: baseline.editionId,
         field: item.field,
         checkedAt: new Date(item.observedAt),
         url,
@@ -261,9 +260,9 @@ export async function approveProgramCandidateReview(
       sourceCommit: pending.attempt.run.sourceCommit,
       notificationEvents: plan.notificationEvents,
       reviewedSourceId: recipeReviewPublicationKey(candidateId),
+      sourceNote: dateEvidence,
     });
     if (!publication) throw new Error("Missing reviewed whole-candidate publication");
-    await tx.editionProvenance.createMany({ data: dateEvidence });
     const approval = await recordRecipeApproval(tx, {
       actorId,
       candidateId,

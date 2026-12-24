@@ -100,6 +100,29 @@ operator POST '/api/admin/playlists/<slug>/?year=<year>' </dev/null
 A 404 means that the festival has no current edition for that year, or that this edition has no announced
 artists. A 409 means that no publication recorded its line-up.
 
+## Effects of each catalogue writer
+
+`createPublication` in `lib/catalog/publication-effects.ts` stores every catalogue publication and applies its
+effects in the same transaction. A writer states all four effects: a value, or `none` with a reason. The receipt
+keeps these reasons in `omittedEffects`. Earlier receipts have null there. A change to a writer also updates this
+table.
+
+| Writer | Source note | Source clock | Festival alert | Playlist refresh |
+| --- | --- | --- | --- | --- |
+| Automatic import | no, read from the candidate | yes | yes | yes, except inventory sources |
+| Approved date correction of an import | corrected dates | yes | yes | yes, except inventory sources |
+| Signed roster decision | yes | yes | no | only for a [first line-up](#playlists-after-a-published-line-up) |
+| Line-up decision with the `scopedLineupAdditions` scope | yes | yes | yes | yes |
+| Other reviewed line-up addition | yes | no | no | only for a first line-up |
+| Admission or date decision | yes | yes | yes | no |
+| Administrator change | no, read from the receipt | yes | no | yes |
+| Organizer, camping or arrival decision | no | no | no | no |
+| Import of line-up days | no | no | no | no |
+
+The source clock is the time of the last observation of an edition and never moves back. An alert needs a change
+with a supported event type, and a playlist refresh needs a changed roster. Every writer that adds an artist also
+serves the [followers of that artist](notifications.md).
+
 ## Universal importer configuration and replay
 
 Recipe v1 is a versioned data format for authorized source operators.

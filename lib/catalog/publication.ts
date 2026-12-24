@@ -3,7 +3,6 @@ import {
   catalogueConflict,
   invalidValues,
 } from "../admin-request-error.ts";
-import { recordArtistLineupAdditions } from "./artist-notifications.ts";
 import { publishArrivalObservation, type ArrivalObservation } from "./arrival-import.ts";
 import { publishCampingObservation, type CampingObservation } from "./camping-import.ts";
 import { isDeepStrictEqual } from "node:util";
@@ -16,6 +15,11 @@ import { artistAliasIndex } from "./artist-aliases.ts";
 import { nearArtistIndex, nearNameReason } from "./artist-near-names.ts";
 import { artistSlug } from "./artist-slug.ts";
 import { createArtist } from "./new-artist.ts";
+import {
+  createPublication,
+  type PublicationEffects,
+  type SourceNote,
+} from "./publication-effects.ts";
 import {
   AdminRunStatus,
   ArtistIdentityState,
@@ -30,7 +34,6 @@ import {
 import {
   notificationEventsForChanges,
   reviewedAdmissionEffects,
-  uniqueNotificationEvents,
   type PublishedNotificationEvent,
 } from "../ingestion/notification-events.ts";
 import {
@@ -88,7 +91,6 @@ const ticketStatuses = {
   unavailable: TicketStatus.UNAVAILABLE,
   unknown: TicketStatus.UNKNOWN,
 } as const;
-const json = (value: unknown) => value as Prisma.InputJsonValue;
 const isoDate = (value: Date | null) => value?.toISOString().slice(0, 10) ?? null;
 const same = (left: unknown, right: unknown) =>
   JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
@@ -389,13 +391,6 @@ async function appendLineupArtists(
   });
 }
 
-async function advanceEditionSourceClock(db: Database, editionId: string, observedAt: Date) {
-  await db.festivalEdition.updateMany({
-    where: { id: editionId, sourceUpdatedAt: { lt: observedAt } },
-    data: { sourceUpdatedAt: observedAt },
-  });
-}
-
 async function applyFestivalChanges(
   db: Database,
   input: {
@@ -632,69 +627,6 @@ async function applyFestivalChanges(
   };
 }
 
-export async function createPublication(
-  db: Database,
-  input: {
-    source: CatalogPublicationSource;
-    sourceId: string;
-    festivalSlug: string;
-    editionYear: number;
-    actorLabel: string;
-    fields: string[];
-    affectedArtistIds?: string[];
-    previousArtistIds?: string[];
-    evidence: unknown;
-    playlistRefreshDeferral?: { policy: string; reason: string };
-  },
-) {
-  if (!input.fields.length) return null;
-  const lineupChanged = input.fields.some((field) => field === "lineup" || field === "headliners");
-  const publication = await db.catalogPublication.create({
-    data: {
-      source: input.source,
-      sourceId: input.sourceId,
-      festivalSlug: input.festivalSlug,
-      editionYear: input.editionYear,
-      actorLabel: input.actorLabel,
-      fields: input.fields,
-      affectedArtistIds: [...new Set(input.affectedArtistIds)].sort(),
-      lineupChanged,
-      evidence: json(input.evidence),
-    },
-  });
-  if (lineupChanged && input.previousArtistIds) {
-    const edition = await db.festivalEdition.findFirstOrThrow({
-      where: { festival: { slug: input.festivalSlug }, year: input.editionYear },
-      select: { id: true },
-    });
-    await recordArtistLineupAdditions(db, edition.id, input.previousArtistIds, publication.id);
-  }
-  const playlistRefreshRequested = lineupChanged && !input.playlistRefreshDeferral;
-  if (playlistRefreshRequested)
-    await db.catalogPlaylistRefresh.create({
-      data: { publicationId: publication.id, festivalSlug: input.festivalSlug },
-    });
-  return { ...publication, playlistRefreshRequested };
-}
-
-async function stagePublicationNotifications(
-  db: Prisma.TransactionClient,
-  publication: { id: string; festivalSlug: string; editionYear: number },
-  events: PublishedNotificationEvent[],
-) {
-  if (!events.length) return;
-  const { id: publicationId, festivalSlug, editionYear } = publication;
-  if (events.some(({ festivalId }) => festivalId !== `${festivalSlug}:${editionYear}`))
-    throw new Error("Notification edition mismatch");
-  await db.ingestionNotificationOutbox.createMany({
-    data: uniqueNotificationEvents(events).map((event) => ({
-      publicationId,
-      dedupeKey: event.dedupeKey,
-      event: json(event),
-    })),
-  });
-}
-
 /** Commit a reconciled ingestion publication and its effects in the caller's locked transaction. */
 async function commitIngestionPublication(
   db: Prisma.TransactionClient,
@@ -703,24 +635,16 @@ async function commitIngestionPublication(
     result: Pick<IngestionResult, "festivalSlug" | "sourceUrl">;
     sourceCommit: string;
     applied: Awaited<ReturnType<typeof applyFestivalChanges>>;
-    playlistRefreshDeferral?: { policy: string; reason: string };
-    notificationEvents?: PublishedNotificationEvent[];
+    effects: PublicationEffects;
     reviewedSourceId?: string;
   },
 ) {
-  const {
-    candidate,
-    result,
-    sourceCommit,
-    applied,
-    playlistRefreshDeferral,
-    notificationEvents,
-    reviewedSourceId,
-  } = input;
+  const { candidate, result, sourceCommit, applied, effects, reviewedSourceId } = input;
   const publication = await createPublication(db, {
     source: CatalogPublicationSource.INGESTION,
     sourceId: reviewedSourceId ?? `ingestion:${candidate.id}`,
     festivalSlug: result.festivalSlug,
+    editionId: applied.edition.id,
     editionYear: applied.edition.year,
     actorLabel: reviewedSourceId ? "administrator" : "automatic-ingestion",
     fields: applied.changedFields,
@@ -731,13 +655,9 @@ async function commitIngestionPublication(
       sourceCommit,
       sourceUrl: result.sourceUrl,
       evidenceIds: candidate.evidence.map(({ id }) => id),
-      ...(playlistRefreshDeferral ? { playlistRefresh: playlistRefreshDeferral } : {}),
     },
-    playlistRefreshDeferral,
+    effects,
   });
-  // The due-worker event batch is committed atomically with the catalogue.
-  if (publication && notificationEvents)
-    await stagePublicationNotifications(db, publication, notificationEvents);
   if (!reviewedSourceId)
     await db.ingestionCandidate.update({
       where: { id: candidate.id },
@@ -782,7 +702,7 @@ export function publishLockedProgramCandidate(
 /** Keep the same writer for a positively reviewed, sealed known-date correction. */
 export function publishReviewedProgramCandidate(
   tx: Prisma.TransactionClient,
-  input: IngestionPublicationInput & { reviewedSourceId: string },
+  input: IngestionPublicationInput & { reviewedSourceId: string; sourceNote: SourceNote[] },
 ) {
   if (!requiresProgramCandidateDateDecision(input.result))
     throw new Error("Unproved reviewed ingestion correction");
@@ -1003,7 +923,7 @@ const evidenceKey = (
 
 async function applyPersistedIngestionResult(
   db: Prisma.TransactionClient,
-  input: IngestionPublicationInput & { reviewedSourceId?: string },
+  input: IngestionPublicationInput & { reviewedSourceId?: string; sourceNote?: SourceNote[] },
 ) {
   const { reviewedSourceId } = input;
   const candidate = await db.ingestionCandidate.findUnique({
@@ -1195,8 +1115,6 @@ async function applyPersistedIngestionResult(
     },
     ensureArtist,
   );
-  if (applied.changedFields.length)
-    await advanceEditionSourceClock(db, applied.edition.id, observedAt);
   const inventory = storedTicket?.inventory;
   if (
     inventory &&
@@ -1234,20 +1152,23 @@ async function applyPersistedIngestionResult(
     });
     applied.changedFields.push("completeness");
   }
-  const playlistRefreshDeferral = inventory
-    ? {
-        policy: "explicit-refresh-only",
-        reason:
-          "Verified reviewed announcement catalog additions do not authorize provider activity",
-      }
-    : undefined;
   return commitIngestionPublication(db, {
     candidate,
     result: input.result,
     sourceCommit: input.sourceCommit,
     applied,
-    playlistRefreshDeferral,
-    notificationEvents: input.notificationEvents,
+    effects: {
+      sourceNote: input.sourceNote ?? {
+        none: "The edition page reads the source from the published candidate",
+      },
+      sourceClock: observedAt,
+      festivalAlert: input.notificationEvents,
+      playlist: inventory
+        ? {
+            none: "Verified reviewed announcement catalog additions do not authorize provider activity",
+          }
+        : "refresh",
+    },
     reviewedSourceId,
   });
 }
@@ -1351,12 +1272,11 @@ export async function publishAdminFestivalChange(
     },
     artistResolver(db, observedAt),
   );
-  if (applied.changedFields.length)
-    await advanceEditionSourceClock(db, applied.edition.id, observedAt);
   return createPublication(db, {
     source: CatalogPublicationSource.ADMIN,
     sourceId,
     festivalSlug: input.change.resourceKey,
+    editionId: applied.edition.id,
     editionYear: applied.edition.year,
     actorLabel: input.actorLabel,
     fields: applied.changedFields,
@@ -1366,6 +1286,12 @@ export async function publishAdminFestivalChange(
       adminChangeId: input.change.id,
       sourceEvidence: input.change.sourceEvidence,
       changes: [await appliedAdminChange(db, applied, input.change.field, afterValue)],
+    },
+    effects: {
+      sourceNote: { none: "The edition page reads the source from this receipt" },
+      sourceClock: observedAt,
+      festivalAlert: { none: "An administrator change does not alert festival followers" },
+      playlist: "refresh",
     },
   });
 }
@@ -1514,55 +1440,55 @@ async function publishReviewedRoster(
       },
     }));
   const fields: string[] = [];
-  let latestObservation = 0;
+  const observations: number[] = [];
+  const sourceNote: SourceNote[] = [];
   for (const { field, billing, group } of groups) {
     if (!group?.artistIds.length) continue;
-    const observedAt = new Date(group.lineupSource.observedAt);
-    latestObservation = Math.max(latestObservation, observedAt.getTime());
     await appendLineupArtists(db, input.editionId, billing, group.artistIds);
+    const { url, observedAt } = group.lineupSource;
+    const checkedAt = new Date(observedAt);
     fields.push(field);
-    const { url } = group.lineupSource;
+    observations.push(checkedAt.getTime());
     if (!url) continue;
-    await db.editionProvenance.create({
-      data: {
-        editionId: input.editionId,
-        field,
-        url,
-        checkedAt: observedAt,
-        note:
-          billing === LineupBilling.HEADLINER
-            ? "Reviewed official headliner additions"
-            : "Reviewed official lineup additions",
-      },
+    sourceNote.push({
+      field,
+      url,
+      checkedAt,
+      note:
+        billing === LineupBilling.HEADLINER
+          ? "Reviewed official headliner additions"
+          : "Reviewed official lineup additions",
     });
   }
-  if (scopedEffects || advanceSourceClock)
-    await advanceEditionSourceClock(
-      db,
-      input.editionId,
-      scopedEffects?.observedAt ?? new Date(latestObservation),
-    );
-  const publication = await createPublication(db, {
+  return createPublication(db, {
     source: CatalogPublicationSource.INGESTION,
     sourceId: input.sourceId,
     festivalSlug: input.festivalSlug,
+    editionId: input.editionId,
     editionYear: input.editionYear,
     actorLabel: "administrator",
     fields,
     affectedArtistIds,
     previousArtistIds: previous.map(({ artistId }) => artistId),
     evidence: input.evidence,
-    playlistRefreshDeferral:
-      scopedEffects || firstLineup
-        ? undefined
-        : {
-            policy: "recipe-phase-1",
-            reason: "Additive recipe review does not generate or refresh playlists",
-          },
+    effects: scopedEffects
+      ? {
+          sourceNote,
+          sourceClock: scopedEffects.observedAt,
+          festivalAlert: scopedEffects.notificationEvents,
+          playlist: "refresh",
+        }
+      : {
+          sourceNote,
+          sourceClock: advanceSourceClock
+            ? new Date(Math.max(...observations))
+            : { none: "This review records only the additions and their source notes" },
+          festivalAlert: { none: "Reviewed roster additions do not alert festival followers" },
+          playlist: firstLineup
+            ? "refresh"
+            : { none: "Additive recipe review does not generate or refresh playlists" },
+        },
   });
-  if (scopedEffects && publication)
-    await stagePublicationNotifications(db, publication, scopedEffects.notificationEvents);
-  return publication;
 }
 
 export type ReviewedAdmissionChange = FestivalChange & {
@@ -1666,36 +1592,35 @@ async function applyReviewedSourceFields(
   );
   if (applied.changedFields.length !== fields.length)
     throw new Error("Reviewed admission fields changed since the locked decision");
-  await db.editionProvenance.createMany({
-    data: sourceProof.map((proof) => ({ editionId, ...proof })),
-  });
   const newestField = Math.max(...sourceProof.map(({ checkedAt }) => checkedAt.getTime()));
-  await advanceEditionSourceClock(db, editionId, new Date(newestField));
+  const { notifications } = reviewedAdmissionEffects(
+    {
+      slug: festivalSlug,
+      name: applied.festivalName,
+      editionYear,
+      startDate: isoDate(applied.edition.startDate) ?? undefined,
+      endDate: isoDate(applied.edition.endDate) ?? undefined,
+    },
+    changes,
+    input.observedAt,
+  );
   const publication = await createPublication(db, {
     source: CatalogPublicationSource.INGESTION,
     sourceId: input.sourceId,
     festivalSlug,
+    editionId,
     editionYear,
     actorLabel: "administrator",
     fields,
     evidence: input.evidence,
+    effects: {
+      sourceNote: sourceProof,
+      sourceClock: new Date(newestField),
+      festivalAlert: notifications,
+      playlist: { none: "The roster does not change" },
+    },
   });
   if (!publication) throw new Error("Reviewed admission publication missing");
-  await stagePublicationNotifications(
-    db,
-    publication,
-    reviewedAdmissionEffects(
-      {
-        slug: festivalSlug,
-        name: applied.festivalName,
-        editionYear,
-        startDate: isoDate(applied.edition.startDate) ?? undefined,
-        endDate: isoDate(applied.edition.endDate) ?? undefined,
-      },
-      changes,
-      input.observedAt,
-    ).notifications,
-  );
   return { status: "published" as const, publicationId: publication.id };
 }
 
@@ -1731,10 +1656,17 @@ export async function publishReviewedEditionOrganizer(
     source: CatalogPublicationSource.INGESTION,
     sourceId: input.sourceId,
     festivalSlug,
+    editionId,
     editionYear,
     actorLabel: input.actorLabel ?? "OpenClaw import-conflict agent",
     fields: ["organizer"],
     evidence: input.evidence,
+    effects: {
+      sourceNote: { none: "The organizer record names its source" },
+      sourceClock: { none: "The review checks only the organizer" },
+      festivalAlert: { none: "The organizer has no alert" },
+      playlist: { none: "The roster does not change" },
+    },
   });
   const data = {
     publicationId: publication!.id,
@@ -1769,9 +1701,16 @@ export async function publishAgentEditionFacts(
     source: CatalogPublicationSource.INGESTION,
     sourceId: input.sourceId,
     festivalSlug: value.festivalSlug,
+    editionId: value.editionId,
     editionYear: value.editionYear,
     actorLabel: "OpenClaw import-conflict agent",
     fields: [kind],
     evidence: input.evidence,
+    effects: {
+      sourceNote: { none: "Each fact names its source" },
+      sourceClock: { none: "Each fact has its own check date" },
+      festivalAlert: { none: "Camping and arrival guidance has no alert" },
+      playlist: { none: "The roster does not change" },
+    },
   });
 }

@@ -5,7 +5,8 @@ import sitemap from "../app/sitemap.ts";
 import { readArrivalFacts } from "../lib/catalog/arrival-facts.ts";
 import { readPublishedOfflineTrip } from "../lib/catalog/offline-trip.ts";
 import { readPublicAnnouncements } from "../lib/catalog/public-history.ts";
-import { createPublication, publishAdminFestivalChange } from "../lib/catalog/publication.ts";
+import { createPublication } from "../lib/catalog/publication-effects.ts";
+import { publishAdminFestivalChange } from "../lib/catalog/publication.ts";
 import { readCatalog } from "../lib/catalog/repository.ts";
 import { readSharedPlanFestivals } from "../lib/catalog/shared-plan-festivals.ts";
 import { readSocialPreview } from "../lib/catalog/social-preview.ts";
@@ -110,14 +111,17 @@ test("a new name, place and website leave an archived edition unchanged", async 
     include: { editions: { orderBy: { year: "asc" } } },
   });
   const [, { id: finished }, { id: following }] = festival.editions;
+  const none = { none: "Fixture dates" };
   await createPublication(db, {
     source: "ADMIN",
     sourceId: `${slug}:dates`,
     festivalSlug: slug,
+    editionId: finished,
     editionYear: 2027,
     actorLabel: "fixture",
     fields: ["startDate"],
     evidence: null,
+    effects: { sourceNote: none, sourceClock: none, festivalAlert: none, playlist: none },
   });
 
   const archivedViews = async () => {
