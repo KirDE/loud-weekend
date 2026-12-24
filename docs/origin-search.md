@@ -22,6 +22,9 @@ country cancels obsolete searches and clears their results. If country metadata 
 the global search remains usable and a retry control reloads the choices. Picking a
 point, not merely changing the filter, persists its centroid in discovery preferences.
 
+A distance limit leaves out festivals without coordinates because their distance is
+unknown. A closed list above the results names those that match every other filter.
+
 Use country-level place and postal extracts from
 [GeoNames](https://www.geonames.org/export/), licensed CC BY 4.0. Download and
 extract official files separately; do not commit the archives. Use only

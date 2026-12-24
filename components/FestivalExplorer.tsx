@@ -183,7 +183,7 @@ export function FestivalExplorer({
     () => matchingDiscoveryFestivalSlugs(query, searchIndex),
     [query, searchIndex],
   );
-  const filtered = useMemo(
+  const atAnyDistance = useMemo(
     () =>
       festivals.filter((item) => {
         return (
@@ -195,24 +195,33 @@ export function FestivalExplorer({
           matchesDiscoveryDates(item, dateFilters) &&
           festivalMatchesDiscoveryFilters(item, {
             genre: genre === "all" ? undefined : genre,
-            origin: originCoordinates,
-            maxDistanceKm: maxDistance === "all" ? undefined : Number(maxDistance),
           })
         );
       }),
-    [
-      festivals,
-      textMatches,
-      country,
-      announcedOnly,
-      month,
-      ticketsOnly,
-      genre,
-      originCoordinates,
-      maxDistance,
-      dateFilters,
-    ],
+    [festivals, textMatches, country, announcedOnly, month, ticketsOnly, genre, dateFilters],
   );
+  const filtered = useMemo(
+    () =>
+      atAnyDistance.filter((item) =>
+        festivalMatchesDiscoveryFilters(item, {
+          origin: originCoordinates,
+          maxDistanceKm: maxDistance === "all" ? undefined : Number(maxDistance),
+        }),
+      ),
+    [atAnyDistance, originCoordinates, maxDistance],
+  );
+  const withoutDistance =
+    maxDistance === "all"
+      ? []
+      : atAnyDistance.filter(
+          (item) =>
+            !item.coordinates &&
+            matchesArtistMode(
+              festivalArtistMatch(item, artistSelection, discoveryLineups),
+              artistSelection.length,
+              artistMatch,
+            ),
+        );
   const artistMatches = useMemo(
     () =>
       new Map(
@@ -541,6 +550,19 @@ export function FestivalExplorer({
       <FestivalLocationMap festivals={visible} optIn />
       {withoutRoster > 0 && (
         <p className="compareHint">{t("artistMatchesUnknown", { count: withoutRoster })}</p>
+      )}
+      {withoutDistance.length > 0 && (
+        <details className="mapTextList">
+          <summary>{t("distanceUnknown", { count: withoutDistance.length })}</summary>
+          <ul>
+            {withoutDistance.map((item) => (
+              <li key={item.slug}>
+                <Link href={`/festivals/${item.slug}/`}>{item.name}</Link>
+                {item.city && ` · ${item.city}`}
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
       <div className="festivalGrid" ref={gridRef}>
         {visible.slice(0, shownCount).map((item) => {
