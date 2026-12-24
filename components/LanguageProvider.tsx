@@ -106,7 +106,7 @@ export const adminTranslations = {
     country: "Country",
     startDate: "Start date",
     endDate: "End date",
-    headliners: "Headliners",
+    headliners: "Headliners, one per line",
     saveFestival: "Save festival draft",
     manualRefresh: "Manual refresh",
     refreshHelp:
@@ -242,7 +242,7 @@ export const adminTranslations = {
     country: "Land",
     startDate: "Startdatum",
     endDate: "Enddatum",
-    headliners: "Headliner",
+    headliners: "Headliner, einer pro Zeile",
     saveFestival: "Festivalentwurf speichern",
     manualRefresh: "Manuelle Aktualisierung",
     refreshHelp:
@@ -378,7 +378,7 @@ export const adminTranslations = {
     country: "Страна",
     startDate: "Дата начала",
     endDate: "Дата окончания",
-    headliners: "Хедлайнеры",
+    headliners: "Хедлайнеры, по одному в строке",
     saveFestival: "Сохранить черновик фестиваля",
     manualRefresh: "Ручное обновление",
     refreshHelp:
