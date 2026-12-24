@@ -22,8 +22,9 @@ The Quality workflow runs independent jobs on pushes and pull requests:
 - `fixture-tests`: offline JavaScript/TypeScript and Python regression suites, including recipe fixtures.
   `npm run test:data` selects every `tests/*.test.{mjs,ts,tsx}` file except `*.e2e.test.*`.
 - `integration-tests`: disposable PostgreSQL, local app/API and worker tests, including mocked Spotify and YouTube.
-  Add a new `*.e2e.test.*` or `tests/integration/` file to a command in this job;
-  `tests/test-selection.test.mjs` fails while a test file is not selected by any job.
+  Start a new `*.e2e.test.*` or `tests/integration/` file with the line `// test-suite: catalog-db`, or with another
+  suite from `scripts/run-test-suite.mjs`, and `npm run test:catalog-db` runs it.
+  `tests/test-selection.test.mjs` fails while no job runs the file.
   The stored parser tests run at the same time, and `tests/support/file-database.ts` gives each file its own
   copy of the migrated database. On branches `tests/support/warm-recipe-sandbox.mjs` also lets one worker process
   run several programs, each in a new QuickJS runtime. It replaces the process after a failed run. Runs on `main`,

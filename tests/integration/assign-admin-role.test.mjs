@@ -1,3 +1,4 @@
+// test-suite: integration
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
