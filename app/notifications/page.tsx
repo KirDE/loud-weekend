@@ -1,5 +1,6 @@
 import { NotificationSettings } from "@/components/NotificationSettings";
 import { getCatalog } from "@/lib/catalog/repository";
+import { alertCatalogue } from "@/lib/saved-alerts";
 import { localizedAlternates } from "@/lib/seo";
 export const dynamic = "force-dynamic";
 export const metadata = {
@@ -7,8 +8,5 @@ export const metadata = {
   alternates: { canonical: "/notifications/", languages: localizedAlternates("/notifications/") },
 };
 export default async function NotificationsPage() {
-  const { festivals } = await getCatalog();
-  return (
-    <NotificationSettings festivals={festivals.map(({ slug, name }) => ({ id: slug, name }))} />
-  );
+  return <NotificationSettings catalogue={alertCatalogue(await getCatalog())} />;
 }

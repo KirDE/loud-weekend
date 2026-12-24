@@ -27,6 +27,7 @@ type PlannerLabels = {
   title: string;
   intro: string;
   clear: string;
+  alerts: string;
   calendar: string;
   empty: string;
   emptyHelp: string;
@@ -60,6 +61,7 @@ const plannerLabels: Record<Language, PlannerLabels> = {
     intro:
       "Saved in this browser by default. Sign in below only if you want explicit cross-device sync.",
     clear: "Clear local data",
+    alerts: "Alerts for my saved festivals",
     calendar: "PERSONAL CALENDAR",
     empty: "No festivals saved yet.",
     emptyHelp: "Open a festival and choose Save, Going, or Maybe.",
@@ -96,6 +98,7 @@ const plannerLabels: Record<Language, PlannerLabels> = {
     intro:
       "Standardmäßig in diesem Browser gespeichert. Melde dich nur für eine geräteübergreifende Synchronisierung an.",
     clear: "Lokale Daten löschen",
+    alerts: "Benachrichtigungen zu meinen gespeicherten Festivals",
     calendar: "PERSÖNLICHER KALENDER",
     empty: "Noch keine Festivals gespeichert.",
     emptyHelp: "Öffne ein Festival und wähle Speichern, Dabei oder Vielleicht.",
@@ -133,6 +136,7 @@ const plannerLabels: Record<Language, PlannerLabels> = {
     intro:
       "По умолчанию данные сохраняются в этом браузере. Войдите только для синхронизации между устройствами.",
     clear: "Удалить локальные данные",
+    alerts: "Уведомления о моих сохранённых фестивалях",
     calendar: "ЛИЧНЫЙ КАЛЕНДАРЬ",
     empty: "Фестивали ещё не сохранены.",
     emptyHelp: "Откройте фестиваль и выберите «Сохранить», «Пойду» или «Возможно».",
@@ -300,11 +304,13 @@ export function PlannerPage({
   years,
   catalogueArtists,
   lineups,
+  alertsAvailable = false,
 }: {
   festivals: Festival[];
   years: readonly number[];
   catalogueArtists: FavoriteArtistIdentity[];
   lineups: DiscoveryLineups;
+  alertsAvailable?: boolean;
 }) {
   const { language } = useLanguage();
   const t = plannerLabels[language];
@@ -574,6 +580,14 @@ export function PlannerPage({
           <Link className="textLink" href={`/${language}/announcements/`}>
             {publicHistoryCopy[language].timeline}
           </Link>
+          {alertsAvailable && (
+            <>
+              {" · "}
+              <Link className="textLink" href={`/${language}/notifications/`}>
+                {t.alerts}
+              </Link>
+            </>
+          )}
         </div>
         <PlannerReset
           disabled={syncBusy || playlist.status === "creating"}

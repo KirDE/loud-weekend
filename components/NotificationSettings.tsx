@@ -1,8 +1,10 @@
 "use client";
 
 import { sendProductEvent } from "@/lib/product-events";
-import { useEffect, useState } from "react";
+import type { AlertCatalogue } from "@/lib/saved-alerts";
+import { useEffect, useRef, useState } from "react";
 import { useLanguage } from "./LanguageProvider";
+import { SavedAlerts } from "./SavedAlerts";
 
 const events = [
   "ARTIST_ADDED",
@@ -266,7 +268,8 @@ function publicKey(value: string) {
   return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
 }
 
-export function NotificationSettings({ festivals }: { festivals: { id: string; name: string }[] }) {
+export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue }) {
+  const { festivals } = catalogue;
   const { language } = useLanguage();
   const t = copy[language];
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
@@ -299,6 +302,8 @@ export function NotificationSettings({ festivals }: { festivals: { id: string; n
   const [telegram, setTelegram] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const result = useRef<HTMLParagraphElement>(null);
+  const focusResult = useRef(false);
   async function load() {
     const me = await fetch("/api/auth/me");
     if (!me.ok) {
@@ -323,6 +328,13 @@ export function NotificationSettings({ festivals }: { festivals: { id: string; n
   useEffect(() => {
     void load();
   }, []);
+  // The two forms next to the message disable or remove the pressed button. The result then
+  // receives the focus, which also scrolls it into view.
+  useEffect(() => {
+    if (busy || !focusResult.current) return;
+    focusResult.current = false;
+    result.current?.focus();
+  }, [busy]);
   useEffect(() => {
     const controller = new AbortController();
     setArtistId("");
@@ -420,8 +432,26 @@ export function NotificationSettings({ festivals }: { festivals: { id: string; n
         <h1>{t.title}</h1>
         <p>{t.intro}</p>
       </header>
+      <SavedAlerts
+        catalogue={catalogue}
+        preferences={preferences}
+        providers={providers}
+        emailVerified={emailVerified}
+        busy={busy}
+        labels={t}
+        send={(method, body) => {
+          focusResult.current = true;
+          void call(
+            "/api/notifications/preferences/batch/",
+            method,
+            body,
+            undefined,
+            method === "PUT",
+          );
+        }}
+      />
       {message && (
-        <p className="notificationMessage" role="status">
+        <p className="notificationMessage" role="status" tabIndex={-1} ref={result}>
           {message}
         </p>
       )}
@@ -429,6 +459,7 @@ export function NotificationSettings({ festivals }: { festivals: { id: string; n
         className="notificationForm"
         onSubmit={(e) => {
           e.preventDefault();
+          focusResult.current = true;
           void call(
             "/api/notifications/preferences",
             "PUT",

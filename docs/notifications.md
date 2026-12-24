@@ -17,6 +17,24 @@ Before contacting the provider, the dispatcher checks again that an enabled matc
 before the event, still exists. Otherwise the queued delivery becomes `SKIPPED`. The user's own channel test
 needs no preference.
 
+## Alerts for all saved festivals in one step
+
+The first form in notification settings lists the festivals that this browser saved or marked as going or maybe,
+the kinds of alerts and the favorite artists. The visitor chooses, checks the summary and confirms once for one
+channel and frequency. All listed festivals are selected at first; kinds and artists are not. Nothing is added
+silently: a festival or artist saved later is only listed. Artists without a linked identity, or outside the
+current catalogue, are named as not possible. The planner links to the settings while a provider is configured.
+The result message sits between this form and the single form below it. After either form it receives the focus.
+
+`PUT /api/notifications/preferences/batch/` takes `festivalIds` (slugs), `eventTypes`, `artistSlugs`, `channel`
+and `frequency`. One request saves 1 to 1000 alerts, counted as festivals × event types + artists. It runs in one
+transaction: an unknown festival or an artist without a linked identity rejects it and nothing is saved. It writes
+the same preference and artist-watch rows as the single forms. Rows that exist are enabled and get the new
+frequency, as the summary announces. A repeated request adds no duplicates.
+
+`DELETE` on the same address turns off every alert for a single festival or artist of the user, on all channels
+and also if it was added one by one. The rows stay and can be enabled again. Alerts for all festivals stay on.
+
 ## Follow an artist across festivals
 
 In notification settings, select a delivery channel and frequency, then search for
