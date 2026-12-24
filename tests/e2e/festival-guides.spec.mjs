@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 
-test("curated guides publish reciprocal locale metadata and display only evidenced editions", async ({
+test("curated guides publish reciprocal locale metadata and display editions with published dates", async ({
   request,
   page,
 }) => {
@@ -49,7 +49,8 @@ test("curated guides publish reciprocal locale metadata and display only evidenc
         expect(html).toContain(
           `href="/${language}/festivals/synthetic-fest/2027/">Synthetic Fest</a>`,
         );
-        expect(html).not.toContain("Synthetic Alpine");
+        // The Austrian edition has the same dates and no stored date evidence.
+        expect(html.includes("Synthetic Alpine")).toBe(topic === "multi-day");
         titles.push(html.match(/<title>([^<]*)<\/title>/)?.[1]);
       }
       expect(new Set(titles).size).toBe(3);

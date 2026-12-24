@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import type { FieldChange } from "../edition-source-notes.ts";
+import { publicPage } from "../public-page.ts";
 
 const ingestionReceipt = z.object({
   candidateId: z.string(),
@@ -16,21 +17,9 @@ const refreshReceipt = z.object({
   }),
 });
 
-// Request parameters, fragments and raw data files are capture details, not pages for readers.
-function publicPage(value: string | undefined) {
-  const url = value ? URL.parse(value) : null;
-  return url?.protocol === "https:" &&
-    !url.username &&
-    !url.password &&
-    !/[?#]/.test(url.href) &&
-    !/\.(?:json|m?js)$/i.test(url.pathname)
-    ? url.href
-    : undefined;
-}
-
 /**
  * Read the newest publication of each field of one edition. Only published receipts count:
- * a pending candidate, a preview or an unchanged check never dates a public fact.
+ * a pending candidate, a preview or an unchanged check is no change. Confirmed dates have their own note.
  */
 export async function readFieldChanges(
   database: Pick<PrismaClient, "$queryRaw" | "ingestionEvidence">,

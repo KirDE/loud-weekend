@@ -2,7 +2,7 @@
 
 import { editionOnHiatus } from "@/lib/edition-lifecycle";
 import type { FestivalEdition } from "@/lib/domain/edition";
-import { hasSeasonCalendarDates } from "@/lib/catalog/seasons";
+import { editionDateInterval } from "@/lib/festival-dates";
 import { calendarEligible, calendarFile, isCalendarAttendance } from "@/lib/planning";
 import { useLanguage } from "./LanguageProvider";
 import { useLocalPlanner, type Attendance } from "./LocalPlanner";
@@ -10,7 +10,8 @@ import { useLocalPlanner, type Attendance } from "./LocalPlanner";
 const labels = {
   en: {
     local:
-      "Saved in this browser. Exports include only Going or Maybe selections with verified dates.",
+      "Saved in this browser. Exports include only Going or Maybe selections with published dates.",
+    leftOut: "Left out of the season calendar:",
     attendance: "Attendance",
     none: "Not set",
     going: "Going",
@@ -20,7 +21,8 @@ const labels = {
   },
   de: {
     local:
-      "Lokal gespeichert. Der Export enthält nur „Dabei“ oder „Vielleicht“ mit belegten Terminen.",
+      "Lokal gespeichert. Der Export enthält nur „Dabei“ oder „Vielleicht“ mit veröffentlichten Terminen.",
+    leftOut: "Nicht im Saisonkalender enthalten:",
     attendance: "Teilnahme",
     none: "Nicht ausgewählt",
     going: "Dabei",
@@ -30,7 +32,8 @@ const labels = {
   },
   ru: {
     local:
-      "План хранится в браузере. В экспорт входят «Пойду» и «Возможно» с подтверждёнными датами.",
+      "План хранится в браузере. В экспорт входят «Пойду» и «Возможно» с опубликованными датами.",
+    leftOut: "Не вошли в календарь сезона:",
     attendance: "Посещение",
     none: "Не выбрано",
     going: "Пойду",
@@ -82,18 +85,14 @@ export function SeasonCalendar({
   year: number;
   items: readonly FestivalEdition[];
 }) {
-  const { language } = useLanguage();
+  const { language, t: translate } = useLanguage();
   const t = labels[language];
   const planner = useLocalPlanner();
-  const dated = items.filter((item) => {
-    const attendance = planner.editionAttendance(item.slug, year);
-    return (
-      planner.ready &&
-      isCalendarAttendance(attendance) &&
-      hasSeasonCalendarDates(item) &&
-      calendarEligible(item)
-    );
-  });
+  const marked = items.filter(
+    ({ slug }) => planner.ready && isCalendarAttendance(planner.editionAttendance(slug, year)),
+  );
+  const dated = marked.filter((item) => editionDateInterval(item) && calendarEligible(item));
+  const leftOut = marked.filter((item) => !dated.includes(item));
   return (
     <div className="seasonCalendar">
       <p>{t.local}</p>
@@ -105,6 +104,18 @@ export function SeasonCalendar({
         >
           {t.export}
         </a>
+      )}
+      {leftOut.length > 0 && (
+        <>
+          <p>{t.leftOut}</p>
+          <ul>
+            {leftOut.map((item) => (
+              <li key={item.slug}>
+                {item.name} — {translate(editionOnHiatus(item) ? "editionHiatus" : "datesTba")}
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </div>
   );

@@ -1336,6 +1336,15 @@ test("admission settles no-op once and a different manual decision blocks a pend
   const receipt = await approveLinkedAdmissionReview(db, approval);
   assert(receipt.status === "approved" && receipt.publicationId === null);
   assert.deepEqual(await approveLinkedAdmissionReview(db, approval), receipt);
+  const notes = await db.editionProvenance.findMany({
+    where: { editionId: fixture.edition.id },
+    orderBy: { field: "asc" },
+  });
+  assert.deepEqual(
+    notes.map(({ field, url, note }) => [field, url, note]),
+    ["endDate", "startDate"].map((field) => [field, fixture.url, ""]),
+  );
+  assert(notes.every(({ checkedAt }) => checkedAt <= new Date(plan.observedAt)));
   const second = await admissionReview(fixture, await fixture.fetchAndStage());
   const rejection = await rejectRecipeReview(db, { ...second.key, reason: "insufficientEvidence" });
   assert.equal(rejection.status, "rejected");

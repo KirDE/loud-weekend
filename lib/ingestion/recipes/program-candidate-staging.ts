@@ -9,6 +9,7 @@ import {
 } from "../repository.ts";
 import { RECIPE_WORKER_LABEL, type CaptureAttempt } from "./capture-store.ts";
 import type { RecipeCatalogueContext } from "./catalogue-context.ts";
+import { recordConfirmedDates } from "./confirmed-dates.ts";
 import { completeEarlyObservation } from "./early-observation-receipt.ts";
 import { recordProgramCandidateAcknowledgement } from "./program-candidate-acknowledgement.ts";
 import { planProgramCandidate } from "./program-candidate-plan.ts";
@@ -146,6 +147,11 @@ export async function stageProgramCandidate(
     ? await completeEarlyObservation(tx, earlyRequestId, completion, pin)
     : await completeRecipeSourceLease(tx, completion, pin, undefined, adminRefresh?.nextRunAt);
   if (!completed) throw new Error("Native ingestion candidate lost its source lease");
+  await recordConfirmedDates(tx, match.baseline, result.candidate, (field) => {
+    const item = result.candidate.evidence.find((evidence) => evidence.field === field);
+    if (!item?.excerpt) return;
+    return { observedAt: item.observedAt, urls: [item.sourceUrl, entryUrl] };
+  });
   await recordSuccessfulIngestionCheck(tx, festivalSlug, endedAt, stored.id);
   await finishIngestionRun(tx, run.id, endedAt);
   await recordProgramCandidateAcknowledgement(tx, {

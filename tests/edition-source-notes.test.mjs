@@ -139,4 +139,11 @@ test("a newer note, a change without a public page and a shared date source", ()
   const interval = ["endDate", "startDate"].map((field) => ({ field, checkedAt, url: page }));
   const published = sourceRows("en", { changes: interval }).filter(([url]) => url === page);
   assert.deepEqual(published, [[page, "dates:  Official source ↗ checked Nov 2, 2026"]]);
+
+  // An accepted check stores one note for each confirmed date.
+  const confirmed = interval.map((entry) => ({ ...entry, note: "" }));
+  assert.deepEqual(sourceRows("en", { notes: confirmed, changes: [] }), published);
+  const [end, start] = confirmed;
+  const separate = [{ ...end, note: "Sunday added" }, start];
+  assert.equal(sourceRows("en", { notes: separate, changes: [] }).length, 2);
 });

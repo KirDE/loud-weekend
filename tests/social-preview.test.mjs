@@ -43,6 +43,11 @@ test("unknown and impossible dates never produce a day or month", () => {
       festivalPreviewDate(2028, language, { startDate: "2028-02-30" }),
       `2028 · ${message}`,
     );
+    assert.equal(
+      festivalPreviewDate(2028, language, { startDate: "2027-06-04", endDate: "2027-06-06" }),
+      `2028 · ${message}`,
+      "dates of another edition",
+    );
   }
   assert.match(
     festivalPreviewDate(2028, "de", { startDate: "2028-02-29", endDate: "2028-03-02" }),
