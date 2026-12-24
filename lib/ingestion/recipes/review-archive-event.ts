@@ -17,19 +17,6 @@ type ArchiveCommand = { actorId: string; case: ArchiveEventCase } & (
 const blocked = <T extends string>(reason: T) => ({ status: "blocked" as const, reason });
 const MAX_HOLD_ATTEMPTS = 4;
 
-function archiveHoldSerializationAbort(error: unknown) {
-  if (isPrismaSerializationConflict(error)) return true;
-  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2010") {
-    const adapter = error.meta?.driverAdapterError as
-      { cause?: { originalCode?: string } } | undefined;
-    return (adapter?.cause?.originalCode ?? error.meta?.code) === "40P01";
-  }
-  // The driver can throw directly when a serializable commit aborts.
-  if (!(error instanceof Error) || error.name !== "DriverAdapterError") return false;
-  const code = (error.cause as { originalCode?: string } | undefined)?.originalCode;
-  return code === "40001" || code === "40P01";
-}
-
 /** The archive operator can leave a case for human review and cannot apply a decision. */
 export async function reviewArchiveEvent(db: PrismaClient, command: ArchiveCommand) {
   const { actorId, case: event } = command;
@@ -93,7 +80,7 @@ export async function reviewArchiveEvent(db: PrismaClient, command: ArchiveComma
     try {
       return await run();
     } catch (error) {
-      if (!archiveHoldSerializationAbort(error)) throw error;
+      if (!isPrismaSerializationConflict(error)) throw error;
     }
   }
   return run();
