@@ -134,7 +134,7 @@ const copy: Record<string, Copy> = {
     eventNames: {
       ARTIST_ADDED: "Artist added",
       ARTIST_CANCELLED: "Artist cancelled",
-      FESTIVAL_DATE_MOVED: "Festival date moved",
+      FESTIVAL_DATE_MOVED: "Festival dates announced or moved",
       TICKETS_ON_SALE: "Tickets on sale",
       TICKETS_LOW: "Tickets low",
       TICKETS_SOLD_OUT: "Tickets sold out",
@@ -190,7 +190,7 @@ const copy: Record<string, Copy> = {
     eventNames: {
       ARTIST_ADDED: "Künstler hinzugefügt",
       ARTIST_CANCELLED: "Künstler abgesagt",
-      FESTIVAL_DATE_MOVED: "Festivaldatum verschoben",
+      FESTIVAL_DATE_MOVED: "Festivaltermin bekannt gegeben oder verschoben",
       TICKETS_ON_SALE: "Ticketverkauf gestartet",
       TICKETS_LOW: "Wenige Tickets",
       TICKETS_SOLD_OUT: "Ausverkauft",
@@ -245,7 +245,7 @@ const copy: Record<string, Copy> = {
     eventNames: {
       ARTIST_ADDED: "Артист добавлен",
       ARTIST_CANCELLED: "Артист отменён",
-      FESTIVAL_DATE_MOVED: "Даты фестиваля изменены",
+      FESTIVAL_DATE_MOVED: "Даты фестиваля объявлены или перенесены",
       TICKETS_ON_SALE: "Билеты поступили в продажу",
       TICKETS_LOW: "Билеты заканчиваются",
       TICKETS_SOLD_OUT: "Билеты распроданы",
