@@ -4,6 +4,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { OPERATOR_ID } from "../../admin-operator-identity.ts";
 import { publishReviewedProgramCandidate } from "../../catalog/publication.ts";
+import { publicPage } from "../../public-page.ts";
 import { jsonDigest } from "./json-digest.ts";
 import { requiresProgramCandidateDateDecision } from "../types.ts";
 import { candidateDatePayloadFits } from "../import-event-transport.mjs";
@@ -42,7 +43,7 @@ async function lockCandidateDecision(
 ) {
   const match = await lockCompletedRecipeCandidate(tx, { ...key, profile: "candidate" });
   if (match.status !== "applicationMatch") return match;
-  const { baseline, programCandidate, attempt, completedAt } = match;
+  const { baseline, programCandidate, attempt, completedAt, entryUrl } = match;
   if (
     event &&
     (event.sourceId !== attempt.sourceId ||
@@ -73,16 +74,22 @@ async function lockCandidateDecision(
   )
     return blocked("candidateDecisionUnproven");
 
-  const dateEvidence = correction.flatMap(({ field }) => {
+  const proven = correction.flatMap(({ field }) => {
     const item = programCandidate.evidence.find((evidence) => evidence.field === field);
-    if (!item?.excerpt || item.adapter !== "recipe-program") return [];
+    return item?.excerpt && item.adapter === "recipe-program" ? [item] : [];
+  });
+  // The text of a data file stays private. Its note links the registered page, if visitors can read that one.
+  const dateEvidence = proven.flatMap((item) => {
+    const page = publicPage(item.sourceUrl);
+    const url = page ?? publicPage(entryUrl);
+    if (!url) return [];
     return [
       {
         editionId: baseline.editionId,
         field: item.field,
         checkedAt: new Date(item.observedAt),
-        url: item.sourceUrl,
-        note: item.excerpt,
+        url,
+        note: (page && item.excerpt) ?? "",
       },
     ];
   });
@@ -95,7 +102,7 @@ async function lockCandidateDecision(
     },
   });
   if (
-    dateEvidence.length !== correction.length ||
+    proven.length !== correction.length ||
     jsonDigest(JSON.parse(JSON.stringify(pending.normalized))) !==
       jsonDigest(JSON.parse(JSON.stringify(result.candidate)))
   )

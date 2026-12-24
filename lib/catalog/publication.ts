@@ -1398,7 +1398,8 @@ type ReviewedRosterPublication = {
 
 type ReviewedRosterGroup = {
   artistIds: string[];
-  lineupSource: { url: string; observedAt: string };
+  /** Without a page for readers there is no `url`, and no source note is stored. */
+  lineupSource: { url?: string; observedAt: string };
 };
 
 type ReviewedRosterAdditions = ReviewedRosterPublication & ReviewedRosterGroup;
@@ -1537,11 +1538,14 @@ async function publishReviewedRoster(
     const observedAt = new Date(group.lineupSource.observedAt);
     latestObservation = Math.max(latestObservation, observedAt.getTime());
     await appendLineupArtists(db, input.editionId, billing, group.artistIds);
+    fields.push(field);
+    const { url } = group.lineupSource;
+    if (!url) continue;
     await db.editionProvenance.create({
       data: {
         editionId: input.editionId,
         field,
-        url: group.lineupSource.url,
+        url,
         checkedAt: observedAt,
         note:
           billing === LineupBilling.HEADLINER
@@ -1549,7 +1553,6 @@ async function publishReviewedRoster(
             : "Reviewed official lineup additions",
       },
     });
-    fields.push(field);
   }
   if (scopedEffects || advanceSourceClock)
     await advanceEditionSourceClock(
