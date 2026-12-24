@@ -4,6 +4,9 @@ The planner's one-time attendance downloads include only editions marked Going
 or Maybe that have calendar-eligible dates. Favoriting a festival keeps it in
 the saved list but does not schedule it; Not going never adds it to a download.
 Season downloads also require published date evidence.
+Downloads and Google Calendar links name the country in the language of the
+page. The subscription feed has no page language and keeps the stored English
+name.
 
 From the signed-in planner, sync the plan and create a private subscription
 URL. Add the URL as a subscription in a calendar application, rather than

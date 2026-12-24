@@ -80,7 +80,7 @@ export function PersonalCalendar({ festivals }: { festivals: Festival[] }) {
           <a
             className="primaryButton"
             download="loud-weekend-my-calendar.ics"
-            href={`data:text/calendar;charset=utf-8,${encodeURIComponent(calendarFile(dated))}`}
+            href={`data:text/calendar;charset=utf-8,${encodeURIComponent(calendarFile(dated, language))}`}
           >
             {t.download}
           </a>

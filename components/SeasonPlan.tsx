@@ -100,7 +100,7 @@ export function SeasonCalendar({
       {dated.length > 0 && (
         <a
           className="outlineButton"
-          href={`data:text/calendar;charset=utf-8,${encodeURIComponent(calendarFile(dated))}`}
+          href={`data:text/calendar;charset=utf-8,${encodeURIComponent(calendarFile(dated, language))}`}
           download={`loud-weekend-${year}-plan.ics`}
         >
           {t.export}
