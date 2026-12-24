@@ -30,21 +30,21 @@ const notice = {
 const copy = {
   en: {
     facts: "Jun 17, 2027 – Jun 20, 2027 · Sample City, Belgium",
-    tickets: "Tickets: Sold out",
+    tickets: "Tickets: Festival pass sold out",
     undated: "Dates TBA · Belgium",
     unknown: "Tickets: Availability not verified",
     place: "Sample City, Belgium",
   },
   de: {
     facts: "17. Juni 2027 – 20. Juni 2027 · Sample City, Belgien",
-    tickets: "Tickets: Ausverkauft",
+    tickets: "Tickets: Festivalpass ausverkauft",
     undated: "Termine offen · Belgien",
     unknown: "Tickets: Verfügbarkeit nicht bestätigt",
     place: "Sample City, Belgien",
   },
   ru: {
     facts: "17 июн. 2027 г. – 20 июн. 2027 г. · Sample City, Бельгия",
-    tickets: "Билеты: Все билеты проданы",
+    tickets: "Билеты: Абонементы на фестиваль распроданы",
     undated: "Даты уточняются · Бельгия",
     unknown: "Билеты: Доступность не подтверждена",
     place: "Sample City, Бельгия",

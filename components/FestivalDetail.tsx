@@ -179,7 +179,7 @@ export function FestivalDetail({
               {t(
                 tickets.status === "available"
                   ? tickets.label
-                  : tickets.status === "free"
+                  : tickets.href === item.officialUrl
                     ? "festivalWebsite"
                     : "ticketsInfo",
               )}

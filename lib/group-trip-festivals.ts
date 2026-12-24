@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
+import { readPublicTicketStatus } from "./catalog/day-ticket-evidence.ts";
 import type { Festival } from "./domain/festival.ts";
 import { readApprovedEditionLifecyclesInSnapshot } from "./ingestion/edition-lifecycle-proposal-store.ts";
 
@@ -26,12 +27,13 @@ export function readGroupTripFestivals(db: PrismaClient, editionIds: string[]) {
         where: { id: { in: editionIds } },
         select: {
           id: true,
+          year: true,
           startDate: true,
           endDate: true,
           ticketStatus: true,
           ticketsUrl: true,
           recordState: true,
-          festival: { select: { officialUrl: true, city: true, countryCode: true } },
+          festival: { select: { slug: true, officialUrl: true, city: true, countryCode: true } },
         },
       });
       const current = editions.filter(({ recordState }) => recordState === "CURRENT");
@@ -39,9 +41,10 @@ export function readGroupTripFestivals(db: PrismaClient, editionIds: string[]) {
         tx,
         current.map(({ id }) => id),
       );
+      const ticketStatusOf = await readPublicTicketStatus(tx, current);
       return new Map(
         editions.map((edition): [string, GroupTripFestivalFacts] => {
-          const { festival, ticketStatus } = edition;
+          const { festival } = edition;
           // As on the edition page, only a current edition makes a ticket claim.
           const isCurrent = edition.recordState === "CURRENT";
           return [
@@ -52,9 +55,7 @@ export function readGroupTripFestivals(db: PrismaClient, editionIds: string[]) {
               countryCode: festival.countryCode,
               startDate: dateOnly(edition.startDate),
               endDate: dateOnly(edition.endDate),
-              ticketStatus: isCurrent
-                ? (ticketStatus.toLowerCase() as Lowercase<typeof ticketStatus>)
-                : "unknown",
+              ticketStatus: isCurrent ? ticketStatusOf(edition) : "unknown",
               ticketsUrl: (isCurrent && edition.ticketsUrl) || undefined,
               editionLifecycle: lifecycles.get(edition.id),
             },

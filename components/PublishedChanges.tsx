@@ -17,6 +17,7 @@ export function PublishedChanges({ categories, changes }: EditionHistoryEntry) {
     low: t("ticketsLow"),
     not_on_sale: t("ticketsNotOnSale"),
     sold_out: t("ticketsSoldOut"),
+    day_tickets_only: t("ticketsDayOnly"),
     sales_ended: t("ticketsSalesEnded"),
     free: t("ticketsFree"),
     unavailable: t("ticketsUnavailable"),

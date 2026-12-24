@@ -14,6 +14,8 @@ export type PublishedNotificationEvent = {
   payload: { editionYear: number; change: FestivalChange; dateChanges?: FestivalChange[] };
 };
 
+const passSoldOut = (status?: string) => status === "sold_out" || status === "day_tickets_only";
+
 const eventType = (change: FestivalChange): NotificationEventType | undefined => {
   if (change.kind === "artist_added" || change.kind === "headliner_added") return "ARTIST_ADDED";
   if (change.kind === "artist_removed" || change.kind === "headliner_removed")
@@ -23,7 +25,8 @@ const eventType = (change: FestivalChange): NotificationEventType | undefined =>
   // A changed ticket link alone does not establish that ordinary admission went on sale.
   if (change.kind === "ticket_status_changed") {
     if (change.after === "available") return "TICKETS_ON_SALE";
-    if (change.after === "sold_out") return "TICKETS_SOLD_OUT";
+    // Day tickets beside a sold-out pass are neither a new sale nor a second sellout.
+    if (passSoldOut(change.after) && !passSoldOut(change.before)) return "TICKETS_SOLD_OUT";
   }
 };
 
@@ -57,7 +60,13 @@ export function notificationEventsForChanges(
     let type = eventType(change);
     if (change.kind === "ticket_status_changed" && change.after === "low") type = "TICKETS_LOW";
     if (!type) return [];
-    const subject = isDate ? interval : change.after || change.before || change.field;
+    // Both sold-out states share one key, so a later change of the state cannot repeat the alert.
+    const isSellout = type === "TICKETS_SOLD_OUT";
+    const subject = isDate
+      ? interval
+      : isSellout
+        ? "sold_out"
+        : change.after || change.before || change.field;
     const label = isDate
       ? `festival dates ${datesMoved ? "moved" : "announced"}`
       : type.replaceAll("_", " ").toLocaleLowerCase();
@@ -67,7 +76,7 @@ export function notificationEventsForChanges(
         festivalId: `${festival.slug}:${editionYear}`,
         type,
         title: festival.name,
-        message: `${label}: ${subject}`,
+        message: isSellout ? "festival pass sold out" : `${label}: ${subject}`,
         url,
         occurredAt,
         payload: { editionYear, change, ...(isDate && { dateChanges }) },

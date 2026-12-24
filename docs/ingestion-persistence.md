@@ -428,7 +428,8 @@ and `ticketsUrl` to the required child and every other field to `entry`.
 The verifier runs once on both pages. It reports both document references
 in order and sets `ordinaryAdmission: true` only for unambiguous ordinary
 admission in the exact edition. Both ticket claims must come from the child.
-The supported states are `available`, `sold_out` and `not_on_sale`.
+The supported states are `available`, `low`, `sold_out`, `not_on_sale` and
+[`day_tickets_only`](ticket-states.md#sold-out-festival-pass).
 The parser's `ticketSupplement` binds `sourceUrl` to the entry, `ticketUrl`
 to the child and `editionYear` to the approved year. The public `ticketsUrl`
 can be a different same-origin HTTPS destination confirmed by the verifier.

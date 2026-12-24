@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { diffFestival } from "../lib/ingestion/diff.ts";
-import { notificationEventsForChanges } from "../lib/ingestion/notification-events.ts";
+import {
+  notificationEventsForChanges,
+  uniqueNotificationEvents,
+} from "../lib/ingestion/notification-events.ts";
 
 const at = "2026-12-01T10:00:00.000Z";
 const edition = {
@@ -71,4 +74,26 @@ test("only a transition to available stock announces ticket sales, once", () => 
       ),
       [],
     );
+});
+
+test("a pass sellout alerts once and day tickets never announce a sale", () => {
+  const history = (...states) =>
+    states
+      .slice(1)
+      .flatMap((after, index) =>
+        eventsFor({ ticketStatus: states[index] }, { ticketStatus: after }),
+      );
+  for (const state of ["sold_out", "day_tickets_only"])
+    assert.deepEqual(
+      history("available", state).map(({ dedupeKey, message }) => [dedupeKey, message]),
+      [["festival:test-fest:2027:TICKETS_SOLD_OUT:sold_out", "festival pass sold out"]],
+    );
+  assert.deepEqual(history("sold_out", "day_tickets_only", "sold_out"), []);
+  // Returned passes or an unclear check between the two states do not repeat the alert.
+  for (const between of ["available", "unknown", "unavailable"]) {
+    const events = history("low", "day_tickets_only", between, "sold_out");
+    const sellouts = events.filter(({ type }) => type === "TICKETS_SOLD_OUT");
+    assert.equal(sellouts.length, 2);
+    assert.equal(uniqueNotificationEvents(sellouts).length, 1);
+  }
 });

@@ -2,29 +2,56 @@
 
 Ticket states describe verified source observations, not the presence of a link:
 
-| Catalogue state | UI meaning | Offer availability |
+| Catalogue state | UI meaning | "Tickets available" filter |
 | --- | --- | --- |
-| `available` | Tickets available | InStock |
-| `low` | Few tickets left | LimitedAvailability |
-| `not_on_sale` | Sales have not started | Omitted |
-| `sold_out` | Explicit verified sellout | SoldOut |
-| `sales_ended` | Sales have ended | Omitted |
-| `unavailable` | Legacy/unspecified unavailability | Omitted |
-| `unknown` | Availability not verified | Omitted |
+| `available` | Tickets available | Yes |
+| `low` | Few tickets left | Yes |
+| `not_on_sale` | Sales have not started | No |
+| `sold_out` | Festival pass sold out | No |
+| `day_tickets_only` | Festival pass sold out, day tickets on sale | No |
+| `sales_ended` | Sales have ended | No |
+| `unavailable` | Legacy/unspecified unavailability: no ticket sale confirmed | No |
+| `unknown` | Availability not verified | No |
 
-An official ticket URL is required to emit any Offer or match the actionable-ticket
-filter. A known low-stock observation remains visible even without a usable link.
+[Free admission](ingestion/free-admission.md) has its own state. The filter also requires an official
+ticket URL. The structured data contains no Offer for any state. A known low-stock observation remains
+visible even without a usable link.
+
+## Sold-out festival pass
+
+`sold_out` describes the ordinary festival pass, not every ticket of the organizer. Both sold-out states
+link to the official ticket page or, without one, to the festival website.
+
+`day_tickets_only` needs official evidence for the pass sellout and for the current sale of day tickets.
+A stored program reports it with an excerpt that quotes both statements. Day tickets alone never prove
+`available`, and a sold-out pass alone stays `sold_out`.
+
+The public state needs an observation of `day_tickets_only` from the last four days, so its source needs
+the refresh policy `every_3_days` or `daily`. Without such an observation, visitors see the `sold_out`
+text, and the stored state does not change. After a failed or withheld check, the text about day tickets
+therefore stays until the last observation is four days old. The rule is in
+`lib/catalog/day-ticket-evidence.ts`.
+
+Do not keep a second ticket source for the edition that reports only the pass sellout. The two sources
+would replace each other's state, and every replacement adds an entry to the published history.
+
+## Changing states
+
 Legacy UNAVAILABLE database rows are **not** migrated to SOLD_OUT. In particular,
 source failures, absent URLs and ambiguous parser output must not manufacture a
 sellout. The reviewed ingestion contract and transactional publisher accept
 explicit states with the existing evidence and publication gates. No on-sale timestamp is inferred from a state.
 
-The enum migration is additive. Apply it before deploying the new application;
-old application versions can ignore new enum members, but do not remove enum
-members on rollback or rewrite historical evidence.
+The enum migration is additive. Apply it before deploying the new application.
+An older application ignores a new enum member only while no row contains it: a
+row with an unknown state makes the whole catalogue unreadable. Let a stored
+program report a new state only after the release that knows it is verified.
+Before a rollback behind that release, change such rows to a known state with a
+reviewed admin edit, for example `day_tickets_only` to `sold_out`. Do not remove
+enum members on rollback or rewrite historical evidence.
 
 Regression coverage: `tests/tickets.test.mjs` (EN/DE/RU rendering, filters and JSON-LD)
-and the ticket publication case in `tests/catalog-publication.e2e.test.ts` against
+and the ticket publication cases in `tests/catalog-publication.e2e.test.ts` against
 a guarded, disposable local database. No production provider calls are required.
 
 ## Reviewed ticket categories

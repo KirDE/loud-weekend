@@ -89,10 +89,12 @@ test("budget references require a single priced ordinary full pass for the selec
     { ...festival, editionYear: 2028 },
     { ...festival, ticketOffers: undefined },
     { ...festival, editionLifecycle: { lifecycle: "hiatus" } },
-    ...["sold_out", "sales_ended", "free", "unavailable"].map((ticketStatus) => ({
-      ...festival,
-      ticketStatus,
-    })),
+    ...["sold_out", "day_tickets_only", "sales_ended", "free", "unavailable"].map(
+      (ticketStatus) => ({
+        ...festival,
+        ticketStatus,
+      }),
+    ),
     ...[
       [published.offers[1]],
       [offer, { ...offer, key: "second-pass" }],

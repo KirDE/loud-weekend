@@ -59,7 +59,9 @@ export function budgetTicketReference(festival: Festival | undefined) {
     !published ||
     published.editionYear !== festival.editionYear ||
     festival.editionLifecycle?.lifecycle === "hiatus" ||
-    ["free", "sold_out", "sales_ended", "unavailable"].includes(festival.ticketStatus)
+    ["free", "sold_out", "day_tickets_only", "sales_ended", "unavailable"].includes(
+      festival.ticketStatus,
+    )
   )
     return undefined;
 
