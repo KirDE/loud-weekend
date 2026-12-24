@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { OPERATOR_ID } from "../../admin-operator-identity.ts";
-import { pageRosterEffects } from "../import-event-transport.mjs";
+import { candidateRosterLimit, pageRosterEffects } from "../import-event-transport.mjs";
 import { captureTimestamp } from "./capture.ts";
 import { dateReviewIntent } from "./review-date-plan.ts";
 import {
@@ -42,7 +42,7 @@ const receipt = z.strictObject({
     .array(
       z.strictObject({
         field: z.enum(["headliners", "lineup"]),
-        artistIds: z.array(z.string().min(1).max(128)).min(1).max(300),
+        artistIds: z.array(z.string().min(1).max(128)).min(1).max(candidateRosterLimit),
       }),
     )
     .min(1)

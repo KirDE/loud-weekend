@@ -3,6 +3,7 @@ import { editionDateProblem, isCalendarDate } from "../lib/domain/edition-dates.
 import {
   candidateDatePayloadFits,
   candidateResponseLimit,
+  candidateRosterLimit,
   pageRosterEffects,
   validDispatchEvent,
   validRosterEvidence,
@@ -439,7 +440,7 @@ function rosterInspection(body, event) {
       fields.has(field) ||
       !Array.isArray(artists) ||
       artists.length < 1 ||
-      artists.length > 300 ||
+      artists.length > candidateRosterLimit ||
       evidence?.field !== field ||
       !validRosterEvidence(evidence) ||
       (pageSequence &&

@@ -984,7 +984,20 @@ test("page roster transport carries source billing, sealed witnesses and the sig
   assert(!validDateRequest({ ...approval, effects: ready.effects }));
   assert(!validDateRequest({ ...approval, operation: "requeuePageSequenceRoster" }));
   assert(!validDateRequest({ ...approval, operation: "approveProgramCandidateEvent" }));
+  const firstLineup = (count) => {
+    const artists = Array.from({ length: count }, (_, index) => {
+      const name = `Synthetic Act ${index}`;
+      return { id: `artist_${index}`, name, billingText: name };
+    });
+    return {
+      ...ready,
+      additions: [{ ...ready.additions[0], artists }],
+      effects: ["appendRoster"],
+    };
+  };
+  assert.deepEqual(inspect(firstLineup(500)), firstLineup(500));
   for (const change of [
+    firstLineup(501),
     { effects: ["appendRoster"] },
     { effects: [...ready.effects, "provider"] },
     { pageEvidence: ready.pageEvidence.slice(0, 2) },
