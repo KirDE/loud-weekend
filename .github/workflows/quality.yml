@@ -105,6 +105,7 @@ jobs:
           tests/spotify-stats-worker.e2e.test.mjs
       - run: npm run test:logo-assets
       - run: npm run test:playlist-queue
+      - run: node --import tsx --test tests/admin-queue.e2e.test.ts
       - run: node --import tsx --test tests/youtube-recovery.e2e.test.ts
       - run: npm run test:sources
       - run: npm run test:catalog-db

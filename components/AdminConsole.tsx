@@ -7,9 +7,16 @@ import { correctionQueueLabel } from "./CorrectionQueue";
 
 import { AdminBiographyReview } from "./AdminBiographyReview";
 import { AdminSocialLinkReview } from "./AdminSocialLinkReview";
-import { useEffect, useMemo, useState } from "react";
+import { startTransition, useEffect, useMemo, useOptimistic, useState } from "react";
 import type { Festival } from "@/lib/domain/festival";
 import type { AuditEntry, ParserRun, ReviewChange } from "@/lib/admin";
+import {
+  adminQueueHref,
+  type AdminChangeView,
+  type AdminQueuePage,
+  type AdminQueueQuery,
+} from "@/lib/admin-queue";
+import { AdminQueuePager } from "./AdminQueuePager";
 import type { NewFestivalDraft } from "./SubmissionNewFestival";
 import type { FollowOnDraft } from "./SubmissionFollowOnEdition";
 import { SubmissionEditionLink } from "./SubmissionEditionLink";
@@ -57,6 +64,8 @@ export function AdminConsole({
   parserRuns,
   auditEntries,
   submissions: initialSubmissions,
+  queueQuery,
+  queues,
   editionOptions = [],
   sourceHealth = [],
   lifecycleTargets = [],
@@ -74,6 +83,8 @@ export function AdminConsole({
   parserRuns: (ParserRun & { id: string })[];
   auditEntries: AuditEntry[];
   submissions: Submission[];
+  queueQuery: AdminQueueQuery;
+  queues: { changes: AdminQueuePage; submissions: AdminQueuePage };
   editionOptions?: { slug: string; name: string; year: number; current: boolean }[];
   sourceHealth?: {
     id: string;
@@ -95,7 +106,14 @@ export function AdminConsole({
       ? { ...change, status, conflict: status === "conflict" }
       : change;
   });
-  const [submissions, setSubmissions] = useState(initialSubmissions);
+  const [changeView, setChangeView] = useOptimistic(queueQuery.view);
+  const [submissionEdits, setSubmissionEdits] = useState<Record<string, Partial<Submission>>>({});
+  const submissions = initialSubmissions.map((item) => ({
+    ...item,
+    ...submissionEdits[item.reference],
+  }));
+  const editSubmission = (reference: string, edit: Partial<Submission>) =>
+    setSubmissionEdits((items) => ({ ...items, [reference]: { ...items[reference], ...edit } }));
   const [notice, setNotice] = useState<Notice | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [artistQuery, setArtistQuery] = useState("");
@@ -166,9 +184,7 @@ export function AdminConsole({
         body: JSON.stringify({ decision: status === "approved" ? "approve" : "reject" }),
       });
       if (!response.ok) return setNotice({ key: failureKey(response.status, "submissionFailed") });
-      setSubmissions((items) =>
-        items.map((item) => (item.reference === reference ? { ...item, status } : item)),
-      );
+      editSubmission(reference, { status });
       setNotice({ key: "decisionNotice" });
     } catch {
       setNotice({ key: "submissionFailed" });
@@ -206,15 +222,11 @@ export function AdminConsole({
   ) => {
     let baseRevision: number;
     try {
-      const response = await fetch("/api/admin");
+      const resource = new URLSearchParams({ resourceKind, resourceKey });
+      const response = await fetch(`/api/admin?${resource}`);
       if (!response.ok)
         return setNotice({ key: failureKey(response.status, "revisionLoadFailed") });
-      const snapshot = await response.json();
-      const resource = snapshot.resources.find(
-        (item: { resourceKind: string; resourceKey: string }) =>
-          item.resourceKind === resourceKind.toUpperCase() && item.resourceKey === resourceKey,
-      );
-      baseRevision = resource?.revision ?? 0;
+      baseRevision = (await response.json()).revision;
     } catch {
       return setNotice({ key: "revisionLoadFailed" });
     }
@@ -233,8 +245,19 @@ export function AdminConsole({
     }
   };
 
-  const pending = changes.filter((item) => item.status === "pending").length;
-  const pendingSubmissions = submissions.filter((item) => item.status === "pending").length;
+  const showChanges = (view: AdminChangeView) =>
+    startTransition(() => {
+      setChangeView(view);
+      router.replace(adminQueueHref({ ...queueQuery, view, changes: 0 }), { scroll: false });
+    });
+
+  // The server counts every waiting row; decisions made on this page are not in that count yet.
+  const waiting = (item: { status: string }) => item.status === "pending";
+  const decidedChanges = initialChanges.filter(waiting).length - changes.filter(waiting).length;
+  const decidedSubmissions =
+    initialSubmissions.filter(waiting).length - submissions.filter(waiting).length;
+  const pending = queues.changes.pending - decidedChanges;
+  const pendingSubmissions = queues.submissions.pending - decidedSubmissions;
   const unhealthySources = sourceHealth.filter(
     (source) => source.consecutiveFailures > 0 || source.deprecatedAt,
   );
@@ -333,12 +356,23 @@ export function AdminConsole({
             ))}
             <div className="adminToolbar">
               <p>{ta("reviewHelp")}</p>
-              <select aria-label={ta("filter")}>
-                <option>{ta("allPending")}</option>
-                <option>{ta("conflicts")}</option>
-                <option>{ta("highConfidence")}</option>
+              <select
+                aria-label={ta("filter")}
+                value={changeView}
+                onChange={(event) => showChanges(event.target.value as AdminChangeView)}
+              >
+                <option value="pending">{ta("allPending")}</option>
+                <option value="conflicts">{ta("conflicts")}</option>
+                <option value="reviewed">{ta("reviewedChanges")}</option>
               </select>
             </div>
+            <AdminQueuePager
+              label={ta("review")}
+              page={queues.changes}
+              rows={changes.length}
+              decided={decidedChanges}
+              href={(start) => adminQueueHref({ ...queueQuery, changes: start })}
+            />
             {!changes.length && <p>{ta("noChanges")}</p>}
             {changes.map((change) => (
               <article className={`reviewCard ${change.status}`} key={change.id}>
@@ -380,6 +414,13 @@ export function AdminConsole({
 
         {section === "submissions" && (
           <div className="reviewList">
+            <AdminQueuePager
+              label={ta("submissions")}
+              page={queues.submissions}
+              rows={submissions.length}
+              decided={decidedSubmissions}
+              href={(start) => adminQueueHref({ ...queueQuery, submissions: start })}
+            />
             {!submissions.length && <p>{ta("noSubmissions")}</p>}
             {submissions.map((item) => (
               <article className={`reviewCard ${item.status}`} key={item.reference}>
@@ -426,35 +467,13 @@ export function AdminConsole({
                     editions={editionOptions}
                     currentEditions={editionOptions.filter((entry) => entry.current)}
                     draft={item.followOnDraft}
-                    onDraft={(followOnDraft) =>
-                      setSubmissions((items) =>
-                        items.map((submission) =>
-                          submission.reference === item.reference
-                            ? { ...submission, followOnDraft }
-                            : submission,
-                        ),
-                      )
-                    }
+                    onDraft={(followOnDraft) => editSubmission(item.reference, { followOnDraft })}
                     link={item.editionLink}
                     newFestivalDraft={item.newFestivalDraft}
                     onNewFestivalDraft={(newFestivalDraft) =>
-                      setSubmissions((items) =>
-                        items.map((submission) =>
-                          submission.reference === item.reference
-                            ? { ...submission, newFestivalDraft }
-                            : submission,
-                        ),
-                      )
+                      editSubmission(item.reference, { newFestivalDraft })
                     }
-                    onLinked={(editionLink) =>
-                      setSubmissions((items) =>
-                        items.map((submission) =>
-                          submission.reference === item.reference
-                            ? { ...submission, editionLink }
-                            : submission,
-                        ),
-                      )
-                    }
+                    onLinked={(editionLink) => editSubmission(item.reference, { editionLink })}
                   />
                 )}
               </article>

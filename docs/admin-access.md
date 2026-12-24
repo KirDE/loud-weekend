@@ -19,3 +19,9 @@ After deployment, smoke-test `/admin` and `/api/admin` as anonymous, an allowlis
 The separate correction queue uses the same allowlist and role checks. Its reports record the authenticated reviewer ID and decision timestamp in a single conditional update. Neither decision publishes catalogue data. Submitted evidence URLs are checked against existing official hosts and are never fetched by the application.
 
 The correction endpoint uses the existing submission salt (or authentication secret) to derive a rate-limit bucket; it does not retain a raw address. The trusted reverse proxy must set or remove `X-Real-IP` and prevent direct access to the app port. If the header is missing or invalid, reports share a fallback bucket. The global limit applies regardless of proxy configuration.
+
+## Review queue
+
+The queue opens with the pending changes. The filter switches to conflicts or to the review history. Pending festival submissions come before approved and rejected ones. Both lists show 100 rows per page, and the numbers in the navigation count every pending row, not only the loaded page. `GET /api/admin/` returns the newest 100 pending changes followed by the newest 100 decided ones; `queues` holds the totals.
+
+A draft must name the current revision of its resource. Read it with `GET /api/admin/?resourceKind=festival&resourceKey=<slug>`, which returns `{ "revision": 0 }` for a resource without approved changes. The `resources` list of the full response is limited to the 100 latest changes.

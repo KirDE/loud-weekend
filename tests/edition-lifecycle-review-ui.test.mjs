@@ -322,12 +322,18 @@ async function loadAdminConsole(hooks, refresh, fetcher) {
   });
   const module = { exports: {} };
   const deps = {
-    react: { useMemo: (fn) => fn(), ...hooks },
+    react: {
+      useMemo: (fn) => fn(),
+      useOptimistic: (value) => [value, () => {}],
+      startTransition: (run) => run(),
+      ...hooks,
+    },
     "next/navigation": { useRouter: () => ({ refresh }) },
     "react/jsx-runtime": require("react/jsx-runtime"),
     "./LanguageProvider": {
       useLanguage: () => ({ language: "ru", setLanguage() {}, ta: (v) => v }),
     },
+    "./AdminQueuePager": { AdminQueuePager: () => null },
     "./LifecycleReviewQueue": {
       LifecycleReviewQueue: (props) =>
         require("react").createElement("div", {
@@ -349,10 +355,21 @@ async function loadAdminConsole(hooks, refresh, fetcher) {
   return module.exports.AdminConsole;
 }
 
+function queueProps(pendingChanges) {
+  return {
+    queueQuery: { view: "pending", changes: 0, submissions: 0 },
+    queues: {
+      changes: { start: 0, total: pendingChanges, pending: pendingChanges },
+      submissions: { start: 0, total: 0, pending: 0 },
+    },
+  };
+}
+
 test("admin review section actually mounts canonical server-provided lifecycle targets", async () => {
   const render = await loadAdminConsole({ useState: (v) => [v, () => {}], useEffect() {} });
   const html = renderToStaticMarkup(
     render({
+      ...queueProps(0),
       festivals: [],
       artists: [],
       initialChanges: [],
@@ -396,6 +413,7 @@ for (const [status, code, message] of [
       log: { candidateId: id },
     });
     const props = {
+      ...queueProps(1),
       festivals: [{ name: "Example", slug: "example", editionYear: 2027, headliners: [] }],
       artists: [],
       initialChanges: [{ id: "old", status: "pending" }],

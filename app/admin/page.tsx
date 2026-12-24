@@ -4,6 +4,7 @@ import { readFollowOnDraft } from "@/lib/submission-follow-on-edition";
 import { readSubmissionEditionLink } from "@/lib/submission-edition-link";
 import { AdminConsole } from "@/components/AdminConsole";
 import { currentAdmin } from "@/lib/admin-access";
+import { parseAdminQueue } from "@/lib/admin-queue";
 import { adminSnapshot } from "@/lib/admin-store";
 import { getCatalog } from "@/lib/catalog/repository";
 import { db } from "@/lib/db";
@@ -13,10 +14,15 @@ import { redirect } from "next/navigation";
 export const metadata = { title: "Administration | Loud Weekend" };
 export const dynamic = "force-dynamic";
 
-export default async function AdminPage() {
+export default async function AdminPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   if (!(await currentAdmin())) redirect("/?admin=forbidden");
+  const queueQuery = parseAdminQueue(await searchParams);
   const [snapshot, { festivals, editions, artists }, ticketOfferEditions] = await Promise.all([
-    adminSnapshot(),
+    adminSnapshot(queueQuery),
     getCatalog(),
     listTicketOfferReviewEditions(db),
   ]);
@@ -26,6 +32,8 @@ export default async function AdminPage() {
   });
   return (
     <AdminConsole
+      queueQuery={queueQuery}
+      queues={snapshot.queues}
       lifecycleTargets={lifecycleTargets}
       ticketOfferEditions={ticketOfferEditions}
       editionOptions={editions.map(({ slug, name, editionYear, recordState }) => ({
