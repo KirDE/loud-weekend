@@ -107,6 +107,13 @@ still be corrected after the artist is removed from the roster. Each changed rec
 requires a newer source observation and writes a before/after audit in the
 same transaction. Replaying the same document is a no-op.
 
+A cancellation here does not change the roster. While the roster still announces the
+act, the festival, exact-year and artist pages keep it in their lists with the word
+"Cancelled". The number of acts on the festival page, the number of festivals on the
+artist page, the preview image and the search engine data leave it out. Acts can share
+a name, so the festival pages mark a name only when no act of that name plays. Result
+cards and playlists use the roster alone.
+
 Apply the additive migration before running the new application code. No
 allocations are backfilled. If edition dates are corrected, allocations for
 the old range are hidden until reviewed for the new dates. Rolling back the

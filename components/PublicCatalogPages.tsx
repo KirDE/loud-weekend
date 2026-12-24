@@ -9,10 +9,10 @@ import {
   festivalDateInterval,
   formatFestivalDateRange,
 } from "@/lib/festival-dates";
-import { lineupPresentation } from "@/lib/festival-lineup";
+import { cancelledNames, lineupPresentation } from "@/lib/festival-lineup";
 import { festivalPlace } from "@/lib/festival-place";
 import { StageTimetable } from "./StageTimetable";
-import { LineupByDay } from "./LineupByDay";
+import { CancelledMark, LineupByDay } from "./LineupByDay";
 import { FestivalPlaylistActions } from "./FestivalPlaylistActions";
 import type { PlaylistRefreshFailures } from "@/lib/catalog/playlist-refresh-readback";
 import type { Festival, PlaylistStatus } from "@/lib/domain/festival";
@@ -426,6 +426,7 @@ export function FestivalEditionContent({
       ? ticketPresentation(item)
       : undefined;
   const artists = [...item.headliners, ...item.lineup];
+  const cancelled = cancelledNames(item.lineupDays);
   const completeness = editionRecordCompleteness(item);
   const recordLabel = {
     complete: t.completeRecord,
@@ -522,9 +523,13 @@ export function FestivalEditionContent({
                 artistSlugs[artist] ? (
                   <Link key={artist} href={`/artists/${artistSlugs[artist]}/`}>
                     {artist}
+                    {cancelled.has(artist) && <CancelledMark />}
                   </Link>
                 ) : (
-                  <span key={artist}>{artist}</span>
+                  <span key={artist}>
+                    {artist}
+                    {cancelled.has(artist) && <CancelledMark />}
+                  </span>
                 ),
               )}
             </div>

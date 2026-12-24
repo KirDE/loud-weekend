@@ -84,6 +84,20 @@ export function announcedArtists(item: FestivalLineup) {
   return editionOnHiatus(item) ? [] : [...item.headliners, ...item.lineup];
 }
 
+/**
+ * Announced names that the reviewed day list reports as cancelled. The roster can still contain them.
+ * Different acts can share a name, so a name stays valid while one act of that name plays.
+ */
+export function cancelledNames(days: Festival["lineupDays"] = []) {
+  const playing = new Set(days.filter((day) => !day.cancelled).map((day) => day.artist));
+  return new Set(days.map((day) => day.artist).filter((name) => !playing.has(name)));
+}
+
+/** The same decision for one act, where its slug is known. */
+export function isCancelledAct(days: Festival["lineupDays"], artistSlug: string) {
+  return days?.some((day) => day.cancelled && day.artistSlug === artistSlug) ?? false;
+}
+
 export function hasAnnouncedLineup(item: FestivalLineup) {
   return announcedArtists(item).length > 0;
 }
