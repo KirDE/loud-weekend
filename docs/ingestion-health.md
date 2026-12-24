@@ -60,6 +60,26 @@ new binding revision. The review evidence of a pending candidate repeats the val
 - **Parser diagnostics** in the admin console lists each enabled source whose selected recipe reads an excerpt,
   and counts the full and unknown pages.
 
+## Current editions without dates or lineup
+
+**Parser diagnostics** in the admin console lists each current edition without dates or without announced acts, and
+one reason for each of its enabled sources. The reason uses only stored facts about the newest run of the source at
+its present address. It describes the source, not the missing field.
+
+| Reason | Stored fact |
+| --- | --- |
+| No active source | The edition has no enabled source |
+| No recipe selected or setup incomplete | [The importer cannot claim the source](#sources-the-importer-cannot-claim) |
+| Last check failed | The last check failed, also if only an optional step failed |
+| Not checked yet | No run is stored for this address |
+| Page read, but it shows another edition | The result names only other years, or an archive check found no newer edition |
+| Page read, nothing announced yet | The recipe [recognized a holding page](ingestion-persistence.md#homepage-archive-observations) |
+| Result waits for a review | The result is pending, also while on hold |
+| Reason unknown | Any other run, for example unchanged dates from a recipe that reads no lineup |
+
+Only "nothing announced yet" is a statement about the organizer. It needs an unchanged run of a recipe that was
+selected with `storedVerification.noAnnouncement`. A failed check never means that the organizer is late.
+
 ## Sources the importer cannot claim
 
 `due-health` returns counts only. `unknownParserKeys` counts enabled sources without a selected recipe or

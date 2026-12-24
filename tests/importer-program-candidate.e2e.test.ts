@@ -104,7 +104,7 @@ import type { FestivalCandidate } from "../lib/ingestion/types.ts";
 // Exercise the installed JavaScript review client in the real HTTP fixture.
 import { runDateReviewClient } from "../scripts/lineup-review-client.mjs";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
-import { sourceCheckedAt } from "./support/source-check.ts";
+import { missingFactReason, sourceCheckedAt } from "./support/source-check.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());
@@ -3232,6 +3232,11 @@ test("a recognized holding page stays quiet and repairs only with independent co
   assert.equal(other.capture.stagedAttempt, null);
   assert.deepEqual(await f.publications(), []);
   assert.deepEqual(await f.baseline(), original);
+  // Only a recognized holding page tells operators that the organizer has announced nothing.
+  await db.lineupEntry.deleteMany({ where: { editionId: f.edition.id } });
+  assert.equal(await missingFactReason(db, f.edition.id), "checkFailed");
+  assert.deepEqual((await f.observe()).result, { status: "unchanged" });
+  assert.equal(await missingFactReason(db, f.edition.id), "nothingAnnounced");
 });
 
 test("a verified no-fact program holds once and repairs the parser with no publication authority", async (t) => {

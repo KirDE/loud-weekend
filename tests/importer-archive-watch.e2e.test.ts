@@ -51,7 +51,7 @@ import {
   mediaArchiveFixtureRecipe,
 } from "./support/recipe-media-archive.ts";
 import { reviewedRecapFixtureRecipe } from "./support/recipe-reviewed-recap.ts";
-import { sourceCheckedAt } from "./support/source-check.ts";
+import { missingFactReason, sourceCheckedAt } from "./support/source-check.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());
@@ -519,6 +519,7 @@ test("native known archives acknowledge daily success without candidates or revi
     assert.equal(audit.actorId, null);
   }
   assert.equal(await sourceCheckedAt(db, fixture.scope.editionId), null);
+  assert.equal(await missingFactReason(db, fixture.scope.editionId), "otherEditionRead");
   await fixture.noEffects();
 });
 
