@@ -11,7 +11,7 @@ export type PublishedNotificationEvent = {
   message: string;
   url: string;
   occurredAt: string;
-  payload: { editionYear: number; change: FestivalChange };
+  payload: { editionYear: number; change: FestivalChange; dateChanges?: FestivalChange[] };
 };
 
 const eventType = (change: FestivalChange): NotificationEventType | undefined => {
@@ -20,18 +20,18 @@ const eventType = (change: FestivalChange): NotificationEventType | undefined =>
     return "ARTIST_CANCELLED";
   if (change.kind === "date_changed") return "FESTIVAL_DATE_MOVED";
   if (change.kind === "timetable_published") return "TIMETABLE_PUBLISHED";
+  // A changed ticket link alone does not establish that ordinary admission went on sale.
   if (change.kind === "ticket_status_changed") {
     if (change.after === "available") return "TICKETS_ON_SALE";
     if (change.after === "sold_out") return "TICKETS_SOLD_OUT";
   }
-  if (change.kind === "tickets_changed") return "TICKETS_ON_SALE";
 };
 
 const stablePart = (value?: string) =>
   encodeURIComponent((value || "none").normalize("NFKC").trim().toLocaleLowerCase("en-US"));
 
 export function notificationEventsForChanges(
-  festival: Pick<Festival, "slug" | "name" | "editionYear" | "startDate" | "ticketStatus">,
+  festival: Pick<Festival, "slug" | "name" | "editionYear" | "startDate" | "endDate">,
   changes: FestivalChange[],
   occurredAt: string,
 ): PublishedNotificationEvent[] {
@@ -43,28 +43,34 @@ export function notificationEventsForChanges(
   const linkYear = parseSeasonYear(String(festival.editionYear));
   const seriesUrl = `https://loudweekend.eu/festivals/${festival.slug}`;
   const url = linkYear === undefined ? seriesUrl : `${seriesUrl}/${linkYear}/`;
-  // Use the resulting state so a later verified transition to paid tickets
-  // can still announce sales, while ancillary URL changes never invent them.
-  const freeAdmission =
-    (changes.find((c) => c.kind === "ticket_status_changed" && c.field === "ticketStatus")?.after ??
-      festival.ticketStatus) === "free";
+  // Both dates form one interval: its first change carries the only event, with the resulting dates.
+  const dateChanges = changes.filter(({ kind }) => kind === "date_changed");
+  const dateAfter = (name: "startDate" | "endDate") =>
+    dateChanges.find(({ field }) => field === name)?.after ?? festival[name];
+  const interval = [...new Set([dateAfter("startDate"), dateAfter("endDate")])]
+    .filter(Boolean)
+    .join(" to ");
+  const datesMoved = dateChanges.some(({ before }) => before);
   return changes.flatMap((change) => {
-    if (freeAdmission && ["tickets_changed", "ticket_status_changed"].includes(change.kind))
-      return [];
+    const isDate = change.kind === "date_changed";
+    if (isDate && change !== dateChanges[0]) return [];
     let type = eventType(change);
     if (change.kind === "ticket_status_changed" && change.after === "low") type = "TICKETS_LOW";
     if (!type) return [];
-    const subject = change.after || change.before || change.field;
+    const subject = isDate ? interval : change.after || change.before || change.field;
+    const label = isDate
+      ? `festival dates ${datesMoved ? "moved" : "announced"}`
+      : type.replaceAll("_", " ").toLocaleLowerCase();
     return [
       {
         dedupeKey: `festival:${festival.slug}:${editionYear}:${type}:${stablePart(subject)}`,
         festivalId: `${festival.slug}:${editionYear}`,
         type,
         title: festival.name,
-        message: `${type.replaceAll("_", " ").toLocaleLowerCase()}: ${subject}`,
+        message: `${label}: ${subject}`,
         url,
         occurredAt,
-        payload: { editionYear, change },
+        payload: { editionYear, change, ...(isDate && { dateChanges }) },
       },
     ];
   });
@@ -86,15 +92,10 @@ export function reviewedAdmissionEffects(
   festival: Parameters<typeof notificationEventsForChanges>[0],
   reviewedChanges: (FestivalChange & { evidence: unknown })[],
   observedAt: string,
-  observedStock: "available" | "soldOut" | "unknown" | undefined,
 ) {
   const changes = reviewedChanges.map(({ evidence: _evidence, ...change }) => change);
-  const notificationChanges =
-    observedStock === "available"
-      ? changes
-      : changes.filter(({ kind }) => kind !== "tickets_changed");
   const notifications = uniqueNotificationEvents(
-    notificationEventsForChanges(festival, notificationChanges, observedAt),
+    notificationEventsForChanges(festival, changes, observedAt),
   );
   return { changes, notifications, playlistJobs: 0 };
 }

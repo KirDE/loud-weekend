@@ -423,7 +423,7 @@ test("ordinary date no-op keeps anchored cadence; a protected correction survive
   assert.deepEqual(publication.affectedArtistIds, []);
   assert.equal(publication.lineupChanged, false);
   assert.equal(publication.playlistRefresh, null);
-  assert.equal(publication.notificationOutbox.length, 2);
+  assert.equal(publication.notificationOutbox.length, 1);
   assert(
     publication.notificationOutbox.every(
       ({ event }) =>
@@ -597,7 +597,7 @@ test("Clawdbie reviews an exact date event, explicitly confirms the correction a
   });
   assert.deepEqual(publication.fields, ["startDate", "endDate"]);
   assert.equal(publication.playlistRefresh, null);
-  assert.equal(publication.notificationOutbox.length, 2);
+  assert.equal(publication.notificationOutbox.length, 1);
   assert.deepEqual(await f.state(), staged.state);
   await purgeExpiredRecipeCaptureBodies(
     db,

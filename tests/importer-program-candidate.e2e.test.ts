@@ -3534,10 +3534,9 @@ test("known-date approval binds exact whole-candidate evidence and applies the s
   const notifications = publication.notificationOutbox.map(
     ({ event }) => event as unknown as PublishedNotificationEvent,
   );
-  assert.deepEqual(notifications.map(({ type, payload }) => [type, payload.change.after]).sort(), [
-    ["ARTIST_ADDED", f.addition.name],
-    ["FESTIVAL_DATE_MOVED", "2027-07-08"],
-    ["FESTIVAL_DATE_MOVED", "2027-07-11"],
+  assert.deepEqual(notifications.map(({ type, message }) => [type, message]).sort(), [
+    ["ARTIST_ADDED", "artist added: " + f.addition.name],
+    ["FESTIVAL_DATE_MOVED", "festival dates moved: 2027-07-08 to 2027-07-11"],
   ]);
   assert(notifications.every(({ payload }) => payload.editionYear === editionYear));
   const provenance = await db.editionProvenance.findMany({

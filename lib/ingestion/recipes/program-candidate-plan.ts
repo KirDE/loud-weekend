@@ -267,11 +267,6 @@ export async function planProgramCandidate(
     result.reviewReasons.push("Administrator refresh requires review of changes");
     for (const change of result.changes) change.reviewRequired = true;
   }
-  // Navigation alone does not establish that ordinary admission is on sale.
-  const notificationChanges =
-    candidate.ticketStatus === "available" || candidate.ticketStatus === "low"
-      ? result.changes
-      : result.changes.filter(({ kind }) => kind !== "tickets_changed");
   return {
     status: "planned" as const,
     result,
@@ -285,6 +280,6 @@ export async function planProgramCandidate(
     notificationEvents:
       announcementDecision && announcementDecision !== "ordinaryAdmission"
         ? []
-        : notificationEventsForChanges(current, notificationChanges, result.fetchedAt),
+        : notificationEventsForChanges(current, result.changes, result.fetchedAt),
   };
 }

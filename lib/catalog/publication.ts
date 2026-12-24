@@ -1353,7 +1353,7 @@ async function scopedLineupPublicationEffects(
       recordState: "CURRENT",
       festival: { slug: input.festivalSlug },
     },
-    select: { ticketStatus: true, festival: { select: { slug: true, name: true } } },
+    select: { festival: { select: { slug: true, name: true } } },
   });
   const createdNames = new Map(created?.artists.map(({ id, name }) => [id, name]));
   if (
@@ -1378,11 +1378,7 @@ async function scopedLineupPublicationEffects(
   return {
     observedAt,
     notificationEvents: notificationEventsForChanges(
-      {
-        ...edition.festival,
-        editionYear: input.editionYear,
-        ticketStatus: edition.ticketStatus.toLowerCase() as Lowercase<TicketStatus>,
-      },
+      { ...edition.festival, editionYear: input.editionYear },
       artistIds.map((id) => ({
         kind: "artist_added",
         field: "lineup",
@@ -1535,7 +1531,6 @@ type ReviewedSourceFields = {
   editionYear: number;
   changes: ReviewedAdmissionChange[];
   observedAt: string;
-  observedStock: "available" | "soldOut" | "unknown" | undefined;
   reviewedAt: string;
   evidence: unknown;
 };
@@ -1551,7 +1546,7 @@ export function publishReviewedLinkedAdmission(
 /** Apply the reviewed interval and its normal date-change effects. */
 export function publishReviewedDateInterval(
   db: Prisma.TransactionClient,
-  input: Omit<ReviewedSourceFields, "observedStock" | "changes"> & {
+  input: Omit<ReviewedSourceFields, "changes"> & {
     changes: ReviewedDateChange[];
   },
 ) {
@@ -1562,7 +1557,7 @@ export function publishReviewedDateInterval(
     )
   )
     throw new Error("Invalid reviewed date interval change");
-  return applyReviewedSourceFields(db, { ...input, observedStock: undefined });
+  return applyReviewedSourceFields(db, input);
 }
 
 async function applyReviewedSourceFields(
@@ -1648,11 +1643,10 @@ async function applyReviewedSourceFields(
         name: applied.festivalName,
         editionYear,
         startDate: isoDate(applied.edition.startDate) ?? undefined,
-        ticketStatus: applied.edition.ticketStatus.toLowerCase() as Lowercase<TicketStatus>,
+        endDate: isoDate(applied.edition.endDate) ?? undefined,
       },
       changes,
       input.observedAt,
-      input.observedStock,
     ).notifications,
   );
   return { status: "published" as const, publicationId: publication.id };
