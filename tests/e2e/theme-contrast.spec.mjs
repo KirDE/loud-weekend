@@ -221,6 +221,35 @@ test("planner calendar cards keep readable text and a complete focus frame", asy
   }
 });
 
+test("related festival cards stay readable when hovered or focused", async ({ page, baseURL }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const cards = page.locator(".recommendations a");
+  const card = cards.nth(1);
+  for (const theme of ["light", "dark"]) {
+    await page.context().addCookies([{ name: "lw_theme", value: theme, url: baseURL }]);
+    await page.goto("/en/festivals/synthetic-fest/");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await expect(card.locator("span")).not.toBeEmpty();
+    const inspectText = async (state) => {
+      for (const part of ["strong", "span"]) {
+        const contrast = await textContrast(card.locator(part));
+        expect.soft(contrast, `${theme} ${state} ${part}`).toBeGreaterThanOrEqual(4.5);
+      }
+    };
+    await expect(card).not.toHaveCSS("background-color", "rgb(215, 255, 63)");
+    await inspectText("default");
+    await card.hover();
+    await expect(card).toHaveCSS("background-color", "rgb(215, 255, 63)");
+    await inspectText("hover");
+    await page.mouse.move(0, 0);
+    await cards.first().focus();
+    await page.keyboard.press("Tab");
+    await expect(card).toBeFocused();
+    await expect(card).toHaveCSS("background-color", "rgb(215, 255, 63)");
+    await inspectText("focus");
+  }
+});
+
 const playlistCopy = {
   en: "Create private Spotify playlist",
   de: "Private Spotify-Playlist erstellen",
