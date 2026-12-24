@@ -8,7 +8,7 @@ import { transform } from "esbuild";
 import { socialPreviewMetadata } from "../lib/social-preview.ts";
 import { editionKey } from "../lib/catalog/freshness.ts";
 import { editionOnHiatus } from "../lib/edition-lifecycle.ts";
-import { lineupDayProfileSlugs } from "../lib/festival-lineup.ts";
+import { lineupDayProfileSlugs, lineupProfiles } from "../lib/festival-lineup.ts";
 import { editionRecordCompleteness } from "../lib/edition-status.ts";
 import { readEditionHistory } from "../lib/catalog/public-history.ts";
 import { EditionHistory } from "../components/EditionHistory.tsx";
@@ -83,7 +83,7 @@ function loadPage(
         throw new Error("NEXT_NOT_FOUND");
       },
     },
-    "@/lib/festival-lineup": { lineupDayProfileSlugs },
+    "@/lib/festival-lineup": { lineupDayProfileSlugs, lineupProfiles },
     "@/lib/social-preview": { socialPreviewMetadata },
     "@/lib/catalog/arrival-facts": {
       readArrivalFacts: async () => {

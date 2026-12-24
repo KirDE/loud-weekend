@@ -10,7 +10,7 @@ export async function generateMetadata({
   params: Promise<{ code: string }>;
 }): Promise<Metadata> {
   const code = (await params).code.toUpperCase();
-  const { festivals } = await getCatalog();
+  const { festivals } = await getCatalog({ includeComparisonTripFacts: true });
   const items = festivals.filter((item) => item.countryCode === code);
   return items.length
     ? {

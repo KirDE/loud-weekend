@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import { readEditionHistory } from "@/lib/catalog/public-history";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { lineupDayProfileSlugs } from "@/lib/festival-lineup";
+import { lineupDayProfileSlugs, lineupProfiles } from "@/lib/festival-lineup";
 import { FestivalDetail } from "@/components/FestivalDetail";
 import { readCampingFacts } from "@/lib/catalog/camping-facts";
 import { socialPreviewMetadata } from "@/lib/social-preview";
@@ -26,7 +26,7 @@ export async function generateMetadata({
 }: {
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
-  const { festivals } = await getCatalog();
+  const { festivals } = await getCatalog({ includeFreshness: true });
   const requestedSlug = (await params).slug;
   const festival = festivals.find(({ slug }) => slug === requestedSlug);
   if (!festival) return {};
@@ -63,7 +63,8 @@ export default async function FestivalPage({ params }: { params: Promise<{ slug:
       ? []
       : await readEditionHistory(db, item.slug, item.editionYear, item.officialUrl);
   const event = festivalMusicEvent(item);
-  const artistSlugs = Object.fromEntries(artists.map(({ name, slug }) => [name, slug]));
+  const profiles = lineupProfiles(item, artists);
+  const artistSlugs = Object.fromEntries(profiles.map(({ name, slug }) => [name, slug]));
   return (
     <>
       {event && (
@@ -82,7 +83,7 @@ export default async function FestivalPage({ params }: { params: Promise<{ slug:
         artistSlugs={artistSlugs}
         lineupDayArtistSlugs={lineupDayProfileSlugs(item.lineupDays, artists)}
         artistPopularity={Object.fromEntries(
-          artists.map((artist) => [artist.name, artist.spotifyStats?.popularity ?? null]),
+          profiles.map((artist) => [artist.name, artist.spotifyStats?.popularity ?? null]),
         )}
         playlist={playlists[item.slug]}
         playlistRefreshFailures={failures}

@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -149,6 +149,21 @@ test("database reads do not retain a process-lifetime catalogue snapshot", async
       where: { slug: before.festivals[0].slug },
       data: { name: originalName },
     });
+  }
+});
+
+test("a catalogue read loads full artist rows once, not again for every lineup entry", async () => {
+  const client = createPrismaClient({
+    log: [{ emit: "event", level: "query" }],
+  }) as PrismaClient<Prisma.PrismaClientOptions, "query">;
+  const queries: string[] = [];
+  client.$on("query", ({ query }) => queries.push(query));
+  try {
+    const { festivals } = await readCatalog({ database: client });
+    assert.deepEqual(festivals[0].headliners, festival.headliners);
+    assert.equal(queries.filter((query) => query.includes('"biography"')).length, 1);
+  } finally {
+    await client.$disconnect();
   }
 });
 

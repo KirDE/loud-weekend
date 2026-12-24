@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import { readEditionHistory } from "@/lib/catalog/public-history";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { lineupDayProfileSlugs } from "@/lib/festival-lineup";
+import { lineupDayProfileSlugs, lineupProfiles } from "@/lib/festival-lineup";
 import type { Language } from "@/components/LanguageProvider";
 import { FestivalDetail } from "@/components/FestivalDetail";
 import { supportedLanguages } from "@/lib/catalog/public";
@@ -24,7 +24,7 @@ export async function generateMetadata({
   params: Promise<{ lang: string; slug: string }>;
 }): Promise<Metadata> {
   const { lang, slug } = await params;
-  const { festivals } = await getCatalog();
+  const { festivals } = await getCatalog({ includeFreshness: true });
   const festival = festivals.find((item) => item.slug === slug);
   if (!festival || !supportedLanguages.includes(lang as Language)) return {};
   const canonical = `/${lang}/festivals/${festival.slug}/`;
@@ -69,7 +69,8 @@ export default async function LocalizedFestivalPage({
       ? []
       : await readEditionHistory(db, item.slug, item.editionYear, item.officialUrl);
   const event = festivalMusicEvent(item, lang as Language);
-  const artistSlugs = Object.fromEntries(artists.map(({ name, slug }) => [name, slug]));
+  const profiles = lineupProfiles(item, artists);
+  const artistSlugs = Object.fromEntries(profiles.map(({ name, slug }) => [name, slug]));
   return (
     <>
       {event && (
@@ -88,7 +89,7 @@ export default async function LocalizedFestivalPage({
         artistSlugs={artistSlugs}
         lineupDayArtistSlugs={lineupDayProfileSlugs(item.lineupDays, artists)}
         artistPopularity={Object.fromEntries(
-          artists.map((artist) => [artist.name, artist.spotifyStats?.popularity ?? null]),
+          profiles.map((artist) => [artist.name, artist.spotifyStats?.popularity ?? null]),
         )}
         playlist={playlists[item.slug]}
         playlistRefreshFailures={failures}
