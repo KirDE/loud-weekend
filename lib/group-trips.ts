@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { readGroupTripFestivals } from "./group-trip-festivals";
 
 const maxOwnedTrips = 15;
 const maxOptions = 12;
@@ -172,8 +173,8 @@ export function setGroupTripVote(
   });
 }
 
-export function readGroupTrip(db: PrismaClient, userId: string, tripId: string) {
-  return db.$transaction(async (tx) => {
+export async function readGroupTrip(db: PrismaClient, userId: string, tripId: string) {
+  const { options, ...view } = await db.$transaction(async (tx) => {
     const trip = await lockTrip(tx, tripId);
     const role = await tripRole(tx, trip, userId);
     if (!role) throw new GroupTripError("missing");
@@ -181,6 +182,7 @@ export function readGroupTrip(db: PrismaClient, userId: string, tripId: string) 
       where: { tripId },
       orderBy: [
         { edition: { year: "asc" } },
+        { edition: { startDate: { sort: "asc", nulls: "last" } } },
         { edition: { festival: { name: "asc" } } },
         { editionId: "asc" },
       ],
@@ -247,6 +249,18 @@ export function readGroupTrip(db: PrismaClient, userId: string, tripId: string) 
       })),
     };
   });
+  const festivals = await readGroupTripFestivals(
+    db,
+    options.map(({ editionId }) => editionId),
+  );
+  return {
+    ...view,
+    options: options.flatMap((option) => {
+      const festival = festivals.get(option.editionId);
+      // An edition deleted in between has taken its option with it.
+      return festival ? [{ ...option, ...festival }] : [];
+    }),
+  };
 }
 
 export async function listGroupTrips(db: PrismaClient, userId: string) {

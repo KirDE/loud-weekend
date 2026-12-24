@@ -118,6 +118,10 @@ test("mobile owner shares a private edition vote with an invited account and can
         await owner.page.getByRole("button", { name: t.create }).click();
         const group = owner.page.getByRole("region", { name: "Browser fixture trip" });
         await expect(group).toBeVisible();
+        await expect(group.getByRole("link", { name: "Synthetic Fest 2027" })).toHaveAttribute(
+          "href",
+          "/festivals/synthetic-fest/2027/",
+        );
         const apiIndex = await owner.context.request.get("/api/group-trips/");
         const {
           trips: [{ id }],

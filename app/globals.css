@@ -702,6 +702,7 @@
 }
 
 .editionHistory a,
+.groupTripOptions a,
 .siteInformation a {
   text-decoration: underline;
 }
