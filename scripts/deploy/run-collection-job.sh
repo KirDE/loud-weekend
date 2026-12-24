@@ -17,8 +17,11 @@ case "$job" in
     "$current/.runtime/node" --experimental-strip-types scripts/refresh-spotify-stats.mjs > "$output/latest.json.tmp"
     mv -f "$output/latest.json.tmp" "$output/latest.json" ;;
   source-monitor)
-    "$current/.runtime/node" scripts/check-festival-sources.mjs > "$output/latest.json.tmp"
-    mv -f "$output/latest.json.tmp" "$output/latest.json" ;;
+    # Exit 1 with a report means review is required; a run that breaks earlier prints no report.
+    status=0
+    "$current/.runtime/node" scripts/check-festival-sources.mjs > "$output/latest.json.tmp" || status=$?
+    if [[ -s "$output/latest.json.tmp" ]]; then mv -f "$output/latest.json.tmp" "$output/latest.json"; fi
+    exit "$status" ;;
   playlists-db)
     "$current/.runtime/node" --experimental-strip-types scripts/playlist-provider-worker.ts spotify ;;
   playlists-youtube)
