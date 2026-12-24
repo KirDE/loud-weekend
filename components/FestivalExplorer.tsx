@@ -26,6 +26,7 @@ import {
 } from "@/lib/discovery-share";
 import { DiscoveryDateFilters } from "./DiscoveryDateFilters";
 import { DiscoveryEmptyState } from "./DiscoveryEmptyState";
+import { FilterResultStatus } from "./FilterResultStatus";
 import { datesFromQuery, matchesDiscoveryDates, removeDateQuery } from "@/lib/discovery-dates";
 import { FestivalComparison } from "./FestivalComparison";
 import { useLocalPlanner } from "./LocalPlanner";
@@ -126,7 +127,10 @@ export function FestivalExplorer({
     () => shareableFavoriteSlugs(favoriteKeys, discoveryLineups),
     [favoriteKeys, discoveryLineups],
   );
+  const [filterChange, setFilterChange] = useState(0);
   const updateFilters = (patch: Partial<DiscoveryPreferences>) => {
+    // Another order keeps the same results.
+    if (!("sort" in patch)) setFilterChange((change) => change + 1);
     if (!isLinked) {
       planner.updateSavedFilters(patch);
       return;
@@ -314,6 +318,7 @@ export function FestivalExplorer({
   };
 
   const clearFilters = () => {
+    setFilterChange((change) => change + 1);
     if (isLinked) {
       const url = new URL(window.location.href);
       if (shared) removeDiscoveryQuery(url);
@@ -473,6 +478,7 @@ export function FestivalExplorer({
             {t("officialTicketsOnly")}
           </label>
         </div>
+        <FilterResultStatus change={filterChange} count={visible.length} />
       </div>
       <p className="srOnly" role="status" aria-live="polite" aria-atomic="true">
         {comparisonStatus && t(comparisonStatus.key, comparisonStatus.values)}
