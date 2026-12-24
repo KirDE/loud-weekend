@@ -120,6 +120,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   add("/submit/");
   for (const topic of guideTopics) addLocalized(`/guides/${topic}/`);
   for (const language of supportedLanguages) {
+    add(`/${language}/announcements/`);
     add(`/${language}/about/`);
     add(`/${language}/faq/`);
   }

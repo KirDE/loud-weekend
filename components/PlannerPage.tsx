@@ -17,6 +17,7 @@ import { FestivalViews } from "./FestivalViews";
 import { SeasonNavigation } from "./SeasonNavigation";
 import { calendarEligible, calendarFile, isCalendarAttendance } from "@/lib/planning";
 import { editionOnHiatus } from "@/lib/edition-lifecycle";
+import { publicHistoryCopy } from "@/lib/catalog/public-history-copy";
 import { useLanguage, translate, type Language } from "./LanguageProvider";
 
 type PlannerLabels = {
@@ -564,6 +565,10 @@ export function PlannerPage({
           <SeasonNavigation years={years} />
           <Link className="textLink" href="/group-trips/">
             {{ en: "Group trips", de: "Gruppenreisen", ru: "Групповые поездки" }[language]}
+          </Link>
+          {" · "}
+          <Link className="textLink" href={`/${language}/announcements/`}>
+            {publicHistoryCopy[language].timeline}
           </Link>
         </div>
         <PlannerReset

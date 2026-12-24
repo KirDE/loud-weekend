@@ -596,7 +596,7 @@ export function FestivalExplorer({
                       ? t("editionHiatus")
                       : artistCount
                         ? `${artistCount} ${t("announcedActs")}`
-                        : t("followUpdates")}
+                        : null}
                   </span>
                   <b>{t("explore")} →</b>
                 </div>
