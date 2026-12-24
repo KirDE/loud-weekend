@@ -409,6 +409,38 @@ test("a native partial announcement appends new canonical names once and keeps o
   assert.deepEqual(await fixture.effects(), effects);
 });
 
+test("a partial announcement reuses an existing artist whose spelling differs by a trailing dot", async (t) => {
+  const fixture = await continuationFixture(t, "spelling");
+  const [variant, unknown] = fixture.whereNames;
+  const existing = await fixture.createArtist(`${variant.name}.`, variant.slug);
+  await db.artist.update({
+    where: { id: existing.id },
+    data: {
+      identityState: "LINKED",
+      identities: { create: { provider: "fixture", externalId: variant.slug } },
+    },
+  });
+  await fixture.select(fixture.changedBody);
+  const event = await fixture.stage();
+  const ready = await fixture.inspect(event);
+  assert(ready.status === "ready", JSON.stringify(ready));
+  assert.deepEqual(ready.proof.additions, [
+    { artistId: existing.id, billingText: variant.name },
+    { billingText: unknown.name, officialActPath: unknown.path, ownerCount: 0 },
+  ]);
+  const receipt = await fixture.approve(event, ready.proof.proofSha256);
+  assert(receipt.status === "approved" && receipt.publicationId);
+  const created = await fixture.created();
+  assert.deepEqual(
+    created.map(({ name }) => name),
+    [unknown.name],
+  );
+  assert.deepEqual(
+    (await fixture.roster()).slice(3).map(({ artistId }) => artistId),
+    [existing.id, created[0].id],
+  );
+});
+
 test("missing continuation, date drift and identity collisions cannot produce a partial publication", async (t) => {
   const fixture = await continuationFixture(t, "blocked");
   const noMarker = fixture.changedBody.replace(continuationText, "Lineup complete");

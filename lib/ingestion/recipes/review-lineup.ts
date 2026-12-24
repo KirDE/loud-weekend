@@ -418,7 +418,7 @@ async function resolveEventLineupIntent(
   if (globalArtists.length > MAX_ROSTER_PROOF_ARTISTS)
     return blocked("rosterIdentityNotEstablished");
 
-  const lookup = artistAliasIndex(globalArtists);
+  const lookup = artistAliasIndex(globalArtists, { orthography: true });
   const selections: { billingText: string; artistId: string }[] = [];
   const pendingNames: string[] = [];
   for (const billingText of lineup.value) {
