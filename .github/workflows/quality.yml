@@ -81,6 +81,8 @@ jobs:
           python-version: "3.13"
       - run: npm ci
       - run: npx prisma migrate deploy
+      - name: Verify that schema.prisma matches the migrated database
+        run: npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
       - name: Verify disposable backup restore
         run: bash tests/disposable-restore.sh
       - name: Verify native parser program selection
