@@ -82,6 +82,7 @@ class FilelessWorkerTests(unittest.TestCase):
             (),
             {
                 "content": True,
+                "status_code": 200,
                 "raise_for_status": lambda self: None,
                 "json": lambda self: {
                     "items": [{"item": {"uri": value["track_uris"][0]}}],

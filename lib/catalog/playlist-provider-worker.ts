@@ -13,6 +13,7 @@ import {
 } from "./playlist-queue.ts";
 import { youtubeHoldReasons, playlistFailure, type PlaylistStage } from "./playlist-failure.ts";
 import { requestedProviders, type PlaylistProvider } from "./playlist-provider-scope.ts";
+import { isProviderPaused, pauseProvider } from "./provider-pause.ts";
 export { requestedProviders, type PlaylistProvider } from "./playlist-provider-scope.ts";
 type ParentSchedule = {
   status: string;
@@ -113,13 +114,7 @@ async function recoverExpiredLeases(tx: Prisma.TransactionClient, festivalSlug: 
 async function claimProvider(db: PrismaClient, provider: PlaylistProvider) {
   // Select newest requested-provider publication BEFORE checking eligibility. Old generations must
   // never overwrite a newer one just because its other provider is blocked.
-  if (provider === "youtube_music") {
-    const block = await db.operationalState.findUnique({
-      where: { key: "playlist-provider-quota:youtube_music:v1" },
-    });
-    const reset = (block?.payload as { resetAt?: string } | undefined)?.resetAt;
-    if (reset && new Date(reset) > new Date()) return null;
-  }
+  if (await isProviderPaused(db, provider)) return null;
   const candidates = await db.$queryRaw<{ id: string; festivalSlug: string }[]>`
   SELECT latest.id, latest."festivalSlug" FROM (
    SELECT DISTINCT ON (j."festivalSlug",p."editionYear") j.id,j."festivalSlug",j.status,j."requestedAt"
@@ -274,6 +269,8 @@ export async function runProviderWorker(
     clearInterval(timer);
     await renewal;
   }
+  const { retryAfterSeconds } = (error ?? {}) as { retryAfterSeconds?: number };
+  if (retryAfterSeconds) await pauseProvider(db, provider, retryAfterSeconds * 1000);
   await db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(210,hashtext(${claim.festivalSlug}))`;
     const rows = await tx.$queryRaw<{ id: string }[]>`

@@ -97,7 +97,13 @@ try {
           playlist_url: string;
           artists_count: number;
           track_count: number;
+          retryAfterSeconds?: number;
         };
+        if (report.retryAfterSeconds)
+          throw Object.assign(new Error("Spotify asked for a pause"), {
+            code: "SPOTIFY_PAUSED",
+            retryAfterSeconds: report.retryAfterSeconds,
+          });
         stage = "spotify_checkpoint";
         await publishSpotifyCheckpoint(db, claim, {
           url: report.playlist_url,

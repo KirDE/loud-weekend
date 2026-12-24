@@ -27,6 +27,7 @@ const reasons = [
   "playlist_rpc_timeout",
   "spotify_discovery_checkpoint",
   "spotify_discovery_empty",
+  "spotify_paused",
   "youtube_quota_bound_reached",
   "youtube_reconciliation_required",
   "youtube_provider_quota_exceeded",
@@ -63,7 +64,9 @@ export function playlistFailure(stage: PlaylistStage, error: unknown): string {
   const lines = typeof failure?.stderr === "string" ? failure.stderr.split("\n") : [];
   const code = (error as { code?: unknown } | null)?.code;
   const reason =
-    code === "SPOTIFY_DISCOVERY_CHECKPOINT" || code === "SPOTIFY_DISCOVERY_EMPTY"
+    code === "SPOTIFY_DISCOVERY_CHECKPOINT" ||
+    code === "SPOTIFY_DISCOVERY_EMPTY" ||
+    code === "SPOTIFY_PAUSED"
       ? code.toLowerCase()
       : failure?.message === "Spotify plan superseded"
         ? "spotify_plan_superseded"

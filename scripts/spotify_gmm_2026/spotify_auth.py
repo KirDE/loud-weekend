@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import time
 from pathlib import Path
 
@@ -13,10 +14,35 @@ _WORKER_TOKENS = None
 REDIRECT_URI = os.environ.get("SPOTIFY_REDIRECT_URI", "http://127.0.0.1:8888/callback")
 CLIENT_ID = os.environ.get("SPOTIFY_CLIENT_ID")
 CLIENT_SECRET = os.environ.get("SPOTIFY_CLIENT_SECRET")
+# Longest single wait inside a run.
+MAX_RETRY_AFTER_SECONDS = float(os.environ.get("FESTIVAL_MAX_RETRY_AFTER_SECONDS", "60"))
+# The worker stops this process after 600 seconds. The rest is for the last lookups and the reply.
+LAST_WAIT_ENDS_SECONDS = 480
+RUN_STARTED = time.monotonic()
 
 
 class SpotifyAuthError(RuntimeError):
     pass
+
+
+class SpotifyPaused(RuntimeError):
+    """Spotify asked for a wait that does not fit into this run."""
+
+    def __init__(self, seconds: int):
+        super().__init__(f"Spotify asked for a pause of {seconds} seconds")
+        self.seconds = seconds
+
+
+def spotify_wait_seconds(response, fallback: float) -> float:
+    """The wait before the next request. A wait that is too long for this run ends the run."""
+    header = response.headers.get("Retry-After") or ""
+    if not re.fullmatch(r"[0-9]+", header):
+        return fallback
+    seconds = int(header)
+    elapsed = time.monotonic() - RUN_STARTED
+    if seconds > MAX_RETRY_AFTER_SECONDS or elapsed + seconds > LAST_WAIT_ENDS_SECONDS:
+        raise SpotifyPaused(seconds)
+    return seconds
 
 
 def _require_env() -> None:
@@ -44,13 +70,11 @@ def _token_request(data: dict, retries=4) -> dict:
                 time.sleep(max(5, 2**attempt))
                 continue
             raise
-        if response.status_code in {500, 502, 503, 504, 429} and attempt < retries:
-            retry_after = response.headers.get("Retry-After")
-            wait = (
-                float(retry_after) if retry_after and retry_after.isdigit() else max(5, 2**attempt)
-            )
-            time.sleep(wait)
-            continue
+        if response.status_code in {500, 502, 503, 504, 429}:
+            wait = spotify_wait_seconds(response, max(5, 2**attempt))
+            if attempt < retries:
+                time.sleep(wait)
+                continue
         response.raise_for_status()
         payload = response.json()
         payload["obtained_at"] = int(time.time())

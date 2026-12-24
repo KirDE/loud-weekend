@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 import requests
-from spotify_auth import auth_headers
+from spotify_auth import auth_headers, spotify_wait_seconds
 
 
 def validate_tracks(plan):
@@ -188,6 +188,8 @@ def run_plan(plan):
         headers = auth_headers()
         guard()  # Token refresh may have waited; re-fence after obtaining headers.
         response = requests.request(method, url, headers=headers, timeout=30, **kwargs)
+        if response.status_code == 429:
+            spotify_wait_seconds(response, 0)  # Only ends the run for a long wait; nothing is sent again.
         response.raise_for_status()
         return response.json() if response.content else {}
 

@@ -170,6 +170,7 @@ jobs:
           tests/fileless-playlist-worker.e2e.test.ts tests/playlist-provider-worker.e2e.test.ts
           tests/playlist-creation.e2e.test.ts tests/youtube-playlist-publication.e2e.test.ts
           tests/spotify-playlist-checkpoint.e2e.test.ts tests/spotify-discovery.e2e.test.ts
+          tests/spotify-pause.e2e.test.ts
 
   release-tests:
     runs-on: ubuntu-24.04

@@ -5,6 +5,7 @@ import {
   spotifyArtistFetcher,
   refreshSpotifyArtistStats,
 } from "../lib/catalog/artist-spotify-stats.ts";
+import { isProviderPaused, pauseProvider } from "../lib/catalog/provider-pause.ts";
 import {
   spotifyResolution,
   publishSpotifyIdentity,
@@ -60,6 +61,8 @@ export async function runSpotifyStats({
       summary.unverified++;
       continue;
     }
+    // The playlist job can store a pause during this run.
+    summary.providerStopped ||= await isProviderPaused(db, "spotify");
     if (summary.providerStopped || !batch.startRequest(artist, now())) {
       summary.deferred++;
       continue;
@@ -70,6 +73,7 @@ export async function runSpotifyStats({
     } catch (error) {
       summary.unavailable++;
       summary.providerStopped = !error.cause?.continueBatch;
+      if (error.cause?.retryAfterMs) await pauseProvider(db, "spotify", error.cause.retryAfterMs);
       continue;
     }
     if (proof) {

@@ -16,7 +16,7 @@ export class ProviderError extends Error {
   }
 }
 
-function retryAfterMs(header: string | null | undefined, now: number) {
+export function retryAfterMs(header: string | null | undefined, now: number) {
   if (!header) return 0;
   const seconds = Number(header);
   const wait = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(header) - now;
