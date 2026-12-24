@@ -86,8 +86,6 @@ test("an administrator moves an idle source to its new address without touching 
       consecutiveFailures: 2,
       lastError: "HTTP 404",
       followLinkPattern: "^/news/\\d+/?$",
-      httpEtag: "old",
-      httpLastModified: "old",
     },
   });
   const other = await db.festivalSource.create({
@@ -178,8 +176,6 @@ test("an administrator moves an idle source to its new address without touching 
   assert.equal(row.followLinkPattern, "^/news/\\d+/?$");
   assert.equal(row.consecutiveFailures, 2);
   assert.equal(row.lastError, "HTTP 404");
-  assert.equal(row.httpEtag, null);
-  assert.equal(row.httpLastModified, null);
   assert.ok(row.legacyReviewAfter);
   assert.equal(row.reviewPinId, null);
   const audits = await db.adminAuditEntry.findMany({

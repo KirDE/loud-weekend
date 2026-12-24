@@ -16,7 +16,6 @@ export type FestivalSource = {
   refreshPolicy: RefreshPolicy;
   enabled: boolean;
   editionYear: number;
-  lastSuccessfulCheck?: string;
   fetchUrl?: string;
   followLinkPattern?: string;
   headers?: Record<string, string>;

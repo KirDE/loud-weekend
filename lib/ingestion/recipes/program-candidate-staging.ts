@@ -1,12 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { publishLockedProgramCandidate } from "../../catalog/publication.ts";
 import { type AdminRecipeRefresh, completeRecipeSourceLease } from "../lease.ts";
-import {
-  createIngestionRun,
-  finishIngestionRun,
-  recordIngestionCandidate,
-  recordSuccessfulIngestionCheck,
-} from "../repository.ts";
+import { createIngestionRun, finishIngestionRun, recordIngestionCandidate } from "../repository.ts";
 import { RECIPE_WORKER_LABEL, type CaptureAttempt } from "./capture-store.ts";
 import type { RecipeCatalogueContext } from "./catalogue-context.ts";
 import { recordConfirmedDates } from "./confirmed-dates.ts";
@@ -152,7 +147,6 @@ export async function stageProgramCandidate(
     if (!item?.excerpt) return;
     return { observedAt: item.observedAt, urls: [item.sourceUrl, entryUrl] };
   });
-  await recordSuccessfulIngestionCheck(tx, festivalSlug, endedAt, stored.id);
   await finishIngestionRun(tx, run.id, endedAt);
   await recordProgramCandidateAcknowledgement(tx, {
     attemptId: stored.id,

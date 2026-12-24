@@ -36,7 +36,6 @@ export async function publishArrivalObservation(
       descriptionDe: description.de,
       descriptionRu: description.ru,
       sourceUrl,
-      supportingSourceUrl: null,
       checkedOn: new Date(record.checkedOn + "T00:00:00Z"),
     };
     const change = reviewedRowChange(

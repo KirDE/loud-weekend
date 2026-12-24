@@ -334,8 +334,6 @@ test("linked selection uses direct no-change proof without changing the source s
       lastError: "fetch_error",
       consecutiveFailures: 1,
       failureStartedAt: new Date(Date.now() - 3_600_000),
-      httpEtag: '"before-selection"',
-      httpLastModified: "Wed, 09 Dec 2026 10:00:00 GMT",
     },
   });
   const currentEdition = await db.festivalEdition.findUniqueOrThrow({

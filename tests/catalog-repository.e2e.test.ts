@@ -1199,7 +1199,6 @@ test("public freshness separates edition-bound checks, publication and source fa
     }
   } finally {
     // Publication receipts are append-only; the unique fixture slug isolates reruns.
-    await db.ingestionSourceState.deleteMany({ where: { festivalSlug: slug } });
     await db.ingestionCandidate.deleteMany({ where: { festivalSlug: slug } });
   }
 });

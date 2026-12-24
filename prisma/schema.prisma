@@ -474,7 +474,6 @@ model EditionArrivalFact {
   descriptionDe       String
   descriptionRu       String
   sourceUrl           String
-  supportingSourceUrl String?
   checkedOn           DateTime           @db.Date
   edition             FestivalEdition    @relation(fields: [editionId], references: [id], onDelete: Cascade)
 
@@ -675,8 +674,6 @@ model FestivalSource {
   pin RecipeAttemptPin? @relation("L",fields:[leaseRecipeAttemptId],references:[id],onDelete:Restrict,onUpdate:Restrict)
   reviewPinId String? @unique
   reviewPin RecipeAttemptPin? @relation("R",fields:[reviewPinId],references:[id],onDelete:Restrict,onUpdate:Restrict)
-  httpEtag           String?
-  httpLastModified   String?
   configurationBackfilledAt DateTime?
   edition            FestivalEdition? @relation(fields: [editionId], references: [id], onDelete: SetNull)
   createdAt          DateTime  @default(now())
@@ -1070,13 +1067,6 @@ model IngestionRun {
   @@index([startedAt])
 }
 
-model IngestionSourceState {
-  festivalSlug        String    @id
-  lastSuccessfulCheck DateTime?
-  lastAttemptId       String?
-  updatedAt           DateTime  @updatedAt
-}
-
 model IngestionAttempt {
   id             String                 @id @default(cuid())
   runId          String
@@ -1085,15 +1075,11 @@ model IngestionAttempt {
   finalUrl       String?
   httpStatus     Int?
   durationMs     Int
-  retryCount     Int                    @default(0)
   error          String?
   parserVersions Json
   status         IngestionAttemptStatus
   startedAt      DateTime
   endedAt        DateTime
-  priorAttemptId String?
-priorAttempt IngestionAttempt? @relation("AttemptRetry", fields: [priorAttemptId], references: [id], onUpdate: NoAction)
-  retries        IngestionAttempt[]     @relation("AttemptRetry")
   run IngestionRun @relation(fields: [runId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   candidate      IngestionCandidate?
   recipeCaptureId String? @unique

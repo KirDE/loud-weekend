@@ -314,7 +314,6 @@ test("archive selection preserves native cadence, exact receipts, and live lease
     data: {
       nextRunAt: new Date(Date.now() + cadenceSeconds * 1_000),
       lastAttemptAt: new Date(Date.now() - 3_600_000),
-      httpEtag: '"before-selection"',
     },
   });
   const selected = await changeRecipeActivation(db, change);
@@ -509,10 +508,6 @@ test("native known archives acknowledge daily success without candidates or revi
     const manifest = readSealedRecipeManifest(recipeCapture.manifest, recipeCapture.manifestSha256);
     assert(manifest?.version === 2 && manifest.archiveWatch?.outcome === "archive");
     assert.equal(manifest.archiveWatch.observedYear, year);
-    const state = await db.ingestionSourceState.findUniqueOrThrow({
-      where: { festivalSlug: observed.stored.festivalSlug },
-    });
-    assert.equal(state.lastAttemptId, observed.stored.id);
     const audit = await db.adminAuditEntry.findFirstOrThrow({
       where: { target: observed.stored.id, action: "ingestion.recipe.acknowledge-archive" },
     });
@@ -615,7 +610,6 @@ test("protected media archive selection preserves cadence, quiet checks, exact h
     where,
     data: {
       nextRunAt: new Date(Date.now() + cadenceSeconds * 1_000),
-      httpEtag: '"media-archive-fixture"',
       lastAttemptAt: new Date(Date.now() - 3_600_000),
     },
   });
