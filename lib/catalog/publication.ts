@@ -472,13 +472,7 @@ async function applyFestivalChanges(
           throw new CanonicalReviewConflict(
             `Stale ${change.field} value for ${input.festivalSlug}`,
           );
-        if (!same(current, next)) {
-          await db.festivalEdition.update({
-            where: { id: edition.id },
-            data: { [change.field]: dateOnly(next) },
-          });
-          changed = true;
-        }
+        changed = !same(current, next);
         break;
       }
       case "ticketsUrl": {
@@ -571,6 +565,13 @@ async function applyFestivalChanges(
       replacedValues.set(change.field, current);
     }
   }
+  // One statement for both dates: the database refuses an end before the start even between two updates.
+  const newDates = [...proposed].filter(([field]) => changedFields.includes(field));
+  if (newDates.length)
+    await db.festivalEdition.update({
+      where: { id: edition.id },
+      data: Object.fromEntries(newDates.map(([field, date]) => [field, dateOnly(date)])),
+    });
   return {
     edition,
     festivalName: festival.name,
