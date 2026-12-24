@@ -54,10 +54,14 @@ festival submission when one short visible text names the festival and a complet
 
 - The page must be at or below the official address of the festival.
 - The range gives the days, the month and the year, for example `12.–14. Juli 2028` or `12.07.2028 – 14.07.2028`.
-  Month names can be in any language listed in `lib/ingestion/next-edition-announcement.ts`. A range with weekdays
-  between the days is not recognized. The start may differ by up to six weeks from the same date of the current
-  edition.
-- A year alone, a ticket teaser, navigation, footers and hidden text prepare nothing. Neither do two different ranges.
+  The year can also come first: `2028 m. liepos 12–14 d.`, `2028. gada 12.–14. jūlijs`, `2028. július 12–14.` or
+  `2028-07-12 – 2028-07-14`. Month names can be in any language listed in
+  `lib/ingestion/next-edition-announcement.ts`. A range with weekdays between the days is not recognized. The start
+  may differ by up to six weeks from the same date of the current edition.
+- A year belongs to one date only. Between two years, as in `2027 liepos 12–14, 2028`, Lithuanian and Hungarian
+  month names take the first year. English and other names take the second one, as in `since 2009. July 12–14, 2028`.
+- A year alone, a copyright year, a ticket teaser, navigation, footers and hidden text prepare nothing. Neither do
+  two different ranges.
 - The current recipe does not have to accept the page. A page that could not be collected is not read.
 
 The submission is pending, and its note is the excerpt from the page. The same announcement never creates a second

@@ -32,7 +32,7 @@ function monthNames(month: number) {
 }
 
 /** Latvian and Estonian dates decline the month: "jūnijā", "aprīļa", "juunil". Intl has only the basic form. */
-function declinedMonth(month: number) {
+export function declinedMonth(month: number) {
   const date = new Date(Date.UTC(2024, month - 1, 15));
   const [latvian, estonian] = ["lv", "et"].map((language) =>
     plain(new Intl.DateTimeFormat(language, { month: "long", timeZone: "UTC" }).format(date)),
@@ -54,13 +54,13 @@ const numericDate = new RegExp(
   "gu",
 );
 
-/** Writes "2027.06.24-26" as "24.06.2027 26.06.2027" and leaves out year-first dates of other years. */
-function dayFirst(text: string, wantedYear: number) {
+/** Writes "2027.06.24-26" as "24.06.2027-26.06.2027" and leaves out year-first dates of other years. */
+export function dayFirst(text: string, wantedYear: number) {
   return text.replace(numericDate, (date, ...match) => {
     const { year, month, day, end } = match.at(-1) as Record<string, string | undefined>;
     if (!year) return date;
     if (Number(year) !== wantedYear) return "|";
-    return `${day}.${month}.${year}` + (end ? ` ${end}.${month}.${year}` : "");
+    return `${day}.${month}.${year}` + (end ? `-${end}.${month}.${year}` : "");
   });
 }
 
