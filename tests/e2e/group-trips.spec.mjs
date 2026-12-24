@@ -11,9 +11,13 @@ const copy = {
     editions: "Choose up to 12 editions",
     code: "Invitation code",
     join: "Join trip",
+    memberName: "Your name in this trip, visible to all members",
+    nameTaken: "Another member of this trip already uses this name. Choose a different one.",
     invite: "Create invitation",
     role: "Invitation role",
+    accepted: "Accepted: ",
     revoke: "Revoke",
+    prompt: "The votes and comments of this member will be deleted.",
     votes: "Votes",
     refresh: "Refresh trip",
     comments: "Comments",
@@ -27,9 +31,14 @@ const copy = {
     editions: "Bis zu 12 Ausgaben auswählen",
     code: "Einladungscode",
     join: "Reise beitreten",
+    memberName: "Dein Name in dieser Reise, sichtbar für alle Mitglieder",
+    nameTaken:
+      "Ein anderes Mitglied dieser Reise verwendet diesen Namen schon. Wähle einen anderen.",
     invite: "Einladung erstellen",
     role: "Berechtigung",
+    accepted: "Angenommen: ",
     revoke: "Widerrufen",
+    prompt: "Die Stimmen und Kommentare dieses Mitglieds werden gelöscht.",
     votes: "Stimmen",
     refresh: "Reise aktualisieren",
     comments: "Kommentare",
@@ -43,9 +52,13 @@ const copy = {
     editions: "Выберите не более 12 выпусков",
     code: "Код приглашения",
     join: "Присоединиться",
+    memberName: "Ваше имя в этой поездке (его увидят все участники)",
+    nameTaken: "Это имя уже есть у другого участника поездки. Выберите другое.",
     invite: "Создать приглашение",
     role: "Роль приглашённого",
+    accepted: "Принято: ",
     revoke: "Отозвать",
+    prompt: "Голоса и комментарии этого участника будут удалены.",
     votes: "Голоса",
     refresh: "Обновить поездку",
     comments: "Комментарии",
@@ -53,6 +66,8 @@ const copy = {
     add: "Отправить комментарий",
   },
 };
+
+const voterName = "Alex".repeat(10);
 
 test("mobile owner shares a private edition vote with an invited account and can revoke it", async ({
   browser,
@@ -144,6 +159,12 @@ test("mobile owner shares a private edition vote with an invited account and can
           const secret = group.getByLabel(t.code, { exact: true });
           await expect(secret).toHaveValue(/^[\w-]{43}$/);
           await guest.page.getByLabel(t.code, { exact: true }).fill(await secret.inputValue());
+          if (guest === viewer) {
+            await guest.page.getByLabel(t.memberName).fill(voterName.toLowerCase());
+            await guest.page.getByRole("button", { name: t.join }).click();
+            await expect(guest.page.getByText(t.nameTaken)).toBeVisible();
+          }
+          await guest.page.getByLabel(t.memberName).fill(guest === voter ? voterName : "Kim");
           await guest.page.getByRole("button", { name: t.join }).click();
           await expect(
             guest.page.getByRole("region", { name: "Browser fixture trip" }),
@@ -199,25 +220,38 @@ test("mobile owner shares a private edition vote with an invited account and can
           viewRegion.getByText("Synthetic private comment", { exact: true }),
         ).toBeVisible();
         await expect(viewRegion.getByLabel(t.write)).toHaveCount(0);
-        await group.getByRole("button", { name: t.refresh }).click();
-        const voterGrant = (
-          await db.groupTripInvite.findFirstOrThrow({
-            where: { tripId: id, role: "VOTER" },
-            select: { id: true },
-          })
-        ).id;
-        const grantOrder = (
-          await (await owner.context.request.get(`/api/group-trips/?trip=${id}`)).json()
-        ).invites;
-        await group
-          .getByRole("button", { name: t.revoke, exact: true })
-          .nth(grantOrder.findIndex((invite) => invite.id === voterGrant))
-          .click();
+        await expect(
+          viewRegion.getByRole("listitem").filter({ hasText: voterName }),
+        ).not.toHaveCount(0);
+
+        await expect(
+          group
+            .getByRole("listitem")
+            .filter({ hasText: voterName })
+            .filter({ hasText: t.accepted }),
+        ).toHaveCount(1);
+        const revoke = group.getByRole("button", {
+          name: `${t.revoke}: ${voterName}`,
+          exact: true,
+        });
+        for (const page of [owner.page, viewer.page])
+          expect(
+            await page.evaluate(() => document.documentElement.scrollWidth),
+          ).toBeLessThanOrEqual(320);
+        const prompts = [];
+        owner.page.once("dialog", (dialog) => {
+          prompts.push(dialog.message());
+          return dialog.accept();
+        });
+        await revoke.focus();
+        await revoke.press("Enter");
         await expect
           .poll(async () =>
             (await voter.context.request.get(`/api/group-trips/?trip=${id}`)).status(),
           )
           .toBe(404);
+        expect(prompts).toEqual([expect.stringContaining(t.prompt)]);
+        expect(prompts[0]).toContain(voterName);
         await voter.page.getByRole("button", { name: t.refresh }).click();
         await expect(voter.page.getByRole("region", { name: "Browser fixture trip" })).toHaveCount(
           0,

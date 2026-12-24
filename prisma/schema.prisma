@@ -1354,9 +1354,10 @@ model GroupTripInvite {
   expiresAt   DateTime
   claimedById String?
   claimedAt   DateTime?
+  memberName  String?       @db.VarChar(40)
   revokedAt   DateTime?
   trip        GroupTrip     @relation(fields: [tripId], references: [id], onDelete: Cascade)
-  claimedBy   User?         @relation(fields: [claimedById], references: [id], onDelete: SetNull)
+  claimedBy   User?         @relation(fields: [claimedById], references: [id], onDelete: Cascade)
 
   @@index([tripId, claimedById])
   @@index([claimedById])

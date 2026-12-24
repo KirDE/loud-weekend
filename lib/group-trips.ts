@@ -12,7 +12,7 @@ type Vote = "GOING" | "MAYBE" | "NOT_GOING";
 type Tx = Prisma.TransactionClient;
 
 export class GroupTripError extends Error {
-  constructor(readonly code: "missing" | "invalid" | "limit") {
+  constructor(readonly code: "missing" | "invalid" | "limit" | "name" | "unconfirmed") {
     super(`Group trip: ${code}`);
   }
 }
@@ -96,8 +96,17 @@ export function inviteToGroupTrip(
   });
 }
 
-export function acceptGroupTripInvite(db: PrismaClient, userId: string, secret: string) {
+export function acceptGroupTripInvite(
+  db: PrismaClient,
+  userId: string,
+  secret: string,
+  chosenName: string,
+) {
   if (!/^[A-Za-z0-9_-]{43}$/.test(secret)) throw new GroupTripError("missing");
+  const memberName = chosenName.trim().normalize("NFC");
+  // An invisible name would leave the owner with an empty row and an empty question.
+  if (!/[\p{L}\p{N}\p{P}\p{S}]/u.test(memberName) || memberName.length > 40)
+    throw new GroupTripError("invalid");
   return db.$transaction(async (tx) => {
     const invite = await tx.groupTripInvite.findUnique({
       where: { tokenHash: digest(secret) },
@@ -109,9 +118,16 @@ export function acceptGroupTripInvite(db: PrismaClient, userId: string, secret: 
     const now = new Date();
     const accepted = await tx.groupTripInvite.updateMany({
       where: { id: invite.id, revokedAt: null, claimedAt: null, expiresAt: { gt: now } },
-      data: { claimedById: userId, claimedAt: now },
+      data: { claimedById: userId, claimedAt: now, memberName },
     });
     if (accepted.count !== 1) throw new GroupTripError("missing");
+    // Checked after the claim, so that a used or revoked code does not reveal the names.
+    const others = await tx.groupTripInvite.findMany({
+      where: { tripId: trip.id, id: { not: invite.id }, memberName: { not: null } },
+      select: { memberName: true },
+    });
+    if (others.some((other) => other.memberName?.toLowerCase() === memberName.toLowerCase()))
+      throw new GroupTripError("name");
     await tx.groupTripAudit.create({ data: { tripId: trip.id, action: "JOINED" } });
     return { id: trip.id };
   });
@@ -122,6 +138,7 @@ export function revokeGroupTripInvite(
   ownerId: string,
   tripId: string,
   inviteId: string,
+  confirmed = false,
 ) {
   return db.$transaction(async (tx) => {
     const trip = await lockTrip(tx, tripId);
@@ -132,9 +149,11 @@ export function revokeGroupTripInvite(
     });
     if (!invite) throw new GroupTripError("missing");
     if (invite.revokedAt) return;
+    // The owner's page can be older than the acceptance. Nobody is removed without the question.
+    if (invite.claimedById && !confirmed) throw new GroupTripError("unconfirmed");
     await tx.groupTripInvite.update({
       where: { id: inviteId },
-      data: { revokedAt: new Date(), claimedById: null },
+      data: { revokedAt: new Date(), claimedById: null, memberName: null },
     });
     if (invite.claimedById) {
       await tx.groupTripVote.deleteMany({ where: { tripId, voterId: invite.claimedById } });
@@ -178,6 +197,16 @@ export async function readGroupTrip(db: PrismaClient, userId: string, tripId: st
     const trip = await lockTrip(tx, tripId);
     const role = await tripRole(tx, trip, userId);
     if (!role) throw new GroupTripError("missing");
+    // A member without a name is shown with the position in the order of joining. Revoked invitations
+    // count, so that numbers do not move. Read before the comments, so that every author is known.
+    const joined = await tx.groupTripInvite.findMany({
+      where: { tripId, claimedAt: { not: null } },
+      orderBy: [{ claimedAt: "asc" }, { id: "asc" }],
+      select: { claimedById: true, memberName: true },
+    });
+    const members = new Map(
+      joined.map(({ claimedById, memberName }, i) => [claimedById, memberName ?? i + 1]),
+    );
     const options = await tx.groupTripOption.findMany({
       where: { tripId },
       orderBy: [
@@ -204,18 +233,29 @@ export async function readGroupTrip(db: PrismaClient, userId: string, tripId: st
     const ownerDetails =
       role === "OWNER"
         ? {
-            invites: await tx.groupTripInvite.findMany({
-              where: {
-                tripId,
-                revokedAt: null,
-                OR: [
-                  { claimedById: { not: null } },
-                  { claimedAt: null, expiresAt: { gt: new Date() } },
-                ],
-              },
-              orderBy: [{ expiresAt: "desc" }, { id: "asc" }],
-              select: { id: true, role: true, expiresAt: true, claimedAt: true },
-            }),
+            invites: (
+              await tx.groupTripInvite.findMany({
+                where: {
+                  tripId,
+                  revokedAt: null,
+                  OR: [
+                    { claimedById: { not: null } },
+                    { claimedAt: null, expiresAt: { gt: new Date() } },
+                  ],
+                },
+                orderBy: [{ expiresAt: "desc" }, { id: "asc" }],
+                select: {
+                  id: true,
+                  role: true,
+                  expiresAt: true,
+                  claimedAt: true,
+                  claimedById: true,
+                },
+              })
+            ).map(({ claimedById, ...invite }) => ({
+              ...invite,
+              member: claimedById && members.get(claimedById),
+            })),
             audit: await tx.groupTripAudit.findMany({
               where: { tripId },
               orderBy: [{ createdAt: "desc" }, { id: "desc" }],
@@ -239,6 +279,7 @@ export async function readGroupTrip(db: PrismaClient, userId: string, tripId: st
           body,
           createdAt,
           own: authorId === userId,
+          member: members.get(authorId) ?? null,
           canRemove: role === "OWNER" || authorId === userId,
         })),
         tally: Object.fromEntries(
@@ -290,7 +331,7 @@ export function leaveGroupTrip(db: PrismaClient, userId: string, tripId: string)
     if (trip.ownerId === userId) throw new GroupTripError("invalid");
     const revoked = await tx.groupTripInvite.updateMany({
       where: { tripId, claimedById: userId, revokedAt: null },
-      data: { revokedAt: new Date(), claimedById: null },
+      data: { revokedAt: new Date(), claimedById: null, memberName: null },
     });
     if (!revoked.count) throw new GroupTripError("missing");
     await tx.groupTripVote.deleteMany({ where: { tripId, voterId: userId } });
