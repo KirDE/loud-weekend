@@ -202,7 +202,11 @@ a null ID and zero owners. Existing positions, billing and omissions in the
 announcement stay as recorded in the catalogue. New identities have no
 provider binding. Approval publishes only the roster additions and records
 the mapping and evidence in the audit and publication receipts. Dates,
-admission, importer notification jobs and provider queues stay outside this decision.
+admission and importer notification jobs stay outside this decision. If the
+additions are the first line-up of the edition, approval also
+[queues its playlists](ingestion-persistence.md#playlists-after-a-published-line-up),
+and the workers then create them at the providers. Later additions leave the
+provider queues unchanged.
 
 The provider-review warning can accompany this review. A conflicting credit,
 finalized lineup, other warning, unsupported change or oversized evidence

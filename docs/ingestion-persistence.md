@@ -55,6 +55,37 @@ note and adds no other. Dates without a note stay published: see
 `lib/edition-source-notes.ts` marks a note as earlier once a newer observation covers its field. Notes about
 the whole roster or both dates age with any change to a part of them. This does not rewrite the stored note.
 
+## Playlists after a published line-up
+
+The [playlist workers](playlist-provider-workers.md) work only on queued jobs. A line-up publication has at most
+one job. An automatic job is stored in the same transaction as its publication.
+
+| Line-up publication | Playlist job |
+| --- | --- |
+| Import, also after an approved date change | Queued, unless its ticket facts came from a [public inventory](#public-inventory-as-the-last-page) |
+| Administrator edit, or approved [dated cards](#administrator-recipe-api) | Queued |
+| Any other signed line-up or roster decision | Queued for a first line-up. Later additions are deferred |
+
+A first line-up means that the edition had no line-up entry, not even a cancelled one, no earlier line-up
+publication for its year and no playlist of its own.
+
+Nothing starts a deferred job by itself. An administrator queues it for the line-up as it is, with the
+[host operator](production-deployment.md#administrator-automation-on-the-host):
+
+```bash
+operator POST '/api/admin/playlists/<slug>/?year=<year>' </dev/null
+```
+
+- `queued`: the newest line-up publication of this current edition has a job now. The audit entry
+  `PLAYLIST_REFRESH_QUEUED` names the administrator, the publication and the job.
+- `waiting`: an earlier job is not finished. It keeps its lease, hold and waiting period, and no job is added.
+  A held job is not retried by itself. See
+  [Reading the provider state](spotify-playlist-operations.md#reading-the-provider-state).
+- `finished`: the newest line-up already had its job. It is not planned again.
+
+A 404 means that the festival has no current edition for that year, or that this edition has no announced
+artists. A 409 means that no publication recorded its line-up.
+
 ## Universal importer configuration and replay
 
 Recipe v1 is a versioned data format for authorized source operators.
@@ -125,7 +156,8 @@ During repair both samples must still match the registered edition and
 its catalogue interval, including null dates. The parser cannot propose dates.
 
 These scopes preserve existing positions, record the observed clock and use
-existing artist-follow notifications. They defer every playlist refresh.
+existing artist-follow notifications. Additions to a published line-up
+[defer their playlists](#playlists-after-a-published-line-up).
 
 A source whose other facts may publish on their own can set `reviewLineupChanges`
 without `reviewOnly`. An observation that adds an artist then waits for review as
@@ -391,8 +423,8 @@ admission-only change with current entry evidence can use automatic publication.
 A lineup-only change needs a signed roster decision. By default, every artist
 must have one existing canonical owner. The decision appends artists in
 announcement order and leaves both existing billing groups intact.
-Mixed, stale or uncertain observations stay held. Neither decision requests
-playlist generation. Selection requires an
+Mixed, stale or uncertain observations stay held. A roster decision queues
+playlists only for a [first line-up](#playlists-after-a-published-line-up). Selection requires an
 exact ordered three-document capture, the registered program and role verifier,
 and a current source authority audit. The same proof is required for a reviewed
 rollback to a previous version. Install and verify the corresponding OpenClaw

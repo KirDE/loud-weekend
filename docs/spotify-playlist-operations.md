@@ -9,7 +9,8 @@ PostgreSQL. GitHub Actions only tests and deploys; no workflow refreshes playlis
 | `festival-radar-collection-playlists-youtube.timer` | `festival-radar-collection@playlists-youtube.service` | YouTube Music, at minute 3, 13, 23 and so on |
 
 Each start is delayed by up to five minutes at random. A run takes at most one job. A published lineup change creates
-the job. [Playlist provider workers](playlist-provider-workers.md) describes how the two providers share it and how
+the job or [defers it](ingestion-persistence.md#playlists-after-a-published-line-up).
+[Playlist provider workers](playlist-provider-workers.md) describes how the two providers share it and how
 the YouTube quota works.
 
 ## Credentials and rotation
@@ -150,7 +151,8 @@ administration page, the two services and the query above regularly and after ev
   the job that first tried to create it. It can be older than the job in the query. Never create that playlist by hand.
 - `BLOCKED`: only YouTube jobs get this state. The repository has no command that releases it. See
   [Reconciliation holds](playlist-provider-workers.md#reconciliation-holds).
-- Acts missing from a finished playlist: no command plans it again. The next published lineup change does.
+- Acts missing from a finished playlist: no command plans it again. The next published lineup change does. If the acts
+  were added later and their job was deferred, [queue it](ingestion-persistence.md#playlists-after-a-published-line-up).
 
 Afterwards, open the festival page. The playlist link must work, and `Last recorded sync` must show the day of the run.
 
