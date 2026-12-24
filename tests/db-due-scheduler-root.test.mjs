@@ -103,7 +103,10 @@ test("scheduled tick validates its complete audit before persisting heartbeat", 
 test("scheduled tick persists a failure heartbeat with only an allowlisted collection stage", async () => {
   const valid = "DB_DUE_TICK fetch_ok=0 idle=0 fetch_error=1 drain_ok=1 drain_error=0 delivered=0";
   for (const [audit, status] of [
-    [valid + " stage=extraction", 1],
+    ...["capture_cleanup", "claim", "fetch", "extraction", "source_setup"].map((stage) => [
+      valid + " stage=" + stage,
+      1,
+    ]),
     [valid + " stage=private", 6],
     [
       valid.replace("fetch_error=1", "fetch_error=0").replace("idle=0", "idle=1") + " stage=fetch",
@@ -112,7 +115,7 @@ test("scheduled tick persists a failure heartbeat with only an allowlisted colle
   ]) {
     const h = await fixture("tick", { audit });
     try {
-      assert.equal(h.result.status, status);
+      assert.equal(h.result.status, status, audit);
       assert.equal(h.result.stdout.trim(), status === 1 ? audit : "");
       if (status === 1) assert.match(h.heartbeat, /^\d+ 1 0\n$/);
     } finally {

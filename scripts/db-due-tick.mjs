@@ -12,7 +12,8 @@ function collectionFailureStage(stderr) {
   if (typeof stderr !== "string" || Buffer.byteLength(stderr) > 65536) return;
   const labels = stderr.split("\n").filter((line) => line.includes("db_due_failure_stage="));
   if (labels.length !== 1) return;
-  return /^db_due_failure_stage=(capture_cleanup|fetch|extraction)$/.exec(labels[0])?.[1];
+  const known = /^db_due_failure_stage=(capture_cleanup|claim|fetch|extraction|source_setup)$/;
+  return known.exec(labels[0])?.[1];
 }
 
 // Separate bounded operations: never skip drain because fetching failed or was idle.
