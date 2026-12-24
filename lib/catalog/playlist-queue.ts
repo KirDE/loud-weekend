@@ -16,7 +16,7 @@ export type PlaylistClaimPage =
   | { claim: null; nextCursor: PlaylistClaimCursor | null };
 
 /** A newer staged Spotify plan supersedes old content even if YouTube is pending. */
-export async function assertSpotifyPlanCurrent(
+export async function isSpotifyPlanSuperseded(
   db: PrismaClient | Prisma.TransactionClient,
   claim: Pick<PlaylistLease, "festivalSlug" | "publicationId">,
 ) {
@@ -35,8 +35,13 @@ export async function assertSpotifyPlanCurrent(
     },
     select: { publication: { select: { evidence: true } } },
   });
-  if (newer.some((job) => requestedProviders(job.publication.evidence).includes("spotify")))
-    throw new Error("Spotify plan superseded");
+  return newer.some((job) => requestedProviders(job.publication.evidence).includes("spotify"));
+}
+export async function assertSpotifyPlanCurrent(
+  db: PrismaClient | Prisma.TransactionClient,
+  claim: Pick<PlaylistLease, "festivalSlug" | "publicationId">,
+) {
+  if (await isSpotifyPlanSuperseded(db, claim)) throw new Error("Spotify plan superseded");
 }
 const CLAIM_PAGE_SIZE = 16;
 const MAX_LEASE_LIFETIME_MS = 7_200_000;

@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { runProviderWorker } from "../lib/catalog/playlist-provider-worker.ts";
-import { assertPlaylistRefreshLease } from "../lib/catalog/playlist-queue.ts";
+import { assertPlaylistRefreshLease, stagePlaylistPlan } from "../lib/catalog/playlist-queue.ts";
+import { getPlaylistRefreshFailures } from "../lib/catalog/playlist-refresh-readback.ts";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
 async function fixture(
@@ -57,6 +58,15 @@ async function fixture(
     await db.festival.delete({ where: { id: f.id } });
   }
 }
+// A two-provider job whose Spotify song report exists, so that YouTube may start.
+const stagedFixture = (run: Parameters<typeof fixture>[0]) =>
+  fixture(async (value) => {
+    await db.catalogPlaylistRefresh.update({
+      where: { id: value.id },
+      data: { desiredPlan: { edition_year: 2027 } },
+    });
+    await run(value);
+  });
 test.after(async () => db.$disconnect());
 test("Spotify completes despite YouTube existing backoff, preserving its plan, intent and schedule", () =>
   fixture(async ({ id }) => {
@@ -105,7 +115,7 @@ test("Spotify completes despite YouTube existing backoff, preserving its plan, i
     );
   }));
 test("one provider failure neither marks other succeeded nor carries its backoff into the other provider", () =>
-  fixture(async ({ id }) => {
+  stagedFixture(async ({ id }) => {
     assert.equal(
       (
         await runProviderWorker(db, "youtube_music", async () => {
@@ -138,7 +148,7 @@ test("one provider failure neither marks other succeeded nor carries its backoff
     );
   }));
 test("parent completes only after both requested providers; provider-only publications invoke only that provider", () =>
-  fixture(async ({ id }) => {
+  stagedFixture(async ({ id }) => {
     assert.equal((await runProviderWorker(db, "spotify", async () => {})).status, "SUCCEEDED");
     assert.equal(
       (await db.catalogPlaylistRefresh.findUniqueOrThrow({ where: { id } })).status,
@@ -167,6 +177,32 @@ test("YouTube-only publication never invokes Spotify executor", () =>
       "SUCCEEDED",
     );
   }, ["youtube_music"]));
+test("YouTube waits for the song report without an attempt, a retry delay or a public failure", () =>
+  fixture(async ({ id, slug }) => {
+    const key = (provider: string) => `playlist-provider:v1:${provider}:${id}`;
+    const assertWaiting = async () => {
+      const result = await runProviderWorker(db, "youtube_music", async () => {
+        throw Error("started without a song report");
+      });
+      assert.equal(result.status, "IDLE");
+      assert.equal(await db.operationalState.count({ where: { key: key("youtube_music") } }), 0);
+      assert.deepEqual(await getPlaylistRefreshFailures(slug, 2027, db), {});
+    };
+    await assertWaiting();
+    await runProviderWorker(db, "spotify", async () => {
+      throw Object.assign(Error("progress"), { code: "SPOTIFY_DISCOVERY_CHECKPOINT" });
+    });
+    await assertWaiting();
+    await db.operationalState.delete({ where: { key: key("spotify") } });
+    await runProviderWorker(db, "spotify", async (claim) => {
+      await stagePlaylistPlan(db, claim, { edition_year: 2027 });
+      throw Error("Spotify write failed after the report was staged");
+    });
+    const started = await runProviderWorker(db, "youtube_music", async (claim) =>
+      assert.equal(claim.id, id),
+    );
+    assert.equal(started.status, "SUCCEEDED");
+  }));
 test("null-retry existing hold remains held for both providers", () =>
   fixture(async ({ id }) => {
     await db.catalogPlaylistRefresh.update({
@@ -184,8 +220,8 @@ test("null-retry existing hold remains held for both providers", () =>
       );
   }));
 test("active same-festival lease blocks the other provider; different festivals proceed concurrently", () =>
-  fixture(async ({ id }) =>
-    fixture(async ({ id: other }) => {
+  stagedFixture(async ({ id }) =>
+    stagedFixture(async ({ id: other }) => {
       await db.catalogPlaylistRefresh.update({
         where: { id },
         data: { requestedAt: new Date("1800-01-01") },
@@ -296,7 +332,7 @@ test("newest publication is selected even when old generations have eligible ret
     );
   }));
 test("exact YouTube daily quota refusal blocks only YouTube until Pacific reset", () =>
-  fixture(async () => {
+  stagedFixture(async () => {
     try {
       const result = await runProviderWorker(db, "youtube_music", async () => {
         throw Object.assign(new Error("rejected"), {
@@ -507,8 +543,8 @@ test("completed Spotify-only generation neither hides nor supersedes unfinished 
   }));
 
 test("unknown creation is held per provider without poisoning other festivals or changing the intent", () =>
-  fixture(async ({ id }) =>
-    fixture(async ({ id: other }) => {
+  stagedFixture(async ({ id }) =>
+    stagedFixture(async ({ id: other }) => {
       await db.catalogPlaylistRefresh.update({
         where: { id },
         data: {
@@ -553,7 +589,7 @@ test("unknown creation is held per provider without poisoning other festivals or
     }),
   ));
 test("bounded insert readback remains retryable rather than held", () =>
-  fixture(async ({ id }) => {
+  stagedFixture(async ({ id }) => {
     await runProviderWorker(db, "youtube_music", async () => {
       throw Object.assign(new Error("readback"), {
         code: 3,
@@ -662,7 +698,7 @@ for (const reason of [
   "youtube_final_readback_failed",
 ]) {
   test(`read-only anomaly ${reason} remains retryable`, () =>
-    fixture(async ({ id }) => {
+    stagedFixture(async ({ id }) => {
       await runProviderWorker(db, "youtube_music", async () => {
         throw Object.assign(new Error("readback"), {
           code: 3,
