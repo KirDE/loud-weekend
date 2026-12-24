@@ -518,20 +518,6 @@ the regular cadence. A held observation cannot replace the last verified
 control for a later repair. An acquisition failure still follows the
 existing backoff.
 
-The offline composed-candidate proof replays the same sealed program without
-changing its proposal. The registered entry proves the edition interval.
-A competing complete statement with the approved edition-label format in its visible
-editorial region withholds the proof. The exact editorial child proves
-consecutive billing days, ordered headliners and an additive partial lineup.
-The dedicated admission child can prove the official ticket URL and ordinary
-stock from a full-event product and the approved merchant control. A contrary
-statement in its reviewed product group or any enabled link in the reviewed
-checkout container can withhold stock. Seller links are evidence and are never
-fetched. Each field's verified evidence uses the URL, observation time and
-digest of its own captured document. Conflicting or unproven fields block the
-combined proof. Native activation and automatic repair remain unavailable for
-this composed scope.
-
 The worker seals the original candidate with its collected inputs. It checks
 the candidate's source, observation time, edition and field coverage, then
 reads the claimed witnesses from the approved capture.
@@ -1096,8 +1082,8 @@ publication ID; this path does not request playlist refreshes. Neither
 decision has an operational route, and the fixtures do not establish
 retained-source parity or pilot admission.
 
-The offline `groupedLineup` profile compares a single direct, registered HTML
-entry with a frozen edition and roster. Its recipe declares the exact title
+The offline `groupedLineup` profile reads both billing groups from a single
+direct, registered HTML entry. Its recipe declares the exact title
 date grammar, weekday labels, day and act selectors, official act path prefix,
 and explicit billing labels. The canonical document must prove one closed
 edition interval. Every calendar day needs one visible group with a matching
@@ -1108,10 +1094,6 @@ An act's label comes from its visible text or one image whose title and
 configured alternative-text label agree. Failure of any witness suppresses both
 billing observations.
 
-The comparison requires the frozen dates and the same announced artist IDs in
-each billing group. It resolves whole labels by exact canonical names or
-stored aliases and reports source and canonical order separately. The preview
-leaves canonical order, identities, publication and downstream work untouched.
 Operational drafts reject the profile. A combined date, billing and ticket
 recipe requires its own parity and protected publication path.
 

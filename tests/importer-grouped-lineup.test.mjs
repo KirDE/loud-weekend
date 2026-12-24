@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { validateRecipeDraft } from "../lib/ingestion/recipes/drafts.ts";
-import { compareGroupedLineup } from "../lib/ingestion/recipes/grouped-lineup-comparison.ts";
 import { diagnoseRecipeReplay } from "../lib/ingestion/recipes/replay.ts";
 import {
   prepareRecipeCaptureSet,
@@ -78,26 +77,16 @@ const html = `${header}<main class="days">
 const capture = (body) => ({ url, format: "html", observedAt, body });
 const diagnose = (body, spec = recipe) => diagnoseRecipeReplay(binding, spec, [capture(body)]);
 
-const artists = ["Featured Artist", "Second Act", "Opening Act", "Ordinary Act", "Guest Act"].map(
-  (name, i) => ({
-    id: `artist-${i}`,
-    slug: `act-${i}`,
-    name,
-    aliases: i === 0 ? ["Feature Billing"] : [],
-    identityState: i === 0 ? "UNRESOLVED" : "LINKED",
-  }),
-);
-const canonical = [1, 0, 4, 3, 2].map((i, position) => ({
-  artistId: artists[i].id,
-  artist: { name: artists[i].name, aliases: artists[i].aliases },
-  status: "ANNOUNCED",
-  billing: i <= 1 ? "HEADLINER" : "LINEUP",
-  position,
-}));
-const compare = (preview, roster = canonical, aliases = artists) =>
-  compareGroupedLineup(preview, dates, roster, aliases);
+function assertBilling(preview, opening = "Opening Act") {
+  assert.equal(preview.requiredCollectionComplete, true);
+  const { headliners, lineup } = preview.observations;
+  assert.deepEqual(headliners.value, ["Feature Billing", "Second Act"]);
+  assert.deepEqual(lineup.value, [opening, "Ordinary Act", "Guest Act"]);
+  for (const { interval } of [headliners, lineup])
+    assert.deepEqual([interval.startDate, interval.endDate], [dates.startDate, dates.endDate]);
+}
 
-test("sealed localized days retain explicit billing, logo witnesses and unchanged canonical IDs", () => {
+test("sealed localized days retain explicit billing and logo witnesses", () => {
   const input = capture(html);
   const receipt = {
     requestedUrl: url,
@@ -109,7 +98,7 @@ test("sealed localized days retain explicit billing, logo witnesses and unchange
   const seal = prepareRecipeCaptureSet(binding, recipe, [input], expiresAt, [receipt]);
   const replay = replaySealedRecipe(binding, recipe, seal.sha256, seal.manifest, [input], replayAt);
   assert.equal(replay.status, "replayed");
-  assert.equal(replay.preview.requiredCollectionComplete, true);
+  assertBilling(replay.preview);
   const { headliners, lineup } = replay.preview.observations;
   assert.deepEqual(headliners.groupedLineup, {
     days: ["2027-06-04", "2027-06-05", "2027-06-06"],
@@ -133,24 +122,11 @@ test("sealed localized days retain explicit billing, logo witnesses and unchange
   assert.equal(lineup.groupedLineup.items[2].roleLabel, "Guests");
   assert.deepEqual(lineup.interval, { ...dates, cardCount: 3, selector: "head > title" });
   assert.equal(lineup.evidence.documentSha256, seal.manifest.documents[0].sha256);
-  const prior = structuredClone({ canonical, artists });
-  assert.deepEqual(compare(replay.preview), {
-    status: "noChanges",
-    observed: {
-      headliners: ["artist-0", "artist-1"],
-      lineup: ["artist-2", "artist-3", "artist-4"],
-    },
-    canonical: {
-      headliners: ["artist-1", "artist-0"],
-      lineup: ["artist-4", "artist-3", "artist-2"],
-    },
-  });
-  assert.deepEqual({ canonical, artists }, prior);
   const matchingLogoAria = html.replace(
     'class="logo"',
     'class="logo" aria-label="Feature Billing"',
   );
-  assert.equal(compare(diagnose(matchingLogoAria)).status, "noChanges");
+  assertBilling(diagnose(matchingLogoAria));
   assert.throws(() => validateRecipeDraft(binding, recipe), /Grouped lineup.*offline parity only/);
 });
 
@@ -166,7 +142,7 @@ test("closed edition proof accepts either declared locale grammar and rejects in
     .replace("Freitag, 4. Juni", "Friday, June 4")
     .replace("Samstag, 5. Juni", "Saturday, June 5")
     .replace("Sonntag, 6. Juni", "Sunday, June 6");
-  assert.equal(compare(diagnose(localized, spec)).status, "noChanges");
+  assertBilling(diagnose(localized, spec));
   for (const body of [
     html.replace("Juni 2027", "Juni 2026"),
     html.replace("4 - 6 Juni", "6 - 4 Juni"),
@@ -221,15 +197,12 @@ test("a missing or contradictory day, role, act route or label blocks both billi
 });
 
 test("rendered billing preserves line-break spaces without splitting inline words", () => {
-  for (const [markup, expected, status] of [
-    ["Opening<br>Act", "Opening Act", "noChanges"],
-    ["Open<em>ing</em> Act", "Opening Act", "noChanges"],
-    ["Open<br>ing Act", "Open ing Act", "blocked"],
-  ]) {
-    const preview = diagnose(html.replace("Opening Act", markup));
-    assert.equal(preview.observations.lineup.value[0], expected);
-    assert.equal(compare(preview).status, status);
-  }
+  for (const [markup, expected] of [
+    ["Opening<br>Act", "Opening Act"],
+    ["Open<em>ing</em> Act", "Opening Act"],
+    ["Open<br>ing Act", "Open ing Act"],
+  ])
+    assertBilling(diagnose(html.replace("Opening Act", markup)), expected);
 });
 
 test("a billed artist route must be covered by the configured visual selector", () => {
@@ -243,7 +216,7 @@ test("a billed artist route must be covered by the configured visual selector", 
   const links =
     '<a href="/schedule">Schedule</a><a href="/artists/hidden" hidden>Hidden layout</a>' +
     '<a href="https://elsewhere.example.test/artists/foreign">News link</a>';
-  assert.equal(compare(diagnose(html.replace(opening, opening + links))).status, "noChanges");
+  assertBilling(diagnose(html.replace(opening, opening + links)));
 });
 
 test("unknown billing wrappers cannot hide a visible artist route inside an accepted day", () => {
@@ -268,7 +241,7 @@ test("relative route coverage uses the exact canonical document path without adm
     diagnoseRecipeReplay({ ...binding, entryPath: path, documentPaths: [path] }, spec, [
       { ...capture(body), url: pageUrl },
     ]);
-  assert.equal(compare(read(page)).status, "noChanges");
+  assertBilling(read(page));
   for (const body of [
     page.replace(
       "<span>Opening Act</span></a>",
@@ -281,34 +254,4 @@ test("relative route coverage uses the exact canonical document path without adm
     assert.equal(preview.steps[0].reason, "fieldEvidence");
     assert.deepEqual(preview.observations, {});
   }
-});
-
-test("offline no-op requires unique exact aliases, unchanged membership and unchanged billing", () => {
-  const preview = diagnose(html);
-  assert.deepEqual(
-    compare(preview, canonical, [
-      ...artists,
-      { id: "unlisted-artist", slug: "unlisted-artist", name: "Feature Billing", aliases: [] },
-    ]),
-    { status: "blocked", reason: "groupedLineupIdentityUnproven" },
-  );
-  assert.deepEqual(compare(preview, canonical.slice(0, -1)), {
-    status: "blocked",
-    reason: "groupedLineupMembershipChanged",
-  });
-  assert.deepEqual(compare(diagnose(html.replace(ordinary, ""))), {
-    status: "blocked",
-    reason: "groupedLineupMembershipChanged",
-  });
-  assert.deepEqual(compare(diagnose(html.replace('aria-label="Guests"', 'aria-label="Top"'))), {
-    status: "blocked",
-    reason: "groupedLineupBillingChanged",
-  });
-  assert.deepEqual(
-    compareGroupedLineup(preview, { ...dates, endDate: "2027-06-07" }, canonical, artists),
-    {
-      status: "blocked",
-      reason: "groupedLineupDatesChanged",
-    },
-  );
 });
