@@ -94,26 +94,24 @@ for (const language of ["en", "de", "ru"])
     assert.doesNotMatch(html, /freshnessNote|undefined|NaN/);
   });
 
-test("the refresh intervals need all three stored sections", async () => {
-  const { profile, music, setlists } = fixture.freshness;
-  for (const freshness of [
-    null,
-    [],
-    { profile },
-    { profile, music, setlists: null },
-    { profile, music, setlists: { ...setlists, cadenceDays: undefined } },
+test("a refresh interval is shown only with a real check of a resolved profile", async () => {
+  const interval = { checkedAt: "2026-10-01", refreshAfter: "2026-10-01", cadenceDays: 90 };
+  for (const stored of [
+    // Stored with a new artist, before any check.
+    { freshness: { profile: interval, music: interval, setlists: interval } },
+    { enrichmentCheckedAt: checkedAt, enrichmentReason: "no_exact_match" },
   ])
-    assert.doesNotMatch(await renderStoredArtist({ freshness }), /freshnessNote/);
+    assert.doesNotMatch(await renderStoredArtist(stored), /freshnessNote/);
 
-  const complete = {
-    profile: { ...profile, cadenceDays: 90 },
-    music: { ...music, cadenceDays: 14 },
-    setlists: { ...setlists, cadenceDays: 7 },
-  };
-  assert.match(
-    await renderStoredArtist({ freshness: complete }),
-    /freshnessNote">[^<]*every 90 days; music every 14 days; setlists every 7 days\.</,
-  );
+  for (const [language, promise] of [
+    ["en", "Profile compared with MusicBrainz every 90 days · checked 2026-12-13"],
+    ["de", "Profil wird alle 90 Tage mit MusicBrainz abgeglichen · geprüft 2026-12-13"],
+    ["ru", "Профиль сверяется с MusicBrainz каждые 90 дней · проверено 2026-12-13"],
+  ]) {
+    const stored = { enrichmentCheckedAt: checkedAt, enrichmentReason: null };
+    const html = await renderStoredArtist(stored, language);
+    assert.ok(html.includes(`<p class="freshnessNote">${promise}</p>`), html);
+  }
 });
 
 test("the sources section is left out only when nothing is stored for it", async () => {
@@ -128,7 +126,7 @@ test("the sources section is left out only when nothing is stored for it", async
   for (const [stored, content] of [
     [{ identities: row.identities }, `<code>spotify: ${spotifyId}</code>`],
     [{ provenance: [{ field: "name", source: "official", url: source, checkedAt }] }, source],
-    [{ freshness: fixture.freshness }, "freshnessNote"],
+    [{ enrichmentCheckedAt: checkedAt, enrichmentReason: null }, "freshnessNote"],
   ]) {
     const html = await renderStoredArtist({ ...empty, ...stored });
     const section = html.match(/<details class="artistSources">.*?<\/details>/)?.[0];

@@ -3,7 +3,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
-const jobs = ["artist-identities", "playlists-db", "playlists-youtube", "source-monitor"];
+const jobs = [
+  "artist-identities",
+  "artist-enrichment",
+  "playlists-db",
+  "playlists-youtube",
+  "source-monitor",
+];
 
 test("production installer owns every collection schedule", async () => {
   const [installer, runner, packager, deploy] = await Promise.all([

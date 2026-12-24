@@ -16,6 +16,9 @@ case "$job" in
   spotify-stats)
     "$current/.runtime/node" --experimental-strip-types scripts/refresh-spotify-stats.mjs > "$output/latest.json.tmp"
     mv -f "$output/latest.json.tmp" "$output/latest.json" ;;
+  artist-enrichment)
+    "$current/.runtime/node" scripts/enrich-artists.mjs > "$output/latest.json.tmp"
+    mv -f "$output/latest.json.tmp" "$output/latest.json" ;;
   source-monitor)
     # Exit 1 with a report means review is required; a run that breaks earlier prints no report.
     status=0

@@ -7,7 +7,6 @@ import {
   refreshSpotifyArtistStats,
   spotifyArtistFetcher,
 } from "../lib/catalog/artist-spotify-stats.ts";
-import { runEnrichment } from "../scripts/enrich-artists.mjs";
 
 const id = "1234567890123456789012",
   other = "2234567890123456789012";
@@ -211,34 +210,6 @@ test("expired lease rolls back stats; newer observations cannot be overwritten",
   g.artist.spotifyStatsCheckedAt = new Date("2026-10-09");
   assert.equal(await refresh(g, async () => response()), "older");
   assert.equal(g.writes, 0);
-});
-test("worker invokes stats refresh on due artist information refresh and retains its existing daily gate", async () => {
-  const store = {
-    payload: {},
-    async save(value) {
-      this.payload = structuredClone(value);
-    },
-  };
-  let calls = 0;
-  const options = {
-    db: {},
-    store,
-    publish: async () => null,
-    now: () => checkedAt,
-    pause: async () => {},
-    readArtists: async () => [{ slug: "synthetic", name: "Synthetic" }],
-    refreshSpotify: async (slug) => {
-      assert.equal(slug, "synthetic");
-      calls++;
-    },
-    fetchSearch: async () => ({ count: 0, artists: [] }),
-  };
-  await runEnrichment(options);
-  assert.equal(calls, 1);
-  await runEnrichment(options);
-  assert.equal(calls, 1);
-  await runEnrichment({ ...options, now: () => new Date("2026-10-10") });
-  assert.equal(calls, 2);
 });
 test("EN/DE/RU label followers and unknowns, keeping popularity only as a lineup sort", async () => {
   const provider = await readFile(

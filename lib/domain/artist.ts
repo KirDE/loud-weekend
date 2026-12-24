@@ -1,10 +1,7 @@
 export type ArtistSource = "official" | "spotify" | "musicbrainz" | "setlist.fm" | "wikimedia";
 
-export type ArtistFreshness = {
-  checkedAt: string;
-  refreshAfter: string;
-  cadenceDays: number;
-};
+/** The enrichment job compares a resolved profile with MusicBrainz again after this time. */
+export const profileCheckDays = 90;
 
 export type ArtistProfile = {
   name: string;
@@ -27,5 +24,6 @@ export type ArtistProfile = {
   topTracks: string[];
   recentSetlists: { date: string; venue: string; url: string }[];
   provenance: { field: string; source: ArtistSource; url: string; checkedAt: string }[];
-  freshness?: { profile: ArtistFreshness; music: ArtistFreshness; setlists: ArtistFreshness };
+  /** Last completed enrichment check, only for an artist with a verified MusicBrainz identity. */
+  profileCheckedAt?: string;
 };

@@ -498,6 +498,9 @@ model Artist {
   spotifyStatsCheckedAt DateTime?
   spotifyStatsArtistId String?
   spotifyStatsSourceUrl String?
+  /// Last completed MusicBrainz check, and why it established no identity.
+  enrichmentCheckedAt DateTime?
+  enrichmentReason String?
   identityState  ArtistIdentityState
   topTracks      String[]
   recentSetlists Json

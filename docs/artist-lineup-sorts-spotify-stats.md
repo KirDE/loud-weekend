@@ -11,11 +11,11 @@ Neither statistic is monthly listeners. A successful
 observation carries the Spotify artist ID, Web API source URL and UTC checked time;
 followers are stored as nullable BIGINT and projected as a JSON-safe number.
 
-`Artist.freshness` and `Artist.recentSetlists` are JSON columns, so the catalogue
-repository checks their shape on read. The artist page leaves out the refresh
-intervals unless all three are stored, and any setlist without date, venue and URL.
-It leaves out the sources section when no identity, Spotify statistics, provenance or
-refresh intervals are stored.
+`Artist.recentSetlists` is a JSON column, so the catalogue repository checks its shape on
+read. The artist page leaves out any setlist without date, venue and URL. It leaves out the
+sources section when no identity, Spotify statistics, provenance or
+[profile check](db-artist-enrichment-publication.md#batches) is stored. No page reads
+`Artist.freshness`: its intervals were stored with new artists, but no job kept them.
 
 Stats refresh runs hourly through the `spotify-stats` collection timer, with a
 24-hour gate on each verified artist observation and the shared artist-enrichment
@@ -35,7 +35,6 @@ This order, the request limit and the failed checks live in
 jobs that work through all artists should use it too. A failed run logs one line with a
 known reason or the error type and codes; it never logs driver messages, connection
 details or provider responses.
-The original artist-enrichment integration remains available for ad-hoc refreshes.
 Only existing SPOTIFY_CLIENT_ID / SPOTIFY_CLIENT_SECRET configuration is used.
 
 The hourly `artist-identities` job (`scripts/resolve-artist-identities.mjs`) looks up each
@@ -63,6 +62,6 @@ A successful artist response with omitted/null/invalid fields records null for
 those fields. Wrong ID/type, transport errors, forbidden/rate-limited responses,
 missing configuration and temporary API failures retain older metrics and their
 original timestamp. An artist-specific 404 does not stop other artists. For authentication, rate-limit
-or transport failures the fetcher stops requests for the rest of that invocation, then retries on the next due artist-enrichment run.
+or transport failures the fetcher stops requests for the rest of that invocation, then retries on the next run.
 An observation older than the stored snapshot cannot overwrite it. No name-based
 homonym or inferred zero is accepted.

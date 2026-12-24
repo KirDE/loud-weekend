@@ -23,7 +23,7 @@ const sha = "a".repeat(40),
 const timer = "festival-radar-db-due.timer";
 const scheduler = "festival-radar-db-due-scheduler.service";
 const tick = "festival-radar-db-due@tick.service";
-const playlistTimers = ["playlists-db", "playlists-youtube"].map(
+const providerTimers = ["playlists-db", "playlists-youtube", "artist-enrichment"].map(
   (job) => `festival-radar-collection-${job}.timer`,
 );
 const activeImage = "sha256:" + "d".repeat(64),
@@ -252,7 +252,7 @@ esac
       dir + "/state-" + unit,
       options.oldFailures ? "disabled failed\n" : "disabled inactive\n",
     );
-  for (const unit of playlistTimers)
+  for (const unit of providerTimers)
     await writeFile(
       dir + "/state-" + unit,
       options.playlistsPaused ? "disabled inactive\n" : "enabled active\n",
@@ -409,21 +409,21 @@ test("a failed deployment gives the active release its environment and playlist 
   for (const [failure, restored] of [
     [
       { failMigration: true },
-      "ingestion scheduler, ingestion service, shared directory owner, playlist timers",
+      "ingestion scheduler, ingestion service, shared directory owner, playlist and enrichment timers",
     ],
     [
       { failMigration: "signal" },
-      "ingestion scheduler, ingestion service, shared directory owner, playlist timers",
+      "ingestion scheduler, ingestion service, shared directory owner, playlist and enrichment timers",
     ],
     [
       { activation: "before" },
       "web unit, ingestion scheduler, ingestion service, web server files, production.env, shared directory owner, " +
-        "playlist timers",
+        "playlist and enrichment timers",
     ],
     [
       { unhealthy: true },
       "previous release, web unit, ingestion scheduler, ingestion service, web server files, production.env, " +
-        "shared directory owner, web service (health not checked), playlist timers",
+        "shared directory owner, web service (health not checked), playlist and enrichment timers",
     ],
     [{ activation: "before", lostConnection: true }],
     [{ unhealthy: true, lostConnection: true }],
@@ -434,7 +434,7 @@ test("a failed deployment gives the active release its environment and playlist 
     for (const input of ["/env", "/release.tar.gz"])
       await assert.rejects(readFile(h.dir + input), { code: "ENOENT" });
     assert.ok(h.owners.includes(`chown 33:33 ${h.root}/shared`));
-    for (const unit of playlistTimers)
+    for (const unit of providerTimers)
       assert.equal(await readFile(h.dir + "/state-" + unit, "utf8"), "enabled active\n");
     if (restored)
       assert.ok(h.result.stderr.includes(`active release: ${oldSha}; restored: ${restored}\n`));
@@ -447,7 +447,7 @@ test("a failed deployment gives the active release its environment and playlist 
 
   const paused = await fixture(t, { activation: "before", playlistsPaused: true });
   assert.equal(paused.result.status, 9, paused.result.stderr);
-  for (const unit of playlistTimers)
+  for (const unit of providerTimers)
     assert.equal(await readFile(paused.dir + "/state-" + unit, "utf8"), "disabled inactive\n");
 });
 
@@ -458,22 +458,22 @@ test("a failed repeat of the active commit keeps its complete copy", async (t) =
     [{ failNpm: true }, "ingestion scheduler, ingestion service, shared directory owner"],
     [
       { failMigration: true },
-      "ingestion scheduler, ingestion service, shared directory owner, playlist timers",
+      "ingestion scheduler, ingestion service, shared directory owner, playlist and enrichment timers",
     ],
     [
       { failChown: "release" },
-      "ingestion scheduler, ingestion service, shared directory owner, playlist timers",
+      "ingestion scheduler, ingestion service, shared directory owner, playlist and enrichment timers",
     ],
     [
       { activation: "before" },
       copy +
-        "ingestion service, web server files, production.env, shared directory owner, playlist timers",
+        "ingestion service, web server files, production.env, shared directory owner, playlist and enrichment timers",
     ],
     [
       { unhealthy: true },
       copy +
         "ingestion service, web server files, production.env, shared directory owner, " +
-        "web service (health not checked), playlist timers",
+        "web service (health not checked), playlist and enrichment timers",
     ],
     [{ unhealthy: true, lostConnection: true }],
   ]) {
@@ -483,7 +483,7 @@ test("a failed repeat of the active commit keeps its complete copy", async (t) =
     assert.equal(await readFile(h.dir + "/image-tag", "utf8"), activeImage + "\n");
     assert.deepEqual(await readdir(h.root + "/releases"), [sha]);
     assert.deepEqual(await readdir(h.root + "/deploy-env"), [sha + ".env"]);
-    for (const unit of playlistTimers)
+    for (const unit of providerTimers)
       assert.equal(await readFile(h.dir + "/state-" + unit, "utf8"), "enabled active\n");
     if (restored)
       assert.ok(h.result.stderr.includes(`active release: ${sha}; restored: ${restored}\n`));
@@ -591,7 +591,7 @@ test("failed cleanup retains recovery snapshots and the original failure status"
   assert.match(h.result.stderr, /asset cleanup failed; recovery snapshots retained/);
   assert.match(
     h.result.stderr,
-    /restored: [^;]+, playlist timers; NOT restored: ingestion scheduler\n/,
+    /restored: [^;]+, playlist and enrichment timers; NOT restored: ingestion scheduler\n/,
   );
   assert.equal(await readlink(h.root + "/current"), h.oldRelease);
   const backupPaths = h.result.stderr.match(/snapshots retained: (\S+) (\S+)/);
@@ -606,7 +606,7 @@ test("failed cleanup retains recovery snapshots and the original failure status"
   assert.equal(kept.result.status, 9, kept.result.stderr);
   assert.match(
     kept.result.stderr,
-    /production\.env, playlist timers; NOT restored: shared directory owner\n[^]*asset cleanup failed/,
+    /production\.env, playlist and enrichment timers; NOT restored: shared directory owner\n[^]*asset cleanup failed/,
   );
 
   const undeleted = await fixture(t, { keepInputs: true });

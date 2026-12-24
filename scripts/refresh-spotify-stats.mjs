@@ -5,6 +5,7 @@ import {
   spotifyArtistFetcher,
   refreshSpotifyArtistStats,
 } from "../lib/catalog/artist-spotify-stats.ts";
+import { jobFailureReason } from "../lib/catalog/job-failure.ts";
 import { isProviderPaused, pauseProvider } from "../lib/catalog/provider-pause.ts";
 import {
   spotifyResolution,
@@ -110,25 +111,6 @@ ${JSON.stringify({
   return summary;
 }
 
-const ownFailures = [
-  "DATABASE_URL is required to connect",
-  "connection_limit must be positive",
-  "Invalid database parameter: connection_limit",
-  "Invalid database parameter: connect_timeout",
-  "Invalid database parameter: pool_timeout",
-  "Operational task already running",
-  "Operational state lease lost",
-];
-
-// Driver and network messages can contain connection details: log only their type and codes.
-function failureReason(error) {
-  if (ownFailures.includes(error?.message)) return error.message;
-  const cause = error?.meta?.driverAdapterError?.cause;
-  return [error?.name, error?.code, cause?.kind, cause?.originalCode]
-    .filter((part) => /^\w+$/.test(part ?? ""))
-    .join(" ");
-}
-
 async function main() {
   let db, lease;
   try {
@@ -144,7 +126,9 @@ async function main() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   await main().catch((error) => {
-    console.error(`Spotify statistics refresh failed; snapshots retained: ${failureReason(error)}`);
+    console.error(
+      `Spotify statistics refresh failed; snapshots retained: ${jobFailureReason(error)}`,
+    );
     process.exitCode = 1;
   });
 }

@@ -10,7 +10,7 @@ import { playlistCoverage } from "../playlist-coverage.ts";
 import { uniqueFavoriteSlugs, type DiscoveryLineups } from "../discovery-sort.ts";
 import { rosterFingerprint } from "./lineup-proof.ts";
 import { artistAliasIndex } from "./artist-aliases.ts";
-import { artistFreshness, artistSetlists } from "./artist-json.ts";
+import { artistSetlists } from "./artist-json.ts";
 import { verifiedSpotifyArtistId } from "../artist-spotify-identity.ts";
 import { announcedArtists } from "../festival-lineup.ts";
 import { readApprovedEditionLifecyclesInSnapshot } from "../ingestion/edition-lifecycle-proposal-store.ts";
@@ -411,7 +411,9 @@ export class DatabaseCatalogRepository implements CatalogRepository {
           url,
           checkedAt: checkedAt.toISOString().slice(0, 10),
         })),
-        freshness: artistFreshness(row.freshness),
+        profileCheckedAt: row.enrichmentReason
+          ? undefined
+          : row.enrichmentCheckedAt?.toISOString().slice(0, 10),
       }))
       .sort((left, right) => left.name.localeCompare(right.name));
     const artists = profiles.filter(({ name }) => currentArtistNames.has(name));
