@@ -15,8 +15,9 @@ state_tmp="$(mktemp "$(dirname "$state_file")/.notification-scheduler-state.XXXX
 trap 'rm -f "$response_file" "$state_tmp"' EXIT
 
 http_status=""
+# Every local account can read process arguments, so curl takes the secret header from standard input.
 if http_status="$(curl --silent --show-error --max-time 240 \
-  -H "authorization: Bearer $INTERNAL_API_SECRET" \
+  -H @- <<<"authorization: Bearer $INTERNAL_API_SECRET" \
   -H "content-type: application/json" \
   --data '{"limit":500}' \
   --output "$response_file" \

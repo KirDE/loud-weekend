@@ -100,11 +100,12 @@ root-owned mode-0600 environment file on the server and are never committed or
 printed. The configured SSH principal is root because the installer manages
 systemd and the Plesk Apache vhost include.
 Provision the initial least-privilege PostgreSQL database and role once on the
-server (the password is read only from the environment):
+server. The script asks for the generated password, or reads one line from
+standard input. Never put the password on the command line: other local accounts,
+the shell history and the sudo log would see it.
 
 ```bash
-sudo FESTIVAL_DB_PASSWORD='<generated secret>' \
-  bash scripts/deploy/bootstrap-postgres.sh
+sudo bash scripts/deploy/bootstrap-postgres.sh
 ```
 
 Store the resulting connection string as the protected `DATABASE_URL` secret.
@@ -158,7 +159,7 @@ so IP addresses are not retained outside this schema. Operators can
 verify accepted counts without visitor data:
 
 ```bash
-curl -fsS -H "Authorization: Bearer $ANALYTICS_OPERATOR_TOKEN" \
+curl -fsS -H @- <<<"Authorization: Bearer $ANALYTICS_OPERATOR_TOKEN" \
   "https://loudweekend.eu/api/analytics/page-view/?days=7"
 ```
 

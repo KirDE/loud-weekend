@@ -16,9 +16,10 @@ state_tmp="$(mktemp "$(dirname "$state_file")/.analytics-retention-state.XXXXXX"
 trap 'rm -f "$response_file" "$state_tmp"' EXIT
 
 http_status=""
+# Every local account can read process arguments, so curl takes the secret header from standard input.
 if http_status="$(curl --silent --show-error --max-time 240 \
   -X POST \
-  -H "authorization: Bearer $ANALYTICS_RETENTION_TOKEN" \
+  -H @- <<<"authorization: Bearer $ANALYTICS_RETENTION_TOKEN" \
   --output "$response_file" \
   --write-out '%{http_code}' \
   "${app_url%/}/api/analytics/prune/")" && [[ "$http_status" == 2?? ]]; then
