@@ -3,6 +3,7 @@ import type { AnyNode, Element } from "domhandler";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
 import { admissionVisible } from "../recipes/admission-evidence.ts";
 import type { calendarInterval } from "../recipes/closed-date-range.ts";
+import { everyBranch, nestsWithinLimit, removeBranches } from "../recipes/page-branches.ts";
 
 type Selection = ReturnType<CheerioAPI>;
 type Interval = NonNullable<ReturnType<typeof calendarInterval>>;
@@ -26,10 +27,7 @@ export function readLineupRegion(html: CheerioAPI, marker: string) {
 
 export function copyVisibleDescendants(html: CheerioAPI, selected: Selection) {
   const copy = selected.clone();
-  copy
-    .find("*")
-    .filter((_, node) => !admissionVisible(html, html(node)))
-    .remove();
+  removeBranches(copy.find("*").filter((_, node) => !admissionVisible(html, html(node))));
   return copy;
 }
 
@@ -61,22 +59,19 @@ export function hasCurrentLineupEdition(
     .add(branches)
     .add([...credits]);
   if (!hasCurrentEditionMarkers(html, editionLabels, editionYear)) return false;
-  return region
-    .find(headings)
-    .add(enclosing.children(headings))
-    .toArray()
-    .every((node) => {
+  const outsideCredits = new WeakMap<AnyNode, boolean>();
+  const selected = region.find(headings).add(enclosing.children(headings));
+  return (
+    nestsWithinLimit(selected) &&
+    selected.toArray().every((node) => {
       const heading = html(node);
       return (
-        credits.has(node) ||
-        heading
-          .parents()
-          .toArray()
-          .some((parent) => credits.has(parent)) ||
+        !everyBranch(heading, outsideCredits, (part) => !credits.has(part)) ||
         !admissionVisible(html, heading) ||
         !namesOtherYear(renderedTicketText(copyVisibleDescendants(html, heading)), editionYear)
       );
-    });
+    })
+  );
 }
 
 /** An independent complete heading can veto a different interval for the same edition. */
@@ -88,6 +83,7 @@ export function hasConsistentDateHeadings(
   const selected = html("body").find(headings);
   return (
     selected.length <= MAX_EDITION_HEADINGS &&
+    nestsWithinLimit(selected) &&
     selected.toArray().every((node) => {
       const heading = html(node);
       if (!admissionVisible(html, heading)) return true;

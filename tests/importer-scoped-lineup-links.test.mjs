@@ -3,6 +3,7 @@ import test from "node:test";
 import { reconcileSealedRecipeReview } from "../lib/ingestion/recipes/review-observations.ts";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
 import { diagnoseRecipeReplay, readProgramEntryWitness } from "../lib/ingestion/recipes/replay.ts";
+import { withinCpuBudget } from "./support/cpu-budget.ts";
 
 const origin = "https://event.example";
 const url = origin + "/lineup/";
@@ -113,6 +114,31 @@ test("linked billing preserves rendered boundaries and keeps split inline words 
     const preview = diagnoseRecipeReplay(binding, recipe, captures(body));
     assert.deepEqual(preview.observations.lineup?.value, [expected, "Second Band"], markup);
   }
+});
+
+test("a section that also matches the link container does not admit the links beside that container", () => {
+  const body = html
+    .replace('class="current"', 'class="current artists"')
+    .replace('<p class="continuation">', '<p><a href="/acts/old/">Old Band</a></p>$&');
+  const read = (page) =>
+    diagnoseRecipeReplay(binding, recipe, captures(page)).observations.lineup?.value;
+  assert.deepEqual(read(body), ["First Band", "Second Band"]);
+  // Containers inside each other and template content add nothing.
+  const inner = '<div class="artists"><a href="/acts/second/">Second Band</a></div>';
+  const template = '<template><a href="/acts/template/">Template Band</a></template>';
+  assert.deepEqual(
+    read(body.replace('<a href="/acts/second/">Second Band</a>', inner + template)),
+    ["First Band", "Second Band"],
+  );
+});
+
+test("links below many containers inside each other are looked up once", () => {
+  const nested = '<div class="artists">'.repeat(480) + '<a href="/news/">News</a>'.repeat(6000);
+  const body = html.replace("</section>", nested + "</section>");
+  const { lineup } = withinCpuBudget(() =>
+    diagnoseRecipeReplay(binding, recipe, captures(body)),
+  ).observations;
+  assert.deepEqual(lineup?.value, ["First Band", "Second Band"]);
 });
 
 test("incomplete, contradictory or unauthorized evidence does not produce a lineup observation", () => {

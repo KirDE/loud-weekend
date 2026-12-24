@@ -5,6 +5,7 @@ import { verifyProgramLineupEvidence } from "../lib/ingestion/recipe-program/evi
 import { replayReviewedPageRepair } from "../lib/ingestion/recipe-program/repair-proposal.ts";
 import { jsonDigest } from "../lib/ingestion/recipes/json-digest.ts";
 import { programReviewPreview } from "../lib/ingestion/recipes/program-review-preview.ts";
+import { withinCpuBudget } from "./support/cpu-budget.ts";
 
 const sourceUrl = "https://festival.example.test/edition/";
 const observedAt = "2026-12-09T14:00:00.000Z";
@@ -352,6 +353,17 @@ test("dates, the named edition and continuation each require their own visible w
     ),
     blocked("programLineupUnproven"),
   );
+});
+
+test("many deeply nested dates and a large hidden block in an act link do not repeat work", () => {
+  const dates = "<b>".repeat(1000) + "<p class=dates>".repeat(1200);
+  const ambiguous = replace("</body>", dates + "</body>");
+  assert.deepEqual(
+    withinCpuBudget(() => verify(output, ambiguous)),
+    blocked("programLineupUnproven"),
+  );
+  const padded = replace("Quiet <i>", `Quiet <b hidden>${"<br>".repeat(80_000)}</b><i>`);
+  assert.equal(withinCpuBudget(() => verify(output, padded)).status, "verified");
 });
 
 test("every active artist-route witness in the scope must agree, even when the program omits it", () => {

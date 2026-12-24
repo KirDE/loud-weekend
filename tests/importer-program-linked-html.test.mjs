@@ -11,12 +11,14 @@ import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
 import { createNativeRecipeRequest } from "../lib/ingestion/recipes/native-transport.ts";
 import { createLocalRecipeOriginBudget } from "../lib/ingestion/recipes/origin-budget.ts";
 import { programCaptureInput } from "../lib/ingestion/recipes/program-captures.ts";
+import { discoverProgramHtmlChildren } from "../lib/ingestion/recipes/program-html-links.ts";
 import { prepareProgramSelection } from "../lib/ingestion/recipes/program-selection.ts";
 import { recipeBinding } from "../lib/ingestion/recipes/schema.ts";
 import {
   prepareProgramCaptureSet,
   verifySealedProgramCaptures,
 } from "../lib/ingestion/recipes/sealed-replay.ts";
+import { withinCpuBudget } from "./support/cpu-budget.ts";
 
 const time = Date.parse("2026-10-29T10:00:00.000Z");
 const checkedAt = new Date(time + 60_000).toISOString();
@@ -330,6 +332,29 @@ test("ineligible links never substitute for the first visible same-edition link"
     );
     assert.deepEqual(invalid.calls, [f.entryUrl]);
   }
+});
+
+test("an approved news heading in capitals is recognized in every alphabet", async () => {
+  const { binding, entryUrl, parent } = await fixture(editions[1]);
+  binding.linkedHtml.children[0].scope.text = "Νεες ειδησεις";
+  const discover = (heading) => {
+    const body = parent.replace("NEWS</h2>", heading + "</h2>");
+    const capture = { url: entryUrl, format: "html", observedAt: checkedAt, body };
+    return discoverProgramHtmlChildren(binding, capture).status;
+  };
+  assert.equal(discover("ΝΕΕΣ ΕΙΔΗΣΕΙΣ"), "proved");
+  assert.equal(discover("ΝΕΕΣ ΕΚΔΗΛΩΣΕΙΣ"), "invalid");
+});
+
+test("many headings inside each other make the approved news section ambiguous", async () => {
+  const { binding, entryUrl, parent } = await fixture(editions[1]);
+  const discover = (levels) => {
+    const body = parent.replace("</h2>", "$&" + "<h2><object>".repeat(levels));
+    const capture = { url: entryUrl, format: "html", observedAt: checkedAt, body };
+    return withinCpuBudget(() => discoverProgramHtmlChildren(binding, capture));
+  };
+  assert.equal(discover(0).status, "proved");
+  assert.deepEqual(discover(600), { status: "invalid", role: "news" });
 });
 
 test("non-editorial ARIA role tokens cannot authorize news routes", async () => {

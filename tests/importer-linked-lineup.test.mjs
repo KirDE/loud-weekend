@@ -67,6 +67,16 @@ test("sealed-source shape proves the dates, lineup order and canonical ticket li
   assert.throws(() => validateRecipeDraft(binding, recipe), /offline parity only/);
 });
 
+test("a calendar selector may also match the ordinary wrappers around the page", () => {
+  const broad = structuredClone(recipe);
+  broad.steps[0].linkedLineup.calendarSelector = "div";
+  const dated = html.replace(/<p([^>]*)>(17[-–]19\.06\.2027)<\/p>/, "<div$1>$2</div>");
+  assert.notEqual(dated, html);
+  const body = dated.replace(/<body[^>]*>/, (tag) => tag + "<div>".repeat(20));
+  const { lineup } = replayRecipe(binding, broad, captures(body)).observations;
+  assert.equal(lineup.value.length, 16);
+});
+
 test("ambiguous dates, title, source, hidden links and incomplete lineups withhold the evidence", () => {
   const cases = [
     html.replace("Festival, 17-19 czerwca", "Festival, 17-20 czerwca"),

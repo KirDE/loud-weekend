@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { verifyProgramCandidateEvidence } from "../lib/ingestion/recipe-program/candidate-evidence.ts";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
+import { withinCpuBudget } from "./support/cpu-budget.ts";
 import { proposedCandidate } from "./support/proposed-candidate.ts";
 
 const url = "https://festival.example.test/";
@@ -150,6 +151,12 @@ test("an Event with competing, stale or poisoned identity cannot justify structu
     verify(fixture(script({ "@included": [event, archived] })), original).status,
     "verified",
   );
+});
+
+test("many scripts below shared ancestors do not repeat the search for their document part", () => {
+  const unrelated = "<div hidden>" + "<b>".repeat(2000) + script({}).repeat(5000);
+  const body = fixture(script(event), unrelated);
+  assert.equal(withinCpuBudget(() => verify(body, original)).status, "verified");
 });
 
 test("the structured event must agree with the visible days and order explicit instants in UTC", () => {

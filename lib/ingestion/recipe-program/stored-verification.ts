@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { load } from "cheerio";
+import type { AnyNode } from "domhandler";
 import { z } from "zod";
 import { artistOrthographyKey } from "../../catalog/artist-orthography.ts";
 import { editionDateProblem } from "../../domain/edition-dates.ts";
@@ -10,6 +10,13 @@ import {
   inventoryRoute,
   matchesInventoryDocument,
 } from "../recipes/inventory-document.ts";
+import {
+  compactText,
+  isInside,
+  loadPage,
+  nestsWithinLimit,
+  withCompactText,
+} from "../recipes/page-branches.ts";
 import {
   parseProgramCapture,
   requiredProgramHtmlChild,
@@ -1193,7 +1200,7 @@ function observeLocations(
   proof: Extract<z.infer<typeof report>, { status: "confirmed" }>,
   diagnosticOnly = false,
 ) {
-  const html = load(document.body);
+  const html = loadPage(document.body);
   const scope = readLineupRegion(html, proof.scope);
   const canonical = html('link[rel~="canonical" i]');
   const href = canonical.attr("href");
@@ -1208,15 +1215,21 @@ function observeLocations(
   )
     return;
   const normalized = (value: string) => value.normalize("NFC").replace(/\s+/gu, " ").trim();
-  const matches = ({ selector, text }: z.infer<typeof location>) =>
-    scope.find(selector).filter((_, node) => {
-      const current = html(node);
-      const excluded = nonCreditMarkup + ", details:not([open])";
-      if (!admissionVisible(html, current) || current.closest(excluded).length) return false;
-      const visible = copyVisibleDescendants(html, current);
+  const excluded = nonCreditMarkup + ", details:not([open])";
+  const shown = (node: AnyNode) =>
+    admissionVisible(html, html(node)) && !isInside(html, html(node), excluded);
+  const matches = ({ selector, text }: z.infer<typeof location>) => {
+    const wanted = compactText(text);
+    const found = withCompactText(scope.find(selector), (value) => value === wanted, shown);
+    // Nested matches of the same text are ambiguous without reading each of them.
+    if (!nestsWithinLimit(found)) return found;
+    return found.filter((_, node) => {
+      if (!shown(node)) return false;
+      const visible = copyVisibleDescendants(html, html(node));
       visible.find(excluded).remove();
       return normalized(renderedTicketText(visible)) === normalized(text);
     });
+  };
   const located = [proof.edition, ...proof.claims.map(({ witness }) => witness)].map(matches);
   if (
     !new RegExp(`\\b${proof.editionYear}\\b`, "u").test(proof.edition.text) ||

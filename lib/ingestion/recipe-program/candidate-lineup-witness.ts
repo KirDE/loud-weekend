@@ -4,6 +4,7 @@ import { z } from "zod";
 import { validateGenericLineup } from "../lineup-quality.ts";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
 import { admissionVisible } from "../recipes/admission-evidence.ts";
+import { everyBranch, isInside } from "../recipes/page-branches.ts";
 import { readVisibleLineupText } from "../recipes/scoped-lineup-links.ts";
 import {
   hasCurrentLineupEdition,
@@ -67,16 +68,14 @@ export function readSeparateLineupWitness(
   )
     return;
   const names: string[] = [];
+  const outsideMarks = new WeakMap<AnyNode, boolean>();
   for (const { rule, node } of witnesses) {
     const item = html(node);
     if (
       !admissionVisible(html, item) ||
-      item.closest(nonCreditMarkup).length ||
+      isInside(html, item, nonCreditMarkup) ||
       item.find(nonCreditMarkup).length ||
-      item
-        .parents()
-        .toArray()
-        .some((parent) => marks.has(parent))
+      !everyBranch(item.parent(), outsideMarks, (parent) => !marks.has(parent))
     )
       return;
     const rendered = readVisibleLineupText(html, item, renderedTicketText);

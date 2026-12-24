@@ -129,10 +129,8 @@ export function readOrdinaryPage(
     currentProductText(html, ordinary.find(scope.duration.selector), year) !== scope.duration.text
   )
     return checkedSale;
-  const ancestors = ordinary.parents().toArray();
-  const group = section
-    .find(scope.productGroup.selector)
-    .filter((_, node) => ancestors.includes(node));
+  const ancestors = new Set(ordinary.parents().toArray());
+  const group = section.find(scope.productGroup.selector).filter((_, node) => ancestors.has(node));
   if (
     !usableEditorialBranch(html, group, year) ||
     group.find(scope.cards).length !== 1 ||

@@ -1,9 +1,10 @@
 import { isDeepStrictEqual } from "node:util";
-import { load, type CheerioAPI } from "cheerio";
+import type { CheerioAPI } from "cheerio";
 import { z } from "zod";
 import type { FieldEvidence } from "../types.ts";
 import { sha256Text } from "../recipes/capture.ts";
 import { calendarInterval } from "../recipes/closed-date-range.ts";
+import { loadPage } from "../recipes/page-branches.ts";
 import { programCaptureInput } from "../recipes/program-captures.ts";
 import { recipeBinding, recipeProgram } from "../recipes/schema.ts";
 import { verifySealedProgramCaptures } from "../recipes/sealed-replay.ts";
@@ -60,7 +61,7 @@ const invalidCapture = { status: "blocked" as const, reason: "programCaptureMism
 const proposal = z.strictObject({ candidate: z.unknown() });
 
 function officialDocument(document: RecipeProgramDocument) {
-  const html = load(document.body);
+  const html = loadPage(document.body);
   const canonical = html('link[rel~="canonical" i]');
   if (
     html("base[href]").length ||

@@ -1,6 +1,12 @@
 import type { CheerioAPI } from "cheerio";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
 import { calendarInterval } from "./closed-date-range.ts";
+import {
+  everyBranch,
+  nestsWithinLimit,
+  removeBranches,
+  type KnownBranches,
+} from "./page-branches.ts";
 import type { RecipeStep } from "./schema.ts";
 
 type Selection = ReturnType<CheerioAPI>;
@@ -27,12 +33,19 @@ export function htmlChildren(root: Selection, path: string) {
   return path.split(" > ").reduce((matches, part) => matches.children(part), root);
 }
 
+const noHiddenClasses: string[] = [];
+// Keyed by the class list itself: pass the same array for every element of a page.
+const visibleBranches = new WeakMap<string[], KnownBranches>();
+const enabledBranches: KnownBranches = new WeakMap();
+
 export function admissionVisible(
   html: CheerioAPI,
   selection: Selection,
-  hiddenClasses: string[] = [],
+  hiddenClasses = noHiddenClasses,
 ) {
-  return [...selection.parents().toArray(), ...selection.toArray()].every((node) => {
+  const known = visibleBranches.get(hiddenClasses) ?? new WeakMap();
+  visibleBranches.set(hiddenClasses, known);
+  return everyBranch(selection, known, (node) => {
     const element = html(node);
     const style = element.attr("style") ?? "";
     return (
@@ -46,7 +59,7 @@ export function admissionVisible(
 }
 
 export function admissionEnabled(html: CheerioAPI, selection: Selection) {
-  return [...selection.parents().toArray(), ...selection.toArray()].every((node) => {
+  return everyBranch(selection, enabledBranches, (node) => {
     const element = html(node);
     return (
       !element.is("[disabled]") && element.attr("aria-disabled")?.trim().toLowerCase() !== "true"
@@ -56,10 +69,9 @@ export function admissionEnabled(html: CheerioAPI, selection: Selection) {
 
 function visibleText(html: CheerioAPI, selection: Selection, hiddenClasses: string[] = []) {
   const copy = selection.clone();
-  copy
-    .find("*")
-    .filter((_, node) => !admissionVisible(html, html(node), hiddenClasses))
-    .remove();
+  removeBranches(
+    copy.find("*").filter((_, node) => !admissionVisible(html, html(node), hiddenClasses)),
+  );
   return text(renderedTicketText(copy));
 }
 
@@ -143,7 +155,10 @@ export function readPricedProducts(
   const cards = rule.cardSection
     ? cardSection.find(rule.cardSelector)
     : htmlChildren(cardSection, rule.cardSelector);
-  if (cards.length > 32) return;
+  const productCards = cards.filter(
+    (_, node) => htmlChildren(html(node), rule.productSelector).length > 0,
+  );
+  if (cards.length > 32 || !nestsWithinLimit(productCards)) return;
   const visible = (_: number, element: Parameters<CheerioAPI>[0]) =>
     admissionVisible(html, html(element), classes);
   const field = (root: Selection, selector: string) => htmlChildren(root, selector).filter(visible);

@@ -2,6 +2,7 @@ import type { CheerioAPI } from "cheerio";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
 import { admissionVisible } from "./admission-evidence.ts";
 import type { ArchiveWatchProof } from "./archive-watch.ts";
+import { nestsWithinLimit } from "./page-branches.ts";
 import { MAX_DOCUMENT_URL_LENGTH, type RecipeStep } from "./schema.ts";
 
 type Rule = Extract<NonNullable<RecipeStep["archiveWatch"]>, { kind: "mediaCohort" }>;
@@ -15,9 +16,9 @@ const plain = (value: string) => value.normalize("NFC").trim().replace(/\s+/gu, 
 /** Structural DOM IDs can resemble years without identifying an edition. */
 export function mediaArchiveScanText(source: string) {
   return source
-    .replace(/<[a-z][\w:-]*(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi, (tag) =>
+    .replace(/<[a-z](?:[^"'<>]|"[^"]*"|'[^']*')*>/gi, (tag) =>
       tag.replace(
-        /\s+([^\s"'<>/=]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>\x60]+))?/g,
+        /(?<!\s)\s+([^\s"'<>/=]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>\x60]+))?/g,
         (attribute, name) => (/^(?:id|class)$/i.test(name) ? "" : attribute),
       ),
     )
@@ -68,7 +69,8 @@ function cohortYear(
   if (
     links.length < 3 ||
     links.length > MAX_MEDIA_LINKS ||
-    links.length !== cohort.find("a[href]").length
+    links.length !== cohort.find("a[href]").length ||
+    !nestsWithinLimit(html(links))
   )
     return;
   const stems = new Set<string>();
@@ -121,24 +123,25 @@ export function readMediaArchive(
 ): ArchiveWatchProof {
   if (!route.exactCanonical || html("base[href]").length) return review("mediaCohortUnproven");
   const root = html(rootSelector);
+  if (root.length !== 1) return review("mediaCohortUnproven");
   const media = root.find(rule.mediaScope);
-  if (root.length !== 1 || media.length !== 1 || !admissionVisible(html, media))
-    return review("mediaCohortUnproven");
+  if (media.length !== 1 || !admissionVisible(html, media)) return review("mediaCohortUnproven");
   const year = cohortYear(html, media, rule, new URL(route.url).origin, expectedYear);
   if (!year) return review("mediaCohortUnproven");
   const news = root.find(rule.newsScope);
+  if (news.length !== 1) return review("newsEditionUnproven");
   const headings = news.find(headingSelector);
   const firstVisible = news
     .find(semanticHeading)
     .filter((_, node) => admissionVisible(html, html(node)))
     .first();
   if (
-    news.length !== 1 ||
     news.is(media) ||
     media.find(news).length ||
     news.find(media).length ||
     headings.length < 2 ||
     headings.length > MAX_NEWS_HEADINGS ||
+    !nestsWithinLimit(headings) ||
     headings[0] !== firstVisible[0] ||
     headings.toArray().some((node) => {
       const heading = html(node);

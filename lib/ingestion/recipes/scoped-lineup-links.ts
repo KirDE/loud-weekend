@@ -1,7 +1,9 @@
 import type { CheerioAPI } from "cheerio";
+import type { AnyNode } from "domhandler";
 import { renderedTicketText } from "../rendered-ticket-text.ts";
 import { admissionVisible } from "./admission-evidence.ts";
 import { calendarInterval } from "./closed-date-range.ts";
+import { everyBranch, nestsWithinLimit, removeBranches } from "./page-branches.ts";
 import { MAX_DOCUMENT_URL_LENGTH, MAX_FIELD_VALUES, type RecipeStep } from "./schema.ts";
 
 type Rule = NonNullable<RecipeStep["lineupLinkInterval"]>;
@@ -54,7 +56,17 @@ export function readScopedLineupLinks(
   const paths = new Set<string>();
   const names = new Set<string>();
   const items: { value: string; url: string; href: string }[] = [];
-  for (const node of scope.find(rule.linkContainer).find("a[href]").toArray()) {
+  // Selecting below all containers at once would search nested ones again for every link.
+  const containers = new Set<AnyNode>(scope.find(rule.linkContainer).toArray());
+  const outsideContainers = new WeakMap<AnyNode, boolean>();
+  const links = scope
+    .find("a[href]")
+    .filter(
+      (_, node) =>
+        !everyBranch(html(node).parent(), outsideContainers, (part) => !containers.has(part)),
+    );
+  if (!nestsWithinLimit(links)) return;
+  for (const node of links.toArray()) {
     const anchor = html(node);
     if (!admissionVisible(html, anchor)) continue;
     const href = anchor.attr("href") ?? "";
@@ -76,10 +88,7 @@ export function readScopedLineupLinks(
       return;
     }
     const content = anchor.clone();
-    content
-      .find("*")
-      .filter((_, child) => !admissionVisible(html, html(child)))
-      .remove();
+    removeBranches(content.find("*").filter((_, child) => !admissionVisible(html, html(child))));
     const value = text(renderedTicketText(content));
     const ariaLabel = anchor.attr("aria-label");
     const key = value.toLowerCase();

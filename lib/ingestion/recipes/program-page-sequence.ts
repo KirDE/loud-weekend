@@ -1,4 +1,4 @@
-import { load } from "cheerio";
+import type { CheerioAPI } from "cheerio";
 import { z } from "zod";
 import {
   logoOrderMatches,
@@ -16,6 +16,7 @@ import {
 import { admissionEnabled, admissionVisible } from "./admission-evidence.ts";
 import { programCaptureInputSchema, programPage, type Capture } from "./capture.ts";
 import { inventoryRoute, matchesInventoryDocument } from "./inventory-document.ts";
+import { isInside, loadPage } from "./page-branches.ts";
 import { MAX_DOCUMENT_PATH_LENGTH, MAX_DOCUMENT_URL_LENGTH, type RecipeBinding } from "./schema.ts";
 
 const page = z.strictObject({
@@ -34,11 +35,7 @@ export function sequenceDocuments(captures: readonly Capture[]) {
 }
 
 /** The single active module script at this selector loads one of the exact targets. */
-export function linksModuleScript(
-  html: ReturnType<typeof load>,
-  selector: string,
-  targets: readonly string[],
-) {
+export function linksModuleScript(html: CheerioAPI, selector: string, targets: readonly string[]) {
   const scripts = html(selector);
   return (
     !html("base[href]").length &&
@@ -53,10 +50,10 @@ export function linksModuleScript(
 
 /** Only the parse tree is reused. Each collector and transport checks its own exact parent. */
 export function sequenceTargets(binding: RecipeBinding) {
-  let last: { url: string; body: string; html: ReturnType<typeof load> } | undefined;
+  let last: { url: string; body: string; html: CheerioAPI } | undefined;
   function document(parent: Capture) {
     const { url, body } = parent;
-    if (last?.url !== url || last.body !== body) last = { url, body, html: load(body) };
+    if (last?.url !== url || last.body !== body) last = { url, body, html: loadPage(body) };
     return last.html;
   }
   return (parent: Capture, url: string) => sequenceTarget(binding, parent, url, document);
@@ -66,7 +63,7 @@ function sequenceTarget(
   binding: RecipeBinding,
   parent: Capture,
   url: string,
-  document: (parent: Capture) => ReturnType<typeof load>,
+  document: (parent: Capture) => CheerioAPI,
 ) {
   const scope = binding.pageSequence;
   if (
@@ -135,7 +132,7 @@ function sequenceTarget(
       if (
         (href === url || href === target.pathname) &&
         anchor.is("a[href]") &&
-        !anchor.closest(inactive).length &&
+        !isInside(html, anchor, inactive) &&
         admissionVisible(html, anchor) &&
         admissionEnabled(html, anchor)
       )
