@@ -31,6 +31,39 @@ function monthNames(month: number) {
   return [...new Set(names)].filter((name) => /^\p{L}[\p{L}\p{M}]*$/u.test(name));
 }
 
+/** Latvian and Estonian dates decline the month: "jūnijā", "aprīļa", "juunil". Intl has only the basic form. */
+function declinedMonth(month: number) {
+  const date = new Date(Date.UTC(2024, month - 1, 15));
+  const [latvian, estonian] = ["lv", "et"].map((language) =>
+    plain(new Intl.DateTimeFormat(language, { month: "long", timeZone: "UTC" }).format(date)),
+  );
+  const stem = latvian.replace(/i?s$/u, "").replace(/l$/u, "[lļ]");
+  return `(?:${stem}(?:am?|ā|im?|ī|u)|${estonian.replace(/e?([^i])$/u, "$1i")}(?:l[et]?|ni|st)?)`;
+}
+
+/**
+ * A numeric date with the year last, which stays as it is, or with the year first, also as a range: "2027.06.24-26".
+ * A year can also end a heading before a day-first date: "Festival 2027. 5. 6. – 7. 6." or "Festival 2027. 5. 6. 2027."
+ * After a spaced dash only a number with a full stop ends a range: "– 26.", not "- 18:00" or "- 20 bands".
+ */
+const numericDate = new RegExp(
+  String.raw`(?<!\d)(?:\d{1,2}(?<mark>[./-]) ?\d{1,2}\k<mark> ?\d{4}|` +
+    String.raw`(?<year>\d{4})(?<gap>[./-] ?)(?<month>0?\d|1[0-2])\k<gap>(?<day>\d{1,2})` +
+    String.raw`(?!\. ?[-–—] ?\d{1,2}\. \d{1,2}(?!\d)|(?:[ ./–—-]{1,4}\d{1,4}){0,12}\. \d{4}(?!\d|[./-] ?\d))` +
+    String.raw`(?:\.?(?:[-–—]| ?[-–—] ?(?=\d{1,2}\.))(?<end>\d{1,2})(?!\d|\.? ?[./:-] ?\d))?)(?!\d)`,
+  "gu",
+);
+
+/** Writes "2027.06.24-26" as "24.06.2027 26.06.2027" and leaves out year-first dates of other years. */
+function dayFirst(text: string, wantedYear: number) {
+  return text.replace(numericDate, (date, ...match) => {
+    const { year, month, day, end } = match.at(-1) as Record<string, string | undefined>;
+    if (!year) return date;
+    if (Number(year) !== wantedYear) return "|";
+    return `${day}.${month}.${year}` + (end ? ` ${end}.${month}.${year}` : "");
+  });
+}
+
 /** The day stands next to its month, also as part of a range such as "10.-12. June". */
 function showsDate(page: Page, value: string) {
   if (page.body.includes(value) || page.body.includes(value.replaceAll("-", ""))) return true;
@@ -40,8 +73,15 @@ function showsDate(page: Page, value: string) {
   const dayNumber = `(?<!\\d)0?${day}(?!\\d)`;
   const name = `(?<!\\p{L})(?:${monthNames(month).join("|")})(?!\\p{L})`;
   const numeric = `${dayNumber}\\.?(?: ?[-–—] ?\\d{1,2}\\.?)? ?[./-] ?0?${month}(?!\\d)`;
-  return [`${dayNumber}.{0,40}?${name}`, `${name}.{0,40}?${dayNumber}`, numeric].some((pattern) =>
-    new RegExp(pattern, "u").test(text),
+  // Some case forms are words elsewhere, as in "Mail: info@...". So a full stop precedes and no ":" or "@" follows.
+  const declined =
+    `${dayNumber}(?:\\.?(?: ?[-–—,] ?| (?:līdz|kuni|un|ja) )\\d{1,2}){0,9}` +
+    `\\. ?${declinedMonth(month)}(?![\\p{L}:@])`;
+  return (
+    new RegExp(numeric, "u").test(dayFirst(text, year)) ||
+    [`${dayNumber}.{0,40}?${name}`, `${name}.{0,40}?${dayNumber}`, declined].some((pattern) =>
+      new RegExp(pattern, "u").test(text),
+    )
   );
 }
 
