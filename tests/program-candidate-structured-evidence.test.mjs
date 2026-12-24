@@ -97,6 +97,28 @@ test("the approved current Event corroborates the exact captured locality and or
   );
 });
 
+test("a performer whose name contains a day or time word does not block the Event", () => {
+  const withPerformers = (...names) => {
+    const lineup = [...facts.lineup, ...names];
+    const performer = lineup.map((name) => ({ name }));
+    return verify(
+      fixture(script({ ...event, performer })),
+      proposedCandidate(source, observedAt, { ...facts, lineup }),
+    );
+  };
+  assert.equal(
+    withPerformers("Three Days Grace", "Sam Fender", "Stagecoach", "Thursday").status,
+    "verified",
+  );
+  for (const labels of [
+    ["Main Stage"],
+    ["Friday, September 18"],
+    ["Friday 18: Tora Vale"],
+    ["Friday", "Saturday"],
+  ])
+    assert.deepEqual(withPerformers(...labels), blocked);
+});
+
 test("an Event with competing, stale or poisoned identity cannot justify structured facts", () => {
   for (const contradictory of [
     fixture(script({ ...event, "@id": "#different" })),

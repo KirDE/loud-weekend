@@ -562,7 +562,10 @@ with verified unchanged facts outside this hold remains eligible as a repair con
 
 A source may approve separate witnesses for its visible edition dates and
 ticket navigation. Structured city and ordered performers require an exact
-current Event identity corroborated by the visible dates. A city-authorized
+current Event identity corroborated by the visible dates. A performer label shaped
+like a date, clock time, stage or countdown withholds the whole observation, here and
+in an approved separate lineup region. Such words inside a band name do not, and
+neither does one bare weekday label. Several of them count as day headings. A city-authorized
 program pins the shared catalogue city in its comparison context. A city
 change requires protected review because it affects other editions.
 An image-only announcement keeps the original review warning. The source
