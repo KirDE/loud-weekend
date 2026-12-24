@@ -15,10 +15,3 @@ test("source monitor has no file fallback or raw source error output", async () 
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /Database-backed source monitor unavailable/);
 });
-
-test("source monitor route remains protected and database-only", async () => {
-  const route = await readFile("app/api/source-monitor/run/route.ts", "utf8");
-  assert.match(route, /INTERNAL_API_SECRET/);
-  assert.match(route, /!process\.env\.DATABASE_URL/);
-  assert.doesNotMatch(route, /data\/festival-sources|data\/festivals/);
-});

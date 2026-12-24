@@ -87,6 +87,7 @@ the command finishes. The host checks the live release first. Existing route
 authorization, origin checks, publication safeguards and audit receipts apply.
 The operator additionally records dispatch and HTTP status under its own actor
 ID. Query strings, request bodies and credentials are excluded from that audit.
+The audit tab of the admin console shows these entries.
 
 For private parity checks of a registered executable recipe, use the same
 operator with the fixed `shadow-program` command. Its single JSON input on

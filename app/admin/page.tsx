@@ -1,4 +1,4 @@
-import type { ReviewChange } from "@/lib/admin";
+import { auditEntryView, type ReviewChange } from "@/lib/admin";
 import { readNewFestivalDraft } from "@/lib/submission-new-festival";
 import { readFollowOnDraft } from "@/lib/submission-follow-on-edition";
 import { readSubmissionEditionLink } from "@/lib/submission-edition-link";
@@ -116,14 +116,7 @@ export default async function AdminPage({
         message: item.message,
         log: item.log,
       }))}
-      auditEntries={snapshot.audit.map((item) => ({
-        id: item.id,
-        at: item.createdAt.toISOString(),
-        actor: item.actorLabel,
-        action: item.action,
-        target: item.resourceKey ?? "system",
-        detail: JSON.stringify(item.metadata ?? {}),
-      }))}
+      auditEntries={snapshot.audit.map(auditEntryView)}
     />
   );
 }
