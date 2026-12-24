@@ -17,13 +17,17 @@ export function firstCheckCommand({ sourceId, editionId }: Scope) {
   };
 }
 
-export async function assertFirstCheck(scope: Scope, actorId: string) {
+/** `checkedAt` is the last healthy check, or null for a source that never ran. */
+export async function assertFirstCheck(
+  scope: Scope,
+  actorId: string,
+  checkedAt: Date | null = new Date(),
+) {
   const command = firstCheckCommand(scope);
   const { sourceId } = scope;
   const where = { id: sourceId };
-  const now = new Date();
-  const nextRunAt = new Date(now.getTime() + 86400_000);
-  const healthy = { lastSuccessAt: now, lastAttemptAt: now, nextRunAt };
+  const nextRunAt = new Date((checkedAt?.getTime() ?? Date.now()) + 86400_000);
+  const healthy = { lastSuccessAt: checkedAt, lastAttemptAt: checkedAt, nextRunAt };
   await db.festivalSource.update({ where, data: healthy });
   const ask = () => scheduleFirstCheck(db, command, actorId);
   await assert.rejects(
@@ -38,7 +42,8 @@ export async function assertFirstCheck(scope: Scope, actorId: string) {
   for (const data of [
     { leaseOwner: "other", leaseExpiresAt: nextRunAt },
     { lastError: "fetch_error" },
-    { nextRunAt: new Date(nextRunAt.getTime() + 1) },
+    // Without a last check, one cadence counts from the time of the request.
+    { nextRunAt: new Date(nextRunAt.getTime() + (checkedAt ? 1 : 60_000)) },
   ]) {
     await db.festivalSource.update({ where, data });
     await assert.rejects(ask(), RecipeSelectionConflictError);
@@ -62,7 +67,7 @@ export async function assertFirstCheck(scope: Scope, actorId: string) {
   );
   const row = await db.festivalSource.findUniqueOrThrow({ where });
   assert.equal(row.nextRunAt?.toISOString(), receipt.scheduledAt);
-  assert.equal(row.lastAttemptAt?.toISOString(), now.toISOString());
+  assert.equal(row.lastAttemptAt?.getTime(), checkedAt?.getTime());
   assert.equal(await db.recipeAttemptPin.count({ where: { sourceId } }), 0);
   return { receipt, ask };
 }

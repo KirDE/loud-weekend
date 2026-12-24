@@ -55,6 +55,7 @@ function reconcileReservation<T>(reserve: () => Promise<T>) {
 /**
  * Advance the slot of a selection that no worker has claimed yet. Only the normal due worker can run it.
  * A recorded failure then belongs to the replaced recipe and does not delay the new one.
+ * A source without a recorded attempt never ran, unless an old claim was deferred to a retry deadline.
  */
 export async function scheduleFirstCheck(
   db: PrismaClient,
@@ -100,12 +101,13 @@ export async function scheduleFirstCheck(
             AND e.year = s."editionYear" AND e."festivalId" = s."festivalId" FOR SHARE)
           AND enabled AND "configurationBackfilledAt" IS NOT NULL AND "parserKey" IS NOT NULL
           AND "deprecatedAt" IS NULL AND "cadenceSeconds" > 0 AND "nextRunAt" > ${now}
-          AND ("consecutiveFailures" > 0 OR ("lastSuccessAt" = "lastAttemptAt"
-            AND "nextRunAt" <= "lastSuccessAt" + make_interval(secs => "cadenceSeconds")
+          AND ("consecutiveFailures" > 0 OR ("lastSuccessAt" IS NOT DISTINCT FROM "lastAttemptAt"
+            AND "nextRunAt" <= coalesce("lastSuccessAt", ${now}) + make_interval(secs => "cadenceSeconds")
             AND "lastError" IS NULL AND "failureStartedAt" IS NULL))
           AND "leaseOwner" IS NULL AND "leaseExpiresAt" IS NULL
           AND "leaseRecipeAttemptId" IS NULL AND "leaseRecipeRevision" IS NULL AND "leaseRecipeGeneration" IS NULL
-          AND NOT EXISTS (SELECT 1 FROM "RecipeAttemptPin" WHERE "sourceId" = s.id AND generation = ${generation})
+          AND NOT EXISTS (SELECT 1 FROM "RecipeAttemptPin" WHERE "sourceId" = s.id
+            AND (generation = ${generation} OR s."lastAttemptAt" IS NULL))
         FOR UPDATE
       `;
         if (!source) throw conflict;
