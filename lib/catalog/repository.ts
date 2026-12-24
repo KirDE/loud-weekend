@@ -19,6 +19,7 @@ import type { ArtistProfile } from "../domain/artist.ts";
 import type { FestivalEdition } from "../domain/edition.ts";
 import type { Festival, PlaylistStatus, TimetableEntry } from "../domain/festival.ts";
 import { editionKey, latestDate, readFreshnessEvidence } from "./freshness.ts";
+import { createReadQueue } from "./read-queue.ts";
 import type { CatalogFreshness } from "../domain/freshness.ts";
 
 export type CatalogSnapshot = Readonly<{
@@ -56,6 +57,10 @@ export class DatabaseCatalogRepository implements CatalogRepository {
   async read(options: CatalogReadOptions = {}): Promise<CatalogSnapshot> {
     return this.client.$transaction((tx) => this.readInSnapshot(tx, options), {
       isolationLevel: "RepeatableRead",
+      // Both limits also count the time in which this process renders other pages. In a burst that is more
+      // than Prisma's defaults of two seconds to start and five seconds to finish.
+      maxWait: 10_000,
+      timeout: 15_000,
     });
   }
 
@@ -472,13 +477,18 @@ export async function readCatalog({
   return new DatabaseCatalogRepository(database ?? (await import("../db.ts")).db).read(options);
 }
 
-// Normalize options so equivalent reads share a projection within a request.
+const queueRead = createReadQueue<CatalogSnapshot>();
+
+// Normalize options so equivalent reads share a projection within a request and among waiting requests.
 const getRequestCatalog = cache(
   (
     includeFreshness: boolean,
     requireTimetableEvidence: boolean,
     includeComparisonTripFacts: boolean,
-  ) => readCatalog({ includeFreshness, requireTimetableEvidence, includeComparisonTripFacts }),
+  ) => {
+    const options = { includeFreshness, requireTimetableEvidence, includeComparisonTripFacts };
+    return queueRead(JSON.stringify(options), () => readCatalog(options));
+  },
 );
 
 export function getCatalog(options?: CatalogReadOptions) {
