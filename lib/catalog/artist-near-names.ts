@@ -1,0 +1,61 @@
+import type { PrismaClient } from "@prisma/client";
+import type { AliasArtist } from "./artist-aliases.ts";
+import { artistSlug } from "./artist-slug.ts";
+
+/** Names with one key differ at most in accents, punctuation, spaces, "&" or "and", and the form of "featuring". */
+const nearKey = (slug: string) =>
+  slug
+    .replace(/-and(?=-)/g, "")
+    .replace(/-(?:featuring|ft)(?=-)/g, "-feat")
+    .replaceAll("-", "");
+
+/**
+ * Artists that a name may mean. A near match only asks for review: it never proves identity.
+ * An artist also owns its stored address, which can be older than the present slug rule.
+ */
+export function nearArtistIndex<T extends Omit<AliasArtist, "id">>(artists: readonly T[]) {
+  const index = new Map<string, Set<T>>();
+  const add = (artist: T) => {
+    for (const slug of [artist.slug, ...[artist.name, ...artist.aliases].map(artistSlug)]) {
+      const key = nearKey(slug);
+      index.set(key, (index.get(key) ?? new Set()).add(artist));
+    }
+  };
+  artists.forEach(add);
+  const near = (name: string) => {
+    const slug = artistSlug(name);
+    return slug ? [...(index.get(nearKey(slug)) ?? [])] : [];
+  };
+  return Object.assign(near, { add });
+}
+
+export function nearNameReason(name: string, artists: readonly { name: string }[]) {
+  const known = artists.map((artist) => `"${artist.name}"`).join(", ");
+  return `Artist name "${name}" nearly matches ${known}`;
+}
+
+/** Read-only list of the stored artists whose names nearly match, each with its editions. */
+export async function readNearArtists(db: PrismaClient) {
+  const artists = await db.artist.findMany({
+    select: {
+      slug: true,
+      name: true,
+      aliases: true,
+      appearances: {
+        select: { edition: { select: { year: true, festival: { select: { slug: true } } } } },
+      },
+    },
+    orderBy: { slug: "asc" },
+  });
+  const near = nearArtistIndex(artists);
+  const groups = artists
+    .flatMap(({ name, aliases }) => [name, ...aliases].map(near))
+    .filter((group) => group.length > 1);
+  const unique = new Map(groups.map((group) => [group.map(({ slug }) => slug).join(), group]));
+  return [...unique.values()].map((group) =>
+    group.map(({ appearances, ...artist }) => ({
+      ...artist,
+      editions: appearances.map(({ edition }) => `${edition.festival.slug} ${edition.year}`).sort(),
+    })),
+  );
+}

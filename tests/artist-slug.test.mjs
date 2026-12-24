@@ -60,7 +60,7 @@ test("a respelled name stays blocked by the artist who owns its address", async 
     ["Пример \u2764\ufe0f", cyrillic],
   ]) {
     assert.deepEqual(reviewedLineupNameConflicts([name], stored), [{ name, artists: [owner] }]);
-    await assert.rejects(createdSlugs([name], stored), /Artist slug collision/, name);
+    await assert.rejects(createdSlugs([name], stored), /nearly matches/, name);
   }
   assert.deepEqual(await createdSlugs(["MÅL"], stored), ["mal"]);
 });

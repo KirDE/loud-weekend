@@ -577,7 +577,7 @@ test("fails closed and rolls back every catalog row when artist identity is ambi
   const attempt = await persist(value);
   await assert.rejects(
     publishStaged(db, { attemptId: attempt.id, result: value, sourceCommit: suffix }),
-    /Artist slug collision/,
+    /nearly matches/,
   );
   assert.equal(
     await db.catalogPublication.count({
@@ -658,7 +658,7 @@ test("automatic and reviewed line-ups give accented and non-Latin acts the same 
   for (const slug of reviewed.slice(3)) assert.match(slug, /^artist-[0-9a-f]{8}$/);
 
   for (const respelled of [`MÖTLEY-ACT ${suffix}`, `MOL ${suffix}`, `ПРИМЕР: ${word}`]) {
-    await assert.rejects(publish([respelled]), /Artist slug collision/);
+    await assert.rejects(publish([respelled]), /nearly matches/);
     assert.equal(await db.artist.count({ where: { name: respelled } }), 0);
   }
   assert.equal((await db.artist.findUnique({ where: { id: older.id } }))?.slug, older.slug);

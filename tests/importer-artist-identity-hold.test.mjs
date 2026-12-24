@@ -4,7 +4,16 @@ import { planProgramCandidate } from "../lib/ingestion/recipes/program-candidate
 
 const sourceUrl = "https://festival.example.test/edition/";
 const fetchedAt = "2026-12-10T01:00:00.000Z";
-const artists = ["Billed Artist", "Known Artist", "Withdrawn Artist"].map((name, index) => ({
+const artists = [
+  "Billed Artist",
+  "Known Artist",
+  "Withdrawn Artist",
+  "Nordic Sound",
+  "Ash & Ember",
+  "Lead feat. Guest",
+  "One",
+  "N.O.V.A.",
+].map((name, index) => ({
   id: "artist-" + index,
   slug: name.toLowerCase().replace(" ", "-"),
   name,
@@ -47,6 +56,10 @@ const tx = {
 };
 
 async function plan(...additions) {
+  return observe({ lineup: [billed.name, ...additions] });
+}
+
+async function observe(facts) {
   const planned = await planProgramCandidate(tx, baseline, {
     schemaVersion: 1,
     festivalSlug: "example-festival",
@@ -54,9 +67,9 @@ async function plan(...additions) {
     fetchedAt,
     artistListMode: "additive",
     observedEditionYears: [2027],
-    lineup: [billed.name, ...additions],
     warnings: [],
     evidence: [],
+    ...facts,
   });
   assert.equal(planned.status, "planned");
   return planned.result;
@@ -88,4 +101,44 @@ test("an act that the publisher would refuse holds the bill for review and is na
     );
     assert.equal(changes.find(({ after }) => after === name).reason, reviewReasons[0]);
   }
+});
+
+test("a respelled artist holds the bill with a reason that names both spellings", async () => {
+  for (const [name, known] of [
+    ["ASH AND EMBER", "Ash & Ember"],
+    ["Nørdic Soûnd", "Nordic Sound"],
+    ["Lead ft. Guest", "Lead feat. Guest"],
+    ["Lead featuring Guest", "Lead feat. Guest"],
+    ["NOVA", "N.O.V.A."],
+    ["NordicSound", "Nordic Sound"],
+    // The other spelling is new on the same bill.
+    ["First Act & Friend", "First Act and Friend"],
+  ]) {
+    const { publishable, changes, reviewReasons } = await plan("First Act and Friend", name);
+    assert.equal(publishable, false, name);
+    assert.deepEqual(reviewReasons, [`Artist name "${name}" nearly matches "${known}"`]);
+    assert.deepEqual(
+      changes.filter(({ reviewRequired }) => reviewRequired).map(({ after }) => after),
+      [name],
+    );
+  }
+});
+
+test("a date correction does not hide a respelled artist from the review", async () => {
+  const { reviewReasons } = await observe({
+    lineup: [billed.name, "Ash and Ember"],
+    startDate: "2027-08-20",
+    endDate: "2027-08-22",
+  });
+  assert.deepEqual(reviewReasons, [
+    "date_changed requires review",
+    'Artist name "Ash and Ember" nearly matches "Ash & Ember"',
+  ]);
+});
+
+test("another act with a similar name is published without a review", async () => {
+  const names = ["Nordic Sounds", "Ash", "Lead", "Guest feat. Lead", "And One", "Ember and Ash"];
+  const { publishable, reviewReasons } = await plan(...names);
+  assert.deepEqual(reviewReasons, []);
+  assert.equal(publishable, true);
 });

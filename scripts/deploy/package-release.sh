@@ -16,7 +16,7 @@ cp -a public "$stage/app/public"
 cp prisma.config.ts package.json package-lock.json "$stage/app/"
 cp -a prisma "$stage/app/prisma"
 cp -a lib "$stage/app/"
-cp scripts/add-artist-aliases.mjs scripts/ingest-festivals.mjs\
+cp scripts/add-artist-aliases.mjs scripts/near-artist-names.mjs scripts/ingest-festivals.mjs\
  scripts/drain-ingestion-notifications.mjs scripts/export-ingestion-review-queue.mjs "$stage/app/scripts/"
 cp scripts/configure-spotify-repertoire.ts scripts/configure-artist-track-policy.ts "$stage/app/scripts/"
 cp scripts/import-event-receiver.mjs "$stage/app/scripts/"

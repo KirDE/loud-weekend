@@ -217,8 +217,8 @@ A refused roster decision names its cause in `reason`:
 
 - `catalogueChanged`: the catalogue or its evidence is newer than the
   observation. The next ordinary collection compares the page again.
-- `artistNameConflict`: an announced name has no unique artist identity, or its
-  catalogue address belongs to another artist. `nameConflicts` lists each name
+- `artistNameConflict`: an announced name has no unique artist identity, or it
+  nearly matches another artist. `nameConflicts` lists each name
   with the artists in its way. A null artist ID is another new name on the same
   bill. An empty list means that the name has no letter or digit for an address.
 - `unsupportedRosterChange`: the observation contains more than supported
@@ -229,7 +229,8 @@ A name conflict also prevents the offer of this decision. The
 `candidate-complete-inspect` reply for that observation then has the same
 `nameConflicts`. The list shows eight names at most, and `nameConflictCount`
 gives the total. Report the names to the operator. An
-[audited artist alias](../README.md#verified-artist-aliases) or a corrected parser
+[audited artist alias](../README.md#verified-artist-aliases), a
+[confirmed separate act](../README.md#names-that-nearly-match) or a corrected parser
 resolves the conflict for the next observation. Install the matching
 `date-review-command.mjs` on both hosts. An older copy drops the names.
 

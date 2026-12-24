@@ -304,6 +304,39 @@ idempotent and rejects canonical-name or alias collisions. The existing array
 column requires no schema migration. Subsequent imports load these aliases from
 the database, not from a hard-coded festival-specific name list.
 
+#### Names that nearly match
+
+A new name can differ from a stored artist, or from another new name on the same bill,
+only in accents, punctuation, spaces, `&` or `and`, or the form of `featuring`. It is
+then not published automatically. The whole check waits with a reason that names both
+spellings, and a line-up change by an administrator is refused with the same reason.
+
+List such names that are already in the catalogue. This only reads:
+
+```sh
+npm run artists:near-names
+```
+
+The next steps are for a new name that waits. They do not join two stored records.
+If both names mean one act, add the new spelling as an alias. If official evidence
+shows two acts, give the new name its own artist record. Repeat `--separate-from`
+for every slug that the command asks for:
+
+```sh
+npm run artists:near-names -- --name="Ash and Ember" --separate-from=ash-ember --actor=operator --evidence=https://official.example/artist
+```
+
+This writes one artist and one audit entry. If its address is taken, the new one
+ends with a number. The next check of the source finds the exact name and handles
+the whole bill as usual. For two new names on one bill, add both, the first one
+without `--separate-from`. An act with and without its guest is not a near match.
+Compare such names by hand.
+
+A line-up that is reviewed by [official act paths](docs/openclaw-lineup-review.md#openclaw-host)
+needs a second step. It stays blocked with `rosterIdentityNotEstablished` until the
+separate act has a linked identity or an administrator has added it to the line-up.
+The next check then offers the other additions.
+
 ## Licence
 
 The code and the documentation of this repository are available under the [MIT licence](LICENSE).
