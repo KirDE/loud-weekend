@@ -8,7 +8,7 @@ import {
   hasStoredVerificationChild,
   reviewsPageSequenceRoster,
 } from "../recipe-program/stored-verification.ts";
-import { readActiveStoredRecipe } from "./activation.ts";
+import { readActiveStoredRecipe } from "./active-recipe.ts";
 import { readAdmissionEventHold } from "./admission-event-hold.ts";
 import { readArchiveEventHold } from "./archive-event-hold.ts";
 import {

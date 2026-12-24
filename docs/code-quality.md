@@ -36,7 +36,9 @@ The existing required `test-and-build` check fails if any of these jobs fails, i
 Do not treat missing runs as author defects; investigate the trigger/token/event and repair or rerun the same PR
 without bypassing current-head checks.
 
-- `lint:js`: oxlint correctness checks; warnings fail the gate.
+- `lint:js`: oxlint correctness checks; warnings fail the gate. `import/no-cycle` rejects modules that import each
+  other. Move the shared code to its own module; do not hide the cycle behind a dynamic import. Type-only imports
+  are allowed.
 - `lint:css` (also available as `csslint`): Stylelint with the standard modern-CSS rules. The obsolete `csslint`
   package cannot parse this application's custom properties; it is deliberately not used.
 - `lint:format`: Prettier check is part of required `npm run lint`, with the same JS/JSX/MJS/CJS/TS/TSX/MTS/CTS/CSS

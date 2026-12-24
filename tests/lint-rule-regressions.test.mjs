@@ -38,6 +38,32 @@ test("Oxlint rejects a new useless spread rather than globally suppressing corre
   }
 });
 
+test("Oxlint rejects a new import cycle", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "lw-oxlint-"));
+  try {
+    writeFileSync(
+      path.join(dir, "a.ts"),
+      'import { b } from "./b.ts";\nexport const a = () => b;\n',
+    );
+    writeFileSync(
+      path.join(dir, "b.ts"),
+      'import { a } from "./a.ts";\nexport const b = () => a;\n',
+    );
+    const result = spawnSync(
+      path.join(root, "node_modules", ".bin", "oxlint"),
+      ["--config", path.join(root, ".oxlintrc.json"), "--format", "json", dir],
+      { encoding: "utf8", cwd: root },
+    );
+    assert.equal(result.status, 1);
+    assert.deepEqual(
+      JSON.parse(result.stdout).diagnostics.map(({ code }) => code),
+      ["import(no-cycle)", "import(no-cycle)"],
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("required lint includes Prettier check with matching write/check source coverage", () => {
   const { scripts } = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
   assert.match(scripts.lint, /(?:^|&&\s*)npm run lint:format(?:\s*&&|$)/);

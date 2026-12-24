@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { isPrismaSerializationConflict } from "../prisma-errors.ts";
-import type { readActiveStoredRecipe } from "./recipes/activation.ts";
+import { readActiveStoredRecipe } from "./recipes/active-recipe.ts";
 import { programCatalogueVersion, type ProgramAuthority } from "./recipes/program-selection.ts";
 import {
   readRecipeCatalogueContext,
@@ -145,7 +145,6 @@ export async function claimRecipeSourceLease(
   db: PrismaClient,
   { sourceId, editionId, owner, ttlMs }: SourceScope & Pick<ClaimOptions, "owner" | "ttlMs">,
 ) {
-  const { readActiveStoredRecipe } = await import("./recipes/activation.ts");
   return claimInSnapshot(db, async (tx) => {
     const selection = await readActiveStoredRecipe(tx, sourceId, "lease-claim");
     if (!selection || selection.editionId !== editionId) return null;
@@ -193,7 +192,6 @@ async function claimManualRecipeLease(
   programTtlMs = request.ttlMs,
 ) {
   const { sourceId, editionId, revision, generation, owner, now, ttlMs } = request;
-  const { readActiveStoredRecipe } = await import("./recipes/activation.ts");
   const selection = await readActiveStoredRecipe(tx, sourceId, "lease-claim");
   if (
     !selection ||
@@ -236,7 +234,6 @@ async function claimManualRecipeLease(
 export async function claimNextDueSource(db: PrismaClient, { owner, now, ttlMs }: ClaimOptions) {
   validateClaimOptions({ owner, now, ttlMs });
   const bounded = { owner, ttlMs, now: new Date(now.getTime()) };
-  const { readActiveStoredRecipe } = await import("./recipes/activation.ts");
   await markDeprecatedSources(db, bounded.now);
   return claimInSnapshot(db, async (tx) => {
     const [due] = await claimSources(tx, bounded);

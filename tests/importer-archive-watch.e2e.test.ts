@@ -9,8 +9,8 @@ import { claimRecipeSourceLease, releaseOwnedSourceLease } from "../lib/ingestio
 import {
   changeRecipeActivation,
   findRecipeActivationReceipt,
-  pinActiveRecipe,
 } from "../lib/ingestion/recipes/activation.ts";
+import { pinActiveRecipe } from "../lib/ingestion/recipes/active-recipe.ts";
 import { verifyArchiveSelection } from "../lib/ingestion/recipes/archive-selection.ts";
 import type { ArchiveWatchProof } from "../lib/ingestion/recipes/archive-watch.ts";
 import {

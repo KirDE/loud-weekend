@@ -1,5 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["import", "oxc", "typescript", "unicorn"],
   "categories": {
     "correctness": "error"
   },
@@ -10,6 +11,7 @@
     "public/vendor/**"
   ],
   "rules": {
+    "import/no-cycle": "error",
     "unicorn/prefer-string-starts-ends-with": "error",
     "unicorn/no-useless-fallback-in-spread": "error",
     "unicorn/no-useless-spread": "error"

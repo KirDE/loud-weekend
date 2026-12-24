@@ -11,8 +11,8 @@ import { jsonDigest } from "../lib/ingestion/recipes/json-digest.ts";
 import {
   changeRecipeActivation,
   findRecipeActivationReceipt,
-  readActiveStoredRecipe,
 } from "../lib/ingestion/recipes/activation.ts";
+import { readActiveStoredRecipe } from "../lib/ingestion/recipes/active-recipe.ts";
 import {
   sha256Text,
   type Capture,

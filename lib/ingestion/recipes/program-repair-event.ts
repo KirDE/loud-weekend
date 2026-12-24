@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
-import type { readActiveStoredRecipe } from "./activation.ts";
+import type { readActiveStoredRecipe } from "./active-recipe.ts";
 import {
   decodeRecipeCapturePayload,
   programBodyCount,

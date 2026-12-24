@@ -29,7 +29,7 @@ import {
   type IngestionResult,
 } from "../ingestion/types.ts";
 import type { ReviewedDateChange } from "../ingestion/recipes/review-date-changes.ts";
-import { readActiveStoredRecipe } from "../ingestion/recipes/activation.ts";
+import { readActiveStoredRecipe } from "../ingestion/recipes/active-recipe.ts";
 import { candidateEvidenceRows } from "../ingestion/repository.ts";
 import { verifyRoleBoundStoredCandidate } from "../ingestion/recipe-program/stored-verification.ts";
 import {

@@ -21,9 +21,9 @@ import { relayLineupRequest } from "../scripts/lineup-review-relay.mjs";
 import {
   changeRecipeActivation,
   findRecipeActivationReceipt,
-  readActiveStoredRecipe,
   RecipeSelectionConflictError,
 } from "../lib/ingestion/recipes/activation.ts";
+import { readActiveStoredRecipe } from "../lib/ingestion/recipes/active-recipe.ts";
 import { sha256Text } from "../lib/ingestion/recipes/capture.ts";
 import { readProgramCaptureEvidence } from "../lib/ingestion/recipes/capture-store.ts";
 import { readRecipeCatalogueContext } from "../lib/ingestion/recipes/catalogue-context.ts";
