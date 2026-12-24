@@ -139,12 +139,14 @@ export class DatabaseCatalogRepository implements CatalogRepository {
               },
             }
           : {}),
-        offers: offers.map(({ key, kind, status, price, saleDateText }) => ({
+        offers: offers.map(({ key, kind, label, status, price, saleDateText, days }) => ({
           key,
           kind,
+          label,
           status,
           price,
           saleDateText,
+          days,
         })),
       });
     }

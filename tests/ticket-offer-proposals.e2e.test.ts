@@ -441,6 +441,17 @@ test("actual HTTP handlers: session-derived review through durable DB audit and 
 test("verified resale stays pending until exact approval and expires with its tiers", async () => {
   const { decideTicketOffers } = await import("../lib/ingestion/ticket-offer-proposal-store.ts");
   const resale = "https://tier-fixture.example/resale";
+  const camping = {
+    key: `${slug}-2027-camping-comfort`,
+    kind: "camping" as const,
+    label: "Comfort Camping",
+    status: "available" as const,
+    price: { amountMinor: 45_000, currency: "ISK", fees: "unknown" as const },
+    saleDateText: null,
+    excerpt: "Comfort Camping, 4 days: tickets available now",
+    days: 4,
+    stockText: "tickets available now",
+  };
   const previous = await db.ticketOfferProposalSnapshot.findFirstOrThrow({
     where: { editionId },
     orderBy: { observedAt: "desc" },
@@ -460,6 +471,7 @@ test("verified resale stays pending until exact approval and expires with its ti
       observedAt: new Date(Date.now()).toISOString(),
       resaleUrl: resale,
       amountMinor: 41900,
+      more: [camping],
     });
     assert.equal((await publicItem()).ticketOffers?.resale, undefined);
     const pending = await readPendingTicketOffers(db, editionId);
@@ -488,6 +500,8 @@ test("verified resale stays pending until exact approval and expires with its ti
       observedAt: pending?.proposal.resale?.observedAt,
     });
     assert.equal(published.ticketOffers?.offers[0].price?.fees, "unknown");
+    const { excerpt: _excerpt, stockText: _stockText, ...publicCamping } = camping;
+    assert.deepEqual(published.ticketOffers?.offers[2], publicCamping);
     assert.deepEqual(await db.festivalEdition.findUnique({ where: { id: editionId } }), before);
     assert.equal(await db.catalogPlaylistRefresh.count(), providerJobs);
     Date.now = () => Date.parse(pending!.proposal.observedAt) + 86_400_001;

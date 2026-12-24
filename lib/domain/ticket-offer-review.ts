@@ -1,16 +1,17 @@
 import { z } from "zod";
+import { isCurrency } from "./currency.ts";
 const sourceUrl = z.url({ protocol: /^https$/ });
 const iso = z.string().datetime({ precision: 3 });
 const offer = z
   .object({
-    key: z.string(),
-    kind: z.enum(["full_pass", "day_pass", "standard_pass"]),
+    key: z.string().max(200),
+    kind: z.enum(["full_pass", "day_pass", "standard_pass", "camping", "vip"]),
     label: z.string().min(1).max(80),
-    status: z.enum(["sold_out", "not_on_sale", "unknown"]),
+    status: z.enum(["available", "sold_out", "not_on_sale", "unknown"]),
     price: z
       .object({
-        amountMinor: z.number().int().min(0).max(9_999_999),
-        currency: z.literal("EUR"),
+        amountMinor: z.number().int().min(0).max(999_999_999),
+        currency: z.string().refine(isCurrency),
         fees: z.literal("unknown"),
       })
       .strict()
@@ -19,6 +20,9 @@ const offer = z
     sourceUrl,
     observedAt: iso,
     excerpt: z.string().min(1).max(500),
+    // Keep later fields optional and last so earlier snapshot digests stay identical.
+    days: z.number().int().min(1).max(60).optional(),
+    stockText: z.string().min(1).max(120).optional(),
   })
   .strict();
 export const ticketOfferProposalSchema = z
@@ -27,7 +31,7 @@ export const ticketOfferProposalSchema = z
     editionYear: z.number().int().min(2000).max(2100),
     sourceUrl,
     observedAt: iso,
-    offers: z.array(offer).min(1).max(2),
+    offers: z.array(offer).min(1).max(20),
     warnings: z.array(z.string()).length(0),
     // Keep this optional and last so pre-resale snapshot digests stay identical.
     resale: z
@@ -43,26 +47,23 @@ export const ticketOfferProposalSchema = z
   })
   .strict()
   .superRefine((batch, ctx) => {
-    const kinds = new Set(batch.offers.map((o) => o.kind));
-    const passPair = batch.offers.length === 2 && kinds.has("full_pass") && kinds.has("day_pass");
-    const pricedPass =
-      batch.offers.length === 1 &&
-      kinds.has("standard_pass") &&
-      batch.offers[0].status === "unknown" &&
-      batch.offers[0].price !== null &&
-      batch.offers[0].saleDateText === null;
+    const kindKey = (kind: string) => `${batch.festivalSlug}-${batch.editionYear}-${kind}`;
     const resaleDelay = batch.resale
       ? Date.parse(batch.resale.observedAt) - Date.parse(batch.observedAt)
       : 0;
     if (
-      !(passPair || pricedPass) ||
-      (batch.resale && !(passPair && resaleDelay >= 0 && resaleDelay <= 60_000)) ||
+      new Set(batch.offers.map((o) => o.key)).size !== batch.offers.length ||
+      !(resaleDelay >= 0 && resaleDelay <= 60_000) ||
       new Date(batch.observedAt).toISOString() !== batch.observedAt ||
       batch.offers.some(
         (o) =>
           o.sourceUrl !== batch.sourceUrl ||
           o.observedAt !== batch.observedAt ||
-          o.key !== `${batch.festivalSlug}-${batch.editionYear}-${o.kind}`,
+          !o.key.startsWith(kindKey(o.kind)) ||
+          !/^(?:-[a-z0-9]+)*$/.test(o.key.slice(kindKey(o.kind).length)) ||
+          (o.kind === "day_pass" && o.days !== undefined) ||
+          (o.status === "available") !== (o.stockText !== undefined) ||
+          !o.excerpt.includes(o.stockText ?? ""),
       )
     ) {
       ctx.addIssue({ code: "custom", message: "Tier identity/time mismatch" });

@@ -4,15 +4,19 @@
  */
 export type TicketOfferProposal = {
   key: string;
-  kind: "full_pass" | "day_pass" | "standard_pass";
+  kind: "full_pass" | "day_pass" | "standard_pass" | "camping" | "vip";
   label: string;
-  status: "sold_out" | "not_on_sale" | "unknown";
-  price: { amountMinor: number; currency: "EUR"; fees: "unknown" } | null;
+  status: "available" | "sold_out" | "not_on_sale" | "unknown";
+  price: { amountMinor: number; currency: string; fees: "unknown" } | null;
   // Unqualified source prose (e.g. no year/time zone) is not a timestamp.
   saleDateText: string | null;
   sourceUrl: string;
   observedAt: string;
   excerpt: string;
+  // Length of the pass, only as the source states it. A day ticket has none.
+  days?: number;
+  // The words in the excerpt that put this category on ordinary sale. Only "available" has them.
+  stockText?: string;
 };
 type PublicResaleLink = { url: string; sourceUrl: string; observedAt: string };
 export type TicketOfferProposalBatch = {
@@ -31,5 +35,8 @@ export type PublicTicketOffers = {
   sourceUrl: string;
   observedAt: string;
   resale?: PublicResaleLink;
-  offers: Pick<TicketOfferProposal, "key" | "kind" | "status" | "price" | "saleDateText">[];
+  offers: Pick<
+    TicketOfferProposal,
+    "key" | "kind" | "label" | "status" | "price" | "saleDateText" | "days"
+  >[];
 };

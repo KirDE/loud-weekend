@@ -71,6 +71,8 @@ export function budgetTicketReference(festival: Festival | undefined) {
   if (
     offer.status === "sold_out" ||
     !offer.price ||
+    // Without its currency in the budget, a price could never be copied into an estimate.
+    !tripBudgetSchema.shape.currency.safeParse(offer.price.currency).success ||
     !cents.safeParse(offer.price.amountMinor).success
   )
     return undefined;

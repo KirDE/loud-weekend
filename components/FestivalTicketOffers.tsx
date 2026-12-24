@@ -1,11 +1,15 @@
+import { formatPrice } from "../lib/domain/currency";
 import type { PublicTicketOffers } from "../lib/domain/ticket-offer-proposal";
 
 const copy = {
   en: {
     title: "Ticket categories",
-    full_pass: "Four-day pass",
+    full_pass: "Full pass",
     standard_pass: "Standard pass",
     day_pass: "One-day pass",
+    camping: "Camping",
+    vip: "VIP ticket",
+    available: "Available",
     sold_out: "Sold out",
     not_on_sale: "Not on sale yet",
     unknown: "Availability not confirmed",
@@ -19,9 +23,12 @@ const copy = {
   },
   de: {
     title: "Ticketkategorien",
-    full_pass: "Vier-Tages-Pass",
+    full_pass: "Festivalpass",
     standard_pass: "Standardpass",
     day_pass: "Tagesticket",
+    camping: "Camping",
+    vip: "VIP-Ticket",
+    available: "Verfügbar",
     sold_out: "Ausverkauft",
     not_on_sale: "Noch nicht im Verkauf",
     unknown: "Verfügbarkeit nicht bestätigt",
@@ -35,9 +42,12 @@ const copy = {
   },
   ru: {
     title: "Категории билетов",
-    full_pass: "Абонемент на четыре дня",
+    full_pass: "Полный абонемент",
     standard_pass: "Стандартный абонемент",
     day_pass: "Однодневный билет",
+    camping: "Кемпинг",
+    vip: "VIP-билет",
+    available: "В продаже",
     sold_out: "Распродано",
     not_on_sale: "Продажи ещё не открыты",
     unknown: "Наличие не подтверждено",
@@ -60,6 +70,16 @@ export function FestivalTicketOffers({
   locale: keyof typeof copy;
 }) {
   const t = copy[locale];
+  const dayCount = new Intl.NumberFormat(locale, {
+    style: "unit",
+    unit: "day",
+    unitDisplay: "long",
+  });
+  const heading = ({ kind, days, label }: PublicTicketOffers["offers"][number]) => {
+    // The source's own name is only needed to tell categories of the same kind apart.
+    const shared = value.offers.filter((offer) => offer.kind === kind).length > 1;
+    return [t[kind], days && dayCount.format(days), shared && label].filter(Boolean).join(" · ");
+  };
   return (
     <section className="ticketOfferSection" aria-label={`${t.title} ${value.editionYear}`}>
       <h2>
@@ -68,18 +88,11 @@ export function FestivalTicketOffers({
       <div className="ticketOfferGrid">
         {value.offers.map((offer) => (
           <article key={offer.key} data-tier-kind={offer.kind}>
-            <h3>{t[offer.kind]}</h3>
+            <h3>{heading(offer)}</h3>
             <p>
               <strong>{t[offer.status]}</strong>
             </p>
-            <p>
-              {offer.price
-                ? new Intl.NumberFormat(locale, {
-                    style: "currency",
-                    currency: offer.price.currency,
-                  }).format(offer.price.amountMinor / 100)
-                : t.noPrice}
-            </p>
+            <p>{offer.price ? formatPrice(offer.price, locale) : t.noPrice}</p>
             {offer.price && <p>{t.fees}</p>}
             {offer.saleDateText && (
               <p>
