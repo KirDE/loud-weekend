@@ -1,4 +1,8 @@
-import { CanonicalReviewConflict } from "./admin-review-conflict.ts";
+import {
+  CanonicalReviewConflict,
+  catalogueConflict,
+  invalidValues,
+} from "../admin-request-error.ts";
 import { recordArtistLineupAdditions } from "./artist-notifications.ts";
 import { publishCampingObservation, type CampingObservation } from "./camping-import.ts";
 import { isDeepStrictEqual } from "node:util";
@@ -121,7 +125,7 @@ function stringList(value: unknown, field: string) {
   // could silently remove existing artists. Only text accepts blank lines, and it
   // has one artist per line because an official name can contain a comma.
   if (Array.isArray(value) && value.some((item) => typeof item !== "string" || !item.trim()))
-    throw new Error(`Invalid ${field} list`);
+    throw invalidValues(`Invalid ${field} list`);
   const values: string[] = Array.isArray(value)
     ? value
     : typeof value === "string"
@@ -129,9 +133,10 @@ function stringList(value: unknown, field: string) {
       : [];
   const cleaned = values.map((item) => item.trim()).filter(Boolean);
   if (!cleaned.length && value !== "" && (!Array.isArray(value) || value.length))
-    throw new Error(`Invalid ${field} list`);
+    throw invalidValues(`Invalid ${field} list`);
   const keys = cleaned.map((item) => item.toLocaleLowerCase());
-  if (new Set(keys).size !== keys.length) throw new Error(`Ambiguous duplicate ${field} artist`);
+  if (new Set(keys).size !== keys.length)
+    throw invalidValues(`Ambiguous duplicate ${field} artist`);
   return cleaned;
 }
 
@@ -153,15 +158,16 @@ function artistResolver(db: Database, observedAt: Date) {
     const { lookup, bySlug } = await index();
     const slug = artistSlug(name);
     const matches = lookup(name);
-    if (matches.length > 1) throw new Error(`Ambiguous artist identity for ${name}`);
+    if (matches.length > 1) throw catalogueConflict(`Ambiguous artist identity for ${name}`);
     const matched = matches[0];
     if (matched) {
       if (requireNew) throw new Error("Reviewed lineup artist already has a canonical owner");
       return matched;
     }
     const collision = bySlug.get(slug);
-    if (collision) throw new Error(`Artist slug collision: ${slug} (${collision.name} / ${name})`);
-    if (!slug) throw new Error(`Cannot derive artist slug for ${name}`);
+    if (collision)
+      throw catalogueConflict(`Artist slug collision: ${slug} (${collision.name} / ${name})`);
+    if (!slug) throw invalidValues(`Cannot derive artist slug for ${name}`);
     const checkedAt = observedAt.toISOString().slice(0, 10);
     const created = await db.artist.create({
       data: {
@@ -299,16 +305,18 @@ async function replaceLineup(
   });
   const otherNames = new Set(other.map(({ artist }) => artist.name.toLocaleLowerCase()));
   if (names.some((name) => otherNames.has(name.toLocaleLowerCase())))
-    throw new Error("Artist cannot have ambiguous lineup billing");
+    throw catalogueConflict("Artist cannot have ambiguous lineup billing");
   const artists = [];
   for (const name of names) artists.push(await ensureArtist(name));
   if (
     new Set(artists.map((a) => a.id)).size !== artists.length ||
     artists.some((a) => other.some((entry) => entry.artistId === a.id))
   )
-    throw new Error("Artist cannot have ambiguous lineup billing or duplicate alias identities");
+    throw catalogueConflict(
+      "Artist cannot have ambiguous lineup billing or duplicate alias identities",
+    );
   if (artists.some((artist) => cancelled.some((entry) => entry.artistId === artist.id)))
-    throw new Error("Cancellation requires separate explicit review");
+    throw catalogueConflict("Cancellation requires separate explicit review");
   if (
     same(
       announced.map((entry) => entry.artistId),
@@ -394,9 +402,9 @@ async function applyFestivalChanges(
     where: { slug: input.festivalSlug },
     include: { editions: { where: { recordState: "CURRENT" } } },
   });
-  if (!festival) throw new Error(`Unknown catalogue festival: ${input.festivalSlug}`);
+  if (!festival) throw catalogueConflict(`Unknown catalogue festival: ${input.festivalSlug}`);
   if (festival.editions.length !== 1)
-    throw new Error(`Ambiguous current edition for ${input.festivalSlug}`);
+    throw catalogueConflict(`Ambiguous current edition for ${input.festivalSlug}`);
   const edition = festival.editions[0];
   if (input.expectedEditionId !== undefined && edition.id !== input.expectedEditionId)
     throw new CanonicalReviewConflict("Reviewed edition is no longer current");
@@ -428,7 +436,7 @@ async function applyFestivalChanges(
       : isoDate(edition.startDate);
     const end = proposed.has("endDate") ? proposed.get("endDate") : isoDate(edition.endDate);
     const problem = editionDateProblem(edition.year, start, end);
-    if (problem) throw new Error(problem);
+    if (problem) throw invalidValues(problem);
   }
 
   const changedFields: string[] = [];
@@ -445,7 +453,7 @@ async function applyFestivalChanges(
         current = trimFact(festival[change.field]);
         const before = trimFact(change.before);
         const next = trimFact(change.after);
-        if (typeof next !== "string" || !next) throw new Error(`Invalid ${change.field}`);
+        if (typeof next !== "string" || !next) throw invalidValues(`Invalid ${change.field}`);
         if (input.strictBefore && !same(current, before) && !same(current, next))
           throw new CanonicalReviewConflict(
             `Stale ${change.field} value for ${input.festivalSlug}`,
@@ -471,7 +479,7 @@ async function applyFestivalChanges(
       case "ticketsUrl": {
         current = normalizeTicketLink(edition.ticketsUrl);
         const next = normalizeTicketLink(change.after);
-        if (next !== null && typeof next !== "string") throw new Error("Invalid ticketsUrl");
+        if (next !== null && typeof next !== "string") throw invalidValues("Invalid ticketsUrl");
         if (
           input.strictBefore &&
           !same(current, normalizeTicketLink(change.before)) &&
@@ -493,7 +501,7 @@ async function applyFestivalChanges(
           festivalStatuses[
             String(change.after).toLocaleLowerCase() as keyof typeof festivalStatuses
           ];
-        if (!next) throw new Error(`Invalid festival status: ${String(change.after)}`);
+        if (!next) throw invalidValues(`Invalid festival status: ${String(change.after)}`);
         if (input.strictBefore && !same(current, change.before) && !same(current, change.after))
           throw new CanonicalReviewConflict(`Stale status value for ${input.festivalSlug}`);
         if (edition.status !== next) {
@@ -506,7 +514,7 @@ async function applyFestivalChanges(
         current = edition.ticketStatus.toLocaleLowerCase();
         const next =
           ticketStatuses[String(change.after).toLocaleLowerCase() as keyof typeof ticketStatuses];
-        if (!next) throw new Error(`Invalid ticket status: ${String(change.after)}`);
+        if (!next) throw invalidValues(`Invalid ticket status: ${String(change.after)}`);
         if (input.strictBefore && !same(current, change.before) && !same(current, change.after))
           throw new CanonicalReviewConflict(`Stale ticketStatus value for ${input.festivalSlug}`);
         if (edition.ticketStatus !== next) {
@@ -1253,7 +1261,7 @@ export async function publishAdminFestivalChange(
       run.finishedAt < run.startedAt ||
       run.finishedAt > observedAt
     ) {
-      throw new Error("Admin change has no completed source check for this festival");
+      throw catalogueConflict("Admin change has no completed source check for this festival");
     }
     observedAt = run.finishedAt;
   }
@@ -1276,7 +1284,7 @@ export async function publishAdminFestivalChange(
       !scoped.editionId.trim() ||
       !Number.isInteger(scoped.editionYear))
   ) {
-    throw new Error(
+    throw catalogueConflict(
       "Refresh proposal is missing its edition binding. Run an edition-scoped refresh and review the new proposal.",
     );
   }

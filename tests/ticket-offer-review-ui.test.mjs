@@ -212,7 +212,7 @@ test("actual queue rejects foreign edition, corrupt schema and expired proposals
   );
 });
 test("missing proposals differ from failures and repeat clicks do not decide twice", async () => {
-  const empty = harness(async () => reply({ error: "No tier proposal" }, 404));
+  const empty = harness(async () => reply({ error: "Other text", code: "no_proposal" }, 404));
   await empty.buttons(empty.render())[0].props.onClick();
   assert.match(renderToStaticMarkup(empty.render()), /No proposal collected/);
   let resolve;

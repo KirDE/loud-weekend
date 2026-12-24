@@ -1,4 +1,9 @@
-import { CanonicalReviewConflict } from "@/lib/catalog/admin-review-conflict";
+import {
+  AdminRequestError,
+  CanonicalReviewConflict,
+  catalogueConflict,
+  invalidValues,
+} from "@/lib/admin-request-error";
 import {
   preparePlaylistDraft,
   publishAdminPlaylistChange,
@@ -66,12 +71,6 @@ function spotifyIdentityStage(
   };
 }
 
-export class SpotifyIdentityReviewForbiddenError extends Error {
-  constructor() {
-    super("Spotify identity review requires an administrator");
-  }
-}
-
 function isSpotifyIdentityChange(change: Pick<AdminChange, "resourceKind" | "field">) {
   return change.resourceKind === AdminResourceKind.ARTIST && change.field === spotifyIdentityField;
 }
@@ -85,7 +84,7 @@ async function requireSpotifyIdentityAdmin(
     select: { id: true, email: true, role: true, passwordHash: true, emailVerifiedAt: true },
   });
   if (user?.role !== "ADMIN" || user.email !== actor.email || !proposalReviewerAllowed(user))
-    throw new SpotifyIdentityReviewForbiddenError();
+    throw new AdminRequestError("forbidden", "Forbidden");
 }
 
 async function lockSpotifyIdentityAdmin(tx: Prisma.TransactionClient, actor: AdminActor) {
@@ -101,7 +100,7 @@ async function verifySpotifyIdentityDraft(
   await requireSpotifyIdentityAdmin(db, actor);
   const proposal = parseReviewedSpotifyIdentityProposal(submitted);
   const artist = await db.artist.findUnique({ where: { slug: resourceKey }, select: { id: true } });
-  if (artist?.id !== proposal.artistId) throw new Error("Select the exact canonical artist");
+  if (artist?.id !== proposal.artistId) throw invalidValues("Select the exact canonical artist");
   return prepareReviewedSpotifyIdentityEvidence(proposal);
 }
 
@@ -198,7 +197,6 @@ export async function adminSnapshot(query?: AdminQueueQuery) {
 }
 
 export async function parserRunLog(id: string) {
-  if (!id) throw new Error("Parser run not found");
   const run = await db.adminParserRun.findUnique({
     where: { id },
     select: {
@@ -210,7 +208,7 @@ export async function parserRunLog(id: string) {
       log: true,
     },
   });
-  if (!run) throw new Error("Parser run not found");
+  if (!run) throw new AdminRequestError("not_found", "Parser run not found");
   return run;
 }
 
@@ -226,7 +224,7 @@ export async function decideSubmission(
         where: { publicReference: reference },
       });
       if (!submission || submission.status !== "PENDING")
-        throw new Error("Submission is not pending");
+        throw new AdminRequestError("already_decided", "Submission is not pending");
       const status = decision === "approve" ? "APPROVED" : "REJECTED";
       const changed = await tx.festivalSubmission.updateMany({
         where: { id: submission.id, status: "PENDING" },
@@ -237,7 +235,8 @@ export async function decideSubmission(
           reviewNote: reviewNote || null,
         },
       });
-      if (changed.count !== 1) throw new Error("Submission was reviewed concurrently");
+      if (changed.count !== 1)
+        throw new AdminRequestError("already_decided", "Submission was reviewed concurrently");
       await tx.festivalSubmissionAudit.create({
         data: {
           submissionId: submission.id,
@@ -283,7 +282,7 @@ async function draftChanges(
       ? await prepareFestivalDraft(tx, resourceKey, values)
       : null;
   if (resourceKind === AdminResourceKind.FESTIVAL && !festivalDraft)
-    throw new Error("Select an existing festival by its canonical slug");
+    throw invalidValues("Select an existing festival by its canonical slug");
   const changes =
     artistDraft?.changes ??
     logoDraft?.changes ??
@@ -364,18 +363,19 @@ export async function saveDraft(
   input: { resourceKind: string; resourceKey: string; baseRevision: number; values: unknown },
   actor: { id: string; email: string },
 ) {
-  const resourceKind = kind(input.resourceKind);
+  const resourceKind = typeof input?.resourceKind === "string" && kind(input.resourceKind);
   if (
     !resourceKind ||
+    typeof input.resourceKey !== "string" ||
     !input.resourceKey ||
     !Number.isInteger(input.baseRevision) ||
     typeof input.values !== "object" ||
     !input.values ||
     Array.isArray(input.values)
   )
-    throw new Error("Invalid draft");
+    throw invalidValues("Invalid draft");
   const values = input.values as Record<string, unknown>;
-  if (!Object.keys(values).length) throw new Error("Draft has no fields");
+  if (!Object.keys(values).length) throw invalidValues("Draft has no fields");
   const spotifyProof =
     resourceKind === AdminResourceKind.ARTIST && Object.hasOwn(values, spotifyIdentityField)
       ? await verifySpotifyIdentityDraft(input.resourceKey, values[spotifyIdentityField], actor)
@@ -388,7 +388,10 @@ export async function saveDraft(
       });
       const currentRevision = resource?.revision ?? 0;
       if (input.baseRevision !== currentRevision)
-        throw new Error(`Revision conflict: expected ${currentRevision}`);
+        throw new AdminRequestError(
+          "revision_conflict",
+          `Revision conflict: expected ${currentRevision}`,
+        );
       const latestDraft = await tx.adminDraft.findFirst({
         where: { resourceKind, resourceKey: input.resourceKey },
         orderBy: { revision: "desc" },
@@ -444,7 +447,7 @@ export async function updateDraft(
     Array.isArray(valuesInput) ||
     !Object.keys(valuesInput).length
   )
-    throw new Error("Draft has no fields");
+    throw invalidValues("Draft has no fields");
   const values = valuesInput as Record<string, unknown>;
   let spotifyProof: SpotifyIdentityProof | undefined;
   if (Object.hasOwn(values, spotifyIdentityField)) {
@@ -452,7 +455,8 @@ export async function updateDraft(
       where: { id },
       select: { createdById: true, resourceKind: true, resourceKey: true },
     });
-    if (!target || target.createdById !== actor.id) throw new Error("Draft not found");
+    if (!target || target.createdById !== actor.id)
+      throw new AdminRequestError("not_found", "Draft not found");
     if (target.resourceKind === AdminResourceKind.ARTIST)
       spotifyProof = await verifySpotifyIdentityDraft(
         target.resourceKey,
@@ -466,9 +470,10 @@ export async function updateDraft(
         where: { id },
         include: { queuedChanges: true },
       });
-      if (!draft || draft.createdById !== actor.id) throw new Error("Draft not found");
+      if (!draft || draft.createdById !== actor.id)
+        throw new AdminRequestError("not_found", "Draft not found");
       if (draft.queuedChanges.some((change) => change.status !== AdminChangeStatus.PENDING))
-        throw new Error("Decided drafts cannot be edited");
+        throw new AdminRequestError("already_decided", "Decided drafts cannot be edited");
       if (spotifyProof || draft.queuedChanges.some(isSpotifyIdentityChange))
         await lockSpotifyIdentityAdmin(tx, actor);
       const resource = await tx.adminResourceState.findUnique({
@@ -480,7 +485,10 @@ export async function updateDraft(
         },
       });
       if ((resource?.revision ?? 0) !== draft.baseRevision)
-        throw new Error(`Revision conflict: expected ${resource?.revision ?? 0}`);
+        throw new AdminRequestError(
+          "revision_conflict",
+          `Revision conflict: expected ${resource?.revision ?? 0}`,
+        );
       const before =
         resource?.values && typeof resource.values === "object" && !Array.isArray(resource.values)
           ? (resource.values as Record<string, unknown>)
@@ -521,9 +529,10 @@ export async function deleteDraft(id: string, actor: { id: string; email: string
         where: { id },
         include: { queuedChanges: true },
       });
-      if (!draft || draft.createdById !== actor.id) throw new Error("Draft not found");
+      if (!draft || draft.createdById !== actor.id)
+        throw new AdminRequestError("not_found", "Draft not found");
       if (draft.queuedChanges.some((change) => change.status !== AdminChangeStatus.PENDING))
-        throw new Error("Decided drafts cannot be deleted");
+        throw new AdminRequestError("already_decided", "Decided drafts cannot be deleted");
       await tx.adminChange.deleteMany({ where: { draftId: id } });
       await tx.adminDraft.delete({ where: { id } });
       await tx.adminAuditEntry.create({
@@ -574,7 +583,8 @@ async function recordReviewConflict(
     where: { id, status: AdminChangeStatus.PENDING },
     data: { status, decidedById: actor.id, decidedAt: new Date() },
   });
-  if (updated.count !== 1) throw new Error("Change was decided concurrently");
+  if (updated.count !== 1)
+    throw new AdminRequestError("already_decided", "Change was decided concurrently");
   if (draftId) await finishReviewedDraft(tx, draftId);
   await tx.adminAuditEntry.create({
     data: {
@@ -603,14 +613,14 @@ function storedSpotifyIdentityProof(change: AdminChange) {
     change.parserRunId !== null ||
     evidence.draftId !== change.draftId
   )
-    throw new Error("Spotify identity draft evidence is unavailable");
+    throw catalogueConflict("Spotify identity draft evidence is unavailable");
   const proof = parseReviewedSpotifyIdentityEvidence(evidence.proof);
   if (
     evidence.artistId !== proof.artistId ||
     evidence.proofSha256 !== reviewedSpotifyIdentityEvidenceSha256(proof) ||
     !isDeepStrictEqual(change.afterValue, { spotifyId: proof.spotifyId })
   )
-    throw new Error("Spotify identity draft evidence no longer matches the change");
+    throw catalogueConflict("Spotify identity draft evidence no longer matches the change");
   return proof;
 }
 
@@ -677,7 +687,7 @@ async function replaySpotifyIdentityDecision(
   const approved = decision === "approve";
   const status = approved ? AdminChangeStatus.APPROVED : AdminChangeStatus.REJECTED;
   if (change.status !== status || change.decidedById !== actor.id)
-    throw new Error("Change is no longer pending");
+    throw new AdminRequestError("already_decided", "Change is no longer pending");
   const [receipt, duplicate] = await tx.adminAuditEntry.findMany({
     where: {
       action: approved ? "CHANGE_APPROVED" : "CHANGE_REJECTED",
@@ -709,7 +719,7 @@ async function replaySpotifyIdentityDecision(
     !isDeepStrictEqual(receipt.afterValue, change.afterValue) ||
     !isDeepStrictEqual(receipt.evidence, change.sourceEvidence)
   )
-    throw new Error("Spotify identity decision receipt is unavailable");
+    throw catalogueConflict("Spotify identity decision receipt is unavailable");
 
   return {
     decided: {
@@ -780,7 +790,7 @@ export async function decideChange(
   return db.$transaction(
     async (tx) => {
       const change = await tx.adminChange.findUnique({ where: { id } });
-      if (!change) throw new Error("Change is no longer pending");
+      if (!change) throw new AdminRequestError("already_decided", "Change is no longer pending");
       const spotifyReview = isSpotifyIdentityChange(change);
       if (spotifyReview) {
         await lockSpotifyIdentityAdmin(tx, actor);
@@ -791,7 +801,7 @@ export async function decideChange(
             "The Spotify identity draft changed during verification",
           );
       } else if (change.status !== AdminChangeStatus.PENDING) {
-        throw new Error("Change is no longer pending");
+        throw new AdminRequestError("already_decided", "Change is no longer pending");
       }
       const resource = await tx.adminResourceState.findUnique({
         where: {
@@ -850,7 +860,8 @@ export async function decideChange(
         where: { id, status: AdminChangeStatus.PENDING },
         data: { status, decidedById: actor.id, decidedAt: new Date() },
       });
-      if (updated.count !== 1) throw new Error("Change was decided concurrently");
+      if (updated.count !== 1)
+        throw new AdminRequestError("already_decided", "Change was decided concurrently");
       if (decision === "approve") {
         const existing =
           resource?.values && typeof resource.values === "object" && !Array.isArray(resource.values)

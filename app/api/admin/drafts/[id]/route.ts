@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { currentAdmin } from "@/lib/admin-access";
+import { adminFailure, readAdminBody } from "@/lib/admin-responses";
 import { deleteDraft, updateDraft } from "@/lib/admin-store";
 import { error } from "@/lib/api";
 import { rejectUntrustedOrigin } from "@/lib/request-origin";
@@ -11,10 +12,10 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   if (!admin) return error("Forbidden", 403);
   try {
     return NextResponse.json(
-      await updateDraft((await params).id, (await request.json()).values, admin),
+      await updateDraft((await params).id, (await readAdminBody(request))?.values, admin),
     );
   } catch (cause) {
-    return error(cause instanceof Error ? cause.message : "Draft update failed", 409);
+    return adminFailure(cause, "draft.update");
   }
 }
 
@@ -26,6 +27,6 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
   try {
     return NextResponse.json(await deleteDraft((await params).id, admin));
   } catch (cause) {
-    return error(cause instanceof Error ? cause.message : "Draft delete failed", 409);
+    return adminFailure(cause, "draft.delete");
   }
 }

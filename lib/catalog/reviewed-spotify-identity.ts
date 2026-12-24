@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { verifiedSpotifyArtistId } from "../artist-spotify-identity.ts";
-import { CanonicalReviewConflict } from "./admin-review-conflict.ts";
+import { CanonicalReviewConflict, invalidValues } from "../admin-request-error.ts";
 import { artistAliasIndex } from "./artist-aliases.ts";
 import { boundedEnrichmentEvidence } from "./artist-enrichment-state.ts";
 import { spotifyArtistFetcher } from "./artist-spotify-stats.ts";
@@ -90,7 +90,7 @@ function assertFirstPartyScope({
   const source = new URL(festivalCard.url);
   const linked = new URL(firstParty.url);
   const invalid = () => {
-    throw new Error("Invalid reviewed Spotify first-party evidence");
+    throw invalidValues("Invalid reviewed Spotify first-party evidence");
   };
   if (
     source.search ||
@@ -128,12 +128,12 @@ function assertFirstPartyScope({
 function assertRecent(observation: string, now: Date, maxAgeMs: number) {
   const age = now.getTime() - Date.parse(observation);
   if (!Number.isFinite(age) || age < 0 || age > maxAgeMs)
-    throw new Error("Reviewed Spotify identity evidence is stale or in the future");
+    throw invalidValues("Reviewed Spotify identity evidence is stale or in the future");
 }
 
 export function parseReviewedSpotifyIdentityProposal(raw: unknown, now = new Date()) {
   const parsed = proposalSchema.safeParse(raw);
-  if (!parsed.success) throw new Error("Invalid reviewed Spotify identity proposal");
+  if (!parsed.success) throw invalidValues("Invalid reviewed Spotify identity proposal");
   assertFirstPartyScope(parsed.data);
   assertRecent(parsed.data.festivalCard.observedAt, now, sourceMaxAgeMs);
   assertRecent(parsed.data.firstParty.observedAt, now, sourceMaxAgeMs);
@@ -142,14 +142,14 @@ export function parseReviewedSpotifyIdentityProposal(raw: unknown, now = new Dat
 
 export function parseReviewedSpotifyIdentityEvidence(raw: unknown) {
   const parsed = evidenceSchema.safeParse(raw);
-  if (!parsed.success) throw new Error("Invalid reviewed Spotify identity evidence");
+  if (!parsed.success) throw invalidValues("Invalid reviewed Spotify identity evidence");
   const proof = parsed.data;
   assertFirstPartyScope(proof);
   if (
     proof.provider.id !== proof.spotifyId ||
     proof.provider.observedAt < proof.firstParty.observedAt
   )
-    throw new Error("Spotify artist response does not match the reviewed identity");
+    throw invalidValues("Spotify artist response does not match the reviewed identity");
   return proof;
 }
 
@@ -178,7 +178,7 @@ export async function prepareReviewedSpotifyIdentityEvidence(
   }
   const artist = providerArtistSchema.safeParse(observed);
   if (!artist.success)
-    throw new Error("Spotify artist response does not match the reviewed identity");
+    throw invalidValues("Spotify artist response does not match the reviewed identity");
   const checkedAt = now();
   const proof = parseReviewedSpotifyIdentityEvidence({
     ...proposal,

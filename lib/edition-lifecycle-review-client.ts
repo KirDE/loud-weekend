@@ -11,7 +11,7 @@ export async function loadLifecycleReview(
     { cache: "no-store", signal, headers: { accept: "application/json" } },
   );
   const body = await response.json();
-  if (response.status === 404 && body?.error === "No lifecycle proposal") return null;
+  if (response.status === 404 && body?.code === "no_proposal") return null;
   if (!response.ok) throw new Error("Lifecycle review unavailable");
   return lifecycleReviewSchema.parse(body);
 }

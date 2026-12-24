@@ -10,7 +10,9 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   if (!(await currentAdmin())) return reply({ error: "Forbidden" }, 403);
   try {
     const snapshot = await readPendingEditionLifecycle(db, (await params).id);
-    return snapshot ? reply(snapshot) : reply({ error: "No lifecycle proposal" }, 404);
+    return snapshot
+      ? reply(snapshot)
+      : reply({ error: "No lifecycle proposal", code: "no_proposal" }, 404);
   } catch {
     return reply({ error: "Lifecycle proposal could not be validated" }, 409);
   }

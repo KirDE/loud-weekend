@@ -1,4 +1,5 @@
 import type { LineupBilling, Prisma } from "@prisma/client";
+import { catalogueConflict, invalidValues } from "../admin-request-error";
 
 const isoDate = (value: Date | null) => value?.toISOString().slice(0, 10) ?? null;
 
@@ -25,7 +26,7 @@ export async function prepareFestivalDraft(
   });
   if (!festival) return null;
   if (festival.editions.length !== 1)
-    throw new Error("Select a festival with exactly one current edition");
+    throw catalogueConflict("Select a festival with exactly one current edition");
   const [edition] = festival.editions;
   const roster = (billing: LineupBilling) =>
     edition.lineup.filter((entry) => entry.billing === billing).map(({ artist }) => artist.name);
@@ -46,7 +47,7 @@ export async function prepareFestivalDraft(
     editionId: edition.id,
     editionYear: edition.year,
     changes: Object.entries(values).map(([field, afterValue]) => {
-      if (!Object.hasOwn(current, field)) throw new Error("Unsupported festival field");
+      if (!Object.hasOwn(current, field)) throw invalidValues("Unsupported festival field");
       return { field, beforeValue: current[field], afterValue: afterValue ?? null };
     }),
   };

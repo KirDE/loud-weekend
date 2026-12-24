@@ -1,15 +1,15 @@
 import { z } from "zod";
 import type { AdminChange, Prisma } from "@prisma/client";
-import { CanonicalReviewConflict } from "./admin-review-conflict";
+import { CanonicalReviewConflict, catalogueConflict, invalidValues } from "../admin-request-error";
 import { artistAliasIndex } from "./artist-aliases";
 
 const officialSite = { label: "Official site", source: "official" } as const;
 
 function nameValue(value: unknown) {
-  if (typeof value !== "string") throw new Error("A canonical artist name is required");
+  if (typeof value !== "string") throw invalidValues("A canonical artist name is required");
   const name = value.trim().normalize("NFC");
   if (!name || name.length > 160 || /[\p{Cc}]/u.test(name))
-    throw new Error("Invalid canonical artist name");
+    throw invalidValues("Invalid canonical artist name");
   return name;
 }
 
@@ -20,10 +20,10 @@ function urlValue(value: unknown) {
       throw new Error();
     url = new URL(value);
   } catch {
-    throw new Error("An HTTPS official site is required");
+    throw invalidValues("An HTTPS official site is required");
   }
   if (url.protocol !== "https:" || url.username || url.password)
-    throw new Error("An HTTPS official site is required");
+    throw invalidValues("An HTTPS official site is required");
   return url.href;
 }
 
@@ -41,7 +41,7 @@ function readSite(artist: Artist) {
     ({ label, source }) => label === officialSite.label && source === officialSite.source,
   );
   if (rows.length > 1)
-    throw new Error("Multiple official artist sites require separate reconciliation");
+    throw catalogueConflict("Multiple official artist sites require separate reconciliation");
   return rows[0];
 }
 
@@ -68,6 +68,12 @@ const biographyProof = z.strictObject({
   ...observation,
 });
 
+function parseProof<T>(schema: z.ZodType<T>, value: unknown) {
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) throw invalidValues("Supply the text or link with its source URL and time");
+  return parsed.data;
+}
+
 function officialObservation(artist: Artist, proof: { sourceUrl: string; observedAt: string }) {
   const site = readSite(artist);
   const evidence = new URL(urlValue(proof.sourceUrl));
@@ -77,17 +83,17 @@ function officialObservation(artist: Artist, proof: { sourceUrl: string; observe
     evidence.search ||
     evidence.hash
   ) {
-    throw new Error("Use a public source on the verified artist site");
+    throw invalidValues("Use a public source on the verified artist site");
   }
   const observedAt = new Date(proof.observedAt);
-  if (observedAt.getTime() > Date.now()) throw new Error("Observation cannot be in the future");
+  if (observedAt.getTime() > Date.now()) throw invalidValues("Observation cannot be in the future");
   return { site, sourceUrl: evidence.href, observedAt: observedAt.toISOString() };
 }
 
 async function reviewBiography(tx: Prisma.TransactionClient, artist: Artist, value: unknown) {
-  const { text, ...observation } = biographyProof.parse(value);
+  const { text, ...observation } = parseProof(biographyProof, value);
   if (artist.identityState === "AMBIGUOUS")
-    throw new Error("Resolve the artist identity before reviewing a biography");
+    throw catalogueConflict("Resolve the artist identity before reviewing a biography");
   const { site, sourceUrl, observedAt } = officialObservation(artist, observation);
   const previous = await tx.artistProvenance.findFirst({
     where: { artistId: artist.id, field: "biography" },
@@ -100,7 +106,7 @@ async function reviewBiography(tx: Prisma.TransactionClient, artist: Artist, val
     previous.source === "official" &&
     previous.checkedAt.toISOString() === observedAt;
   if (previous && observedAt <= previous.checkedAt.toISOString() && !unchanged) {
-    throw new Error("A revised biography needs a newer source observation");
+    throw invalidValues("A revised biography needs a newer source observation");
   }
   return {
     before: {
@@ -139,10 +145,10 @@ async function appendOfficialProof(
 }
 
 function reviewSocialLink(artist: Artist, value: unknown) {
-  const proof = linkProof.parse(value);
+  const proof = parseProof(linkProof, value);
   const candidate = artist.links.find(({ url }) => url === proof.url);
   if (!candidate || candidate.label !== "Social profile" || candidate.source !== "musicbrainz") {
-    throw new Error("Choose an existing provider-discovered social profile for this artist");
+    throw invalidValues("Choose an existing provider-discovered social profile for this artist");
   }
   const url = new URL(urlValue(candidate.url));
   const { site, sourceUrl, observedAt } = officialObservation(artist, proof);
@@ -154,7 +160,7 @@ function reviewSocialLink(artist: Artist, value: unknown) {
     url.hash ||
     sourceUrl === url.href
   ) {
-    throw new Error(
+    throw invalidValues(
       "Use a supported social profile and a public source on the verified artist site",
     );
   }
@@ -180,21 +186,22 @@ export async function prepareArtistDraft(
   values: Record<string, unknown>,
 ) {
   const artist = await readArtist(tx, slug);
-  if (!artist) throw new Error("Select an existing artist by its canonical slug");
+  if (!artist) throw invalidValues("Select an existing artist by its canonical slug");
   const changes = [];
   for (const [field, value] of Object.entries(values)) {
     switch (field) {
       case "canonicalName": {
         const name = nameValue(value);
         if (name !== artist.name && (await nameBelongsToAnotherArtist(tx, artist, name)))
-          throw new Error("The name belongs to another artist identity");
+          throw catalogueConflict("The name belongs to another artist identity");
         changes.push({ field, beforeValue: artist.name, afterValue: name });
         break;
       }
       case "officialUrl": {
         const existing = readSite(artist);
         const url = urlValue(value);
-        if (hasConflictingLink(artist, url, existing?.id)) throw new Error(conflictingLinkMessage);
+        if (hasConflictingLink(artist, url, existing?.id))
+          throw catalogueConflict(conflictingLinkMessage);
         changes.push({ field, beforeValue: existing?.url ?? null, afterValue: url });
         break;
       }
@@ -218,7 +225,7 @@ export async function prepareArtistDraft(
         break;
       }
       default:
-        throw new Error("Unsupported artist field");
+        throw invalidValues("Unsupported artist field");
     }
   }
   return { artistId: artist.id, changes };
@@ -227,7 +234,7 @@ export async function prepareArtistDraft(
 export async function publishAdminArtistChange(tx: Prisma.TransactionClient, change: AdminChange) {
   const evidence = change.sourceEvidence as { kind?: string; artistId?: string } | null;
   if (evidence?.kind !== "artist-draft" || typeof evidence.artistId !== "string")
-    throw new Error("Resubmit this artist edit using the canonical artist editor");
+    throw catalogueConflict("Resubmit this artist edit using the canonical artist editor");
   const artist = await readArtist(tx, change.resourceKey);
   if (artist?.id !== evidence.artistId)
     throw new CanonicalReviewConflict("The reviewed artist identity has changed");
@@ -281,7 +288,7 @@ export async function publishAdminArtistChange(tx: Prisma.TransactionClient, cha
         expected.siteUrl !== before.siteUrl ||
         expected.proofId !== before.proofId
       ) {
-        throw new Error("The biography or official source changed after review was queued");
+        throw catalogueConflict("The biography or official source changed after review was queued");
       }
       if (unchanged) return "unchanged";
       await tx.artist.update({ where: { id: artist.id }, data: { biography: proof.text } });
@@ -303,11 +310,11 @@ export async function publishAdminArtistChange(tx: Prisma.TransactionClient, cha
         siteUrl?: string;
       } | null;
       if (before?.id !== candidate.id || before.siteId !== site.id || before.siteUrl !== site.url) {
-        throw new Error("Artist link or official source changed after review was queued");
+        throw catalogueConflict("Artist link or official source changed after review was queued");
       }
       if (candidate.verified) return "unchanged";
       if (before.verified !== candidate.verified)
-        throw new Error("Artist link changed after review was queued");
+        throw catalogueConflict("Artist link changed after review was queued");
       await tx.artistLink.update({ where: { id: candidate.id }, data: { verified: true } });
       await appendOfficialProof(
         tx,
@@ -319,6 +326,6 @@ export async function publishAdminArtistChange(tx: Prisma.TransactionClient, cha
       return "published";
     }
     default:
-      throw new Error("Unsupported artist field");
+      throw invalidValues("Unsupported artist field");
   }
 }
