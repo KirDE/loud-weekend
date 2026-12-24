@@ -101,3 +101,55 @@ test("reviewed timetable preview, apply and repeat have count/hash parity; unsaf
   );
   assert.equal((await importTimetable(db, input)).changed, 0);
 });
+
+test("the database refuses a second current edition and an end date before the start", async () => {
+  const edition = {
+    status: "TBA",
+    ticketStatus: "UNKNOWN",
+    completeness: "TBA",
+    sourceUpdatedAt: new Date("2026-01-01"),
+  } as const;
+  const { id: festivalId } = await db.festival.create({
+    data: {
+      slug: `${slug}-editions`,
+      name: "Synthetic edition constraints",
+      country: "Test",
+      countryCode: "DE",
+      officialUrl: "https://example.test/",
+      editions: {
+        create: [
+          { ...edition, year: 2026, recordState: "ARCHIVED" },
+          { ...edition, year: 2027, recordState: "CURRENT" },
+          { ...edition, year: 2028, recordState: "TRACKING" },
+        ],
+      },
+    },
+  });
+  const update = (year: number, data: Prisma.FestivalEditionUpdateInput) =>
+    db.festivalEdition.update({ where: { festivalId_year: { festivalId, year } }, data });
+  const day = (date: string | null) => date && new Date(date);
+  try {
+    for (const year of [2026, 2028])
+      await assert.rejects(update(year, { recordState: "CURRENT" }), { code: "P2002" });
+    await db.$transaction([
+      update(2027, { recordState: "ARCHIVED" }),
+      update(2028, { recordState: "CURRENT" }),
+    ]);
+
+    for (const [startDate, endDate] of [
+      ["2028-06-01", "2028-06-03"],
+      ["2028-06-03", "2028-06-03"],
+      ["2028-06-04", null],
+      [null, "2028-06-02"],
+      [null, null],
+    ])
+      await update(2028, { startDate: day(startDate), endDate: day(endDate) });
+    for (const year of [2027, 2028])
+      await assert.rejects(
+        update(year, { startDate: day("2028-06-03"), endDate: day("2028-06-02") }),
+        /FestivalEdition_date_order_check/,
+      );
+  } finally {
+    await db.festival.delete({ where: { id: festivalId } });
+  }
+});

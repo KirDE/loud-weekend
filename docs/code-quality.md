@@ -62,8 +62,8 @@ npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prism
 ```
 
 Exit code 2 lists the differences. Correct the schema when the database is right, and add a migration when it is not.
-Prisma does not compare check constraints, triggers, deferrable keys and index operator classes. Only the
-migrations define them.
+Prisma does not compare partial indexes, check constraints, triggers, deferrable keys and index operator
+classes. Only the migrations define them.
 
 `tests/domain-boundary.test.ts` type-checks the modules the importer can load and rejects a decision that
 compares a festival, edition or source with a literal name, identifier or address. Put such a rule into the

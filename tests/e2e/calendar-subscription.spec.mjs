@@ -93,7 +93,7 @@ test("feed follows synced plans and published dates but never another account", 
     data: {
       festivalId: edition.festivalId,
       year: 2028,
-      recordState: "CURRENT",
+      recordState: "TRACKING",
       status: "CONFIRMED",
       ticketStatus: "UNKNOWN",
       completeness: "PARTIAL",
@@ -182,15 +182,15 @@ test("feed follows synced plans and published dates but never another account", 
     );
     expect(await (await request.get(url)).text()).toBe(relocated);
 
-    await db.festivalEdition.update({
-      where: { id: edition.id },
-      data: {
-        endDate: new Date("2027-10-29T00:00:00Z"),
-      },
-    });
-    const invalidRange = await request.get(url);
-    expect(invalidRange.status()).toBe(200);
-    expect(await invalidRange.text()).not.toContain("VEVENT");
+    // The choices belong to 2027, even after the next edition of the festival becomes current.
+    for (const [id, recordState] of [
+      [edition.id, "ARCHIVED"],
+      [otherEdition.id, "CURRENT"],
+    ])
+      await db.festivalEdition.update({ where: { id }, data: { recordState } });
+    const nextSeason = await request.get(url);
+    expect(nextSeason.status()).toBe(200);
+    expect(await nextSeason.text()).not.toContain("VEVENT");
 
     expect((await putPlan({ "synthetic-fest": "not-going" }, 1)).status()).toBe(200);
     expect(await (await request.get(url)).text()).not.toContain("VEVENT");
@@ -198,14 +198,15 @@ test("feed follows synced plans and published dates but never another account", 
     expect((await request.get(url)).status()).toBe(404);
   } finally {
     await db.user.deleteMany({ where: { email: auth.email } });
+    await db.festivalEdition.delete({ where: { id: otherEdition.id } });
     await db.festivalEdition.update({
       where: { id: edition.id },
       data: {
+        recordState: edition.recordState,
         startDate: edition.startDate,
         endDate: edition.endDate,
       },
     });
-    await db.festivalEdition.delete({ where: { id: otherEdition.id } });
     await db.festival.update({
       where: { id: festival.id },
       data: { city: festival.city, updatedAt: festival.updatedAt },
