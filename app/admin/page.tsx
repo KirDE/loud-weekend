@@ -106,6 +106,7 @@ export default async function AdminPage({
         confidence: item.confidence ?? 0,
         status: item.status.toLowerCase() as ReviewChange["status"],
         conflict: item.status === "CONFLICT",
+        removal: (item.sourceEvidence as Pick<ReviewChange, "removal"> | null)?.removal,
       }))}
       parserRuns={snapshot.runs.map((item) => ({
         id: item.id,

@@ -25,7 +25,12 @@ import { holdDecisionFocus } from "@/lib/decision-focus";
 import type { LineupPageDiagnostics } from "@/lib/ingestion/lineup-pages";
 import type { MissingFactDiagnostics } from "@/lib/ingestion/missing-facts";
 import type { SourceHealth } from "@/lib/ingestion/source-detail";
-import { AdminFestivalLink, AdminFestivalPlace } from "./AdminFestivalFields";
+import {
+  AdminFestivalActs,
+  AdminFestivalLink,
+  AdminFestivalPlace,
+  AdminRemovedActs,
+} from "./AdminFestivalFields";
 import { AdminQueuePager } from "./AdminQueuePager";
 import type { NewFestivalDraft } from "./SubmissionNewFestival";
 import type { FollowOnDraft } from "./SubmissionFollowOnEdition";
@@ -450,6 +455,7 @@ export function AdminConsole({
                     <p>{change.detected}</p>
                   </div>
                 </div>
+                {change.removal && <AdminRemovedActs {...change.removal} />}
                 {change.field === "coordinates" &&
                   change.detected !== "null" &&
                   change.status === "pending" && <p>{ta("coordinatesReview")}</p>}
@@ -636,14 +642,11 @@ export function AdminConsole({
                   />
                 </label>
               </div>
-              <label>
-                {ta("headliners")}
-                <textarea
-                  value={festivalDraft.headliners ?? selected.headliners.join("\n")}
-                  rows={5}
-                  onChange={(e) => setFestivalDraft((v) => ({ ...v, headliners: e.target.value }))}
-                />
-              </label>
+              <AdminFestivalActs
+                festival={selected}
+                draft={festivalDraft}
+                onEdit={(values) => setFestivalDraft((v) => ({ ...v, ...values }))}
+              />
               <button
                 disabled={!Object.keys(festivalDraft).length}
                 onClick={() => save("festival", selected.slug, festivalDraft)}

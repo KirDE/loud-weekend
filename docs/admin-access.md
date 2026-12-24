@@ -47,6 +47,16 @@ keeps the cleared values. New coordinates (`"48.2, 16.4"`, latitude first) are a
 city and country. Their approval answers `catalogue_conflict` until the catalogue has that city and country, so
 approve those changes first. An empty value removes the coordinates.
 
+The editor has one list for the headliners and one for the other acts, with one act per line. A draft replaces
+the whole list. If an act leaves a list, the draft must name a page on the official festival site that confirms
+it, for example the cancellation notice or the full lineup (`removalNotice` in the API). A direct subdomain of
+the official site is also accepted. The application does not open this page. The reviewer does: the review queue
+shows the removed acts and the link, and the audit entry of the decision keeps both.
+
+- An act that changes from one list to the other also leaves a list. Approve that change first.
+- A draft that was saved without such a page ends as `CONFLICT` on approval and must be queued again.
+- A source that still names a removed act can add it again.
+
 ## Password sign-in limits
 
 Password sign-in allows 10 failed attempts in 15 minutes for one account from one network, 50 for one network across all accounts and 100 for one account across all networks. Registration with a password allows 20 requests in 15 minutes from one network. A network is an IPv4 address or an IPv6 /64. Further requests get `429` with `Retry-After` before any password work, and these limits answer the same for unknown accounts. A successful sign-in does not count as a failed attempt, but one network may send at most 200 password sign-ins in 15 minutes, whatever their result. Passkey and Google sign-in are not affected.

@@ -77,7 +77,9 @@ async function queueDraft(name: string, values: Record<string, unknown>) {
     include: { editions: true },
   });
   const queue = async (values: Record<string, unknown>, baseRevision: number) => {
-    const input = { resourceKind: "festival", resourceKey: slug, baseRevision, values };
+    // A draft that takes acts off a list needs a page of the festival.
+    const draft = { removalNotice: "https://harbour.example.test/news/", ...values };
+    const input = { resourceKind: "festival", resourceKey: slug, baseRevision, values: draft };
     const { id: draftId } = await saveDraft(input, actor);
     return async (field: string, decision: "approve" | "reject", correction?: boolean) => {
       const { id } = await db.adminChange.findFirstOrThrow({ where: { draftId, field } });
