@@ -1,7 +1,29 @@
-import type { LineupBilling, Prisma } from "@prisma/client";
+import type { Festival, LineupBilling, Prisma } from "@prisma/client";
 import { catalogueConflict, invalidValues } from "../admin-request-error";
+import { countryList } from "../country-names";
+import { isFestivalLink, parseCoordinates } from "../festival-input";
+import { storedCoordinates } from "./publication";
 
 const isoDate = (value: Date | null) => value?.toISOString().slice(0, 10) ?? null;
+
+/** Check typed links and places, and return the values in the form that the approval publishes. */
+function draftValues(values: Record<string, unknown>, festival: Festival) {
+  const { coordinates, ...result } = values;
+  for (const field of ["officialUrl", "ticketsUrl"] as const)
+    if (Object.hasOwn(result, field) && !isFestivalLink(field, result[field]))
+      throw invalidValues(`${field} must be a complete http or https address without credentials`);
+  if (Object.hasOwn(result, "country")) {
+    const country = countryList("en").find(({ code }) => code === result.country);
+    if (!country) throw invalidValues("Select the country by its ISO code");
+    result.country = country.name;
+  }
+  if (!Object.hasOwn(values, "coordinates")) return result;
+  const point = parseCoordinates(coordinates);
+  if (point === undefined) throw invalidValues("Coordinates must be a latitude and a longitude");
+  const { city = festival.city, country = festival.country } = result;
+  // The review queue shows the coordinates last, after the place that they need.
+  return { ...result, coordinates: point && { city, country, ...point } };
+}
 
 /** Read what a draft replaces, in the form that publishAdminFestivalChange compares on approval. */
 export async function prepareFestivalDraft(
@@ -34,6 +56,7 @@ export async function prepareFestivalDraft(
     name: festival.name,
     city: festival.city,
     country: festival.country,
+    coordinates: storedCoordinates(festival),
     officialUrl: festival.officialUrl,
     startDate: isoDate(edition.startDate),
     endDate: isoDate(edition.endDate),
@@ -46,7 +69,7 @@ export async function prepareFestivalDraft(
   return {
     editionId: edition.id,
     editionYear: edition.year,
-    changes: Object.entries(values).map(([field, afterValue]) => {
+    changes: Object.entries(draftValues(values, festival)).map(([field, afterValue]) => {
       if (!Object.hasOwn(current, field)) throw invalidValues("Unsupported festival field");
       return { field, beforeValue: current[field], afterValue: afterValue ?? null };
     }),

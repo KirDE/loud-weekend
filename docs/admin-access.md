@@ -24,6 +24,18 @@ against the newer value. A field that already has the drafted value is not a con
 
 Drafts that were saved without this record also end as `CONFLICT` on approval and must be queued again.
 
+Official and ticket links must be complete `http` or `https` addresses without a user name or password, at
+most 2,048 characters long. Saving and approval both refuse any other value. An empty ticket link removes the link.
+
+The console offers a list of countries and sends the ISO code. The review queue shows the English name, and
+the approval writes the name and the code together.
+
+A published change of the city or country clears the stored coordinates, also when an import proposed it,
+because they describe the old place. The editor shows this before saving, and the record of an approved change
+keeps the cleared values. New coordinates (`"48.2, 16.4"`, latitude first) are a separate change that names their
+city and country. Their approval answers `catalogue_conflict` until the catalogue has that city and country, so
+approve those changes first. An empty value removes the coordinates.
+
 ## Password sign-in limits
 
 Password sign-in allows 10 failed attempts in 15 minutes for one account from one network, 50 for one network across all accounts and 100 for one account across all networks. Registration with a password allows 20 requests in 15 minutes from one network. A network is an IPv4 address or an IPv6 /64. Further requests get `429` with `Retry-After` before any password work, and these limits answer the same for unknown accounts. A successful sign-in does not count as a failed attempt, but one network may send at most 200 password sign-ins in 15 minutes, whatever their result. Passkey and Google sign-in are not affected.

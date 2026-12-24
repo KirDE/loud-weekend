@@ -111,6 +111,13 @@ export const adminTranslations = {
     status: "Status",
     city: "City",
     country: "Country",
+    coordinates: "Coordinates (latitude, longitude)",
+    invalidCoordinates: "Enter latitude and longitude as decimal numbers, for example 52.5, 13.4.",
+    coordinatesCleared:
+      "Approving this draft clears the stored coordinates {coordinates}. " +
+      "Enter the coordinates of the new place if you know them.",
+    coordinatesReview:
+      "These coordinates can be approved only while the catalogue has the city and country named here.",
     startDate: "Start date",
     endDate: "End date",
     headliners: "Headliners, one per line",
@@ -127,6 +134,9 @@ export const adminTranslations = {
     edit: "Edit",
     officialUrl: "Official URL",
     ticketsUrl: "Tickets URL",
+    invalidLink:
+      "Enter a complete address that starts with https:// or http://, without a user name or password. " +
+      "It can have at most 2,048 characters.",
     playlistUrl: "Spotify / playlist URL",
     playlistPublicationReview:
       "A reviewer must approve changes before the link appears on this edition.",
@@ -243,6 +253,14 @@ export const adminTranslations = {
     status: "Status",
     city: "Stadt",
     country: "Land",
+    coordinates: "Koordinaten (Breite, Länge)",
+    invalidCoordinates: "Breite und Länge als Dezimalzahlen eingeben, zum Beispiel 52.5, 13.4.",
+    coordinatesCleared:
+      "Mit der Freigabe dieses Entwurfs werden die gespeicherten Koordinaten {coordinates} gelöscht. " +
+      "Koordinaten des neuen Ortes eintragen, falls bekannt.",
+    coordinatesReview:
+      "Diese Koordinaten können nur freigegeben werden, wenn im Katalog die hier genannte Stadt und das " +
+      "hier genannte Land stehen.",
     startDate: "Startdatum",
     endDate: "Enddatum",
     headliners: "Headliner, einer pro Zeile",
@@ -259,6 +277,9 @@ export const adminTranslations = {
     edit: "Bearbeiten",
     officialUrl: "Offizielle URL",
     ticketsUrl: "Ticket-URL",
+    invalidLink:
+      "Vollständige Adresse mit https:// oder http:// eingeben, ohne Benutzernamen und Passwort. " +
+      "Höchstens 2048 Zeichen sind möglich.",
     playlistUrl: "Spotify-/Playlist-URL",
     playlistPublicationReview:
       "Änderungen müssen geprüft und freigegeben werden, bevor der Link bei dieser Ausgabe erscheint.",
@@ -373,6 +394,13 @@ export const adminTranslations = {
     status: "Статус",
     city: "Город",
     country: "Страна",
+    coordinates: "Координаты (широта, долгота)",
+    invalidCoordinates: "Введите широту и долготу десятичными числами, например 52.5, 13.4.",
+    coordinatesCleared:
+      "После подтверждения черновика сохранённые координаты {coordinates} будут удалены. " +
+      "Введите координаты нового места, если они известны.",
+    coordinatesReview:
+      "Эти координаты можно подтвердить, только когда город и страна в каталоге совпадают с указанными здесь.",
     startDate: "Дата начала",
     endDate: "Дата окончания",
     headliners: "Хедлайнеры, по одному в строке",
@@ -389,6 +417,9 @@ export const adminTranslations = {
     edit: "Изменить",
     officialUrl: "Официальный URL",
     ticketsUrl: "URL билетов",
+    invalidLink:
+      "Введите полный адрес, начиная с https:// или http://, без имени пользователя и пароля. " +
+      "Допускается не более 2048 символов.",
     playlistUrl: "URL Spotify / плейлиста",
     playlistPublicationReview:
       "Ссылка появится на странице этого выпуска только после проверки и одобрения.",

@@ -19,7 +19,8 @@ const second = {
   ...festival,
   slug: "selection-second",
   name: "Selection Second",
-  country: "Secondland",
+  country: "Austria",
+  countryCode: "AT",
   city: "Second City",
   startDate: "2027-08-05",
   endDate: "2027-08-07",
@@ -97,7 +98,9 @@ test("switching the festival shows and saves only its own values", async ({ page
     await expect(field("Name")).toHaveValue(item.name);
     await expect(panel.getByRole("combobox", { name: "Status", exact: true })).toHaveValue(status);
     await expect(field("City")).toHaveValue(item.city);
-    await expect(field("Country")).toHaveValue(item.country);
+    await expect(panel.getByRole("combobox", { name: "Country", exact: true })).toHaveValue(
+      item.countryCode,
+    );
     await expect(field("Start date")).toHaveValue(item.startDate);
     await expect(field("End date")).toHaveValue(item.endDate);
     await expect(headliners).toHaveValue(item.headliners.join("\n"));
@@ -123,6 +126,10 @@ test("switching the festival shows and saves only its own values", async ({ page
 
   // An unsaved edit stays visible when the editor only looks at another section.
   await field("City").fill("Unsaved second city");
+  const cleared = panel.getByText("clears the stored coordinates 50, 10.");
+  await expect(cleared).toBeVisible();
+  // The muted text of other notes is unreadable on this light background in the dark theme.
+  await expect(cleared).toHaveCSS("color", "rgb(139, 55, 0)");
   await open("Links & assets");
   await expect(field("Official URL")).toHaveValue(second.officialUrl);
   await field("Tickets URL").fill("https://tickets.second.example.test/");
