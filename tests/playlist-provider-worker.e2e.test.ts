@@ -331,6 +331,90 @@ test("newest publication is selected even when old generations have eligible ret
       0,
     );
   }));
+async function publishNewer(slug: string) {
+  const publication = await db.catalogPublication.create({
+    data: {
+      source: "ADMIN",
+      sourceId: slug + "-newer",
+      festivalSlug: slug,
+      editionYear: 2027,
+      actorLabel: "test",
+      fields: ["lineup"],
+      lineupChanged: true,
+    },
+  });
+  return db.catalogPlaylistRefresh.create({
+    data: {
+      publicationId: publication.id,
+      festivalSlug: slug,
+      requestedAt: new Date("1900-01-02"),
+      // The Spotify song report exists, so that either provider may start.
+      desiredPlan: { edition_year: 2027 },
+    },
+  });
+}
+for (const [holder, other] of [
+  ["spotify", "youtube_music"],
+  ["youtube_music", "spotify"],
+] as const)
+  test(`crashed ${holder} job does not block a newer publication of the same festival`, () =>
+    fixture(async ({ id, slug }) => {
+      const youtubeState = { sent: true, playlistId: null, marker: "reserved-creation" };
+      await db.catalogPlaylistRefresh.update({
+        where: { id },
+        data: { youtubeState, desiredPlan: { edition_year: 2027 } },
+      });
+      // An expired lease keeps the worker from finishing, so the job stays RUNNING as after a kill.
+      await assert.rejects(
+        runProviderWorker(db, holder, async (claim) => {
+          assert.equal(claim.id, id);
+          await db.catalogPlaylistRefresh.update({
+            where: { id },
+            data: { leaseExpiresAt: new Date(Date.now() - 1000) },
+          });
+        }),
+        /Provider lease lost/,
+      );
+      assert.equal(
+        (await db.catalogPlaylistRefresh.findUniqueOrThrow({ where: { id } })).status,
+        "RUNNING",
+      );
+      const newer = await publishNewer(slug);
+      // The other provider goes first: recovery must not wait for the crashed one.
+      for (const provider of [other, holder])
+        assert.deepEqual(await runProviderWorker(db, provider, async () => {}), {
+          status: "SUCCEEDED",
+          provider,
+          jobId: newer.id,
+        });
+      const after = await db.catalogPlaylistRefresh.findUniqueOrThrow({ where: { id } });
+      assert.equal(after.status, "PENDING");
+      assert.equal(after.leaseOwner, null);
+      assert.deepEqual(after.youtubeState, youtubeState);
+      const state = await db.operationalState.findUniqueOrThrow({
+        where: { key: `playlist-provider:v1:${holder}:${id}` },
+      });
+      assert.equal((state.payload as any).status, "FAILED");
+      assert.equal((state.payload as any).diagnostic, "provider_lease_expired");
+    }));
+test("live lease of an older job still holds a newer publication back", () =>
+  fixture(async ({ id, slug }) => {
+    const older = await runProviderWorker(db, "spotify", async (claim, guard) => {
+      assert.equal(claim.id, id);
+      await publishNewer(slug);
+      for (const provider of ["spotify", "youtube_music"] as const)
+        assert.equal(
+          (
+            await runProviderWorker(db, provider, async () => {
+              throw Error("live lease ignored");
+            })
+          ).status,
+          "IDLE",
+        );
+      await guard();
+    });
+    assert.equal(older.status, "SUCCEEDED");
+  }));
 test("exact YouTube daily quota refusal blocks only YouTube until Pacific reset", () =>
   stagedFixture(async () => {
     try {

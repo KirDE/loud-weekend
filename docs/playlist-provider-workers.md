@@ -9,8 +9,10 @@ lease deliberately serializes two providers editing the same generation.
 Plans, creation markers, pending writes and archive protections remain on the
 original `CatalogPlaylistRefresh`. No task is copied, cleared or silently retried.
 `OperationalState` keys `playlist-provider:v1:<provider>:<job>` contain independent
-attempts, retry times, diagnostics and completion. A durable parent before-image
-allows recovery of an expired bridge lease. A provider failure cannot claim the
+attempts, retry times, diagnostics and completion. Before either provider claims a job,
+it restores every job of that festival whose lease has expired from the durable parent
+before-image of the provider that held it. A crashed older job therefore cannot block a
+newer publication; a live lease still does. A provider failure cannot claim the
 other provider succeeded. The parent completes only when every explicitly
 requested provider has completed. Explicit provider-only publications are honored.
 existing failed rows without a retry time remain held; cancellation is never inferred
