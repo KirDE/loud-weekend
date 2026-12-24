@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import {
   NotificationChannel,
   NotificationEventType,
@@ -7,6 +8,8 @@ import {
   type NotificationEvent,
 } from "@prisma/client";
 import { db } from "./db.ts";
+import { webhookUrl } from "./notification-providers.ts";
+import { ProviderError, retryPlan } from "./notification-retry.ts";
 import { nextDigest } from "./notification-schedule.ts";
 
 export const eventTypes = Object.values(NotificationEventType);
@@ -107,11 +110,14 @@ async function send(
   url?: string,
 ) {
   const headers = { "content-type": "application/json", "idempotency-key": deliveryId };
+  const signal = AbortSignal.timeout(10_000);
   if (channel === NotificationChannel.EMAIL) {
-    if (!process.env.EMAIL_WEBHOOK_URL) throw new Error("Email provider is not configured");
-    return fetch(process.env.EMAIL_WEBHOOK_URL, {
+    const provider = webhookUrl(process.env.EMAIL_WEBHOOK_URL);
+    if (!provider) throw new ProviderError("Email provider is not configured");
+    return fetch(provider, {
       method: "POST",
       headers,
+      signal,
       body: JSON.stringify({
         deliveryId,
         to: endpoint,
@@ -121,25 +127,33 @@ async function send(
     });
   }
   if (channel === NotificationChannel.TELEGRAM) {
-    if (!process.env.TELEGRAM_BOT_TOKEN) throw new Error("Telegram provider is not configured");
+    if (!process.env.TELEGRAM_BOT_TOKEN)
+      throw new ProviderError("Telegram provider is not configured");
     return fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
       method: "POST",
       headers,
+      signal,
       body: JSON.stringify({
         chat_id: endpoint,
         text: `${title}\n${message}${url ? `\n${url}` : ""}`,
       }),
     });
   }
-  if (!process.env.WEB_PUSH_WEBHOOK_URL) throw new Error("Web push provider is not configured");
-  return fetch(process.env.WEB_PUSH_WEBHOOK_URL, {
+  const provider = webhookUrl(process.env.WEB_PUSH_WEBHOOK_URL);
+  if (!provider) throw new ProviderError("Web push provider is not configured");
+  return fetch(provider, {
     method: "POST",
     headers,
+    signal,
     body: JSON.stringify({ deliveryId, endpoint, title, body: message, url }),
   });
 }
 
-export async function dispatchDue(frequency?: NotificationFrequency, limit = 100) {
+async function dispatchChannel(
+  channel: NotificationChannel,
+  frequency: NotificationFrequency | undefined,
+  limit: number,
+) {
   const claimToken = crypto.randomUUID();
   const boundedLimit = Math.min(limit, 500);
   // These columns hold UTC without a zone; a bare NOW() would use the session's zone.
@@ -150,6 +164,7 @@ export async function dispatchDue(frequency?: NotificationFrequency, limit = 100
       WHERE ((status = 'PENDING' AND "nextAttemptAt" <= ${now}) OR (status
 = 'CLAIMED' AND "claimedAt" < ${now} - INTERVAL '15 minutes'))
       ${frequency ? Prisma.sql`AND frequency = ${frequency}::"NotificationFrequency"` : Prisma.empty}
+      AND channel = ${channel}::"NotificationChannel"
       ORDER BY "createdAt" ASC FOR UPDATE SKIP LOCKED LIMIT ${boundedLimit}
     )
     UPDATE "NotificationDelivery" AS delivery
@@ -171,7 +186,16 @@ export async function dispatchDue(frequency?: NotificationFrequency, limit = 100
     orderBy: { createdAt: "asc" },
   });
   const results: { id: string; status: string }[] = [];
+  let pauseUntil: Date | undefined;
+  // Finish before dispatch-production.sh gives up after 240 seconds, even when a provider is silent.
+  const stopAt = Date.now() + 200_000;
   for (const delivery of deliveries) {
+    if (pauseUntil && pauseUntil.getTime() < stopAt) {
+      // An ordinary rate limit must not cost the rest of the batch a whole timer interval.
+      await sleep(pauseUntil.getTime() - Date.now());
+      pauseUntil = undefined;
+    }
+    if (pauseUntil || Date.now() >= stopAt) break;
     if (delivery.channel === NotificationChannel.EMAIL && !delivery.user.emailVerifiedAt) {
       await db.notificationDelivery.updateMany({
         where: { id: delivery.id, claimToken },
@@ -244,7 +268,7 @@ export async function dispatchDue(frequency?: NotificationFrequency, limit = 100
         delivery.event.message,
         delivery.event.url ?? undefined,
       );
-      if (!response.ok) throw new Error(`Provider returned ${response.status}`);
+      if (!response.ok) throw new ProviderError(`Provider returned ${response.status}`, response);
       await db.notificationDelivery.updateMany({
         where: { id: delivery.id, claimToken },
         data: {
@@ -258,20 +282,42 @@ export async function dispatchDue(frequency?: NotificationFrequency, limit = 100
       });
       results.push({ id: delivery.id, status: "sent" });
     } catch (cause) {
+      const failure =
+        cause instanceof ProviderError ? cause : new ProviderError("Provider request failed");
       const attempts = delivery.attempts + 1;
+      const plan = retryPlan(failure, attempts);
+      pauseUntil = plan.pauseUntil;
       await db.notificationDelivery.updateMany({
         where: { id: delivery.id, claimToken },
         data: {
           attempts,
-          status: attempts >= 5 ? NotificationStatus.FAILED : NotificationStatus.PENDING,
-          nextAttemptAt: new Date(Date.now() + Math.min(2 ** attempts * 60_000, 3_600_000)),
+          status: plan.exhausted ? NotificationStatus.FAILED : NotificationStatus.PENDING,
+          nextAttemptAt: plan.nextAttemptAt,
           claimToken: null,
           claimedAt: null,
-          lastError: cause instanceof Error ? cause.message.slice(0, 500) : "Delivery failed",
+          lastError: failure.message,
         },
       });
-      results.push({ id: delivery.id, status: attempts >= 5 ? "failed" : "retry" });
+      results.push({ id: delivery.id, status: plan.exhausted ? "failed" : "retry" });
     }
   }
+  // Deliveries this run did not reach go back to the queue without a counted attempt.
+  await db.notificationDelivery.updateMany({
+    where: { claimToken },
+    data: {
+      status: NotificationStatus.PENDING,
+      nextAttemptAt: pauseUntil,
+      claimToken: null,
+      claimedAt: null,
+    },
+  });
   return results;
+}
+
+/** Each channel has its own batch and time, so a failing provider cannot delay the other channels. */
+export async function dispatchDue(frequency?: NotificationFrequency, limit = 100) {
+  const batches = await Promise.all(
+    channels.map((channel) => dispatchChannel(channel, frequency, limit)),
+  );
+  return batches.flat();
 }

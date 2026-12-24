@@ -99,8 +99,9 @@ test("channel onboarding is permission-aware and endpoints stay redacted", () =>
   assert.match(providerState, /TELEGRAM: Boolean\(process\.env\.TELEGRAM_BOT_TOKEN\)/);
   assert.match(
     providerState,
-    /WEB_PUSH: Boolean\(\s*process\.env\.WEB_PUSH_WEBHOOK_URL && process\.env\.NEXT_PUBLIC_WEB_PUSH_VAPID_KEY,?\s*\)/,
+    /WEB_PUSH: Boolean\(\s*webhookUrl\(process\.env\.WEB_PUSH_WEBHOOK_URL\) && process\.env\./,
   );
+  assert.match(providerState, /&& process\.env\.NEXT_PUBLIC_WEB_PUSH_VAPID_KEY,?\s*\)/);
   assert.doesNotMatch(status, /TELEGRAM_BOT_TOKEN/);
   assert.match(
     component,

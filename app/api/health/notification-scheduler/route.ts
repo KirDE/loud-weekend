@@ -25,7 +25,9 @@ export async function GET() {
       ? Date.now() - Date.parse(state.finishedAt)
       : Number.POSITIVE_INFINITY;
     const schedulerHealthy = state.ok === true && Number.isFinite(ageMs) && ageMs <= maximumAgeMs;
-    const healthy = schedulerHealthy && deliveryReady;
+    const outcome = state.lastDeliveryStatuses ?? {};
+    const deliveryFailing = !outcome.sent && Boolean(outcome.retry || outcome.failed);
+    const healthy = schedulerHealthy && deliveryReady && !deliveryFailing;
     return Response.json(
       {
         status: healthy ? "ok" : schedulerHealthy ? "degraded" : "stale",

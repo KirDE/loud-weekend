@@ -74,15 +74,28 @@ and a consenting recipient; isolated tests use mocked or loopback transports.
 
 Production systemd owns dispatch scheduling. `festival-radar-notifications.timer` invokes the loopback-only dispatcher every ten minutes with a non-overlapping file lock. The GitHub notification workflow is a manual diagnostic and does not own the schedule. Immediate notifications are due at creation, daily digests at the next 08:00 UTC, and weekly digests at the next Monday 08:00 UTC.
 
-Production requires `APP_URL`, `INTERNAL_API_SECRET`, `DATABASE_URL`, and at least one protected delivery configuration: `EMAIL_WEBHOOK_URL`, `TELEGRAM_BOT_TOKEN`, or the pair `WEB_PUSH_WEBHOOK_URL` plus `NEXT_PUBLIC_WEB_PUSH_VAPID_KEY`. Deploy copies only configured provider values from the protected GitHub production environment into the mode-600 release environment. Missing configuration fails closed with a provider name but never a secret value.
+Production requires `APP_URL`, `INTERNAL_API_SECRET`, `DATABASE_URL`, and at least one protected delivery configuration: `EMAIL_WEBHOOK_URL`, `TELEGRAM_BOT_TOKEN`, or the pair `WEB_PUSH_WEBHOOK_URL` plus `NEXT_PUBLIC_WEB_PUSH_VAPID_KEY`. Deploy copies only configured provider values from the protected GitHub production environment into the mode-600 release environment. Missing configuration fails closed with a provider name but never a secret value. A webhook URL needs `http://` or `https://` and no user name or password in it; any other value counts as missing.
 
 Email is not treated as verified merely because it was entered at registration. An authenticated user requests a single-use, SHA-256-hashed verification token; the raw token is sent only through the configured email provider, expires after 30 minutes, and is deleted after use. Email preferences, tests, event fan-out, and dispatch all fail closed until `emailVerifiedAt` is set. Telegram and web push retain their channel-specific enrollment contracts.
 
 ## Claiming, retries, and observability
 
-Each dispatcher atomically claims due rows with PostgreSQL `FOR UPDATE SKIP LOCKED` and a unique claim token before provider access. This prevents overlapping workers from selecting the same delivery. Email and web-push requests include the delivery ID as `Idempotency-Key` and in the JSON body. Successful rows become `SENT`; failures return to `PENDING` with capped exponential backoff and become `FAILED` after five attempts. Claims abandoned for more than 15 minutes are recoverable by a later run.
+Each dispatcher atomically claims due rows with PostgreSQL `FOR UPDATE SKIP LOCKED` and a unique claim token before provider access. This prevents overlapping workers from selecting the same delivery. Email and web-push requests include the delivery ID as `Idempotency-Key` and in the JSON body. Successful rows become `SENT`; failures return to `PENDING` with exponential backoff capped at one hour. Claims abandoned for more than 15 minutes are recoverable by a later run.
 
-`/api/health/notification-scheduler` separates scheduler freshness from delivery readiness. It reports `schedulerStatus`, redacted provider booleans, `deliveryReady`, the current run counts, and the most recent non-empty delivery outcome. A fresh empty dispatcher run cannot erase the last delivery evidence, and a healthy timer with no configured provider is `degraded`/HTTP 503 rather than an overall healthy notification feature. Per-delivery attempts, timestamps and bounded provider status errors are retained in PostgreSQL. Provider request bodies contain only the configured destination and notification content.
+A network error, no answer within ten seconds, missing configuration, `408`, `425`, `429` and `5xx` count as an outage:
+the delivery becomes `FAILED` only after 29 attempts, about 24 hours after the first. Any other error status refuses the
+message, which becomes `FAILED` if this was at least the fifth attempt; earlier outage attempts count too. `Retry-After`
+extends each wait, up to 24 hours.
+
+After `429` or an outage answer with `Retry-After`, the rest of that channel's batch waits as well: for the requested
+time, at least one second, or for ten seconds if a `429` names no time. The run continues after a wait that fits into its
+200 seconds. Otherwise it ends for that channel, and the rest becomes due when the wait is over.
+
+A run handles the channels at the same time. Each channel has its own batch, up to the requested limit, and stops after
+200 seconds, so a silent provider does not delay the other channels. Deliveries that a run did not reach return to
+`PENDING` without a counted attempt.
+
+`/api/health/notification-scheduler` separates scheduler freshness from delivery readiness. It reports `schedulerStatus`, redacted provider booleans, `deliveryReady`, the current run counts, and the most recent non-empty delivery outcome. A fresh empty dispatcher run cannot erase the last delivery evidence, and a healthy timer with no configured provider is `degraded`/HTTP 503 rather than an overall healthy notification feature. The same applies while the most recent non-empty outcome has retries or failures and nothing sent; the next successful delivery clears it. Per-delivery attempts, timestamps and errors are retained in PostgreSQL. The user can read these errors, so they are fixed texts with at most the HTTP status, never the original error. Provider request bodies contain only the configured destination and notification content.
 
 ## Recovery
 

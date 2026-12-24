@@ -1,0 +1,192 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import test from "node:test";
+import { db } from "../lib/db.ts";
+import { dispatchDue, recordChange } from "../lib/notifications.ts";
+import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+
+requireLocalDisposableDatabase(process.env.DATABASE_URL);
+const festivalId = "provider-failure-fixture:2027";
+const originalTimeout = AbortSignal.timeout;
+let answer: { status: number; retryAfter?: string } | undefined;
+let requests = 0;
+const provider = createServer((_request, response) => {
+  requests++;
+  // Without an answer the relay accepts the connection and stays silent.
+  if (answer)
+    response
+      .writeHead(answer.status, answer.retryAfter ? { "retry-after": answer.retryAfter } : {})
+      .end();
+});
+
+const alerts = () =>
+  db.notificationDelivery.findMany({
+    where: { event: { festivalId } },
+    orderBy: { createdAt: "asc" },
+  });
+async function queue(count: number) {
+  await db.notificationEvent.deleteMany({ where: { festivalId } });
+  for (let index = 0; index < count; index++)
+    await recordChange({
+      dedupeKey: `${festivalId}:${index}`,
+      festivalId,
+      type: "ARTIST_ADDED",
+      title: "Fixture festival",
+      message: `artist added: Fixture ${index}`,
+      occurredAt: new Date(),
+    });
+  requests = 0;
+}
+async function dispatch(limit?: number) {
+  await db.notificationDelivery.updateMany({
+    where: { status: "PENDING", event: { festivalId } },
+    data: { nextAttemptAt: new Date(0) },
+  });
+  return (await dispatchDue(undefined, limit)).map((result) => result.status);
+}
+
+test.before(async () => {
+  await new Promise<void>((resolve) => provider.listen(0, "127.0.0.1", resolve));
+  // Followers and queued alerts of earlier suites would join these runs.
+  await db.notificationDelivery.deleteMany();
+  await db.notificationPreference.deleteMany();
+  await db.user.create({
+    data: {
+      email: "provider-failure@example.test",
+      emailVerifiedAt: new Date(),
+      notificationPreferences: { create: { eventType: "ARTIST_ADDED", channel: "EMAIL" } },
+    },
+  });
+});
+
+test.beforeEach(() => {
+  process.env.EMAIL_WEBHOOK_URL = `http://127.0.0.1:${(provider.address() as AddressInfo).port}/`;
+});
+
+test.after(async () => {
+  await db.user.deleteMany({ where: { email: "provider-failure@example.test" } });
+  await db.notificationEvent.deleteMany({ where: { festivalId } });
+  await db.$disconnect();
+  provider.closeAllConnections();
+  provider.close();
+});
+
+test("an alert survives an outage of many hours and is sent after the recovery", async () => {
+  await queue(1);
+  answer = { status: 503 };
+  let waited = 0;
+  while (waited < 23 * 3_600_000) {
+    const before = Date.now();
+    assert.deepEqual(await dispatch(), ["retry"], `after ${waited / 60_000} minutes`);
+    waited += (await alerts())[0].nextAttemptAt!.getTime() - before;
+  }
+  answer = { status: 202 };
+  assert.deepEqual(await dispatch(), ["sent"]);
+  assert.equal((await alerts())[0].lastError, null);
+});
+
+test("an endless outage and a refused request both end in a visible failure", async () => {
+  for (const [status, attempts] of [
+    [500, 29],
+    [400, 5],
+  ]) {
+    await queue(1);
+    answer = { status };
+    for (let attempt = 1; attempt < attempts; attempt++)
+      assert.deepEqual(await dispatch(), ["retry"], `${status}: attempt ${attempt}`);
+    assert.deepEqual(await dispatch(), ["failed"]);
+    const [alert] = await alerts();
+    assert.equal(alert.status, "FAILED");
+    assert.equal(alert.attempts, attempts);
+    assert.equal(alert.lastError, `Provider returned ${status}`);
+  }
+});
+
+test("a short Retry-After delays the rest of the batch within the same run", async () => {
+  await queue(3);
+  answer = { status: 429, retryAfter: "1" };
+  // This listener runs after the provider has answered the first request.
+  provider.once("request", () => {
+    answer = { status: 202 };
+  });
+  const before = Date.now();
+  assert.deepEqual(await dispatch(), ["retry", "sent", "sent"]);
+  assert.ok(Date.now() - before >= 1000);
+  assert.equal(requests, 3);
+});
+
+test("a long Retry-After ends the run without a counted attempt for the rest", async () => {
+  await queue(3);
+  answer = { status: 429, retryAfter: "7200" };
+  const before = Date.now();
+  assert.deepEqual(await dispatch(), ["retry"]);
+  assert.equal(requests, 1);
+  const waiting = await alerts();
+  assert.deepEqual(
+    waiting.map((alert) => [alert.status, alert.attempts, alert.lastError, alert.claimToken]),
+    [
+      ["PENDING", 1, "Provider returned 429", null],
+      ["PENDING", 0, null, null],
+      ["PENDING", 0, null, null],
+    ],
+  );
+  for (const alert of waiting) assert.ok(alert.nextAttemptAt!.getTime() >= before + 7_200_000);
+});
+
+test("a silent provider cannot hold a run or another channel", { timeout: 20_000 }, async (t) => {
+  const clock = Date.now;
+  let elapsed = 0;
+  t.mock.method(Date, "now", () => clock() + elapsed);
+  t.mock.method(AbortSignal, "timeout", (delay: number) => {
+    elapsed += delay;
+    return originalTimeout.call(AbortSignal, 5);
+  });
+  process.env.WEB_PUSH_WEBHOOK_URL = "https://push.example.test/";
+  const request = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) =>
+    url === process.env.WEB_PUSH_WEBHOOK_URL ? new Response() : request(url, init),
+  );
+  await queue(25);
+  const { id: userId } = await db.user.update({
+    where: { email: "provider-failure@example.test" },
+    data: {
+      notificationSubscriptions: { create: { channel: "WEB_PUSH", endpoint: "fixture" } },
+      notificationPreferences: {
+        create: { eventType: "ARTIST_ADDED", channel: "WEB_PUSH", activatedAt: new Date(0) },
+      },
+    },
+  });
+  const { eventId } = (await alerts())[0];
+  await db.notificationDelivery.create({
+    data: { userId, eventId, channel: "WEB_PUSH", frequency: "IMMEDIATE" },
+  });
+  answer = undefined;
+  // The older emails alone fill a batch of 25 and need more time than one run has.
+  const results = await dispatch(25);
+  await db.notificationPreference.deleteMany({ where: { userId, channel: "WEB_PUSH" } });
+  assert.ok(elapsed >= 180_000 && elapsed <= 220_000, `${elapsed} ms`);
+  const waiting = await alerts();
+  const push = waiting.pop()!;
+  assert.deepEqual([push.channel, push.status], ["WEB_PUSH", "SENT"]);
+  const retried = results.filter((status) => status === "retry").length;
+  assert.ok(retried < 25 && results.length === retried + 1);
+  assert.equal(waiting[0].lastError, "Provider request failed");
+  assert.deepEqual(
+    waiting.map((alert) => [alert.status, alert.attempts, alert.claimToken]),
+    waiting.map((_, index) => ["PENDING", index < retried ? 1 : 0, null]),
+  );
+});
+
+test("a wrong provider URL is not repeated in the stored error", async () => {
+  for (const [url, error] of [
+    ["http://relay:hidden-value@127.0.0.1/email", "Email provider is not configured"],
+    ["relay.example.test/hook?key=hidden-value", "Email provider is not configured"],
+    ["http://127.0.0.1:1/hook?key=hidden-value", "Provider request failed"],
+  ]) {
+    process.env.EMAIL_WEBHOOK_URL = url;
+    await queue(1);
+    assert.deepEqual(await dispatch(), ["retry"]);
+    assert.equal((await alerts())[0].lastError, error);
+  }
+});
