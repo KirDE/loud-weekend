@@ -5,6 +5,7 @@ const statusByCode = {
   already_decided: 409,
   catalogue_conflict: 409,
   concurrent_change: 409,
+  pause_proposal_conflict: 409,
   revision_conflict: 409,
   invalid_values: 422,
 } as const;

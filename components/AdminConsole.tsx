@@ -193,6 +193,7 @@ export function AdminConsole({
           setDecisions((items) => ({ ...items, [id]: "conflict" }));
           return setNotice({ key: "conflict" });
         }
+        if (body?.code === "pause_proposal_conflict") return setNotice({ key: "addressOfPause" });
       }
       if (!response.ok) return setNotice({ key: failureKey(response.status, "decisionFailed") });
       moveFocus();
@@ -272,6 +273,8 @@ export function AdminConsole({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ resourceKind, resourceKey, baseRevision, values }),
       });
+      if (response.status === 409 && (await response.json()).code === "pause_proposal_conflict")
+        return setNotice({ key: "addressOfPause" });
       if (!response.ok) return setNotice({ key: failureKey(response.status, "draftSaveFailed") });
       const body = await response.json();
       setNotice({ key: "draftRevisionSaved", values: { revision: body.revision } });

@@ -56,6 +56,9 @@ export const adminTranslations = {
     revisionLoadFailed: "Could not load the current revision. Try again.",
     draftSaveFailed:
       "Could not save the draft. Check the values and reload the page if the revision changed.",
+    addressOfPause:
+      "The official URL cannot change while the current edition has a pause proposal, reviewed or not. " +
+      "Nothing was saved.",
     noDiagnostics: "No parser runs or source failures recorded.",
     failures: "Failures",
     since: "Since",
@@ -208,6 +211,9 @@ export const adminTranslations = {
     revisionLoadFailed: "Aktuelle Version konnte nicht geladen werden. Erneut versuchen.",
     draftSaveFailed:
       "Entwurf konnte nicht gespeichert werden. Eingaben prüfen und bei geänderter Version die Seite neu laden.",
+    addressOfPause:
+      "Die offizielle URL lässt sich nicht ändern, solange es für die aktuelle Ausgabe einen " +
+      "Pausenvorschlag gibt, auch wenn er noch nicht geprüft ist. Es wurde nichts gespeichert.",
     noDiagnostics: "Keine Parserläufe oder Quellfehler aufgezeichnet.",
     failures: "Fehler",
     since: "Seit",
@@ -360,6 +366,9 @@ export const adminTranslations = {
     revisionLoadFailed: "Не удалось загрузить текущую версию. Повторите попытку.",
     draftSaveFailed:
       "Не удалось сохранить черновик. Проверьте значения и обновите страницу, если версия изменилась.",
+    addressOfPause:
+      "Официальный URL нельзя изменить, пока у текущего выпуска есть предложение о паузе, " +
+      "даже непроверенное. Изменения не сохранены.",
     noDiagnostics: "Запусков парсера и ошибок источников пока не зафиксировано.",
     failures: "Ошибки",
     since: "С",

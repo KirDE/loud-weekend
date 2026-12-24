@@ -3,10 +3,12 @@ import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../../lib/prisma-client.mjs";
 import { newSessionToken, SESSION_COOKIE, sessionTokenHash } from "../../lib/session-token.ts";
 import { requireLocalDisposableDatabase } from "../support/disposable-db.ts";
+import { storeEditionLifecycle } from "../support/stored-proposals.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
 const slug = "synthetic-fest";
+const edition = { recordState: "CURRENT", festival: { slug } };
 const email = "browser-onboarding-editor@example.test";
 const minute = 60_000;
 const newer = (index) => new Date(Date.UTC(2028, 0, 1) + index * minute);
@@ -38,6 +40,7 @@ const removeFixtures = async () => {
   await db.adminDraft.deleteMany();
   await db.adminResourceState.deleteMany();
   await db.festivalSubmission.deleteMany({ where: { submitterHash: "queue-fixture" } });
+  await db.editionLifecycleProposalSnapshot.deleteMany({ where: { edition } });
 };
 
 test.beforeAll(removeFixtures);
@@ -201,4 +204,40 @@ test("a resource keeps saving drafts after 100 newer resources changed", async (
   expect((await revision("resourceKind=festival")).status()).toBe(400);
   await page.context().clearCookies();
   expect((await revision(`resourceKind=festival&resourceKey=${slug}`)).status()).toBe(403);
+});
+
+test("a refused address change stays pending and names the pause proposal", async ({ page }) => {
+  test.slow();
+  const officialUrl = "https://moved.example.test/";
+  const { id: editionId } = await db.festivalEdition.findFirstOrThrow({ where: edition });
+  await storeEditionLifecycle(db, { editionId });
+  const address = { resourceKind: "LINK", resourceKey: slug, field: "officialUrl" };
+  await db.adminChange.create({
+    data: { ...change(officialUrl, "PENDING", newer(200)), ...address },
+  });
+  await openAdmin(page);
+  const notice = page.locator(".adminNotice");
+  const approve = page
+    .locator("article.reviewCard")
+    .filter({ hasText: officialUrl })
+    .getByRole("button", { name: "Approve" });
+  await approve.click();
+  await notice.waitFor(serverWait);
+  for (const [language, text] of [
+    ["de", "Die offizielle URL lässt sich nicht ändern"],
+    ["ru", "Официальный URL нельзя изменить"],
+    ["en", "The official URL cannot change"],
+  ]) {
+    await page.locator(".adminLanguage select").selectOption(language);
+    await expect(notice).toContainText(text);
+  }
+  await expect(approve).toBeEnabled();
+
+  await notice.getByRole("button").click();
+  await sectionButton(page, "Links & assets").click();
+  await page.getByRole("combobox", { name: "Festival", exact: true }).selectOption(slug);
+  await page.getByLabel("Official URL", { exact: true }).fill(officialUrl);
+  await page.getByRole("button", { name: "Save links draft" }).click();
+  await notice.waitFor(serverWait);
+  await expect(notice).toContainText("The official URL cannot change");
 });

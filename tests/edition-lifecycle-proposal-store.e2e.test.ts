@@ -1,7 +1,10 @@
 import sitemap from "../app/sitemap.ts";
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { decideChange, saveDraft } from "../lib/admin-store.ts";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
+import { isPrismaSerializationConflict } from "../lib/prisma-errors.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import {
   readPendingEditionLifecycle as read,
@@ -587,6 +590,132 @@ test("a feed and a new plan link carry attendance for other seasons, an earlier 
     await db.user.delete({ where: { id: user.id } });
     await db.festival.delete({ where: { id: festival.id } });
   }
+});
+
+const movedUrl = "https://moved-fixture.example/";
+/** A festival with a new official address that an editor saved before any pause was proposed. */
+async function savedAddressChange(t: TestContext) {
+  const resourceKey = "lifecycle-moved-address";
+  const edition = {
+    year: 2027,
+    recordState: "CURRENT",
+    status: "CONFIRMED",
+    ticketStatus: "UNKNOWN",
+    completeness: "TBA",
+    sourceUpdatedAt: new Date(time),
+  } as const;
+  const festival = await db.festival.create({
+    data: {
+      slug: resourceKey,
+      name: "Moved Address Festival",
+      country: "France",
+      countryCode: "FR",
+      officialUrl: url,
+      editions: { create: edition },
+    },
+    include: { editions: true },
+  });
+  t.after(async () => {
+    const snapshot = { edition: { festivalId: festival.id } };
+    await db.adminChange.deleteMany({ where: { resourceKey } });
+    await db.adminDraft.deleteMany({ where: { resourceKey } });
+    await db.adminResourceState.deleteMany({ where: { resourceKey } });
+    await db.editionLifecycleReviewDecision.deleteMany({ where: { snapshot } });
+    await db.festival.delete({ where: { id: festival.id } });
+  });
+  const editor = { id: actorId, email };
+  const save = async (values: Record<string, string>, baseRevision = 0) => {
+    const draft = { resourceKind: "link", resourceKey, baseRevision, values };
+    const { id: draftId } = await saveDraft(draft, editor);
+    return db.adminChange.findFirstOrThrow({ where: { draftId } });
+  };
+  const { id } = await save({ officialUrl: movedUrl });
+  return {
+    editionId: festival.editions[0].id,
+    save,
+    approve: (changeId = id) => decideChange(changeId, "approve", editor),
+    archiveEdition: async () => {
+      const { id: editionId } = festival.editions[0];
+      const data = { recordState: "ARCHIVED", snapshotAt: new Date() } as const;
+      await db.festivalEdition.update({ where: { id: editionId }, data });
+      await db.festivalEdition.create({
+        data: { ...edition, festivalId: festival.id, year: 2028 },
+      });
+    },
+    /** Every reader of the notice still answers and shows this address. */
+    // A shared plan reads the 2027 edition, which keeps its address when it is archived.
+    assertReadable: async (officialUrl: string, lifecycle?: "hiatus", sharedUrl = officialUrl) => {
+      const { festivals } = await new DatabaseCatalogRepository(db).read();
+      const [shared] = await readSharedPlanFestivals(db, [resourceKey]);
+      const listed = festivals.find(({ slug }) => slug === resourceKey);
+      const facts = [listed, shared].map((item) => [
+        item?.officialUrl,
+        item?.editionLifecycle?.lifecycle,
+      ]);
+      assert.deepEqual(facts, [
+        [officialUrl, lifecycle],
+        [sharedUrl, lifecycle],
+      ]);
+      assert.ok((await readOfflineCatalog(db)).festivals.length);
+    },
+    assertPending: async () => {
+      const { status } = await db.adminChange.findUniqueOrThrow({ where: { id } });
+      assert.equal(status, "PENDING");
+      assert.equal(await db.catalogPublication.count({ where: { sourceId: `admin:${id}` } }), 0);
+    },
+  };
+}
+
+for (const state of ["pending", "approved"] as const)
+  test(`the official address cannot change while a proposal of the edition is ${state}`, async (t) => {
+    const { editionId, save, approve, ...festival } = await savedAddressChange(t);
+    const lifecycle = state === "approved" ? "hiatus" : undefined;
+    const { id: snapshotId, contentHash: expectedContentHash } = await stage(db, { editionId });
+    if (lifecycle)
+      await decide(db, { snapshotId, expectedContentHash, decision: "approve", actorId });
+
+    const refusal = { code: "pause_proposal_conflict", status: 409 };
+    await assert.rejects(approve(), refusal);
+    await festival.assertPending();
+    await assert.rejects(save({ officialUrl: movedUrl }), refusal);
+    await festival.assertReadable(url, lifecycle);
+
+    const unchanged = await save({ officialUrl: ` ${url} ` });
+    assert.ok("decided" in (await approve(unchanged.id)));
+    const ticketsUrl = await save({ ticketsUrl: movedUrl }, 1);
+    assert.ok("decided" in (await approve(ticketsUrl.id)));
+    await festival.assertReadable(url, lifecycle);
+  });
+
+test("the official address can change when only an archived edition has a proposal", async (t) => {
+  const { editionId, save, approve, ...festival } = await savedAddressChange(t);
+  await approve();
+  await festival.assertReadable(movedUrl);
+
+  await stage(db, { editionId });
+  await festival.archiveEdition();
+  const { id } = await save({ officialUrl: url }, 1);
+  await approve(id);
+  await festival.assertReadable(url, undefined, movedUrl);
+});
+
+test("an address approval cannot miss a proposal that is being stored", async (t) => {
+  const { editionId, approve, ...festival } = await savedAddressChange(t);
+  let approval: Promise<unknown> | undefined;
+  await db.$transaction(
+    async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "FestivalEdition" WHERE id = ${editionId} FOR SHARE`;
+      await stage(tx as typeof db, { editionId });
+      approval = approve().catch((cause) => cause);
+      const waiting = () => db.$queryRaw<unknown[]>`SELECT 1 FROM pg_locks WHERE NOT granted`;
+      while (!(await waiting()).length) await delay(20);
+    },
+    { isolationLevel: "Serializable" },
+  );
+  assert.ok(isPrismaSerializationConflict(await approval));
+  await festival.assertPending();
+  await festival.assertReadable(url);
+  await assert.rejects(approve(), { code: "pause_proposal_conflict" });
 });
 
 test("stored decision or snapshot drift fails read and replay instead of fabricating approval", async () => {
