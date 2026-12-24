@@ -36,6 +36,8 @@ The counters live in the memory of the single web process and are lost on restar
 
 ## Correction reports
 
+Visitors can send a report from the main festival page, from every published edition page and from artist pages.
+
 The separate correction queue uses the same allowlist and role checks. Its reports record the authenticated reviewer ID and decision timestamp in a single conditional update. Neither decision publishes catalogue data. Submitted evidence URLs are checked against existing official hosts and are never fetched by the application.
 
 The festival submission and correction endpoints use the submission salt (or authentication secret) to derive a rate-limit bucket; they do not retain a raw address. Each endpoint accepts 5 entries per bucket and 100 in total per hour. The trusted reverse proxy must set or remove `X-Real-IP` and prevent direct access to the app port. `X-Forwarded-For` is not used, because the client can choose its first value. If `X-Real-IP` is missing or invalid, all visitors share a fallback bucket. The total limit applies regardless of proxy configuration.

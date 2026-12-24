@@ -53,9 +53,15 @@ const labels = {
 };
 
 for (const [lang, [report, source, send, received]] of Object.entries(labels)) {
-  test(`localized festival and artist correction forms at 320px (${lang})`, async ({ page }) => {
+  test(`localized festival, edition and artist correction forms at 320px (${lang})`, async ({
+    page,
+  }) => {
     await page.setViewportSize({ width: 320, height: 800 });
-    for (const path of ["festivals/synthetic-fest", "artists/sample-artist"]) {
+    for (const path of [
+      "festivals/synthetic-fest",
+      "festivals/synthetic-fest/2027",
+      "artists/sample-artist",
+    ]) {
       await page.goto(`/${lang}/${path}/`);
       const form = page.locator(".correctionReport");
       await form.getByText(report, { exact: true }).click();
@@ -71,7 +77,7 @@ for (const [lang, [report, source, send, received]] of Object.entries(labels)) {
       await db.correctionReport.count({
         where: { notes: { startsWith: note }, status: "PENDING" },
       }),
-    ).toBe(2);
+    ).toBe(3);
   });
 }
 
