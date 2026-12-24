@@ -40,6 +40,7 @@ test("shared snapshots round-trip public filters and canonical artist choices", 
   assert.deepEqual(shared, {
     filters,
     favorites: ["artist:sample-artist", "artist:second-artist"],
+    missingArtists: [],
   });
   assert.equal(discoveryShareQuery(shared.filters, artists.toReversed()), query);
 });
@@ -68,6 +69,7 @@ test("invalid, oversized or unrelated query values never replace saved preferenc
   assert.deepEqual(discoveryFromQuery(invalid, lineups), {
     filters: defaultDiscoveryPreferences,
     favorites: [],
+    missingArtists: [],
   });
   const invalidArtists = new URLSearchParams(
     "filters=1&sort=favorites&artist=unlisted&artist=sample-artist",

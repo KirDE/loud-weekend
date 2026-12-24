@@ -565,6 +565,8 @@ const translations = {
     artistMatchLimit: "Choose up to {count} artists.",
     artistMatchNone: "No announced artists match.",
     artistMatchesUnknown: "Festivals omitted because no lineup is published: {count}.",
+    sharedArtistsMissing:
+      "Artists from this link ignored because no announced lineup includes them: {count}.",
     artistMatchSummary: "Matched acts: {count}",
     shareMatchArtists: "The link includes your selected artist filters.",
     compare: "Compare",
@@ -805,6 +807,8 @@ const translations = {
     artistMatchLimit: "Wähle bis zu {count} Künstler.",
     artistMatchNone: "Keine passenden angekündigten Künstler.",
     artistMatchesUnknown: "Festivals ohne veröffentlichtes Line-up ausgeblendet: {count}.",
+    sharedArtistsMissing:
+      "Künstler aus diesem Link ignoriert, weil sie in keinem angekündigten Line-up stehen: {count}.",
     artistMatchSummary: "Passende Acts: {count}",
     shareMatchArtists: "Der Link enthält die ausgewählten Künstlerfilter.",
     compare: "Vergleichen",
@@ -1049,6 +1053,8 @@ const translations = {
     artistMatchLimit: "Можно выбрать до {count} исполнителей.",
     artistMatchNone: "Подходящих объявленных исполнителей нет.",
     artistMatchesUnknown: "Не показаны фестивали без опубликованного лайнапа: {count}.",
+    sharedArtistsMissing:
+      "Не учтены исполнители из этой ссылки, которых нет ни в одном объявленном лайнапе: {count}.",
     artistMatchSummary: "Совпавшие исполнители: {count}",
     shareMatchArtists: "Ссылка включает выбранные фильтры по исполнителям.",
     compare: "Сравнить",

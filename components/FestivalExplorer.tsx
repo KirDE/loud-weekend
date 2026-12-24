@@ -121,6 +121,9 @@ export function FestivalExplorer({
     ? (activeFilters.artistSelection ?? emptyArtistSelection)
     : emptyArtistSelection;
   const artistMatch = activeFilters.artistMatch ?? "all";
+  // Filled after hydration: screen readers announce changes to a live region, not its first content.
+  const missingArtists =
+    filtersReady && matchingArtists && shared ? shared.missingArtists.length : 0;
   const dateFilters = activeFilters;
   const favoriteKeys = shared?.favorites ?? planner.favoriteArtists;
   const shareFavorites = useMemo(
@@ -570,6 +573,11 @@ export function FestivalExplorer({
         )}
       </div>
       <FestivalLocationMap festivals={visible} optIn />
+      <div aria-live="polite">
+        {missingArtists > 0 && (
+          <p className="compareHint">{t("sharedArtistsMissing", { count: missingArtists })}</p>
+        )}
+      </div>
       {withoutRoster > 0 && (
         <p className="compareHint">{t("artistMatchesUnknown", { count: withoutRoster })}</p>
       )}
