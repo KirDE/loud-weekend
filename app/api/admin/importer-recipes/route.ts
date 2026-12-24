@@ -109,6 +109,8 @@ import {
   moveSourceInput,
   registerRecipeSource,
   registerSourceInput,
+  retireRecipeSource,
+  retireSourceInput,
 } from "@/lib/ingestion/recipes/source-move";
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
@@ -159,6 +161,7 @@ const input = z.discriminatedUnion("operation", [
   earlyObservationInput,
   scheduleFirstCheckInput,
   moveSourceInput,
+  retireSourceInput,
   registerSourceInput,
   z.strictObject({
     operation: z.literal("compare"),
@@ -401,6 +404,8 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       return reply(await scheduleFirstCheck(db, command, actorId));
     case "moveSource":
       return reply(await moveRecipeSource(db, command, actorId));
+    case "retireSource":
+      return reply(await retireRecipeSource(db, command, actorId));
     case "registerSource":
       return reply(await registerRecipeSource(db, command, actorId));
     case "observeEarly": {

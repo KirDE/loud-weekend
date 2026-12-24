@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { adminSnapshot } from "../lib/admin-store.ts";
+import { readFreshnessEvidence } from "../lib/catalog/freshness.ts";
 import { db } from "../lib/db.ts";
+import { dueWorkerHealth } from "../lib/ingestion/due-health.ts";
 import { RecipeSelectionConflictError } from "../lib/ingestion/recipes/activation.ts";
 import {
   RecipeAdministratorRequiredError,
@@ -11,10 +14,17 @@ import { RECIPE_PROGRAM_ENGINE } from "../lib/ingestion/recipe-program/protocol.
 import {
   moveRecipeSource,
   registerRecipeSource,
+  retireRecipeSource,
   sourceMoveAction,
   sourceRegisterAction,
+  sourceRetireAction,
 } from "../lib/ingestion/recipes/source-move.ts";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { stageCandidate } from "./support/staged-candidate.ts";
+
+// This module is plain JavaScript without types, so its path is not resolved by the typecheck.
+const reviewQueueModule: string = "../lib/ingestion/review-queue.mjs";
+const { readReviewQueue } = await import(reviewQueueModule);
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 
@@ -275,4 +285,167 @@ test("an administrator registers a page of the current edition once, without a f
   );
   await db.festivalSource.update({ where: { id: row.id }, data: { enabled: false } });
   await assert.rejects(register(), RecipeSelectionConflictError, "a retired source stays retired");
+});
+
+test("an administrator retires a replaced source, but the last one only with a confirmation", async (t) => {
+  const { key, admin, festival, editions } = await fixture("source-retire");
+  const [{ id: editionId }, { id: archivedId }] = editions;
+  const page = (path: string) => `https://festival.example.test/${path}/`;
+  t.after(() =>
+    // Registered drafts are immutable, so the synthetic sources stay in the disposable database.
+    db.festivalSource.updateMany({ where: { festivalSlug: key }, data: { enabled: false } }),
+  );
+  const register = async (path: string) => {
+    const { sourceId, url } = await registerRecipeSource(
+      db,
+      {
+        operation: "registerSource",
+        festivalSlug: key,
+        editionId,
+        url: page(path),
+        refreshPolicy: "daily",
+        reason: "The organizer opened a page",
+      },
+      admin.id,
+    );
+    return { sourceId, expectedUrl: url };
+  };
+  const old = await register("old");
+  const { sourceId } = old;
+  const reason = "The organizer opened a new page";
+  const retire = (change = {}, actorId = admin.id) =>
+    retireRecipeSource(
+      db,
+      { operation: "retireSource", editionId, reason, ...old, ...change },
+      actorId,
+    );
+  const fetchedAt = new Date().toISOString();
+  await stageCandidate(db, {
+    schemaVersion: 1,
+    festivalSlug: key,
+    sourceUrl: old.expectedUrl,
+    fetchedAt,
+    changes: [],
+    publishable: false,
+    reviewReasons: ["Ambiguous"],
+    candidate: {
+      schemaVersion: 1,
+      festivalSlug: key,
+      sourceUrl: old.expectedUrl,
+      fetchedAt,
+      observedEditionYears: [2027],
+      warnings: [],
+      evidence: [],
+    },
+  });
+  const history = () =>
+    db.ingestionAttempt.findMany({
+      where: { recipeCapture: { sourceId } },
+      include: { candidate: true, recipeCapture: true },
+    });
+  const stored = await history();
+  assert.equal(stored.length, 1);
+
+  await db.importerRecipeActivation.create({ data: { sourceId, revision: 1, generation: 1 } });
+  await assert.rejects(retire({}, "no-admin"), RecipeAdministratorRequiredError);
+  await assert.rejects(retire({ reason: " " }), { name: "ZodError" });
+  await assert.rejects(retire(), /Deselect the recipe before retiring its source/);
+  await db.importerRecipeActivation.update({
+    where: { sourceId },
+    data: { revision: null, generation: 2 },
+  });
+  for (const change of [{ expectedUrl: page("other") }, { editionId: archivedId }])
+    await assert.rejects(retire(change), /No source has this ID, edition and address/);
+
+  // The last check failed after one that ended in review. The replacement is healthy.
+  const { id: reviewPinId } = await db.recipeAttemptPin.create({
+    data: { id: randomUUID(), sourceId, revision: 1, generation: 1, claimedAt: new Date() },
+  });
+  await db.festivalSource.update({
+    where: { id: sourceId },
+    data: { reviewPinId, consecutiveFailures: 1, deprecatedAt: new Date() },
+  });
+  const lastSource = new RecipeSelectionConflictError(
+    "This is the last enabled source of a current edition. Set confirmLastSource to retire it",
+  );
+  await assert.rejects(retire(), lastSource);
+  const replacement = await register("new");
+  const lease = (leaseExpiresAt: Date | null) =>
+    db.festivalSource.update({
+      where: { id: sourceId },
+      data: { leaseOwner: leaseExpiresAt && "stopped-worker", leaseExpiresAt },
+    });
+  await lease(new Date(Date.now() + 60_000));
+  await assert.rejects(retire(), new RecipeSelectionConflictError("Source has a live lease"));
+  await lease(new Date(Date.now() - 60_000));
+
+  const listed = async () => {
+    const { checksByEdition } = await readFreshnessEvidence(db, new Date());
+    const { entries } = await readReviewQueue(db, { limit: 100 });
+    const { sourceHealth } = await adminSnapshot();
+    return {
+      overdue: checksByEdition.get(editionId)?.some(({ stale }) => stale),
+      awaitsRecipe: entries.some(
+        (entry: { source?: { id: string } }) => entry.source?.id === sourceId,
+      ),
+      diagnostics: sourceHealth.some(({ id }) => id === sourceId),
+    };
+  };
+  const { unknownParserKeys } = await dueWorkerHealth(db);
+  assert.deepEqual(await listed(), { overdue: true, awaitsRecipe: true, diagnostics: true });
+  const receipt = await retire();
+  assert.deepEqual(await listed(), { overdue: false, awaitsRecipe: false, diagnostics: false });
+  assert.equal((await dueWorkerHealth(db)).unknownParserKeys, unknownParserKeys - 1);
+  assert.deepEqual(await history(), stored);
+  const row = await db.festivalSource.findUniqueOrThrow({ where: { id: sourceId } });
+  assert.equal(row.enabled, false);
+  for (const field of ["reviewPinId", "leaseOwner", "leaseExpiresAt"] as const)
+    assert.equal(row[field], null);
+  await assert.rejects(retire(), new RecipeSelectionConflictError("Source is disabled"));
+  const audit = (resourceKey: string) =>
+    db.adminAuditEntry.findMany({
+      where: { action: sourceRetireAction, resourceKey },
+      select: { id: true, actorId: true, beforeValue: true, afterValue: true, metadata: true },
+    });
+  assert.deepEqual(await audit(sourceId), [
+    {
+      id: receipt.auditId,
+      actorId: admin.id,
+      beforeValue: {
+        url: old.expectedUrl,
+        enabled: true,
+        reviewPinId,
+        leaseRecipeAttemptId: null,
+      },
+      afterValue: { url: old.expectedUrl, enabled: false },
+      metadata: { editionId, reason, lastSource: false },
+    },
+  ]);
+
+  // Two requests at the same time cannot switch off the last two sources without a confirmation.
+  const other = await register("other");
+  await Promise.allSettled([retire(replacement), retire(other)]);
+  const enabled = await db.festivalSource.findMany({ where: { festivalSlug: key, enabled: true } });
+  assert.equal(enabled.length, 1);
+  const last = { sourceId: enabled[0].id, expectedUrl: enabled[0].url };
+  await assert.rejects(retire(last), lastSource);
+  await retire({ ...last, confirmLastSource: true });
+  assert.deepEqual(
+    (await audit(last.sourceId)).map(({ metadata }) => metadata),
+    [{ editionId, reason, lastSource: true }],
+  );
+
+  // An archived edition needs no more checks.
+  const archived = await db.festivalSource.create({
+    data: {
+      festivalId: festival.id,
+      festivalSlug: key,
+      editionId: archivedId,
+      editionYear: 2026,
+      url: page("2026"),
+      strategies: ["manual_review"],
+      refreshPolicy: "archived",
+    },
+  });
+  await retire({ sourceId: archived.id, expectedUrl: archived.url, editionId: archivedId });
 });

@@ -172,6 +172,7 @@ export async function adminSnapshot(query?: AdminQueueQuery) {
     db.adminAuditEntry.findMany({ orderBy: { createdAt: "desc" }, take: 200 }),
     readSubmissions(query?.submissions ?? 0),
     db.festivalSource.findMany({
+      where: { enabled: true },
       select: {
         id: true,
         festivalSlug: true,

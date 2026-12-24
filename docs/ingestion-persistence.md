@@ -761,6 +761,14 @@ wire limit. Submit only public-source captures, not credentials or private data.
   follow pattern: add `clearFollowLink: true`, with the same address if only
   the pattern has to go. The audit entry keeps the previous pattern.
   Check that the new page belongs to the same organizer before you move it.
+- `retireSource` switches off a replaced or unused source. Supply `sourceId`, `editionId`, the
+  registered `expectedUrl` and a short `reason`. Select `target: null` first. A live lease blocks the
+  operation; an old review pin, failures or a deprecated source do not. The source leaves the health
+  counts, the review queue, the console diagnostics and the public checks of its edition. Its attempts,
+  candidates and publications stay. Nothing checks a current edition after its last enabled source, so
+  that request needs `confirmLastSource: true`. The audit entry keeps the reason, the previous address
+  and pin IDs, and whether it was the last source. No operation enables a retired source or registers
+  its address again.
 - `registerSource` adds an official page to a current edition. Supply `festivalSlug`,
   `editionId`, the HTTPS `url`, a `refreshPolicy` and a short `reason`. The source stays
   unclaimed until a recipe is selected and first becomes due one regular cadence later.
@@ -789,7 +797,7 @@ wire limit. Submit only public-source captures, not credentials or private data.
   takes `sourceId`, `expectedGeneration`, `reason` and
   `target: { revision, captures }` to select an exact revision, including a
   previous revision for rollback. `target: null` stops the checks of the source,
-  because the importer claims only selected recipes. Use it before `moveSource`.
+  because the importer claims only selected recipes. Use it before `moveSource` or `retireSource`.
   A stale generation returns 409. On an uncertain response, first call
   `selectionReceipt` with the same fields instead of resubmitting the write.
 - To expand a verified page roster to a separately approved full festival

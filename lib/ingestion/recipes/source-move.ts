@@ -42,6 +42,15 @@ export const moveSourceInput = z
   })
   .refine(({ expectedUrl, url, clearFollowLink }) => clearFollowLink || expectedUrl !== url);
 
+export const retireSourceInput = z.strictObject({
+  operation: z.literal("retireSource"),
+  sourceId: id,
+  editionId: id,
+  expectedUrl: z.string().max(2048),
+  confirmLastSource: z.literal(true).optional(),
+  reason: reviewReason,
+});
+
 export const registerSourceInput = z.strictObject({
   operation: z.literal("registerSource"),
   festivalSlug: z
@@ -55,36 +64,56 @@ export const registerSourceInput = z.strictObject({
 });
 
 export const sourceMoveAction = "importer.source.url.moved";
+export const sourceRetireAction = "importer.source.retired";
 export const sourceRegisterAction = "importer.source.registered";
+
+/** Lock the selection of the named source and return the source if it is enabled and has no recipe. */
+async function lockDeselectedSource(
+  tx: Prisma.TransactionClient,
+  { sourceId, editionId, expectedUrl }: z.infer<typeof moveSourceInput | typeof retireSourceInput>,
+  actorId: string,
+  change: "moving" | "retiring",
+) {
+  await lockRecipeReviewAdministrator(tx, actorId);
+  // Same lock order as a native claim: selection, then source.
+  const [selection] = await tx.$queryRaw<{ revision: number | null }[]>`
+    SELECT revision FROM "ImporterRecipeActivation" WHERE "sourceId" = ${sourceId} FOR UPDATE
+  `;
+  if (selection?.revision != null)
+    throw new RecipeSelectionConflictError(`Deselect the recipe before ${change} its source`);
+  // A concurrent change of this row aborts the later update, so these checks stay true.
+  const source = await tx.festivalSource.findUnique({ where: { id: sourceId } });
+  if (source?.url !== expectedUrl || source.editionId !== editionId)
+    throw new RecipeSelectionConflictError("No source has this ID, edition and address");
+  if (!source.enabled) throw new RecipeSelectionConflictError("Source is disabled");
+  return source;
+}
+
+const noLiveLease = Prisma.sql`
+  ("leaseExpiresAt" IS NULL OR "leaseExpiresAt" <= (clock_timestamp() AT TIME ZONE 'UTC'))
+`;
+/** Only a claim clears the review pin or expired lease of a recipe, and no deselected source is claimed. */
+const clearOldClaim = Prisma.sql`
+  "reviewPinId" = NULL, "leaseOwner" = NULL, "leaseExpiresAt" = NULL,
+  "leaseRecipeRevision" = NULL, "leaseRecipeGeneration" = NULL, "leaseRecipeAttemptId" = NULL,
+  "updatedAt" = clock_timestamp() AT TIME ZONE 'UTC'
+`;
 
 /**
  * Follow an official page to its new address. A selected recipe binds the old address, so it must be
- * deselected first. Only a claim clears the review pin or the expired lease of that recipe, and a
- * deselected source is never claimed, so the move clears them. Schedule, retry deadline and failure
- * history stay with the source. A stored page sequence finds its own pages, so the move can also drop
- * the legacy follow pattern.
+ * deselected first. Schedule, retry deadline and failure history stay with the source. A stored page
+ * sequence finds its own pages, so the move can also drop the legacy follow pattern.
  */
 export async function moveRecipeSource(
   db: PrismaClient,
   value: z.input<typeof moveSourceInput>,
   actorId: string,
 ) {
-  const { sourceId, editionId, expectedUrl, url, clearFollowLink, reason } =
-    moveSourceInput.parse(value);
+  const command = moveSourceInput.parse(value);
+  const { sourceId, editionId, expectedUrl, url, clearFollowLink, reason } = command;
   return db.$transaction(
     async (tx) => {
-      await lockRecipeReviewAdministrator(tx, actorId);
-      // Same lock order as a native claim: selection, then source.
-      const [selection] = await tx.$queryRaw<{ revision: number | null }[]>`
-        SELECT revision FROM "ImporterRecipeActivation" WHERE "sourceId" = ${sourceId} FOR UPDATE
-      `;
-      if (selection?.revision != null)
-        throw new RecipeSelectionConflictError("Deselect the recipe before moving its source");
-      // A concurrent change of this row aborts the update below, so these checks stay true.
-      const previous = await tx.festivalSource.findUnique({ where: { id: sourceId } });
-      if (previous?.url !== expectedUrl || previous.editionId !== editionId)
-        throw new RecipeSelectionConflictError("No source has this ID, edition and address");
-      if (!previous.enabled) throw new RecipeSelectionConflictError("Source is disabled");
+      const previous = await lockDeselectedSource(tx, command, actorId, "moving");
       if (previous.deprecatedAt) throw new RecipeSelectionConflictError("Source is deprecated");
       if (previous.fetchUrl) throw new RecipeSelectionConflictError("Source has a fetch override");
       const { festivalSlug, followLinkPattern, reviewPinId, leaseRecipeAttemptId } = previous;
@@ -94,13 +123,9 @@ export async function moveRecipeSource(
         UPDATE "FestivalSource" s
         SET url = ${url},
           "followLinkPattern" = CASE WHEN ${Boolean(clearFollowLink)} THEN NULL ELSE "followLinkPattern" END,
-          "httpEtag" = NULL, "httpLastModified" = NULL,
-          "reviewPinId" = NULL, "leaseOwner" = NULL, "leaseExpiresAt" = NULL,
-          "leaseRecipeRevision" = NULL, "leaseRecipeGeneration" = NULL, "leaseRecipeAttemptId" = NULL,
-          "updatedAt" = clock_timestamp() AT TIME ZONE 'UTC',
+          "httpEtag" = NULL, "httpLastModified" = NULL, ${clearOldClaim},
           "legacyReviewAfter" = greatest(clock_timestamp() AT TIME ZONE 'UTC', "lastAttemptAt")
-        WHERE s.id = ${sourceId}
-          AND ("leaseExpiresAt" IS NULL OR "leaseExpiresAt" <= (clock_timestamp() AT TIME ZONE 'UTC'))
+        WHERE s.id = ${sourceId} AND ${noLiveLease}
           AND EXISTS (SELECT 1 FROM "FestivalEdition" e WHERE e.id = s."editionId" AND e."recordState" = 'CURRENT'
             AND e.year = s."editionYear" AND e."festivalId" = s."festivalId" FOR SHARE)
       `;
@@ -124,6 +149,54 @@ export async function moveRecipeSource(
         select: { id: true },
       });
       return { sourceId, url, nextRunAt: source.nextRunAt, auditId: audit.id };
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+  );
+}
+
+/**
+ * Switch off a replaced or unused source. No operation enables it again. The row stays, because its
+ * attempts, candidates and recipe drafts belong to it.
+ */
+export async function retireRecipeSource(
+  db: PrismaClient,
+  value: z.input<typeof retireSourceInput>,
+  actorId: string,
+) {
+  const command = retireSourceInput.parse(value);
+  const { sourceId, editionId, confirmLastSource, reason } = command;
+  return db.$transaction(
+    async (tx) => {
+      const previous = await lockDeselectedSource(tx, command, actorId, "retiring");
+      const { url, reviewPinId, leaseRecipeAttemptId } = previous;
+      const others = { enabled: true, id: { not: sourceId } };
+      const lastSource = Boolean(
+        await tx.festivalEdition.count({
+          where: { id: editionId, recordState: "CURRENT", sources: { none: others } },
+        }),
+      );
+      if (lastSource && !confirmLastSource)
+        throw new RecipeSelectionConflictError(
+          "This is the last enabled source of a current edition. Set confirmLastSource to retire it",
+        );
+      const retired = await tx.$executeRaw`
+        UPDATE "FestivalSource" SET enabled = false, ${clearOldClaim}
+        WHERE id = ${sourceId} AND ${noLiveLease}
+      `;
+      if (retired !== 1) throw new RecipeSelectionConflictError("Source has a live lease");
+      const audit = await tx.adminAuditEntry.create({
+        data: {
+          actorId,
+          actorLabel: "administrator",
+          action: sourceRetireAction,
+          resourceKey: sourceId,
+          beforeValue: { url, enabled: true, reviewPinId, leaseRecipeAttemptId },
+          afterValue: { url, enabled: false },
+          metadata: { editionId, reason, lastSource },
+        },
+        select: { id: true },
+      });
+      return { sourceId, url, auditId: audit.id };
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
   );
