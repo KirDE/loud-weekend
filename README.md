@@ -298,3 +298,16 @@ This command updates only that artist's aliases and an atomic audit entry. It is
 idempotent and rejects canonical-name or alias collisions. The existing array
 column requires no schema migration. Subsequent imports load these aliases from
 the database, not from a hard-coded festival-specific name list.
+
+## Licence
+
+The code and the documentation of this repository are available under the [MIT licence](LICENSE).
+
+The licence does not cover material of other owners. It keeps its own terms:
+
+- names, logos and other marks of festivals and artists, also where the site stores or shows them
+- texts, pictures, set lists and playlists from official festival pages, artists and music services
+- the fonts Archivo Black and DM Sans, which the build downloads from Google Fonts (SIL Open Font License)
+- the map data and map libraries listed in [public/map-licenses.txt](public/map-licenses.txt)
+- the GeoNames data for the place search (CC BY 4.0, see [origin search](docs/origin-search.md))
+- the packages that npm and pip install
