@@ -2,6 +2,7 @@ import { PROGRAM_ACQUISITION_MS } from "../program-budgets.ts";
 import { randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import {
+  MAX_ORIGIN_PAUSE_MS,
   RECIPE_ACQUISITION_MS,
   recipeOriginRetryAt,
   type RecipeOriginBudget,
@@ -15,14 +16,17 @@ export function createPostgresRecipeOriginBudget(
   const leaseMs = (kind === "program" ? PROGRAM_ACQUISITION_MS : RECIPE_ACQUISITION_MS) + 10_000;
   return async (origin) => {
     const owner = randomUUID();
+    // Older releases stored pauses without a maximum. Such a row does not block, and the claim clears it.
     const won = await db.$executeRaw`
       INSERT INTO "ImporterRecipeOriginBudget" ("origin", "owner", "expiresAt")
       VALUES (${origin}, ${owner}, clock_timestamp() + ${leaseMs} * interval '1 millisecond')
       ON CONFLICT ("origin") DO UPDATE SET "owner" = ${owner},
-        "expiresAt" = clock_timestamp() + ${leaseMs} * interval '1 millisecond'
+        "expiresAt" = clock_timestamp() + ${leaseMs} * interval '1 millisecond', "retryAtMs" = 0
       WHERE ("ImporterRecipeOriginBudget"."owner" IS NULL
           OR "ImporterRecipeOriginBudget"."expiresAt" <= clock_timestamp())
-        AND "ImporterRecipeOriginBudget"."retryAtMs" <= extract(epoch FROM clock_timestamp()) * 1000
+        AND ("ImporterRecipeOriginBudget"."retryAtMs" <= extract(epoch FROM clock_timestamp()) * 1000
+          OR "ImporterRecipeOriginBudget"."retryAtMs"
+            > extract(epoch FROM clock_timestamp()) * 1000 + ${MAX_ORIGIN_PAUSE_MS})
     `;
     if (won !== 1) {
       // This is a diagnostic read only: a concurrently released slot is retried by the next run.
