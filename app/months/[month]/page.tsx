@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { MonthContent } from "@/components/PublicCatalogPages";
 import { festivalOverlapsMonth } from "@/lib/festival-dates";
 import { getCatalog } from "@/lib/catalog/repository";
+import { lineupsOfFestivals } from "@/lib/discovery-sort";
 export const dynamic = "force-dynamic";
 export const dynamicParams = true;
 export async function generateMetadata({ params }: { params: Promise<{ month: string }> }) {
@@ -23,5 +24,11 @@ export default async function MonthPage({ params }: { params: Promise<{ month: s
     (item) => /^\d{2}$/.test(month) && festivalOverlapsMonth(item, Number(month)),
   );
   if (!items.length) notFound();
-  return <MonthContent month={month} festivals={items} discoveryLineups={discoveryLineups} />;
+  return (
+    <MonthContent
+      month={month}
+      festivals={items}
+      discoveryLineups={lineupsOfFestivals(items, discoveryLineups)}
+    />
+  );
 }

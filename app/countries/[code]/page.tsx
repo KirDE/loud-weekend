@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { CountryContent } from "@/components/PublicCatalogPages";
 import { getCatalog } from "@/lib/catalog/repository";
+import { lineupsOfFestivals } from "@/lib/discovery-sort";
 import { pluralForm } from "@/lib/festival-count";
 export const dynamic = "force-dynamic";
 export const dynamicParams = true;
@@ -33,7 +34,7 @@ export default async function CountryPage({ params }: { params: Promise<{ code: 
       countryCode={code}
       country={items[0].country}
       festivals={items}
-      discoveryLineups={discoveryLineups}
+      discoveryLineups={lineupsOfFestivals(items, discoveryLineups)}
     />
   );
 }

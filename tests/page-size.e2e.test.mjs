@@ -10,6 +10,8 @@ const budgets = {
   "/en/": 600_000,
   "/en/festivals/mobile-fest-1/": 50_000,
   "/en/festivals/mobile-fest-100/": 530_000,
+  "/countries/de/": 290_000,
+  "/months/07/": 290_000,
 };
 const origin = "http://127.0.0.1:3269";
 let app;
