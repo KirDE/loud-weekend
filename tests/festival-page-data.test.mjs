@@ -100,3 +100,18 @@ for (const name of ["festival", "localizedFestival", "edition"]) {
       assert.deepEqual(props.artistPopularity, { "Sample Artist": 40, "Second Artist": null });
   });
 }
+
+test("the country page description counts its festival records", async (t) => {
+  t.after(() => (catalogue.festivals = [item]));
+  for (const [festivals, records] of [
+    [[item], "1 festival record"],
+    [[item, { ...item, slug: "second-fest" }], "2 festival records"],
+  ]) {
+    catalogue.festivals = festivals;
+    const { metadata } = await openRoute(routes.country);
+    assert.equal(
+      metadata.description,
+      `Official sources and edition information for ${records} in Testland.`,
+    );
+  }
+});

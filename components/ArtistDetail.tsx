@@ -8,6 +8,7 @@ import type { Festival } from "@/lib/domain/festival";
 import type { ArtistProfile } from "@/lib/domain/artist";
 import { useLanguage } from "./LanguageProvider";
 import { publicHistoryCopy } from "@/lib/catalog/public-history-copy";
+import { countedNoun } from "@/lib/festival-count";
 import { localizedCountryName } from "@/lib/country-names";
 import { ArtistFavoriteButton } from "./LocalPlanner";
 
@@ -23,7 +24,7 @@ export function ArtistDetail({
   const { language, locale, t } = useLanguage();
   // Also protect direct consumers, not just the server route projection.
   appearances = appearances.filter((festival) => !editionOnHiatus(festival));
-  const festivalWord = appearances.length === 1 ? t("europeanFestival") : t("europeanFestivals");
+  const festivalWord = countedNoun(language, appearances.length, "europeanFestival");
   const year = sharedSeasonYear(appearances);
   const announcement = year ? t("announcedForYear", { year }) : t("artistAnnounced");
   const countLabel = `${appearances.length} ${festivalWord}`;

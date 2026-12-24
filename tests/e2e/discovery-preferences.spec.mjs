@@ -31,7 +31,7 @@ async function expectFilters(page, filters) {
     page.getByRole("textbox", { name: "Search festivals, artists or cities" }),
   ).toHaveValue(filters.query);
   const expectedSelects = {
-    countries: filters.country,
+    Countries: filters.country,
     "Filter by month": filters.month,
     "Filter by genre": filters.genre,
     "Distance origin": filters.origin,

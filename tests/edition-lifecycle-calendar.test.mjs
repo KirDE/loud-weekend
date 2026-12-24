@@ -132,6 +132,7 @@ function readyPlanner(items, locale, overrides = {}, catalogOverrides = {}) {
     "@/lib/playlist-selection": require("../lib/playlist-selection.ts"),
     "./TripBudget": { TripBudget: () => null },
     "@/lib/edition-lifecycle": lifecycle,
+    "@/lib/festival-count": require("../lib/festival-count.ts"),
     "./LanguageProvider": language,
     "./LocalPlanner": { useLocalPlanner: () => planner },
     "./PlannerReset": { PlannerReset: () => null },
@@ -180,6 +181,44 @@ for (const locale of ["en", "de", "ru"]) {
 
     const unknown = readyPlanner([{ ...active, editionYear: undefined }], locale);
     assert.match(unknown, /href="\/festivals\/other-event\/?"[^>]*><strong>Other Event/);
+  });
+}
+
+const plannerCounts = {
+  en: { 1: ["1 saved festival", "1 artist"], 2: ["2 saved festivals", "2 artists"] },
+  de: {
+    1: ["1 gespeichertes Festival", "1 Künstler"],
+    2: ["2 gespeicherte Festivals", "2 Künstler"],
+  },
+  ru: {
+    1: ["1 сохранённый фестиваль", "1 артист"],
+    2: ["2 сохранённых фестиваля", "2 артиста"],
+    5: ["5 сохранённых фестивалей", "5 артистов"],
+    11: ["11 сохранённых фестивалей", "11 артистов"],
+    21: ["21 сохранённый фестиваль", "21 артист"],
+    22: ["22 сохранённых фестиваля", "22 артиста"],
+  },
+};
+for (const [locale, expected] of Object.entries(plannerCounts)) {
+  test(`the planner counts saved festivals and selected artists grammatically in ${locale}`, () => {
+    const rendered = Object.keys(expected).map((count) => {
+      const slugs = Array.from({ length: Number(count) }, (_, index) => `counted-${index}`);
+      const html = readyPlanner(
+        slugs.map((slug) => ({ ...active, slug })),
+        locale,
+        { favoriteFestivals: slugs, attendance: {} },
+        {
+          catalogueArtists: slugs.map((slug) => ({ slug, name: slug })),
+          lineups: {
+            artistSlugsByFestival: Object.fromEntries(slugs.map((slug) => [slug, [slug]])),
+            legacyFavoriteSlugs: {},
+          },
+        },
+      );
+      const heading = html.match(/<h2>(\d[^<]*)<\/h2>/)[1];
+      return [count, [heading, html.match(/<\/h2><\/div><span>(\d[^<]*)<\/span>/)[1]]];
+    });
+    assert.deepEqual(Object.fromEntries(rendered), expected);
   });
 }
 

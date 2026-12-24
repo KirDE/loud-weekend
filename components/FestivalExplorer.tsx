@@ -30,7 +30,7 @@ import { datesFromQuery, matchesDiscoveryDates, removeDateQuery } from "@/lib/di
 import { FestivalComparison } from "./FestivalComparison";
 import { useLocalPlanner } from "./LocalPlanner";
 import { hasAvailableTickets } from "@/lib/tickets";
-import { festivalNoun } from "@/lib/festival-count";
+import { announcedActs, festivalNoun } from "@/lib/festival-count";
 import {
   distanceKm,
   festivalGenres,
@@ -339,7 +339,7 @@ export function FestivalExplorer({
           onSubmit={() => sendProductEvent("SEARCH_SUBMIT", language)}
         />
         <select
-          aria-label={t("countries")}
+          aria-label={t("filterCountry")}
           value={country}
           onChange={(event) => {
             updateFilters({ country: event.target.value });
@@ -645,7 +645,7 @@ export function FestivalExplorer({
                     {hiatus
                       ? t("editionHiatus")
                       : artistCount
-                        ? `${artistCount} ${t("announcedActs")}`
+                        ? announcedActs(language, artistCount)
                         : null}
                   </span>
                   <b>{t("explore")} →</b>
