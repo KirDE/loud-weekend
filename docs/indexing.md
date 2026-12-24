@@ -43,7 +43,10 @@ and MusicEvent projection. An exact-year dossier declares its own localized
 year URL in canonical metadata and, when present, in JSON-LD, not the series URL.
 Paused editions or editions without a valid start date and date range emit no
 MusicEvent; they retain their normal page, metadata and canonical URL. Unknown
-performers and ticket availability stay omitted. [Place coordinates](https://schema.org/geo) come only from the
+performers and ticket availability stay omitted. An act with a reviewed cancellation in the
+[day list](timetables.md#official-lineup-by-day) is not a performer, and neither the festival description nor the artist
+description announces it, even while the roster still contains it. A description names at most three
+acts or festivals and gives the number of the others. [Place coordinates](https://schema.org/geo) come only from the
 reviewed venue for that edition. A general map pin never becomes event
 coordinates, and coordinates are not a substitute for a verified street address.
 Verified free-entry claims are current-edition only. The schema does not turn
