@@ -24,6 +24,10 @@ The Quality workflow runs independent jobs on pushes and pull requests:
 - `integration-tests`: disposable PostgreSQL, local app/API and worker tests, including mocked Spotify and YouTube.
   Add a new `*.e2e.test.*` or `tests/integration/` file to a command in this job;
   `tests/test-selection.test.mjs` fails while a test file is not selected by any job.
+  The stored parser tests run at the same time, and `tests/support/file-database.ts` gives each file its own
+  copy of the migrated database. On branches `tests/support/warm-recipe-sandbox.mjs` also lets one worker process
+  run several programs, each in a new QuickJS runtime. It replaces the process after a failed run. Runs on `main`,
+  production and the tests of the sandbox itself start a new process for every program.
 - `release-tests`: build, container and archive checks, and localized route smoke against a seeded disposable database.
   It also limits [the size of the HTML](performance/catalogue-mobile.md#size-of-the-html) with a large catalogue.
 - `browser-tests`: Playwright `@smoke` tests in the pinned image: keyboard and mobile behavior, catalogue
