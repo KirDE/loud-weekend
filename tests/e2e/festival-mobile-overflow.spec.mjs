@@ -97,9 +97,12 @@ test("missing festival logo initials contrast against the white tile in a dark h
   await page.goto("/en/festivals/synthetic-fest/");
   const image = page.locator(".detailHero .festivalLogo img");
   await expect(image).toHaveJSProperty("naturalWidth", 1);
-  await image.evaluate((node) => node.dispatchEvent(new Event("error")));
   const fallback = page.locator(".detailHero .festivalLogo span[role=img]");
-  await expect(fallback).toBeVisible();
+  // The page reacts to an image error only after hydration, so repeat the event until then.
+  await expect(async () => {
+    await image.evaluateAll((nodes) => nodes[0]?.dispatchEvent(new Event("error")));
+    await expect(fallback).toBeVisible({ timeout: 500 });
+  }).toPass({ timeout: 15_000 });
   await expect(fallback).toHaveText("SF");
   const styles = await fallback.evaluate((node) => ({
     foreground: getComputedStyle(node).color,
