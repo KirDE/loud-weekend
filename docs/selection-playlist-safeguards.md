@@ -17,12 +17,25 @@ their own labels and stay disabled; an edition whose acts are all shared with
 another selected festival is not marked. When every artist is deselected, the
 planner says so instead of leaving a bare zero.
 
-There is no Spotify search-by-display-name fallback. Ordinary candidates come
-from the pinned artist's top tracks and must credit that exact ID as primary.
+An artist name is never proof of identity. Ordinary candidates come from the
+pinned artist's top tracks and must credit that exact ID as primary.
 Composite live acts additionally use their reviewed participant top tracks and
 reviewed album tracklists, hydrate full track credits, and apply the existing
 eligible_track anchor/release/collaboration policy with a reviewed primary ID.
 Unrelated solo/other-project repertoires are not fallback identities.
+
+Spotify removed top tracks for apps under its rules of February 2026: apps of the
+Personal tier (formerly Development Mode) created from 11 February 2026. Older apps
+follow on a date that Spotify has not announced. The planner needs no setting for this.
+When Spotify refuses a top-tracks request with HTTP 403, a track search by the
+artist name replaces top tracks for the rest of that selection. One search returns up
+to ten tracks per artist, and only tracks that credit the verified artist ID stay.
+An artist without such a track is left out and named to the visitor. When no selected
+artist has one, the visitor reads that instead. The festival playlist worker still
+needs top tracks.
+
+The tier and the creation date of the production app are not recorded yet. The owner
+reads both in the Spotify developer dashboard and records them here.
 
 track_policy.py contains the existing pure festival name, primary/family,
 duration, version and canonical-song safeguards. festival_playlists imports the
@@ -40,7 +53,11 @@ authenticated request using the user's token. Discovery/validation finishes
 before a playlist is created. Missing/ambiguous identities stay in unresolved, and
 so does an artist whose linked Spotify ID was removed (HTTP 404);
 zero eligible tracks, provider/schema or policy failure creates no empty
-playlist. The saved local selection is unchanged. Alongside the plain-text export,
+playlist. Every request to Spotify ends after ten seconds, and no write is repeated.
+A 4xx answer to the creation request means that no playlist exists, and the visitor
+reads that. A creation without a clear answer and every failed track write stay
+unconfirmed: the visitor is asked to check Spotify before trying again.
+The saved local selection is unchanged. Alongside the plain-text export,
 the versioned JSON export carries public artist slugs, disambiguating labels,
 and selected festival slugs/edition years. Neither export includes account or
 provider credentials.

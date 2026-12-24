@@ -40,22 +40,65 @@ export function deduplicateArtists(values: string[]) {
 }
 
 export class SelectionPlaylistRateLimit extends Error {}
+export class SelectionPlaylistRefused extends Error {}
+export class SelectionPlaylistNoTracks extends Error {}
 export class SelectionPlaylistWriteUnconfirmed extends Error {}
-class SpotifyNotFound extends Error {}
+class SpotifyRejection extends Error {
+  readonly status: number;
+  constructor(status: number) {
+    super(`Spotify request failed (${status})`);
+    this.status = status;
+  }
+}
 
 async function spotifyJson<T>(request: SpotifyRequest, url: string, init?: RequestInit) {
   const response = await request(url, init);
   if (response.status === 429) throw new SelectionPlaylistRateLimit("Spotify rate limit");
-  if (response.status === 404) throw new SpotifyNotFound("Spotify request failed (404)");
-  if (!response.ok) throw new Error(`Spotify request failed (${response.status})`);
+  if (!response.ok) throw new SpotifyRejection(response.status);
   return response.json() as Promise<T>;
+}
+type SpotifyRead = (url: string) => Promise<Record<string, unknown>>;
+type ArtistTracks = { tracks?: { items?: { artists?: { id?: string }[] }[] } };
+
+/** Reads tracks that credit the exact artist ID; null means that Spotify removed this ID. */
+function artistTrackReader(get: SpotifyRead) {
+  let topTracksRefused = false;
+  return async ({ id, name }: { id: string; name: string }) => {
+    if (!topTracksRefused) {
+      try {
+        const { tracks } = await get(
+          "https://api.spotify.com/v1/artists/" + id + "/top-tracks?market=DE",
+        );
+        if (!Array.isArray(tracks) || tracks.length > 100)
+          throw new Error("Invalid Spotify top tracks");
+        return tracks;
+      } catch (cause) {
+        const status = cause instanceof SpotifyRejection ? cause.status : null;
+        if (status === 404) return null;
+        if (status !== 403) throw cause;
+        // Spotify refuses this call to the app, so do not repeat it for the other artists.
+        topTracksRefused = true;
+      }
+    }
+    // Ten results are the most that such an app may ask for.
+    const query = new URLSearchParams({
+      q: `artist:${JSON.stringify(name)}`,
+      type: "track",
+      limit: "10",
+      market: "DE",
+    });
+    const found = (await get("https://api.spotify.com/v1/search?" + query)) as ArtistTracks;
+    const items = found.tracks?.items;
+    if (!Array.isArray(items) || items.length > 10) throw new Error("Invalid Spotify search");
+    return items.filter((track) => track?.artists?.some((credit) => credit?.id === id));
+  };
 }
 
 const providerId = /^[A-Za-z0-9]{22}$/;
 async function selectionPool(
   artist: SelectionArtist,
-  request: SpotifyRequest,
-  headers: Record<string, string>,
+  get: SpotifyRead,
+  artistTracks: ReturnType<typeof artistTrackReader>,
 ) {
   const policy = artist.trackPolicy
     ? spotifyTrackPolicySchema.parse(artist.trackPolicy)
@@ -65,24 +108,15 @@ async function selectionPool(
   if (!profile && !artist.spotifyId) return [];
   if (profile && (!artist.slug || !profile.artistSlugs.includes(artist.slug)))
     throw new Error("Mismatched repertoire binding");
-  const artistIds = profile ? profile.searchArtists.map((a) => a.id) : [artist.spotifyId!];
-  if (artistIds.some((id) => !providerId.test(id)))
+  const searchArtists = profile?.searchArtists ?? [{ id: artist.spotifyId!, name: artist.name }];
+  if (searchArtists.some(({ id }) => !providerId.test(id)))
     throw new Error("Invalid canonical Spotify identity");
   const pool: Record<string, unknown>[] = [];
-  const get = (url: string) =>
-    spotifyJson<Record<string, unknown>>(request, url, { headers, cache: "no-store" });
-  for (const id of artistIds) {
-    const data = await get(
-      "https://api.spotify.com/v1/artists/" + id + "/top-tracks?market=DE",
-    ).catch((cause) => {
-      if (cause instanceof SpotifyNotFound) return null;
-      throw cause;
-    });
+  for (const searchArtist of searchArtists) {
+    const tracks = await artistTracks(searchArtist);
     // A removed artist ID leaves this artist unresolved and must not fail the whole selection.
-    if (!data) return [];
-    if (!Array.isArray(data.tracks) || data.tracks.length > 100)
-      throw new Error("Invalid Spotify top tracks");
-    pool.push(...data.tracks);
+    if (!tracks) return [];
+    pool.push(...tracks);
   }
   if (profile) {
     const ids = new Set<string>();
@@ -141,7 +175,6 @@ async function selectionPool(
 
 export async function createSelectionPlaylist(input: {
   token: string;
-  spotifyUserId: string;
   artists: string[];
   festivals: string[];
   canonicalArtists: SelectionArtist[];
@@ -165,6 +198,8 @@ export async function createSelectionPlaylist(input: {
     if (identity) seen.add(identity);
     artists.push(artist);
   }
+  const get: SpotifyRead = (url) => spotifyJson(request, url, { headers, cache: "no-store" });
+  const artistTracks = artistTrackReader(get);
   const pools = [];
   for (const artist of artists) {
     const recentShows = depth === "recent" ? recentSongShows(artist) : [];
@@ -174,7 +209,7 @@ export async function createSelectionPlaylist(input: {
       tracks:
         depth === "recent" && !recentShows.some((s) => s.length)
           ? []
-          : await selectionPool(artist, request, headers),
+          : await selectionPool(artist, get, artistTracks),
     });
   }
   // The same pure Python safeguards are imported by festival_playlists. No
@@ -209,7 +244,7 @@ export async function createSelectionPlaylist(input: {
   const tracks = result.selected.map((t) => t.uri);
   if (!tracks.length) {
     if (depth === "recent") throw new NoRecentSetlistTracks("No verified recent setlist matches");
-    throw new Error("Spotify could not resolve any selected artists");
+    throw new SelectionPlaylistNoTracks("Spotify could not resolve any selected artists");
   }
   const suffix =
     input.festivals.length === 1 ? input.festivals[0] : input.festivals.length + " festivals";
@@ -221,10 +256,11 @@ export async function createSelectionPlaylist(input: {
         : depth === "recent"
           ? "Up to eight verified recent-setlist tracks"
           : "Up to eight verified tracks";
+  let created = false;
   try {
     const playlist = await spotifyJson<{ id: string; external_urls: { spotify: string } }>(
       request,
-      "https://api.spotify.com/v1/users/" + encodeURIComponent(input.spotifyUserId) + "/playlists",
+      "https://api.spotify.com/v1/me/playlists",
       {
         method: "POST",
         headers,
@@ -239,6 +275,7 @@ export async function createSelectionPlaylist(input: {
         }),
       },
     );
+    created = true;
     if (
       !providerId.test(playlist.id) ||
       playlist.external_urls?.spotify !== "https://open.spotify.com/playlist/" + playlist.id
@@ -246,15 +283,11 @@ export async function createSelectionPlaylist(input: {
       throw new Error("Invalid Spotify playlist identity");
     }
     for (let index = 0; index < tracks.length; index += 100) {
-      await spotifyJson(
-        request,
-        "https://api.spotify.com/v1/playlists/" + playlist.id + "/tracks",
-        {
-          method: "POST",
-          headers,
-          body: JSON.stringify({ uris: tracks.slice(index, index + 100) }),
-        },
-      );
+      await spotifyJson(request, "https://api.spotify.com/v1/playlists/" + playlist.id + "/items", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ uris: tracks.slice(index, index + 100) }),
+      });
     }
     return {
       playlistUrl: playlist.external_urls.spotify,
@@ -263,7 +296,11 @@ export async function createSelectionPlaylist(input: {
       artistCount: artists.length,
       unresolved: result.unresolved,
     };
-  } catch {
+  } catch (cause) {
+    // Only a 4xx answer to the creation request proves that there is no playlist.
+    if (!created && cause instanceof SelectionPlaylistRateLimit) throw cause;
+    if (!created && cause instanceof SpotifyRejection && cause.status >= 400 && cause.status < 500)
+      throw new SelectionPlaylistRefused(cause.message);
     // Creation may already have succeeded. Do not automatically repeat any provider write.
     throw new SelectionPlaylistWriteUnconfirmed(
       "Spotify playlist creation or track writes could not be confirmed",

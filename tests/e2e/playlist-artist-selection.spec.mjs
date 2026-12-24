@@ -199,11 +199,26 @@ for (const [language, [choose, first, , , , , create]] of Object.entries(copy)) 
       release = resolve;
     });
     const messages = {
-      en: ["Playlist creation failed.", "Check your Spotify library"],
-      de: ["Playlist konnte nicht erstellt werden.", "Spotify-Bibliothek"],
-      ru: ["Не удалось создать плейлист.", "Проверьте медиатеку Spotify"],
+      en: [
+        "Playlist creation failed.",
+        "Check your Spotify library",
+        "refused the request, so no playlist was created",
+        "for any selected artist, so no playlist was created",
+      ],
+      de: [
+        "Playlist konnte nicht erstellt werden.",
+        "Spotify-Bibliothek",
+        "es wurde keine Playlist erstellt",
+        "daher wurde keine Playlist erstellt",
+      ],
+      ru: [
+        "Не удалось создать плейлист.",
+        "Проверьте медиатеку Spotify",
+        "отклонил запрос, плейлист не создан",
+        "не нашлось подходящего трека в Spotify, плейлист не создан",
+      ],
     };
-    const [failure, unconfirmed] = messages[language];
+    const [failure, unconfirmed, refused, noTracks] = messages[language];
     const requests = [];
     const url = "https://example.invalid/selection-result";
     await page.route("**/api/spotify/status/", (route) =>
@@ -216,8 +231,13 @@ for (const [language, [choose, first, , , , , create]] of Object.entries(copy)) 
         await route.fulfill({ status: 502, json: { error: "Fixture failure" } });
       } else if (requests.length === 4) {
         await route.fulfill({ status: 502, json: { code: "write_unconfirmed" } });
+      } else if (requests.length === 5) {
+        await route.fulfill({ status: 502, json: { code: "creation_refused" } });
+      } else if (requests.length === 6) {
+        await route.fulfill({ status: 409, json: { code: "no_suitable_tracks" } });
       } else {
-        await route.fulfill({ json: { playlistUrl: url, trackCount: 1 } });
+        const unresolved = requests.length === 3 ? ["second-artist"] : [];
+        await route.fulfill({ json: { playlistUrl: url, trackCount: 1, unresolved } });
       }
     });
     await page.goto(`/${language}/planner/`);
@@ -252,6 +272,7 @@ for (const [language, [choose, first, , , , , create]] of Object.entries(copy)) 
     await submit();
     await expect(link).toBeVisible();
     expect(requests[2]).toEqual(requests[1]);
+    await expect(page.locator(".playlistStatus")).toContainText("Second Artist");
     await festival.click();
     await expect(festival).toBeChecked();
     await expect(link).toHaveCount(0);
@@ -260,5 +281,9 @@ for (const [language, [choose, first, , , , , create]] of Object.entries(copy)) 
     await depth.selectOption("quick");
     await expect(page.locator(".playlistStatus")).toContainText(unconfirmed);
     expect(requests).toHaveLength(4);
+    await submit();
+    await expect(page.locator(".playlistStatus")).toContainText(refused);
+    await submit();
+    await expect(page.locator(".playlistStatus")).toContainText(noTracks);
   });
 }

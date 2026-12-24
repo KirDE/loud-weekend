@@ -68,7 +68,6 @@ test("canonical DB identity/verified link and alias drive selection without fuzz
     calls: { url: string; method?: string }[] = [];
   const value = await createSelectionPlaylist({
     token: "synthetic",
-    spotifyUserId: "synthetic",
     artists: requested,
     festivals: ["Synthetic"],
     canonicalArtists: resolved,
@@ -87,7 +86,7 @@ test("canonical DB identity/verified link and alias drive selection without fuzz
             },
           ],
         });
-      if (url.includes("/users/"))
+      if (url.endsWith("/me/playlists"))
         return Response.json({
           id: "P".repeat(22),
           external_urls: { spotify: "https://open.spotify.com/playlist/" + "P".repeat(22) },
@@ -118,7 +117,6 @@ test(
     await assert.rejects(
       createSelectionPlaylist({
         token: "synthetic",
-        spotifyUserId: "synthetic",
         artists: resolved.map((a) => a.requestedName),
         festivals: ["Synthetic"],
         canonicalArtists: resolved,
