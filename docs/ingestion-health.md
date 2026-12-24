@@ -17,6 +17,26 @@ state of each source in PostgreSQL. One source runs per call. A failure affects 
 - `scripts/ingest-festivals.mjs` writes one `summary.json` per call with the outcome and its reason. A failed
   source ends the call with exit code 2. The summary contains no address, credential or page text.
 
+## Public source checks
+
+Festival pages and `/data-quality/` use the newest run that proves a source for its current edition. The check
+time is the end of that run, also when a review accepts it later. Any other run leaves the earlier check in
+place. The check is overdue when the cadence of the source has passed since then. A failing or deprecated
+source counts as overdue at once.
+
+| Outcome of a run | Counts as a check |
+| --- | --- |
+| Unchanged, or published without a review | Yes, if its candidate stores evidence for exactly this edition |
+| Unchanged dates from a date recipe | Yes |
+| Waiting for a review, also while on hold | No, because nobody has confirmed the result |
+| Review accepted, with or without a change to publish | Yes, unless an optional step of the run failed |
+| Review rejected or superseded | No |
+| Page about another edition, holding page or no evidence | No |
+| Failed, blocked or deferred | No |
+
+A source whose runs all wait for a review therefore becomes overdue. Attempts of the retired importer count only
+by the first row.
+
 ## Sources the importer cannot claim
 
 `due-health` returns counts only. `unknownParserKeys` counts enabled sources without a selected recipe or

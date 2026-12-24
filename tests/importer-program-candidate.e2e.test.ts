@@ -98,6 +98,7 @@ import type { FestivalCandidate } from "../lib/ingestion/types.ts";
 // @ts-expect-error Exercise the installed JavaScript review client in the real HTTP fixture.
 import { runDateReviewClient } from "../scripts/lineup-review-client.mjs";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
+import { sourceCheckedAt } from "./support/source-check.ts";
 
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 test.after(() => db.$disconnect());
@@ -1286,6 +1287,7 @@ test("camping stays review-only through signed approval, unchanged replay and pr
   const first = await f.observe();
   assert.deepEqual(first.result, { status: "reviewPending" });
   assert(first.event?.profile === "candidate" && first.event.decision === "camping");
+  assert.equal(await sourceCheckedAt(db, f.edition.id), null);
   assert.deepEqual(await read(), []);
   assert.deepEqual(await f.publications(), []);
   const event = programCandidateReviewEvent.parse(
@@ -1378,8 +1380,11 @@ test("camping stays review-only through signed approval, unchanged replay and pr
       checkedOn: ready.camping.checkedOn,
     },
   ]);
+  const firstEnd = first.capture.stagedAttempt?.endedAt;
+  assert.deepEqual(await sourceCheckedAt(db, f.edition.id), firstEnd);
   const next = await f.observe();
   assert(next.event?.profile === "candidate" && next.event.decision === "camping");
+  assert.deepEqual(await sourceCheckedAt(db, f.edition.id), firstEnd);
   const replay = {
     ...input,
     event: programCandidateReviewEvent.parse(
@@ -1405,6 +1410,8 @@ test("camping stays review-only through signed approval, unchanged replay and pr
   const unchanged = await reviewProgramCampingEvent(db, confirm);
   assert(unchanged.status === "approved");
   assert.equal(unchanged.publicationId, null);
+  const nextEnd = next.capture.stagedAttempt?.endedAt;
+  assert.deepEqual(await sourceCheckedAt(db, f.edition.id), nextEnd);
   assert.deepEqual(await reviewProgramCampingEvent(db, confirm), unchanged);
   assert.equal(
     (
@@ -1587,6 +1594,7 @@ test("the stored whole candidate preserves identity and order and leaves unknown
   const quietAttempt = quiet.capture.stagedAttempt;
   assert(quietAttempt?.candidate);
   assert.equal(quietAttempt.status, "UNCHANGED");
+  assert.deepEqual(await sourceCheckedAt(db, f.edition.id), quietAttempt.endedAt);
   assert.equal(quietAttempt.candidate.publishable, false);
   assert.equal(quiet.event, null);
   assert.equal(quiet.current.reviewPinId, null);
@@ -1602,6 +1610,7 @@ test("the stored whole candidate preserves identity and order and leaves unknown
   const addedAttempt = added.capture.stagedAttempt;
   assert(addedAttempt?.candidate);
   assert.equal(addedAttempt.status, "PUBLISHABLE");
+  assert.deepEqual(await sourceCheckedAt(db, f.edition.id), addedAttempt.endedAt);
   assert.equal(addedAttempt.candidate.reviewState, "PUBLISHED");
   assert.equal(addedAttempt.candidate.supersedesId, quietAttempt.candidate.id);
   assert.deepEqual(
@@ -3159,6 +3168,7 @@ test("a recognized holding page stays quiet and repairs only with independent co
   assert.equal(observed.event, null);
   assert.deepEqual(observed.capture.stagedAttempt?.candidate?.diffs, []);
   assert.deepEqual(observed.capture.stagedAttempt?.candidate?.evidence, []);
+  assert.equal(await sourceCheckedAt(db, f.edition.id), null);
   const failed = await f.observe({ movedDateLocator: true });
   assert.deepEqual(failed.result, { status: "failed", reason: "parser_error" });
   assert(failed.event?.profile === "program-repair");

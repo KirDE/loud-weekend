@@ -112,6 +112,7 @@ jobs:
       - run: npm run test:ingestion-db
       - run: node --import tsx --test tests/initial-playlist-publication.e2e.test.ts
       - run: node --import tsx --test tests/import-events.e2e.test.ts
+      - run: node --import tsx --test tests/recipe-freshness.e2e.test.ts
       # The suites above leave immutable recipe drafts, which the seed cannot replace.
       - run: npx prisma migrate reset --force
       - run: npm run test:seed
