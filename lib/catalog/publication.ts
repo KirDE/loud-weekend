@@ -1370,14 +1370,6 @@ export function publishReviewedLineupAdditions(
   return publishReviewedRoster(db, { ...input, lineup: input }, effects);
 }
 
-/** Inner operation only; an explicit, fenced headliner decision must precede it. */
-export function publishReviewedHeadlinerAdditions(
-  db: Prisma.TransactionClient,
-  input: ReviewedRosterAdditions,
-) {
-  return publishReviewedRosterAdditions(db, { ...input, headliners: input });
-}
-
 /** Publish one exact, already-reviewed roster delta with its per-field evidence. */
 export function publishReviewedRosterAdditions(
   db: Prisma.TransactionClient,
@@ -1509,63 +1501,6 @@ async function publishReviewedRoster(
   if (scopedEffects && publication)
     await stagePublicationNotifications(db, publication, scopedEffects.notificationEvents);
   return publication;
-}
-
-/** Caller owns the locked, serializable candidate decision and its receipt. */
-export async function publishReviewedTicketStatus(
-  db: Prisma.TransactionClient,
-  input: {
-    sourceId: string;
-    editionId: string;
-    festivalSlug: string;
-    editionYear: number;
-    before: TicketStatus;
-    after: "AVAILABLE" | "SOLD_OUT";
-    document: { url: string; observedAt: string };
-    excerpt: string;
-    reviewedAt: string;
-    evidence: unknown;
-  },
-) {
-  const observedAt = new Date(input.document.observedAt);
-  const reviewedAt = new Date(input.reviewedAt);
-  if (
-    !Number.isFinite(observedAt.getTime()) ||
-    !Number.isFinite(reviewedAt.getTime()) ||
-    observedAt > reviewedAt
-  )
-    throw new Error("Invalid reviewed ticket observation time");
-  if (input.before === input.after) throw new Error("Ticket publication requires a status change");
-  const edition = await db.festivalEdition.updateMany({
-    where: {
-      id: input.editionId,
-      festival: { slug: input.festivalSlug },
-      year: input.editionYear,
-      recordState: "CURRENT",
-      ticketStatus: input.before,
-    },
-    data: { ticketStatus: input.after },
-  });
-  if (edition.count !== 1) throw new Error("Reviewed ticket edition or status changed");
-  await db.editionProvenance.create({
-    data: {
-      editionId: input.editionId,
-      field: "ticketStatus",
-      url: input.document.url,
-      checkedAt: observedAt,
-      note: input.excerpt,
-    },
-  });
-  await advanceEditionSourceClock(db, input.editionId, observedAt);
-  return createPublication(db, {
-    source: CatalogPublicationSource.INGESTION,
-    sourceId: input.sourceId,
-    festivalSlug: input.festivalSlug,
-    editionYear: input.editionYear,
-    actorLabel: "administrator",
-    fields: ["ticketStatus"],
-    evidence: input.evidence,
-  });
 }
 
 export type ReviewedAdmissionChange = FestivalChange & {

@@ -1101,25 +1101,6 @@ heuristic based on card order. This does not resolve artist identities,
 reclassify existing entries, or authorize publication; operational drafts
 reject the field.
 
-Internal headliner-only and combined roster decisions require a completed
-pending candidate and match its sealed capture, pinned attempt, claim-time
-roster and current finality. Reviewed labels must map exactly to distinct,
-linked artists. The combined decision checks both billing groups against
-the same locked identity snapshot; it refuses cross-role conflicts,
-reclassification, cancelled entries and additions to a final roster.
-The identity scope is the reviewed selection and the pinned roster,
-not the global artist index required by source parity.
-
-Approval recomputes the exact decision in a serializable administrator
-transaction. It preserves existing positions, appends in evidence order,
-and records one publication with only the changed billing fields, their
-individual provenance, and an audit receipt. A no-op records only the
-receipt; an exact retry returns it, and an overlapping headliner-only
-or combined decision conflicts. Notifications retain the common
-publication ID; this path does not request playlist refreshes. Neither
-decision has an operational route, and the fixtures do not establish
-retained-source parity or pilot admission.
-
 The offline `groupedLineup` profile reads both billing groups from a single
 direct, registered HTML entry. Its recipe declares the exact title
 date grammar, weekday labels, day and act selectors, official act path prefix,
@@ -1189,19 +1170,6 @@ digest, interval and stock state when captured. Replay derives and verifies
 those facts from the same immutable bytes; the administrator can inspect them
 on the pending candidate. Only the exact native worker capture can stage a
 linked admission candidate.
-
-The separate internal ticket-status planner requires a completed pending
-candidate, its exact sealed replay and an unchanged v4 baseline. The
-serializable guard verifies the administrator and original attempt. The
-plan binds the proposed status and source evidence to the candidate,
-capture, manifest and baseline. Matching stock can produce a no-op;
-missing proof blocks instead. It never proposes a ticket URL from the
-evidence page or writes catalogue data.
-A separate internal administrator approval recomputes the exact decision
-and records an immutable receipt in the same transaction as any status
-publication. A changed status writes only the ticket status, its provenance
-and the observation clock. An unchanged decision records only the receipt.
-An exact retry returns the original receipt instead of publishing again.
 
 For `linkedAdmission`, use `inspectLinkedAdmission` with `candidateId`,
 `captureId` and `manifestSha256` after the native attempt has completed. It
