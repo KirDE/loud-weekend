@@ -74,7 +74,7 @@ if (isTickEntrypoint(process.argv[1])) {
   else {
     let output;
     try {
-      output = await mkdtemp("/opt/festival-radar/shared/.db-due-tick.");
+      output = await mkdtemp("/opt/festival-radar/shared/ingestion/.db-due-tick.");
       const counts = await runTick(async (operation) => {
         const args =
           operation === "fetch"

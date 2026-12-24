@@ -22,6 +22,8 @@ cleanup_install() {
     # assets only when the actual current still selects the prior stamped
     # release (or rollback really selected it). Unknown current/stamp fails closed.
     if prior_release_is_active; then
+      # A release from before the root-owned shared directory writes directly into it.
+      [[ -z "${shared_owner:-}" ]] || chown "$shared_owner" "$shared" || cleanup_failed=true
       restore_web_unit || cleanup_failed=true
       if [[ "$scheduler_assets_armed" == true ]]; then
         scheduler_restore_assets "$scheduler_backup" || cleanup_failed=true
@@ -85,7 +87,8 @@ restore_web_unit() {
   fi
   web_unit_changed=false
 }
-previous_env="$shared/.production.env.$commit.previous"
+previous_env="$protected_env_dir/$commit.previous"
+shared_owner="$(stat -c %u:%g "$shared" 2>/dev/null || true)"
 had_previous_env=false
 
 [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "invalid commit" >&2; exit 2; }
@@ -115,13 +118,19 @@ container_image=$(docker image inspect --format '{{.Id}}' "$container_tag")
     "$container_tag")" == "$commit" ]]
 rm -rf -- "$runtime_preflight"
 runtime_preflight=""
-install -d -m 0755 "$app_root/releases" "$shared"
+install -d -o root -g root -m 0755 "$app_root" "$app_root/releases" "$shared"
 install -d -o root -g root -m 0700 "$protected_env_dir"
 [[ ! -L "$protected_env_dir" && "$(stat -c %u:%a "$protected_env_dir")" == 0:700 ]] || exit 4
-install -d -o www-data -g www-data -m 0750 "$shared/public-health"
-install -d -o www-data -g www-data -m 0750 "$shared/ingestion"
+# Root owns the shared directory, so www-data cannot replace an entry that root uses.
+# Host workers write only inside these subdirectories. Work below them runs as www-data.
+[[ ! -L "$env_file" ]] || { echo 'shared production.env must not be a symbolic link' >&2; exit 4; }
+for directory in analytics collection-jobs ingestion public-health; do
+  [[ ! -L "$shared/$directory" ]] || { echo "shared $directory must not be a symbolic link" >&2; exit 4; }
+  install -d -o www-data -g www-data -m 0750 "$shared/$directory"
+done
+as_www_data() { setpriv --reuid=www-data --regid=www-data --init-groups --no-new-privs "$@"; }
 if [[ ! -e "$shared/ingestion/source-fetch.lock" && ! -L "$shared/ingestion/source-fetch.lock" ]]; then
-  install -o www-data -g www-data -m 0640 /dev/null "$shared/ingestion/source-fetch.lock"
+  as_www_data install -m 0640 /dev/null "$shared/ingestion/source-fetch.lock"
 fi
 [[ -f "$shared/ingestion/source-fetch.lock" && ! -L "$shared/ingestion/source-fetch.lock" &&
    "$(stat -c %U:%a -- "$shared/ingestion/source-fetch.lock")" == www-data:640 ]] || { echo\
@@ -176,7 +185,7 @@ install -o root -g root -m 0600 "$env_source" "$staged_env"
 
 rm -rf "$release"
 install -d -m 0755 "$release"
-tar -xzf "$archive" --strip-components=1 -C "$release"
+tar -xzf "$archive" --no-same-owner --strip-components=1 -C "$release"
 test "$(cat "$release/DEPLOYED_COMMIT")" = "$commit"
 rm -f -- "$release/CONTAINER_IMAGE.tar" "$release/CONTAINER_IMAGE_SHA256"
 printf '%s\n' "$container_image" > "$release/CONTAINER_IMAGE_ID"
@@ -207,11 +216,11 @@ pause_provider_timers
 # Drain provider operations before applying database changes. Independent locks
 # serialize each active worker through acknowledgement without killing a request.
 provider_lock_dir="$shared/collection-jobs/playlists"
-install -d -o www-data -g www-data -m 0750 "$provider_lock_dir"
+as_www_data install -d -m 0750 "$provider_lock_dir"
 for provider in spotify youtube_music; do
   provider_lock="$provider_lock_dir/refresh-$provider.lock"
   if [[ ! -e "$provider_lock" && ! -L "$provider_lock" ]]; then
-    install -o www-data -g www-data -m 0640 /dev/null "$provider_lock"
+    as_www_data install -m 0640 /dev/null "$provider_lock"
   fi
   [[ -f "$provider_lock" && ! -L "$provider_lock" && "$(stat -c %U:%a "$provider_lock")" ==\
  www-data:640 ]] || { echo 'provider lock unsafe' >&2; exit 4; }
@@ -257,7 +266,7 @@ WantedBy=multi-user.target
 UNIT
 
 # Manual-only, operator-triggered, fixed-mode DB due operation. The application
-# user still owns the release and database credentials: this is NOT a DB access
+# user still holds the database credentials: this is NOT a DB access
 # security boundary. No timer or enablement.
 cat > "$db_due_unit" <<UNIT
 [Unit]
@@ -517,10 +526,9 @@ if [[ -f "$env_file" ]]; then
 fi
 install -m 0600 "$staged_env" "$env_file"
 ln -sfn "$release" "$app_root/current"
-chown -R www-data:www-data "$release" "$shared"
-chown root:root "$release" "$release/DEPLOYED_COMMIT" "$release/CONTAINER_IMAGE_ID"
-chmod 0755 "$release"
-chmod 0644 "$release/DEPLOYED_COMMIT" "$release/CONTAINER_IMAGE_ID"
+# Root runs helpers from the release: host workers may read it but not change it.
+chown -R root:root "$release"
+chmod -R u=rwX,go=rX "$release"
 systemctl daemon-reload
 systemctl enable "$service"
 for collection_job in artist-identities source-monitor spotify-stats; do

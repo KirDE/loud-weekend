@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-state_file="${NOTIFICATION_SCHEDULER_STATE_FILE:-/opt/festival-radar/shared/notification-scheduler-state.json}"
+state_file="${NOTIFICATION_SCHEDULER_STATE_FILE:-\
+/opt/festival-radar/shared/public-health/notification-scheduler-state.json}"
 lock_file="${NOTIFICATION_SCHEDULER_LOCK_FILE:-/run/festival-radar-notifications/dispatch.lock}"
 app_url="${APP_URL:-http://127.0.0.1:3100}"
 
