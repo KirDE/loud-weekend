@@ -931,8 +931,9 @@ wire limit. Submit only public-source captures, not credentials or private data.
   The selection must be an executable program. A lease, manual pause or retry
   deadline blocks scheduling. A failure recorded before the first claim
   belongs to the replaced recipe, so it does not block, and its count stays
-  until a run succeeds. The run keeps the shared origin budget. Only the normal due worker can collect
-  and process the observation. The same administrator can repeat the request
+  until a run succeeds. A registered source that never ran is eligible too, so its first
+  check need not wait a full cadence. The run keeps the shared origin budget. Only the normal
+  due worker can collect and process the observation. The same administrator can repeat the request
   for the active selection to recover its `auditId`, `originalNextRunAt` and
   `scheduledAt`. Changing selection before claim restores the original time
   if the slot is still unchanged. The receipt alone proves only scheduling.
@@ -963,7 +964,8 @@ wire limit. Submit only public-source captures, not credentials or private data.
   Repeating the request returns the stored source and its audit entry.
 - `registerSource` adds an official page to a current edition. Supply `festivalSlug`,
   `editionId`, the HTTPS `url`, a `refreshPolicy` and a short `reason`. The source stays
-  unclaimed until a recipe is selected and first becomes due one regular cadence later.
+  unclaimed until a recipe is selected and first becomes due one regular cadence later,
+  or earlier after `scheduleFirstCheck`.
   It fetches and publishes nothing. Repeating the request returns the stored source and
   its audit entry. Other settings at the same address return 409, and so does a disabled source: use
   `enableSource` for it.
