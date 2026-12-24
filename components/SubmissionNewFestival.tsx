@@ -12,6 +12,7 @@ const labels = {
     identity: "Official festival name",
     slug: "Catalogue slug",
     country: "Country code",
+    firstOfCountry: "Country code checked: first festival of this country in the catalogue",
     website: "Canonical organizer website",
     source: "Official announcement URL",
     excerpt: "Announcement excerpt naming the festival, country and edition year",
@@ -19,13 +20,14 @@ const labels = {
     publish: "Publish new festival for tracking",
     pending: "Saved for editorial review. Publishing only adds a tracked edition.",
     failed:
-      "Could not save or publish. Check the evidence, supported country and possible duplicate festival.",
+      "Could not save or publish. Check the evidence, country and possible duplicate festival.",
   },
   de: {
     title: "Neues Festival anlegen",
     identity: "Offizieller Festivalname",
     slug: "Katalog-Kennung",
     country: "Ländercode",
+    firstOfCountry: "Ländercode geprüft: erstes Festival dieses Landes im Katalog",
     website: "Offizielle Website des Veranstalters",
     source: "URL der offiziellen Ankündigung",
     excerpt: "Auszug aus der Ankündigung mit Festivalname, Land und Jahr",
@@ -41,6 +43,7 @@ const labels = {
     identity: "Официальное название фестиваля",
     slug: "Идентификатор в каталоге",
     country: "Код страны",
+    firstOfCountry: "Код страны проверен: это первый фестиваль этой страны в каталоге",
     website: "Официальный сайт организатора",
     source: "URL официального объявления",
     excerpt: "Отрывок объявления с названием фестиваля, страной и годом выпуска",
@@ -92,7 +95,9 @@ export function SubmissionNewFestival({
 
   function stage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    void review({ action: "stage", ...Object.fromEntries(new FormData(event.currentTarget)) });
+    const form = new FormData(event.currentTarget);
+    const firstOfCountry = form.has("firstOfCountry") || undefined;
+    void review({ action: "stage", ...Object.fromEntries(form), firstOfCountry });
   }
 
   return (
@@ -122,6 +127,10 @@ export function SubmissionNewFestival({
             maxLength={2}
             required
           />
+        </label>
+        <label>
+          <input type="checkbox" name="firstOfCountry" defaultChecked={draft?.firstOfCountry} />{" "}
+          {t.firstOfCountry}
         </label>
         <label>
           {t.website}

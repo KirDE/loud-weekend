@@ -140,7 +140,8 @@ through the [operator on the host](production-deployment.md#administrator-automa
 `documentRoles` names every field that the recipe may publish and the document that proves it.
 `completeCandidate` has the rules of the
 [candidate selection](ingestion-persistence.md#administrator-recipe-api). `aliases` lists other names of the
-festival. They only help to find duplicates.
+festival. They only help to find duplicates. Add `"firstOfCountry": true` to `festival` to confirm the country code
+if the catalogue has no festival of this country yet.
 
 ## Result
 
@@ -199,7 +200,7 @@ festival, and the next call continues with it.
 | `submissionRejected` | An editor rejected this festival. Do not send it again. |
 | `evidenceSite` | `evidenceUrl` or the visitor's address is not on the official site. |
 | `evidenceName`, `evidenceEdition`, `evidenceCity`, `evidenceCountry` | The excerpt does not contain this fact. |
-| `unknownCountry` | The catalogue has no festival of this country yet. |
+| `unknownCountry` | The catalogue has no festival of this country. Check the code, then set `firstOfCountry`. |
 | `duplicateFestival` | The catalogue has the domain, the name or an alias. `detail` names the festivals. |
 | `identityChanged` | The first call for this name and host had another slug, country, city or address. Repeat it. |
 | `pageUnavailable` | The page could not be collected. `originBusy` and `originPaused` pass by themselves. |
