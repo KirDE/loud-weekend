@@ -31,6 +31,7 @@ import { useLanguage } from "./LanguageProvider";
 import { editionOnHiatus } from "@/lib/edition-lifecycle";
 import { EditionLifecycleNotice } from "./EditionLifecycleNotice";
 import { ticketPresentation } from "@/lib/tickets";
+import { pluralForm } from "@/lib/festival-count";
 
 // Public route bodies use the selected UI language; their server routes and SEO
 // metadata remain independent of the saved preference and unchanged.
@@ -45,7 +46,8 @@ const copy = {
     future: "Future tracking",
     futureEmpty: "No officially announced future editions are being tracked yet.",
     datesTba: "Dates TBA",
-    archivedArtists: (n: number) => n + " archived artists",
+    archivedArtists: (n: number) =>
+      n + pluralForm("en", n, { one: " archived artist", other: " archived artists" }),
     openEdition: "Open edition →",
     editionCalendar: "Download edition calendar (.ics)",
     editionYear: "EDITION YEAR",
@@ -53,9 +55,10 @@ const copy = {
     records: (n: number) =>
       n +
       " provenance-aware " +
-      (n === 1 ? "record" : "records") +
+      pluralForm("en", n, { one: "record", other: "records" }) +
       ". TBA means the official source has not yet published the field.",
-    artistsRecorded: (n: number) => n + " artists recorded",
+    artistsRecorded: (n: number) =>
+      n + pluralForm("en", n, { one: " artist recorded", other: " artists recorded" }),
     archiveBack: "← Archive and future tracking",
     backEdition: (year: number) => "← " + year + " editions",
     states: {
@@ -107,15 +110,18 @@ const copy = {
     future: "Künftige Ausgaben",
     futureEmpty: "Derzeit werden keine offiziell angekündigten künftigen Ausgaben verfolgt.",
     datesTba: "Termine offen",
-    archivedArtists: (n: number) => n + " archivierte Künstler",
+    archivedArtists: (n: number) =>
+      n + pluralForm("de", n, { one: " archivierter Künstler", other: " archivierte Künstler" }),
     openEdition: "Ausgabe öffnen →",
     editionCalendar: "Ausgabekalender herunterladen (.ics)",
     editionYear: "AUSGABEJAHR",
     editionHeading: (year: number) => "Festivalausgaben " + year,
     records: (n: number) =>
       n +
-      " Ausgaben mit Quellenangaben. Offene Angaben wurden von offizieller Seite noch nicht veröffentlicht.",
-    artistsRecorded: (n: number) => n + " erfasste Künstler",
+      pluralForm("de", n, { one: " Ausgabe", other: " Ausgaben" }) +
+      " mit Quellenangaben. Offene Angaben wurden von offizieller Seite noch nicht veröffentlicht.",
+    artistsRecorded: (n: number) =>
+      n + pluralForm("de", n, { one: " erfasster Künstler", other: " erfasste Künstler" }),
     archiveBack: "← Archiv und künftige Ausgaben",
     backEdition: (year: number) => "← Ausgaben " + year,
     states: {

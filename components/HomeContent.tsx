@@ -9,7 +9,7 @@ import type { Festival } from "@/lib/domain/festival";
 import { SeasonNavigation } from "./SeasonNavigation";
 import { FestivalExplorer } from "./FestivalExplorer";
 import { useLanguage } from "./LanguageProvider";
-import { festivalNoun } from "@/lib/festival-count";
+import { countedNoun, festivalNoun } from "@/lib/festival-count";
 import { hasAnnouncedLineup } from "@/lib/festival-lineup";
 
 const seasonEyebrow = {
@@ -54,7 +54,7 @@ export function HomeContent({
             <strong>{announced}</strong> {t("withActs")}
           </span>
           <span>
-            <strong>{countries}</strong> {t("countries")}
+            <strong>{countries}</strong> {countedNoun(language, countries, "country")}
           </span>
         </div>
         <SeasonNavigation years={years} />

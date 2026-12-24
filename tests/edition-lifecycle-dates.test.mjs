@@ -11,7 +11,7 @@ import {
   festivalOverlapsMonth,
   formatFestivalDateRange,
 } from "../lib/festival-dates.ts";
-import { festivalNoun } from "../lib/festival-count.ts";
+import { countedNoun, festivalNoun } from "../lib/festival-count.ts";
 import { FestivalDetail } from "../components/FestivalDetail.tsx";
 import { FestivalExplorer } from "../components/FestivalExplorer.tsx";
 import { EditionLifecycleNotice } from "../components/EditionLifecycleNotice.tsx";
@@ -248,7 +248,7 @@ for (const locale of ["en", "de", "ru"]) {
     const detail = render(locale, h(ArtistDetail, { artist, appearances: [paused, active] }));
     assert.match(detail, /Active Festival/);
     assert.doesNotMatch(detail, /Rock en Seine/);
-    assert.ok(detail.includes(translate(locale, "europeanFestival")));
+    assert.ok(detail.includes(`1 ${countedNoun(locale, 1, "europeanFestival")}`));
     const allPaused = render(locale, h(ArtistDetail, { artist, appearances: [paused] }));
     assert.doesNotMatch(allPaused, /href="\/festivals\//);
     const description = festivalDescription(paused, locale);

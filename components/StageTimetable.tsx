@@ -16,6 +16,7 @@ import {
   isRepeatedTimetableTime,
   timetableLocalDateTime,
 } from "@/lib/timetables";
+import { pluralForm } from "@/lib/festival-count";
 
 const copy: Record<
   Language,
@@ -37,7 +38,9 @@ const copy: Record<
       "No verified timetable is published yet. Stages and local tim" +
       "es will appear after an official schedule is checked.",
     archivedEmpty: "No verified timetable is available for this archived edition.",
-    performances: (count) => `${count} verified performances · local festival time`,
+    performances: (count) =>
+      `${count} verified ${pluralForm("en", count, { one: "performance", other: "performances" })}` +
+      " · local festival time",
     checked: "Checked",
     conflict:
       "More than one artist is listed for the same stage and start time. Check the official timetable.",
@@ -51,7 +54,9 @@ const copy: Record<
       "Noch kein bestätigter Zeitplan veröffentlicht. Bühnen und Or" +
       "tszeiten erscheinen nach Prüfung des offiziellen Plans.",
     archivedEmpty: "Für diese archivierte Ausgabe liegt kein bestätigter Zeitplan vor.",
-    performances: (count) => `${count} bestätigte Auftritte · Ortszeit des Festivals`,
+    performances: (count) =>
+      `${count} ${pluralForm("de", count, { one: "bestätigter Auftritt", other: "bestätigte Auftritte" })}` +
+      " · Ortszeit des Festivals",
     checked: "Geprüft",
     conflict:
       "Mehrere Künstler sind zur selben Startzeit auf derselben Bühne eingetragen. Prüfe den offiziellen Bühnenplan.",

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { CountryContent } from "@/components/PublicCatalogPages";
 import { getCatalog } from "@/lib/catalog/repository";
+import { pluralForm } from "@/lib/festival-count";
 export const dynamic = "force-dynamic";
 export const dynamicParams = true;
 export async function generateMetadata({
@@ -17,7 +18,7 @@ export async function generateMetadata({
         title: `Rock and metal festivals in ${items[0].country}`,
         description:
           `Official sources and edition information for ${items.length} festival ` +
-          `records in ${items[0].country}.`,
+          `${pluralForm("en", items.length, { one: "record", other: "records" })} in ${items[0].country}.`,
         alternates: { canonical: `/countries/${code.toLowerCase()}/` },
       }
     : {};

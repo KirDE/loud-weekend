@@ -19,6 +19,7 @@ import { SeasonNavigation } from "./SeasonNavigation";
 import { calendarEligible, calendarFile, isCalendarAttendance } from "@/lib/planning";
 import { editionOnHiatus } from "@/lib/edition-lifecycle";
 import { publicHistoryCopy } from "@/lib/catalog/public-history-copy";
+import { countedNoun } from "@/lib/festival-count";
 import { useLanguage, translate, type Language } from "./LanguageProvider";
 
 type PlannerLabels = {
@@ -27,7 +28,6 @@ type PlannerLabels = {
   intro: string;
   clear: string;
   calendar: string;
-  saved: (count: number) => string;
   empty: string;
   emptyHelp: string;
   datesTba: string;
@@ -38,7 +38,6 @@ type PlannerLabels = {
   download: string;
   selection: string;
   build: string;
-  artists: (count: number) => string;
   favorites: string;
   attendance: string;
   creating: string;
@@ -62,7 +61,6 @@ const plannerLabels: Record<Language, PlannerLabels> = {
       "Saved in this browser by default. Sign in below only if you want explicit cross-device sync.",
     clear: "Clear local data",
     calendar: "PERSONAL CALENDAR",
-    saved: (count) => `${count} saved ${count === 1 ? "festival" : "festivals"}`,
     empty: "No festivals saved yet.",
     emptyHelp: "Open a festival and choose Save, Going, or Maybe.",
     datesTba: "Dates TBA",
@@ -73,7 +71,6 @@ const plannerLabels: Record<Language, PlannerLabels> = {
     download: "Download calendar (.ics)",
     selection: "SELECTION PLAYLIST",
     build: "Build your lineup",
-    artists: (count) => `${count} ${count === 1 ? "artist" : "artists"}`,
     favorites: "My artists",
     attendance: "Attendance for",
     creating: "Creating…",
@@ -100,8 +97,6 @@ const plannerLabels: Record<Language, PlannerLabels> = {
       "Standardmäßig in diesem Browser gespeichert. Melde dich nur für eine geräteübergreifende Synchronisierung an.",
     clear: "Lokale Daten löschen",
     calendar: "PERSÖNLICHER KALENDER",
-    saved: (count) =>
-      `${count} gespeicherte${count === 1 ? "s" : ""} Festival${count === 1 ? "" : "s"}`,
     empty: "Noch keine Festivals gespeichert.",
     emptyHelp: "Öffne ein Festival und wähle Speichern, Dabei oder Vielleicht.",
     datesTba: "Termine offen",
@@ -112,7 +107,6 @@ const plannerLabels: Record<Language, PlannerLabels> = {
     download: "Kalender herunterladen (.ics)",
     selection: "PLAYLIST-AUSWAHL",
     build: "Stelle dein Line-up zusammen",
-    artists: (count) => `${count} Künstler`,
     favorites: "Meine Künstler",
     attendance: "Teilnahme an",
     creating: "Wird erstellt…",
@@ -140,7 +134,6 @@ const plannerLabels: Record<Language, PlannerLabels> = {
       "По умолчанию данные сохраняются в этом браузере. Войдите только для синхронизации между устройствами.",
     clear: "Удалить локальные данные",
     calendar: "ЛИЧНЫЙ КАЛЕНДАРЬ",
-    saved: (count) => `${count} сохранённых фестивалей`,
     empty: "Фестивали ещё не сохранены.",
     emptyHelp: "Откройте фестиваль и выберите «Сохранить», «Пойду» или «Возможно».",
     datesTba: "Даты уточняются",
@@ -151,7 +144,6 @@ const plannerLabels: Record<Language, PlannerLabels> = {
     download: "Скачать календарь (.ics)",
     selection: "ПЛЕЙЛИСТ ПО ВЫБОРУ",
     build: "Соберите свой лайнап",
-    artists: (count) => `${count} артистов`,
     favorites: "Мои артисты",
     attendance: "Посещение",
     creating: "Создание…",
@@ -597,7 +589,9 @@ export function PlannerPage({
             <div className="sectionHeading">
               <div>
                 <div className="eyebrow">{t.calendar}</div>
-                <h2>{t.saved(planned.length)}</h2>
+                <h2>
+                  {planned.length} {countedNoun(language, planned.length, "savedFestival")}
+                </h2>
               </div>
             </div>
             {!planned.length && (
@@ -671,7 +665,9 @@ export function PlannerPage({
                 <div className="eyebrow">{t.selection}</div>
                 <h2>{t.build}</h2>
               </div>
-              <span>{t.artists(artists.length)}</span>
+              <span>
+                {artists.length} {countedNoun(language, artists.length, "artist")}
+              </span>
             </div>
             <div className="playlistFestivalGrid">
               {playlistChoices.map((f) => {

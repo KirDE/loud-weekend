@@ -15,6 +15,7 @@ import { LocalPlannerProvider } from "../components/LocalPlanner";
 import { festival } from "./support/catalog";
 import { hasAvailableTickets } from "../lib/tickets";
 import { festivalSetlistHistoryUrl } from "../lib/setlist-history";
+import { announcedActs } from "../lib/festival-count";
 import { homeMetadata } from "../lib/home-metadata";
 
 const similar = { ...festival, slug: "similar-fest", name: "Similar Fest" };
@@ -593,7 +594,7 @@ for (const language of ["en", "de", "ru"] as const) {
       );
       assert.equal(html.split(`>${badge}</span>`).length - 1, 2);
       assert.equal(html.includes(translate(language, "datesTba")), hasActs);
-      if (hasActs) assert.ok(html.includes(`48 ${translate(language, "announcedActs")}`));
+      if (hasActs) assert.ok(html.includes(`<span>${announcedActs(language, 48)}</span>`));
     }
   });
 }
