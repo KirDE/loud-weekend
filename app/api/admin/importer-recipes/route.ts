@@ -48,6 +48,7 @@ import {
   programCandidateReviewEvent,
   programRepairEvent,
 } from "@/lib/ingestion/recipes/import-event";
+import { listPendingRecipeCandidates } from "@/lib/ingestion/recipes/pending-candidates";
 import {
   approveProgramCandidateReview,
   inspectProgramCandidateReview,
@@ -438,15 +439,7 @@ async function execute(command: z.infer<typeof input>, actorId: string): Promise
       return reply({ receipt: await findRecipeActivationReceipt(db, { ...command, actorId }) });
     case "pending":
       return reply({
-        candidates: await db.ingestionCandidate.findMany({
-          where: {
-            reviewState: "PENDING",
-            attempt: { status: "REVIEW", recipeCapture: { sourceId: command.sourceId } },
-          },
-          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-          take: 50,
-          select: { id: true, createdAt: true },
-        }),
+        candidates: await listPendingRecipeCandidates(db, { ...command, actorId }),
       });
     case "candidate": {
       const result = await inspectStagedRecipeReview(db, { ...command, actorId });

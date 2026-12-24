@@ -2004,7 +2004,8 @@ test("administrator recipe API previews, selects and rolls back an exact fixture
   assert.equal(pending.status, 200);
   const { candidates } = await pending.json();
   assert.equal(candidates.length, 1);
-  const [{ id: candidateId }] = candidates;
+  const [{ id: candidateId, decidable }] = candidates;
+  assert.equal(decidable, true);
   const readCandidate = { operation: "candidate", candidateId };
   const read = await post(admin, readCandidate);
   assert.equal(read.status, 200);

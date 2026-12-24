@@ -67,7 +67,8 @@ importer. Keep source extraction and evidence locations in the program.
 Register the exact immutable revision and review the full source scope before
 selection. The approval includes the fields and effects covered by the source
 and the current-edition and ordinary-admission evidence needed to check the
-program's output.
+program's output. An import never changes an edition status of `confirmed`.
+Only an administrator can.
 
 A reviewed direct source may additionally opt into `reviewRosterAdditions` under
 `reviewOnly`. This scope requires an exact audit for publication, manual review
@@ -109,8 +110,8 @@ artists. The lineup and headliner fields may stay optional. The decision also
 covers the first line-up of a `TBA` edition whose dates are already published. A
 bill without ranks may repeat a known headliner, who keeps that billing. A
 changed status, city or ticket fact does not block the decision and stays
-unpublished until the next ordinary run. A removal, a billing change or a changed
-date still blocks it.
+unpublished until the next ordinary run. A `confirmed` status also stays after
+that run. A removal, a billing change or a changed date still blocks it.
 
 One direct HTML program may carry a separate `verification` source. The
 source authority audit and selection bind its SHA-256. The same sandbox
