@@ -98,7 +98,6 @@ test("durable pending evidence/read/replay has NO catalogue, health, provider or
       db.catalogPublication.count(),
       db.catalogPlaylistRefresh.count(),
       db.ingestionNotificationOutbox.count(),
-      db.ingestionSourceState.count(),
     ]);
   const priorCounts = await counts();
   const row = await stage(db, input());

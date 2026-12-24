@@ -653,7 +653,6 @@ test("shadow uses the shared transport budget without changing ingestion or publ
     "ImporterRecipeCaptureRun",
     "ImporterRecipeCaptureBody",
     "IngestionRun",
-    "IngestionSourceState",
     "IngestionAttempt",
     "IngestionCandidate",
     "IngestionEvidence",
@@ -1851,7 +1850,6 @@ test("attempt captures belong to one live claim and remain readable after rollba
   const festivalSlug = before.festivalSlug;
   const readEffects = async () => ({
     reviewQueue: (await readReviewQueue(db)).entries,
-    sourceStates: await db.ingestionSourceState.count(),
     queued: await db.operationalState.count(),
     publications: await db.catalogPublication.count(),
     notifications: await db.ingestionNotificationOutbox.count(),

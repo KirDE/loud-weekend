@@ -73,7 +73,6 @@ test("a stored observation is listed and read as pending without catalogue or pr
   const pubs = await db.catalogPublication.count();
   const jobs = await db.catalogPlaylistRefresh.count();
   const notifications = await db.ingestionNotificationOutbox.count();
-  const sources = await db.ingestionSourceState.count();
   assert.deepEqual(await listTicketOfferReviewEditions(db), []);
   await storeTicketOffers(db, input());
   assert.deepEqual(await listTicketOfferReviewEditions(db), [{ id: editionId, year: 2027 }]);
@@ -90,7 +89,6 @@ test("a stored observation is listed and read as pending without catalogue or pr
   assert.equal(await db.catalogPublication.count(), pubs);
   assert.equal(await db.catalogPlaylistRefresh.count(), jobs);
   assert.equal(await db.ingestionNotificationOutbox.count(), notifications);
-  assert.equal(await db.ingestionSourceState.count(), sources);
 });
 test("the newest observation wins without rewriting history", async () => {
   await storeTicketOffers(db, input(1));
@@ -158,7 +156,6 @@ test("explicit review validates revision and authorization, audits and supports 
     db.catalogPublication.count(),
     db.catalogPlaylistRefresh.count(),
     db.ingestionNotificationOutbox.count(),
-    db.ingestionSourceState.count(),
   ]);
   try {
     const row = await db.ticketOfferProposalSnapshot.findFirstOrThrow({
@@ -350,7 +347,6 @@ test("explicit review validates revision and authorization, audits and supports 
         db.catalogPublication.count(),
         db.catalogPlaylistRefresh.count(),
         db.ingestionNotificationOutbox.count(),
-        db.ingestionSourceState.count(),
       ]),
       counts,
     );

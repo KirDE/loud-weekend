@@ -7,11 +7,7 @@ import {
   completeRecipeSourceLease,
   type SourceLeaseCompletion,
 } from "../lease.ts";
-import {
-  createIngestionRun,
-  finishIngestionRun,
-  recordSuccessfulIngestionCheck,
-} from "../repository.ts";
+import { createIngestionRun, finishIngestionRun } from "../repository.ts";
 import { requiresProgramCandidateDateDecision, INGESTION_SCHEMA_VERSION } from "../types.ts";
 import {
   advanceArchiveReviewEpisode,
@@ -214,7 +210,6 @@ async function stageReview(
           const evidence = { observedAt, urls: [url] };
           await recordConfirmedDates(tx, match.baseline, unchangedDates, () => evidence);
         }
-        await recordSuccessfulIngestionCheck(tx, festivalSlug, endedAt, stored.id);
         await finishIngestionRun(tx, run.id, endedAt);
         await tx.adminAuditEntry.create({
           data: {
@@ -311,20 +306,6 @@ export function completeStagedRecipeReview(
           );
       if (!acknowledged)
         return { status: "blocked" as const, reason: "candidateNotPending" as const };
-      const successfulAttempt =
-        match.archiveWatch || match.datePlan || match.programCandidate
-          ? await tx.ingestionCandidate.findUniqueOrThrow({
-              where: { id: candidateId },
-              select: { attemptId: true },
-            })
-          : undefined;
-      if (successfulAttempt)
-        await recordSuccessfulIngestionCheck(
-          tx,
-          match.festivalSlug,
-          now,
-          successfulAttempt.attemptId,
-        );
       const lineup = match.reviewScope === "scopedLineupAdditions";
       const admission = outcome === "success" && match.admissionObservation;
       const dates = outcome === "success" && match.datePlan && match.datePlan.changes.length > 0;
@@ -379,7 +360,6 @@ export function completeStagedRecipeReview(
           : undefined;
       let diagnosticEpisode: string | undefined;
       if (
-        successfulAttempt &&
         candidatePlan?.status === "planned" &&
         (completePlanSha256 ||
           ((admissionWarning || candidatePlan.result.changes.length === 0) &&
@@ -400,8 +380,12 @@ export function completeStagedRecipeReview(
               })
             : undefined;
         diagnosticEpisode = diagnostic?.episodeSha256;
+        const { attemptId } = await tx.ingestionCandidate.findUniqueOrThrow({
+          where: { id: candidateId },
+          select: { attemptId: true },
+        });
         await recordProgramCandidateAcknowledgement(tx, {
-          attemptId: successfulAttempt.attemptId,
+          attemptId,
           checkedAt: now,
           captureId,
           attemptPinId: attempt.id,

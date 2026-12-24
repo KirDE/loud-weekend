@@ -143,7 +143,7 @@ export async function moveRecipeSource(
         UPDATE "FestivalSource" s
         SET url = ${url},
           "followLinkPattern" = CASE WHEN ${Boolean(clearFollowLink)} THEN NULL ELSE "followLinkPattern" END,
-          "httpEtag" = NULL, "httpLastModified" = NULL, ${clearOldClaim},
+          ${clearOldClaim},
           "legacyReviewAfter" = greatest(clock_timestamp() AT TIME ZONE 'UTC', "lastAttemptAt")
         WHERE s.id = ${sourceId} AND ${noLiveLease} AND ${hasCurrentEdition}
       `;

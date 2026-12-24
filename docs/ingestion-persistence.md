@@ -18,9 +18,10 @@ records the values and acts it actually replaced.
 A publication without complete, valid details shows only the changed category. Never derive a missing earlier
 value from the current catalogue.
 
-Operational queries are exported by `lib/ingestion/repository.ts`: latest result, run history,
-candidate history and diff history per festival. `IngestionSourceState.lastSuccessfulCheck` is
-updated in the same transaction as every successful attempt, so scheduling survives deployments.
+A source is due when `FestivalSource.nextRunAt` is empty or has passed. A scheduled check stores its next time
+there, from `cadenceSeconds` or the backoff after a failure, so scheduling survives deployments. The public check
+date is `IngestionAttempt.endedAt` of the newest run that
+[proves the source](ingestion-health.md#public-source-checks).
 
 For bounded, read-only agent triage exports and the independent verification workflow,
 see [Agent-owned ingestion review queue](ingestion-agent-review.md).

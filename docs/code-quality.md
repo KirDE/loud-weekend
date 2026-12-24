@@ -75,10 +75,14 @@ New schema migrations must remain structural and new source must satisfy the sam
 unrelated statements. `integration-tests` compares the two; run the same check on a migrated disposable database:
 
 ```bash
-npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script |
+  diff -B -I '^--' prisma/pending-drops.sql -
 ```
 
-Exit code 2 lists the differences. Correct the schema when the database is right, and add a migration when it is not.
+Exit code 1 lists the differences. Correct the schema when the database is right, and add a migration when it is not.
+`prisma/pending-drops.sql` is the only exception: the exact statements for the table and columns that the code no
+longer uses and a later release drops. Leave them out of any other generated migration. The migration that drops
+them deletes the file and replaces `--script` and the `diff` with `--exit-code`.
 Prisma does not compare partial indexes, check constraints, triggers, deferrable keys and index operator
 classes. Only the migrations define them.
 
