@@ -30,7 +30,7 @@ stores no observation (removed artist, conflict, provider failure), the summary 
 its time in `failedChecks`, so the artist waits behind older checks instead of filling
 every batch. `providerStopped` is true when a rate limit, missing or rejected credentials
 or a transport failure ended the requests of the run, or while the
-[Spotify pause](playlist-provider-workers.md) shared with the playlist job lasts.
+[Spotify pause](playlist-provider-workers.md) shared by the Spotify jobs lasts.
 This order, the request limit and the failed checks live in
 `lib/catalog/artist-batch.ts`, which knows no provider; other
 jobs that work through all artists should use it too. A failed run logs one line with a
@@ -38,6 +38,16 @@ known reason or the error type and codes; it never logs driver messages, connect
 details or provider responses.
 The original artist-enrichment integration remains available for ad-hoc refreshes.
 Only existing SPOTIFY_CLIENT_ID / SPOTIFY_CLIENT_SECRET configuration is used.
+
+The hourly `artist-identities` job (`scripts/resolve-artist-identities.mjs`) looks up each
+catalogue artist in Spotify and MusicBrainz and stores the evidence in OperationalState.
+It repeats a completed lookup without a single match after 30 days, because providers add
+links later. New artists come first; repeated lookups, oldest first, use only the rest of
+the batch. An artist that already has a Spotify identity in the catalogue is not looked up
+again. In the job output, `repeated.lookedUp` counts the completed repeated lookups of the
+run and `repeated.linked` those that found a link. `providerStopped` is true when a rate
+limit or the Spotify pause ended the Spotify requests of the run. Artists that were not
+looked up then stay due. The second step asks only MusicBrainz and goes on.
 
 Canonical identities may be filled from the resolver's single cross-provider
 match only when both provider names exactly agree, MusicBrainz explicitly links

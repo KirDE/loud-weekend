@@ -34,13 +34,15 @@ playlist discovery does a wait of up to 60 seconds itself if it ends within the 
 eight minutes, because the worker stops a discovery after ten. Any other wait ends the
 run and keeps the finished artists. The state `playlist-provider-quota:spotify:v1` then
 stores when the pause ends, at most 24 hours later. Until that time the playlist job
-claims no Spotify work and the hourly [statistics job](artist-lineup-sorts-spotify-stats.md)
-sends no request. A shorter answer never shortens a stored pause. A playlist run that is
-already working when the statistics job stores a pause ends with its own next refusal.
+claims no Spotify work, and the hourly
+[statistics and `artist-identities` jobs](artist-lineup-sorts-spotify-stats.md) send no
+request to Spotify. A shorter answer never shortens a stored pause. A playlist run that is
+already working when another job stores a pause ends with its own next refusal.
 A playlist update never repeats a refused request in the same run: a long wait is stored
 (reason `spotify_paused`), after a short one the normal retry follows. The statistics job
-stores every wait. The `artist-identities` job and requests of visitors and administrators
-do not read the pause.
+stores every wait. The `artist-identities` job does one wait of up to 60 seconds per
+request itself and stores any other. Requests of visitors and administrators do not read
+the pause.
 
 ## Quota and useful work
 
