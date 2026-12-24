@@ -123,6 +123,21 @@ executes the archive's actual Node binary before changing releases, timers, or
 assets, and fails closed with the loader error and a provisioning hint if any
 shared library is missing. It does not install host packages automatically.
 
+## Browser security headers
+
+`next.config.ts` sends the same security headers with every page, API response and static file:
+HTTPS-only access (`Strict-Transport-Security`), no content-type guessing, no display inside
+another site's frame, no foreign `<base>` and no plugin content. The content policy does not
+restrict scripts, styles, images or connections.
+
+A browser remembers HTTPS-only access for one day after its last visit. During that day visitors
+cannot click past a certificate error. After a release has run without HTTPS problems, the
+operator can raise `max-age` in steps: one week, one month, then one year. Add `includeSubDomains`
+or `preload` only after every subdomain serves HTTPS; a preload entry takes months to remove.
+
+A header in `next.config.ts` replaces the same header from a route handler. Do not add a site-wide
+`Referrer-Policy` there: the sign-in callback, calendar feed and analytics routes send `no-referrer`.
+
 ## Automatic container release and migrations
 
 Every push to `main`, including a merged PR, starts **Deploy production**.
