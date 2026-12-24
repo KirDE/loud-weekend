@@ -38,6 +38,14 @@ parking or arrival by camper. Its heading only names the kind. A price or condit
 Do not restore a release that does not know the kind of an approved fact: it can show neither the page of
 that festival nor any page with the festival comparison.
 
+## Archived editions
+
+Name, country, city, website and coordinates belong to the festival, and a publication changes them for the
+current and the tracked editions. When an edition becomes `ARCHIVED`, a database trigger copies these values into
+`EditionArchivedFestival`, and every public reader prefers that row. A publication never changes it. To correct a
+past edition, change its own row in a separately reviewed step. The trigger removes the row when the edition
+leaves the state `ARCHIVED`. Genres and the logo are still shared by all editions.
+
 ## Source notes on edition pages
 
 An edition page lists its stored `EditionProvenance` notes together with the newest published change of each

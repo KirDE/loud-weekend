@@ -77,6 +77,7 @@ export class DatabaseCatalogRepository implements CatalogRepository {
     const editionRows = await tx.festivalEdition.findMany({
       include: {
         festival: { include: { logo: { select: { festivalId: true } } } },
+        archivedFestival: true,
         venue: true,
         organizer: true,
         ...(includeComparisonTripFacts && {
@@ -151,6 +152,7 @@ export class DatabaseCatalogRepository implements CatalogRepository {
       });
     }
     const editions = editionRows.map((row) => {
+      const festival = row.archivedFestival ?? row.festival;
       const announced = row.lineup.filter(({ status }) => status === "ANNOUNCED");
       const headliners = announced
         .filter(({ billing }) => billing === "HEADLINER")
@@ -218,10 +220,10 @@ export class DatabaseCatalogRepository implements CatalogRepository {
           },
         }),
         slug: row.festival.slug,
-        name: row.festival.name,
-        country: row.festival.country,
-        countryCode: row.festival.countryCode,
-        city: row.festival.city ?? undefined,
+        name: festival.name,
+        country: festival.country,
+        countryCode: festival.countryCode,
+        city: festival.city ?? undefined,
         startDate: dateOnly(row.startDate),
         endDate: dateOnly(row.endDate),
         dateLabel: row.dateLabel ?? undefined,
@@ -247,7 +249,7 @@ export class DatabaseCatalogRepository implements CatalogRepository {
         row.finalLineupFingerprint === rosterFingerprint(row.id, row.lineup)
           ? { finalLineup: true as const }
           : {}),
-        officialUrl: row.festival.officialUrl,
+        officialUrl: festival.officialUrl,
         ...(row.festival.logo ? { hasLogo: true as const } : {}),
         ticketsUrl: row.ticketsUrl ?? undefined,
         status: lower(row.status),
@@ -263,14 +265,14 @@ export class DatabaseCatalogRepository implements CatalogRepository {
         updatedAt: row.sourceUpdatedAt.toISOString(),
         genres: row.festival.genres,
         coordinates:
-          row.festival.latitude === null || row.festival.longitude === null
+          festival.latitude === null || festival.longitude === null
             ? undefined
-            : { latitude: row.festival.latitude, longitude: row.festival.longitude },
+            : { latitude: festival.latitude, longitude: festival.longitude },
         venue: publicFestivalVenue(row.venue, {
           editionYear: row.year,
-          city: row.festival.city ?? undefined,
-          countryCode: row.festival.countryCode,
-          officialUrl: row.festival.officialUrl,
+          city: festival.city ?? undefined,
+          countryCode: festival.countryCode,
+          officialUrl: festival.officialUrl,
         }),
         timetable: row.timetable.length
           ? row.timetable.map((performance): TimetableEntry => {
@@ -286,7 +288,7 @@ export class DatabaseCatalogRepository implements CatalogRepository {
                 timeZone: performance.timeZone ?? "UTC",
                 sourcePerformanceId: performance.sourcePerformanceId ?? undefined,
                 status: performance.status === "CANCELLED" ? "cancelled" : "scheduled",
-                sourceUrl: performance.sourceUrl ?? row.festival.officialUrl,
+                sourceUrl: performance.sourceUrl ?? festival.officialUrl,
                 observedAt: instant(performance.observedAt) ?? row.sourceUpdatedAt.toISOString(),
               };
               const { startsAt, endsAt, timeZone, sourceUrl, observedAt } = performance;

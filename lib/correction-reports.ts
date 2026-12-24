@@ -18,18 +18,21 @@ async function resolveTarget(database: PrismaClient, input: CorrectionReportInpu
         year: true,
         ticketsUrl: true,
         festival: { select: { name: true, officialUrl: true } },
+        archivedFestival: { select: { name: true, officialUrl: true } },
       },
     });
     return edition
       ? {
-          targetName: edition.festival.name,
+          targetName: (edition.archivedFestival ?? edition.festival).name,
           editionId: edition.id,
           editionYear: edition.year,
           artistId: null,
-          knownUrls:
-            input.kind === "TICKETS"
-              ? [edition.festival.officialUrl, edition.ticketsUrl]
-              : [edition.festival.officialUrl],
+          knownUrls: [
+            // The page of an archived edition links the website of its year, which may be offline today.
+            edition.archivedFestival?.officialUrl ?? null,
+            edition.festival.officialUrl,
+            input.kind === "TICKETS" ? edition.ticketsUrl : null,
+          ],
         }
       : null;
   }

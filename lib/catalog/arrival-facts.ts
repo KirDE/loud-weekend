@@ -36,7 +36,7 @@ export async function readArrivalFacts(
       editionYear: item.editionYear,
       edition: {
         year: item.editionYear,
-        festival: { slug: item.slug, officialUrl: item.officialUrl, countryCode: item.countryCode },
+        festival: { slug: item.slug },
       },
     },
     select: arrivalFactSelect,

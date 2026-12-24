@@ -39,7 +39,14 @@ export async function readSharedPlanFestivals(
           editions: {
             where: publicEditionWhere,
             orderBy: { year: "asc" },
-            select: { id: true, year: true, recordState: true, startDate: true, endDate: true },
+            select: {
+              id: true,
+              year: true,
+              recordState: true,
+              startDate: true,
+              endDate: true,
+              archivedFestival: { select: { name: true, city: true, officialUrl: true } },
+            },
           },
         },
       });
@@ -55,6 +62,10 @@ export async function readSharedPlanFestivals(
         const item = { ...festival, city: city ?? undefined };
         const listed = editions.map((edition) => ({
           ...item,
+          ...(edition.archivedFestival && {
+            ...edition.archivedFestival,
+            city: edition.archivedFestival.city ?? undefined,
+          }),
           editionYear: edition.year,
           startDate: dateOnly(edition.startDate),
           endDate: dateOnly(edition.endDate),
