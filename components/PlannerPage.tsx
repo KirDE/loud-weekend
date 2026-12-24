@@ -403,9 +403,15 @@ export function PlannerPage({
     selectionKey?: string;
     unconfirmed?: boolean;
   }>({ status: "idle" });
-  const planned = festivals.filter(
-    (f) => p.favoriteFestivals.includes(f.slug) || p.editionAttendance(f.slug, f.editionYear),
-  );
+  // By first day, then name. Rows that show no date come last.
+  const firstDay = (f: Festival) => (!editionOnHiatus(f) && f.startDate) || "9999";
+  const planned = festivals
+    .filter(
+      (f) => p.favoriteFestivals.includes(f.slug) || p.editionAttendance(f.slug, f.editionYear),
+    )
+    .sort(
+      (a, b) => firstDay(a).localeCompare(firstDay(b)) || a.name.localeCompare(b.name, language),
+    );
   const currentBySlug = new Map(festivals.map((f) => [f.slug, f]));
   const playlistChoices = [...currentBySlug.values()].sort((a, b) =>
     a.name.localeCompare(b.name, language),
@@ -468,13 +474,11 @@ export function PlannerPage({
     }
     p.setPlaylistExclusions([...next]);
   }
-  const dated = planned
-    .filter(
-      (festival) =>
-        isCalendarAttendance(p.editionAttendance(festival.slug, festival.editionYear)) &&
-        calendarEligible(festival),
-    )
-    .sort((a, b) => a.startDate!.localeCompare(b.startDate!));
+  const dated = planned.filter(
+    (festival) =>
+      isCalendarAttendance(p.editionAttendance(festival.slug, festival.editionYear)) &&
+      calendarEligible(festival),
+  );
   const calendarYear = dated[0]?.editionYear;
   const calendarFilename =
     calendarYear && dated.every((festival) => festival.editionYear === calendarYear)

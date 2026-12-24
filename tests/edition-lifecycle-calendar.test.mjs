@@ -249,6 +249,36 @@ for (const locale of ["en", "de", "ru"]) {
       ["Ärger Fest", "Beta Fest", "Zeta Fest"],
     );
   });
+  test(`the saved plan follows the calendar, then the name, with undated rows last in ${locale}`, () => {
+    const saved = (name, startDate, overrides) => ({
+      ...active,
+      slug: name.toLowerCase().replaceAll(" ", "-"),
+      name,
+      startDate,
+      endDate: startDate,
+      ...overrides,
+    });
+    const items = [
+      saved("Zulu Undated"),
+      saved("Late Fest", "2028-01-05", { editionYear: 2028 }),
+      paused,
+      saved("Zeta Fest", "2027-09-10"),
+      saved("Ärger Fest", "2027-09-10"),
+      saved("Alpha Undated"),
+    ];
+    const favoriteFestivals = items.map(({ slug }) => slug);
+    const seasonAttendance = { "2028:late-fest": "maybe" };
+    const attendance = { "zeta-fest": "going", "ärger-fest": "going" };
+    const html = readyPlanner(items, locale, { favoriteFestivals, attendance, seasonAttendance });
+    assert.deepEqual(
+      [...html.matchAll(/<article>.*?<strong>(.*?)<\/strong>/g)].map(([, name]) => name),
+      ["Ärger Fest", "Zeta Fest", "Late Fest", "Alpha Undated", "Rock en Seine", "Zulu Undated"],
+    );
+    assert.deepEqual(
+      [...payload(html).matchAll(/^UID:(.*)-\d{4}@/gm)].map(([, slug]) => slug),
+      ["ärger-fest", "zeta-fest", "late-fest"],
+    );
+  });
   test(`actual planning tools suppress calendar/timetable and do not promise a pending date in ${locale}`, () => {
     const html = render(locale, h(PlanningTools, { item: paused, festivals: [paused, active] }));
     assert.ok(html.includes(language.translate(locale, "editionHiatus")));
