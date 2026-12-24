@@ -1911,7 +1911,7 @@ test("a previous claim consumes the first check even after the review pin clears
 for (const billed of ["headliners", "lineup"] as const) {
   test(`a bill that names only ${billed} gets the roster decision`, async (t) => {
     const fixture = await sourceFixture(t);
-    const { actorId, scope, where, baseline, edition } = fixture;
+    const { actorId, scope, where, baseline, edition, slug } = fixture;
     const { binding, recipe, roles, lead, act, requestFor } = fullAnnouncementFixture(fixture);
     const { headliners, lineup, ...common } = roles;
     const { startDate: start, endDate: end, ...rest } = common;
@@ -1966,7 +1966,19 @@ for (const billed of ["headliners", "lineup"] as const) {
     assert(ready.status === "ready", JSON.stringify(ready));
     const { decisionSha256 } = ready.intent;
     const approved = await reviewProgramRosterEvent(db, { actorId, event, decisionSha256 });
-    assert.equal(approved.status, "approved");
+    assert(approved.status === "approved");
+    assert.deepEqual(
+      await reviewProgramRosterEvent(db, { actorId, event, decisionSha256 }),
+      approved,
+    );
+    // Only the bill without a known act is the first line-up of this edition.
+    assert.deepEqual(
+      await db.catalogPlaylistRefresh.findMany({
+        where: { festivalSlug: slug },
+        select: { publicationId: true, status: true },
+      }),
+      billed === "headliners" ? [{ publicationId: approved.publicationId, status: "PENDING" }] : [],
+    );
     assert.deepEqual(
       (await baseline()).lineup.map(({ artist, billing }) => [artist.name, billing]).sort(),
       [[lead, "HEADLINER"], ...(billed === "lineup" ? [[act, "LINEUP"]] : [])],

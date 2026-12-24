@@ -6,9 +6,9 @@ import { AdminRequestError } from "../lib/admin-request-error.ts";
 import * as responses from "../lib/admin-responses.ts";
 
 // Execute the actual handler. Only the session, the decision and Next's background hook are injected.
-async function loadRoute(dependencies) {
+async function loadRoute(path, dependencies) {
   const source = await readFile(
-    new URL("../app/api/admin/changes/[id]/route.ts", import.meta.url),
+    new URL(`../app/api/admin/${path}/route.ts`, import.meta.url),
     "utf8",
   );
   const { code } = await transform(source, { loader: "ts", format: "cjs", target: "es2022" });
@@ -48,7 +48,7 @@ test("approving a line-up change leaves the queued playlist job to the provider 
     status: "APPROVED",
     playlistRefreshRequested: true,
   };
-  const { POST } = await loadRoute({
+  const { POST } = await loadRoute("changes/[id]", {
     "next/server": { NextResponse: Response, after: (callback) => background.push(callback) },
     "@/lib/admin-access": { currentAdmin: async () => ({ id: "synthetic-admin" }) },
     "@/lib/admin-request-error": { AdminRequestError },
@@ -71,4 +71,50 @@ test("approving a line-up change leaves the queued playlist job to the provider 
   assert.deepEqual(await response.json(), decided);
   assert.deepEqual(requests, []);
   assert.equal(logged.mock.callCount(), 0);
+});
+
+test("only an administrator can request playlists, for an explicit edition year", async () => {
+  const requests = [];
+  const administrator = { id: "synthetic-admin", email: "admin@example.test", role: "ADMIN" };
+  let actor;
+  let answer = { status: "queued", jobId: "synthetic-job" };
+  const database = {};
+  const { POST } = await loadRoute("playlists/[slug]", {
+    "@/lib/admin-access": {
+      currentAdmin: async (roles) => (roles.includes(actor?.role) ? actor : null),
+    },
+    "@/lib/admin-responses": responses,
+    "@/lib/api": { error: (message, status) => Response.json({ error: message }, { status }) },
+    "@/lib/catalog/playlist-refresh-request": {
+      requestPlaylistRefresh: async (db, input) => {
+        assert.equal(db, database);
+        requests.push(input);
+        if (answer instanceof Error) throw answer;
+        return answer;
+      },
+    },
+    "@/lib/db": { db: database },
+    "@/lib/request-origin": { rejectUntrustedOrigin: () => null },
+  });
+  const post = (query) =>
+    POST(new Request(`https://radar.example/api/admin/playlists/synthetic/${query}`), {
+      params: Promise.resolve({ slug: "synthetic" }),
+    });
+
+  assert.equal((await post("?year=2027")).status, 403);
+  actor = { ...administrator, role: "EDITOR" };
+  assert.equal((await post("?year=2027")).status, 403);
+  actor = administrator;
+  assert.equal((await post("")).status, 400);
+  assert.equal((await post("?year=1999")).status, 400);
+  assert.deepEqual(requests, []);
+
+  const queued = await post("?year=2027");
+  assert.equal(queued.status, 201);
+  assert.deepEqual(await queued.json(), answer);
+  assert.deepEqual(requests, [{ festivalSlug: "synthetic", editionYear: 2027, actor }]);
+  answer = { status: "waiting", jobId: "synthetic-job" };
+  assert.equal((await post("?year=2027")).status, 200);
+  answer = new AdminRequestError("not_found", "No current edition with announced artists");
+  assert.equal((await post("?year=2027")).status, 404);
 });

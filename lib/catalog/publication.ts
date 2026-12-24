@@ -1454,6 +1454,17 @@ async function publishReviewedRoster(
     where: { editionId: input.editionId },
     select: { artistId: true },
   });
+  // Only the first line-up of an edition starts its playlists. An operator can request a later refresh.
+  const firstLineup =
+    !previous.length &&
+    !(await db.festivalPlaylist.count({ where: { editionId: input.editionId } })) &&
+    !(await db.catalogPublication.count({
+      where: {
+        festivalSlug: input.festivalSlug,
+        editionYear: input.editionYear,
+        lineupChanged: true,
+      },
+    }));
   const fields: string[] = [];
   let latestObservation = 0;
   for (const { field, billing, group } of groups) {
@@ -1491,12 +1502,13 @@ async function publishReviewedRoster(
     affectedArtistIds,
     previousArtistIds: previous.map(({ artistId }) => artistId),
     evidence: input.evidence,
-    playlistRefreshDeferral: scopedEffects
-      ? undefined
-      : {
-          policy: "recipe-phase-1",
-          reason: "Additive recipe review does not generate or refresh playlists",
-        },
+    playlistRefreshDeferral:
+      scopedEffects || firstLineup
+        ? undefined
+        : {
+            policy: "recipe-phase-1",
+            reason: "Additive recipe review does not generate or refresh playlists",
+          },
   });
   if (scopedEffects && publication)
     await stagePublicationNotifications(db, publication, scopedEffects.notificationEvents);

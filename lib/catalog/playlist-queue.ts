@@ -55,7 +55,10 @@ function validate(owner: string, ttlMs: number) {
 
 // The publication is the dedupe key: repeated enqueue is a no-op. Publication
 // and initial queue row are normally inserted in one transaction by publication.ts.
-export async function enqueuePlaylistRefresh(db: PrismaClient, publicationId: string) {
+export async function enqueuePlaylistRefresh(
+  db: PrismaClient | Prisma.TransactionClient,
+  publicationId: string,
+) {
   const publication = await db.catalogPublication.findUnique({
     where: { id: publicationId },
     select: { festivalSlug: true, lineupChanged: true },
