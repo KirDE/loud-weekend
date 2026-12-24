@@ -24,10 +24,21 @@ Historical runbooks describing GitHub operational dispatch are superseded by
 
 ## Web app
 
+To run the site locally, install the Node.js version from `.node-version` and Docker, then start a disposable
+PostgreSQL 16 and fill it with synthetic festivals:
+
 ```bash
-npm install
+docker run -d --name loud-weekend-db -p 127.0.0.1:5432:5432 -e POSTGRES_USER=festival \
+  -e POSTGRES_PASSWORD=festival -e POSTGRES_DB=festival_integration postgres:16-alpine
+npm ci
+cp .env.example .env
+npx prisma migrate deploy
+npm run test:seed
 npm run dev
 ```
+
+Open <http://localhost:3000/>. Without Docker, create the same role, and the database owned by it, on a local
+PostgreSQL 16. The catalogue pages answer with HTTP 500 until the database is migrated and seeded.
 
 Production build:
 
@@ -59,14 +70,6 @@ the current static path and fallback until route parity and rollback are proven;
 do not delete static files or switch traffic as part of this migration. The
 current magic-byte/signature screening is deliberately shallow: it does not
 guarantee that an image decodes correctly and is not safe for untrusted uploads.
-
-Account and sync API routes require a Next.js server deployment plus PostgreSQL:
-
-```bash
-cp .env.example .env
-npx prisma migrate deploy
-npm run dev
-```
 
 Run the route-level integration suite against an isolated PostgreSQL database
 after applying the migrations:
@@ -137,8 +140,11 @@ fail closed. Source parsers are recipes stored in PostgreSQL;
 only small synthetic fixtures remain in the test suite.
 
 For a migrated **local disposable test/integration database**, `npm run test:seed`
-resets the test catalogue to synthetic browser-test content. This helper is not packaged in releases
-and must never be used for production. Production packaging always uses the database-owned runtime; see [runtime ownership](docs/runtime-ownership.md).
+resets the test catalogue to synthetic browser-test content. It reads `DATABASE_URL` from the environment or
+`.env` and refuses a remote host or a database name without `test` or `integration`. Importer tests leave
+recipe drafts that block the seed; run `npx prisma migrate reset --force` first in that case. This helper
+is not packaged in releases and must never be used for production. Production packaging always uses the
+database-owned runtime; see [runtime ownership](docs/runtime-ownership.md).
 
 Festival ingestion runs daily and selects sources according to their adaptive
 daily, three-day, weekly, or archived cadence. Run one fixture-backed source
