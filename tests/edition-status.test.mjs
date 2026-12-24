@@ -312,6 +312,16 @@ test("edition route keeps partial facts and localized badges in DE and RU", asyn
   assert.deepEqual(item, before);
 });
 
+test("the edition route links to the main festival page only when a current edition opens it", async () => {
+  const mainPage = /href="\/en\/festivals\/synthetic-fest\/?"/;
+  const archived = makeEdition({ editionYear: 2026, recordState: "archived" });
+  const current = makeEdition({ recordState: "current" });
+  const elsewhere = makeEdition({ slug: "other-fest", recordState: "current" });
+  for (const item of [archived, current])
+    assert.match(await renderEdition(item, [archived, current]), mainPage);
+  assert.doesNotMatch(await renderEdition(archived, [archived, elsewhere]), mainPage);
+});
+
 test("canonical route still rejects a missing edition", async () => {
   await assert.rejects(renderEdition(makeEdition(), []), /NEXT_NOT_FOUND/);
 });

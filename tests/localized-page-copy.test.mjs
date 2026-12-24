@@ -72,7 +72,7 @@ for (const [language, t] of Object.entries(expected)) {
     for (const item of [archived, current, tracking]) {
       const page = html(language, FestivalEditionContent, { item });
       const eyebrow = page.match(/<div class="eyebrow">(.*?)<\/div>/)[1];
-      assert.equal(eyebrow, `${t[item.recordState]} · DE`);
+      assert.equal(eyebrow, `${t[item.recordState]} · Sample City, ${t.country}`);
     }
   });
 

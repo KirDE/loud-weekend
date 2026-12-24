@@ -7,6 +7,7 @@ import { editionRecordCompleteness } from "@/lib/edition-status";
 import { editionSourceNotes, type FieldChange } from "@/lib/edition-source-notes";
 import { festivalDateInterval, formatFestivalDateRange } from "@/lib/festival-dates";
 import { lineupPresentation } from "@/lib/festival-lineup";
+import { festivalPlace } from "@/lib/festival-place";
 import { StageTimetable } from "./StageTimetable";
 import { LineupByDay } from "./LineupByDay";
 import { FestivalPlaylistActions } from "./FestivalPlaylistActions";
@@ -30,6 +31,7 @@ import { SeasonNavigation } from "./SeasonNavigation";
 import { useLanguage } from "./LanguageProvider";
 import { editionOnHiatus } from "@/lib/edition-lifecycle";
 import { EditionLifecycleNotice } from "./EditionLifecycleNotice";
+import { CorrectionReportForm } from "./CorrectionReportForm";
 import { ticketPresentation } from "@/lib/tickets";
 
 // Public route bodies use the selected UI language; their server routes and SEO
@@ -58,6 +60,7 @@ const copy = {
     artistsRecorded: (n: number) => n + " artists recorded",
     archiveBack: "← Archive and future tracking",
     backEdition: (year: number) => "← " + year + " editions",
+    mainPage: "Open main festival page →",
     states: {
       archived: "ARCHIVED EDITION",
       current: "CURRENT EDITION",
@@ -118,6 +121,7 @@ const copy = {
     artistsRecorded: (n: number) => n + " erfasste Künstler",
     archiveBack: "← Archiv und künftige Ausgaben",
     backEdition: (year: number) => "← Ausgaben " + year,
+    mainPage: "Hauptseite des Festivals öffnen →",
     states: {
       archived: "ARCHIVIERTE AUSGABE",
       current: "AKTUELLE AUSGABE",
@@ -180,6 +184,7 @@ const copy = {
     artistsRecorded: (n: number) => "Артистов в записи: " + n,
     archiveBack: "← Архив и будущие выпуски",
     backEdition: (year: number) => "← Выпуски " + year + " года",
+    mainPage: "Открыть основную страницу фестиваля →",
     states: {
       archived: "АРХИВНЫЙ ВЫПУСК",
       current: "ТЕКУЩИЙ ВЫПУСК",
@@ -374,6 +379,7 @@ export function EditionYearContent({
 
 export function FestivalEditionContent({
   item,
+  hasCurrentEdition = false,
   artistSlugs = {},
   lineupDayArtistSlugs = [],
   arrivalFacts = [],
@@ -384,6 +390,8 @@ export function FestivalEditionContent({
   playlistRefreshFailures,
 }: {
   item: FestivalEdition;
+  /** The main festival page exists only for a festival with a current edition. */
+  hasCurrentEdition?: boolean;
   artistSlugs?: Readonly<Record<string, string>>;
   lineupDayArtistSlugs?: readonly string[];
   arrivalFacts?: readonly PublicArrivalFact[];
@@ -393,7 +401,7 @@ export function FestivalEditionContent({
   playlist?: PlaylistStatus;
   playlistRefreshFailures?: PlaylistRefreshFailures;
 }) {
-  const { t, date, dateTime, range, translateLabel } = usePublicCopy();
+  const { t, date, dateTime, range, locale, translateLabel } = usePublicCopy();
   const { language } = useLanguage();
   const directionsOrigin = useSavedDirectionsOrigin();
   const paused = currentEditionOnHiatus(item);
@@ -422,7 +430,9 @@ export function FestivalEditionContent({
       <section className="detailHero editionDetailHero">
         <div className="editionDetailBody">
           <div className="eyebrow">
-            {t.states[item.recordState]} · {item.countryCode}
+            {[t.states[item.recordState], festivalPlace(item, locale), !paused && item.venue?.name]
+              .filter(Boolean)
+              .join(" · ")}
           </div>
           <h1>
             {item.name} {item.editionYear}
@@ -442,6 +452,13 @@ export function FestivalEditionContent({
           )}
         </div>
       </section>
+      {hasCurrentEdition && (
+        <p>
+          <Link className="textLink" href={`/${language}/festivals/${item.slug}/`}>
+            {t.mainPage}
+          </Link>
+        </p>
+      )}
       {item.recordState === "current" && (
         <section className="localActions">
           <FavoriteButton value={item.slug} />
@@ -551,6 +568,9 @@ export function FestivalEditionContent({
           </p>
         ))}
       </CollapsibleSection>
+      <CorrectionReportForm
+        identity={{ target: "edition", slug: item.slug, year: item.editionYear }}
+      />
     </div>
   );
 }

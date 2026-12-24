@@ -77,6 +77,9 @@ export default async function FestivalEditionPage({ params }: { params: Params }
       )}
       <FestivalEditionContent
         item={item}
+        hasCurrentEdition={editions.some(
+          (other) => other.slug === item.slug && other.recordState === "current",
+        )}
         arrivalFacts={arrivalFacts}
         campingFacts={campingFacts}
         fieldChanges={fieldChanges}

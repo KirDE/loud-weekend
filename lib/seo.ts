@@ -1,5 +1,6 @@
 import { festivalDateInterval, formatFestivalDateRange } from "./festival-dates.ts";
 import { announcedArtists } from "./festival-lineup.ts";
+import { festivalPlace } from "./festival-place.ts";
 import type { Festival } from "@/lib/domain/festival";
 import type { FestivalEdition } from "./domain/edition";
 
@@ -100,9 +101,6 @@ export function festivalDescription(item: SeoFestival, language: "en" | "de" | "
     return descriptions[language];
   }
   const title = item.editionYear ? `${item.name} ${item.editionYear}` : item.name;
-  const regions = new Intl.DisplayNames([language], { type: "region", fallback: "none" });
-  const country = item.country?.trim() && (regions.of(item.countryCode) ?? item.country.trim());
-  const location = [item.city?.trim(), country].filter(Boolean).join(", ");
   const dates = formatFestivalDateRange(item, language, "");
   const artists = [
     ...new Set(
@@ -113,7 +111,7 @@ export function festivalDescription(item: SeoFestival, language: "en" | "de" | "
   ].slice(0, 3);
   const copy = festivalDescriptionCopy[language];
   const facts = [
-    location,
+    festivalPlace(item, language),
     dates,
     artists.length ? `${copy.announced}: ${new Intl.ListFormat(language).format(artists)}` : "",
   ].filter(Boolean);

@@ -144,3 +144,57 @@ for (const language of ["en", "de", "ru"] as const) {
     }
   });
 }
+
+const venue = {
+  name: "Sample Grounds",
+  source: festival.officialUrl,
+  checkedOn: "2026-01-01",
+  latitude: 50,
+  longitude: 10,
+};
+const pausedEdition = { ...current, ...paused, venue };
+const editionPlace = {
+  en: { country: "Germany", main: "Open main festival page →", report: "Report a correction" },
+  de: {
+    country: "Deutschland",
+    main: "Hauptseite des Festivals öffnen →",
+    report: "Korrektur melden",
+  },
+  ru: {
+    country: "Германия",
+    main: "Открыть основную страницу фестиваля →",
+    report: "Сообщить об ошибке",
+  },
+};
+
+for (const [language, t] of Object.entries(editionPlace) as [Language, typeof editionPlace.en][]) {
+  const edition = (item: typeof current, hasCurrentEdition = false) =>
+    render(language, <FestivalEditionContent item={item} hasCurrentEdition={hasCurrentEdition} />);
+  const place = (item: typeof current) =>
+    edition(item)
+      .match(/<div class="eyebrow">(.*?)<\/div>/)?.[1]
+      .split(" · ")
+      .slice(1);
+
+  test("every edition page names its place without an empty separator: " + language, () => {
+    const city = `Sample City, ${t.country}`;
+    for (const item of [archived, current, tracking]) {
+      assert.deepEqual(place(item), [city]);
+      assert.deepEqual(place({ ...item, venue }), [city, venue.name]);
+      assert.deepEqual(place({ ...item, city: undefined }), [t.country]);
+    }
+    assert.deepEqual(place(pausedEdition), [`Pause City, ${t.country}`]);
+    assert.ok(!edition(pausedEdition).includes(venue.name));
+  });
+
+  test("every edition page leads to the main page and the correction form: " + language, () => {
+    const mainPage = new RegExp(
+      `<a [^>]*href="/${language}/festivals/synthetic-fest/?"[^>]*>${t.main}</a>`,
+    );
+    for (const item of [archived, current, tracking]) {
+      assert.match(edition(item, true), mainPage);
+      assert.doesNotMatch(edition(item), mainPage);
+      assert.ok(edition(item).includes(`<summary class="correctionReportSummary">${t.report}<`));
+    }
+  });
+}

@@ -16,6 +16,8 @@ After deployment, smoke-test `/admin` and `/api/admin` as anonymous, an allowlis
 
 ## Correction reports
 
+Visitors can send a report from the main festival page, from every published edition page and from artist pages.
+
 The separate correction queue uses the same allowlist and role checks. Its reports record the authenticated reviewer ID and decision timestamp in a single conditional update. Neither decision publishes catalogue data. Submitted evidence URLs are checked against existing official hosts and are never fetched by the application.
 
 The correction endpoint uses the existing submission salt (or authentication secret) to derive a rate-limit bucket; it does not retain a raw address. The trusted reverse proxy must set or remove `X-Real-IP` and prevent direct access to the app port. If the header is missing or invalid, reports share a fallback bucket. The global limit applies regardless of proxy configuration.
