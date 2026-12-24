@@ -1586,6 +1586,17 @@ test("a repair event selects both readers when only dates and the ticket link re
     }),
     { status: "blocked", reason: "replacementUnproven" },
   );
+  // Both readers agree on the new page, but it does not link to this address.
+  const inventedLink = (code: string) =>
+    code.replace('attr("href")', 'attr("href")+($("a.legacy-details").length ? "" : "vip/")');
+  assert.partialDeepStrictEqual(
+    await reviewProgramRepairEvent(db, {
+      ...apply,
+      source: inventedLink(fixed.source),
+      verification: inventedLink(fixed.verification),
+    }),
+    { status: "blocked", reason: "factsNotOnPage", detail: "ticketsUrl" },
+  );
   const result = await reviewProgramRepairEvent(db, apply);
   assert(result.status === "applied", JSON.stringify(result));
   assert.deepEqual(inspected.verification, {
@@ -2442,6 +2453,11 @@ test("the reviewer of a held line-up can correct the stored parser and its verif
   await refused(
     { source: recipe.source.replace("offer.stock}", '"sold_out"}') },
     "admissionClaimUnproven",
+  );
+  const otherLink = (code: string) => code.replace("offer.link", 'offer.link+"vip/"');
+  await refused(
+    { source: otherLink(source), verification: otherLink(verification) },
+    "factsNotOnPage",
   );
   // The independent check still expects the old reading.
   await refused({ verification: undefined }, "replacementUnproven");

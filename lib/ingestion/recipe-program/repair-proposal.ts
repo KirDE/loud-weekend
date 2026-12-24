@@ -34,6 +34,7 @@ import {
   repairTransaction,
   verifyRepairResult,
 } from "./repair-case.ts";
+import { factsMissingFromPages } from "./replacement-facts.ts";
 import { runnerForBinding } from "./runner.ts";
 import { runStoredProgram, runStoredRecipeVerification } from "./stored-verification.ts";
 
@@ -435,6 +436,18 @@ export async function prepareProgramRepair(db: PrismaClient, input: Proposal) {
         prior.ticketStatus !== next.ticketStatus)
     )
       return repairBlocked("replacementUnproven");
+    const { documents } = programCaptureInput(
+      replacement.binding,
+      failed.captures,
+      failed.chainProof,
+    );
+    const missing = factsMissingFromPages(
+      newFailed.value,
+      documents,
+      replacement.binding,
+      baseline,
+    );
+    if (missing.length) return { ...repairBlocked("factsNotOnPage"), detail: missing.join(", ") };
   }
   const { registrationAuditId, caseId, sourceId, actorId } = input;
   const expiresAt =

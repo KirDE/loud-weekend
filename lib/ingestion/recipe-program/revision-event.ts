@@ -19,6 +19,7 @@ import { boundCapturedProgramResult, isRecipeProgramSource } from "./protocol.ts
 import { repairBlocked, repairTransaction, verifyRepairResult } from "./repair-case.ts";
 import { registerReplacement } from "./repair-event.ts";
 import { replacementSourceAuthority } from "./repair-proposal.ts";
+import { factsMissingFromPages } from "./replacement-facts.ts";
 import {
   programRevisionAction,
   readProgramRevisionCase,
@@ -175,6 +176,12 @@ async function prepareRevision(db: PrismaClient, command: Submission) {
     !("tickets" in baseline && baseline.tickets.ticketStatus.toLowerCase() === ticketStatus)
   )
     return repairBlocked("admissionClaimUnproven");
+
+  const missing =
+    command.verification === undefined
+      ? []
+      : factsMissingFromPages(result.value, input.documents, draft.binding, baseline);
+  if (missing.length) return { ...repairBlocked("factsNotOnPage"), detail: missing.join(", ") };
 
   const registered = await registerReplacement(db, sourceId, draft, source, verification);
   const { revision } = registered;
