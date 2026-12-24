@@ -18,7 +18,8 @@
         "heading": "Website operation, security and statistics",
         "paragraphs": [
           "The hosting service (Lighthost) processes connection and request data such as IP address, time, requested URL and response status to deliver the site, detect errors and prevent misuse. The legitimate interest is safe and reliable operation (Article 6(1)(f) GDPR). Access and error logs use weekly rotation with up to 10 rotated files retained.",
-          "Optional first-party analytics are off until you enable them in the footer. The browser remembers your choice locally; you can withdraw it there at any time. Do Not Track and Global Privacy Control take priority. We use consent for this measurement (Article 6(1)(a) GDPR). We count daily page views by path and language, without query strings, cookies or referrers in the analytics request. Aggregate counts are kept for 90 days. Server access logs are separate."
+          "Optional first-party analytics are off until you enable them in the footer. The browser remembers your choice locally; you can withdraw it there at any time. Do Not Track and Global Privacy Control take priority. We use consent for this measurement (Article 6(1)(a) GDPR). We count daily page views by path and language, without query strings, cookies or referrers in the analytics request. Aggregate counts are kept for 90 days. Server access logs are separate.",
+          "The site can also count how often features such as search, filters and ticket links are used. These counters are off for the whole site by default. If we switch them on, they count only if you have enabled analytics in the footer, and Do Not Track and Global Privacy Control take priority here too. They store the day, the type of action, the language and a total, but no search text, festival names or account data."
         ]
       },
       {
@@ -33,13 +34,15 @@
         "heading": "External services and notifications",
         "paragraphs": [
           "Spotify receives data only for Spotify features you choose to use. We store the connected Spotify identifier and encrypted connection credentials; playlist actions may send track selections to Spotify. If you open a song player on an artist page, your browser connects to Spotify or YouTube, which then receives your IP address and browser data; nothing is sent before. Google sign-in and the application’s email, Telegram and web push delivery channels are not enabled in the current production configuration.",
+          "When you import your Spotify playlists, we save a list of them in your account. For each playlist it contains the name, Spotify ID, link, address of the cover image, number of tracks and the display name or Spotify ID of the owner. We also save the time of the import. The list can include private playlists and playlists of other people. A new import replaces the saved list, and deleting the account deletes it.",
           "External ticket, music and calendar services operate separately. When you follow their links or subscribe from their software, they can receive connection or subscription data under their own privacy policies."
         ]
       },
       {
-        "heading": "Festival submissions and email contact",
+        "heading": "Festival submissions, correction reports and email contact",
         "paragraphs": [
-          "The submission form stores your festival information and optional text for editorial review. The site uses a salted hash of the client address for abuse prevention. Please do not include unnecessary personal data in submissions.",
+          "The submission form stores your festival information and optional text for editorial review. The site stores a salted hash of the client address for abuse prevention. Please do not include unnecessary personal data in submissions.",
+          "On festival and artist pages you can report a correction without an account. The report stores the festival edition or artist, the type of correction, the link to the official source, your optional explanation and the time. The report also stores a salted hash of the client address, which we use to limit the number of reports; the address itself is not saved with the report. After the review we add the decision, its time and the account ID of the reviewer. The report is not linked to your account.",
           "When you contact us by email, we use your address, message and email metadata to handle your inquiry. A request relating to a contract or steps before a contract may be processed under Article 6(1)(b) GDPR; otherwise responding to inquiries may rely on the legitimate interest under Article 6(1)(f) GDPR."
         ]
       },
@@ -78,7 +81,8 @@
         "heading": "Websitebetrieb, Sicherheit und Statistik",
         "paragraphs": [
           "Der Hostingdienst Lighthost verarbeitet Verbindungs- und Zugriffsdaten wie IP-Adresse, Zeitpunkt, angeforderte URL und Antwortstatus zur Bereitstellung, Fehleranalyse und Missbrauchsabwehr. Das berechtigte Interesse ist der sichere und zuverlässige Betrieb (Art. 6 Abs. 1 lit. f DSGVO). Zugriffs- und Fehlerprotokolle rotieren wöchentlich; bis zu zehn rotierte Dateien bleiben erhalten.",
-          "Die optionale eigene Statistik bleibt aus, bis Sie sie in der Fußzeile einschalten. Der Browser speichert Ihre Auswahl lokal; Sie können sie dort jederzeit widerrufen. Do Not Track und Global Privacy Control haben Vorrang. Rechtsgrundlage der Messung ist Ihre Einwilligung (Art. 6 Abs. 1 lit. a DSGVO). Die Statistik zählt Seitenaufrufe je Tag, Pfad und Sprache. Die Anfrage enthält keine Abfrageparameter, Cookies oder Referrer. Zusammengefasste Zählwerte werden 90 Tage gespeichert. Zugriffsprotokolle sind davon getrennt."
+          "Die optionale eigene Statistik bleibt aus, bis Sie sie in der Fußzeile einschalten. Der Browser speichert Ihre Auswahl lokal; Sie können sie dort jederzeit widerrufen. Do Not Track und Global Privacy Control haben Vorrang. Rechtsgrundlage der Messung ist Ihre Einwilligung (Art. 6 Abs. 1 lit. a DSGVO). Die Statistik zählt Seitenaufrufe je Tag, Pfad und Sprache. Die Anfrage enthält keine Abfrageparameter, Cookies oder Referrer. Zusammengefasste Zählwerte werden 90 Tage gespeichert. Zugriffsprotokolle sind davon getrennt.",
+          "Die Website kann außerdem zählen, wie oft Funktionen wie Suche, Filter und Ticketlinks genutzt werden. Diese Zähler sind standardmäßig für die gesamte Website ausgeschaltet. Wenn wir sie einschalten, zählen sie nur, wenn Sie die Statistik in der Fußzeile eingeschaltet haben; Do Not Track und Global Privacy Control haben auch hier Vorrang. Gespeichert werden Tag, Art der Aktion, Sprache und Anzahl, aber keine Suchtexte, Festivalnamen oder Kontodaten."
         ]
       },
       {
@@ -93,13 +97,15 @@
         "heading": "Externe Dienste und Benachrichtigungen",
         "paragraphs": [
           "Spotify erhält Daten nur für Spotify-Funktionen, die Sie verwenden. Wir speichern die verknüpfte Spotify-Kennung und verschlüsselte Zugangsdaten. Aktionen an Playlists können eine Titelauswahl an Spotify senden. Wenn Sie auf einer Künstlerseite einen Player öffnen, verbindet sich Ihr Browser mit Spotify oder YouTube. Der Anbieter erhält dann Ihre IP-Adresse und Browserdaten, vorher wird nichts übertragen. Google-Anmeldung sowie die E-Mail-, Telegram- und Web-Push-Zustellkanäle der Anwendung sind in der aktuellen Produktionskonfiguration nicht aktiviert.",
+          "Wenn Sie Ihre Spotify-Playlists importieren, speichern wir eine Liste davon in Ihrem Konto. Sie enthält zu jeder Playlist den Namen, die Spotify-Kennung, den Link, die Adresse des Coverbilds, die Anzahl der Titel und den Anzeigenamen oder die Spotify-Kennung der Person, der die Playlist gehört. Außerdem speichern wir den Zeitpunkt des Imports. Die Liste kann auch private Playlists und Playlists anderer Personen enthalten. Ein neuer Import ersetzt die gespeicherte Liste; mit der Löschung des Kontos wird auch sie gelöscht.",
           "Externe Ticket-, Musik- und Kalenderdienste werden separat betrieben. Beim Öffnen ihrer Links oder beim Abonnieren in einer externen Anwendung können dort Verbindungs- oder Abonnementdaten nach den jeweiligen Datenschutzregeln verarbeitet werden."
         ]
       },
       {
-        "heading": "Festivalmeldungen und E-Mail-Kontakt",
+        "heading": "Festivalmeldungen, Korrekturmeldungen und E-Mail-Kontakt",
         "paragraphs": [
-          "Das Formular speichert Ihre Festivalangaben und freiwilligen Freitext zur redaktionellen Prüfung. Zum Schutz vor Missbrauch wird ein mit einem Zusatzwert gebildeter Hash der Client-Adresse verwendet. Übermitteln Sie bitte keine unnötigen personenbezogenen Daten.",
+          "Das Formular speichert Ihre Festivalangaben und freiwilligen Freitext zur redaktionellen Prüfung. Zum Schutz vor Missbrauch wird ein mit einem Zusatzwert gebildeter Hash der Client-Adresse gespeichert. Übermitteln Sie bitte keine unnötigen personenbezogenen Daten.",
+          "Auf Festival- und Künstlerseiten können Sie ohne Konto eine Korrektur melden. Mit der Meldung speichern wir die Festivalausgabe oder den Künstler, die Art der Korrektur, den Link zur offiziellen Quelle, Ihre freiwillige Erläuterung und den Zeitpunkt. Außerdem speichern wir einen mit einem Zusatzwert gebildeten Hash der Client-Adresse, um die Zahl der Meldungen zu begrenzen; die Adresse selbst wird nicht mit der Meldung gespeichert. Nach der Prüfung ergänzen wir die Entscheidung, ihren Zeitpunkt und die Kontokennung der prüfenden Person. Die Meldung wird nicht mit Ihrem Konto verknüpft.",
           "Bei E-Mail-Kontakt verwenden wir Ihre Adresse, den Nachrichteninhalt und E-Mail-Metadaten zur Bearbeitung. Vertragsbezogene und vorvertragliche Anfragen können auf Art. 6 Abs. 1 lit. b DSGVO beruhen. Für sonstige Anfragen kommt das berechtigte Interesse an deren Bearbeitung nach Art. 6 Abs. 1 lit. f DSGVO in Betracht."
         ]
       },
@@ -138,7 +144,8 @@
         "heading": "Работа сайта, безопасность и статистика",
         "paragraphs": [
           "Хостинг-провайдер Lighthost обрабатывает данные соединения и запроса, включая IP-адрес, время, URL и код ответа, для работы сайта, диагностики и защиты от злоупотреблений. Основание — законный интерес в безопасной и надёжной работе (ст. 6(1)(f) GDPR). Журналы доступа и ошибок ротируются еженедельно; сохраняется до десяти ротированных файлов.",
-          "Необязательная аналитика выключена, пока вы не включите её внизу страницы. Выбор сохраняется в браузере; там же его можно отозвать. Do Not Track и Global Privacy Control имеют приоритет. Основание обработки — согласие (ст. 6(1)(a) GDPR). Статистика считает просмотры за день по пути и языку. Запрос не содержит параметров URL, cookies или адреса предыдущей страницы. Суммарные показатели хранятся 90 дней. Журналы доступа ведутся отдельно."
+          "Необязательная аналитика выключена, пока вы не включите её внизу страницы. Выбор сохраняется в браузере; там же его можно отозвать. Do Not Track и Global Privacy Control имеют приоритет. Основание обработки — согласие (ст. 6(1)(a) GDPR). Статистика считает просмотры за день по пути и языку. Запрос не содержит параметров URL, cookies или адреса предыдущей страницы. Суммарные показатели хранятся 90 дней. Журналы доступа ведутся отдельно.",
+          "Сайт может также считать, как часто используются функции, например поиск, фильтры и ссылки на билеты. По умолчанию эти счётчики выключены для всего сайта. Если мы их включим, они будут работать, только если вы включили аналитику внизу страницы; Do Not Track и Global Privacy Control и здесь имеют приоритет. Сохраняются день, тип действия, язык и количество, но не текст поиска, названия фестивалей или данные аккаунта."
         ]
       },
       {
@@ -153,13 +160,15 @@
         "heading": "Внешние сервисы и уведомления",
         "paragraphs": [
           "Spotify получает данные только при использовании выбранных вами функций Spotify. Мы сохраняем идентификатор связанного аккаунта и зашифрованные данные подключения. При работе с плейлистом Spotify может получить список треков. Если вы открываете плеер на странице артиста, ваш браузер соединяется со Spotify или YouTube. Сервис получает ваш IP-адрес и данные браузера, до этого ничего не передаётся. Вход через Google и доставка приложением через почту, Telegram и веб-пуш в текущей конфигурации продакшена не включены.",
+          "Когда вы импортируете плейлисты из Spotify, мы сохраняем их список в вашем аккаунте. Для каждого плейлиста в нём указаны название, идентификатор Spotify, ссылка, адрес обложки, число треков и отображаемое имя или идентификатор владельца в Spotify. Мы сохраняем и время импорта. В списке могут быть закрытые плейлисты и плейлисты других людей. Новый импорт заменяет сохранённый список. При удалении аккаунта список тоже удаляется.",
           "Внешние билетные, музыкальные и календарные сервисы действуют самостоятельно. При переходе по их ссылкам или подписке из их приложений они могут обрабатывать данные соединения или подписки по своим правилам."
         ]
       },
       {
-        "heading": "Сообщения о фестивалях и обращения по почте",
+        "heading": "Сообщения о фестивалях и ошибках, обращения по почте",
         "paragraphs": [
-          "Форма сохраняет сведения о фестивале и необязательный текст для проверки редакцией. Для защиты от злоупотреблений используется хеш адреса клиента, вычисленный с добавлением соли. Не включайте в заявку лишние персональные данные.",
+          "Форма сохраняет сведения о фестивале и необязательный текст для проверки редакцией. Для защиты от злоупотреблений сохраняется хеш адреса клиента, вычисленный с добавлением соли. Не включайте в заявку лишние персональные данные.",
+          "На страницах фестивалей и артистов можно без аккаунта сообщить об ошибке. В сообщении сохраняются выпуск фестиваля или артист, тип исправления, ссылка на официальный источник, ваше необязательное пояснение и время отправки. Вместе с сообщением сохраняется и хеш адреса клиента, вычисленный с добавлением соли: он нужен, чтобы ограничить число сообщений. Сам адрес с сообщением не сохраняется. После проверки мы добавляем решение, его время и идентификатор аккаунта того, кто проверил сообщение. С вашим аккаунтом сообщение не связывается.",
           "При обращении по почте мы используем адрес, содержание и метаданные письма для ответа. Для обращений по договору или до его заключения основанием может быть ст. 6(1)(b) GDPR. Для прочих запросов возможное основание — законный интерес в обработке обращения по ст. 6(1)(f) GDPR."
         ]
       },
