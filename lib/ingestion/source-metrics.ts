@@ -125,7 +125,13 @@ function sourceKind({ enabled, retired, claimable }: MetricSource) {
 }
 
 /** Runs from before the cost records keep the outcome that their stored attempt proves. */
-function outcomeOf({ cost, attempt }: MetricRun) {
+export function outcomeOf({
+  cost,
+  attempt,
+}: {
+  cost: { outcome: string } | null;
+  attempt: { status: string; partial: boolean } | null;
+}) {
   if (cost) return cost.outcome;
   switch (attempt?.status) {
     case "UNCHANGED":

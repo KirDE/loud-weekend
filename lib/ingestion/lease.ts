@@ -13,6 +13,9 @@ import type { ImporterRecipe, recipeProgram } from "./recipes/schema.ts";
 import { RecipeNotApplicableError } from "./recipes/drafts.ts";
 import { DEPRECATED_AFTER_MS, FAILURE_INTERVALS_SECONDS } from "./failure-policy.ts";
 
+/** Audit action of a due source whose recipe could not be claimed. */
+export const claimRefusedAction = "ingestion.recipe.claim-refused";
+
 type SourceScope = { editionId: string; sourceId: string };
 type ClaimOptions = { owner: string; now: Date; ttlMs: number };
 type LeaseIdentity = { id: string; owner: string; updatedAt: Date };
@@ -274,7 +277,7 @@ export async function claimNextDueSource(db: PrismaClient, { owner, now, ttlMs }
         await tx.adminAuditEntry.create({
           data: {
             actorLabel: RECIPE_WORKER_LABEL,
-            action: "ingestion.recipe.claim-refused",
+            action: claimRefusedAction,
             resourceKey: id,
             createdAt: bounded.now,
             metadata: { outcome, reason, message },

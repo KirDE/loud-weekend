@@ -108,6 +108,28 @@ The other due and lease counts cover claimable sources only.
 
 The counts do not prove that a rollback target still matches its page.
 
+## The page of one source
+
+**Parser diagnostics** in the admin console lists every enabled source with its edition, address and state. Failing
+sources and those that the importer cannot claim come first. Each entry opens `/admin/sources/<source ID>/`, which
+only reads the database. It shows:
+
+- the next step for this state, with the name of the [recipe API](ingestion-persistence.md#administrator-recipe-api)
+  operation or repair case that helps. The page does not run it. A failure from before the current selection does
+  not count, so the page then says to wait for the next check.
+- the state of the checks. "Working" means that the importer can read the page. It does not mean that the published
+  facts are current.
+- the selected recipe with its document roles, its [lineup page](#lineup-pages) and the recorded source authority.
+- the last 20 selections and the recipe that the selected one replaced directly, by the rule
+  [above](#sources-per-recipe-engine). A rollback is a new selection and must prove that recipe again.
+- the last 20 checks, including refused claims, each with its reason, the capture and the candidate. A document that
+  could not be fetched also has its role and HTTP status, if the importer recorded them. A recipe or program that
+  cannot read a page names no document. The outcomes are those of the
+  [source metrics](source-metrics.md#runs-and-cost-windowrevisions).
+
+The page contains no page text, program source, account or message of an unexpected error. Add a sentence in three
+languages to `components/sourceCopy.ts` for a new reason code. Until then the page shows the code itself.
+
 ## Longer periods
 
 [Source metrics](source-metrics.md) cover field ages, the cost of the runs and the maintenance time.
