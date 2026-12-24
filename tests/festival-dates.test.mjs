@@ -91,9 +91,10 @@ for (const [language, locale, march, july] of [
       ],
       language,
     );
-    const links = [
-      ...calendar.matchAll(/<a\b(?=[^>]*role="listitem")(?=[^>]*href="([^"]+)")[^>]*>/g),
-    ].map(([, href]) => href.replace(/\/$/, ""));
+    const grid = calendar.match(/<ul class="calendarGrid"[^]*?<\/ul>/)?.[0] ?? "";
+    const links = [...grid.matchAll(/<li><a href="([^"]+)">[^]*?<\/a><\/li>/g)].map(([, href]) =>
+      href.replace(/\/$/, ""),
+    );
     assert.deepEqual(links, [`/festivals/${festival.slug}/2026`, "/festivals/year-unknown"]);
   });
 

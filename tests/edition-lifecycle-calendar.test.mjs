@@ -184,7 +184,7 @@ for (const locale of ["en", "de", "ru"]) {
 for (const locale of ["en", "de", "ru"]) {
   test(`actual calendar view omits hiatus scheduling but preserves geographic discovery in ${locale}`, () => {
     const html = render(locale, h(FestivalViews, { festivals: [paused, active] }));
-    const grid = html.match(/<div class="calendarGrid"[^]*?<\/div>/)[0];
+    const grid = html.match(/<ul class="calendarGrid"[^]*?<\/ul>/)[0];
     assert.doesNotMatch(grid, /Rock en Seine|2027-08-25/);
     assert.match(grid, /Other Event/);
     assert.doesNotMatch(payload(html), /Rock en Seine/);

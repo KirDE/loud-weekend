@@ -179,29 +179,33 @@ export function FestivalViews({ festivals }: { festivals: Festival[] }) {
             </button>
           </div>
         </div>
-        <div className="calendarGrid" role="list">
-          {visible.length ? (
-            visible.map((f) => {
+        {visible.length ? (
+          <ul className="calendarGrid" role="list">
+            {visible.map((f) => {
               const firstVisibleDate = f.startDate! < monthStart ? monthStart : f.startDate!;
               const href = f.editionYear
                 ? `/festivals/${f.slug}/${f.editionYear}/`
                 : `/festivals/${f.slug}/`;
               return (
-                <Link role="listitem" href={href} key={href}>
-                  <time dateTime={firstVisibleDate}>{Number(firstVisibleDate.slice(8, 10))}</time>
-                  <span>
-                    <strong>{f.name}</strong>
-                    <small>
-                      {formatFestivalDateRange(f, locale, t.noDates)} · {f.city || f.country}
-                    </small>
-                  </span>
-                </Link>
+                <li key={href}>
+                  <Link href={href}>
+                    <time dateTime={firstVisibleDate}>{Number(firstVisibleDate.slice(8, 10))}</time>
+                    <span>
+                      <strong>{f.name}</strong>
+                      <small>
+                        {formatFestivalDateRange(f, locale, t.noDates)} · {f.city || f.country}
+                      </small>
+                    </span>
+                  </Link>
+                </li>
               );
-            })
-          ) : (
+            })}
+          </ul>
+        ) : (
+          <div className="calendarGrid">
             <p>{t.noDates}</p>
-          )}
-        </div>
+          </div>
+        )}
         <a
           className="primaryButton"
           href={`data:text/calendar;charset=utf-8,${encodeURIComponent(calendarFile(dated))}`}
