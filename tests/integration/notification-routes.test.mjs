@@ -365,12 +365,12 @@ test("notification routes and PostgreSQL delivery invariants", async () => {
   assert.ok(retry.nextAttemptAt.getTime() >= Date.now() + 100_000);
   await db.notificationDelivery.update({
     where: { id: retry.id },
-    data: { attempts: 4, nextAttemptAt: new Date(0) },
+    data: { attempts: 28, nextAttemptAt: new Date(0) },
   });
   await internal("/api/notifications/dispatch", { frequency: "DAILY" });
   retry = await db.notificationDelivery.findUniqueOrThrow({ where: { id: retry.id } });
   assert.equal(retry.status, "FAILED");
-  assert.equal(retry.attempts, 5);
+  assert.equal(retry.attempts, 29);
 
   await client.json("/api/notifications/preferences", "PUT", {
     festivalId: "festival-d",

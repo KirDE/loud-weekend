@@ -102,7 +102,8 @@ festival-radar-notifications.timer`, `systemctl list-timers
 festival-radar-notifications.timer`, and
 `journalctl -u festival-radar-notifications.service`. The public
 `/api/health/notification-scheduler/` endpoint returns 503 when the last
-successful completion is missing, failed, or older than twenty minutes. A failed
+successful completion is missing, failed, or older than twenty minutes, or when
+[no delivery succeeds](notifications.md#claiming-retries-and-observability). A failed
 unit is retried on the next timer interval; after correcting the underlying
 secret, provider, or application failure, run `systemctl start
 festival-radar-notifications.service` and verify the health endpoint returns 200.

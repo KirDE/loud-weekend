@@ -47,3 +47,39 @@ test("scheduler liveness is degraded until a delivery provider is configured", a
   assert.deepEqual(body.lastDeliveryStatuses, { sent: 1 });
   await rm(directory, { recursive: true, force: true });
 });
+
+test("health is degraded while the last deliveries failed or their provider URL is unusable", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "festival-notification-health-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const stateFile = join(directory, "state.json");
+  process.env.NOTIFICATION_SCHEDULER_STATE_FILE = stateFile;
+  process.env.EMAIL_WEBHOOK_URL = "https://provider.example.test/email";
+  const { GET } = await import("../app/api/health/notification-scheduler/route.ts");
+  for (const [lastDeliveryStatuses, httpStatus, status] of [
+    [undefined, 200, "ok"],
+    [{ skipped: 2 }, 200, "ok"],
+    [{ retry: 2 }, 503, "degraded"],
+    [{ failed: 1, skipped: 1 }, 503, "degraded"],
+    [{ sent: 1, retry: 2, failed: 1 }, 200, "ok"],
+  ]) {
+    const finishedAt = new Date().toISOString();
+    await writeFile(stateFile, JSON.stringify({ finishedAt, ok: true, lastDeliveryStatuses }));
+    const response = await GET();
+    assert.equal(response.status, httpStatus, JSON.stringify(lastDeliveryStatuses));
+    const body = await response.json();
+    assert.equal(body.status, status);
+    assert.equal(body.schedulerStatus, "ok");
+  }
+  for (const url of [
+    "https://relay:hidden-value@provider.example.test/email",
+    "provider.example.test/email?key=hidden-value",
+    "localhost:3000/email",
+  ]) {
+    process.env.EMAIL_WEBHOOK_URL = url;
+    const response = await GET();
+    assert.equal(response.status, 503, url);
+    const text = await response.text();
+    assert.equal(JSON.parse(text).providers.EMAIL, false);
+    assert.doesNotMatch(text, /hidden-value/);
+  }
+});
