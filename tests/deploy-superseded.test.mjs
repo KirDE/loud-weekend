@@ -11,6 +11,8 @@ const [workflow, upgrade] = await Promise.all(
   ),
 );
 
+const moveMain = "git -C ../origin merge --quiet next";
+
 function git(cwd, ...args) {
   const identity = ["-c", "user.name=Test", "-c", "user.email=test@example.test"];
   const result = spawnSync("git", [...identity, ...args], { cwd, encoding: "utf8" });
@@ -21,8 +23,9 @@ function git(cwd, ...args) {
 /**
  * Runs the workflow steps after the build against a main branch that moved from `older` to `newer`.
  * The ssh stub runs the real head check of the server; scp and the other remote commands are recorded.
+ * `meanwhile` runs in the checkout while the server waits for its lock.
  */
-async function deploy(t, name, { readable = true } = {}) {
+async function deploy(t, name, { readable = true, meanwhile = "" } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "deploy-superseded-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const [origin, checkout, bin] = ["origin", "checkout", "bin"].map((part) =>
@@ -41,7 +44,10 @@ async function deploy(t, name, { readable = true } = {}) {
   const newer = commit("newer");
   const sha = { older, other, newer }[name];
   git(checkout, "fetch", "--quiet", "origin", sha);
-  if (!readable) await rm(origin, { recursive: true });
+  git(origin, "switch", "--quiet", "--create", "next");
+  commit("newest");
+  git(origin, "switch", "--quiet", "main");
+  if (!readable) git(checkout, "remote", "remove", "origin");
 
   await symlink(path.resolve("scripts"), path.join(checkout, "scripts"));
   await writeFile(
@@ -53,11 +59,13 @@ async function deploy(t, name, { readable = true } = {}) {
   const stubs = {
     ssh: `echo "ssh $*" >> "${root}/calls"
 if [[ "$*" == *upgrade-deployment-assets* ]]; then
+  ${meanwhile}
   SUDO_USER=festival-radar-deploy exec bash "${root}/server-check" "\${!#}"
 fi`,
     scp: `echo "scp $*" >> "${root}/calls"`,
-    curl: `case "$*" in
-  *api.github.com*) echo '{"sha":"${newer}"}' > "\${!#}" ;;
+    curl: `echo "curl $*" >> "${root}/calls"
+case "$*" in
+  *api.github.com*) printf '{"sha":"%s"}' "$(git -C "${origin}" rev-parse main)" > "\${!#}" ;;
   *--write-out*) echo 401 ;;
   *) echo '{"commit":"${sha}","database":"ok","catalog":"database"} application/json Loud Weekend' ;;
 esac`,
@@ -73,8 +81,9 @@ esac`,
   let log = "";
   for (const step of steps.slice(build + 1)) {
     const [, settings, script] = step.match(/^([\s\S]*?)\n +run: (?:\|\n)?([\s\S]*)$/);
-    const condition = settings.match(/^ +if: (.*)$/m)?.[1];
-    if (condition && outputs[condition.match(/^steps\.(\S+) != 'true'$/)[1]] === "true") continue;
+    const conditions = settings.match(/^ +if: (.*)$/m)?.[1].split(" && ") ?? [];
+    if (conditions.some((part) => outputs[part.match(/^steps\.(\S+) != 'true'$/)[1]] === "true"))
+      continue;
     await writeFile(path.join(root, "output"), "");
     const variables = [...settings.matchAll(/^ +([A-Z][A-Z0-9_]*): /gm)];
     const result = spawnSync("bash", ["-ec", script.replace(/^ {10}/gm, "")], {
@@ -97,14 +106,23 @@ esac`,
       if (key) outputs[`${id}.outputs.${key}`] = value;
     }
   }
-  return { status, log, calls: await readFile(path.join(root, "calls"), "utf8"), sha, newer };
+  const head = git(origin, "rev-parse", "main");
+  return { status, log, calls: await readFile(path.join(root, "calls"), "utf8"), sha, head };
 }
 
 test("a commit that main has moved past ends without a failure and uploads nothing", async (t) => {
-  const { status, log, calls, sha, newer } = await deploy(t, "older");
+  const { status, log, calls, sha, head } = await deploy(t, "older");
   assert.equal(status, 0, log);
   assert.equal(calls, "");
-  assert.match(log, new RegExp(`^::notice .*did not deploy ${sha}.*${newer}`, "m"));
+  assert.match(log, new RegExp(`^::notice .*did not deploy ${sha}.*${head}`, "m"));
+});
+
+test("a commit that main moves past while the server waits is not deployed either", async (t) => {
+  const { status, log, calls, sha, head } = await deploy(t, "newer", { meanwhile: moveMain });
+  assert.equal(status, 0, log);
+  assert.match(log, /commit is not the current main head/);
+  assert.match(log, new RegExp(`^::notice .*did not deploy ${sha}.*${head}`, "m"));
+  assert.doesNotMatch(calls, /^scp|activate-release|loudweekend\.eu/m);
 });
 
 test("the head of main is still uploaded, activated and verified", async (t) => {
@@ -112,6 +130,7 @@ test("the head of main is still uploaded, activated and verified", async (t) => 
   assert.equal(status, 0, log);
   assert.match(calls, new RegExp(`scp release.tar.gz .*${sha}`));
   assert.match(calls, new RegExp(`activate-release ${sha}`));
+  assert.match(calls, /loudweekend\.eu/);
   assert.doesNotMatch(log, /::notice/);
 });
 
@@ -119,6 +138,8 @@ test("the server refuses the commit when the workflow cannot call it outdated", 
   for (const [name, options] of [
     ["older", { readable: false }],
     ["other", {}],
+    ["other", { meanwhile: moveMain }],
+    ["newer", { meanwhile: `${moveMain}; git remote remove origin` }],
   ]) {
     const { status, log, calls } = await deploy(t, name, options);
     assert.equal(status, 4, log);
@@ -126,6 +147,13 @@ test("the server refuses the commit when the workflow cannot call it outdated", 
     assert.doesNotMatch(log, /::notice/);
     assert.doesNotMatch(calls, /^scp/m);
   }
+});
+
+test("another failure of the asset upgrade stays a failure after main has moved", async (t) => {
+  const { status, log, calls } = await deploy(t, "newer", { meanwhile: `${moveMain}; exit 5` });
+  assert.equal(status, 5, log);
+  assert.doesNotMatch(log, /::notice/);
+  assert.doesNotMatch(calls, /^scp/m);
 });
 
 test("only the original repository deploys to production", () => {
