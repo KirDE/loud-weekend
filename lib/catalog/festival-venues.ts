@@ -1,16 +1,6 @@
 import type { EditionVenue } from "@prisma/client";
 import type { Festival, FestivalVenue } from "../domain/festival.ts";
-
-export function venueSourceHost(value: string): string | undefined {
-  try {
-    const url = new URL(value);
-    if (url.protocol === "https:" && !url.username && !url.password && !url.port) {
-      return url.hostname.replace(/^www\./, "");
-    }
-  } catch {
-    // Invalid URLs do not establish organizer identity.
-  }
-}
+import { isOnOfficialSite, officialSiteHost } from "../official-site.ts";
 
 export function sameVenueCity(city: string | undefined, reviewed: string) {
   const key = (value: string) =>
@@ -27,8 +17,8 @@ export function publicFestivalVenue(
     venue.editionYear !== festival.editionYear ||
     venue.countryCode !== festival.countryCode ||
     !sameVenueCity(festival.city, venue.city) ||
-    venueSourceHost(festival.officialUrl) !== venue.organizerHost ||
-    venueSourceHost(venue.sourceUrl) !== venue.organizerHost
+    officialSiteHost(festival.officialUrl) !== venue.organizerHost ||
+    !isOnOfficialSite(venue.sourceUrl, festival.officialUrl)
   )
     return;
   const { latitude, longitude, name, sourceUrl, checkedOn } = venue;

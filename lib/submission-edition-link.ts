@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
+import { isOnOfficialSite } from "./official-site.ts";
 
 export const submissionEditionLinked = "EDITION_LINKED";
 export type SubmissionEditionLink = { editionId: string; slug: string; year: number };
@@ -22,28 +23,11 @@ export function readSubmissionEditionLink(
 }
 
 export function sameOfficialSite(submitted: string, canonical: string) {
-  try {
-    const source = new URL(submitted);
-    const expected = new URL(canonical);
-    if (
-      !["https:", "http:"].includes(source.protocol) ||
-      source.username ||
-      source.password ||
-      source.port ||
-      !["https:", "http:"].includes(expected.protocol) ||
-      expected.username ||
-      expected.password ||
-      expected.port
-    )
-      return false;
-    const path = expected.pathname.replace(/\/$/, "");
-    return (
-      source.hostname.replace(/^www\./, "") === expected.hostname.replace(/^www\./, "") &&
-      (source.pathname === path || source.pathname.startsWith(path + "/"))
-    );
-  } catch {
-    return false;
-  }
+  return isOnOfficialSite(submitted, canonical, {
+    httpPage: true,
+    httpOfficial: true,
+    withinOfficialPath: true,
+  });
 }
 
 export async function linkSubmissionEdition(

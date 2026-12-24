@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { campingDescriptionFields } from "../camping-fields.ts";
-import { campingSourceHost } from "./camping-facts.ts";
+import { officialSiteHost } from "../official-site.ts";
 
 const description = z.string().trim().min(1).max(2000);
 export const campingObservation = z.strictObject({
@@ -34,7 +34,7 @@ export async function publishCampingObservation(
   tx: Prisma.TransactionClient,
   record: CampingObservation,
 ) {
-  if (campingSourceHost(record.sourceUrl) !== record.organizerHost)
+  if (officialSiteHost(record.sourceUrl) !== record.organizerHost)
     throw new Error("The primary source must be on the organizer's HTTPS host");
   if (new Set(record.facts.map((fact) => fact.field)).size !== record.facts.length)
     throw new Error("Each camping field must appear once per import");
@@ -55,7 +55,7 @@ export async function publishCampingObservation(
     edition.festival.slug !== record.festivalSlug ||
     edition.festival.city !== record.city ||
     edition.festival.countryCode !== record.countryCode ||
-    campingSourceHost(edition.festival.officialUrl) !== record.organizerHost
+    officialSiteHost(edition.festival.officialUrl) !== record.organizerHost
   )
     throw new Error(
       "The reviewed city, country and organizer must match the exact catalogue edition",

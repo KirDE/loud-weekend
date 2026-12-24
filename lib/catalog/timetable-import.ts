@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
-import { validateFestivalTimetable } from "../timetables.ts";
+import { isOfficialTimetableSource, validateFestivalTimetable } from "../timetables.ts";
 import type { Festival, TimetableEntry } from "../domain/festival.ts";
 
 export async function importTimetable(
@@ -37,7 +37,6 @@ export async function importTimetable(
           .filter((entry) => entry.sourcePerformanceId)
           .map((entry) => [entry.sourcePerformanceId, entry]),
       );
-      const sourceHost = (value: string) => URL.parse(value)?.hostname.replace(/^www\./, "");
       for (const previous of current.timetable) {
         if (!previous.sourcePerformanceId) continue;
         const next = identifiedEntries.get(previous.sourcePerformanceId);
@@ -45,7 +44,7 @@ export async function importTimetable(
           throw new Error(
             "An identified performance requires an explicit retained or cancelled row",
           );
-        if (!previous.sourceUrl || sourceHost(next.sourceUrl) !== sourceHost(previous.sourceUrl)) {
+        if (!previous.sourceUrl || !isOfficialTimetableSource(next.sourceUrl, previous.sourceUrl)) {
           throw new Error(
             "An identified performance cannot change organizer source hosts without review",
           );

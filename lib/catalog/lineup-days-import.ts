@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
+import { isOnOfficialSite } from "../official-site.ts";
 import { timetableEntrySchema } from "../timetables.ts";
 
 const day = timetableEntrySchema.shape.date;
@@ -65,7 +66,7 @@ export async function importLineupDays(db: PrismaClient, document: unknown, chec
       ) {
         throw new Error("Reviewed date range must match the selected edition exactly");
       }
-      if (source.origin !== new URL(edition.festival.officialUrl).origin) {
+      if (!isOnOfficialSite(source.href, edition.festival.officialUrl)) {
         throw new Error("Source must use the festival's official origin");
       }
       const editionArtists = new Map(edition.lineup.map(({ artist }) => [artist.slug, artist.id]));

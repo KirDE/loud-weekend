@@ -2,17 +2,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import type { FestivalEdition } from "../domain/edition.ts";
 import { editionOnHiatus } from "../edition-lifecycle.ts";
 import type { Festival, PublicArrivalFact } from "../domain/festival.ts";
-
-export function arrivalSourceHost(value: string): string | undefined {
-  try {
-    const url = new URL(value);
-    if (url.protocol === "https:" && !url.username && !url.password && !url.port) {
-      return url.hostname.replace(/^www\./, "");
-    }
-  } catch {
-    // Unparseable URLs are not eligible sources.
-  }
-}
+import { isOnOfficialSite, officialSiteHost } from "../official-site.ts";
 
 export const arrivalFactSelect = {
   editionYear: true,
@@ -36,7 +26,7 @@ export async function readArrivalFacts(
 ): Promise<PublicArrivalFact[]> {
   if (item.recordState !== "archived" && editionOnHiatus(item)) return [];
 
-  const organizerHost = arrivalSourceHost(item.officialUrl);
+  const organizerHost = officialSiteHost(item.officialUrl);
   if (!organizerHost || item.editionYear === undefined) return [];
 
   const rows = await db.editionArrivalFact.findMany({
@@ -60,7 +50,7 @@ export function publicArrivalFacts(
   item: ArrivalEdition,
   rows: readonly ArrivalRow[],
 ): PublicArrivalFact[] {
-  const organizerHost = arrivalSourceHost(item.officialUrl);
+  const organizerHost = officialSiteHost(item.officialUrl);
   if (!organizerHost || item.editionYear === undefined) return [];
   return rows
     .filter(
@@ -68,7 +58,7 @@ export function publicArrivalFacts(
         row.editionYear === item.editionYear &&
         row.countryCode === item.countryCode &&
         row.organizerHost === organizerHost &&
-        arrivalSourceHost(row.sourceUrl) === organizerHost,
+        isOnOfficialSite(row.sourceUrl, item.officialUrl),
     )
     .map((row) => ({
       kind: row.kind,
