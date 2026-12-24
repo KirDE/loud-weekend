@@ -258,7 +258,10 @@ freshness and records the standard playlist refresh and festival-follow work.
 Use the [administrator recipe API](ingestion-persistence.md#administrator-recipe-api).
 
 - `pending` takes `sourceId` and returns up to 50 of its most recent pending
-  recipe candidate IDs. `candidate` takes one `candidateId` and returns the
+  recipe candidate IDs. `decidable` tells whether an administrator can approve,
+  reject or supersede each one under the current selection. After a newer check
+  of the same selection, an older candidate allows none of these until the
+  selection changes. `candidate` takes one `candidateId` and returns the
   sealed observation preview or decision status. Approved direct organizer
   decisions include `organizerEvidence` when their receipt recorded a role
   clause. Administrators can read that excerpt after capture cleanup.

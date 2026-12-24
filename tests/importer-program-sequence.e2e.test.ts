@@ -1967,7 +1967,7 @@ for (const mode of [
   "queues an exact",
   "recovers a held",
   "with publishing facts queues an exact",
-  "with a complete roster queues an exact",
+  "with a complete roster of a confirmed edition queues an exact",
   "with a first line-up queues an exact",
 ]) {
   test(`manual page-sequence billing ${mode} roster review`, async (t) => {
@@ -2029,6 +2029,9 @@ for (const mode of [
       where: { id: edition.id },
       data: first ? { status: "TBA" } : { ticketsUrl: link, ticketStatus: "AVAILABLE" },
     });
+    // The bill calls itself partial. An editor's confirmed status must neither block it nor change.
+    if (complete)
+      await db.festivalEdition.update({ where: { id: edition.id }, data: { status: "CONFIRMED" } });
     const before = await baseline();
     const { targetFor } = await reviewCompleteProgram(
       fixture,
@@ -2245,6 +2248,11 @@ for (const mode of [
     );
     assert.deepEqual(await db.festivalSource.findUniqueOrThrow({ where }), source);
     await checkHold?.();
+    if (complete) {
+      await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });
+      assert.equal((await scheduledRun(scope, request())()).status, "unchanged");
+      assert.deepEqual(await baseline(), after);
+    }
     if (!first) return;
     // The remaining verified facts no longer wait for the line-up.
     await db.festivalSource.update({ where, data: { nextRunAt: new Date(0) } });

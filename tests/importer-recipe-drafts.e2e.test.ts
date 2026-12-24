@@ -70,6 +70,7 @@ import { lockRecipeTicketPlan } from "../lib/ingestion/recipes/review-ticket-pla
 import { drainIngestionNotificationOutbox } from "../lib/ingestion/notification-outbox.ts";
 import { drainImportEvents, verifyDispatchEvent } from "../lib/ingestion/import-events.ts";
 import { executeDueRecipe } from "../lib/ingestion/recipes/due-worker.ts";
+import { listPendingRecipeCandidates } from "../lib/ingestion/recipes/pending-candidates.ts";
 import { observeRecipeEarly } from "../lib/ingestion/recipes/early-observation.ts";
 import { earlyObservationPauseKey } from "../lib/ingestion/recipes/early-observation-receipt.ts";
 import {
@@ -2634,8 +2635,23 @@ test("recipe rejection and stale supersession retain immutable exact-intent rece
     reason: "decisionConflict",
   });
 
+  const decidable = async () =>
+    (await listPendingRecipeCandidates(db, scope)).map((item) => [item.id, item.decidable]);
   assert.equal(await releaseOwnedSourceLease(db, claim.lease), true);
+  const older = await stage();
+  const olderId = older.input.candidateId;
+  assert.deepEqual(await decidable(), [[olderId, true]]);
+  await db.festivalEdition.update({ where: editionWhere, data: { completeness: "PARTIAL" } });
+  assert.deepEqual(await decidable(), [[olderId, false]]);
+  await db.festivalEdition.update({ where: editionWhere, data: { completeness: "TBA" } });
+  assert.equal(await releaseOwnedSourceLease(db, older.claim.lease), true);
   const next = await stage();
+  // The newer check of the same selection leaves the older candidate without any decision.
+  assert.deepEqual(await decidable(), [
+    [next.input.candidateId, true],
+    [olderId, false],
+  ]);
+  assert.equal((await rejectRecipeReview(db, older.input)).status, "blocked");
   const lineage = {
     captureId: next.input.captureId,
     manifestSha256: next.input.manifestSha256,
@@ -2670,6 +2686,10 @@ test("recipe rejection and stale supersession retain immutable exact-intent rece
   await assert.rejects(() => close({}, user.id), /administrator/);
   await select(1, false);
   await select(2, true);
+  assert.deepEqual(await decidable(), [
+    [next.input.candidateId, true],
+    [olderId, true],
+  ]);
   assert.deepEqual(await inspect(next.input.candidateId), {
     status: "pendingBlocked",
     captureId: next.input.captureId,

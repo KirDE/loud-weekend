@@ -144,6 +144,22 @@ test("repeated headliners in an unranked announcement do not claim a new billing
   );
 });
 
+test("an import keeps the confirmed status of an edition for every line-up scope", () => {
+  const partial = { ...candidate, status: "partial" };
+  const statusChanges = (status, observation) =>
+    evaluateCandidate({ ...current, status }, observation)
+      .changes.filter(({ field }) => field === "status")
+      .map(({ before, after }) => [before, after]);
+  for (const scope of [
+    {},
+    { artistListMode: "additive" },
+    { artistListMode: "additive", lineupScope: "announcement" },
+  ]) {
+    assert.deepEqual(statusChanges("confirmed", { ...partial, ...scope }), []);
+    assert.deepEqual(statusChanges("tba", { ...partial, ...scope }), [["tba", "partial"]]);
+  }
+});
+
 test("a source that ranks its acts may not contradict the reviewed bill", () => {
   const billed = { ...current, headliners: ["Example Band"], lineup: ["Another Band"] };
   const ranked = {

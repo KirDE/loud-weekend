@@ -48,6 +48,9 @@ export async function planProgramRosterAdditions(
   const { headliners, lineup } = candidate;
   const partial = announcementDecision === "rosterAdditions";
   const firstLineup = pageSequence && baseline.status === "TBA" && candidate.status === "partial";
+  // An import never changes a confirmed status, so a partial bill cannot hold the artists back.
+  const keepsStatus =
+    pageSequence && baseline.status === "CONFIRMED" && candidate.status === "partial";
   const conflicts = rosterNameConflicts([...(headliners ?? []), ...(lineup ?? [])], artists);
   if (conflicts.nameConflictCount) return { ...refused("artistNameConflict"), ...conflicts };
   if (announcementDecision && !partial) return unproven;
@@ -75,7 +78,8 @@ export async function planProgramRosterAdditions(
     (!partial &&
       (!pageSequence || candidate.status !== undefined) &&
       candidate.status !== baseline.status.toLowerCase() &&
-      !firstLineup) ||
+      !firstLineup &&
+      !keepsStatus) ||
     candidate.observedEditionYears.length !== 1 ||
     candidate.observedEditionYears[0] !== baseline.year ||
     (!partial &&

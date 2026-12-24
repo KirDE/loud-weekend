@@ -120,14 +120,9 @@ export function diffFestival(current: Festival, candidate: FestivalCandidate): F
   scalarChange(changes, "endDate", current.endDate, candidate.endDate);
   scalarChange(changes, "city", current.city, candidate.city);
   scalarChange(changes, "ticketsUrl", current.ticketsUrl, candidate.ticketsUrl);
-  scalarChange(
-    changes,
-    "status",
-    current.status,
-    candidate.lineupScope === "announcement" && current.status === "confirmed"
-      ? undefined
-      : candidate.status,
-  );
+  // "Confirmed" is an editor's decision. An import must not replace it.
+  if (current.status !== "confirmed")
+    scalarChange(changes, "status", current.status, candidate.status);
   listChanges(
     changes,
     "headliners",
