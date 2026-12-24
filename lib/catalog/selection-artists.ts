@@ -107,6 +107,9 @@ export async function festivalSpotifyArtists(
     spotifyArtistIds: Object.fromEntries(
       artists.filter((a) => a.spotifyId).map((a) => [a.requestedName, a.spotifyId]),
     ),
+    setlistMbids: Object.fromEntries(
+      artists.filter((a) => a.setlistMbid).map((a) => [a.requestedName, a.setlistMbid]),
+    ),
     spotifyTrackPolicies: Object.fromEntries(
       artists.filter((a) => a.trackPolicy).map((a) => [a.requestedName, a.trackPolicy]),
     ),

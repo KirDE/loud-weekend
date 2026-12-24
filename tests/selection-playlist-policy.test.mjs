@@ -335,13 +335,17 @@ test("Spotify quota before creation is distinct from an uncertain track write", 
 });
 
 test("festival export preserves canonical aliases and only verified agreeing provider IDs", async () => {
+  const mbid = "11111111-2222-4333-8444-555555555555";
   const row = {
     id: "synthetic",
     slug: "synthetic",
     name: "Canonical",
     aliases: ["Billing Alias"],
     identityState: "LINKED",
-    identities: [{ provider: "spotify", externalId: id("A") }],
+    identities: [
+      { provider: "spotify", externalId: id("A") },
+      { provider: "musicbrainz", externalId: mbid },
+    ],
     links: [
       { source: "spotify", verified: true, url: "https://open.spotify.com/artist/" + id("A") },
     ],
@@ -364,6 +368,7 @@ test("festival export preserves canonical aliases and only verified agreeing pro
     aliases: { "Billing Alias": "Canonical" },
     acceptedPrimaryNames: { "Billing Alias": ["Canonical", "Billing Alias"] },
     spotifyArtistIds: { "Billing Alias": id("A") },
+    setlistMbids: { "Billing Alias": mbid },
     spotifyRepertoireProfiles: {},
     spotifyTrackPolicies: {},
   });
@@ -372,6 +377,11 @@ test("festival export preserves canonical aliases and only verified agreeing pro
   row.links[0].verified = true;
   row.links[0].url = "https://open.spotify.com/artist/" + id("B");
   assert.deepEqual((await festivalSpotifyArtists(db, ["Billing Alias"])).spotifyArtistIds, {});
+  row.identities.push({ provider: "setlistFm", externalId: mbid.replace("1", "2") });
+  assert.deepEqual((await festivalSpotifyArtists(db, ["Billing Alias"])).setlistMbids, {});
+  row.identities.pop();
+  row.identityState = "UNRESOLVED";
+  assert.deepEqual((await festivalSpotifyArtists(db, ["Billing Alias"])).setlistMbids, {});
 });
 
 test("canonical festival names retain accepted aliases without a provider pin", async () => {

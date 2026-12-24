@@ -86,6 +86,10 @@ Festival playlists and the recent-setlist mode rank the songs of an act by its r
   a remaster mark and a note after the last " - ", such as "Single Version", do not matter.
   Without such a track the song gets no place, and the next played songs and top tracks fill the playlist.
 
+Both read the set lists of the act's [verified MusicBrainz ID](#verified-recent-setlist-mode-455). Only festival
+playlists also search setlist.fm by name: for an act without this ID and for the `setlistArtist` of a
+[reviewed repertoire](spotify-repertoire-profiles.md).
+
 `extract_recent_songs` in `festival_playlists.py` applies the rule to festival playlists and
 `lib/catalog/recent-setlists.ts` with `selection_tracks.py` to the recent-setlist mode.
 `tests/fixtures/recent-songs.json` checks both sides.
