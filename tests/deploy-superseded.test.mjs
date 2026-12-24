@@ -73,7 +73,8 @@ esac`,
   for (const [command, body] of Object.entries(stubs))
     await writeFile(path.join(bin, command), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
 
-  const steps = workflow.split("\n      - ").slice(1);
+  const [job] = workflow.split("\njobs:\n")[1].split(/\n(?= {2}\S)/);
+  const steps = job.split("\n      - ").slice(1);
   const build = steps.findIndex((step) => step.startsWith("name: Build and package production"));
   assert.notEqual(build, -1);
   const outputs = {};
@@ -107,27 +108,38 @@ esac`,
     }
   }
   const head = git(origin, "rev-parse", "main");
-  return { status, log, calls: await readFile(path.join(root, "calls"), "utf8"), sha, head };
+  // The job output that later jobs read.
+  const superseded = job
+    .match(/^ {6}superseded: \$\{\{ (.*) \}\}$/m)[1]
+    .split(" || ")
+    .some((name) => outputs[name.replace(/^steps\./, "")] === "true");
+  const calls = await readFile(path.join(root, "calls"), "utf8");
+  return { status, log, calls, sha, head, superseded };
 }
 
 test("a commit that main has moved past ends without a failure and uploads nothing", async (t) => {
-  const { status, log, calls, sha, head } = await deploy(t, "older");
+  const { status, log, calls, sha, head, superseded } = await deploy(t, "older");
   assert.equal(status, 0, log);
+  assert.equal(superseded, true);
   assert.equal(calls, "");
   assert.match(log, new RegExp(`^::notice .*did not deploy ${sha}.*${head}`, "m"));
 });
 
 test("a commit that main moves past while the server waits is not deployed either", async (t) => {
-  const { status, log, calls, sha, head } = await deploy(t, "newer", { meanwhile: moveMain });
+  const { status, log, calls, sha, head, superseded } = await deploy(t, "newer", {
+    meanwhile: moveMain,
+  });
   assert.equal(status, 0, log);
+  assert.equal(superseded, true);
   assert.match(log, /commit is not the current main head/);
   assert.match(log, new RegExp(`^::notice .*did not deploy ${sha}.*${head}`, "m"));
   assert.doesNotMatch(calls, /^scp|activate-release|loudweekend\.eu/m);
 });
 
 test("the head of main is still uploaded, activated and verified", async (t) => {
-  const { status, log, calls, sha } = await deploy(t, "newer");
+  const { status, log, calls, sha, superseded } = await deploy(t, "newer");
   assert.equal(status, 0, log);
+  assert.equal(superseded, false);
   assert.match(calls, new RegExp(`scp release.tar.gz .*${sha}`));
   assert.match(calls, new RegExp(`activate-release ${sha}`));
   assert.match(calls, /loudweekend\.eu/);

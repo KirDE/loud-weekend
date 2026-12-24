@@ -17,6 +17,8 @@ jobs:
     if: github.repository == 'KirDE/loud-weekend'
     runs-on: ubuntu-latest
     environment: production
+    outputs:
+      superseded: ${{ steps.main.outputs.superseded || steps.assets.outputs.superseded }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -198,3 +200,13 @@ jobs:
             sleep 5
           done
           exit 1
+
+  public-pages:
+    needs: deploy
+    if: needs.deploy.outputs.superseded != 'true'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/public-pages.yml
+    with:
+      short: true
