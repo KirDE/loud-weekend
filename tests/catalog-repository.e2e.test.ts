@@ -19,7 +19,7 @@ import { readArtistPage } from "../lib/artist-page.ts";
 import { readSocialPreview } from "../lib/catalog/social-preview.ts";
 import { submitCorrection } from "../lib/correction-reports.ts";
 import { importLineupDays } from "../lib/catalog/lineup-days-import.ts";
-import { createPublication } from "../lib/catalog/publication.ts";
+import { createPublication } from "../lib/catalog/publication-effects.ts";
 import { readEditionHistory, readPublicAnnouncements } from "../lib/catalog/public-history.ts";
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -1230,6 +1230,7 @@ test("reviewed public venue changes advance only homepage and festival sitemap d
   const { id: editionId } = await db.festivalEdition.findFirstOrThrow({
     where: { year: 2027, festival: { slug } },
   });
+  const none = { none: "Fixture venue" };
   const publishVenue = async (name: string) => {
     const data = {
       editionYear: 2027,
@@ -1251,10 +1252,12 @@ test("reviewed public venue changes advance only homepage and festival sitemap d
       source: "INGESTION",
       sourceId: `${slug}:${name}`,
       festivalSlug: slug,
+      editionId,
       editionYear: 2027,
       actorLabel: "fixture",
       fields: ["venue"],
       evidence: { sourceUrl },
+      effects: { sourceNote: none, sourceClock: none, festivalAlert: none, playlist: none },
     });
   };
   await publishVenue("Updated fixture venue");

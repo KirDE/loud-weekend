@@ -3,6 +3,7 @@ import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { isOnOfficialSite } from "../official-site.ts";
 import { timetableEntrySchema } from "../timetables.ts";
+import { createPublication } from "./publication-effects.ts";
 
 const day = timetableEntrySchema.shape.date;
 const documentSchema = z.strictObject({
@@ -158,16 +159,21 @@ export async function importLineupDays(db: PrismaClient, document: unknown, chec
       }
       const changed = changedArtistIds.length;
       if (!checkOnly && changed > 0) {
-        await tx.catalogPublication.create({
-          data: {
-            source: "ADMIN",
-            sourceId: `lineup-days:${randomUUID()}`,
-            festivalSlug: edition.festival.slug,
-            editionYear: edition.year,
-            actorLabel: "reviewed-lineup-days-import",
-            fields: ["lineupDays"],
-            affectedArtistIds: changedArtistIds.sort(),
-            evidence: { sourceUrl: source.href, observedAt: observedAt.toISOString(), changed },
+        await createPublication(tx, {
+          source: "ADMIN",
+          sourceId: `lineup-days:${randomUUID()}`,
+          festivalSlug: edition.festival.slug,
+          editionId: edition.id,
+          editionYear: edition.year,
+          actorLabel: "reviewed-lineup-days-import",
+          fields: ["lineupDays"],
+          affectedArtistIds: changedArtistIds,
+          evidence: { sourceUrl: source.href, observedAt: observedAt.toISOString(), changed },
+          effects: {
+            sourceNote: { none: "Each day allocation names its source" },
+            sourceClock: { none: "Each day allocation has its own observation time" },
+            festivalAlert: { none: "Line-up days have no alert" },
+            playlist: { none: "The roster does not change" },
           },
         });
       }

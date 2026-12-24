@@ -1170,6 +1170,8 @@ model CatalogPublication {
   affectedArtistIds String[]                 @default([])
   lineupChanged   Boolean                  @default(false)
   evidence        Json?
+  /// Reason for each effect that the writer left out; null when the receipt predates this record.
+  omittedEffects  Json?
   createdAt       DateTime                 @default(now())
   playlistRefresh CatalogPlaylistRefresh?
   editionOrganizer EditionOrganizer?
