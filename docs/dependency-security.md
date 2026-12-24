@@ -7,6 +7,12 @@ API used by config remains available. Remove the override after upstream support
 a patched version directly; do not migrate the database runtime to Prisma 7 only
 to repair this CLI dependency.
 
+Cheerio 1.2.0 and `cheerio-select` 2.1.0 still request the vulnerable `css-what` 6.x line,
+and no 6.x fix exists. The `cheerio` npm override pins the patched `css-what` 8.1.0, which keeps
+the parser API that `css-select` 5 uses. Selectors with an unescaped `{`, `}`, `@` or `(` at the
+start of a name throw. After an update, run `tests/cheerio-css-what.test.mjs` and check
+`npm ls css-what --all`. Remove the override once `cheerio-select` requests a patched version.
+
 For updates, verify `npm ci`, Prisma generation/config loading, migration deploy,
 the disposable PostgreSQL repository/lease/publication suites, build and browser
 acceptance. Both workflows enforce `npm audit --audit-level=high`.
