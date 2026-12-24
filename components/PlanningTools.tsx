@@ -142,7 +142,7 @@ export function PlanningTools({
     unit: "kilometer",
     unitDisplay: "short",
   });
-  const calendar = calendarUrls(item);
+  const calendar = calendarUrls(item, language);
   const yearSuffix = item.editionYear ? `-${item.editionYear}` : "";
   const venue = hiatus ? undefined : item.venue;
   const address = hiatus ? undefined : venueAddress?.trim();

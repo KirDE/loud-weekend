@@ -132,7 +132,12 @@ type CalendarEvent = Pick<
   | "startDate"
   | "endDate"
   | "editionLifecycle"
-> & { calendarId?: string; calendarUpdatedAt?: string; updatedAt?: string };
+> & {
+  countryCode?: string;
+  calendarId?: string;
+  calendarUpdatedAt?: string;
+  updatedAt?: string;
+};
 
 function foldCalendarLine(line: string) {
   const encoder = new TextEncoder();
@@ -158,12 +163,26 @@ function calendarStamp(value: string | undefined, generatedAt: Date) {
   return iso.replace(/[-:]|\.\d{3}/g, "");
 }
 
-export function calendarFile(items: readonly CalendarEvent[], generatedAt = new Date()) {
+/** The country follows the page language; the subscription feed has none and keeps the stored name. */
+function calendarLocation(language?: string) {
+  const regions =
+    language && new Intl.DisplayNames([language], { type: "region", fallback: "none" });
+  return ({ city, country, countryCode }: CalendarEvent) => {
+    const localized = regions && countryCode && regions.of(countryCode);
+    return [city, localized || country].filter(Boolean).join(", ");
+  };
+}
+
+export function calendarFile(
+  items: readonly CalendarEvent[],
+  language?: string,
+  generatedAt = new Date(),
+) {
+  const locationOf = calendarLocation(language);
   const events = items.flatMap((item) => {
     const dates = calendarDates(item);
     if (!dates) return [];
     const modifiedAt = item.calendarUpdatedAt;
-    const location = [item.city, item.country].filter(Boolean).join(", ");
     const year = item.editionYear;
     const edition =
       year && Number.isInteger(year) && year >= 1000 && year <= 9999 ? year : "unknown-edition";
@@ -177,7 +196,7 @@ export function calendarFile(items: readonly CalendarEvent[], generatedAt = new 
       `DTSTART;VALUE=DATE:${dates.start}`,
       `DTEND;VALUE=DATE:${dates.end}`,
       `SUMMARY:${escapeIcs(item.name)}`,
-      `LOCATION:${escapeIcs(location)}`,
+      `LOCATION:${escapeIcs(locationOf(item))}`,
       `DESCRIPTION:${escapeIcs(`Official information: ${item.officialUrl}`)}`,
       `URL:${item.officialUrl.replace(/\r|\n/g, "")}`,
       "END:VEVENT",
@@ -197,7 +216,7 @@ export function calendarFile(items: readonly CalendarEvent[], generatedAt = new 
     .join("\r\n");
 }
 
-export function calendarUrls(item: Festival) {
+export function calendarUrls(item: Festival, language?: string) {
   const range = calendarDates(item);
   if (!range) return null;
   const dates = `${range.start}/${range.end}`;
@@ -207,12 +226,12 @@ export function calendarUrls(item: Festival) {
     text: item.name,
     dates,
     details,
-    location: [item.city, item.country].filter(Boolean).join(", "),
+    location: calendarLocation(language)(item),
   });
   return {
     google: `https://calendar.google.com/calendar/render?${query}`,
-    ics: `data:text/calendar;charset=utf-8,${encodeURIComponent(calendarFile([item]))}`,
-    apple: `data:text/calendar;charset=utf-8,${encodeURIComponent(calendarFile([item]))}`,
+    ics: `data:text/calendar;charset=utf-8,${encodeURIComponent(calendarFile([item], language))}`,
+    apple: `data:text/calendar;charset=utf-8,${encodeURIComponent(calendarFile([item], language))}`,
   };
 }
 

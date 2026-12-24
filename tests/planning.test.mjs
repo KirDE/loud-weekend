@@ -48,7 +48,7 @@ test("calendar stamps normalize offsets and fall back when a source stamp is inv
   );
   const generatedAt = new Date("2026-11-23T10:00:15.034Z");
   assert.match(
-    calendarFile([{ ...festival, updatedAt: "not a date" }], generatedAt),
+    calendarFile([{ ...festival, updatedAt: "not a date" }], undefined, generatedAt),
     /DTSTAMP:20261123T100015Z\r\n/,
   );
 });

@@ -433,7 +433,7 @@ export function FestivalEditionContent({
             <p>
               <a
                 className="textLink"
-                href={`data:text/calendar;charset=utf-8,${encodeURIComponent(calendarFile([item]))}`}
+                href={`data:text/calendar;charset=utf-8,${encodeURIComponent(calendarFile([item], language))}`}
                 download={`${item.slug}-${item.editionYear}.ics`}
               >
                 {t.editionCalendar}

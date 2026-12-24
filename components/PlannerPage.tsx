@@ -657,7 +657,7 @@ export function PlannerPage({
             {!!dated.length && (
               <a
                 className="primaryButton"
-                href={`data:text/calendar;charset=utf-8,${encodeURIComponent(calendarFile(dated))}`}
+                href={`data:text/calendar;charset=utf-8,${encodeURIComponent(calendarFile(dated, language))}`}
                 download={calendarFilename}
               >
                 {t.download}
