@@ -101,6 +101,7 @@ test("the sitemap includes only public festival editions and seasons", async () 
       inserted.push(id);
     }
     const paths = new Set((await sitemap()).map(({ url }) => new URL(url).pathname));
+    for (const language of ["en", "de", "ru"]) assert.ok(paths.has(`/${language}/announcements/`));
     for (const year of [2026, 2027, 2028]) {
       assert.ok(paths.has(`/festivals/synthetic-fest/${year}/`));
       for (const prefix of ["", "/en", "/de", "/ru"]) {

@@ -184,8 +184,8 @@ for (const [language, [heading, country, period, apply, empty]] of Object.entrie
   }) => {
     await page.setViewportSize({ width: 320, height: 800 });
     await page.goto(`/${language}/festivals/${slug}/`);
-    await page.getByRole("link", { name: heading }).click();
     const main = page.getByRole("main");
+    await main.getByRole("link", { name: heading }).click();
     await expect(main.getByRole("heading", { name: heading })).toBeVisible();
     await expect(
       main.locator("ol > li").filter({ hasText: "Synthetic History Festival" }),

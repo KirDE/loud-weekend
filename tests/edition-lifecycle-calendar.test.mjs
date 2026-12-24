@@ -123,6 +123,7 @@ function readyPlanner(items, locale, overrides = {}, catalogOverrides = {}) {
     "react/jsx-runtime": require("react/jsx-runtime"),
     "./CatalogLink": { __esModule: true, default: CatalogLink },
     "@/lib/planning": planning,
+    "@/lib/catalog/public-history-copy": require("../lib/catalog/public-history-copy.ts"),
     "@/lib/product-events": { sendProductEvent: () => undefined },
     "@/lib/favorite-artist": require("../lib/favorite-artist.ts"),
     "./PersonalCalendar": { PersonalCalendar: () => null },

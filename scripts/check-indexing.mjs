@@ -19,6 +19,7 @@ const localizedEdition = /^\/(?:(?:en|de|ru)\/)?festivals\/[^/]+\/[1-9][0-9]{3}\
 const routeClasses = [
   /^\/browse\/$/,
   /^\/(?:en|de|ru)\/(?:about|faq)\/$/,
+  /^\/(?:en|de|ru)\/announcements\/$/,
   /^\/festivals\/[^/]+\/$/,
   /^\/artists\/[^/]+\/$/,
   localizedEdition,

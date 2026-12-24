@@ -9,6 +9,7 @@ import { projectRepository } from "@/lib/site-information";
 import { AnalyticsPreference } from "./AnalyticsPreference";
 import { AccountMenu } from "./AccountMenu";
 import { legalLabels } from "@/lib/privacy-copy";
+import { publicHistoryCopy } from "@/lib/catalog/public-history-copy";
 
 export function SiteHeader() {
   const { language, t } = useLanguage();
@@ -58,6 +59,7 @@ export function SiteFooter({ showLegalLinks }: { showLegalLinks: boolean }) {
             <Link href={`/${language}/privacy/`}>{legalLabels[language].privacy}</Link>
           </>
         )}
+        <Link href={`/${language}/announcements/`}>{publicHistoryCopy[language].timeline}</Link>
         <Link href="/submit/">{t("submitFestival")}</Link>
         <Link href={`/${language}/about/`}>{t("aboutData")}</Link>
         <Link href={`/${language}/faq/`}>{t("siteFaq")}</Link>

@@ -973,7 +973,7 @@ main {
   margin: 70px auto 0;
   padding: 30px 44px;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-columns: auto minmax(180px, 1fr) auto auto;
   align-items: center;
   gap: 16px 24px;
   border-top: 1px solid var(--line);
