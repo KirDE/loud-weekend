@@ -244,38 +244,53 @@ test("keeping this device in an import conflict retains the other device's selec
   ]);
 });
 
-test("an import keeps the artist exclusions that this device never had", async ({
+test("an import keeps the selection that this device never had and sends its removals", async ({
   page,
   newAccount,
 }) => {
   const account = await newAccount();
+  const west = "synthetic-west";
   const others = ["synthetic-one", "synthetic-two"];
-  await account.write("collections", { playlistExcludedArtists: others });
+  await account.write("collections", {
+    playlistFestivals: [alpine],
+    playlistExcludedArtists: others,
+  });
   await seed(page, { playlistFestivals: [fest], playlistExcludedArtists: ["sample-artist"] });
   await account.openPlanner(page);
   const panel = controls(page);
-  const importedExclusions = async () => {
+  const selection = ({ playlistFestivals, playlistExcludedArtists }) => [
+    playlistFestivals.sort(),
+    playlistExcludedArtists?.sort(),
+  ];
+  const expectImport = async (...expected) => {
     await panel.importPlaylists.click();
     // Without a Spotify connection the import stops after it has saved the selection.
     await expect(page.getByText("No valid connection to Spotify.")).toBeVisible();
     await expect(panel.question).toHaveCount(0);
-    const { payload } = await account.read("collections");
-    return payload.playlistExcludedArtists.sort();
+    expect(selection((await account.read("collections")).payload)).toEqual(expected);
+    await expect.poll(async () => selection(await saved(page))).toEqual(expected);
   };
-  expect(await importedExclusions()).toEqual(["sample-artist", ...others]);
+  await expectImport([alpine, fest], ["sample-artist", ...others]);
 
-  // A device in sync still sends its own removal.
+  // A device in sync still sends its own removals, next to a festival from another device.
+  await account.write("collections", { playlistFestivals: [alpine, fest, west] });
+  await page.reload();
+  const festival = page.getByRole("checkbox", { name: "Synthetic Alpine" });
+  await festival.click();
+  await expect(festival).not.toBeChecked();
   await page.locator(".playlistArtistPicker summary").click();
   const artist = page.getByRole("checkbox", { name: "Sample Artist", exact: true });
   await artist.click();
   await expect(artist).toBeChecked();
-  expect(await importedExclusions()).toEqual(others);
+  await expectImport([fest, west], others);
+  await page.reload();
+  await expect(page.getByRole("checkbox", { name: "Synthetic West" })).toBeChecked();
+  await expect(festival).not.toBeChecked();
 
   await page.getByRole("button", { name: "Clear local data", exact: true }).click();
   await page.getByRole("button", { name: "Reset local plan", exact: true }).click();
   await expect(page.getByRole("button", { name: "Undo local reset" })).toBeVisible();
-  expect(await importedExclusions()).toEqual(others);
-  await expect.poll(async () => (await saved(page)).playlistExcludedArtists.sort()).toEqual(others);
+  await expectImport([fest, west], others);
 });
 
 test("a merge from a device with default filters takes over the account's filters", async ({
