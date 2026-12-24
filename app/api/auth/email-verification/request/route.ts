@@ -1,4 +1,3 @@
-import { db } from "@/lib/db";
 import { error, requireUser } from "@/lib/api";
 import { webhookUrl } from "@/lib/notification-providers";
 import { createEmailVerification, sendEmailVerification } from "@/lib/email-verification";
@@ -14,12 +13,15 @@ export async function POST(request: Request) {
     return error("Email verification is unavailable.", 503);
   const created = await createEmailVerification(sessionUser);
   if (created.status === "rate_limited")
-    return error("A verification email was sent recently. Try again later.", 429);
+    return error("A verification email was requested recently. Try again later.", 429);
   try {
     await sendEmailVerification(sessionUser, created.token, created.record.id);
   } catch {
-    await db.emailVerificationToken.deleteMany({ where: { id: created.record.id } });
-    return error("Email verification could not be sent.", 502);
+    // The relay may still send this mail, so its link stays valid until it expires.
+    return error(
+      "The mail service did not confirm sending. The email may still arrive; if not, try again in a minute.",
+      502,
+    );
   }
   return Response.json({ sent: true }, { status: 202 });
 }

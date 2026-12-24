@@ -16,6 +16,7 @@ export const plainPages = [
   "group-trips",
   "impressum",
   "notifications",
+  "notifications/confirm-email",
   "planner",
   "planner/artists",
   "privacy",
