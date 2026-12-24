@@ -1158,6 +1158,23 @@ test("Google callbacks create or explicitly link an account without replacing it
   const newUser = (await (await newcomer.json("/api/auth/me")).json()).user;
   assert.equal(newUser.email, newEmail);
   assert.equal(newUser.emailVerified, false);
+
+  // The link is the only way into the new account, but not into the one with a password.
+  assert.equal((await newcomer.json("/api/auth/google/", "DELETE")).status, 409);
+  assert.equal((await guest.json("/api/auth/google/", "DELETE")).status, 204);
+  assert.deepEqual(
+    await db.googleIdentity.findMany({
+      where: { userId: { in: [originalUser.id, newUser.id] } },
+      select: { subject: true },
+    }),
+    [{ subject: "google-fixture-new" }],
+  );
+  await db.session.updateMany({
+    where: { userId: originalUser.id },
+    data: { createdAt: new Date(Date.now() - 11 * 60_000) },
+  });
+  const oldSession = await guest.json("/api/auth/google/start/?mode=link", "POST");
+  assert.equal(oldSession.headers.get("location"), `${appUrl}/planner/?google=recent`);
 });
 
 test("each sign-in deletes a bounded batch of expired sessions and keeps valid ones", async (t) => {

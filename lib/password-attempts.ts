@@ -74,6 +74,10 @@ export function reserveRegistration(headers: Headers) {
   return reserve(network ? [[`registration ${network}`, 20]] : []);
 }
 
+export function reservePasswordChange(userId: string) {
+  return reserve([[`password change ${userId}`, 10]]);
+}
+
 /**
  * Runs one hash at a time, because bcryptjs blocks the main thread.
  * Null means that the queue, or the part of it that one network may use, is full.

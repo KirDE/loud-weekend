@@ -5,6 +5,7 @@ import test from "node:test";
 import { transform } from "esbuild";
 import { Prisma } from "@prisma/client";
 import * as boundedJson from "../lib/bounded-json.ts";
+import * as newPassword from "../lib/new-password.ts";
 import * as passwordAttempts from "../lib/password-attempts.ts";
 import { rejectUntrustedOrigin } from "../lib/request-origin.ts";
 
@@ -36,6 +37,7 @@ async function account(path, createUser = async ({ data }) => ({ id: "synthetic"
       db: { user: { findUnique: record("findUser"), create: record("createUser", createUser) } },
     },
     "@/lib/email-verification": {},
+    "@/lib/new-password": newPassword,
     "@/lib/notification-providers": {},
     "@/lib/password-attempts": passwordAttempts,
     "@/lib/request-origin": { rejectUntrustedOrigin },

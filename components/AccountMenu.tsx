@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useId, useRef, useState } from "react";
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import { useLanguage } from "./LanguageProvider";
 import Link from "next/link";
+import { accountSecurityCopy } from "@/lib/account-security-copy";
 import { accountDataCopy, legalLabels } from "@/lib/privacy-copy";
 import { authErrorMessage } from "@/lib/auth-error-copy";
 
@@ -18,6 +19,7 @@ const googleCopy = {
     conflict:
       "This Google identity cannot be used here. " +
       "If you already have an account, sign in the usual way and link Google explicitly.",
+    recent: "Sign out and sign in again before you link a Google account.",
     failed: "Google authentication did not complete.",
   },
   de: {
@@ -27,6 +29,7 @@ const googleCopy = {
     conflict:
       "Dieses Google-Konto kann hier nicht verwendet werden. " +
       "Wenn du bereits ein Konto hast, melde dich wie gewohnt an und verknüpfe es ausdrücklich.",
+    recent: "Melde dich ab und erneut an, bevor du ein Google-Konto verknüpfst.",
     failed: "Die Google-Authentifizierung wurde nicht abgeschlossen.",
   },
   ru: {
@@ -36,6 +39,7 @@ const googleCopy = {
     conflict:
       "Этот аккаунт Google нельзя использовать здесь. " +
       "Если у вас уже есть аккаунт, войдите обычным способом и отдельно привяжите Google.",
+    recent: "Чтобы привязать аккаунт Google, выйдите и войдите снова.",
     failed: "Не удалось завершить аутентификацию через Google.",
   },
 } as const;
@@ -47,6 +51,8 @@ const copy = {
     register: "Create account",
     email: "Email",
     password: "Password",
+    passwordLoss:
+      "A lost password cannot be reset. Keep it safe, for example in a password manager.",
     passkeySignIn: "Sign in with passkey",
     passkeyRegister: "Create account with passkey",
     passkeyHint: "Passkeys use your fingerprint, face, screen lock, or security key.",
@@ -65,6 +71,9 @@ const copy = {
     register: "Konto erstellen",
     email: "E-Mail",
     password: "Passwort",
+    passwordLoss:
+      "Ein verlorenes Passwort lässt sich nicht zurücksetzen. " +
+      "Bewahre es sicher auf, zum Beispiel in einem Passwortmanager.",
     passkeySignIn: "Mit Passkey anmelden",
     passkeyRegister: "Konto mit Passkey erstellen",
     passkeyHint:
@@ -84,6 +93,7 @@ const copy = {
     register: "Создать аккаунт",
     email: "Эл. почта",
     password: "Пароль",
+    passwordLoss: "Забытый пароль нельзя сбросить. Сохраните его, например, в менеджере паролей.",
     passkeySignIn: "Войти с паскеем",
     passkeyRegister: "Создать аккаунт с паскеем",
     passkeyHint:
@@ -108,21 +118,27 @@ export function AccountMenu() {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const panelId = useId();
+  const passwordHintId = useId();
   const [mode, setMode] = useState<Mode>("login");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [email, setEmail] = useState("");
   const [passkeySupported, setPasskeySupported] = useState(false);
   const [googleAvailable, setGoogleAvailable] = useState(false);
-  const [googleResult, setGoogleResult] = useState<"connected" | "conflict" | "failed" | null>(
-    null,
-  );
+  const [googleResult, setGoogleResult] = useState<
+    "connected" | "conflict" | "recent" | "failed" | null
+  >(null);
 
   useEffect(() => {
     setPasskeySupported(Boolean(window.PublicKeyCredential && navigator.credentials));
     const url = new URL(window.location.href);
     const result = url.searchParams.get("google");
-    if (result === "connected" || result === "conflict" || result === "failed") {
+    if (
+      result === "connected" ||
+      result === "conflict" ||
+      result === "recent" ||
+      result === "failed"
+    ) {
       setGoogleResult(result);
       setOpen(true);
       url.searchParams.delete("google");
@@ -329,6 +345,11 @@ export function AccountMenu() {
                   {accountDataCopy[language].download}
                 </button>
               </form>
+              <p>
+                <Link href={`/${language}/account-data/#security`} onClick={() => setOpen(false)}>
+                  {accountSecurityCopy[language].heading}
+                </Link>
+              </p>
               <Link href={`/${language}/account-data/`} onClick={() => setOpen(false)}>
                 {legalLabels[language].account}
               </Link>
@@ -407,8 +428,14 @@ export function AccountMenu() {
                     name="password"
                     type="password"
                     autoComplete={mode === "register" ? "new-password" : "current-password"}
+                    aria-describedby={mode === "register" ? passwordHintId : undefined}
                   />
                 </label>
+                {mode === "register" && (
+                  <small className="accountHint" id={passwordHintId}>
+                    {t.passwordLoss}
+                  </small>
+                )}
                 {error && <p role="alert">{error}</p>}
                 <button type="submit" disabled={busy}>
                   {busy ? t.loading : mode === "login" ? t.signIn : t.register}

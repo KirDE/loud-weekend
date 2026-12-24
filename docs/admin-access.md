@@ -7,10 +7,21 @@ Requests with a missing, opaque (`null`), malformed, path-bearing, or foreign `O
 Role assignment is an operator-only database operation. From a trusted deployment shell with `DATABASE_URL` configured, run:
 
 ```sh
+npm run admin:assign-role -- editor@example.com EDITOR
 npm run admin:assign-role -- editor@example.com EDITOR --confirm
 ```
 
-Use `USER` to revoke access. Review the target email and requested role before confirmation. The application exposes no public role-assignment endpoint.
+The first command changes nothing and ends with exit code 2. It shows the account ID, the creation date, whether and when the email was confirmed, the sign-in methods and the current role. The second command shows the same and then changes the role.
+
+Anybody can register an unused address, so the email alone does not show whose account it is. Before you use `--confirm` to grant a role, contact the person over a channel that you already trust and compare:
+
+- **Account ID:** it must equal the `account.id` value in the person's account data download.
+- **Creation date and sign-in methods:** they must match what the person tells you. An unknown passkey or Google link means that somebody else may have access.
+- **Confirmed email:** `no` means that nobody has shown access to the mailbox. Rely on the account ID then.
+
+Do not grant the role if the account ID or a sign-in method does not match.
+
+Use `USER` to revoke access. The application exposes no public role-assignment endpoint.
 
 After deployment, smoke-test `/admin` and `/api/admin` as anonymous, an allowlisted ordinary user, editor, and administrator accounts. Anonymous and ordinary-user requests must be denied, including when the ordinary user's email is allowlisted. Editors must be denied refresh with 403, and administrators must be able to trigger a refresh. Cross-origin mutation requests must return 403 for every role.
 
@@ -40,11 +51,23 @@ approve those changes first. An empty value removes the coordinates.
 
 Password sign-in allows 10 failed attempts in 15 minutes for one account from one network, 50 for one network across all accounts and 100 for one account across all networks. Registration with a password allows 20 requests in 15 minutes from one network. A network is an IPv4 address or an IPv6 /64. Further requests get `429` with `Retry-After` before any password work, and these limits answer the same for unknown accounts. A successful sign-in does not count as a failed attempt, but one network may send at most 200 password sign-ins in 15 minutes, whatever their result. Passkey and Google sign-in are not affected.
 
-Attempts from about ten networks can still block the password sign-in of one account for 15 minutes at a time, and they can repeat it. An administrator session that is already open keeps working, and a restart of the web service clears the counters. A second sign-in method helps only if it was set up before: an existing password account cannot add a passkey, and it can link Google only while Google sign-in is enabled in the deployment.
+Attempts from about ten networks can still block the password sign-in of one account for 15 minutes at a time, and they can repeat it. An administrator session that is already open keeps working, and a restart of the web service clears the counters. A second sign-in method helps only if it was set up before.
 
 Password hashes are computed one at a time, because hashing blocks the web process. At most 20 may be pending, and at most 3 of them from one network. Beyond that, sign-in and registration also answer `429`.
 
 The counters live in the memory of the single web process and are lost on restart. They hold digests, not addresses or emails. The network limits need `X-Real-IP` from the trusted reverse proxy, under the same rule as [correction reports](#correction-reports). Without a valid header only the limit of 100 per account and the 20 pending hashes apply, so one client can then block an account or fill the queue. If the site ever runs several web processes, move the counters to shared storage first.
+
+## Sign-in methods and sessions
+
+Under "Sign-in and security" in the account menu, every signed-in user can end all other sessions, set a new password, add and remove passkeys, and remove a Google link. An account without a password can set its first one there.
+
+- Every change of a sign-in method, including a new Google link, needs a session that started in the last ten minutes, like account deletion. Ending other sessions does not.
+- A new password ends all other sessions. Removing a passkey or the Google link does not.
+- The last usable sign-in method cannot be removed. A Google link counts only while Google sign-in is enabled in the deployment.
+- A new password has at least 12 characters and at most 72 bytes, because bcrypt ignores the rest. Older accounts with a longer password can still sign in.
+- One account can change its password 10 times in 15 minutes.
+
+A lost password cannot be reset yet, and an operator has no tool for it.
 
 ## Errors of drafts and decisions
 
