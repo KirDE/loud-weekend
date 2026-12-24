@@ -471,6 +471,8 @@ UNIT
 install_collection_timer artist-identities '*-*-* *:17:00 UTC'
 install_collection_timer spotify-stats '*-*-* *:37:00 UTC'
 install_collection_timer artist-enrichment '*-*-* *:47:00 UTC'
+# Stays off until an operator enables it: docs/artist-setlists.md
+install_collection_timer artist-setlists '*-*-* *:27:00 UTC'
 # Independent provider workers use only the durable database queue.
 install_collection_timer playlists-db '*-*-* *:00/10:00 UTC'
 install_collection_timer playlists-youtube '*-*-* *:03/10:00 UTC'

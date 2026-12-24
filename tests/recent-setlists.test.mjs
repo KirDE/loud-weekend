@@ -161,6 +161,20 @@ test("live canonical read persists bounded evidence, omits covers/tapes, warm ca
   );
   assert.equal(stale[0].recentEvidence, undefined);
 });
+test("a show whose ID has only seven characters counts like the others", async () => {
+  const setlist = ["1234abcd", "234abcd"].map((id) => ({
+    ...provider().setlist[0],
+    id,
+    url: url.replace("1234abcd", id),
+  }));
+  const [artist] = await withRecentSetlists(
+    store(),
+    [pin],
+    options(async () => Response.json({ setlist })),
+  );
+  const shows = recentSongShows(artist, new Date(initial));
+  assert.deepEqual(shows, [["Played song"], ["Played song"]]);
+});
 test("personal playlists count recent songs by the rule shared with festival playlists", async () => {
   // tests/test_recent_songs.py checks the festival playlists with the same file.
   const rule = JSON.parse(readFileSync(new URL("fixtures/recent-songs.json", import.meta.url)));

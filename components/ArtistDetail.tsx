@@ -2,6 +2,7 @@
 
 import { sharedSeasonYear } from "@/lib/catalog/seasons";
 import { editionOnHiatus } from "@/lib/edition-lifecycle";
+import { MostPlayedLive, SetlistSource } from "./ArtistLiveSets";
 import { ArtistRepertoire } from "./ArtistRepertoire";
 import Link from "./CatalogLink";
 import { CorrectionReportForm } from "./CorrectionReportForm";
@@ -64,6 +65,7 @@ export function ArtistDetail({
   const countLabel = `${count} ${festivalWord}`;
   const sentence =
     language === "ru" ? `${announcement}: ${countLabel}` : `${countLabel} ${announcement}`;
+  const setlists: ArtistProfile["recentSetlists"] = artist.liveSets?.shows ?? artist.recentSetlists;
   const hasSources =
     Object.values(artist.identities).some(Boolean) ||
     artist.spotifyStats ||
@@ -180,16 +182,17 @@ export function ArtistDetail({
           )}
         </section>
       )}
-      {artist.recentSetlists.length > 0 && (
+      {artist.liveSets?.mostPlayed && <MostPlayedLive mostPlayed={artist.liveSets.mostPlayed} />}
+      {setlists.length > 0 && (
         <section className="artistSetlists" aria-labelledby="recent-setlists-heading">
           <div className="eyebrow" id="recent-setlists-heading">
             {t("recentSetlists")}
           </div>
           <ul>
-            {artist.recentSetlists.map((setlist) => (
+            {setlists.map((setlist) => (
               <li key={`${setlist.date}-${setlist.url}`}>
                 <time dateTime={setlist.date}>{setlist.date}</time>
-                <span>{setlist.venue}</span>
+                <span>{[setlist.venue, setlist.city].filter(Boolean).join(", ")}</span>
                 <a
                   href={setlist.url}
                   target="_blank"
@@ -201,6 +204,7 @@ export function ArtistDetail({
               </li>
             ))}
           </ul>
+          {artist.liveSets && <SetlistSource checkedAt={artist.liveSets.checkedAt} />}
         </section>
       )}
       {(appearances.length > 0 || !pastAppearances.length) && (

@@ -4,13 +4,17 @@ import type { SelectionArtist } from "../selection-playlist.ts";
 
 const dayMs = 86_400_000;
 const uuid = z.string().uuid();
+const place = z.string().max(200).default("");
 const show = z.strictObject({
-  id: z.string().regex(/^[a-f0-9]{8}$/),
+  // setlist.fm drops a leading zero, so about one ID in eight has only seven characters.
+  id: z.string().regex(/^[a-f0-9]{7,8}$/),
   date: z.iso.date(),
   url: z
     .string()
     .max(1000)
     .regex(/^https:\/\/www\.setlist\.fm\/setlist\/[a-zA-Z0-9/_-]+\.html$/),
+  venue: place,
+  city: place,
   songs: z.array(z.string().trim().min(1).max(200)).max(100),
 });
 export const recentEvidenceSchema = z.strictObject({
@@ -59,22 +63,27 @@ export function recentSongShows(artist: SelectionArtist, now = new Date()): stri
     !fresh(evidence.checkedAt, now)
   )
     return [];
+  return recentShows(evidence, now).map((s) => s.songs);
+}
+
+export function recentShows(evidence: RecentSetlistEvidence, now: Date) {
   const today = Date.parse(now.toISOString().slice(0, 10));
-  return evidence.shows
-    .filter((s) => {
-      const date = Date.parse(s.date);
-      return (
-        Number.isFinite(date) &&
-        new Date(date).toISOString().slice(0, 10) === s.date &&
-        date <= today &&
-        date >= today - 365 * dayMs &&
-        s.url.endsWith("-" + s.id + ".html")
-      );
-    })
-    .map((s) => s.songs);
+  return evidence.shows.filter((s) => {
+    const date = Date.parse(s.date);
+    return (
+      Number.isFinite(date) &&
+      new Date(date).toISOString().slice(0, 10) === s.date &&
+      date <= today &&
+      date >= today - 365 * dayMs &&
+      s.url.endsWith("-" + s.id + ".html")
+    );
+  });
 }
 
 export class RecentSetlistRateLimit extends Error {}
+export class RecentSetlistUnavailable extends Error {}
+/** The answer for one artist is unusable; other artists can still be read. */
+export class InvalidRecentSetlists extends Error {}
 export class NoRecentSetlistTracks extends Error {}
 
 type CacheDb = Pick<PrismaClient, "operationalState">;
@@ -126,13 +135,17 @@ async function boundedJson(response: Response) {
   }
 }
 
-function providerEvidence(raw: unknown, artist: SelectionArtist, now: Date): RecentSetlistEvidence {
+type SetlistArtist = Pick<SelectionArtist, "catalogueId" | "setlistMbid">;
+function providerEvidence(raw: unknown, artist: SetlistArtist, now: Date): RecentSetlistEvidence {
   const song = z.object({
     name: z.string().trim().max(200),
     tape: z.boolean().optional(),
     cover: z.unknown().optional(),
   });
   const subset = z.object({ song: z.array(song).max(100).optional() });
+  // An unusable place never costs a show its songs.
+  const name = z.string().trim().max(200).catch("");
+  const city = z.object({ name }).catch({ name: "" });
   const data = z
     .object({
       setlist: z
@@ -142,6 +155,7 @@ function providerEvidence(raw: unknown, artist: SelectionArtist, now: Date): Rec
             url: z.string(),
             eventDate: z.string().default(""),
             artist: z.object({ mbid: uuid }),
+            venue: z.object({ name, city }).catch({ name: "", city: { name: "" } }),
             sets: z.object({ set: z.array(subset).max(20).optional() }).optional(),
           }),
         )
@@ -172,7 +186,8 @@ function providerEvidence(raw: unknown, artist: SelectionArtist, now: Date): Rec
           .map((s) => s.name),
       ),
     ];
-    shows.push({ id: row.id, url: row.url, date, songs });
+    const { name: venue, city } = row.venue;
+    shows.push({ id: row.id, url: row.url, date, venue, city: city.name, songs });
     if (shows.length === 8) break;
   }
   return recentEvidenceSchema.parse({
@@ -181,6 +196,66 @@ function providerEvidence(raw: unknown, artist: SelectionArtist, now: Date): Rec
     checkedAt: now.toISOString(),
     shows,
   });
+}
+
+/** One provider read. The caller takes the shared slot first and stores the result. */
+export async function fetchRecentSetlists(
+  db: CacheDb,
+  artist: SetlistArtist,
+  { request, apiKey, now }: { request: typeof fetch; apiKey: string; now: () => Date },
+): Promise<RecentSetlistEvidence> {
+  const url = `https://api.setlist.fm/rest/1.0/artist/${artist.setlistMbid}/setlists?p=1`;
+  let response: Response;
+  try {
+    response = await request(url, {
+      redirect: "error",
+      cache: "no-store",
+      signal: AbortSignal.timeout(8_000),
+      headers: { Accept: "application/json", "x-api-key": apiKey },
+    });
+  } catch {
+    throw new RecentSetlistUnavailable("Setlist provider unavailable");
+  }
+  if (response.status === 429) {
+    const header = response.headers.get("retry-after");
+    const seconds = Number(header);
+    const parsed = header && !Number.isFinite(seconds) ? Date.parse(header) : NaN;
+    const requestedRetry = Number.isFinite(parsed)
+      ? parsed
+      : now().getTime() + (Number.isFinite(seconds) ? seconds * 1000 : 0);
+    const safeRetry =
+      Number.isFinite(requestedRetry) && requestedRetry <= 8_640_000_000_000_000
+        ? requestedRetry
+        : now().getTime() + dayMs;
+    const retryAt = new Date(Math.max(now().getTime() + 60_000, safeRetry));
+    await response.body?.cancel();
+    await db.operationalState.updateMany({
+      where: {
+        key: quotaKey,
+        OR: [{ leaseExpiresAt: null }, { leaseExpiresAt: { lt: retryAt } }],
+      },
+      data: { leaseOwner: "recent-setlists-backoff", leaseExpiresAt: retryAt },
+    });
+    throw new RecentSetlistRateLimit("Setlist provider request limit");
+  }
+  if (
+    (!response.ok && response.status !== 404) ||
+    response.redirected ||
+    (response.url && response.url !== url)
+  ) {
+    await response.body?.cancel();
+    throw new RecentSetlistUnavailable("Setlist provider unavailable");
+  }
+  try {
+    let raw: unknown;
+    if (response.status === 404) {
+      await response.body?.cancel();
+      raw = { setlist: [] };
+    } else raw = await boundedJson(response);
+    return providerEvidence(raw, artist, now());
+  } catch {
+    throw new InvalidRecentSetlists("Invalid setlist evidence");
+  }
 }
 
 /** Authenticated request only: bounded reads/cache, never catalogue or provider writes. */
@@ -236,59 +311,7 @@ export async function withRecentSetlists(
       continue;
     }
     reads++;
-    const url = `https://api.setlist.fm/rest/1.0/artist/${artist.setlistMbid}/setlists?p=1`;
-    let response: Response;
-    try {
-      response = await request(url, {
-        redirect: "error",
-        cache: "no-store",
-        signal: AbortSignal.timeout(8_000),
-        headers: { Accept: "application/json", "x-api-key": apiKey },
-      });
-    } catch {
-      throw new Error("Setlist provider unavailable");
-    }
-    if (response.status === 429) {
-      const header = response.headers.get("retry-after");
-      const seconds = Number(header);
-      const parsed = header && !Number.isFinite(seconds) ? Date.parse(header) : NaN;
-      const requestedRetry = Number.isFinite(parsed)
-        ? parsed
-        : now().getTime() + (Number.isFinite(seconds) ? seconds * 1000 : 0);
-      const safeRetry =
-        Number.isFinite(requestedRetry) && requestedRetry <= 8_640_000_000_000_000
-          ? requestedRetry
-          : now().getTime() + dayMs;
-      const retryAt = new Date(Math.max(now().getTime() + 60_000, safeRetry));
-      await response.body?.cancel();
-      await db.operationalState.updateMany({
-        where: {
-          key: quotaKey,
-          OR: [{ leaseExpiresAt: null }, { leaseExpiresAt: { lt: retryAt } }],
-        },
-        data: { leaseOwner: "recent-setlists-backoff", leaseExpiresAt: retryAt },
-      });
-      throw new RecentSetlistRateLimit("Setlist provider request limit");
-    }
-    if (
-      (!response.ok && response.status !== 404) ||
-      response.redirected ||
-      (response.url && response.url !== url)
-    ) {
-      await response.body?.cancel();
-      throw new Error("Setlist provider unavailable");
-    }
-    let evidence: RecentSetlistEvidence;
-    try {
-      let raw: unknown;
-      if (response.status === 404) {
-        await response.body?.cancel();
-        raw = { setlist: [] };
-      } else raw = await boundedJson(response);
-      evidence = providerEvidence(raw, artist, now());
-    } catch {
-      throw new Error("Invalid setlist evidence");
-    }
+    const evidence = await fetchRecentSetlists(db, artist, { request, apiKey, now });
     await db.operationalState.upsert({
       where: { key },
       create: { key, payload: evidence },
