@@ -5,12 +5,12 @@ import { randomUUID } from "node:crypto";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { publishSpotifyCheckpoint } from "../lib/catalog/spotify-playlist-checkpoint.ts";
 import {
-  claimPlaylistRefresh,
   stagePlaylistPlan,
   spotifyCreationState,
-  finishPlaylistRefresh,
+  type PlaylistLease,
   PlaylistLeaseLostError,
 } from "../lib/catalog/playlist-queue.ts";
+import { leasePlaylistJob } from "./support/playlist-fixtures.ts";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 const db = createPrismaClient();
 const spotifyUrl = "https://open.spotify.com/playlist/" + "a".repeat(22);
@@ -20,7 +20,7 @@ async function fixture(
     slug: string;
     editionId: string;
     jobId: string;
-    claim: NonNullable<Awaited<ReturnType<typeof claimPlaylistRefresh>>["claim"]>;
+    claim: PlaylistLease;
   }) => Promise<void>,
 ) {
   const slug = "checkpoint-" + randomUUID();
@@ -64,9 +64,7 @@ async function fixture(
     },
   });
   try {
-    const { claim } = await claimPlaylistRefresh(db, { owner: randomUUID(), ttlMs: 120000 });
-    assert.ok(claim);
-    assert.equal(claim.id, job.id);
+    const claim = await leasePlaylistJob(db, job.id);
     await stagePlaylistPlan(db, claim, {
       edition_year: 2027,
       playlist_url: "",
@@ -89,8 +87,8 @@ test.after(async () => {
   await db.$disconnect();
 });
 test(
-  "verified Spotify publishes before a YouTube failure; retry r" +
-    "euses the same binding and immutable track plan",
+  "verified Spotify publishes before YouTube; " +
+    "the next attempt reuses the same binding and immutable track plan",
   async () =>
     fixture(async ({ editionId, jobId, claim }) => {
       await spotifyCreationState(db, claim, "reserve", "");
@@ -102,10 +100,7 @@ test(
         tracks: 2,
       });
       assert.equal(output.expectedUrl, spotifyUrl);
-      await finishPlaylistRefresh(db, claim, "FAILED");
-      const failed = await db.catalogPlaylistRefresh.findUniqueOrThrow({ where: { id: jobId } });
-      assert.equal(failed.status, "FAILED");
-      assert.equal(failed.completedAt instanceof Date, true);
+      const published = await db.catalogPlaylistRefresh.findUniqueOrThrow({ where: { id: jobId } });
       assert.equal(
         await db.festivalPlaylist.count({ where: { editionId, provider: "youtube_music" } }),
         0,
@@ -119,16 +114,10 @@ test(
         eligibleArtists: 1,
         recordedAt: binding.syncedAt?.toISOString(),
       });
-      const plan = failed.desiredPlan as { playlist_url: string; track_uris: string[] };
+      const plan = published.desiredPlan as { playlist_url: string; track_uris: string[] };
       assert.equal(plan.playlist_url, spotifyUrl);
       assert.deepEqual(plan.track_uris, uris);
-      await db.catalogPlaylistRefresh.update({
-        where: { id: jobId },
-        data: { retryAt: new Date("1900-01-01") },
-      });
-      const retry = (await claimPlaylistRefresh(db, { owner: randomUUID(), ttlMs: 120000 })).claim;
-      assert.ok(retry);
-      assert.equal(retry.id, jobId);
+      const retry = await leasePlaylistJob(db, jobId);
       await publishSpotifyCheckpoint(db, retry, {
         url: spotifyUrl,
         expectedUrl: spotifyUrl,
@@ -145,7 +134,7 @@ test(
       );
       assert.deepEqual(
         (await db.catalogPlaylistRefresh.findUniqueOrThrow({ where: { id: jobId } })).desiredPlan,
-        failed.desiredPlan,
+        published.desiredPlan,
       );
     }),
 );

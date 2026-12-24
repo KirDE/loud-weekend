@@ -4,13 +4,12 @@ import test from "node:test";
 import type { PrismaClient } from "@prisma/client";
 import {
   assertPlaylistRefreshLease,
-  commitPlaylistRefresh,
-  finishPlaylistRefresh,
   PlaylistLeaseLostError,
   renewPlaylistRefreshLease,
-  claimPlaylistRefresh,
   spotifyCreationState,
+  withPlaylistRefreshLease,
 } from "../lib/catalog/playlist-queue.ts";
+import { providerRetryDelay } from "../lib/catalog/playlist-provider-worker.ts";
 
 const lease = {
   id: "job",
@@ -42,17 +41,13 @@ test("fencing APIs reject malformed lease identity before DB access", async () =
       /Invalid playlist lease/,
     );
     await assert.rejects(
-      commitPlaylistRefresh(unavailable, invalid, async () => {
+      withPlaylistRefreshLease(unavailable, invalid, async () => {
         assert.fail("write called");
       }),
       /Invalid playlist lease/,
     );
     await assert.rejects(
       renewPlaylistRefreshLease(unavailable, invalid, 60_000),
-      /Invalid playlist lease/,
-    );
-    await assert.rejects(
-      finishPlaylistRefresh(unavailable, invalid, "SUCCEEDED"),
       /Invalid playlist lease/,
     );
     await assert.rejects(
@@ -153,52 +148,26 @@ test("creation reservations are shared across jobs and roll back on expiry", asy
   );
 });
 
-test("completion reports lease loss but propagates database failures", async () => {
-  const lost = {
-    $transaction() {
-      throw new PlaylistLeaseLostError();
-    },
-  } as unknown as PrismaClient;
-  assert.equal(await finishPlaylistRefresh(lost, lease, "FAILED"), false);
-  await assert.rejects(finishPlaylistRefresh(unavailable, lease, "FAILED"), /database accessed/);
-  await assert.rejects(
-    commitPlaylistRefresh(lost, lease, async () => {
-      assert.fail("write called");
-    }),
-    PlaylistLeaseLostError,
+test("failures wait one minute, then twice as long up to a day; checkpoints always wait one minute", () => {
+  const minutes = (attempt: number, error: unknown) => providerRetryDelay(attempt, error) / 60_000;
+  assert.deepEqual(
+    [1, 2, 3, 11, 12, 100].map((attempt) => minutes(attempt, Error("synthetic"))),
+    [1, 2, 4, 1024, 1440, 1440],
   );
+  assert.equal(minutes(12, { code: 2, stderr: "youtube_quota_bound_reached\n" }), 1);
+  assert.equal(minutes(12, { code: 3, stderr: "youtube_insert_readback_failed\n" }), 1);
 });
 
-test("claim and renewal bound TTL before database access", async () => {
+test("renewal bounds TTL before database access", async () => {
   for (const ttlMs of [999, 3_600_001, 1_000.5, NaN, Infinity]) {
-    await assert.rejects(
-      claimPlaylistRefresh(unavailable, { owner: lease.leaseOwner, ttlMs }),
-      /Invalid playlist lease duration/,
-    );
     await assert.rejects(
       renewPlaylistRefreshLease(unavailable, lease, ttlMs),
       /Invalid playlist lease duration/,
     );
   }
   for (const ttlMs of [1_000, 3_600_000]) {
-    await assert.rejects(
-      claimPlaylistRefresh(unavailable, { owner: lease.leaseOwner, ttlMs }),
-      /database accessed/,
-    );
     await assert.rejects(renewPlaylistRefreshLease(unavailable, lease, ttlMs), /database accessed/);
   }
-  await assert.rejects(
-    claimPlaylistRefresh(unavailable, { owner: "bad", ttlMs: 60_000 }),
-    /Invalid playlist lease owner/,
-  );
-  await assert.rejects(
-    claimPlaylistRefresh(unavailable, {
-      owner: lease.leaseOwner,
-      ttlMs: 60_000,
-      cursor: { id: "bad", requestedAt: new Date() },
-    }),
-    /Invalid playlist claim cursor/,
-  );
 });
 
 test("renewal propagates lease loss and database failures", async () => {
@@ -209,8 +178,4 @@ test("renewal propagates lease loss and database failures", async () => {
   } as unknown as PrismaClient;
   await assert.rejects(renewPlaylistRefreshLease(lost, lease, 60_000), PlaylistLeaseLostError);
   await assert.rejects(renewPlaylistRefreshLease(unavailable, lease, 60_000), /database accessed/);
-  await assert.rejects(
-    finishPlaylistRefresh(unavailable, lease, "PENDING" as "FAILED"),
-    /Invalid playlist completion outcome/,
-  );
 });

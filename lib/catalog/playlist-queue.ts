@@ -10,10 +10,6 @@ export type PlaylistLease = {
   leaseOwner: string;
   leaseExpiresAt: Date;
 };
-export type PlaylistClaimCursor = { requestedAt: Date; id: string };
-export type PlaylistClaimPage =
-  | { claim: PlaylistLease; nextCursor: null }
-  | { claim: null; nextCursor: PlaylistClaimCursor | null };
 
 /** A newer staged Spotify plan supersedes old content even if YouTube is pending. */
 export async function isSpotifyPlanSuperseded(
@@ -43,7 +39,6 @@ export async function assertSpotifyPlanCurrent(
 ) {
   if (await isSpotifyPlanSuperseded(db, claim)) throw new Error("Spotify plan superseded");
 }
-const CLAIM_PAGE_SIZE = 16;
 const MAX_LEASE_LIFETIME_MS = 7_200_000;
 
 function validate(owner: string, ttlMs: number) {
@@ -69,137 +64,6 @@ export async function enqueuePlaylistRefresh(
     skipDuplicates: true,
   });
   return db.catalogPlaylistRefresh.findUniqueOrThrow({ where: { publicationId } });
-}
-
-// Each call examines at most one page in one transaction. On contention,
-// pass nextCursor to the next call. Null nextCursor means the scan is exhausted;
-// start again from the beginning on the next poll or after a successful claim.
-// This is a scan position, not a durable queue offset: changes behind it are
-// found on the next poll. No loop spans multiple pages inside Prisma's tx.
-// Read a bounded page of distinct festivals before taking any advisory locks.
-// Filtering with pg_try_advisory_xact_lock before ORDER BY/LIMIT could lock
-// every eligible festival, so only call it for one chosen festival at a time.
-// Eligibility and timestamps use the live DB clock, including after locks;
-// transaction-start CURRENT_TIMESTAMP would be stale after contention.
-// The optional hook is used to synchronize transaction-boundary E2E tests.
-export async function claimPlaylistRefresh(
-  db: PrismaClient,
-  input: { owner: string; ttlMs: number; cursor?: PlaylistClaimCursor | null },
-  afterFestivalLock?: (festivalSlug: string) => Promise<void>,
-): Promise<PlaylistClaimPage> {
-  validate(input.owner, input.ttlMs);
-  if (
-    input.cursor &&
-    (!(input.cursor.requestedAt instanceof Date) ||
-      !Number.isFinite(input.cursor.requestedAt.getTime()) ||
-      typeof input.cursor.id !== "string" ||
-      !/^[a-z0-9]{20,40}$/.test(input.cursor.id))
-  ) {
-    throw new Error("Invalid playlist claim cursor");
-  }
-  return db.$transaction(
-    async (tx) => {
-      let cursor = input.cursor ?? null;
-      // DISTINCT ON runs before keyset pagination: even thousands of jobs
-      // for the oldest festival use just one of the 16 candidate slots.
-      const after: Prisma.Sql = cursor
-        ? Prisma.sql`WHERE (candidate."requestedAt", candidate.id) > (${cursor.requestedAt}, ${cursor.id})`
-        : Prisma.empty;
-      const candidates: { id: string; festivalSlug: string; requestedAt: Date }[] =
-        await tx.$queryRaw`
-
-      SELECT candidate.id, candidate."festivalSlug", candidate."requestedAt"
-      FROM (
-        SELECT DISTINCT ON (job."festivalSlug") job.id, job."festivalSlug",
-job."requestedAt"
-        FROM "CatalogPlaylistRefresh" AS job
-        JOIN "CatalogPublication" AS publication ON publication.id = job."publicationId"
-        WHERE publication."festivalSlug" = job."festivalSlug" AND publication."lineupChanged"
-= true
-          AND (job.status = 'PENDING'
-            OR (job.status = 'FAILED' AND job."retryAt" <= (clock_timestamp()
-AT TIME ZONE 'UTC'))
-            OR (job.status = 'RUNNING' AND job."leaseOwner" IS NOT NULL
-AND job."leaseExpiresAt" IS NOT NULL AND job."startedAt" IS NOT NULL
-              AND (job."leaseExpiresAt" <= (clock_timestamp() AT TIME ZONE
-'UTC')
-                OR job."startedAt" +
-${MAX_LEASE_LIFETIME_MS}
- * interval '1 millisecond' <= (clock_timestamp() AT TIME ZONE 'UTC'))))
-          AND NOT EXISTS (
-            SELECT 1 FROM "CatalogPlaylistRefresh" AS sibling
-            WHERE sibling."festivalSlug" = job."festivalSlug"
-              AND sibling.id <> job.id AND sibling.status = 'RUNNING'
-          )
-        ORDER BY job."festivalSlug", job."requestedAt", job.id
-      ) AS candidate
-
-${after}
-
-      ORDER BY candidate."requestedAt", candidate.id
-      LIMIT
-${CLAIM_PAGE_SIZE}
-
-
-`;
-      if (!candidates.length) return { claim: null, nextCursor: null };
-      for (const candidate of candidates) {
-        cursor = { requestedAt: candidate.requestedAt, id: candidate.id };
-        const [{ acquired }] = await tx.$queryRaw<{ acquired: boolean }[]>`
-        SELECT pg_try_advisory_xact_lock(210, hashtext(${candidate.festivalSlug})) AS acquired
-      `;
-        if (!acquired) continue;
-        await afterFestivalLock?.(candidate.festivalSlug);
-        // New READ COMMITTED statement snapshot after the festival lock.
-        // The row lock guards UPDATE; any RUNNING sibling (even expired or
-        // unleased existing rows) blocks another job in the same festival.
-        const jobs = await tx.$queryRaw<{ id: string }[]>`
-
-        SELECT job.id FROM "CatalogPlaylistRefresh" AS job
-        JOIN "CatalogPublication" AS publication ON publication.id = job."publicationId"
-        WHERE publication."festivalSlug" = job."festivalSlug" AND publication."lineupChanged"
-= true
-          AND job."festivalSlug" =
-${candidate.festivalSlug}
-
-          AND (job.status = 'PENDING'
-            OR (job.status = 'FAILED' AND job."retryAt" <= (clock_timestamp()
-AT TIME ZONE 'UTC'))
-            OR (job.status = 'RUNNING' AND job."leaseOwner" IS NOT NULL
-AND job."leaseExpiresAt" IS NOT NULL AND job."startedAt" IS NOT NULL
-              AND (job."leaseExpiresAt" <= (clock_timestamp() AT TIME ZONE
-'UTC')
-                OR job."startedAt" +
-${MAX_LEASE_LIFETIME_MS}
- * interval '1 millisecond' <= (clock_timestamp() AT TIME ZONE 'UTC'))))
-          AND NOT EXISTS (
-            SELECT 1 FROM "CatalogPlaylistRefresh" AS sibling
-            WHERE sibling."festivalSlug" = job."festivalSlug"
-              AND sibling.id <> job.id AND sibling.status = 'RUNNING'
-          )
-        ORDER BY job."requestedAt", job.id
-        LIMIT 1 FOR UPDATE OF job SKIP LOCKED
-
-`;
-        if (!jobs.length) continue;
-        const rows = await tx.$queryRaw<PlaylistLease[]>`
-        WITH stamp AS MATERIALIZED (SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now)
-        UPDATE "CatalogPlaylistRefresh" AS job
-          SET status = 'RUNNING', attempts = job.attempts + 1,
-              "leaseOwner" = ${input.owner}, "leaseExpiresAt" = stamp.now + ${input.ttlMs} * interval '1 millisecond',
-              "startedAt" = stamp.now, "completedAt" = NULL, "retryAt" = NULL,
-              "lastError" = NULL, "updatedAt" = stamp.now
-        FROM stamp
-        WHERE job.id = ${jobs[0].id}
-        RETURNING job.id, job."publicationId", job."festivalSlug", job.attempts,
-                  job."leaseOwner", job."leaseExpiresAt"
-      `;
-        if (rows[0]) return { claim: rows[0], nextCursor: null };
-      }
-      return { claim: null, nextCursor: candidates.length === CLAIM_PAGE_SIZE ? cursor : null };
-    },
-    { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
-  );
 }
 
 export class PlaylistLeaseLostError extends Error {
@@ -263,103 +127,6 @@ export async function assertPlaylistRefreshLease(
   });
 }
 
-// Trusted DB-only callback: use ONLY tx and scope for this publication's
-// catalog playlist writes. No external calls or queue mutations inside it.
-// All writes roll back if ownership/expiry fails, including after the callback.
-export async function commitPlaylistRefresh<T>(
-  db: PrismaClient,
-  claim: PlaylistLease,
-  write: (
-    tx: Prisma.TransactionClient,
-    scope: { festivalSlug: string; editionYear: number; publicationId: string },
-  ) => Promise<T>,
-): Promise<T> {
-  validateLease(claim);
-  return db.$transaction(
-    async (tx) => {
-      await lockPlaylistLease(tx, claim);
-      const publication = await tx.catalogPublication.findUniqueOrThrow({
-        where: { id: claim.publicationId },
-        select: { editionYear: true },
-      });
-      const result = await write(tx, {
-        festivalSlug: claim.festivalSlug,
-        editionYear: publication.editionYear,
-        publicationId: claim.publicationId,
-      });
-      await requirePlaylistLease(tx, claim);
-      const count = await tx.$executeRaw`
-      WITH stamp AS MATERIALIZED (SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now)
-      UPDATE "CatalogPlaylistRefresh" AS job SET status = 'SUCCEEDED', "completedAt" = stamp.now,
-        "updatedAt" = stamp.now, "leaseOwner" = NULL, "leaseExpiresAt" = NULL, "retryAt" = NULL
-      FROM stamp
-      WHERE job.id = ${claim.id}
-        AND job."leaseExpiresAt" > stamp.now
-        AND job."startedAt" + ${MAX_LEASE_LIFETIME_MS} * interval '1 millisecond' > stamp.now
-    `;
-      if (count !== 1) throw new PlaylistLeaseLostError();
-      return result;
-    },
-    { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
-  );
-}
-
-// Completion changes state once. Repeats return false; commit repeats throw
-// lease loss before calling write. Neither infers ownership from terminal status.
-export async function finishPlaylistRefresh(
-  db: PrismaClient,
-  claim: PlaylistLease,
-  outcome: "SUCCEEDED" | "FAILED",
-  options: { quotaCheckpoint?: boolean; readbackCheckpoint?: boolean } = {},
-) {
-  validateLease(claim);
-  if (outcome !== "SUCCEEDED" && outcome !== "FAILED")
-    throw new Error("Invalid playlist completion outcome");
-  // Failed attempts cannot hot-loop; backoff starts at DB completion time.
-  // A bounded local provider budget is a safe checkpoint, not a new provider
-  // failure. Keep ordinary/ambiguous failures on their existing backoff.
-  const retryDelayMs =
-    options.quotaCheckpoint || options.readbackCheckpoint
-      ? 60_000
-      : Math.min(86_400_000, 60_000 * 2 ** Math.min(11, Math.max(0, claim.attempts - 1)));
-  try {
-    return await db.$transaction(
-      async (tx) => {
-        await lockPlaylistLease(tx, claim);
-        const count = await tx.$executeRaw`
-
-        WITH stamp AS MATERIALIZED (SELECT clock_timestamp() AT TIME ZONE
-'UTC' AS now)
-        UPDATE "CatalogPlaylistRefresh" AS job SET status =
-${outcome}
-::"CatalogPlaylistRefreshStatus",
-          "completedAt" = stamp.now, "updatedAt" = stamp.now,
-          "leaseOwner" = NULL, "leaseExpiresAt" = NULL,
-          "retryAt" = CASE WHEN
-${outcome}
- = 'FAILED' THEN stamp.now +
-${retryDelayMs}
- * interval '1 millisecond' ELSE NULL END
-        FROM stamp
-        WHERE job.id =
-${claim.id}
- AND job."leaseExpiresAt" > stamp.now
-          AND job."startedAt" +
-${MAX_LEASE_LIFETIME_MS}
- * interval '1 millisecond' > stamp.now
-
-`;
-        if (count !== 1) throw new PlaylistLeaseLostError();
-        return true;
-      },
-      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
-    );
-  } catch (error) {
-    if (error instanceof PlaylistLeaseLostError) return false;
-    throw error;
-  }
-}
-
 // Renewal never changes startedAt or attempts. Expired work requires a new
 // claim; no heartbeat can keep one attempt alive beyond two hours.
 export async function renewPlaylistRefreshLease(
@@ -420,8 +187,8 @@ ${claim.id}
   );
 }
 
-// DB-only provider checkpoints: unlike commitPlaylistRefresh, this does not
-// complete the job. Every checkpoint rolls back if the lease expires during it.
+// DB-only provider checkpoints: use only tx, no external calls. The job stays open.
+// Every checkpoint rolls back if the lease expires during it.
 export async function withPlaylistRefreshLease<T>(
   db: PrismaClient,
   claim: PlaylistLease,

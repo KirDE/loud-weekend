@@ -104,12 +104,3 @@ export function playlistFailure(stage: PlaylistStage, error: unknown): string {
             : (lines.findLast((line) => reasons.includes(line)) ?? "unclassified")));
   return `playlist_worker_failed stage=${stage} reason=${reason}`;
 }
-
-export function dispatchedPlaylistFailure(error: unknown): string {
-  const stderr = (error as { stderr?: unknown } | null)?.stderr;
-  return (
-    (typeof stderr === "string"
-      ? stderr.split("\n").find((line) => diagnostic.test(line))
-      : undefined) ?? "playlist_dispatch_failed"
-  );
-}

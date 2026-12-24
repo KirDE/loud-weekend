@@ -3,11 +3,10 @@ import assert from "node:assert/strict";
 import {
   youtubeHoldReasons,
   playlistFailure,
-  dispatchedPlaylistFailure,
   isPlaylistRefreshFailure,
 } from "../lib/catalog/playlist-failure.ts";
 
-test("dispatcher preserves provider stage and exact allowlisted diagnostic, not raw stderr", () => {
+test("a failure keeps the provider stage and an exact allowlisted reason, not raw stderr", () => {
   const error = {
     stderr:
       "private request body\nyoutube_reconciliation_required\nyoutube_insert_readback_failed\n",
@@ -18,17 +17,15 @@ test("dispatcher preserves provider stage and exact allowlisted diagnostic, not 
     line,
     "playlist_worker_failed stage=youtube_apply reason=youtube_insert_readback_failed",
   );
-  assert.equal(
-    dispatchedPlaylistFailure({ stderr: `private token\n${line}\nprivate details` }),
-    line,
-  );
-  for (const stderr of [
+  assert.equal(isPlaylistRefreshFailure(line), true);
+  for (const value of [
+    `private token\n${line}\nprivate details`,
     line + " extra-secret",
     line.replace("youtube_apply", "arbitrary"),
     line.replace("youtube_insert_readback_failed", "unknown"),
     null,
   ]) {
-    assert.equal(dispatchedPlaylistFailure({ stderr }), "playlist_dispatch_failed");
+    assert.equal(isPlaylistRefreshFailure(value), false);
   }
   assert.equal(
     playlistFailure("spotify_apply", new Error("Spotify plan superseded")),
@@ -51,7 +48,6 @@ for (const reason of ["spotify_unauthorized", "spotify_rate_limited", "spotify_n
         stderr: `private URL token\n${reason} private reply\n${reason}\n`,
       });
       assert.equal(line, `playlist_worker_failed stage=${stage} reason=${reason}`);
-      assert.equal(dispatchedPlaylistFailure({ stderr: line }), line);
       assert.equal(isPlaylistRefreshFailure(line), true);
     }
   });
@@ -66,12 +62,12 @@ test("malformed pre-write owned discovery preserves its retryable diagnostic", (
   ]) {
     const line = playlistFailure("youtube_apply", { stderr: lines.join("\n") });
     assert.equal(line, `playlist_worker_failed stage=youtube_apply reason=${reason}`);
-    assert.equal(dispatchedPlaylistFailure({ stderr: line }), line);
+    assert.equal(isPlaylistRefreshFailure(line), true);
   }
 });
 
 for (const reason of youtubeHoldReasons) {
-  test(`specific hold diagnostic ${reason} survives generic marker and dispatch sanitization`, () => {
+  test(`specific hold diagnostic ${reason} survives the generic marker`, () => {
     for (const lines of [
       [reason, "youtube_reconciliation_required"],
       ["youtube_reconciliation_required", reason],
@@ -80,7 +76,7 @@ for (const reason of youtubeHoldReasons) {
         stderr: ["private URL token", ...lines, reason + " private secret"].join("\n"),
       });
       assert.equal(line, `playlist_worker_failed stage=youtube_apply reason=${reason}`);
-      assert.equal(dispatchedPlaylistFailure({ stderr: line }), line);
+      assert.equal(isPlaylistRefreshFailure(line), true);
     }
   });
 }

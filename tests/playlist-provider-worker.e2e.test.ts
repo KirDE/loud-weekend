@@ -1,10 +1,15 @@
+import type { Prisma } from "@prisma/client";
 import { createPrismaClient } from "../lib/prisma-client.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { requireLocalDisposableDatabase } from "./support/disposable-db.ts";
 import { runProviderWorker } from "../lib/catalog/playlist-provider-worker.ts";
-import { assertPlaylistRefreshLease, stagePlaylistPlan } from "../lib/catalog/playlist-queue.ts";
+import {
+  assertPlaylistRefreshLease,
+  PlaylistLeaseLostError,
+  stagePlaylistPlan,
+} from "../lib/catalog/playlist-queue.ts";
 import { getPlaylistRefreshFailures } from "../lib/catalog/playlist-refresh-readback.ts";
 requireLocalDisposableDatabase(process.env.DATABASE_URL);
 // Retry times must not depend on the time zone of the database session.
@@ -333,7 +338,7 @@ test("newest publication is selected even when old generations have eligible ret
       0,
     );
   }));
-async function publishNewer(slug: string) {
+async function publishNewer(slug: string, providers?: string[]) {
   const publication = await db.catalogPublication.create({
     data: {
       source: "ADMIN",
@@ -343,6 +348,7 @@ async function publishNewer(slug: string) {
       actorLabel: "test",
       fields: ["lineup"],
       lineupChanged: true,
+      evidence: providers && { providers },
     },
   });
   return db.catalogPlaylistRefresh.create({
@@ -416,6 +422,150 @@ test("live lease of an older job still holds a newer publication back", () =>
       await guard();
     });
     assert.equal(older.status, "SUCCEEDED");
+  }));
+const mustNotRun = async () => {
+  throw Error("a job that must wait was started");
+};
+async function databaseTime(client: Pick<typeof db, "$queryRaw"> = db) {
+  const [{ now }] = await client.$queryRaw<{ now: Date }[]>`
+    SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
+  return now;
+}
+/** Starts workers while the festival lock is held, and runs `change` once all of them wait for it. */
+async function startWhileLocked<T extends Promise<unknown>[]>(
+  slug: string,
+  start: () => T,
+  change: (tx: Prisma.TransactionClient) => Promise<unknown> = async () => {},
+) {
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(210, hashtext(${slug}))`;
+    const workers = start();
+    for (let waiting = 0; waiting < workers.length;)
+      [{ waiting }] = await tx.$queryRaw<{ waiting: number }[]>`
+        SELECT count(*)::int AS waiting FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
+    await change(tx);
+    return workers;
+  });
+}
+for (const other of ["spotify", "youtube_music"] as const)
+  test(`spotify and ${other} workers that start together never run one festival at the same time`, () =>
+    stagedFixture(async ({ slug }) => {
+      // Both Spotify workers want this newer job. YouTube still wants the older one.
+      await publishNewer(slug, ["spotify"]);
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      let running = 0;
+      const execute = async () => {
+        if (++running > 1) release();
+        await gate;
+      };
+      try {
+        const workers = await startWhileLocked(slug, () =>
+          (["spotify", other] as const).map((name) => runProviderWorker(db, name, execute)),
+        );
+        assert.equal((await Promise.race(workers)).status, "IDLE");
+        release();
+        const results = await Promise.all(workers);
+        assert.deepEqual(results.map(({ status }) => status).sort(), ["IDLE", "SUCCEEDED"]);
+        assert.equal(running, 1);
+      } finally {
+        release();
+      }
+    }));
+test("a claim uses the job state and the database time from after the wait for the festival lock", () =>
+  fixture(async ({ id, slug }) => {
+    const [held] = await startWhileLocked(
+      slug,
+      () => [runProviderWorker(db, "spotify", mustNotRun)],
+      (tx) =>
+        tx.catalogPlaylistRefresh.update({
+          where: { id },
+          data: { status: "FAILED", retryAt: null },
+        }),
+    );
+    assert.equal((await held).status, "IDLE");
+    await db.catalogPlaylistRefresh.update({ where: { id }, data: { status: "PENDING" } });
+    let unlocked!: Date;
+    const [claimed] = await startWhileLocked(
+      slug,
+      () => [
+        runProviderWorker(db, "spotify", async () => {
+          const job = await db.catalogPlaylistRefresh.findUniqueOrThrow({ where: { id } });
+          assert.ok(job.startedAt! >= unlocked);
+          assert.equal(job.leaseExpiresAt!.getTime() - job.startedAt!.getTime(), 120_000);
+        }),
+      ],
+      async (tx) => (unlocked = await databaseTime(tx)),
+    );
+    assert.equal((await claimed).status, "SUCCEEDED");
+  }));
+test("a run whose expired lease was taken over cannot finish the job of the new run", () =>
+  fixture(async ({ id }) => {
+    let release!: () => void, enter!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve)),
+      entered = new Promise<void>((resolve) => (enter = resolve));
+    let current!: ReturnType<typeof runProviderWorker>;
+    const old = runProviderWorker(db, "spotify", async (oldClaim, oldGuard) => {
+      await db.catalogPlaylistRefresh.update({
+        where: { id },
+        data: { leaseExpiresAt: new Date(Date.now() - 1000) },
+      });
+      current = runProviderWorker(db, "spotify", async (claim, guard) => {
+        assert.equal(claim.id, id);
+        assert.equal(claim.attempts, oldClaim.attempts + 1);
+        enter();
+        await gate;
+        await guard();
+      });
+      await Promise.race([entered, current]);
+      await assert.rejects(oldGuard(), PlaylistLeaseLostError);
+    });
+    try {
+      await assert.rejects(old, /Provider lease lost/);
+      const job = await db.catalogPlaylistRefresh.findUniqueOrThrow({ where: { id } });
+      assert.equal(job.status, "RUNNING");
+      release();
+      assert.equal((await current).status, "SUCCEEDED");
+    } finally {
+      release();
+    }
+  }));
+test("a RUNNING job without a complete lease is not taken over and holds back its festival", () =>
+  fixture(async ({ id, slug }) => {
+    await publishNewer(slug);
+    for (const lease of [
+      { leaseOwner: null, leaseExpiresAt: null },
+      { leaseOwner: null, leaseExpiresAt: new Date(0) },
+      { leaseOwner: randomUUID(), leaseExpiresAt: null },
+    ]) {
+      await db.catalogPlaylistRefresh.update({
+        where: { id },
+        data: { status: "RUNNING", startedAt: new Date(0), ...lease },
+      });
+      for (const provider of ["spotify", "youtube_music"] as const)
+        assert.equal((await runProviderWorker(db, provider, mustNotRun)).status, "IDLE");
+    }
+  }));
+test("each failure doubles the wait from the database time of the failure; a due job runs again", () =>
+  fixture(async ({ id }) => {
+    const key = `playlist-provider:v1:spotify:${id}`;
+    for (const minutes of [1, 2, 4]) {
+      const before = await databaseTime();
+      const failed = await runProviderWorker(db, "spotify", async () => {
+        throw Error("synthetic refusal");
+      });
+      assert.equal(failed.status, "FAILED");
+      const after = await databaseTime();
+      const { payload } = await db.operationalState.findUniqueOrThrow({ where: { key } });
+      const failedAt = new Date((payload as any).retryAt).getTime() - minutes * 60_000;
+      assert.ok(failedAt >= before.getTime() && failedAt <= after.getTime());
+      assert.equal((await runProviderWorker(db, "spotify", mustNotRun)).status, "IDLE");
+      await db.operationalState.update({
+        where: { key },
+        data: { payload: { ...(payload as any), retryAt: after.toISOString() } },
+      });
+    }
+    assert.equal((await runProviderWorker(db, "spotify", async () => {})).status, "SUCCEEDED");
   }));
 test("exact YouTube daily quota refusal blocks only YouTube until Pacific reset", () =>
   stagedFixture(async () => {
