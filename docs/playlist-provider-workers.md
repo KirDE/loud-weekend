@@ -51,6 +51,22 @@ Spotify batches also use explicit insertion positions and verify each acknowledg
 chunk before submitting the next. Creation retries read only after transient 404;
 acknowledged or ambiguous creation requests are never resent.
 
+## Spotify failure reasons
+
+A failed run logs `playlist_worker_failed stage=<stage> reason=<reason>` and keeps the same text as
+`diagnostic` in the provider state. When Spotify rejects a request, the reason comes from the HTTP status only;
+the reply is never logged. These reasons do not change the retry delay.
+
+- `spotify_unauthorized`: Spotify refused the login (401, or 400 from its login service). Check the refresh
+  token, the client ID and the client secret.
+- `spotify_rate_limited`: too many requests (429). Do not start extra runs.
+- `spotify_not_found`: the requested item does not exist (404). At stage `spotify_apply` this is usually the
+  playlist.
+- `playlist_rpc_failed`: an error without its own reason, for example another HTTP status or a programming error.
+
+Not every rejection ends a run: see
+[Failed lookups during discovery](spotify-playlist-operations.md#failed-lookups-during-discovery).
+
 ## Release acceptance
 
 Run PostgreSQL provider-worker and actual fileless CLI tests, provider lock

@@ -6,8 +6,18 @@ import contextlib
 import json
 import os
 import sys
+from urllib.parse import urlsplit
 
 MAX_INPUT_BYTES = 8 * 1024 * 1024
+SPOTIFY_REJECTIONS = {
+    ("api.spotify.com", 401): "spotify_unauthorized",
+    ("api.spotify.com", 404): "spotify_not_found",
+    ("api.spotify.com", 429): "spotify_rate_limited",
+    # The login service answers 400 when it refuses the refresh token or the client secret.
+    ("accounts.spotify.com", 400): "spotify_unauthorized",
+    ("accounts.spotify.com", 401): "spotify_unauthorized",
+    ("accounts.spotify.com", 429): "spotify_rate_limited",
+}
 
 
 def execute(operation, value):
@@ -46,6 +56,14 @@ def execute(operation, value):
     raise ValueError("Unknown playlist operation")
 
 
+def spotify_rejection(error):
+    """Only the host and the HTTP status decide; the URL and the reply stay private."""
+    response = getattr(error, "response", None)
+    if response is None:
+        return None
+    return SPOTIFY_REJECTIONS.get((urlsplit(response.url).hostname, response.status_code))
+
+
 def main():
     os.environ["FESTIVAL_WORKER_STDIO"] = "1"
     sys.dont_write_bytecode = True
@@ -72,6 +90,10 @@ if __name__ == "__main__":
 
         if isinstance(error, SpotifyReadbackMismatch):
             sys.stderr.write("spotify_readback_mismatch\n")
+            sys.exit(1)
+        rejection = spotify_rejection(error)
+        if rejection:
+            sys.stderr.write(rejection + "\n")
             sys.exit(1)
         from youtube_playlist_plan import (
             QuotaBoundReached,
