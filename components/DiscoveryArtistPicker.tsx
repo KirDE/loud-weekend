@@ -1,11 +1,8 @@
 "use client";
 
 import { useId, useRef, useState } from "react";
-import {
-  maxSelectedArtists,
-  type ArtistMatchMode,
-  type DiscoveryArtist,
-} from "@/lib/discovery-artists";
+import { maxSelectedArtists, type ArtistMatchMode } from "@/lib/discovery-artists";
+import { discoveryArtistChoices, type SuggestionArtist } from "@/lib/discovery-suggestions";
 import { useLanguage } from "./LanguageProvider";
 
 export function DiscoveryArtistPicker({
@@ -15,7 +12,7 @@ export function DiscoveryArtistPicker({
   favorites,
   onChange,
 }: {
-  artists: readonly DiscoveryArtist[];
+  artists: readonly SuggestionArtist[];
   selected: readonly string[];
   mode: ArtistMatchMode;
   favorites: ReadonlySet<string>;
@@ -26,7 +23,7 @@ export function DiscoveryArtistPicker({
   const searchId = useId();
   const search = useRef<HTMLInputElement>(null);
   const summary = useRef<HTMLElement>(null);
-  const normalized = query.trim().toLocaleLowerCase(locale);
+  const searching = query.trim() !== "";
   const selectedSet = new Set(selected);
   const bySlug = new Map(artists.map((artist) => [artist.slug, artist.name]));
   const nameCount = new Map<string, number>();
@@ -35,20 +32,8 @@ export function DiscoveryArtistPicker({
     const name = bySlug.get(slug);
     return name ? ((nameCount.get(name) ?? 0) > 1 ? `${name} (${slug})` : name) : slug;
   };
-  const suggestions = artists
-    .filter(
-      (artist) =>
-        !selectedSet.has(artist.slug) &&
-        (normalized
-          ? artist.name.toLocaleLowerCase(locale).includes(normalized)
-          : favorites.has(artist.slug)),
-    )
-    .sort(
-      (a, b) =>
-        Number(favorites.has(b.slug)) - Number(favorites.has(a.slug)) ||
-        a.name.localeCompare(b.name, locale) ||
-        a.slug.localeCompare(b.slug, "en"),
-    )
+  const suggestions = discoveryArtistChoices(query, artists, favorites, locale)
+    .filter(({ slug }) => !selectedSet.has(slug))
     .slice(0, 8);
 
   return (
@@ -117,7 +102,7 @@ export function DiscoveryArtistPicker({
           ))}
         </ul>
       ) : (
-        normalized && <p role="status">{t("artistMatchNone")}</p>
+        searching && <p role="status">{t("artistMatchNone")}</p>
       )}
     </details>
   );

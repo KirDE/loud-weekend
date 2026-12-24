@@ -1,7 +1,6 @@
 import type { Festival } from "./domain/festival.ts";
 import type { DiscoveryLineups } from "./discovery-sort.ts";
 
-export type DiscoveryArtist = { slug: string; name: string };
 export type ArtistMatchMode = "all" | "any";
 export const maxSelectedArtists = 12;
 

@@ -11,11 +11,25 @@ export type SearchSuggestion = {
   value?: string;
 };
 
+// NFKD leaves these letters whole, so their plain spellings are listed here.
+const plainLetters: Readonly<Record<string, string>> = {
+  ß: "ss",
+  æ: "ae",
+  œ: "oe",
+  ø: "o",
+  ł: "l",
+  đ: "d",
+  ð: "d",
+  þ: "th",
+  ı: "i",
+};
+
 function normalized(value: string) {
   return value
     .normalize("NFKD")
     .replace(/\p{M}/gu, "")
     .toLowerCase()
+    .replace(/[ßæœøłđðþı]/g, (letter) => plainLetters[letter])
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 }
@@ -92,6 +106,32 @@ export function matchingDiscoveryFestivalSlugs(
   if (!query.trim()) return new Set(index.map(({ slug }) => slug));
   if (!needle) return new Set<string>();
   return new Set(rankedMatches(needle, index).map(({ entry }) => entry.slug));
+}
+
+// An empty query offers the favorites. A search lists favorites first, then the closest matches.
+export function discoveryArtistChoices(
+  query: string,
+  artists: readonly SuggestionArtist[],
+  favorites: ReadonlySet<string>,
+  locale: string,
+) {
+  const needle = normalized(query);
+  let hits: { entry: SuggestionArtist; rank: number }[] = [];
+  if (needle) {
+    const entries = artists.map((artist) => ({ ...artist, terms: artistTerms(artist) }));
+    hits = rankedMatches(needle, entries);
+  } else if (!query.trim()) {
+    hits = artists.filter(({ slug }) => favorites.has(slug)).map((entry) => ({ entry, rank: 0 }));
+  }
+  return hits
+    .sort(
+      (a, b) =>
+        Number(favorites.has(b.entry.slug)) - Number(favorites.has(a.entry.slug)) ||
+        a.rank - b.rank ||
+        a.entry.name.localeCompare(b.entry.name, locale) ||
+        a.entry.slug.localeCompare(b.entry.slug, "en"),
+    )
+    .map(({ entry }) => entry);
 }
 
 export function discoverySuggestionIndex(

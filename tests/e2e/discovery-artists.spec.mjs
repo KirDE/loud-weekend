@@ -43,7 +43,15 @@ for (const [locale, t] of Object.entries(labels)) {
     const picker = page.locator(".discoveryArtistPicker");
     await picker.getByText(t.picker, { exact: true }).press("Enter");
     const search = picker.getByRole("searchbox", { name: t.search });
-    await picker.getByRole("button", { name: "Second Artist", exact: true }).press("Enter");
+    const second = picker.getByRole("button", { name: "Second Artist", exact: true });
+    await expect(second).toBeVisible();
+    for (const spelling of ["sécond—artist", "fixture stage"]) {
+      await search.fill("zzzz");
+      await expect(picker.getByRole("status")).toBeVisible();
+      await search.fill(spelling);
+      await expect(second).toBeVisible();
+    }
+    await second.press("Enter");
     await expect(search).toBeFocused();
     await search.fill("Sample");
     await picker.getByRole("button", { name: "Sample Artist", exact: true }).press("Enter");
