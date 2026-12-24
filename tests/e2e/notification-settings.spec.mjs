@@ -288,3 +288,73 @@ test("canonical artist watches persist, disable and delete in EN/DE/RU on narrow
   await page.locator(".artistWatchForm input").fill("");
   await expect(page.locator(".artistWatchForm [role=status]")).toHaveCount(0);
 });
+
+test("a Telegram chat is connected through the bot link in EN/DE/RU", async ({ page, baseURL }) => {
+  const email = "telegram-browser@example.test";
+  await db.user.deleteMany({ where: { email } });
+  const registration = { headers: { origin: baseURL }, data: { email, password } };
+  expect((await page.request.post("/api/auth/register", registration)).status()).toBe(201);
+  /** Stands in for Telegram, which delivers the message of this chat to the bot. */
+  const say = async (id, text) => {
+    const response = await page.request.post("/api/notifications/telegram/webhook/", {
+      headers: { "x-telegram-bot-api-secret-token": "browser-test-webhook-secret" },
+      data: { update_id: 1, message: { chat: { id, type: "private" }, text } },
+    });
+    return (await response.json()).text;
+  };
+  /** Sends the code of the shown link from this chat and comes back to the page. */
+  const startBot = async (link, id) => {
+    const code = new URL(await link.getAttribute("href")).searchParams.get("start");
+    const answer = await say(id, `/start ${code}`);
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    return answer;
+  };
+  const chats = page.locator(".channelRow").filter({ hasText: "chat …" });
+  const status = page.locator(".notificationMessage");
+  for (const [index, [lang, connect, open, connected, enabled]] of [
+    ["en", "Connect Telegram", "Open the bot in Telegram", "Telegram is connected.", "Enabled"],
+    ["de", "Telegram verbinden", "Bot in Telegram öffnen", "Telegram ist verbunden.", "Aktiv"],
+    ["ru", "Подключить Telegram", "Открыть бота в Telegram", "Telegram подключён.", "Включено"],
+  ].entries()) {
+    const width = index ? 320 : 1280;
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`/${lang}/notifications/`);
+    await page.locator(".languagePicker select").selectOption(lang);
+    const button = page.getByRole("button", { name: connect, exact: true });
+    await expect(button).toHaveAccessibleDescription(/10 .*\/stop/);
+    await expect(button).toBeEnabled();
+    await button.focus();
+    await page.keyboard.press("Enter");
+    const link = page.getByRole("link", { name: open, exact: true });
+    await expect(link).toBeVisible();
+    await expect(link).toHaveAttribute("href", /^https:\/\/t\.me\/BrowserFixtureBot\?start=/);
+    await expect(status).toHaveText(/Telegram/);
+    await page.keyboard.press("Tab");
+    await expect(link).toBeFocused();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width,
+    );
+
+    expect(await startBot(link, 70_010 + index)).toMatch(/^This chat is connected/);
+    await expect(chats).toHaveCount(1);
+    await expect(chats).toContainText(`chat …001${index} · ${enabled}`);
+    await expect(link).toHaveCount(0);
+    await expect(status).toHaveText(connected);
+    await expect(button).toBeFocused();
+  }
+
+  // The chat ends while this page still shows it. The next link appears at once.
+  await say(70_012, "/stop");
+  await page.getByRole("button", { name: "Подключить Telegram" }).click();
+  const link = page.getByRole("link", { name: "Открыть бота в Telegram" });
+  await expect(link).toBeVisible();
+  await expect(chats).toHaveCount(0);
+
+  // A used link stays away after its chat is deleted.
+  await startBot(link, 70_013);
+  await expect(chats).toContainText("chat …0013");
+  await chats.getByRole("button", { name: "Удалить" }).click();
+  await expect(chats).toHaveCount(0);
+  await expect(link).toHaveCount(0);
+  await db.user.deleteMany({ where: { email } });
+});

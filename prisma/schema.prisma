@@ -196,6 +196,7 @@ model User {
   notificationPreferences   NotificationPreference[]
   artistWatches             ArtistWatch[]
   notificationSubscriptions NotificationSubscription[]
+  telegramConnectCode       TelegramConnectCode?
   notificationDeliveries    NotificationDelivery[]
   adminDrafts               AdminDraft[]
   adminDecisions            AdminChange[]              @relation("AdminChangeDecisionActor")
@@ -899,12 +900,20 @@ model NotificationSubscription {
   endpoint  String
   metadata  Json?
   enabled   Boolean             @default(true)
+  confirmedAt DateTime?
   createdAt DateTime            @default(now())
   updatedAt DateTime            @updatedAt
   user      User                @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, channel, endpoint])
   @@index([userId, channel, enabled])
+}
+
+model TelegramConnectCode {
+  userId     String   @id
+  codeDigest String   @unique
+  expiresAt  DateTime
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model NotificationEvent {

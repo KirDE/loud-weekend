@@ -6,9 +6,10 @@ import {
   NotificationStatus,
   Prisma,
   type NotificationEvent,
+  type NotificationSubscription,
 } from "@prisma/client";
 import { db } from "./db.ts";
-import { webhookUrl } from "./notification-providers.ts";
+import { telegramBot, webhookUrl } from "./notification-providers.ts";
 import { ProviderError, retryPlan } from "./notification-retry.ts";
 import { nextDigest } from "./notification-schedule.ts";
 
@@ -29,6 +30,11 @@ export type DetectedChange = {
 
 /** Key prefix of a user's own channel test, which needs no alert preference. */
 export const channelTestKey = (userId: string) => `user-test:${userId}:`;
+
+/** A Telegram chat counts only after it confirmed itself with a one-time code. */
+export const subscriptionActive = (
+  item: Pick<NotificationSubscription, "channel" | "enabled" | "confirmedAt">,
+) => item.enabled && (item.channel !== NotificationChannel.TELEGRAM || item.confirmedAt !== null);
 
 /** Rows `p` that follow an event. Settings store a festival slug, events carry `slug:year`. */
 function followers(event: Pick<NotificationEvent, "artistId" | "festivalId" | "type">) {
@@ -127,9 +133,9 @@ async function send(
     });
   }
   if (channel === NotificationChannel.TELEGRAM) {
-    if (!process.env.TELEGRAM_BOT_TOKEN)
-      throw new ProviderError("Telegram provider is not configured");
-    return fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+    const bot = telegramBot();
+    if (!bot) throw new ProviderError("Telegram provider is not configured");
+    return fetch(`https://api.telegram.org/bot${bot.token}/sendMessage`, {
       method: "POST",
       headers,
       signal,
@@ -232,11 +238,18 @@ async function dispatchChannel(
     // Loaded with the batch, every message would carry its own copy of all rows of its user.
     const subscription =
       delivery.channel === NotificationChannel.EMAIL
-        ? { endpoint: delivery.user.email }
+        ? { id: undefined, endpoint: delivery.user.email }
         : await db.notificationSubscription.findFirst({
-            where: { userId: delivery.userId, channel: delivery.channel, enabled: true },
+            where: {
+              userId: delivery.userId,
+              channel: delivery.channel,
+              enabled: true,
+              ...(delivery.channel === NotificationChannel.TELEGRAM && {
+                confirmedAt: { not: null },
+              }),
+            },
             orderBy: { updatedAt: "desc" },
-            select: { endpoint: true },
+            select: { id: true, endpoint: true },
           });
     const endpoint = subscription?.endpoint;
     if (!endpoint) {
@@ -253,9 +266,19 @@ async function dispatchChannel(
       continue;
     }
     try {
-      // A claim can disappear between loading the batch and reaching this recipient.
+      // A claim or a chat can disappear between loading the batch and reaching this recipient.
       const current = await db.notificationDelivery.findFirst({
-        where: { id: delivery.id, claimToken, status: NotificationStatus.CLAIMED },
+        where: {
+          id: delivery.id,
+          claimToken,
+          status: NotificationStatus.CLAIMED,
+          user:
+            subscription?.id === undefined
+              ? undefined
+              : {
+                  notificationSubscriptions: { some: { id: subscription.id, enabled: true } },
+                },
+        },
         select: { id: true },
       });
       if (!current) continue;

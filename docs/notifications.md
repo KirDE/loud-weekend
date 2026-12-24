@@ -6,7 +6,7 @@ Keys contain the festival slug, edition year, event type and normalized changed 
 events link to their recorded festival edition, or to the festival series if the edition year is not recorded.
 Existing event links and notification preferences are not rewritten.
 
-Authenticated users configure per-event, optionally per-festival preferences at `/api/notifications/preferences` and email, Telegram, or web-push endpoints at `/api/notifications/subscriptions`. Preferences support immediate, daily, and weekly delivery. An account keeps at most ten subscriptions per channel, disabled ones included; a further enrollment removes the one that was updated longest ago. Subscription metadata is limited to 4096 characters. Each message goes to the most recently updated enabled subscription of its channel, read right before sending. The channel test (`POST /api/notifications/status`) requires a configured provider and is accepted once a minute per account and channel.
+Authenticated users configure per-event, optionally per-festival preferences at `/api/notifications/preferences` and email or web-push endpoints at `/api/notifications/subscriptions`. A Telegram chat [connects itself](#connect-telegram). Preferences support immediate, daily, and weekly delivery. An account keeps at most ten subscriptions per channel, disabled ones included; a further enrollment removes the one that was updated longest ago. Subscription metadata is limited to 4096 characters. Each message goes to the most recently updated enabled subscription of its channel, read right before sending. The channel test (`POST /api/notifications/status`) requires a configured provider and is accepted once a minute per account and channel.
 
 A festival preference stores the festival slug and covers every edition; published events carry `slug:year`.
 A preference stored with an exact `slug:year` applies to that edition only. When several enabled preferences
@@ -92,9 +92,52 @@ and a consenting recipient; isolated tests use mocked or loopback transports.
 
 Production systemd owns dispatch scheduling. `festival-radar-notifications.timer` calls the application on its loopback port every ten minutes with a non-overlapping file lock. It does not use the public `APP_URL`. Immediate notifications are due at creation, daily digests at the next 08:00 UTC, and weekly digests at the next Monday 08:00 UTC.
 
-Production requires `APP_URL`, `INTERNAL_API_SECRET`, `DATABASE_URL`, and at least one protected delivery configuration: `EMAIL_WEBHOOK_URL`, `TELEGRAM_BOT_TOKEN`, or the pair `WEB_PUSH_WEBHOOK_URL` plus `NEXT_PUBLIC_WEB_PUSH_VAPID_KEY`. Deploy copies only configured provider values from the protected GitHub production environment into the mode-600 release environment. Missing configuration fails closed with a provider name but never a secret value. A webhook URL needs `http://` or `https://` and no user name or password in it; any other value counts as missing.
+Production requires `APP_URL`, `INTERNAL_API_SECRET`, `DATABASE_URL`, and at least one protected delivery configuration: `EMAIL_WEBHOOK_URL`, the three values for [Telegram](#connect-telegram), or the pair `WEB_PUSH_WEBHOOK_URL` plus `NEXT_PUBLIC_WEB_PUSH_VAPID_KEY`. Deploy copies only configured provider values from the protected GitHub production environment into the mode-600 release environment. Missing configuration fails closed with a provider name but never a secret value. A webhook URL needs `http://` or `https://` and no user name or password in it; any other value counts as missing.
 
-Email is not treated as verified merely because it was entered at registration. An authenticated user requests a single-use, SHA-256-hashed verification token; the raw token is sent only through the configured email provider, expires after 30 minutes, and is deleted after use. The link opens `/notifications/confirm-email/` and carries the token in the fragment, which browsers do not send, so it does not reach access logs. Only the button on that page confirms the address, with a `POST` that passes the origin check; opening or prefetching the link changes nothing. The request to the provider ends after ten seconds. After that or any other provider error the link stays valid until it expires, because the mail may still arrive, and a new mail can be requested one minute after the last one. Email preferences, tests, event fan-out, and dispatch all fail closed until `emailVerifiedAt` is set. Telegram and web push retain their channel-specific enrollment contracts.
+Email is not treated as verified merely because it was entered at registration. An authenticated user requests a single-use, SHA-256-hashed verification token; the raw token is sent only through the configured email provider, expires after 30 minutes, and is deleted after use. The link opens `/notifications/confirm-email/` and carries the token in the fragment, which browsers do not send, so it does not reach access logs. Only the button on that page confirms the address, with a `POST` that passes the origin check; opening or prefetching the link changes nothing. The request to the provider ends after ten seconds. After that or any other provider error the link stays valid until it expires, because the mail may still arrive, and a new mail can be requested one minute after the last one. Email preferences, tests, event fan-out, and dispatch all fail closed until `emailVerifiedAt` is set. Web push needs the browser's own permission, and Telegram needs the confirmation below.
+
+## Connect Telegram
+
+1. The user chooses **Connect Telegram** in the notification settings and gets a link to the bot.
+2. The user opens the link and starts the bot. Telegram sends the bot `/start` with the code from the link.
+3. The server connects the chat that sent the code, and the bot confirms it there. On the way back, the settings
+   also confirm it, show the end of the chat ID and no longer offer the used link.
+
+The code works once and for ten minutes. A new link replaces the previous one, and the database keeps only the SHA-256
+digest. The bot refuses a used or expired code and links to the settings. The API accepts no chat ID from a browser.
+An account has one Telegram chat; another confirmed chat takes its place. The bot connects only private chats and
+ignores groups, where every member could read the code.
+
+`/stop` in the chat removes the chat from every account, and **Delete** in the settings removes it from the user's own
+account. Queued alerts then become `SKIPPED`. A message that is already on its way to Telegram cannot be recalled.
+
+Telegram entries without `confirmedAt` are older than this confirmation. They appear as disabled and are never used;
+the next confirmed chat of the account replaces them.
+
+### Set up the bot (owner)
+
+Telegram stays off until all three secrets exist in the GitHub `production` environment and are deployed:
+
+- `TELEGRAM_BOT_TOKEN`: the token that BotFather issued.
+- `TELEGRAM_BOT_NAME`: the username of the bot without `@`.
+- `TELEGRAM_WEBHOOK_SECRET`: a random value for the webhook, for example from `openssl rand -hex 32`. Telegram
+  allows 1 to 256 letters, digits, `_` and `-`.
+
+After the deployment, register the webhook once from a private shell with the same values. The final slash is
+required because Telegram does not follow the redirect to it.
+
+```bash
+curl --config - <<EOF
+url = "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/setWebhook"
+data-urlencode = "url=https://loudweekend.eu/api/notifications/telegram/webhook/"
+data-urlencode = "secret_token=$TELEGRAM_WEBHOOK_SECRET"
+data = "allowed_updates=%5B%22message%22%5D"
+EOF
+```
+
+The method `getWebhookInfo` shows the registered address and the last error. The site answers `401` to a request
+without the secret, so register the webhook again after a new secret is deployed. Then connect your own chat, send a
+test from the settings, and end it with `/stop`.
 
 ## Claiming, retries, and observability
 

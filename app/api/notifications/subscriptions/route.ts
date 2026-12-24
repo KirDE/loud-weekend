@@ -10,7 +10,8 @@ const maxPerChannel = 10;
 // A browser push subscription holds its endpoint, an expiry time and two short keys.
 const maxMetadataLength = 4096;
 const subscription = z.object({
-  channel: z.enum(channels),
+  // A Telegram chat is added only by its own message to the bot.
+  channel: z.enum(channels).exclude(["TELEGRAM"]),
   endpoint: z.string().min(1).max(2048),
   metadata: z
     .json()

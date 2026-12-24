@@ -64,7 +64,9 @@ type Copy = {
   channels: string;
   telegram: string;
   telegramHelp: string;
-  enroll: string;
+  telegramReady: string;
+  telegramOpen: string;
+  telegramConnected: string;
   webpush: string;
   emailVerified: string;
   emailUnverified: string;
@@ -112,9 +114,13 @@ const copy: Record<string, Copy> = {
     frequency: "Frequency",
     save: "Save preference",
     channels: "Channel enrollment",
-    telegram: "Telegram chat ID",
-    telegramHelp: "Start the Loud Weekend bot, then enter the numeric chat ID it provides.",
-    enroll: "Enroll / update",
+    telegram: "Connect Telegram",
+    telegramHelp:
+      "Create a link, open it and start the bot in Telegram. The link works once and for 10 minutes. " +
+      "To end the alerts, send /stop in the chat or delete the chat here.",
+    telegramReady: "The link is ready. Open the bot in Telegram and start it.",
+    telegramOpen: "Open the bot in Telegram",
+    telegramConnected: "Telegram is connected.",
     webpush: "Enable browser push",
     emailVerified: "Your account email is verified for delivery.",
     emailUnverified: "Verify your account email before enabling email delivery.",
@@ -170,10 +176,14 @@ const copy: Record<string, Copy> = {
     frequency: "Häufigkeit",
     save: "Einstellung speichern",
     channels: "Kanäle verbinden",
-    telegram: "Telegram-Chat-ID",
+    telegram: "Telegram verbinden",
     telegramHelp:
-      "Starte den Festival-Radar-Bot und trage dann die dort angezeigte numerische Chat-ID ein.",
-    enroll: "Verbinden / aktualisieren",
+      "Erstelle einen Link, öffne ihn und starte den Bot in Telegram. " +
+      "Der Link gilt 10 Minuten und nur ein einziges Mal. " +
+      "Um die Meldungen zu beenden, sende /stop im Chat oder lösche den Chat hier.",
+    telegramReady: "Der Link ist bereit. Öffne den Bot in Telegram und starte ihn.",
+    telegramOpen: "Bot in Telegram öffnen",
+    telegramConnected: "Telegram ist verbunden.",
     webpush: "Browser-Push aktivieren",
     emailVerified: "Deine Konto-Adresse ist für die Zustellung bestätigt.",
     emailUnverified: "Bestätige deine Konto-Adresse, bevor du E-Mail-Zustellung aktivierst.",
@@ -230,9 +240,13 @@ const copy: Record<string, Copy> = {
     frequency: "Частота",
     save: "Сохранить",
     channels: "Подключение каналов",
-    telegram: "ID чата Telegram",
-    telegramHelp: "Запустите бота Loud Weekend и введите выданный им числовой ID чата.",
-    enroll: "Подключить / обновить",
+    telegram: "Подключить Telegram",
+    telegramHelp:
+      "Создайте ссылку, откройте её и запустите бота в Telegram. Ссылка одноразовая и действует 10 минут. " +
+      "Чтобы отключить уведомления, отправьте /stop в чате или удалите чат здесь.",
+    telegramReady: "Ссылка готова. Откройте бота в Telegram и запустите его.",
+    telegramOpen: "Открыть бота в Telegram",
+    telegramConnected: "Telegram подключён.",
     webpush: "Включить push в браузере",
     emailVerified: "Адрес аккаунта подтверждён для доставки.",
     emailUnverified: "Подтвердите адрес аккаунта перед включением email-доставки.",
@@ -308,7 +322,8 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
   const [eventType, setEventType] = useState(events[0]);
   const [channel, setChannel] = useState<Channel>("EMAIL");
   const [frequency, setFrequency] = useState("IMMEDIATE");
-  const [telegram, setTelegram] = useState("");
+  const [telegramLink, setTelegramLink] = useState<string>();
+  const telegramButton = useRef<HTMLButtonElement>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const result = useRef<HTMLParagraphElement>(null);
@@ -333,6 +348,8 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
     setRecent(sd.recent || []);
     setProviders(sd.providers || {});
     setVapid(sd.webPushPublicKey);
+    if (sd.telegramLinkUnused === false) setTelegramLink(undefined);
+    return sd;
   }
   useEffect(() => {
     void load();
@@ -344,6 +361,23 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
     focusResult.current = false;
     result.current?.focus();
   }, [busy]);
+  useEffect(() => {
+    if (!telegramLink) return;
+    // The chat is confirmed in Telegram, so its state is read again on the way back.
+    const refresh = async () => {
+      if (document.hidden) return;
+      const linkFocused = document.activeElement?.getAttribute("href") === telegramLink;
+      const status = await load();
+      if (status?.telegramLinkUnused !== false) return;
+      const connected = status.subscriptions.some(
+        (s: Subscription) => s.channel === "TELEGRAM" && s.enabled,
+      );
+      setMessage(connected ? t.telegramConnected : "");
+      if (linkFocused) telegramButton.current?.focus();
+    };
+    document.addEventListener("visibilitychange", refresh);
+    return () => document.removeEventListener("visibilitychange", refresh);
+  }, [telegramLink, t]);
   useEffect(() => {
     const controller = new AbortController();
     setArtistId("");
@@ -384,17 +418,22 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
       });
-      await response.json();
+      const data = await response.json();
       if (response.status === 429) return setMessage(t.tooSoon);
       if (!response.ok) return setMessage(failures[response.status] ?? t.failed);
       if (recordOptIn) sendProductEvent("NOTIFICATIONS_OPT_IN", language);
       setMessage(successMessage ?? (response.status === 202 ? t.queued : t.saved));
       await load();
+      return data;
     } catch {
       setMessage(t.failed);
     } finally {
       setBusy(false);
     }
+  }
+  async function connectTelegram() {
+    const link = await call("/api/notifications/telegram", "POST", {}, t.telegramReady);
+    if (link) setTelegramLink(link.url);
   }
   async function enrollPush() {
     if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
@@ -628,30 +667,22 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
               {t.test}
             </button>
           </div>
-          <label>
-            {t.telegram}
-            <input
-              inputMode="numeric"
-              pattern="-?[0-9]+"
-              value={telegram}
-              onChange={(e) => setTelegram(e.target.value)}
-              aria-describedby="telegram-help"
-            />
-          </label>
-          <small id="telegram-help">{t.telegramHelp}</small>
+          <p id="telegram-help">{t.telegramHelp}</p>
           <button
-            disabled={busy || !providers.TELEGRAM || !/^-?\d+$/.test(telegram)}
-            onClick={() =>
-              void call("/api/notifications/subscriptions", "PUT", {
-                channel: "TELEGRAM",
-                endpoint: telegram,
-                metadata: { enrolledBy: "settings" },
-                enabled: true,
-              })
-            }
+            ref={telegramButton}
+            disabled={busy || !providers.TELEGRAM}
+            aria-describedby="telegram-help"
+            onClick={() => void connectTelegram()}
           >
-            {t.enroll}
+            {t.telegram}
           </button>
+          {telegramLink && (
+            <p>
+              <a className="primaryButton" href={telegramLink} target="_blank" rel="noreferrer">
+                {t.telegramOpen}
+              </a>
+            </p>
+          )}
           <button
             disabled={busy || !providers.WEB_PUSH || !vapid}
             onClick={() => void enrollPush()}
@@ -677,7 +708,7 @@ export function NotificationSettings({ catalogue }: { catalogue: AlertCatalogue 
                   </small>
                 </span>
                 <button
-                  disabled={busy || !providers[s.channel]}
+                  disabled={busy || !providers[s.channel] || !s.enabled}
                   onClick={() =>
                     void call("/api/notifications/status", "POST", { channel: s.channel })
                   }

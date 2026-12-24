@@ -610,7 +610,10 @@ test("stored subscriptions and channel tests of one account stay bounded", async
   assert.equal((await enroll("WEB_PUSH", browser(0), { junk: "x".repeat(5000) })).status, 400);
   assert.deepEqual(await stored("WEB_PUSH"), [endpoint]);
 
-  assert.equal((await enroll("TELEGRAM", "1001")).status, 200);
+  // A Telegram chat connects through the bot, not through this route.
+  await db.notificationSubscription.create({
+    data: { userId: user.id, channel: "TELEGRAM", endpoint: "1001", confirmedAt: new Date() },
+  });
   for (let index = 1; index <= 10; index += 1)
     assert.equal((await enroll("WEB_PUSH", browser(index))).status, 200);
   assert.equal((await enroll("WEB_PUSH", browser(1))).status, 200);
