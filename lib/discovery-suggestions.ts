@@ -70,8 +70,16 @@ function rankedMatches<T extends { terms: readonly string[] }>(
   return hits.some(({ rank }) => rank < 3) ? hits.filter(({ rank }) => rank < 3) : hits;
 }
 
-function artistTerms({ name, aliases }: SuggestionArtist) {
-  return [name, ...aliases].map(normalized);
+// The searches run on every render, so each artist keeps the normalized names.
+const termsByArtistObject = new WeakMap<SuggestionArtist, readonly string[]>();
+
+function artistTerms(artist: SuggestionArtist) {
+  let terms = termsByArtistObject.get(artist);
+  if (!terms) {
+    terms = [artist.name, ...artist.aliases].map(normalized);
+    termsByArtistObject.set(artist, terms);
+  }
+  return terms;
 }
 
 export function discoveryFestivalSearchIndex(
