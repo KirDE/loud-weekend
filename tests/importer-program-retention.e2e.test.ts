@@ -278,6 +278,27 @@ test("rejected raw output and its source body expire, leaving the typed repair f
   assert.equal(await db.ingestionAttempt.count({ where: { recipeCaptureId: run.id } }), 0);
 });
 
+test("a page that already belongs to the next year prepares that edition while its parser fails", async (t) => {
+  const f = await selectedFixture(t);
+  const excerpt = "Program retention 5 - 8 July 2028";
+  const body = `<main><h1>Program retention</h1><p>5 - 8 July 2028</p></main>`;
+  assert.deepEqual(await f.run(await f.claim(), body), {
+    status: "failed",
+    reason: "parser_error",
+  });
+  const { festivalSlug: slug, url } = await db.festivalSource.findUniqueOrThrow({
+    where: { id: f.scope.sourceId },
+  });
+  const prepared = await db.festivalSubmission.findMany({
+    where: { officialUrl: url },
+    include: { audit: { where: { action: "FOLLOW_ON_EDITION_STAGED" } } },
+  });
+  assert.deepEqual(
+    prepared.map(({ editionYear, status, audit }) => [editionYear, status, audit[0].detail]),
+    [[2028, "PENDING", { slug, evidenceUrl: url, excerpt }]],
+  );
+});
+
 test("the verified weekly control is readable at the actual next due date and expires on day eight", async (t) => {
   const f = await selectedFixture(t, weeklyCadence);
   const claim = await f.claim();

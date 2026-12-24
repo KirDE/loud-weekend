@@ -1,12 +1,16 @@
 import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
+import { AdminRequestError } from "./admin-request-error.ts";
+import { OPERATOR_ID } from "./admin-operator-identity.ts";
 import {
+  editionOver,
   readSubmissionEditionLink,
+  readyToOpen,
   sameOfficialSite,
   submissionEditionLinked,
-} from "./submission-edition-link";
+} from "./submission-edition-link.ts";
 
-const stagedAction = "FOLLOW_ON_EDITION_STAGED";
+export const followOnStagedAction = "FOLLOW_ON_EDITION_STAGED";
 const slugSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,179}$/);
 export const officialEvidenceUrl = z
   .string()
@@ -42,10 +46,15 @@ export const normalizeEvidenceWords = (value: string) =>
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 
+export const includesWords = (text: string, words: string) =>
+  ` ${normalizeEvidenceWords(text)} `.includes(` ${normalizeEvidenceWords(words)} `);
+
+const AGENT_EVIDENCE_MS = 7 * 86_400_000;
+
 export function readFollowOnDraft(
   audit: { action: string; detail: unknown; id: string; createdAt: Date }[],
 ) {
-  const latest = audit.findLast((item) => item.action === stagedAction);
+  const latest = audit.findLast((item) => item.action === followOnStagedAction);
   const evidence = reviewedEvidence.safeParse(latest?.detail);
   return latest && evidence.success
     ? { id: latest.id, checkedAt: latest.createdAt.toISOString(), ...evidence.data }
@@ -57,7 +66,10 @@ export async function reviewFollowOnEdition(
   reference: string,
   action: Action,
   actorId: string,
+  now = new Date(),
 ) {
+  // Heavy modules that the admin page does not need. They load before the transaction, whose time is limited.
+  const { openNextEdition } = await import("./ingestion/recipes/edition-change.ts");
   return db.$transaction(async (tx) => {
     const [locked] = await tx.$queryRaw<{ id: string }[]>`
       SELECT "id" FROM "FestivalSubmission" WHERE "publicReference" = ${reference} FOR UPDATE
@@ -93,22 +105,22 @@ export async function reviewFollowOnEdition(
       !festival ||
       !sameOfficialSite(submission.officialUrl, festival.officialUrl) ||
       !sameOfficialSite(evidenceUrl, festival.officialUrl) ||
-      !normalizeEvidenceWords(excerpt).split(" ").includes(String(submission.editionYear)) ||
-      !` ${normalizeEvidenceWords(excerpt)} `.includes(` ${normalizeEvidenceWords(festival.name)} `)
+      !includesWords(excerpt, String(submission.editionYear)) ||
+      !includesWords(excerpt, festival.name)
     )
       return null;
 
     const current = await tx.festivalEdition.findFirst({
       where: { festivalId: festival.id, recordState: "CURRENT" },
       orderBy: { year: "desc" },
-      select: { year: true },
+      select: { id: true, year: true, startDate: true, endDate: true },
     });
     if (!current || submission.editionYear <= current.year) return null;
     const exists = await tx.festivalEdition.findUnique({
       where: { festivalId_year: { festivalId: festival.id, year: submission.editionYear } },
-      select: { id: true },
+      select: { id: true, year: true, recordState: true },
     });
-    if (exists && action.action === "stage") return null;
+    if (action.action === "stage" && exists && !readyToOpen(exists, current, now)) return null;
 
     if (action.action === "stage") {
       if (draft?.slug === slug && draft.evidenceUrl === evidenceUrl && draft.excerpt === excerpt) {
@@ -116,7 +128,7 @@ export async function reviewFollowOnEdition(
       }
       const detail = { slug, evidenceUrl, excerpt };
       const entry = await tx.festivalSubmissionAudit.create({
-        data: { submissionId: submission.id, actorId, action: stagedAction, detail },
+        data: { submissionId: submission.id, actorId, action: followOnStagedAction, detail },
         select: { id: true, createdAt: true },
       });
       return {
@@ -129,6 +141,16 @@ export async function reviewFollowOnEdition(
     // the row instead of writing a second edition or refreshing its evidence.
     if (!draft) return null;
     const checkedAt = new Date(draft.checkedAt);
+    // docs/ingestion-persistence.md explains which cases the review agent may accept.
+    if (
+      actorId === OPERATOR_ID &&
+      (submission.audit.find(({ id }) => id === draft.id)?.actorId ||
+        submission.editionYear !== current.year + 1 ||
+        !current.startDate ||
+        !current.endDate ||
+        now.valueOf() - checkedAt.valueOf() > AGENT_EVIDENCE_MS)
+    )
+      throw new AdminRequestError("forbidden", "A person must review this edition");
     const edition =
       exists ??
       (await tx.festivalEdition.create({
@@ -152,12 +174,26 @@ export async function reviewFollowOnEdition(
         select: { id: true },
       }));
     const link = { editionId: edition.id, slug, year: submission.editionYear };
+    let archived;
+    if (editionOver(current, now)) {
+      const actor = await tx.user.findUnique({ where: { id: actorId }, select: { role: true } });
+      if (actor?.role !== "ADMIN")
+        throw new AdminRequestError("forbidden", "Only an administrator can replace an edition");
+      const change = { slug, finishedId: current.id, nextId: edition.id, year: link.year };
+      const sources = await openNextEdition(tx, { ...change, actorId, now });
+      archived = { archivedEditionId: current.id, sources };
+    }
     await tx.festivalSubmissionAudit.create({
       data: {
         submissionId: submission.id,
         actorId,
         action: submissionEditionLinked,
-        detail: { ...link, followOnDraftId: action.draftId, createdEdition: !exists },
+        detail: {
+          ...link,
+          followOnDraftId: action.draftId,
+          createdEdition: !exists,
+          ...archived,
+        },
       },
     });
     return { state: "linked" as const, link };
