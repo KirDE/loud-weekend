@@ -17,7 +17,10 @@ The Quality workflow runs independent jobs on pushes and pull requests:
 - `lint`: lint, line-length and dependency audit.
 - `core`: TypeScript and fast authentication and locale tests. No database, provider services, Python or build.
 - `fixture-tests`: offline JavaScript/TypeScript and Python regression suites, including recipe fixtures.
+  `npm run test:data` selects every `tests/*.test.{mjs,ts,tsx}` file except `*.e2e.test.*`.
 - `integration-tests`: disposable PostgreSQL, local app/API and worker tests, including mocked Spotify and YouTube.
+  Add a new `*.e2e.test.*` or `tests/integration/` file to a command in this job;
+  `tests/test-selection.test.mjs` fails while a test file is not selected by any job.
 - `release-tests`: build, container and archive checks, and localized route smoke against a seeded disposable database.
 - `browser-tests`: Playwright `@smoke` tests in the pinned image: keyboard and mobile behavior, catalogue
   navigation and local plan persistence, locale preference, account sign-out and the admin role boundary.

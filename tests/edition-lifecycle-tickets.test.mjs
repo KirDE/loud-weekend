@@ -6,7 +6,7 @@ import { ticketPresentation, hasAvailableTickets } from "../lib/tickets.ts";
 import { editionOnHiatus } from "../lib/edition-lifecycle.ts";
 import { festivalMusicEvent } from "../lib/seo.ts";
 import { FestivalDetail } from "../components/FestivalDetail.tsx";
-import { FestivalComparisonTicket } from "../components/FestivalComparisonTicket.tsx";
+import { FestivalComparisonTicket } from "../components/FestivalComparison.tsx";
 import { LanguageProvider, translate } from "../components/LanguageProvider.tsx";
 import { LocalPlannerProvider } from "../components/LocalPlanner.tsx";
 import { festival } from "./support/catalog.ts";
