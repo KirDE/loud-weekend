@@ -64,6 +64,10 @@ Festival playlists and the recent-setlist mode rank the songs of an act by its r
 - Taped music does not count.
 - Covers count only in festival playlists. A cover gets a place there only if the band recorded it itself:
   like every other song, it needs a Spotify track that passes the safeguards for this act.
+  For an act with a verified Spotify ID the title may carry a note such as "(Other Band Cover)".
+- A festival playlist takes only a Spotify track with the title of the played song. Additions in brackets,
+  a remaster mark and a note after the last " - ", such as "Single Version", do not matter.
+  Without such a track the song gets no place, and the next played songs and top tracks fill the playlist.
 
 `extract_recent_songs` in `festival_playlists.py` applies the rule to festival playlists and
 `lib/catalog/recent-setlists.ts` with `selection_tracks.py` to the recent-setlist mode.

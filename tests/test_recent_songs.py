@@ -43,32 +43,43 @@ class RecentSongTests(unittest.TestCase):
         ):
             self.assertEqual(p.extract_recent_songs(p.recent_setlists("synthetic")), {"Hit": 8})
 
-    def test_only_a_cover_that_the_band_recorded_gets_a_place(self):
+    def playlist(self, setlists, answers):
+        """`answers` holds what differs in the track that Spotify returns for a searched song."""
         def spotify(url, params=None):
             if url.endswith("/top-tracks"):
                 return {"tracks": []}
             if not url.endswith("/search"):
                 return {"id": BAND, "name": "Band"}
             title = params["q"].removeprefix("track:").removesuffix(" artist:Band")
-            credit = {"id": "O" * 22, "name": "Other Band"} if title == "Rare Anthem" else {"id": BAND, "name": "Band"}
-            return {"tracks": {"items": [
-                {"id": title, "uri": title, "name": title, "artists": [credit], "duration_ms": 180000}
-            ]}}
+            track = {"uri": title, "name": title, "artists": [{"id": BAND, "name": "Band"}], "duration_ms": 180000}
+            return {"tracks": {"items": [{**track, **answers.get(title, {})}]}}
 
         festival = p.Festival(
             key="test", display_name="Test", playlist_name="Test", description="",
             lineup_fn=lambda: (["Band"], []), spotify_artist_ids={"Band": BAND}, mbids={"Band": "synthetic"},
         )
         with (
-            patch.object(p, "recent_setlists", return_value=RULE["setlist"]),
+            patch.object(p, "recent_setlists", return_value=setlists),
             patch.object(p, "spotify_get", side_effect=spotify),
             patch.dict(p.TRACK_SEARCH_CACHE, clear=True),
             patch.dict(p.ARTIST_SEARCH_CACHE, clear=True),
             patch.dict(p.FOLLOWERS_CACHE, clear=True),
             patch.dict(os.environ, {"FESTIVAL_ARTISTS": "", "FESTIVAL_FAST_SORT": ""}),
         ):
-            result = p.build_playlist(festival, "", persist_report=False)
-        self.assertEqual(result["track_uris"], ["Hit", "Jam", "Old Anthem"])
+            return p.build_playlist(festival, "", persist_report=False)["track_uris"]
+
+    def test_only_a_cover_that_the_band_recorded_gets_a_place(self):
+        answers = {
+            "Old Anthem": {"name": "Old Anthem (Other Band Cover)"},
+            "Rare Anthem": {"artists": [{"id": "O" * 22, "name": "Other Band"}]},
+        }
+        self.assertEqual(self.playlist(RULE["setlist"], answers), ["Hit", "Jam", "Old Anthem"])
+
+    def test_an_unrecorded_cover_leaves_its_place_to_the_next_played_song(self):
+        songs = [f"Song {number}" for number in range(1, 6)]
+        shows = [show("03-12-2026", "Rare Anthem", *songs), show("02-12-2026", "Rare Anthem")]
+        answers = {"Rare Anthem": {"uri": "Unrelated", "name": "Completely Different"}}
+        self.assertEqual(self.playlist(shows, answers), songs)
 
 
 if __name__ == "__main__":

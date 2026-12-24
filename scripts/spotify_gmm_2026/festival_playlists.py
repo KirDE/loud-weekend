@@ -341,9 +341,14 @@ def spotify_search_track(artist, track, lineup_artist: str | None = None, *,
     for item in items:
         skip_reason = should_skip_track_for_artist(
             artist, item, lineup_artist, verified_primary_artist_id=verified_primary_artist_id,
-            accepted_primary_names=accepted_primary_names, track_policy=track_policy
+            accepted_primary_names=accepted_primary_names, track_policy=track_policy, own_covers=True
         )
         if skip_reason:
+            continue
+        title = item.get("name", "")
+        title_key = canonical_track_key(title)
+        # Spotify puts notes after " - ", for example "Song - Single Version".
+        if target_key not in (title_key, canonical_track_key(title.rsplit(" - ", 1)[0])):
             continue
         artist_names = [a["name"] for a in item.get("artists", [])]
         match_score = 1.0 if verified_primary_artist_id else (
@@ -354,8 +359,7 @@ def spotify_search_track(artist, track, lineup_artist: str | None = None, *,
         )
         if simplify_name(artist) in [simplify_name(candidate) for candidate in artist_names]:
             match_score += 1.0
-        title_key = canonical_track_key(item.get("name", ""))
-        title_score = 1.0 if title_key == target_key else token_overlap(track, item.get("name", ""))
+        title_score = 1.0 if title_key == target_key else token_overlap(track, title)
         candidate_tuple = (
             match_score,
             title_score,
@@ -615,7 +619,7 @@ def build_playlist(
                                 continue
                             skip_reason = should_skip_track_for_artist(
                                 query_artist, track, artist, verified_primary_artist_id=spotify_artist_id,
-                                accepted_primary_names=accepted_names, track_policy=track_policy
+                                accepted_primary_names=accepted_names, track_policy=track_policy, own_covers=True
                             )
                             if skip_reason:
                                 choice_log.append(
@@ -705,7 +709,7 @@ def build_playlist(
                                 continue
                             skip_reason = should_skip_track_for_artist(
                                 query_artist, track, artist, verified_primary_artist_id=spotify_artist_id,
-                                accepted_primary_names=accepted_names, track_policy=track_policy
+                                accepted_primary_names=accepted_names, track_policy=track_policy, own_covers=True
                             )
                             if skip_reason:
                                 choice_log.append(
