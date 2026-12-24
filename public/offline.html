@@ -61,8 +61,8 @@
         <h2 id="trips-title"></h2>
         <div id="trip-list"></div>
       </section>
-      <p id="catalog-status" role="status">Loading saved festival data…</p>
-      <section id="catalog" aria-label="Saved festivals"></section>
+      <p id="catalog-status" role="status">Loading festival data…</p>
+      <section id="catalog" aria-label="Festivals"></section>
     </main>
     <script type="module">
       const worker = navigator.serviceWorker?.controller?.scriptURL;
@@ -73,13 +73,14 @@
       const {
         fetchOfflineTrip,
         offlineTripCopy,
+        offlineTripFailure,
         offlineTripKey,
         listOfflineTrips,
         readOfflineTrip,
         saveOfflineTrip,
         offlinePageCopy,
         showOfflineCatalog,
-      } = await import(`${base}offline-trips.mjs?shell=13`);
+      } = await import(`${base}offline-trips.mjs?shell=14`);
       const language = (() => {
         const routeLocale = location.pathname.slice(base.length).split("/")[0];
         if (routeLocale === "en" || routeLocale === "de" || routeLocale === "ru")
@@ -188,8 +189,8 @@
                 let fresh;
                 try {
                   fresh = await fetchOfflineTrip(base.slice(0, -1), trip.slug, trip.year);
-                } catch {
-                  notice.textContent = copy.unavailable;
+                } catch (error) {
+                  notice.textContent = copy[offlineTripFailure(error)];
                   return;
                 }
                 // Do not restore a copy that was removed or changed while downloading.

@@ -23,6 +23,7 @@ export const offlineTripCopy = {
     removed: "Offline copy removed.",
     pending: "Downloading…",
     unavailable: "Could not download the trip. The previous copy, if any, was kept.",
+    withdrawn: "This festival edition is no longer published. The previous copy, if any, was kept.",
     storage: "Could not change the offline copy. Check browser storage or remove an older trip.",
     stale: "Offline copy. Verify dates, travel details and times when you reconnect.",
     savedAt: "Downloaded",
@@ -44,6 +45,8 @@ export const offlineTripCopy = {
     removed: "Offline-Kopie entfernt.",
     pending: "Wird heruntergeladen…",
     unavailable: "Reisedetails nicht verfügbar. Eine vorhandene Kopie wurde behalten.",
+    withdrawn:
+      "Diese Festivalausgabe ist nicht mehr veröffentlicht. Eine vorhandene Kopie wurde behalten.",
     storage:
       "Offline-Kopie konnte nicht geändert werden. Browserspeicher prüfen oder eine ältere Reise entfernen.",
     stale: "Offline-Kopie. Termine, Anreise und Uhrzeiten nach dem Verbinden prüfen.",
@@ -66,6 +69,8 @@ export const offlineTripCopy = {
     removed: "Офлайн-копия удалена.",
     pending: "Загрузка…",
     unavailable: "Не удалось загрузить поездку. Прежняя копия, если она есть, сохранена.",
+    withdrawn:
+      "Этот выпуск фестиваля больше не опубликован. Прежняя копия, если она есть, сохранена.",
     storage:
       "Не удалось изменить офлайн-копию. Проверьте хранилище браузера или удалите старую поездку.",
     stale: "Офлайн-копия. После подключения проверьте даты, проезд и время выступлений.",
@@ -85,11 +90,13 @@ export const offlinePageCopy = {
     title: "Offline trips",
     help: "Reconnect to refresh festival and timetable data. Saved data may be outdated.",
     home: "Open the festival list",
-    loading: "Loading saved festival data…",
-    catalog: "Saved festivals",
+    loading: "Loading festival data…",
+    catalog: "Festivals",
     timetable: "Timetable not published",
-    empty: "No scheduled festivals in the saved catalogue. Reconnect to check for updates.",
+    empty: "No scheduled festivals in the catalogue. Reconnect to check for updates.",
     available: "Saved public festival and timetable data. Reconnect to check for updates.",
+    unsaved:
+      "This festival and timetable data was not saved on this device. It will not be available offline.",
     unavailable:
       "No saved festival data is available. Open Loud Weekend online to save it for your next visit.",
     failed: "No saved festival data: the download failed. Try again before you go offline.",
@@ -100,13 +107,14 @@ export const offlinePageCopy = {
     title: "Offline-Reisen",
     help: "Gehe online, um Festivaldaten und Spielpläne zu aktualisieren. Gespeicherte Daten können veraltet sein.",
     home: "Festivalliste öffnen",
-    loading: "Gespeicherte Festivaldaten werden geladen…",
-    catalog: "Gespeicherte Festivals",
+    loading: "Festivaldaten werden geladen…",
+    catalog: "Festivals",
     timetable: "Spielplan nicht veröffentlicht",
-    empty:
-      "Keine geplanten Festivals im gespeicherten Katalog. Gehe online, um nach Updates zu suchen.",
+    empty: "Keine geplanten Festivals im Katalog. Gehe online, um nach Updates zu suchen.",
     available:
       "Gespeicherte öffentliche Festivaldaten und Spielpläne. Gehe online, um nach Updates zu suchen.",
+    unsaved:
+      "Diese Festivaldaten und Spielpläne wurden nicht auf diesem Gerät gespeichert. Offline sind sie nicht verfügbar.",
     unavailable:
       "Keine gespeicherten Festivaldaten. Öffne Loud Weekend online, um sie für später zu speichern.",
     failed:
@@ -119,13 +127,14 @@ export const offlinePageCopy = {
     title: "Поездки офлайн",
     help: "Подключитесь к интернету, чтобы обновить данные фестивалей и расписания. Сохранённые данные могли устареть.",
     home: "Открыть список фестивалей",
-    loading: "Загрузка сохранённых данных фестивалей…",
-    catalog: "Сохранённые фестивали",
+    loading: "Загрузка данных фестивалей…",
+    catalog: "Фестивали",
     timetable: "Расписание не опубликовано",
-    empty:
-      "В сохранённом каталоге нет запланированных фестивалей. Подключитесь к интернету для обновления.",
+    empty: "В каталоге нет запланированных фестивалей. Подключитесь к интернету для обновления.",
     available:
       "Сохранённые общедоступные данные фестивалей и расписания. Подключитесь к интернету, чтобы проверить обновления.",
+    unsaved:
+      "Эти данные фестивалей и расписания не сохранены на этом устройстве. Без интернета они будут недоступны.",
     unavailable:
       "Нет сохранённых данных фестивалей. Откройте Loud Weekend онлайн, чтобы сохранить данные на будущее.",
     failed:
@@ -222,11 +231,12 @@ async function renderOfflineCatalog(document, fetchCatalog, base, language) {
     }
     catalog.replaceChildren(fragment);
     const messages = data.festivals.length ? [] : [copy.empty];
+    // Only the worker sets this stamp, and only on a body that it stored.
+    const checkedAt = Number(response.headers.get("x-festival-radar-cached-at"));
     if (stale) {
       const format = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" });
-      const checkedAt = Number(response.headers.get("x-festival-radar-cached-at"));
       messages.push(`${copy.stale} ${format.format(checkedAt)}`);
-    }
+    } else if (!checkedAt) messages.push(copy.unsaved);
     status.textContent = messages.join(" ") || copy.available;
     return !stale;
   } catch {
@@ -235,6 +245,12 @@ async function renderOfflineCatalog(document, fetchCatalog, base, language) {
     return false;
   }
 }
+
+class WithdrawnTrip extends Error {}
+
+// The copy key for a failed fetchOfflineTrip().
+export const offlineTripFailure = (error) =>
+  error instanceof WithdrawnTrip ? "withdrawn" : "unavailable";
 
 export async function fetchOfflineTrip(basePath, slug, year) {
   const response = await fetch(
@@ -247,6 +263,7 @@ export async function fetchOfflineTrip(basePath, slug, year) {
       signal: AbortSignal.timeout(15_000),
     },
   );
+  if (response.status === 404) throw new WithdrawnTrip("Trip no longer published");
   if (
     response.status !== 200 ||
     !/^application\/json(?:;|$)/i.test(response.headers.get("content-type") || "")

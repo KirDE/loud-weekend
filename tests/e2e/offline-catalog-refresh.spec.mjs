@@ -114,7 +114,7 @@ test("the offline catalogue survives compression and tells a failed refresh from
   await expect(festival).toBeVisible();
   await expect(status).toHaveText(/^Saved public festival/);
   await expect(retry).toBeHidden();
-  await expect(page.getByRole("region", { name: "Saved festivals" })).toBeFocused();
+  await expect(page.getByRole("region", { name: "Festivals" })).toBeFocused();
 
   workerReply = (route) => route.continue();
   await context.setOffline(true);

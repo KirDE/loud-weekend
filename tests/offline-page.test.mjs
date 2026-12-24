@@ -59,6 +59,7 @@ test(
             { name: "Unannounced", startDate: null, endDate: null, timetable: [] },
           ],
         }),
+        { headers: { "x-festival-radar-cached-at": String(Date.now()) } },
       );
     });
     const children = catalog.children[0].children;

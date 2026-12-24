@@ -35,12 +35,25 @@ async function device() {
     keys: async () => [...entries.keys()],
   };
   const listeners = {};
-  const state = { network: production, requests: [] };
+  // Two steps never share a millisecond here, so the worker can always tell which came first.
+  let now = 0;
+  class StrictDate extends Date {
+    static now() {
+      now = Math.max(now + 1, super.now());
+      return now;
+    }
+  }
+  // Tests decide when a time limit passes: state.expire() ends the one that is running.
+  const state = { network: production, requests: [], background: [], expire: undefined };
   vm.runInNewContext(await readFile(new URL("../public/sw.js", import.meta.url), "utf8"), {
     URL,
     Headers,
     Request,
     Response,
+    AbortSignal,
+    Date: StrictDate,
+    setTimeout: (callback) => void (state.expire = callback),
+    clearTimeout: () => void (state.expire = undefined),
     caches: { open: async () => cache },
     fetch: async (request) => {
       state.requests.push(request);
@@ -56,6 +69,7 @@ async function device() {
     listeners.fetch({
       request: new Request(CATALOG_URL),
       respondWith: (value) => (response = value),
+      waitUntil: (work) => void state.background.push(work),
     });
     return response;
   };
@@ -239,4 +253,61 @@ test("a late failed request returns the newer saved catalogue without calling it
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("x-catalog-stale"), null);
   assert.equal((await response.json()).festivals[0].name, "Newer Festival");
+});
+
+const turn = () => new Promise(setImmediate);
+
+test("a stalled refresh shows the saved catalogue at the limit and saves a slow answer later", async () => {
+  const { state, load, saved } = await device();
+  await load();
+  const held = Promise.withResolvers();
+  state.network = () => held.promise;
+  const opened = openPage(load);
+  while (state.requests.length < 2) await turn();
+  state.expire();
+  const page = await opened;
+  assert.equal(page.festival(), "Sample Festival");
+  assert.ok(page.status.textContent.startsWith(offlinePageCopy.en.stale));
+  assert.equal(page.retry.hidden, false);
+
+  // The slow answer arrives while a retry gets none: the page shows it as current.
+  state.network = () => new Promise(() => {});
+  const retried = page.retry.click();
+  while (state.requests.length < 3) await turn();
+  held.resolve(await production(state.requests[1], [edition("Late Festival")]));
+  await state.background[0];
+  assert.equal((await (await saved()).json()).festivals[0].name, "Late Festival");
+  state.expire();
+  await retried;
+  assert.equal(page.festival(), "Late Festival");
+  assert.equal(page.status.textContent, offlinePageCopy.en.available);
+});
+
+test("without a saved copy a slow connection still delivers and saves the catalogue", async () => {
+  const { state, load, saved } = await device();
+  const held = Promise.withResolvers();
+  state.network = () => held.promise;
+  const opened = openPage(load);
+  while (!state.requests.length) await turn();
+  state.expire?.();
+  held.resolve(await production(state.requests[0]));
+  const page = await opened;
+  assert.equal(page.festival(), "Sample Festival");
+  assert.equal(page.status.textContent, offlinePageCopy.en.available);
+  assert.ok(await saved());
+});
+
+test("a catalogue that the browser did not store is shown without calling it saved", async () => {
+  for (const language of ["en", "de", "ru"]) {
+    const copy = offlinePageCopy[language];
+    const { load, cache } = await device();
+    cache.put = () => Promise.reject(new DOMException("Full", "QuotaExceededError"));
+    // Without a service worker the page talks to the server itself.
+    for (const network of [load, () => production(new Request(CATALOG_URL))]) {
+      const page = await openPage(network, language);
+      assert.equal(page.festival(), "Sample Festival");
+      assert.equal(page.status.textContent, copy.unsaved);
+      assert.equal(page.retry.hidden, true);
+    }
+  }
 });

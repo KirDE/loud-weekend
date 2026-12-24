@@ -30,6 +30,7 @@ type Label =
   | "removed"
   | "pending"
   | "unavailable"
+  | "withdrawn"
   | "storage"
   | "stale"
   | "savedAt"
@@ -47,6 +48,7 @@ export function fetchOfflineTrip(
   slug: string,
   year: number,
 ): Promise<OfflineTrip>;
+export function offlineTripFailure(error: unknown): "unavailable" | "withdrawn";
 export function offlineTripKey(slug: string, year: number): string;
 export function parseOfflineTrip(value: unknown): OfflineTrip | null;
 export function readOfflineTrip(

@@ -3,6 +3,8 @@ import test from "node:test";
 import {
   fetchOfflineTrip,
   listOfflineTrips,
+  offlineTripCopy,
+  offlineTripFailure,
   offlineTripKey,
   parseOfflineTrip,
   readOfflineTrip,
@@ -119,6 +121,25 @@ test("a fresh trip response with an out-of-range performance is not usable as an
     }),
   );
   await assert.rejects(fetchOfflineTrip("", fact.slug, fact.year), /Unexpected trip download/);
+});
+
+test("only a 404 says that the edition is no longer published", async (t) => {
+  const failure = () =>
+    fetchOfflineTrip("", fact.slug, fact.year).then(assert.fail, offlineTripFailure);
+  for (const [status, reason] of [
+    [404, "withdrawn"],
+    [410, "unavailable"],
+    [503, "unavailable"],
+  ]) {
+    t.mock.method(globalThis, "fetch", async () => new Response(null, { status }));
+    assert.equal(await failure(), reason, `HTTP ${status}`);
+  }
+  t.mock.method(globalThis, "fetch", () => Promise.reject(new TypeError("offline")));
+  assert.equal(await failure(), "unavailable");
+  for (const copy of Object.values(offlineTripCopy)) {
+    assert.ok(copy.withdrawn);
+    assert.notEqual(copy.withdrawn, copy.unavailable);
+  }
 });
 
 test("trip download cancels an oversized response even without Content-Length", async (t) => {

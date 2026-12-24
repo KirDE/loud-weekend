@@ -53,19 +53,37 @@ seven-day retention limit, marked with `X-Catalog-Stale: 1`. Network failures
 return it as a 200; HTTP errors keep their error status and carry it as the body.
 Cache Storage failures do not prevent a successful initial network read.
 
-Installation precaches only the offline HTML shell, manifest and icons; no static
-JSON snapshot is shipped or required. DB failure does not block shell installation.
+A stalled connection counts as a failed refresh after four seconds if a usable copy exists:
+the page gets the marked copy, and the request goes on in the background. A late answer is
+saved and appears at the next load. Without a copy the page waits for the answer. Every
+catalogue request ends after 30 seconds.
+
+Installation precaches only the offline HTML shell, its module, manifest and icons; no
+static JSON snapshot is shipped or required. DB failure does not block shell installation.
+The worker serves `/offline.html` and `offline-trips.mjs` from the device without asking the
+network, so a changed file reaches installed devices only with a new worker version. Raise
+`VERSION` in `public/sw.js` and `?shell=` in `public/offline.html` together, then record the
+new version and digest in `tests/offline-worker-version.test.mjs`, which fails until then.
+
 The offline page shows a marked copy as possibly outdated, with the time of the last
 successful check. Without a copy it says either that the device is offline and has
 nothing saved, or that the download failed. In these three cases a button loads the
-catalogue again. Individually saved trips do not depend on this request. Navigation
-failure uses only this worker's public offline shell, never arbitrary caches or
+catalogue again. The page calls the data saved only if the response has the worker's
+`X-Festival-Radar-Cached-At` stamp. Otherwise, for example without a service worker or with
+full storage, it shows the data and says that they were not saved.
+
+Individually saved trips do not depend on this request. If the update of a trip returns 404,
+the saved trip stays and the page says that the edition is no longer published. Every other
+failure keeps the general download message. Other pages still ask the network first; their
+navigation failure uses only this worker's public offline shell, never arbitrary caches or
 account pages.
 No timers, live Git reads, DB/API changes or scheduled operations are added.
 
-Client checks: `node --test tests/service-worker.test.mjs tests/offline-page.test.mjs`,
+Client checks: `node --test tests/service-worker.test.mjs tests/offline-page.test.mjs
+tests/offline-worker-version.test.mjs`,
 `node --import tsx --test tests/offline-catalog-refresh.test.mjs` for the route behind a
-compressing proxy, and `npx playwright test tests/e2e/offline-catalog-refresh.spec.mjs`
+compressing proxy and a stalled connection, and `npx playwright test
+tests/e2e/offline-catalog-refresh.spec.mjs tests/e2e/offline-stalled-network.spec.mjs`
 for the same in a browser.
 
 Run unit checks with `node --import tsx --test tests/offline-catalog.test.mjs`.
