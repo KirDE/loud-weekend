@@ -14,6 +14,9 @@ either is saved with an unknown (`null`) count, and the panel shows no number fo
 are accepted. Every request of the connection, token refresh and import has a ten-second deadline.
 A connection callback that meets a network error, a late or an incomplete reply stores nothing. It returns
 to the planner with `?spotify=failed`, or answers 502 when the connection did not start in the planner.
+An import without a Spotify connection, or with one that Spotify no longer accepts, answers 409 with the code
+`spotify_connection_required`. Only then does the panel advise to connect Spotify. After any other failed import
+it advises to try again later.
 
 Saved imported playlist names, safe provider links, counts and server-recorded last-successful-import time are rendered in EN/DE/RU. There is no client-side just-synced timestamp. Existing conflicts remain user-visible; import conflicts require reload/retry rather than silently overwriting another device.
 

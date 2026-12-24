@@ -11,6 +11,8 @@ const copy = {
     saved: "Saved imported playlists",
     conflict: "A newer version exists on another device. Nothing was overwritten.",
     keep: "Keep this device",
+    failed: "Import failed. Try again later.",
+    reconnect: "No valid connection to Spotify. Connect Spotify, then import again.",
   },
   de: {
     clear: "Lokale Daten löschen",
@@ -23,6 +25,9 @@ const copy = {
     saved: "Gespeicherte importierte Playlists",
     conflict: "Auf einem anderen Gerät gibt es eine neuere Version. Nichts wurde überschrieben.",
     keep: "Dieses Gerät behalten",
+    failed: "Import fehlgeschlagen. Versuche es später erneut.",
+    reconnect:
+      "Keine gültige Verbindung zu Spotify. Verbinde Spotify und starte den Import erneut.",
   },
   ru: {
     clear: "Удалить локальные данные",
@@ -35,6 +40,9 @@ const copy = {
     saved: "Сохранённые импортированные плейлисты",
     conflict: "На другом устройстве есть более новая версия. Ничего не перезаписано.",
     keep: "Оставить данные устройства",
+    failed: "Не удалось импортировать плейлисты. Повторите попытку позже.",
+    reconnect:
+      "Нет действующего подключения к Spotify. Подключите Spotify и запустите импорт снова.",
   },
 };
 const documentKinds = {
@@ -84,6 +92,7 @@ for (const [locale, t] of Object.entries(copy))
       let failImport = false,
         conflictNext = false,
         importRevisionConflict = false,
+        connected = true,
         invalidImport = true;
       await context.route("**/api/auth/me**", (route) =>
         route.fulfill({
@@ -139,6 +148,8 @@ for (const [locale, t] of Object.entries(copy))
       await context.route("**/api/spotify/sync**", async (route) => {
         expect(route.request().headers()["x-sync-account"]).toBe(userId);
         const previous = docs.collections;
+        if (!connected)
+          return route.fulfill({ status: 409, json: { code: "spotify_connection_required" } });
         if (failImport)
           return route.fulfill({ status: 502, json: { error: "Synthetic upstream failure" } });
         if (importRevisionConflict) {
@@ -316,6 +327,7 @@ for (const [locale, t] of Object.entries(copy))
         waitForCollectionSave = undefined;
       }
       await expect(panel).toHaveAttribute("aria-busy", "false");
+      await expect(panel.getByText(t.failed, { exact: true })).toBeVisible();
       await expect(artist).toBeEnabled();
       await expect(link).toBeVisible();
       await expect(panel.locator("time")).toHaveAttribute("datetime", imported.syncedAt);
@@ -328,6 +340,11 @@ for (const [locale, t] of Object.entries(copy))
           ),
         )
         .toEqual([]);
+      connected = false;
+      await panel.getByRole("button", { name: t.import, exact: true }).click();
+      await expect(panel.getByText(t.reconnect, { exact: true })).toBeVisible();
+      await expect(panel.getByRole("alert")).toHaveCount(0);
+      await expect(link).toBeVisible();
     },
   );
 
@@ -800,7 +817,7 @@ for (const [operation, [method, path, button]] of accountOperations) {
       await new Promise(requestAnimationFrame);
     });
     await expect(panel.getByText("Everything is synchronized.")).toHaveCount(0);
-    await expect(panel.getByText("Sync failed. Reconnect and try again.")).toHaveCount(0);
+    await expect(panel.getByText(/(Sync|Import) failed\./)).toHaveCount(0);
     await expect(panel.getByRole("alert")).toHaveCount(0);
     await expect(panel.getByRole("link", { name: "Synthetic old account playlist" })).toHaveCount(
       0,
