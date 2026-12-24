@@ -569,7 +569,7 @@ export function FestivalExplorer({
                   </p>
                 )}
                 <div className="cardTop">
-                  <FestivalLogo slug={item.slug} name={item.name} />
+                  <FestivalLogo slug={item.slug} name={item.name} language={language} />
                   <span className={`status ${hiatus ? "hiatus" : lineupStatus.tone}`}>
                     {t(hiatus ? "editionHiatus" : lineupStatus.label)}
                   </span>

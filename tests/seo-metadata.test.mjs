@@ -71,13 +71,13 @@ test("festival descriptions localize published dates and announced acts without 
     ...festival,
     lineup: ["Sample Artist", "Second Act", "Third Act", "Fourth Act"],
   };
-  for (const [language, date, label] of [
-    ["en", /Jun 10, 2027/, "Announced acts"],
-    ["de", /10. Juni? 2027/, "Angekündigte Acts"],
-    ["ru", /10 июн.*2027/, "Объявленные артисты"],
+  for (const [language, country, date, label] of [
+    ["en", "Germany", /Jun 10, 2027/, "Announced acts"],
+    ["de", "Deutschland", /10. Juni? 2027/, "Angekündigte Acts"],
+    ["ru", "Германия", /10 июн.*2027/, "Объявленные артисты"],
   ]) {
     const description = festivalDescription(item, language);
-    assert.match(description, /^Synthetic Fest 2027 · Sample City, Testland · /);
+    assert.ok(description.startsWith(`Synthetic Fest 2027 · Sample City, ${country} · `));
     assert.match(description, date);
     assert.ok(description.includes(label));
     assert.match(description, /Sample Artist.*Second Act.*Third Act/);
@@ -99,7 +99,7 @@ test("festival descriptions do not invent missing edition, dates, locality or ac
     },
     "de",
   );
-  assert.equal(description, "Synthetic Fest · Testland.");
+  assert.equal(description, "Synthetic Fest · Deutschland.");
   const fallback = festivalDescription(
     {
       ...festival,

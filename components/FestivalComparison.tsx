@@ -118,7 +118,10 @@ export function FestivalComparison({
               <td key={item.slug}>
                 {item.city || item.country} ·{" "}
                 {item.coordinates
-                  ? `${distanceKm(origin, item.coordinates).toLocaleString(locale)} km`
+                  ? distanceKm(origin, item.coordinates).toLocaleString(locale, {
+                      style: "unit",
+                      unit: "kilometer",
+                    })
                   : t("distanceUnavailable")}
               </td>
             ))}

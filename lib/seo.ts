@@ -100,7 +100,9 @@ export function festivalDescription(item: SeoFestival, language: "en" | "de" | "
     return descriptions[language];
   }
   const title = item.editionYear ? `${item.name} ${item.editionYear}` : item.name;
-  const location = [item.city?.trim(), item.country?.trim()].filter(Boolean).join(", ");
+  const regions = new Intl.DisplayNames([language], { type: "region", fallback: "none" });
+  const country = item.country?.trim() && (regions.of(item.countryCode) ?? item.country.trim());
+  const location = [item.city?.trim(), country].filter(Boolean).join(", ");
   const dates = formatFestivalDateRange(item, language, "");
   const artists = [
     ...new Set(

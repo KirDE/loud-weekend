@@ -55,8 +55,11 @@ const copy = {
     artistsRecorded: (n: number) => n + " artists recorded",
     archiveBack: "← Archive and future tracking",
     backEdition: (year: number) => "← " + year + " editions",
-    states: { archived: "ARCHIVED", current: "CURRENT", tracking: "TRACKING" },
-    edition: "EDITION",
+    states: {
+      archived: "ARCHIVED EDITION",
+      current: "CURRENT EDITION",
+      tracking: "TRACKING EDITION",
+    },
     completeRecord: "complete record",
     partialRecord: "partial record",
     pendingRecord: "Catalogue record pending",
@@ -110,8 +113,11 @@ const copy = {
     artistsRecorded: (n: number) => n + " erfasste Künstler",
     archiveBack: "← Archiv und künftige Ausgaben",
     backEdition: (year: number) => "← Ausgaben " + year,
-    states: { archived: "ARCHIVIERT", current: "AKTUELL", tracking: "IN BEOBACHTUNG" },
-    edition: "AUSGABE",
+    states: {
+      archived: "ARCHIVIERTE AUSGABE",
+      current: "AKTUELLE AUSGABE",
+      tracking: "AUSGABE IN BEOBACHTUNG",
+    },
     completeRecord: "vollständiger Datensatz",
     partialRecord: "unvollständiger Datensatz",
     pendingRecord: "Katalogeintrag noch offen",
@@ -167,8 +173,11 @@ const copy = {
     artistsRecorded: (n: number) => "Артистов в записи: " + n,
     archiveBack: "← Архив и будущие выпуски",
     backEdition: (year: number) => "← Выпуски " + year + " года",
-    states: { archived: "АРХИВ", current: "ТЕКУЩИЙ", tracking: "ОТСЛЕЖИВАЕТСЯ" },
-    edition: "ВЫПУСК",
+    states: {
+      archived: "АРХИВНЫЙ ВЫПУСК",
+      current: "ТЕКУЩИЙ ВЫПУСК",
+      tracking: "ОТСЛЕЖИВАЕМЫЙ ВЫПУСК",
+    },
     completeRecord: "полная запись",
     partialRecord: "частичная запись",
     pendingRecord: "Запись каталога уточняется",
@@ -391,7 +400,7 @@ export function FestivalEditionContent({
       <section className="detailHero editionDetailHero">
         <div className="editionDetailBody">
           <div className="eyebrow">
-            {t.states[item.recordState]} {t.edition} · {item.countryCode}
+            {t.states[item.recordState]} · {item.countryCode}
           </div>
           <h1>
             {item.name} {item.editionYear}
@@ -481,7 +490,12 @@ export function FestivalEditionContent({
           <FestivalTicketOffers value={item.ticketOffers} locale={language} />
         )}
       {!paused ? (
-        <StageTimetable entries={item.timetable} slug={item.slug} year={item.editionYear} />
+        <StageTimetable
+          entries={item.timetable}
+          slug={item.slug}
+          year={item.editionYear}
+          archived={item.recordState === "archived"}
+        />
       ) : null}
       {item.recordState === "current" && !paused && (
         <FestivalPlaylistActions

@@ -42,7 +42,9 @@ export const siteInformation: Record<Language, Information> = {
       {
         question: "How can I report a correction?",
         text:
-          "Include the festival, edition year, the detail that needs changing and a link to the official " +
+          "Open the festival from the home page, or the artist’s page, and choose “Report a correction” " +
+          "near the end. You can also report it on GitHub: include the festival, edition year, the detail " +
+          "that needs changing and a link to the official " +
           "announcement. GitHub reports are public; don’t include booking numbers or personal details.",
         action: { label: "Report a correction on GitHub", path: "/issues/new" },
       },
@@ -105,6 +107,8 @@ export const siteInformation: Record<Language, Information> = {
       {
         question: "Wie melde ich einen Fehler?",
         text:
+          "Öffne die Künstlerseite oder über die Startseite das Festival und wähle weiter unten " +
+          "„Korrektur melden“. Du kannst den Fehler auch auf GitHub melden: " +
           "Nenne Festival, Jahr und die Angabe, die korrigiert werden soll, und verlinke die offizielle " +
           "Ankündigung. GitHub-Meldungen sind öffentlich. Teile dort keine Buchungsnummern oder " +
           "persönlichen Daten.",
@@ -169,7 +173,9 @@ export const siteInformation: Record<Language, Information> = {
       {
         question: "Как сообщить об ошибке?",
         text:
-          "Укажите фестиваль, год, сведения, которые нужно исправить, и ссылку на официальное объявление. " +
+          "Откройте фестиваль с главной страницы или страницу артиста и выберите внизу «Сообщить об " +
+          "ошибке». Можно сообщить и через GitHub: " +
+          "укажите фестиваль, год, сведения, которые нужно исправить, и ссылку на официальное объявление. " +
           "Сообщения на GitHub публичны: не добавляйте номера бронирований или личные данные.",
         action: { label: "Сообщить об ошибке на GitHub", path: "/issues/new" },
       },

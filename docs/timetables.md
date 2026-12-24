@@ -3,7 +3,8 @@
 Timetables are published only from a reviewed official-festival source. The
 catalog intentionally stays empty until a schedule exists for the tracked
 edition; the UI states that no verified timetable is published instead of
-guessing times from posters or third-party listings.
+guessing times from posters or third-party listings. For an archived edition it
+does not promise a later schedule.
 
 Prepare an input document outside the repository:
 

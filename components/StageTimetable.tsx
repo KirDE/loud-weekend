@@ -22,6 +22,7 @@ const copy: Record<
   {
     title: string;
     empty: string;
+    archivedEmpty: string;
     performances: (count: number) => string;
     checked: string;
     conflict: string;
@@ -35,6 +36,7 @@ const copy: Record<
     empty:
       "No verified timetable is published yet. Stages and local tim" +
       "es will appear after an official schedule is checked.",
+    archivedEmpty: "No verified timetable is available for this archived edition.",
     performances: (count) => `${count} verified performances · local festival time`,
     checked: "Checked",
     conflict:
@@ -48,6 +50,7 @@ const copy: Record<
     empty:
       "Noch kein bestätigter Zeitplan veröffentlicht. Bühnen und Or" +
       "tszeiten erscheinen nach Prüfung des offiziellen Plans.",
+    archivedEmpty: "Für diese archivierte Ausgabe liegt kein bestätigter Zeitplan vor.",
     performances: (count) => `${count} bestätigte Auftritte · Ortszeit des Festivals`,
     checked: "Geprüft",
     conflict:
@@ -61,6 +64,7 @@ const copy: Record<
     empty:
       "Подтверждённое расписание пока не опубликовано. Сцены и мест" +
       "ное время появятся после проверки официального расписания.",
+    archivedEmpty: "Для этого архивного выпуска нет подтверждённого расписания.",
     performances: (count) => `Подтверждённых выступлений: ${count} · местное время фестиваля`,
     checked: "Проверено",
     conflict:
@@ -167,10 +171,12 @@ export function StageTimetable({
   entries,
   slug,
   year,
+  archived = false,
 }: {
   entries?: readonly TimetableEntry[];
   slug?: string;
   year?: number;
+  archived?: boolean;
 }) {
   const { language, locale } = useLanguage();
   const [selectedDay, setDate] = useState("");
@@ -206,7 +212,7 @@ export function StageTimetable({
           <strong id="stage-timetable-heading" ref={timetableHeading} tabIndex={-1}>
             {t.title}
           </strong>{" "}
-          <span>{t.empty}</span>
+          <span>{archived ? t.archivedEmpty : t.empty}</span>
           {storageAlert}
           {unlistedRecovery && (
             <section className="timetablePlan" aria-label={planner.title}>

@@ -174,7 +174,6 @@ const plannerLabels: Record<Language, PlannerLabels> = {
 const playlistCopy = {
   en: {
     choose: "Choose artists",
-    hiatus: "Edition on hiatus",
     noEdition: "No current edition",
     all: "Include all artists",
     favorites: "Include only favorites",
@@ -183,7 +182,6 @@ const playlistCopy = {
   },
   de: {
     choose: "Künstler auswählen",
-    hiatus: "Ausgabe pausiert",
     noEdition: "Keine aktuelle Ausgabe",
     all: "Alle Künstler auswählen",
     favorites: "Nur Lieblingskünstler auswählen",
@@ -192,7 +190,6 @@ const playlistCopy = {
   },
   ru: {
     choose: "Выбрать артистов",
-    hiatus: "Выпуск на паузе",
     noEdition: "Нет текущего выпуска",
     all: "Включить всех артистов",
     favorites: "Оставить только любимых",
@@ -663,7 +660,7 @@ export function PlannerPage({
             <div className="playlistFestivalGrid">
               {[...currentBySlug.values()].map((f) => {
                 const unavailable = editionOnHiatus(f)
-                  ? copy.hiatus
+                  ? translate(language, "editionHiatus")
                   : f.editionYear === undefined
                     ? copy.noEdition
                     : null;

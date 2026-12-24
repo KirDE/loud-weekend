@@ -8,6 +8,7 @@ import type { Festival } from "@/lib/domain/festival";
 import type { ArtistProfile } from "@/lib/domain/artist";
 import { useLanguage } from "./LanguageProvider";
 import { publicHistoryCopy } from "@/lib/catalog/public-history-copy";
+import { localizedCountryName } from "@/lib/country-names";
 import { ArtistFavoriteButton } from "./LocalPlanner";
 
 export function ArtistDetail({
@@ -111,7 +112,7 @@ export function ArtistDetail({
             {artist.biography && <p>{artist.biography}</p>}
             {artist.origin && (
               <p>
-                <strong>{t("origin")}:</strong> {artist.origin}
+                <strong>{t("origin")}:</strong> {localizedCountryName(artist.origin, locale)}
               </p>
             )}
             {artist.genres.length > 0 && (
